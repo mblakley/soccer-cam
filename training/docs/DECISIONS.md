@@ -223,6 +223,83 @@ saved twice is one target, and the set name is no longer part of the match.**
   `1e571e05…`), so every store, tile set and selector-label file built before it is refused
   until rebuilt.
 
+**Addendum (2026-12-05, overnight; Review gate and Orchestrator, Mark asleep, decided by the
+Orchestrator): every target and every truth point traces to a person's verdict.** The
+Review gate's second pass found more routes, and the Orchestrator found two more:
+- **Linked labels need a recorded verdict (Orchestrator decision).**
+  - `clean_label_proposals link` writes `src: "human"` plus `verdict: {set, ts}` only for a
+    label the person accepted or clicked in a review set. A ball verdict with no
+    `submitted_at` stops the run.
+  - Without `--verdicts`, link writes `src: "auto"` and no verdict.
+  - A `--direct-labels` build (`build_reference_label_dataset`, `detr_arms`) now hard-fails on
+    any row without a recorded verdict. A linked file passed as reference detections
+    hard-fails too.
+  - On the copied sets, all 34 review-link sets carry a time on every verdict.
+  - Existing linked files have no `verdict` field. They are refused until `link --verdicts` is
+    re-run.
+- **Carried verdicts (Orchestrator decision).** `review-set --carry-from` used to copy a
+  verdict by frame number alone. It now carries one only when the game, the hint source, the
+  `seg`/`f` and the hint point (within `match_px`) all match. Otherwise the frame goes back to
+  unreviewed.
+- **Selector labels.** The reference track is interpolated across a dropped frame, and a
+  person's label up to 4 frames away snaps onto the grid. Either could put a label on a
+  listed frame. `build_selector_labels` now drops the label on any listed frame after snapping.
+- **Partial heatmap stores.** `index.partial.json` records the list's sha256 and a digest of
+  each finished game's labels. A resume against another list, or with changed labels, is
+  refused. A record must now carry `per_game`.
+- **Cached and read-direct truth.**
+  - `eval_detector --dump-cands` pickles record the list. `kill_test_selector --eval`,
+    `sweep_tracker`, `compose_verdict` and `static_persistence` check that record.
+  - A pickle from before records is refused (first written as a re-filter; changed below).
+  - `tile_runtime_bench` reads truth through `load_human_labels` and records the list in its
+    `meta.json`; scoring refuses frames with no record.
+  - `world_model/clip_eval` reads a set's clicks through `set_identity` and `filter_set_clicks`.
+- **Copied verdicts with no point.** Each list entry now carries its row's `ts`. A click in a
+  surviving set with the same verdict time is dropped whatever its action. This catches the
+  listed `not_visible` (Cleveland f4770) copied into `__seg12` frame_idx 4768. Both trainers now
+  drop 22 set clicks.
+  - Schema `excluded_targets/3`. The new sha256 refuses everything built before it.
+- **Correction: 2 listed verdicts were still in `ball_labels.jsonl` under another frame** (my
+  own `/code-review` pass led to it).
+  - Cleveland `__seg12` holds the two listed `__diverge` verdicts (ts 07-02T19:06:02.24 and
+    :06.19, identical to the microsecond) under segment `…2E685C2A`: a `not_visible` at f4768
+    and a ball at f4776 [5292.6, 438.3].
+  - The seg/f match missed both, and so did my earlier "0 leaked" check, which used the same
+    match. The ball was a training target and the `not_visible` a negative.
+  - The loader now also drops any row of the game whose `ts` equals a listed ISO verdict time,
+    logged `EXCLUDED TARGET TIME COPY` (`time_copies_per_game`: Cleveland 2). Its frame joins
+    the listed frames for final-label drops.
+  - The 21 entries with the integer `ts` 1783890969 (2026-07-12 21:16:09, one bulk write, not a
+    verdict time) are never matched by time. They match by seg/f and point only, as `_meta.ts`
+    states.
+- **Same pass, also closed:**
+  - `link --verdicts` passes each review set's verdicts through `set_identity` and
+    `filter_set_clicks`. A copied listed verdict is withdrawn, not a label; 0 on the 34 copied
+    review-link sets.
+  - `load_confirmed_labels` refuses a verdict whose time is a listed one.
+  - `review-set --carry-from` filters what it carries the same way.
+  - `link --verdicts` drops linked labels on listed frames before its every-label-reviewed
+    check. Sets made before the list skipped those frames as human, and the check would
+    otherwise stop the re-run.
+  - `build_selector_labels` drops a label within the snapper's `GOLD_TOL` (4 frames) of a listed
+    frame, not only on it: grid and listed frames rarely coincide.
+  - A candidate dump with no exclusion record is refused, not re-filtered. A guard never warns
+    and continues.
+  - Review-set manifests record the clip as an absolute path.
+- On the copies after this: 61 rows and 2 time copies dropped from the four games, 0 rows left
+  with a listed verdict time, and 22 far-label set clicks dropped.
+- **Hardening.**
+  - The list's `match_px` and points must be finite, and `match_px` must be positive.
+  - A segment named twice in game.json hard-fails.
+  - One `TargetExclusions` loads one game at a time.
+  - The shared default list reloads when the file's bytes change.
+- **Truth outside this list.** `render_gate` and `tile_policy_sim --truth-labels` score
+  against a separate truth set (`render_gate truth-set`). A person labels it fresh: uniform
+  in-play frames, no hint, in its own `__render_gate_truth` set.
+  - It never reads `ball_labels.jsonl`, and no truth set is on the list.
+  - The three truth sets copied tonight held no clicks yet.
+  - EXP-BALL-81's Limitations record this.
+
 ---
 
 ## 2026-12-05 (e): What ships must also score 0.90 in frame (Orchestrator, applying Mark's 90% rule to the shipping configuration)

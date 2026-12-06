@@ -131,7 +131,9 @@ def main() -> None:
     hits_post: dict[str, dict[int, bool]] = {}
     for arm in args.arms:
         d = pickle.loads((dd_ / f"cands_{args.inst}_{arm}.pkl").read_bytes())
-        balls = d["balls"]
+        from training.data_prep import reference_label_dataset as _dd  # noqa: PLC0415
+
+        balls = _dd.dump_truth(d, f"dump {arm}")
         hits_pre[arm] = _top1_hits(d["cands"], balls, args.hit_px)
         filt = filter_cands(d["cands"], args.radius, args.thresh, args.penalty)
         hits_post[arm] = _top1_hits(filt, balls, args.hit_px)

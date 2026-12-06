@@ -261,7 +261,7 @@ def test_dump_directory_fingerprint(tmp_path):
     assert sg.dump_sha256(d) != a
 
 
-def _write_pair(tmp_path, gid, payload_kw=None):
+def _write_pair(tmp_path, gid, payload_kw=None, dump_record=True):
     """A loadable dump + a bound label file for kill_test_selector's CLI."""
     poly = np.concatenate(
         [
@@ -277,6 +277,7 @@ def _write_pair(tmp_path, gid, payload_kw=None):
                 "ef": [0, 1],
                 "cands": {0: [(1000.0, 900.0, 0.9, 4.0)], 1: []},
                 "polygon": poly,
+                **({"excluded_targets": _ex_record()} if dump_record else {}),
             },
             fh,
         )
@@ -713,6 +714,7 @@ EX24 = {
     "src": "human",
     "x": 700.0,
     "y": 950.0,
+    "ts": "2026-05-07T19:30:00+00:00",
 }
 
 
@@ -750,3 +752,13 @@ def test_builder_refuses_when_a_listed_label_is_missing(tmp_path, monkeypatch):
     gd, dump = _game(tmp_path, ALLOW[0], ALLOW[0], [8, 16])
     with pytest.raises(SystemExit, match="not found"):
         _build(monkeypatch, gd, dump, tmp_path / "labels.json")
+
+
+def test_kill_test_refuses_a_training_dump_from_before_the_list(tmp_path, monkeypatch):
+    """Old code trained on any bound dump; one without a current exclusion record is refused."""
+    pair = _write_pair(tmp_path, ALLOW[0], dump_record=False)
+    with pytest.raises(SystemExit, match="exclusion"):
+        _run_kill_test(
+            monkeypatch,
+            ["--train", pair, "--eval", pair.split(";")[0], "--require-human-only"],
+        )

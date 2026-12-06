@@ -479,6 +479,10 @@ because it was trained before the ruling; YOLOX must not. So:
   No number in this experiment comes from them: the dumps use the in-play stride frames, and
   scoring is `tile_policy_sim`, which now filters. The gate scores from its truth set's own
   labels, not from this file.
+- The gate's truth (`render_gate` and `tile_policy_sim --truth-labels`) is not checked against
+  the exclusion list. It comes from `render_gate truth-set`: uniform in-play frames with no
+  hint, which a person labels fresh in a separate set. No truth set is on the list
+  (DECISIONS 2026-12-05 (g), overnight addendum).
 
 **Model and training (`detr_arms train-yolox`).**
 - Init: the official COCO `yolox_tiny.pth` (YOLOX release 0.1.1rc0, sha256 `9de513de589ac98b...`).

@@ -244,6 +244,10 @@ def main() -> None:
         if args.require_human_only:
             # one read of the dump: the hash checked is the hash of the candidates trained on
             pre, h = sg.read_dump(dump_path)
+            # a candidate dump made before the current exclusion list is never trained on
+            dd.require_exclusion_record(
+                pre.get("excluded_targets"), f"training dump {dump_path}"
+            )
             probs = sg.check_label_payload(
                 payload,
                 dump_path,
@@ -416,7 +420,12 @@ def main() -> None:
             print(f"saved net -> {args.save_net}")
 
         for path, d, frames, geom in evals:
-            ef, gaps, balls = d["ef"], d["gaps"], d["balls"]
+            from training.data_prep import (
+                reference_label_dataset as _dd,  # noqa: PLC0415
+            )
+
+            ef, gaps = d["ef"], d["gaps"]
+            balls = _dd.dump_truth(d, f"eval dump {path}")
             far_px, stride = d["far_size_px"], d["stride"]
             print(f"\n--- held-out {path} ---")
             cd, cn, cf = _ceiling(frames, ef, balls, geom, far_px, stride)

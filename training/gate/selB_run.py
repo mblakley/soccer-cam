@@ -10,12 +10,15 @@
                blob sizes dropped as the product's ball_select does (--size-unknown); then export,
                and validate the export with the product loader. --eval-game is a training game's
                dump, a diagnostic only.
---arm A: arm A's selector (EXP-BALL-73), rebuilt the same guarded way from A's existing dumps.
-  rebuild (CPU): adopt A's dumps (made by eval_detector --ckpt before dumps named their game; each
-               is proven to be its game by its GT balls in the label build), rebuild the guarded
-               labels, train the published recipe (window knockout) with --size-unknown under
-               selA/runs/<id>, validate, and publish selector_humanonly_A.npz atomically (the
-               previous file is kept as .superseded_<time>) with a completion record.
+--arm A: arm A's selector (EXP-BALL-73), rebuilt the same guarded way.
+  rebuild (GPU, then CPU): fresh dumps of A's candidates (eval_detector --ckpt, the producer A's
+               selector was built with), each bound to A's checkpoint and carrying the current
+               exclusion record (dumps made before the list are moved aside, never reused);
+               guarded labels; the published recipe (window knockout) trained with --size-unknown
+               under selA/runs/<id>, validated, and published selector_humanonly_A.npz atomically
+               (the previous file kept as .superseded_<time>) with a completion record.
+A dump without a current exclusion record (DECISIONS 2026-12-05 (g)) is never used: props moves
+it aside (.superseded_<time>) and makes it again.
 Never touches a release-gate game. Hard-fails on any step error.
 
 Runs on the GPU server from the gate repo checkout: python training/gate/selB_run.py props"""
@@ -144,6 +147,29 @@ def ckpt_sha():
     return sg.sha256_file(CKPT)
 
 
+def supersede(path: Path) -> None:
+    """Move an output aside (never delete it); logged."""
+    dst = path.with_name(f"{path.name}.superseded_{time.strftime('%Y%m%d_%H%M%S')}")
+    path.replace(dst)
+    log(f"SUPERSEDED {path.name} -> {dst.name}")
+
+
+def dump_problems(dump: Path, gid: str) -> list[str]:
+    """A candidate dump is usable only if it names this game and its truth went through the
+    CURRENT exclusion list (its excluded_targets record)."""
+    from training.data_prep import reference_label_dataset as dd
+
+    pre, _h = sg.read_dump(dump)
+    probs = []
+    if pre.get("game_id") != gid:
+        probs.append(f"names game {pre.get('game_id')!r}, not {gid}")
+    try:
+        dd.require_exclusion_record(pre.get("excluded_targets"), str(dump))
+    except dd.ExcludedTargetError as e:
+        probs.append(str(e))
+    return probs
+
+
 def props():
     gs = games()
     ck = ckpt_sha()
@@ -167,6 +193,9 @@ def props():
             fail(f"ABORT {gid}: {p.name}/{dump.name} exist with no input record")
         else:
             sg.write_json_atomic(rec, want)
+        if dump.exists() and dump_problems(dump, gid):
+            log(f"dump {gid}: {'; '.join(dump_problems(dump, gid))}")
+            supersede(dump)
         if not dump.exists():
             # propose resumes from the frames it already wrote, so an interrupted run continues
             run(
@@ -219,8 +248,74 @@ def props():
                 env={"CUDA_VISIBLE_DEVICES": ""},
             )
             tmp.replace(dump)
+        probs = dump_problems(dump, gid)
+        if probs:
+            fail(f"ABORT {gid}: the new dump is not usable: " + "; ".join(probs))
         ensure_labels(gid, d, dump)
     log("DONE props")
+
+
+def props_a() -> None:
+    """Arm A's candidates, made fresh by A's own producer (eval_detector --ckpt on every
+    human-labelled frame), each bound to A's checkpoint and the current exclusion list. Dumps
+    from before (no input record, or a stale exclusion record) are moved aside, never reused."""
+    gs = games()
+    ck = ckpt_sha()
+    log(f"props A: {len(gs)} training games, checkpoint {ck[:12]}")
+    for gid, d, _n in gs:
+        dump = OUT / f"cands_{gid}.pkl"
+        rec = OUT / f"props_{gid}.inputs.json"
+        want = {
+            "game_id": gid,
+            "checkpoint_sha256": ck,
+            "producer": "eval_detector --ckpt",
+        }
+        have = json.loads(rec.read_text(encoding="utf-8")) if rec.exists() else None
+        if dump.exists() and (have != want or dump_problems(dump, gid)):
+            why = (
+                "no input record"
+                if have is None
+                else (
+                    "made with other inputs"
+                    if have != want
+                    else "; ".join(dump_problems(dump, gid))
+                )
+            )
+            log(f"dump {gid}: not reusable ({why})")
+            supersede(dump)
+            if rec.exists():
+                supersede(rec)
+        if not dump.exists():
+            sg.write_json_atomic(rec, want)
+            tmp = dump.with_name(dump.name + ".tmp")
+            run(
+                [
+                    "training.cli.eval_detector",
+                    "--ckpt",
+                    str(CKPT),
+                    "--game-dir",
+                    str(d),
+                    "--gt-frames-only",
+                    "--also-novis",
+                    "--dump-cands",
+                    str(tmp),
+                    "--no-infield-gate",
+                    "--no-size-gate",
+                    "--span-lo",
+                    "0",
+                    "--span-hi",
+                    "1000000000",
+                    "--max-frames",
+                    "1000000000",
+                ],
+                f"dump_{gid}",
+            )
+            tmp.replace(dump)
+            probs = dump_problems(dump, gid)
+            if probs:
+                fail(f"ABORT {gid}: the new dump is not usable: " + "; ".join(probs))
+        ensure_labels(gid, d, dump)
+    log("DONE props A")
 
 
 def ensure_labels(gid, d, dump) -> None:
@@ -266,42 +361,6 @@ def ensure_labels(gid, d, dump) -> None:
         probs = problems()
         if probs:
             fail(f"ABORT labels {gid}: " + "; ".join(probs))
-
-
-def adopt_legacy_dumps() -> None:
-    """Arm A: its dumps predate input records. Adopt each one explicitly (logged), only if it is
-    newer than the checkpoint; ensure_labels then proves the dump's game from its GT balls."""
-    gs = games()
-    ck = ckpt_sha()
-    for gid, d, _n in gs:
-        dump = OUT / f"cands_{gid}.pkl"
-        rec = OUT / f"props_{gid}.inputs.json"
-        if not dump.exists():
-            fail(f"PRECONDITION FAILED: {dump} missing", 3)
-        if rec.exists():
-            if (
-                json.loads(rec.read_text(encoding="utf-8")).get("checkpoint_sha256")
-                != ck
-            ):
-                fail(f"ABORT {gid}: {rec.name} names another checkpoint")
-        else:
-            if dump.stat().st_mtime <= CKPT.stat().st_mtime:
-                fail(
-                    f"ABORT {gid}: {dump.name} is older than the checkpoint it would be bound to"
-                )
-            sg.write_json_atomic(
-                rec,
-                {
-                    "game_id": gid,
-                    "checkpoint_sha256": ck,
-                    "adopted_legacy_dump": True,
-                    "dump_sha256": sg.dump_sha256(dump),
-                    "adopted": time.strftime("%Y-%m-%d %H:%M:%S"),
-                },
-            )
-            log(f"ADOPT legacy dump {dump.name} (checkpoint {ck[:12]})")
-        ensure_labels(gid, d, dump)
-    log("DONE adopt")
 
 
 def a_complete() -> Path:
@@ -354,7 +413,7 @@ def verify_a_problems() -> list[str]:
 
 
 def _rebuild_a() -> None:
-    adopt_legacy_dumps()
+    props_a()
     run_id = f"{time.strftime('%Y%m%d_%H%M%S')}_{os.getpid()}"
     run_dir = OUT / "runs" / run_id
     run_dir.mkdir(parents=True, exist_ok=False)
@@ -517,9 +576,7 @@ if __name__ == "__main__":
     a = ap.parse_args()
     set_arm(a.arm)
     if a.mode == "props":
-        if a.arm != "B":
-            ap.error("props is arm B's (arm A's candidates already exist: use rebuild)")
-        props()
+        props() if a.arm == "B" else props_a()
     elif a.mode == "verify":
         if a.arm != "A":
             ap.error("verify here is arm A's (arm B: b_arm.py verify)")

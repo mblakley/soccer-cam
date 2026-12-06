@@ -489,8 +489,6 @@ def main() -> None:
         import pickle
 
         dump = {
-            # the dump names its game, so a label file built on it can be checked against it
-            "game_id": gj.get("game_id"),
             "polygon": poly,
             "ef": ef,
             "gaps": gaps,
@@ -504,6 +502,10 @@ def main() -> None:
             else balls,
             "far_size_px": args.far_size_px,
             "stride": args.stride,
+            # the truth above went through this exclusion list; consumers check it
+            # (dd.dump_truth)
+            "game_id": gj["game_id"],
+            "excluded_targets": excl.summary(),
         }
         if stab is not None:
             dump["stabilize"] = True

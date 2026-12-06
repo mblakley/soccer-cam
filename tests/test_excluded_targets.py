@@ -6,6 +6,7 @@ list is unusable, a listed row is missing (data drift) or an entry matches more 
 
 import hashlib
 import json
+from pathlib import Path
 
 import pytest
 
@@ -26,7 +27,7 @@ def _write_list(path, entries, match_px=1.0):
 
 def _ball_entry(f=10, x=100.0, y=200.0):
     return {"game_id": GAME, "set": SET, "seg": SEG, "f": f, "a": "ball", "src": "human",
-            "x": x, "y": y}  # fmt: skip
+            "x": x, "y": y, "ts": f"2026-07-0{1 + f % 9}T10:00:{f % 60:02d}+00:00"}  # fmt: skip
 
 
 def _row(f=10, x=100.0, y=200.0, a="ball", set_=SET):
@@ -318,7 +319,19 @@ def test_selector_builder_records_the_exclusion(tmp_path, monkeypatch):
     dump = tmp_path / "d.pkl"
     import pickle
 
-    dump.write_bytes(pickle.dumps({"ef": [], "cands": {}, "polygon": poly}))
+    # an old dump: its GT still holds the listed point (the identity check sets it aside), and
+    # the person's other label is on its grid (human-only needs exact coverage)
+    dump.write_bytes(
+        pickle.dumps(
+            {
+                "game_id": GAME,
+                "balls": {10: (100.0, 200.0), 20: (40.0, 20.0)},
+                "ef": [20],
+                "cands": {20: []},
+                "polygon": poly,
+            }
+        )
+    )
     out = tmp_path / "sel.json"
     monkeypatch.setattr(
         "sys.argv",
@@ -411,7 +424,17 @@ def test_a_linked_label_on_a_listed_frame_is_dropped(tmp_path):
     cfg = _cfg(tmp_path, [_row(f=10), _row(f=11, a="not_visible")])
     (tmp_path / "dets.jsonl").write_text(
         "".join(
-            json.dumps({"seg": SEG, "f": f, "x": 50.0 + f, "y": 60.0, "conf": 0.9})
+            json.dumps(
+                {
+                    "seg": SEG,
+                    "f": f,
+                    "x": 50.0 + f,
+                    "y": 60.0,
+                    "conf": 1.0,
+                    "src": "human",
+                    "verdict": {"set": SET, "ts": f"T{f}"},
+                }
+            )  # fmt: skip
             + "\n"
             for f in (10, 11, 12)
         )
@@ -505,6 +528,115 @@ def test_a_set_is_identified_from_its_manifest(tmp_path, named):
     assert ex.set_identity(d, m) == ("heat_0527_b", GAME)
 
 
+@pytest.mark.parametrize("grid", [10, 12])  # on the listed frame; 2 frames off it
+def test_selector_never_labels_a_listed_frame_real_snapper(tmp_path, monkeypatch, grid):
+    # Codex/review-gate: a human label 2 frames away snaps onto the listed grid frame (and the
+    # reference track would be interpolated across it); the real snapper runs here
+    import pickle
+
+    import numpy as np
+
+    from training.cli import build_selector_labels as bsl
+
+    monkeypatch.setattr(
+        dd,
+        "EXCLUDED_TARGETS_PATH",
+        _write_list(tmp_path / "excl.json", [_ball_entry(f=10)]),
+    )
+
+    class _Geom:  # pixels as metres: snapping within snap_m = 2 px
+        valid = True
+
+        def image_to_world(self, pts):
+            return np.asarray(pts, float)
+
+    monkeypatch.setattr(
+        "training.world_model.geometry.build_field_geometry", lambda p: _Geom()
+    )
+    gd = tmp_path / "game"
+    gd.mkdir()
+    (gd / "game.json").write_text(
+        json.dumps(
+            {
+                "game_id": GAME,
+                "segments": [{"seg": SEG, "global_offset": 0}],
+                "field_polygon": [[0, 0], [1, 0], [1, 1], [0, 1]],
+            }
+        )
+    )
+    # f10 is listed; f12 (a person's, not listed) sits next to it; f30 is clean. Human-only
+    # labels sit on exactly their own frames (the dump's grid covers them), so the person's
+    # f12 label is the one within GOLD_TOL of the listed frame and must not ship
+    _labels(
+        gd / "ball_labels.jsonl",
+        [_row(f=10), _row(f=12, x=101.0), _row(f=30, x=300.0)],
+    )
+    ef = sorted({grid, 12, 30})
+    cand = {g: [(101.0, 200.0, 0.9, None)] for g in ef} | {
+        30: [(300.0, 200.0, 0.9, None)]
+    }
+    dump = tmp_path / "d.pkl"
+    dump.write_bytes(
+        pickle.dumps(
+            {
+                "game_id": GAME,
+                "balls": {10: (100.0, 200.0), 12: (101.0, 200.0), 30: (300.0, 200.0)},
+                "ef": ef,
+                "cands": cand,
+                "polygon": [[0, 0]],
+            }
+        )
+    )
+    out = tmp_path / "sel.json"
+    argv = ["x", "--dump", str(dump), "--game-dir", str(gd), "--out", str(out)]
+    monkeypatch.setattr("sys.argv", [*argv, "--human-only"])
+    bsl.main()
+    payload = json.loads(out.read_text())
+    assert {ef[int(i)] for i in payload["labels"]} == {30}  # frame 30 only
+    assert payload["params"]["excluded_targets"]["final_labels_dropped_per_game"] == {
+        GAME: 1
+    }
+
+
+def test_a_partial_store_from_another_list_is_not_resumed(tmp_path):
+    from training.data_prep import heatmap_dataset as hd
+
+    out = tmp_path / "store"
+    out.mkdir()
+    (out / "index.partial.json").write_text(
+        json.dumps(
+            {
+                "games": [GAME],
+                "items": [
+                    {
+                        "file": "old.npy",
+                        "split": "train",
+                        "game_id": GAME,
+                        "x": None,
+                        "y": None,
+                    }
+                ],
+            }
+        )
+    )
+    g = {"game_id": GAME, "labels": {10: (1.0, 2.0)}, "polygon": [], "video": "v"}
+    with pytest.raises(SystemExit, match="exclusion list"):
+        hd.build_heatmap_crops([g], out, excluded_targets={"sha256": "a" * 64})
+    # same list, but the finished game's labels changed since the checkpoint
+    (out / "index.partial.json").write_text(
+        json.dumps(
+            {
+                "games": [GAME],
+                "items": [],
+                "excluded_targets_sha256": "a" * 64,
+                "labels_sha256": {GAME: "0" * 64},
+            }
+        )
+    )
+    with pytest.raises(SystemExit, match="other labels"):
+        hd.build_heatmap_crops([g], out, excluded_targets={"sha256": "a" * 64})
+
+
 def test_a_malformed_label_row_hard_fails(tmp_path):
     p = tmp_path / "bl.jsonl"
     p.write_text(json.dumps(_row(f=10)) + "\n" + '{"seg": "x", "f' + "\n")
@@ -557,3 +689,294 @@ def test_the_pinned_index_is_the_one_checked(tmp_path, monkeypatch):
     dd.require_store_exclusions(resolve_index(store, None)[0], "current")
     with pytest.raises(dd.ExcludedTargetError, match="no exclusion record"):
         dd.require_store_exclusions(resolve_index(store, 1)[0], "v1")
+
+
+# --- Codex NO-GO findings (review gate, 2026-12-05) --------------------------------------------
+
+
+def test_a_record_without_per_game_counts_is_refused(tmp_path, monkeypatch):
+    ok = _applied_now(tmp_path, monkeypatch)
+    with pytest.raises(dd.ExcludedTargetError, match="per-game"):
+        dd.require_exclusion_record(
+            {k: v for k, v in ok.items() if k != "per_game"}, "s"
+        )
+
+
+def test_clip_eval_truth_goes_through_the_list(tmp_path, monkeypatch):
+    from training.world_model import clip_eval
+
+    monkeypatch.setattr(
+        dd,
+        "EXCLUDED_TARGETS_PATH",
+        _write_list(tmp_path / "excl.json", [_ball_entry()]),
+    )
+    d, _m = _far_set(tmp_path, "heat_0101_clip", clicks=_CLICKS)
+    assert clip_eval.load_gt(str(d / "labels.json")) == [(8, 400.0, 200.0)]
+    listed, _m = _far_set(tmp_path, SET, clicks=_CLICKS)
+    with pytest.raises(dd.ExcludedTargetError, match="on the exclusion list"):
+        clip_eval.load_gt(str(listed / "labels.json"))
+
+
+def test_bench_scoring_refuses_frames_without_a_record(tmp_path):
+    from training.cli import tile_runtime_bench as trb
+
+    (tmp_path / "meta.json").write_text(json.dumps({"polygon": [], "frames": {}}))
+    with pytest.raises(dd.ExcludedTargetError, match="no exclusion record"):
+        trb.cmd_acc(type("A", (), {"frames": str(tmp_path)})())
+
+
+def test_cached_truth_is_checked(tmp_path, monkeypatch):
+    ok = _applied_now(tmp_path, monkeypatch)
+    balls = {5: (100.2, 200.0), 6: (300.0, 50.0)}
+    with pytest.raises(dd.ExcludedTargetError, match="Rebuild"):
+        dd.dump_truth(
+            {"balls": balls, "excluded_targets": {**ok, "sha256": "0" * 64}}, "d"
+        )
+    assert dd.dump_truth({"balls": balls, "excluded_targets": ok}, "d") == balls
+    # a dump from before records is refused (a guard never warns and continues)
+    with pytest.raises(dd.ExcludedTargetError, match="no exclusion record"):
+        dd.dump_truth({"balls": balls}, "d")
+
+
+def test_a_copied_not_visible_verdict_is_dropped_by_its_time(tmp_path):
+    # real data: Cleveland's listed not_visible (f4770) sits in __seg12 at frame_idx 4768
+    nv = {**_ball_entry(f=11), "a": "not_visible"}
+    nv.pop("x"), nv.pop("y")
+    ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", [nv]))
+    clicks = [
+        {"frame_idx": 9, "action": "not_visible", "submitted_at": nv["ts"]},
+        {
+            "frame_idx": 9,
+            "action": "not_visible",
+            "submitted_at": "2026-07-03T00:00:00+00:00",
+        },
+    ]
+    kept = ex.filter_set_clicks(GAME + "__seg12", GAME, clicks)
+    assert kept == clicks[1:]
+    # an integer ts is a bulk write time, never a verdict's: it matches nothing
+    assert not dd._same_time("2026-07-02T19:06:02.240066+00:00", 1783019162)
+    assert dd._same_time(
+        "2026-07-02T19:06:02.240066+00:00", "2026-07-02T19:06:02.240066Z"
+    )
+
+
+@pytest.mark.parametrize("bad", [float("nan"), 0.0, -1.0])
+def test_a_non_finite_or_non_positive_match_px_is_refused(tmp_path, bad):
+    p = tmp_path / "excl.json"
+    p.write_text(json.dumps({"_meta": {"match_px": bad}, "targets": [_ball_entry()]}))
+    with pytest.raises(dd.ExcludedTargetError):
+        dd.TargetExclusions(p)
+
+
+def test_a_duplicate_segment_name_is_refused():
+    with pytest.raises(SystemExit, match="more than once"):
+        dd.seg_offsets(
+            [{"seg": SEG, "global_offset": 0}, {"seg": SEG, "global_offset": 9}]
+        )
+
+
+def test_one_game_at_a_time_and_a_failed_load_leaves_no_game_open(tmp_path):
+    ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", [_ball_entry()]))
+    ex.start_game({SEG: 0}, GAME)
+    with pytest.raises(dd.ExcludedTargetError, match="one at a time"):
+        ex.start_game({SEG: 0}, GAME)
+    ex._in_game = False
+    bad = tmp_path / "bad.jsonl"
+    bad.write_text("{oops\n")
+    with pytest.raises(dd.ExcludedTargetError, match="line 1"):
+        dd.load_human_labels(bad, {SEG: 0}, exclusions=ex, game_id=GAME)
+    assert ex._in_game is False
+
+
+def test_the_default_list_reloads_when_the_file_changes(tmp_path, monkeypatch):
+    p = _write_list(tmp_path / "excl.json", [_ball_entry()])
+    monkeypatch.setattr(dd, "EXCLUDED_TARGETS_PATH", p)
+    first = dd.default_exclusions().sha256
+    _write_list(p, [_ball_entry(), _ball_entry(f=20)])
+    assert dd.default_exclusions().sha256 != first
+    assert dd.default_exclusions().n_targets == 2
+
+
+# --- a person's verdict behind every linked label (orchestrator, 2026-12-05) -------------------
+
+
+def _linked_game(tmp_path, rows):
+    det = tmp_path / "linked.jsonl"
+    det.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    return {
+        "game_id": GAME,
+        "video": str(tmp_path / "v.mp4"),
+        "segments": [{"seg": SEG, "global_offset": 0}],
+        "polygon": [[0, 0], [1, 0], [1, 1], [0, 1]],
+        "detections": str(det),
+    }
+
+
+_AUTO = {"seg": SEG, "f": 5, "x": 1.0, "y": 2.0, "conf": 0.9, "src": "auto"}
+
+
+def test_direct_labels_refuse_a_link_row_without_a_verdict(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [])
+    )
+    with pytest.raises(dd.ExcludedTargetError, match="no recorded person verdict"):
+        dd.build_reference_label_games([_linked_game(tmp_path, [_AUTO])], direct=True)
+    # "human" with no verdict record is refused too
+    with pytest.raises(dd.ExcludedTargetError, match="no recorded person verdict"):
+        dd.build_reference_label_games(
+            [_linked_game(tmp_path, [{**_AUTO, "src": "human"}])], direct=True
+        )
+    # a reviewed row (link --verdicts) is a target
+    ok = {**_AUTO, "src": "human", "verdict": {"set": SET, "ts": "2026-07-02T10:00Z"}}
+    (g,) = dd.build_reference_label_games(
+        [_linked_game(tmp_path, [ok])], direct=True, report=False
+    )
+    assert g["labels"] == {5: (1.0, 2.0)}
+
+
+def test_a_linked_file_is_not_accepted_as_reference_detections(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [])
+    )
+    with pytest.raises(dd.ExcludedTargetError, match="linked-labels file"):
+        dd.build_reference_label_games([_linked_game(tmp_path, [_AUTO])])
+
+
+def _review_set(root, name, hint, verdicts, game_id=GAME, src="open-model"):
+    gdir = root / "games" / game_id
+    gdir.mkdir(parents=True, exist_ok=True)
+    (gdir / "game.json").write_text(json.dumps({"game_id": game_id}))
+    d = root / name
+    d.mkdir()
+    frames = [
+        {"frame_idx": 10, "seg": SEG, "f": 10, "hint_x": hint[0], "hint_y": hint[1]}
+    ]
+    m = {"set": name, "game_id": game_id, "hint_source": src, "frames": frames}
+    m["clip"] = str(gdir)
+    (d / "manifest.json").write_text(json.dumps(m))
+    (d / "labels.json").write_text(json.dumps(verdicts))
+    return d, m
+
+
+def test_link_records_each_verdict_and_refuses_one_without_a_time(tmp_path):
+    from training.cli import clean_label_proposals as clp
+
+    v = {
+        "frame_idx": 10,
+        "action": "ball",
+        "x": 101.0,
+        "y": 200.0,
+        "submitted_at": "T1",
+    }
+    d, _m = _review_set(tmp_path, "s1", (100.0, 200.0), [v])
+    labels = {10: (100.0, 200.0, 0.8)}
+    out, src, _st = clp.apply_verdicts(labels, [d], {"game_id": GAME}, set())
+    assert out == {10: (101.0, 200.0, 1.0)}
+    assert src == {10: {"set": "s1", "ts": "T1"}}
+    d2, _m = _review_set(tmp_path, "s2", (100.0, 200.0), [{**v, "submitted_at": None}])
+    with pytest.raises(SystemExit, match="no submitted_at"):
+        clp.apply_verdicts(labels, [d2], {"game_id": GAME}, set())
+
+
+def test_a_verdict_carries_only_onto_the_same_hint(tmp_path):
+    from training.cli import clean_label_proposals as clp
+
+    v = [{"frame_idx": 10, "action": "not_visible", "submitted_at": "T1"}]
+    old, m = _review_set(tmp_path, "old", (100.0, 200.0), v)
+    assert clp.carry_verdicts(old, {**m, "set": "new"}) == v
+    # same frame number, different hint: the verdict was about another point
+    fr = m["frames"][0]
+    assert clp.carry_verdicts(old, {**m, "frames": [{**fr, "hint_x": 300.0}]}) == []
+    assert clp.carry_verdicts(old, {**m, "frames": [{**fr, "f": 11}]}) == []
+    assert clp.carry_verdicts(old, {**m, "hint_source": "other"}) == []
+    assert clp.carry_verdicts(old, {**m, "game_id": "flash__x"}) == []
+
+
+# --- code-review findings on the overnight change (2026-12-05) ---------------------------------
+
+
+def test_a_listed_verdict_saved_under_another_frame_is_dropped_by_its_time(tmp_path):
+    # real data: Cleveland __seg12 holds the listed __diverge verdicts (same ts to the
+    # microsecond) under another segment and frame; seg/f matching let them through
+    ex = dd.TargetExclusions(_write_list(tmp_path / "excl.json", [_ball_entry(f=10)]))
+    ts = _ball_entry(f=10)["ts"]
+    copy = {**_row(f=40, x=900.0), "set": GAME + "__seg12", "ts": ts}
+    other = {**_row(f=41, x=500.0), "ts": "2026-07-09T00:00:00+00:00"}
+    lp = _labels(tmp_path / "b.jsonl", [{**_row(f=10), "ts": ts}, copy, other])
+    balls, _nv = dd.load_human_labels(lp, {SEG: 0}, exclusions=ex, game_id=GAME)
+    assert balls == {41: (500.0, 200.0)}
+    assert ex.summary()["time_copies_per_game"] == {GAME: 1}
+    assert 40 in ex.listed_frames({SEG: 0})  # its frame is listed for final-label drops
+
+
+def test_a_review_verdict_copying_a_listed_one_is_withdrawn(tmp_path, monkeypatch):
+    from training.cli import clean_label_proposals as clp
+
+    e = _ball_entry(f=10)
+    monkeypatch.setattr(
+        dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [e])
+    )
+    v = {"frame_idx": 10, "action": "ball", "x": 7.0, "y": 8.0, "submitted_at": e["ts"]}
+    d, _m = _review_set(tmp_path, GAME + "__cleanlink_play", (7.0, 8.0), [v])
+    out, src, st = clp.apply_verdicts(
+        {10: (7.0, 8.0, 0.8)}, [d], {"game_id": GAME}, set()
+    )
+    assert out == {} and src == {} and st["verdict_excluded"] == 1
+
+
+def test_direct_labels_refuse_a_verdict_the_list_names(tmp_path, monkeypatch):
+    e = _ball_entry(f=10)
+    monkeypatch.setattr(
+        dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [e])
+    )
+    row = {**_AUTO, "src": "human", "verdict": {"set": SET, "ts": e["ts"]}}
+    cfg = _linked_game(tmp_path, [row])
+    cfg["human_labels"] = str(
+        _labels(tmp_path / "h.jsonl", [{**_row(f=10), "ts": e["ts"]}])
+    )
+    with pytest.raises(dd.ExcludedTargetError, match="listed verdict"):
+        dd.build_reference_label_games([cfg], direct=True, report=False)
+
+
+def test_link_with_verdicts_drops_a_label_on_a_listed_frame(tmp_path, monkeypatch):
+    # a review set made before the list skipped the listed frame as "human"; with the row now
+    # excluded, re-running link --verdicts must drop that label, not stop as "never reviewed"
+    from types import SimpleNamespace
+
+    from training.cli import clean_label_proposals as clp
+
+    e = _ball_entry(f=10)
+    monkeypatch.setattr(
+        dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "e.json", [e])
+    )
+    v = {"frame_idx": 20, "action": "ball", "x": 5.0, "y": 6.0, "submitted_at": "T20"}
+    sd, m = _review_set(tmp_path, GAME + "__cleanlink_play", (5.0, 6.0), [v])
+    m["frames"][0].update(frame_idx=20, f=20)
+    (sd / "manifest.json").write_text(json.dumps(m))
+    gdir = Path(m["clip"])
+    gj = {
+        "game_id": GAME,
+        "segments": [{"seg": SEG, "global_offset": 0}],
+        "field_polygon": [[0, 0], [1, 0], [1, 1], [0, 1]],
+    }
+    (gdir / "game.json").write_text(json.dumps(gj))
+    _labels(gdir / "ball_labels.jsonl", [{**_row(f=10), "ts": e["ts"]}])
+    linked = {10: (100.0, 200.0, 0.9), 20: (5.0, 6.0, 0.9)}
+    monkeypatch.setattr(
+        "training.world_model.geometry.build_field_geometry",
+        lambda p: SimpleNamespace(valid=True),
+    )
+    monkeypatch.setattr(clp, "_verified_rows", lambda *a: ([], []))
+    monkeypatch.setattr(clp, "link_bursts", lambda *a, **k: (dict(linked), {}))
+    monkeypatch.setattr(clp, "filter_in_play", lambda r, f, rng: (r, f, 0))
+    monkeypatch.setattr(clp, "in_play_ranges", lambda *a: [])
+    out = tmp_path / "linked.jsonl"
+    a = SimpleNamespace(
+        game_dir=str(gdir), props="p", min_k=1, min_backed=1, static_px=1.0,
+        min_moving_frac=0.0, ko_guard_s=0.0, verdicts=[str(sd)], out=str(out),
+    )  # fmt: skip
+    clp.cmd_link(a)
+    rows = [json.loads(ln) for ln in out.read_text().splitlines()]
+    assert [(r["f"], r["src"], r["verdict"]) for r in rows] == [
+        (20, "human", {"set": GAME + "__cleanlink_play", "ts": "T20"})
+    ]

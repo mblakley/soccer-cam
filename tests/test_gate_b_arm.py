@@ -6,7 +6,6 @@ the server (training, tile_policy_sim) are replaced by stubs."""
 
 import importlib.util
 import json
-import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -517,26 +516,60 @@ def sela(tmp_path, monkeypatch):
     return m
 
 
-def _old(path, older_than):
-    st = older_than.stat()
-    os.utime(path, (st.st_atime - 100, st.st_mtime - 100))
+def _dump_bytes(gid, record=True):
+    import pickle
+
+    from training.data_prep import reference_label_dataset as dd
+
+    d = {"game_id": gid, "ef": [0], "cands": {0: []}}
+    if record:
+        d["excluded_targets"] = {**dd.default_exclusions().summary(), "applied": True}
+    return pickle.dumps(d)
 
 
-def test_adopt_refuses_a_dump_older_than_the_checkpoint(sela, monkeypatch):
+def _fake_eval_detector(sela, made, record=True):
+    def run(args, name, env=None, logdir=None):
+        made.append(name)
+        assert args[0] == "training.cli.eval_detector" and "--ckpt" in args
+        gid = name.removeprefix("dump_")
+        Path(args[args.index("--dump-cands") + 1]).write_bytes(_dump_bytes(gid, record))
+
+    return run
+
+
+def test_props_a_never_reuses_a_dump_from_before_the_list(sela, monkeypatch):
+    """Old code adopted A's legacy dumps (no exclusion record); now each is moved aside, never
+    deleted, and made again by A's own producer, bound to A's checkpoint."""
     for g in sela.ALLOWLIST:
-        (sela.OUT / f"cands_{g}.pkl").write_bytes(b"d")
-    _old(sela.OUT / f"cands_{sela.ALLOWLIST[0]}.pkl", sela.CKPT)
+        (sela.OUT / f"cands_{g}.pkl").write_bytes(_dump_bytes(g, record=False))
+    made = []
+    monkeypatch.setattr(sela, "run", _fake_eval_detector(sela, made))
+    monkeypatch.setattr(sela, "ensure_labels", lambda *a: None)
+    sela.props_a()
+    assert made == [f"dump_{g}" for g in sela.ALLOWLIST]
+    assert len(list(sela.OUT.glob("cands_*.pkl.superseded_*"))) == 12
+    for g in sela.ALLOWLIST:
+        rec = json.loads((sela.OUT / f"props_{g}.inputs.json").read_text())
+        assert rec["checkpoint_sha256"] == sela.ckpt_sha() and rec["game_id"] == g
+        assert sela.dump_problems(sela.OUT / f"cands_{g}.pkl", g) == []
+    made.clear()
+    sela.props_a()  # current dumps are kept
+    assert made == []
+
+
+def test_props_a_refuses_a_new_dump_without_a_current_record(sela, monkeypatch):
+    made = []
+    monkeypatch.setattr(sela, "run", _fake_eval_detector(sela, made, record=False))
     monkeypatch.setattr(sela, "ensure_labels", lambda *a: None)
     with pytest.raises(SystemExit):
-        sela.adopt_legacy_dumps()
+        sela.props_a()
 
 
-def test_rebuild_a_adopts_relabels_trains_and_publishes(sela, monkeypatch):
-    for g in sela.ALLOWLIST:
-        (sela.OUT / f"cands_{g}.pkl").write_bytes(b"d")
+def test_rebuild_a_makes_dumps_relabels_trains_and_publishes(sela, monkeypatch):
     old = sela.OUT / "selector_humanonly_A.npz"
     old.write_bytes(b"old selector")
-    labelled, trained = [], []
+    labelled, trained, made = [], [], []
+    monkeypatch.setattr(sela, "run", _fake_eval_detector(sela, made))
     monkeypatch.setattr(
         sela, "ensure_labels", lambda gid, d, dump: labelled.append(gid)
     )
@@ -548,13 +581,7 @@ def test_rebuild_a_adopts_relabels_trains_and_publishes(sela, monkeypatch):
     monkeypatch.setattr(sela, "train", train)
     monkeypatch.setattr(sela, "validate_export", lambda npz, ko: None)
     sela.rebuild_a()
-    assert labelled == list(sela.ALLOWLIST)
-    assert all(
-        json.loads((sela.OUT / f"props_{g}.inputs.json").read_text())[
-            "adopted_legacy_dump"
-        ]
-        for g in sela.ALLOWLIST
-    )
+    assert labelled == list(sela.ALLOWLIST) and len(made) == 12
     (a,) = trained
     assert a.knockouts == ["window"] and a.exclude is None
     assert old.read_bytes() == b"new selector"
@@ -563,7 +590,33 @@ def test_rebuild_a_adopts_relabels_trains_and_publishes(sela, monkeypatch):
     ] == [b"old selector"]
     rec = json.loads((sela.OUT / "selector_humanonly_A.complete.json").read_text())
     assert rec["size_unknown"] and rec["selector_source"] == a.out
-    assert "ADOPT legacy dump" in sela.LOG.read_text()
+
+
+def test_props_b_supersedes_a_dump_from_before_the_list(selb, monkeypatch, tmp_path):
+    """B's dump made before the list is moved aside and re-made from the kept proposals."""
+    monkeypatch.setattr(selb, "games", lambda: [(selb.ALLOWLIST[0], tmp_path, 1)])
+    monkeypatch.setattr(selb, "ckpt_sha", lambda: "ck")
+    g = selb.ALLOWLIST[0]
+    (selb.OUT / f"props_{g}.inputs.json").write_text(
+        json.dumps(
+            {"game_id": g, "checkpoint_sha256": "ck", "tile": 560, "floor": 0.05}
+        )
+    )
+    (selb.OUT / f"props_{g}.jsonl").write_text("{}")
+    (selb.OUT / f"cands_{g}.pkl").write_bytes(_dump_bytes(g, record=False))
+    made = []
+
+    def run(args, name, env=None, logdir=None):
+        made.append(args[0])
+        if args[0] == "training.cli.eval_detector":
+            Path(args[args.index("--dump-cands") + 1]).write_bytes(_dump_bytes(g))
+
+    monkeypatch.setattr(selb, "run", run)
+    monkeypatch.setattr(selb, "ensure_labels", lambda *a: None)
+    selb.props()
+    assert list(selb.OUT.glob("cands_*.pkl.superseded_*"))
+    assert selb.dump_problems(selb.OUT / f"cands_{g}.pkl", g) == []
+    assert "training.cli.eval_detector" in made
 
 
 def test_props_label_check_accepts_valid_labels_and_keeps_them(
