@@ -324,6 +324,14 @@ def build_heatmap_crops(
         ):
             segments = gsegs
         else:
+            if gsegs and all(sg.get("frames") is not None for sg in gsegs):
+                # labels are game.json's game-wide frames: a single file stands in for the
+                # segments only when it holds exactly their frames (round 16, Codex r15 (3))
+                from training.data_prep.segment_decode import (  # noqa: PLC0415
+                    require_whole_recording,
+                )
+
+                require_whole_recording(video_p, gsegs, f"{gid}: {video_p.name}")
             segments = [own_clip_segment(video_p)]
 
         # explicit (0 included) else game.json; never twice for combined_rotated (round 15)

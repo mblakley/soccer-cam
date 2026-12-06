@@ -820,6 +820,13 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     `combined.mp4` labelled clip-local; the reference-label fallback over a trimmed `*-raw.mp4`)
     hit no real set: every trainable set decodes the frames its labeller saw. Results: per-set file in the
     review hand-off (`r16_basis_check.jsonl`, sha256 cc9aff96...97644).
+  - **Those two gaps are refused.** A whole-recording file read as game-wide frames
+    (`combined.mp4`, `combined_rotated.mp4`, `*-raw.mp4`) must hold exactly the segments'
+    declared frames (`require_known_basis` (b), widened from `*-raw.mp4`); the base build's
+    single-file fallback for game-wide labels likewise (`require_whole_recording`). Counted on
+    the server (2026-12-06): all 41 trainable sets on a `combined.mp4` match their segments
+    exactly; `chili_dahua_spans` (pinned) is the only mismatch; no game missing a segment file
+    has any recording, so the fallback is never reached. Neither refusal drops a real set.
 - **Mark's decisions relayed by the Orchestrator (2026-12-06):**
   - Human negatives: "(a) Label 2 prior frames": the labelling tool also asks about frames
     f-1 and f-2 when a frame is marked not-visible, so negatives meet the all-3-frames rule.

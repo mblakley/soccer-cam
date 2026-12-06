@@ -3526,6 +3526,10 @@ def test_a_build_parses_only_the_bytes_it_hashed(tmp_path, monkeypatch):
     monkeypatch.setattr(
         tv, "_set_polygon", lambda name, read=None: [[0, 0], [9, 0], [9, 9]]
     )
+    # the stub combined.mp4 stands for a whole recording (round 16 counts its frames)
+    from training.data_prep import segment_decode as sdm
+
+    monkeypatch.setattr(sdm, "recording_frame_count", lambda p, what="": 5)
     blobs = sv.ReadOnce()
     before = tv.far_label_inputs_by_set([d], blobs=blobs)
     blobs.seal()
@@ -4751,5 +4755,20 @@ def test_a_clip_whose_frame_basis_its_name_cannot_settle_is_refused(
     )  # verified game-wide, pinned
     _solid_clip(raw, 50, n=6)  # a whole raw recording passes
     sd.require_known_basis("y", raw, {}, rb)
+    # round 16 (Codex r15 (2)): a start-trimmed combined.mp4 read as game-wide is refused too
+    comb = tmp_path / "combined.mp4"
+    _solid_clip(comb, 50, n=5)
+    cb = sd.FrameBasis(comb, segs)
+    assert cb.kind == "game"
+    with pytest.raises(SystemExit, match="holds 5 frames"):
+        sd.require_known_basis("z", comb, {}, cb)
+    _solid_clip(comb, 50, n=6)
+    sd.require_known_basis("z", comb, {}, cb)
+    # (Codex r15 (3)): the base build's single-file fallback for game-wide labels likewise
+    _solid_clip(raw, 50, n=4)
+    with pytest.raises(SystemExit, match="holds 4 frames"):
+        sd.require_whole_recording(raw, segs, "g: g-raw.mp4")
+    hsrc = Path("training/data_prep/heatmap_dataset.py").read_text(encoding="utf-8")
+    assert "require_whole_recording(video_p, gsegs" in hsrc
     for f in ("training/train_v4_heatmap.py", "training/cli/build_human_crops.py"):
         assert "require_known_basis(" in Path(f).read_text(encoding="utf-8"), f
