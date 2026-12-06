@@ -45,7 +45,7 @@ lapse. On this side (updated 2026-12-06):
 - **Fence and takeovers (2026-12-06):** every request on an upload session (each chunk, the
   status query, a resend) waits for TTT to take a report from the claim, and the stop is checked
   again after the report; the transport never re-sends beneath the fence (token refreshed first, a
-  401 is unknown). Chunk size is fixed per session; a live 308 is waited out or, claiming the whole
+  401 is unknown, httplib2's reconnect retry and redirects off). Chunk size is fixed per session; a live 308 is waited out or, claiming the whole
   file, probed later. Each render request has its own tag; a request keeps the sources it was
   first cut from, and a resume cut from other sources asks the earlier cut's session and searches
   its tag first. Receipts never drop an upload TTT didn't take. Upload reports carry the channel:

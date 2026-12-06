@@ -1,4 +1,5 @@
 import configparser
+import copy
 import json
 import logging
 import os
@@ -10,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import google.oauth2.credentials
+import httplib2
 from google.auth.transport.requests import Request
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
@@ -200,20 +202,54 @@ class _SessionNotingHttp:
 TOKEN_REFRESH_MARGIN = timedelta(minutes=5)
 
 
+class _OneTryHttp(httplib2.Http):
+    """httplib2 for an upload session: a PUT is sent once. httplib2 sends a request again on
+    its own after a failed or malformed answer (its reconnect retry), which on an upload
+    session would be a second PUT beneath the fence; here that failure raises instead, and the
+    session is probed later, through the fence. Other methods are unchanged."""
+
+    def _conn_request(self, conn, request_uri, method, body, headers):
+        if method != "PUT":
+            return super()._conn_request(conn, request_uri, method, body, headers)
+        try:
+            if conn.sock is None:
+                conn.connect()
+            conn.request(method, request_uri, body, headers)
+            raw = conn.getresponse()
+            content = raw.read()
+        except Exception:
+            conn.close()
+            raise
+        response = httplib2.Response(raw)
+        return response, httplib2._decompressContent(response, content)
+
+
+def _one_try(http):
+    """``http`` (an httplib2.Http) as a ``_OneTryHttp`` that follows no redirect (a redirect
+    would send the body again too); its connections and settings are shared."""
+    if not isinstance(http, httplib2.Http) or isinstance(http, _OneTryHttp):
+        return http
+    one = copy.copy(http)
+    one.__class__ = _OneTryHttp
+    one.follow_redirects = False
+    return one
+
+
 def _without_auth_replay(http):
-    """The upload session's transport. google-auth's AuthorizedHttp answers a 401 by refreshing
-    the token and sending the same request again, below the fence that every request must pass;
-    here a 401 is an error instead (the session is probed again later), and the token is
-    refreshed before each request (``_refresh_if_expiring``)."""
+    """The upload session's transport: nothing below the fence sends a request again.
+    google-auth's AuthorizedHttp answers a 401 by refreshing the token and sending the same
+    request again; here a 401 is an error instead (the session is probed again later), and the
+    token is refreshed before each request (``_refresh_if_expiring``). httplib2's own reconnect
+    retry and redirects are off for the session's PUTs (``_OneTryHttp``)."""
     try:
         import google_auth_httplib2
     except ImportError:  # pragma: no cover - the client always ships with it
-        return http
+        return _one_try(http)
     if isinstance(http, google_auth_httplib2.AuthorizedHttp):
         return google_auth_httplib2.AuthorizedHttp(
-            http.credentials, http=http.http, max_refresh_attempts=0
+            http.credentials, http=_one_try(http.http), max_refresh_attempts=0
         )
-    return http
+    return _one_try(http)
 
 
 def _refresh_if_expiring(http) -> None:

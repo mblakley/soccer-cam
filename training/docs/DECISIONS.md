@@ -3734,9 +3734,12 @@ automatically).
 uploads scan stops at its floor (a day before the reel was created: no upload of it, by any
 install, is older) or at the playlist's end; a scan that fails on the way (an error, quota) is
 "unknown" and nothing is uploaded until a later try. Earlier it stopped at a small page cap and took
-a miss for "absent". One search reads at most 1,000 pages across its scans (50,000 uploads, 2,000
-quota units, a fifth of the default daily quota), so it always finishes within a day's quota; a
-channel with more uploads than that since the reel was made is searched only that far. A processing check that got no answer at all is "unknown"
+a miss for "absent". One search reads at most 1,000 pages across its scans (2,000 quota units, a
+fifth of the default daily quota), so it always finishes within a day's quota. Each scan starts
+again from the newest upload and gets an equal share: a single scan reads up to 50,000 uploads, a
+patient search (four scans) up to 12,500 each. An earlier upload deeper than that is not found:
+the search logs a warning and uploads (an accepted window, below). A processing check that got no
+answer at all is "unknown"
 for a reel, never "present" (which could publish a video YouTube rejected); a game keeps it as
 uploaded, as before, since re-uploading a whole game is the worse mistake. An upload interrupted
 once its session is open is "unknown" too and its session is probed later: the bytes may have
@@ -3763,7 +3766,9 @@ is checked again once the report is accepted, so a refusal, ten minutes without 
 a cancelled run seen while the report was out still stops the request. The session's transport
 never re-sends a request on its own: the OAuth token is refreshed before the fence when it is near
 expiry, and a 401 is an unknown outcome (the session is probed later) instead of google-auth's
-refresh-and-resend, which would go out beneath the fence. A live `308` that asks to wait is waited
+refresh-and-resend, which would go out beneath the fence. httplib2's own reconnect retry (it sends
+a request again after a failed or malformed answer) and its redirects are off for the session's
+PUTs: such a failure is an unknown outcome too. A live `308` that asks to wait is waited
 out (over 30 s, the upload stops and resumes no sooner), and one claiming the whole file is
 unknown, not continued. A cancelled run waits up to five minutes for its upload thread, and no run
 uploads the reel while that thread is alive. The render id also names the video a re-render replaces, so each
@@ -3796,7 +3801,9 @@ can't be ruled out, only narrowed to these windows, each documented and none sil
    scans over about two minutes (the takeover searches, then uploads).
 3. A takeover on another channel: it can't search the first channel, so it uploads; TTT records
    both channels and tells the reel's owner (nothing is deleted).
-4. A channel with more than 50,000 uploads since the reel was made: the search stops there.
+4. An earlier upload deeper in the channel's uploads playlist than the search reads: 12,500
+   uploads for a patient search (four scans), 50,000 for a single scan. Past that the search
+   logs a warning and uploads. Accepted: it keeps every search within a day's quota.
 
 **Rejected.** Failing on the first lapse (a sleeping laptop is common; it resumes when it wakes);
 a server-side timer (no cron: TTT lapses a reel the next time anyone reads it); deleting a

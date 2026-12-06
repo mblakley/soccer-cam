@@ -1023,3 +1023,48 @@ def test_an_upload_tagged_for_another_cut_of_the_request_is_used(cut):
     )
     assert _upload(up, cut, marker=MARK, other_markers=(other,)) == "YTOTHER0001"
     assert "POST" not in _methods(log)
+
+
+def test_httplib2_never_sends_a_session_put_twice():
+    """httplib2's reconnect retry sends a request again after a malformed answer: on the upload
+    session that would be a PUT with no fence before it. The session's transport sends it once
+    and raises; the session is probed later, through the fence."""
+    import http.client
+
+    import google_auth_httplib2
+    import httplib2
+    from google.oauth2.credentials import Credentials
+
+    from video_grouper.utils.youtube_upload import _OneTryHttp, _without_auth_replay
+
+    class _Conn:
+        sock = object()
+        sent = 0
+
+        def connect(self):
+            pass
+
+        def close(self):
+            pass
+
+        def request(self, *_a, **_kw):
+            _Conn.sent += 1
+
+        def getresponse(self):
+            raise http.client.BadStatusLine("garbled")
+
+    authed = google_auth_httplib2.AuthorizedHttp(
+        Credentials(token="t"), http=httplib2.Http()
+    )
+    session = _without_auth_replay(authed)
+    assert isinstance(session.http, _OneTryHttp)
+    assert session.http.follow_redirects is False
+    with pytest.raises(http.client.BadStatusLine):
+        session.http._conn_request(_Conn(), "/upload", "PUT", b"x", {})
+    assert _Conn.sent == 1
+
+    # What it guards against: httplib2 itself sends the PUT again.
+    _Conn.sent = 0
+    with pytest.raises(http.client.BadStatusLine):
+        httplib2.Http()._conn_request(_Conn(), "/upload", "PUT", b"x", {})
+    assert _Conn.sent == 2
