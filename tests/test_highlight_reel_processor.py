@@ -2578,3 +2578,29 @@ async def test_upload_reports_name_the_channel_for_ttt_to_record(
     await _drain(processor, _resume_reel())
     details = [c for c in work.called("progress") if "UC-this-install" in str(c)]
     assert details, work.called("progress")
+
+
+@pytest.mark.asyncio
+async def test_no_run_uploads_while_an_earlier_runs_upload_thread_is_still_stopping(
+    tmp_path, stub_trim_video, stub_combine_videos
+):
+    """A cancelled run waits a while for its upload thread; on a very slow line that thread may
+    outlive the wait (it stops at its next check). Until it has, another run of the reel sends
+    nothing on the session: it is tried again later."""
+    from video_grouper.utils.youtube_upload import UploadSessionUnknownError
+
+    _stage_recording(tmp_path, "game-A")
+    work = _work({"reel-r": [_make_clip(0, "game-A")]})
+    processor = _make_processor(tmp_path, work=work)
+    processor._uploading.add("reel-r")  # the earlier run's thread
+    await _drain(processor, _resume_reel())
+    processor.youtube_uploader.upload_video.assert_not_called()
+    assert work.called("fail") == [] and work.called("complete") == []
+    assert "reel-r" in processor._not_before
+    assert UploadSessionUnknownError
+
+    processor._uploading.discard("reel-r")
+    processor._not_before.pop("reel-r")
+    await _drain(processor, _resume_reel())
+    processor.youtube_uploader.upload_video.assert_called_once()
+    assert processor._uploading == set()  # the thread's own entry is gone when it ends

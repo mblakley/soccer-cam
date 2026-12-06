@@ -667,3 +667,34 @@ def test_retry_after_as_an_http_date():
 
     when = format_datetime(datetime.now(UTC) + timedelta(seconds=90), usegmt=True)
     assert 80 <= _retry_after({"retry-after": when}) <= 91
+
+
+def test_a_chunk_sent_again_after_youtube_kept_none_of_it_is_fenced_again(cut):
+    """The first chunk was answered 308 with nothing received: googleapiclient sends it again,
+    and that request waits for a fresh accepted report too."""
+    log: list = []
+    fenced: list[int] = []
+    up = _uploader(
+        [
+            ({"status": "200", "location": SESSION}, b""),
+            ({"status": "308"}, b""),
+            ({"status": "200"}, b'{"id": "YTAGAIN0001"}'),
+        ],
+        log,
+    )
+    assert (
+        _upload(up, cut, on_session=lambda _u: None, before_chunk=fenced.append)
+        == "YTAGAIN0001"
+    )
+    assert _methods(log) == ["POST", "PUT", "PUT"]
+    assert fenced == [0, 0]
+
+
+def test_the_quota_reset_across_the_end_of_daylight_saving():
+    from datetime import UTC, datetime
+
+    from video_grouper.utils.youtube_upload import seconds_to_quota_reset
+
+    # 2026-11-01 01:30 PDT; midnight is 00:00 PST on 2026-11-02, 23.5 hours later.
+    now = datetime(2026, 11, 1, 8, 30, tzinfo=UTC)
+    assert seconds_to_quota_reset(now) == 23.5 * 3600 + 60

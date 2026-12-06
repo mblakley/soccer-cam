@@ -604,6 +604,11 @@ class HighlightReelProcessor(QueueProcessor):
         self._not_before: dict[str, float] = {}
         # reel id -> unknown outcomes in a row (for the back-off).
         self._unknown_streak: dict[str, int] = {}
+        # Reels whose upload thread is still running (a cancelled run waits CANCEL_WAIT_SECONDS
+        # for it; past that it stops at its next check, after the chunk in flight). A run of
+        # such a reel uploads nothing until the thread is gone: two threads never send on one
+        # session.
+        self._uploading: set[str] = set()
 
     def unsettled_reels(self) -> set[str]:
         return set(self._unsettled)
@@ -1277,6 +1282,12 @@ class HighlightReelProcessor(QueueProcessor):
 
             def _upload_and_note() -> str | None:
                 try:
+                    return _upload_and_note_once()
+                finally:
+                    self._uploading.discard(reel_id)
+
+            def _upload_and_note_once() -> str | None:
+                try:
                     video_id = uploader.upload_video(
                         cut,
                         title,
@@ -1315,13 +1326,22 @@ class HighlightReelProcessor(QueueProcessor):
                     note_render_receipt(storage_path, reel_id, receipt)
                 return video_id
 
+            if reel_id in self._uploading:
+                raise UploadSessionUnknownError(
+                    f"reel {reel_id}: an earlier run's upload is still stopping",
+                    retry_after=self.CHUNK_SECONDS,
+                )
+            self._uploading.add(reel_id)
             heartbeat = asyncio.create_task(self._heartbeat(work_item, beat))
             upload = asyncio.ensure_future(asyncio.to_thread(_upload_and_note))
             try:
                 youtube_video_id = await asyncio.shield(upload)
             except asyncio.CancelledError:
                 # The run is going away, but the thread would keep sending: stop it at its next
-                # check and wait for it, so nothing is uploaded once the run is gone.
+                # check and wait for it, so nothing is uploaded once the run is gone. Past
+                # CANCEL_WAIT_SECONDS (a chunk in flight on a very slow line) the thread still
+                # stops at its next check, sending nothing more; until then no other run of the
+                # reel uploads (``_uploading``).
                 stop.set()
                 await asyncio.wait({upload}, timeout=self.CANCEL_WAIT_SECONDS)
                 if upload.done() and not upload.cancelled():

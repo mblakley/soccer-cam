@@ -116,40 +116,45 @@ def seconds_to_quota_reset(now: datetime | None = None) -> float:
     midnight = (pacific + timedelta(days=1)).replace(
         hour=0, minute=0, second=0, microsecond=0
     )
-    return (midnight - pacific).total_seconds() + 60
+    # In UTC: within one zone Python subtracts wall-clock times, an hour off across a DST change.
+    return (midnight.astimezone(UTC) - pacific.astimezone(UTC)).total_seconds() + 60
 
 
 class _SessionNotingHttp:
-    """Wraps the request's http so the resumable session's URI is handed to ``on_session``
-    the moment YouTube opens it, before the first byte of video is sent. googleapiclient
-    opens the session and sends the first chunk in one ``next_chunk`` call, and a reel fits
-    in one chunk, so without this the URI is only known once YouTube already has the video.
-    An ``on_session`` that raises stops the upload before anything is sent."""
+    """Wraps the request's http for an upload.
+
+    ``on_session``: the resumable session's URI is handed to it the moment YouTube opens it,
+    before the first byte of video is sent. googleapiclient opens the session and sends the
+    first chunk in one ``next_chunk`` call, and a reel fits in one chunk, so without this the
+    URI is only known once YouTube already has the video. One that raises stops the upload
+    before anything is sent.
+
+    ``before_put``: called right before EVERY request on the session (each chunk, a chunk sent
+    again after YouTube kept none of it, a status query googleapiclient makes after an error),
+    for a new session or a resumed one. It may raise (UploadAbortedError) and that request
+    isn't sent. Below this wrapper only httplib2's own immediate reconnect can resend a request,
+    within the same call."""
 
     def __init__(
         self,
         http,
-        on_session: Callable[[str], None],
+        on_session: Callable[[str], None] | None,
         before_put: Callable[[], None] | None = None,
     ):
         self._http = http
         self._on_session = on_session
         self._before_put = before_put
         self._noted = False
-        self._put_fenced = False
 
     def request(self, uri, method="GET", body=None, headers=None, **kwargs):
-        if method == "PUT" and self._before_put is not None and not self._put_fenced:
-            # The fence right before the first video bytes go out (the first chunk follows the
-            # session's POST within one call; later chunks are fenced by the upload loop): it
-            # may raise UploadAbortedError and nothing is sent.
-            self._put_fenced = True
+        if method == "PUT" and self._before_put is not None:
             self._before_put()
         resp, content = self._http.request(
             uri, method=method, body=body, headers=headers, **kwargs
         )
         if (
-            not self._noted
+            self._on_session is not None
+            and not self._noted
             and method == "POST"
             and getattr(resp, "status", None) == 200
             and "location" in resp
@@ -1355,16 +1360,24 @@ class YouTubeUploader:
                         adopted,
                     )
                     response = {"id": adopted}
+            new_session = not getattr(request, "resumable_uri", None)
+
+            def _fence_put() -> None:
+                if before_chunk is not None:
+                    sent = getattr(request, "resumable_progress", 0) or 0
+                    before_chunk(int(sent * 100 / max(file_size, 1)))
+
             chunk_http = (
                 _SessionNotingHttp(
                     http,
-                    on_session,
-                    (lambda: before_chunk(0)) if before_chunk is not None else None,
+                    on_session if new_session else None,
+                    _fence_put if before_chunk is not None else None,
                 )
-                if on_session is not None
-                and http is not None
+                if http is not None
                 and response is None
-                and not getattr(request, "resumable_uri", None)
+                and (
+                    before_chunk is not None or (on_session is not None and new_session)
+                )
                 else None
             )
 
@@ -1377,9 +1390,10 @@ class YouTubeUploader:
             try:
                 while response is None:
                     sent_before = getattr(request, "resumable_progress", 0) or 0
-                    # Before every chunk: a new session's first one is fenced inside the call,
-                    # between the session's POST and the first PUT.
-                    if before_chunk is not None and (chunk_http is None or sent_before):
+                    # Every request that sends video is fenced inside the wrapper, right before
+                    # it goes out (a new session's first chunk follows its POST in one call).
+                    # Without a wrapper (no http to wrap), before each chunk here.
+                    if before_chunk is not None and chunk_http is None:
                         before_chunk(int(sent_before * 100 / max(file_size, 1)))
                     chunk_started = time.monotonic()
                     status, response = (
