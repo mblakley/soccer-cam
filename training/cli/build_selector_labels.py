@@ -248,6 +248,9 @@ def main() -> None:
         if (gd / "ball_labels.jsonl").exists()
         else ({}, set())
     )
+    dd.assert_no_excluded_targets(
+        gj["game_id"], offs, hb, where="build_selector_labels"
+    )
     if args.human_only:
         reference_model: dict[int, tuple[float, float]] = {}
     else:

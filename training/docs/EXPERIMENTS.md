@@ -4,6 +4,154 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-PROV-1: B's training data against the clean-provenance rule, checked on the server data (2026-12-05)
+
+**Rule (DECISIONS 2026-12-05):** no model is trained on another model's outputs; a fast model is
+trained on human labels only (hints from a model are allowed only when a person confirms them).
+
+**Method.** Read-only on the server. Copies were made to `G:\pipeline_work\test\prov_audit\` and
+analysed inline; the gate, its queue, labels and checkpoints were not touched. What was copied:
+- the 34 `*__cleanlink_play` / `*__cleanlink_nearmid` review sets (manifests + verdicts);
+- `cleanlab/dets_link_k1b6s15m0.7g15_reviewed`;
+- the stage-3 proposal files (`cleanlab/out/multi`, 18 games);
+- the `tiles_link` COCO files;
+- every game's `game.json` + `ball_labels.jsonl`;
+- the 42 surviving review sets behind the human labels;
+- the chain scripts and logs, and B_conv's `training_config.json`.
+
+The checked identities match STATUS:
+- directory sha256 (sorted name + bytes) 35bdfe3852c42314;
+- train b7c9daebcdd4293c;
+- valid f5344f5568b4c2c8.
+
+**1. The 512 linked labels: each one is a person's verdict. 0 exceptions.**
+- 561 queued frames over 17 games (386 play + 175 near/mid, matching LABELING_LOG).
+- Every frame has exactly one verdict row with `source: human` and a timestamp (13:25-17:06 UTC
+  12-04). No frame was reviewed in two sets, no verdict exists for an unqueued frame, and no queued
+  frame lacks a verdict.
+- 5 sets queued 0 frames (Kenmore both; their files are empty). The val game
+  (Cleveland Force) has no sets and an empty file.
+- In the far-label UI a verdict is written only on a key or a click (C = hint correct, a click =
+  ball here, N / O / B = not visible / out of play / obscured). Next, previous and skip write
+  nothing, and nothing is timed. Committed history of `far-label.html` has no bulk accept.
+- `apply_verdicts` (the same code from dcc0f040 to HEAD) refuses a run in which any linked label
+  was never reviewed.
+
+| outcome | play | near/mid | total | in the 512 |
+|---|---|---|---|---|
+| accept (exact hint) | 2 | 0 | 2 | 2 |
+| ball clicked, ≤5 px from hint | 219 | 94 | 313 | 313 |
+| ball clicked, 5-30 px | 1 | 22 | 23 | 23 |
+| ball moved, >30 px | 126 | 48 | 174 | 174 |
+| reject (not visible 20, obscured 22, out of play 7) | 38 | 11 | 49 | 0 |
+
+- Every one of the 512 rows is `src: human` and sits at its verdict's x/y (within 0.05 px).
+- No row lies on a rejected frame, and every ball verdict produced a row.
+- Orphans: 0. Clicks at ≤5 px are effectively confirms; the label is the click, not the hint.
+
+**2. Hint lineage of the 512: public pretrained open detectors only. Nothing from the reference
+tool, nothing from a model we trained.**
+- All 18 stage-3 proposal runs (`chain1b.ps1`, `chain1.log` lines 82-116) are
+  `propose --labeler rfdetr --verify-with owlv2 gdino`, with no `--weights`. So:
+  - RF-DETR Base, COCO-pretrained, "sports ball" class. The library's own `rf-detr-base.pth`
+    passed its MD5 check (log); sha256 D8F70210E425A4A4.
+  - OWLv2 `google/owlv2-base-patch16-ensemble`, HF revision cfd3195b.
+  - Grounding DINO `IDEA-Research/grounding-dino-tiny`, revision a2bb814d.
+  - All three are Apache-2.0 for code and weights.
+- All 561 manifest hints appear verbatim (±0.05 px) in those proposal files: verifier agreement
+  k=3 for 370, k=2 for 110, k=1 for 81.
+- The burst linker uses `rerank`, a hand-written tracker with no learned weights.
+
+**3. B's tiles, annotation by annotation.** Each annotation's ball centre (tile origin + box
+centre, from the file name) was matched against the label sources.
+
+| split | images | annotations | human GT | linked (move / accept) | unmatched |
+|---|---|---|---|---|---|
+| train | 5,170 | 2,585 | 2,073 | 510 / 2 | 0 |
+| valid (= test) | 832 | 416 | 416 | 0 | 0 |
+
+- **Rejected hints:** none appears. No annotation lies on a rejected frame or on a human
+  no-ball frame.
+- **Moved hints:** each lies at the reviewed point, never at the hint. One frame (Upper 90
+  41355) has its click 0.1-0.4 px from the hint, so both points pass the tolerance.
+- **Non-human rows:** the `ball_labels.jsonl` files hold 549 across all 78 games (465 in B's
+  17 games, all the reference tool's seeded rows that no one judged; the review sets' verdict
+  files hold the same 465 under that source). None is a target: every human-GT annotation
+  matches a `src: human` row within 0.2 px.
+- **Gate games:**
+  - `heat__2026.05.31_vs_Spencerport_gold_2_away`, `heat__2026.07.12_vs_Niagara_Falls_Soccer_Club_away`
+    and `heat__2026.07.06_vs_Chili_Vortex_away` appear in no train, valid or test image (negatives
+    included).
+  - Train covers 16 games and valid 1 (Cleveland Force).
+  - `heat__2026.05.27_vs_Chili_Vortex_away` is a different, May game.
+- **Checkpoint:**
+  - B_conv's `training_config.json`: `dataset_dir` cleanlab\tiles_link, `pretrain_weights`
+    the library's public `rf-detr-small.pth` (sha256 D81979A9213A2109), `resume` null.
+  - The tile files (12-04 13:44) predate B's training (12-05).
+  - B_conv = B_final `checkpoint_best_ema.pth` (DD4B2C01F09D0CB9); B.onnx 0207B0C170C69EFB.
+
+**Exception: the 2,489 human-GT targets were judged on hints from models (2,073 train + 416 val).**
+Every one is a person's verdict. But the June-July review queues they came from were seeded from
+the reference tool's detections and from `hm_reolink_hn2`, our earlier heatmap model. That model
+was itself trained on the reference tool's outputs. Tracing each target to its set's verdict row,
+by coordinates, within 0.6 px:
+
+| hint shown on the frame | exact accept | ≤5 px | 5-30 px | >30 px | total |
+|---|---|---|---|---|---|
+| reference tool's detection (manifest's seeded flag) | 281 | 543 | 157 | 494 | 1,475 |
+| set built with `hm_reolink_hn2` candidates (no seeded flag) | 0 | 55 | 6 | 359 | 420 |
+| other / unrecorded (gap frames, frame-centre placeholder) | 7 | 1 | 32 | 500 | 540 |
+| verdict found, frame ambiguous (repeated point) or not in manifest | | | | | 32 |
+| set no longer on the server (`Cleveland __diverge` 12, `Fairport 05.30 __diverge` 7, `Irondequoit __disagree` 2, `Pittsford 18.28 __disagree` 1) | | | | | 22 |
+
+- Of the 2,467 that have a review record, 2,435 matched a `source: human` verdict with a timestamp
+  (2026-06-16 to 07-12); the other 32 are the ambiguous / not-in-manifest row above.
+- 873 of those sets' verdicts predate 2026-07-02, when the deployed far-label UI was first
+  committed (#99). The UI code those verdicts were made with cannot be read from git.
+- **Reading under the rule's text:** every target is a person's decision, and a model's hint is
+  allowed when a person confirms it. So by the letter, B complies.
+- **But** the hint lineage of the human GT does reach the reference tool and a model we trained.
+  The "public open detectors only" statement holds for the 512 linked labels, not for the 2,489
+  human-GT targets. The 22 targets whose review sets are gone trace to a person only through their
+  own `src: human` row, not through a verdict record.
+
+**Evidence (copies in `G:\pipeline_work\test\prov_audit\`; zips `prov_audit.zip` sha256
+1415df90690f9553e39a62d081206d79cff685f66c447602277664c2b90014f8 and `prov_audit_hset.zip`
+ac164f269b8abbd3c7ab7a9bcc3dcea8405bebb471be19a3df05ea9436984692):**
+
+| sha256 | file |
+|---|---|
+| b7c9daebcdd4293c8db0f21b6f4943e1b2fe3423521e2cfbe095dd5b88838d31 | tiles_link/train/_annotations.coco.json |
+| f5344f5568b4c2c85fba89c7b755e68568369c471e2d1ee2a2767f63a3ee06f4 | tiles_link/valid (and test)/_annotations.coco.json |
+| 35bdfe3852c423142fca9ed60ffa00b96a1d377a38d5eba8a46d8814830108ce | dets_link_k1b6s15m0.7g15_reviewed (dir: sorted name + bytes) |
+| e8ce5da07daf6302e49ffd72943f6b17c41f5caa9048d73bd9c601ffa56c88f0 | the 34 cleanlink review sets (dir hash, 79 JSON files) |
+| 23f6a55ba1cff0a6c8852dc4802760c2d7ca4af789a21276acb12e86fd2bc8b3 | out/multi proposal files (dir hash, 18) |
+| 1dcfad8220dcca3e7ad5e166d082b396f5f153a577040d2f2a1266eff0c04520 | the 42 human-GT review sets (dir hash, 86 JSON files) |
+| e9c211e81f6127d5d6399f18ca988fea727b7d4b5df86f27f7ef182732e56e88 | gate/B_conv/training_config.json |
+| d443f8c3da99e93aa31aa03f2688740aa4fb0d2abe895005de34a6bf0dad9fe3 | cleanlab/chain1b.ps1 |
+| 292eea5482801efc0ef6f451064ae26bbeade7268dee122a10c56802552024ee | cleanlab/chain2.ps1 |
+| 036c8baffe46289029e8109e664d0ea06c125009e9365428446775053843541d | cleanlab/logs/chain1.log |
+| D8F70210E425A4A4234D547737F57500BCC4AC24A333B99E33D9D5A371E0B80F | rf-detr-base.pth (proposer) |
+| D81979A9213A2109345158CE9232668DF4C1AE52E9B8DB3F2EC0A8CBAD959B33 | rf-detr-small.pth (B's init) |
+| DD4B2C01F09D0CB96E673B935769ECEC846A9EE04A2CA5F83754F74697CBA839 | gate/B_conv = B_final checkpoint_best_ema.pth |
+| 0207B0C170C69EFB44C5A5179F52CF92DB1BB3F7CC86777B816C4F0DADF8CE30 | gate/models/B.onnx |
+
+Dir hashes = sha256 over the sorted relative paths and bytes of every file.
+
+**Conclusion.**
+- The 512 linked labels pass cleanly: each is a person's verdict, on hints from public pretrained
+  open detectors only. No rejected hint is kept, and no moved hint stays at its proposed point.
+- The tiles contain only human-sourced targets: 0 unmatched, 0 of the 549 non-human rows, no gate
+  game.
+- The open question for the go/no-go is the 2,489 human-GT targets. They are person verdicts on
+  hints from the reference tool and from a model we trained:
+  - 281 are exact accepts of a reference-tool hint;
+  - 22 have no surviving review record.
+- Whether person-confirmed hints from those sources satisfy the rule is Mark's call. Nothing was
+  changed.
+
+---
+
 ## Chain 2: ball detectors trained on clean labels, five arms on Spencerport (2026-12-05)
 
 **Arms** (all on the same clean-label tiles; none uses any earlier model's labels):

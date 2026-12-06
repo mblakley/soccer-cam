@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import math
 from collections import defaultdict
+from pathlib import Path
 
 import numpy as np
 
@@ -368,6 +369,52 @@ def _assert_no_eval_leak(labels: dict, game_id: str, exclude: dict) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Excluded targets: labels that must never train any model (DECISIONS 2026-12-05, EXP-PROV-1)
+# ---------------------------------------------------------------------------
+
+EXCLUDED_TARGETS_PATH = Path(__file__).with_name("excluded_targets.json")
+
+
+class ExcludedTargetError(SystemExit):
+    """A builder met a target on the exclusion list. A ``SystemExit`` so every CLI that
+    builds training targets exits non-zero; the exclusion is never applied by filtering."""
+
+
+def load_excluded_targets(path: Path | None = None) -> tuple[list[dict], float]:
+    """``(targets, match_px)`` from ``excluded_targets.json``: ``{game_id, set, seg, f, x, y}``."""
+    doc = json.loads((path or EXCLUDED_TARGETS_PATH).read_text(encoding="utf-8"))
+    return doc["targets"], float(doc["_meta"]["match_px"])
+
+
+def assert_no_excluded_targets(
+    game_id: str,
+    offsets: dict[str, int],
+    targets: dict[int, tuple[float, float]],
+    *,
+    where: str,
+    excluded: tuple[list[dict], float] | None = None,
+) -> None:
+    """Hard-fail if a training target (``{global_frame: (x, y)}``) is an excluded label: same
+    game, same ``seg``/``f`` and within ``match_px`` of its point. A different point on that frame
+    (a new person's label) passes. Fix by dropping the row from the game's ``ball_labels.jsonl``,
+    never by filtering it here."""
+    rows, match_px = excluded if excluded is not None else load_excluded_targets()
+    hits = []
+    for r in rows:
+        if r["game_id"] != game_id or r["seg"] not in offsets:
+            continue
+        xy = targets.get(offsets[r["seg"]] + int(r["f"]))
+        if xy is not None and math.hypot(xy[0] - r["x"], xy[1] - r["y"]) <= match_px:
+            hits.append(f"{r['seg']} f{r['f']} ({r['set']})")
+    if hits:
+        raise ExcludedTargetError(
+            f"{where}: {game_id} has {len(hits)} excluded training target(s) "
+            f"(DECISIONS 2026-12-05, {EXCLUDED_TARGETS_PATH.name}): {hits[:5]}. Drop these rows "
+            "from the game's ball_labels.jsonl before building; refusing to train on them."
+        )
+
+
+# ---------------------------------------------------------------------------
 # Reference_model track = the EXISTING tracker over AutoCam detections + human GT override
 # ---------------------------------------------------------------------------
 
@@ -556,6 +603,9 @@ def build_reference_label_games(
         labels.update({f: track[f] for f in human_frames if f in track})
 
         _assert_no_eval_leak(labels, gid, exclude)
+        assert_no_excluded_targets(
+            gid, offsets, labels, where="build_reference_label_games"
+        )
         if not labels:
             if report:
                 print(f"{gid}: 0 labels — skipped")

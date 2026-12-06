@@ -2,6 +2,20 @@
 
 *Last updated: 2026-12-05 20:50 — release gate: GPU queue re-sequenced (speed inputs before B's last two games, B verdict still ~12:30 12-08); shipping-configuration rule; information-only arms B_heur and the zoom curve; 0 of 600 truth labels.*
 
+## 2026-12-05 late — B's provenance audited on the server data; Mark: compliant, 22 targets excluded
+
+- EXP-PROV-1 traced every target B trained on:
+  - the 512 linked labels: each a person's verdict, on hints from public open detectors;
+  - the 2,489 human-GT targets: person verdicts on hints from the reference tool and from
+    `hm_reolink_hn2`;
+  - no gate game anywhere.
+- Mark ruled B compliant (DECISIONS 2026-12-05 (g)). B and its gate run stay.
+- The 22 targets with no surviving review set are in `training/data_prep/excluded_targets.json`.
+- **Until those rows are dropped from `ball_labels.jsonl`, `build_reference_label_games` and
+  `build_selector_labels` hard-fail on four games** (Cleveland Force 05.09, Pittsford 05.07 18.28,
+  Fairport 05.30, Irondequoit 06.04). The gate's own repo copy on the server is not updated by
+  this commit. Drop the rows before any builder on this code touches those games.
+
 ## 2026-12-05 20:50 — Release gate: queue re-sequenced; what ships must also clear 0.90; two information-only arms
 
 Orchestrator, adopting the program review under Mark's "make it work" and "efficiency". Fixed before
@@ -70,13 +84,19 @@ any gate score exists. The arms, the 0.90 pass rule and the selector rule are un
   (`gate/selA/selector_humanonly_A.npz`, 02:02 on 12-05).
 - **B's provenance, labels to checkpoint (checked on the server 2026-12-05):**
   1. **Labels.**
-     - Each game's `ball_labels.jsonl` rows with `src: human`. The 549 model-sourced rows in the
-       same files (any other `src`) are filtered out by `--human-src human`.
+     - Each game's `ball_labels.jsonl` rows with `src: human`. The model-sourced rows (549
+       across all games' files, 465 in B's 17 games) are filtered out by `--human-src human`.
+       **Corrected 2026-12-05 (EXP-PROV-1):** these human-GT targets (2,073 train + 416 val) were
+       judged by a person on hints from the reference tool's detections and from
+       `hm_reolink_hn2`, a model we trained. Every traceable one was confirmed by a person
+       (281 + 7 exact accepts). 22 have no surviving review set. Mark ruled B compliant and
+       ordered those 22 excluded from all future training (DECISIONS 2026-12-05 (g),
+       `training/data_prep/excluded_targets.json`, enforced by a hard fail in the builders).
      - Plus 512 linked labels in `cleanlab/dets_link_k1b6s15m0.7g15_reviewed` (directory sha256
        prefix 35bdfe3852c42314), all `src: human`. Each was placed or confirmed by Mark in the
-       2026-12-04 reviews (LABELING_LOG: 386 + 175 verdicts). Public pretrained open-vocabulary
-       detectors only proposed the hints he judged. Hints he rejected or moved were not kept as
-       proposed.
+       2026-12-04 reviews (LABELING_LOG: 386 + 175 verdicts). For these 512 linked labels only,
+       public pretrained open-vocabulary detectors alone proposed the hints he judged. Hints he
+       rejected or moved were not kept as proposed.
      - `--direct-labels` uses those labels as they are, with no tracker pass. A game with no file
        in the labels directory is dropped, never filled from another source
        (`build_reference_label_dataset.game_config`).

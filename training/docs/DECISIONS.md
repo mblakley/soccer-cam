@@ -79,6 +79,44 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 
 ---
 
+## 2026-12-05 (g): B's training data complies with the clean-provenance rule; 22 untraceable targets are excluded from all future training (Mark)
+
+**The rule (DECISIONS 2026-12-05):** "no model is trained on another model's outputs; a fast
+model is trained on human labels only (hints from a model are allowed only when a person confirms
+them)."
+
+**What the audit found (EXP-PROV-1, checked on the server data).**
+- The 512 linked labels are person verdicts on hints from public pretrained open detectors only.
+- B's 2,489 human-GT targets (2,073 train + 416 val) are person verdicts given on hints from the
+  reference tool's detections and from `hm_reolink_hn2`, a model we trained. Of these:
+  - **281** are exact accepts of a reference-tool hint;
+  - **7** are exact accepts of a hint of unrecorded origin;
+  - the rest were clicked or moved by the person.
+- **22** targets have no surviving review set, so no record of the person's verdict exists beyond
+  the label row itself.
+
+**Mark's ruling:** "Compliant; drop 22 later". Every traceable target was confirmed by a person,
+which meets the rule as written. B and its running gate stay.
+
+**The 22 are excluded from ALL future training**, detector and selector alike. They stay in B
+(already trained); "drop later" means the rows are removed from the games' `ball_labels.jsonl`
+before the next build. The list is committed as `training/data_prep/excluded_targets.json`.
+`assert_no_excluded_targets` hard-fails `build_reference_label_games` (the heatmap store, the
+detector tiles, hard-negative mining) and `build_selector_labels` if any of them appears: same
+game, `seg`/`f`, within 1 px. A builder never filters them silently. Until the rows are dropped,
+those builders refuse the four games below.
+
+| game | review set (no longer on the server) | segment, frame (`seg` / `f`) |
+|---|---|---|
+| `flash__2026.05.09_vs_Cleveland_Force_SC_White_home` (val) | `__diverge` | `RecM09_DST20260509_145111_145610_…2E666587` f4776; `…150111_150611_…2E6576FB` f4876; `…151611_152110_…2E3FA68C` f664; `…152111_152610_…2E3DF60B` f1268; `…153111_153611_…2E3C70C2` f4904; `…153611_154110_…2E417612` f2740; `…154111_154611_…2E8F93F2` f5592, f5594; `…154611_155110_…2E6555DA` f3348; `…160111_160610_…2E670AFC` f1492; `…160611_161110_…2E65A2B9` f2724, f5900 (12) |
+| `heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28` | `__disagree` | `…192300_192759_…2F11D116` f892 (1) |
+| `heat__2026.05.30_vs_Fairport_away` | `__diverge` | `…160139_160638_…2E503049` f2996; `…161139_161638_…2E4FCCC6` f1936; `…162139_162638_…2E5017DE` f2112; `…163639_164138_…2E78518E` f4600; `…165139_165639_…2E788FCD` f1304, f4528; `…170139_170639_…2E785E06` f4312 (7) |
+| `heat__2026.06.04_vs_Irondequoit_away` | `__disagree` | `…192408_192907_…2EBAAEC1` f2324, f2326 (2) |
+
+Full segment names and points: `excluded_targets.json`.
+
+---
+
 ## 2026-12-05 (e): What ships must also score 0.90 in frame (Orchestrator, applying Mark's 90% rule to the shipping configuration)
 
 A gate pass means two things:
