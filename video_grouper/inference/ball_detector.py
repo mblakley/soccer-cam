@@ -467,6 +467,9 @@ class DetectorFrame:
     bgr: np.ndarray | None
     index: int
     timestamp: float
+    # True when the frame had no presentation time and ``timestamp`` is its
+    # index over the stream's frame rate (a damaged camera file).
+    estimated_time: bool = False
 
 
 @dataclass(frozen=True)
@@ -550,6 +553,8 @@ class HeatmapDetector:
         return self.stabilizer is not None or (-index) % self.cfg.stride < 3
 
     def detect(self, frame: DetectorFrame) -> list[CandidateRow]:
+        if frame.bgr is None and self.reads_pixels(frame.index):
+            raise RuntimeError(f"detect: frame {frame.index} needs its pixels")
         if self.previous_index is not None and (
             frame.index != self.previous_index + 1
             or not 0
@@ -649,9 +654,10 @@ def create_detector(
     )
 
 
-# Decoded frames waiting for the detector. With the one the decode thread holds
-# while it waits for room and the one in detection, at most 6 BGR frames are
-# alive; an 8K frame is about 50 MB, so about 300 MB on top of the decoder's own.
+# Decoded frames waiting for the detector. With the one the decode thread is
+# converting or holding while it waits for room, the one just taken from the
+# queue and the caller's previous one, at most 7 BGR frames are alive; an 8K
+# frame is about 50 MB, so about 350 MB on top of the decoder's own.
 DECODE_QUEUE_FRAMES = 4
 # Decoder frame threads, at most one per core. Measured on a 16-thread laptop,
 # 8K HEVC, decode and conversion alone: 8 threads 18.7 fps at a 0.52 GB peak
@@ -719,7 +725,7 @@ def decoded_frames(
         try:
             decoder = container.decode(video=0)
             idx = -1
-            untimed: list[int] = []  # warn once
+            warned = False
             # Check for a stop before each read, so closing never starts one.
             while not stop.is_set():
                 frame = next(decoder, None)
@@ -727,17 +733,18 @@ def decoded_frames(
                     put(_DECODE_END)
                     return
                 idx += 1
-                if frame.time is None and not untimed:
-                    untimed.append(idx)
+                estimated = frame.time is None
+                if estimated and not warned:
+                    warned = True
                     logger.warning(
                         "detect: frame %d has no timestamp; using its index at %.2f fps",
                         idx,
                         fps,
                     )
-                timestamp = frame.time if frame.time is not None else idx / fps
+                timestamp = idx / fps if estimated else frame.time
                 bgr = frame.to_ndarray(format="bgr24") if reads_pixels(idx) else None
                 del frame
-                if not put(DetectorFrame(bgr, idx, timestamp)):
+                if not put(DetectorFrame(bgr, idx, timestamp, estimated)):
                     return
         except BaseException as e:  # noqa: BLE001 - re-raised in the caller's thread
             put(_DecodeFailed(e))
@@ -762,13 +769,15 @@ def decoded_frames(
                 raise item.error
             yield item
     finally:
-        stop.set()
-        # Never let the container close under a running decoder: keep waiting
-        # through an interrupt, then raise it.
+        # Never let the container close under a running decoder: stopping and
+        # joining are retried as a whole through an interrupt, which is raised
+        # once the thread has ended.
         interrupted: BaseException | None = None
-        while started:
+        while True:
             try:
-                thread.join()
+                stop.set()
+                if started:
+                    thread.join()
                 break
             except RuntimeError:  # interrupted before the thread began
                 break
@@ -822,12 +831,15 @@ def detect_video_candidates(
     t0 = time.monotonic()
     cands: dict[int, list[CandidateRow]] = {}
     n_frames = 0
+    estimated_times = 0
     with av.open(str(video_path)) as container:
         vs = container.streams.video[0]
         src_w = vs.codec_context.width
         src_h = vs.codec_context.height
-        fps = float(vs.average_rate) if vs.average_rate else 20.0
-        if not vs.average_rate:
+        rate = vs.average_rate
+        fps_assumed = not rate
+        fps = float(rate) if rate else 20.0
+        if fps_assumed:
             logger.warning(
                 "detect: %s has no frame rate; assuming %.0f fps", video_path, fps
             )
@@ -860,6 +872,7 @@ def detect_video_candidates(
             ) as frames:
                 for frame in frames:
                     idx = frame.index
+                    estimated_times += frame.estimated_time
                     t_frame = time.monotonic()
                     rows = detector.detect(frame)
                     n_frames = idx + 1
@@ -889,4 +902,10 @@ def detect_video_candidates(
         "fps": fps,
         "n_frames": n_frames,
         "seconds_per_detected_frame": round(elapsed / len(cands), 3) if cands else None,
+        # Damaged camera files are processed, not refused (DECISIONS 2026-12-05);
+        # how much timing was estimated is recorded so a consumer can refuse it.
+        "timing": {
+            "fps_assumed": fps_assumed,
+            "frames_with_estimated_time": estimated_times,
+        },
     }

@@ -7,6 +7,27 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-05: ball_detect processes camera files with missing timing, and records how much was estimated
+
+**Context.** Damaged camera recordings are normal in this product: a frame can arrive with no
+presentation time, and a stream can report no frame rate. `ball_detect` has always filled these
+in (a frame's index over the frame rate; 20 fps when the stream has none), silently. The
+project rule that automated chains hard-fail rather than warn was written for training and gate
+chains.
+
+**Decision (made overnight by the orchestrating session; Mark to review).** Keep the fallback
+for customers' recordings. A hard failure would cost a camera manager the whole game over one
+missing timestamp. But the fallback is no longer silent:
+- `ball_detect` logs a warning;
+- the candidates artifact records `timing: {fps_assumed, frames_with_estimated_time}`.
+
+A training or gate consumer can read that and refuse the artifact. Rule 7 still applies to those
+chains: they decide, the product step doesn't.
+
+**How to apply.** Product steps that meet damaged input degrade and record what they estimated.
+Automated training and gate chains check those records and hard-fail when they cannot accept
+them.
+
 ## 2026-12-05: Signing keys and worker capabilities come from the release
 
 **Context.** `save_config` writes every default to `config.ini`. That froze `[TTT]

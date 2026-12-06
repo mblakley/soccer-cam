@@ -190,6 +190,8 @@ def _run_detection_with_session(
         "src_h": info["src_h"],
         "fps": info["fps"],
         "n_frames": info["n_frames"],
+        # How much of the video's timing was estimated (damaged camera files).
+        "timing": info["timing"],
         "frames": {str(g): rows for g, rows in sorted(cands.items())},
     }
     status = execution_status(session, use_gpu, placement)

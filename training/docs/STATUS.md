@@ -8,7 +8,7 @@ Product follow-up from EXP-DEV-5 (experiment branch `experiment/clean-ball-label
 - **What changed:** `ball_detect` decoded every frame of the game in the detection loop, with the
   decoder's default slice threading, and converted each one to BGR. Decoding now runs on its own
   thread (`decoded_frames` in `video_grouper/inference/ball_detector.py`) with 8 frame threads,
-  at most 4 frames ahead of detection. A frame is converted only when the detector reads its
+  at most 4 frames ahead of detection (at most 7 BGR frames alive, about 350 MB at 8K). A frame is converted only when the detector reads its
   pixels (`BallDetector.reads_pixels`). The heatmap detector stacks each sampled frame with the 2
   before it, so at stride 4 it reads 3 of every 4 frames (every frame with the stabilizer on).
   The box detector reads 1 of every 4.
@@ -22,6 +22,9 @@ Product follow-up from EXP-DEV-5 (experiment branch `experiment/clean-ball-label
   - With frame threads, FFmpeg can conceal a damaged frame differently. The difference carries
     into the frames predicted from it, up to the next keyframe.
   - A hard read error can end decoding a few frames sooner. The step fails either way.
+- **Missing timing is recorded.** Frames with no timestamp, and streams with no frame rate, are
+  still processed. The artifact now records `timing: {fps_assumed, frames_with_estimated_time}`
+  so a training or gate consumer can refuse it (DECISIONS 2026-12-05).
 - **Measured** on the i7-1270P / Iris Xe laptop, a full 5-minute 8K HEVC segment (5,860 frames).
   The figures are decode plus conversion alone. Other sessions loaded the machine to between
   25% and 51% CPU, noted per row where it differs.

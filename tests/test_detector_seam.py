@@ -119,6 +119,7 @@ def test_heatmap_artifact_matches_before_refactor(tmp_path, fixture_video, out_c
         "src_h": 1200,
         "fps": 20.0,
         "n_frames": 7,
+        "timing": {"fps_assumed": False, "frames_with_estimated_time": 0},
         "frames": {
             "0": [[396.0, 602.0, 0.5563, 4.5]],
             "2": [

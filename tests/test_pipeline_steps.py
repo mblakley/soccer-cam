@@ -173,6 +173,7 @@ async def test_detect_step_local_path(tmp_path, monkeypatch):
             "src_h": 1080,
             "fps": 20.0,
             "n_frames": 1,
+            "timing": {"fps_assumed": False, "frames_with_estimated_time": 0},
         }
 
     monkeypatch.setattr(
@@ -264,7 +265,13 @@ def _fake_detect(monkeypatch):
         "video_grouper.pipeline.steps.ball_detect.detect_video_candidates",
         lambda *a, **k: (
             {0: [(1.0, 2.0, 0.9, 5.0)]},
-            {"src_w": 1920, "src_h": 1080, "fps": 20.0, "n_frames": 1},
+            {
+                "src_w": 1920,
+                "src_h": 1080,
+                "fps": 20.0,
+                "n_frames": 1,
+                "timing": {"fps_assumed": False, "frames_with_estimated_time": 0},
+            },
         ),
     )
 
