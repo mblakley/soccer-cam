@@ -227,16 +227,9 @@ def _decrypt_artifact(
 
 def _select_providers() -> list[str]:
     """Return the preferred-first list of available ONNX Runtime providers."""
-    available = _onnxruntime().get_available_providers()
-    preferred = (
-        "CUDAExecutionProvider",
-        "DmlExecutionProvider",
-        "CPUExecutionProvider",
-    )
-    chosen = [p for p in preferred if p in available]
-    if not chosen:
-        chosen = ["CPUExecutionProvider"]
-    return chosen
+    from video_grouper.inference.providers import session_providers  # noqa: PLC0415
+
+    return session_providers(_onnxruntime().get_available_providers())
 
 
 def _download_artifact(url: str, http_client: httpx.Client | None = None) -> bytes:

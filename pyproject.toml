@@ -28,9 +28,13 @@ dependencies = [
     "pillow>=11.3.0",
     "numpy>=2.2.0",
     "opencv-python-headless>=4.13.0",
+    # One ONNX Runtime build per platform (the builds cannot be installed together).
+    # Windows: DirectML runs on any DirectX 12 GPU (NVIDIA, AMD, Intel, Qualcomm).
+    # Linux/Docker: CUDA on an NVIDIA GPU, else the CPU.
     # <1.25: 1.24.4 is verified on a GTX 1060 (Pascal). 1.32's CUDA extras bring CUDA 13,
     # which does not run there; 1.25-1.31 are untested (training/docs/DECISIONS.md, 2026-12-04).
-    "onnxruntime-gpu>=1.24.4,<1.25",
+    "onnxruntime-directml>=1.24.4,<1.25; sys_platform == 'win32'",
+    "onnxruntime-gpu>=1.24.4,<1.25; sys_platform == 'linux'",
     "uvicorn>=0.42.0",
     "fastapi>=0.135.2",
     "python-multipart>=0.0.9",
@@ -70,7 +74,7 @@ render-gpu = [
     "pyopencl>=2024.1",
 ]
 # Training-only extras. The core `[project] dependencies` already covers
-# the inference path (onnxruntime-gpu + opencv-python-headless + numpy +
+# the inference path (onnxruntime + opencv-python-headless + numpy +
 # av + pillow), so end-user installs don't need this.
 ml = [
     "torch>=2.7.0",

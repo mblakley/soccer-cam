@@ -30,6 +30,10 @@ from video_grouper.inference.iso_warp import (
     native_iso_warp,
 )
 from video_grouper.inference.ort_privacy import disable_ort_telemetry
+from video_grouper.inference.providers import (
+    gpu_providers,
+    session_providers,
+)
 
 disable_ort_telemetry(ort)
 
@@ -85,19 +89,13 @@ def create_session(
 ) -> ort.InferenceSession:
     """Create an ONNX inference session.
 
-    Provider order when ``use_gpu`` is True: CUDA (onnxruntime-gpu wheel), then
-    DirectML (onnxruntime-directml wheel), then CPU. Only providers the installed
-    wheel actually offers are requested. ``sess_options`` from
+    Provider order when ``use_gpu`` is True: CUDA, then DirectML, then CPU
+    (:mod:`video_grouper.inference.providers`). Only providers the installed
+    runtime actually offers are requested. ``sess_options`` from
     :func:`placement_session_options` turns on the profiling that
     :func:`node_placement` reads after the first inference.
     """
-    available = set(ort.get_available_providers())
-    providers: list[str] = []
-    if use_gpu:
-        for p in GPU_PROVIDERS:
-            if p in available:
-                providers.append(p)
-    providers.append("CPUExecutionProvider")
+    providers = session_providers(ort.get_available_providers(), use_gpu)
 
     extra = {"sess_options": sess_options} if sess_options is not None else {}
     sess = ort.InferenceSession(str(model_path), providers=providers, **extra)
@@ -108,7 +106,6 @@ def create_session(
     return sess
 
 
-GPU_PROVIDERS = ("CUDAExecutionProvider", "DmlExecutionProvider")
 PROFILE_DIR_PREFIX = "soccer-cam-ort-placement-"
 # Operators that carry a detector's compute. Shape and copy nodes on the CPU are
 # normal on a GPU run; these on the CPU are not.
@@ -231,11 +228,7 @@ def execution_status(
     Returns ``{"providers", "requested_gpu", "gpu_fallback"}``, plus ``"placement"``
     when given and ``"warning"`` (a human-readable reason) when ``gpu_fallback``.
     """
-    requested = (
-        [p for p in GPU_PROVIDERS if p in set(ort.get_available_providers())]
-        if use_gpu
-        else []
-    )
+    requested = gpu_providers(ort.get_available_providers()) if use_gpu else []
     get_providers = getattr(session, "get_providers", None)
     if get_providers is None:  # not an onnxruntime session (a test double)
         return {"providers": None, "requested_gpu": requested, "gpu_fallback": False}

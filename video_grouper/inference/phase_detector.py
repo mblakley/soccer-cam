@@ -31,6 +31,7 @@ import numpy as np
 import onnxruntime as ort
 
 from video_grouper.inference.ort_privacy import disable_ort_telemetry
+from video_grouper.inference.providers import session_providers
 
 disable_ort_telemetry(ort)
 
@@ -136,7 +137,7 @@ def sess(model_path):
     s = _SESS_CACHE.get(model_path)
     if s is None:
         s = ort.InferenceSession(
-            model_path, providers=["DmlExecutionProvider", "CPUExecutionProvider"]
+            model_path, providers=session_providers(ort.get_available_providers())
         )
         _SESS_CACHE[model_path] = s
     return s
