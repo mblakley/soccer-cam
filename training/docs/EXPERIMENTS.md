@@ -227,6 +227,27 @@ only `source == "human"` rows (DECISIONS 2026-12-05 (g), overnight addendum).
 documentation and the dates. Every `crops_reolink` version is clean of set crops, so the answer
 holds whichever version it used. Stores that were deleted could not be checked.
 
+**Correction (2026-12-06, round 12).** The scan above missed the research trees `G:\v4bench` and
+`G:\ballresearch`. A rescan of 128 store indexes (G:, `D:\training_data`, `F:\training_data`,
+`F:\archive`) finds 24,044 crops named after far-label sets in 8 stores, all built 2026-06-15 to
+06-17: `G:\v4bench\{hm_smoke, hm_proof, hm_crops_c128, hm_crops_c128_fm430_combined,
+…_tw7680_np8, …_tw7680_np1, …_tw7680_np1_hn1}` and `G:\ballresearch\hm_ds_v2` (counted for the
+13 single-segment sets below; other sets were not counted). They were read before the
+`source == "human"` filter existed, so they may hold reference-tool rows. Checkpoints trained on
+them (the `hn1` store lineage) fail the rule on that ground; hn4 already fails it through
+`crops_reolink` and is scored for information only, so no verdict here changes. Whether a current
+arm descends from these stores by warm start was not checked.
+
+**Wrong-frame decode (found and fixed in round 12).** From commit 572d6bd7 (2026-12-04) the
+heatmap base build decoded a far-label set whose clip is one game segment as game-wide frames
+whenever all raw segments existed: a `__seg12` label at frame 64 was cut from segment 0's frame
+64. Verified on the server: the Cleveland `__seg12` strips differ from their own local frames by a
+mean of 0.25-0.26 grey levels and from the game-wide reading by 10.7-13.1. 1,127 human ball
+positives in 13 sets were exposed. No store was built from far-label sets after 2026-12-04, and
+earlier code decoded the clip itself (June: `av.open` of the clip; July on: one local segment),
+so no store or checkpoint holds a wrong-frame crop. `build_human_crops` decoded these sets
+clip-locally in every version. The fix is one shared `segment_decode.FrameBasis`.
+
 ---
 
 ## EXP-PROV-1: B's training data against the clean-provenance rule, checked on the server data (2026-12-05)
