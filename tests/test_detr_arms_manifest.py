@@ -451,3 +451,93 @@ def test_train_yolox_needs_full_pins(extra, match):
         setattr(a, flag[2:].replace("-", "_"), v)
     with pytest.raises(SystemExit, match=match):
         da._yolox_pins(a)
+
+
+def _fake_rfdetr(monkeypatch):
+    """The rfdetr package with its model class stubbed (no weights load, no inference)."""
+    import types
+
+    class RFDETRSmall:
+        def __init__(self, pretrain_weights=None, device=None):
+            self.device = device or "cpu"
+
+        def predict(self, imgs, threshold):
+            return []
+
+    mod = types.ModuleType("rfdetr")
+    mod.RFDETRSmall = RFDETRSmall
+    assets = types.ModuleType("rfdetr.assets")
+    coco = types.ModuleType("rfdetr.assets.coco_classes")
+    coco.COCO_CLASSES = {37: "sports ball"}
+    for name, m in (
+        ("rfdetr", mod),
+        ("rfdetr.assets", assets),
+        ("rfdetr.assets.coco_classes", coco),
+    ):
+        monkeypatch.setitem(sys.modules, name, m)
+
+
+def test_rfdetr_labeler_records_its_producer(tmp_path, monkeypatch):
+    import hashlib
+
+    _fake_rfdetr(monkeypatch)
+    w = tmp_path / "checkpoint_best_ema.pth"
+    w.write_bytes(b"weights")
+    lab = clp.RFDETRLabeler(0.05, str(w), "Small")
+    p = lab.provenance
+    assert p["labeler"] == "rfdetr" and p["variant"] == "Small" and p["floor"] == 0.05
+    assert p["weights_sha256"] == hashlib.sha256(b"weights").hexdigest()
+    assert p["weights"] == str(w) and p["device"] == "cpu"
+    assert clp.RFDETRLabeler(0.05, None, "Small").provenance["pretrained_default"]
+
+
+def test_library_weights_changed_during_load_refused(tmp_path):
+    w = tmp_path / "w.pth"
+    w.write_bytes(b"a")
+    sha = clp.weights_sha256(str(w))
+    w.write_bytes(b"b")
+    with pytest.raises(SystemExit, match="changed while the model loaded"):
+        clp.library_weights_record(str(w), sha, "rfdetr")
+
+
+def test_a_half_on_an_unknown_segment_is_refused():
+    gj = {
+        "game_id": "g",
+        "fps": 20.0,
+        "segments": [{"seg": "s", "global_offset": 0}],
+        "game_state": [
+            {
+                "phase": "first_half",
+                "source": "human",
+                "start": ["s", 0],
+                "end": ["s", 9],
+            },
+            {
+                "phase": "second_half",
+                "source": "human",
+                "start": ["x", 0],
+                "end": ["x", 9],
+            },
+        ],
+    }
+    with pytest.raises(SystemExit, match="1 of the 2"):
+        clp.in_play_ranges(gj, 0.0)
+
+
+def test_a_finished_dump_whose_bytes_changed_is_not_resumed(tmp_path):
+    import hashlib
+
+    out = tmp_path / "B_g.jsonl"
+    out.write_text(json.dumps({"_frame": 4, "n": 0}) + chr(10))
+    rec = {"labeler": "rfdetr", "args": {"tile": 560}, "complete": False}
+    done = rec | {
+        "complete": True,
+        "jsonl_sha256": hashlib.sha256(out.read_bytes()).hexdigest(),
+    }
+    clp.check_resumable(out, done, rec)  # unchanged: resumable (a no-op re-finish)
+    out.write_text(out.read_text() + json.dumps({"_frame": 8, "n": 0}) + chr(10))
+    with pytest.raises(SystemExit, match="changed since its completion record"):
+        clp.check_resumable(out, done, rec)
+    with pytest.raises(SystemExit, match="changed since"):
+        clp.check_resumable(out, rec | {"complete": True}, rec)  # complete, no hash
+    clp.check_resumable(out, rec, rec)  # an unfinished dump records no hash yet
