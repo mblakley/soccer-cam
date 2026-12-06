@@ -185,7 +185,10 @@ class GameStartTask(BaseNtfyTask):
                 )
 
                 await resolve_truncated_start(
-                    self.group_dir, self.combined_video_path, self.config
+                    self.group_dir,
+                    self.combined_video_path,
+                    self.config,
+                    self.config.storage.path,
                 )
                 return NtfyTaskResult(
                     success=True,

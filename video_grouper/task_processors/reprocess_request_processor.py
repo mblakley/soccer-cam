@@ -281,6 +281,7 @@ class ReprocessRequestProcessor(QueueProcessor):
                     str(combined),
                     truncated_start=ts,
                     truncated_end=not ts,
+                    storage_path=self.storage_path,
                 )
             except Exception as exc:  # noqa: BLE001 — never break the flow
                 logger.warning(

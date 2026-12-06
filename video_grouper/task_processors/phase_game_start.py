@@ -261,26 +261,29 @@ async def _run_detector(
     run: dict = {}
 
     def detect() -> dict | None:
-        with track_execution(run):
-            return detect_phases(
-                combined_video_path,
-                polygon,
-                truncated_start=truncated_start,
-                truncated_end=truncated_end,
-                anchors=anchors,
-            )
+        # Recorded here in the worker, not after the await: a caller that stops
+        # waiting (timeout, shutdown) cancels the await but not this thread, and
+        # the decode's fallback must still be reported when it ends.
+        result = None
+        try:
+            with track_execution(run):
+                result = detect_phases(
+                    combined_video_path,
+                    polygon,
+                    truncated_start=truncated_start,
+                    truncated_end=truncated_end,
+                    anchors=anchors,
+                )
+            return result
+        finally:
+            status = execution_of(run)
+            if isinstance(result, dict) and status is not None:
+                # Kept with the recording too (state.json, via _persist_phases):
+                # the dashboard record holds only the install's latest phase run.
+                result["execution"] = status
+            _record_execution(storage_path, group_dir, status)
 
-    status: dict | None = None
-    try:
-        result = await asyncio.to_thread(detect)
-        status = execution_of(run)
-        if isinstance(result, dict) and status is not None:
-            # Kept with the recording too (state.json, via _persist_phases): the
-            # dashboard record holds only the latest phase run of the install.
-            result["execution"] = status
-        return result
-    finally:
-        _record_execution(storage_path, group_dir, status or execution_of(run))
+    return await asyncio.to_thread(detect)
 
 
 def _record_execution(

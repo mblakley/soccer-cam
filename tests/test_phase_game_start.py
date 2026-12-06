@@ -382,6 +382,7 @@ def _game_start_task(tmp_path, time_seconds=0):
     config = SimpleNamespace(
         ntfy=SimpleNamespace(topic="t", server_url="https://ntfy.sh", enabled=True),
         ttt=SimpleNamespace(),
+        storage=SimpleNamespace(path=str(tmp_path)),
     )
     to = f"{time_seconds // 60:02d}:{time_seconds % 60:02d}"
     return GameStartTask(
@@ -402,11 +403,14 @@ async def test_game_start_yes_at_zero_triggers_truncated(tmp_path, monkeypatch):
 
     async def fake_resolve(group_dir, video, config, storage_path=None):
         called["args"] = (group_dir, video)
+        called["storage_path"] = storage_path
         return True
 
     monkeypatch.setattr(pgs, "resolve_truncated_start", fake_resolve)
     result = await task.process_response("Yes, already in progress at 00:00")
     assert called  # the truncated re-run was invoked
+    # Passed on, so a fallback during the re-run reaches the dashboard record.
+    assert called["storage_path"] == str(tmp_path)
     assert result.should_continue is False
     assert result.metadata.get("truncated_start") is True
     assert result.metadata.get("start_time_offset") == "00:00"
@@ -685,3 +689,67 @@ async def test_game_start_detection_reports_a_cpu_reset(tmp_path, monkeypatch):
     pgs._persist_phases(str(group), str(tmp_path), result)
     saved = DirectoryState(str(group), str(tmp_path)).get_game_phases()
     assert saved["execution"]["gpu_fallback"] is True
+
+
+@pytest.mark.asyncio
+async def test_game_start_fallback_is_recorded_after_the_caller_stops_waiting(
+    tmp_path, monkeypatch
+):
+    """A timeout or shutdown cancels the await, not the decode thread: the
+    fallback that thread runs into is still recorded when it ends."""
+    import threading
+    import time
+    from unittest.mock import MagicMock
+
+    import numpy as np
+
+    from video_grouper.inference import execution_report, phase_detector
+
+    dml = ["DmlExecutionProvider", "CPUExecutionProvider"]
+    state = {"providers": list(dml)}
+    session = MagicMock()
+    session.get_providers.side_effect = lambda: list(state["providers"])
+    session.get_inputs.return_value = [MagicMock(name="input")]
+
+    def run(_outputs, _feeds):
+        state["providers"] = ["CPUExecutionProvider"]
+        return [np.zeros((1, 0, 6), np.float32)]
+
+    session.run.side_effect = run
+    monkeypatch.setattr(phase_detector.ort, "get_available_providers", lambda: dml)
+    monkeypatch.setattr(phase_detector.ort, "InferenceSession", lambda *a, **k: session)
+    monkeypatch.setattr(phase_detector, "_SESS_CACHE", {})
+    go, done = threading.Event(), threading.Event()
+
+    def slow_detect_phases(video, polygon, **_k):
+        try:
+            go.wait(5)
+            s = phase_detector.sess("person.onnx")
+            phase_detector.persons(np.zeros((64, 128, 3), np.uint8), s)
+            return {"ok": True, "times": {}, "reasons": []}
+        finally:
+            done.set()
+
+    monkeypatch.setattr(phase_detector, "detect_phases", slow_detect_phases)
+    monkeypatch.setattr(
+        pgs, "_load_field_polygon", lambda *_a: [[0, 0], [1, 0], [1, 1]]
+    )
+    group = tmp_path / "grp-cancel"
+    group.mkdir()
+    task = asyncio.ensure_future(
+        pgs._run_detector(
+            str(group), str(group / "combined.mp4"), storage_path=str(tmp_path)
+        )
+    )
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    go.set()
+    assert done.wait(5)
+    for _ in range(100):  # the record is written just after detect_phases returns
+        record = execution_report.read(tmp_path, "phase")
+        if record:
+            break
+        time.sleep(0.02)
+    assert record and record["gpu_fallback"] is True
