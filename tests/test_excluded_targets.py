@@ -2021,7 +2021,51 @@ def test_human_crops_never_centre_on_a_hint_and_negatives_only_where_no_ball(
         rec = idx["human_crops_excluded_targets"][-1]
         assert idx["items"] == [] and not list((out / "crops").glob("*.npy"))
         assert list(rec["sets_skipped"]) == [sd.name] and rec["items_added"] == 0
-        assert rec["verdicts_skipped_per_action"] == skipped  # judged, counted anyway
+        assert (
+            rec["verdicts_skipped_per_action"] == {}
+        )  # a set that adds nothing counts nothing
+
+    # a set whose verdicts all make no crop by rule is still counted (Codex round 6)
+    (out / "index.json").write_text(json.dumps(built))
+    none_only = [r for r in rows if r["action"] in ("none", "obscured")]
+    (sd / "labels.json").write_text(
+        json.dumps([{**r, "source": "human", "submitted_at": t} for r in none_only])
+    )
+    monkeypatch.setattr(segment_decode, "iter_frames_from_segments", decode_all)
+    bhc.main()
+    rec = json.loads((out / "index.json").read_text())["human_crops_excluded_targets"][
+        -1
+    ]
+    assert rec["items_added"] == 0
+    assert rec["verdicts_skipped_per_action"] == {"none": 1, "obscured": 2}
+    # a frame stored under one verdict and now labelled another: refused, never a second crop
+    (sd / "labels.json").write_text(
+        json.dumps([{**r, "source": "human", "submitted_at": t} for r in rows])
+    )
+    bhc.main()
+    stored = json.loads((out / "index.json").read_text())
+    flipped = [
+        {**r, "action": "ball", "x": 1500.0, "y": 300.0} if r["frame_idx"] == 60 else r
+        for r in rows
+    ]
+    (sd / "labels.json").write_text(
+        json.dumps([{**r, "source": "human", "submitted_at": t} for r in flipped])
+    )
+    with pytest.raises(SystemExit, match="another verdict"):
+        bhc.main()
+    # a newly labelled frame is added beside the stored ones (they are not written again)
+    more = rows + [{"frame_idx": 90, "action": "ball", "x": 1400.0, "y": 300.0}]
+    (sd / "labels.json").write_text(
+        json.dumps([{**r, "source": "human", "submitted_at": t} for r in more])
+    )
+    m = json.loads((sd / "manifest.json").read_text())
+    m["frames"].append({"frame_idx": 90, "hint_x": HINT[0], "hint_y": HINT[1]})
+    (sd / "manifest.json").write_text(json.dumps(m))
+    bhc.main()
+    after = json.loads((out / "index.json").read_text())
+    assert [i["file"] for i in after["items"]] == [
+        i["file"] for i in stored["items"]
+    ] + [f"human_{sd.name}_f000090_hpos.npy"]
 
     # a gate game is held out by its canonical ID, whatever its set is named
     from training.cli.detr_arms import GATE_GAMES

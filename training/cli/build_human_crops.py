@@ -176,11 +176,13 @@ def main() -> None:
         clip = m["clip"]
         clip_p = Path(clip)
         if not clip_p.exists():
+            sets_skipped[sd.name] = f"clip missing: {clip}"
             print(f"  SKIP {sd.name}: clip missing", flush=True)
             continue
         # Never train on stubs: house/camera-test recordings are tiny (~50MB) vs real game
         # clips (0.7GB+ per segment). Directory clips are raw .dav recordings, not decodable here.
         if clip_p.is_dir():
+            sets_skipped[sd.name] = f"clip is a directory (raw recording): {clip}"
             print(
                 f"  SKIP {sd.name}: clip is a directory (raw recording): {clip}",
                 flush=True,
@@ -188,6 +190,7 @@ def main() -> None:
             continue
         if clip_p.stat().st_size < MIN_CLIP_BYTES:
             mb = clip_p.stat().st_size // (1024 * 1024)
+            sets_skipped[sd.name] = f"clip {mb}MB < 200MB (stub or non-game footage)"
             print(
                 f"  SKIP {sd.name}: clip {mb}MB < 200MB — stub/non-game footage: {clip}",
                 flush=True,
@@ -213,18 +216,32 @@ def main() -> None:
             sets_skipped[sd.name] = f"{e}"
             print(f"  SKIP {sd.name}: {e}", flush=True)
             continue
-        # verdicts that make no crop by rule, counted for every set read
-        for k, v in skipped.items():
-            skipped_actions[k] = skipped_actions.get(k, 0) + v
-        if not want:
-            continue
+        # a frame already in the store is never written again (its indexed file stays as it
+        # is); one stored under the other verdict means its label changed: refused, rebuild
+        stem = f"human_{sd.name}_f"
+        stored = {
+            int(fn[len(stem) : len(stem) + 6]): fn
+            for fn in in_store
+            if fn and fn.startswith(stem)
+        }
         planned = {
-            f: f"human_{sd.name}_f{f:06d}_{'hpos' if p else 'hneg'}.npy"
+            f: f"{stem}{f:06d}_{'hpos' if p else 'hneg'}.npy"
             for f, (_x, _y, p) in want.items()
         }
-        if in_store & set(planned.values()):
-            # appended before: never written again (its indexed files stay as they are)
-            sets_skipped[sd.name] = "already in the store"
+        changed = sorted(f for f in planned if f in stored and stored[f] != planned[f])
+        if changed:
+            raise SystemExit(
+                f"{sd.name}: frame(s) {changed[:5]} are in the store under another verdict "
+                "(their label changed); rebuild the store"
+            )
+        want = {f: v for f, v in want.items() if f not in stored}
+        planned = {f: planned[f] for f in want}
+        if not want:
+            if stored:
+                sets_skipped[sd.name] = "already in the store"
+            else:  # judged, and nothing makes a crop by rule: its verdicts count
+                for k, v in skipped.items():
+                    skipped_actions[k] = skipped_actions.get(k, 0) + v
             continue
 
         # Pull the 3-frame band ({f-2, f-1, f}) for each label from the RAW per-segment clips instead
@@ -329,8 +346,10 @@ def main() -> None:
         for k in totals:
             totals[k] += set_totals[k]
         if outside:
-            k = "ball outside its crop"
-            skipped_actions[k] = skipped_actions.get(k, 0) + outside
+            skipped["ball outside its crop"] = outside
+        # verdicts that made no crop, counted once, for the set whose crops are committed
+        for k, v in skipped.items():
+            skipped_actions[k] = skipped_actions.get(k, 0) + v
         print(f"  {sd.name}: +{n} crops (raw-segment)", flush=True)
 
     from training.data_prep.store_versions import freeze_index

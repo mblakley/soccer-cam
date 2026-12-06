@@ -1232,3 +1232,41 @@ def test_confirm_replays_exactly_the_adopted_setting(tmp_path):
 
     assert tps.confirm(str(dec), run("ok.jsonl", 96))["confirmed"]
     assert not tps.confirm(str(dec), run("bad.jsonl", 95))["confirmed"]
+
+
+def test_a_save_pretrained_run_publishes_and_loads_by_every_file(tmp_path, monkeypatch):
+    # self-review round 7: D-FINE saves model.safetensors + configs; counting only .pth/.pt
+    # rejected every D-FINE run and refused its directory at load
+    from types import SimpleNamespace
+
+    from training.cli import clean_label_proposals as clp
+
+    monkeypatch.setattr(os, "makedirs", _REAL_MAKEDIRS)
+    monkeypatch.setattr(os.path, "exists", _REAL_EXISTS)
+    (tmp_path / "tiles").mkdir()
+    tiles = _tiles(tmp_path / "tiles")
+
+    def train_dfine(b):
+        best = Path(b.out) / "best"
+        best.mkdir()
+        (best / "model.safetensors").write_bytes(b"tensors")
+        (best / "config.json").write_text('{"num_labels": 1}')
+
+    out = tmp_path / "dfine"
+    da.train_on_unchanged_tiles(
+        train_dfine, SimpleNamespace(tiles=str(tiles), out=str(out))
+    )
+    pub = json.loads((out / "published.json").read_text())
+    assert set(pub["checkpoints"]) == {"best/model.safetensors", "best/config.json"}
+    sha = clp.weights_sha256(str(out / "best"))
+    assert sha == da.weights_digest(out / "best")
+    # what the loader reads beside the weights is bound too
+    (out / "best" / "config.json").write_text('{"num_labels": 91}')
+    with pytest.raises(SystemExit, match="not the checkpoint"):
+        clp.weights_sha256(str(out / "best"))
+    # a library that read changed bytes is caught after its load
+    (out / "best" / "config.json").write_text('{"num_labels": 1}')
+    checked = da.require_published_run(out / "best")
+    (out / "best" / "model.safetensors").write_bytes(b"swapped")
+    with pytest.raises(SystemExit, match="changed while the model loaded"):
+        da.require_unchanged(out / "best", checked)

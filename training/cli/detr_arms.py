@@ -36,11 +36,11 @@ import numpy as np
 
 TILE = 560  # RF-DETR resolution must divide by 56; D-FINE resizes to 640 internally
 MANIFEST = "build_manifest.json"
-# the ball gate's three games (EXP-BALL-75/-79): never in any training or validation split
 # what ``train_on_unchanged_tiles`` leaves behind a run it did not publish: its staging
 # directory, a rejected run and the private tile copy. No checkpoint is ever read from one.
 UNPUBLISHED_RUN = re.compile(r"\.(staging|tiles|REJECTED)(-\d+)?$")
-CHECKPOINT_SUFFIXES = (".pth", ".pt")
+# a run must hold at least one weights file (torch, or a ``save_pretrained`` directory's)
+WEIGHT_SUFFIXES = (".pth", ".pt", ".safetensors", ".bin")
 # Weights loaded without a publication record, bound by digest (EXPERIMENTS.md, EXP-PROV-1's
 # hash table): the library's pretrained bases (never trained on our data) and B, trained before
 # publication records existed. No other unpublished file loads.
@@ -63,20 +63,41 @@ def file_sha256(p) -> str:
 
 
 def checkpoint_digests(run: Path) -> dict[str, str]:
-    """``{relative path: sha256}`` of every checkpoint file in a run directory."""
+    """``{relative path: sha256}`` of every file in a run directory but its publication
+    record: weights, and what a loader reads beside them (a ``save_pretrained`` config)."""
     return {
         f.relative_to(run).as_posix(): file_sha256(f)
         for f in sorted(run.rglob("*"))
-        if f.is_file() and f.suffix in CHECKPOINT_SUFFIXES
+        if f.is_file() and f.name != "published.json"
     }
 
 
-def require_published_run(weights) -> None:
+def weights_digest(weights) -> str:
+    """A weights file's sha256, or a directory's: sha256 of its ``{relative path: sha256}``
+    map (sorted JSON). What :func:`require_published_run` returns and
+    :func:`require_unchanged` compares."""
+    p = Path(weights)
+    if p.is_file():
+        return file_sha256(p)
+    files = checkpoint_digests(p)
+    return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
+
+
+def require_unchanged(weights, digest: str) -> None:
+    """After a library loaded ``weights`` from its path (it reads the bytes itself): refuse if
+    they are no longer the bytes the guard checked."""
+    if weights_digest(weights) != digest:
+        raise SystemExit(f"{weights}: changed while the model loaded; refusing")
+
+
+def require_published_run(weights, sha: str | None = None) -> str:
     """Refuse weights unless a published run names their exact bytes, or they are one of
-    ``PRE_PUBLICATION_WEIGHTS``. Anywhere on the path, a ``.staging-*``, ``.tiles-*`` or
-    ``.REJECTED*`` directory, or one holding ``REJECTED.txt``, refuses. At the nearest
-    ``published.json``: its ``out`` must name that directory (an unfinished publication is
-    still named .staging-*), and its ``checkpoints`` must hold each weights file's digest."""
+    ``PRE_PUBLICATION_WEIGHTS``; returns their :func:`weights_digest`. ``sha``: the digest of
+    the bytes the caller already read (a file), so they are not read twice. Anywhere on the
+    path, a ``.staging-*``, ``.tiles-*`` or ``.REJECTED*`` directory, or one holding
+    ``REJECTED.txt``, refuses. At the nearest ``published.json``: its ``out`` must name that
+    directory (an unfinished publication is still named .staging-*), and its ``checkpoints``
+    must hold the digest of every file loaded (the file, or every file in the directory)."""
     p = Path(weights).resolve()
     chain = (p, *p.parents)
     for d in chain:
@@ -87,8 +108,10 @@ def require_published_run(weights) -> None:
             )
     run = next((d for d in chain if (d / "published.json").is_file()), None)
     if run is None:
-        if p.is_file() and file_sha256(p) in PRE_PUBLICATION_WEIGHTS:
-            return
+        if p.is_file():
+            got = sha or file_sha256(p)
+            if got in PRE_PUBLICATION_WEIGHTS:
+                return got
         raise SystemExit(
             f"{weights}: no published.json above it and not a known pre-publication "
             "checkpoint; only a published run's checkpoints load"
@@ -104,22 +127,29 @@ def require_published_run(weights) -> None:
     cks = rec.get("checkpoints")
     if not isinstance(cks, dict) or not cks:
         raise SystemExit(f"{weights}: {run / 'published.json'} records no checkpoints")
-    files = (
-        [p]
-        if p.is_file()
-        else [f for f in p.rglob("*") if f.suffix in CHECKPOINT_SUFFIXES]
-    )
-    if not files:
-        raise SystemExit(f"{weights}: no checkpoint file there")
-    for f in files:
+    if p.is_file():
+        got = {p: sha or file_sha256(p)}
+    else:
+        got = {f: file_sha256(f) for f in sorted(p.rglob("*")) if f.is_file()}
+    if not any(f.suffix in WEIGHT_SUFFIXES for f in got):
+        raise SystemExit(f"{weights}: no weights file there")
+    for f, digest in got.items():
         rel = f.relative_to(run).as_posix()
-        if cks.get(rel) != file_sha256(f):
+        if cks.get(rel) != digest:
             raise SystemExit(
                 f"{weights}: {rel} is not the checkpoint {run.name} published (digest "
                 "differs or unrecorded); refusing"
             )
+    if p.is_file():
+        return got[p]
+    return hashlib.sha256(
+        json.dumps(
+            {f.relative_to(p).as_posix(): d for f, d in got.items()}, sort_keys=True
+        ).encode()
+    ).hexdigest()
 
 
+# the ball gate's three games (EXP-BALL-75/-79): never in any training or validation split
 GATE_GAMES = (
     "heat__2026.05.31_vs_Spencerport_gold_2_away",
     "heat__2026.07.12_vs_Niagara_Falls_Soccer_Club_away",
@@ -620,10 +650,14 @@ def cmd_train_rfdetr(a) -> None:
     # exporter needs a multiple of 32, so 560 trains but cannot ship); inference constructs the
     # same class without a resolution, so training and inference agree
     kw: dict = {"resolution": a.resolution} if a.resolution else {}
+    init = None
     if a.init_weights:
-        require_published_run(a.init_weights)  # a pretrained base or a published run
+        # a pretrained base or a published run
+        init = require_published_run(a.init_weights)
         kw["pretrain_weights"] = a.init_weights
     model = getattr(rfdetr, f"RFDETR{a.variant}")(device=a.device, **kw)
+    if init:
+        require_unchanged(a.init_weights, init)
     extra = {"lr_encoder": a.lr_encoder} if a.lr_encoder is not None else {}
     model.train(
         **extra,
@@ -1415,7 +1449,7 @@ def train_on_unchanged_tiles(train, a) -> None:
         err = None
     if not why:
         cks = checkpoint_digests(staging)
-        if not cks:
+        if not any(Path(k).suffix in WEIGHT_SUFFIXES for k in cks):
             why, err = "the trainer wrote no checkpoint", None
     if why:
         shutil.rmtree(copy, ignore_errors=True)
