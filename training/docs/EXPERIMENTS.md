@@ -194,8 +194,8 @@ venues, or a softer floor with a check), then re-run this table.
 
 **ON HOLD (2026-12-05 19:23, Mark via the Orchestrator), before any run or result.** The ideas
 are being reviewed first: is this the right direction, and what is the most efficient experiment?
-Nothing below runs. The final design will be pre-declared as a dated amendment that replaces this
-plan, before its first run.
+Only Step 0's CPU classification runs. Nothing else below runs until the review reports. Its
+changes come as dated amendments, before any result.
 
 **Why (Mark).** "Would it be better to train the selector to return the frame that it thinks
 contains the ball instead of the selected ball? It could take the previous frame's location and
