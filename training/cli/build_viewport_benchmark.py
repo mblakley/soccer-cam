@@ -135,6 +135,32 @@ def read_benchmark(bench: Path, game_dir: Path) -> list[dict]:
     return rows
 
 
+def scoring_benchmark(
+    bench: Path, game_dir: Path, *, opt_out: bool, flag: str
+) -> dict[int, dict] | None:
+    """The benchmark rows a scorer scores against (``{frame: row}``, tier ``none`` left out),
+    or None only when the operator opted out with ``flag``. A missing benchmark, or one with
+    no scorable row, is refused: a score must never silently become "no score"."""
+    if opt_out:
+        return None
+    if not bench.exists():
+        raise SystemExit(
+            f"{Path(game_dir).name}: no {bench.name} to score against; build it, or pass "
+            f"{flag} to run without benchmark scores"
+        )
+    rows = {
+        int(r["g"]): r
+        for r in read_benchmark(bench, game_dir)
+        if r.get("tier") != "none"
+    }
+    if not rows:
+        raise SystemExit(
+            f"{bench}: no scorable row (empty, or every row tier none); rebuild it, or pass "
+            f"{flag} to run without benchmark scores"
+        )
+    return rows
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--game-dir", required=True)

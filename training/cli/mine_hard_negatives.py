@@ -164,6 +164,9 @@ def main() -> None:
             f"{out}: a bare-list index cannot record the exclusion list this round applies "
             "(DECISIONS 2026-12-05 (g)); rebuild the store"
         )
+    # the store as it stands must pass the trainer's check: an append never certifies an
+    # earlier item that changed since its round recorded it
+    dd.require_store_exclusions(wrapper, f"store {out} (before mining)")
     if not (
         out / "index.orig.json"
     ).exists():  # one-time backup so mining is revertible

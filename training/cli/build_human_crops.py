@@ -123,11 +123,14 @@ def main() -> None:
     crops.mkdir(parents=True, exist_ok=True)
     # index.json is {"summary": {...}, "items": [...]}; keep the summary, append to items.
     idx_obj = json.loads((out / "index.json").read_text())
+    from training.data_prep import reference_label_dataset as dd
+
+    # the store as it stands must pass the trainer's check: an append never certifies an
+    # earlier item that changed since its round recorded it
+    dd.require_store_exclusions(idx_obj, f"store {out} (before human crops)")
     items = idx_obj["items"]
     if not (out / "index.orig_prehuman.json").exists():
         (out / "index.orig_prehuman.json").write_text(json.dumps(idx_obj))
-
-    from training.data_prep import reference_label_dataset as dd
 
     # the exclusion list applies to these clicks too (they bypass load_human_labels);
     # its record is appended to the index and checked by the trainer (DECISIONS 2026-12-05 (g))

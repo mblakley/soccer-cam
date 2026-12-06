@@ -1582,10 +1582,10 @@ def test_benchmark_consumers_never_skip_or_write_first():
     from training.cli import replay_fullgame as rf
 
     src = inspect.getsource(pcp.main)
-    assert src.index("read_benchmark(") < src.index("save_camera_path(")
-    assert "--no-score" in inspect.getsource(pcp.main)
+    assert src.index("scoring_benchmark(") < src.index("save_camera_path(")
+    assert 'flag="--no-score"' in src
     src = inspect.getsource(rf.main)
-    assert "does not exist" in src and "--no-benchmark to" in src
+    assert "does not exist" in src and 'flag="--no-benchmark"' in src
 
 
 def test_the_heatmap_trainer_trains_on_the_index_it_checked():
@@ -1654,9 +1654,9 @@ def test_human_only_selector_refuses_a_grid_that_misses_the_labels(
     # main() refuses such a build before snapping: every in-play labelled frame must be on
     # the grid (and a not-visible one inside the ball span); a truncated dump cannot hide one
     assert bsl.human_frames_off_grid(ef, human, set(), []) == [4, 12, 20]
-    assert bsl.human_frames_off_grid([4, 12], {4: (1, 1), 12: (1, 1)}, {8, 99}, []) == [
-        8
-    ]
+    # every in-play not-visible verdict, before the first ball click too (Codex round 5)
+    got = bsl.human_frames_off_grid([4, 12], {4: (1, 1), 12: (1, 1)}, {2, 8, 99}, [])
+    assert got == [2, 8, 99]
     assert (
         bsl.human_frames_off_grid([0], {4: (1, 1)}, set(), [(0, 3)]) == []
     )  # out of play
@@ -1906,7 +1906,10 @@ def test_human_crops_never_centre_on_a_hint_and_negatives_only_where_no_ball(
     )
     out = tmp_path / "store"
     out.mkdir()
-    (out / "index.json").write_text(json.dumps({"summary": {}, "items": []}))
+    ex = dd.default_exclusions()
+    ex.require_no_entries("flash__2026.01.02_vs_Other_home")
+    built = {"summary": {"excluded_targets": ex.summary()}, "items": []}
+    (out / "index.json").write_text(json.dumps(built))
 
     centres = []
 
@@ -1951,6 +1954,12 @@ def test_human_crops_never_centre_on_a_hint_and_negatives_only_where_no_ball(
         "out_of_play": 1,
         "ball without a point": 1,
     }
+    # Codex round 5: an item swapped after its round, then a later append, used to certify
+    # the swap with a new digest. The append now checks the store first.
+    idx["items"][0] = {**idx["items"][0], "file": "human_other_f000010_hpos.npy"}
+    (out / "index.json").write_text(json.dumps(idx))
+    with pytest.raises(dd.ExcludedTargetError, match="not the ones its last round"):
+        bhc.main()
 
 
 def test_far_queue_near_selection_runs_with_the_list_applied(
@@ -2086,3 +2095,60 @@ def test_pool_needs_one_whole_truth_and_passes_only_release_arms_on_every_gate_g
     assert rg.pool_verdict("B_selB", {GATE_GAMES[0]}, 0.99).startswith(
         "information only"
     )
+
+
+def test_scorers_refuse_a_benchmark_with_nothing_to_score_and_replay_writes_its_report(
+    tmp_path, monkeypatch
+):
+    # Codex round 5: an empty or none-only benchmark was accepted without the opt-out, and
+    # replay's --out spread a list into a dict and crashed before writing
+    from training.cli import build_viewport_benchmark as bvb
+    from training.cli import replay_fullgame as rf
+
+    monkeypatch.setattr(
+        dd, "EXCLUDED_TARGETS_PATH", _write_list(tmp_path / "excl.json", [])
+    )
+    gd = tmp_path / "g"
+    gd.mkdir()
+    bench = gd / "viewport_benchmark.jsonl"
+    with pytest.raises(SystemExit, match="pass --no-score"):
+        bvb.scoring_benchmark(bench, gd, opt_out=False, flag="--no-score")
+    assert bvb.scoring_benchmark(bench, gd, opt_out=True, flag="--no-score") is None
+    monkeypatch.setattr(bvb, "read_benchmark", lambda b, g: [{"g": 5, "tier": "none"}])
+    bench.write_text("x")
+    with pytest.raises(SystemExit, match="no scorable row"):
+        bvb.scoring_benchmark(bench, gd, opt_out=False, flag="--no-benchmark")
+    monkeypatch.setattr(bvb, "read_benchmark", lambda b, g: [{"g": 5, "tier": "human"}])
+    assert set(bvb.scoring_benchmark(bench, gd, opt_out=False, flag="x")) == {5}
+    ex = dd.default_exclusions()
+    ex.require_no_entries(GAME)
+    out = tmp_path / "r.json"
+    rf.write_report(out, [{"phys": 1}], ex)
+    got = json.loads(out.read_text())
+    assert got["rows"] == [{"phys": 1}] and got["excluded_targets"]["sha256"]
+
+
+def test_a_withdrawn_row_sets_no_stratum(tmp_path, monkeypatch):
+    # Codex round 5: compose_verdict's strata came from raw rows, a listed one included
+    from training.experiments import compose_verdict as cv
+
+    monkeypatch.setattr(
+        dd,
+        "EXCLUDED_TARGETS_PATH",
+        _write_list(tmp_path / "e.json", [_ball_entry(f=10)]),
+    )
+    gd = tmp_path / "g"
+    gd.mkdir()
+    (gd / "game.json").write_text(
+        json.dumps(
+            {
+                "game_id": GAME,
+                "segments": [{"seg": SEG, "frames": 100, "global_offset": 0}],
+            }
+        )
+    )
+    _labels(
+        gd / "ball_labels.jsonl",
+        [{**_row(f=10), "set": "x__hard"}, {**_row(f=20, x=400.0), "set": "x__hard"}],
+    )
+    assert cv._load_strata(gd) == {20: "HARD"}
