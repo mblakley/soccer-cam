@@ -631,3 +631,50 @@ async def test_a_cancelled_run_leaves_its_decode_marked(
 def test_timeout_setting_is_parsed_safely(monkeypatch, raw, expected):
     monkeypatch.setenv("PHASE_DETECT_TIMEOUT_SECONDS", raw)
     assert pgs._env_seconds("PHASE_DETECT_TIMEOUT_SECONDS", 3600) == expected
+
+
+@pytest.mark.asyncio
+async def test_game_start_detection_reports_a_cpu_reset(tmp_path, monkeypatch):
+    """Game-start detection shares the person-model session with the phase step: a
+    CPU reset during its own runs is recorded for the dashboard the same way
+    (reported, not fatal), and the result still comes back."""
+    from unittest.mock import MagicMock
+
+    import numpy as np
+
+    from video_grouper.inference import execution_report, phase_detector
+
+    dml = ["DmlExecutionProvider", "CPUExecutionProvider"]
+    state = {"providers": list(dml)}
+    session = MagicMock()
+    session.get_providers.side_effect = lambda: list(state["providers"])
+    session.get_inputs.return_value = [MagicMock(name="input")]
+
+    def run(_outputs, _feeds):
+        state["providers"] = ["CPUExecutionProvider"]
+        return [np.zeros((1, 0, 6), np.float32)]
+
+    session.run.side_effect = run
+    monkeypatch.setattr(phase_detector.ort, "get_available_providers", lambda: dml)
+    monkeypatch.setattr(phase_detector.ort, "InferenceSession", lambda *a, **k: session)
+    monkeypatch.setattr(phase_detector, "_SESS_CACHE", {})
+
+    def fake_detect_phases(video, polygon, **_k):
+        s = phase_detector.sess("person.onnx")
+        phase_detector.persons(np.zeros((64, 128, 3), np.uint8), s)
+        return {"ok": True, "times": {"kickoff": 1.0}, "reasons": []}
+
+    monkeypatch.setattr(phase_detector, "detect_phases", fake_detect_phases)
+    monkeypatch.setattr(
+        pgs, "_load_field_polygon", lambda *_a: [[0, 0], [1, 0], [1, 1]]
+    )
+    group = tmp_path / "2026.12.06-10.00.00"
+    group.mkdir()
+    result = await pgs._run_detector(
+        str(group), str(group / "combined.mp4"), storage_path=str(tmp_path)
+    )
+    assert result["ok"] is True
+    record = execution_report.read(tmp_path, "phase")
+    assert record["gpu_fallback"] is True
+    assert "failed during inference" in record["warning"]
+    assert record["recording"] == group.name
