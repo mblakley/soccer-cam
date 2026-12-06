@@ -246,3 +246,14 @@ def test_replay_lowres_needs_expected_checkpoint(monkeypatch):
     monkeypatch.setattr(sys, "argv", argv)
     with pytest.raises(SystemExit, match="expect-lowres-weights-sha"):
         tps.main()
+
+
+def test_fresh_dump_can_be_resumed():
+    # a fresh run's record (no legacy_resumed key), as written to <out>.meta.json
+    fresh = {"labeler": "yolox", "args": {"tile": 560}, "complete": False}
+    assert clp.resume_matches(fresh, dict(fresh))
+    assert clp.resume_matches(fresh | {"complete": True, "jsonl_sha256": "ab"}, fresh)
+    legacy = fresh | {"legacy_resumed": True, "producer": None}
+    assert clp.resume_matches(legacy, fresh | {"producer": None})
+    assert not clp.resume_matches(fresh, fresh | {"labeler": "rfdetr"})
+    assert not clp.resume_matches(fresh, fresh | {"args": {"tile": 640}})
