@@ -23,10 +23,6 @@ Type, asset.digest, browser_download_url, streaming Content-Length
 on the asset download) so the same code path exercised here is the
 one that runs against production github.com. Tampering with the
 served bytes via ``--tamper`` exercises the digest-mismatch refusal.
-
-See the plan at
-``~/.claude/plans/investigate-the-auto-upgrade-process-jiggly-gem.md``
-for the broader test strategy.
 """
 
 from __future__ import annotations

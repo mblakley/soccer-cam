@@ -2118,7 +2118,7 @@ and registered:
   `mblakley/soccer-cam`, encrypted asset `field_outline-2.0.0.enc`
   (sha256 `058b287a8cf1786e87d7a3be3902ff0981f67049909ebf786f1d1d7fb10b167f`).
 - Registered in TTT as seed data (`core.model_versions`, channel=stable, tier=free,
-  master_key_id=mk_2026_06) — TTT PR #48 → `development` → applies to preview Supabase.
+  master_key_id=mk_2026_06), applied to TTT's preview Supabase.
 - **This is the field filter v3 must always use — never the full-frame fallback.** Source:
   `video_grouper/inference/field_detector.py`.
 

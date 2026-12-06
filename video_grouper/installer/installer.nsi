@@ -332,10 +332,8 @@ Section "Install" SecInstall
     ; during auto-upgrade) to land the tray in the active desktop
     ; session. Plain subprocess.Popen("SoccerCamTray.exe") from a
     ; LocalSystem context drops the tray into session 0 where the
-    ; user can't see it. See
-    ; ``~/.claude/plans/investigate-the-auto-upgrade-process-jiggly-gem.md``
-    ; for the precedent (Tailscale, WireGuard, NordVPN, 1Password all
-    ; ship this exact pattern).
+    ; user can't see it. Tailscale, WireGuard, NordVPN and 1Password
+    ; all ship this exact pattern.
     ;
     ; /F makes the create idempotent on upgrade; /SC ONLOGON gives
     ; us a logon trigger so the tray comes back automatically after

@@ -3,8 +3,7 @@
 Owns the GitHub Releases poll, the quiescence gate, and the
 ``/api/update/status`` state. Lives in the service (not the tray) so
 headless installs (Linux/Docker, or a Windows box with the tray
-closed) still update. See
-``~/.claude/plans/investigate-the-auto-upgrade-process-jiggly-gem.md``.
+closed) still update.
 
 Flow:
 

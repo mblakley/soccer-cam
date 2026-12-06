@@ -375,7 +375,7 @@ teamtechtools.com, owner admin@teamtechtools.com, number 435575856533).
       `TTT Supabase Google sign-in (production)` (redirect to the Prod Supabase
       callback), set in Prod Supabase Auth. Preview keeps `Web client 1`.
 - [ ] Submit data-access verification. Blocked on: TTT `/privacy` Google
-      user-data section (team-tech-tools #177) reaching production, and an
+      user-data section reaching production, and an
       unlisted YouTube demo video covering every OAuth client in the project.
 
 Note: this consent screen is shared with TTT Preview's Google sign-in
