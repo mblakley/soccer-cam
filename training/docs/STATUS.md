@@ -1,6 +1,6 @@
 # Current Status
 
-*Last updated: 2026-12-06 overnight — set readers keep only a person's verdicts (EXP-PROV-2: no reference rows reached a checkpoint); builds human-only by default, reference track NON_CLEAN; LEGACY diagnostic only.*
+*Last updated: 2026-12-06 — linked files and viewport benchmarks must be re-made (producer record, label digest); release-gate truth read once, a person's rows on sampled frames only (DECISIONS (g), review gate round 3).*
 
 ## 2026-12-05 late — B's provenance audited on the server data; Mark: compliant, 22 targets excluded
 

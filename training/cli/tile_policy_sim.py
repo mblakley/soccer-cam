@@ -1123,18 +1123,23 @@ def _main():
         lowres = gate(lowres_raw, geom)
 
     a.truth_parsed, pols = None, []
+    truth_record = None
     if a.truth_labels:
-        from training.cli.render_gate import require_truth_manifest
+        from training.cli.render_gate import load_truth_set
 
-        man = Path(a.truth_labels).with_name("manifest.json")
-        if not man.exists():
-            raise SystemExit(f"{a.truth_labels}: no manifest.json beside it; refusing")
-        mb = man.read_bytes()
-        INPUT_SHA256[str(man)] = hashlib.sha256(mb).hexdigest()
-        require_truth_manifest(json.loads(mb), gj["game_id"], man.parent)
-        tb = Path(a.truth_labels).read_bytes()
-        INPUT_SHA256[a.truth_labels] = hashlib.sha256(tb).hexdigest()
-        a.truth_parsed = json.loads(tb)
+        tdir = Path(a.truth_labels).parent
+        if (
+            Path(a.truth_labels).name != "labels.json"
+            or not (tdir / "manifest.json").exists()
+        ):
+            raise SystemExit(
+                f"{a.truth_labels}: not a truth set's labels.json; refusing"
+            )
+        a.truth_parsed, truth_record = load_truth_set(tdir, gj["game_id"])
+        INPUT_SHA256[str(tdir / "manifest.json")] = truth_record[
+            "truth_manifest_sha256"
+        ]
+        INPUT_SHA256[a.truth_labels] = truth_record["truth_labels_sha256"]
     if a.inframe_policies:
         pb = Path(a.inframe_policies).read_bytes()
         INPUT_SHA256[a.inframe_policies] = hashlib.sha256(pb).hexdigest()
@@ -1153,6 +1158,7 @@ def _main():
                     "lowres_producer": LOWRES_META or None,
                     # what the exclusion list dropped from this game's truth (per-game record)
                     "exclusions": ex.summary(),
+                    "truth": truth_record,
                 },
                 indent=1,
             )

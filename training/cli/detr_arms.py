@@ -940,13 +940,32 @@ def main() -> None:
         a, "allow_reference_track", False
     ):
         raise SystemExit("--direct-labels and --allow-reference-track are exclusive")
-    {
-        "tiles": cmd_tiles,
-        "train-rfdetr": cmd_train_rfdetr,
-        "train-dfine": cmd_train_dfine,
-        "train-yolox": cmd_train_yolox,
-        "bench": cmd_bench,
-    }[a.cmd](a)
+    if a.cmd.startswith("train-"):
+        train_on_unchanged_tiles(
+            {
+                "train-rfdetr": cmd_train_rfdetr,
+                "train-dfine": cmd_train_dfine,
+                "train-yolox": cmd_train_yolox,
+            }[a.cmd],
+            a,
+        )
+        return
+    {"tiles": cmd_tiles, "bench": cmd_bench}[a.cmd](a)
+
+
+def train_on_unchanged_tiles(train, a) -> None:
+    """Run a trainer, then verify the tile set again: the trainers read images (RF-DETR also
+    annotations) from the directory after the first check, so a tile set changed during
+    training would go unseen. The manifest, every annotation hash and every image digest must
+    be what they were before training, or the run fails and its checkpoint is not to be used."""
+    before, _ = verify_tile_manifest(Path(a.tiles))
+    train(a)
+    after, _ = verify_tile_manifest(Path(a.tiles))
+    if after != before:
+        raise SystemExit(
+            f"{a.tiles}: the tile set changed during training; the checkpoint in {a.out} "
+            "must not be used"
+        )
 
 
 if __name__ == "__main__":

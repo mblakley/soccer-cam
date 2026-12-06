@@ -295,6 +295,7 @@ def main() -> None:
         jump_m_per_frame=args.jump_m_per_frame,
         gap_frames=args.gap_frames,
         gold_weight=args.gold_weight,
+        gold_tol=0 if human_only else 4,
     )
     # whatever made it (an interpolated reference position, a nearby human label snapped onto
     # the grid), no label within GOLD_TOL of a listed frame survives: the listed verdict used

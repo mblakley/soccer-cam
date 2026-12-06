@@ -222,6 +222,32 @@ def load_confirmed_labels(
     return out
 
 
+def _is_iso_time(v) -> bool:
+    """``v`` is a parseable ISO-8601 time (a verdict's ``submitted_at``), not just a string."""
+    if not isinstance(v, str) or not v.strip():
+        return False
+    import datetime as _dt
+
+    try:
+        _dt.datetime.fromisoformat(v)
+    except ValueError:
+        return False
+    return True
+
+
+def human_labels_digest(balls: dict, novis: set) -> str:
+    """sha256 of a game's person labels as :func:`load_human_labels` returns them: binds a
+    cached artifact built from them, so a later label edit makes it stale."""
+    body = {
+        "balls": sorted(
+            [int(g), round(float(x), 3), round(float(y), 3)]
+            for g, (x, y) in balls.items()
+        ),
+        "novis": sorted(int(g) for g in novis),
+    }
+    return hashlib.sha256(json.dumps(body, separators=(",", ":")).encode()).hexdigest()
+
+
 def load_human_labels(
     jsonl_path,
     offsets: dict[str, int],
@@ -844,8 +870,16 @@ class TargetExclusions:
                 flush=True,
             )
         clicks = human
-        # a reference row beside a person's verdict on one frame is just dropped above
-        frames = [c.get("frame_idx") for c in clicks]
+        # a reference row beside a person's verdict on one frame is just dropped above.
+        # Frames compare as integers (consumers int() them: 10 and "10" are one frame)
+        frames = []
+        for c in clicks:
+            try:
+                frames.append(int(c.get("frame_idx")))
+            except (TypeError, ValueError) as e:
+                raise ExcludedTargetError(
+                    f"review set {set_name}: frame_idx {c.get('frame_idx')!r} is not a frame"
+                ) from e
         if len(set(frames)) != len(frames):
             dup = sorted({f for f in frames if frames.count(f) > 1}, key=str)
             raise ExcludedTargetError(
@@ -853,7 +887,7 @@ class TargetExclusions:
                 f"(e.g. frame_idx {dup[0]}); refusing an ambiguous set"
             )
         if any(r["game_id"] == game_id for _i, r in self._entries):
-            untimed = [c for c in clicks if not isinstance(c.get("submitted_at"), str)]
+            untimed = [c for c in clicks if not _is_iso_time(c.get("submitted_at"))]
             if untimed:
                 raise ExcludedTargetError(
                     f"review set {set_name} of listed game {game_id}: {len(untimed)} click(s) "
@@ -1079,9 +1113,11 @@ def require_store_exclusions(index, what: str) -> None:
         for n, rec in enumerate(rounds):
             require_exclusion_record(rec, f"{what} ({step} round {n + 1})")
         counts = [rec.get("items_added") for rec in rounds]
-        if not all(isinstance(c, int) and not isinstance(c, bool) for c in counts):
+        if not all(
+            isinstance(c, int) and not isinstance(c, bool) and c >= 0 for c in counts
+        ):
             raise ExcludedTargetError(
-                f"{what}: a {step} round's record has no items_added count. Rebuild it."
+                f"{what}: a {step} round's record has no items_added count (a non-negative integer). Rebuild it."
             )
         if sum(counts) != added:
             raise ExcludedTargetError(

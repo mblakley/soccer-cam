@@ -342,7 +342,7 @@ def main() -> None:
 
         hb, _ = (
             dd.load_human_labels(
-                gd / "ball_labels.jsonl", dd.seg_offsets(gj["segments"])
+                gd / "ball_labels.jsonl", dd.seg_offsets(gj["segments"]), src="human"
             )
             if (gd / "ball_labels.jsonl").exists()
             else ({}, set())

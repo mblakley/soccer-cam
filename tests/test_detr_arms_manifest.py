@@ -347,3 +347,17 @@ def test_a_finished_dump_whose_bytes_changed_is_not_resumed(tmp_path):
     with pytest.raises(SystemExit, match="changed since"):
         clp.check_resumable(out, rec | {"complete": True}, rec)  # complete, no hash
     clp.check_resumable(out, rec, rec)  # an unfinished dump records no hash yet
+
+
+def test_tiles_changed_during_training_fail_the_run(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    states = iter([({"m": 1}, {}), ({"m": 2}, {})])
+    monkeypatch.setattr(da, "verify_tile_manifest", lambda p: next(states))
+    ran = []
+    a = SimpleNamespace(tiles=str(tmp_path), out=str(tmp_path / "run"))
+    with pytest.raises(SystemExit, match="changed during training"):
+        da.train_on_unchanged_tiles(lambda a: ran.append(1), a)
+    assert ran == [1]
+    states = iter([({"m": 1}, {}), ({"m": 1}, {})])
+    da.train_on_unchanged_tiles(lambda a: ran.append(2), a)

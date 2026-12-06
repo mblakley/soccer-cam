@@ -528,7 +528,9 @@ def main():
         ds_cls = _PersonDataset
     else:
         ds_cls = HeatmapCropDataset
-    tr = ds_cls(out, "train", args.crop, args.sigma, index_version=args.index_version)
+    # train on exactly the index checked above: its pinned snapshot, and the same bytes (sha)
+    pin = _v if _v else None
+    tr = ds_cls(out, "train", args.crop, args.sigma, index_version=pin)
     if dyn_on or far_on:
         require_positive_depth(
             tr.items, out, "--dynamic-sigma" if dyn_on else "--far-weight"
@@ -545,9 +547,12 @@ def main():
             f"({n_annot}/{len(tr.items)} of train; rest masked)",
             flush=True,
         )
-    va = HeatmapCropDataset(
-        out, "val", args.crop, args.sigma, index_version=args.index_version
-    )
+    va = HeatmapCropDataset(out, "val", args.crop, args.sigma, index_version=pin)
+    if tr.index_sha != _s or va.index_sha != _s:
+        raise SystemExit(
+            f"crop store {out}: the index changed between its check (sha {_s}) and loading "
+            f"(train {tr.index_sha}, val {va.index_sha}); refusing"
+        )
     print(
         f"train crops={len(tr)} val crops={len(va)} far_weight={args.far_weight}",
         flush=True,

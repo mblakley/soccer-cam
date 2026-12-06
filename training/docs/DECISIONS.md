@@ -375,6 +375,23 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     of a verdict that survives in `spc_lastwindows_spans` or `spc_true_agree_spans` with
     `source: human`. A listed time would drop those too.
   - Past viewport-benchmark human-tier numbers are flagged for recompute (EXP-PROV-3).
+- **Review gate round 3 (2026-12-06).** Each reader now proves where its labels came from:
+  - `clean_label_proposals link` writes a `linked_labels/2` producer record as line 0;
+    `load_confirmed_labels` refuses a file without it (made before the linker checked each
+    verdict's `source`), with an unchecked one, or one for another game. **Re-link.**
+  - The viewport benchmark's record carries a digest of the person labels it was built from;
+    `read_benchmark` recomputes it and refuses a stale benchmark. **Rebuild with `--force`.**
+  - Release-gate truth (`render_gate score`, `tile_policy_sim --truth-labels`) has one reader,
+    `load_truth_set`: `source: human` rows only, once per frame, only on the manifest's
+    sampled frames, exclusion list applied; scores carry the truth sha256s and the list record.
+  - Set clicks compare frames as integers; a listed game's verdict time must parse as ISO.
+  - `train_v4_heatmap` trains on the index version it checked and refuses if the sha changed;
+    `detr_arms` re-verifies the tile set after training and fails the run if it changed.
+  - Round records' `items_added` must be non-negative integers.
+  - `replay_fullgame --benchmark` refuses a missing file; `plan_camera_path` checks the
+    benchmark before writing anything.
+  - A human-only selector build snaps a label onto its own frame only (`gold_tol` 0), the same
+    line the steward ships.
 - **Known limitation (Orchestrator):** a store with mined hard negatives is NON_CLEAN, so it
   cannot be selected, until mining has a mode anchored on a person's labels. No such mode yet.
 - **Static distractors (Orchestrator):** `mine_static_distractors` clears clusters against the
