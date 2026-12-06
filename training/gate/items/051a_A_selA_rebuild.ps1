@@ -6,7 +6,7 @@
 # loader, published atomically, with the completion record that 052 verifies.
 . G:\pipeline_work\test\gpuq\items\_env.ps1
 Need-Commit $NEED_SHA
-Need-Commit 'a2a60ad1'  # the selector arm guards (fix/selector-arm-guards)
+Need-Commit '1ad83803'  # the selector arm guards (fix/selector-arm-guards)
 Need-File "$repo\training\gate\selB_run.py"
 Need-File "$repo\training\cli\selector_guard.py"
 Need-File G:\pipeline_work\test\cleanlab\arms\A_heatmap\best.pt
