@@ -659,29 +659,33 @@ def create_detector(
 # queue and the caller's previous one, at most 7 BGR frames are alive; an 8K
 # frame is about 50 MB, so about 350 MB on top of the decoder's own.
 DECODE_QUEUE_FRAMES = 4
-# Decoder frame threads, chosen by where inference runs (DECISIONS 2026-12-05).
-# Measured on a 16-thread laptop, 8K HEVC, 200 frames at stride 4:
-# - GPU inference (DirectML): inference leaves the cores free, so decode is the
-#   ceiling. 8 threads decode about twice as fast as 4 (18.7 vs 10.6 fps alone),
-#   and a 10 ms timer in another process still woke 0.5 ms late at the median.
-# - CPU inference: inference fills every core, so more decode threads buy
-#   nothing end to end (4 and 8 ran at the same speed). 4 holds less memory.
+# How the detection decode runs depends on where inference runs (DECISIONS
+# 2026-12-05). Measured on a 16-thread laptop, 8K HEVC, 200 frames at stride 4,
+# with a 10 ms timer in another process as the "PC stays usable" measure:
+# - GPU inference (DirectML): inference leaves the cores free and decode is the
+#   ceiling. Decoding ahead on a thread with 8 frame threads decodes about twice
+#   as fast as the serial loop (18.7 vs 8.8 fps alone), and the timer still woke
+#   0.5 ms late at the median, the same as idle.
+# - CPU inference: the model fills every core. Decoding ahead was 1.2-1.4x
+#   faster end to end, but it filled the gaps other apps ran in: the timer's
+#   median went from about 1-12 ms to about 27 ms. So CPU inference keeps the
+#   serial decode unless the step's ``decode_threads`` asks for threads.
 # Each frame thread holds its own frames, so the count is capped, never automatic.
-DECODE_THREADS_GPU = 8
-DECODE_THREADS_CPU = 4
+DECODE_THREADS = 8
 _POLL_SECONDS = 0.1
 
 
-def decode_thread_count(session: object = None) -> int:
-    """Frame threads for the detection decode: :data:`DECODE_THREADS_GPU` when
-    ``session`` runs on a GPU provider, else :data:`DECODE_THREADS_CPU`; at
-    most one per core (the CPU count at most half the cores), at least 1."""
+def runs_on_gpu(session: object) -> bool:
+    """True when ``session``'s first provider is a GPU provider."""
     get_providers = getattr(session, "get_providers", None)
     providers = list(get_providers()) if get_providers is not None else []
-    cores = os.cpu_count() or 1
-    if providers and providers[0] in GPU_PROVIDERS:
-        return max(1, min(DECODE_THREADS_GPU, cores))
-    return max(1, min(DECODE_THREADS_CPU, cores // 2))
+    return bool(providers) and providers[0] in GPU_PROVIDERS
+
+
+def decode_thread_count() -> int:
+    """Frame threads for a threaded decode: :data:`DECODE_THREADS`, at most one
+    per core, at least 1."""
+    return max(1, min(DECODE_THREADS, os.cpu_count() or 1))
 
 
 @dataclass(frozen=True)
@@ -690,6 +694,29 @@ class _DecodeFailed:
 
 
 _DECODE_END = object()
+
+
+def inline_frames(
+    container, reads_pixels: Callable[[int], bool], fps: float
+) -> Generator[DetectorFrame]:
+    """Every frame of ``container``'s first video stream, decoded as it is asked
+    for. A frame is converted to BGR only when ``reads_pixels(index)``; other
+    frames come with ``bgr=None``. A frame with no timestamp gets its index over
+    ``fps`` and ``estimated_time``."""
+    warned = False
+    for idx, frame in enumerate(container.decode(video=0)):
+        estimated = frame.time is None
+        if estimated and not warned:
+            warned = True
+            logger.warning(
+                "detect: frame %d has no timestamp; using its index at %.2f fps",
+                idx,
+                fps,
+            )
+        timestamp = idx / fps if estimated else frame.time
+        bgr = frame.to_ndarray(format="bgr24") if reads_pixels(idx) else None
+        del frame
+        yield DetectorFrame(bgr, idx, timestamp, estimated)
 
 
 def decoded_frames(
@@ -733,28 +760,14 @@ def decoded_frames(
 
     def run() -> None:
         try:
-            decoder = container.decode(video=0)
-            idx = -1
-            warned = False
+            frames = inline_frames(container, reads_pixels, fps)
             # Check for a stop before each read, so closing never starts one.
             while not stop.is_set():
-                frame = next(decoder, None)
-                if frame is None:
+                item = next(frames, None)
+                if item is None:
                     put(_DECODE_END)
                     return
-                idx += 1
-                estimated = frame.time is None
-                if estimated and not warned:
-                    warned = True
-                    logger.warning(
-                        "detect: frame %d has no timestamp; using its index at %.2f fps",
-                        idx,
-                        fps,
-                    )
-                timestamp = idx / fps if estimated else frame.time
-                bgr = frame.to_ndarray(format="bgr24") if reads_pixels(idx) else None
-                del frame
-                if not put(DetectorFrame(bgr, idx, timestamp, estimated)):
+                if not put(item):
                     return
         except BaseException as e:  # noqa: BLE001 - re-raised in the caller's thread
             put(_DecodeFailed(e))
@@ -826,10 +839,13 @@ def detect_video_candidates(
 ) -> tuple[dict[int, list[CandidateRow]], dict]:
     """Decode the video and collect the detector's rows at sampled indices.
 
-    Decoding runs on its own thread with the decoder's frame threads
-    (:func:`decoded_frames`), ahead of detection by a few frames; only frames
-    the detector reads are converted to BGR. ``decode_threads`` sets the frame
-    thread count; 0 picks it from where ``sess`` runs (:func:`decode_thread_count`).
+    Only frames the detector reads are converted to BGR. When ``sess`` runs on a
+    GPU provider, decoding runs on its own thread, a few frames ahead of
+    detection, with :func:`decode_thread_count` frame threads
+    (:func:`decoded_frames`); ``decode_threads`` > 0 does the same with that many
+    threads on any provider. Otherwise frames are decoded serially as detection
+    reads them (:func:`inline_frames`), which leaves the PC's other apps the
+    gaps that CPU inference leaves.
 
     ``on_progress(n_sampled, seconds)`` is called after the first sampled frame
     (``seconds`` = that frame's detection time; it was decoded and converted
@@ -873,16 +889,19 @@ def detect_video_candidates(
             ball_class=ball_class,
         )
         detector = create_detector(sess, config)
-        # Frame threads: faster than slice threads; how many depends on where
-        # inference runs, unless the step's config sets it.
-        vs.thread_type = "AUTO"
-        vs.thread_count = decode_threads or decode_thread_count(sess)
+        # Decode ahead on a thread with frame threads when inference runs on a
+        # GPU or the step asks for it; otherwise decode serially, as it is read.
+        threaded = decode_threads > 0 or runs_on_gpu(sess)
+        if threaded:
+            vs.thread_type = "AUTO"
+            vs.thread_count = decode_threads or decode_thread_count()
+            frame_source = decoded_frames(container, detector.reads_pixels, fps)
+        else:
+            frame_source = inline_frames(container, detector.reads_pixels, fps)
         # The decode thread is stopped and joined when this block exits, before
         # the container closes; the detector closes after it.
         try:
-            with contextlib.closing(
-                decoded_frames(container, detector.reads_pixels, fps)
-            ) as frames:
+            with contextlib.closing(frame_source) as frames:
                 for frame in frames:
                     idx = frame.index
                     estimated_times += frame.estimated_time

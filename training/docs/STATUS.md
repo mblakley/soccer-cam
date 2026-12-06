@@ -1,22 +1,24 @@
 # Current Status
 
-*Last updated: 2026-12-05 — ball_detect decodes on its own thread and converts only the frames it reads.*
+*Last updated: 2026-12-05 — ball_detect converts only the frames it reads, and decodes ahead when inference runs on a GPU.*
 
-## 2026-12-05 — ball_detect decodes on its own thread and converts only the frames it reads
+## 2026-12-05 — ball_detect converts only the frames it reads, and decodes ahead when inference runs on a GPU
 
 Product follow-up from EXP-DEV-5 (experiment branch `experiment/clean-ball-labels`). Branch `perf/ball-detect-threaded-decode`.
 - **What changed:** `ball_detect` decoded every frame of the game in the detection loop, with the
-  decoder's default slice threading, and converted each one to BGR. Decoding now runs on its own
-  thread (`decoded_frames` in `video_grouper/inference/ball_detector.py`) with frame threads
-  (8 when inference runs on a GPU provider, 4 on the CPU; the step's `decode_threads` overrides),
-  at most 4 frames ahead of detection (at most 7 BGR frames alive, about 350 MB at 8K). A frame is converted only when the detector reads its
-  pixels (`BallDetector.reads_pixels`). The heatmap detector stacks each sampled frame with the 2
-  before it, so at stride 4 it reads 3 of every 4 frames (every frame with the stabilizer on).
-  The box detector reads 1 of every 4.
-- **Same detections.** Tests compare against the serial loop at strides 1, 3, 4 and 5, with and
-  without the stabilizer. They run on a lossless clip and an inter-predicted H.264 clip, with a
-  model where every stacked plane moves the scores. Each defect put back into the code fails
-  at least one test.
+  decoder's default slice threading, and converted each one to BGR. Now a frame is converted
+  only when the detector reads its pixels (`BallDetector.reads_pixels`). The heatmap detector
+  stacks each sampled frame with the 2 before it, so at stride 4 it reads 3 of every 4 frames
+  (every frame with the stabilizer on); the box detector reads 1 of every 4.
+  When inference runs on a GPU provider, decoding also runs on its own thread
+  (`decoded_frames` in `video_grouper/inference/ball_detector.py`) with 8 frame threads, at
+  most 4 frames ahead of detection (at most 7 BGR frames alive, about 350 MB at 8K). On the
+  CPU it stays serial (`inline_frames`). The step's `decode_threads` setting (0 = automatic)
+  forces decoding ahead on any provider.
+- **Same detections.** Tests compare both decodes against the old serial loop at strides 1, 2,
+  3, 4, 5 and 8, with and without the stabilizer, and across a timestamp gap. They run on a
+  lossless clip and an inter-predicted H.264 clip, with a model where every stacked plane
+  moves the scores. Each defect put back into the code fails at least one test.
   On a real 8K clip (200 frames, the heatmap model at stride 4, band 1920 wide) both paths
   give byte-identical candidates: 50 frames, 1,176 candidates, the same sha256.
 - **Only on damaged files can output differ.** Intact frames decode to the same pixels.
@@ -33,30 +35,27 @@ Product follow-up from EXP-DEV-5 (experiment branch `experiment/clean-ball-label
   | | fps | cores used | peak working set |
   |---|---|---|---|
   | before (serial, slice threads, every frame to BGR) | 8.8 | 0.9 | 0.21 GB |
-  | after, 8 frame threads (GPU inference; system at 25% CPU) | 18.7 | 1.2 | 0.52 GB |
+  | after, 8 frame threads (used with GPU inference; system at 25% CPU) | 18.7 | 1.2 | 0.52 GB |
   | after, one thread per core (FFmpeg's automatic count; system at 51%) | 19.5 | 2.8 | 0.86 GB |
-  | after, 4 frame threads (CPU inference; system at 48%) | 10.6 | 1.4 | 0.35 GB |
+  | after, 4 frame threads (system at 48%) | 10.6 | 1.4 | 0.35 GB |
 
   The count is capped rather than automatic because each frame thread holds its own frames. The
   automatic count grows with the core count, and with it memory, which is tight on 16 GB
   laptops.
 - **End to end it depends on inference speed.**
-  - With detection on a 1920-wide band (about 2.6 s per detected frame here), the 200-frame
-    clip took 131.8 s instead of 174.9 s (1.33x). Peak working set went from 1.0 to 1.4 GB.
-  - On this laptop the product runs the model on the CPU. At the native 7680-wide band, one
+  - With the product's default runtime this laptop runs the model on the CPU. At the native 7680-wide band, one
     1024-px tile takes 5.3 s and 1.3 GB, about 50 s per detected frame. The old decode
     (0.46 s per detected frame) was under 1% of that.
   - The gain shows where inference is fast: on a GPU, or through OpenVINO.
   - **GPU inference (DirectML on the Iris Xe, native band):** 4.7 s per detected frame with 8
     threads, 5.0 s with 4; detections identical. A 10 ms timer in another process woke 0.5 ms
     late at the median with either count (p99 11.5 ms at 8 threads), the same as idle.
-  - **CPU inference (1920-wide band):** the model fills every core, and decoding ahead fills
-    the gaps between frames that other apps used to run in. The timer's median lateness went
-    from 0.7-12 ms (old, 3 runs) to about 27 ms (new, 4 and 8 threads alike, 5 runs); its 99th
-    percentile stayed at 70-160 ms either way. 4 threads ran as fast as 8 (113-130 s against
-    132-147 s), so CPU inference gets 4. Running the step at below-normal priority removes the
-    lateness but makes a game take 2.5-5.5x longer on a busy PC; that is proposed separately,
-    as an option that is off by default.
+  - **CPU inference (1920-wide band):** decoding ahead was 1.2-1.4x faster end to end, but the
+    model fills every core and decoding ahead filled the gaps other apps used to run in: the
+    timer's median lateness went from 0.7-12 ms (serial, 3 runs) to about 27 ms (5 runs). So
+    the CPU keeps the serial decode by default. Decoding ahead plus below-normal priority
+    (which keeps the PC responsive but makes a game take 2.5-5.5x longer on a busy PC) is
+    proposed separately, for Mark to choose.
 
 ## 2026-12-05 — Team Tech Tools restart requests finish, on the install that holds the footage
 

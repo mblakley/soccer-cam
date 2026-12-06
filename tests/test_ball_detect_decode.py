@@ -26,6 +26,7 @@ from video_grouper.inference.ball_detector import (
     HeatmapDetector,
     create_detector,
     decoded_frames,
+    inline_frames,
 )
 from video_grouper.inference.yolo_detector import YoloBoxDetector
 
@@ -88,9 +89,18 @@ def moving_ball_video(tmp_path_factory, request):
     return path
 
 
+# 0: the serial decode the CPU gets; 4: decoding ahead on a thread.
+DECODE_MODES = pytest.mark.parametrize(
+    "decode_threads", [0, 4], ids=["inline", "threaded"]
+)
+
+
+@DECODE_MODES
 @pytest.mark.parametrize("stride", [1, 2, 3, 4, 5, 8])
 @pytest.mark.parametrize("stabilize", [False, True])
-def test_threaded_decode_matches_serial_loop(moving_ball_video, stride, stabilize):
+def test_decode_matches_serial_loop(
+    moving_ball_video, stride, stabilize, decode_threads
+):
     """Every plane of the stack moves the scores, so a frame stacked from the
     wrong pixels, or not read at all, changes the rows."""
     kw = {
@@ -104,7 +114,7 @@ def test_threaded_decode_matches_serial_loop(moving_ball_video, stride, stabiliz
     }
     expected = _reference_candidates(moving_ball_video, TemporalSession(), FIELD, **kw)
     rows, info = ball_detector.detect_video_candidates(
-        moving_ball_video, TemporalSession(), FIELD, **kw
+        moving_ball_video, TemporalSession(), FIELD, decode_threads=decode_threads, **kw
     )
     assert json.dumps(rows) == json.dumps(expected)
     assert sorted(rows) == list(range(0, 17, stride))
@@ -112,7 +122,10 @@ def test_threaded_decode_matches_serial_loop(moving_ball_video, stride, stabiliz
     assert info["n_frames"] == 17
 
 
-def test_only_frames_the_detector_reads_are_converted(moving_ball_video, monkeypatch):
+@DECODE_MODES
+def test_only_frames_the_detector_reads_are_converted(
+    moving_ball_video, monkeypatch, decode_threads
+):
     seen = []
 
     class Recorder:
@@ -132,7 +145,12 @@ def test_only_frames_the_detector_reads_are_converted(moving_ball_video, monkeyp
     real = ball_detector.create_detector
     monkeypatch.setattr(ball_detector, "create_detector", lambda *a: Recorder(real(*a)))
     ball_detector.detect_video_candidates(
-        moving_ball_video, TemporalSession(), FIELD, stride=4, target_width=480
+        moving_ball_video,
+        TemporalSession(),
+        FIELD,
+        stride=4,
+        target_width=480,
+        decode_threads=decode_threads,
     )
     # A sampled frame stacks itself and the two before it; frame 1, 5, 9, 13 are
     # never read at stride 4.
@@ -217,9 +235,12 @@ def gap_video(tmp_path_factory):
     return path
 
 
+@DECODE_MODES
 @pytest.mark.parametrize("stride", [3, 4, 5])
 @pytest.mark.parametrize("stabilize", [False, True])
-def test_threaded_decode_matches_serial_loop_across_a_gap(gap_video, stride, stabilize):
+def test_decode_matches_serial_loop_across_a_gap(
+    gap_video, stride, stabilize, decode_threads
+):
     kw = {
         "stride": stride,
         "tile_w": 64,
@@ -231,7 +252,7 @@ def test_threaded_decode_matches_serial_loop_across_a_gap(gap_video, stride, sta
     }
     expected = _reference_candidates(gap_video, TemporalSession(), FIELD, **kw)
     rows, _ = ball_detector.detect_video_candidates(
-        gap_video, TemporalSession(), FIELD, **kw
+        gap_video, TemporalSession(), FIELD, decode_threads=decode_threads, **kw
     )
     assert json.dumps(rows) == json.dumps(expected)
     assert any(rows.values())
@@ -271,13 +292,21 @@ class BrightestBoxSession:
         return [np.array([[[x - 3, y - 3, x + 3, y + 3, score, 0]]], np.float32)]
 
 
+@DECODE_MODES
 @pytest.mark.parametrize("stride", [1, 4])
-def test_box_detector_through_the_video_loop_matches_serial(moving_ball_video, stride):
+def test_box_detector_through_the_video_loop_matches_serial(
+    moving_ball_video, stride, decode_threads
+):
     expected = _reference_candidates(
         moving_ball_video, BrightestBoxSession(), FIELD, stride=stride, threshold=0.1
     )
     rows, _ = ball_detector.detect_video_candidates(
-        moving_ball_video, BrightestBoxSession(), FIELD, stride=stride, threshold=0.1
+        moving_ball_video,
+        BrightestBoxSession(),
+        FIELD,
+        stride=stride,
+        threshold=0.1,
+        decode_threads=decode_threads,
     )
     assert json.dumps(rows) == json.dumps(expected)
     assert sorted(rows) == list(range(0, 17, stride))
@@ -464,84 +493,94 @@ def test_close_never_starts_another_read(monkeypatch):
     assert not _decode_threads()
 
 
-class ProviderSession:
+class ProviderSession(TemporalSession):
     def __init__(self, *providers):
+        super().__init__()
         self.providers = list(providers)
 
     def get_providers(self):
         return self.providers
 
 
-CPU_ONLY = ProviderSession("CPUExecutionProvider")
-DML = ProviderSession("DmlExecutionProvider", "CPUExecutionProvider")
-CUDA = ProviderSession("CUDAExecutionProvider", "CPUExecutionProvider")
+@pytest.mark.parametrize(
+    ("providers", "gpu"),
+    [
+        (["DmlExecutionProvider", "CPUExecutionProvider"], True),
+        (["CUDAExecutionProvider", "CPUExecutionProvider"], True),
+        (["CPUExecutionProvider"], False),
+        ([], False),
+    ],
+)
+def test_runs_on_gpu(providers, gpu):
+    assert ball_detector.runs_on_gpu(ProviderSession(*providers)) is gpu
+    assert ball_detector.runs_on_gpu(object()) is False  # no providers: a test double
 
 
 @pytest.mark.parametrize(
-    ("session", "cpus", "threads"),
-    [
-        (CPU_ONLY, 32, 4),
-        (CPU_ONLY, 8, 4),
-        (CPU_ONLY, 6, 3),
-        (CPU_ONLY, 1, 1),
-        (CPU_ONLY, None, 1),
-        (None, 32, 4),  # a test double with no providers counts as the CPU
-        (DML, 32, 8),
-        (CUDA, 32, 8),
-        (DML, 6, 6),
-        (DML, None, 1),
-    ],
+    ("cpus", "threads"), [(32, 8), (8, 8), (6, 6), (1, 1), (None, 1)]
 )
-def test_decode_thread_count(monkeypatch, session, cpus, threads):
+def test_decode_thread_count(monkeypatch, cpus, threads):
     monkeypatch.setattr(ball_detector.os, "cpu_count", lambda: cpus)
-    assert ball_detector.decode_thread_count(session) == threads
+    assert ball_detector.decode_thread_count() == threads
 
 
-def test_detection_decode_uses_capped_frame_threads(moving_ball_video, monkeypatch):
-    monkeypatch.setattr(ball_detector.os, "cpu_count", lambda: 32)
+def _spy_on_decode(monkeypatch):
     seen = {}
 
-    def spy(container, reads_pixels, fps, **kw):
+    def threaded(container, reads_pixels, fps, **kw):
         stream = container.streams.video[0]
-        seen["type"], seen["count"] = str(stream.thread_type), stream.thread_count
+        seen["threaded"] = (str(stream.thread_type), stream.thread_count)
         yield from ()
 
-    monkeypatch.setattr(ball_detector, "decoded_frames", spy)
-    ball_detector.detect_video_candidates(
-        moving_ball_video, TemporalSession(), FIELD, stride=4, target_width=480
-    )
-    assert "AUTO" in seen["type"]
-    assert seen["count"] == 4  # the test session has no GPU provider
+    def inline(container, reads_pixels, fps):
+        seen["inline"] = str(container.streams.video[0].thread_type)
+        yield from ()
 
-    class DmlSession(TemporalSession):
-        def get_providers(self):
-            return ["DmlExecutionProvider", "CPUExecutionProvider"]
-
-    ball_detector.detect_video_candidates(
-        moving_ball_video, DmlSession(), FIELD, stride=4, target_width=480
-    )
-    assert seen["count"] == 8
+    monkeypatch.setattr(ball_detector, "decoded_frames", threaded)
+    monkeypatch.setattr(ball_detector, "inline_frames", inline)
+    return seen
 
 
-def test_configured_decode_threads_override_the_automatic_count(
+def test_gpu_inference_decodes_ahead_with_capped_frame_threads(
     moving_ball_video, monkeypatch
 ):
-    seen = {}
+    monkeypatch.setattr(ball_detector.os, "cpu_count", lambda: 32)
+    seen = _spy_on_decode(monkeypatch)
+    session = ProviderSession("DmlExecutionProvider", "CPUExecutionProvider")
+    ball_detector.detect_video_candidates(
+        moving_ball_video, session, FIELD, stride=4, target_width=480
+    )
+    assert "inline" not in seen
+    assert "AUTO" in seen["threaded"][0]
+    assert seen["threaded"][1] == 8
 
-    def spy(container, reads_pixels, fps, **kw):
-        seen["count"] = container.streams.video[0].thread_count
-        yield from ()
 
-    monkeypatch.setattr(ball_detector, "decoded_frames", spy)
+def test_cpu_inference_decodes_serially_as_before(moving_ball_video, monkeypatch):
+    """Decoding ahead fills the gaps CPU inference leaves the PC's other apps,
+    so the CPU keeps the serial decode and the decoder's default threading."""
+    seen = _spy_on_decode(monkeypatch)
+    session = ProviderSession("CPUExecutionProvider")
+    ball_detector.detect_video_candidates(
+        moving_ball_video, session, FIELD, stride=4, target_width=480
+    )
+    assert "threaded" not in seen
+    assert "AUTO" not in seen["inline"]
+
+
+def test_configured_decode_threads_decode_ahead_on_any_provider(
+    moving_ball_video, monkeypatch
+):
+    seen = _spy_on_decode(monkeypatch)
     ball_detector.detect_video_candidates(
         moving_ball_video,
-        TemporalSession(),
+        ProviderSession("CPUExecutionProvider"),
         FIELD,
         stride=4,
         target_width=480,
         decode_threads=6,
     )
-    assert seen["count"] == 6
+    assert "inline" not in seen
+    assert seen["threaded"][1] == 6
 
 
 def test_decode_threads_config_reaches_the_detector_and_refuses_negatives(
@@ -602,8 +641,22 @@ def test_cleanup_survives_an_interrupt_at_stop(monkeypatch):
     assert not _decode_threads()
 
 
-def test_frames_without_a_timestamp_are_flagged():
-    frames = list(decoded_frames(FakeContainer(5, untimed={1, 3}), lambda i: True, 25))
+def test_inline_frames_convert_only_read_frames_and_raise_errors():
+    frames = list(inline_frames(FakeContainer(5), lambda i: i % 2 == 0, 20.0))
+    assert [f.index for f in frames] == [0, 1, 2, 3, 4]
+    assert [f.bgr is not None for f in frames] == [True, False, True, False, True]
+    assert [f.timestamp for f in frames] == [i / 20 for i in range(5)]
+    got = []
+    with pytest.raises(av.InvalidDataError):
+        for f in inline_frames(FakeContainer(9, fail_at=3), lambda i: True, 20.0):
+            got.append(f.index)
+    assert got == [0, 1, 2]
+
+
+@pytest.mark.parametrize("source", ["inline", "threaded"])
+def test_frames_without_a_timestamp_are_flagged(source):
+    make = inline_frames if source == "inline" else decoded_frames
+    frames = list(make(FakeContainer(5, untimed={1, 3}), lambda i: True, 25))
     assert [f.estimated_time for f in frames] == [False, True, False, True, False]
     assert frames[1].timestamp == 1 / 25 and frames[3].timestamp == 3 / 25
 
@@ -663,7 +716,10 @@ def test_estimated_timing_is_recorded_in_the_artifact(
     assert artifact["n_frames"] == 17
 
 
-def test_detector_failure_stops_the_decode_thread(moving_ball_video, monkeypatch):
+@DECODE_MODES
+def test_detector_failure_stops_the_decode_thread(
+    moving_ball_video, monkeypatch, decode_threads
+):
     class Failing:
         def reads_pixels(self, index):
             return True
@@ -679,7 +735,11 @@ def test_detector_failure_stops_the_decode_thread(moving_ball_video, monkeypatch
     monkeypatch.setattr(ball_detector, "create_detector", lambda *a: Failing())
     with pytest.raises(ValueError, match="inference failure"):
         ball_detector.detect_video_candidates(
-            moving_ball_video, TemporalSession(), FIELD, stride=1
+            moving_ball_video,
+            TemporalSession(),
+            FIELD,
+            stride=1,
+            decode_threads=decode_threads,
         )
     assert not _decode_threads()
 
@@ -800,7 +860,10 @@ if os.environ.get("SOCCER_CAM_DETECT_TARGET_W"):
 polygon = np.asarray(json.loads(Path(polygon_path).read_text())["polygon"], float)
 session = ball_detector.create_session(Path(model), use_gpu=True)
 old = json.dumps(_reference_candidates(clip, session, polygon, **kw), sort_keys=True)
-rows, _ = ball_detector.detect_video_candidates(Path(clip), session, polygon, **kw)
+# The threaded path, on any provider: the serial path is the old loop's own.
+rows, _ = ball_detector.detect_video_candidates(
+    Path(clip), session, polygon, decode_threads=8, **kw
+)
 new = json.dumps(rows, sort_keys=True)
 print(json.dumps({
     "old_sha256": hashlib.sha256(old.encode()).hexdigest(),

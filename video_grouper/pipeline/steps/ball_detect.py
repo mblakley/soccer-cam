@@ -82,10 +82,10 @@ class BallDetectStepConfig(BaseModel):
     # writes the raw top-K peaks above this low floor; selection re-weighs them
     # downstream where re-tuning is cheap.
     detect_confidence: float = 0.1
-    # Inference runs every Nth source frame. Every frame is still decoded (on its
-    # own thread), but only the frames the detector reads are converted to BGR:
-    # the heatmap detector stacks each sampled frame with the 2 before it, so
-    # at stride 4 it reads 3 of every 4; a box detector reads 1. Stride 4 (0.2s @ 20fps),
+    # Inference runs every Nth source frame. Every frame is still decoded, but
+    # only the frames the detector reads are converted to BGR: the heatmap
+    # detector stacks each sampled frame with the 2 before it, so at stride 4
+    # it reads 3 of every 4; a box detector reads 1. Stride 4 (0.2s @ 20fps),
     # not 8: at stride 8 a kicked/arcing ball travels ~2x as far between candidates,
     # widening the miss-gaps and coarsening the track (the aerial/near-ball failures).
     # ~2x detection cost, but detection is offline post-processing and the tracker
@@ -105,9 +105,9 @@ class BallDetectStepConfig(BaseModel):
     # physics can engage. 0 = legacy (far-touchline margin only).
     detect_boundary_margin: float = 0.0
     detect_target_width: int | None = None
-    # Decoder frame threads for detection; 0 = automatic: 8 when inference runs
-    # on a GPU, 4 on the CPU (ball_detector.decode_thread_count). More threads
-    # decode faster and hold more frames in memory.
+    # Decoder frame threads for detection. 0 = automatic: decode ahead with 8
+    # threads when inference runs on a GPU, serially on the CPU (where decoding
+    # ahead slows the PC's other apps). N > 0 decodes ahead with N threads.
     decode_threads: int = Field(default=0, ge=0)
 
 

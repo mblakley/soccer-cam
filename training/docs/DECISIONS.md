@@ -28,27 +28,30 @@ chains: they decide, the product step doesn't.
 Automated training and gate chains check those records and hard-fail when they cannot accept
 them.
 
-## 2026-12-05: ball_detect's decode threads follow where inference runs
+## 2026-12-05: ball_detect decodes ahead only when inference runs on a GPU
 
-**Context.** `ball_detect` now decodes on its own thread with the decoder's frame threads. More
-threads decode faster but hold more frames and take more of the camera manager's PC. Measured on
-a 16-thread laptop (i7-1270P, Iris Xe), 8K HEVC, 200 frames at stride 4, with a 10 ms timer in a
+**Context.** `ball_detect` can now decode on its own thread with the decoder's frame threads,
+ahead of detection. That is faster but takes more of the camera manager's PC. Measured on a
+16-thread laptop (i7-1270P, Iris Xe), 8K HEVC, 200 frames at stride 4, with a 10 ms timer in a
 separate process as the "PC stays usable" measure (median / 99th percentile lateness):
-- **GPU inference (DirectML, native band):** 8 threads 4.7 s per detected frame, 0.5 / 11.5 ms;
-  4 threads 5.0 s, 0.5 / 20.5 ms. Idle: 0.6 / 12 ms. Decode alone runs 18.7 fps at 8 threads
-  and 10.6 fps at 4, and becomes the ceiling once inference is fast.
-- **CPU inference (1920-wide band):** 4 and 8 threads run at the same speed (113-147 s), and
-  both put the median at about 27 ms (5 runs), against 0.7-12 ms for the old serial loop.
-  The model fills every core; decoding ahead fills the gaps the old loop left. The 99th
-  percentile (70-160 ms) is the model's and was there before.
+- **GPU inference (DirectML, native band):** decoding ahead with 8 threads, 4.7 s per detected
+  frame, 0.5 / 11.5 ms; with 4 threads, 5.0 s, 0.5 / 20.5 ms. Idle: 0.6 / 12 ms. Decode alone
+  runs 18.7 fps with 8 threads, 10.6 with 4 and 8.8 serially, and it becomes the ceiling once
+  inference is fast.
+- **CPU inference (1920-wide band):** decoding ahead was 1.2-1.4x faster end to end (113-147 s
+  against 135-175 s), but put the median at about 27 ms (5 runs, 4 and 8 threads alike),
+  against 0.7-12 ms for the serial loop (3 runs). The model fills every core; decoding ahead
+  fills the gaps the serial loop left for other apps. The 99th percentile (70-160 ms) is the
+  model's and was there before.
 
-**Decision (made overnight by the orchestrating session; Mark to review).** 8 frame threads
-when the session's first provider is a GPU provider, 4 on the CPU (at most half the cores),
-never more than one per core. The step's `decode_threads` setting (0 = automatic) overrides.
-The CPU-inference median lateness is accepted for this change: the end-to-end gain there is
-1.2-1.4x. Running the step below normal priority would remove it, but a game then takes
-2.5-5.5x longer on a busy PC. That is a product trade-off, proposed separately as an option
-that is off by default.
+**Decision (made overnight by the orchestrating session; Mark to review).** When the session's
+first provider is a GPU provider, decode ahead with 8 frame threads (at most one per core). On
+the CPU, keep the serial decode and the decoder's default threading, so CPU users see no change
+in how responsive their PC is. Both convert only the frames the detector reads. The step's
+`decode_threads` setting (0 = automatic) forces decoding ahead with that many threads on any
+provider. Whether CPU users should get the 1.2-1.4x, with the step at below-normal priority to
+keep the PC responsive (a game then takes 2.5-5.5x longer on a busy PC), is Mark's call,
+proposed separately.
 
 ## 2026-12-05: Signing keys and worker capabilities come from the release
 
