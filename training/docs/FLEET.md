@@ -201,8 +201,10 @@ Nothing starts on its own:
   `autoMemoryReclaim=gradual`.
 
 A stack session (tested end to end with nobody signed in):
-1. Take `_handoff/laptop-stack.lock` on Mark's PC (HEAVY-RUN-LOCK.md). Start only with at
-   least 6 GB available on the laptop.
+1. Take `_handoff/laptop-stack.lock` on Mark's PC (HEAVY-RUN-LOCK.md); no other laptop
+   lock may be held. Check that the laptop has at least 6 GB available **before Docker
+   starts**: its VM takes most of its 4 GB at once, so a check after start reads about
+   4 GB. Abort if availability falls under 2 GB mid-run.
 2. Ship the checkout by `git archive` to `C:\sc-worker\ttt\<sha>` (with `REVISION`).
 3. `Start-ScheduledTask sc_docker_up` (runs `training/worker/sc_worker/docker_up.ps1`).
    Docker Desktop started from a remoting session dies with the session; started this
