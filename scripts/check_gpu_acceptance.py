@@ -2,7 +2,8 @@
 
 Used by the promote-cuda-image workflow before it points ``latest-cuda`` at an
 image. The entry must be a level-2 heading ``## <EXP id>: ...`` and, inside its
-section (up to the next heading of level 1 or 2), hold this line exactly:
+section (up to the next heading of level 1 or 2), outside any fenced code block,
+hold this line exactly:
 
     GPU acceptance: PASS sha256:<64 hex digits>
 
@@ -25,13 +26,35 @@ DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 DEFAULT_FILE = Path(__file__).resolve().parents[1] / "training/docs/EXPERIMENTS.md"
 
 
+FENCE = re.compile(r"\s{0,3}(```|~~~)")
+HEADING = re.compile(r"#{1,2}(\s|$)")
+
+
+def prose(text: str) -> list[str]:
+    """The document's lines outside fenced code blocks (``` or ~~~). Sample
+    output quoted in an entry is not the entry's own words: a fenced line never
+    accepts an image, and a fenced heading never ends an entry."""
+    lines: list[str] = []
+    fence: str | None = None
+    for line in text.splitlines():
+        m = FENCE.match(line)
+        if fence is None and m:
+            fence = m.group(1)
+        elif fence is not None and m and m.group(1) == fence:
+            fence = None
+        elif fence is None:
+            lines.append(line)
+    return lines
+
+
 def section(text: str, exp_id: str) -> list[str] | None:
-    """The lines of ``exp_id``'s entry, heading included, or ``None``."""
-    lines = text.splitlines()
+    """The prose lines of ``exp_id``'s entry, heading included, or ``None``."""
+    lines = prose(text)
+    start = re.compile(r"##\s+" + re.escape(exp_id) + ":")
     for i, line in enumerate(lines):
-        if line.startswith(f"## {exp_id}:"):
+        if start.match(line):
             end = next(
-                (j for j in range(i + 1, len(lines)) if re.match(r"#{1,2} ", lines[j])),
+                (j for j in range(i + 1, len(lines)) if HEADING.match(lines[j])),
                 len(lines),
             )
             return lines[i:end]

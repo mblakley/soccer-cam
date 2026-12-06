@@ -71,6 +71,27 @@ def test_a_recorded_pass_for_this_digest_is_accepted():
             DIGEST,
             "has no line",
         ),
+        # A pass line quoted as sample output inside a fence.
+        (
+            f"## EXP-DEV-7: run\nfailed; the line it should print:\n```\n"
+            f"GPU acceptance: PASS {DIGEST}\n```\n",
+            "EXP-DEV-7",
+            DIGEST,
+            "has no line",
+        ),
+        (
+            f"## EXP-DEV-7: run\nfailed\n~~~text\nGPU acceptance: PASS {DIGEST}\n~~~\n",
+            "EXP-DEV-7",
+            DIGEST,
+            "has no line",
+        ),
+        # A tab after the hashes still starts the next entry.
+        (
+            f"## EXP-DEV-7: run\nfailed\n##\tEXP-DEV-8: x\nGPU acceptance: PASS {DIGEST}\n",
+            "EXP-DEV-7",
+            DIGEST,
+            "has no line",
+        ),
         (PASSED, "EXP-DEV-7", DIGEST[:20], "not a full sha256"),
         (PASSED, "EXP-DEV-9", DIGEST, "is not in"),
         (PASSED, "EXP-DEV-7; ls", DIGEST, "not an EXPERIMENTS.md id"),
@@ -81,6 +102,14 @@ def test_anything_but_a_recorded_pass_for_this_digest_is_refused(
     text, exp_id, digest, reason
 ):
     assert reason in (gate.check(text, exp_id, digest) or "")
+
+
+def test_a_fenced_heading_does_not_end_the_entry():
+    text = (
+        "## EXP-DEV-7: run\nlog:\n```\n## not a heading\n```\n"
+        f"GPU acceptance: PASS {DIGEST}\n"
+    )
+    assert gate.check(text, "EXP-DEV-7", DIGEST) is None
 
 
 def test_the_script_exits_nonzero_on_a_refusal(tmp_path):

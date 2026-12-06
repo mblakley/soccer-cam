@@ -126,6 +126,8 @@ finishes, but several times slower.
   restarting it keeps the old image.
 - **"An NVIDIA GPU is available, but this is the CPU-only build"**: `latest` is now the CPU image.
   With an NVIDIA GPU, change the image to `mblakley/soccer-cam:latest-cuda` and recreate the container.
+  If `latest-cuda` is not on Docker Hub yet, keep your current image until it is (it is
+  published once a run on an NVIDIA GPU has accepted the CUDA image).
 
 
 ## NTFY Notifications Not Arriving

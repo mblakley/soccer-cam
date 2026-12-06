@@ -231,21 +231,51 @@ else:
         print("loaded", soname)
 EOF
 
-# The CPU image carries no CUDA or NVIDIA driver library anywhere (a stray one
-# means the CUDA runtime, a driver library or a CUDA wheel leaked in, and the
-# image is no longer the small one). A scan that fails fails the build too.
-RUN if [ "$VARIANT" = cpu ]; then \
-        find / -xdev \( -name 'libcuda*' -o -name 'libcublas*' -o -name 'libcufft*' \
-            -o -name 'libcurand*' -o -name 'libcusparse*' -o -name 'libcusolver*' \
-            -o -name 'libnvrtc*' -o -name 'libnvJitLink*' -o -name 'libnvjitlink*' \
-            -o -name 'libnccl*' -o -name 'libnvinfer*' -o -name 'libnvidia-*' \
-            -o -name 'libonnxruntime_providers_cuda*' \
-            -o -name 'libonnxruntime_providers_tensorrt*' \) -print > /tmp/cuda-libs \
-            || { echo "the CUDA library scan failed"; exit 1; }; \
-        if [ -s /tmp/cuda-libs ]; then echo "CUDA libraries in the CPU image:"; cat /tmp/cuda-libs; exit 1; fi; \
-        rm /tmp/cuda-libs; \
-        echo "cpu image: no CUDA libraries"; \
-    fi
+# The CPU image carries no CUDA or NVIDIA library anywhere (a stray one means
+# the CUDA runtime, a driver library or a CUDA wheel leaked in, and the image is
+# no longer the small one). The scan first proves on planted files that every
+# pattern matches (and that libcurl does not), so a dropped pattern fails the
+# build; a scan that errors fails it too.
+RUN VARIANT="$VARIANT" bash <<'EOF'
+set -euo pipefail
+[ "$VARIANT" = cpu ] || exit 0
+patterns=(
+    'libcuda*' 'libcudart*' 'libcudnn*' 'libcublas*' 'libcufft*' 'libcurand*'
+    'libcusparse*' 'libcusolver*' 'libcupti*' 'libnvrtc*' 'libnvJitLink*'
+    'libnvjitlink*' 'libnvjpeg*' 'libnpp*' 'libnccl*' 'libnvinfer*' 'libnvidia-*'
+    'libonnxruntime_providers_cuda*' 'libonnxruntime_providers_tensorrt*'
+)
+scan() {
+    local args=() p
+    for p in "${patterns[@]}"; do args+=(-o -name "$p"); done
+    find "$1" -xdev \( "${args[@]:1}" \) -print
+}
+# Real library names, kept apart from the patterns: each must be found, and
+# libcurl must not, so a pattern dropped or narrowed fails the build.
+must_find=(
+    libcuda.so.1 libcudart.so.12 libcudnn.so.9 libcudnn_ops.so.9 libcublas.so.12
+    libcublasLt.so.12 libcufft.so.11 libcurand.so.10 libcusparse.so.12
+    libcusolver.so.11 libcupti.so.12 libnvrtc.so.12 libnvrtc-builtins.so.12.6
+    libnvJitLink.so.12 libnvjpeg.so.12 libnppc.so.12 libnccl.so.2 libnvinfer.so.10
+    libnvidia-ml.so.1 libonnxruntime_providers_cuda.so
+    libonnxruntime_providers_tensorrt.so
+)
+check=$(mktemp -d)
+for f in "${must_find[@]}"; do touch "$check/$f"; done
+touch "$check/libcurl.so.4"
+scan "$check" > "$check.found"
+found=$(wc -l < "$check.found")
+if [ "$found" -ne "${#must_find[@]}" ] || grep -q libcurl "$check.found"; then
+    echo "the CUDA library scan is wrong: $found of ${#must_find[@]} known CUDA libraries found"
+    cat "$check.found"
+    exit 1
+fi
+rm -r "$check" "$check.found"
+scan / > /tmp/cuda-libs
+if [ -s /tmp/cuda-libs ]; then echo "CUDA libraries in the CPU image:"; cat /tmp/cuda-libs; exit 1; fi
+rm /tmp/cuda-libs
+echo "cpu image: no CUDA libraries (scan checked on ${#must_find[@]} known names)"
+EOF
 
 # Fail the image build if the service would fall back to the Python loader.
 RUN python -c "from video_grouper.ball_tracking import secure_loader as s; assert s._NATIVE_AVAILABLE, 'compiled model loader missing from the image'; print('native loader:', s._native.__file__)"

@@ -158,10 +158,12 @@ jobs:
         IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam:dev-${{ env.BUILD_NUMBER }}${{ matrix.suffix }}
         REPO: ${{ secrets.DOCKERHUB_USERNAME }}/soccer-cam
       run: |
-        docker push "$IMAGE"
-        digest=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE" | grep -F "$REPO@" | head -1 | cut -d@ -f2)
+        # The digest the registry reported for this push, not a local lookup.
+        docker push "$IMAGE" | tee push.log
+        digest=$(grep -oE 'digest: sha256:[0-9a-f]{64}' push.log | tail -1 | cut -d' ' -f2)
         if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then echo "::error::no pushed digest for $IMAGE: '$digest'"; exit 1; fi
-        mkdir -p digest && echo "$digest" > "digest/${{ matrix.variant }}"
+        mkdir -p digest
+        echo "$digest" > "digest/${{ matrix.variant }}"
         echo "${{ matrix.variant }}: $IMAGE = $REPO@$digest" >> "$GITHUB_STEP_SUMMARY"
 
     - name: Keep the pushed digest for the publish job
@@ -170,6 +172,7 @@ jobs:
       with:
         name: digest-${{ matrix.variant }}
         path: digest/${{ matrix.variant }}
+        if-no-files-found: error
         retention-days: 1
 
   # Release tags move together, after both variants built and passed their
@@ -180,6 +183,12 @@ jobs:
     needs: build
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    # One publish at a time across main and version-tag runs, so release tags
+    # from two builds never interleave. A publish waiting here is replaced by a
+    # newer one (GitHub keeps one pending): it shows as cancelled, to re-run.
+    concurrency:
+      group: docker-publish
+      cancel-in-progress: false
     steps:
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@v4
@@ -212,6 +221,13 @@ jobs:
         # Both sources must exist before any tag moves.
         docker buildx imagetools inspect "$REPO@$cpu" > /dev/null
         docker buildx imagetools inspect "$REPO@$cuda" > /dev/null
-        docker buildx imagetools create --prefer-index=false -t "$REPO:latest" -t "$REPO:$VERSION" "$REPO@$cpu"
+        # cuda-candidate first: it is not what users pull, so if a registry write
+        # fails after it, the CPU tags have not moved yet; a re-run moves both.
         docker buildx imagetools create --prefer-index=false -t "$REPO:cuda-candidate" "$REPO@$cuda"
+        docker buildx imagetools create --prefer-index=false -t "$REPO:latest" -t "$REPO:$VERSION" "$REPO@$cpu"
+        digest_of() { docker buildx imagetools inspect "$REPO:$1" --format '{{json .Manifest.Digest}}' | tr -d '"'; }
+        for pair in "cuda-candidate=$cuda" "latest=$cpu" "$VERSION=$cpu"; do
+          tag=${pair%%=*}; want=${pair#*=}; got=$(digest_of "$tag")
+          if [ "$got" != "$want" ]; then echo "::error::$tag is $got, not $want"; exit 1; fi
+        done
         echo "latest, $VERSION <- $REPO@$cpu; cuda-candidate <- $REPO@$cuda" >> "$GITHUB_STEP_SUMMARY"
