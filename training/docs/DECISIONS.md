@@ -35,7 +35,10 @@ and replaces the power figures in item 5 of entry (b). No code changes with this
 1. **Confirmation frames are reserved on one shared list** that every writer of a frame
    list on the development games must read: this design's manifest, EXP-BALL-80's draws,
    the gate's sampler and the labeller's import. They do not read it today, so no
-   confirmation frame is drawn until they do.
+   confirmation frame is drawn, and nothing on the development lists is labelled, until
+   they do. The orchestrating session assigned the check to the clean-provenance work, as
+   its own change off main after the exclusion-list branch merges, to be carried in
+   STATUS as a precondition to any development labelling.
 2. **A fourth final state: skipped, prerequisite unmet.** Experiments run in a stated
    order, and a row whose prerequisite can no longer be met is recorded as skipped. The
    full path over tracks is tested after the track-evidence step ends, whatever its

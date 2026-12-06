@@ -938,9 +938,13 @@ Every design experiment runs here first. Only finalists reach the gate.
     - Today they do not. The gate's sampler refuses only an output directory that already
       holds labels, and EXP-BALL-80's top-up draws from frames "not already labelled",
       which an unlabelled reserved frame passes. So the check is a precondition and not an
-      assumption: no confirmation id is drawn until each of those writers reads the list.
-      That is code, outside this document, and it is named in EXPERIMENTS before the
-      manifest is built.
+      assumption: no confirmation id is drawn, and no frame on these lists is labelled,
+      until each of those writers reads the list.
+    - Who builds it (Orchestrator, 2026-12-06): the clean-provenance work, as its own
+      change off main once the exclusion-list branch has merged, covering all five writers
+      named above. It is code, outside this document. The project's status record is to
+      carry it as a precondition to any labelling on the development lists, and the change
+      is named in EXPERIMENTS before the manifest is built.
     - The list is built in two steps. *Draw:* a drawn id that is on another experiment's
       list, or already has a human label of any kind, is replaced by the next id in the
       same seeded sequence, and the replacement is recorded. *Validate:* the finished
