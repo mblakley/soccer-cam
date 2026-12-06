@@ -7,6 +7,7 @@ threading and converted to BGR in the detection loop.
 
 import json
 import os
+import sys
 import threading
 import time
 from pathlib import Path
@@ -420,6 +421,35 @@ REAL_CLIP = os.environ.get("SOCCER_CAM_DETECT_CLIP")
 REAL_MODEL = os.environ.get("SOCCER_CAM_DETECT_MODEL")
 REAL_POLYGON = os.environ.get("SOCCER_CAM_DETECT_POLYGON")
 
+# conftest stubs onnxruntime for the whole test process (its DLLs collide with
+# PyQt's on Windows), so the real model runs in a clean interpreter.
+_REAL_RUN = """
+import hashlib, json, os, sys
+from pathlib import Path
+import numpy as np
+from tests.test_ball_detect_decode import _reference_candidates
+from video_grouper.inference import ball_detector
+
+clip, model, polygon_path = sys.argv[1:4]
+kw = {"stride": int(os.environ.get("SOCCER_CAM_DETECT_STRIDE", "4"))}
+if os.environ.get("SOCCER_CAM_DETECT_TILE_W"):
+    kw["tile_w"] = int(os.environ["SOCCER_CAM_DETECT_TILE_W"])
+    kw["overlap"] = min(256, kw["tile_w"] // 4)
+polygon = np.asarray(json.loads(Path(polygon_path).read_text())["polygon"], float)
+session = ball_detector.create_session(Path(model), use_gpu=True)
+old = json.dumps(_reference_candidates(clip, session, polygon, **kw), sort_keys=True)
+rows, _ = ball_detector.detect_video_candidates(Path(clip), session, polygon, **kw)
+new = json.dumps(rows, sort_keys=True)
+print(json.dumps({
+    "old_sha256": hashlib.sha256(old.encode()).hexdigest(),
+    "new_sha256": hashlib.sha256(new.encode()).hexdigest(),
+    "identical": old == new,
+    "frames": len(rows),
+    "candidates": sum(len(r) for r in rows.values()),
+    **kw,
+}))
+"""
+
 
 @pytest.mark.slow
 @pytest.mark.integration
@@ -429,16 +459,22 @@ REAL_POLYGON = os.environ.get("SOCCER_CAM_DETECT_POLYGON")
 )
 def test_real_clip_detections_byte_identical():
     """A short real camera clip through a real detector: the candidates the
-    threaded path returns serialize to the same bytes as the serial loop's."""
+    threaded path returns serialize to the same bytes as the serial loop's.
+    Optional: SOCCER_CAM_DETECT_STRIDE (default 4), SOCCER_CAM_DETECT_TILE_W
+    (smaller tiles need less memory on a CPU; both paths use the same value)."""
+    import subprocess
+
     assert REAL_CLIP and REAL_MODEL and REAL_POLYGON
-    polygon = np.asarray(
-        json.loads(Path(REAL_POLYGON).read_text(encoding="utf-8"))["polygon"], float
+    root = Path(__file__).resolve().parent.parent
+    done = subprocess.run(
+        [sys.executable, "-c", _REAL_RUN, REAL_CLIP, REAL_MODEL, REAL_POLYGON],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
     )
-    session = ball_detector.create_session(Path(REAL_MODEL), use_gpu=True)
-    stride = int(os.environ.get("SOCCER_CAM_DETECT_STRIDE", "4"))
-    expected = _reference_candidates(REAL_CLIP, session, polygon, stride=stride)
-    rows, _ = ball_detector.detect_video_candidates(
-        Path(REAL_CLIP), session, polygon, stride=stride
-    )
-    assert json.dumps(rows, sort_keys=True) == json.dumps(expected, sort_keys=True)
-    assert sum(len(r) for r in rows.values()) > 0
+    assert done.returncode == 0, done.stderr[-4000:]
+    result = json.loads(done.stdout.strip().splitlines()[-1])
+    print(result)
+    assert result["identical"], result
+    assert result["candidates"] > 0, result
