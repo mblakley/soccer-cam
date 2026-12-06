@@ -137,7 +137,13 @@ def test_select_reads_what_detect_writes(tmp_path, monkeypatch):
         i * stride: [(400.0 + 15.0 * i, 700.0, 0.5, 6.0), (1200.0, 650.0, 0.9, 9.0)]
         for i in range(n)
     }
-    info = {"src_w": 1920, "src_h": 1080, "fps": 20.0, "n_frames": n * stride}
+    info = {
+        "src_w": 1920,
+        "src_h": 1080,
+        "fps": 20.0,
+        "n_frames": n * stride,
+        "timing": {"fps_assumed": False, "frames_with_estimated_time": 0},
+    }
     monkeypatch.setattr(
         ball_detect, "detect_video_candidates", lambda *a, **k: (cands, info)
     )

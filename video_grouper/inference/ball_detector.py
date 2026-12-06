@@ -7,12 +7,18 @@ geometry and any state that must survive between consecutive frames.
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import json
 import logging
+import os
+import queue
 import shutil
 import tempfile
+import threading
 import time
-from collections.abc import Callable
+import weakref
+from collections.abc import Callable, Generator, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
@@ -455,11 +461,17 @@ type CandidateRow = tuple[float, float, float, float | None]
 
 @dataclass(frozen=True)
 class DetectorFrame:
-    """One source-resolution uint8 BGR image and its presentation time in seconds."""
+    """One source frame: its index, presentation time in seconds and, when the
+    detector reads its pixels (:meth:`BallDetector.reads_pixels`), the
+    source-resolution uint8 BGR image. ``bgr`` is ``None`` for a frame the
+    detector only counts, so the decoder skips that frame's colour conversion."""
 
-    bgr: np.ndarray
+    bgr: np.ndarray | None
     index: int
     timestamp: float
+    # True when the frame had no presentation time and ``timestamp`` is its
+    # index over the stream's frame rate (a damaged camera file).
+    estimated_time: bool = False
 
 
 @dataclass(frozen=True)
@@ -485,6 +497,12 @@ class DetectorConfig:
 
 
 class BallDetector(Protocol):
+    def reads_pixels(self, index: int) -> bool:
+        """Whether :meth:`detect` reads frame ``index``'s pixels. Frames it does
+        not read are still fed, in order, with ``bgr=None``. Depends only on the
+        index and the configuration, so the decoder can ask from its own thread."""
+        ...
+
     def detect(self, frame: DetectorFrame) -> list[CandidateRow]:
         """Feed every frame in order. Unsampled frames update history and return []."""
         ...
@@ -524,11 +542,21 @@ class HeatmapDetector:
             else None
         )
         self.stabilizer = BandStabilizer() if config.stabilize else None
-        self.grays: list[np.ndarray] = []
+        # The last three frames' band images; None for a frame whose pixels were
+        # not read (never one of the three a sampled frame stacks).
+        self.grays: list[np.ndarray | None] = []
         self.previous_index: int | None = None
         self.previous_time = 0.0
 
+    def reads_pixels(self, index: int) -> bool:
+        """A sampled frame stacks itself and the two frames before it. The wind
+        stabilizer follows the band through every frame, so with it on every
+        frame is read."""
+        return self.stabilizer is not None or (-index) % self.cfg.stride < 3
+
     def detect(self, frame: DetectorFrame) -> list[CandidateRow]:
+        if frame.bgr is None and self.reads_pixels(frame.index):
+            raise RuntimeError(f"detect: frame {frame.index} needs its pixels")
         if self.previous_index is not None and (
             frame.index != self.previous_index + 1
             or not 0
@@ -541,14 +569,21 @@ class HeatmapDetector:
         self.previous_index = frame.index
         self.previous_time = frame.timestamp
         self.grays.append(
-            dewarp_mask_gray(frame.bgr, self.warp, self.mask, self.stabilizer)
+            None
+            if frame.bgr is None
+            else dewarp_mask_gray(frame.bgr, self.warp, self.mask, self.stabilizer)
         )
         if len(self.grays) > 3:
             self.grays.pop(0)
         if not self.cfg.sampled(frame.index):
             return []
 
-        seq = [self.grays[0]] * (3 - len(self.grays)) + self.grays
+        grays = [g for g in self.grays if g is not None]
+        if len(grays) != len(self.grays):
+            raise RuntimeError(
+                f"detect: frame {frame.index} stacks a frame whose pixels were not read"
+            )
+        seq = [grays[0]] * (3 - len(grays)) + grays
         stack = np.stack(seq, 0).astype(np.float32) / 255.0
         if self.geo_plane is not None:
             stack = np.concatenate([stack, self.geo_plane[None]], axis=0)
@@ -564,7 +599,7 @@ class HeatmapDetector:
                 round((hy + sdy) / self.warp.scale_y + self.warp.y_top, 1),
                 round(sc, 4),
                 round(
-                    blob_diameter(self.grays[-1], int(hx), int(hy))
+                    blob_diameter(grays[-1], int(hx), int(hy))
                     / max(self.warp.diameter_scale, 1e-6),
                     1,
                 ),
@@ -621,6 +656,293 @@ def create_detector(
     )
 
 
+# Decoded frames waiting for the detector. With the one the decode thread is
+# converting or holding while it waits for room, the one just taken from the
+# queue and the caller's previous one, at most 7 BGR frames are alive; an 8K
+# frame is about 50 MB, so about 350 MB on top of the decoder's own.
+DECODE_QUEUE_FRAMES = 4
+# How the detection decode runs depends on where inference runs (DECISIONS
+# 2026-12-05). Measured on a 16-thread laptop, 8K HEVC, 200 frames at stride 4,
+# with a 10 ms timer in another process as the "PC stays usable" measure:
+# - GPU inference (DirectML): inference leaves the cores free and decode is the
+#   ceiling. Decoding ahead on a thread with 8 frame threads decodes about twice
+#   as fast as the serial loop (18.7 vs 8.8 fps alone), and the timer still woke
+#   0.5 ms late at the median, the same as idle.
+# - CPU inference: the model fills every core. Decoding ahead was 1.2-1.4x
+#   faster end to end, but it filled the gaps other apps ran in: the timer's
+#   median went from about 1-12 ms to about 27 ms. So CPU inference keeps the
+#   serial decode unless the step's ``decode_threads`` asks for threads.
+# Each frame thread holds its own frames, so the count is capped, never automatic.
+DECODE_THREADS = 8
+_POLL_SECONDS = 0.1
+# How long closing waits for the decode thread's current read. A local read
+# takes milliseconds; past this the thread is left to finish its read on its own
+# (it closes its own file), so closing never hangs on a stalled read.
+JOIN_SECONDS = 30.0
+# How long the decode thread waits for room in the queue before it gives up and
+# closes its file. Far longer than any one detection: only a caller that stopped
+# reading without closing (an interrupt kept alive in the process) reaches it.
+NO_PROGRESS_SECONDS = 1800.0
+_MAX_COUNTED_GAP = 1.0
+
+
+def runs_on_gpu(session: object) -> bool:
+    """True when ``session``'s first provider is a GPU provider."""
+    get_providers = getattr(session, "get_providers", None)
+    providers = list(get_providers()) if get_providers is not None else []
+    return bool(providers) and providers[0] in GPU_PROVIDERS
+
+
+def decode_thread_count() -> int:
+    """Frame threads for a threaded decode: :data:`DECODE_THREADS`, at most one
+    per core, at least 1."""
+    return max(1, min(DECODE_THREADS, os.cpu_count() or 1))
+
+
+@dataclass(frozen=True)
+class _DecodeFailed:
+    error: BaseException
+
+
+_DECODE_END = object()
+
+
+def inline_frames(
+    container, reads_pixels: Callable[[int], bool], fps: float
+) -> Generator[DetectorFrame]:
+    """Every frame of ``container``'s first video stream, decoded as it is asked
+    for. A frame is converted to BGR only when ``reads_pixels(index)``; other
+    frames come with ``bgr=None``. A frame with no timestamp gets its index over
+    ``fps`` and ``estimated_time``."""
+    warned = False
+    for idx, frame in enumerate(container.decode(video=0)):
+        estimated = frame.time is None
+        if estimated and not warned:
+            warned = True
+            logger.warning(
+                "detect: frame %d has no timestamp; using its index at %.2f fps",
+                idx,
+                fps,
+            )
+        timestamp = idx / fps if estimated else frame.time
+        bgr = frame.to_ndarray(format="bgr24") if reads_pixels(idx) else None
+        del frame
+        yield DetectorFrame(bgr, idx, timestamp, estimated)
+
+
+def _decode_ahead(
+    open_video: Callable[[], object],
+    reads_pixels: Callable[[int], bool],
+    fps: float,
+    thread_count: int,
+    out: queue.Queue,
+    stop: threading.Event,
+    failure: list[BaseException],
+) -> None:
+    """The decode thread: opens its own container, queues its frames, and closes
+    the container itself, before it queues the end or the error. Nothing else
+    ever touches the container. An error is also kept in ``failure``.
+
+    A frame waits for room at most ``NO_PROGRESS_SECONDS``; then the thread
+    gives up. The end or the error, queued once the file is closed, waits until
+    the caller reads it or closes the decoder."""
+    gave_up = False
+
+    def put(item: object, bounded: bool = True) -> bool:
+        nonlocal gave_up
+        # Time spent waiting while the process runs. Each try lasts about
+        # _POLL_SECONDS, so a longer gap between two tries is the PC asleep or
+        # the process suspended, which the caller also was: it counts as one
+        # second at most.
+        waited = 0.0
+        last = time.monotonic()
+        while not stop.is_set():
+            try:
+                out.put(item, timeout=_POLL_SECONDS)
+                return True
+            except queue.Full:
+                now = time.monotonic()
+                waited += min(now - last, _MAX_COUNTED_GAP)
+                last = now
+                if bounded and waited > NO_PROGRESS_SECONDS:
+                    gave_up = True
+                    logger.warning(
+                        "detect: nothing read the decoded frames for %.0f s; "
+                        "the decode thread closes its file and stops",
+                        NO_PROGRESS_SECONDS,
+                    )
+                    failure.append(
+                        TimeoutError(
+                            f"no decoded frame was read for {NO_PROGRESS_SECONDS:.0f} s"
+                        )
+                    )
+                    return False
+        return False
+
+    outcome: object = _DECODE_END
+    try:
+        container = open_video()
+        try:
+            if thread_count:
+                stream = container.streams.video[0]  # type: ignore[attr-defined]
+                stream.thread_type = "AUTO"
+                stream.thread_count = thread_count
+            frames = inline_frames(container, reads_pixels, fps)
+            try:
+                # Check for a stop before each read, so closing never starts one.
+                while not stop.is_set():
+                    item = next(frames, None)
+                    if item is None:
+                        break
+                    if not put(item):
+                        return
+            finally:
+                frames.close()
+        finally:
+            container.close()  # type: ignore[attr-defined]
+    except BaseException as e:  # noqa: BLE001 - re-raised in the caller's thread
+        failure.append(e)
+        outcome = _DecodeFailed(e)
+    if gave_up:
+        return  # nobody is reading; the caller learns why from ``failure``
+    try:
+        put(outcome, bounded=False)
+    except BaseException as e:  # noqa: BLE001 - nothing may escape the thread
+        failure.append(e)
+
+
+class DecodeAhead(Iterator[DetectorFrame]):
+    """Every frame of a video's first stream, decoded on a thread a few frames
+    ahead of the caller.
+
+    The thread opens the video with ``open_video()`` and closes it itself when
+    it ends, so the file is never closed under a running read, whatever
+    interrupts the caller. ``thread_count`` > 0 gives the decoder that many
+    frame threads. A frame is converted to BGR only when ``reads_pixels(index)``;
+    other frames come with ``bgr=None``. At most ``queue_frames`` frames wait
+    between the thread and the caller. An error while opening, decoding or
+    converting is raised here, after the frames before it.
+
+    Call :meth:`close` (or use ``contextlib.closing``): it stops the thread and
+    waits up to :data:`JOIN_SECONDS` for its current read. A decoder dropped
+    without ``close()`` is only told to stop; nothing waits for its thread from
+    a garbage collection.
+
+    With frame threads, intact frames decode to the same pixels as a serial
+    decode. Two differences are only possible on a file with damaged data: a
+    frame the decoder conceals, and the frames predicted from it up to the next
+    keyframe, can get different pixels; and a read error can end decoding a few
+    frames earlier (the error still reaches the caller).
+    """
+
+    def __init__(
+        self,
+        open_video: Callable[[], object],
+        reads_pixels: Callable[[int], bool],
+        fps: float,
+        *,
+        thread_count: int = 0,
+        queue_frames: int = DECODE_QUEUE_FRAMES,
+    ) -> None:
+        if queue_frames < 1:
+            raise ValueError("queue_frames must be at least 1")
+        self._queue: queue.Queue = queue.Queue(maxsize=queue_frames)
+        self._stop = threading.Event()
+        self._finished = False
+        self._failure: list[BaseException] = []
+        # Dropped without close(): stop the thread, never wait for it here.
+        weakref.finalize(self, self._stop.set)
+        self._thread = threading.Thread(
+            target=_decode_ahead,
+            args=(
+                open_video,
+                reads_pixels,
+                fps,
+                thread_count,
+                self._queue,
+                self._stop,
+                self._failure,
+            ),
+            name="ball-detect-decode",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def __next__(self) -> DetectorFrame:
+        if self._finished:
+            raise StopIteration
+        while True:
+            try:
+                item = self._queue.get(timeout=_POLL_SECONDS)
+            except queue.Empty:
+                if not self._thread.is_alive() and self._queue.empty():
+                    self._finished = True
+                    cause = self._failure[0] if self._failure else None
+                    if cause is not None and not isinstance(
+                        cause, TimeoutError | StopIteration
+                    ):
+                        raise cause  # noqa: B904 - the decode error itself, as the serial loop raised it
+                    raise RuntimeError(
+                        "detect: the decode thread stopped early"
+                    ) from cause
+                continue
+            if item is _DECODE_END or isinstance(item, _DecodeFailed):
+                self._finished = True
+                self._thread.join(JOIN_SECONDS)  # it has closed its file: ending
+                if isinstance(item, _DecodeFailed):
+                    if isinstance(item.error, StopIteration):
+                        # Raised as is, it would read as the end of the video.
+                        raise RuntimeError(
+                            "detect: decoding raised StopIteration"
+                        ) from item.error
+                    raise item.error
+                raise StopIteration
+            return item
+
+    def _drop_pending(self) -> None:
+        """Drop queued frames and a kept failure (and its traceback) now, not
+        at the next garbage collection."""
+        self._failure.clear()
+        while True:
+            try:
+                self._queue.get_nowait()
+            except queue.Empty:
+                break
+
+    def close(self) -> None:
+        self._finished = True
+        self._stop.set()
+        self._drop_pending()
+        if threading.current_thread() is self._thread:
+            return
+        self._thread.join(JOIN_SECONDS)
+        self._drop_pending()  # anything the thread queued or kept meanwhile
+        if self._thread.is_alive():
+            logger.warning(
+                "detect: the decode thread is still reading after %.0f s; "
+                "it closes its file when the read returns",
+                JOIN_SECONDS,
+            )
+
+
+def decoded_frames(
+    open_video: Callable[[], object],
+    reads_pixels: Callable[[int], bool],
+    fps: float,
+    *,
+    thread_count: int = 0,
+    queue_frames: int = DECODE_QUEUE_FRAMES,
+) -> DecodeAhead:
+    """A :class:`DecodeAhead` over the video ``open_video()`` opens."""
+    return DecodeAhead(
+        open_video,
+        reads_pixels,
+        fps,
+        thread_count=thread_count,
+        queue_frames=queue_frames,
+    )
+
+
 def detect_video_candidates(
     video_path: Path,
     sess: ort.InferenceSession,
@@ -638,26 +960,45 @@ def detect_video_candidates(
     stabilize: bool = False,
     box_format: BoxFormat | None = None,
     ball_class: int | None = None,
+    decode_threads: int = 0,
     on_progress: Callable[[int, float], None] | None = None,
 ) -> tuple[dict[int, list[CandidateRow]], dict]:
-    """Decode one source frame at a time and collect rows at sampled indices.
+    """Decode the video and collect the detector's rows at sampled indices.
+
+    Only frames the detector reads are converted to BGR. When ``sess`` runs on a
+    GPU provider, decoding runs on its own thread, a few frames ahead of
+    detection, with :func:`decode_thread_count` frame threads
+    (:func:`decoded_frames`); ``decode_threads`` > 0 does the same with that many
+    threads on any provider. Otherwise frames are decoded serially as detection
+    reads them (:func:`inline_frames`), which leaves the PC's other apps the
+    gaps that CPU inference leaves.
 
     ``on_progress(n_sampled, seconds)`` is called after the first sampled frame
-    (``seconds`` = that frame's wall time) and after every 100th (``seconds`` =
+    (``seconds`` = that frame's detection time; it was decoded and converted
+    ahead, on the decode thread) and after every 100th (``seconds`` =
     the mean per sampled frame so far), so a caller can check where the model
     runs without waiting for the whole video. The returned info carries
     ``seconds_per_detected_frame`` (whole run, decode included).
     """
     import av  # noqa: PLC0415
 
+    if decode_threads < 0:
+        raise ValueError("decode_threads must be 0 (automatic) or more")
     t0 = time.monotonic()
     cands: dict[int, list[CandidateRow]] = {}
     n_frames = 0
+    estimated_times = 0
     with av.open(str(video_path)) as container:
         vs = container.streams.video[0]
         src_w = vs.codec_context.width
         src_h = vs.codec_context.height
-        fps = float(vs.average_rate) if vs.average_rate else 20.0
+        rate = vs.average_rate
+        fps_assumed = not rate
+        fps = float(rate) if rate else 20.0
+        if fps_assumed:
+            logger.warning(
+                "detect: %s has no frame rate; assuming %.0f fps", video_path, fps
+            )
         config = DetectorConfig(
             polygon,
             src_w,
@@ -676,30 +1017,53 @@ def detect_video_candidates(
             ball_class=ball_class,
         )
         detector = create_detector(sess, config)
+        # Decode ahead on a thread with frame threads when inference runs on a
+        # GPU or the step asks for it; otherwise decode serially, as it is read.
+        # Chosen once, from the session's providers. A GPU session that falls
+        # back to the CPU during the run keeps decoding ahead for this video:
+        # the detections are the same, the fallback is already reported to the
+        # camera manager, and switching decoders mid-stream would not be.
+        threaded = decode_threads > 0 or runs_on_gpu(sess)
+        # The decode thread opens the file itself and owns that container; this
+        # function's container then only gives the stream's size and rate.
+        frame_source: Iterator[DetectorFrame]
+        if threaded:
+            frame_source = decoded_frames(
+                functools.partial(av.open, str(video_path)),
+                detector.reads_pixels,
+                fps,
+                thread_count=decode_threads or decode_thread_count(),
+            )
+        else:
+            frame_source = inline_frames(container, detector.reads_pixels, fps)
+        # The decode thread is told to stop when this block exits; the detector
+        # closes after it.
         try:
-            for idx, frame in enumerate(container.decode(video=0)):
-                timestamp = frame.time if frame.time is not None else idx / fps
-                t_frame = time.monotonic()
-                rows = detector.detect(
-                    DetectorFrame(frame.to_ndarray(format="bgr24"), idx, timestamp)
-                )
-                n_frames = idx + 1
-                if config.sampled(idx):
-                    cands[idx] = rows
-                    if on_progress is not None and len(cands) == 1:
-                        on_progress(1, time.monotonic() - t_frame)
-                    if len(cands) % 100 == 0:
-                        elapsed = time.monotonic() - t0
-                        logger.info(
-                            "detect: %d frames sampled (%.1f inferred/s)",
-                            len(cands),
-                            len(cands) / elapsed,
-                        )
-                        if on_progress is not None:
-                            on_progress(len(cands), elapsed / len(cands))
+            with contextlib.closing(frame_source) as frames:
+                for frame in frames:
+                    idx = frame.index
+                    estimated_times += frame.estimated_time
+                    t_frame = time.monotonic()
+                    rows = detector.detect(frame)
+                    n_frames = idx + 1
+                    if config.sampled(idx):
+                        cands[idx] = rows
+                        if on_progress is not None and len(cands) == 1:
+                            on_progress(1, time.monotonic() - t_frame)
+                        if len(cands) % 100 == 0:
+                            elapsed = time.monotonic() - t0
+                            logger.info(
+                                "detect: %d frames sampled (%.1f inferred/s)",
+                                len(cands),
+                                len(cands) / elapsed,
+                            )
+                            if on_progress is not None:
+                                on_progress(len(cands), elapsed / len(cands))
         finally:
             detector.close()
 
+    if n_frames == 0:
+        raise RuntimeError(f"detect: {video_path} has no video frames")
     elapsed = time.monotonic() - t0
     logger.info(
         "detect DONE: %d/%d frames sampled in %.0fs", len(cands), n_frames, elapsed
@@ -710,4 +1074,10 @@ def detect_video_candidates(
         "fps": fps,
         "n_frames": n_frames,
         "seconds_per_detected_frame": round(elapsed / len(cands), 3) if cands else None,
+        # Damaged camera files are processed, not refused (DECISIONS 2026-12-05);
+        # how much timing was estimated is recorded so a consumer can refuse it.
+        "timing": {
+            "fps_assumed": fps_assumed,
+            "frames_with_estimated_time": estimated_times,
+        },
     }
