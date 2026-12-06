@@ -28,7 +28,7 @@ BOTH = [CUDA, DML, CPU]
     [
         (DIRECTML_BUILD, True, [DML, CPU]),
         (CUDA_BUILD, True, [CUDA, CPU]),  # TensorRT is never requested
-        (BOTH, True, [CUDA, DML, CPU]),  # CUDA first where both exist
+        (BOTH, True, [CUDA, CPU]),  # one GPU provider: ORT rejects CUDA + DML
         ([CPU], True, [CPU]),
         ([], True, [CPU]),
         (DIRECTML_BUILD, False, [CPU]),
@@ -130,3 +130,44 @@ def test_installed_windows_runtime_offers_directml():
         check=True,
     ).stdout
     assert DML in out and CUDA not in out
+
+
+def test_phase_sessions_never_run_concurrently():
+    """DirectML allows one ``run`` at a time per session; the pipeline's phase step and
+    game-start detection share the cached session from worker threads."""
+    import threading
+    import time
+
+    import numpy as np
+
+    from video_grouper.inference import phase_detector
+
+    state = {"active": 0, "max": 0}
+    guard = threading.Lock()
+
+    class _Session:
+        def get_inputs(self):
+            return [MagicMock(name="input")]
+
+        def run(self, _outputs, _feeds):
+            with guard:
+                state["active"] += 1
+                state["max"] = max(state["max"], state["active"])
+            time.sleep(0.02)
+            with guard:
+                state["active"] -= 1
+            return [np.zeros((1, 0, 6), np.float32)]
+
+    session = _Session()
+    frame = np.zeros((64, 128, 3), np.uint8)
+    threads = [
+        threading.Thread(
+            target=lambda: [phase_detector.persons(frame, session) for _ in range(5)]
+        )
+        for _ in range(4)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert state["max"] == 1

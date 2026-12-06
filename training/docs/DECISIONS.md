@@ -22,10 +22,23 @@ outline asked only for CUDA and the phase model only for DirectML.
 - **Windows depends on onnxruntime-directml 1.24.4** (`sys_platform == 'win32'`); Linux and Docker
   keep onnxruntime-gpu. The `<1.25` ceiling from 2026-12-04 stays on both. The two builds cannot be
   installed together.
-- **One provider list for every model session** (`video_grouper/inference/providers.py`): CUDA,
-  then DirectML, then CPU, using whichever the installed build offers.
+- **One provider list for every model session** (`video_grouper/inference/providers.py`): one GPU
+  provider (CUDA if offered, else DirectML), then the CPU. Never two GPU providers: ONNX Runtime
+  1.24.4 refuses DirectML combined with another GPU provider ("DML EP can only be used with CPU
+  EPs") and then retries on the CPU alone.
+- **Phase-model inference is serialized.** The cached person-model session is shared by the
+  pipeline's phase step and game-start detection in worker threads, and DirectML allows one `run`
+  at a time per session (the CPU provider did not care).
 - **The installer build fails** if the bundle has no `DirectML.dll` or carries the CUDA provider.
-- The CPU-fallback reporting (2026-12-04) is unchanged and covers DirectML too.
+  An upgrade deletes the retired CUDA and TensorRT provider DLLs, which copying over the old install
+  would otherwise leave behind (313 MB).
+- The CPU-fallback reporting (2026-12-04) is unchanged and covers DirectML too. A PC whose only
+  adapter is the Microsoft Basic Render Driver (software) is reported as CPU: the DirectML provider
+  rejects that adapter ("Specified display adapter handle is invalid", tried on this laptop) and
+  ONNX Runtime falls back to the CPU at session creation.
+- **Docker on Linux is not fixed here.** The onnxruntime-gpu Linux wheel has no cuDNN, and the image
+  installs none, so its CUDA path most likely falls back to the CPU too (plan, section 3). Fix after
+  a check on an NVIDIA Linux host.
 
 **Why DirectML first.** It is the only runtime that puts every Windows GPU vendor on the GPU with
 one build, and it makes the installer smaller (64 MB of ONNX Runtime DLLs instead of 330 MB).

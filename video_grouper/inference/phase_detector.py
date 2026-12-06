@@ -24,6 +24,7 @@ import glob
 import json
 import os
 import sys
+import threading
 
 import av
 import cv2
@@ -130,16 +131,21 @@ def resolve_person_model(explicit=None):
 
 
 _SESS_CACHE: dict = {}
+# The cached session is shared by the pipeline's phase step and game-start detection,
+# which run in worker threads. DirectML allows one ``run`` at a time per session, so
+# creation and every inference on these sessions go through this lock.
+_SESS_LOCK = threading.Lock()
 
 
 def sess(model_path):
     """Cached ONNX session for ``model_path`` (keyed by path — one model per run)."""
-    s = _SESS_CACHE.get(model_path)
-    if s is None:
-        s = ort.InferenceSession(
-            model_path, providers=session_providers(ort.get_available_providers())
-        )
-        _SESS_CACHE[model_path] = s
+    with _SESS_LOCK:
+        s = _SESS_CACHE.get(model_path)
+        if s is None:
+            s = ort.InferenceSession(
+                model_path, providers=session_providers(ort.get_available_providers())
+            )
+            _SESS_CACHE[model_path] = s
     return s
 
 
@@ -153,7 +159,8 @@ def persons(frame, session, thr=0.30):
     canvas[top : top + nh, left : left + nw] = cv2.resize(frame, (nw, nh))
     blob = canvas[:, :, ::-1].transpose(2, 0, 1)[None].astype(np.float32) / 255.0
     s = session
-    out = s.run(None, {s.get_inputs()[0].name: blob})[0][0]
+    with _SESS_LOCK:
+        out = s.run(None, {s.get_inputs()[0].name: blob})[0][0]
     res = []
     for row in out:
         x1, y1, x2, y2, conf, cls = row[:6]

@@ -7,10 +7,12 @@ a GPU provider the installed runtime offers is used everywhere or nowhere.
   (NVIDIA, AMD, Intel, Qualcomm).
 - **Linux / Docker** ships onnxruntime-gpu: CUDA on an NVIDIA GPU, else the CPU.
 
-CUDA is listed first so that a runtime offering both (an onnxruntime-gpu dev
-environment, or a future CUDA add-on for NVIDIA PCs) prefers it. Only providers the
-installed runtime reports as available are requested; the CPU always comes last.
-Whether a requested GPU provider actually ran is a separate question, answered by
+A session asks for ONE GPU provider, then the CPU: ONNX Runtime refuses a session
+that combines DirectML with another GPU provider ("DML EP can only be used with CPU
+EPs"), and its Python API then retries on the CPU alone. Where a runtime offers both
+(a future CUDA add-on for NVIDIA PCs), CUDA is preferred. Only providers the
+installed runtime reports as available are requested. Whether the requested GPU
+provider actually ran is a separate question, answered by
 ``ball_detector.execution_status``.
 """
 
@@ -23,11 +25,12 @@ GPU_PROVIDERS = ("CUDAExecutionProvider", "DmlExecutionProvider")
 
 
 def gpu_providers(available: Iterable[str]) -> list[str]:
-    """The GPU providers from ``available``, preferred first."""
+    """The GPU provider a session asks for, as a list: the preferred one available,
+    or empty when the runtime offers none."""
     offered = set(available)
-    return [p for p in GPU_PROVIDERS if p in offered]
+    return [p for p in GPU_PROVIDERS if p in offered][:1]
 
 
 def session_providers(available: Iterable[str], use_gpu: bool = True) -> list[str]:
-    """The provider list for ``InferenceSession``: available GPU providers, then CPU."""
+    """The provider list for ``InferenceSession``: one GPU provider, then the CPU."""
     return [*(gpu_providers(available) if use_gpu else []), CPU_PROVIDER]

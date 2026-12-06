@@ -280,6 +280,18 @@ Section "Install" SecInstall
         Abort
     ${EndIf}
 
+    ; Builds before onnxruntime-directml shipped onnxruntime-gpu's CUDA and
+    ; TensorRT provider DLLs (313 MB, unusable without CUDA libraries). The
+    ; payload no longer has them; remove them so an upgrade doesn't keep them.
+    Delete "$INSTDIR\_internal\onnxruntime\capi\onnxruntime_providers_cuda.dll"
+    Delete "$INSTDIR\_internal\onnxruntime\capi\onnxruntime_providers_tensorrt.dll"
+    ${If} ${FileExists} "$INSTDIR\_internal\onnxruntime\capi\onnxruntime_providers_cuda.dll"
+    ${OrIf} ${FileExists} "$INSTDIR\_internal\onnxruntime\capi\onnxruntime_providers_tensorrt.dll"
+        !insertmacro WritePhase "retired-ort-provider-remove-failed"
+        SetErrorLevel 2
+        Abort
+    ${EndIf}
+
     ClearErrors
     SetOverwrite try
     File "..\icon.ico"

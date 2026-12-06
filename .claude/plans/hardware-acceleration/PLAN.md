@@ -85,7 +85,8 @@ or 8 Elite), plugged in, for 60 minutes:
 1. MediaCodec decodes a real 5-minute 7680x2160 HEVC segment in a loop to buffers: frames per
    second at minute 1 and minute 60, and whether it opens at all.
 2. At the same time, B's 512-tile export runs in a loop on the QNN provider (HTP). Use the existing
-   NDK bench (`training/tools/ort_bench_android/ort_bench.cpp`, built against an ONNX Runtime
+   NDK bench (`training/tools/ort_bench_android/ort_bench.cpp` on the `experiment/clean-ball-labels`
+   branch, not yet on main), built against an ONNX Runtime
    Android package with QNN). Record ms per tile at minute 1 and minute 60, the provider placement
    (how many nodes leave the NPU), and the battery/skin temperature from `dumpsys`.
 
@@ -126,8 +127,18 @@ passes and an 8K-capable decoder is confirmed. Not pursued until then.
 | Linux / Docker | onnxruntime-gpu 1.24.4 | NVIDIA through CUDA; everything else on the CPU | EXP-DEV-2 |
 
 Every model path (ball, field outline, phase, licensed models) asks for the same list:
-`video_grouper/inference/providers.py`. When a requested GPU provider does not run, the dashboard
-banner, the NTFY alert and `detections.json` say CPU (DECISIONS 2026-12-04).
+`video_grouper/inference/providers.py`, one GPU provider plus the CPU (ONNX Runtime refuses
+DirectML combined with another GPU provider). For **ball detection**, when the requested GPU
+provider does not run, the dashboard banner, the NTFY alert and `detections.json` say CPU
+(DECISIONS 2026-12-04). The field outline and phase models only log their provider.
+
+**Docker on Linux has a gap (found 2026-12-05, before this change):** the onnxruntime-gpu 1.24.4
+Linux wheel contains no cuDNN (its zip listing: the CUDA provider, 350 MB, the core library and
+the Python module), and the image installs only the CUDA runtime and cuBLAS. So on an NVIDIA host
+the CUDA provider most likely cannot load and detection runs on the CPU, which the ball-detection
+fallback report would show. Fix after a check on an NVIDIA Linux host: add cuDNN 9 (at most 9.5.x
+for Pascal cards, DECISIONS 2026-12-04) and cuFFT to the image, then confirm the placement is on
+CUDA.
 
 **Next, in order:**
 
@@ -167,8 +178,8 @@ decode only frees CPU there.
 - Encoders: `h264_qsv`/`hevc_qsv` (Intel), `h264_nvenc`/`hevc_nvenc` (NVIDIA), `h264_amf`/`hevc_amf`
   (AMD), `h264_mf`/`hevc_mf` (Media Foundation: whichever vendor's encoder Windows exposes), and
   `libx264`/`libx265`.
-- Decode: `d3d11va` is vendor-neutral (any GPU with a DirectX 11 video decoder); `hevc_d3d12va` and
-  `*_cuvid` exist too.
+- Decode: the `d3d11va` hwaccel is vendor-neutral (any GPU with a DirectX 11 video decoder);
+  `hevc_qsv` and `*_cuvid` decoders exist too. (`hevc_d3d12va` in this build is an encoder.)
 
 **Plan:**
 1. **One probe at service start, cached per run.** For decode: open a few frames of a bundled
