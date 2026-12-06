@@ -307,7 +307,8 @@ def main() -> None:
     from training.world_model.geometry import build_field_geometry
 
     gd = Path(args.game_dir)
-    gj = json.loads((gd / "game.json").read_text(encoding="utf-8", errors="ignore"))
+    gj_bytes = (gd / "game.json").read_bytes()  # one read: hashed and parsed
+    gj = json.loads(gj_bytes.decode("utf-8", errors="ignore"))
     offs = dd.seg_offsets(gj["segments"])
     play = dd.active_play_ranges(gj["segments"], gj.get("game_state"))
 
@@ -448,6 +449,9 @@ def main() -> None:
         "dump_sha256": dump_hash,
         "game_id": gj["game_id"],
         "game_dir": str(gd),
+        # the game.json the labels were built against (segment offsets, active play): a
+        # changed game.json refuses them in kill_test_selector (round 12)
+        "game_json_sha256": hashlib.sha256(gj_bytes).hexdigest(),
         # the human truth rows they came from (kill_test_selector re-checks it)
         "human_truth": truth,
         "params": {

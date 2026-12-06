@@ -1442,15 +1442,22 @@ def test_a_cached_viewport_benchmark_needs_its_exclusion_record(tmp_path, monkey
 
 
 def test_kill_test_checks_its_eval_dumps_before_training(tmp_path, monkeypatch):
+    import hashlib
+
     from training.cli import kill_test_selector as kts
     from training.models import selector_net
 
     lab = tmp_path / "sel.json"
     rec = _applied_now(tmp_path, monkeypatch)
+    gdir = tmp_path / "x"
+    gdir.mkdir()
+    (gdir / "game.json").write_text(json.dumps({"game_id": GAME}))
+    gj_sha = hashlib.sha256((gdir / "game.json").read_bytes()).hexdigest()
     lab.write_text(
         json.dumps(
             {
-                "game_dir": "x",
+                "game_dir": str(gdir),
+                "game_json_sha256": gj_sha,
                 "labels": {},
                 "human_truth": {"file": "ball_labels.jsonl", "sha256": None},
                 "params": {
@@ -4308,3 +4315,24 @@ def test_a_jsonl_dump_is_certified_only_through_a_published_producer(
     ):
         mp.write_text(json.dumps(bad))
         assert ed.cands_jsonl_held_out(j) is None
+
+
+def test_selector_labels_train_only_against_the_game_json_they_were_built_from(
+    tmp_path,
+):
+    # round 12 (Codex r11 should-fix 8): offsets or active play changed -> labels refused
+    import hashlib
+
+    from training.cli import kill_test_selector as kts
+
+    (tmp_path / "game.json").write_text(json.dumps({"segments": []}))
+    sha = hashlib.sha256((tmp_path / "game.json").read_bytes()).hexdigest()
+    pay = {"game_dir": str(tmp_path), "game_json_sha256": sha}
+    kts.require_same_game_json(pay, "l.json")
+    (tmp_path / "game.json").write_text(json.dumps({"segments": [], "game_state": {}}))
+    with pytest.raises(SystemExit, match="rebuild them"):
+        kts.require_same_game_json(pay, "l.json")
+    with pytest.raises(SystemExit, match="built before round 12"):
+        kts.require_same_game_json({"game_dir": str(tmp_path)}, "l.json")
+    src = Path("training/cli/build_selector_labels.py").read_text(encoding="utf-8")
+    assert '"game_json_sha256": hashlib.sha256(gj_bytes).hexdigest(),' in src

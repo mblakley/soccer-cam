@@ -60,6 +60,23 @@ def check_not_held_out(dump_path: str, game_dir: str) -> None:
         )
 
 
+def require_same_game_json(payload: dict, labels_path) -> None:
+    """Selector labels train only against the game.json they were built from: its segment
+    offsets place the human frames and its game state the active play. A changed (or
+    unrecorded) game.json refuses them: rebuild the labels (round 12)."""
+    import hashlib  # noqa: PLC0415
+
+    rec = payload.get("game_json_sha256")
+    gjp = Path(str(payload.get("game_dir") or "")) / "game.json"
+    now = hashlib.sha256(gjp.read_bytes()).hexdigest() if gjp.is_file() else None
+    if not rec or rec != now:
+        raise SystemExit(
+            f"selector labels {labels_path}: built against game.json {str(rec)[:16]!r}, "
+            f"which is now {str(now)[:16]!r} (offsets or active play changed, or built "
+            "before round 12); rebuild them"
+        )
+
+
 def require_same_human_truth(payload: dict, labels_path) -> None:
     """Selector labels train only while the human truth they came from is unchanged: the
     digest they recorded (build_selector_labels.human_truth_record) must be that of the
@@ -302,6 +319,7 @@ def main() -> None:
                 f"game {payload.get('game_id')!r}; rebuild them"
             )
         require_same_human_truth(payload, labels_path)
+        require_same_game_json(payload, labels_path)
         pre, _dump_sha = read_training_dump(dump_path, payload)
         d, frames, geom = _load_dump(dump_path, pre)
         lab = payload["labels"]
