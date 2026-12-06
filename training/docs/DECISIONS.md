@@ -115,6 +115,44 @@ those builders refuse the four games below.
 
 Full segment names and points: `excluded_targets.json`.
 
+**Addendum (2026-12-05, later; Orchestrator, Mark informed): rows added on the same basis, and
+the exclusion is explicit.**
+
+*More rows, same basis.* Every other row from the four missing sets is added, because none has a
+surviving review record. The list is now 42 rows:
+- the 22 ball targets above;
+- 2 `not_visible` rows (Cleveland Force `__diverge`, seg `…145111_145610_…2E666587` f4768 and
+  f4770). Human-only selector training uses these as negatives;
+- 18 ball rows that never became targets on their own. Each sits 1-2 frames after one of the 22,
+  at the identical point, and shares its frame with a row from a surviving set (`__near`, `__hard`
+  or `__diverge`), which the loader uses (the last row wins). Dropping them changes no target.
+
+The request was for "20 non-ball rows". There are only 2: the 20 came from subtracting the 22
+ball targets from the 42 rows.
+
+Also on one excluded frame (Cleveland f5594) a surviving `__disagree` row holds the same point
+with the same timestamp. After the exclusion that traceable row remains the target there. The
+identical points suggest the missing sets partly duplicate surviving verdicts; this is recorded,
+not acted on.
+
+*Explicit exclusion, not a hard fail on presence.* The per-game `ball_labels.jsonl` stores are
+canonical and append-only and are never edited, so "drop later" is done in code:
+- `TargetExclusions` (`reference_label_dataset.py`) drops the listed rows inside
+  `load_human_labels`. Match: game, set, `seg`, `f`, action and `src`, plus the point within 1 px
+  for a ball.
+- Each dropped row is logged (`EXCLUDED TARGET …`).
+- The list's sha256 and per-game counts go into the build's output:
+  - the heatmap store's `index.json` summary;
+  - `tiles_manifest.json` beside the detector tiles;
+  - the selector labels' `params`;
+  - the mined store's index.
+- It hard-fails if:
+  - the list is missing or unparseable;
+  - a listed row is not found in a game the build loads (the data drifted);
+  - an entry matches more than one row.
+- Every builder of detector or selector targets applies it: `build_reference_label_games` (heatmap
+  store, detector tiles, hard-negative mining) and `build_selector_labels`.
+
 ---
 
 ## 2026-12-05 (e): What ships must also score 0.90 in frame (Orchestrator, applying Mark's 90% rule to the shipping configuration)

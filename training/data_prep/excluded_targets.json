@@ -1,18 +1,48 @@
 {
  "_meta": {
-  "schema": "excluded_targets/1",
+  "schema": "excluded_targets/2",
   "decided": "2026-12-05",
-  "ruling": "Mark: 'Compliant; drop 22 later' (DECISIONS 2026-12-05, EXP-PROV-1)",
-  "why": "human ball labels whose review set no longer exists: no surviving record of the person's verdict, so they are excluded from all future training",
-  "match": "game_id + seg + f, label within match_px of (x, y)",
-  "match_px": 1.0
+  "ruling": "Mark: 'Compliant; drop 22 later' (DECISIONS 2026-12-05 (g), EXP-PROV-1)",
+  "why": "every ball_labels.jsonl row whose review set no longer exists: no surviving record of the person's verdict, so none may become a training target",
+  "rows": "22 ball rows B trained on + 18 ball rows overridden on their frame by a surviving set's row at the same point + 2 not_visible rows",
+  "match": "game_id + set + seg + f + a + src; a ball row's point within match_px of (x, y)",
+  "match_px": 1.0,
+  "enforced_by": "training/data_prep/reference_label_dataset.py TargetExclusions"
  },
  "targets": [
   {
    "game_id": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home",
    "set": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home__diverge",
    "seg": "RecM09_DST20260509_145111_145610_0_9D288300000000_2E666587",
+   "f": 4768,
+   "a": "not_visible",
+   "src": "human"
+  },
+  {
+   "game_id": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home",
+   "set": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home__diverge",
+   "seg": "RecM09_DST20260509_145111_145610_0_9D288300000000_2E666587",
+   "f": 4770,
+   "a": "not_visible",
+   "src": "human"
+  },
+  {
+   "game_id": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home",
+   "set": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home__diverge",
+   "seg": "RecM09_DST20260509_145111_145610_0_9D288300000000_2E666587",
    "f": 4776,
+   "a": "ball",
+   "src": "human",
+   "x": 5292.6,
+   "y": 438.3
+  },
+  {
+   "game_id": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home",
+   "set": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home__diverge",
+   "seg": "RecM09_DST20260509_145111_145610_0_9D288300000000_2E666587",
+   "f": 4778,
+   "a": "ball",
+   "src": "human",
    "x": 5292.6,
    "y": 438.3
   },
@@ -21,6 +51,18 @@
    "set": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home__diverge",
    "seg": "RecM09_DST20260509_150111_150611_0_9D288300000000_2E6576FB",
    "f": 4876,
+   "a": "ball",
+   "src": "human",
+   "x": 2636.4,
+   "y": 74.5
+  },
+  {
+   "game_id": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home",
+   "set": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home__diverge",
+   "seg": "RecM09_DST20260509_150111_150611_0_9D288300000000_2E6576FB",
+   "f": 4878,
+   "a": "ball",
+   "src": "human",
    "x": 2636.4,
    "y": 74.5
   },
@@ -29,6 +71,18 @@
    "set": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home__diverge",
    "seg": "RecM09_DST20260509_151611_152110_0_9D288300000000_2E3FA68C",
    "f": 664,
+   "a": "ball",
+   "src": "human",
+   "x": 294.2,
+   "y": 1039.4
+  },
+  {
+   "game_id": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home",
+   "set": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home__diverge",
+   "seg": "RecM09_DST20260509_151611_152110_0_9D288300000000_2E3FA68C",
+   "f": 666,
+   "a": "ball",
+   "src": "human",
    "x": 294.2,
    "y": 1039.4
   },
@@ -37,6 +91,18 @@
    "set": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home__diverge",
    "seg": "RecM09_DST20260509_152111_152610_0_9D288300000000_2E3DF60B",
    "f": 1268,
+   "a": "ball",
+   "src": "human",
+   "x": 6060.0,
+   "y": 689.3
+  },
+  {
+   "game_id": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home",
+   "set": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home__diverge",
+   "seg": "RecM09_DST20260509_152111_152610_0_9D288300000000_2E3DF60B",
+   "f": 1270,
+   "a": "ball",
+   "src": "human",
    "x": 6060.0,
    "y": 689.3
   },
@@ -45,6 +111,18 @@
    "set": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home__diverge",
    "seg": "RecM09_DST20260509_153111_153611_0_9D288300000000_2E3C70C2",
    "f": 4904,
+   "a": "ball",
+   "src": "human",
+   "x": 225.0,
+   "y": 1081.1
+  },
+  {
+   "game_id": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home",
+   "set": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home__diverge",
+   "seg": "RecM09_DST20260509_153111_153611_0_9D288300000000_2E3C70C2",
+   "f": 4906,
+   "a": "ball",
+   "src": "human",
    "x": 225.0,
    "y": 1081.1
   },
@@ -53,6 +131,18 @@
    "set": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home__diverge",
    "seg": "RecM09_DST20260509_153611_154110_0_9D288300000000_2E417612",
    "f": 2740,
+   "a": "ball",
+   "src": "human",
+   "x": 434.8,
+   "y": 1028.4
+  },
+  {
+   "game_id": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home",
+   "set": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home__diverge",
+   "seg": "RecM09_DST20260509_153611_154110_0_9D288300000000_2E417612",
+   "f": 2742,
+   "a": "ball",
+   "src": "human",
    "x": 434.8,
    "y": 1028.4
   },
@@ -61,6 +151,8 @@
    "set": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home__diverge",
    "seg": "RecM09_DST20260509_154111_154611_0_9D288300000000_2E8F93F2",
    "f": 5592,
+   "a": "ball",
+   "src": "human",
    "x": 3600.6,
    "y": 1561.0
   },
@@ -69,6 +161,8 @@
    "set": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home__diverge",
    "seg": "RecM09_DST20260509_154111_154611_0_9D288300000000_2E8F93F2",
    "f": 5594,
+   "a": "ball",
+   "src": "human",
    "x": 3600.6,
    "y": 1561.0
   },
@@ -77,6 +171,18 @@
    "set": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home__diverge",
    "seg": "RecM09_DST20260509_154611_155110_0_9D288300000000_2E6555DA",
    "f": 3348,
+   "a": "ball",
+   "src": "human",
+   "x": 7232.4,
+   "y": 1187.8
+  },
+  {
+   "game_id": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home",
+   "set": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home__diverge",
+   "seg": "RecM09_DST20260509_154611_155110_0_9D288300000000_2E6555DA",
+   "f": 3350,
+   "a": "ball",
+   "src": "human",
    "x": 7232.4,
    "y": 1187.8
   },
@@ -85,6 +191,18 @@
    "set": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home__diverge",
    "seg": "RecM09_DST20260509_160111_160610_0_9D288300000000_2E670AFC",
    "f": 1492,
+   "a": "ball",
+   "src": "human",
+   "x": 5754.9,
+   "y": 524.3
+  },
+  {
+   "game_id": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home",
+   "set": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home__diverge",
+   "seg": "RecM09_DST20260509_160111_160610_0_9D288300000000_2E670AFC",
+   "f": 1494,
+   "a": "ball",
+   "src": "human",
    "x": 5754.9,
    "y": 524.3
   },
@@ -93,6 +211,18 @@
    "set": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home__diverge",
    "seg": "RecM09_DST20260509_160611_161110_0_9D288300000000_2E65A2B9",
    "f": 2724,
+   "a": "ball",
+   "src": "human",
+   "x": 7381.9,
+   "y": 1897.0
+  },
+  {
+   "game_id": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home",
+   "set": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home__diverge",
+   "seg": "RecM09_DST20260509_160611_161110_0_9D288300000000_2E65A2B9",
+   "f": 2726,
+   "a": "ball",
+   "src": "human",
    "x": 7381.9,
    "y": 1897.0
   },
@@ -101,6 +231,18 @@
    "set": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home__diverge",
    "seg": "RecM09_DST20260509_160611_161110_0_9D288300000000_2E65A2B9",
    "f": 5900,
+   "a": "ball",
+   "src": "human",
+   "x": 5874.9,
+   "y": 610.5
+  },
+  {
+   "game_id": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home",
+   "set": "flash__2026.05.09_vs_Cleveland_Force_SC_White_home__diverge",
+   "seg": "RecM09_DST20260509_160611_161110_0_9D288300000000_2E65A2B9",
+   "f": 5902,
+   "a": "ball",
+   "src": "human",
    "x": 5874.9,
    "y": 610.5
   },
@@ -109,6 +251,18 @@
    "set": "heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28__disagree",
    "seg": "RecM09_DST20260507_192300_192759_0_9D288300000000_2F11D116",
    "f": 892,
+   "a": "ball",
+   "src": "human",
+   "x": 5257.3,
+   "y": 246.0
+  },
+  {
+   "game_id": "heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28",
+   "set": "heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28__disagree",
+   "seg": "RecM09_DST20260507_192300_192759_0_9D288300000000_2F11D116",
+   "f": 893,
+   "a": "ball",
+   "src": "human",
    "x": 5257.3,
    "y": 246.0
   },
@@ -117,6 +271,18 @@
    "set": "heat__2026.05.30_vs_Fairport_away__diverge",
    "seg": "RecM09_DST20260530_160139_160638_0_9D288300000000_2E503049",
    "f": 2996,
+   "a": "ball",
+   "src": "human",
+   "x": 2484.9,
+   "y": 214.2
+  },
+  {
+   "game_id": "heat__2026.05.30_vs_Fairport_away",
+   "set": "heat__2026.05.30_vs_Fairport_away__diverge",
+   "seg": "RecM09_DST20260530_160139_160638_0_9D288300000000_2E503049",
+   "f": 2997,
+   "a": "ball",
+   "src": "human",
    "x": 2484.9,
    "y": 214.2
   },
@@ -125,6 +291,18 @@
    "set": "heat__2026.05.30_vs_Fairport_away__diverge",
    "seg": "RecM09_DST20260530_161139_161638_0_9D288300000000_2E4FCCC6",
    "f": 1936,
+   "a": "ball",
+   "src": "human",
+   "x": 6450.6,
+   "y": 820.2
+  },
+  {
+   "game_id": "heat__2026.05.30_vs_Fairport_away",
+   "set": "heat__2026.05.30_vs_Fairport_away__diverge",
+   "seg": "RecM09_DST20260530_161139_161638_0_9D288300000000_2E4FCCC6",
+   "f": 1937,
+   "a": "ball",
+   "src": "human",
    "x": 6450.6,
    "y": 820.2
   },
@@ -133,6 +311,18 @@
    "set": "heat__2026.05.30_vs_Fairport_away__diverge",
    "seg": "RecM09_DST20260530_162139_162638_0_9D288300000000_2E5017DE",
    "f": 2112,
+   "a": "ball",
+   "src": "human",
+   "x": 1676.3,
+   "y": 480.9
+  },
+  {
+   "game_id": "heat__2026.05.30_vs_Fairport_away",
+   "set": "heat__2026.05.30_vs_Fairport_away__diverge",
+   "seg": "RecM09_DST20260530_162139_162638_0_9D288300000000_2E5017DE",
+   "f": 2113,
+   "a": "ball",
+   "src": "human",
    "x": 1676.3,
    "y": 480.9
   },
@@ -141,6 +331,18 @@
    "set": "heat__2026.05.30_vs_Fairport_away__diverge",
    "seg": "RecM09_DST20260530_163639_164138_0_9D288300000000_2E78518E",
    "f": 4600,
+   "a": "ball",
+   "src": "human",
+   "x": 2903.1,
+   "y": 237.9
+  },
+  {
+   "game_id": "heat__2026.05.30_vs_Fairport_away",
+   "set": "heat__2026.05.30_vs_Fairport_away__diverge",
+   "seg": "RecM09_DST20260530_163639_164138_0_9D288300000000_2E78518E",
+   "f": 4601,
+   "a": "ball",
+   "src": "human",
    "x": 2903.1,
    "y": 237.9
   },
@@ -149,6 +351,18 @@
    "set": "heat__2026.05.30_vs_Fairport_away__diverge",
    "seg": "RecM09_DST20260530_165139_165639_0_9D288300000000_2E788FCD",
    "f": 1304,
+   "a": "ball",
+   "src": "human",
+   "x": 1963.0,
+   "y": 450.3
+  },
+  {
+   "game_id": "heat__2026.05.30_vs_Fairport_away",
+   "set": "heat__2026.05.30_vs_Fairport_away__diverge",
+   "seg": "RecM09_DST20260530_165139_165639_0_9D288300000000_2E788FCD",
+   "f": 1305,
+   "a": "ball",
+   "src": "human",
    "x": 1963.0,
    "y": 450.3
   },
@@ -157,6 +371,18 @@
    "set": "heat__2026.05.30_vs_Fairport_away__diverge",
    "seg": "RecM09_DST20260530_165139_165639_0_9D288300000000_2E788FCD",
    "f": 4528,
+   "a": "ball",
+   "src": "human",
+   "x": 6259.5,
+   "y": 634.6
+  },
+  {
+   "game_id": "heat__2026.05.30_vs_Fairport_away",
+   "set": "heat__2026.05.30_vs_Fairport_away__diverge",
+   "seg": "RecM09_DST20260530_165139_165639_0_9D288300000000_2E788FCD",
+   "f": 4529,
+   "a": "ball",
+   "src": "human",
    "x": 6259.5,
    "y": 634.6
   },
@@ -165,6 +391,18 @@
    "set": "heat__2026.05.30_vs_Fairport_away__diverge",
    "seg": "RecM09_DST20260530_170139_170639_0_9D288300000000_2E785E06",
    "f": 4312,
+   "a": "ball",
+   "src": "human",
+   "x": 6626.1,
+   "y": 925.2
+  },
+  {
+   "game_id": "heat__2026.05.30_vs_Fairport_away",
+   "set": "heat__2026.05.30_vs_Fairport_away__diverge",
+   "seg": "RecM09_DST20260530_170139_170639_0_9D288300000000_2E785E06",
+   "f": 4313,
+   "a": "ball",
+   "src": "human",
    "x": 6626.1,
    "y": 925.2
   },
@@ -173,6 +411,8 @@
    "set": "heat__2026.06.04_vs_Irondequoit_away__disagree",
    "seg": "RecM09_DST20260604_192408_192907_0_9D288300000000_2EBAAEC1",
    "f": 2324,
+   "a": "ball",
+   "src": "human",
    "x": 5591.0,
    "y": 521.5
   },
@@ -181,6 +421,8 @@
    "set": "heat__2026.06.04_vs_Irondequoit_away__disagree",
    "seg": "RecM09_DST20260604_192408_192907_0_9D288300000000_2EBAAEC1",
    "f": 2326,
+   "a": "ball",
+   "src": "human",
    "x": 5591.0,
    "y": 521.5
   }

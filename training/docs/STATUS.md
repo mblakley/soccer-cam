@@ -10,11 +10,15 @@
     `hm_reolink_hn2`;
   - no gate game anywhere.
 - Mark ruled B compliant (DECISIONS 2026-12-05 (g)). B and its gate run stay.
-- The 22 targets with no surviving review set are in `training/data_prep/excluded_targets.json`.
-- **Until those rows are dropped from `ball_labels.jsonl`, `build_reference_label_games` and
-  `build_selector_labels` hard-fail on four games** (Cleveland Force 05.09, Pittsford 05.07 18.28,
-  Fairport 05.30, Irondequoit 06.04). The gate's own repo copy on the server is not updated by
-  this commit. Drop the rows before any builder on this code touches those games.
+- `training/data_prep/excluded_targets.json` lists the 42 rows of the four review sets that no
+  longer exist: the 22 targets, 2 `not_visible` rows and 18 overridden ball rows.
+- Every builder of detector or selector targets drops them explicitly:
+  - each dropped row is logged;
+  - the list's sha256 and per-game counts go into the build's output manifest;
+  - it hard-fails if the list is unusable, a listed row is missing (drift) or a match is
+    ambiguous.
+- `ball_labels.jsonl` on F: is never edited (DECISIONS 2026-12-05 (g) addendum).
+- The gate's repo copy on the server is not updated by this commit.
 
 ## 2026-12-05 20:50 — Release gate: queue re-sequenced; what ships must also clear 0.90; two information-only arms
 
@@ -91,7 +95,8 @@ any gate score exists. The arms, the 0.90 pass rule and the selector rule are un
        `hm_reolink_hn2`, a model we trained. Every traceable one was confirmed by a person
        (281 + 7 exact accepts). 22 have no surviving review set. Mark ruled B compliant and
        ordered those 22 excluded from all future training (DECISIONS 2026-12-05 (g),
-       `training/data_prep/excluded_targets.json`, enforced by a hard fail in the builders).
+       `training/data_prep/excluded_targets.json`, dropped explicitly and recorded by every
+       target builder).
      - Plus 512 linked labels in `cleanlab/dets_link_k1b6s15m0.7g15_reviewed` (directory sha256
        prefix 35bdfe3852c42314), all `src: human`. Each was placed or confirmed by Mark in the
        2026-12-04 reviews (LABELING_LOG: 386 + 175 verdicts). For these 512 linked labels only,

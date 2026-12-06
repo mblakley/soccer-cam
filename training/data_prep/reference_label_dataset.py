@@ -27,6 +27,7 @@ for the far-vs-near *evaluation* split (report where we beat AutoCam), not the r
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from collections import defaultdict
@@ -112,14 +113,25 @@ def load_viewport(
 
 
 def load_human_labels(
-    jsonl_path, offsets: dict[str, int], *, src: str | None = None
+    jsonl_path,
+    offsets: dict[str, int],
+    *,
+    src: str | None = None,
+    exclusions: TargetExclusions | None = None,
+    game_id: str | None = None,
 ) -> tuple[dict[int, tuple[float, float]], set[int]]:
     """Parse ``ball_labels.jsonl`` into ``({global_frame: (x, y)} balls, {global_frame} not_visible)``.
 
     ``a == "ball"`` with a point ``p`` is a positive far/normal label; ``a in {not_visible,
     out_of_play}`` marks a frame with no findable ball (forces removal of any AutoCam pick there).
     ``src`` keeps only rows with that provenance (e.g. ``"human"``: drops model-sourced rows).
+    ``exclusions`` (training-target builders) drops the rows on the committed exclusion list for
+    ``game_id``, logging each, and hard-fails on drift (see :class:`TargetExclusions`).
     """
+    if exclusions is not None:
+        if not game_id:
+            raise ValueError("load_human_labels: exclusions need the game_id")
+        exclusions.start_game(game_id)
     balls: dict[int, tuple[float, float]] = {}
     novis: set[int] = set()
     with open(jsonl_path) as fh:
@@ -133,6 +145,8 @@ def load_human_labels(
                 continue
             if "_meta" in o or o.get("seg") not in offsets:
                 continue
+            if exclusions is not None and exclusions.drop(game_id, o):
+                continue
             if src is not None and o.get("src") != src:
                 continue
             g = offsets[o["seg"]] + int(o["f"])
@@ -141,6 +155,8 @@ def load_human_labels(
                 balls[g] = (float(o["p"][0]), float(o["p"][1]))
             elif a in ("not_visible", "out_of_play"):
                 novis.add(g)
+    if exclusions is not None:
+        exclusions.finish_game(game_id)
     return balls, novis
 
 
@@ -375,43 +391,113 @@ def _assert_no_eval_leak(labels: dict, game_id: str, exclude: dict) -> None:
 EXCLUDED_TARGETS_PATH = Path(__file__).with_name("excluded_targets.json")
 
 
+_ENTRY_KEYS = ("game_id", "set", "seg", "f", "a", "src")
+
+
 class ExcludedTargetError(SystemExit):
-    """A builder met a target on the exclusion list. A ``SystemExit`` so every CLI that
-    builds training targets exits non-zero; the exclusion is never applied by filtering."""
+    """The exclusion could not be applied exactly. A ``SystemExit`` so every CLI that builds
+    training targets exits non-zero."""
 
 
-def load_excluded_targets(path: Path | None = None) -> tuple[list[dict], float]:
-    """``(targets, match_px)`` from ``excluded_targets.json``: ``{game_id, set, seg, f, x, y}``."""
-    doc = json.loads((path or EXCLUDED_TARGETS_PATH).read_text(encoding="utf-8"))
-    return doc["targets"], float(doc["_meta"]["match_px"])
+class TargetExclusions:
+    """The committed list of ``ball_labels.jsonl`` rows that must never become a training target
+    (``excluded_targets.json``). The per-game stores are canonical and append-only, so the rows
+    stay on disk and every builder of detector or selector targets drops them here, explicitly:
 
+    * each dropped row is logged, and :meth:`summary` (the list's sha256 + per-game counts) goes
+      into the build's output manifest;
+    * hard-fails if the list is missing or unparseable, if a listed row is not found in a game
+      the build loads (the data drifted), or if an entry matches more than one row.
 
-def assert_no_excluded_targets(
-    game_id: str,
-    offsets: dict[str, int],
-    targets: dict[int, tuple[float, float]],
-    *,
-    where: str,
-    excluded: tuple[list[dict], float] | None = None,
-) -> None:
-    """Hard-fail if a training target (``{global_frame: (x, y)}``) is an excluded label: same
-    game, same ``seg``/``f`` and within ``match_px`` of its point. A different point on that frame
-    (a new person's label) passes. Fix by dropping the row from the game's ``ball_labels.jsonl``,
-    never by filtering it here."""
-    rows, match_px = excluded if excluded is not None else load_excluded_targets()
-    hits = []
-    for r in rows:
-        if r["game_id"] != game_id or r["seg"] not in offsets:
-            continue
-        xy = targets.get(offsets[r["seg"]] + int(r["f"]))
-        if xy is not None and math.hypot(xy[0] - r["x"], xy[1] - r["y"]) <= match_px:
-            hits.append(f"{r['seg']} f{r['f']} ({r['set']})")
-    if hits:
-        raise ExcludedTargetError(
-            f"{where}: {game_id} has {len(hits)} excluded training target(s) "
-            f"(DECISIONS 2026-12-05, {EXCLUDED_TARGETS_PATH.name}): {hits[:5]}. Drop these rows "
-            "from the game's ball_labels.jsonl before building; refusing to train on them."
-        )
+    A row matches an entry on ``game_id`` + ``set`` + ``seg`` + ``f`` + ``a`` + ``src``, and for
+    ``a == "ball"`` its point within ``match_px`` of the entry's ``(x, y)``."""
+
+    def __init__(self, path: Path | str | None = None):
+        p = Path(path) if path else EXCLUDED_TARGETS_PATH
+        try:
+            raw = p.read_bytes()
+            doc = json.loads(raw.decode("utf-8"))
+            self.match_px = float(doc["_meta"]["match_px"])
+            entries = list(doc["targets"])
+            for r in entries:
+                missing = [k for k in _ENTRY_KEYS if k not in r]
+                if r.get("a") == "ball":
+                    missing += [k for k in ("x", "y") if r.get(k) is None]
+                if missing:
+                    raise ValueError(f"entry {r} lacks {missing}")
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            raise ExcludedTargetError(
+                f"exclusion list {p} is missing or unparseable ({e}); refusing to build "
+                "training targets without it"
+            ) from e
+        self.path = p
+        self.sha256 = hashlib.sha256(raw).hexdigest()
+        self._by_game: dict[str, list[tuple[int, dict]]] = defaultdict(list)
+        for i, r in enumerate(entries):
+            self._by_game[r["game_id"]].append((i, r))
+        self._seen: dict[int, int] = {}
+        self.excluded: dict[str, int] = {}
+
+    def start_game(self, game_id: str) -> None:
+        for i, _r in self._by_game.get(game_id, ()):
+            self._seen[i] = 0
+
+    def drop(self, game_id: str, row: dict) -> bool:
+        """True if ``row`` (one parsed ``ball_labels.jsonl`` object) is on the list: log it."""
+        hit = False
+        for i, r in self._by_game.get(game_id, ()):
+            if (
+                row.get("set") != r["set"]
+                or row.get("seg") != r["seg"]
+                or row.get("a") != r["a"]
+                or row.get("src") != r["src"]
+                or int(row.get("f", -1)) != int(r["f"])
+            ):
+                continue
+            if r["a"] == "ball":
+                p = row.get("p")
+                if (
+                    p is None
+                    or math.hypot(p[0] - r["x"], p[1] - r["y"]) > self.match_px
+                ):
+                    continue
+            self._seen[i] = self._seen.get(i, 0) + 1
+            hit = True
+            print(
+                f"EXCLUDED TARGET {game_id} {r['seg']} f{r['f']} {r['a']} ({r['set']}; "
+                f"{self.path.name} {self.sha256[:16]})",
+                flush=True,
+            )
+        return hit
+
+    def finish_game(self, game_id: str) -> None:
+        """After a game's rows were read: every entry for it matched exactly one row."""
+        entries = self._by_game.get(game_id, ())
+        bad = [
+            (r, self._seen.get(i, 0)) for i, r in entries if self._seen.get(i, 0) != 1
+        ]
+        if bad:
+            raise ExcludedTargetError(
+                f"{game_id}: {len(bad)} exclusion entr(ies) did not match exactly one row "
+                f"(0 = not found, the data drifted; >1 = ambiguous): "
+                f"{[(r['seg'], r['f'], r['a'], n) for r, n in bad[:5]]}; refusing to build"
+            )
+        if entries:
+            self.excluded[game_id] = len(entries)
+
+    def require_no_entries(self, game_id: str) -> None:
+        """A game built without its ``ball_labels.jsonl``: listed rows cannot be found there."""
+        self.start_game(game_id)
+        self.finish_game(game_id)
+
+    def summary(self) -> dict:
+        """For the build's output manifest."""
+        return {
+            "list": self.path.name,
+            "sha256": self.sha256,
+            "per_game": dict(sorted(self.excluded.items())),
+            "total": sum(self.excluded.values()),
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -516,6 +602,7 @@ def build_reference_label_games(
     max_per_game: int | None = None,
     report: bool = True,
     direct: bool = False,
+    exclusions: TargetExclusions | None = None,
 ) -> list[dict]:
     """Turn per-game configs into the ``games`` list consumed by ``build_heatmap_crops``.
 
@@ -524,7 +611,12 @@ def build_reference_label_games(
     paths). The per-frame reference_model = :func:`reference_model_track` (existing tracker over AutoCam detections,
     human-GT-anchored, detection-backed); human ``ball`` frames are kept in full, the rest are
     subsampled. Output game: ``{game_id, video, polygon, labels:{frame:(x,y)}, split, ...}``.
+
+    The committed exclusion list is always applied to the human labels (``exclusions``, or the
+    default list); pass your own :class:`TargetExclusions` to record its :meth:`summary` in the
+    build's output manifest.
     """
+    exclusions = exclusions if exclusions is not None else TargetExclusions()
     exclude = exclude or {"game_ids": set(), "frame_ranges": {}}
     games: list[dict] = []
     for gc in game_configs:
@@ -540,8 +632,14 @@ def build_reference_label_games(
         human_balls, human_novis = ({}, set())
         if gc.get("human_labels"):
             human_balls, human_novis = load_human_labels(
-                gc["human_labels"], offsets, src=gc.get("human_src")
+                gc["human_labels"],
+                offsets,
+                src=gc.get("human_src"),
+                exclusions=exclusions,
+                game_id=gid,
             )
+        else:
+            exclusions.require_no_entries(gid)
 
         if direct:
             # ``detections`` are ALREADY-LINKED labels (one per frame, e.g. clean_label_proposals
@@ -603,9 +701,6 @@ def build_reference_label_games(
         labels.update({f: track[f] for f in human_frames if f in track})
 
         _assert_no_eval_leak(labels, gid, exclude)
-        assert_no_excluded_targets(
-            gid, offsets, labels, where="build_reference_label_games"
-        )
         if not labels:
             if report:
                 print(f"{gid}: 0 labels — skipped")

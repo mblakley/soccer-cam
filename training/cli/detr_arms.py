@@ -54,10 +54,26 @@ def cmd_tiles(a) -> None:
         raise SystemExit(f"games not found: {sorted(missing)}")
     for c in cfgs:
         c["split"] = "val" if c["game_id"] in a.val else "train"
+    excl = dd.TargetExclusions()
     games = dd.build_reference_label_games(
-        cfgs, base_stride=a.base_stride, report=True, direct=a.direct_labels
+        cfgs,
+        base_stride=a.base_stride,
+        report=True,
+        direct=a.direct_labels,
+        exclusions=excl,
     )
     out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    # beside the COCO splits (their format stays the trainer's): what was excluded, by which list
+    (out / "tiles_manifest.json").write_text(
+        json.dumps(
+            {
+                "games": {g["game_id"]: g["split"] for g in games},
+                "excluded_targets": excl.summary(),
+            },
+            indent=1,
+        )
+    )
     rng = np.random.default_rng(0)
     coco = {
         s: {"images": [], "annotations": [], "categories": []}

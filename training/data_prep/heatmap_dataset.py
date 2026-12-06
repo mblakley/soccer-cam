@@ -107,6 +107,7 @@ def build_heatmap_crops(
     hwaccel: bool = False,
     stabilize: bool = False,
     geo_channel: bool = False,
+    excluded_targets: dict | None = None,
 ) -> dict:
     """Pre-render 3-frame grayscale crops + ball-center targets to ``out_dir``.
 
@@ -389,6 +390,9 @@ def build_heatmap_crops(
             "line_margin_balls": mask_line_margin_balls,
             "clip_far_wedge": mask_clip_far_wedge,
         }
+    if excluded_targets is not None:
+        # TargetExclusions.summary(): the exclusion list's sha256 + per-game dropped rows
+        summary["excluded_targets"] = excluded_targets
     (out_dir / "index.json").write_text(
         json.dumps({"summary": summary, "items": index})
     )
