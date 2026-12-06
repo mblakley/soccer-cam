@@ -744,6 +744,22 @@ def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route, lowres=None):
     return vis_all, cost, sweeps, masks, det, bfill
 
 
+def in_play_labels(balls: dict, clips: list[dict]) -> list:
+    """The labels a fold replay scores: every ball label inside a clip's in-play range and
+    inside that clip. The product's view at a frame with no candidate is the nearest command's,
+    so a label between the kickoff and the first candidate counts (round-8 review 2: a global
+    bound on the dump's first and last frames dropped it)."""
+    return [
+        (g, xy)
+        for g, xy in sorted(balls.items())
+        if any(
+            c["play"][0] <= g <= c["play"][1]
+            and int(c["g_offset"]) <= g < int(c["g_offset"]) + int(c["n_frames"])
+            for c in clips
+        )
+    ]
+
+
 def check_clip_records(clips: list[dict], gj: dict) -> None:
     """Each clip record must be the one game.json defines (offset, segments, frame count, play
     range): a record that was wrong when pinned would score the wrong view."""
@@ -842,12 +858,7 @@ def inframe(
     half = rgeom.src_hfov_deg / 2.0
     yaw_min = max(yaw_min - cfg.render_yaw_padding_deg, -half)
     yaw_max = min(yaw_max + cfg.render_yaw_padding_deg, half)
-    in_play = [
-        (g, xy)
-        for g, xy in sorted(balls.items())
-        if ef[0] <= g <= ef[-1]
-        and any(c["play"][0] <= g <= c["play"][1] for c in clips)
-    ]
+    in_play = in_play_labels(balls, clips)
     label_sets = {
         "human": [
             {"frame_idx": g, "action": "ball", "x": xy[0], "y": xy[1]}
@@ -1123,7 +1134,7 @@ def _main():
     ap.add_argument("--ko-guard-s", type=float, default=15.0)
     ap.add_argument(
         "--grid-anchor",
-        choices=("kickoff", "segment"),
+        choices=("kickoff", "segment", "clip"),
         default="segment",
         help="the declared grid's phase per half (segment = B's gate-chain detections)",
     )

@@ -88,11 +88,13 @@ FIT = {
 # recipe choice run at the gate chains' density (ball_detect detect_frame_interval=4), not 8.
 # The stride is in the plan and the detect record, so stride-8 outputs are refused, not reused.
 STRIDE = 4
-# ... and on the gate's exact frames: no kickoff trim (the gate truth's in_play_ranges(gj, 0.0))
-# and the gate clip's phase (clip frame index % STRIDE == 0 from the first frame of the segment
-# holding the kickoff), not a phase anchored at a trimmed kickoff (round-7 review 2)
+# ... and on the gate's exact frames: every frame ball_detect samples on each half's gate clip
+# (clip frame index % STRIDE == 0 over the whole clip), pre-kickoff and post-whistle frames
+# included, so ball_select and plan_camera see in the fold what they see in the live chain
+# (round-7 review 2: phase and trim; round-8 review 2: the pre-kickoff frames). The fold's
+# in-frame score is still over the in-play labels only.
 KO_GUARD_S = 0.0
-GRID_ANCHOR = "segment"
+GRID_ANCHOR = "clip"
 KO = (
     "window",
 )  # kill_test_selector feature family: cont_p1, cont_m1, cont_p2, cont_m2

@@ -1122,9 +1122,34 @@ def active_grid(
     ``anchor`` sets the stride's phase in each half: ``kickoff`` starts at the guarded kickoff;
     ``segment`` keeps the phase of the half's clip, which starts at the first frame of the
     segment holding the (unguarded) kickoff -- the frames ``ball_detect`` samples on a gate
-    clip (clip frame index % N == 0, ``render_gate half-clips``)."""
-    if anchor not in ("kickoff", "segment"):
-        raise SystemExit(f"--grid-anchor {anchor!r}: kickoff or segment")
+    clip (clip frame index % N == 0, ``render_gate half-clips``), from the kickoff on.
+
+    ``clip`` is every frame ``ball_detect`` samples on each half's gate clip: the whole clip
+    (the segments overlapping the half's in-play range, from the first one's first frame to the
+    last one's last), pre-kickoff and post-whistle frames included, so a replay feeds
+    ball_select and plan_camera what the live chain feeds them (round-8 review 2). It takes no
+    kickoff guard. A frame in both halves' clips appears once."""
+    if anchor not in ("kickoff", "segment", "clip"):
+        raise SystemExit(f"--grid-anchor {anchor!r}: kickoff, segment or clip")
+    if anchor == "clip":
+        if ko_guard_s:
+            raise SystemExit(
+                "--grid-anchor clip takes no kickoff guard (--ko-guard-s 0)"
+            )
+        segs = sorted(gj["segments"], key=lambda s: int(s["global_offset"]))
+        got: set[int] = set()
+        for lo, hi in in_play_ranges(gj, 0.0):
+            over = [
+                s
+                for s in segs
+                if int(s["global_offset"]) <= hi
+                and int(s["global_offset"]) + int(s["frames"]) - 1 >= lo
+            ]
+            if not over:
+                raise SystemExit(f"a half {lo}..{hi} lies in no segment")
+            off = int(over[0]["global_offset"])
+            got.update(range(off, off + sum(int(s["frames"]) for s in over), stride))
+        return sorted(got)
     out: list[int] = []
     starts = [lo for lo, _ in in_play_ranges(gj, 0.0)]
     for (lo, hi), lo0 in zip(in_play_ranges(gj, ko_guard_s), starts, strict=True):
@@ -2444,7 +2469,7 @@ def main() -> None:
     p.add_argument("--burst", type=int, default=1, help="active: frames per burst")
     p.add_argument(
         "--grid-anchor",
-        choices=("kickoff", "segment"),
+        choices=("kickoff", "segment", "clip"),
         default="kickoff",
         help="active: the stride's phase per half; segment = the frames ball_detect samples on "
         "the half's gate clip",

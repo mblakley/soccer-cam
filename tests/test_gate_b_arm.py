@@ -821,7 +821,7 @@ def test_fold_detection_runs_at_the_gate_density_and_refuses_stride_8(arm, monke
     assert props and all(_flag(a, "--stride") == "4" for a in props)
     # the gate's phase and no kickoff trim (round-7 review 2)
     assert all(
-        (_flag(a, "--grid-anchor"), _flag(a, "--ko-guard-s")) == ("segment", "0.0")
+        (_flag(a, "--grid-anchor"), _flag(a, "--ko-guard-s")) == ("clip", "0.0")
         for a in props
     )
 
@@ -855,7 +855,7 @@ def test_fold_scoring_checks_b_proposals_are_the_gate_grid(arm, monkeypatch):
         _flag(a, "--ko-guard-s"),
     ) == (
         "4",
-        "segment",
+        "clip",
         "0.0",
     )
     assert _flag(a, "--expect-cands-sha") == arm.sg.sha256_file(arm.OUT / "x.jsonl")
@@ -1343,8 +1343,9 @@ def test_plan_without_the_hn4_arms_reads_no_hn4_dump(arm, monkeypatch):
 
     guards = []
     # round-7 review 2: the gate's frames are the clip's (clip index % 4 == 0 from the first
-    # frame of the segment holding the kickoff) over the untrimmed in-play range; here the
-    # kickoff (410) is inside the segment starting at 401
+    # frame of the segment holding the kickoff), untrimmed; round-8 review 2: over the WHOLE
+    # clip, pre-kickoff frames included, as ball_detect samples it. Here the kickoff (410) is
+    # inside the segment starting at 401, and play ends (800) in that segment (401..900)
     monkeypatch.setattr(
         clp, "in_play_ranges", lambda gj, ko: guards.append(ko) or [(410, 800)]
     )
@@ -1357,14 +1358,18 @@ def test_plan_without_the_hn4_arms_reads_no_hn4_dump(arm, monkeypatch):
         (gdir / "ball_labels.jsonl").write_text("")
     arm.plan()
     assert guards and set(guards) == {0.0}  # no kickoff trim anywhere
-    want = list(range(413, 801, 4))  # 401 + 4k, from the kickoff on
-    assert clp.active_grid({"segments": segs}, 4, 0.0, "segment") == want
+    want = list(
+        range(401, 901, 4)
+    )  # the whole clip, 401 + 4k: 401..409 are pre-kickoff
+    assert clp.active_grid({"segments": segs}, 4, 0.0, "clip") == want
+    with pytest.raises(SystemExit, match="no kickoff guard"):
+        clp.active_grid({"segments": segs}, 4, 15.0, "clip")
     for gid in arm.FIT:
         p = json.loads((arm.OUT / f"plan_{gid}.json").read_text())
         assert p["hn4_dump_sha256"] is None and p["stride"] == 4
         assert (p["ko_guard_s"], p["grid_anchor"], p["frames"]) == (
             0.0,
-            "segment",
+            "clip",
             len(want),
         )
 
@@ -1621,3 +1626,17 @@ def test_008c_checks_the_choose_task_runs_this_commits_launcher_before_the_gpu_h
     )
     # both checks come before the frame counts and the GPU detection
     assert src.index("Get-FileHash $launcher") < src.index('b_arm.py" detect')
+
+
+def test_fold_replay_scores_labels_between_the_kickoff_and_the_first_candidate():
+    """Round-8 review 2: the fold kept a label only inside the dump's first..last frame, so an
+    in-play label before the first candidate was dropped while the live chain scored it. Every
+    in-play label inside its clip is scored; out-of-play and out-of-clip labels are not."""
+    from training.cli.tile_policy_sim import in_play_labels
+
+    clips = [
+        {"half": 1, "play": [410, 800], "g_offset": 401, "n_frames": 500},
+        {"half": 2, "play": [1010, 1300], "g_offset": 1001, "n_frames": 400},
+    ]
+    balls = dict.fromkeys((405, 410, 411, 800, 801, 1009, 1010, 1300, 1450), (1.0, 2.0))
+    assert [g for g, _ in in_play_labels(balls, clips)] == [410, 411, 800, 1010, 1300]
