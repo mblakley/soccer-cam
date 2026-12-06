@@ -110,6 +110,11 @@ def read_training_dump(dump_path: str, payload: dict) -> tuple[dict, str]:
         raise SystemExit(f"{dump_path}: the dump records no game_id; refusing it")
     if gid in dd.HELD_OUT_GAMES:
         raise SystemExit(f"HELD-OUT game dump ({gid}): {dump_path}; it is eval-only")
+    # its candidates came from a checkpoint trained under the CURRENT held-out list (round
+    # 12): labels built before the builder checked this are refused here too
+    dd.require_held_out_record(
+        d.get("ckpt_held_out_games_sha256"), f"training dump {dump_path}'s checkpoint"
+    )
     if payload.get("game_id") != gid:
         raise SystemExit(
             f"{dump_path}: the dump is game {gid!r}, its labels are "

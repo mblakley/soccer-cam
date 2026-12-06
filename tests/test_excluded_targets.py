@@ -2982,7 +2982,16 @@ def test_selector_training_binds_each_dump_to_its_labels(tmp_path):
 
     def dump(name, gid):
         p = tmp_path / name
-        p.write_bytes(pickle.dumps({"game_id": gid, "ef": [], "cands": {}}))
+        p.write_bytes(
+            pickle.dumps(
+                {
+                    "game_id": gid,
+                    "ef": [],
+                    "cands": {},
+                    "ckpt_held_out_games_sha256": dd.held_out_digest(),
+                }
+            )
+        )
         return p, hashlib.sha256(p.read_bytes()).hexdigest()
 
     ok, ok_sha = dump("ok.pkl", trainable)
@@ -4229,7 +4238,9 @@ def test_a_set_polygon_is_parsed_from_the_hashed_bytes(tmp_path, monkeypatch):
     assert '"polygon": _set_polygon(d.name, read),' in src
 
 
-def test_selector_labels_refuse_candidates_from_a_checkpoint_of_older_ancestry():
+def test_selector_labels_refuse_candidates_from_a_checkpoint_of_older_ancestry(
+    tmp_path,
+):
     # round 12 (Codex r11 #4): the candidate dumps carry their checkpoint's held-out record,
     # and the selector-label builder refuses any but the current list
     src = Path("training/cli/build_selector_labels.py").read_text(encoding="utf-8")
@@ -4242,3 +4253,14 @@ def test_selector_labels_refuse_candidates_from_a_checkpoint_of_older_ancestry()
     ).read_text(encoding="utf-8")
     with pytest.raises(dd.ExcludedTargetError, match="held-out list 'None'"):
         dd.require_held_out_record(None, "dump x's checkpoint")
+    # and the selector trainer re-checks it on each training dump
+    import hashlib
+    import pickle
+
+    from training.cli import kill_test_selector as kts
+
+    raw = pickle.dumps({"game_id": GAME, "ef": []})
+    f = tmp_path / "d.pkl"
+    f.write_bytes(raw)
+    with pytest.raises(dd.ExcludedTargetError, match="held-out list 'None'"):
+        kts.read_training_dump(str(f), {"dump_sha256": hashlib.sha256(raw).hexdigest()})
