@@ -345,19 +345,52 @@ Xe, and has a published phone-NPU build (EXP-BALL-75, measurement (ii)). Trained
 labels as B, can it pick the tiles B runs on, cheaply enough to cut the hours per game while the
 ball stays in the rendered frame?
 
-**Data: exactly B's tile set, `cleanlab/tiles_link`.**
-- Train: 5,170 tiles (2,585 with a ball), annotation sha256 `b7c9daebcdd4293c...`.
-- Validation: 832 tiles (416 balls), one game, Cleveland Force (2026-05-09), sha256
-  `f5344f5568b4c2c8...`. Both hashes were re-checked on the server on 2026-12-05.
-- 16 training games: Pittsford 05.07 and 06.01, Chili Vortex 05.27, Chili 2024.06.20,
-  Fairport 05.28 and 05.30, Western NY Flash 05.30, Irondequoit 06.04, BU15 Flaitz 06.07,
-  Lakefront 06.07 and 06.10, Hilton 06.08, RNYFC 2024.05.01, NY Rush 2024.05.10, Cuyahoga
-  03.21 and Upper 90 05.10.
-- Every annotation was already traced to a human-sourced label: STATUS 2026-12-05, "B's
-  provenance", 3,001 of 3,001.
-- `train-yolox --expect-train-sha b7c9daebcdd4293c` refuses any other annotation file. So no
-  model-proposed or AutoCam-derived target can enter; only Mark's reviewed links remain, as for B.
-- The gate games (Spencerport 05.31, Niagara 07.12, Chili Vortex 07.06) are not in it.
+**Data: B's tile recipe, rebuilt under Mark's exclusion ruling (DECISIONS 2026-12-05 (g)).**
+B trained on `cleanlab/tiles_link` (train 5,170 tiles / 2,585 balls, sha256 `b7c9daebcdd4293c...`;
+valid 832 / 416, Cleveland Force 05.09, `f5344f5568b4c2c8...`; 3,001 of 3,001 annotations traced
+to human-sourced labels, STATUS "B's provenance"). That set contains some of the 22 targets now
+excluded from all future training: the 12 Cleveland `__diverge` targets are in its validation
+split, others are from Fairport 05.30, Irondequoit 06.04 and Pittsford 05.07. B keeps them,
+because it was trained before the ruling; YOLOX must not. So:
+- **The tiles are rebuilt** with `detr_arms tiles`, using B's games, validation game, hold-outs
+  and label source (`dets_link_k1b6s15m0.7g15_reviewed`, `--direct-labels`).
+  - The build goes through `build_reference_label_games`, which hard-fails on any target in
+    `training/data_prep/excluded_targets.json` (`assert_no_excluded_targets`; it never filters
+    silently). So the build can only run after the excluded rows are dropped from those four
+    games' `ball_labels.jsonl`, as the ruling requires.
+  - It writes `build_manifest.json`: build arguments, the exclusion list's sha256 and count, the
+    per-split annotation sha256s and the counts.
+- **The trainer checks the manifest.** `train-yolox` refuses a tile set unless:
+  - its manifest exists;
+  - the manifest's exclusion record matches the repository's current list (so a set built
+    before a revision of the list is refused);
+  - the annotation files still hash as the build wrote them.
+
+  `tests/test_detr_arms_manifest.py` covers each refusal. The manifest goes into the checkpoint's
+  `meta`.
+- **The pins are set at the build.** The rebuild runs on the server after the review's GO, before
+  training. Its train and valid sha256s are then written here and passed as
+  `--expect-train-sha`; they replace B's hashes as this experiment's pins.
+- **The list is at commit 7a02e712:** 22 ball targets. The provenance audit is revising it to add
+  the 20 untraceable non-ball rows. The build uses the list current when it runs, and the
+  manifest check refuses anything older.
+  - In this builder, a non-ball (`not_visible`) human row only suppresses a linked label on its
+    frame. So dropping one can let a linked label onto that frame.
+- **So the B comparison is on a dataset up to 42 targets smaller than B's:** the 22 excluded ball
+  targets, plus up to 20 frames that change with the non-ball rows. The exact difference is
+  reported from the two builds' counts. In particular, Cleveland's validation loses its 12, so
+  validation recall is not comparable number-for-number with B's. The decision instrument (whole
+  Spencerport, Mark's labels) is unaffected.
+- **Train games:** the same 16 as B (Pittsford 05.07 and 06.01, Chili Vortex 05.27,
+  Chili 2024.06.20, Fairport 05.28 and 05.30, Western NY Flash 05.30, Irondequoit 06.04, BU15
+  Flaitz 06.07, Lakefront 06.07 and 06.10, Hilton 06.08, RNYFC 2024.05.01, NY Rush 2024.05.10,
+  Cuyahoga 03.21 and Upper 90 05.10).
+- **Gate games:** Spencerport 05.31, Niagara 07.12 and Chili Vortex 07.06 stay held out (the
+  `--holdout` argument, recorded in the manifest).
+- **Not known yet:** B's exact `tiles` command line is not recorded beside `tiles_link`. The
+  rebuild's arguments are B's as far as STATUS records them (labels directory, `--direct-labels`,
+  games); the rest are the builder's defaults. Any difference shows in the counts against B's
+  5,170 / 832.
 
 **Model and training (`detr_arms train-yolox`).**
 - Init: the official COCO `yolox_tiny.pth` (YOLOX release 0.1.1rc0, sha256 `9de513de589ac98b...`).
@@ -377,7 +410,8 @@ ball stays in the rendered frame?
   gate's torch 2.14 cu126), never the gate's venv.
 
 **GPU cost on the 1060 (estimates; measured in the run).**
-- Training: about 2-3 h (about 15 GFLOPs forward per 640 image, 5,170 images per epoch). The first
+- Tile rebuild (decode and crop, CPU): about 1 h, before training.
+- Training: about 2-3 h (about 15 GFLOPs forward per 640 image, about 5,170 images per epoch). The first
   epoch's minutes are logged, and the 240-min cap holds regardless.
 - Candidate dump, whole Spencerport at stride 4 (17,450 active-play frames, 60 tiles each;
   `clean_label_proposals propose --labeler yolox`): about 3-4 h, decode included.

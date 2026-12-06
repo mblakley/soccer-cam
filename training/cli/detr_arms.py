@@ -28,6 +28,51 @@ from pathlib import Path
 import numpy as np
 
 TILE = 560  # RF-DETR resolution must divide by 56; D-FINE resizes to 640 internally
+MANIFEST = "build_manifest.json"
+
+
+def _sha256(path: Path) -> str:
+    import hashlib  # noqa: PLC0415
+
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def _exclusion_record() -> dict:
+    """The exclusion list a build was guarded against (DECISIONS 2026-12-05): file sha256 + count."""
+    from training.data_prep import reference_label_dataset as dd  # noqa: PLC0415
+
+    targets, match_px = dd.load_excluded_targets()
+    return {
+        "path": dd.EXCLUDED_TARGETS_PATH.name,
+        "sha256": _sha256(dd.EXCLUDED_TARGETS_PATH),
+        "n_targets": len(targets),
+        "match_px": match_px,
+    }
+
+
+def verify_tile_manifest(tiles: Path) -> dict:
+    """Hard-fail unless ``tiles`` was built by ``detr_arms tiles`` against the CURRENT exclusion
+    list, and its annotation files are the ones that build wrote. Returns the manifest."""
+    mf = tiles / MANIFEST
+    if not mf.exists():
+        raise SystemExit(
+            f"{tiles}: no {MANIFEST}; train only on a tile set built by `detr_arms tiles`, "
+            "which applies the exclusion list (DECISIONS 2026-12-05)"
+        )
+    m = json.loads(mf.read_text(encoding="utf-8"))
+    now = _exclusion_record()
+    got = m.get("excluded_targets") or {}
+    if got.get("sha256") != now["sha256"] or got.get("n_targets") != now["n_targets"]:
+        raise SystemExit(
+            f"{tiles}: built against exclusion list {str(got.get('sha256'))[:16]} "
+            f"({got.get('n_targets')} targets), current is {now['sha256'][:16]} "
+            f"({now['n_targets']}); rebuild the tiles"
+        )
+    for split, want in m["annotations_sha256"].items():
+        have = _sha256(tiles / split / "_annotations.coco.json")
+        if have != want:
+            raise SystemExit(f"{tiles}/{split}: annotations changed since the build")
+    return m
 
 
 def cmd_tiles(a) -> None:
@@ -139,6 +184,25 @@ def cmd_tiles(a) -> None:
                 n_img += 1
     for s, d in coco.items():
         (out / s / "_annotations.coco.json").write_text(json.dumps(d))
+    # build_reference_label_games has already hard-failed on any excluded target
+    # (assert_no_excluded_targets); record which list guarded this build
+    (out / MANIFEST).write_text(
+        json.dumps(
+            {
+                "schema": "detr_arms_tiles/1",
+                "args": {k: v for k, v in vars(a).items() if k != "func"},
+                "excluded_targets": _exclusion_record(),
+                "annotations_sha256": {
+                    s: _sha256(out / s / "_annotations.coco.json") for s in coco
+                },
+                "counts": {
+                    s: [len(d["images"]), len(d["annotations"])]
+                    for s, d in coco.items()
+                },
+            },
+            indent=1,
+        )
+    )
     # the rfdetr trainer expects a test split; it is the val split (held-out game stays held out)
     test = out / "test"
     test.mkdir(exist_ok=True)
@@ -406,8 +470,10 @@ def cmd_train_yolox(a) -> None:
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     ann_path = tiles / "train" / "_annotations.coco.json"
+    manifest = verify_tile_manifest(tiles)
     meta = {
         "tiles": str(tiles),
+        "tile_manifest": manifest,
         "train_ann_sha256": hashlib.sha256(ann_path.read_bytes()).hexdigest(),
         "valid_ann_sha256": hashlib.sha256(
             (tiles / "valid" / "_annotations.coco.json").read_bytes()
