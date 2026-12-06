@@ -4,6 +4,7 @@ atomic publish, the completion record and verify, and validation of an export's 
 The scripts run on the GPU server; here their paths point into tmp_path and the steps that need
 the server (training, tile_policy_sim) are replaced by stubs."""
 
+import hashlib
 import importlib.util
 import json
 import sys
@@ -38,6 +39,19 @@ def _load(name):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def _meta(jsonl, ck, device="cuda:0", no_hwaccel=True, complete=True):
+    """What propose writes beside its proposals: the producer's observed device and weights,
+    its args, and the completion digest."""
+    jsonl = Path(jsonl)
+    meta = {
+        "producer": {"device": device, "weights_sha256": ck},
+        "args": {"no_hwaccel": no_hwaccel},
+        "complete": complete,
+        "jsonl_sha256": hashlib.sha256(jsonl.read_bytes()).hexdigest(),
+    }
+    Path(str(jsonl) + ".meta.json").write_text(json.dumps(meta))
 
 
 @pytest.fixture
@@ -302,6 +316,11 @@ def test_choose_needs_a_finished_detect(arm, monkeypatch):
     for gid in arm.FIT:
         (arm.OUT / f"plan_{gid}.json").write_text(json.dumps({"ranges": [[0, 100]]}))
         (arm.OUT / f"B_{gid}.jsonl").write_text("{}" + chr(10))
+        _meta(arm.OUT / f"B_{gid}.jsonl", ck)
+        seen, bad = arm.sg.proposals_production(
+            arm.OUT / f"B_{gid}.jsonl", "cuda", "software", ck
+        )
+        assert bad == []
         arm.sg.write_json_atomic(
             arm.OUT / f"B_{gid}.done.json",
             {
@@ -309,6 +328,7 @@ def test_choose_needs_a_finished_detect(arm, monkeypatch):
                     gid, ck, arm.sg.sha256_file(arm.OUT / f"plan_{gid}.json")
                 ),
                 "jsonl_sha256": arm.sg.sha256_file(arm.OUT / f"B_{gid}.jsonl"),
+                **seen,
             },
         )
     arm.check_detect_inputs(ck)  # complete and bound
@@ -359,6 +379,7 @@ def test_inframe_refuses_a_row_for_another_game(arm, monkeypatch, tmp_path):
         },
     }
     monkeypatch.setattr(arm, "run", lambda *a, **k: json.dumps(row))
+    monkeypatch.setattr(arm, "clips", lambda *a: [])
     with pytest.raises(SystemExit):
         arm.inframe(tmp_path, g, "props:x", "sel", "selB")
     row["game"] = g
@@ -622,6 +643,7 @@ def test_props_b_supersedes_a_dump_from_before_the_list(selb, monkeypatch, tmp_p
         )
     )
     (selb.OUT / f"props_{g}.jsonl").write_text("{}")
+    _meta(selb.OUT / f"props_{g}.jsonl", "ck")
     (selb.OUT / f"cands_{g}.pkl").write_bytes(_dump_bytes(g, record=False))
     made = []
 
@@ -851,10 +873,12 @@ def test_detect_keeps_a_current_record_and_survives_a_failed_rerun(arm, monkeypa
         )
         out = arm.OUT / f"B_{gid}.jsonl"
         out.write_text('{"_frame": 1, "n": 0}\n')
+        _meta(out, ck)
+        seen, _ = arm.sg.proposals_production(out, "cuda", "software", ck)
         arm.sg.write_json_atomic(arm.OUT / f"B_{gid}.inputs.json", want)
         arm.sg.write_json_atomic(
             arm.OUT / f"B_{gid}.done.json",
-            {**want, "jsonl_sha256": arm.sg.sha256_file(out)},
+            {**want, "jsonl_sha256": arm.sg.sha256_file(out), **seen},
         )
     runs = []
     monkeypatch.setattr(arm, "run", lambda args, name, env=None: runs.append(name))
@@ -1084,6 +1108,7 @@ def test_props_and_detect_fix_and_bind_decoder_device_and_weights(
         calls.append(list(args))
         if args[0] == "training.cli.clean_label_proposals":
             Path(args[args.index("--out") + 1]).write_text("{}")
+            _meta(args[args.index("--out") + 1], "ck")
         if args[0] == "training.cli.eval_detector":
             Path(args[args.index("--dump-cands") + 1]).write_bytes(_dump_bytes(g))
 
@@ -1199,3 +1224,57 @@ def test_fold_clip_records_are_the_ones_tile_policy_sim_accepts(arm):
         )
         with pytest.raises(SystemExit):
             arm.clips(run_dir, gid)
+
+
+@pytest.mark.parametrize(
+    "meta,why",
+    [
+        ({"device": "cpu"}, "made on device 'cpu'"),
+        ({"no_hwaccel": False}, "software decoder"),
+        ({"complete": False}, "complete run"),
+        (None, "meta.json missing"),
+    ],
+)
+def test_b_dumps_made_on_the_cpu_or_otherwise_are_refused(
+    selb, monkeypatch, tmp_path, meta, why
+):
+    """Codex round 3 #5: the completion records wrote the wrapper's constant device "cuda"
+    without reading what propose observed, so a run that fell back to the CPU was certified
+    as cuda. Now the observed device, decoder and completion come from propose's meta."""
+    g = selb.ALLOWLIST[0]
+    monkeypatch.setattr(selb, "games", lambda: [(g, tmp_path, 1)])
+    monkeypatch.setattr(selb, "ckpt_sha", lambda: "ck")
+
+    def run(args, name, env=None, logdir=None):
+        if args[0] == "training.cli.clean_label_proposals":
+            out = args[args.index("--out") + 1]
+            Path(out).write_text("{}")
+            if meta is not None:
+                _meta(out, "ck", **meta)
+        if args[0] == "training.cli.eval_detector":
+            Path(args[args.index("--dump-cands") + 1]).write_bytes(_dump_bytes(g))
+
+    monkeypatch.setattr(selb, "run", run)
+    monkeypatch.setattr(selb, "ensure_labels", lambda *a: None)
+    with pytest.raises(SystemExit):
+        selb.props()
+    assert why in selb.LOG.read_text(encoding="utf-8")
+    assert not selb.done_path(g).exists()  # never recorded as produced
+
+
+def test_a_b_detect_made_on_the_cpu_is_refused_and_not_recorded(arm, monkeypatch):
+    """Codex round 3 #5, b_arm detect: the record took DEVICE, not the observed device."""
+    monkeypatch.setattr(arm, "plan", lambda: None)
+    ck = arm.sg.sha256_file(arm.CKPT)
+    for gid in arm.FIT:
+        (arm.OUT / f"plan_{gid}.json").write_text(json.dumps({"ranges": [[0, 100]]}))
+
+    def run(args, name, env=None):
+        out = args[args.index("--out") + 1]
+        Path(out).write_text('{"_frame": 1, "n": 0}\n')
+        _meta(out, ck, device="cpu")
+
+    monkeypatch.setattr(arm, "run", run)
+    with pytest.raises(SystemExit):
+        arm.detect()
+    assert not list(arm.OUT.glob("B_*.done.json"))

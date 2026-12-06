@@ -280,6 +280,38 @@ def check_human_coverage(
     return sorted(g for g in need if in_play(g) and g not in grid)
 
 
+def proposals_production(
+    jsonl: str | Path, device: str, decoder: str, weights_sha256: str
+) -> tuple[dict, list[str]]:
+    """What a ``propose`` run recorded about how it produced ``jsonl`` (its ``.meta.json``),
+    and why that is not the declared production (empty: it is). The device is the one the
+    model was observed on after its first prediction (``producer.device``, e.g. "cuda:0"),
+    never the wrapper's own constant: a run that silently fell back to the CPU is refused.
+    Returns ``{"observed_device", "meta_sha256"}`` to bind into the completion record."""
+    mp = Path(str(jsonl) + ".meta.json")
+    if not mp.exists():
+        return {}, [f"{mp.name} missing: no record of how the proposals were made"]
+    mb = mp.read_bytes()
+    meta = json.loads(mb)
+    prod, args = meta.get("producer") or {}, meta.get("args") or {}
+    seen = prod.get("device")
+    probs = []
+    if not isinstance(seen, str) or not seen.startswith(device):
+        probs.append(f"made on device {seen!r}, not {device}")
+    if decoder == "software" and args.get("no_hwaccel") is not True:
+        probs.append("not made with the software decoder (--no-hwaccel)")
+    if prod.get("weights_sha256") != weights_sha256:
+        probs.append("made with other weights")
+    if meta.get("complete") is not True:
+        probs.append("its meta does not record a complete run")
+    elif meta.get("jsonl_sha256") != sha256_file(jsonl):
+        probs.append("its bytes are not the ones its meta records")
+    return {
+        "observed_device": seen,
+        "meta_sha256": hashlib.sha256(mb).hexdigest(),
+    }, probs
+
+
 def write_json_atomic(path: str | Path, obj) -> None:
     p = Path(path)
     tmp = p.with_name(p.name + ".tmp")

@@ -176,7 +176,7 @@ def dump_problems(dump: Path, gid: str) -> list[str]:
 
 
 # fields a completion record adds to the inputs it was made with
-PRODUCED = ("dump_sha256", "props_jsonl_sha256")
+PRODUCED = ("dump_sha256", "props_jsonl_sha256", "observed_device", "meta_sha256")
 
 
 def done_path(gid: str) -> Path:
@@ -210,13 +210,27 @@ def produced_problems(gid: str, dump: Path, want: dict | None = None) -> list[st
         pj = OUT / f"props_{gid}.jsonl"
         if not pj.exists() or sg.sha256_file(pj) != rec["props_jsonl_sha256"]:
             probs.append("the proposals it was made from changed")
+        else:
+            # B: the device propose observed, not this wrapper's constant (Codex round 3 #5)
+            seen, bad = sg.proposals_production(
+                pj, DEVICE, DECODER, bound.get("checkpoint_sha256", "")
+            )
+            probs += bad
+            if {k: rec.get(k) for k in seen} != seen:
+                probs.append("its proposals' production record changed")
     return probs + dump_problems(dump, gid)
 
 
 def record_produced(gid: str, dump: Path, want: dict, props_jsonl: Path | None = None):
     rec = {**want, "dump_sha256": sg.dump_sha256(dump)}
     if props_jsonl is not None:
+        seen, bad = sg.proposals_production(
+            props_jsonl, DEVICE, DECODER, want["checkpoint_sha256"]
+        )
+        if bad:
+            fail(f"ABORT {gid}: proposals not made as declared: " + "; ".join(bad))
         rec["props_jsonl_sha256"] = sg.sha256_file(props_jsonl)
+        rec |= seen
     sg.write_json_atomic(done_path(gid), rec)
 
 

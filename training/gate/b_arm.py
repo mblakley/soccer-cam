@@ -229,10 +229,17 @@ def detect_done_problems(gid, want) -> list[str]:
     out = OUT / f"B_{gid}.jsonl"
     have = json.loads(done.read_text(encoding="utf-8"))
     probs = []
-    if {k: v for k, v in have.items() if k != "jsonl_sha256"} != want:
+    produced = ("jsonl_sha256", "observed_device", "meta_sha256")
+    if {k: v for k, v in have.items() if k not in produced} != want:
         probs.append("its completion record names other inputs")
     if not out.exists() or have.get("jsonl_sha256") != sg.sha256_file(out):
         probs.append("its proposals are not the bytes its completion record names")
+        return probs
+    # the device propose observed, never this wrapper's constant (Codex round 3 #5)
+    seen, bad = sg.proposals_production(out, DEVICE, DECODER, want["checkpoint_sha256"])
+    probs += bad
+    if {k: have.get(k) for k in seen} != seen:
+        probs.append("its proposals' production record changed")
     return probs
 
 
@@ -295,9 +302,12 @@ def detect():
                     f"{done.name}.superseded_{time.strftime('%Y%m%d_%H%M%S')}"
                 )
             )
+        seen, bad = sg.proposals_production(out, DEVICE, DECODER, ck)
+        if bad:
+            fail(f"ABORT {gid}: proposals not made as declared: " + "; ".join(bad))
         sg.write_json_atomic(
             done,
-            {**want, "jsonl_sha256": sg.sha256_file(out)},
+            {**want, "jsonl_sha256": sg.sha256_file(out), **seen},
         )
     log("DONE detect")
 
@@ -482,19 +492,21 @@ def check_detect_inputs(ck):
                 f"PRECONDITION FAILED: B_{gid}.jsonl has no completion record (detect unfinished)",
                 3,
             )
-        d = json.loads(done.read_text(encoding="utf-8"))
         plan_f = OUT / f"plan_{gid}.json"
         if not plan_f.exists():
             fail(f"PRECONDITION FAILED: {plan_f} missing", 3)
-        bound = {k: v for k, v in d.items() if k != "jsonl_sha256"}
-        if bound != detect_record(gid, ck, sg.sha256_file(plan_f)):
+        # the same check detect keeps a finished game by: inputs (checkpoint, active-play
+        # plan), the proposal bytes, and the device and decoder propose observed
+        probs = detect_done_problems(
+            gid, detect_record(gid, ck, sg.sha256_file(plan_f))
+        )
+        if probs:
             fail(
-                f"PRECONDITION FAILED: B_{gid}.jsonl is not bound to the current checkpoint "
-                "and active-play plan (rerun detect)",
+                f"PRECONDITION FAILED: B_{gid}.jsonl: "
+                + "; ".join(probs)
+                + " (rerun detect)",
                 3,
             )
-        if d.get("jsonl_sha256") != sg.sha256_file(out):
-            fail(f"PRECONDITION FAILED: B_{gid}.jsonl changed after detect finished", 3)
 
 
 def publish(src: Path, dst: Path, run_id: str) -> None:
