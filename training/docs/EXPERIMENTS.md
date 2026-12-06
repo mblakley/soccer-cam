@@ -190,6 +190,113 @@ venues, or a softer floor with a check), then re-run this table.
 
 ---
 
+## EXP-BALL-80: selector context from the track, the viewport objective and nearby players (pre-declared 2026-12-05 ~19:25, before any run)
+
+**Why (Mark).** "Would it be better to train the selector to return the frame that it thinks
+contains the ball instead of the selected ball? It could take the previous frame's location and
+guess at ball position as inputs." And: "Could take player positions too, if we detect them, and
+use them as a cluster around the ball."
+
+Today the selector (`video_grouper/inference/ball_selector.py`) scores each candidate from local
+features only: score ranks, geometry, persistence, and the nearest-candidate distances at t±1 and
+t±2. The track comes afterwards, from the Viterbi + Kalman in `ball_select`. The selector design
+note records why it has no track-history features: exposure bias. In training the history would
+be clean, while in use it is the chain's own imperfect track. This experiment tests that idea
+again with the bias designed out.
+
+**This never changes the release gate.** The gate's arms, models and schedule are untouched. GPU
+work runs only after `040`, the last gate item. An arm that wins goes to the NEXT model only.
+
+**Provenance (for signing).** Every training target is a human label, held out exactly as in
+EXP-BALL-78. B's candidates, the chain's own first-pass track and the person detector's boxes are
+inputs only, never targets. The person model is the public COCO-pretrained person detector that
+`phase_detect` already ships.
+
+**Step 0 (CPU, decides which arms run).** It runs on EXP-BALL-79's held-out folds, once
+`b_arm_choose` has written them (evening of 12-06). Each B_selB fold miss in the in-frame result is
+put into one of three classes:
+- **selection:** B had a candidate within 8 m of the labelled ball, and the pick was more than
+  8 m away;
+- **detector:** B had no candidate within 8 m;
+- **planning:** the pick was within 8 m, but the ball was still out of frame.
+
+An arm can only fix the misses its class covers. Arms (a), (b1) and (c) are run only if selection
+misses are at least 3% of the scored labels. Arm (b2) is run only if detector misses are.
+Otherwise none of them can clear the adopt rule's +0.03.
+
+**Data.**
+- **Held out:** the same two folds as EXP-BALL-79 (Fairport 05.30, BU15 06.07). Each fold uses B's
+  dense stride-8 active-play dump from 008c. The baseline is that fold's B_selB
+  (`b_arm/selB_fold_<game>.npz`), trained without the held-out game.
+- **Training:** B's candidates in bursts on the 12 training games (`clean_label_proposals propose
+  --frames gtburst --burst 9 --burst-step 4`, i.e. ±16 frames around human-labelled frames). The
+  dense context features need neighbouring frames, which the labelled-frame-only dumps (008b) lack.
+  The estimated cost is up to about 20 GPU-h at 2.87 s per frame. If the plan comes to more than
+  20 GPU-h, the bursts are cut to 5 frames (±8). Every human label (ball or not visible) inside a
+  burst is supervised.
+- **Person boxes (arm c):** the shipped person model on every 10th frame (about 2 Hz) of the same
+  bursts and held-out dumps. Each candidate uses the nearest sampled frame, with no interpolation.
+  A 1 Hz variant is read by thinning the same dump.
+- **Context window.** All track context is computed inside ±16 frames, on training bursts and on
+  held-out games alike, so the train and held-out context have the same length.
+
+**Arms (all trained with `kill_test_selector`, v7's recipe, human labels only).**
+- **(a1) causal track.** Pass 1 = the base selector and `ball_select`'s Viterbi + Kalman. The
+  forward Kalman one-step prediction at t comes from pass-1 picks before t. New features per
+  candidate:
+  - distance to that prediction, in metres per frame, log-scaled like `cont_*`;
+  - the cosine between the candidate's offset and the predicted velocity;
+  - frames since the last pass-1 pick.
+  Pass 2 is the new selector.
+  - *Feedback trap:* on training games, pass 1 uses a selector cross-fitted without that game
+    (leave-one-game-out inside the fold). On held-out games it uses the fold's base selector.
+    Context never comes from labels.
+- **(a2) bidirectional track.** As (a1), but the context is pass 1's smoothed position at t,
+  interpolated from the nearest pass-1 picks before and after t. Frame t's own pick is left out.
+- **(b1) viewport objective.** Base features, but the training target counts every candidate
+  within 8 m of the human ball as the ball, rather than only the one within 2 m (`--snap-m`).
+  Mass is spread over them by exp(−d²/2·(4 m)²). It rewards picks that keep the view on the ball.
+- **(b2) virtual candidate.** On top of the better of (a1) and (a2): one extra candidate per
+  frame at pass 1's bidirectional position, flagged `is_virtual`. It is the target only when no
+  real candidate is within 2 m and it is within 8 m. This lets the chain follow the ball through
+  a detector miss.
+- **(c) player context.** Base features plus person features from the boxes:
+  - players within 8 m (count / 10);
+  - log distance to the centroid of the players within 15 m (the cluster);
+  - log distance to the nearest foot point;
+  - `on_person`: the candidate lies inside a box, above its bottom 15%. These are the head and
+    limb distractors of EXP-BALL-47.
+- **(a+c)** the better of (a1) and (a2), together with (c).
+
+New features are appended to `FEATURE_NAMES` (append-only, so shipped selectors still load).
+They are computed inside `ball_select` behind a config switch. The in-frame measure therefore
+runs through the product step itself.
+
+**Measures.**
+- **Primary:** in-frame share through `ball_select` + `plan_camera` + the render view on the two
+  held-out folds, pooled (about 284 human labels). This is EXP-BALL-79's path (`tile_policy_sim
+  --inframe-policies`).
+- **Secondary:** `kill_test_selector`'s held-out top-1 R15, split near / mid / far.
+- **Cost (c):** the person model's ms per sampled frame on the GTX 1060 (CUDA and DirectML) and
+  on the Iris Xe laptop, if it is available. Added hours per game are reported at 2 Hz and 1 Hz.
+  (c) is adoptable only if it adds at most 0.25 h per game on the Iris Xe at its cadence, so it
+  cannot undo the speed work (EXP-BALL-75, EXP-DEV-4/5).
+
+**Adopt rule (fixed now).** An arm replaces B_selB for the next model only if its pooled held-out
+in-frame share beats B_selB's by more than 0.03. If several arms clear it, the highest wins; within
+0.01 of each other, the one with fewer new inputs wins. Per-fold rows are reported. It never
+changes this gate.
+
+**Schedule.**
+- Step 0: CPU, evening of 12-06.
+- Feature code: CPU, 12-06 to 12-07.
+- GPU bursts and person dumps: after `040`, about 12-10 (about 20 GPU-h plus the person pass).
+- Results: about 12-11.
+
+**Result:** pending.
+
+---
+
 ## EXP-BALL-79: B's gate arm, chosen on training games: score calibration or B's own selector (pre-declared 2026-12-05 ~13:00)
 
 **Why. B with selector v7 on B's raw scores is not a valid gate arm.** On the dense SPC window

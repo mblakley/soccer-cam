@@ -4,6 +4,11 @@
 
 ## 2026-12-05 19:20 — Release gate: Mark's two decisions are in force; B's provenance is traced
 
+- **EXP-BALL-80 pre-declared (19:25, Mark's ideas; never touches this gate).** Arms for the next
+  model's selector: track context (causal, bidirectional), a viewport objective, a virtual
+  candidate on the track, and nearby players. All are trained on human labels only. Step 0
+  (CPU, the evening of 12-06) decides which arms are worth running. GPU work runs only after `040`.
+
 - **Pass rule (DECISIONS 2026-12-05).** A model passes on its pooled in-frame point estimate over
   the three games: k/n >= 0.90. `gate_score.py` was changed to match and restarted at 19:14. The
   Wilson 95% interval is still logged, for information. This replaces the "Wilson lower bound"
