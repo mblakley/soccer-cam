@@ -55,7 +55,9 @@ def random_point_in_polygon(poly, rng) -> tuple[float, float]:
         x, y = rng.uniform(lo[0], hi[0]), rng.uniform(lo[1], hi[1])
         if point_in_polygon(x, y, p):
             return float(x), float(y)
-    raise SystemExit(f"no point found inside the field polygon {p.tolist()}")
+    raise SystemExit(
+        f"no point found inside the field polygon {p.tolist()} (degenerate polygon?)"
+    )
 
 
 def plan_crops(labels, poly, rng) -> tuple[dict[int, tuple[float, float, bool]], dict]:
@@ -140,6 +142,7 @@ def main() -> None:
     fld = Path(args.far_label_dir)
     totals = {"pos": 0, "neg": 0}
     skipped_actions: dict[str, int] = {}
+    sets_skipped: dict[str, str] = {}  # recorded in the round, never only logged
     for sd in sorted(fld.iterdir()):
         if not sd.is_dir() or excl.search(sd.name):
             continue
@@ -178,9 +181,12 @@ def main() -> None:
         poly = m["polygon"]
         # the set's own seed: a rebuild places its random negatives identically
         rng = np.random.default_rng(zlib.crc32(sd.name.encode("utf-8")))
-        want, skipped = plan_crops(labels, poly, rng)
-        for k, v in skipped.items():
-            skipped_actions[k] = skipped_actions.get(k, 0) + v
+        try:
+            want, skipped = plan_crops(labels, poly, rng)
+        except SystemExit as e:  # e.g. a degenerate field polygon: the set adds nothing
+            sets_skipped[sd.name] = f"{e}"
+            print(f"  SKIP {sd.name}: {e}", flush=True)
+            continue
         if not want:
             continue
 
@@ -208,6 +214,8 @@ def main() -> None:
         band_gray: dict[int, np.ndarray] = {}
         stab = BandStabilizer() if args.stabilize else None
         n = 0
+        set_items: list[dict] = []
+        set_totals = {"pos": 0, "neg": 0}
         try:
             for f, img in iter_frames_from_segments(
                 game_dir, segments, band_globals, vrot, hwaccel=not args.no_hwaccel
@@ -240,7 +248,7 @@ def main() -> None:
                     tag = "hpos" if is_pos else "hneg"
                     fn = f"human_{sd.name}_f{f:06d}_{tag}.npy"
                     np.save(crops / fn, stack)
-                    items.append(
+                    set_items.append(
                         {
                             "file": fn,
                             "x": round(float(lx), 1) if is_pos else None,
@@ -249,15 +257,25 @@ def main() -> None:
                         }
                     )
                     n += 1
-                    totals["pos" if is_pos else "neg"] += 1
+                    set_totals["pos" if is_pos else "neg"] += 1
                 for _k in [k for k in band_gray if k < f - 2]:
                     del band_gray[_k]
         except Exception as e:  # noqa: BLE001
-            print(f"  SKIP {sd.name}: extract error: {e!r}", flush=True)
+            # the whole set or none of it: its crops written so far are removed
+            for it in set_items:
+                (crops / it["file"]).unlink(missing_ok=True)
+            sets_skipped[sd.name] = f"extract error: {e!r}"
+            print(f"  SKIP {sd.name} (all of it): extract error: {e!r}", flush=True)
             continue
         if warp is None:
+            sets_skipped[sd.name] = "no frames extracted"
             print(f"  SKIP {sd.name}: no frames extracted", flush=True)
             continue
+        items.extend(set_items)
+        for k in totals:
+            totals[k] += set_totals[k]
+        for k, v in skipped.items():
+            skipped_actions[k] = skipped_actions.get(k, 0) + v
         print(f"  {sd.name}: +{n} crops (raw-segment)", flush=True)
 
     from training.data_prep.store_versions import freeze_index
@@ -275,6 +293,7 @@ def main() -> None:
             "items_added": totals["pos"] + totals["neg"],
             "negative_actions": list(NEGATIVE_ACTIONS),
             "verdicts_skipped_per_action": skipped_actions,
+            "sets_skipped": sets_skipped,
             "items_after_sha256": dd.store_items_sha256(items, "human crops"),
         }
     )

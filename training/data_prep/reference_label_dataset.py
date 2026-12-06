@@ -966,7 +966,12 @@ class TargetExclusions:
         ]
         kept, n = [], 0
         for c in clicks:
-            if c.get("x") is not None or c.get("y") is not None:
+            if (c.get("x") is None) != (c.get("y") is None):
+                raise ExcludedTargetError(
+                    f"review set {set_name}: frame {c.get('frame_idx')} has only one coordinate "
+                    f"({c.get('x')!r}, {c.get('y')!r}); refusing"
+                )
+            if c.get("x") is not None:
                 try:
                     finite = math.isfinite(float(c["x"])) and math.isfinite(
                         float(c["y"])

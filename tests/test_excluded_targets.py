@@ -1516,7 +1516,7 @@ def test_a_linked_file_without_the_producer_record_is_refused(tmp_path, monkeypa
 # --- review gate round 3 (2026-12-06) -----------------------------------------------------------
 
 
-def _truth_set(tmp_path, rows, frames=(100, 200), seg_offset=None):
+def _truth_set(tmp_path, rows, frames=(100, 200), seg_offset=0):
     from training.cli.render_gate import SET_TAG
 
     d = tmp_path / f"{GAME}__{SET_TAG}"
@@ -1526,7 +1526,7 @@ def _truth_set(tmp_path, rows, frames=(100, 200), seg_offset=None):
         if seg_offset is None
         else {"frame_idx": f, "seg": SEG, "f": f - seg_offset}
         for f in frames
-    ]
+    ]  # seg_offset None: an old manifest with no seg/f
     m = {"set": d.name, "game_id": GAME, "hint_source": "none", "frames": fr}
     (d / "manifest.json").write_text(json.dumps(m))
     (d / "labels.json").write_text(json.dumps(rows))
@@ -1961,6 +1961,44 @@ def test_human_crops_never_centre_on_a_hint_and_negatives_only_where_no_ball(
     with pytest.raises(dd.ExcludedTargetError, match="not the ones its last round"):
         bhc.main()
 
+    # a set whose decode fails part-way adds nothing (not the crops made before the error),
+    # and the skip is in the round's record, not only in the log
+    for f in (out / "crops").glob("*.npy"):
+        f.unlink()
+    (out / "index.json").write_text(json.dumps(built))
+
+    def dies_after_first(gd_, segs, want, rot, hwaccel=True):
+        first = sorted(want)
+        for f in first[:3]:  # frame 10's band (8, 9, 10): its positive is emitted
+            yield f, np.zeros((2000, 4000, 3), np.uint8)
+        raise OSError("corrupt segment")
+
+    monkeypatch.setattr(segment_decode, "iter_frames_from_segments", dies_after_first)
+    bhc.main()
+    idx = json.loads((out / "index.json").read_text())
+    rec = idx["human_crops_excluded_targets"][-1]
+    assert idx["items"] == [] and not list((out / "crops").glob("*.npy"))
+    assert list(rec["sets_skipped"]) == [sd.name] and rec["items_added"] == 0
+    assert rec["verdicts_skipped_per_action"] == {}  # the set contributed nothing
+
+
+def test_a_click_with_one_coordinate_is_refused(tmp_path):
+    ex = dd.TargetExclusions(_write_list(tmp_path / "e.json", []))
+    with pytest.raises(dd.ExcludedTargetError, match="only one coordinate"):
+        ex.filter_set_clicks(
+            "s",
+            GAME,
+            [
+                {
+                    "frame_idx": 1,
+                    "action": "not_visible",
+                    "x": 12.0,
+                    "y": None,
+                    **_human(1),
+                }
+            ],
+        )
+
 
 def test_far_queue_near_selection_runs_with_the_list_applied(
     tmp_path, monkeypatch, capsys
@@ -2053,6 +2091,11 @@ def test_truth_on_a_listed_frame_never_counts_and_points_must_be_finite(
     rows, rec = rg.load_truth_set(d, GAME)
     assert [r["frame_idx"] for r in rows] == [1020]
     assert rec["listed_frame_rows_dropped"] == 1 and rec["scorable_rows"] == 1
+    # a manifest whose frames have no seg/f cannot apply the rule: refused, never skipped
+    with pytest.raises(SystemExit, match="no seg/f"):
+        rg.load_truth_set(
+            _truth_set(tmp_path / "old", [ok], frames=(1020,), seg_offset=None), GAME
+        )
     for i, x in enumerate((float("nan"), float("inf"), "abc")):
         d = _truth_set(
             tmp_path / f"n{i}", [{**ok, "x": x}], frames=(1020,), seg_offset=1000
@@ -2095,6 +2138,8 @@ def test_pool_needs_one_whole_truth_and_passes_only_release_arms_on_every_gate_g
     assert rg.pool_verdict("B_selB", {GATE_GAMES[0]}, 0.99).startswith(
         "information only"
     )
+    with pytest.raises(SystemExit, match="not named exactly"):
+        rg.pool_verdict("b_selB_v1", every, 0.99)
 
 
 def test_scorers_refuse_a_benchmark_with_nothing_to_score_and_replay_writes_its_report(

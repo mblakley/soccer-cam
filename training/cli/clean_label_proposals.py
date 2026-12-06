@@ -124,8 +124,10 @@ def require_published_run(weights) -> None:
             )
         pj = d / "published.json"
         if pj.is_file():
+            # by name, not full path: a run is read through other mappings (F:\ vs T:\) or
+            # moved whole; an unfinished one is still named .staging-* (refused above)
             out = json.loads(pj.read_text(encoding="utf-8")).get("out")
-            if not out or Path(out).resolve() != d:
+            if not out or Path(out).name != d.name:
                 raise SystemExit(
                     f"{weights}: {pj} publishes {out!r}, not {d} (an unfinished publication); "
                     "refusing"

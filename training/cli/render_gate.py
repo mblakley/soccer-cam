@@ -88,11 +88,13 @@ def load_truth_set(truth_dir, game_id: str) -> tuple[list[dict], dict]:
         )
     # nothing on a listed frame is truth, whatever its point or time (the rule of
     # load_human_labels): the manifest gives each sampled frame's segment and local frame
-    offsets = {
-        fr["seg"]: int(fr["frame_idx"]) - int(fr["f"])
-        for fr in manifest.get("frames", [])
-        if "seg" in fr and "f" in fr
-    }
+    frames = manifest.get("frames", [])
+    if any("seg" not in fr or "f" not in fr for fr in frames):
+        raise SystemExit(
+            f"{truth.name}: a sampled frame has no seg/f, so listed frames cannot be found; "
+            "rebuild the truth set with render_gate truth-set"
+        )
+    offsets = {fr["seg"]: int(fr["frame_idx"]) - int(fr["f"]) for fr in frames}
     listed = excl.listed_frames(offsets)
     on_listed = sorted(r["frame_idx"] for r in out if r["frame_idx"] in listed)
     out = [r for r in out if r["frame_idx"] not in listed]
@@ -518,6 +520,12 @@ def pool_verdict(model: str, games: set[str], rate: float) -> str:
     from training.cli.detr_arms import GATE_GAMES  # noqa: PLC0415
 
     if model not in RELEASE_ARMS:
+        near = [a for a in RELEASE_ARMS if a.lower() in model.lower()]
+        if near:
+            raise SystemExit(
+                f"{model!r} looks like release arm {near[0]} but is not named exactly; score it "
+                f"as {near[0]}"
+            )
         return "information only (not a release arm, DECISIONS 2026-12-05 (b))"
     if games != set(GATE_GAMES):
         return f"information only (pooled over {len(games)} of the {len(GATE_GAMES)} gate games)"

@@ -1283,6 +1283,9 @@ def train_on_unchanged_tiles(train, a) -> None:
         if (tiles / "test").is_dir():
             (copy / "test").mkdir()
             for f in (copy / "valid").iterdir():
+                if f.is_dir():
+                    shutil.copytree(f, copy / "test" / f.name)
+                    continue
                 try:
                     os.link(f, copy / "test" / f.name)
                 except OSError:
@@ -1342,10 +1345,12 @@ def train_on_unchanged_tiles(train, a) -> None:
     try:
         shutil.rmtree(copy)
     except OSError as e:
-        raise SystemExit(
-            f"published {final}, but the private tile copy {copy} could not be removed ({e}); "
-            "delete it by hand (no loader reads a .tiles-* directory)"
-        ) from e
+        # the run IS published; the leftover copy is inert (no loader reads a .tiles-* path)
+        print(
+            f"published {final}; the private tile copy {copy} could not be removed ({e}): "
+            "delete it by hand",
+            flush=True,
+        )
 
 
 def _reject_run(

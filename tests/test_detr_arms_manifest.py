@@ -714,9 +714,8 @@ def test_checkpoints_load_only_from_a_published_run(tmp_path):
     with pytest.raises(SystemExit, match="unfinished publication"):
         clp.weights_sha256(str(moved))
     good = ck(tmp_path / "run")
-    (tmp_path / "run" / "published.json").write_text(
-        json.dumps({"out": str(tmp_path / "run")})
-    )
+    # published as F:\\...\\run, read through another mapping: matched by name
+    (tmp_path / "run" / "published.json").write_text(json.dumps({"out": "F:/arms/run"}))
     assert clp.weights_sha256(str(good))
     # a run from before publication records (B's) loads on its path alone
     assert clp.weights_sha256(str(ck(tmp_path / "B_conv")))
