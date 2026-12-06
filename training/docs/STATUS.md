@@ -1,6 +1,40 @@
 # Current Status
 
-*Last updated: 2026-12-05 19:20 — release gate: pass on the pooled point estimate, only B_selB / A_selA can pass (Mark); B's provenance traced; measured schedule; 0 of 600 truth labels.*
+*Last updated: 2026-12-05 20:50 — release gate: GPU queue re-sequenced (speed inputs before B's last two games, B verdict still ~12:30 12-08); shipping-configuration rule; information-only arms B_heur and the zoom curve; 0 of 600 truth labels.*
+
+## 2026-12-05 20:50 — Release gate: queue re-sequenced; what ships must also clear 0.90; two information-only arms
+
+Orchestrator, adopting the program review under Mark's "make it work" and "efficiency". Fixed before
+any gate score exists. The arms, the 0.90 pass rule and the selector rule are unchanged.
+
+- **New GPU order** (queue files renamed; nothing reads them by name):
+  1. 007, 008, 008b, 008c (Spencerport is done ~04:00 12-06, then the yield), then `b_arm_choose`
+     (~15:40 12-06).
+  2. `008d` = the 1680-px tile dump (was 040, ~1.5-2 h).
+  3. `008e` = the 1120-px tile dump (was 011, ~4 h).
+  4. `009` B's gate chains resume on Niagara and Chili (~38 GPU-h).
+  5. `014` B_selB, `014b` B_cal, `014c` the information-only arms: all CPU (ball_select +
+     plan_camera on B's saved detections), so they follow Chili's detections directly.
+  6. `050` B's instruments (was 012), `051` MASK-1 (was 015), `052` arm A (was 030; skipped if
+     B_selB passes).
+  7. `060` the current model + v7 (was 020), Niagara and Chili only, last.
+- **B verdict still ~12:30 12-08.** About 5.5-6 h of tile dumps move ahead of B's last two games,
+  and the 011 + 012 block (~6 h) that sat between them and 014 moves out. The dumps' durations are
+  estimates.
+- **Shipping-configuration rule (DECISIONS 2026-12-05 (e)).** A pass also needs the configuration
+  that ships (tracked tiles and stride, as EXP-BALL-75 adopts them) to score at least 0.90 pooled
+  in frame on the same three truth sets before release.
+- **Information-only arms** (DECISIONS 2026-12-05 (f)), CPU, scored by `gate_score`, cannot pass:
+  - `B_heur`: B's detections with no learned selector (ball_select's in-field heuristic; B.onnx
+    ships no selector);
+  - `B_selB_z100/z110/z120`: B_selB's trajectories re-planned at `zoom_scale` 1.0, 1.1 and 1.2
+    (the product's 0.90 is B_selB itself), so Mark can see what a wider view buys.
+- `gate_run.py` and `gate_score.py` are updated on the server (backups `gate_run.v1.py`,
+  `gate_score.v6.py`). `run_pipeline_chain` gained `--plan-zoom-scale`. The scorer now finishes once
+  B and B_selB are scored on all three games, since the current model no longer runs on Spencerport.
+- **Early warning.** When `b_arm_choose` has built B_selB (evening 12-06), B_selB's Spencerport
+  chain runs on CPU (the same files 014 would write; 014 then skips them) and is scored on whatever
+  Spencerport truth labels exist, for information.
 
 ## 2026-12-05 19:20 — Release gate: Mark's two decisions are in force; B's provenance is traced
 
@@ -9,7 +43,7 @@
   wins by more than 0.03 on the folds. A_selA is now the knockout (rebuilt 19:52, previous file
   kept). `b_arm.py` and `selB_run.py` are updated on the server; backups `b_arm.v2.py` and
   `selB_run.v1.py`.
-- **EXP-BALL-80 re-planned (amendment 1, 19:56; drafted 19:22, held 19:23; Mark's ideas; never touches this gate).** Step 0 miss table (CPU 12-06); step 1 noise floor + soft targets (CPU 12-07); step 2 decides on 400 new truth labels on the fit games (after the gate labels); step 3 gated. No GPU before step 3. The original arm list below is replaced. Arms for the next
+- **EXP-BALL-80 re-planned (amendment 1, 19:54; drafted 19:22, held 19:23; Mark's ideas; never touches this gate).** Step 0 miss table (CPU 12-06); step 1 noise floor + soft targets (CPU 12-07); step 2 decides on 400 new truth labels on the fit games (after the gate labels); step 3 gated. No GPU before step 3. The original arm list below is replaced. Arms for the next
   model's selector: track context (causal, bidirectional), a viewport objective, a virtual
   candidate on the track, and nearby players. All are trained on human labels only. Step 0
   (CPU, the evening of 12-06) decides which arms are worth running. GPU work runs only after `040`.
@@ -104,7 +138,8 @@
 - The render was the hidden cost: 175 ms per frame, 5.1 h per game. With d3d11va decode, the warp
   on the YUV planes, h264_qsv encode and threads it takes 28-30 ms (0.85 h), at equal or better
   PSNR. Selection + planning take 0.03 h.
-- Totals with 10-12 tracked tiles: 6.4-7.2 h at stride 4, 3.7-4.1 h at stride 8. With 14 tiles:
+- Projected totals, if tracked tiles hold in frame (EXP-BALL-75, not yet measured), with 10-12
+  tracked tiles: 6.4-7.2 h at stride 4, 3.7-4.1 h at stride 8. With 14 tiles:
   9.0-9.9 h at stride 4 (over 8 h), 5.0-5.4 h at stride 8.
 - Product follow-ups:
   - the render pipeline above;
@@ -121,7 +156,8 @@
   flight. End to end (8K decode included) 3.6-4.0 s per detected frame at 60 tiles, against 6.0 s the
   product's way. No accuracy cost. A 90-min game takes 27-29 h at stride 4 and 14 h at stride 8.
 - With EXP-BALL-75's tracked tiles (10-14 per frame) it takes 6.0-8.8 h at stride 4 and 3-4 h at
-  stride 8. That is the only way found to the 8 h laptop budget.
+  stride 8. That is the only way found to the 8 h laptop budget: projected, if tracked tiles hold in
+  frame.
 - Ruled out on this laptop: int8 (compiles once the projector stays float, but is no faster and
   breaks at fp16), CPU+GPU split, fewer queries or decoder layers, strips, fewer tiles and 0.8 scale
   (-2.3 to -4.3 top-5).

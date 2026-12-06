@@ -104,7 +104,12 @@ async def _run(args) -> None:
             # no --selector-npz: use the selector shipped inside the model
             {"select_model_path": args.selector_npz} if args.selector_npz else {},
         ),
-        ("plan_camera", {}),
+        (
+            "plan_camera",
+            {"plan_zoom_scale": args.plan_zoom_scale}
+            if args.plan_zoom_scale is not None
+            else {},
+        ),
         ("render", _render_cfg(args.render_size, args.render_bitrate)),
     ]
     names = [n for n, _ in chain]
@@ -176,6 +181,12 @@ def main() -> None:
         choices=["ball_select", "plan_camera", "render"],
         default=None,
         help="skip earlier steps, reusing their artifacts already in --work-dir",
+    )
+    ap.add_argument(
+        "--plan-zoom-scale",
+        type=float,
+        default=None,
+        help="plan_camera's zoom_scale (view width multiplier); omit for the product default",
     )
     ap.add_argument(
         "--render-size", default=None, help="render output WxH, e.g. 960x540"

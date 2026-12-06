@@ -79,6 +79,29 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 
 ---
 
+## 2026-12-05 (e): What ships must also score 0.90 in frame (Orchestrator, applying Mark's 90% rule to the shipping configuration)
+
+A gate pass means two things:
+- the full-frame chain passes (the pooled in-frame share is at least 0.90 on the three truth sets);
+- before release, the configuration that ships (tracked tiles and stride, as EXP-BALL-75 adopts
+  them) also scores at least 0.90 pooled in frame on the same three truth sets.
+
+EXP-BALL-75's "within 2 points of full frame" rule still chooses the speed setting, but it cannot
+ship a setting below 0.90.
+
+---
+
+## 2026-12-05 (f): Two information-only gate arms: no learned selector, and the field-of-view price curve (Orchestrator)
+
+Both are CPU re-runs on B's saved detections, scored like every arm. Neither can pass.
+- `B_heur`: B's detections through ball_select's in-field confidence heuristic, with no learned
+  selector. It is clean by construction.
+- `B_selB_z100/z110/z120`: B_selB's trajectories re-planned at `zoom_scale` 1.0, 1.1 and 1.2 (the
+  product is 0.90). It shows Mark what a wider view buys in frame, for his judgement against the
+  picture he gives up.
+
+---
+
 ## 2026-12-05 (d): The rendered frame is the objective for selector and planner work (Mark)
 
 **Mark:** "in the end, I really don't care exactly where the ball is, as long as it is within the

@@ -890,8 +890,8 @@ detected frame, this experiment and EXP-DEV-4). At 14 they run as 16 (1.09-1.21 
      no-Intel-GPU laptop falls back to frame threads + libx264, measured at 71 ms).
 3. **`ball_detect`'s loop** should decode on its own thread with frame threads (or d3d11va) and
    convert only sampled frames: 0.28 s per detected frame, about 2 h per game at stride 4.
-4. **8 h is met at stride 4 with 10-12 tracked tiles (6.4-7.2 h), and at stride 8 with up to 14
-   (5.0-5.4 h).** 14 tiles at stride 4 (9.0-9.9 h) misses it.
+4. **8 h is projected, if tracked tiles hold in frame (EXP-BALL-75, not yet measured), at stride 4
+   with 10-12 tracked tiles (6.4-7.2 h), and at stride 8 with up to 14 (5.0-5.4 h).** 14 tiles at stride 4 (9.0-9.9 h) misses it.
 5. **Backfill:** a ring of the last 12 decoded frames, +0.26 GB.
 6. `stitch_correct` with a profile would cost 13.4 h per game as built. Fold the shift into the
    render map and the tiles instead.
@@ -1046,7 +1046,8 @@ stride 8; end-to-end cost, nothing added):
 2. **Not adopted:** int8 on the iGPU (not faster; broken at fp16), CPU+GPU split (no gain), fewer
    queries or decoder layers (no gain), strips (no gain per pixel), fewer or larger tiles and scale
    0.8 (2.3-4.3 points of top-5).
-3. **The 8 h laptop requirement is met only with EXP-BALL-75's tracked tiles on this stack:** about
+3. **The 8 h laptop requirement is projected only with EXP-BALL-75's tracked tiles on this stack, if
+   tracked tiles hold in frame (not yet measured):** about
    10-12 tiles per frame at stride 4 (6-6.2 h), or up to 14 at stride 8 (4 h). Tile counts should be
    rounded to the batch (4), or the tracked path should use a batch-2 export (68 ms per tile), since a
    10-tile frame runs as 12.
