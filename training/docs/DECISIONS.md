@@ -686,6 +686,10 @@ sets were found to hold the reference tool's rows (EXP-PROV-2: none reached a ch
     f-1 and f-2 when a frame is marked not-visible, so negatives meet the all-3-frames rule.
     A plan (tool, presentation, storage as person verdicts, builder counting) goes to review
     before any code.
+  - Human-negative attention checks: "Drop the checks" (Mark, 2026-12-06). The prior-frame
+    labelling shows frames neutrally and in shuffled order, but mixes in no known-ball frames
+    and refuses no batch on a check score. The plan (`_handoff`, rev 3) costs about 1,204
+    keypresses for the 602 anchors that can become negatives.
   - Viewport benchmark: "Only when next used": the flagged numbers stay flagged; whoever
     next relies on the benchmark recomputes it on human-only truth first.
   - The chain-2 eval games stay per-experiment holdouts ("really per-experiment").
