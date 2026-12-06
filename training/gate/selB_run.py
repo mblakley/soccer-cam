@@ -55,6 +55,10 @@ CKPT, OUT = ARMS["B"]
 # whatever digest it found let a replacement with a valid published.json through): B_conv's
 # checkpoint_best_ema.pth, detr_arms.PRE_PUBLICATION_WEIGHTS
 B_CKPT_SHA256 = "dd4b2c01f09d0cb96e673b935769ecec846a9ee04a2ca5f83754f74697cba839"
+# A's checkpoint, pinned the same way (round-6 review: 051a hashed best.pt, then framecounts ran
+# for minutes, then the rebuild re-hashed whatever file was there and published under its digest).
+# Each arm's checkpoint must be exactly its pinned bytes, and the producer loads those bytes.
+A_CKPT_SHA256 = "9fdedd300f09499dbc0ec2001fa93159591012782376871b4eef41008242b307"
 # Every arm's proposals come from one fixed decoder and device, recorded in its production record:
 # NVDEC vs software decode differ in pixels and CUDA vs CPU in precision paths, so detections near
 # the floor can flip between them (review 2026-12-06). Software decode has no fallback to slip into.
@@ -196,16 +200,23 @@ def framecounts() -> None:
 
 
 def ckpt_sha():
+    """The current arm's PINNED checkpoint digest, after checking the file holds exactly it. The
+    value returned is the constant, never a digest of whatever file is there: every record and the
+    producer's --expect-ckpt-sha carry the pin, so a later swap is refused at load."""
+    arm = next((k for k, (ck, _o) in ARMS.items() if ck == CKPT), None)
+    if arm is None:
+        fail(f"PRECONDITION FAILED: {CKPT} is no arm's checkpoint", 3)
     if not CKPT.exists():
         fail(f"PRECONDITION FAILED: missing {CKPT}", 3)
+    pin = {"B": B_CKPT_SHA256, "A": A_CKPT_SHA256}[arm]
     got = sg.sha256_file(CKPT)
-    if CKPT == ARMS["B"][0] and got != B_CKPT_SHA256:
+    if got != pin:
         fail(
-            f"PRECONDITION FAILED: {CKPT} is {got[:12]}, not B's pinned checkpoint "
-            f"{B_CKPT_SHA256[:12]}",
+            f"PRECONDITION FAILED: {CKPT} is {got[:12]}, not {arm}'s pinned checkpoint "
+            f"{pin[:12]}",
             3,
         )
-    return got
+    return pin
 
 
 def supersede(path: Path) -> None:
