@@ -3,6 +3,7 @@
 # ball_select / plan_camera only; no detector runs. Scored by gate_score; none can pass.
 . G:\pipeline_work\test\gpuq\items\_env.ps1
 Need-Commit $NEED_SHA
+Need-Commit '4cb49fd8'  # the selector arm guards (fix/selector-arm-guards)
 Need-Commit '8e4cd22c'
 Need-Flags $py 'training.cli.run_pipeline_chain' '' @('--plan-zoom-scale')
 Need-File "$gate\gate_run.py"

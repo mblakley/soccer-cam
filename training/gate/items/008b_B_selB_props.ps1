@@ -3,6 +3,7 @@
 # choice run on CPU afterwards (training/gate/b_arm.py choose).
 . G:\pipeline_work\test\gpuq\items\_env.ps1
 Need-Commit $NEED_SHA
+Need-Commit '4cb49fd8'  # the selector arm guards (fix/selector-arm-guards)
 Need-File "$gate\B_final\checkpoint_best_ema.pth"
 Need-File "$repo\training\gate\selB_run.py"
 Need-File "$repo\training\cli\selector_guard.py"
