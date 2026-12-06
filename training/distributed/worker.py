@@ -211,24 +211,19 @@ def find_untiled_segments() -> list[tuple[str, str, Path]]:
 def do_label(game_id: str, video_path: Path):
     """Label one segment."""
     try:
-        from training.distributed.label_job import process_segment
+        from training.distributed.label_job import (
+            open_labeling_session,
+            process_segment,
+        )
     except ImportError:
-        from label_job import process_segment
-
-    import onnxruntime as ort
+        from label_job import open_labeling_session, process_segment
 
     model = Path(MODEL_PATH)
     if not model.exists():
         logger.error("Model not found: %s", MODEL_PATH)
         return
 
-    providers = [
-        "CUDAExecutionProvider",
-        "DmlExecutionProvider",
-        "CPUExecutionProvider",
-    ]
-    sess = ort.InferenceSession(str(model), providers=providers)
-    logger.info("ONNX providers: %s", sess.get_providers())
+    sess = open_labeling_session(model)
 
     output_dir = Path(LABELS_DIR) / game_id
     output_dir.mkdir(parents=True, exist_ok=True)

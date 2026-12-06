@@ -1,10 +1,13 @@
-"""Where the last ball detection ran, kept for the dashboard.
+"""Where the last ball detection, field outline and phase detection ran, kept for
+the dashboard.
 
 ``ball_detect`` writes the execution status of each run (see
 ``ball_detector.execution_status``) to ``<storage>/ball_detect_execution.json`` as
 soon as the first frame has been inferred, and again at the end of the run. The
 dashboard shows a banner while the latest record says the GPU was dropped. A later
-run on the GPU replaces the record, which clears the banner.
+run on the GPU replaces the record, which clears the banner. Field outline and
+phase detection keep their own records (``field_detect_execution.json``,
+``phase_detect_execution.json``) with ``providers.session_status``, the same way.
 
 No onnxruntime import: the web app reads this file.
 """
@@ -21,11 +24,27 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 FILENAME = "ball_detect_execution.json"
+# The models with a record, in banner order, and the step that runs each.
+MODELS = {
+    "ball": "ball detection",
+    "field": "field outline",
+    "phase": "phase detection",
+}
 
 
-def record(storage_path: str | Path, status: dict, recording: str) -> None:
-    """Replace the record with ``status`` for ``recording`` (best-effort)."""
-    path = Path(storage_path) / FILENAME
+def _path(storage_path: str | Path, model: str) -> Path:
+    if model not in MODELS:
+        raise ValueError(f"unknown model {model!r}")
+    return Path(storage_path) / (
+        FILENAME if model == "ball" else f"{model}_detect_execution.json"
+    )
+
+
+def record(
+    storage_path: str | Path, status: dict, recording: str, model: str = "ball"
+) -> None:
+    """Replace ``model``'s record with ``status`` for ``recording`` (best-effort)."""
+    path = _path(storage_path, model)
     payload = {
         **status,
         "recording": recording,
@@ -34,7 +53,7 @@ def record(storage_path: str | Path, status: dict, recording: str) -> None:
     tmp: str | None = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=f".{FILENAME}.", dir=path.parent)
+        fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(payload, f, indent=2)
         os.replace(tmp, path)
@@ -49,9 +68,9 @@ def record(storage_path: str | Path, status: dict, recording: str) -> None:
                 pass
 
 
-def read(storage_path: str | Path) -> dict | None:
-    """The latest record, or ``None`` when there is none or it is unreadable."""
-    path = Path(storage_path) / FILENAME
+def read(storage_path: str | Path, model: str = "ball") -> dict | None:
+    """``model``'s latest record, or ``None`` when there is none or it is unreadable."""
+    path = _path(storage_path, model)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:

@@ -28,12 +28,12 @@ dependencies = [
     "pillow>=11.3.0",
     "numpy>=2.2.0",
     "opencv-python-headless>=4.13.0",
-    # One ONNX Runtime build per platform (the builds cannot be installed together).
-    # Windows: DirectML runs on any DirectX 12 GPU (NVIDIA, AMD, Intel, Qualcomm).
-    # Linux/Docker: CUDA on an NVIDIA GPU, else the CPU.
+    # One ONNX Runtime build per environment (the builds cannot be installed together).
+    # Windows: DirectML (any DirectX 12 GPU: NVIDIA, AMD, Intel, Qualcomm) from the
+    # default `ort` group; the `cuda` extra swaps in the CUDA build (the training
+    # tools, on an NVIDIA GPU). Linux/Docker: CUDA on an NVIDIA GPU, else the CPU.
     # <1.25: 1.24.4 is verified on a GTX 1060 (Pascal). 1.32's CUDA extras bring CUDA 13,
     # which does not run there; 1.25-1.31 are untested (training/docs/DECISIONS.md, 2026-12-04).
-    "onnxruntime-directml>=1.24.4,<1.25; sys_platform == 'win32'",
     "onnxruntime-gpu>=1.24.4,<1.25; sys_platform == 'linux'",
     "uvicorn>=0.42.0",
     "fastapi>=0.135.2",
@@ -42,6 +42,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Windows ONNX Runtime for an install without uv (uv uses the default `ort` group).
+directml = [
+    "onnxruntime-directml>=1.24.4,<1.25; sys_platform == 'win32'",
+]
+# The CUDA build on Windows, for the training tools on an NVIDIA GPU (they refuse to
+# run without it). Replaces DirectML: uv sync --no-default-groups --group dev --extra cuda
+cuda = [
+    "onnxruntime-gpu>=1.24.4,<1.25; sys_platform == 'win32'",
+]
 metrics = [
     "psutil>=5.9.0",
 ]
@@ -362,6 +371,12 @@ asyncio_mode = "strict"
 
 [tool.uv]
 index-strategy = "unsafe-best-match"
+default-groups = ["dev", "ort"]
+# uv refuses to install two ONNX Runtime builds into one environment.
+conflicts = [
+    [{ group = "ort" }, { extra = "cuda" }],
+    [{ extra = "directml" }, { extra = "cuda" }],
+]
 environments = ["sys_platform == 'win32'", "sys_platform == 'linux'"]
 
 [[tool.uv.index]]
@@ -374,6 +389,10 @@ torch = { index = "pytorch-cu126" }
 torchvision = { index = "pytorch-cu126" }
 
 [dependency-groups]
+# The default ONNX Runtime on Windows: DirectML. The `cuda` extra replaces it.
+ort = [
+    "onnxruntime-directml>=1.24.4,<1.25; sys_platform == 'win32'",
+]
 # Installed by a bare `uv sync`. Everything needed to lint, format and run the
 # test suite lives here, so a fresh clone can verify itself with no extra
 # flags. Previously `ruff` sat only in the `dev` *extra*, so `uv sync` gave you

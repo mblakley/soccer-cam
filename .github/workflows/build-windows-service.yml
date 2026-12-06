@@ -147,6 +147,28 @@ jobs:
           throw "the bundle has the CUDA build of ONNX Runtime; Windows ships onnxruntime-directml"
         }
         Get-ChildItem $dir -Filter *.dll | ForEach-Object { Write-Host "bundled: $($_.Name) ($($_.Length) bytes)" }
+        # File names are not enough: ask the frozen service itself which ONNX
+        # Runtime it imports, what that offers, and whether DirectML.dll loads.
+        $exe = Join-Path $PWD "video_grouper\dist\SoccerCam\SoccerCamService.exe"
+        $out = Join-Path $env:RUNNER_TEMP "onnx-runtime-report.json"
+        $p = Start-Process -FilePath $exe -ArgumentList "--onnx-runtime-report", "`"$out`"" -Wait -PassThru
+        if ($p.ExitCode -ne 0 -or -not (Test-Path $out)) {
+          throw "the built service could not report its ONNX Runtime (exit $($p.ExitCode))"
+        }
+        $report = Get-Content $out -Raw | ConvertFrom-Json
+        Write-Host "frozen ONNX Runtime $($report.version): $($report.providers -join ', '); DirectML.dll $($report.directml_dll)"
+        if ($report.providers -notcontains "DmlExecutionProvider") {
+          throw "the bundled ONNX Runtime does not offer DirectML: $($report.providers -join ', ')"
+        }
+        if ($report.providers -contains "CUDAExecutionProvider") {
+          throw "the bundled ONNX Runtime is the CUDA build"
+        }
+        if ($report.directml_dll -ne "loaded") {
+          throw "DirectML.dll in the bundle does not load: $($report.directml_dll)"
+        }
+        if (-not ($report.capi -like "*\_internal\onnxruntime\capi")) {
+          throw "the service imported ONNX Runtime from outside the bundle: $($report.capi)"
+        }
 
     # Start the BUILT service (the frozen exe, not the source tree) the way the
     # installer does -- registered with the Service Control Manager -- and check

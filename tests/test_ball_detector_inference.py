@@ -765,7 +765,7 @@ def test_detect_ends_profiling_when_detection_fails(tmp_path, monkeypatch):
 def _step_setup(tmp_path, monkeypatch, ball_detect, fake_run, fake_open=None):
     import json
 
-    async def default_open(self, ctx, opts=None):
+    async def default_open(self, ctx, opts=None, use_gpu=True):
         return object(), {"source": "path", "path": "m.onnx"}
 
     monkeypatch.setattr(ball_detect, "_alerted", set())
@@ -879,7 +879,7 @@ async def test_step_removes_the_trace_folder_when_the_model_fails_to_load(
     (tmp_path / "tmp").mkdir()
     folders = []
 
-    async def failing_open(self, ctx, opts=None):
+    async def failing_open(self, ctx, opts=None, use_gpu=True):
         folders.append(Path(opts.profile_file_prefix).parent)
         raise RuntimeError("licence denied")
 
@@ -895,7 +895,7 @@ async def test_cpu_device_is_not_profiled(tmp_path, monkeypatch):
 
     seen = []
 
-    async def open_model(self, ctx, opts=None):
+    async def open_model(self, ctx, opts=None, use_gpu=True):
         seen.append(opts)
         return object(), {"source": "path", "path": "m.onnx"}
 

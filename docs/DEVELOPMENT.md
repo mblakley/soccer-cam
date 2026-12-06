@@ -17,9 +17,11 @@ needs:
 | `--extra service` | pywin32 | Working on the Windows service wrapper |
 | `--extra dev` | PyInstaller, Cython | Building installers |
 
-ONNX Runtime comes as one build per platform: `onnxruntime-directml` on Windows (any DirectX 12
-GPU) and `onnxruntime-gpu` on Linux. The two builds share the `onnxruntime` folder and cannot be
-installed together. An environment that ever held both (for example after a manual `pip install`)
+ONNX Runtime comes as one build per environment: `onnxruntime-directml` on Windows (any DirectX 12
+GPU; from the default `ort` group) and `onnxruntime-gpu` on Linux. The training tools on Windows
+need the CUDA build instead: `uv sync --no-default-groups --group dev --extra cuda` (uv refuses to
+combine it with DirectML). A Windows install without uv names its build with the `directml` or
+`cuda` extra. The builds share the `onnxruntime` folder and cannot be installed together. An environment that ever held both (for example after a manual `pip install`)
 is left without a working `onnxruntime` when `uv sync` removes the extra one. Repair it with
 `uv sync --reinstall-package onnxruntime-directml` on Windows or
 `uv sync --reinstall-package onnxruntime-gpu` on Linux.

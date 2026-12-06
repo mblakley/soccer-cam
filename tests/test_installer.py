@@ -333,6 +333,92 @@ def test_uninstall_removes_everything_it_installed(tmp_path):
     assert not leftovers, f"uninstall left {leftovers} in {sandbox}"
 
 
+_RETIRED = ("onnxruntime_providers_cuda.dll", "onnxruntime_providers_tensorrt.dll")
+
+
+def _retired_provider_block() -> str:
+    """The install section's block that removes the retired ONNX Runtime DLLs, with
+    its note written under $INSTDIR instead of the real storage folder."""
+    src = _source()
+    begin = src.index("; BEGIN retired-ort-providers")
+    end = src.index("; END retired-ort-providers")
+    return src[begin:end].replace("${STORAGE_PATH}", "$INSTDIR")
+
+
+def _upgrade_over(tmp_path: Path, locked: str | None) -> Path:
+    """Install a harness that runs only the retired-DLL block over an existing
+    install holding both retired DLLs; ``locked`` is held open during the run."""
+    _require_roundtrip()
+    out_exe = tmp_path / "UpgradeSetup.exe"
+    src = _source()
+    head = src[: src.index('Section "Install"')]
+    body = "\n".join(
+        [
+            'Section "Install" SecInstall',
+            '    SetOutPath "$INSTDIR"',
+            _retired_provider_block(),
+            "SectionEnd",
+            "",
+        ]
+    )
+    harness = NSI.parent / "_pytest_upgrade_harness.nsi"
+    harness.write_text(
+        (head + body).replace(
+            'OutFile "..\\dist\\SoccerCamSetup.exe"', f'OutFile "{out_exe}"'
+        ),
+        encoding="utf-8",
+    )
+    try:
+        built = subprocess.run(
+            [_MAKENSIS, "/V2", str(harness)],
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        assert built.returncode == 0, f"makensis failed:\n{built.stdout}{built.stderr}"
+    finally:
+        harness.unlink(missing_ok=True)
+
+    sandbox = Path(tempfile.mkdtemp(prefix="vg-upgrade-")) / "app"
+    capi = sandbox / "_internal" / "onnxruntime" / "capi"
+    capi.mkdir(parents=True)
+    for name in _RETIRED:
+        (capi / name).write_bytes(b"old provider")
+    with contextlib.ExitStack() as stack:
+        if locked:
+            # CPython opens without FILE_SHARE_DELETE: the file cannot be renamed.
+            stack.enter_context(open(capi / locked, "rb"))
+        done = subprocess.run(f'"{out_exe}" /S /D={sandbox}', shell=True, timeout=180)
+    assert done.returncode == 0, "the upgrade must not fail over the retired DLLs"
+    return sandbox
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _have_makensis(), reason=pytestmark_reason)
+def test_upgrade_removes_the_retired_onnxruntime_providers(tmp_path):
+    sandbox = _upgrade_over(tmp_path, locked=None)
+    try:
+        capi = sandbox / "_internal" / "onnxruntime" / "capi"
+        assert sorted(p.name for p in capi.iterdir()) == []
+        assert not (sandbox / "update" / "retired_ort_providers_kept.txt").exists()
+    finally:
+        shutil.rmtree(sandbox.parent, ignore_errors=True)
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not _have_makensis(), reason=pytestmark_reason)
+def test_upgrade_keeps_both_retired_providers_when_one_is_locked(tmp_path):
+    """All or nothing: the CUDA DLL is moved aside, the TensorRT one can't be, so the
+    CUDA one is put back, the install still succeeds and a note is left."""
+    sandbox = _upgrade_over(tmp_path, locked=_RETIRED[1])
+    try:
+        capi = sandbox / "_internal" / "onnxruntime" / "capi"
+        assert sorted(p.name for p in capi.iterdir()) == sorted(_RETIRED)
+        assert (sandbox / "update" / "retired_ort_providers_kept.txt").is_file()
+    finally:
+        shutil.rmtree(sandbox.parent, ignore_errors=True)
+
+
 def test_a_silent_uninstall_string_is_registered():
     """Without QuietUninstallString, winget/MDM launch the interactive GUI.
 

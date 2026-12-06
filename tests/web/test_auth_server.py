@@ -1568,3 +1568,25 @@ def test_updates_panel_on_docker_says_to_update_the_image(storage):
     assert "docker pull" in page
     assert "downloads once no work is running" not in page
     assert "is downloaded and ready" not in page
+
+
+def test_dashboard_banner_while_field_or_phase_runs_on_the_cpu(storage, client):
+    from video_grouper.inference import execution_report
+
+    for model in ("field", "phase"):
+        execution_report.record(
+            storage,
+            {
+                "providers": ["CPUExecutionProvider"],
+                "requested_gpu": ["DmlExecutionProvider"],
+                "gpu_fallback": True,
+                "warning": f"{model} detect: DmlExecutionProvider failed <b>",
+            },
+            "flash__2026.05.31_vs_Spencerport_away",
+            model,
+        )
+    body = client.get("/").text
+    assert "The last field outline ran on the CPU" in body
+    assert "The last phase detection ran on the CPU" in body
+    assert "failed &lt;b&gt;" in body
+    assert "The last ball detection ran on the CPU" not in body

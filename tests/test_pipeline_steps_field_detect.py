@@ -241,7 +241,7 @@ async def test_field_detect_explicit_model_key_is_licensed(tmp_path, monkeypatch
     not consulted, and a licensing failure is not hidden by it."""
     calls = []
 
-    def fake_licensed(step_name, key, channel, pipeline_version, ctx):
+    def fake_licensed(step_name, key, channel, pipeline_version, ctx, use_gpu=True):
         calls.append((step_name, key, channel))
         return object()
 
@@ -311,6 +311,7 @@ async def test_field_detect_writes_polygon_and_manifest(tmp_path, monkeypatch):
         sample_frames,
         min_confident_frames=1,
         fallback_to_best=True,
+        after_run=None,
     ):
         captured["video_path"] = video_path
         captured["score_threshold"] = score_threshold
@@ -433,3 +434,112 @@ async def test_any_device_but_cpu_asks_for_the_gpu(
     step = create_step("field_detect", {"model_path": "f.onnx", "device": device})
     await step.run(_manifest(tmp_path), _ctx(tmp_path))
     assert captured["use_gpu"] is use_gpu
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reset", [False, True])
+async def test_field_detect_reports_a_cpu_fallback_without_failing(
+    tmp_path, monkeypatch, reset
+):
+    """DirectML dropped at session creation, or reset to the CPU by ONNX Runtime
+    during the first run: the step still writes the polygon, and the fallback goes
+    into the polygon file, the dashboard record and one alert."""
+    from video_grouper.inference import execution_report, field_detector
+
+    providers = {
+        "now": ["CPUExecutionProvider"]
+        if not reset
+        else ["DmlExecutionProvider", "CPUExecutionProvider"]
+    }
+
+    class _Session:
+        def get_providers(self):
+            return list(providers["now"])
+
+    monkeypatch.setattr(
+        field_detector.ort,
+        "get_available_providers",
+        lambda: ["DmlExecutionProvider", "CPUExecutionProvider"],
+    )
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.field_detect.create_field_session",
+        lambda *_a, **_k: _Session(),
+    )
+    polygon = [[float(i * 100), float(100 + (i % 5))] for i in range(10)]
+
+    def fake_detect(*args):
+        providers["now"] = ["CPUExecutionProvider"]  # the run's reset, if any
+        args[-1]()  # after_run
+        return polygon, 0.8
+
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.field_detect._detect_field_polygon", fake_detect
+    )
+    alerts: list[tuple[str, str]] = []
+
+    async def notify(title, message):
+        alerts.append((title, message))
+        return True
+
+    from video_grouper.pipeline.steps import gpu_fallback
+
+    monkeypatch.setattr(gpu_fallback, "_alerted", set())
+    ctx = StepContext(
+        group_dir=tmp_path, team_name=None, storage_path=tmp_path, notify=notify
+    )
+    manifest = _manifest(tmp_path)
+    step = create_step("field_detect", {"model_path": "f.onnx"})
+    assert await step.run(manifest, ctx) is True
+
+    written = json.loads((tmp_path / "field_polygon.json").read_text())
+    assert written["execution"]["gpu_fallback"] is True
+    assert written["execution"]["providers"] == ["CPUExecutionProvider"]
+    expected = "failed during inference" if reset else "could not start"
+    assert expected in written["execution"]["warning"]
+    record = execution_report.read(tmp_path, "field")
+    assert record["gpu_fallback"] is True and record["recording"] == tmp_path.name
+    assert len(alerts) == 1 and alerts[0][0] == "Field outline is running on the CPU"
+
+
+@pytest.mark.asyncio
+async def test_field_detect_on_the_gpu_records_no_fallback(tmp_path, monkeypatch):
+    from video_grouper.inference import execution_report, field_detector
+
+    class _Session:
+        def get_providers(self):
+            return ["DmlExecutionProvider", "CPUExecutionProvider"]
+
+    monkeypatch.setattr(
+        field_detector.ort,
+        "get_available_providers",
+        lambda: ["DmlExecutionProvider", "CPUExecutionProvider"],
+    )
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.field_detect.create_field_session",
+        lambda *_a, **_k: _Session(),
+    )
+    _fake_polygon(monkeypatch)
+    manifest = _manifest(tmp_path)
+    step = create_step("field_detect", {"model_path": "f.onnx"})
+    assert await step.run(manifest, _ctx(tmp_path)) is True
+    written = json.loads((tmp_path / "field_polygon.json").read_text())
+    assert written["execution"]["gpu_fallback"] is False
+    assert execution_report.read(tmp_path, "field")["gpu_fallback"] is False
+
+
+@pytest.mark.asyncio
+async def test_licensed_field_model_honours_device_cpu(tmp_path, monkeypatch):
+    seen = {}
+
+    def fake_build(step, key, channel, version, ctx, use_gpu=True):
+        seen["use_gpu"] = use_gpu
+        return object()
+
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.field_detect.build_secure_loader_session",
+        fake_build,
+    )
+    _fake_polygon(monkeypatch)
+    step = create_step("field_detect", {"model_key": "field-v1", "device": "cpu"})
+    assert await step.run(_manifest(tmp_path), _ctx(tmp_path)) is True
+    assert seen["use_gpu"] is False

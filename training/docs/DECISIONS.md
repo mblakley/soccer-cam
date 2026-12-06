@@ -29,23 +29,44 @@ outline asked only for CUDA and the phase model only for DirectML.
   (`performance_preference=high_performance`, `device_filter=gpu`); by default it takes adapter 0,
   which on a laptop with both an integrated and a discrete GPU is usually the integrated one.
 - **Any `device` but `cpu` asks for the GPU** in the ball and field steps. Before, only values
-  starting with `cuda` or `gpu` did, so `device = dml` silently meant the CPU.
-- **The field outline and phase models log their provider** and a warning when they fall back.
+  starting with `cuda` or `gpu` did, so `device = dml` silently meant the CPU. `device = cpu` now
+  holds for licensed models too (they always asked for the GPU before).
+- **A CPU fallback of the field outline or phase model is reported, not fatal.** On a customer's
+  PC the recording must still be processed, only slower, but a log line is not enough. Each
+  session's providers are checked at creation and again after its first run and after any run
+  that raises: ONNX Runtime's Python `run` moves a session whose GPU provider failed to the CPU and
+  retries without raising. The result goes into the step's output (`field_polygon.json`,
+  `phases.json`: `execution`), into a dashboard record per model (the same banner as ball
+  detection), and into one alert per cause. A cached phase session that lost its GPU is dropped,
+  so the next recording gets a fresh one.
 - **Phase-model inference is serialized.** The cached person-model session is shared by the
   pipeline's phase step and game-start detection in worker threads, and DirectML allows one `run`
   at a time per session (the CPU provider did not care).
-- **The installer build fails** if the bundle has no `DirectML.dll` or carries the CUDA provider.
-  An upgrade deletes the retired CUDA and TensorRT provider DLLs, which copying over the old install
-  would otherwise leave behind (313 MB).
+- **The installer build fails** if the bundle has no `DirectML.dll`, carries the CUDA provider, or
+  its frozen service does not report DirectML as available with `DirectML.dll` loading
+  (`SoccerCamService.exe --onnx-runtime-report`). An upgrade removes the retired CUDA and TensorRT
+  provider DLLs (313 MB), all or nothing: both are renamed aside, then deleted. If either cannot be
+  moved, both are kept, the upgrade goes on and leaves a note; the DirectML build neither lists
+  nor loads them (checked with both in its folder), so they only cost disk space, while aborting
+  would leave the service down.
+- **Training keeps CUDA, on purpose and loudly.** On Windows the DirectML build now comes from a
+  default dependency group, and the CUDA build from the `cuda` extra, which uv refuses to install
+  with it. The GPU server's training checkouts sync with
+  `uv sync --no-default-groups --group dev --extra cuda`. Labeling (`label_job`, the distributed
+  worker, the `label` task) refuses to run unless CUDA is offered and active, so a plain `uv sync`
+  there stops labeling instead of quietly moving it to DirectML. The eval and dump tools run
+  PyTorch, and the field-outline export/eval tools ask for the CPU, so the switch does not touch
+  them. The release gate's chains go through the product step and its runner already refuses a
+  provider other than CUDA.
 - The CPU-fallback reporting (2026-12-04) covers DirectML too, and now also reports a runtime
   that offers no GPU provider at all when a GPU was wanted (before, a CPU-only onnxruntime build
   ran on the CPU without a banner; no reason for that was recorded). A PC whose only
   adapter is the Microsoft Basic Render Driver (software) is reported as CPU: the DirectML provider
   rejects that adapter ("Specified display adapter handle is invalid", tried on this laptop) and
   ONNX Runtime falls back to the CPU at session creation.
-- **Docker on Linux is not fixed here.** The onnxruntime-gpu Linux wheel has no cuDNN, and the image
-  installs none, so its CUDA path most likely falls back to the CPU too (plan, section 3). Fix after
-  a check on an NVIDIA Linux host.
+- **Docker on Linux is fixed in a follow-up.** The onnxruntime-gpu Linux wheel has no cuDNN, cuFFT
+  or cuRAND and the image installs none: in the published image, loading the CUDA provider fails
+  with `libcurand.so.10: cannot open shared object file`, so detection runs on the CPU.
 
 **Why DirectML first.** It is the only runtime that puts every Windows GPU vendor on the GPU with
 one build, and it makes the installer smaller (64 MB of ONNX Runtime DLLs instead of 330 MB).

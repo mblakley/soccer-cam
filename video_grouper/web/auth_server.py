@@ -489,11 +489,18 @@ def _render_auth_flags_banner(storage: Path) -> str:
 
 
 def _render_detection_cpu_banner(storage: Path) -> str:
-    """Render a banner while the latest ball detection ran on the CPU although a
-    GPU provider was asked for (``ball_detect_execution.json``)."""
+    """Render a banner for each model (ball detection, field outline, phase
+    detection) whose latest run was on the CPU although a GPU provider was asked
+    for (``execution_report``)."""
     from video_grouper.inference import execution_report
 
-    status = execution_report.read(storage)
+    return "".join(
+        _render_model_cpu_banner(label, execution_report.read(storage, model))
+        for model, label in execution_report.MODELS.items()
+    )
+
+
+def _render_model_cpu_banner(label: str, status: dict | None) -> str:
     if not status or not status.get("gpu_fallback"):
         return ""
     recording = html.escape(str(status.get("recording", "")))
@@ -507,7 +514,7 @@ def _render_detection_cpu_banner(storage: Path) -> str:
     )
     return (
         '<div class="banner">'
-        "<strong>The last ball detection ran on the CPU, not the GPU.</strong> "
+        f"<strong>The last {label} ran on the CPU, not the GPU.</strong> "
         f"{warning}{speed} "
         f'<span class="muted">({recording}, {since})</span>'
         "</div>"

@@ -33,7 +33,7 @@ import numpy as np
 import onnxruntime as ort
 
 from video_grouper.inference.ort_privacy import disable_ort_telemetry
-from video_grouper.inference.providers import fallback_note, session_providers
+from video_grouper.inference.providers import session_providers, session_status
 
 disable_ort_telemetry(ort)
 
@@ -134,6 +134,11 @@ def resolve_person_model(explicit=None):
 log = logging.getLogger(__name__)
 
 _SESS_CACHE: dict = {}
+# Where each cached session runs (``providers.session_status``), by model path, kept
+# after a session is dropped so the step that used it can still report it.
+_SESS_STATUS: dict = {}
+_SESS_PATH: dict = {}  # id(session) -> model path, for the check after each run
+_MODEL = "phase detect"
 # The cached session is shared by the pipeline's phase step and game-start detection,
 # which run in worker threads. DirectML allows one ``run`` at a time per session, so
 # creation and every inference on these sessions go through this lock.
@@ -148,11 +153,49 @@ def sess(model_path):
             available = ort.get_available_providers()
             s = ort.InferenceSession(model_path, providers=session_providers(available))
             log.info("phase detect: ONNX session using %s", s.get_providers())
-            note = fallback_note("phase detect", s, available)
-            if note:
-                log.warning("%s", note)
+            status = session_status(_MODEL, s, available)
+            status["available"] = list(available)
+            if status["gpu_fallback"]:
+                log.warning("%s", status["warning"])
             _SESS_CACHE[model_path] = s
+            _SESS_STATUS[model_path] = status
+            _SESS_PATH[id(s)] = model_path
     return s
+
+
+def session_report(model_path) -> dict | None:
+    """Where the phase model at ``model_path`` last ran (``providers.session_status``),
+    or ``None`` when no session was made for it."""
+    with _SESS_LOCK:
+        status = _SESS_STATUS.get(model_path)
+        return (
+            None
+            if status is None
+            else {k: v for k, v in status.items() if k != "available"}
+        )
+
+
+def _check_after_run(session) -> None:
+    """Called under ``_SESS_LOCK`` after every run, and after a run that raised.
+
+    ONNX Runtime's Python ``run`` resets a session to the CPU after a GPU provider
+    fails and retries without raising, so the providers are re-read here. A session
+    that lost its GPU is reported and dropped from the cache: the next recording
+    gets a fresh session (and the GPU, if it works again)."""
+    path = _SESS_PATH.get(id(session))
+    if path is None:  # not a cached session
+        return
+    status = _SESS_STATUS[path]
+    if list(session.get_providers()) == status["providers"]:
+        return
+    new = session_status(_MODEL, session, status["available"], reset_during_run=True)
+    new["available"] = status["available"]
+    _SESS_STATUS[path] = new
+    if new["gpu_fallback"]:
+        log.warning("%s; it is recreated for the next recording", new["warning"])
+    if _SESS_CACHE.get(path) is session:
+        del _SESS_CACHE[path]
+    _SESS_PATH.pop(id(session), None)
 
 
 # ---------- player-on-field curve ----------
@@ -166,7 +209,10 @@ def persons(frame, session, thr=0.30):
     blob = canvas[:, :, ::-1].transpose(2, 0, 1)[None].astype(np.float32) / 255.0
     s = session
     with _SESS_LOCK:
-        out = s.run(None, {s.get_inputs()[0].name: blob})[0][0]
+        try:
+            out = s.run(None, {s.get_inputs()[0].name: blob})[0][0]
+        finally:
+            _check_after_run(s)
     res = []
     for row in out:
         x1, y1, x2, y2, conf, cls = row[:6]

@@ -27,16 +27,13 @@ Branch `fix/gpu-inference-any-windows-vendor` (DECISIONS 2026-12-05).
 The gate runs from `G:\pipeline_work\test\gate\repo` with the interpreter of
 `G:\pipeline_work\test\cleanlab\repo\.venv` (both on `experiment/clean-ball-labels`,
 onnxruntime-gpu 1.24.4 on CUDA). Its runner refuses to start a chain whose provider is not CUDA.
-If main is merged into that branch and that venv is synced, the gate's chains stop. Neither
-checkout uses the server's main checkout. To get CUDA back in a Windows venv that has been synced
-onto this change:
+Neither checkout uses the server's main checkout. Once a training checkout has this change, sync it
+with the CUDA build, never a plain `uv sync` (which installs DirectML; labeling then refuses to run):
 ```
-uv pip uninstall onnxruntime-directml
-uv pip install --reinstall "onnxruntime-gpu==1.24.4"
+uv sync --no-default-groups --group dev --extra cuda
 ```
-Add CUDA 12 / cuDNN 9 DLLs to PATH (for example torch's `lib`), then check that
-`get_available_providers()` lists `CUDAExecutionProvider`. Removing one build leaves the shared
-`onnxruntime` folder incomplete, hence the `--reinstall` (checked on this laptop).
+Add any other extras that checkout uses. Then check that `get_available_providers()` lists
+`CUDAExecutionProvider` (CUDA 12 / cuDNN 9 DLLs on PATH, for example torch's `lib`).
 
 ## 2026-12-05 — Team Tech Tools restart requests finish, on the install that holds the footage
 

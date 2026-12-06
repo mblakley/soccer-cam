@@ -57,6 +57,66 @@ def provider_name(entry: ProviderEntry) -> str:
     return entry if isinstance(entry, str) else entry[0]
 
 
+def runtime_report() -> dict:
+    """What the installed ONNX Runtime offers, for the bundle check in CI (run
+    inside the frozen service, ``SoccerCamService.exe --onnx-runtime-report``):
+    its version, its providers, and on Windows whether ``DirectML.dll`` beside it
+    loads."""
+    import ctypes  # noqa: PLC0415
+    import os  # noqa: PLC0415
+    import sys  # noqa: PLC0415
+
+    import onnxruntime as ort  # noqa: PLC0415
+
+    capi = os.path.join(os.path.dirname(ort.__file__), "capi")
+    report: dict = {
+        "version": ort.__version__,
+        "providers": list(ort.get_available_providers()),
+        "capi": capi,
+    }
+    if sys.platform == "win32":
+        dll = os.path.join(capi, "DirectML.dll")
+        try:
+            ctypes.WinDLL(dll)
+            report["directml_dll"] = "loaded"
+        except OSError as e:
+            report["directml_dll"] = f"failed: {e}"
+    return report
+
+
+def session_status(
+    model: str,
+    session: Any,
+    available: Sequence[str],
+    use_gpu: bool = True,
+    reset_during_run: bool = False,
+) -> dict:
+    """Where ``session`` runs, as recorded for the dashboard and the step output:
+    ``{"model", "providers", "requested_gpu", "gpu_fallback"}``, plus ``"warning"``
+    when a GPU was wanted and the session is on the CPU.
+
+    ``reset_during_run``: the session started on the GPU and ONNX Runtime moved it
+    to the CPU after a failed run (its Python ``run`` does that without raising).
+    """
+    requested = gpu_providers(available) if use_gpu else []
+    active = list(session.get_providers())
+    note = fallback_note(model, session, available, use_gpu)
+    if note and reset_during_run:
+        note = (
+            f"{model}: {', '.join(requested)} failed during inference and ONNX Runtime "
+            f"moved the session to {', '.join(active)}"
+        )
+    status: dict = {
+        "model": model,
+        "providers": active,
+        "requested_gpu": requested,
+        "gpu_fallback": note is not None,
+    }
+    if note:
+        status["warning"] = note
+    return status
+
+
 def fallback_note(
     model: str, session: Any, available: Sequence[str], use_gpu: bool = True
 ) -> str | None:
