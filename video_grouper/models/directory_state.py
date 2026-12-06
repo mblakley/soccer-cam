@@ -942,15 +942,34 @@ class DirectoryState:
     # "game_phases" (source "phase_fused" + the four offsets + the sanity-gate
     # verdict). Sync helpers via _update_state_field, like set_autocam_run.
 
-    def set_game_phases(self, phases: dict) -> None:
+    def set_game_phases(self, phases: dict, *, strict: bool = False) -> None:
         """Persist the fused game-phase boundaries to state.json.
 
         Args:
             phases: Dict with at least ``source``, ``ok`` and a ``times`` map
                 (kickoff / halftime / second_half / end offsets). Stored
                 verbatim under the ``game_phases`` key.
+            strict: Raise when it could not be written (a lock timeout, an
+                unreadable or unwritable state.json) instead of logging it.
+                Every caller that reports the phases as saved passes it.
         """
-        self._update_state_field("game_phases", phases)
+        self._update_state_field("game_phases", phases, strict=strict)
+
+    def get_truncation_flags(self) -> dict[str, bool]:
+        """The truncation flags a person set on the stored phases ("already
+        started" -> ``truncated_start``, "ended early" -> ``truncated_end``),
+        which every later detection of the recording runs under. Raises when
+        state.json cannot be read: a flag dropped unnoticed would undo the
+        person's correction."""
+        try:
+            with FileLock(self.state_file_path):
+                with open(self.state_file_path) as f:
+                    state_data = json.load(f)
+        except FileNotFoundError:
+            return {}  # no state yet: no flags
+        stored = state_data.get("game_phases") if isinstance(state_data, dict) else None
+        stored = stored if isinstance(stored, dict) else {}
+        return {flag: True for flag in TRUNCATION_FLAGS if stored.get(flag)}
 
     def set_phase_execution(self, status: dict) -> None:
         """Persist where this recording's game-start phase detection ran.
@@ -1012,10 +1031,11 @@ class DirectoryState:
                     try:
                         with open(self.state_file_path) as f:
                             state_data = json.load(f)
-                    except (json.JSONDecodeError, FileNotFoundError):
+                    except FileNotFoundError:
+                        pass  # gone since the check: no state yet
+                    except json.JSONDecodeError:
                         if strict:
                             raise
-                        pass
 
                 result = update(state_data)
 
@@ -1034,6 +1054,10 @@ class DirectoryState:
                 raise
             logger.error("Could not update %s for %s: %s", key, self.directory_path, e)
         return None
+
+
+# The flags a person sets on a recording's phases (see get_truncation_flags).
+TRUNCATION_FLAGS = ("truncated_start", "truncated_end")
 
 
 # ----------------------------------------------------------------------

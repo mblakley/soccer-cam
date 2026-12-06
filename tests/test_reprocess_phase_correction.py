@@ -766,18 +766,198 @@ async def test_restart_reports_running_not_completed(tmp_path: Path):
 async def test_a_truncation_whose_phases_cannot_be_saved_is_failed(
     tmp_path: Path, monkeypatch, fake_integrations
 ):
-    """Not completed, and no receipt: a later request can apply it."""
-    from video_grouper.models import DirectoryState
+    """The real setter hits a state.json lock timeout: the request is failed,
+    nothing is pushed, and the receipt holds the phases but is not applied, so
+    a later attempt applies it."""
+    from video_grouper.models import DirectoryState, directory_state
     from video_grouper.pipeline.reprocess import restart_receipt
 
     group, work, calls, proc = _truncation_setup(tmp_path, monkeypatch, _FOUND)
+    real_lock = directory_state.FileLock
+    armed = {"on": False}
 
-    def disk_full(self, phases):
-        raise OSError("disk full")
+    class _TimingOut:
+        def __init__(self, path, *a, **k):
+            self._lock = real_lock(path, *a, **k)
 
-    monkeypatch.setattr(DirectoryState, "set_game_phases", disk_full)
+        def __enter__(self):
+            if armed["on"]:
+                raise TimeoutError("state.json is locked")
+            return self._lock.__enter__()
+
+        def __exit__(self, *exc):
+            return self._lock.__exit__(*exc)
+
+    real_set = DirectoryState.set_game_phases
+
+    def set_with_the_lock_taken(self, phases, **kw):
+        armed["on"] = True
+        try:
+            return real_set(self, phases, **kw)
+        finally:
+            armed["on"] = False
+
+    monkeypatch.setattr(directory_state, "FileLock", _TimingOut)
+    monkeypatch.setattr(DirectoryState, "set_game_phases", set_with_the_lock_taken)
     await _offer(proc)
     verb, args = _outcome(work)
-    assert verb == "fail" and "disk full" in args[0]
-    assert restart_receipt(group, "req-1") is None
+    assert verb == "fail" and "state.json is locked" in args[0]
+    receipt = restart_receipt(group, "req-1")
+    assert receipt is not None and receipt["applied"] is False
+    assert receipt["phases"]["truncated_end"] is True
+    assert DirectoryState(str(group)).get_game_phases() is None
     assert fake_integrations.recordings.phase_payloads == []
+
+
+@pytest.mark.asyncio
+async def test_the_decode_lock_is_held_until_the_truncation_phases_are_pushed(
+    tmp_path: Path, monkeypatch, fake_integrations
+):
+    """No other decode of the game may run, or save, between this request's
+    decode and its save and push."""
+    from video_grouper.inference import decode_lock
+
+    monkeypatch.setattr(decode_lock, "_HELD", {})
+    group, work, calls, proc = _truncation_setup(tmp_path, monkeypatch, _FOUND)
+    busy_at_push = []
+    real_phases = fake_integrations.recordings.phases
+
+    async def phases(group_dir, payload):
+        busy_at_push.append(decode_lock.decode_busy(group_dir))
+        return await real_phases(group_dir, payload)
+
+    monkeypatch.setattr(fake_integrations.recordings, "phases", phases)
+    await _offer(proc)
+    assert _outcome(work)[0] == "complete"
+    assert busy_at_push == [True]
+    assert not decode_lock.decode_busy(str(group))
+
+
+@pytest.mark.asyncio
+async def test_a_request_seen_again_reapplies_its_receipt_phases_without_decoding(
+    tmp_path: Path, monkeypatch, fake_integrations
+):
+    """The service stopped after the decode: the receipt holds the phases to
+    save, so they are saved and pushed without a second decode."""
+    from video_grouper.models import DirectoryState
+    from video_grouper.pipeline.reprocess import restart_receipt, write_restart_receipt
+
+    group, work, calls, proc = _truncation_setup(tmp_path, monkeypatch, _FOUND)
+    target = {
+        "source": "phase_fused",
+        "ok": True,
+        "times": {"kickoff": 60.0, "end": 5000.0},
+        "truncated_start": False,
+        "truncated_end": True,
+        "execution": {"gpu_fallback": False},
+    }
+    write_restart_receipt(
+        group, "req-1", kind="truncated_end", applied=False, phases=target
+    )
+    await _offer(proc)
+    assert calls == []  # not decoded again
+    assert DirectoryState(str(group)).get_game_phases() == target
+    ((_g, pushed),) = fake_integrations.recordings.phase_payloads
+    assert "execution" not in pushed and pushed["truncated_end"] is True
+    assert restart_receipt(group, "req-1")["applied"] is True
+    assert _outcome(work)[0] == "complete"
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_seen_during_the_rerun_saves_nothing(
+    tmp_path: Path, monkeypatch, fake_integrations
+):
+    import video_grouper.task_processors.phase_game_start as pgs
+    from video_grouper.models import DirectoryState
+
+    group, work, calls, proc = _truncation_setup(tmp_path, monkeypatch, _FOUND)
+
+    async def cancelled_meanwhile(*_a, **_k):
+        proc.note_cancel("req-1")  # the poller saw TTT's cancel
+        return _FOUND
+
+    monkeypatch.setattr(pgs, "_run_detector", cancelled_meanwhile)
+    await _offer(proc)
+    assert work.called("cancelled") and not work.called("complete")
+    assert DirectoryState(str(group)).get_game_phases() is None
+    assert fake_integrations.recordings.phase_payloads == []
+
+
+@pytest.mark.asyncio
+async def test_a_lost_failure_report_keeps_the_wait(
+    tmp_path: Path, monkeypatch, fake_integrations
+):
+    """The lock stayed busy past the limit and the failure report did not get
+    through: the next poll reports the failure again, rather than start a
+    fresh wait."""
+    import video_grouper.task_processors.reprocess_request_processor as rrp
+    from video_grouper.inference import decode_lock
+
+    monkeypatch.setattr(decode_lock, "_HELD", {})
+    group, work, calls, proc = _truncation_setup(tmp_path, monkeypatch, _FOUND)
+    assert decode_lock.try_hold(str(group))  # another decode, for good
+    monkeypatch.setattr(type(proc), "truncation_wait_limit", property(lambda _s: 100.0))
+    clock = {"now": 0.0}
+    monkeypatch.setattr(rrp.time, "monotonic", lambda: clock["now"])
+    attempts = []
+    real_fail = work.fail
+
+    async def flaky_fail(item, error):
+        attempts.append(error)
+        if len(attempts) == 1:
+            raise TimeoutError("lost")
+        await real_fail(item, error)
+
+    monkeypatch.setattr(work, "fail", flaky_fail)
+    await _offer(proc)  # t=0: the wait starts
+    clock["now"] = 200.0
+    await _offer(proc)  # past the limit: the failure report is lost
+    clock["now"] = 201.0
+    await _offer(proc)  # reported again
+    assert len(attempts) == 2 and calls == []
+    assert _outcome(work)[0] == "fail"
+
+
+@pytest.mark.asyncio
+async def test_a_truncation_keeps_the_flags_a_person_set_before(
+    tmp_path: Path, monkeypatch, fake_integrations
+):
+    """'Already started', then 'ended early': the second re-run keeps both."""
+    import video_grouper.task_processors.phase_game_start as pgs
+    from video_grouper.models import DirectoryState
+
+    group, work, calls, proc = _truncation_setup(tmp_path, monkeypatch, _FOUND)
+    DirectoryState(str(group)).set_game_phases(
+        {"source": "phase_fused", "times": {"kickoff": 0.0}, "truncated_start": True}
+    )
+    seen = {}
+
+    async def fake_run(*_a, **kw):
+        seen.update(kw)
+        return {**_FOUND, "truncated_start": True}
+
+    monkeypatch.setattr(pgs, "_run_detector", fake_run)
+    await _offer(proc)
+    assert seen.get("truncated_start") is True and seen.get("truncated_end") is True
+    stored = DirectoryState(str(group)).get_game_phases()
+    assert stored["truncated_start"] is True and stored["truncated_end"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_start_trim_that_cannot_be_set_fails_the_request(
+    tmp_path: Path, monkeypatch, fake_integrations
+):
+    from video_grouper.models import MatchInfo
+
+    group, work, calls, proc = _truncation_setup(tmp_path, monkeypatch, _FOUND)
+    work = _mk_work(_claim(kind="truncated_start", phases=None))
+    proc = _mk_processor(tmp_path, work)
+
+    def locked(*_a, **_k):
+        raise PermissionError("match_info.ini is locked")
+
+    monkeypatch.setattr(MatchInfo, "update_game_times", locked)
+    await _offer(proc)
+    verb, args = _outcome(work)
+    assert verb == "fail" and "start trim" in args[0]
+    assert calls == []  # nothing decoded on a trim that was not set

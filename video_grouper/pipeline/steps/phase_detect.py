@@ -110,15 +110,11 @@ TRUNCATION_FLAGS = ("truncated_start", "truncated_end")
 
 
 def _truncation_flags(group_dir) -> dict[str, bool]:
-    """The truncation flags of the recording's stored phases."""
+    """The truncation flags of the recording's stored phases. Raises when they
+    cannot be read: the step fails rather than drop a person's correction."""
     from video_grouper.models import DirectoryState
 
-    try:
-        stored = DirectoryState(str(group_dir)).get_game_phases() or {}
-    except Exception as e:  # noqa: BLE001 — none known: detect as usual
-        logger.warning("phase_detect: could not read the stored phases: %s", e)
-        return {}
-    return {flag: True for flag in TRUNCATION_FLAGS if stored.get(flag)}
+    return DirectoryState(str(group_dir)).get_truncation_flags()
 
 
 class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
@@ -135,7 +131,6 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
         polygon_path = cast(str, manifest.get("field_polygon_path"))
         polygon = await asyncio.to_thread(_load_polygon, polygon_path)
 
-        status: dict | None = None
         # This recording's own record of where the person model ran: the cached
         # session is shared with game-start detection, so not a per-model status.
         run: dict = {}
@@ -162,9 +157,28 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
                         ctx.storage_path, done, ctx.group_dir.name, "phase"
                     )
 
-        # One decode of a game's video at a time: game-start detection decodes
-        # the same video, and one whose caller timed out may still be running.
+        # One decode of a game's video at a time, and nothing saved beside it:
+        # game-start detection decodes the same video, and one whose caller
+        # timed out may still be running. Held until the phases are saved and
+        # pushed, so no other decode of the game saves phases in between.
         hold = await decode_lock.wait_hold(str(ctx.group_dir), "phase_detect")
+        try:
+            return await self._detect_and_save(
+                manifest, ctx, in_path, hold, detect, run
+            )
+        finally:
+            hold.release_at("caller")
+
+    async def _detect_and_save(
+        self,
+        manifest: PipelineManifest,
+        ctx: StepContext,
+        in_path: Path,
+        hold: decode_lock.DecodeHold,
+        detect,
+        run: dict,
+    ) -> bool:
+        status: dict | None = None
         try:
             result = await decode_lock.run_holding(hold, detect)
             payload = _build_payload(result)
@@ -185,7 +199,6 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
                 "reasons": ["no_person_model"],
             }
         finally:
-            hold.release_at("caller")  # the decode never started
             # Where the person model ran (a CPU fallback is reported, not fatal);
             # recorded by the decode thread.
             status = execution_of(run)
@@ -222,7 +235,7 @@ class PhaseDetectStep(PipelineStep[PhaseDetectStepConfig]):
         try:
             from video_grouper.models import DirectoryState
 
-            DirectoryState(str(ctx.group_dir)).set_game_phases(payload)
+            DirectoryState(str(ctx.group_dir)).set_game_phases(payload, strict=True)
         except Exception as e:  # noqa: BLE001 — state persistence is best-effort
             logger.warning(
                 "phase_detect: could not persist phases to state.json: %s", e

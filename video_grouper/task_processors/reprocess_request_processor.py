@@ -73,6 +73,8 @@ class ReprocessRequestProcessor(QueueProcessor):
         self.on_verify_phases = on_verify_phases
         # When each truncation request first found its game's decode lock busy.
         self._truncation_waits: dict[str, float] = {}
+        # Truncation requests TTT asked to cancel while claimed (from the poller).
+        self._truncation_cancels: set[str] = set()
 
     # How long a truncation request waits for a busy decode lock before it is
     # failed: as long as any waiter for that lock (decode_lock).
@@ -262,46 +264,37 @@ class ReprocessRequestProcessor(QueueProcessor):
 
         ``truncated_start`` pins KO=0 and sets the trim to 0 (the game is already in
         progress at the file head); ``truncated_end`` pins END to the file end. HT/2H
-        (and the un-truncated boundary) are re-detected. This is the app-side path for
-        confident-but-truncated games that never hit the NTFY game-start walk.
+        (and the un-truncated boundary) are re-detected, under every flag a person
+        set before. This is the app-side path for confident-but-truncated games that
+        never hit the NTFY game-start walk.
 
-        Applied once per request: a receipt in the recording's folder says it was,
-        so a completion report that did not get through is sent again without a
-        second re-run. The re-run takes the game's decode lock first. While
-        another decode of the game holds it, nothing is applied and the request
-        stays claimed: the poller offers a claimed truncation request to this
-        handler again on each poll (``TttPoller._dispatch``), until it is applied,
-        cancelled in TTT, or the lock has been busy for ``truncation_wait_limit``
-        seconds, when it is failed. Completed only when the phases were re-run and
-        persisted; otherwise failed with the reason.
+        Applied once per request. A receipt in the recording's folder is written
+        before anything changes, and holds the phases to save once the re-run
+        produced them; a request seen again (the service stopped, a report did not
+        get through) re-applies those phases, without a second decode, and saves
+        them only if the stored ones differ. The re-run takes the game's decode
+        lock and keeps it until the phases are saved and pushed. While another
+        decode of the game holds it, nothing is applied and the request stays
+        claimed: the poller offers it to this handler again on each poll
+        (``TttPoller._dispatch``), until it is applied, cancelled in TTT, or the
+        lock has been busy for ``truncation_wait_limit`` seconds, when it is failed.
+        Completed only when the phases were saved; otherwise failed with the
+        reason. A cancel seen before the save stops it, phases unsaved.
         """
-        from video_grouper.pipeline.reprocess import (
-            restart_receipt,
-            write_restart_receipt,
-        )
-        from video_grouper.task_processors.phase_game_start import (
-            _guarded_rerun,
-            try_hold,
-        )
+        from video_grouper.pipeline.reprocess import restart_receipt
+        from video_grouper.task_processors.phase_game_start import try_hold
 
         receipt = restart_receipt(group_dir, request.id)
         if receipt is not None and receipt.get("applied"):
             await self._complete_truncated(request, group_dir, kind)
             return
-        if request.payload.get("cancel_requested"):
-            self._truncation_waits.pop(request.id, None)
-            try:
-                await self.work.cancelled(request)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("truncated: could not report the cancel (%s)", exc)
-            logger.info("%s for %s cancelled before it was applied", kind, request.id)
+        if self._cancel_seen(request):
+            await self._cancel_truncated(request, kind)
             return
 
-        ts = kind == "truncated_start"
         combined = group_dir / "combined.mp4"
         if not combined.exists():
-            self._truncation_waits.pop(request.id, None)
-            await self._report_failure(
+            await self._fail_truncated(
                 request,
                 "The recording's combined video is not on this computer, so its "
                 "phases could not be re-run.",
@@ -313,8 +306,9 @@ class ReprocessRequestProcessor(QueueProcessor):
             first = self._truncation_waits.setdefault(request.id, time.monotonic())
             waited = time.monotonic() - first
             if waited >= self.truncation_wait_limit:
-                self._truncation_waits.pop(request.id, None)
-                await self._report_failure(
+                # The wait is forgotten only once TTT has the failure: a failure
+                # report that did not get through is sent again on the next poll.
+                await self._fail_truncated(
                     request,
                     f"Another detection of this recording has been running for "
                     f"{waited / 60:.0f} minutes; ask again once it has finished.",
@@ -328,92 +322,167 @@ class ReprocessRequestProcessor(QueueProcessor):
             )
             return
         self._truncation_waits.pop(request.id, None)
-
-        result = None
-        error = ""
         try:
-            if ts:
-                # Trim at 0 -- nothing to cut off the front of a game already underway.
-                try:
-                    from video_grouper.models import MatchInfo
+            await self._apply_truncated(
+                request, group_dir, kind, combined, receipt, hold
+            )
+        finally:
+            # After the phases were saved and pushed (or not); a decode thread
+            # still running keeps the lock until it ends.
+            hold.release_at("caller")
 
-                    await asyncio.to_thread(
-                        MatchInfo.update_game_times,
-                        str(group_dir),
-                        start_time_offset="00:00",
-                        storage_path=self.storage_path,
-                    )
-                except Exception as exc:  # noqa: BLE001 — trim write is best-effort
-                    logger.warning(
-                        "truncated_start: could not set start offset (%s)", exc
-                    )
+    async def _apply_truncated(
+        self,
+        request: WorkItem,
+        group_dir: Path,
+        kind: str,
+        combined: Path,
+        receipt: dict | None,
+        hold,
+    ) -> None:
+        from video_grouper.models import DirectoryState, MatchInfo
+        from video_grouper.pipeline.reprocess import write_restart_receipt
+        from video_grouper.task_processors.phase_game_start import _guarded_rerun
+
+        ts = kind == "truncated_start"
+        trim = " The start trim was set to 00:00." if ts else ""
+        state = DirectoryState(str(group_dir))
+        target = (receipt or {}).get("phases")
+        try:
+            # Before any change: this request is being applied.
+            write_restart_receipt(group_dir, request.id, kind=kind, applied=False)
+        except OSError as exc:
+            await self._fail_truncated(
+                request, f"Could not record the request on this computer: {exc}."
+            )
+            return
+        if ts:
+            # Trim at 0 -- nothing to cut off the front of a game already underway.
             try:
-                # Under the game's decode lock, which its decode takes over.
-                result = await _guarded_rerun(
+                await asyncio.to_thread(
+                    MatchInfo.update_game_times,
                     str(group_dir),
-                    str(combined),
-                    self.storage_path,
-                    hold,
-                    truncated_start=ts,
-                    truncated_end=not ts,
+                    start_time_offset="00:00",
+                    storage_path=self.storage_path,
+                )
+            except Exception as exc:  # noqa: BLE001 — reported to TTT
+                await self._fail_truncated(
+                    request, f"The start trim could not be set: {exc}."
+                )
+                return
+
+        if not isinstance(target, dict):
+            result = None
+            error = ""
+            flags: dict[str, bool] = {}
+            try:
+                flags = await asyncio.to_thread(state.get_truncation_flags)
+                flags[kind] = True
+                result = await _guarded_rerun(
+                    str(group_dir), str(combined), self.storage_path, hold, **flags
                 )
             except Exception as exc:  # noqa: BLE001 — reported to TTT below
                 logger.warning(
                     "truncated re-run failed for %s (%s)", group_dir.name, exc
                 )
                 error = str(exc)
-        finally:
-            # Unless the re-run's decode took it over (then it ends with it).
-            hold.release_at("caller")
+            if not result:
+                reason = (
+                    f": {error}."
+                    if error
+                    else " (no field outline, or no phases found)."
+                )
+                await self._fail_truncated(
+                    request,
+                    f"Phase detection could not be re-run on this recording"
+                    f"{reason}{trim}",
+                )
+                return
+            target = {
+                "source": "phase_fused",
+                "ok": bool(result.get("ok")),
+                "times": {
+                    k: float(v)
+                    for k, v in (result.get("times") or {}).items()
+                    if v is not None
+                },
+                # The flags it ran under, whatever the result echoes.
+                "truncated_start": bool(
+                    result.get("truncated_start") or flags.get("truncated_start")
+                ),
+                "truncated_end": bool(
+                    result.get("truncated_end") or flags.get("truncated_end")
+                ),
+            }
+            # Where the detector ran stays on this install (state.json); the
+            # phases reported to TTT do not carry it.
+            if result.get("execution") is not None:
+                target["execution"] = result["execution"]
+            try:
+                # The phases this request saves, recorded before they are saved.
+                write_restart_receipt(group_dir, request.id, phases=target)
+            except OSError as exc:
+                await self._fail_truncated(
+                    request,
+                    f"Could not record the re-run phases on this computer: {exc}."
+                    f"{trim}",
+                )
+                return
+        else:
+            logger.info(
+                "%s %s was seen before: re-applying the phases its receipt holds",
+                kind,
+                request.id,
+            )
 
-        trim = " The start trim was set to 00:00." if ts else ""
-        if not result:
-            reason = (
-                f": {error}." if error else " (no field outline, or no phases found)."
-            )
-            await self._report_failure(
-                request,
-                f"Phase detection could not be re-run on this recording{reason}{trim}",
-            )
+        if self._cancel_seen(request):
+            await self._cancel_truncated(request, kind)
             return
-
-        payload = {
-            "source": "phase_fused",
-            "ok": bool(result.get("ok")),
-            "times": {
-                k: float(v)
-                for k, v in (result.get("times") or {}).items()
-                if v is not None
-            },
-            "truncated_start": bool(result.get("truncated_start")),
-            "truncated_end": bool(result.get("truncated_end")),
-        }
-        # Where the detector ran stays on this install (state.json); the phases
-        # reported to TTT are unchanged.
-        local = dict(payload)
-        if result.get("execution") is not None:
-            local["execution"] = result["execution"]
         try:
-            from video_grouper.models import DirectoryState
-
-            await asyncio.to_thread(
-                DirectoryState(str(group_dir)).set_game_phases, local
-            )
+            stored = await asyncio.to_thread(state.get_game_phases)
+            if stored != target:
+                await asyncio.to_thread(state.set_game_phases, target, strict=True)
         except Exception as exc:  # noqa: BLE001 — reported to TTT
             logger.warning("truncated: could not persist phases (%s)", exc)
-            await self._report_failure(
+            await self._fail_truncated(
                 request,
                 f"The re-run phases could not be saved on this computer: {exc}.{trim}",
             )
             return
-        await self._repush_phases(group_dir, payload)
+        await self._repush_phases(
+            group_dir, {k: v for k, v in target.items() if k != "execution"}
+        )
         try:
-            # On the event loop, like every other writer of this file.
-            write_restart_receipt(group_dir, request.id, kind=kind, applied=True)
+            write_restart_receipt(group_dir, request.id, applied=True)
         except OSError as exc:
+            # Seen again, it is re-applied from the receipt: nothing changes.
             logger.warning("truncated: could not write the receipt (%s)", exc)
         logger.info("%s applied to %s", kind, group_dir.name)
         await self._complete_truncated(request, group_dir, kind)
+
+    def note_cancel(self, request_id: str) -> None:
+        """TTT asked to cancel ``request_id`` (from the poller): a truncation
+        re-run in progress stops before it saves."""
+        self._truncation_cancels.add(str(request_id))
+
+    def _cancel_seen(self, request: WorkItem) -> bool:
+        return bool(request.payload.get("cancel_requested")) or (
+            str(request.id) in self._truncation_cancels
+        )
+
+    async def _cancel_truncated(self, request: WorkItem, kind: str) -> None:
+        self._truncation_waits.pop(request.id, None)
+        try:
+            await self.work.cancelled(request)
+        except Exception as exc:  # noqa: BLE001 — offered again on the next poll
+            logger.warning("truncated: could not report the cancel (%s)", exc)
+            return
+        self._truncation_cancels.discard(str(request.id))
+        logger.info("%s for %s cancelled before it was applied", kind, request.id)
+
+    async def _fail_truncated(self, request: WorkItem, message: str) -> None:
+        if await self._report_failure(request, message):
+            self._truncation_waits.pop(request.id, None)
 
     async def _complete_truncated(
         self, request: WorkItem, group_dir: Path, kind: str
@@ -624,8 +693,11 @@ class ReprocessRequestProcessor(QueueProcessor):
     async def _resolve_group_dir(self, request: WorkItem) -> Path | None:
         return (await self._find_group_dir(request))[0]
 
-    async def _report_failure(self, request: WorkItem, message: str) -> None:
+    async def _report_failure(self, request: WorkItem, message: str) -> bool:
+        """Report ``request`` failed; whether TTT has it."""
         try:
             await self.work.fail(request, message)
         except Exception as exc:
             logger.warning("reprocess: could not report failure (%s)", exc)
+            return False
+        return True

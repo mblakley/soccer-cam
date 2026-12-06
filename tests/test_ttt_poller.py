@@ -330,6 +330,22 @@ async def test_a_claimed_truncation_is_applied_again_not_completed(tmp_path, kin
 
 
 @pytest.mark.asyncio
+async def test_a_cancel_of_a_claimed_truncation_reaches_its_running_rerun(tmp_path):
+    """TTT's cancel is passed to the processor at once: a re-run already in
+    progress checks it before it saves."""
+    _seed_reprocess(tmp_path, "pipeline_complete")
+    work = _reprocess_work(
+        _in_flight("claimed", kind="truncated_end", cancel_requested=True)
+    )
+    p_rp = _mk_processor()
+    poller = _mk_poller(tmp_path, work, reprocess_request_processor=p_rp)
+
+    await poller.discover_work()
+
+    p_rp.note_cancel.assert_called_once_with("rp1")
+
+
+@pytest.mark.asyncio
 async def test_reprocess_progress_reports_the_running_step(tmp_path):
     _seed_reprocess(tmp_path, "processing", running_step="stabilize")
     work = _reprocess_work(_in_flight("claimed", cancel_requested=False))

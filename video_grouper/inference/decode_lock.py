@@ -1,15 +1,20 @@
-"""The per-game decode lock: one person-model decode of a game's video at a time.
+"""The per-game decode lock: one person-model decode of a game's video at a time,
+and nothing written from a decode beside it.
 
 Every decode of a game's video for phase detection takes it first: the
 pipeline's phase step, the automatic game-start run (before its event-tap
-fetch, so nothing starts in that gap), the NTFY "already started" re-run and
-TTT's truncation requests. It is held until the decode thread itself ends, not
-until its caller stops waiting: asyncio cannot interrupt that thread, so a
-timed-out or cancelled caller leaves it running, and nothing may start a second
-decode beside it. The thread writes where the run ran (the dashboard record,
-and for game-start detection the recording's ``phase_execution``) before it
-lets go, so of the decodes of one game only the lock's holder writes those.
-Phases themselves are written by the caller after the decode, outside the lock.
+fetch, so nothing starts in that gap), the NTFY "already started" / "ended
+early" re-runs and TTT's truncation requests. It has two holders, and is let
+go only when both are done:
+
+- the code that took it (its *owner*: the caller, or a task the caller handed
+  it to), which keeps it until it has saved and pushed the decode's phases, so
+  no other decode of the game runs, or saves, in between;
+- the decode thread, while it runs: asyncio cannot interrupt that thread, so a
+  timed-out or cancelled owner leaves it running, and nothing may start a
+  second decode beside it. The thread writes where the run ran (the dashboard
+  record, and for game-start detection the recording's ``phase_execution``)
+  before it lets go.
 
 The lock is per process: the pipeline runs in one process (the service).
 """
@@ -47,31 +52,37 @@ def _key(group_dir: str) -> str:
 
 
 class DecodeHold:
-    """A held per-game decode lock, passed along until a decode thread owns it.
+    """A held per-game decode lock.
 
-    ``stage`` says who must release it: ``"caller"`` (whoever took it), then
-    ``"task"`` (a task started to run the decode), then ``"thread"`` (the decode
-    thread, which releases it when it ends). Each releases it only at its own
-    stage, so a step that ends early, or is cancelled before it starts, lets go
-    of a lock nothing downstream took over, and never of one that something did.
+    ``stage`` names its owner: ``"caller"`` (whoever took it), or ``"task"`` (a
+    task the caller handed it to), or ``None`` once the owner let go. Each
+    releases it only at its own stage, so a step that ends early, or a task
+    cancelled before it starts, lets go of a lock nothing downstream took over,
+    and never of one that something did. ``thread`` is true while a decode
+    thread runs under it (``run_holding``). The lock is free once neither holds
+    it.
     """
 
     def __init__(self, key: str) -> None:
         self.key = key
-        self.stage = "caller"
+        self.stage: str | None = "caller"
+        self.thread = False
         self._held = True
-        # The event loop of the code that holds it until a thread takes over.
+        # The event loop of the owner.
         try:
             self.loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
         except RuntimeError:
             self.loop = None
 
     def _abandoned(self) -> bool:
-        """Held by code on an event loop that has closed: its callbacks and
-        ``finally`` blocks will never run, so nothing would let go of it. A
-        decode thread's hold is never abandoned (the thread releases it)."""
+        """Owned by code on an event loop that has closed, with no decode thread
+        running: its callbacks and ``finally`` blocks will never run, so nothing
+        would let go of it."""
         return (
-            self.stage != "thread" and self.loop is not None and self.loop.is_closed()
+            not self.thread
+            and self.stage is not None
+            and self.loop is not None
+            and self.loop.is_closed()
         )
 
     @property
@@ -84,6 +95,7 @@ class DecodeHold:
             self.stage = stage
 
     def release(self) -> None:
+        """Let go at once, whoever holds it (tests, a closed-loop takeover)."""
         with _HELD_LOCK:
             self._let_go()
 
@@ -94,9 +106,22 @@ class DecodeHold:
                 del _HELD[self.key]
 
     def release_at(self, stage: str) -> None:
-        """Release, if the lock is still at ``stage``."""
+        """The owner at ``stage`` is done: free the lock, or leave it to the
+        decode thread still running under it."""
         with _HELD_LOCK:
             if self.stage == stage:
+                self.stage = None
+                if not self.thread:
+                    self._let_go()
+
+    def _thread_started(self) -> None:
+        with _HELD_LOCK:
+            self.thread = True
+
+    def _thread_ended(self) -> None:
+        with _HELD_LOCK:
+            self.thread = False
+            if self.stage is None:
                 self._let_go()
 
 
@@ -149,28 +174,32 @@ def decode_busy(group_dir: str) -> bool:
 
 
 async def run_holding[T](hold: DecodeHold, decode: Callable[[], T]) -> T:
-    """Run ``decode`` in a worker thread that takes over ``hold`` and releases
-    it when ``decode`` returns or raises (after ``decode``'s own ``finally``).
+    """Run ``decode`` in a worker thread that holds ``hold`` while it runs.
 
-    A caller that stops waiting (cancelled) leaves the thread, and the lock, to
-    run to their end; the thread is never cancelled before it starts, which
-    would leave the lock held by nothing."""
+    The owner keeps it too, until it releases it at its stage (after saving the
+    phases). An owner that stops waiting (cancelled, timed out) and lets go
+    leaves the lock to the thread, which frees it when ``decode`` has returned
+    or raised (after ``decode``'s own ``finally``)."""
 
     def body() -> T:
         try:
             return decode()
         finally:
-            hold.release()
+            hold._thread_ended()
 
+    hold._thread_started()
     loop = asyncio.get_running_loop()
-    decoding = loop.run_in_executor(None, body)
-    # No await since the submit: a done callback of the caller's task cannot
-    # run between, so the lock has exactly one owner at every point.
-    hold.pass_to("thread")
+    try:
+        decoding = loop.run_in_executor(None, body)
+    except BaseException:
+        hold._thread_ended()  # never submitted
+        raise
 
     def _retrieve(f: asyncio.Future) -> None:
-        if not f.cancelled():
-            f.exception()  # a caller that stopped waiting never reads it
+        if f.cancelled():
+            hold._thread_ended()  # dropped before it started (executor shutdown)
+        else:
+            f.exception()  # an owner that stopped waiting never reads it
 
     decoding.add_done_callback(_retrieve)
     return await asyncio.shield(decoding)

@@ -10,6 +10,7 @@ Two layers:
 from __future__ import annotations
 
 import asyncio
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -403,7 +404,7 @@ async def test_game_start_yes_at_zero_triggers_truncated(tmp_path, monkeypatch):
     task = _game_start_task(tmp_path, time_seconds=0)
     called = {}
 
-    async def fake_resolve(group_dir, video, config, storage_path=None):
+    async def fake_resolve(group_dir, video, config, storage_path=None, **_k):
         called["args"] = (group_dir, video)
         called["storage_path"] = storage_path
         return pgs.RERUN
@@ -463,27 +464,56 @@ _OK_RESULT = {
 }
 
 
-def _gated_detector(release: asyncio.Event, result=None):
-    """A fake _run_detector that counts calls and blocks until ``release`` is set
-    (standing in for the multi-minute decode running in a worker thread)."""
-    calls = {"n": 0, "entered": asyncio.Event()}
+_GATES: list = []
 
-    async def _fake(*_a, **_k):
+
+def _gated_detector(release, result=None):
+    """A fake _run_detector that counts calls and decodes in a real worker
+    thread under the game's lock (``run_holding``), blocked until ``release``
+    (a ``threading.Event``) is set: the multi-minute decode a timed-out or
+    cancelled caller leaves running. ``calls["ended"]`` is set when that thread
+    has let go of the lock."""
+    import threading
+
+    _GATES.append(release)
+    calls = {"n": 0, "entered": asyncio.Event(), "ended": threading.Event()}
+
+    def decode():
+        try:
+            release.wait(60)  # set by the test (or the fixture's teardown)
+            return result
+        finally:
+            calls["ended"].set()
+
+    async def _fake(*_a, hold, **_k):
         calls["n"] += 1
         calls["entered"].set()
-        await release.wait()
-        return result
+        return await decode_lock.run_holding(hold, decode)
 
     return _fake, calls
 
 
+async def _decode_ended(calls) -> None:
+    """The gated decode thread has ended (its ``finally`` has run)."""
+    assert await asyncio.to_thread(calls["ended"].wait, 60)
+    await asyncio.sleep(0)
+
+
 @pytest.fixture
 def fresh_flight_state(monkeypatch):
+    yield from _fresh_flight_state(monkeypatch)
+
+
+def _fresh_flight_state(monkeypatch):
+    _GATES.clear()
     monkeypatch.setattr(pgs, "_INFLIGHT", {})
     monkeypatch.setattr(pgs, "_GAVE_UP", set())
     monkeypatch.setattr(pgs, "_WAITING", set())
     monkeypatch.setattr(decode_lock, "_HELD", {})
-    monkeypatch.setattr(decode_lock, "WAIT_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(decode_lock, "WAIT_POLL_SECONDS", 0)
+    yield
+    for gate in _GATES:  # no decode thread is left blocked after a test
+        gate.set()
 
 
 @pytest.mark.asyncio
@@ -491,7 +521,7 @@ async def test_duplicate_triggers_share_one_detector_run(
     tmp_path, monkeypatch, fresh_flight_state
 ):
     group, combined = _make_group(tmp_path)
-    release = asyncio.Event()
+    release = threading.Event()
     fake, calls = _gated_detector(release, _OK_RESULT)
     monkeypatch.setattr(pgs, "_run_detector", fake)
 
@@ -520,7 +550,7 @@ async def test_cancelled_duplicate_does_not_cancel_shared_run(
     tmp_path, monkeypatch, fresh_flight_state
 ):
     group, combined = _make_group(tmp_path)
-    release = asyncio.Event()
+    release = threading.Event()
     fake, calls = _gated_detector(release, _OK_RESULT)
     monkeypatch.setattr(pgs, "_run_detector", fake)
 
@@ -550,7 +580,7 @@ async def test_timeout_falls_back_and_never_restarts_that_games_detection(
     tmp_path, monkeypatch, fresh_flight_state
 ):
     group, combined = _make_group(tmp_path)
-    release = asyncio.Event()
+    release = threading.Event()
     fake, calls = _gated_detector(release, _OK_RESULT)
     monkeypatch.setattr(pgs, "_run_detector", fake)
     monkeypatch.setattr(pgs, "PHASE_DETECT_TIMEOUT_SECONDS", 0.05)
@@ -574,11 +604,7 @@ async def test_timeout_falls_back_and_never_restarts_that_games_detection(
     # for this game: the NTFY walk owns its game start now (a rerun would take
     # as long again and could race the answer).
     release.set()
-
-    for _ in range(20):  # the fake decode ends a few loop turns after release
-        if not decode_lock.decode_busy(group):
-            break
-        await asyncio.sleep(0)
+    await _decode_ended(calls)
     assert not decode_lock.decode_busy(group)
     monkeypatch.setattr(pgs, "PHASE_DETECT_TIMEOUT_SECONDS", 0)  # 0 = no ceiling
     assert (
@@ -593,7 +619,7 @@ async def test_a_truncated_rerun_never_runs_beside_an_abandoned_decode(
     tmp_path, monkeypatch, fresh_flight_state
 ):
     group, combined = _make_group(tmp_path)
-    release = asyncio.Event()
+    release = threading.Event()
     fake, calls = _gated_detector(release, _OK_RESULT)
     monkeypatch.setattr(pgs, "_run_detector", fake)
     monkeypatch.setattr(pgs, "PHASE_DETECT_TIMEOUT_SECONDS", 0.05)
@@ -619,7 +645,7 @@ async def test_a_cancelled_run_leaves_its_decode_marked(
     tmp_path, monkeypatch, fresh_flight_state
 ):
     group, combined = _make_group(tmp_path)
-    release = asyncio.Event()
+    release = threading.Event()
     fake, calls = _gated_detector(release, _OK_RESULT)
     monkeypatch.setattr(pgs, "_run_detector", fake)
     run = asyncio.create_task(
@@ -683,11 +709,14 @@ async def test_game_start_detection_reports_a_cpu_reset(tmp_path, monkeypatch):
     )
     group = tmp_path / "2026.12.06-10.00.00"
     group.mkdir()
+    hold = decode_lock.try_hold(str(group))
     result = await pgs._guarded_rerun(
-        str(group), str(group / "combined.mp4"), str(tmp_path)
+        str(group), str(group / "combined.mp4"), str(tmp_path), hold
     )
     assert result["ok"] is True
-    assert not decode_lock.decode_busy(str(group))  # released when the decode ended
+    assert decode_lock.decode_busy(str(group))  # until its owner saved
+    hold.release_at("caller")
+    assert not decode_lock.decode_busy(str(group))
     record = execution_report.read(tmp_path, "phase")
     assert record["gpu_fallback"] is True
     assert "failed during inference" in record["warning"]
@@ -756,9 +785,17 @@ async def test_game_start_fallback_is_recorded_after_the_caller_stops_waiting(
     monkeypatch.setattr(pgs, "_record_execution", record_and_signal)
     group = tmp_path / "grp-cancel"
     group.mkdir()
-    task = asyncio.ensure_future(
-        pgs._guarded_rerun(str(group), str(group / "combined.mp4"), str(tmp_path))
-    )
+    hold = decode_lock.try_hold(str(group))
+
+    async def owner():
+        try:
+            await pgs._guarded_rerun(
+                str(group), str(group / "combined.mp4"), str(tmp_path), hold
+            )
+        finally:
+            hold.release_at("caller")
+
+    task = asyncio.ensure_future(owner())
     assert await asyncio.to_thread(entered.wait, 5)  # the decode thread is running
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -783,6 +820,8 @@ class _Decodes:
         from video_grouper.inference import phase_detector
 
         self.calls: list[dict] = []
+        # Where each decode ran (set before it runs to stage a fallback).
+        self.status: dict = {"gpu_fallback": False}
         self.entered = threading.Event()
         self.go = threading.Event()
         self.released = threading.Event()
@@ -804,24 +843,26 @@ class _Decodes:
             self.entered.set()
             try:
                 assert self.go.wait(5)
-                local.run["status"] = {"gpu_fallback": False}
+                local.run["status"] = dict(self.status)
                 return dict(result or _OK_RESULT)
             finally:
                 with count:
                     self.active -= 1
 
-        real_release = decode_lock.DecodeHold.release
+        real_let_go = decode_lock.DecodeHold._let_go
 
-        def release(hold):
-            real_release(hold)
-            self.released.set()
+        def let_go(hold):
+            freed = hold._held
+            real_let_go(hold)
+            if freed:
+                self.released.set()
 
         monkeypatch.setattr(phase_detector, "track_execution", track)
         monkeypatch.setattr(
             phase_detector, "execution_of", lambda run: run.get("status")
         )
         monkeypatch.setattr(phase_detector, "detect_phases", detect)
-        monkeypatch.setattr(decode_lock.DecodeHold, "release", release)
+        monkeypatch.setattr(decode_lock.DecodeHold, "_let_go", let_go)
         monkeypatch.setattr(
             pgs, "_load_field_polygon", lambda *_a: [[0, 0], [1, 0], [1, 1]]
         )
@@ -836,12 +877,11 @@ class _Decodes:
 
 
 async def _settled(group):
-    """Wait until no re-run is waiting for the game's lock and none holds it."""
-    for _ in range(500):
-        if not pgs._WAITING and not decode_lock.decode_busy(group):
-            return
-        await asyncio.sleep(0.01)
-    raise AssertionError("re-runs did not settle")
+    """Wait for the queued re-runs to end; then nothing holds the game's lock."""
+    while pgs._WAITING:
+        await asyncio.gather(*list(pgs._WAITING), return_exceptions=True)
+        await asyncio.sleep(0)  # their done callbacks
+    assert not decode_lock.decode_busy(group)
 
 
 def _auto(group, combined, tmp_path):
@@ -1087,3 +1127,104 @@ async def test_where_detection_ran_is_kept_when_no_phases_are(
     state = json.loads((Path(group) / "state.json").read_text(encoding="utf-8"))
     assert state["phase_execution"]["gpu_fallback"] is True
     assert "game_phases" not in state
+
+
+@pytest.mark.asyncio
+async def test_an_ntfy_rerun_holds_the_lock_until_its_phases_are_pushed(
+    tmp_path, monkeypatch, fresh_flight_state
+):
+    """No other decode of the game runs, or saves, between this re-run's decode
+    and its save and push (a pipeline run that saved after it would overwrite
+    the person's correction)."""
+    group, combined = _make_group(tmp_path)
+    decodes = _Decodes(monkeypatch)
+    decodes.go.set()
+    busy_at_save = []
+    real = pgs._persist_and_push
+
+    async def persist_and_push(*a):
+        busy_at_save.append(decode_lock.decode_busy(group))
+        return await real(*a)
+
+    monkeypatch.setattr(pgs, "_persist_and_push", persist_and_push)
+    assert await _ntfy_end(group, combined, tmp_path) == pgs.RERUN
+    assert busy_at_save == [True]
+    assert not decode_lock.decode_busy(group)
+
+
+@pytest.mark.asyncio
+async def test_ended_early_after_already_started_keeps_both_flags(
+    tmp_path, monkeypatch, fresh_flight_state
+):
+    from video_grouper.models import DirectoryState
+
+    group, combined = _make_group(tmp_path)
+    decodes = _Decodes(monkeypatch)
+    decodes.go.set()
+    assert await _ntfy_start(group, combined, tmp_path) == pgs.RERUN
+    assert await _ntfy_end(group, combined, tmp_path) == pgs.RERUN
+    assert decodes.calls[1]["truncated_start"] is True
+    assert decodes.calls[1]["truncated_end"] is True
+    stored = DirectoryState(group, str(tmp_path)).get_game_phases()
+    assert stored.get("truncated_start") is True
+
+
+class _Ntfy:
+    def __init__(self):
+        self.sent: list[str] = []
+
+    async def send_notification(self, message, title, tags=None, priority=None):
+        self.sent.append(title)
+        return True
+
+
+@pytest.mark.asyncio
+async def test_a_queued_rerun_that_gives_up_is_alerted(
+    tmp_path, monkeypatch, fresh_flight_state
+):
+    """The answer already said the phases would be re-run: giving up on the
+    wait is sent to the camera manager, not only logged."""
+    group, combined = _make_group(tmp_path)
+    _Decodes(monkeypatch)
+    monkeypatch.setattr(decode_lock, "WAIT_LIMIT_SECONDS", 0)
+    assert decode_lock.try_hold(group)  # a decode that does not end
+    ntfy = _Ntfy()
+    answer = await pgs.resolve_truncated_end(
+        group, combined, _cfg(), str(tmp_path), ntfy_service=ntfy
+    )
+    assert answer == pgs.QUEUED
+    while pgs._WAITING:
+        await asyncio.gather(*list(pgs._WAITING), return_exceptions=True)
+        await asyncio.sleep(0)
+    assert ntfy.sent == ["Phases not re-run"]
+
+
+@pytest.mark.asyncio
+async def test_a_game_start_fallback_is_alerted_even_if_its_record_fails(
+    tmp_path, monkeypatch, fresh_flight_state
+):
+    from video_grouper.inference import execution_report
+    from video_grouper.pipeline.steps import gpu_fallback
+
+    monkeypatch.setattr(gpu_fallback, "_alerted", set())
+    monkeypatch.setattr(execution_report, "_write", lambda *_a: False)
+    group, combined = _make_group(tmp_path)
+    decodes = _Decodes(monkeypatch)
+    decodes.status = {
+        "gpu_fallback": True,
+        "cause": "not_started",
+        "requested_gpu": ["DmlExecutionProvider"],
+        "providers": ["CPUExecutionProvider"],
+        "warning": "phase detect: the GPU provider could not start",
+    }
+    decodes.go.set()
+    ntfy = _Ntfy()
+    assert (
+        await pgs.resolve_truncated_end(
+            group, combined, _cfg(), str(tmp_path), ntfy_service=ntfy
+        )
+        == pgs.RERUN
+    )
+    for _ in range(5):  # the alert is scheduled from the decode thread
+        await asyncio.sleep(0)
+    assert ntfy.sent == ["Phase detection is running on the CPU"]

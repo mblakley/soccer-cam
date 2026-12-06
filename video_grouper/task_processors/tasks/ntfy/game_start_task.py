@@ -191,6 +191,7 @@ class GameStartTask(BaseNtfyTask):
                     self.combined_video_path,
                     self.config,
                     self.config.storage.path,
+                    ntfy_service=self.ntfy_service,
                 )
                 return NtfyTaskResult(
                     success=True,

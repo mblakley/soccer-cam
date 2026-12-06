@@ -361,3 +361,35 @@ async def test_phase_detect_gives_up_on_a_decode_that_never_ends(tmp_path, monke
     step = create_step("phase_detect", {})
     with pytest.raises(decode_lock.DecodeBusy, match="over"):
         await step.run(_manifest_with_polygon(tmp_path), _ctx(tmp_path))
+
+
+@pytest.mark.asyncio
+async def test_phase_detect_holds_the_lock_until_its_phases_are_pushed(
+    tmp_path, monkeypatch
+):
+    """No other decode of the game runs, or saves, between this step's decode
+    and its save and push (a truncation saved in between would be overwritten
+    by this run's older phases)."""
+    from video_grouper.inference import decode_lock
+
+    monkeypatch.setattr(decode_lock, "_HELD", {})
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.phase_detect.detect_phases",
+        lambda *_a, **_k: {"ok": True, "times": {"kickoff": 1.0}, "reasons": []},
+    )
+    busy_at_push = []
+
+    class Recordings:
+        async def phases(self, group_dir, _payload):
+            busy_at_push.append(decode_lock.decode_busy(group_dir))
+
+    ctx = StepContext(
+        group_dir=tmp_path,
+        team_name=None,
+        storage_path=tmp_path,
+        recordings=Recordings(),
+    )
+    step = create_step("phase_detect", {"model_path": str(tmp_path / "person.onnx")})
+    assert await step.run(_manifest_with_polygon(tmp_path), ctx) is True
+    assert busy_at_push == [True]
+    assert not decode_lock.decode_busy(str(tmp_path))

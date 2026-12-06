@@ -339,7 +339,13 @@ class TTTPoller(PollingProcessor):
                     # Claimed by this install but not applied (it stopped, or
                     # the game's detector was busy): apply it again. It is not
                     # a pipeline run, so the recording's own status says
-                    # nothing about it and must not complete it.
+                    # nothing about it and must not complete it. A cancel is
+                    # also passed on at once: a re-run already in progress
+                    # stops before it saves.
+                    if item.payload.get("cancel_requested"):
+                        note_cancel = getattr(processor, "note_cancel", None)
+                        if note_cancel is not None:
+                            note_cancel(item.id)
                     await processor.add_work(
                         _TASKS[item.kind](ttt_id=item.id, payload=item.payload)
                     )

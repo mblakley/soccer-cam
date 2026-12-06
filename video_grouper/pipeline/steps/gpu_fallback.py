@@ -11,9 +11,13 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING
 
 from video_grouper.inference import execution_report
-from video_grouper.pipeline.base import StepContext
+
+if TYPE_CHECKING:
+    from video_grouper.pipeline.base import StepContext
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +42,20 @@ async def report(
         return
     if record:
         execution_report.record(ctx.storage_path, status, recording, model)
-    if not status.get("gpu_fallback") or ctx.notify is None:
+    await alert(ctx.notify, model, status, recording)
+
+
+# An alert to the camera manager: (title, message) -> whether it was sent.
+Notify = Callable[[str, str], Awaitable[bool]]
+
+
+async def alert(
+    notify: Notify | None, model: str, status: dict | None, recording: str
+) -> None:
+    """When ``status`` is a fallback, alert once per cause per process (sent
+    again later if this send failed). Best-effort: never raises. Also used by
+    game-start detection, which runs outside the pipeline steps."""
+    if status is None or not status.get("gpu_fallback") or notify is None:
         return
     key = (
         model,
@@ -53,12 +70,12 @@ async def report(
     sent = False
     try:
         sent = bool(
-            await ctx.notify(
+            await notify(
                 f"{label[:1].upper()}{label[1:]} is running on the CPU",
                 f"{recording}: {status.get('warning', '')} The dashboard shows the details.",
             )
         )
-    except Exception as e:  # noqa: BLE001 - an alert must not fail the step
+    except Exception as e:  # noqa: BLE001 - an alert must not fail the caller
         logger.warning("%s: could not send the CPU fallback alert: %s", label, e)
     if not sent:
         with _alerted_lock:
