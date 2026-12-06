@@ -4,6 +4,75 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-PROV-4: did arm A or B train on a negative a model placed? (2026-12-06)
+
+**Rule (DECISIONS 2026-12-05):** no model is trained on another model's outputs; a fast model is
+trained on human labels only (hints from a model are allowed only when a person confirms them).
+
+**Why.** The Review gate (round 5) found that `build_human_crops` made every non-`ball` verdict a
+negative crop. That included `none` (only decoys marked, the game ball unjudged) and `obscured`
+(the ball hidden but present at the point). With no point from the person, the crop was centred
+on the manifest's AutoCam hint, so a model's output chose a CLEAN training target. Did any such
+negative reach the two pre-ruling arms?
+
+**Method.** Read the code that made each arm's negatives, then checked the data read-only on the
+server against it:
+- arm A: `cleanlab/crops_link/index_v1.json`, the version its checkpoint records;
+- B: `cleanlab/tiles_link` train and valid COCO files, with the jpg count on disk.
+
+**How each arm's negatives are made.**
+- Hint-centred negatives come only from `build_human_crops`, and only as `human_*` items.
+- A (`heatmap_dataset.py:377-390`): `neg{k}` crops at a random in-field position, emitted only on
+  a frame where a person's ball positive was emitted, at least 0.6 crop from that point.
+- B (`detr_arms.py:364-374`): one empty tile per positive frame at a random position in the
+  field band, at least 40 px clear of the person's ball.
+- The linker (`clean_label_proposals.apply_verdicts`, `:1738-1739`): `none`, `obscured`,
+  out-of-play and decoy-only verdicts remove a frame's label. None becomes a target.
+
+**Result.**
+
+| Arm | Items | Model-placed negatives |
+|---|---|---|
+| A, `crops_link` v1 | 2,817 `pos` + 1,945 `neg0`; **0 `human_*`**. All 1,945 negatives on a frame with a positive in the same game | **0** |
+| B, `tiles_link` train | 5,170 images = 2,585 annotated + 2,585 empty; every empty tile on a frame with an annotated tile | **0** |
+| B, `tiles_link` valid | 832 = 416 + 416, all Cleveland Force; same | **0** |
+
+A's negatives by game (train unless noted):
+
+| Game | Negatives |
+|---|---|
+| Lakefront 06.07 | 380 |
+| Chili Vortex 05.27 | 361 |
+| Pittsford 05.07 | 342 |
+| Cleveland Force (val) | 276 |
+| Fairport 05.30 | 131 |
+| BU15 | 118 |
+| Pittsford 06.01 | 62 |
+| Cuyahoga, Upper 90 | 47 each |
+| W NY Flash | 44 |
+| Fairport 05.28 | 43 |
+| Lakefront 06.10 | 40 |
+| Irondequoit, Hilton | 20 each |
+| Chili 2024 | 7 |
+| RNYFC | 4 |
+| NY Rush | 3 |
+
+**Verdict.** Neither A's nor B's training used a negative a model placed. Every negative in both
+is a random background location on a frame a person labelled with a ball, kept clear of that
+ball. The A and B verdicts (EXP-PROV-1, EXP-PROV-3) stand.
+
+**Fix (same day).**
+- `build_human_crops` never reads a hint.
+- A negative is made only from `not_visible`: no game ball visible in the frame. It is centred
+  on the person's point if given, otherwise on a random point inside the field polygon.
+- `none`, `obscured`, `out_of_play` and a `ball` with no point are skipped and counted in the
+  round's record (`verdicts_skipped_per_action`). `out_of_play` is skipped too: during a
+  stoppage the ball can lie on the field, so the verdict does not assert an empty crop.
+- **Stores affected:** any store holding `human_*` items built before this fix, e.g. hn4's
+  `crops_reolink`, which is already not clean (DECISIONS 2026-12-05 (b)).
+
+---
+
 ## EXP-PROV-3: the reference tool's rows inside the canonical ball_labels.jsonl (2026-12-06, overnight)
 
 **Rule (DECISIONS 2026-12-05):** no model is trained on another model's outputs; a fast model is
