@@ -1652,6 +1652,20 @@ These rules are stricter, not looser.
   by the chain or bound now. A half with no clip or no camera path is refused, never skipped.
   Any refusal is exit 3; other halves that pass are still bound.
 
+**Amendment 6, third correction (2026-12-06 ~09:45, before any resample has run; review round 7).**
+Stricter again.
+- **Every gate game.** Each of the three gate games must have h1 and h2 for the model, whether
+  or not a chain dir exists. A game the model never ran on is refused, not skipped.
+- **Existing records are checked.** A half that already has chain_inputs.json must still match
+  its inputs and outputs, or it is refused.
+- **No change during the resample.** After the re-detection, every input and output is hashed
+  again; any difference from the snapshot-checked digest refuses the half. The binding records
+  the snapshot-checked digests, never a second read.
+- **The detector is read once.** The resample builds its session from the ONNX bytes whose digest
+  was checked against the snapshots, as the gate's chains now do (training/gate/pinned_chain.py).
+- **Every row is finite.** Every detection row of the half, not only the 50 resampled, must be
+  finite numbers.
+
 **Result:** pending (the GPU part runs at the Spencerport-to-Niagara boundary of B's gate chains,
 about 02:00-04:00 on 12-06).
 

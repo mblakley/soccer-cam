@@ -168,13 +168,15 @@ def require_published_run(
 
 
 @contextmanager
-def checked_weights(weights) -> Iterator[tuple[str, str]]:
+def checked_weights(weights, *, keep_bytes: bool = False) -> Iterator[tuple]:
     """Published weights for a library that opens a path itself: ``(private absolute path,
     digest)``. The bytes are read once, checked by :func:`require_published_run`, and written
     to a directory only this process uses (beside the run, never inside it), removed on exit.
     Every read the library makes, at construction or later in ``train()``, is of those checked
     bytes. A bare file name is refused: RF-DETR resolves one under its cache (``RF_HOME``), not
-    the file the check would read."""
+    the file the check would read. ``keep_bytes`` (a single file only) yields ``(path, digest,
+    bytes)``: the checked bytes themselves, to compare the library's loaded model with them
+    (clean_label_proposals.check_loaded_state), never a second read of a path."""
     raw = os.fspath(weights)
     if not os.path.dirname(raw):
         raise SystemExit(
@@ -184,6 +186,8 @@ def checked_weights(weights) -> Iterator[tuple[str, str]]:
     src = Path(raw).resolve()
     if src.is_file():
         blobs = {src: src.read_bytes()}
+    elif keep_bytes:
+        raise SystemExit(f"{weights}: keep_bytes needs a single checkpoint file")
     elif src.is_dir():
         blobs = {f: f.read_bytes() for f in sorted(src.rglob("*")) if f.is_file()}
     else:
@@ -212,8 +216,9 @@ def checked_weights(weights) -> Iterator[tuple[str, str]]:
             out = dst if f == src else dst / f.relative_to(src)
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_bytes(b)
+        kept = blobs[src] if keep_bytes else None
         del blobs
-        yield str(dst), digest
+        yield (str(dst), digest, kept) if keep_bytes else (str(dst), digest)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

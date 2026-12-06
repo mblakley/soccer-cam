@@ -11,6 +11,11 @@ import pytest
 
 from training.cli import clean_label_proposals as clp
 from training.cli import detr_arms as da
+
+# imported before any test patches clean_label_proposals.in_play_ranges: render_gate binds that
+# name when first imported (tile_policy_sim imports it lazily), so a first import inside such a
+# test kept the fake for every later test in the process
+from training.cli import render_gate as _render_gate  # noqa: F401
 from training.cli import tile_policy_sim as tps
 from training.data_prep import reference_label_dataset as dd
 
@@ -544,7 +549,7 @@ def _fake_rfdetr(monkeypatch):
             return []
 
     # the load check reads the checkpoint with torch; it has its own test
-    monkeypatch.setattr(clp, "check_loaded_state", lambda model, weights: None)
+    monkeypatch.setattr(clp, "check_loaded_state", lambda model, checked, weights: None)
     mod = types.ModuleType("rfdetr")
     mod.RFDETRSmall = RFDETRSmall
     assets = types.ModuleType("rfdetr.assets")
@@ -1083,14 +1088,18 @@ def test_loaded_state_must_be_the_checkpoints(tmp_path):
     w = tmp_path / "ck.pth"
     torch.save({"model": net.state_dict()}, w)
     wrapper = type("W", (), {"model": type("C", (), {"model": net})()})()
-    clp.check_loaded_state(wrapper, str(w))  # found under wrapper.model.model
+    checked = w.read_bytes()
+    clp.check_loaded_state(wrapper, checked, str(w))  # found under wrapper.model.model
+    # round-7 review (6): compared with the checked bytes in memory, never the path again
+    torch.save({"model": {"weight": net.weight.detach().clone()}}, w)
+    clp.check_loaded_state(wrapper, checked, str(w))
     torch.save({"model": {"weight": net.weight.detach().clone()}}, w)  # no bias
     with pytest.raises(SystemExit, match="loaded only partly"):
-        clp.check_loaded_state(wrapper, str(w))
+        clp.check_loaded_state(wrapper, w.read_bytes(), str(w))
     other = {k: v.detach().clone() + 1 for k, v in net.state_dict().items()}
     torch.save({"model": other}, w)  # a parameter left at another value
     with pytest.raises(SystemExit, match="2 tensors differ"):
-        clp.check_loaded_state(wrapper, str(w))
+        clp.check_loaded_state(wrapper, w.read_bytes(), str(w))
 
 
 def _frames(monkeypatch, shape):
@@ -1362,7 +1371,12 @@ def test_rfdetr_loads_exactly_the_checked_bytes(tmp_path, monkeypatch):
         clp.RFDETRLabeler(0.05, str(w), "Small")
     w.write_bytes(b"weights")
     swap[0] = False
+    compared = []
+    monkeypatch.setattr(
+        clp, "check_loaded_state", lambda m, checked, wt: compared.append(checked)
+    )
     clp.RFDETRLabeler(0.05, str(w), "Small")
+    assert compared == [b"weights"]  # the load is checked against the bytes checked
     path, got = seen[-1]
     assert got == b"weights" and Path(path).is_absolute() and Path(path) != w
     assert not Path(path).exists()  # the private copy is gone after the load

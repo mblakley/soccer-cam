@@ -188,15 +188,22 @@ def _state_module(obj, depth: int = 4):
     return None
 
 
-def check_loaded_state(model, weights: str) -> None:
+def check_loaded_state(model, checked: bytes, weights: str) -> None:
     """Refuse unless the loaded network's state is exactly the checkpoint's ``model`` state:
-    the same keys, and every tensor equal (a parameter left at random init fails)."""
+    the same keys, and every tensor equal (a parameter left at random init fails).
+
+    ``checked`` is the checkpoint's bytes as checked against its publication, held in memory
+    (detr_arms.checked_weights): the library loaded from a private copy of them, which a
+    process of the same account could still have replaced before the load (round-7 review
+    (6)), so the comparison is with those bytes, never a second read of a path."""
+    import io  # noqa: PLC0415
+
     import torch  # noqa: PLC0415
 
     net = _state_module(model)
     if net is None:
         raise SystemExit(f"{weights}: no torch module found to check the load against")
-    ck = torch.load(weights, map_location="cpu", weights_only=False)
+    ck = torch.load(io.BytesIO(checked), map_location="cpu", weights_only=False)
     want = ck.get("model") if isinstance(ck, dict) else None
     if not isinstance(want, dict):
         raise SystemExit(f"{weights}: no 'model' state in the checkpoint")
@@ -248,13 +255,16 @@ class RFDETRLabeler:
         kw = {"device": device} if device else {}
         # the library opens a path itself: it gets a private copy of the checked bytes
         stack = ExitStack()
-        path, sha = (
-            stack.enter_context(checked_weights(weights)) if weights else (None, None)
+        path, sha, checked = (
+            stack.enter_context(checked_weights(weights, keep_bytes=True))
+            if weights
+            else (None, None, None)
         )
         try:
-            self._load(cls, kw, weights, path, floor, device)
+            self._load(cls, kw, weights, path, floor, device, checked)
         finally:
             stack.close()
+            del checked
         self.provenance = library_weights_record(
             weights,
             sha,
@@ -268,7 +278,7 @@ class RFDETRLabeler:
             or _dist_version("rfdetr"),
         )
 
-    def _load(self, cls, kw, weights, path, floor, device) -> None:
+    def _load(self, cls, kw, weights, path, floor, device, checked) -> None:
         from rfdetr.assets.coco_classes import COCO_CLASSES  # noqa: PLC0415
 
         # rfdetr reports a checkpoint that loaded only partly (parameters left at random
@@ -302,7 +312,7 @@ class RFDETRLabeler:
         if weights:
             # independent of logging: the loaded network must hold exactly the checkpoint's
             # tensors (every key, every value), before the model moves to its device
-            check_loaded_state(self.model, path)
+            check_loaded_state(self.model, checked, str(weights))
         self.floor = floor
         # rfdetr keeps the model on the CPU until the first predict() and moves it there: one
         # throwaway prediction on a blank image puts it in place now, so the device checked
