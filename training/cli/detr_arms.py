@@ -416,6 +416,10 @@ def cmd_train_yolox(a) -> None:
         "input": a.input,
         "args": vars(a),
     }
+    if meta["coco_init_sha256"] != a.expect_init_sha:
+        raise SystemExit(
+            f"{a.coco_init}: not the pinned COCO weights (sha256 mismatch)"
+        )
     if a.expect_train_sha and not meta["train_ann_sha256"].startswith(
         a.expect_train_sha
     ):
@@ -693,6 +697,11 @@ def main() -> None:
     y.add_argument("--tiles", required=True)
     y.add_argument("--out", required=True)
     y.add_argument("--coco-init", required=True, help="official COCO yolox_tiny.pth")
+    y.add_argument(
+        "--expect-init-sha",
+        default="9de513de589ac98bb92d3bca53b5af7b9acfa9b0bacb831f7999d0f7afaee8f0",
+        help="sha256 of the official COCO yolox_tiny.pth (YOLOX release 0.1.1rc0)",
+    )
     y.add_argument("--input", type=int, default=640)
     y.add_argument("--epochs", type=int, default=40)
     y.add_argument("--max-minutes", type=float, default=240.0)

@@ -401,7 +401,7 @@ ball stays in the rendered frame?
 
 **Where and how much.**
 - Everything runs on the GPU server (`DESKTOP-5L867J8`, GTX 1060 6 GB), in
-  `G:\pipeline_work	est\yoloxenv`, and only after B's gate verdict frees the GPU (about
+  `G:\pipeline_work\test\yolox\venv`, and only after B's gate verdict frees the GPU (about
   12:30 on 12-08). Nothing enters the gate queue before that, and nothing runs before the review's
   GO.
 - GPU-hours, all estimates measured in the run:
