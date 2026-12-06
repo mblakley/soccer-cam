@@ -3238,6 +3238,17 @@ def test_publication_loads_each_checkpoint_into_its_model(tmp_path, monkeypatch)
     assert seen == [str(tmp_path / "best")]
     # round 11 (Codex r10 #6): the image processor the labeler loads is loaded too
     assert procs == [str(tmp_path / "best")]
+    # round 12 (Codex r11 #7): from_pretrained loads one weights file; a second one beside it
+    # (never loaded) is refused, not credited
+    two = {**dck, "best/pytorch_model.bin": "other"}
+    with pytest.raises(ValueError, match="must hold exactly that one"):
+        da.require_product_loads(NS(cmd="train-dfine"), tmp_path, two)
+    with pytest.raises(ValueError, match="must hold exactly that one"):
+        da.require_product_loads(
+            NS(cmd="train-dfine"),
+            tmp_path,
+            {"best/config.json": "z", "best/x.pth": "w"},
+        )
     with pytest.raises(ValueError, match="malformed preprocessor"):
         da.require_product_loads(
             NS(cmd="train-dfine"), tmp_path, {"badproc/config.json": "z"}
@@ -3246,6 +3257,11 @@ def test_publication_loads_each_checkpoint_into_its_model(tmp_path, monkeypatch)
         da.require_product_loads(NS(cmd="train-dfine"), tmp_path, {"best.pth": "x"})
     # a weights file outside the save_pretrained directory: loaded by nothing, refused
     with pytest.raises(ValueError, match="weights no consumer"):
+        da.require_product_loads(
+            NS(cmd="train-dfine"), tmp_path, {**cks, "best/model.safetensors": "m"}
+        )
+    # a save_pretrained directory with no weights file loads nothing: refused
+    with pytest.raises(ValueError, match="must hold exactly that one"):
         da.require_product_loads(NS(cmd="train-dfine"), tmp_path, cks)
     # round 11: a YOLOX .pt is loaded like a .pth; a .safetensors no YOLOX consumer reads
     calls.clear()

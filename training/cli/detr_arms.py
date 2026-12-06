@@ -146,7 +146,19 @@ def require_product_loads(a, run: Path, cks) -> None:
             if bad:
                 raise ValueError(f"{d}: D-FINE loads only partly: {bad}")
             AutoImageProcessor.from_pretrained(str(d))
-            checked.update(f for f in weights if f.parent == d)
+            # from_pretrained loads ONE weights file per directory: only that file is
+            # credited, and a second weights file beside it (never loaded) is refused
+            ws = sorted(f for f in weights if f.parent == d)
+            if [f.name for f in ws] not in (
+                ["model.safetensors"],
+                ["pytorch_model.bin"],
+            ):
+                raise ValueError(
+                    f"{d}: holds weights {[f.name for f in ws]}; from_pretrained loads one "
+                    "file (model.safetensors, else pytorch_model.bin), so the directory must "
+                    "hold exactly that one"
+                )
+            checked.add(ws[0])
     else:
         raise ValueError(f"{a.cmd}: no product loader to validate its checkpoints")
     # every weights file the publication certifies was loaded by its consumer's loader
