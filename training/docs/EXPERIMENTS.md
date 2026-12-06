@@ -31,6 +31,10 @@ to get the set row's `source`:
 | ISO `ts`, set no longer exists | 24 | 21 are on the exclusion list. The other 3 (Spencerport 05.31, set `__disagree`, gone) are **traceable**: each has an identical twin row (seg/f, point, verdict time to the microsecond) under a surviving set, and that set's `labels.json` holds the verdict as `source: "human"`: `spc_lastwindows_spans` (not_visible 07-09T12:53:23.557, ball 07-09T12:34:37.815) and `spc_true_agree_spans` (ball 07-06T20:35:41.229). Not listed: a listed verdict time would also drop the surviving twins. |
 | **`src: "autocam"`, `ts: null`** | **549** | The reference tool's positions, saved by the labeller from its hints and honestly marked. Cleveland 104 (`__seg12` 91, `__seg4` 13), Pittsford 05.07 179 (`__seg14` 28, `__seg4` 151), Chili 170 (`heat_0527_b/c/d/segA`), Spencerport 82 (`__seg3`, held out), Fairport 06.06 2, Lakefront 06.07 12. They sit among people's June–July rows, before the recipes ran. |
 
+The census also met 12 rows with no `src` and no `ts`: line 0 of each of the 12 files, the
+`{"_meta": {"schema": "ball_labels/1", ...}}` header. Nothing a person or a model made;
+`load_human_labels` skips `_meta` rows before any check.
+
 **Where the 549 reached.** `load_human_labels` dropped them only when a caller passed
 `src="human"`; a caller that left `src` out read them as a person's labels.
 
