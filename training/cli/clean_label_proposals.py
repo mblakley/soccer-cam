@@ -625,9 +625,7 @@ def cmd_propose(a) -> None:
             # an older dump with no producer record (e.g. a gate item started before records
             # existed): resumable, but never certified as produced by this run
             meta |= {"legacy_resumed": True, "producer": None}
-        elif _resume_key(old) != _resume_key(
-            meta | {"legacy_resumed": old.get("legacy_resumed", False)}
-        ):
+        elif not resume_matches(old, meta):
             raise SystemExit(
                 f"{out} was written by another producer or other arguments"
             )
@@ -719,6 +717,16 @@ def cmd_propose(a) -> None:
 def _resume_key(m: dict) -> dict:
     """The fields a resumed dump's producer record must match."""
     return {k: v for k, v in m.items() if k not in ("complete", "jsonl_sha256")}
+
+
+def resume_matches(old: dict, meta: dict) -> bool:
+    """Whether a dump whose producer record is ``old`` may be resumed by a run whose record
+    is ``meta``. ``legacy_resumed`` absent means False on both sides: a fresh run's record does
+    not carry it, so comparing it on one side only refused every normal resume."""
+    flag = bool(old.get("legacy_resumed", False))
+    return _resume_key({"legacy_resumed": False} | old) == _resume_key(
+        {"legacy_resumed": False} | meta | {"legacy_resumed": flag}
+    )
 
 
 def _resume_whole_frames(out: Path) -> set[int]:
