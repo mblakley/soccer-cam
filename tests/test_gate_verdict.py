@@ -714,3 +714,55 @@ def test_gate_scripts_run_the_code_of_their_own_checkout():
         src = (root / "training" / "gate" / f"{name}.py").read_text(encoding="utf-8")
         assert "REPO = Path(__file__).resolve().parents[2]" in src, name
         assert 'REPO = GATE / "repo"' not in src, name
+
+
+def test_a_detector_onnx_is_used_only_as_its_pinned_bytes(tmp_path):
+    """Round-6 review (1b): 052 used an existing A.onnx because it existed, or exported the
+    mutable best.pt with no digest; B/C/hn4 were also taken by existence. Now a pinned ONNX must
+    be its pinned bytes, and A.onnx is exported only from A's pinned checkpoint bytes and bound
+    to them by models/A.export.json; anything else is exit 3, never used or overwritten."""
+    import hashlib
+
+    g = _gate_run_defs(tmp_path)
+    models = g["MODELS"]
+    models.mkdir(parents=True, exist_ok=True)
+    g["ONNX_SHA256"] = {"B": hashlib.sha256(b"B bytes").hexdigest()}
+    (models / "B.onnx").write_bytes(b"B bytes")
+    assert g["export"]("B") == str(models / "B.onnx")
+    assert g["ONNX_PIN"][str(models / "B.onnx")] == g["ONNX_SHA256"]["B"]
+    (models / "B.onnx").write_bytes(b"another B")
+    with pytest.raises(SystemExit) as e:
+        g["export"]("B")
+    assert e.value.code == 3
+    assert g["CKPT_SHA256"]["A"].startswith("9fdedd30")  # selB_run's pin for A
+    # A.onnx already there with no record binding it to the pinned checkpoint: refused
+    (models / "A.onnx").write_bytes(b"an A from somewhere")
+    with pytest.raises(SystemExit) as e:
+        g["export"]("A")
+    assert e.value.code == 3
+    assert (models / "A.onnx").read_bytes() == b"an A from somewhere"  # not overwritten
+    (models / "A.onnx").unlink()
+    calls = []
+
+    def fake_run(args, name, py=None):
+        calls.append(args)
+        (models / "A.onnx.tmp").write_bytes(b"exported A")
+
+    g["run"] = fake_run
+    out = g["export"]("A")
+    assert calls[0][calls[0].index("--expect-ckpt-sha") + 1] == g["CKPT_SHA256"]["A"]
+    rec = json.loads((models / "A.export.json").read_text())
+    assert rec["checkpoint_sha256"] == g["CKPT_SHA256"]["A"]
+    assert rec["onnx_sha256"] == hashlib.sha256(b"exported A").hexdigest()
+    assert g["ONNX_PIN"][out] == rec["onnx_sha256"]
+    assert (
+        g["export"]("A") == out and len(calls) == 1
+    )  # reused while it matches its record
+    (models / "A.onnx").write_bytes(b"swapped after the export")
+    with pytest.raises(SystemExit) as e:
+        g["export"]("A")
+    assert e.value.code == 3
+    src = (Path(__file__).parents[1] / "training" / "gate" / "gate_run.py").read_text(
+        encoding="utf-8"
+    )
+    assert 'run_model("B", export("B"), V7)' in src  # B no longer taken by existence

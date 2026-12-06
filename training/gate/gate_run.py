@@ -36,6 +36,17 @@ SEL_A = str(GATE / "selA" / "selector_humanonly_A.npz")
 CKPT = {
     "A": r"G:\pipeline_work\test\cleanlab\arms\A_heatmap\best.pt",
 }
+# A's checkpoint digest (selB_run.A_CKPT_SHA256): A.onnx is exported only from these bytes
+CKPT_SHA256 = {
+    "A": "9fdedd300f09499dbc0ec2001fa93159591012782376871b4eef41008242b307",
+}
+# The detectors used as they are, pinned by digest (measured 2026-12-06 on the server): a chain
+# hashes exactly these bytes or aborts (round-6 review: an ONNX was accepted by existence)
+ONNX_SHA256 = {
+    "B": "0207b0c170c69efb44c5a5179f52cf92db1bb3f7cc86777b816c4f0dadf8ce30",
+    "C": "f9e124f863d63a05c1051a379c6ab1e788de7b922875eb580481fed32166c8fd",
+    "hn4": "027a9c0857804f159d63bae9034efaf1b2e091a1438015aa6b33484939852d44",
+}
 GAMES = [  # Spencerport first: its labels can be finished first
     (
         "heat__2026.05.31_vs_Spencerport_gold_2_away",
@@ -139,24 +150,70 @@ def n_labels(gid):
 
 
 def export(name):
+    """The detector ONNX for ``name``. A pinned model (ONNX_SHA256) must be exactly its pinned
+    bytes. An exported one (CKPT) is made only from its pinned checkpoint bytes
+    (--expect-ckpt-sha), and models/<name>.export.json binds the ONNX's digest to that
+    checkpoint; an existing ONNX without that record, or whose bytes differ from it, is refused
+    (exit 3), never used or overwritten. The digest is kept in ONNX_PIN: every chain detecting
+    with this file must hash exactly it."""
     onnx = MODELS / f"{name}.onnx"
-    if not onnx.exists() and name not in CKPT:
+    rec_p = MODELS / f"{name}.export.json"
+    if name in ONNX_SHA256:
+        want = ONNX_SHA256[name]
+        got = gv.sha256_file(onnx) if onnx.exists() else None
+        if got != want:
+            log(f"PRECONDITION FAILED: {onnx} is {got}, not the pinned {want[:12]}")
+            sys.exit(3)
+        ONNX_PIN[str(onnx)] = want
+        return str(onnx)
+    if name not in CKPT:
         log(
-            f"PRECONDITION FAILED: {onnx} missing and no checkpoint is configured to export it"
+            f"PRECONDITION FAILED: {name} has no pinned ONNX and no checkpoint to export"
         )
         sys.exit(3)
+    ck_pin = CKPT_SHA256[name]
     if not onnx.exists():
+        if rec_p.exists():
+            log(f"PRECONDITION FAILED: {rec_p} exists but {onnx} does not; refusing")
+            sys.exit(3)
+        tmp = MODELS / f"{name}.onnx.tmp"
         run(
             [
                 "training.cli.export_ball_detector",
                 "--ckpt",
                 CKPT[name],
+                "--expect-ckpt-sha",
+                ck_pin,
                 "--out",
-                str(onnx),
+                str(tmp),
             ],
             f"export_{name}",
             py=PY_EXPORT,
         )
+        made = gv.sha256_file(tmp)
+        rec_tmp = rec_p.with_name(rec_p.name + ".tmp")
+        rec_tmp.write_text(
+            json.dumps(
+                {"model": name, "checkpoint_sha256": ck_pin, "onnx_sha256": made},
+                indent=1,
+            ),
+            encoding="utf-8",
+        )
+        os.replace(rec_tmp, rec_p)
+        os.replace(tmp, onnx)
+    rec = json.loads(rec_p.read_text(encoding="utf-8")) if rec_p.exists() else None
+    got = gv.sha256_file(onnx)
+    if (
+        rec is None
+        or rec.get("checkpoint_sha256") != ck_pin
+        or rec.get("onnx_sha256") != got
+    ):
+        log(
+            f"PRECONDITION FAILED: {onnx} ({got[:12]}) is not bound by {rec_p.name} to "
+            f"{name}'s pinned checkpoint {ck_pin[:12]} (record: {rec}); refusing"
+        )
+        sys.exit(3)
+    ONNX_PIN[str(onnx)] = got
     return str(onnx)
 
 
@@ -206,6 +263,8 @@ def chain_inputs(
 # must then hash exactly these files (a file replaced between the item's verify and the chain
 # is refused, not silently used)
 EXPECT: dict[str, str] = {}
+# onnx path -> the digest export() established for it: a chain detecting with it must hash this
+ONNX_PIN: dict[str, str] = {}
 
 
 def verified_outputs(arm: str) -> dict:
@@ -314,6 +373,10 @@ def chain(model, onnx, selector, gid, gdir, start_from=None, score_map=None, zoo
             model, gid, gdir, clip, onnx, sel_in, start_from, map_in, zoom, sources
         )
         off = {k: (ins.get(k), v) for k, v in EXPECT.items() if ins.get(k) != v}
+        if start_from is None:  # this chain detects: with exactly the pinned detector
+            pin = ONNX_PIN.get(str(onnx))
+            if pin is None or ins["detector_onnx_sha256"] != pin:
+                off["detector_onnx_sha256"] = (ins["detector_onnx_sha256"], pin)
         if off:
             log(
                 f"ABORT {model} {clip.stem}: not the verified outputs ({off}); a published "
@@ -645,11 +708,7 @@ if len(sys.argv) > 2:
         sys.exit(1)
 log(f"START gate chains for {which} on {[g[0] for g in GAMES]}")
 if which == "B":
-    onnx_b = MODELS / "B.onnx"
-    if not onnx_b.exists():
-        log(f"ABORT {onnx_b} missing (export item)")
-        sys.exit(1)
-    run_model("B", str(onnx_b), V7)
+    run_model("B", export("B"), V7)
 elif which == "champion":
     onnx_hn4 = export("hn4")
     # Niagara and Chili only (Orchestrator 2026-12-05, information only; runs last)
@@ -658,11 +717,7 @@ elif which == "champion":
     )
 elif which == "C":
     # pre-declared fallback (STATUS 2026-12-05): queued only if B and B_selB both fail the gate
-    onnx_c = MODELS / "C.onnx"
-    if not onnx_c.exists():
-        log(f"PRECONDITION FAILED: {onnx_c} missing")
-        sys.exit(3)
-    run_model("C", str(onnx_c), V7)
+    run_model("C", export("C"), V7)
 elif which == "B_cal":
     # EXP-BALL-79: B's detections with scores mapped onto hn4's scale, selector v7
     smap = GATE / "B_cal" / "score_map.json"

@@ -33,6 +33,12 @@ def main() -> None:
     )
     ap.add_argument("--opset", type=int, default=17)
     ap.add_argument(
+        "--expect-ckpt-sha",
+        default=None,
+        help="the checkpoint's sha256: its bytes are read once, checked, and exported from "
+        "memory, so a file replaced after the caller hashed it is refused, never exported",
+    )
+    ap.add_argument(
         "--selector",
         default=None,
         help="selector .npz to embed in the model (selector_net_npz/1)",
@@ -59,7 +65,14 @@ def main() -> None:
     # (gray3geo is the exception by design: its 4th channel is EXTERNAL per-game
     # geometry, so the contract widens to 4 planes — the runtime detects this
     # from the graph's input shape and supplies the band geo map.)
-    model, meta = load_detector_checkpoint(args.ckpt, base=args.base)
+    if args.expect_ckpt_sha:
+        from training.cli.eval_detector import load_checked_checkpoint
+
+        model, meta = load_checked_checkpoint(
+            args.ckpt, args.expect_ckpt_sha, base=args.base
+        )
+    else:
+        model, meta = load_detector_checkpoint(args.ckpt, base=args.base)
     in_ch = EncodingPrelude.IN_CHANNELS[meta["encoding"]]
 
     class _WithSigmoid(torch.nn.Module):
