@@ -154,8 +154,8 @@ def _detect_field_polygon(
                 kp = _infer_keypoints(frame.to_ndarray(format="bgr24"), session)
             finally:
                 # ONNX Runtime moves a session whose GPU provider failed to the
-                # CPU and retries without raising: check after the first run.
-                if after_run is not None and not per_frame:
+                # CPU and retries without raising, on any run: check after each.
+                if after_run is not None:
                     after_run()
             per_frame.append(kp)
     finally:

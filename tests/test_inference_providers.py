@@ -208,7 +208,13 @@ def test_labeling_refuses_anything_but_cuda(monkeypatch, available, active, erro
         with pytest.raises(RuntimeError, match=error):
             label_job.open_labeling_session("m.onnx")
     else:
-        assert label_job.open_labeling_session("m.onnx") is session
+        opened = label_job.open_labeling_session("m.onnx")
+        session.run.return_value = ["heatmap"]
+        assert opened.run(None, {}) == ["heatmap"]
+        # ONNX Runtime moves it to the CPU during a later run: labeling stops.
+        session.get_providers.return_value = [CPU]
+        with pytest.raises(RuntimeError, match="moved the session from CUDA"):
+            opened.run(None, {})
     # Asked for the CPU: no CUDA needed.
     assert label_job.open_labeling_session("m.onnx", use_gpu=False) is session
 
@@ -286,6 +292,9 @@ def _switching_session(start, after, raise_on_run=False):
     state = {"providers": list(start), "runs": 0}
 
     class _Session:
+        def __init__(self):
+            self.after = list(after)
+
         def get_providers(self):
             return list(state["providers"])
 
@@ -294,7 +303,7 @@ def _switching_session(start, after, raise_on_run=False):
 
         def run(self, _outputs, _feeds):
             state["runs"] += 1
-            state["providers"] = list(after)
+            state["providers"] = list(self.after)
             if raise_on_run:
                 raise RuntimeError("provider failed")
             return [np.zeros((1, 0, 6), np.float32)]
@@ -324,26 +333,78 @@ def test_phase_session_reset_to_cpu_during_a_run_is_reported_and_dropped(
         phase_detector.ort, "get_available_providers", lambda: DIRECTML_BUILD
     )
     monkeypatch.setattr(phase_detector.ort, "InferenceSession", make)
-    for name in ("_SESS_CACHE", "_SESS_STATUS", "_SESS_PATH"):
-        monkeypatch.setattr(phase_detector, name, {})
+    monkeypatch.setattr(phase_detector, "_SESS_CACHE", {})
 
-    s = phase_detector.sess("person.onnx")
-    assert phase_detector.session_report("person.onnx")["gpu_fallback"] is False
+    run: dict = {}
     frame = np.zeros((64, 128, 3), np.uint8)
-    with caplog.at_level("WARNING"):
-        if raise_on_run:
-            with pytest.raises(RuntimeError):
+    with phase_detector.track_execution(run):
+        s = phase_detector.sess("person.onnx")
+        assert phase_detector.execution_of(run)["gpu_fallback"] is False
+        with caplog.at_level("WARNING"):
+            if raise_on_run:
+                with pytest.raises(RuntimeError):
+                    phase_detector.persons(frame, s)
+            else:
                 phase_detector.persons(frame, s)
-        else:
-            phase_detector.persons(frame, s)
-    report = phase_detector.session_report("person.onnx")
+    report = phase_detector.execution_of(run)
     assert report["gpu_fallback"] is True and report["providers"] == [CPU]
     assert "failed during inference" in report["warning"]
     assert "available" not in report
     assert any("recreated for the next recording" in r.message for r in caplog.records)
     # The next recording gets a fresh session, back on the GPU.
-    assert phase_detector.sess("person.onnx") is sessions[1]
-    assert phase_detector.session_report("person.onnx")["gpu_fallback"] is False
+    nxt: dict = {}
+    with phase_detector.track_execution(nxt):
+        assert phase_detector.sess("person.onnx") is sessions[1]
+    assert phase_detector.execution_of(nxt)["gpu_fallback"] is False
+
+
+def test_phase_status_is_per_recording_not_per_model(monkeypatch):
+    """Two recordings share the cached session (the phase step and game-start
+    detection). A reset during B's run after A has finished is B's, and A keeps
+    what its own runs saw; a reset on a later frame is caught too."""
+    import threading
+
+    import numpy as np
+
+    from video_grouper.inference import phase_detector
+
+    shared = _switching_session([DML, CPU], [DML, CPU])
+    monkeypatch.setattr(
+        phase_detector.ort, "get_available_providers", lambda: DIRECTML_BUILD
+    )
+    monkeypatch.setattr(phase_detector.ort, "InferenceSession", lambda *a, **k: shared)
+    monkeypatch.setattr(phase_detector, "_SESS_CACHE", {})
+    frame = np.zeros((64, 128, 3), np.uint8)
+    a_done, b_reset = threading.Event(), threading.Event()
+    a_run: dict = {}
+    b_run: dict = {}
+
+    def recording_a():
+        with phase_detector.track_execution(a_run):
+            s = phase_detector.sess("person.onnx")
+            phase_detector.persons(frame, s)
+            phase_detector.persons(frame, s)
+        a_done.set()
+
+    def recording_b():
+        with phase_detector.track_execution(b_run):
+            s = phase_detector.sess("person.onnx")
+            phase_detector.persons(frame, s)  # frame one on the GPU
+            a_done.wait(5)
+            shared.after = [CPU]  # ONNX Runtime resets it on frame two
+            phase_detector.persons(frame, s)
+        b_reset.set()
+
+    tb = threading.Thread(target=recording_b)
+    ta = threading.Thread(target=recording_a)
+    tb.start()
+    ta.start()
+    ta.join(5)
+    tb.join(5)
+    assert b_reset.is_set()
+    assert phase_detector.execution_of(a_run)["gpu_fallback"] is False
+    b = phase_detector.execution_of(b_run)
+    assert b["gpu_fallback"] is True and "failed during inference" in b["warning"]
 
 
 def test_session_status_at_creation_and_after_a_reset():
@@ -408,3 +469,46 @@ def test_a_cpu_only_runtime_is_a_fallback_only_where_a_gpu_was_possible(
         assert note is None
     else:
         assert expect in note
+
+
+def test_server_entry_points_never_sync_the_environment():
+    """A plain ``uv run`` syncs the default groups, which on Windows swap the GPU
+    server's CUDA ONNX Runtime for DirectML. Scheduled tasks and subprocesses that
+    start training code use ``uv run --no-sync`` or the current interpreter."""
+    import re
+
+    root = Path(__file__).resolve().parents[1]
+    offenders = []
+    for path in (root / "training").rglob("*.ps1"):
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if re.search(r'-Argument\s+"run\b', line) and "--no-sync" not in line:
+                offenders.append(f"{path.relative_to(root)}:{n}")
+    for path in (root / "training").rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        for m in re.finditer(r'\[\s*"uv"\s*,\s*"run"\s*,([^\]]*)\]', text):
+            if '"--no-sync"' not in m.group(1):
+                n = text[: m.start()].count("\n") + 1
+                offenders.append(f"{path.relative_to(root)}:{n}")
+    assert offenders == []
+
+
+def test_two_onnxruntime_builds_are_refused(monkeypatch):
+    """``pip install ".[cuda,directml]"`` puts two builds in one folder: refused
+    before any session is made."""
+    providers.check_one_onnxruntime_build(["onnxruntime-directml"])
+    with pytest.raises(RuntimeError, match="two ONNX Runtime builds"):
+        providers.check_one_onnxruntime_build(
+            ["onnxruntime-directml", "onnxruntime-gpu"]
+        )
+    monkeypatch.setattr(providers_mod, "_checked_builds", False)
+    monkeypatch.setattr(
+        providers_mod,
+        "installed_onnxruntime_builds",
+        lambda: ["onnxruntime-directml", "onnxruntime-gpu"],
+    )
+    with pytest.raises(RuntimeError, match="two ONNX Runtime builds"):
+        providers.session_providers(DIRECTML_BUILD)
+
+
+def test_this_environment_has_one_onnxruntime_build():
+    assert len(providers.installed_onnxruntime_builds()) == 1

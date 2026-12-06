@@ -543,3 +543,49 @@ async def test_licensed_field_model_honours_device_cpu(tmp_path, monkeypatch):
     step = create_step("field_detect", {"model_key": "field-v1", "device": "cpu"})
     assert await step.run(_manifest(tmp_path), _ctx(tmp_path)) is True
     assert seen["use_gpu"] is False
+
+
+def test_field_polygon_checks_the_providers_after_every_frame(monkeypatch):
+    """ONNX Runtime can move the session to the CPU on any run, not just the first:
+    the provider check follows every sampled frame."""
+    import sys
+    import types
+
+    import numpy as np
+
+    from video_grouper.pipeline.steps import field_detect
+
+    class _Frame:
+        def to_ndarray(self, format):
+            return np.zeros((4, 4, 3), dtype=np.uint8)
+
+    class _Container:
+        duration = None
+        streams = types.SimpleNamespace(
+            video=[types.SimpleNamespace(duration=100, time_base=1, thread_type="")]
+        )
+
+        def seek(self, *_a, **_k):
+            pass
+
+        def decode(self, _stream):
+            return iter([_Frame()])
+
+        def close(self):
+            pass
+
+    monkeypatch.setitem(
+        sys.modules,
+        "av",
+        types.SimpleNamespace(open=lambda _p: _Container(), time_base=1_000_000),
+    )
+    runs: list[str] = []
+    monkeypatch.setattr(
+        field_detect,
+        "_infer_keypoints",
+        lambda _img, _s: (runs.append("run"), (np.zeros((10, 2)), np.zeros(10)))[1],
+    )
+    field_detect._detect_field_polygon(
+        "v.mp4", object(), 0.5, 4, 5, after_run=lambda: runs.append("check")
+    )
+    assert runs == ["run", "check"] * 5

@@ -243,8 +243,7 @@ async def test_phase_detect_reports_a_cpu_reset_without_failing(tmp_path, monkey
     session.run.side_effect = run
     monkeypatch.setattr(phase_detector.ort, "get_available_providers", lambda: dml)
     monkeypatch.setattr(phase_detector.ort, "InferenceSession", lambda *a, **k: session)
-    for name in ("_SESS_CACHE", "_SESS_STATUS", "_SESS_PATH"):
-        monkeypatch.setattr(phase_detector, name, {})
+    monkeypatch.setattr(phase_detector, "_SESS_CACHE", {})
     monkeypatch.setattr(gpu_fallback, "_alerted", set())
 
     def fake_detect_phases(video_path, polygon, *, step=12.0, person_model=None):

@@ -20,12 +20,15 @@ sanity gate rejects implausible fits. The person model is resolved from an expli
 """
 
 import bisect
+import contextlib
+import contextvars
 import glob
 import json
 import logging
 import os
 import sys
 import threading
+import weakref
 
 import av
 import cv2
@@ -134,15 +137,45 @@ def resolve_person_model(explicit=None):
 log = logging.getLogger(__name__)
 
 _SESS_CACHE: dict = {}
-# Where each cached session runs (``providers.session_status``), by model path, kept
-# after a session is dropped so the step that used it can still report it.
-_SESS_STATUS: dict = {}
-_SESS_PATH: dict = {}  # id(session) -> model path, for the check after each run
+# Per session: the providers on offer when it was made and where it runs now
+# (``providers.session_status``). Weak, so a dropped session's entry goes with it.
+_SESS_INFO: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+# The caller's record of where its own runs went (``track_execution``). Each call
+# gets its own, so a recording never reports another recording's session state.
+_RUN: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
+    "phase_detect_run", default=None
+)
 _MODEL = "phase detect"
 # The cached session is shared by the pipeline's phase step and game-start detection,
 # which run in worker threads. DirectML allows one ``run`` at a time per session, so
 # creation and every inference on these sessions go through this lock.
 _SESS_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def track_execution(run: dict):
+    """Record into ``run`` where the person model ran for the calls made inside
+    (this thread or task, and threads started with ``asyncio.to_thread`` from it):
+    ``run["status"]`` is the ``providers.session_status`` after its last run."""
+    token = _RUN.set(run)
+    try:
+        yield run
+    finally:
+        _RUN.reset(token)
+
+
+def execution_of(run: dict) -> dict | None:
+    """The status ``track_execution`` recorded, for output metadata, or ``None``
+    when no person-model session was used."""
+    status = run.get("status")
+    return None if status is None else dict(status)
+
+
+def _note_run(session) -> None:
+    run = _RUN.get()
+    info = _SESS_INFO.get(session)
+    if run is not None and info is not None:
+        run["status"] = dict(info["status"])
 
 
 def sess(model_path):
@@ -154,48 +187,34 @@ def sess(model_path):
             s = ort.InferenceSession(model_path, providers=session_providers(available))
             log.info("phase detect: ONNX session using %s", s.get_providers())
             status = session_status(_MODEL, s, available)
-            status["available"] = list(available)
             if status["gpu_fallback"]:
                 log.warning("%s", status["warning"])
             _SESS_CACHE[model_path] = s
-            _SESS_STATUS[model_path] = status
-            _SESS_PATH[id(s)] = model_path
+            _SESS_INFO[s] = {"available": list(available), "status": status}
+        _note_run(s)
     return s
-
-
-def session_report(model_path) -> dict | None:
-    """Where the phase model at ``model_path`` last ran (``providers.session_status``),
-    or ``None`` when no session was made for it."""
-    with _SESS_LOCK:
-        status = _SESS_STATUS.get(model_path)
-        return (
-            None
-            if status is None
-            else {k: v for k, v in status.items() if k != "available"}
-        )
 
 
 def _check_after_run(session) -> None:
     """Called under ``_SESS_LOCK`` after every run, and after a run that raised.
 
     ONNX Runtime's Python ``run`` resets a session to the CPU after a GPU provider
-    fails and retries without raising, so the providers are re-read here. A session
-    that lost its GPU is reported and dropped from the cache: the next recording
-    gets a fresh session (and the GPU, if it works again)."""
-    path = _SESS_PATH.get(id(session))
-    if path is None:  # not a cached session
+    fails and retries without raising, so the providers are re-read here, and the
+    caller's own record is updated. A session that lost its GPU is dropped from the
+    cache: the next recording gets a fresh session (and the GPU, if it works again).
+    """
+    info = _SESS_INFO.get(session)
+    if info is None:  # not a session made by ``sess``
         return
-    status = _SESS_STATUS[path]
-    if list(session.get_providers()) == status["providers"]:
-        return
-    new = session_status(_MODEL, session, status["available"], reset_during_run=True)
-    new["available"] = status["available"]
-    _SESS_STATUS[path] = new
-    if new["gpu_fallback"]:
-        log.warning("%s; it is recreated for the next recording", new["warning"])
-    if _SESS_CACHE.get(path) is session:
-        del _SESS_CACHE[path]
-    _SESS_PATH.pop(id(session), None)
+    if list(session.get_providers()) != info["status"]["providers"]:
+        new = session_status(_MODEL, session, info["available"], reset_during_run=True)
+        info["status"] = new
+        if new["gpu_fallback"]:
+            log.warning("%s; it is recreated for the next recording", new["warning"])
+        for path, cached in list(_SESS_CACHE.items()):
+            if cached is session:
+                del _SESS_CACHE[path]
+    _note_run(session)
 
 
 # ---------- player-on-field curve ----------

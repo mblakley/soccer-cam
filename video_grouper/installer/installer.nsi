@@ -301,15 +301,26 @@ Section "Install" SecInstall
         Rename "$R9" "$R9.retired"
     ${EndIf}
     ${If} ${Errors}
+        ; Put back the one that did move. If that fails too, it stays as
+        ; .retired (unused either way), and the next upgrade deletes it.
+        ClearErrors
         ${If} ${FileExists} "$R8.retired"
             Rename "$R8.retired" "$R8"
         ${EndIf}
         ${If} ${FileExists} "$R9.retired"
             Rename "$R9.retired" "$R9"
         ${EndIf}
+        StrCpy $R6 "restored"
+        ${If} ${Errors}
+            StrCpy $R6 "left"
+        ${EndIf}
         CreateDirectory "${STORAGE_PATH}\update"
         FileOpen $R7 "${STORAGE_PATH}\update\retired_ort_providers_kept.txt" w
-        FileWrite $R7 "The retired CUDA/TensorRT provider DLLs could not be moved aside and were kept (unused; the next upgrade tries again)."
+        ${If} $R6 == "left"
+            FileWrite $R7 "The retired CUDA/TensorRT provider DLLs could not all be moved aside or put back: at least one is left as a .retired file. Neither is used; the next upgrade deletes the .retired file and tries again."
+        ${Else}
+            FileWrite $R7 "The retired CUDA/TensorRT provider DLLs could not be moved aside and were kept (unused; the next upgrade tries again)."
+        ${EndIf}
         FileClose $R7
     ${Else}
         Delete "$R8.retired"

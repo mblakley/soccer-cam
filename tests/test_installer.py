@@ -414,7 +414,8 @@ def test_upgrade_keeps_both_retired_providers_when_one_is_locked(tmp_path):
     try:
         capi = sandbox / "_internal" / "onnxruntime" / "capi"
         assert sorted(p.name for p in capi.iterdir()) == sorted(_RETIRED)
-        assert (sandbox / "update" / "retired_ort_providers_kept.txt").is_file()
+        note = sandbox / "update" / "retired_ort_providers_kept.txt"
+        assert "were kept" in note.read_text(encoding="utf-8")
     finally:
         shutil.rmtree(sandbox.parent, ignore_errors=True)
 

@@ -34,7 +34,11 @@ with the CUDA build, never a plain `uv sync` (which installs DirectML; labeling 
 ```
 uv sync --no-default-groups --group dev --extra cuda
 ```
-Add any other extras that checkout uses. Then check that `get_available_providers()` lists
+Add any other extras that checkout uses. A plain `uv run` syncs first and swaps the runtime too:
+the scheduled tasks use `uv run --no-sync` (re-register them with
+`training/pipeline/install_service.ps1` after the gate), and setting `UV_NO_SYNC=1` for the
+server's user makes hand-typed `uv run` safe as well. Both are changes to the server, made after
+the gate. Then check that `get_available_providers()` lists
 `CUDAExecutionProvider` (CUDA 12 / cuDNN 9 DLLs on PATH, for example torch's `lib`).
 
 ## 2026-12-05 — Team Tech Tools restart requests finish, on the install that holds the footage
