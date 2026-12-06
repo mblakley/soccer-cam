@@ -63,6 +63,31 @@ def _prepare_manifest(work: Path, src: Path, out_path: Path):
     return manifest
 
 
+def _check_detection_timing(detections_path: str | Path, accept: bool) -> None:
+    """Refuse candidates whose timing was estimated (a frame without a
+    timestamp, or a video without a frame rate), or that carry no timing record,
+    unless the operator accepts it. The product step processes such damaged
+    camera files and records what it estimated (DECISIONS 2026-12-05); an
+    automated chain must not silently consume them."""
+    art = json.loads(Path(detections_path).read_text(encoding="utf-8"))
+    timing = art.get("timing")
+    if timing is None:
+        problem = "has no timing record (made before timing was recorded)"
+    elif timing.get("fps_assumed") or timing.get("frames_with_estimated_time"):
+        problem = (
+            f"has estimated timing: frame rate assumed={timing.get('fps_assumed')}, "
+            f"frames with estimated time={timing.get('frames_with_estimated_time')}"
+        )
+    else:
+        return
+    if accept:
+        print(f"accepting {detections_path}: it {problem}", flush=True)
+        return
+    raise SystemExit(
+        f"{detections_path} {problem}; pass --accept-estimated-timing to use it"
+    )
+
+
 async def _run(args) -> None:
     import video_grouper.pipeline.register_steps  # noqa: F401
     from video_grouper.pipeline import create_step
@@ -119,6 +144,10 @@ async def _run(args) -> None:
         ):
             if manifest.get(key) is None and (local_in.parent / fname).exists():
                 manifest.put(key, str(local_in.parent / fname))
+        if manifest.get("detections_path") is not None:
+            _check_detection_timing(
+                manifest.get("detections_path"), args.accept_estimated_timing
+            )
     for name, cfg in chain:
         step = create_step(name, cfg)
         t0 = time.time()
@@ -128,6 +157,10 @@ async def _run(args) -> None:
         if not ok:
             raise SystemExit(f"{name} returned False")
         manifest.save()
+        if name == "ball_detect":
+            _check_detection_timing(
+                manifest.get("detections_path"), args.accept_estimated_timing
+            )
         if name == args.stop_after:
             print(f"stopped after {name} (artifacts in {work})", flush=True)
             return
@@ -181,6 +214,11 @@ def main() -> None:
         "--render-size", default=None, help="render output WxH, e.g. 960x540"
     )
     ap.add_argument("--render-bitrate", default=None, help="e.g. 1M (default 8M)")
+    ap.add_argument(
+        "--accept-estimated-timing",
+        action="store_true",
+        help="use candidates whose frame times were estimated (a damaged file)",
+    )
     args = ap.parse_args()
     asyncio.run(_run(args))
 

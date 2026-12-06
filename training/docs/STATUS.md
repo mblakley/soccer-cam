@@ -26,8 +26,12 @@ Product follow-up from EXP-DEV-5 (experiment branch `experiment/clean-ball-label
     into the frames predicted from it, up to the next keyframe.
   - A hard read error can end decoding a few frames sooner. The step fails either way.
 - **Missing timing is recorded.** Frames with no timestamp, and streams with no frame rate, are
-  still processed. The artifact now records `timing: {fps_assumed, frames_with_estimated_time}`
-  so a training or gate consumer can refuse it (DECISIONS 2026-12-05).
+  still processed. The artifact now records `timing: {fps_assumed, frames_with_estimated_time}`,
+  and `run_pipeline_chain` refuses such candidates unless run with `--accept-estimated-timing`
+  (DECISIONS 2026-12-05). A video with no frames fails the step.
+- **The file is never closed under the decoder.** The threaded decode owns the file: it closes it
+  only after its thread has ended, or the thread closes it itself if closing stopped waiting for
+  a stalled read (after 30 s). No interrupt during cleanup can close it under a running read.
 - **Measured** on the i7-1270P / Iris Xe laptop, a full 5-minute 8K HEVC segment (5,860 frames).
   The figures are decode plus conversion alone. Other sessions loaded the machine to between
   25% and 51% CPU, noted per row where it differs.

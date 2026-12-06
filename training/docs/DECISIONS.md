@@ -26,7 +26,9 @@ chains: they decide, the product step doesn't.
 
 **How to apply.** Product steps that meet damaged input degrade and record what they estimated.
 Automated training and gate chains check those records and hard-fail when they cannot accept
-them.
+them: `training/cli/run_pipeline_chain.py` refuses candidates with estimated timing, or with no
+timing record, unless run with `--accept-estimated-timing`. A video with no frames at all is not
+damage to work around: `ball_detect` fails on it.
 
 ## 2026-12-05: ball_detect decodes ahead only when inference runs on a GPU
 
@@ -49,7 +51,10 @@ first provider is a GPU provider, decode ahead with 8 frame threads (at most one
 the CPU, keep the serial decode and the decoder's default threading, so CPU users see no change
 in how responsive their PC is. Both convert only the frames the detector reads. The step's
 `decode_threads` setting (0 = automatic) forces decoding ahead with that many threads on any
-provider. Whether CPU users should get the 1.2-1.4x, with the step at below-normal priority to
+provider. The choice is made once per video, from the session's providers: a GPU session that
+falls back to the CPU during the run keeps decoding ahead for that video. Its detections are the
+same and the fallback is already reported to the camera manager; switching decoders mid-stream
+would not be safe. Whether CPU users should get the 1.2-1.4x, with the step at below-normal priority to
 keep the PC responsive (a game then takes 2.5-5.5x longer on a busy PC), is Mark's call,
 proposed separately.
 

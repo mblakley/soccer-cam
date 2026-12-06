@@ -10,6 +10,7 @@ import os
 import queue
 import sys
 import threading
+import time
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
@@ -467,7 +468,9 @@ def test_close_never_starts_another_read(monkeypatch):
     monkeypatch.setattr(
         ball_detector,
         "threading",
-        SimpleNamespace(Event=CapturedEvent, Thread=threading.Thread),
+        SimpleNamespace(
+            Event=CapturedEvent, Thread=threading.Thread, Lock=threading.Lock
+        ),
     )
     monkeypatch.setattr(
         ball_detector,
@@ -525,16 +528,20 @@ def test_decode_thread_count(monkeypatch, cpus, threads):
 
 
 def _spy_on_decode(monkeypatch):
+    """Record which decode runs, with what threading, then run it."""
     seen = {}
+    real_threaded, real_inline = decoded_frames, inline_frames
 
     def threaded(container, reads_pixels, fps, **kw):
         stream = container.streams.video[0]
         seen["threaded"] = (str(stream.thread_type), stream.thread_count)
-        yield from ()
+        yield from real_threaded(container, reads_pixels, fps, **kw)
 
     def inline(container, reads_pixels, fps):
-        seen["inline"] = str(container.streams.video[0].thread_type)
-        yield from ()
+        # The decode thread reads through inline_frames too; record the caller's.
+        if threading.current_thread() is threading.main_thread():
+            seen["inline"] = str(container.streams.video[0].thread_type)
+        yield from real_inline(container, reads_pixels, fps)
 
     monkeypatch.setattr(ball_detector, "decoded_frames", threaded)
     monkeypatch.setattr(ball_detector, "inline_frames", inline)
@@ -631,7 +638,9 @@ def test_cleanup_survives_an_interrupt_at_stop(monkeypatch):
     monkeypatch.setattr(
         ball_detector,
         "threading",
-        SimpleNamespace(Event=InterruptedOnce, Thread=threading.Thread),
+        SimpleNamespace(
+            Event=InterruptedOnce, Thread=threading.Thread, Lock=threading.Lock
+        ),
     )
     frames = decoded_frames(FakeContainer(), lambda i: True, 20.0)  # endless
     assert next(frames).index == 0
@@ -639,6 +648,151 @@ def test_cleanup_survives_an_interrupt_at_stop(monkeypatch):
         frames.close()
     assert InterruptedOnce.fired
     assert not _decode_threads()
+
+
+def test_an_interrupt_before_cleanup_never_closes_the_file_under_the_decoder(
+    moving_ball_video, monkeypatch
+):
+    """An interrupt as ``closing.__exit__`` begins, so the decode generator is
+    never closed by the caller: the caller must not close the container either.
+    It is closed once, when the generator is freed, after the decode thread has
+    ended."""
+    import gc
+
+    closes = []
+    real_open = av.open
+
+    class Watched:
+        def __init__(self, path):
+            self._c = real_open(path)
+            self.streams = self._c.streams
+
+        def decode(self, *a, **kw):
+            return self._c.decode(*a, **kw)
+
+        def close(self):
+            me = threading.current_thread()
+            closes.append([t for t in _decode_threads() if t is not me])
+            self._c.close()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.close()
+
+    class InterruptedClosing:
+        def __init__(self, thing):
+            self.thing = thing
+
+        def __enter__(self):
+            return self.thing
+
+        def __exit__(self, *exc):
+            raise KeyboardInterrupt  # before close() is ever called
+
+    class FailsMidVideo:
+        """A detector error while the decode thread is still reading ahead."""
+
+        def reads_pixels(self, index):
+            return True
+
+        def detect(self, frame):
+            if frame.index == 1:
+                raise ValueError("inference failure")
+            return []
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(av, "open", Watched)
+    monkeypatch.setattr(ball_detector, "create_detector", lambda *a: FailsMidVideo())
+    monkeypatch.setattr(
+        ball_detector, "contextlib", SimpleNamespace(closing=InterruptedClosing)
+    )
+    with pytest.raises(KeyboardInterrupt):
+        ball_detector.detect_video_candidates(
+            moving_ball_video,
+            TemporalSession(),
+            FIELD,
+            stride=4,
+            target_width=480,
+            decode_threads=4,
+        )
+    gc.collect()
+    # Closed exactly once, and with no decode thread left to read from it.
+    assert closes == [[]]
+    assert not _decode_threads()
+
+
+def test_a_stalled_read_never_hangs_close_and_the_thread_closes_the_file(
+    monkeypatch,
+):
+    monkeypatch.setattr(ball_detector, "_JOIN_SECONDS", 0.2)
+    reading, release = threading.Event(), threading.Event()
+
+    class Stalls(FakeContainer):
+        closed = 0
+
+        def decode(self, video=0):
+            for frame in super().decode(video):
+                if frame.index == 1:
+                    reading.set()
+                    release.wait(10)  # a read that does not return
+                yield frame
+
+        def close(self):
+            self.closed += 1
+
+    container = Stalls()
+    frames = decoded_frames(container, lambda i: True, 20.0, close_container=True)
+    assert next(frames).index == 0
+    assert reading.wait(10)
+    t0 = time.monotonic()
+    frames.close()
+    assert time.monotonic() - t0 < 5  # did not wait for the read
+    assert container.closed == 0  # never closed under the stalled read
+    release.set()
+    for t in _decode_threads():
+        t.join(10)
+    assert not _decode_threads()
+    assert container.closed == 1  # the thread closed it when the read returned
+
+
+def test_closing_after_the_thread_ended_closes_the_owned_container_once():
+    class Counted(FakeContainer):
+        closed = 0
+
+        def close(self):
+            self.closed += 1
+
+    container = Counted(3)
+    assert [
+        f.index
+        for f in decoded_frames(container, lambda i: True, 20.0, close_container=True)
+    ] == [0, 1, 2]
+    assert container.closed == 1
+    borrowed = Counted(3)
+    list(decoded_frames(borrowed, lambda i: True, 20.0))
+    assert borrowed.closed == 0  # not owned: the caller closes it
+
+
+def test_a_video_with_no_frames_is_refused(moving_ball_video, monkeypatch):
+    def no_frames(*args):
+        yield from ()
+
+    monkeypatch.setattr(ball_detector, "inline_frames", no_frames)
+    with pytest.raises(RuntimeError, match="no video frames"):
+        ball_detector.detect_video_candidates(
+            moving_ball_video, TemporalSession(), FIELD, stride=4, target_width=480
+        )
+
+
+def test_negative_decode_threads_are_refused(moving_ball_video):
+    with pytest.raises(ValueError, match="decode_threads"):
+        ball_detector.detect_video_candidates(
+            moving_ball_video, TemporalSession(), FIELD, decode_threads=-1
+        )
 
 
 def test_inline_frames_convert_only_read_frames_and_raise_errors():
@@ -698,10 +852,7 @@ def test_estimated_timing_is_recorded_in_the_artifact(
                     frame.pts = None  # no presentation time
                 yield frame
 
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
+        def close(self):
             self._c.close()
 
     monkeypatch.setattr(av, "open", Container)
