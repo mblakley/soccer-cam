@@ -684,10 +684,12 @@ def bind_legacy(model: str, snapshots: list[Path]) -> None:
             if int(det.get("n_frames", -1)) != int(meta["n_frames"]):
                 why.append(f"n_frames {det.get('n_frames')} != clip {meta['n_frames']}")
             why += gv.frame_key_problems(det.get("frames"), int(meta["n_frames"]))
-            inputs = [onnx, clip, CLIPS / f"{clip.stem}.json", wd / "field_polygon.json",
-                      Path(gdir) / "game.json", Path(V7)]  # fmt: skip
-            outputs = [wd / n for n in ("detections.json", "trajectory.json",
-                                        "camera_path.json")]  # fmt: skip
+            inputs = [onnx, clip, CLIPS / f"{clip.stem}.json", Path(gdir) / "game.json",
+                      Path(V7)]  # fmt: skip
+            # written by the chain itself (its field polygon from game.json, as its first
+            # step), so a half started after a snapshot cannot be in it: checked as an output
+            outputs = [wd / n for n in ("field_polygon.json", "detections.json",
+                                        "trajectory.json", "camera_path.json")]  # fmt: skip
             facts = {}
             for f in inputs + outputs:
                 st = f.stat()
@@ -702,8 +704,7 @@ def bind_legacy(model: str, snapshots: list[Path]) -> None:
                     # written by this run of the chain, and not since it finished
                     if not (start <= st.st_mtime <= end + 1):
                         why.append(f"{f}: written outside the chain's run")
-                elif f != wd / "field_polygon.json" and st.st_mtime >= start:
-                    # (the chain writes its field polygon from game.json as its first step)
+                elif st.st_mtime >= start:
                     why.append(f"{f}: modified after the chain started")
             if gv.sha256_file(twin) != gv.sha256_file(onnx):
                 why.append(f"{onnx.name} differs from the export's own copy {twin}")

@@ -867,7 +867,13 @@ def _legacy_fixture(tmp_path):
             v7,
         ]:
             os.utime(f, (t0 - 60, t0 - 60))
-        for f in ("detections.json", "trajectory.json", "camera_path.json"):
+        # the chain writes all four, its field polygon (from game.json) first
+        for f in (
+            "field_polygon.json",
+            "detections.json",
+            "trajectory.json",
+            "camera_path.json",
+        ):
             os.utime(wd / f, (t0 + 60, t0 + 60))
         (g["GATE"] / "logs" / f"chain_B_{stem}.log").write_text(
             "=== ball_detect: ok=True\n=== ball_select: ok=True\n=== plan_camera: ok=True\n"
@@ -903,9 +909,10 @@ def test_bind_legacy_binds_only_whole_unchanged_evidence(tmp_path):
     written inside the chain's own RUN..EXIT window, frame keys canonical and >= 50, and both
     halves are required by name."""
     g, gid, snapshot = _legacy_fixture(tmp_path)
-    s1 = snapshot(
-        "s1.json", skip=("camera_path.json",)
-    )  # taken mid-run: no camera path yet
+    # taken before the chain started (as 03:57 was for Niagara and Chili): none of the files
+    # the chain writes are in it
+    s1 = snapshot("s1.json", skip=("field_polygon.json", "detections.json", "trajectory.json",
+                                   "camera_path.json"))  # fmt: skip
     s2 = snapshot("s2.json")
     g["bind_legacy"]("B", [s1, s2])  # both halves bound, no exit
     for h in ("h1", "h2"):

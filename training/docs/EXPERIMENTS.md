@@ -1639,7 +1639,8 @@ These rules are stricter, not looser.
 - **Snapshots are never merged.** Each chain input (detector, clip and its record, field polygon,
   game.json, v7) must be in every snapshot with the same bytes and size. Before, a file first
   seen in a later snapshot became its own baseline.
-- **Outputs are checked too.** detections.json, trajectory.json and camera_path.json must be in
+- **Outputs are checked too.** field_polygon.json (the chain writes it from game.json as its first
+  step, so it is an output of the chain), detections.json, trajectory.json and camera_path.json must be in
   the latest snapshot, equal to every snapshot that holds them, equal now, and last written
   between the chain's "RUN" line and its "EXIT 0" line in `gate_run.log`. A half with no
   "EXIT 0" line is refused. The 03:57 snapshot predates h2's outputs, because h2 was still
