@@ -309,6 +309,205 @@ def cmd_train_dfine(a) -> None:
     )
 
 
+def _yolox_batch(tiles: Path, split: str, items, anns, inp: int, rng, augment: bool):
+    """Tiles -> (BGR 0-255 float [B,3,inp,inp], targets [B,max,5] cls cx cy w h in input px)."""
+    import cv2  # noqa: PLC0415
+
+    def augment_hsv(img, hgain=5, sgain=30, vgain=30):
+        """YOLOX's HSV jitter (hue +-5, saturation and value +-30), in place."""
+        d = rng.uniform(-1, 1, 3) * [hgain, sgain, vgain]
+        hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV).astype(np.int16)
+        hsv[..., 0] = (hsv[..., 0] + d[0]) % 180
+        hsv[..., 1] = np.clip(hsv[..., 1] + d[1], 0, 255)
+        hsv[..., 2] = np.clip(hsv[..., 2] + d[2], 0, 255)
+        cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR, dst=img)
+
+    xs, ts = [], []
+    for im in items:
+        bgr = cv2.imread(str(tiles / split / im["file_name"]))
+        h, w = bgr.shape[:2]
+        sx, sy = inp / w, inp / h
+        bgr = cv2.resize(bgr, (inp, inp), interpolation=cv2.INTER_LINEAR)
+        boxes = [
+            [0.0, (bx + bw / 2) * sx, (by + bh / 2) * sy, bw * sx, bh * sy]
+            for bx, by, bw, bh in (an["bbox"] for an in anns.get(im["id"], []))
+        ]
+        if augment:
+            augment_hsv(bgr)  # in place: hue / saturation / value jitter
+            if rng.random() < 0.5:  # horizontal flip
+                bgr = bgr[:, ::-1]
+                boxes = [[c, inp - cx, cy, bw, bh] for c, cx, cy, bw, bh in boxes]
+        xs.append(np.ascontiguousarray(bgr.transpose(2, 0, 1), np.float32))
+        ts.append(boxes)
+    n = max(1, max(len(b) for b in ts))
+    tgt = np.zeros((len(ts), n, 5), np.float32)
+    for i, b in enumerate(ts):
+        if b:
+            tgt[i, : len(b)] = b
+    return np.stack(xs), tgt
+
+
+def _yolox_val_recall(model, tiles: Path, dev, inp: int, thr: float, radius: float):
+    """(share of validation balls with a detection (score >= thr) within ``radius`` tile px,
+    share of tiles whose top-scoring detection lies outside the tile: a divergence check)."""
+    import torch  # noqa: PLC0415
+
+    d = json.loads((tiles / "valid" / "_annotations.coco.json").read_text())
+    anns: dict[int, list] = {}
+    for an in d["annotations"]:
+        anns.setdefault(an["image_id"], []).append(an)
+    pos = [im for im in d["images"] if im["id"] in anns]
+    hit = n = outside = 0
+    model.eval()
+    for i in range(0, len(pos), 16):
+        items = pos[i : i + 16]
+        x, _ = _yolox_batch(tiles, "valid", items, anns, inp, None, False)
+        with torch.no_grad():
+            o = model(torch.from_numpy(x).to(dev)).cpu().numpy()
+        for im, p in zip(items, o, strict=True):
+            s = inp / im["width"]
+            sc = p[:, 4] * p[:, 5]
+            top = p[int(np.argmax(sc))]
+            outside += not (0 <= top[0] <= inp and 0 <= top[1] <= inp)
+            keep = p[sc >= thr]
+            for an in anns[im["id"]]:
+                bx, by, bw, bh = an["bbox"]
+                cx, cy = (bx + bw / 2) * s, (by + bh / 2) * s
+                n += 1
+                hit += bool(
+                    (
+                        (np.abs(keep[:, 0] - cx) <= radius * s)
+                        & (np.abs(keep[:, 1] - cy) <= radius * s)
+                    ).any()
+                )
+    return (hit / n if n else 0.0), (outside / len(pos) if pos else 0.0)
+
+
+def cmd_train_yolox(a) -> None:
+    """Fine-tune YOLOX-Tiny (official ``yolox`` package, Apache-2.0; COCO init) on the tiles.
+
+    The same tile dataset and validation recall as the other arms. Product 560 px tiles are
+    resized to ``--input`` (640). Augmentation: HSV jitter and horizontal flip only. Mosaic and
+    mixup are off, because they shrink or blend a ball that is 4-8 px. SGD as YOLOX's recipe
+    (momentum 0.9, nesterov, wd 5e-4, lr 0.01 per 64 images), quadratic warm-up over 5 epochs (at
+    least 1,000 steps), cosine decay, EMA weights; it hard-fails on a non-finite loss or when most
+    validation tiles' top detection falls outside the tile (divergence). The best EMA checkpoint by validation recall is saved as ``best.pth``."""
+    import hashlib  # noqa: PLC0415
+    import math  # noqa: PLC0415
+
+    import torch  # noqa: PLC0415
+    from yolox.utils import ModelEMA  # noqa: PLC0415
+
+    from training.cli.clean_label_proposals import build_yolox  # noqa: PLC0415
+
+    torch.manual_seed(0)
+    dev = a.device
+    tiles = Path(a.tiles)
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    ann_path = tiles / "train" / "_annotations.coco.json"
+    meta = {
+        "tiles": str(tiles),
+        "train_ann_sha256": hashlib.sha256(ann_path.read_bytes()).hexdigest(),
+        "valid_ann_sha256": hashlib.sha256(
+            (tiles / "valid" / "_annotations.coco.json").read_bytes()
+        ).hexdigest(),
+        "coco_init_sha256": hashlib.sha256(Path(a.coco_init).read_bytes()).hexdigest(),
+        "input": a.input,
+        "args": vars(a),
+    }
+    if a.expect_train_sha and not meta["train_ann_sha256"].startswith(
+        a.expect_train_sha
+    ):
+        raise SystemExit(
+            f"train annotations {meta['train_ann_sha256'][:16]} != expected"
+        )
+    model, info = build_yolox(coco_init=a.coco_init)
+    meta["init"] = info
+    model.to(dev)
+    d = json.loads(ann_path.read_text())
+    anns: dict[int, list] = {}
+    for an in d["annotations"]:
+        anns.setdefault(an["image_id"], []).append(an)
+    imgs = d["images"]
+    if a.max_images:
+        imgs = imgs[: a.max_images]
+    groups: list[list] = [[], [], []]  # no decay (bn, bias) / decayed weights / other
+    for mod in model.modules():
+        if hasattr(mod, "bias") and isinstance(mod.bias, torch.nn.Parameter):
+            groups[2].append(mod.bias)
+        if isinstance(mod, torch.nn.BatchNorm2d):
+            groups[0].append(mod.weight)
+        elif hasattr(mod, "weight") and isinstance(mod.weight, torch.nn.Parameter):
+            groups[1].append(mod.weight)
+    lr0 = 0.01 * a.batch / 64 * a.lr_scale
+    opt = torch.optim.SGD(groups[0], lr=lr0, momentum=0.9, nesterov=True)
+    opt.add_param_group({"params": groups[1], "weight_decay": 5e-4})
+    opt.add_param_group({"params": groups[2]})
+    ema = ModelEMA(model, 0.9998)
+    steps_per_epoch = max(1, len(imgs) // a.batch)
+    total = steps_per_epoch * a.epochs
+    rng = np.random.default_rng(0)
+    t0 = time.time()
+    best, log, step = -1.0, [], 0
+    for epoch in range(1, a.epochs + 1):
+        model.train()
+        order = rng.permutation(len(imgs))
+        tot = 0.0
+        for i in range(steps_per_epoch):
+            items = [imgs[j] for j in order[i * a.batch : (i + 1) * a.batch]]
+            x, tgt = _yolox_batch(tiles, "train", items, anns, a.input, rng, True)
+            # YOLOX's warm-up: quadratic over its first epochs (here at least 1,000 steps)
+            warm = max(1000, a.warmup_epochs * steps_per_epoch)
+            lr = (
+                lr0 * ((step + 1) / warm) ** 2
+                if step < warm
+                else lr0
+                * 0.5
+                * (1 + math.cos(math.pi * (step - warm) / max(1, total - warm)))
+            )
+            for g in opt.param_groups:
+                g["lr"] = lr
+            loss = model(torch.from_numpy(x).to(dev), torch.from_numpy(tgt).to(dev))
+            opt.zero_grad()
+            loss["total_loss"].backward()
+            opt.step()
+            ema.update(model)
+            lv = float(loss["total_loss"].detach())
+            if not math.isfinite(lv):
+                raise SystemExit(f"non-finite training loss at epoch {epoch}, step {i}")
+            tot += lv
+            step += 1
+            if time.time() - t0 > a.max_minutes * 60:
+                break
+        rec, outside = _yolox_val_recall(ema.ema, tiles, dev, a.input, 0.3, 8.0)
+        log.append(
+            {
+                "epoch": epoch,
+                "loss": round(tot / max(1, i + 1), 3),
+                "val_recall": round(rec, 3),
+                "top_outside_tile": round(outside, 3),
+                "lr": round(lr, 6),
+                "min": round((time.time() - t0) / 60, 1),
+            }
+        )
+        print(json.dumps(log[-1]), flush=True)
+        if outside > 0.5:
+            (out / "train_log.json").write_text(json.dumps({"diverged": log}, indent=1))
+            raise SystemExit(
+                f"diverged: {outside:.0%} of validation tiles' top detections lie outside the "
+                f"tile at epoch {epoch}"
+            )
+        if rec > best:
+            best = rec
+            torch.save({"model": ema.ema.state_dict(), "meta": meta}, out / "best.pth")
+        if time.time() - t0 > a.max_minutes * 60:
+            break
+    (out / "train_log.json").write_text(
+        json.dumps({"best_val_recall": best, "epochs": log, "meta": meta}, indent=1)
+    )
+
+
 def cmd_bench(a) -> None:
     """Detection-only latency for one 8K frame (decode excluded), GPU and CPU, plus model size."""
     import torch  # noqa: PLC0415
@@ -489,6 +688,23 @@ def main() -> None:
     f.add_argument("--max-minutes", type=float, default=90.0)
     f.add_argument("--batch", type=int, default=4)
     f.add_argument("--lr", type=float, default=1e-4)
+    y = sub.add_parser("train-yolox")
+    y.add_argument("--device", default="cuda")
+    y.add_argument("--tiles", required=True)
+    y.add_argument("--out", required=True)
+    y.add_argument("--coco-init", required=True, help="official COCO yolox_tiny.pth")
+    y.add_argument("--input", type=int, default=640)
+    y.add_argument("--epochs", type=int, default=40)
+    y.add_argument("--max-minutes", type=float, default=240.0)
+    y.add_argument("--batch", type=int, default=16)
+    y.add_argument("--lr-scale", type=float, default=1.0)
+    y.add_argument("--warmup-epochs", type=int, default=5)
+    y.add_argument("--max-images", type=int, default=0, help="smoke tests only")
+    y.add_argument(
+        "--expect-train-sha",
+        default=None,
+        help="refuse unless the train annotations match",
+    )
     b = sub.add_parser("bench")
     b.add_argument("--arm", choices=("heatmap", "rfdetr", "dfine"), required=True)
     b.add_argument("--weights", default=None)
@@ -503,6 +719,7 @@ def main() -> None:
         "tiles": cmd_tiles,
         "train-rfdetr": cmd_train_rfdetr,
         "train-dfine": cmd_train_dfine,
+        "train-yolox": cmd_train_yolox,
         "bench": cmd_bench,
     }[a.cmd](a)
 

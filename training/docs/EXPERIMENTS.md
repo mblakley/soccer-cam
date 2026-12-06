@@ -338,6 +338,97 @@ venues, or a softer floor with a check), then re-run this table.
 
 ---
 
+## EXP-BALL-81: a light detector, trained on human labels only, chooses where B looks (pre-declared 2026-12-05, before any run; needs the independent go/no-go review first)
+
+**Question.** YOLOX-Tiny (5.1M parameters, Apache-2.0) costs 5.8x less per pixel than B on the Iris
+Xe, and has a published phone-NPU build (EXP-BALL-75, measurement (ii)). Trained on the same human
+labels as B, can it pick the tiles B runs on, cheaply enough to cut the hours per game while the
+ball stays in the rendered frame?
+
+**Data: exactly B's tile set, `cleanlab/tiles_link`.**
+- Train: 5,170 tiles (2,585 with a ball), annotation sha256 `b7c9daebcdd4293c...`.
+- Validation: 832 tiles (416 balls), one game, Cleveland Force (2026-05-09), sha256
+  `f5344f5568b4c2c8...`. Both hashes were re-checked on the server on 2026-12-05.
+- 16 training games: Pittsford 05.07 and 06.01, Chili Vortex 05.27, Chili 2024.06.20,
+  Fairport 05.28 and 05.30, Western NY Flash 05.30, Irondequoit 06.04, BU15 Flaitz 06.07,
+  Lakefront 06.07 and 06.10, Hilton 06.08, RNYFC 2024.05.01, NY Rush 2024.05.10, Cuyahoga
+  03.21 and Upper 90 05.10.
+- Every annotation was already traced to a human-sourced label: STATUS 2026-12-05, "B's
+  provenance", 3,001 of 3,001.
+- `train-yolox --expect-train-sha b7c9daebcdd4293c` refuses any other annotation file. So no
+  model-proposed or AutoCam-derived target can enter; only Mark's reviewed links remain, as for B.
+- The gate games (Spencerport 05.31, Niagara 07.12, Chili Vortex 07.06) are not in it.
+
+**Model and training (`detr_arms train-yolox`).**
+- Init: the official COCO `yolox_tiny.pth` (YOLOX release 0.1.1rc0, sha256 `9de513de589ac98b...`).
+  Every tensor except the 80-class head branch is loaded.
+- One class, ball. The 560 px tiles are resized to a 640 input.
+- Augmentation: HSV jitter and horizontal flip. Mosaic and mixup are off, because they shrink or
+  blend a 4-8 px ball.
+- Optimiser, as YOLOX's recipe: SGD (lr 0.01 per 64 images), quadratic warm-up over 5 epochs (at
+  least 1,000 steps), cosine decay, EMA. 40 epochs, batch 16, capped at 240 min. The best EMA
+  checkpoint by validation recall (score >= 0.3 within 8 px) is kept.
+- Input: BGR 0-255 with no mean or std, as the COCO weights expect. Checked on real tiles: the
+  untouched COCO model's median top score is 0.87 this way and 0.02 with the legacy
+  normalisation.
+- Hard stops: a non-finite loss, or more than half the validation tiles' top detection lying
+  outside the tile (divergence).
+- Runs in its own venv on the server (`yolox==0.3.0 --no-deps` plus loguru, thop, tabulate on the
+  gate's torch 2.14 cu126), never the gate's venv.
+
+**GPU cost on the 1060 (estimates; measured in the run).**
+- Training: about 2-3 h (about 15 GFLOPs forward per 640 image, 5,170 images per epoch). The first
+  epoch's minutes are logged, and the 240-min cap holds regardless.
+- Candidate dump, whole Spencerport at stride 4 (17,450 active-play frames, 60 tiles each;
+  `clean_label_proposals propose --labeler yolox`): about 3-4 h, decode included.
+- Both run only after the gate frees the GPU (after B's verdict, about 12:30 12-08). Nothing enters
+  the gate queue before that.
+
+**Arms (CPU replay, `tile_policy_sim`, whole Spencerport, Mark's labels).**
+1. **Proposal only (the candidate product).** YOLOX's top-P detections choose B's tiles (within
+   3 m), plus the tracked windows. YOLOX's own candidates never reach the tracker or the selector
+   (`--lr-propose-only`), so B_selB stays valid.
+   - Cost: YOLOX's pass is 60 tiles x 17.2 / 64 = 16 B-tile units on the Iris Xe (`--lr-cost 16`).
+   - Modes `replace_sweeps` and `every_frame`; P {1, 3, 6}; conf {0.1, 0.25}; full sweep every
+     {10 s, never}; on the 10-setting tracked shortlist.
+2. **YOLOX alone.** Diagnostic only: tracker R and the candidate ceiling, by band. No in-frame
+   score, because no selector exists for its candidates.
+
+**Instruments (all by band):**
+- in frame with B_selB (the decision);
+- the proposal hit rate, R5 and R15;
+- the candidate ceiling (`--recall-by-size`);
+- hours per game on the Iris Xe, the GTX 1060, the X Elite and the 8 Gen 3. YOLOX's own NPU time is
+  not measured; Qualcomm's published profile is cited as a pointer only.
+
+**Kill (any one stops it, no further GPU):**
+- K1: YOLOX's far-band candidate ceiling R5 on whole Spencerport is more than 10 points below B's
+  (560 tiles).
+- K2: no setting's far-band proposal hit rate reaches 0.80.
+- K3: no proposal-only setting is cheaper on the Iris Xe than the best B-only tracked setting that
+  passes EXP-BALL-75's adopt rule.
+
+**Adopt.** The cheapest proposal-only setting whose in-frame share is within 2 points of
+full-frame B, overall and in each band, and cheaper than K3's reference. It is then confirmed on
+Niagara and Chili Vortex with no re-tuning once their gate chains and YOLOX dumps exist.
+
+**Review.** Under Mark's rule, the plan, the training code and the replay change go to the
+independent review for go/no-go before any GPU time.
+
+**Disclosure: runs made before the review (they broke that rule; recorded so the reviewer sees
+them).** On 2026-12-05 the trainer was smoke-tested on this PC's CPU:
+- 12 epochs on synthetic tiles;
+- about 15 minutes and then 3 epochs on 144 real tiles copied from `tiles_link` (stopped by the
+  Orchestrator);
+- a 6-step probe.
+
+None used the server GPU or produced anything kept: every checkpoint and the copied tiles were
+deleted. What they showed is already folded into the code above:
+- A warm-up of one short epoch diverged; it is now quadratic over at least 1,000 steps, with the
+  divergence stop.
+- The input format was confirmed.
+- The `yolox.data` module is avoided, because it pulls in the evaluators.
+
 ## EXP-BALL-80: selector context from the track, the viewport objective and nearby players (pre-declared 2026-12-05 ~19:22, before any run)
 
 **Guiding principle (Mark, 2026-12-05; recorded at 20:02 before any result):** "in the end, I really

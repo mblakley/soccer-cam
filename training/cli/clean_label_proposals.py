@@ -206,6 +206,93 @@ class DFINELabeler:
         return out
 
 
+YOLOX_INPUT = (
+    640  # product 560 px tiles are resized to this (a far ball stays about 5 px)
+)
+
+
+def build_yolox(weights: str | None = None, coco_init: str | None = None):
+    """YOLOX-Tiny (the official ``yolox`` package, Apache-2.0) with ONE class, ball.
+
+    ``weights``: a checkpoint from ``detr_arms train-yolox`` (``{"model": state_dict}``).
+    ``coco_init``: the official COCO ``yolox_tiny.pth``; every tensor whose shape matches is
+    loaded (the 80-class head's class branch is not). Returns ``(model, info)``."""
+    import torch  # noqa: PLC0415
+    from yolox.exp import get_exp  # noqa: PLC0415
+
+    exp = get_exp(None, "yolox-tiny")
+    exp.num_classes = 1
+    model = exp.get_model()
+    info: dict = {"exp": "yolox-tiny", "num_classes": 1}
+    src = weights or coco_init
+    if src:
+        sd = torch.load(src, map_location="cpu", weights_only=False)
+        sd = sd.get("model", sd)
+        own = model.state_dict()
+        keep = {k: v for k, v in sd.items() if k in own and own[k].shape == v.shape}
+        skipped = sorted(set(own) - set(keep))
+        if weights and skipped:
+            raise SystemExit(
+                f"{weights}: {len(skipped)} tensors do not match YOLOX-Tiny/1"
+            )
+        model.load_state_dict(keep, strict=False)
+        info |= {"init": src, "loaded": len(keep), "not_loaded": skipped}
+    return model, info
+
+
+class YOLOXLabeler:
+    """A YOLOX-Tiny ball model trained by ``detr_arms train-yolox`` (one class, ball)."""
+
+    def __init__(self, floor: float, weights: str | None, device: str | None = None):
+        import torch  # noqa: PLC0415
+
+        if not weights:
+            raise SystemExit(
+                "the yolox labeler needs --weights (a train-yolox checkpoint)"
+            )
+        self.torch = torch
+        self.dev = device or ("cuda" if torch.cuda.is_available() else "cpu")
+        self.model, _ = build_yolox(weights)
+        self.model.to(self.dev).eval()
+        self.floor = floor
+
+    def detect(self, imgs):
+        import cv2  # noqa: PLC0415
+
+        out = []
+        if not imgs:
+            return out
+        h0 = imgs[0].shape[0]
+        s = YOLOX_INPUT / h0
+        # YOLOX (legacy=False) takes BGR 0-255 floats, no mean/std
+        x = np.stack(
+            [
+                cv2.resize(
+                    cv2.cvtColor(im, cv2.COLOR_RGB2BGR), (YOLOX_INPUT, YOLOX_INPUT)
+                )
+                for im in imgs
+            ]
+        ).transpose(0, 3, 1, 2)
+        with self.torch.no_grad():
+            o = self.model(self.torch.from_numpy(x).float().to(self.dev)).cpu().numpy()
+        for p in o:  # [anchors, cx cy w h obj cls]
+            sc = p[:, 4] * p[:, 5]
+            keep = np.flatnonzero(sc >= self.floor)
+            keep = keep[np.argsort(-sc[keep])][:300]
+            out.append(
+                [
+                    (
+                        float(p[k, 0] / s),
+                        float(p[k, 1] / s),
+                        float(sc[k]),
+                        float(max(p[k, 2], p[k, 3]) / s),
+                    )
+                    for k in keep
+                ]
+            )
+        return out
+
+
 class _HFTextLabeler:
     query = "a soccer ball"
 
@@ -301,6 +388,7 @@ class GDINOLabeler(_HFTextLabeler):
 LABELERS = {
     "rfdetr": lambda floor, w=None, v="Base": RFDETRLabeler(floor, w, v),
     "dfine": lambda floor, w=None, v=None: DFINELabeler(floor, w),
+    "yolox": lambda floor, w=None, v=None: YOLOXLabeler(floor, w),
     "owlv2": lambda floor, w=None, v=None: OWLv2Labeler(
         "google/owlv2-base-patch16-ensemble", floor
     ),
@@ -1690,7 +1778,9 @@ def main() -> None:
     p.add_argument("--span-lo", type=int, default=0)
     p.add_argument("--span-hi", type=int, default=10**9)
     p.add_argument(
-        "--weights", default=None, help="fine-tuned checkpoint (rfdetr / dfine arms)"
+        "--weights",
+        default=None,
+        help="fine-tuned checkpoint (rfdetr / dfine / yolox arms)",
     )
     p.add_argument(
         "--variant", default="Base", help="rfdetr size: Nano/Small/Medium/Base"

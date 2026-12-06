@@ -355,7 +355,7 @@ def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route, lowres=None):
         for src, mask in pairs:
             if mask.any():
                 vis += [c for c in src if (tiles.member(c.x, c.y) & mask).any()]
-        if lr_used:
+        if lr_used and not pol.get("lr_propose_only"):
             # the low-resolution pass's own candidates, where no full-detail tile ran
             vis += [
                 c
@@ -370,7 +370,7 @@ def run_policy(ef, frames, cheap, tiles, geom, fps, *, pol, route, lowres=None):
             cost[i] = float(np.where(routed, route["cheap_cost"], 1.0)[sel].sum())
         else:
             cost[i] = float(sel.sum())
-        cost[i] += LOWRES_TILES if lr_used else 0.0
+        cost[i] += pol.get("lr_cost", LOWRES_TILES) if lr_used else 0.0
         return vis, seed
 
     def update(vis, sweep):
@@ -587,7 +587,7 @@ def inframe(
             if not d:
                 continue
             keep = []
-            if lr_used:
+            if lr_used and not params.get("lr_propose_only"):
                 # the low-resolution pass's rows where no full-detail tile ran (B: mapped)
                 keep += [
                     [r[0], r[1], smap(r[2]), *r[3:]]
@@ -765,6 +765,18 @@ def main() -> None:
         "--lr-modes", nargs="*", default=[], choices=("replace_sweeps", "every_frame")
     )
     ap.add_argument("--lr-ps", type=int, nargs="+", default=[1, 3, 6])
+    ap.add_argument(
+        "--lr-cost",
+        type=float,
+        default=None,
+        help=f"the proposal pass's cost in B-tile units (default {LOWRES_TILES})",
+    )
+    ap.add_argument(
+        "--lr-propose-only",
+        action="store_true",
+        help="the proposal pass only chooses tiles; its own candidates never reach the tracker "
+        "or the selector (keeps a selector trained on the full-detail model's candidates valid)",
+    )
     ap.add_argument("--lr-confs", type=float, nargs="+", default=[0.1, 0.25])
     ap.add_argument("--lr-pfulls", type=float, nargs="+", default=[10.0, 1e9])
     ap.add_argument(
@@ -1086,6 +1098,8 @@ def main() -> None:
         ]
     lr_variants = [None] + [
         {"lr_mode": m, "lr_P": pp, "lr_conf": c, "lr_pfull": pf}
+        | ({"lr_cost": a.lr_cost} if a.lr_cost is not None else {})
+        | ({"lr_propose_only": True} if a.lr_propose_only else {})
         for m in a.lr_modes
         for pp in a.lr_ps
         for c in a.lr_confs
