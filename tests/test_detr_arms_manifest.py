@@ -1204,13 +1204,13 @@ def _inf_row(policy, h, iris, **kw):
     return r | kw
 
 
-def _decision_inputs(tmp_path, y_far=85, prop_far=82, b_only_h=96, prop_h=97):
+def _decision_inputs(tmp_path, y_far=85, prop_far=82, b_only_h=96, prop_h=97, y_n=100):
     args = {"expect_cands_sha": "c", "expect_lowres_weights_sha": "w", "expect_grid": 4,
             "ko_guard_s": 15.0, "selector": "sel.npz"}  # fmt: skip
     ceil = [
         {"measure": "recall_by_input_size", "source": s, "tile_px": 560.0, "band": "far",
-         "input_px": "all", "n": 100, "h_ceil_R5": h}
-        for s, h in (("B", 90), ("yolox", y_far))
+         "input_px": "all", "n": n, "h_ceil_R5": h}
+        for s, h, n in (("B", 90, 100), ("yolox", y_far, y_n))
     ]  # fmt: skip
     props = [{"game": "g", "policy": "tracked", "lr_mode": "every_frame", "conf": 0.1,
               "prop_h_far": prop_far, "prop_n_far": 100}]  # fmt: skip
@@ -1264,6 +1264,11 @@ def test_decide_refuses_missing_k1_rows_and_mismatched_stages(tmp_path):
     Path(p + ".inputs.json").write_text(json.dumps(ins))
     with pytest.raises(SystemExit, match="differ in"):
         tps.decide(c, p, i, "aa" * 32)
+    # K1 compares the two sources on the same labels
+    sub = tmp_path / "n"
+    sub.mkdir()
+    with pytest.raises(SystemExit, match="label counts differ"):
+        tps.decide(*_decision_inputs(sub, y_n=99), "aa" * 32)
 
 
 def test_confirm_replays_exactly_the_adopted_setting(tmp_path):
@@ -1728,3 +1733,44 @@ def test_tiles_of_older_lineage_and_a_non_coco_init_are_refused(tmp_path):
     src = Path("training/cli/detr_arms.py").read_text(encoding="utf-8")
     assert "if a.expect_init_sha != COCO_INIT_SHA256:" in src
     assert '"tile_lineage": TILE_LINEAGE,' in src
+
+
+def test_lowres_dump_must_be_full_fp32_on_the_gate_grid():
+    a = type(
+        "A", (), {"expect_grid": 4, "ko_guard_s": 15.0, "grid_anchor": "segment"}
+    )()
+    good = {"frames": "active", "stride": 4, "burst": 1, "max_frames": None,
+            "grid_anchor": "segment", "no_tf32": True, "ko_guard_s": 15.0}  # fmt: skip
+    assert tps.lowres_args_problem(good, a) is None
+    # a dump made with TF32 allowed is not the fp32 tile-picker the experiment measures
+    assert "no_tf32" in tps.lowres_args_problem({**good, "no_tf32": False}, a)
+    no_flag = {k: v for k, v in good.items() if k != "no_tf32"}
+    assert "no_tf32" in tps.lowres_args_problem(no_flag, a)
+    assert tps.lowres_args_problem({**good, "grid_anchor": "kickoff"}, a)
+    assert tps.lowres_args_problem({**good, "ko_guard_s": 10.0}, a)
+
+
+def test_train_precision_sets_and_records_the_float_modes():
+    torch = pytest.importorskip("torch")
+
+    saved = (torch.get_float32_matmul_precision(),
+             torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32)  # fmt: skip
+    try:
+        torch.backends.cudnn.allow_tf32 = True  # torch's default
+        rec = da.train_precision("fp32", "cpu")
+        assert (
+            rec["mode"] == "fp32" and rec["autocast"] is None and rec["tf32"] is False
+        )
+        assert torch.get_float32_matmul_precision() == "highest"
+        assert not torch.backends.cuda.matmul.allow_tf32
+        assert not torch.backends.cudnn.allow_tf32
+        # bf16 only on a CUDA GPU that supports it, never a silent CPU or fp16 fallback
+        with pytest.raises(SystemExit, match="bf16"):
+            da.train_precision("bf16", "cpu")
+        with pytest.raises(SystemExit, match="one of"):
+            da.train_precision("fp16", "cpu")
+    finally:
+        torch.set_float32_matmul_precision(saved[0])
+        torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32 = saved[
+            1:
+        ]

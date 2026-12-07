@@ -1296,6 +1296,39 @@ def _yolox_pins(a) -> dict | None:
     return expect
 
 
+PRECISIONS = ("fp32", "bf16")
+
+
+def train_precision(mode: str, dev: str) -> dict:
+    """Set torch's float modes for ``train-yolox`` and return the record kept in the
+    checkpoint's meta. ``fp32``: TF32 off for matmul and cuDNN (cuDNN allows TF32 by default, so
+    an Ampere-or-later card would otherwise compute convolutions in TF32). ``bf16``: TF32 on and
+    the training forward and loss under bf16 autocast, CUDA only and only on a GPU that supports
+    bf16; validation runs outside autocast, so the checkpoint choice is made in fp32 (TF32
+    matmul aside), and the EMA weights saved are fp32."""
+    import torch  # noqa: PLC0415
+
+    if mode not in PRECISIONS:
+        raise SystemExit(f"--precision {mode}: one of {PRECISIONS}")
+    bf16 = mode == "bf16"
+    if bf16 and not (
+        dev.startswith("cuda")
+        and torch.cuda.is_available()
+        and torch.cuda.is_bf16_supported()
+    ):
+        raise SystemExit("--precision bf16 needs a CUDA GPU that supports bf16")
+    torch.set_float32_matmul_precision("high" if bf16 else "highest")
+    torch.backends.cuda.matmul.allow_tf32 = bf16
+    torch.backends.cudnn.allow_tf32 = bf16
+    return {
+        "mode": mode,
+        "autocast": "bfloat16" if bf16 else None,
+        "tf32": bf16,
+        "torch": torch.__version__,
+        "gpu": torch.cuda.get_device_name(0) if dev.startswith("cuda") else None,
+    }
+
+
 def cmd_train_yolox(a) -> None:
     """Fine-tune YOLOX-Tiny (official ``yolox`` package, Apache-2.0; COCO init) on the tiles.
 
@@ -1346,6 +1379,8 @@ def cmd_train_yolox(a) -> None:
         )
     if dev.startswith("cuda") and not torch.cuda.is_available():
         raise SystemExit("--device cuda but no CUDA device")
+    meta["precision"] = train_precision(a.precision, dev)
+    bf16 = a.precision == "bf16"
     model, info = build_yolox(init_blob, trained=False, name=a.coco_init)
     _forbid_cpu_assignment(model.head)
     meta["init"] = info
@@ -1400,7 +1435,8 @@ def cmd_train_yolox(a) -> None:
             )
             for g in opt.param_groups:
                 g["lr"] = lr
-            loss = model(torch.from_numpy(x).to(dev), torch.from_numpy(tgt).to(dev))
+            with torch.autocast("cuda", dtype=torch.bfloat16, enabled=bf16):
+                loss = model(torch.from_numpy(x).to(dev), torch.from_numpy(tgt).to(dev))
             opt.zero_grad()
             loss["total_loss"].backward()
             opt.step()
@@ -1698,6 +1734,13 @@ def main() -> None:
     y.add_argument("--lr-scale", type=float, default=1.0)
     y.add_argument("--warmup-epochs", type=int, default=5)
     y.add_argument("--max-images", type=int, default=0, help="smoke tests only")
+    y.add_argument(
+        "--precision",
+        choices=PRECISIONS,
+        default="fp32",
+        help="fp32: TF32 off everywhere; bf16: bf16 autocast for the training step with TF32 on "
+        "(validation and the saved EMA weights stay fp32). EXP-BALL-81 amendment 2026-12-06",
+    )
     y.add_argument(
         "--expect-train-sha", default=None, help="the train annotations' full sha256"
     )

@@ -335,6 +335,25 @@ def grid_check(spec, raw, gj, seg_off, a, shas=None) -> dict:
     return inside
 
 
+def lowres_args_problem(largs: dict, a) -> str | None:
+    """Why a low-res candidate dump's recorded propose arguments are not the decision run's:
+    the gate's stride-4 grid at its phase, the kickoff guard, no bursts or frame cap, and full
+    fp32 (``--no-tf32``: the dump measures the tile-picker as it ships, an fp32 export, and K1
+    and the policy thresholds cut near its scores; EXP-BALL-81 amendment, 2026-12-06)."""
+    want = {
+        "frames": "active",
+        "stride": a.expect_grid,
+        "burst": 1,
+        "max_frames": None,
+        "grid_anchor": a.grid_anchor,
+        "no_tf32": True,
+    }
+    bad = {k: largs.get(k) for k, v in want.items() if largs.get(k) != v}
+    if bad or float(largs.get("ko_guard_s", -1)) != a.ko_guard_s:
+        return f"dumped with {bad or largs.get('ko_guard_s')}, not {want}"
+    return None
+
+
 def read_policy_rows(paths: list[str], game_id: str) -> list[dict]:
     """Rows of finished grid outputs only: each file needs its ``.complete.json`` naming the
     bytes read, and every row must be of this game."""
@@ -1486,19 +1505,9 @@ def _main():
             raise SystemExit(
                 f"{lpath}: dump of {lmeta.get('game_id')}, not {gj['game_id']}"
             )
-        largs = lmeta.get("args", {})
-        want = {
-            "frames": "active",
-            "stride": a.expect_grid,
-            "burst": 1,
-            "max_frames": None,
-            "grid_anchor": a.grid_anchor,
-        }
-        bad = {k: largs.get(k) for k, v in want.items() if largs.get(k) != v}
-        if bad or float(largs.get("ko_guard_s", -1)) != a.ko_guard_s:
-            raise SystemExit(
-                f"{lpath}: dumped with {bad or largs.get('ko_guard_s')}, not {want}"
-            )
+        problem = lowres_args_problem(lmeta.get("args", {}), a)
+        if problem:
+            raise SystemExit(f"{lpath}: {problem}")
         if lmeta.get("game_json_sha256") != INPUT_SHA256[str(gd / "game.json")]:
             raise SystemExit(f"{lpath}: dumped against another game.json")
         lraw, _ = load_source(a.lowres, seg_off)
@@ -1815,6 +1824,12 @@ def decide(ceilings: str, proposals: str, inframe_rows: str, selector_sha: str) 
     b, y = pick["B"], pick["yolox"]
     if b["n"] == 0 or y["n"] == 0:
         raise SystemExit("K1: an empty far band")
+    if b["n"] != y["n"]:
+        # K1 compares the two sources on the same labels: a truth frame one source's grid
+        # misses would leave the two shares over different label sets
+        raise SystemExit(
+            f"K1: far-band label counts differ (B {b['n']}, yolox {y['n']})"
+        )
     k1_stop = (
         100 * y["h_ceil_R5"] * b["n"] < (100 * b["h_ceil_R5"] - 10 * b["n"]) * y["n"]
     )
