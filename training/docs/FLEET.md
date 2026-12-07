@@ -11,7 +11,7 @@ machines on first contact — this doc describes roles and patterns, not live st
 |---|---|---|---|---|
 | **Server** (GPU training server) | GTX 1060 6GB; **slow/low-spec CPU** | Always-on anchor: orchestration + chain ownership, instrument evals/dumps, data home | 24/7 (the reliable box) | F:\ game archives + eval-game video; G:\ballresearch analysis outputs; F:\archive\ |
 | **4070 laptop** (JARED-LAPTOP, Lenovo LOQ 15ARP9) | RTX 4070 Laptop 8GB; Ryzen 7 7435HS, 16 GB | **Primary GPU worker** (Mark 2026-12-06), queue-fed (§8); CPU-heavy batch analysis node (Mark 2026-07-24); remote host for test stacks and heavy test runs | **Full-time and exclusive to us** (Mark 2026-12-06) | `C:\sc-worker` (§8): code by git archive, inputs staged with sha256 |
-| **FORTNITE-OP** | RTX 3060 Ti 8GB | **Overflow GPU worker** behind the 4070 (2026-12-06): guarded queue, yields to gaming | Interruptible (gaming, heat shutdowns at night) | Stores must be STAGED to local disk before jobs run |
+| **FORTNITE-OP** | RTX 3060 Ti 8GB | **Overflow GPU worker** behind the 4070 (2026-12-06): guarded queue, yields to gaming | **Daytime only**: sleeps overnight (Mark 2026-12-06); interruptible by gaming | Stores must be STAGED to local disk before jobs run |
 | **Host laptop** | i7-1270P, Iris Xe 96EU | **The product-target machine.** DirectML eval path certified to-the-digit vs server | Mark's machine | — |
 
 ## 2. Job placement (decision table)
@@ -79,6 +79,11 @@ machines on first contact — this doc describes roles and patterns, not live st
 - **F-OP is a gaming PC first.** The guard enforces it; never bypass. Expect evening
   pauses and heat-driven overnight shutdowns — the queue absorbs both. If a result is
   deadline-sensitive, it doesn't belong on F-OP.
+- **F-OP sleeps overnight; the server 1060 and the 4070 don't** (Mark 2026-12-06: "Fortnite-OP
+  usually sleeps overnight. The other 2 GPUs don't sleep."). Plan no overnight work on F-OP and
+  never wake it remotely. A job, deploy or fallback plan that needs F-OP at night waits for
+  morning, and anything that starts F-OP work first checks it is reachable and waits (no
+  error) if it isn't.
 - **(Superseded 2026-12-06: the 4070 is now full-time and exclusive, §8.) The 4070 laptop is opportunistic.** Grab it when offered, stage what it needs,
   and design chains so its disappearance strands nothing (server-side waiter picks up
   whatever it pushed; unfinished work re-queues elsewhere).
