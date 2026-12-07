@@ -146,6 +146,7 @@ $pause = @()
 $newStarted = @()
 $oldChanged = $false
 $oldStopAttempted = $false
+$oldStopVerified = $false
 $oldOwned = @()
 $confirmed = $false
 $newPending = @($NewQueues | ForEach-Object { Join-Path $_ 'pending' })
@@ -212,6 +213,7 @@ try {
   $oldOwned = @(Get-WorkerTree $processes $roots)
   $oldStopAttempted = $true
   Stop-Runners $OldTasks $roots
+  $oldStopVerified = $true
   Write-HandoverLog 'old runner processes stopped'
   if ($busy = Busy (Get-WorkerProcesses)) { throw "queue became busy before install: $busy" }
   Hold (Get-WorkerProcesses)
@@ -289,13 +291,17 @@ try {
       if ($oldChanged) {
         foreach ($name in $actionsChanged) { Set-ScheduledTask -TaskName $name -Action $oldActions[$name] | Out-Null }
         if ($oldStopAttempted) {
-          # A stopped scheduler task can leave its child dispatcher alive. Restore jobs and
-          # re-enable tasks only after checking the previously owned tree as well as its roots.
-          $processes = Get-WorkerProcesses
-          $survivors = @(Get-WorkerTree $processes $oldOwned | Where-Object { Find-ProcessIdentity $processes $_ })
-          if ($survivors.Count -or @(Runner-Processes $processes).Count) {
+          # The stop check can find descendants after the first snapshot. Its failure is
+          # conclusive even if a later scan cannot link a survivor to an exited parent.
+          $canRestart = $oldStopVerified
+          if ($canRestart) {
+            $processes = Get-WorkerProcesses
+            $survivors = @(Get-WorkerTree $processes $oldOwned | Where-Object { Find-ProcessIdentity $processes $_ })
+            $canRestart = -not $survivors.Count -and -not @(Runner-Processes $processes).Count
+          }
+          if (-not $canRestart) {
             foreach ($name in $OldTasks) { Disable-ScheduledTask -TaskName $name | Out-Null }
-            throw 'old dispatcher process tree still alive; keeping tasks disabled and jobs held'
+            throw 'old dispatcher shutdown is unverified; keeping tasks disabled and jobs held'
           }
         }
         foreach ($name in $oldStates.Keys) {

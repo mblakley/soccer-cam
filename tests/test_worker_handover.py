@@ -47,6 +47,7 @@ def stop_process(process):
         "same-name",
         "legacy",
         "surviving-child",
+        "late-grandchild",
         "not-ready",
         "late-job",
         "legacy-pending",
