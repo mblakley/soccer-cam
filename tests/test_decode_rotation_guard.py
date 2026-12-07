@@ -57,7 +57,8 @@ DECODE_PATHS: dict[str, str] = {
     "video_grouper/pipeline/steps/render.py": "refuses",
     "video_grouper/pipeline/steps/stitch_correct.py": "refuses",
     "video_grouper/web/stitch_calibration.py": "refuses",
-    "training/worker/fop/bseg_run.py": "refuses",
+    # refuses-inline: runs against a pinned older product checkout that has no refuse_rotated
+    "training/worker/fop/bseg_run.py": "refuses-inline",
     # autodetect
     "video_grouper/inference/phase_detector.py": "autodetect",
     "training/data_prep/phase_detect.py": "autodetect",
@@ -69,7 +70,7 @@ DECODE_PATHS: dict[str, str] = {
     "video_grouper/pipeline/steps/plan_camera.py": "no-pixels",
     "training/cli/concat_video_parts.py": "no-pixels",
 }
-VALID = {"handles", "refuses", "autodetect", "no-pixels"}
+VALID = {"handles", "refuses", "refuses-inline", "autodetect", "no-pixels"}
 
 
 def _decoders() -> set[str]:
@@ -130,9 +131,17 @@ def test_no_decoder_reads_the_stale_needs_flip_flag():
 
 def test_handles_entries_really_reference_rotation():
     for rel, status in DECODE_PATHS.items():
-        if status not in ("handles", "refuses"):
+        if status not in ("handles", "refuses", "refuses-inline"):
             continue
         text = (ROOT / rel).read_text(encoding="utf-8", errors="ignore")
+        if status == "refuses-inline":
+            # Files run against a pinned older checkout can't import the helper: they must read
+            # the stream's rotation themselves and have a fail/raise path.
+            assert ".rotation" in text and ("fail(" in text or "raise " in text), (
+                f"{rel} is marked 'refuses-inline' but does not read the stream rotation "
+                "and fail on it"
+            )
+            continue
         markers = ("refuse_rotated",) if status == "refuses" else HANDLER_MARKERS
         assert any(m in text for m in markers), (
             f"{rel} is marked '{status}' but references no rotation helper"
