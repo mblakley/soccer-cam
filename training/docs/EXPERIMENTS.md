@@ -2063,6 +2063,12 @@ Orchestrator; review round 7).**
   - **On the 1060:** after Niagara, the server runs the held resume item (the old root
     `gate_run.py B`, the same bytes as 009b, now queued as 009e). It takes the halves in order,
     so it runs Chili h1 first. It skips h2 if h2 has been imported by then.
+  - **The import runs outside the GPU queue,** once, while the 1060 runs h1. The queue is busy
+    with h1 until it ends. The resample (50 frames of B.onnx) then shares the 1060 with h1.
+    Before it starts, the free VRAM is read. It goes ahead only if at least twice the
+    resample's peak is free, measured as the chain detector's own use on that GPU (the same
+    model and session). Otherwise it waits and imports when h1 has ended, before the resume
+    item reaches h2. An out-of-memory error in h1 is never risked.
   - **Never two GPUs on one half.** The import runs as soon as h2 is pushed, which is expected
     well before h1 ends. If h2 is not imported by about 08:00 on 12-07, the 4070's h2 job is
     stopped and its output discarded. The resume item then runs h2 on the 1060 after h1. The
