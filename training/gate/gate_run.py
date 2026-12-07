@@ -865,10 +865,150 @@ def bind_legacy(model: str, snapshots: list[Path]) -> None:
         sys.exit(3)
 
 
+IMPORT_OUTPUTS = ("field_polygon.json", *gv.OUTPUTS)
+# the code a chain's outputs depend on: a half made elsewhere must come from the same
+IMPORT_CODE = (
+    "video_grouper",
+    "training/cli/run_pipeline_chain.py",
+    "training/gate/pinned_chain.py",
+)
+
+
+def import_chain(model: str, src: Path, gpu: str) -> None:
+    """Place B's gate halves made on another machine (EXP-BALL-79 amendment 8). Each
+    ``src/<gid>__<half>/`` holds the chain's outputs and ``produced_on.json``: the GPU, the
+    commit whose code ran, and the sha256 of every input it read. A half is placed only if its
+    inputs are this server's (clip, gate clip record, game.json, the selector, the pinned
+    B.onnx), its code is this checkout's chain code, its detections are B's at the gate's
+    stride over the whole clip, and 50 resampled frames re-detected on this server match
+    (amendment 6's frames and tolerance). It is recorded like a chain run here
+    (chain_inputs.json, ``bound_by`` "import"), so 008f and the later arms take it as
+    recorded. A refused half is not placed; exit 3 names it."""
+    import shutil
+
+    from video_grouper.pipeline.steps.ball_detect import BallDetectStepConfig
+
+    onnx = MODELS / f"{model}.onnx"
+    pin = ONNX_SHA256.get(model)
+    if model != "B" or pin is None or not onnx.exists() or gv.sha256_file(onnx) != pin:
+        log(f"PRECONDITION FAILED: import-chain is for B with its pinned {onnx}")
+        sys.exit(3)
+    games = dict(GAMES)
+    refused, placed = [], []
+    for hd in sorted(p for p in src.iterdir() if p.is_dir()):
+        gid, _, h = hd.name.rpartition("__")
+        clip = CLIPS / f"{hd.name}.mp4"
+        meta_p = CLIPS / f"{hd.name}.json"
+        why: list[str] = []
+        if gid not in games or h not in HALVES or not clip.exists():
+            log(f"REFUSED import {hd.name}: not a gate half with a clip here")
+            refused.append(hd.name)
+            continue
+        wd = CHAIN / model / hd.name
+        if wd.exists():
+            log(f"REFUSED import {hd.name}: {wd} exists; set it aside first")
+            refused.append(hd.name)
+            continue
+        po_p = hd / "produced_on.json"
+        po = json.loads(po_p.read_text(encoding="utf-8")) if po_p.exists() else {}
+        if po.get("gpu") != gpu:
+            why.append(f"produced_on gpu {po.get('gpu')!r}, not {gpu!r}")
+        code = str(po.get("code_sha") or "")
+        r = subprocess.run(
+            ["git", "-C", str(REPO), "diff", "--quiet", code, "HEAD", "--", *IMPORT_CODE]
+        ) if code else None  # fmt: skip
+        if r is None or r.returncode != 0:
+            why.append(
+                f"chain code at {code or 'none'} differs from HEAD (or git failed)"
+            )
+        gdir = Path(games[gid])
+        here = {
+            "clip": gv.sha256_file(clip),
+            "gate_clip": gv.sha256_file(meta_p),
+            "game_json": gv.sha256_file(gdir / "game.json"),
+            "onnx": pin,
+            "selector": gv.sha256_file(V7),
+        }
+        for k, v in here.items():
+            if (po.get("inputs") or {}).get(k) != v:
+                why.append(f"input {k} {(po.get('inputs') or {}).get(k)} is not {v}")
+        missing = [n for n in IMPORT_OUTPUTS if not (hd / n).is_file()]
+        if missing:
+            why.append(f"outputs missing {missing}")
+        if why:
+            log(f"REFUSED import {hd.name}: {'; '.join(why[:6])}")
+            refused.append(hd.name)
+            continue
+        det = json.loads((hd / "detections.json").read_text(encoding="utf-8"))
+        meta = json.loads(meta_p.read_text(encoding="utf-8"))
+        gj = json.loads(
+            (gdir / "game.json").read_text(encoding="utf-8", errors="ignore")
+        )
+        poly = json.loads((hd / "field_polygon.json").read_text(encoding="utf-8"))
+        if poly.get("polygon") != gj["field_polygon"]:
+            why.append("field_polygon.json is not game.json's field polygon")
+        if (det.get("model") or {}).get("path") != str(onnx):
+            why.append(f"detections name {(det.get('model') or {}).get('path')}")
+        if int(det.get("stride", 0)) != BallDetectStepConfig().detect_frame_interval:
+            why.append(f"stride {det.get('stride')}")
+        if int(det.get("n_frames", -1)) != int(meta["n_frames"]):
+            why.append(f"n_frames {det.get('n_frames')} != clip {meta['n_frames']}")
+        why += gv.frame_key_problems(det.get("frames"), int(meta["n_frames"]))
+        res = {}
+        if not why:
+            frames = gv.resample_frames(det["frames"].keys())
+            fresh, floor, top_k = redetect(
+                clip, onnx, hd / "field_polygon.json", frames, pin
+            )
+            worst = {"xy_px": 0.0, "size_px": 0.0, "score": 0.0}
+            for g in frames:
+                okf, d = gv.compare_resample(
+                    det["frames"][str(g)], fresh.get(g, []), floor, top_k
+                )
+                if not okf:
+                    why.append(f"frame {g}: {d}")
+                for k in worst:
+                    worst[k] = max(worst[k], d.get(k, 0.0))
+            res = {"frames": frames, "max_diff": worst, "floor": floor, "top_k": top_k}
+        if why:
+            log(f"REFUSED import {hd.name}: {'; '.join(why[:6])}")
+            refused.append(hd.name)
+            continue
+        wd.mkdir(parents=True)
+        os.link(clip, wd / clip.name)
+        (wd / "gate_clip.json").write_text(meta_p.read_text())
+        for n in IMPORT_OUTPUTS:
+            shutil.copyfile(hd / n, wd / n)
+            if gv.sha256_file(wd / n) != gv.sha256_file(hd / n):
+                log(f"ABORT import {hd.name}: {n} copied with other bytes")
+                sys.exit(1)
+        ins = chain_inputs(model, gid, str(gdir), clip, str(onnx), V7, None, None, None)
+        rec = gv.chain_record(ins, wd)
+        rec["bound_by"] = "import"
+        rec["evidence"] = {
+            "rule": "EXP-BALL-79 amendment 8",
+            "produced_on": po,
+            "produced_on_sha256": gv.sha256_file(po_p),
+            "resample": res,
+        }
+        tmp = wd / (gv.CHAIN_INPUTS + ".tmp")
+        tmp.write_text(json.dumps(rec, indent=1, sort_keys=True))
+        os.replace(tmp, wd / gv.CHAIN_INPUTS)
+        placed.append(hd.name)
+        log(f"IMPORTED {model} {hd.name} from {gpu}: max diff {res['max_diff']}")
+    if refused or not placed:
+        log(f"PRECONDITION FAILED: imported {placed}, refused {refused}")
+        sys.exit(3)
+
+
 which = sys.argv[1]
 if which == "bind-legacy":
     # gate_run.py bind-legacy <model> <snapshot.json> [<snapshot.json> ...]
     bind_legacy(sys.argv[2], [Path(p) for p in sys.argv[3:]])
+    sys.exit(0)
+if which == "import-chain":
+    # gate_run.py import-chain <model> <dir of <gid>__<half> dirs> "<GPU name>"
+    import_chain(sys.argv[2], Path(sys.argv[3]), sys.argv[4])
     sys.exit(0)
 if len(sys.argv) > 2:
     # optional game filter, e.g. "Spencerport": the early-warning B_selB run on one game (2026-12-05).

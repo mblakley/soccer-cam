@@ -1878,6 +1878,35 @@ Orchestrator; review round 7).**
 - **Cost.** 008c's detection is about twice the declared GPU time. It is timed when it runs, and
   the gate ETA is updated from the measurement.
 
+**Amendment 8: B's two Chili halves are made on a second GPU and imported (2026-12-06 ~19:30,
+before any Chili half exists).** The server's GTX 1060 would take about 22 h for Chili's two halves.
+They run instead on an RTX 4070 Laptop GPU, and `gate_run.py import-chain` places them.
+- **Device.** Each half runs wholly on that one GPU; no half mixes devices. Every arm on a half
+  reuses that half's single detections.json, so the arms of one half still read the same
+  candidates. Spencerport and Niagara stay as the 1060 made them.
+- **Same computation.**
+  - The code is this commit's chain code; `import-chain` refuses another (`git diff` of
+    video_grouper, run_pipeline_chain and pinned_chain).
+  - The environment has the server chain environment's package versions (onnxruntime-gpu
+    1.24.4, av 19.0.2, numpy 2.5.5, opencv 5.1.0).
+  - TF32 is off (`NVIDIA_TF32_OVERRIDE=0`): the 4070 is an Ada card and the 1060 has no TF32,
+    so both compute in fp32.
+  - The command is the chain's own (pinned B.onnx, selector v7, the half clip, game.json's
+    polygon, plan_camera).
+- **Acceptance, declared before any comparison.** A half is placed only if:
+  - its inputs are the server's by sha256 (clip, gate clip record, game.json, selector, the
+    pinned B.onnx);
+  - its field polygon is game.json's;
+  - its detections are B's at stride 4 over the whole clip;
+  - amendment 6's 50 resampled frames, re-detected on the 1060, match within amendment 6's
+    tolerance.
+  A refused half is re-made on the 1060. The record is chain_inputs.json with `bound_by`
+  "import" and the producing GPU, so 008f and the later arms treat it as recorded.
+- **Measured first.** A pre-check, queued before this was written and not yet run, makes the
+  same comparison on Niagara h1: the 4070's re-detection against the 1060's detections. If it
+  would refuse, Chili is made on the 1060 instead. Either way, its result is reported with the
+  score, and the acceptance rule above stays as written.
+
 **Result:** pending (the GPU part runs at the Spencerport-to-Niagara boundary of B's gate chains,
 about 02:00-04:00 on 12-06).
 

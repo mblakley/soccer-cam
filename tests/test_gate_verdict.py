@@ -1583,3 +1583,100 @@ def test_a_chain_from_another_arms_detections_needs_the_clip_those_were_made_fro
         )
     assert e.value.code == 3
     assert "not the one B's detections were made from" in g["LOG"].read_text()
+
+
+def test_import_chain_places_only_halves_made_from_these_inputs_and_resampled_here(
+    tmp_path,
+):
+    """EXP-BALL-79 amendment 8: a B half made on another GPU is placed only if its inputs are
+    this server's, its chain code is this checkout's, and 50 resampled frames re-detected here
+    match; it is then recorded (bound_by "import") so check_chain and 008f take it as recorded.
+    Anything else is refused (exit 3) and nothing is placed for that half."""
+    import hashlib
+    import shutil
+    from types import SimpleNamespace
+
+    g, gid, snapshot = _legacy_fixture(tmp_path)
+    gdir = Path(g["GAMES"][0][1])
+    src = tmp_path / "import"
+    sha = lambda p: hashlib.sha256(Path(p).read_bytes()).hexdigest()  # noqa: E731
+    for h in ("h1", "h2"):
+        stem = f"{gid}__{h}"
+        wd = g["CHAIN"] / "B" / stem
+        hd = src / stem
+        hd.mkdir(parents=True)
+        for n in ("detections.json", "trajectory.json", "camera_path.json"):
+            shutil.copyfile(wd / n, hd / n)
+        (hd / "field_polygon.json").write_text(
+            json.dumps({"polygon": [[0, 0], [1, 0], [1, 1]]})
+        )
+        (hd / "produced_on.json").write_text(json.dumps({
+            "gpu": "GPU X", "code_sha": "c0de",
+            "inputs": {"clip": sha(g["CLIPS"] / f"{stem}.mp4"),
+                       "gate_clip": sha(g["CLIPS"] / f"{stem}.json"),
+                       "game_json": sha(gdir / "game.json"), "onnx": g["ONNX_SHA256"]["B"],
+                       "selector": sha(g["V7"])}}))  # fmt: skip
+    shutil.rmtree(g["CHAIN"] / "B")
+
+    def refused(match, half="h1"):
+        before = len(g["LOG"].read_text())
+        with pytest.raises(SystemExit) as e:
+            g["import_chain"]("B", src, "GPU X")
+        assert e.value.code == 3
+        new = g["LOG"].read_text()[before:]
+        assert f"REFUSED import {gid}__{half}" in new and match in new, new
+        assert not (g["CHAIN"] / "B" / f"{gid}__{half}").exists()
+        shutil.rmtree(g["CHAIN"] / "B", ignore_errors=True)
+
+    h1 = src / f"{gid}__h1"
+    po = json.loads((h1 / "produced_on.json").read_text())
+    # another GPU than declared
+    (h1 / "produced_on.json").write_text(json.dumps({**po, "gpu": "GPU Y"}))
+    refused("produced_on gpu")
+    # made from another game.json
+    (h1 / "produced_on.json").write_text(
+        json.dumps({**po, "inputs": {**po["inputs"], "game_json": "0" * 64}})
+    )
+    refused("input game_json")
+    (h1 / "produced_on.json").write_text(json.dumps(po))
+    # other chain code
+    real_sub = g["subprocess"]
+    g["subprocess"] = SimpleNamespace(run=lambda *a, **k: SimpleNamespace(returncode=1))
+    refused("chain code at c0de differs")
+    g["subprocess"] = real_sub
+    # a field polygon that is not game.json's
+    (h1 / "field_polygon.json").write_text(json.dumps({"polygon": [[0, 0]]}))
+    refused("not game.json's field polygon")
+    (h1 / "field_polygon.json").write_text(
+        json.dumps({"polygon": [[0, 0], [1, 0], [1, 1]]})
+    )
+    # the resample on this server's GPU does not match
+    real_redetect = g["redetect"]
+    g["redetect"] = lambda clip, onnx, poly, frames, s: (
+        {f: [(10.0, 20.0, 0.5, 5.0)] for f in frames}, 0.05, 20)  # fmt: skip
+    refused("'score': 0.4")
+    g["redetect"] = real_redetect
+    # a dir already there is never overwritten
+    (g["CHAIN"] / "B" / f"{gid}__h1").mkdir(parents=True)
+    with pytest.raises(SystemExit) as e:
+        g["import_chain"]("B", src, "GPU X")
+    assert e.value.code == 3 and "set it aside first" in g["LOG"].read_text()
+    shutil.rmtree(g["CHAIN"] / "B")
+
+    # both halves placed and recorded
+    g["import_chain"]("B", src, "GPU X")
+    for h in ("h1", "h2"):
+        stem = f"{gid}__{h}"
+        wd = g["CHAIN"] / "B" / stem
+        rec = json.loads((wd / gv.CHAIN_INPUTS).read_text())
+        assert rec["bound_by"] == "import"
+        assert rec["evidence"]["produced_on"]["gpu"] == "GPU X"
+        assert len(rec["evidence"]["resample"]["frames"]) == 50
+        ins = g["chain_inputs"]("B", gid, str(gdir), g["CLIPS"] / f"{stem}.mp4",
+                                str(g["MODELS"] / "B.onnx"), g["V7"], None, None, None)  # fmt: skip
+        assert gv.check_chain(wd, ins) == ("ok", [])
+        assert (wd / f"{stem}.mp4").samefile(g["CLIPS"] / f"{stem}.mp4")
+    # 008f then takes them as recorded
+    s = snapshot("after_import.json")
+    g["bind_legacy"]("B", [s])
+    assert "RECORDED B" in g["LOG"].read_text()
