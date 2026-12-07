@@ -1811,3 +1811,232 @@ def test_import_detect_adopts_a_complete_propose_run_made_elsewhere(
     with pytest.raises(SystemExit) as e:
         arm.import_detect(str(src), "RTX 3060 Ti")
     assert e.value.code == 3
+
+
+def _fit_import_src(arm, monkeypatch, tmp_path, name):
+    """A directory of complete fit-game propose runs made elsewhere (as the import test above)."""
+    monkeypatch.setattr(arm, "check_fit_games", lambda: None)
+    from training.cli import clean_label_proposals as clp
+    from training.data_prep import store_versions as sv
+
+    monkeypatch.setattr(clp, "in_play_ranges", lambda gj, ko: [(410, 800)])
+    monkeypatch.setattr(
+        sv,
+        "video_identity",
+        lambda p: {"sha256": hashlib.sha256(Path(p).read_bytes()).hexdigest()},
+    )
+    segs = [
+        {"seg": "s0", "frames": 401, "global_offset": 0},
+        {"seg": "s1", "frames": 500, "global_offset": 401},
+    ]
+    ck = arm.sg.sha256_file(arm.CKPT)
+    grid = clp.active_grid({"segments": segs}, 4, 0.0, "clip")
+    src = tmp_path / name
+    src.mkdir()
+    for gid, gdir in arm.FIT.items():
+        (gdir / "game.json").write_text(json.dumps({"game_id": gid, "segments": segs}))
+        (gdir / "ball_labels.jsonl").write_text("")
+        for s in segs:
+            (gdir / f"{s['seg']}.mp4").write_bytes(f"{gid} {s['seg']}".encode())
+        jl = src / f"B_{gid}.jsonl"
+        jl.write_text("".join(json.dumps({"_frame": g}) + chr(10) for g in grid))
+        meta = {
+            "game_id": gid,
+            "producer": {"device": "cuda:0", "weights_sha256": ck},
+            "args": {**arm.DETECT_ARGS, "expect_weights_sha": ck, "game_dir": "x"}
+            | {"weights": "w"},
+            "game_json_sha256": hashlib.sha256(
+                (gdir / "game.json").read_bytes()
+            ).hexdigest(),
+            "frames_sha256": hashlib.sha256(json.dumps(grid).encode()).hexdigest(),
+            "segments": {
+                s["seg"]: hashlib.sha256(f"{gid} {s['seg']}".encode()).hexdigest()
+                for s in segs
+            },
+            "legacy_resumed": False,
+            "complete": True,
+            "jsonl_sha256": hashlib.sha256(jl.read_bytes()).hexdigest(),
+        }
+        Path(str(jl) + ".meta.json").write_text(json.dumps(meta))
+    return src, ck
+
+
+def test_import_detect_takes_each_fold_from_its_own_gpu(arm, monkeypatch, tmp_path):
+    """Amendment 2026-12-06 ~22:30: one fold per GPU. Each fit game is imported on its own,
+    with its own producing GPU recorded; importing one leaves the other untouched; choose's
+    input check passes only once both are in; detect then keeps both."""
+    src_a, ck = _fit_import_src(arm, monkeypatch, tmp_path, "from_fop")
+    src_b, _ = _fit_import_src(arm, monkeypatch, tmp_path, "from_4070")
+    g1, g2 = list(arm.FIT)
+    arm.import_detect(str(src_a), "NVIDIA GeForce RTX 3060 Ti", games=[g1])
+    assert not (arm.OUT / f"B_{g2}.jsonl").exists()
+    with pytest.raises(SystemExit) as e:
+        arm.check_detect_inputs(ck)  # the other fold is not in yet
+    assert e.value.code == 3
+    arm.import_detect(str(src_b), "NVIDIA GeForce RTX 4070 Laptop GPU", games=[g2])
+    arm.check_detect_inputs(ck)
+    gpus = {
+        g: json.loads((arm.OUT / f"B_{g}.produced_on.json").read_text())["gpu"]
+        for g in (g1, g2)
+    }
+    assert gpus == {
+        g1: "NVIDIA GeForce RTX 3060 Ti",
+        g2: "NVIDIA GeForce RTX 4070 Laptop GPU",
+    }
+    monkeypatch.setattr(arm, "run", lambda *a, **k: pytest.fail("propose re-ran"))
+    arm.detect()
+    # only fit games, each once; a refused game imports nothing
+    for bad in ([], ["heat__2026.07.06_vs_Chili_Vortex_away"], [g1, g1]):
+        with pytest.raises(SystemExit):
+            arm.import_detect(str(src_a), "x", games=bad)
+    m = json.loads((src_a / f"B_{g1}.jsonl.meta.json").read_text())
+    m["args"]["no_tf32"] = False
+    (src_a / f"B_{g1}.jsonl.meta.json").write_text(json.dumps(m))
+    before = (arm.OUT / f"B_{g1}.jsonl.meta.json").read_bytes()
+    with pytest.raises(SystemExit) as e:
+        arm.import_detect(str(src_a), "x", games=[g1])
+    assert e.value.code == 3
+    assert (arm.OUT / f"B_{g1}.jsonl.meta.json").read_bytes() == before
+
+
+def test_props_import_args_are_what_propose_records_for_props_argv_with_no_tf32(
+    selb, monkeypatch
+):
+    """The import's argument set is exactly what propose records for selB's own command plus
+    --no-tf32 (an argument missing from the set would be refused, one extra ignored)."""
+    from training.cli import clean_label_proposals as clp
+
+    got = {}
+    monkeypatch.setattr(clp, "cmd_propose", lambda a: got.update(vars(a)))
+    argv = selb.props_argv("ck", "D:/g", Path("o.jsonl"))
+    monkeypatch.setattr(sys, "argv", ["clean_label_proposals", *argv[1:], "--no-tf32"])
+    clp.main()
+    got.pop("out")
+    assert {
+        k: v for k, v in got.items() if k not in selb.PROPS_PATH_ARGS
+    } == selb.PROPS_IMPORT_ARGS
+
+
+def _props_import_src(selb, monkeypatch, tmp_path, gids, **over):
+    from training.cli import clean_label_proposals as clp
+    from training.data_prep import store_versions as sv
+
+    monkeypatch.setattr(
+        sv,
+        "video_identity",
+        lambda p: {"sha256": hashlib.sha256(Path(p).read_bytes()).hexdigest()},
+    )
+    src = tmp_path / "from_fop"
+    src.mkdir(exist_ok=True)
+    games = []
+    for gid in gids:
+        gd = tmp_path / "g" / gid
+        if not gd.exists():
+            gd.parent.mkdir(exist_ok=True)
+            _propose_game(gd.parent, gid).rename(gd)
+            (gd / "s0.mp4").write_bytes(gid.encode())
+        games.append((gid, gd, 4))
+        jl = src / f"props_{gid}.jsonl"
+        jl.write_text("".join(json.dumps({"_frame": g}) + "\n" for g in (4, 8, 12, 16)))
+        meta = {
+            "game_id": gid,
+            "producer": {"device": "cuda:0", "weights_sha256": "ck"},
+            "args": {**selb.PROPS_IMPORT_ARGS, "expect_weights_sha": "ck"}
+            | {"game_dir": "x", "weights": "w"}
+            | over,
+            "game_json_sha256": hashlib.sha256(
+                (gd / "game.json").read_bytes()
+            ).hexdigest(),
+            "frames_sha256": hashlib.sha256(
+                json.dumps([4, 8, 12, 16]).encode()
+            ).hexdigest(),
+            "segments": clp.segment_identities(
+                gd, json.loads((gd / "game.json").read_text())["segments"]
+            ),
+            "legacy_resumed": False,
+            "complete": True,
+            "jsonl_sha256": hashlib.sha256(jl.read_bytes()).hexdigest(),
+        }
+        Path(str(jl) + ".meta.json").write_text(json.dumps(meta))
+    monkeypatch.setattr(selb, "games", lambda: games)
+    monkeypatch.setattr(selb, "ckpt_sha", lambda: "ck")
+    return src
+
+
+def test_import_props_then_props_makes_the_dumps_here_without_propose(
+    selb, monkeypatch, tmp_path
+):
+    """008b made on another GPU (amendment 2026-12-06 ~22:30): every training game's complete
+    propose run is checked, then copied in with its GPU recorded; props then runs only the CPU
+    dump step on them, never propose; the completion record binds the imported proposals."""
+    gids = list(selb.ALLOWLIST[:2])
+    src = _props_import_src(selb, monkeypatch, tmp_path, gids)
+    selb.import_props(str(src), "NVIDIA GeForce RTX 3060 Ti")
+    made = []
+
+    def run(args, name, env=None, logdir=None):
+        made.append(args[0])
+        assert args[0] == "training.cli.eval_detector", "propose ran on an import"
+        g = name.removeprefix("dump_")
+        Path(args[args.index("--dump-cands") + 1]).write_bytes(_dump_bytes(g))
+
+    monkeypatch.setattr(selb, "run", run)
+    monkeypatch.setattr(selb, "ensure_labels", lambda *a: None)
+    selb.props()
+    assert made == ["training.cli.eval_detector"] * 2
+    for g in gids:
+        po = json.loads((selb.OUT / f"props_{g}.produced_on.json").read_text())
+        assert (
+            po["gpu"] == "NVIDIA GeForce RTX 3060 Ti"
+            and po["observed_device"] == "cuda:0"
+        )
+        assert selb.produced_problems(g, selb.OUT / f"cands_{g}.pkl") == []
+    # an imported file changed afterwards is refused, not re-proposed over
+    (selb.OUT / f"cands_{gids[0]}.pkl").unlink()
+    with open(selb.OUT / f"props_{gids[0]}.jsonl", "a") as f:
+        f.write("\n")
+    with pytest.raises(SystemExit):
+        selb.props()
+
+
+@pytest.mark.parametrize(
+    "over,why",
+    [
+        ({"no_tf32": False}, "no_tf32"),
+        ({"stride": 4}, "stride"),
+        ({"new_option": 1}, "not one the import allows"),
+        ({"expect_weights_sha": "other"}, "pinned checkpoint"),
+    ],
+)
+def test_import_props_refuses_any_other_run_and_copies_nothing(
+    selb, monkeypatch, tmp_path, over, why
+):
+    gids = list(selb.ALLOWLIST[:2])
+    src = _props_import_src(selb, monkeypatch, tmp_path, gids)
+    m = json.loads((src / f"props_{gids[1]}.jsonl.meta.json").read_text())
+    m["args"] |= over
+    (src / f"props_{gids[1]}.jsonl.meta.json").write_text(json.dumps(m))
+    with pytest.raises(SystemExit) as e:
+        selb.import_props(str(src), "gpu")
+    assert e.value.code == 3 and why in selb.LOG.read_text()
+    assert not list(
+        selb.OUT.glob("props_*.jsonl")
+    )  # the good first game was not copied
+
+
+def test_import_props_refuses_other_frames_or_recordings(selb, monkeypatch, tmp_path):
+    gids = list(selb.ALLOWLIST[:1])
+    src = _props_import_src(selb, monkeypatch, tmp_path, gids)
+    mp = src / f"props_{gids[0]}.jsonl.meta.json"
+    good = mp.read_text()
+    for key, val, why in (
+        ("frames_sha256", "0" * 64, "human-labelled frames"),
+        ("segments", {"s0": "0" * 64}, "other recordings"),
+        ("game_json_sha256", "0" * 64, "another game.json"),
+    ):
+        m = json.loads(good)
+        m[key] = val
+        mp.write_text(json.dumps(m))
+        with pytest.raises(SystemExit) as e:
+            selb.import_props(str(src), "gpu")
+        assert e.value.code == 3 and why in selb.LOG.read_text(), key

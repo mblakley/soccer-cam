@@ -402,10 +402,12 @@ DETECT_ARGS = {
 DETECT_PATH_ARGS = ("game_dir", "weights", "expect_weights_sha")
 
 
-def import_detect(src_dir: str, device_name: str):
+def import_detect(src_dir: str, device_name: str, games: list[str] | None = None):
     """Adopt B's fit-game proposals made by ``detect``'s propose on another machine (EXP-BALL-79
-    operational amendment, 2026-12-06: the whole of the dense detection on one GPU, FORTNITE-OP).
-    For each fit game, ``<src_dir>/B_<gid>.jsonl`` and its ``.meta.json`` must be a complete
+    operational amendment, 2026-12-06). ``games`` (default: both fit games) are imported, each
+    with ``device_name`` recorded as its producing GPU; a game not named is left as it is, so
+    the two folds can come from two GPUs, one import each (amendment 2026-12-06 ~22:30: one GPU
+    per fold, never two GPUs on one game's dump). For each imported game, ``<src_dir>/B_<gid>.jsonl`` and its ``.meta.json`` must be a complete
     propose run with detect's arguments, on this machine's game.json and this plan's frames, from
     B's pinned checkpoint, on a cuda device. They are then copied in and recorded exactly as a
     detect run here records them (inputs, completion record), plus the producing GPU, so detect
@@ -417,11 +419,18 @@ def import_detect(src_dir: str, device_name: str):
 
     if not device_name.strip():
         fail("import-detect needs the producing GPU's name")
+    games = list(FIT) if games is None else games
+    unknown = [g for g in games if g not in FIT]
+    if unknown or not games or len(set(games)) != len(games):
+        fail(
+            f"import-detect: {games} is not a list of distinct fit games {sorted(FIT)}"
+        )
     ck = ckpt_sha()
     plan()
     src = Path(src_dir)
     staged = []
-    for gid, gdir in FIT.items():
+    for gid in games:
+        gdir = FIT[gid]
         jl, mp = src / f"B_{gid}.jsonl", src / f"B_{gid}.jsonl.meta.json"
         if not jl.exists() or not mp.exists():
             fail(f"PRECONDITION FAILED: {jl} or its meta missing", 3)
@@ -1032,6 +1041,11 @@ def sanity():
 if __name__ == "__main__":
     if sys.argv[1] == "import-detect":
         import_detect(sys.argv[2], " ".join(sys.argv[3:]))
+        sys.exit(0)
+    if (
+        sys.argv[1] == "import-detect-game"
+    ):  # import-detect-game <src_dir> <game_id> <GPU name>
+        import_detect(sys.argv[2], " ".join(sys.argv[4:]), games=[sys.argv[3]])
         sys.exit(0)
     {
         "plan": plan,

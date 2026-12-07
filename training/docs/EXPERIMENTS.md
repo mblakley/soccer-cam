@@ -1862,6 +1862,41 @@ Orchestrator; review round 7).**
     It then writes the same inputs and completion records detect
     writes, plus `B_<gid>.produced_on.json` naming the GPU. Then 008c's `detect` keeps them and
     `choose` runs as declared.
+- **Amendment, 2026-12-06 ~22:30 (before any 008b or 008c output exists): one GPU per fold,
+  and 008b off the server.** The verdict waits on 008c's two folds and on 008b. To finish them
+  in parallel, each fit game's dense detection runs whole on one GPU, and the two games may use
+  two different GPUs (the RTX 3060 Ti for Fairport, the RTX 4070 Laptop GPU for BU15).
+  - **What "one GPU for all of it" protected still holds.** Its reason, above: every fold arm
+    reads the same candidates. A game's dump is still made whole on one device and read by
+    every arm, so within each fold all arms compare on identical candidates. What changes is
+    which device made which game's candidates. Pooling the two folds adds rows from two
+    devices, the same for every arm. The pooled rule in `choose` is unchanged.
+  - **Per game.** `b_arm.py import-detect-game <dir> <game_id> <gpu name>` imports one fit
+    game with exactly the checks of `import-detect`. It records that game's GPU in its own
+    `B_<gid>.produced_on.json` and leaves the other game untouched. `choose`'s input check
+    requires both. The full fp32 rule is unchanged: both runs use `--no-tf32`, which the import
+    requires.
+  - **008b off the server.** B's candidates on the human-labelled frames of the 12 training
+    games (`selB_run.py props`) are made on the RTX 3060 Ti. That is the same propose command
+    (`props_argv`) plus `--no-tf32`; the server's Pascal card has no TF32. `selB_run.py
+    import-props --src <dir> --gpu <name>` checks all 12 runs before copying any:
+    - complete;
+    - exactly `PROPS_IMPORT_ARGS`;
+    - B's pinned checkpoint on cuda, with software decode;
+    - this server's game.json, its human-labelled frames (`frames_sha256`, recomputed here) and
+      its recordings by content.
+
+    It records each game's GPU in `props_<gid>.produced_on.json`. `props` then makes the dumps
+    and labels on the server's CPU as before, and never runs propose over an import. An import
+    that no longer verifies is refused.
+  - **Disclosed difference.** The selector is trained on candidates from one GPU and scored at
+    the gate on candidates from another (the 1060, plus the 4070 for Chili's second half). Both
+    are full fp32, so they differ only in rounding order. The measured 1060-vs-4070 difference
+    (amendment 8's pre-check on Niagara h1) is reported with the result. No 3060 Ti comparison
+    is made.
+  - **Fallback.** Without this amendment's review GO by 06:00 on 12-07, nothing here is used.
+    Both folds run on the 4070 and import with `import-detect`, as before; 008b runs on the
+    server after Chili h1.
 - **Known mismatches that remain, disclosed rather than corrected:**
   - **Window features are trained on sparse gaps.** B_selB's selector is trained on B's
     candidates at the human-labelled frames of the 12 training games (008b,
