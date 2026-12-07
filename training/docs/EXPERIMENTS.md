@@ -1322,6 +1322,19 @@ carried to 2ccbf351 (a one-line timestamp change; Review gate checked the diff).
 2ccbf351: the tile rebuild on the GPU server's CPU, then the tolerance check and training on the
 RTX 4070 Laptop GPU, in a fresh venv for 2ccbf351.
 
+**Steps 0-2 ran 2026-12-06 21:46-22:59 (server clock) at 2ccbf351, on the GPU server's CPU.**
+Step 1 linked 16 games (16 link records) plus Cleveland's empty val file. Step 2 built
+train 5134 images / 2567 balls and valid 786 / 393 in `tiles_link_verdicts`. The pins for step 3:
+- `train/_annotations.coco.json` sha256 `5bfdf093aa3e815f851564cf800586559a8ad1d98781d60b0edcf100842cc4e9`
+- `valid/_annotations.coco.json` sha256 `f34ee96fc54a1f53b76bcdc89182e36d0ad04a28c9a2bad1bbbf5b10308599df`
+- images_sha256 train `eba27aab6284ce7c92dd27ae4b3bb32d754e5a5e5c188491aa8590e75cdaa4cb`,
+  valid `e62d25e4491d46909f21aa4318e1c5b24e5f2cb8b36bf5a2ce629f2c0caf2d1d`
+- `build_manifest.json` sha256 `84aa3e35b4ed47c4aa912b84bdf49f04ccacdb2bc9f1ddc2ca9509371a7e47d9`
+
+The tiles go to the RTX 4070 Laptop GPU through the deploy share, with a per-file SHA256SUMS
+(6710 files, sha256 `88f20391f07625c0392d3e799d67635a4537c6421b98bdc723b31667e219b7c2`).
+Step 3 uses them only after every file matches it.
+
 **Amended 2026-12-06 ~21:40 (Orchestrator, before any step-4 output): steps 4-6 are superseded.**
 EXP-BALL-82 E9 now chooses the tile recipes on the development games, and the gate is read once,
 for the finalist. So steps 4-6 (the Spencerport dump, the replay decision and the confirmation
