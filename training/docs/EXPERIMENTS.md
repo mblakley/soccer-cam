@@ -1150,12 +1150,14 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
      --out $Y\run1 --coco-init $Y\yolox_tiny.pth
      --expect-init-sha 9de513de589ac98bb92d3bca53b5af7b9acfa9b0bacb831f7999d0f7afaee8f0
      --input 640 --epochs 40 --batch 16 --lr-scale 1.0 --warmup-epochs 5 --max-minutes 240
-     --precision bf16
+     --precision <bf16 if the tolerance check exited 0, else fp32>
+     --expect-gpu "NVIDIA GeForce RTX 4070 Laptop GPU"
      --expect-train-sha <step 2's train sha256> --expect-valid-sha <step 2's valid sha256>
      --expect-train-games flash__2024.05.01_vs_RNYFC_away flash__2024.05.10_vs_NY_Rush_away flash__2026.03.21_vs_Cuyahoga_Valley_SA_home flash__2026.05.10_vs_Upper_90_FC_home heat__2024.06.20_vs_Chili_away heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28 heat__2026.05.27_vs_Chili_Vortex_away heat__2026.05.28_vs_Fairport_away heat__2026.05.30_vs_Fairport_away heat__2026.05.30_vs_Western_NY_Flash_away heat__2026.06.01_vs_Pittsford_Mustangs_away heat__2026.06.04_vs_Irondequoit_away heat__2026.06.07_vs_BU15_-_Flaitz_away heat__2026.06.07_vs_Lakefront_SC_home heat__2026.06.08_vs_Hilton_Heat_Flaitz_away heat__2026.06.10_vs_Lakefront_SC_away
      --expect-val-games flash__2026.05.09_vs_Cleveland_Force_SC_White_home
    ```
-4. **Dump the Spencerport candidates (GPU, 3-4 h):**
+4. **Dump the Spencerport candidates (GPU, 3-4 h). Not before review round 5b's GO** (see
+   below): no step-4 job is created until then.
 
    ```
    $py -m training.cli.clean_label_proposals propose --labeler yolox --weights $Y\run1\best.pth
@@ -1306,6 +1308,15 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
    - A proposal row whose local frame index lies outside its segment is refused (it would
      alias a frame of the next segment).
 
+**Split review, 2026-12-06 (after round 4's NO-GO, before any run).** Round 4's findings split
+cleanly by step. Its findings on the replay and the confirmation (a retry mixing two YOLOX
+dumps, `--stride-sub` applied after the grid check, `confirm` binding neither selector nor game)
+touch only steps 5 and 6, which read step 4's dump. Its training findings (TF32 in validation,
+preflight refusals, the weights path, the loss window) touch steps 0-3. So review round 5a covers
+steps 0-3 only, and with its GO the tile rebuild and training may run. Round 5b covers steps 4-6
+and must be GO before any step-4 dump. No step-3 output depends on a 5b fix: the checkpoint is
+pinned by its sha256, and the replay reads it only through step 4.
+
 **Amended 2026-12-06 (review round 4): the device and the precision, before any run.**
 - **Device.** The GPU steps (3, 4 and 6) run on one device, the RTX 4070 Laptop GPU, for every
   model-producing step; the CPU steps (0, 1, 2 and 5) stay on the GPU server, which holds the
@@ -1314,19 +1325,31 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
 - **Precision, by Mark's standing rule (fastest settings for the hardware, tolerance-checked;
   what ships is a portable fp32 export).**
   - Training (step 3): `--precision bf16`. The training forward and loss run under bf16 autocast
-    with TF32 on. Validation runs outside autocast, so the checkpoint choice is made at fp32
-    (TF32 matmul aside), and the saved EMA weights are fp32. The mode, the torch version and
+    with TF32 on. Validation runs outside autocast and in full fp32, with TF32 off for matmul
+    and cuDNN for its duration (`_fp32_math`; amended in review round 5a, since cuDNN's TF32 was
+    left on). So the checkpoint choice and the tolerance check's recall are computed exactly as
+    in an fp32 run. The saved EMA weights are fp32. The mode, the torch version and
     the GPU are written into the checkpoint's `meta.precision`. `--precision fp32` turns TF32
     off for matmul and cuDNN, since cuDNN allows TF32 by default on this card. There is one
     trained arm (YOLOX), so every arm trains the same way.
-  - Tolerance check, before step 3, same tiles, init, seed and flags except these:
-    `--epochs 5 --warmup-epochs 5 --max-minutes 60`, once with `--precision fp32` (`--out
-    $Y	ol_fp32`) and once with `--precision bf16` (`--out $Y	ol_bf16`). bf16 passes if both
-    runs complete with finite losses, and at epoch 5 its `val_recall_exact` is at most 0.03
-    below fp32's, and its mean training loss is within 5% of fp32's. Both are read from each
-    run's `train_log.json`. If either test fails, step 3 runs with `--precision fp32`, and the
-    record says why. The two short runs' checkpoints are never used. Step 4 accepts only step
-    3's pinned `best_sha256`.
+  - Tolerance check, before step 3 (rewritten in review round 5a). Two runs, identical to step 3's
+    command except `--epochs 5 --warmup-epochs 5 --max-minutes 60`, one with `--precision fp32
+    --out $Y\tol_fp32` and one with `--precision bf16 --out $Y\tol_bf16`. Then:
+
+    ```
+    $py -m training.cli.detr_arms precision-check --fp32-log $Y\tol_fp32\train_log.json
+      --bf16-log $Y\tol_bf16\train_log.json --out $Y\precision_check.json
+    ```
+
+    It refuses unless both runs are complete and not partial, all their losses are finite, they
+    hold the requested precision modes, and they share the tiles, the init and every argument
+    except `--precision` and `--out`. It then compares epoch 5 only:
+    - recall: bf16's `val_recall_exact` must be at least fp32's minus 0.03;
+    - loss: bf16's exact mean training loss over epoch 5's steps (`loss_exact`) must be within 5%
+      of fp32's, i.e. |L_bf16 - L_fp32| <= 0.05 L_fp32.
+    Both must hold. It exits 0 and step 3 runs with `--precision bf16`; or it exits 3 and step 3
+    runs with `--precision fp32`. The record is `precision_check.json`. The two short runs'
+    checkpoints are never used: step 4 accepts only step 3's pinned `best_sha256`.
   - Candidate dumps (steps 4 and 6): full fp32, with `--no-tf32` and no autocast. These dumps
     are the experiment's measurement of the tile-picker as it would ship (an fp32 export). K1
     compares their candidates with B's fp32 gate-chain candidates at the 0.05 floor, and the
@@ -1388,7 +1411,7 @@ commit. It is never `C:\sc-worker\venv`, which the gate's other laptop jobs use.
   - Checked against a server-side sha256 list of the same files, like 008c's byte check
     (2026-12-06, 359 of 359).
   - propose's own `video_identity` check and strict frame counts then apply as written.
-- **Weights:** `yolox_tiny.pth` is fetched once to `C:\sc-worker\exp81\yolox_tiny.pth` and checked
+- **Weights:** `yolox_tiny.pth` is fetched once to `$Y\yolox_tiny.pth` (`C:\sc-worker\exp81\yolox\yolox_tiny.pth`), the path step 3 reads, and checked
   against `9de513de…` (train-yolox checks it again via `--expect-init-sha`).
 - **Results go back to the server for step 5,** to `$Y` (the run dir with `train_log.json` and
   `best.pth`; the dump `.jsonl` with its producer record). Each is copied as `.tmp`,
@@ -1411,6 +1434,13 @@ Every other flag is unchanged. Steps 0, 1, 2 and 5 keep the server paths.
 one at a time.
 - The job records the GPU name, driver, CUDA and the venv freeze's sha256, and asserts fan mode 3
   at its start and end (a mismatch fails the step).
+- **Refusals, not logs (review round 5a).**
+  - **GPU:** every training run (the two tolerance runs and step 3) passes `--expect-gpu "NVIDIA
+    GeForce RTX 4070 Laptop GPU"`, and `train-yolox` refuses any other device before it loads a
+    tile. The dumps' job refuses on the same name, read through torch before propose starts.
+  - **Venv:** the venv job creates `C:\sc-worker\venvs\<sha8>` and refuses if that directory
+    already exists. It writes the venv's `uv pip freeze` sha256 beside it. Every later job refuses
+    unless the freeze it reads has that sha256, so a reused or changed venv stops the step.
 - The runner stops a job when available memory stays under 1 GB ; such a step is failed,
   never resumed.
 - A failed or killed step is re-run from scratch, per this section's guards.

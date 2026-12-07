@@ -1329,6 +1329,31 @@ def train_precision(mode: str, dev: str) -> dict:
     }
 
 
+class _fp32_math:
+    """Full fp32 for the block (TF32 off for matmul and cuDNN), restored after: validation in
+    bf16 mode chooses the checkpoint and feeds the tolerance check, so it must not round
+    differently from an fp32 run's (review round 4, finding 4)."""
+
+    def __enter__(self):
+        import torch  # noqa: PLC0415
+
+        self.saved = (
+            torch.get_float32_matmul_precision(),
+            torch.backends.cuda.matmul.allow_tf32,
+            torch.backends.cudnn.allow_tf32,
+        )
+        torch.set_float32_matmul_precision("highest")
+        torch.backends.cuda.matmul.allow_tf32 = False
+        torch.backends.cudnn.allow_tf32 = False
+
+    def __exit__(self, *exc):
+        import torch  # noqa: PLC0415
+
+        torch.set_float32_matmul_precision(self.saved[0])
+        torch.backends.cuda.matmul.allow_tf32 = self.saved[1]
+        torch.backends.cudnn.allow_tf32 = self.saved[2]
+
+
 def cmd_train_yolox(a) -> None:
     """Fine-tune YOLOX-Tiny (official ``yolox`` package, Apache-2.0; COCO init) on the tiles.
 
@@ -1379,6 +1404,12 @@ def cmd_train_yolox(a) -> None:
         )
     if dev.startswith("cuda") and not torch.cuda.is_available():
         raise SystemExit("--device cuda but no CUDA device")
+    if a.expect_gpu is not None:
+        got = torch.cuda.get_device_name(0) if dev.startswith("cuda") else None
+        if got != a.expect_gpu:
+            raise SystemExit(
+                f"--expect-gpu {a.expect_gpu!r}: this run's device is {got!r}"
+            )
     meta["precision"] = train_precision(a.precision, dev)
     bf16 = a.precision == "bf16"
     model, info = build_yolox(init_blob, trained=False, name=a.coco_init)
@@ -1449,13 +1480,16 @@ def cmd_train_yolox(a) -> None:
             done += 1
         if capped and done == 0:
             break  # no step ran in this epoch: nothing new to validate
-        rec, thr, rec03, outside, counts = _yolox_val_recall(
-            ema.ema, images["valid"], data["valid"], dev, a.input, 8.0
-        )
+        with _fp32_math():  # validation is full fp32 in every precision mode
+            rec, thr, rec03, outside, counts = _yolox_val_recall(
+                ema.ema, images["valid"], data["valid"], dev, a.input, 8.0
+            )
         log.append(
             {
                 "epoch": epoch,
                 "loss": round(tot / max(1, done), 3),
+                # the epoch's mean training loss, unrounded (the precision check reads it)
+                "loss_exact": tot / max(1, done),
                 "steps": done,
                 "val_recall_at_budget": round(rec, 3),
                 "budget_threshold": round(thr, 4),
@@ -1515,6 +1549,71 @@ def cmd_train_yolox(a) -> None:
             f"stopped by the {a.max_minutes:g}-minute cap: best.pth is a partial checkpoint "
             "(recorded as partial; the labeler refuses it)"
         )
+
+
+PRECISION_TOL = {"epoch": 5, "recall_drop": 0.03, "loss_rel": 0.05}
+
+
+def precision_check(fp32_log: dict, bf16_log: dict) -> dict:
+    """EXP-BALL-81's pre-declared bf16 tolerance check, on the two short runs' train_log.json:
+    both complete, not partial, with finite losses, made from the same tiles, init and arguments
+    except ``--precision`` and ``--out``. bf16 passes if, at epoch 5, its exact validation recall
+    is at most 0.03 below fp32's, and its exact mean training loss over epoch 5's steps is within
+    5% of fp32's epoch-5 mean (|L_bf16 - L_fp32| <= 0.05 L_fp32). Anything that cannot be
+    evaluated refuses (SystemExit); a failed tolerance returns ``use: fp32``."""
+    import math  # noqa: PLC0415
+
+    ep = PRECISION_TOL["epoch"]
+    rows = {}
+    for name, lg, mode in (("fp32", fp32_log, "fp32"), ("bf16", bf16_log, "bf16")):
+        if not lg.get("complete") or lg.get("partial") or lg.get("stopped_by_time_cap"):
+            raise SystemExit(f"{name} run: not a complete, non-partial run")
+        if (lg["meta"].get("precision") or {}).get("mode") != mode:
+            raise SystemExit(
+                f"{name} run: trained with precision {lg['meta'].get('precision')}"
+            )
+        by = {e["epoch"]: e for e in lg["epochs"]}
+        if ep not in by or "loss_exact" not in by[ep]:
+            raise SystemExit(f"{name} run: no epoch {ep} with an exact loss")
+        if not all(math.isfinite(e.get("loss_exact", e["loss"])) for e in lg["epochs"]):
+            raise SystemExit(f"{name} run: a non-finite loss")
+        rows[name] = by[ep]
+    m32, m16 = fp32_log["meta"], bf16_log["meta"]
+    for k in ("train_ann_sha256", "valid_ann_sha256", "coco_init_sha256", "input"):
+        if m32.get(k) != m16.get(k):
+            raise SystemExit(f"the two runs differ in {k}")
+    skip = {"precision", "out"}
+    a32 = {k: v for k, v in m32["args"].items() if k not in skip}
+    a16 = {k: v for k, v in m16["args"].items() if k not in skip}
+    if a32 != a16:
+        diff = sorted(k for k in a32.keys() | a16.keys() if a32.get(k) != a16.get(k))
+        raise SystemExit(f"the two runs differ in arguments {diff}")
+    r32, r16 = rows["fp32"]["val_recall_exact"], rows["bf16"]["val_recall_exact"]
+    l32, l16 = rows["fp32"]["loss_exact"], rows["bf16"]["loss_exact"]
+    recall_ok = r16 >= r32 - PRECISION_TOL["recall_drop"]
+    loss_ok = abs(l16 - l32) <= PRECISION_TOL["loss_rel"] * l32
+    return {
+        "rule": PRECISION_TOL,
+        "fp32": {"val_recall_exact": r32, "loss_exact": l32},
+        "bf16": {"val_recall_exact": r16, "loss_exact": l16},
+        "recall_ok": recall_ok,
+        "loss_ok": loss_ok,
+        "use": "bf16" if recall_ok and loss_ok else "fp32",
+    }
+
+
+def cmd_precision_check(a) -> None:
+    """Writes the check's record and exits 0 if step 3 uses bf16, 3 if it uses fp32."""
+    res = precision_check(
+        json.loads(Path(a.fp32_log).read_text(encoding="utf-8")),
+        json.loads(Path(a.bf16_log).read_text(encoding="utf-8")),
+    )
+    if Path(a.out).exists():
+        raise SystemExit(f"{a.out} exists")
+    Path(a.out).write_text(json.dumps(res, indent=1))
+    print(json.dumps(res))
+    if res["use"] != "bf16":
+        sys.exit(3)
 
 
 def cmd_bench(a) -> None:
@@ -1735,6 +1834,11 @@ def main() -> None:
     y.add_argument("--warmup-epochs", type=int, default=5)
     y.add_argument("--max-images", type=int, default=0, help="smoke tests only")
     y.add_argument(
+        "--expect-gpu",
+        default=None,
+        help="refuse unless torch reports exactly this CUDA device name",
+    )
+    y.add_argument(
         "--precision",
         choices=PRECISIONS,
         default="fp32",
@@ -1753,6 +1857,10 @@ def main() -> None:
     y.add_argument(
         "--expect-val-games", nargs="+", default=None, help="exact validation game set"
     )
+    pc = sub.add_parser("precision-check")
+    pc.add_argument("--fp32-log", required=True, help="the fp32 run's train_log.json")
+    pc.add_argument("--bf16-log", required=True, help="the bf16 run's train_log.json")
+    pc.add_argument("--out", required=True)
     b = sub.add_parser("bench")
     b.add_argument("--arm", choices=("heatmap", "rfdetr", "dfine"), required=True)
     b.add_argument("--weights", default=None)
@@ -1777,7 +1885,12 @@ def main() -> None:
             a,
         )
         return
-    {"tiles": cmd_tiles, "bench": cmd_bench, "frame-counts": cmd_frame_counts}[a.cmd](a)
+    {
+        "tiles": cmd_tiles,
+        "bench": cmd_bench,
+        "frame-counts": cmd_frame_counts,
+        "precision-check": cmd_precision_check,
+    }[a.cmd](a)
 
 
 def train_on_unchanged_tiles(train, a) -> None:

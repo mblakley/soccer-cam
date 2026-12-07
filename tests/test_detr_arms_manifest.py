@@ -1824,3 +1824,58 @@ def test_a_later_replay_stage_reads_only_rows_from_this_input_set(tmp_path):
     Path(str(p) + ".inputs.json").write_text(json.dumps(ins))
     with pytest.raises(SystemExit, match="other inputs"):
         tps.read_policy_rows([str(p)], "g", a, "gj")
+
+
+def _short_run(mode, recall, loss, **over):
+    args = {
+        "tiles": "t",
+        "epochs": 5,
+        "batch": 16,
+        "precision": mode,
+        "out": f"o_{mode}",
+    }
+    meta = {"precision": {"mode": mode}, "train_ann_sha256": "a", "valid_ann_sha256": "v",
+            "coco_init_sha256": "c", "input": 640, "args": args}  # fmt: skip
+    eps = [{"epoch": e, "loss": round(loss, 3), "loss_exact": loss,
+            "val_recall_exact": recall} for e in range(1, 6)]  # fmt: skip
+    return {"complete": True, "partial": False, "stopped_by_time_cap": False,
+            "epochs": eps, "meta": meta} | over  # fmt: skip
+
+
+def test_precision_check_applies_the_declared_tolerance():
+    f32 = _short_run("fp32", 0.80, 2.00)
+    assert (
+        da.precision_check(f32, _short_run("bf16", 0.775, 2.09))["use"] == "bf16"
+    )  # edges
+    assert da.precision_check(f32, _short_run("bf16", 0.769, 2.0))["use"] == "fp32"
+    assert da.precision_check(f32, _short_run("bf16", 0.80, 2.11))["use"] == "fp32"
+    assert da.precision_check(f32, _short_run("bf16", 0.80, 1.89))["use"] == "fp32"
+    # anything that cannot be evaluated refuses, never a silent choice
+    with pytest.raises(SystemExit, match="precision"):
+        da.precision_check(f32, _short_run("fp32", 0.8, 2.0))
+    with pytest.raises(SystemExit, match="partial"):
+        da.precision_check(f32, _short_run("bf16", 0.8, 2.0, partial=True))
+    bad = _short_run("bf16", 0.8, 2.0)
+    bad["meta"]["args"]["batch"] = 8
+    with pytest.raises(SystemExit, match="batch"):
+        da.precision_check(f32, bad)
+    bad = _short_run("bf16", 0.8, 2.0)
+    bad["epochs"] = bad["epochs"][:4]
+    with pytest.raises(SystemExit, match="epoch 5"):
+        da.precision_check(f32, bad)
+
+
+def test_validation_is_full_fp32_in_bf16_mode():
+    torch = pytest.importorskip("torch")
+
+    torch.set_float32_matmul_precision("high")
+    torch.backends.cuda.matmul.allow_tf32 = torch.backends.cudnn.allow_tf32 = True
+    with da._fp32_math():
+        assert torch.get_float32_matmul_precision() == "highest"
+        assert not torch.backends.cuda.matmul.allow_tf32
+        assert not torch.backends.cudnn.allow_tf32
+    assert torch.backends.cudnn.allow_tf32 and torch.backends.cuda.matmul.allow_tf32
+    torch.set_float32_matmul_precision("highest")
+    torch.backends.cuda.matmul.allow_tf32 = torch.backends.cudnn.allow_tf32 = False
+    src = Path("training/cli/detr_arms.py").read_text(encoding="utf-8")
+    assert "with _fp32_math():  # validation is full fp32" in src
