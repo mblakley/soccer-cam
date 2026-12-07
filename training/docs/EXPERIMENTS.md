@@ -960,7 +960,7 @@ estimates, replaced by each run's log.
 | # | Job | Where | Estimate | Starts when |
 |---|---|---|---|---|
 | J1 | **First training job:** EXP-BALL-81's tolerance check and step 3 exactly as written at EXP-BALL-81's GO commit (round 5a or later) | 4070 | tolerance check about 0.5 h; training 0.75-2 h; EXP-BALL-81's cap holds | EXP-BALL-81's GO, its steps 0-2 done on the server, tiles copied and checked |
-| J2 | The clean chain on the four deciding games: B.onnx (`0207b0c1…`) through the gate's pinned chain command, one half at a time, with `chili4070.ps1`'s guards; clips as in "J2 and J3 inputs" | 4070 | about 80k detected frames at 0.57-0.9 s each: 13-20 h, plus staging | this entry's GO; after J1, or first if EXP-BALL-81's GO comes after the gate's laptop jobs end (Orchestrator) |
+| J2 | The clean chain on the four deciding games: B.onnx (`0207b0c1…`) through the gate's pinned chain command, one half at a time, with `chili4070.ps1`'s guards; clips as in "J2 and J3 inputs" | 4070; Fairport 05.30 on an RTX 3060 Ti (amendment 2) | about 80k detected frames at 0.57-0.9 s each: 13-20 h, plus staging. Measured since: about 98.8k detected frames, about 41 h on the 4070 alone (amendment 2) | this entry's GO; after J1, or first if EXP-BALL-81's GO comes after the gate's laptop jobs end (Orchestrator) |
 | S1 | **The decisive first experiment** (below): design E0 and E0b on J2's chains | 4070 CPU | under 1 h | J2 done, selectors written |
 | — | Mark labels the working set: 400 frames, about 29 min (300 frames and 21 min if EXP-BALL-80 has labelled its Fairport 05.30 frames) | — | — | the shared reserved-frame-id check exists (design section 6), and the first comparison is ready |
 | E-rows | Design rows E0b to E8, N1, and pilots N2 to N5, in design order | 4070 CPU; E7's person pass on the 4070 GPU | minutes to hours each | design section 7.2 |
@@ -1160,6 +1160,80 @@ estimates, replaced by each run's log.
 every finding closed). The output is `_handoff/reviews/codex-exp82/out3.utf8.txt`. The one nit,
 that check 2's "would wrongly have adopted" overstated it, was fixed afterwards in wording only.
 J1 still waits for EXP-BALL-81's own GO; J2 onward may be queued.
+
+**Amendment 2 (2026-12-07 ~09:00, before any J2 output exists; needs the independent review's GO
+before any J2 job is released): J2 runs on two GPUs, each deciding game whole on one.**
+- **Why.** J2 is larger and slower than declared above.
+  - Its half clips hold 395,140 frames (about 98,800 detected at stride 4), read with
+    `render_gate`'s own half-clip ranges on 2026-12-07: Fairport 05.30 41,340 + 35,520; Hilton
+    59,720 + 53,900; Lakefront SC Sullivan 47,240 + 49,800; Fairport 05.28 53,640 + 53,980.
+  - The 4070 ran this chain at 0.37 s per clip frame (1.47 s per detected frame): the Chili h2
+    half of gate amendment 8, 53,980 clip frames in 331 min.
+  - So J2 is about 41 h on the 4070 alone, not 13-20 h.
+- **The second GPU.** An NVIDIA GeForce RTX 3060 Ti in a desktop that runs queue jobs only inside
+  a daytime run window and stops them when the owner plays a game. Its job venv has the 4070 job
+  venv's exact package pins and the same code export.
+- **Placement, fixed now:**
+
+  | Deciding game | GPU | Clip frames |
+  |---|---|---|
+  | Fairport 05.30 | NVIDIA GeForce RTX 3060 Ti | 76,860 |
+  | Hilton 06.08 | NVIDIA GeForce RTX 4070 Laptop GPU | 113,620 |
+  | Fairport 05.28 | NVIDIA GeForce RTX 4070 Laptop GPU | 107,620 |
+  | Lakefront SC Sullivan 06.06 | NVIDIA GeForce RTX 4070 Laptop GPU | 97,040 |
+
+  - One game, not two, goes to the 3060 Ti. A half cannot pause or resume (the chain has no
+    checkpoint), so each half there must fit inside one run window. Two games there would take
+    three or four windows and finish after the 4070 alone would have.
+- **Each game whole on one GPU.** Both halves of a game run on its GPU above. A game moves to the
+  other GPU only whole: both halves are re-made there, and the first GPU's outputs for that game
+  are set aside and never read.
+  - **Fallback, fixed now.** If the 3060 Ti has not pushed both Fairport 05.30 halves when the
+    4070 has finished its three games, the 4070 makes both Fairport 05.30 halves. Any 3060 Ti
+    half of that game is then set aside.
+- **What "one GPU" protected still holds** (as in the gate's amendment 8 and its one-GPU-per-fold
+  amendment). Every arm on a game reads that game's single `detections.json`, so following
+  decisions (E0b to E8, N1) still compare arms on identical candidates. What changes is which
+  device made which game's candidates. Pooling adds rows from two devices, the same for every arm.
+- **Same computation on both.**
+  - The chain code is the gate's (export `73173e03`; its chain code equals the gate checkout's
+    `8a71b4a2`, empty `git diff` over `video_grouper/`, `run_pipeline_chain`, `pinned_chain` and
+    `render_gate`).
+  - The venv's onnxruntime-gpu 1.24.4, av 19.0.2, numpy 2.5.5 and opencv 5.1.0 are asserted.
+  - TF32 is off (`NVIDIA_TF32_OVERRIDE=0`; both cards have TF32), so both compute in fp32.
+  - The CUDA provider is read from the run log; every chain step must be `ok=True`.
+  - The command is the chain's own: pinned B.onnx (`0207b0c1…`), selector v7, the half clip,
+    game.json's polygon, `--stop-after plan_camera`.
+- **The GPU is recorded and checked.**
+  - Each half's job names its GPU from the table, and the runner refuses any other device
+    (torch's device name) or a driver that changes during the run.
+  - The 4070's power mode must read Performance at the start and end of each half. The desktop
+    has no such mode; that is recorded as not checked.
+  - `produced_on.json` holds the GPU, driver, power mode and load profile beside the bindings
+    listed in "J2 and J3 inputs". The CPU replay and the scorer refuse a chain whose recorded GPU
+    is not this table's (or the fallback's) for its game.
+- **Disclosed difference.** Fairport 05.30's candidates come from another GPU than the other three
+  games', all in full fp32, so they differ only in rounding order. This is not measured, and no
+  3060 Ti comparison is made (as for 008c's Fairport fold).
+- **Rotation.** All four deciding games have `video_rotation` 0 in their `game.json` (read
+  2026-12-07). Staging and the runner both refuse any other value, or none.
+- **How J2 is implemented (tooling for "J2 and J3 inputs"; no rule there changes).**
+  - `training/cli/stage_half_clips.py` cuts each game's halves on the server. It runs
+    `render_gate half-clips` from the `73173e03` export, into a new, empty directory. It hashes
+    `game.json` and every source segment before the cut and again after it, and refuses a change.
+    It copies in game.json, the pinned B.onnx and selector v7, and writes `sources.json` and
+    `SHA256SUMS.txt`.
+  - `training/worker/sc_worker/chain_half.ps1` runs one half as one queue job, with the guards
+    above and those of "J2 and J3 inputs" (space check, `finally` clean-up, non-zero exits). It
+    pushes each file as `.tmp`, checks its sha256, then renames it, with `produced_on.json` last.
+  - B.onnx and the selector are read from the worker's own copies, checked by sha256. Unlike the
+    gate's Chili halves, no drive substitution makes their recorded paths the server's. Their
+    identity is the sha256 in `produced_on.json`.
+- **Times.** The 4070's three games are about 33 h at the measured rate. The 3060 Ti's
+  Fairport 05.30 is about 5 h of GPU time. That figure is not measured for the chain: it is
+  scaled from `propose`'s speed on the two cards (0.61 against 0.95 s per frame). The first
+  half's log replaces it.
+- **J3 is unchanged.** It runs on the 4070 when its row in the run order says so.
 
 **Result:** pending.
 
