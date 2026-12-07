@@ -841,7 +841,8 @@ and fixes the routing between them.**
    covers its development benchmark, working and confirmation sets, E0 to E9 and N1 to N5, the S1
    to S9 limits and its outcome rules. Nothing here re-decides it.
 2. **Fast detection:** EXP-BALL-81 (YOLOX-Tiny on human labels; round-4 review in progress).
-   Step 3 of EXP-BALL-81 is this program's first training job, unchanged.
+   Step 3 of EXP-BALL-81, as it stands at the commit that receives EXP-BALL-81's GO, is this
+   program's first training job (see "J1 is pinned to EXP-BALL-81's GO head" below).
 3. **Selector context:** EXP-BALL-80, unchanged (amendments 1 to 3).
 
 **What the evidence says, and why following comes first (records, not memory):**
@@ -933,7 +934,7 @@ independent review's GO. Times are estimates, replaced by what each run logs.
 
 | # | Job | Where | Estimate | Starts when |
 |---|---|---|---|---|
-| J1 | **First training job:** EXP-BALL-81's bf16 tolerance check, then step 3 (`train-yolox`, 40 epochs, batch 16, 640, `--precision bf16` if the check passes, else fp32) | 4070 | check 2 x 5 epochs, about 0.5 h; train 0.75-2 h (the 1060 estimate was 2-3 h; job 0085's step timing replaces this); cap 240 min | EXP-BALL-81's GO, its steps 0-2 done on the server, tiles copied and checked |
+| J1 | **First training job:** EXP-BALL-81's bf16 tolerance check, then step 3 (`train-yolox`, 40 epochs, batch 16, 640, `--precision bf16` if the check passes, else fp32) | 4070 | check 2 x 5 epochs, about 0.5 h; train 0.75-2 h (the 1060 estimate was 2-3 h; job 0085's step timing replaces this); cap 240 min | EXP-BALL-81's GO on its round-5a head (never before it), its steps 0-2 done on the server, tiles copied and checked |
 | J2 | The clean chain's candidates on the four deciding games: B.onnx (`0207b0c1…`) through the gate's pinned chain command, one half at a time, the same command and guards as `chili4070.ps1` (EXP-BALL-79 amendment 8). The half clips (human halves, whole segments) are cut on the server by the gate's clip step and shipped with a SHA256SUMS, as for Chili. One half at a time, deleted after its outputs are pushed (C: had 37 GB free on 2026-12-06). The selection is replayed on the CPU with B_selB's leave-game-out folds | 4070 | about 80k detected frames at 0.57-0.9 s each: 13-20 h, plus about 15 min staging per game | after J1, or first if J1 is not cleared when the gate jobs end |
 | S1 | **The decisive first experiment** (below): design E0 on J2's chains, plus E0b | 4070 CPU | under 1 h | J2 done |
 | — | Mark labels the working set: 400 frames, about 29 min (300 and 21 min if EXP-BALL-80 has labelled its Fairport 05.30 frames) | — | — | the shared reserved-frame-id check exists (design section 6), and the first comparison is ready to score |
@@ -992,7 +993,7 @@ independent review's GO. Times are estimates, replaced by what each run logs.
     base"). Its 87-to-28 selection-to-detection split says the fix is following, which is this
     program.
   - EXP-BALL-81's step 3 (J1) still runs: its checkpoint feeds E9.
-  - Recommended (orchestrator's call): EXP-BALL-81's steps 4 to 6 are superseded by E9 on the
+  - Ruled (Orchestrator, amendment 1): EXP-BALL-81's steps 4 to 6 are superseded by E9 on the
     deciding games. A tile recipe chosen on Spencerport and confirmed on Niagara Falls and Chili
     Vortex would leave no unspent gate for the finalist.
 - **Either way,** no gate truth enters any parameter, route or rule here. A finalist reaches the
@@ -1001,19 +1002,43 @@ independent review's GO. Times are estimates, replaced by what each run logs.
 ### EXP-BALL-81: where it fits
 
 - **Kept.**
-  - Step 3 (training) is J1, the first training job, unchanged in data, recipe, precision rule,
-    pins, venv rule and device.
+  - Step 3 (training) is J1, the first training job: EXP-BALL-81's step 3 as it reads at the
+    commit that gets its GO, in data, recipe, precision rule, pins, venv rule and device.
   - Its checkpoint serves three uses:
     1. the proposal pass (EXP-BALL-81's arm);
     2. the near and mid model in E9's routing recipe (Mark's near/far suggestion);
     3. a standalone light-detector reading, reported in E9's table and deciding nothing.
 - **Superseded only on the fail branch:** its gate-game decision steps (4 to 6), as above.
-- **Venv note for the reviewer.** EXP-BALL-81 names its venv `C:\sc-worker\venvs\<sha8>` after
-  the checkout it runs. The existing `venvs\2bed023e` (torch 2.14.1+cu126, yolox 0.3.0, av
-  19.0.2, checked 2026-12-06 20:47) was built for checkout 2bed023e. J1 runs the GO'd EXP-BALL-81
-  checkout, so either that venv is rebuilt under the GO'd sha8, or EXP-BALL-81 is amended to
-  name 2bed023e's venv with its freeze sha256 recorded. That is the reviewer's call; J1's spec
-  below takes the venv path as a checked parameter.
+- **Venv (Orchestrator, 2026-12-06 ~22:30).** J1's venv is rebuilt as
+  `C:\sc-worker\venvs\<sha8>`, where `<sha8>` is the commit that gets EXP-BALL-81's GO, by the
+  procedure in EXP-BALL-81's device text (two layers, `--require-hashes`, the committed lock).
+  The existing `venvsbed023e` is not used for J1. J1's spec checks the venv path's sha8 against
+  the checkout's `REVISION` and records the freeze sha256.
+
+**Amendment 1 (2026-12-06 ~22:30, before any run; the review gate's must-fix and the
+Orchestrator's rulings).**
+- **J1 is pinned to EXP-BALL-81's GO head, not to 4fdd95da.** EXP-BALL-81 round 4 (4fdd95da,
+  this entry's base) was NO-GO. Its round-5a fix changes step 3 itself:
+  - cuDNN TF32 off during bf16 validation;
+  - a preflight that refuses;
+  - the weights path;
+  - the loss window used by the tolerance check.
+
+  So J1 is EXP-BALL-81's tolerance check and step 3 **as written at the commit that receives
+  EXP-BALL-81's GO** (round 5a or later), character for character, with that commit's laptop
+  paths.
+  - **J1 cannot start before that GO.** Its code archive and venv are that commit's sha8.
+  - Its job spec refuses unless `REVISION` equals the GO'd commit recorded in EXP-BALL-81's GO
+    amendment.
+  - The commit is written into this entry, as a dated line, when the GO is given.
+  - Where this entry's J1 text (the run-order row, the job spec's steps 3 and 4) paraphrases
+    EXP-BALL-81, EXP-BALL-81 at the GO head wins.
+- **Rulings (Orchestrator).**
+  - On a B_selB fail, EXP-BALL-81's steps 4 to 6 are superseded by E9 on the deciding games
+    (adopted; was "recommended").
+  - If EXP-BALL-81's GO is later than the end of the gate's laptop jobs, J2 runs first, so the
+    GPU never idles.
+  - The queue file's name is the queueing worker's to set; it must sort after every gate item.
 
 ### Mark's standing suggestions (all of them, with status)
 
@@ -1038,15 +1063,16 @@ The queue file is `C:\sc-worker\queue\pending\3100_exp82_j1_yolox_train.json`. I
 after every `0xx` gate item; rename it only to keep it behind any later gate item.
 
 ```json
-{"desc": "EXP-BALL-82 J1 = EXP-BALL-81 bf16 tolerance check + step 3 train-yolox on the 4070 (<GO sha8>)",
+{"desc": "EXP-BALL-82 J1 = EXP-BALL-81 bf16 tolerance check + step 3 train-yolox on the 4070, at EXP-BALL-81's GO commit (<GO sha8>)",
  "cmd": "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\sc-worker\\runner\\exp82_j1.<script sha8>.ps1"}
 ```
 
 `exp82_j1.ps1` does the following, in order. Each failed check exits 1. It never resumes.
 1. **Locks and preconditions.** No `laptop-stack.lock` or `laptop-run.lock` is held. GameZone
    smart-fan mode reads 3 at the start. The GPU name is `NVIDIA GeForce RTX 4070 Laptop GPU`.
-   It records the driver, the CUDA version, the venv's `uv pip freeze` sha256 and the checkout's
-   `REVISION`.
+   The checkout's `REVISION` must equal EXP-BALL-81's GO commit, and the venv must be
+   `venvs\<that sha8>`; otherwise it refuses. It records the driver, the CUDA version, the venv's
+   `uv pip freeze` sha256 and the `REVISION`.
 2. **Inputs checked.** Every file in `C:\sc-worker\exp81\tiles_link_verdicts` is checked against
    the server's per-file sha256 list, and `yolox_tiny.pth` against `9de513de…`. Inputs are as
    EXP-BALL-81 "Data movement".

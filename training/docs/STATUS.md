@@ -13,7 +13,7 @@ independent review's GO; nothing is queued.
 - **Decisive first experiment (S1):** design E0 on J2's chains. If at least a third of missed clicks have
   a 1 s detection gap, a detector-quality retrain opens; otherwise GPU training stays on speed.
 - The B verdict changes only EXP-BALL-81's gate-game steps (run as declared on a pass; superseded by E9 on
-  the deciding games on a fail, recommended). Mark's labelling: the agreed 400-frame working set (29 min),
+  the deciding games on a fail, ruled). Mark's labelling: the agreed 400-frame working set (29 min),
   after the reserved-frame-id check exists.
 
 ## 2026-12-06 — Dev builds carry their own version, so an install can update to one locally without a loop
