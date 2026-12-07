@@ -810,6 +810,271 @@ venues, or a softer floor with a check), then re-run this table.
 
 ---
 
+## EXP-BALL-82: the next ball model, detection and following, trained and tuned on the RTX 4070 (program plan, pre-declared 2026-12-06 ~22:00, before any run; needs the independent go/no-go review first)
+
+**Mark's request (2026-12-06):** "I want to figure out how to train a new ball detection and ball
+following model - you need to prioritize that until we have a complete plan, and can start
+training on the 4070".
+
+**The goal, in Mark's words (binding; every decision below is judged against these):**
+- "in the end, I really don't care exactly where the ball is, as long as it is within the frame
+  that we render." (DECISIONS 2026-12-05 (d))
+- "The goal is to be able to have broadcast style footage that smoothly follows the ball
+  continuously". So the footage has no jumps, no whip-pans and no jitter.
+- "It's important to have continuity over time - each new frame is preceded by the ball
+  location(and framing) of the previous frame".
+- "the ball can't teleport, it follows physics, it is probably close to the cluster of players".
+  Also: "there's probably a max speed. The geometry of the field determines how quickly the
+  ball can move across a 2D space. Gravity determines how the ball falls out of the air."
+- "The other constraints (physics, field outline, rules of soccer affecting what happens when the
+  ball goes out of bounds) and documented experiments are to provide the best chance of reaching
+  the goal and not being distracted by things that are actively detracting from it". These
+  priors reject spare, warm-up and off-field balls. They are never a hard in-field filter: the
+  game ball is outside the outline at every throw-in, corner and goal kick (EXP-GATE-SPC-CHECK).
+- The ship requirement (DECISIONS 2026-12-04): a 90-minute game processed overnight on a laptop
+  without a dedicated GPU, or a recent phone or tablet.
+
+**This entry adds no new design. It joins three existing records into one run order for the 4070
+and fixes the routing between them.**
+1. **Following:** the ball-in-frame design, `training/docs/BALL_IN_FRAME_DESIGN.md` draft 6 (PR
+   #282, branch `design/ball-in-frame-system`, 4f62b990). Adopted by reference and unchanged. That
+   covers its development benchmark, working and confirmation sets, E0 to E9 and N1 to N5, the S1
+   to S9 limits and its outcome rules. Nothing here re-decides it.
+2. **Fast detection:** EXP-BALL-81 (YOLOX-Tiny on human labels; round-4 review in progress).
+   Step 3 of EXP-BALL-81 is this program's first training job, unchanged.
+3. **Selector context:** EXP-BALL-80, unchanged (amendments 1 to 3).
+
+**What the evidence says, and why following comes first (records, not memory):**
+- **Detection is mostly there.** B's candidate ceiling on the dense Spencerport window is R15
+  .963, but B's top-1 is .619 and B through the tracker .784 (Chain 2, 2026-12-05). The ball is
+  among the candidates far more often than the camera shows it.
+- **Selection dominates the misses.** On the first gate score (B raw + v7, known invalid,
+  information only) there were 87 selection misses, 28 detection misses and 0 planning misses
+  (EXP-GATE-SPC-CHECK). On the fit games with the current model + v7 there were 71, 30 and 1
+  (EXP-BALL-80 review). The track parks on a near-static object a median 87 m from the ball, or
+  follows a moving wrong object about 50 m away (design section 3).
+- **A tracker over weak evidence locks onto distractors.** In EXP-BALL-09 (2026-06-24, clean
+  continuous Spencerport GT), `track_ball` recovered the right candidate in 20 of 90 recoverable
+  frames, and Kalman coasting lowered R15. The design's answer is structural: track every
+  ball-like object, then choose the game ball's track with physics and the rules of play.
+- **Smoothness is not met today.** The planner's commands reach 43 to 71 °/s pan and 171 to
+  247 °/s² acceleration on the fit games (design 4.9). On Spencerport the render shows a median
+  16 to 17% black (EXP-GATE-SPC-CHECK). The limit is 5% (S8).
+- **Speed is not met today.** On the Iris Xe, B takes 27 to 29 h per game at stride 4
+  (EXP-DEV-4). Tracked tiles project to 6 to 9 h, if they hold in frame (EXP-BALL-75).
+
+### Splits (fixed now, before any run)
+
+| Role | Games | Used for |
+|---|---|---|
+| Detector training | EXP-BALL-81's 16 games (B's list, under the current exclusion list) | YOLOX (and any detector retrain) |
+| Detector validation | `flash__2026.05.09_vs_Cleveland_Force_SC_White_home` | checkpoint choice only |
+| Development, deciding | `heat__2026.05.30_vs_Fairport_away`, `heat__2026.06.08_vs_Hilton_Heat_Flaitz_away`, `heat__2026.06.06_vs_Lakefront_SC_Sullivan_away`, `heat__2026.05.28_vs_Fairport_away` | every following and recipe decision (design section 6) |
+| Development, reported only | `heat__2026.06.07_vs_BU15_-_Flaitz_away` | printed, decides nothing |
+| Gate, once per finalist | Spencerport gold 2 05.31, Niagara Falls 07.12, Chili Vortex 07.06 | the unchanged release gate (0.90 pooled), read once |
+| Never used | Irondequoit 06.15, Irondequoit 06.04, Chili Vortex 05.27 (as development), West Seneca 05.31, Fairport 06.06 | — |
+
+- **Disclosed limit (design section 8).** Three of the four deciding games are in the detector's
+  training list. Lakefront SC Sullivan 06.06 is the exception. So detector candidates there are
+  in-sample. Following decisions compare arms on the same candidates, so the comparison is
+  paired. Any detector-versus-detector reading is reported per game, and Lakefront SC Sullivan's
+  row is named the out-of-sample one.
+- **Gate games are never a tuning instrument here.** Design section 7.2 says "E9 chooses nothing
+  on a gate game". This entry applies that to every recipe it adds (see the EXP-BALL-81
+  section).
+
+### Metrics (pre-declared)
+
+- **Decides: in-frame share.** The share of active-play frames with the human-labelled ball
+  inside the rendered view, on the working set of the four deciding games. It is scored and read
+  by design section 6's rule: superiority, or non-inferiority with a declared benefit, plus the
+  per-game guard.
+- **Must hold: smoothness and framing.** S1 to S9 of design section 4.9, from the per-frame view
+  the renderer executes, over every active-play frame of each deciding game, game by game. They
+  are label-free. Baselines are frozen on the B_selB chain before any challenger runs.
+  - Max pan 45 °/s, pan acceleration p99 40 °/s² and max 120 °/s², hunting at most half the
+    baseline, zoom p99 8 %/s, black at most 5% of the frame on every frame, and tilt max
+    15 °/s.
+  - A missing or violated limit stops the run with a non-zero exit.
+- **Diagnostics only:** R5/R10/R15, top-1, candidate ceiling, the miss classes by band (near /
+  mid / far thirds of the polygon height).
+- **Cost:** hours per 90-minute game on the Iris Xe (EXP-BALL-75's `iris_s`, host-laptop numbers
+  for any product claim), the GTX 1060 (CUDA and DirectML) and the 4070. A recipe meets the ship
+  requirement only at 8 h or less on a target device.
+- **Load profile (every 4070 job).** The job records its load profile into its result record:
+  - GPU utilisation and memory used, and board power, sampled every 10 s by nvidia-smi;
+  - peak process RSS, mean CPU %, and available RAM at its lowest;
+  - wall time per stage, s per frame or s per epoch, and the power mode at start and end.
+
+  The same is reported for each recipe's product run on the host laptop (CPU %, iGPU busy,
+  RSS, hours), so Mark sees what a customer's machine carries.
+
+### How "following" is trained, tuned and evaluated
+
+- **There is no end-to-end learned follower in the first line, and that is deliberate.** Human
+  labels are about 20 s apart. A sequence model trained on them would be trained on clean
+  history and meet its own mistakes in use (exposure bias; design 4.10, EXP-BALL-80).
+- **What is learned:** the candidate scorer (the human-only selector recipe of EXP-BALL-78/80,
+  `kill_test_selector`, CPU on the 4070's CPU, folds that leave the scored game out).
+- **What is fitted:** the motion and play-state constants. That covers ground and air speed
+  priors, the restart regions and timings, and the track and path weights. They are fitted on
+  human labels of non-gate games and recorded before use (design section 8). The speed cap
+  (36 m/s) and gravity come from physics, not fitting.
+- **What is solved:** the camera path, one optimisation per half under the S limits, with the
+  ball's uncertainty region held inside the frame. It widens before it jumps (design 4.8, E2).
+- **Order:** E0, E0b, E1, E2 and the rest, by design section 7. Each row is adopted or dropped
+  on the working set. One frozen finalist is read once on the confirmation set and then once on
+  the gate.
+
+### Run order (4070 = JARED-LAPTOP, NVIDIA GeForce RTX 4070 Laptop GPU, Performance mode; FLEET section 8)
+
+Every GPU job sorts after every gate job in the laptop queue. None is queued before the
+independent review's GO. Times are estimates, replaced by what each run logs.
+
+| # | Job | Where | Estimate | Starts when |
+|---|---|---|---|---|
+| J1 | **First training job:** EXP-BALL-81's bf16 tolerance check, then step 3 (`train-yolox`, 40 epochs, batch 16, 640, `--precision bf16` if the check passes, else fp32) | 4070 | check 2 x 5 epochs, about 0.5 h; train 0.75-2 h (the 1060 estimate was 2-3 h; job 0085's step timing replaces this); cap 240 min | EXP-BALL-81's GO, its steps 0-2 done on the server, tiles copied and checked |
+| J2 | The clean chain's candidates on the four deciding games: B.onnx (`0207b0c1…`) through the gate's pinned chain command, one half at a time, the same command and guards as `chili4070.ps1` (EXP-BALL-79 amendment 8). The half clips (human halves, whole segments) are cut on the server by the gate's clip step and shipped with a SHA256SUMS, as for Chili. One half at a time, deleted after its outputs are pushed (C: had 37 GB free on 2026-12-06). The selection is replayed on the CPU with B_selB's leave-game-out folds | 4070 | about 80k detected frames at 0.57-0.9 s each: 13-20 h, plus about 15 min staging per game | after J1, or first if J1 is not cleared when the gate jobs end |
+| S1 | **The decisive first experiment** (below): design E0 on J2's chains, plus E0b | 4070 CPU | under 1 h | J2 done |
+| — | Mark labels the working set: 400 frames, about 29 min (300 and 21 min if EXP-BALL-80 has labelled its Fairport 05.30 frames) | — | — | the shared reserved-frame-id check exists (design section 6), and the first comparison is ready to score |
+| E-rows | Design rows E0b to E8, N1 and pilots N2 to N5, in design order | 4070 CPU; E7's person pass on the 4070 GPU | minutes to hours each | as design section 7.2 |
+| J3 | YOLOX candidates on the four deciding games (J1's checkpoint, fp32, `--no-tf32`), as inputs to E9's recipes | 4070 | decode-bound, about 1-2 h per game | E9's prerequisite (every row above final) |
+| E9 | At most three detection-cost recipes, chosen on the deciding games: (a) B with tracked tiles and backfill (EXP-BALL-75's policy); (b) YOLOX proposals choose B's tiles (EXP-BALL-81's arm); (c) near/mid band routing, with YOLOX on near and mid tiles and B on far tiles | CPU replay | hours | design section 7.2 |
+
+**Not queued, gated (one line each):**
+- **DQ, a detector-quality retrain** (B's recipe or YOLOX-S on the 4070, about 2-3 h each). It
+  opens only on S1's rule below, and gets its own declared entry and review before training.
+- **A learned view model** (Mark's "return the frame that it thinks contains the ball", trained
+  rather than searched). It opens only if N1 (the searched version) is adopted.
+- **More labels on new venues** (the far-ball labeller, Mark's viewport tool idea). They are
+  asked for only when DQ opens, as the minimum count that changes DQ's decision, with minutes
+  stated first.
+
+### S1, the decisive first experiment: where does the clean chain lose the ball, off the gate?
+
+- **What it is.** Design E0 (readings 1 to 4, routing) on B_selB's chains from J2, plus E0b (the
+  re-acquisition cap off). Both are CPU, on hard-frame human labels that already exist on the
+  deciding games. They cost Mark nothing.
+- **Early read, information only:** EXP-BALL-80 step 0 on Fairport 05.30, from 008c's dump (on
+  the 4070 tonight).
+- **Routing, fixed now. Two things are read from it.**
+  1. **The design's own routing** (E2 first if the planner's view misses its own target on 10% of
+     frames or more; otherwise E0b, E1, E2…). This is unchanged.
+  2. **This entry's routing for GPU training.** Let *g* = the share of the chain's missed clicks,
+     pooled over the four deciding games, with a detection gap of at least 1 s. That is E0
+     reading 2: no candidate within reach at 36 m/s for that second.
+     - **g < 1/3:** the ball is lost mainly by following. No detector-quality retrain opens. GPU
+       training stays on speed (J1, J3, E9), and the E-rows proceed.
+     - **g ≥ 1/3:** DQ opens beside the E-rows. That is its own entry, a human-label-only
+       retrain on the 4070, judged on the working set at the end of the E-rows, as one more row
+       under design section 6's rule.
+     - **Fewer than 30 missed clicks pooled:** not decided. DQ stays closed and is re-read after
+       E5.
+  - *g* is read on hard frames that a person chose to label. It routes work and states no
+    share of time. A recovered frame is credited only by an arm's own result.
+
+### The B verdict, both branches
+
+- **B_selB passes (≥ 0.90 pooled in frame on the three gate games):**
+  - DECISIONS 2026-12-05 (e) applies. What ships must also score 0.90 with its shipping
+    configuration (tracked tiles and stride) on the same truth sets.
+  - So EXP-BALL-75 and EXP-BALL-81 run as declared, steps 4 to 6 on the 4070 after J1. Their
+    gate-game use is the decision (e) already took, not a new choice here.
+  - J2 and the design's program continue unchanged for the next model, with B_selB as their
+    base.
+  - Recommended to Mark: release only after the S8 black share is fixed and he has done a
+    side-by-side check (decision 1 below). Passing the in-frame gate does not show "smoothly
+    follows".
+- **B_selB fails:**
+  - The pre-declared fallback (C, then the current model, then A) is the gate steward's, and this
+    entry does not touch it.
+  - The development base stays B_selB (design section 6: "No gate result picks or changes the
+    base"). Its 87-to-28 selection-to-detection split says the fix is following, which is this
+    program.
+  - EXP-BALL-81's step 3 (J1) still runs: its checkpoint feeds E9.
+  - Recommended (orchestrator's call): EXP-BALL-81's steps 4 to 6 are superseded by E9 on the
+    deciding games. A tile recipe chosen on Spencerport and confirmed on Niagara Falls and Chili
+    Vortex would leave no unspent gate for the finalist.
+- **Either way,** no gate truth enters any parameter, route or rule here. A finalist reaches the
+  gate only as a new arm recorded before it is scored.
+
+### EXP-BALL-81: where it fits
+
+- **Kept.**
+  - Step 3 (training) is J1, the first training job, unchanged in data, recipe, precision rule,
+    pins, venv rule and device.
+  - Its checkpoint serves three uses:
+    1. the proposal pass (EXP-BALL-81's arm);
+    2. the near and mid model in E9's routing recipe (Mark's near/far suggestion);
+    3. a standalone light-detector reading, reported in E9's table and deciding nothing.
+- **Superseded only on the fail branch:** its gate-game decision steps (4 to 6), as above.
+- **Venv note for the reviewer.** EXP-BALL-81 names its venv `C:\sc-worker\venvs\<sha8>` after
+  the checkout it runs. The existing `venvs\2bed023e` (torch 2.14.1+cu126, yolox 0.3.0, av
+  19.0.2, checked 2026-12-06 20:47) was built for checkout 2bed023e. J1 runs the GO'd EXP-BALL-81
+  checkout, so either that venv is rebuilt under the GO'd sha8, or EXP-BALL-81 is amended to
+  name 2bed023e's venv with its freeze sha256 recorded. That is the reviewer's call; J1's spec
+  below takes the venv path as a checked parameter.
+
+### Mark's standing suggestions (all of them, with status)
+
+| Suggestion | Status |
+|---|---|
+| near/mid vs far: separate models or band routing | **Tested in E9** as recipe (c), with YOLOX near/mid and B far, timed on the deciding games. EXP-BALL-75's held-out bound (0.095 s per frame saved on the tracked path) is history, not a reason to drop it (design 9) |
+| tracked tiles | **Tested in E9** as recipe (a). It needs a trusted track first, so it comes after the E-rows |
+| backfill a few frames after a miss | **Tested in E5** (more candidates where the track is uncertain) and inside recipe (a) (EXP-BALL-75's backfill) |
+| the in-frame objective | **Used.** The decision metric, with S1 to S9 as guards |
+| previous location as an input | **Used** as the motion model's prediction (design 4.4 and 4.5). **Tested** as selector features in EXP-BALL-80 (a1/a2, gated by its step 0) |
+| player clusters | **Tested in E7** (track evidence and the fallback target, at most 0.25 h per game) and EXP-BALL-80 (c) |
+| more labels via the viewport tool | **Used narrowly:** the working and confirmation sets only. New-venue labels only if DQ opens |
+| matching the reference tool's speed | **A constraint.** E9 picks the cheapest recipe that holds in frame. The reference tool is 1.75 h per game on the 1060 (STATUS 2026-12-05) |
+| physical continuity | **Used:** a 36 m/s cap, ballistic flight and ground friction (design 4.4). **Tested in E4a/E4** |
+| in-field and near-player-cluster selection | **Used as evidence, rejected as a hard filter.** EXP-GATE-SPC-CHECK: 80 of 176 clicks are outside the outline. Tested in E1/E3 (origin, alibi, restarts) and E7 (players) |
+| "return the frame it thinks contains the ball" | **Tested as N1** (direct view search). The trained version is gated on N1 |
+| hold where the ball was when play stopped; kickoff anchor | **Used** in E3 (the play-state model) |
+
+### J1 job spec (for the laptop GPU queue; not queued until the review's GO)
+
+The queue file is `C:\sc-worker\queue\pending\3100_exp82_j1_yolox_train.json`. Its name sorts
+after every `0xx` gate item; rename it only to keep it behind any later gate item.
+
+```json
+{"desc": "EXP-BALL-82 J1 = EXP-BALL-81 bf16 tolerance check + step 3 train-yolox on the 4070 (<GO sha8>)",
+ "cmd": "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\sc-worker\\runner\\exp82_j1.<script sha8>.ps1"}
+```
+
+`exp82_j1.ps1` does the following, in order. Each failed check exits 1. It never resumes.
+1. **Locks and preconditions.** No `laptop-stack.lock` or `laptop-run.lock` is held. GameZone
+   smart-fan mode reads 3 at the start. The GPU name is `NVIDIA GeForce RTX 4070 Laptop GPU`.
+   It records the driver, the CUDA version, the venv's `uv pip freeze` sha256 and the checkout's
+   `REVISION`.
+2. **Inputs checked.** Every file in `C:\sc-worker\exp81\tiles_link_verdicts` is checked against
+   the server's per-file sha256 list, and `yolox_tiny.pth` against `9de513de…`. Inputs are as
+   EXP-BALL-81 "Data movement".
+3. **Tolerance check.** Two runs, each `--epochs 5 --warmup-epochs 5 --max-minutes 60`, once
+   with `--precision fp32` and once with `--precision bf16`. Every other flag is as step 3.
+   - bf16 passes if both complete with finite losses, its epoch-5 `val_recall_exact` is at most
+     0.03 below fp32's, and its mean training loss is within 5% of fp32's (EXP-BALL-81 round 4).
+   - The result picks step 3's `--precision`, and the record says which and why.
+4. **Step 3.** EXP-BALL-81 step 3's command, character for character, with the laptop paths of
+   its device text: `$py` = the venv's python, `$C` = `C:\sc-worker\exp81`, `$Y` =
+   `C:\sc-worker\exp81\yolox`. The four pins come from step 2's dated amendment.
+5. **Load profile.** nvidia-smi is sampled every 10 s into `exp82_j1_gpu.csv` (utilisation,
+   memory used, power). The job also records peak RSS, lowest available RAM, and minutes per
+   epoch from `train_log.json`.
+6. **Checks at the end.** GameZone mode still reads 3. `train_log.json` is `complete` and not
+   `partial`. `best.pth` hashes to `best_sha256`.
+7. **Push.** The run dir, the tolerance runs' `train_log.json`s and the load profile go to
+   `\\192.168.86.152\training\deploy\results\exp82_j1\`, each copied as `.tmp`, its sha256
+   checked, then renamed.
+8. **Afterwards.** The tiles stay on the laptop for later EXP-BALL-81 steps. Nothing from a gate
+   game is on the laptop in this job.
+
+Exit 0 means trained and pushed. Exit 1 means any failure, and nothing counts.
+
+**Result:** pending.
+
+---
+
 ## EXP-BALL-81: a light detector, trained on human labels only, chooses where B looks (pre-declared 2026-12-05, before any run; needs the independent go/no-go review first)
 
 **Question.** YOLOX-Tiny (5.1M parameters, Apache-2.0) costs 5.8x less per pixel than B on the Iris
