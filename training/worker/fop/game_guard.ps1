@@ -262,7 +262,7 @@ while ($true) {
         $wait = [math]::Min($REQUEUE_COOLDOWN_MIN * $n, $REQUEUE_COOLDOWN_MAX_MIN)
         $j | Add-Member -NotePropertyName requeues -NotePropertyValue $n -Force
         $j | Add-Member -NotePropertyName not_before -NotePropertyValue ([DateTime]::Now.AddMinutes($wait).ToString('o')) -Force
-        if ($n -gt $MAX_REQUEUES) {
+        if ($n -ge $MAX_REQUEUES) {
           New-Item -ItemType Directory -Force -Path "$QUEUE\failed" -ErrorAction Ignore | Out-Null
           $j | ConvertTo-Json | Set-Content "$QUEUE\failed\$name"
           Remove-Item $activeJob -Force -ErrorAction Ignore

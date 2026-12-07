@@ -7,6 +7,10 @@ Every check hard-fails (non-zero exit, no sidecar written):
   - the input, game.json and ONNX hashes are the ones the server recorded at staging;
   - the ONNX session's first provider is CUDAExecutionProvider (no silent CPU/DirectML);
   - decoded frames == the frame count game.json records for the segment (or the clip);
+  - a real segment is upright as decoded: game.json video_rotation and the stream's own
+    display rotation are both 0 (the chain decodes with PyAV, which ignores the tag; see
+    DECISIONS 2026-06-26), so tag-method games are refused, not detected upside down;
+  - the input, game.json and ONNX hash the same after the chain as before it;
   - detections.json is candidates/2 at the requested stride.
 The sidecar is written last, atomically, with "complete": true.
 
@@ -33,6 +37,17 @@ def sha256(p: Path) -> str:
         for b in iter(lambda: f.read(1 << 20), b""):
             h.update(b)
     return h.hexdigest()
+
+
+def stream_rotation(p: Path) -> int:
+    """The display rotation PyAV reports on the first decoded frame (0 when untagged)."""
+    import av
+
+    with av.open(str(p)) as c:
+        for fr in c.decode(video=0):
+            return int(fr.rotation or 0)
+    fail(f"{p}: no video frame decoded")
+    return 0
 
 
 def fail(msg: str) -> None:
@@ -92,6 +107,15 @@ def main() -> None:
         fail(f"segment {a.segment} not in {gjp}")
     if a.mode == "real" and a.expect_frames != seg["frames"]:
         fail(f"--expect-frames {a.expect_frames} != game.json frames {seg['frames']}")
+    rotation = {
+        "game_json": int(gj.get("video_rotation", 0) or 0),
+        "stream": stream_rotation(inp),
+    }
+    if a.mode == "real" and (rotation["game_json"] or rotation["stream"]):
+        fail(
+            f"rotation {rotation}: the chain decodes with PyAV, which ignores the display tag,"
+            " so this segment would be detected upside down against its upright polygon"
+        )
 
     sys.path.insert(0, str(repo))
     import onnxruntime as ort
@@ -143,6 +167,15 @@ def main() -> None:
     started = datetime.now().astimezone().isoformat(timespec="seconds")
     chain.main()
     wall = time.time() - t0
+    # the chain reopens the input, game.json and ONNX: they must be the bytes checked above
+    for p, want in (
+        (inp, a.input_sha256),
+        (gjp, a.game_json_sha256),
+        (onnx, a.onnx_sha256),
+    ):
+        got = sha256(p)
+        if got != want.lower():
+            fail(f"{p} changed during the run: sha256 {got} != {want}")
     if "providers" not in seen:
         fail("the ONNX session was never created through the checked path")
 
@@ -172,6 +205,7 @@ def main() -> None:
             "sha256": a.input_sha256.lower(),
             "size": inp.stat().st_size,
             "decoded_frames": det["n_frames"],
+            "rotation": rotation,
             "clip_note": a.clip_note,
         },
         "grid": {

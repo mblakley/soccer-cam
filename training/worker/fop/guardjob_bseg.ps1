@@ -71,6 +71,12 @@ function Push-Result([string]$dir) {
     $dst = Join-Path $job.push_dir $name
     New-Item -ItemType Directory -Force $dst -ErrorAction Stop | Out-Null
     $sc = Get-Content (Join-Path $dir 'sidecar.json') -Raw | ConvertFrom-Json
+    # an earlier result under this name (a re-run, or another model) goes first, sidecar
+    # before detections, so a push that fails part-way never leaves an old complete pair
+    foreach ($f in 'sidecar.json', "$($sc.detections.file)") {
+      $d = Join-Path $dst $f
+      if (Test-Path $d) { Remove-Item $d -Force -ErrorAction Stop; St "removed the earlier $f at $dst" }
+    }
     foreach ($f in "$($sc.detections.file)", 'sidecar.json') {
       $s = Join-Path $dir $f
       $d = Join-Path $dst $f
