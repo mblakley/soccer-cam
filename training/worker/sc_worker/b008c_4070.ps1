@@ -5,15 +5,15 @@
 # partly written frame), at most 3 attempts. Outputs go to the server share for import-detect.
 # Every guard fails the job: nothing runs on an input or a mode the spec doesn't name.
 # -Only limits the run to the named games (plan C', 2026-12-06: the 4070 makes the BU15 fold only);
-# -Share is where the outputs are pushed for import.
-# The guarded overflow worker runs the same script (2026-12-07) as a queue_runner.ps1 job with -Root D:\opstage\gpuq
+# -Share is where the outputs are pushed for import (or job_defaults.b008c_share in worker.json).
+# The guarded overflow worker runs the same script (2026-12-07) as a queue_runner.ps1 job with -Root <root>
 # (its own venv with the laptop venv's pins, the same code export and checkpoint, staged games) and
 # -NoPowerMode (a desktop has no laptop power mode). The propose command is identical.
 param(
   [string]$Root = 'C:\sc-worker',
   [string]$Out = "$Root\results\b008c",
   [string[]]$Only,
-  [string]$Share = '\\192.168.86.152\training\deploy\b_arm_import',
+  [string]$Share,
   [switch]$NoPowerMode
 )
 $ErrorActionPreference = 'Continue'
@@ -22,7 +22,6 @@ $code = "$Root\code\73173e03"
 $py = "$Root\venv\Scripts\python.exe"
 $ckpt = "$Root\inputs\checkpoint_best_ema.pth"
 $ckptSha = 'dd4b2c01f09d0cb96e673b935769ecec846a9ee04a2ca5f83754f74697cba839'
-$share = $Share
 $games = [ordered]@{
   'heat__2026.05.30_vs_Fairport_away'      = "$Root\games\2026.05.30 - vs Fairport (away)"
   'heat__2026.06.07_vs_BU15_-_Flaitz_away' = "$Root\games\2026.06.07 - vs BU15 - Flaitz (away)"
@@ -32,6 +31,13 @@ $st = Join-Path $Out 'status.log'
 # Every status line also goes to stdout, so the queue's <job>.log shows progress while it runs.
 function St([string]$m) { $l = "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $m"; $l | Add-Content $st; Write-Output $l }
 function Fail([string]$m) { St "FAILED: $m"; exit 2 }
+if (-not $Share) {
+  try {
+    $worker = Get-Content -LiteralPath "$Root\runner\worker.json" -Encoding UTF8 -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    $Share = $worker.job_defaults.b008c_share
+  } catch { Fail "could not read b008c push destination: $($_.Exception.Message)" }
+}
+if (-not $Share -or -not [IO.Path]::IsPathRooted($Share)) { Fail 'set -Share or worker.json job_defaults.b008c_share to an absolute path' }
 function Mode {
   $gz = Get-CimInstance -Namespace root\WMI -ClassName LENOVO_GAMEZONE_DATA | Select-Object -First 1
   (Invoke-CimMethod -InputObject $gz -MethodName GetSmartFanMode).Data

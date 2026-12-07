@@ -39,14 +39,23 @@ machines on first contact — this doc describes roles and patterns, not live st
   memory floor, and optionally a run window and the game guard; never in this repository) and
   deployed only with `deploy_worker.ps1 -Mode GateQueue -Machine <host> -Root <root>`. One job format
   everywhere: `{"desc","cmd"}` plus optional `code_sha` (refused unless `<root>\code\<sha8>\REVISION`
-  holds it), `resumable`, `est_min`, `not_before`. Jobs run one at a time in ordinal name order; the log
+  holds it), `resumable`, `est_min`, `not_before`. A windowed queue requires a positive `est_min`.
+  Windows start and close on the same day. Jobs run one at a time in ordinal name order; the log
   streams to `<logs>\<job>.log`; exit 0 = done, anything else = failed (never retried by the runner).
   On the gaming PC the guard (`game_detect.ps1`, the former standalone guard's detection) stops the job's
   whole process tree when a game takes the GPU and requeues it with a cooldown; at the window's close a
   resumable job is paused until the next opening. A new runner takes over at the next gap
-  (`deploy_worker.ps1 -WhenIdle`: `handover.ps1` holds new jobs, waits for the running one to end,
-  switches). The gaming PC's environment mirrors the laptop's (same venv pins, same `git archive`
-  code bytes), so `sc_worker/b008c_4070.ps1 -Root <root> -NoPowerMode` runs the same `propose` command.
+  (`deploy_worker.ps1 -WhenIdle`). The handover holds pending jobs, verifies the old process tree has
+  stopped, and starts the new runner paused. It releases jobs after the new process and heartbeat are
+  confirmed. Failed startup restores the old task actions, files, and pending jobs. Dry runs check
+  staging and queue access without moving a job. Staged backups and `handover.log` remain available
+  for recovery. Task registration uses Password logon under the worker account so the runner and
+  handover can run without a console login. Before moving a queue, redirect its producers and drain
+  legacy script jobs. The new runner accepts JSON jobs only. The `cmd` must keep job work in its
+  foreground process tree.
+  The overflow worker's environment mirrors the primary worker's venv and code archive, so
+  `sc_worker/b008c_4070.ps1 -Root <root> -NoPowerMode` runs the same `propose` command. Set `-Share`
+  explicitly or set `job_defaults.b008c_share` in the box-local `worker.json` for the publish target.
 - **Checkpoint waiter (per-arm overlap):** don't serialize train-all-then-eval-all.
   The waiter installs each checkpoint as it lands and immediately starts that arm's
   evals on the 1060 while the next arm trains on the 4070. This alone cut a verdict
