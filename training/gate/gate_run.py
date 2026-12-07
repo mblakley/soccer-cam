@@ -1025,6 +1025,30 @@ def import_chain(model: str, src: Path, gpu: str) -> None:
             refused.append(hd.name)
             continue
         ins = chain_inputs(model, gid, str(gdir), clip, str(onnx), V7, None, None, None)
+        # the record's input digests (hashed now, after the resample) must be the ones checked
+        # against produced_on at the start: an input replaced meanwhile is refused (Codex r4)
+        now = {
+            "clip": ins["clip"]["sha256"],
+            "gate_clip": ins["gate_clip_sha256"],
+            "staged gate_clip": gv.sha256_file(stage / "gate_clip.json"),
+            "game_json": gv.sha256_file(gdir / "game.json"),
+            "polygon": ins["polygon_sha256"],
+            "onnx": ins["detector_onnx_sha256"],
+            "selector": ins["selector_sha256"],
+        }
+        then = {
+            **here,
+            "staged gate_clip": here["gate_clip"],
+            "polygon": gv.sha256_json(gj["field_polygon"]),
+        }
+        changed = [k for k in now if now[k] != then[k]]
+        if changed:
+            shutil.rmtree(stage)
+            log(
+                f"REFUSED import {hd.name}: inputs changed during the import: {changed}"
+            )
+            refused.append(hd.name)
+            continue
         rec = gv.chain_record(ins, stage)
         rec["bound_by"] = "import"
         rec["evidence"] = {

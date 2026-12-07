@@ -1714,6 +1714,27 @@ def test_import_chain_places_only_halves_made_from_these_inputs_and_resampled_he
     (g["CHAIN"] / "B" / f"{gid}__h1.importing").mkdir(parents=True)
     refused("left from an earlier import")
 
+    # an input replaced on the server during h1's resample (the clip with other same-length
+    # bytes, or the selector): the record would carry digests the detections were not made
+    # from, so the half is refused and its stage removed (Codex round 4)
+    real_redetect = g["redetect"]
+    for victim in (g["CLIPS"] / f"{gid}__h1.mp4", Path(g["V7"])):
+        keep_in = victim.read_bytes()
+
+        def redetect_then_replace(
+            clip, onnx, poly, frames, s, victim=victim, keep_in=keep_in
+        ):
+            out = real_redetect(clip, onnx, poly, frames, s)
+            if Path(clip).stem.endswith("__h1"):
+                victim.write_bytes(bytes(255 - b for b in keep_in))
+            return out
+
+        g["redetect"] = redetect_then_replace
+        refused("inputs changed during the import")
+        g["redetect"] = real_redetect
+        victim.write_bytes(keep_in)
+        assert not list(g["CHAIN"].glob("B/*.importing"))
+
     # both halves placed and recorded. While h1's resample runs (minutes, on the real GPU),
     # its source files are overwritten: h2's camera path and an 80%-grid detections land in
     # h1's dir. What is placed is still the bytes that were validated (Codex round 3).
