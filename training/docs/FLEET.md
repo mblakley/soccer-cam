@@ -223,13 +223,30 @@ A stack session (tested end to end with nobody signed in):
    `wsl --shutdown` (without that, the VM keeps its RAM). Then release the lock.
    The CLI gives its containers `restart: unless-stopped`; `supabase stop` removes them.
 
-**Not side by side with a GPU job.** Measured 2026-12-06:
-- The default stack's containers take 2.0 GB.
-- Before the cap, the VM grew to 5.5 GB (image cache) and host availability fell to 0.8 GB.
-- Jared's signed-in session holds about 4 GB.
-- 008c's propose takes up to 2.5 GB RSS and 8.6 threads, and left 5.3 GB available.
+**Beside GPU jobs** (Mark 2026-12-06: "You should be able to run GPU jobs on the 4070, even if
+it's using some memory for docker"). Measured the same day:
+- the default stack's containers take 2.0 GB; before the cap, the VM grew to 5.5 GB;
+- Jared's signed-in session holds about 4 GB;
+- 008c's propose takes up to 2.5 GB RSS and 8.6 threads.
 
-So stacks and GPU jobs time-share the laptop.
+So the GPU runner stops a job whose run leaves under 1 GB available for 15 s (§8.2), and a stack
+stops itself under 2 GB. A stack beside a GPU job slows the job's CPU stages (EXP-DEV-9), so a
+measurement says whether a stack was up. **Cleanup kills only your own processes:** the PIDs you
+started, or processes whose path is under your own directory (`C:\sc-worker\ttt\`). Never kill by
+name or by `C:\sc-worker\*`: on 2026-12-06 a cleanup by path killed a GPU job.
+
+**Stack jobs.** A stack session can run unattended as a job, detached from any remoting session,
+in a second queue that runs beside the GPU queue: `sc_stack_runner`, the same `queue_runner.ps1`
+with `-Queue C:\sc-worker\ttt\queue -Logs C:\sc-worker\ttt\jobs -MinFreeGB 0` (the GPU runner's
+memory guard is off here: killing a stack job's process tree would leave Docker running).
+- Put the script in `C:\sc-worker\ttt\jobs\<name>.ps1`, then drop
+  `C:\sc-worker\ttt\queue\pending\<name>.json` = `{"desc": "...", "cmd": "powershell -NoProfile
+  -ExecutionPolicy Bypass -File C:\sc-worker\ttt\jobs\<name>.ps1"}` (write `.tmp`, then rename).
+- The job runs as `training`; its stdout and stderr go to `C:\sc-worker\ttt\jobs\<name>.log` and
+  `.log.err`. When it ends, the JSON moves to `done\` (exit 0) or `failed\`, with
+  `<name>.result.json` (`rc`, `minutes`, `started`) beside it.
+- Jobs in this queue run one at a time, in name order. The job takes `laptop-stack.lock`, starts
+  Docker with `sc_docker_up`, checks the 6 GB itself, and always runs the stop recipe.
 
 ### 8.4 Power mode, updates, measurements
 

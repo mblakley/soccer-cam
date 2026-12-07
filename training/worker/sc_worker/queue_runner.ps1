@@ -12,17 +12,27 @@
 #
 # Registered as the scheduled task sc_queue_runner (at startup, as the worker's user,
 # whether or not anyone is logged on); a second copy exits at once (a named mutex).
+#
+# The same script runs a second, independent queue for test-stack jobs (task sc_stack_runner):
+#   -Name sc_stack_runner -Queue C:\sc-worker\ttt\queue -Logs C:\sc-worker\ttt\jobs -MinFreeGB 0
+# Its jobs run beside GPU jobs. With -MinFreeGB 0 the memory guard is off: a stack job stops
+# its own stack on low memory, and killing its process tree would leave Docker running.
+param(
+  [string]$Name = 'sc_queue_runner',
+  [string]$Queue = 'C:\sc-worker\queue',
+  [string]$Logs = 'C:\sc-worker\logs',
+  [double]$MinFreeGB = 1.0
+)
 $ErrorActionPreference = 'Continue'
-$root = 'C:\sc-worker'
-$q = Join-Path $root 'queue'
-$logs = Join-Path $root 'logs'
+$q = $Queue
+$logs = $Logs
 foreach ($d in 'pending', 'running', 'done', 'failed') { New-Item -ItemType Directory -Force (Join-Path $q $d) | Out-Null }
 New-Item -ItemType Directory -Force $logs | Out-Null
 $rlog = Join-Path $q 'runner.log'
-$minFreeGB = 1.0
+$minFreeGB = $MinFreeGB
 function Note([string]$m) { "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $m" | Add-Content $rlog }
 
-$mutex = New-Object System.Threading.Mutex($false, 'Global\sc_queue_runner')
+$mutex = New-Object System.Threading.Mutex($false, "Global\$Name")
 if (-not $mutex.WaitOne(0)) { exit 0 }
 
 function Finish($item, [string]$to, [hashtable]$res) {
