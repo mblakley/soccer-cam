@@ -1,6 +1,6 @@
-# deploy_fop.ps1 - deploy the FORTNITE-OP guard and job wrappers from a checkout, sha256-checked,
+# deploy_fop.ps1 - deploy the overflow worker's game guard and job wrappers from a checkout, sha256-checked,
 # then restart the guard and check it polls. Run from the operator's PC (Windows PowerShell 5.1):
-#   powershell -NoProfile -File training\worker\fop\deploy_fop.ps1 -Src <checkout of main> -CredentialFile <cred.xml>
+#   powershell -NoProfile -File training\worker\fop\deploy_fop.ps1 -Src <checkout of main> -Machine <host> -Queue <queue share> -CredentialFile <cred.xml>
 # Refuses unless the box is awake (never wakes it), the queue's running\ is empty and no guardjob
 # process exists. Keeps each replaced file as <file>.bak_<yyyyMMdd-HHmm>.
 #   D:\ph1\game_guard.ps1                     <- fop\game_guard.ps1 (task Ph1GameGuard)
@@ -10,8 +10,8 @@
 param(
   [Parameter(Mandatory)] [string] $Src,
   [Parameter(Mandatory)] [string] $CredentialFile,
-  [string] $Machine = 'FORTNITE-OP',
-  [string] $Queue = '\\192.168.86.152\training\deploy\queue'
+  [Parameter(Mandatory)] [string] $Machine,
+  [Parameter(Mandatory)] [string] $Queue   # the guard's queue root (the share game_guard.ps1 names)
 )
 $ErrorActionPreference = 'Stop'
 $files = @(

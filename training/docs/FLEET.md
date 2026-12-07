@@ -36,9 +36,10 @@ machines on first contact — this doc describes roles and patterns, not live st
   Jobs resume from best.pt across pauses.
 - **General jobs on F-OP (2026-12-07):** a laptop-queue-shaped job (`{"desc","cmd"}`) runs on
   F-OP through `fop/guardjob_run.ps1`, dispatched by the guard: its log streams to
-  `D:\opstage\gpuq\logs\<name>.log`, it runs Mon-Fri 07:00-14:30 only, and a job marked
+  `D:\opstage\gpuq\logs\<name>.log`, it runs only inside the box's run window (a box-local `window.json`, not in this
+  repository), and a job marked
   `resumable` (one that continues where it stopped when re-run with the same command, like
-  `propose`) is stopped at 14:30 or by a game and continues in the next window; other jobs
+  `propose`) is stopped at the window's close or by a game and continues in the next window; other jobs
   need `est_min` and must fit. The guard kills the job's whole process tree on a game, and the
   wrapper stops its job if the guard stops polling. F-OP's environment mirrors the laptop's:
   `D:\opstage\gpuq\venv` (the laptop venv's pins, Python 3.13.12), code exports by commit under
