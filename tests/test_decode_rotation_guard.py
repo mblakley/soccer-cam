@@ -57,6 +57,7 @@ DECODE_PATHS: dict[str, str] = {
     "video_grouper/pipeline/steps/render.py": "refuses",
     "video_grouper/pipeline/steps/stitch_correct.py": "refuses",
     "video_grouper/web/stitch_calibration.py": "refuses",
+    "training/worker/fop/bseg_run.py": "refuses",
     # autodetect
     "video_grouper/inference/phase_detector.py": "autodetect",
     "training/data_prep/phase_detect.py": "autodetect",

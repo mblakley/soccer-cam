@@ -39,12 +39,29 @@ def sha256(p: Path) -> str:
     return h.hexdigest()
 
 
-def stream_rotation(p: Path) -> int:
-    """The display rotation PyAV reports on the first decoded frame (0 when untagged)."""
+def stream_rotation(p: Path, refuse: bool = False) -> int:
+    """The display rotation PyAV reports on the first decoded frame (0 when untagged).
+
+    With ``refuse`` a tagged frame fails the job through the product's own rule
+    (video_grouper.utils.video_rotation.refuse_rotated), so this driver and the product agree on
+    what counts as rotated. Needs the pinned repo on sys.path.
+    """
     import av
 
     with av.open(str(p)) as c:
         for fr in c.decode(video=0):
+            if refuse:
+                from video_grouper.utils.video_rotation import (
+                    RotatedVideoError,
+                    refuse_rotated,
+                )
+
+                try:
+                    refuse_rotated(fr, p)
+                except RotatedVideoError as e:
+                    fail(
+                        f"{e} (the chain decodes with PyAV, which ignores the display tag)"
+                    )
             return int(fr.rotation or 0)
     fail(f"{p}: no video frame decoded")
     return 0
@@ -107,17 +124,17 @@ def main() -> None:
         fail(f"segment {a.segment} not in {gjp}")
     if a.mode == "real" and a.expect_frames != seg["frames"]:
         fail(f"--expect-frames {a.expect_frames} != game.json frames {seg['frames']}")
+    sys.path.insert(0, str(repo))
     rotation = {
         "game_json": int(gj.get("video_rotation", 0) or 0),
-        "stream": stream_rotation(inp),
+        "stream": stream_rotation(inp, refuse=a.mode == "real"),
     }
-    if a.mode == "real" and (rotation["game_json"] or rotation["stream"]):
+    if a.mode == "real" and rotation["game_json"]:
         fail(
-            f"rotation {rotation}: the chain decodes with PyAV, which ignores the display tag,"
-            " so this segment would be detected upside down against its upright polygon"
+            f"rotation {rotation}: game.json records a video_rotation, so this segment would be"
+            " detected upside down against its upright polygon"
         )
 
-    sys.path.insert(0, str(repo))
     # imported from the pinned repo just put on sys.path; ruff versions disagree on how to
     # sort this block (first-party or not), so it is left as written
     # isort: off
