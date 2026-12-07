@@ -489,10 +489,12 @@ def open_session(model: Path, *, cpu: bool, cuda_options: dict[str, str]):
             raise SystemExit(
                 "--cuda-option given but this onnxruntime has no CUDA provider"
             )
-        sess = ort.InferenceSession(
-            str(model),
-            providers=[("CUDAExecutionProvider", cuda_options), "CPUExecutionProvider"],
-        )
+        requested = [("CUDAExecutionProvider", cuda_options), "CPUExecutionProvider"]
+        create_ort_session = getattr(bd, "create_ort_session", None)
+        if create_ort_session is None:  # the benchmark also runs against older archives
+            sess = ort.InferenceSession(str(model), providers=requested)
+        else:
+            sess = create_ort_session(ort, str(model), providers=requested)
     else:
         sess = bd.create_session(model, use_gpu=not cpu)
     providers = list(sess.get_providers())

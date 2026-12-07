@@ -28,6 +28,7 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
+from video_grouper.inference.ort_cuda import create_ort_session
 from video_grouper.inference.ort_privacy import disable_ort_telemetry
 
 disable_ort_telemetry(ort)
@@ -46,7 +47,7 @@ def create_field_session(
     if use_gpu:
         providers.append("CUDAExecutionProvider")
     providers.append("CPUExecutionProvider")
-    return ort.InferenceSession(str(model_path), providers=providers)
+    return create_ort_session(ort, str(model_path), providers=providers)
 
 
 def _infer_keypoints(
