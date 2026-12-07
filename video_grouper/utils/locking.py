@@ -61,6 +61,17 @@ class FileLock:
                         f"Could not acquire lock on {self.lock_file_path}"
                     ) from None
                 time.sleep(self.delay)
+            except PermissionError as e:
+                # Windows: while the holder's release is deleting the lock file
+                # (delete pending), creating it again fails with "access denied",
+                # not "exists". That is contention, so wait like any other; a
+                # directory we truly can't write still fails, at the timeout.
+                if os.name != "nt" or time.time() - start_time >= self.timeout:
+                    logger.error(
+                        f"Unexpected error acquiring lock on {self.lock_file_path}: {e}"
+                    )
+                    raise
+                time.sleep(self.delay)
             except Exception as e:
                 logger.error(
                     f"Unexpected error acquiring lock on {self.lock_file_path}: {e}"
