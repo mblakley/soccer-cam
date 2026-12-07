@@ -1,6 +1,29 @@
 # Current Status
 
-*Last updated: 2026-12-06 — An AutoCam re-run that can't happen fails at once, with what to do.*
+*Last updated: 2026-12-06 — a design for keeping the ball in frame is written; none of its experiments has run.*
+
+## 2026-12-06 — Ball-in-frame design written; none of its experiments has run
+
+Branch `design/ball-in-frame-system`. Docs only: `training/docs/BALL_IN_FRAME_DESIGN.md` and
+its DECISIONS entries, 2026-12-06 and 2026-12-06 (b) to (e).
+- **What it is.** A design for keeping the ball in the rendered frame with smooth camera
+  motion, a development benchmark of four non-gate games, and an experiment plan. It changes
+  no code, model or gate arm.
+- **Preconditions before anything in it is decided.**
+  - **No development-list labelling until the shared reserved-frame-id check exists
+    (clean-provenance work, its own change after the exclusion-list merge).** The check
+    must cover every writer of a frame list on the four deciding games (design section 6).
+  - B_selB's detector at one frame in four on the four deciding games: four runs through
+    the product command, about 70 GPU hours at the rate measured on its gate chain, queued
+    behind the gate. The rate is measured again on the first run.
+  - Every arm, recipe, fitted value and the order of experiments is written into
+    EXPERIMENTS before the first label on any working frame, including the Fairport 05.30
+    frames shared with EXP-BALL-80.
+- **What can run now, on existing outputs and labels:** the first screen (E0) and the
+  re-acquisition-cap replay (E0b) as screens. They adopt nothing.
+- **Mark's labelling, when the preconditions are met:** 400 working frames once (about 29
+  minutes), then the confirmation set in two batches of 200 (14 minutes each, the second
+  only if the first is undecided).
 
 ## 2026-12-06 — An AutoCam re-run that can't happen fails at once, with what to do
 
