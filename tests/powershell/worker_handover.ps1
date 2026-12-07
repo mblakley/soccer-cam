@@ -6,6 +6,10 @@ param(
   [string]$Scenario
 )
 $ErrorActionPreference = 'Stop'
+# The CI parent is PowerShell 7. Load the child host's inbox module by path so Get-FileHash
+# is available in Windows PowerShell even when its inherited module lookup cannot find it.
+$utility = Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1'
+Import-Module -Name $utility -Force -ErrorAction Stop
 $runner = Join-Path $Root 'runner'
 $stage = Join-Path $Root 'stage'
 $queue = Join-Path $Root 'queue with spaces'
