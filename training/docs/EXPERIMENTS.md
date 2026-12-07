@@ -1317,7 +1317,7 @@ steps 0-3 only, and with its GO the tile rebuild and training may run. Round 5b 
 and must be GO before any step-4 dump. No step-3 output depends on a 5b fix: the checkpoint is
 pinned by its sha256, and the replay reads it only through step 4.
 
-**Amended 2026-12-06 ~22:40 (review round 5a's NO-GO, before any run): the tolerance check and
+**Amended 2026-12-06 ~21:30 (review round 5a's NO-GO, before any run): the tolerance check and
 the GPU check.**
 - **Step 3 branches on the check's exit code:** 0 → `--precision bf16`; 3 → `--precision fp32`;
   any other exit is a refusal, and step 3 does not run in either mode until it is resolved.
