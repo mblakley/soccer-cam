@@ -35,7 +35,8 @@ if ($running.Count) { throw "queue has a running job: $($running.Name -join ', '
 $s = New-PSSession -ComputerName $Machine -Credential (Import-Clixml $CredentialFile)
 try {
   $stamp = Get-Date -Format 'yyyyMMdd-HHmm'
-  Invoke-Command -Session $s -ArgumentList (, [string[]]($files | ForEach-Object { $_.dst })), $stamp -ScriptBlock {
+  $dsts = [string[]]@($files | ForEach-Object { $_.dst })
+  Invoke-Command -Session $s -ArgumentList $dsts, $stamp -ScriptBlock {
     param($dsts, $stamp)
     $ErrorActionPreference = 'Stop'
     if (Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'guardjob_' }) { throw 'a guardjob is running' }
