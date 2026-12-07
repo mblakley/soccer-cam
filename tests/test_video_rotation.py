@@ -544,3 +544,17 @@ def test_missing_pack_refuses_the_split_and_leaves_nothing(tmp_path, monkeypatch
             local_work_dir=tmp_path / "work",
         )
     assert not (images / "g").exists() and not (labels / "g").exists()
+
+    # A labeled tile with no pack_file recorded at all is refused the same way.
+    with GameManifest(game) as m:
+        m.conn.execute("UPDATE tiles SET pack_file = NULL")
+        m.conn.commit()
+    with pytest.raises(ValueError, match=r"g.*seg_frame_000000_r0_c0.*no pack_file"):
+        _build_split(
+            game_ids=["g"],
+            server_games_dir=server,
+            images_dir=images,
+            labels_dir=labels,
+            local_work_dir=tmp_path / "work2",
+        )
+    assert not (images / "g").exists() and not (labels / "g").exists()

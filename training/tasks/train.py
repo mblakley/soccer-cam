@@ -373,7 +373,10 @@ def _build_split_games(
                     # Read from pack — always stage to local SSD first
                     pack_file = tile_info.get("pack_file")
                     if not pack_file:
-                        continue
+                        raise ValueError(
+                            f"{game_id}: manifest tile {stem} has no pack_file; "
+                            "refusing the split rather than dropping it"
+                        )
 
                     pack_name = Path(pack_file).name
                     local_pack_dir = local_game / "tile_packs"
