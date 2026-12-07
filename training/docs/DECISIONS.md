@@ -7,6 +7,25 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-07: Detector B does not ship until the black share and the pan limits are fixed; render bars are 5% black and 15 °/s tilt (Mark)
+
+**Decision (Mark, 2026-12-07, relayed by the Orchestrator).**
+- **(1)** Detector B (B_selB) is not shipped before the render's black-share and pan-limit issues
+  are fixed, whatever the release-gate verdict says. This makes the recommendation in
+  EXPERIMENTS "The B verdict, both branches" binding. That recommendation was "release only after
+  the S8 black share is fixed and he has seen the render side by side". Per the render finding in
+  EXPERIMENTS, the black wedges come from the yaw limits (field lateral extent plus 8 degrees,
+  clamped to half the source HFOV) reaching +-90 degrees.
+- **(2)** The render pass/fail bars are accepted as declared in EXP-BALL-82's must-hold table:
+  - black at most **5%** of the output frame, on every frame;
+  - tilt at most **15 °/s**.
+  The other absolute limits in that table are unchanged.
+- **Open:** the trade-off between iGPU (Iris Xe) speed and in-frame share stays open until E9 has
+  data.
+
+**Not changed.** The release gate's verdict procedure and its 0.90 pooled in-frame bar
+(DECISIONS 2026-12-05 (e)) are untouched. This entry gates shipping, not the gate's reading.
+
 ## 2026-12-06: Tile recipes are chosen on development games; the gate is read once, for the finalist (Orchestrator, EXP-BALL-82 review)
 
 **Decision.** The detection-cost recipe (tracked tiles, proposal passes, band routing, stride) is
