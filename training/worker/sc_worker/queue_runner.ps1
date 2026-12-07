@@ -7,6 +7,8 @@
 # Its result is a line in C:\sc-worker\queue\runner.log and a <job>.result.json beside it.
 # A job left in running when the runner starts (a reboot or kill) moves to failed, marked
 # "interrupted": it is never re-run blind. Each job pushes its own results to the server.
+# A job is stopped and failed if available memory stays under 1 GB for 15 s (jobs may run
+# beside a Docker stack or a test suite).
 #
 # Registered as the scheduled task sc_queue_runner (at startup, as the worker's user,
 # whether or not anyone is logged on); a second copy exits at once (a named mutex).
@@ -17,6 +19,7 @@ $logs = Join-Path $root 'logs'
 foreach ($d in 'pending', 'running', 'done', 'failed') { New-Item -ItemType Directory -Force (Join-Path $q $d) | Out-Null }
 New-Item -ItemType Directory -Force $logs | Out-Null
 $rlog = Join-Path $q 'runner.log'
+$minFreeGB = 1.0
 function Note([string]$m) { "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $m" | Add-Content $rlog }
 
 $mutex = New-Object System.Threading.Mutex($false, 'Global\sc_queue_runner')
@@ -51,10 +54,26 @@ while ($true) {
   $p = Start-Process -FilePath cmd.exe -ArgumentList '/c', $job.cmd -RedirectStandardOutput $log `
     -RedirectStandardError "$log.err" -NoNewWindow -PassThru
   $null = $p.Handle  # without this, ExitCode is $null after the process exits
-  $p.WaitForExit()
+  # Memory guard: GPU jobs may run beside a Docker stack or a test suite, so a job is
+  # stopped (its whole process tree) when available memory stays under $minFreeGB for
+  # three checks in a row (15 s), before Windows starts paging everything out.
+  $low = 0; $oom = $null
+  while (-not $p.WaitForExit(5000)) {
+    $avail = (Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory).AvailableBytes / 1GB
+    if ($avail -lt $minFreeGB) { $low++ } else { $low = 0 }
+    if ($low -ge 3) {
+      $oom = [math]::Round($avail, 2)
+      Note "low memory: $($item.Name) stopped, $oom GB available (guard $minFreeGB GB)"
+      & taskkill.exe /T /F /PID $p.Id | Out-Null
+      $p.WaitForExit()
+      break
+    }
+  }
   $rc = $p.ExitCode
-  $to = if ($rc -eq 0) { 'done' } else { 'failed' }
+  $to = if ($rc -eq 0 -and $null -eq $oom) { 'done' } else { 'failed' }
   $min = [math]::Round(((Get-Date) - $start).TotalMinutes, 1)
   Note "$to`: $($item.Name) rc=$rc after $min min"
-  Finish $item $to @{ job = $item.Name; desc = $job.desc; rc = $rc; minutes = $min; started = $start.ToString('o'); log = $log }
+  $res = @{ job = $item.Name; desc = $job.desc; rc = $rc; minutes = $min; started = $start.ToString('o'); log = $log }
+  if ($null -ne $oom) { $res.result = "stopped: low memory ($oom GB available)" }
+  Finish $item $to $res
 }
