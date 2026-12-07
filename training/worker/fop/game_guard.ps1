@@ -37,6 +37,12 @@ $GAME_EXCLUDE = @(
 $TRAIN_MATCH = 'ph1_train_launcher|train_v4_heatmap|guardjob_'
 $POLL_S = 20
 $RESUME_AFTER_MIN = 5
+# Requeue cooldown: a job a game preempted waits REQUEUE_COOLDOWN_MIN x (times preempted), at most
+# REQUEUE_COOLDOWN_MAX_MIN, before it is dispatched again, so an on/off game session does not
+# restart it from scratch every few minutes; after MAX_REQUEUES preemptions it goes to failed\.
+$REQUEUE_COOLDOWN_MIN = 15
+$REQUEUE_COOLDOWN_MAX_MIN = 60
+$MAX_REQUEUES = 6
 
 function Log($m) {
   $line = "$([DateTime]::Now.ToString('yyyy-MM-dd HH:mm:ss')) $m"
@@ -252,10 +258,22 @@ while ($true) {
         $j = Get-Content $activeJob -Raw | ConvertFrom-Json
         if ($j.resume_cmd) { $j.cmd = $j.resume_cmd }
         $name = (Split-Path $activeJob -Leaf) -replace '\.fortnite-op', ''
-        $j | ConvertTo-Json | Set-Content "$QUEUE\pending\$name"
-        Remove-Item $activeJob -Force -ErrorAction Ignore
-        Log "requeued $name (resume form)"
-        Ntfy 'training paused' "FORTNITE-OP: $game started - $($j.desc) requeued for auto-resume"
+        $n = 1 + [int]$j.requeues
+        $wait = [math]::Min($REQUEUE_COOLDOWN_MIN * $n, $REQUEUE_COOLDOWN_MAX_MIN)
+        $j | Add-Member -NotePropertyName requeues -NotePropertyValue $n -Force
+        $j | Add-Member -NotePropertyName not_before -NotePropertyValue ([DateTime]::Now.AddMinutes($wait).ToString('o')) -Force
+        if ($n -gt $MAX_REQUEUES) {
+          New-Item -ItemType Directory -Force -Path "$QUEUE\failed" -ErrorAction Ignore | Out-Null
+          $j | ConvertTo-Json | Set-Content "$QUEUE\failed\$name"
+          Remove-Item $activeJob -Force -ErrorAction Ignore
+          Log "preempted $n times: $name -> failed\"
+          Ntfy 'queue job FAILED' "FORTNITE-OP: $($j.desc) preempted $n times - moved to failed\"
+        } else {
+          $j | ConvertTo-Json | Set-Content "$QUEUE\pending\$name"
+          Remove-Item $activeJob -Force -ErrorAction Ignore
+          Log "requeued $name (resume form; preempted $n times, not before +$wait min)"
+          Ntfy 'training paused' "FORTNITE-OP: $game started - $($j.desc) requeued, resumes after $wait game-free min"
+        }
         $activeJob = $null
       } else {
         Ntfy 'training paused' "FORTNITE-OP: $game started - training killed"
@@ -276,8 +294,14 @@ while ($true) {
     if ($gameFree -and -not $activeJob -and $trainers.Count -eq 0) {
       # FIFO by NAME (001_, 002_, ...) — mtime ordering ran 002 before a
       # regenerated 001 on 2026-07-18
-      $next = Get-ChildItem "$QUEUE\pending\*.json" -ErrorAction Ignore |
-        Sort-Object Name | Select-Object -First 1
+      # ... skipping a job still in its requeue cooldown (an unreadable not_before is not a
+      # cooldown: the job is dispatched and a bad spec fails loudly below)
+      $next = Get-ChildItem "$QUEUE\pending\*.json" -ErrorAction Ignore | Sort-Object Name | Where-Object {
+        $cdRaw = $null
+        try { $cdRaw = (Get-Content $_.FullName -Raw | ConvertFrom-Json).not_before } catch {}
+        $cdUntil = [DateTime]::MinValue
+        -not ($cdRaw -and [DateTime]::TryParse("$cdRaw", [ref]$cdUntil) -and $cdUntil -gt [DateTime]::Now)
+      } | Select-Object -First 1
       if ($next) {
         $claim = "$QUEUE\running\$($next.BaseName).fortnite-op.json"
         try { Move-Item $next.FullName $claim -ErrorAction Stop } catch { $claim = $null }

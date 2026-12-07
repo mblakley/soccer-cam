@@ -7,7 +7,11 @@
 #   Sat/Sun: one job of at most 60 min, started only if the estimate fits; killed at 60 min.
 # Estimate = detected frames x s/frame x 1.3, s/frame from rate.json (measured) or the
 # GTX 1060 prior 2.87. A killed or failed run leaves no sidecar; its work dir is deleted
-# and the segment is redone from scratch (logs are kept).
+# and the segment is redone from scratch (logs are kept). An existing work dir is reused
+# only when its sidecar matches this job exactly (Test-Sidecar). A real segment needs
+# training_record (sha256) and push_dir in the job; it is DONE only after its detections and
+# sidecar are pushed to push_dir\<name>\ with their sha256 checked.
+# Exit: 0 done or skipped, 2 refused, 3 failed, 4 killed at the window end, 5 push failed.
 param(
   [Parameter(Mandatory)] [string] $JobFile   # JSON with the bseg_run.py arguments
 )
@@ -21,6 +25,68 @@ $name = $job.name
 $status = Join-Path $BIF "status\$name.status"
 New-Item -ItemType Directory -Force (Split-Path $status) | Out-Null
 function St($m) { "$([DateTime]::Now.ToString('yyyy-MM-dd HH:mm:ss')) $m" | Add-Content $status }
+
+# A real segment must name the detector's training record and where its result is pushed.
+if ($job.mode -eq 'real') {
+  if (-not $job.push_dir) { St "REFUSED real segment without push_dir"; exit 2 }
+  if ("$($job.training_record)" -notmatch '^[0-9a-f]{64}$') { St "REFUSED real segment without a training_record sha256"; exit 2 }
+}
+
+# A sidecar counts only when it is complete and describes THIS job (inputs, detector, grid, mode,
+# code) and its detections file still has the recorded sha256. Returns $null when it does, else
+# the reason it does not; a sidecar that does not is discarded and the segment redone.
+function Test-Sidecar([string]$dir) {
+  $side = Join-Path $dir 'sidecar.json'
+  if (-not (Test-Path $side)) { return 'no sidecar' }
+  try { $sc = Get-Content $side -Raw | ConvertFrom-Json } catch { return 'sidecar does not parse' }
+  $pairs = [ordered]@{
+    'complete'             = @("$($sc.complete)", 'True')
+    'mode'                 = @("$($sc.mode)", "$($job.mode)")
+    'segment'              = @("$($sc.segment)", "$($job.segment)")
+    'stride'               = @("$($sc.grid.stride)", "$($job.stride)")
+    'decoded frames'       = @("$($sc.input.decoded_frames)", "$($job.expect_frames)")
+    'input sha256'         = @("$($sc.input.sha256)", "$($job.input_sha256)".ToLower())
+    'game.json sha256'     = @("$($sc.game_json_sha256)", "$($job.game_json_sha256)".ToLower())
+    'onnx sha256'          = @("$($sc.detector.onnx_sha256)", "$($job.onnx_sha256)".ToLower())
+    'checkpoint sha256'    = @("$($sc.detector.checkpoint_sha256)", "$($job.ckpt_sha256)".ToLower())
+    'training record'      = @("$($sc.detector.training_record_sha256)", "$($job.training_record)")
+    'in detector training' = @("$($sc.detector.in_detector_training)".ToLower(), "$($job.in_detector_training)".ToLower())
+    'code commit'          = @("$($sc.code.commit)", "$($job.pinned_sha)")
+  }
+  foreach ($k in $pairs.Keys) {
+    if ($pairs[$k][0] -cne $pairs[$k][1]) { return "sidecar $k is '$($pairs[$k][0])', the job says '$($pairs[$k][1])'" }
+  }
+  $det = Join-Path $dir "$($sc.detections.file)"
+  if (-not $sc.detections.file -or -not (Test-Path $det)) { return 'its detections file is missing' }
+  if ((Get-FileHash $det -Algorithm SHA256).Hash.ToLower() -ne "$($sc.detections.sha256)") { return 'detections sha256 differs from the sidecar' }
+  return $null
+}
+
+# A real segment's detections and sidecar (sidecar last) go to <push_dir>\<name>\, each copied to
+# .tmp, checked by sha256, then renamed. Returns $true when both are there; the work dir is kept
+# either way, so a later attempt SKIPs the detection and only re-pushes.
+function Push-Result([string]$dir) {
+  if ($job.mode -ne 'real') { return $true }
+  try {
+    $dst = Join-Path $job.push_dir $name
+    New-Item -ItemType Directory -Force $dst -ErrorAction Stop | Out-Null
+    $sc = Get-Content (Join-Path $dir 'sidecar.json') -Raw | ConvertFrom-Json
+    foreach ($f in "$($sc.detections.file)", 'sidecar.json') {
+      $s = Join-Path $dir $f
+      $d = Join-Path $dst $f
+      Copy-Item $s "$d.tmp" -Force -ErrorAction Stop
+      $want = (Get-FileHash $s -Algorithm SHA256).Hash
+      $got = (Get-FileHash "$d.tmp" -Algorithm SHA256).Hash
+      if ($got -ne $want) { St "PUSH FAILED ${f}: copy sha256 $got, expected $want"; return $false }
+      Move-Item "$d.tmp" $d -Force -ErrorAction Stop
+    }
+    St "PUSHED to $dst"
+    return $true
+  } catch {
+    St "PUSH FAILED: $($_.Exception.Message)"
+    return $false
+  }
+}
 
 # D: floor
 $dFree = (Get-PSDrive D).Free / 1GB
@@ -46,9 +112,14 @@ St "START est $([math]::Round($estMin)) min (rate $rate s/frame x $SAFETY, $nDet
 
 $work = Join-Path $BIF "work\guardjob_$name"
 if (Test-Path $work) {
-  if (Test-Path (Join-Path $work 'sidecar.json')) { St "SKIP already complete"; exit 0 }
-  # a killed or failed earlier attempt (the guard's kill leaves no status line): discard it
-  St "discarding incomplete work from an earlier attempt"
+  $why = Test-Sidecar $work
+  if (-not $why) {
+    if (-not (Push-Result $work)) { exit 5 }
+    St "SKIP already complete (its sidecar matches this job)"
+    exit 0
+  }
+  # a killed, failed or foreign earlier attempt (the guard's kill leaves no status line): discard it
+  St "discarding $work ($why)"
   Remove-Item $work -Recurse -Force
 }
 $env:PYTHONPATH = $job.repo
@@ -88,7 +159,14 @@ if (-not (Test-Path $side) -or ($null -ne $rc -and $rc -ne 0)) {
   if (Test-Path $work) { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }
   exit 3
 }
+$why = Test-Sidecar $work
+if ($why) {
+  St "FAILED: the run's own sidecar does not match the job: $why"
+  Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+  exit 3
+}
 $sc = Get-Content $side -Raw | ConvertFrom-Json
+if (-not (Push-Result $work)) { exit 5 }
 @{ s_per_detected_frame = $sc.runtime.s_per_detected_frame; from = $name; measured = $sc.runtime.started } |
   ConvertTo-Json | Set-Content $rf
 St "DONE wall $($sc.runtime.wall_s) s, $($sc.runtime.s_per_detected_frame) s/frame, providers $($sc.runtime.providers -join ',')"

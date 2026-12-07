@@ -2,6 +2,7 @@
 step, and write the segment's provenance sidecar. FORTNITE-OP job driver (D:/opstage/bif).
 
 Every check hard-fails (non-zero exit, no sidecar written):
+  - a real segment names the detector's training record (a sha256);
   - the repo is at the pinned commit with a clean tree;
   - the input, game.json and ONNX hashes are the ones the server recorded at staging;
   - the ONNX session's first provider is CUDAExecutionProvider (no silent CPU/DirectML);
@@ -18,6 +19,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -60,6 +62,12 @@ def main() -> None:
     ap.add_argument("--mode", choices=["calibration", "real"], required=True)
     ap.add_argument("--clip-note", default=None, help="calibration clip provenance")
     a = ap.parse_args()
+    # a real segment's sidecar must name the detector's training record (a calibration clip
+    # need not: its output is never used)
+    if a.mode == "real" and not re.fullmatch(r"[0-9a-f]{64}", a.training_record or ""):
+        fail(
+            f"--training-record must be a sha256 for a real segment, got {a.training_record!r}"
+        )
 
     repo = Path(a.repo)
     # the guard runs jobs as the console user; the clone belongs to the training account
