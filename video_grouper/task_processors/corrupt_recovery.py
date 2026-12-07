@@ -173,6 +173,7 @@ async def recover_pipeline_input(
     from video_grouper.utils.ffmpeg_utils import (
         combine_videos,
         detect_video_decode_corruption,
+        segment_overlap_cuts,
         trim_video,
     )
     from video_grouper.utils.paths import get_combined_video_path
@@ -219,6 +220,11 @@ async def recover_pipeline_input(
         camera_name=camera_name,
         camera_type=camera_type,
         corrupt_starts=corrupt_starts,
+        # The same overlap cuts as the first combine, so the rebuilt video
+        # keeps its timeline.
+        keep_seconds=segment_overlap_cuts(
+            DirectoryState(group_dir).start_times_for(sources)
+        ),
     )
     if not ok:
         return RecoveryOutcome(

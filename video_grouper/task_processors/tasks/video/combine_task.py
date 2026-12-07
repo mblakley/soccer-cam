@@ -12,6 +12,7 @@ from video_grouper.models.directory_state import skipped_file_names
 from video_grouper.utils.ffmpeg_utils import (
     combine_videos,
     detect_audio_video_gaps,
+    segment_overlap_cuts,
 )
 from video_grouper.utils.paths import (
     get_combined_video_path,
@@ -138,12 +139,16 @@ class CombineTask(BaseFfmpegTask):
         # Extract camera metadata from the group's state.json
         camera_name = None
         camera_type = None
+        keep_seconds: dict[str, float] = {}
         try:
             dir_state = DirectoryState(self.group_dir)
             first_file = dir_state.get_first_file()
             if first_file and first_file.metadata:
                 camera_name = first_file.metadata.get("camera_name")
                 camera_type = first_file.metadata.get("camera_type")
+            # Each segment is kept up to where the next begins: the camera
+            # overlaps them by a few seconds at every roll.
+            keep_seconds = segment_overlap_cuts(dir_state.start_times_for(dav_files))
         except Exception:
             pass  # Non-critical: metadata is optional
 
@@ -157,6 +162,7 @@ class CombineTask(BaseFfmpegTask):
                 output_path,
                 camera_name=camera_name,
                 camera_type=camera_type,
+                keep_seconds=keep_seconds,
             )
 
             if success:
