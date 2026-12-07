@@ -1317,6 +1317,17 @@ steps 0-3 only, and with its GO the tile rebuild and training may run. Round 5b 
 and must be GO before any step-4 dump. No step-3 output depends on a 5b fix: the checkpoint is
 pinned by its sha256, and the replay reads it only through step 4.
 
+**Review GO, steps 0-3 (2026-12-06 ~21:40).** Codex GO for review round 5a-2 at dea097d7,
+carried to 2ccbf351 (a one-line timestamp change; Review gate checked the diff). Steps 0-3 run at
+2ccbf351: the tile rebuild on the GPU server's CPU, then the tolerance check and training on the
+RTX 4070 Laptop GPU, in a fresh venv for 2ccbf351.
+
+**Amended 2026-12-06 ~21:40 (Orchestrator, before any step-4 output): steps 4-6 are superseded.**
+EXP-BALL-82 E9 now chooses the tile recipes on the development games, and the gate is read once,
+for the finalist. So steps 4-6 (the Spencerport dump, the replay decision and the confirmation
+games) do not run, and review round 5b, which covered them, is cancelled. Steps 0-3 are
+unchanged: they make the checkpoint that EXP-BALL-82 uses.
+
 **Amended 2026-12-06 ~21:30 (review round 5a's NO-GO, before any run): the tolerance check and
 the GPU check.**
 - **Step 3 branches on the check's exit code:** 0 → `--precision bf16`; 3 → `--precision fp32`;
