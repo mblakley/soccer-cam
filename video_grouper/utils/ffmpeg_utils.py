@@ -2,7 +2,6 @@ import asyncio
 import logging
 import os
 import shutil
-from datetime import datetime
 from fractions import Fraction
 from math import ceil
 
@@ -1028,25 +1027,87 @@ def _has_b_frames(stream) -> bool:
         return True  # unknown: don't cut
 
 
-def segment_overlap_cuts(
-    segments: list[tuple[str, datetime | None]],
-) -> dict[str, float]:
-    """Seconds to keep of each segment so consecutive ones don't repeat footage.
+# How far back from a segment's end to look for the next segment's first packet.
+# The Duo 3 overlaps 0.5-3.9 s at each one-minute roll.
+_OVERLAP_SEARCH_SECONDS = 15.0
 
-    *segments* are (path, camera start time) in combine order. A camera starts a
-    new segment a few seconds before it closes the previous one (a Reolink Duo 3
-    overlaps 1-3 s at every one-minute roll), so the earlier segment is kept only
-    up to where the next begins. The start times are the camera's, the same ones
-    tags are placed by, so a tag in the overlap lands in exactly one segment. A
-    pair with a missing time, or out of order, is left alone.
+
+def _first_video_packet(path: str) -> bytes | None:
+    """The bytes of a segment's first video packet, when it is a keyframe."""
+    with av_open_read(path) as container:
+        video = next((s for s in container.streams if s.type == "video"), None)
+        if video is None:
+            return None
+        for packet in container.demux(video):
+            if packet.dts is None or not packet.size:
+                continue
+            return bytes(packet) if packet.is_keyframe else None
+    return None
+
+
+def overlap_cut_seconds(previous: str, following: str) -> float | None:
+    """Where *previous* should end so it doesn't repeat the start of *following*.
+
+    The camera opens a new segment from its pre-record buffer, so the new file
+    begins with a keyframe the previous file already holds, byte for byte, a few
+    seconds before its end. Returns that packet's time in *previous* (seconds
+    from its first packet, as the combine counts it), or None when there is no
+    such packet: the segments don't overlap. An exact match, not a time
+    estimate: camera file names are whole seconds and can be off by several.
+    Only for video without B-frames, where cutting before a keyframe leaves
+    every kept frame decodable.
     """
-    cuts: dict[str, float] = {}
-    for (path, start), (_, next_start) in zip(segments, segments[1:], strict=False):
-        if start is None or next_start is None:
-            continue
-        gap = (next_start - start).total_seconds()
-        if gap > 0:
-            cuts[path] = gap
+    try:
+        target = _first_video_packet(following)
+        if target is None:
+            return None
+        with av_open_read(previous) as container:
+            video = next((s for s in container.streams if s.type == "video"), None)
+            if video is None or not video.time_base or _has_b_frames(video):
+                return None
+            time_base = video.time_base
+            first_dts = next(
+                (p.dts for p in container.demux(video) if p.dts is not None), None
+            )
+            if first_dts is None:
+                return None
+            length = (
+                float(video.duration * time_base)
+                if video.duration
+                else (container.duration or 0) / 1_000_000
+            )
+            look_from = max(0.0, length - _OVERLAP_SEARCH_SECONDS)
+            container.seek(
+                int(look_from / time_base) + first_dts,
+                stream=video,
+                backward=True,
+                any_frame=False,
+            )
+            for packet in container.demux(video):
+                if (
+                    packet.pts is not None
+                    and packet.is_keyframe
+                    and packet.size == len(target)
+                    and bytes(packet) == target
+                ):
+                    return float((packet.pts - first_dts) * time_base)
+    except Exception as exc:  # noqa: BLE001 - a failed check never blocks the combine
+        logger.warning(
+            "COMBINE: could not compare %s with %s for overlap (not cut): %s",
+            os.path.basename(previous),
+            os.path.basename(following),
+            exc,
+        )
+    return None
+
+
+def overlap_cuts(file_paths: list[str]) -> dict[str, float]:
+    """Seconds to keep of each segment whose end the next segment repeats."""
+    cuts = {}
+    for previous, following in zip(file_paths, file_paths[1:], strict=False):
+        cut = overlap_cut_seconds(previous, following)
+        if cut is not None and cut > 0:
+            cuts[previous] = cut
     return cuts
 
 
@@ -1104,6 +1165,8 @@ def _combine_videos_sync(
         if out_video_stream is None:
             raise ValueError("No video stream found in first input file")
 
+        if keep_seconds is None:
+            keep_seconds = overlap_cuts(file_paths)
         return _combine_copy(
             file_paths,
             output_container,
@@ -1157,13 +1220,14 @@ def _combine_copy(
     now-shorter video — A/V stays in sync with the corrupt region removed.
 
     ``keep_seconds`` (path -> seconds) keeps only the first that many seconds of
-    a segment's video: up to where the next segment begins (see
-    :func:`segment_overlap_cuts`). The camera starts each segment a few seconds
+    a segment's video: up to the packet where the next segment begins (see
+    :func:`overlap_cut_seconds`). The camera starts each segment a few seconds
     before it closes the previous one, so without the cut every roll repeats
     those seconds. Cutting the earlier segment's tail keeps each segment's
-    ``source_offset`` at 0. It is applied only to a stream without B-frames, where
-    dropping trailing frames leaves every kept frame decodable; the audio is
-    trimmed to the cut like a corrupt segment's.
+    ``source_offset`` at 0, and the next segment's span is marked ``continues``:
+    it starts exactly where the previous one ends. It is applied only to a stream
+    without B-frames, where dropping trailing frames leaves every kept frame
+    decodable; the audio is trimmed to the cut like a corrupt segment's.
     """
     corrupt_starts = corrupt_starts or {}
     keep_seconds = keep_seconds or {}
@@ -1173,6 +1237,8 @@ def _combine_copy(
     # A decoded real frame, reused as the format/layout/rate template for any
     # silence we synthesize. Captured from the first segment that has audio.
     audio_template = None
+    # The previous segment was cut where this one begins (a packet-exact join).
+    joins_previous = False
 
     for file_path in file_paths:
         # If this segment was flagged corrupt, cut its video on a GOP boundary
@@ -1268,7 +1334,7 @@ def _combine_copy(
                     seg_video_target_s = seg_keep_s
                     seg_audio_slack_s = 0.0
             seg_keep_pts = (
-                int(seg_keep_s / in_video.time_base)
+                round(seg_keep_s / in_video.time_base)
                 if seg_keep_s is not None
                 and in_video is not None
                 and in_video.time_base
@@ -1401,14 +1467,16 @@ def _combine_copy(
                     and segment_end is not None
                     and segment_start < segment_end
                 ):
-                    timeline.append(
-                        MediaSpan(
-                            file_name=os.path.basename(file_path),
-                            source_offset=0.0,
-                            video_start=float(segment_start * time_base),
-                            duration=float((segment_end - segment_start) * time_base),
-                        )
+                    span = MediaSpan(
+                        file_name=os.path.basename(file_path),
+                        source_offset=0.0,
+                        video_start=float(segment_start * time_base),
+                        duration=float((segment_end - segment_start) * time_base),
                     )
+                    if joins_previous:
+                        span["continues"] = True
+                    timeline.append(span)
+            joins_previous = dropped_overlap > 0
             video_pts_offset += max_video_pts
 
     if timeline is not None and mixed_time_bases:
@@ -1445,8 +1513,8 @@ async def combine_videos(
             Each such segment's video is cut at that point so the dead region is
             dropped rather than muxed as garbage.
         keep_seconds: Optional map of segment path -> seconds of its video to
-            keep, from :func:`segment_overlap_cuts`: the overlap with the next
-            segment is left out.
+            keep. By default each segment is cut where the next one begins, when
+            the next one repeats its end (:func:`overlap_cuts`).
     """
     logger.info(
         f"Combining {len(file_paths)} videos to {os.path.basename(output_path)}"

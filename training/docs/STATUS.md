@@ -1,6 +1,23 @@
 # Current Status
 
-*Last updated: 2026-12-06 — A highlight reel left rendering resumes, or Team Tech Tools hands it back.*
+*Last updated: 2026-12-06 — The combined game video no longer repeats a few seconds at every camera roll.*
+
+## 2026-12-06 — The combined game video no longer repeats a few seconds at every camera roll
+
+A Reolink Duo 3 opens each new one-minute segment from its pre-record buffer, so the new file
+begins with a keyframe the previous file already holds, byte for byte, 0.5-3.9 s before its end
+(local walk recording: the second file's first packet was packet 1201 of 1269 in the first).
+Combine concatenated whole segments, so the game video jumped back a few seconds every minute
+(1970.8 s of video for about 1885 s recorded), and a tag inside an overlap matched two segments
+and was placed in neither. Combine now finds the next segment's first packet in the previous
+segment's last 15 s (`overlap_cut_seconds`) and cuts the previous segment just before it: an
+exact stream-copy cut, with no reliance on file-name times (whole seconds, and off by up to
+several). The cut segment's audio stops at the cut with no slack, so it can't drift. Video with
+B-frames, or a pair with no matching packet, is left uncut; a failed check never blocks the
+combine. The next segment's span is marked `continues`, and `camera_spans` starts it where the
+previous one ends rather than at its own file name's time, so tags map exactly across every
+join. On the walk's segments the camera clock now runs straight through each join. Tests in
+`tests/test_combine_segment_overlap.py`.
 
 ## 2026-12-06 — Settings shows every optional field (`X | None`), update_api_url among them
 

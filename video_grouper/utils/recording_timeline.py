@@ -2,7 +2,7 @@
 
 import json
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from math import isfinite
 from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict
@@ -18,6 +18,9 @@ class MediaSpan(TypedDict):
     source_offset: float
     video_start: float
     duration: float
+    # Starts exactly where the previous span ends: the combine cut the previous
+    # segment at this segment's first packet (the camera overlaps them).
+    continues: NotRequired[bool]
 
 
 class CameraSpan(TypedDict):
@@ -69,15 +72,18 @@ def read_media_spans(video_path: str) -> list[MediaSpan]:
         )
         if obj["video"] != _fingerprint(video):
             return []
-        return [
-            MediaSpan(
+        spans = []
+        for span in obj["spans"]:
+            media = MediaSpan(
                 file_name=str(span["file_name"]),
                 source_offset=float(span["source_offset"]),
                 video_start=float(span["video_start"]),
                 duration=float(span["duration"]),
             )
-            for span in obj["spans"]
-        ]
+            if span.get("continues") is True:
+                media["continues"] = True
+            spans.append(media)
+        return spans
     except (OSError, KeyError, TypeError, ValueError):
         return []
 
@@ -91,30 +97,45 @@ def trim_media_spans(
         lo = max(start, span["video_start"])
         hi = min(end, span["video_start"] + span["duration"])
         if hi > lo:
-            clipped.append(
-                MediaSpan(
-                    file_name=span["file_name"],
-                    source_offset=span["source_offset"] + lo - span["video_start"],
-                    video_start=lo - origin,
-                    duration=hi - lo,
-                )
+            media = MediaSpan(
+                file_name=span["file_name"],
+                source_offset=span["source_offset"] + lo - span["video_start"],
+                video_start=lo - origin,
+                duration=hi - lo,
             )
+            if span.get("continues"):
+                media["continues"] = True
+            clipped.append(media)
     return clipped
 
 
 def camera_spans(video_path: str, files: list["RecordingFile"]) -> list[CameraSpan]:
-    """Resolve the exact trim to camera timestamps, leaving timezone conversion to the sink."""
+    """Resolve the exact trim to camera timestamps, leaving timezone conversion to the sink.
+
+    A span that continues the one before it starts at that span's end, not at its own
+    file's start time: camera file names are whole seconds and can be off by several,
+    while the join is exact. Only the first span of a run of joined segments uses its
+    file's start time, so a tag maps the same way across every join."""
     by_name = {}
     for recording in files:
         name = recording.file_path.replace("\\", "/").rsplit("/", 1)[-1].casefold()
         if name in by_name:
             return []
         by_name[name] = recording
-    result = []
+    result: list[CameraSpan] = []
     for span in read_media_spans(video_path):
         file = by_name.get(span["file_name"].casefold())
         if not file or not file.start_time:
             return []
+        file_start = file.start_time.isoformat()
+        if span.get("continues") and result:
+            previous = result[-1]
+            previous_end = datetime.fromisoformat(previous["file_start"]) + timedelta(
+                seconds=previous["source_offset"] + previous["duration"]
+            )
+            file_start = (
+                previous_end - timedelta(seconds=span["source_offset"])
+            ).isoformat()
         offset, position, duration = (
             span["source_offset"],
             span["video_start"],
@@ -127,7 +148,7 @@ def camera_spans(video_path: str, files: list["RecordingFile"]) -> list[CameraSp
         result.append(
             CameraSpan(
                 file_name=span["file_name"],
-                file_start=file.start_time.isoformat(),
+                file_start=file_start,
                 source_offset=offset,
                 video_start=position,
                 duration=duration,

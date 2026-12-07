@@ -384,17 +384,6 @@ class DirectoryState:
             self._save_state_nolock()
             logger.debug(f"Updated state for {os.path.basename(file_path)}")
 
-    def start_times_for(self, paths: list[str]) -> list[tuple[str, datetime | None]]:
-        """(path, camera start time) for each of *paths*, matched by file name.
-
-        None for a file this group's state doesn't know. Used to cut the overlap
-        between consecutive camera segments when combining."""
-        by_name = {
-            os.path.basename(f.file_path).casefold(): f.start_time
-            for f in self.files.values()
-        }
-        return [(p, by_name.get(os.path.basename(p).casefold())) for p in paths]
-
     def get_file_by_path(self, file_path: str) -> RecordingFile | None:
         """Get a file by its full path."""
         return self.files.get(file_path)

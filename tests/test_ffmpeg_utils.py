@@ -180,8 +180,9 @@ async def test_create_screenshot_failure(mock_av_open, mock_file_ops):
 @pytest.mark.asyncio
 async def test_combine_videos_success(mock_av_open):
     """Tests successful video combination."""
-    # Set up mock for multiple av.open calls (probe + each input + output)
-    containers = [_make_mock_container() for _ in range(4)]
+    # Set up mock for multiple av.open calls (probe + each input + output, and
+    # the two opens that check whether file2 repeats the end of file1)
+    containers = [_make_mock_container() for _ in range(6)]
     mock_av_open.side_effect = containers
 
     with patch("video_grouper.utils.ffmpeg_utils.os.replace"):
