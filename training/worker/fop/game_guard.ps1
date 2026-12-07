@@ -197,6 +197,17 @@ function Detect-Game {
   }
   return $blip
 }
+# 'done', or why the job did not succeed, from the exit_file its JSON names (see the dispatcher)
+function Get-JobOutcome([string]$claimPath) {
+  $j = $null
+  try { $j = Get-Content $claimPath -Raw | ConvertFrom-Json } catch { return 'job file unreadable' }
+  if (-not $j.exit_file) { return 'done' }
+  if (-not (Test-Path $j.exit_file)) { return 'no exit code recorded' }
+  $code = "$(Get-Content $j.exit_file -Raw -ErrorAction Ignore)".Trim()
+  if ($code -eq '0') { return 'done' }
+  return "exit $code"
+}
+
 function Get-Trainers {
   Get-CimInstance Win32_Process -ErrorAction Ignore | Where-Object {
     ($_.Name -like 'python*' -and $_.CommandLine -match $TRAIN_MATCH) -or
@@ -284,11 +295,21 @@ while ($true) {
   } else {
     $gameFree = ([DateTime]::Now - $lastGameSeen).TotalMinutes -ge $RESUME_AFTER_MIN
     if ($activeJob -and $trainers.Count -eq 0) {
-      # job's processes ended on their own -> completed (job scripts write their
-      # own success markers; the dispatcher just archives the claim)
+      # job's processes ended on their own. A job that names an exit_file is archived by it:
+      # done\ only when it holds 0; any other code, or none (a crash or kill before the job
+      # wrote it), goes to failed\ with an alert. A job without one is archived to done\ (its
+      # own success marker is the record).
       $name = Split-Path $activeJob -Leaf
-      Move-Item $activeJob "$QUEUE\done\$name" -Force -ErrorAction Ignore
-      Log "job finished -> done\$name"
+      $to = Get-JobOutcome $activeJob
+      if ($to -eq 'done') {
+        Move-Item $activeJob "$QUEUE\done\$name" -Force -ErrorAction Ignore
+        Log "job finished -> done\$name"
+      } else {
+        New-Item -ItemType Directory -Force -Path "$QUEUE\failed" -ErrorAction Ignore | Out-Null
+        Move-Item $activeJob "$QUEUE\failed\$name" -Force -ErrorAction Ignore
+        Log "job ended ($to) -> failed\$name"
+        Ntfy 'queue job FAILED' "FORTNITE-OP: $name ended ($to) - moved to failed\"
+      }
       $activeJob = $null
     }
     if ($gameFree -and -not $activeJob -and $trainers.Count -eq 0) {
@@ -312,14 +333,18 @@ while ($true) {
           $j = $null
           try { $j = Get-Content $claim -Raw | ConvertFrom-Json } catch {}
           $r = $null
-          if ($j -and $j.cmd) {
+          # a B-segment job is archived by its exit code, so it must name the file, and a
+          # stale one from an earlier run is removed before the launch
+          $noExitFile = $j -and "$($j.cmd)" -match 'guardjob_bseg' -and -not $j.exit_file
+          if ($j -and $j.exit_file) { Remove-Item $j.exit_file -Force -ErrorAction Ignore }
+          if ($j -and $j.cmd -and -not $noExitFile -and -not ($j.exit_file -and (Test-Path $j.exit_file))) {
             $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create `
               -Arguments @{ CommandLine = $j.cmd }
           }
           if (-not $j -or -not $j.cmd -or $r.ReturnValue -ne 0) {
             New-Item -ItemType Directory -Force -Path "$QUEUE\failed" -ErrorAction Ignore | Out-Null
             Move-Item $claim "$QUEUE\failed\" -Force -ErrorAction Ignore
-            Log "BAD JOB $($next.BaseName): parse=$([bool]$j) rc=$($r.ReturnValue) -> failed\"
+            Log "BAD JOB $($next.BaseName): parse=$([bool]$j) exit_file_ok=$(-not $noExitFile) rc=$($r.ReturnValue) -> failed\"
             Ntfy 'queue job FAILED' "FORTNITE-OP: $($next.BaseName) bad job spec or launch failure - moved to failed\"
           } else {
             $activeJob = $claim

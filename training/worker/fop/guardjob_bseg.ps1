@@ -12,7 +12,9 @@
 # training_record (sha256) and push_dir in the job; it is DONE only after its detections and
 # sidecar are pushed to push_dir\<name>\ with their sha256 checked.
 # Exit: 0 done or skipped, 2 refused (incl. a push target holding another job's result), 3 failed,
-# 4 killed at the window end, 5 push failed.
+# 4 killed at the window end, 5 push failed. The code is also written to
+# D:\opstage\bif\status\<name>.exit; the queue job must name that file as "exit_file", and
+# game_guard.ps1 archives the job to done\ only when it holds 0 (failed\ otherwise).
 param(
   [Parameter(Mandatory)] [string] $JobFile   # JSON with the bseg_run.py arguments
 )
@@ -26,30 +28,29 @@ $name = $job.name
 $status = Join-Path $BIF "status\$name.status"
 New-Item -ItemType Directory -Force (Split-Path $status) | Out-Null
 function St($m) { "$([DateTime]::Now.ToString('yyyy-MM-dd HH:mm:ss')) $m" | Add-Content $status }
+# The dispatcher archives the job by this file: done\ only for 0. It is removed at the start,
+# so a run that dies without reaching Quit (an exception, a kill) leaves none: failed\.
+$exitFile = Join-Path $BIF "status\$name.exit"
+Remove-Item $exitFile -Force -ErrorAction SilentlyContinue
+function Quit([int]$code) { Set-Content $exitFile $code; exit $code }
 
 # A real segment must name the detector's training record and where its result is pushed.
 if ($job.mode -eq 'real') {
-  if (-not $job.push_dir) { St "REFUSED real segment without push_dir"; exit 2 }
-  if ("$($job.training_record)" -notmatch '^[0-9a-f]{64}$') { St "REFUSED real segment without a training_record sha256"; exit 2 }
+  if (-not $job.push_dir) { St "REFUSED real segment without push_dir"; Quit 2 }
+  if ("$($job.training_record)" -notmatch '^[0-9a-f]{64}$') { St "REFUSED real segment without a training_record sha256"; Quit 2 }
 }
 
-# A result already at push_dir\<name> may be replaced only when it is this job's own (the same
-# segment, ONNX and training record): another model's verified result is never deleted.
-# A destination with detections but no sidecar is a push that failed part-way (the sidecar
-# goes first), so it holds no verified result. Returns $null when the push may go ahead.
+# A result already at push_dir\<name> may be replaced only when it is this job's own: its
+# sidecar passes Test-Sidecar, the same full identity a work dir is reused on. Another job's
+# verified result is never deleted. A destination with detections but no sidecar is a push
+# that failed part-way (the sidecar goes first), so it holds no verified result.
+# Returns $null when the push may go ahead.
 function Test-PushTarget {
-  $old = Join-Path (Join-Path $job.push_dir $name) 'sidecar.json'
-  if (-not (Test-Path $old)) { return $null }
-  try { $o = Get-Content $old -Raw -ErrorAction Stop | ConvertFrom-Json } catch { return "$old does not parse" }
-  $mine = ("$($o.segment)" -eq "$($job.segment)") -and
-    ("$($o.detector.onnx_sha256)" -eq "$($job.onnx_sha256)".ToLower()) -and
-    ("$($o.detector.training_record_sha256)" -eq "$($job.training_record)")
-  if (-not $mine) { return "$old is another job's result (segment $($o.segment), onnx $($o.detector.onnx_sha256))" }
+  $dst = Join-Path $job.push_dir $name
+  if (-not (Test-Path (Join-Path $dst 'sidecar.json'))) { return $null }
+  $why = Test-Sidecar $dst
+  if ($why) { return "$dst holds a result that is not this job's ($why)" }
   return $null
-}
-if ($job.mode -eq 'real') {
-  $why = Test-PushTarget
-  if ($why) { St "REFUSED push target: $why"; exit 2 }
 }
 
 # A sidecar counts only when it is complete and describes THIS job (inputs, detector, grid, mode,
@@ -80,6 +81,11 @@ function Test-Sidecar([string]$dir) {
   if (-not $sc.detections.file -or -not (Test-Path $det)) { return 'its detections file is missing' }
   if ((Get-FileHash $det -Algorithm SHA256).Hash.ToLower() -ne "$($sc.detections.sha256)") { return 'detections sha256 differs from the sidecar' }
   return $null
+}
+
+if ($job.mode -eq 'real') {
+  $why = Test-PushTarget
+  if ($why) { St "REFUSED push target: $why"; Quit 2 }
 }
 
 # A real segment's detections and sidecar (sidecar last) go to <push_dir>\<name>\, each copied to
@@ -118,7 +124,7 @@ function Push-Result([string]$dir) {
 
 # D: floor
 $dFree = (Get-PSDrive D).Free / 1GB
-if ($dFree -lt 102) { St "REFUSED D: free $([math]::Round($dFree,1)) GB (< 100 GB floor + 2)"; exit 2 }
+if ($dFree -lt 102) { St "REFUSED D: free $([math]::Round($dFree,1)) GB (< 100 GB floor + 2)"; Quit 2 }
 
 # window + estimate
 $rate = $PRIOR_S_PER_FRAME
@@ -130,11 +136,11 @@ $now = Get-Date
 $weekend = $now.DayOfWeek -in 'Saturday', 'Sunday'
 if ($weekend) {
   $deadline = $now.AddMinutes(60)
-  if ($estMin -gt 60) { St "REFUSED weekend: estimate $([math]::Round($estMin)) min > 60"; exit 2 }
+  if ($estMin -gt 60) { St "REFUSED weekend: estimate $([math]::Round($estMin)) min > 60"; Quit 2 }
 } else {
   $open = $now.Date.AddHours(7); $deadline = $now.Date.AddHours(14).AddMinutes(30)
-  if ($now -lt $open -or $now -ge $deadline) { St "REFUSED outside weekday window 07:00-14:30"; exit 2 }
-  if ($now.AddMinutes($estMin) -gt $deadline) { St "REFUSED estimate $([math]::Round($estMin)) min ends after 14:30"; exit 2 }
+  if ($now -lt $open -or $now -ge $deadline) { St "REFUSED outside weekday window 07:00-14:30"; Quit 2 }
+  if ($now.AddMinutes($estMin) -gt $deadline) { St "REFUSED estimate $([math]::Round($estMin)) min ends after 14:30"; Quit 2 }
 }
 St "START est $([math]::Round($estMin)) min (rate $rate s/frame x $SAFETY, $nDet frames); deadline $($deadline.ToString('HH:mm'))"
 
@@ -142,9 +148,9 @@ $work = Join-Path $BIF "work\guardjob_$name"
 if (Test-Path $work) {
   $why = Test-Sidecar $work
   if (-not $why) {
-    if (-not (Push-Result $work)) { exit 5 }
+    if (-not (Push-Result $work)) { Quit 5 }
     St "SKIP already complete (its sidecar matches this job)"
-    exit 0
+    Quit 0
   }
   # a killed, failed or foreign earlier attempt (the guard's kill leaves no status line): discard it
   St "discarding $work ($why)"
@@ -174,7 +180,7 @@ while (-not $p.HasExited) {
     & taskkill /PID $p.Id /T /F | Out-Null
     St "KILLED at window end $($deadline.ToString('HH:mm'))"
     Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
-    exit 4
+    Quit 4
   }
   Start-Sleep 15
 }
@@ -185,17 +191,17 @@ $side = Join-Path $work 'sidecar.json'
 if (-not (Test-Path $side) -or ($null -ne $rc -and $rc -ne 0)) {
   St "FAILED rc=$rc (see $log, $log.err)"
   if (Test-Path $work) { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }
-  exit 3
+  Quit 3
 }
 $why = Test-Sidecar $work
 if ($why) {
   St "FAILED: the run's own sidecar does not match the job: $why"
   Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
-  exit 3
+  Quit 3
 }
 $sc = Get-Content $side -Raw | ConvertFrom-Json
-if (-not (Push-Result $work)) { exit 5 }
+if (-not (Push-Result $work)) { Quit 5 }
 @{ s_per_detected_frame = $sc.runtime.s_per_detected_frame; from = $name; measured = $sc.runtime.started } |
   ConvertTo-Json | Set-Content $rf
 St "DONE wall $($sc.runtime.wall_s) s, $($sc.runtime.s_per_detected_frame) s/frame, providers $($sc.runtime.providers -join ',')"
-exit 0
+Quit 0
