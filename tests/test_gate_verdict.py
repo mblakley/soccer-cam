@@ -1714,8 +1714,27 @@ def test_import_chain_places_only_halves_made_from_these_inputs_and_resampled_he
     (g["CHAIN"] / "B" / f"{gid}__h1.importing").mkdir(parents=True)
     refused("left from an earlier import")
 
-    # both halves placed and recorded
+    # both halves placed and recorded. While h1's resample runs (minutes, on the real GPU),
+    # its source files are overwritten: h2's camera path and an 80%-grid detections land in
+    # h1's dir. What is placed is still the bytes that were validated (Codex round 3).
+    real_redetect = g["redetect"]
+    h1_ok = {n: (h1 / n).read_bytes() for n in po["outputs"]}
+
+    def redetect_then_overwrite(clip, onnx, poly, frames, s):
+        out = real_redetect(clip, onnx, poly, frames, s)
+        if Path(clip).stem.endswith("__h1"):
+            shutil.copyfile(h2 / "camera_path.json", h1 / "camera_path.json")
+            (h1 / "detections.json").write_text(json.dumps({**det_ok, "frames": tail}))
+        return out
+
+    g["redetect"] = redetect_then_overwrite
     g["import_chain"]("B", src, "GPU X")
+    g["redetect"] = real_redetect
+    placed_h1 = g["CHAIN"] / "B" / f"{gid}__h1"
+    for n, b in h1_ok.items():
+        assert (placed_h1 / n).read_bytes() == b, n
+        assert sha(placed_h1 / n) == po["outputs"][n]
+    assert not list((g["CHAIN"] / "B").glob("*.importing"))
     for h in ("h1", "h2"):
         stem = f"{gid}__{h}"
         wd = g["CHAIN"] / "B" / stem

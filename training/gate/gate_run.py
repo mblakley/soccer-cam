@@ -884,6 +884,7 @@ def import_chain(model: str, src: Path, gpu: str) -> None:
     (amendment 6's frames and tolerance). It is recorded like a chain run here
     (chain_inputs.json, ``bound_by`` "import"), so 008f and the later arms take it as
     recorded. A refused half is not placed; exit 3 names it."""
+    import hashlib
     import shutil
 
     from video_grouper.pipeline.steps.ball_detect import BallDetectStepConfig
@@ -940,19 +941,22 @@ def import_chain(model: str, src: Path, gpu: str) -> None:
         if po.get("half") != hd.name:
             why.append(f"produced_on names half {po.get('half')!r}, not {hd.name!r}")
         made = po.get("outputs") or {}
-        for n in IMPORT_OUTPUTS:
-            if (hd / n).is_file() and made.get(n) != gv.sha256_file(hd / n):
+        # each output is read ONCE: those bytes are hashed, checked and published, so a source
+        # file changed during the import can never be what is placed (Codex round 3)
+        blobs = {n: (hd / n).read_bytes() for n in IMPORT_OUTPUTS if (hd / n).is_file()}
+        for n, b in blobs.items():
+            if made.get(n) != hashlib.sha256(b).hexdigest():
                 why.append(f"{n} is not the file produced_on hashed")
         if why:
             log(f"REFUSED import {hd.name}: {'; '.join(why[:6])}")
             refused.append(hd.name)
             continue
-        det = json.loads((hd / "detections.json").read_text(encoding="utf-8"))
+        det = json.loads(blobs["detections.json"].decode("utf-8"))
         meta = json.loads(meta_p.read_text(encoding="utf-8"))
         gj = json.loads(
             (gdir / "game.json").read_text(encoding="utf-8", errors="ignore")
         )
-        poly = json.loads((hd / "field_polygon.json").read_text(encoding="utf-8"))
+        poly = json.loads(blobs["field_polygon.json"].decode("utf-8"))
         if poly.get("polygon") != gj["field_polygon"]:
             why.append("field_polygon.json is not game.json's field polygon")
         if (det.get("model") or {}).get("path") != str(onnx):
@@ -968,28 +972,12 @@ def import_chain(model: str, src: Path, gpu: str) -> None:
         step = BallDetectStepConfig().detect_frame_interval
         if not why and set(det["frames"]) != {str(i) for i in range(0, n, step)}:
             why.append(f"detections do not hold every {step}th frame of the {n}")
-        cam = json.loads((hd / "camera_path.json").read_text(encoding="utf-8"))
+        cam = json.loads(blobs["camera_path.json"].decode("utf-8"))
         if not isinstance(cam, dict) or len(cam.get("frames") or []) != n:
             why.append(f"camera_path does not cover the clip's {n} frames")
-        traj = json.loads((hd / "trajectory.json").read_text(encoding="utf-8"))
+        traj = json.loads(blobs["trajectory.json"].decode("utf-8"))
         if not isinstance(traj, list) or len(traj) != n:
             why.append(f"trajectory does not cover the clip's {n} frames")
-        res = {}
-        if not why:
-            frames = gv.resample_frames(det["frames"].keys())
-            fresh, floor, top_k = redetect(
-                clip, onnx, hd / "field_polygon.json", frames, pin
-            )
-            worst = {"xy_px": 0.0, "size_px": 0.0, "score": 0.0}
-            for g in frames:
-                okf, d = gv.compare_resample(
-                    det["frames"][str(g)], fresh.get(g, []), floor, top_k
-                )
-                if not okf:
-                    why.append(f"frame {g}: {d}")
-                for k in worst:
-                    worst[k] = max(worst[k], d.get(k, 0.0))
-            res = {"frames": frames, "max_diff": worst, "floor": floor, "top_k": top_k}
         if why:
             log(f"REFUSED import {hd.name}: {'; '.join(why[:6])}")
             refused.append(hd.name)
@@ -1006,12 +994,36 @@ def import_chain(model: str, src: Path, gpu: str) -> None:
             continue
         stage.mkdir(parents=True)
         os.link(clip, stage / clip.name)
-        (stage / "gate_clip.json").write_text(meta_p.read_text())
-        for n in IMPORT_OUTPUTS:
-            shutil.copyfile(hd / n, stage / n)
-            if gv.sha256_file(stage / n) != gv.sha256_file(hd / n):
-                log(f"ABORT import {hd.name}: {n} copied with other bytes")
-                sys.exit(1)
+        (stage / "gate_clip.json").write_bytes(meta_p.read_bytes())
+        for n, b in blobs.items():
+            (stage / n).write_bytes(b)
+        res = {}
+        if not why:
+            frames = gv.resample_frames(det["frames"].keys())
+            fresh, floor, top_k = redetect(
+                clip, onnx, stage / "field_polygon.json", frames, pin
+            )
+            worst = {"xy_px": 0.0, "size_px": 0.0, "score": 0.0}
+            for g in frames:
+                okf, d = gv.compare_resample(
+                    det["frames"][str(g)], fresh.get(g, []), floor, top_k
+                )
+                if not okf:
+                    why.append(f"frame {g}: {d}")
+                for k in worst:
+                    worst[k] = max(worst[k], d.get(k, 0.0))
+            res = {"frames": frames, "max_diff": worst, "floor": floor, "top_k": top_k}
+        # the staged bytes, read back just before publishing, are the ones validated
+        why += [
+            f"staged {n} is not the file produced_on hashed"
+            for n in IMPORT_OUTPUTS
+            if gv.sha256_file(stage / n) != made.get(n)
+        ]
+        if why:
+            shutil.rmtree(stage)
+            log(f"REFUSED import {hd.name}: {'; '.join(why[:6])}")
+            refused.append(hd.name)
+            continue
         ins = chain_inputs(model, gid, str(gdir), clip, str(onnx), V7, None, None, None)
         rec = gv.chain_record(ins, stage)
         rec["bound_by"] = "import"
