@@ -113,7 +113,6 @@ def find_videos(game: dict) -> list[Path]:
 def tile_game(game: dict, videos: list[Path], tiles_dir: Path):
     """Tile one game from network video sources."""
     game_id = game["game_id"]
-    needs_flip = game.get("needs_flip", False)
     game_tiles = tiles_dir / game_id
     total_frames = 0
     total_tiles = 0
@@ -135,7 +134,6 @@ def tile_game(game: dict, videos: list[Path], tiles_dir: Path):
             frames_dir,
             diff_threshold=DIFF_THRESHOLD,
             frame_interval=FRAME_INTERVAL,
-            flip=needs_flip,
         )
 
         game_tiles.mkdir(parents=True, exist_ok=True)

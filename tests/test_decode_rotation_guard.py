@@ -8,12 +8,16 @@ every hash still matches (DECISIONS 2026-06-26 and 2026-12-06; CLAUDE.md "Rotate
 This test fails when a file that calls ``av.open(`` is not listed below, so a new decode path
 cannot land without someone stating how it treats rotation. Statuses:
 
-- ``handles``    frames come back rotated: uses ``iter_frames_from_segments`` /
-                 ``apply_display_rotation`` / ``resolve_video_rotation`` (the file must say so).
+- ``handles``    frames come back upright: the file or game.json rotation is applied
+                 (``iter_frames_from_segments`` / ``apply_display_rotation`` /
+                 ``frame_rotation``); the file must reference it.
+- ``refuses``    product step that cannot honour a tag: calls ``refuse_rotated`` so a tagged
+                 file stops with RotatedVideoError instead of producing wrong output.
 - ``autodetect`` orientation is voted from in-field players, not read from the tag.
 - ``no-pixels``  opens the file for size, duration, audio or a remux only.
-- ``known-gap``  decodes pixels with NO rotation handling. This is a debt list: fix or refuse
-                 rotated inputs, then move the file to ``handles``.
+
+There is no "known gap" status: a path that decodes pixels either handles or refuses.
+The one helper is ``video_grouper/utils/video_rotation.py``.
 """
 
 import re
@@ -27,19 +31,32 @@ HANDLER_MARKERS = (
     "apply_display_rotation",
     "resolve_video_rotation",
     "video_rotation",
+    "frame_rotation",
 )
 
 DECODE_PATHS: dict[str, str] = {
     # handles
+    "video_grouper/utils/video_rotation.py": "handles",
     "training/data_prep/segment_decode.py": "handles",
     "training/data_prep/warped_dataset.py": "handles",
     "training/data_prep/heatmap_dataset.py": "handles",
+    "training/data_prep/extract_frames.py": "handles",
+    "training/data_prep/tile_laptop.py": "handles",
+    "training/data_prep/warped_pack.py": "handles",
+    "training/experiments/perspective_warp.py": "handles",
     "training/cli/build_viewport_label_queue.py": "handles",
     "training/cli/dump_game_candidates.py": "handles",
     "training/cli/inject_set_candidates.py": "handles",
     "training/cli/render_camera_path.py": "handles",
     "training/cli/generate_field_outline_labels.py": "handles",
     "training/field_edit_v2.py": "handles",
+    # refuses
+    "video_grouper/inference/ball_detector.py": "refuses",
+    "video_grouper/pipeline/steps/field_detect.py": "refuses",
+    "video_grouper/pipeline/steps/fanout.py": "refuses",
+    "video_grouper/pipeline/steps/render.py": "refuses",
+    "video_grouper/pipeline/steps/stitch_correct.py": "refuses",
+    "video_grouper/web/stitch_calibration.py": "refuses",
     # autodetect
     "video_grouper/inference/phase_detector.py": "autodetect",
     "training/data_prep/phase_detect.py": "autodetect",
@@ -50,19 +67,8 @@ DECODE_PATHS: dict[str, str] = {
     "video_grouper/utils/ffmpeg_utils.py": "no-pixels",
     "video_grouper/pipeline/steps/plan_camera.py": "no-pixels",
     "training/cli/concat_video_parts.py": "no-pixels",
-    # known-gap
-    "video_grouper/inference/ball_detector.py": "known-gap",
-    "video_grouper/pipeline/steps/field_detect.py": "known-gap",
-    "video_grouper/pipeline/steps/fanout.py": "known-gap",
-    "video_grouper/pipeline/steps/render.py": "known-gap",
-    "video_grouper/pipeline/steps/stitch_correct.py": "known-gap",
-    "video_grouper/web/stitch_calibration.py": "known-gap",
-    "training/data_prep/extract_frames.py": "known-gap",
-    "training/data_prep/tile_laptop.py": "known-gap",
-    "training/data_prep/warped_pack.py": "known-gap",
-    "training/experiments/perspective_warp.py": "known-gap",
 }
-VALID = {"handles", "autodetect", "no-pixels", "known-gap"}
+VALID = {"handles", "refuses", "autodetect", "no-pixels"}
 
 
 def _decoders() -> set[str]:
@@ -82,7 +88,7 @@ def test_every_av_decode_path_is_classified():
     assert not unlisted, (
         f"New PyAV decode path(s) {unlisted}: PyAV ignores the display-rotation tag that some "
         "games carry. Decode through training.data_prep.segment_decode.iter_frames_from_segments "
-        "(or apply warped_dataset.apply_display_rotation with resolve_video_rotation), or refuse "
+        "(or video_grouper.utils.video_rotation.apply_display_rotation), or call refuse_rotated "
         "rotated inputs, then add the file to DECODE_PATHS in this test. See CLAUDE.md 'Rotated games'."
     )
 
@@ -96,9 +102,10 @@ def test_decode_path_table_is_current():
 
 def test_handles_entries_really_reference_rotation():
     for rel, status in DECODE_PATHS.items():
-        if status != "handles":
+        if status not in ("handles", "refuses"):
             continue
         text = (ROOT / rel).read_text(encoding="utf-8", errors="ignore")
-        assert any(m in text for m in HANDLER_MARKERS), (
-            f"{rel} is marked 'handles' but references no rotation helper"
+        markers = ("refuse_rotated",) if status == "refuses" else HANDLER_MARKERS
+        assert any(m in text for m in markers), (
+            f"{rel} is marked '{status}' but references no rotation helper"
         )

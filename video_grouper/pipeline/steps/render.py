@@ -56,6 +56,7 @@ from video_grouper.pipeline.frame_consumer import (
     register_frame_consumer,
 )
 from video_grouper.pipeline.manifest import PipelineManifest
+from video_grouper.utils.video_rotation import refuse_rotated
 
 logger = logging.getLogger(__name__)
 
@@ -563,6 +564,7 @@ def _render_video(
                     # returns the frame-type union; this branch only sees the video
                     # stream's packets, so the frames are VideoFrames.
                     for frame in cast("list[VideoFrame]", packet.decode()):
+                        refuse_rotated(frame, input_path)
                         params, view_yaw = _frame_view(
                             _command_for(commands, cmd_g0, frame_idx),
                             geom,

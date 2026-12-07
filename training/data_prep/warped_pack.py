@@ -39,6 +39,7 @@ from pathlib import Path
 import numpy as np
 
 from training.data_prep.field_warp import FieldWarp, warp_frame
+from video_grouper.utils.video_rotation import apply_display_rotation, frame_rotation
 
 # YOLO/most detectors require input dims divisible by the max stride (32).
 STRIDE = 32
@@ -325,7 +326,7 @@ def iter_video_frames(
     """Yield ``(src_frame_idx, BGR_uint8_frame)`` every ``frame_interval`` frames.
 
     Uses PyAV (not a subprocess ffmpeg CLI). Decodes sequentially and keeps every
-    ``frame_interval``-th frame.
+    ``frame_interval``-th frame. Frames are upright: the file's display-rotation tag is applied.
     """
     import av  # lazy: only needed for the integration path
 
@@ -337,7 +338,9 @@ def iter_video_frames(
         for idx, frame in enumerate(container.decode(stream)):
             if idx % frame_interval != 0:
                 continue
-            bgr = frame.to_ndarray(format="bgr24")
+            bgr = apply_display_rotation(
+                frame.to_ndarray(format="bgr24"), frame_rotation(frame)
+            )
             yield idx, bgr
             kept += 1
             if max_frames is not None and kept >= max_frames:

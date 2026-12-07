@@ -37,11 +37,14 @@ rotation puts every detection/label/polygon in the wrong frame while every hash 
 - **Canonical source:** `game.json` `video_rotation` beside the video (the resolved video's display tag;
   `0` or `-180`). Never derive a flip from `orientation` or `needs_flip` (stale/provenance only). Full rule:
   `training/docs/DECISIONS.md` 2026-06-26 and 2026-12-06.
-- **Any PyAV decode path MUST** go through `training.data_prep.segment_decode.iter_frames_from_segments`
-  (pass `video_rotation`), or apply `warped_dataset.apply_display_rotation(img, resolve_video_rotation(path, ...))`,
-  **or refuse** inputs whose `video_rotation` is nonzero. Silently ignoring it is a bug.
-- `tests/test_decode_rotation_guard.py` fails if a new file calls `av.open(` without being classified there;
-  its `known-gap` entries are the open debt list.
+- **One helper:** `video_grouper/utils/video_rotation.py` (`frame_rotation`, `apply_display_rotation`,
+  `refuse_rotated`, `RotatedVideoError`). Product code (`video_grouper/`) cannot import from `training/`.
+- **Any PyAV decode path MUST** either apply rotation (`training.data_prep.segment_decode.iter_frames_from_segments`
+  with `video_rotation`, or `apply_display_rotation(img, frame_rotation(frame))`) **or refuse** with
+  `refuse_rotated(frame, path)`. Product steps refuse (customer recordings are untagged today). Silently
+  ignoring a tag is a bug.
+- `tests/test_decode_rotation_guard.py` fails if a file calls `av.open(` without being classified there
+  (handles / refuses / autodetect / no-pixels). There is no "known gap" status.
 
 ## Game Naming Convention
 

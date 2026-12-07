@@ -32,6 +32,7 @@ from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
 from video_grouper.utils.recording_timeline import read_media_spans, save_media_spans
+from video_grouper.utils.video_rotation import RotatedVideoError, refuse_rotated
 
 if TYPE_CHECKING:
     # Type-only: av is imported lazily inside the helpers below so this module
@@ -255,6 +256,7 @@ def _correct_video(input_path: str, output_path: str, profile_path: str) -> bool
                         # Decoding the end-of-stream packet (dts None) flushes
                         # the decoder's buffered frames, so it is not skipped.
                         for frame in cast("list[VideoFrame]", packet.decode()):
+                            refuse_rotated(frame, input_path)
                             rgb = frame.to_ndarray(format="rgb24")
                             corrected = apply_shift_to_frame_rgb(rgb, dx_lookup, seam_x)
                             new_frame = av.VideoFrame.from_ndarray(
@@ -270,6 +272,8 @@ def _correct_video(input_path: str, output_path: str, profile_path: str) -> bool
                 for v_packet in out_video.encode():
                     out_container.mux(v_packet)
         return True
+    except RotatedVideoError:
+        raise  # not a stitch failure to fall back from: a tagged file must stop the chain
     except Exception:
         logger.exception("stitch_correct: encoding failed for %s", input_path)
         return False

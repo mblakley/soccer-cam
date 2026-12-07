@@ -1603,7 +1603,7 @@ Measured basis: EXP-BALL-16.
 
 ---
 
-## 2026-12-06: Rotation rule is mandatory for every decode path; guard test + debt list
+## 2026-12-06: Rotation rule is mandatory for every decode path; one helper + guard test
 
 **Why:** rotation had been recorded in several places over time and each new session re-derived it. A
 review of the bseg chain (PR #294) found it decodes with PyAV and ignores rotation: detections would land
@@ -1612,14 +1612,20 @@ in the wrong frame on rotated games with every hash still matching.
 **Decision (restates 2026-06-26, no change of substance):**
 1. **Canonical source = `game.json` `video_rotation`** beside the resolved video (`0` or `-180`; 0 for ~95
    games, -180 for the tag-corrected ones). `orientation`/`needs_flip` are not instructions.
-2. **Every PyAV decode path must use `segment_decode.iter_frames_from_segments`** (or `apply_display_rotation`
-   + `resolve_video_rotation`, `warped_dataset.py`), **or refuse rotated inputs** (nonzero `video_rotation`).
-3. **Guard:** `tests/test_decode_rotation_guard.py` classifies every file calling `av.open(` as
-   handles / autodetect / no-pixels / known-gap; an unclassified new decode path fails the test.
-   `known-gap` files are the open debt, not an endorsement.
-4. **Required follow-up (not done here):** the ball_detect-based chains (`detect_video_candidates`,
-   `ball_detector.py`) apply no rotation; the gate/bseg chain driver (`run_pipeline_chain.py`) should refuse a
-   nonzero `video_rotation`. All current gate and 008b games are `video_rotation=0`.
+2. **One shared helper, `video_grouper/utils/video_rotation.py`** (product owns it; `training/` imports it and
+   `warped_dataset` re-exports `apply_display_rotation`). Every PyAV decode path **applies** rotation or
+   **refuses** it (`refuse_rotated` -> `RotatedVideoError` with a re-encode instruction).
+3. **Real inputs (probed 2026-12-06):** 90/90 customer recordings on the walk PC (Reolink segments, `combined.mp4`,
+   `-raw.mp4`; 7680x2160) carry NO display rotation (`ffprobe` side data empty; positive control, a copy made with
+   `-display_rotation 180`, reads -180). The product writes no tag and has no mount-rotation setting; a camera flip is
+   baked into pixels. The tagged files are the dev-corrected Dahua archive. Product steps (`ball_detect`,
+   `field_detect`, `fanout`/`render`, `stitch_correct`, stitch calibration) therefore REFUSE a tagged file;
+   training-only decoders APPLY the tag (the `needs_flip` flip in `extract_frames`/`tile_laptop` is replaced by the file's tag).
+4. **Guard:** `tests/test_decode_rotation_guard.py` classifies every file calling `av.open(` as
+   handles / refuses / autodetect / no-pixels; an unclassified new decode path fails. No "known gap" status.
+5. **Gate chain (not changed here, pinned):** `run_pipeline_chain.py` and `bseg_run.py` should refuse a nonzero
+   `video_rotation` up front. `ball_detector` now refuses a tagged file itself, so a chain on a rotated game
+   fails loudly at the first frame.
 
 ---
 

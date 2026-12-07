@@ -18,6 +18,8 @@ import av
 import cv2
 import numpy as np
 
+from video_grouper.utils.video_rotation import apply_display_rotation, frame_rotation
+
 VIDEO, DETS, OUT = sys.argv[1], sys.argv[2], sys.argv[3]
 os.makedirs(OUT, exist_ok=True)
 
@@ -32,7 +34,9 @@ def grab(c, s, idx):
     for fr in c.decode(s):
         fi = int(round(float(fr.pts * s.time_base) * float(s.average_rate)))
         if fi >= idx:
-            return fr.to_ndarray(format="bgr24")
+            return apply_display_rotation(
+                fr.to_ndarray(format="bgr24"), frame_rotation(fr)
+            )
     return None
 
 

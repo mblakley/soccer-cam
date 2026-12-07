@@ -11,6 +11,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from video_grouper.utils.video_rotation import apply_display_rotation, frame_rotation
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_INTERVAL_SEC = 2.0
@@ -32,9 +34,13 @@ def extract_frames(
     diff_threshold: float = DEFAULT_DIFF_THRESHOLD,
     jpeg_quality: int = DEFAULT_JPEG_QUALITY,
     frame_interval: int | None = None,
-    flip: bool = False,
 ) -> int:
-    """Extract frames from a video file at regular intervals."""
+    """Extract frames from a video file at regular intervals.
+
+    Frames come back upright: the PyAV path applies the file's own display-rotation tag (cv2
+    applies it itself). There is no caller-supplied flip: the registry's stale ``needs_flip``
+    would invert already-upright recordings (DECISIONS 2026-06-26).
+    """
     if HAS_AV:
         return _extract_frames_av(
             video_path,
@@ -43,7 +49,6 @@ def extract_frames(
             diff_threshold,
             jpeg_quality,
             frame_interval,
-            flip,
         )
     return _extract_frames_cv2(
         video_path,
@@ -52,7 +57,6 @@ def extract_frames(
         diff_threshold,
         jpeg_quality,
         frame_interval,
-        flip,
     )
 
 
@@ -63,7 +67,6 @@ def _extract_frames_av(
     diff_threshold: float,
     jpeg_quality: int,
     frame_interval: int | None,
-    flip: bool,
 ) -> int:
     """Extract frames using PyAV (ffmpeg). Robust against corrupt frames."""
     container = av.open(str(video_path))
@@ -94,10 +97,9 @@ def _extract_frames_av(
         try:
             for av_frame in packet.decode():
                 if frame_idx % frame_interval == 0:
-                    frame = av_frame.to_ndarray(format="bgr24")
-
-                    if flip:
-                        frame = cv2.flip(frame, -1)
+                    frame = apply_display_rotation(
+                        av_frame.to_ndarray(format="bgr24"), frame_rotation(av_frame)
+                    )
 
                     if prev_frame is not None:
                         try:
@@ -148,7 +150,6 @@ def _extract_frames_cv2(
     diff_threshold: float,
     jpeg_quality: int,
     frame_interval: int | None,
-    flip: bool,
 ) -> int:
     """Extract frames using cv2. Fallback if PyAV not available."""
     cap = cv2.VideoCapture(str(video_path))
@@ -188,9 +189,6 @@ def _extract_frames_cv2(
             continue
 
         if frame_idx % frame_interval == 0:
-            if flip:
-                frame = cv2.flip(frame, -1)
-
             if prev_frame is not None:
                 try:
                     diff = np.mean(

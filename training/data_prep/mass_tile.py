@@ -155,7 +155,6 @@ def copy_video_to_staging(game: dict, staging_dir: Path) -> list[Path]:
 def tile_game(game: dict, videos: list[Path], tiles_dir: Path) -> dict:
     """Extract frames and tile a single game from staged videos."""
     game_id = game["game_id"]
-    needs_flip = game.get("needs_flip", False)
     game_tiles_dir = tiles_dir / game_id
 
     total_frames = 0
@@ -185,7 +184,6 @@ def tile_game(game: dict, videos: list[Path], tiles_dir: Path) -> dict:
             frames_dir,
             diff_threshold=DIFF_THRESHOLD,
             frame_interval=FRAME_INTERVAL,
-            flip=needs_flip,
         )
 
         # Tile all frames

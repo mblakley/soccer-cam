@@ -22,6 +22,8 @@ import cv2
 import numpy as np
 import psutil
 
+from video_grouper.utils.video_rotation import apply_display_rotation, frame_rotation
+
 try:
     import av
 
@@ -151,7 +153,7 @@ def tile_frame_to_zip(frame, seg_id, frame_idx, gid, zf):
     return count
 
 
-def process_video_av(video_path, seg_id, gid, needs_flip, zf):
+def process_video_av(video_path, seg_id, gid, zf):
     """Decode with PyAV, tile in memory, write to zip."""
     container = av.open(str(video_path))
     stream = container.streams.video[0]
@@ -167,9 +169,10 @@ def process_video_av(video_path, seg_id, gid, needs_flip, zf):
         try:
             for av_frame in packet.decode():
                 if frame_idx % FRAME_INTERVAL == 0:
-                    frame = av_frame.to_ndarray(format="bgr24")
-                    if needs_flip:
-                        frame = cv2.flip(frame, -1)
+                    # the file's own display-rotation tag (PyAV ignores it, cv2 applies it)
+                    frame = apply_display_rotation(
+                        av_frame.to_ndarray(format="bgr24"), frame_rotation(av_frame)
+                    )
                     if prev_frame is not None:
                         try:
                             diff = np.mean(
@@ -216,7 +219,7 @@ def process_video_av(video_path, seg_id, gid, needs_flip, zf):
     return extracted, total_tiles
 
 
-def process_video_cv2(video_path, seg_id, gid, needs_flip, zf):
+def process_video_cv2(video_path, seg_id, gid, zf):
     """Decode with cv2 fallback, tile in memory, write to zip."""
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
@@ -239,8 +242,6 @@ def process_video_cv2(video_path, seg_id, gid, needs_flip, zf):
             break
 
         if frame_idx % FRAME_INTERVAL == 0:
-            if needs_flip:
-                frame = cv2.flip(frame, -1)
             if prev_frame is not None:
                 try:
                     diff = np.mean(
@@ -291,10 +292,9 @@ while True:
 
     game_dir = staging / gid
     game = registry.get(gid, {})
-    needs_flip = game.get("needs_flip", False)
     videos = sorted(game_dir.glob("*.mp4"))
 
-    logger.info("=== %s (%d segments, flip=%s) ===", gid, len(videos), needs_flip)
+    logger.info("=== %s (%d segments) ===", gid, len(videos))
     log_resources(logger, "game start")
 
     total_frames = 0
@@ -324,9 +324,9 @@ while True:
             log_resources(logger, "before decode")
             with zipfile.ZipFile(seg_zip_path, "w", zipfile.ZIP_STORED) as zf:
                 if HAS_AV:
-                    n, nt = process_video_av(local_video, seg_id, gid, needs_flip, zf)
+                    n, nt = process_video_av(local_video, seg_id, gid, zf)
                 else:
-                    n, nt = process_video_cv2(local_video, seg_id, gid, needs_flip, zf)
+                    n, nt = process_video_cv2(local_video, seg_id, gid, zf)
 
             total_frames += n
             total_tiles += nt
