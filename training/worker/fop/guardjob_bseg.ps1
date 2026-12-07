@@ -25,6 +25,8 @@ $PRIOR_S_PER_FRAME = 2.87
 $SAFETY = 1.3
 $job = Get-Content $JobFile -Raw | ConvertFrom-Json
 $name = $job.name
+# the name becomes file names under $BIF (status, exit code) and push_dir: a plain name only
+if ("$name" -notmatch '^[A-Za-z0-9_.-]+$' -or "$name" -match '\.\.') { throw "job name '$name' is not a plain file name" }
 $status = Join-Path $BIF "status\$name.status"
 New-Item -ItemType Directory -Force (Split-Path $status) | Out-Null
 function St($m) { "$([DateTime]::Now.ToString('yyyy-MM-dd HH:mm:ss')) $m" | Add-Content $status }

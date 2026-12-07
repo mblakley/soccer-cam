@@ -197,11 +197,20 @@ function Detect-Game {
   }
   return $blip
 }
-# 'done', or why the job did not succeed, from the exit_file its JSON names (see the dispatcher)
+# An exit_file may only be a <name>.exit under D:\opstage\bif\status\ (the dispatcher deletes it
+# before launch, so it must never name anything else, such as a pushed result)
+function Test-ExitFilePath([string]$p) {
+  return $p -match '^D:\\opstage\\bif\\status\\[A-Za-z0-9_.-]+\.exit$' -and $p -notmatch '\.\.'
+}
+
+# 'done', or why the job did not succeed, from the exit_file its JSON names (see the dispatcher).
+# An unreadable claim is never 'done'.
 function Get-JobOutcome([string]$claimPath) {
   $j = $null
-  try { $j = Get-Content $claimPath -Raw | ConvertFrom-Json } catch { return 'job file unreadable' }
+  try { $j = Get-Content $claimPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop } catch { return 'job file unreadable' }
+  if (-not $j) { return 'job file unreadable' }
   if (-not $j.exit_file) { return 'done' }
+  if (-not (Test-ExitFilePath "$($j.exit_file)")) { return "exit_file $($j.exit_file) is not a status\*.exit path" }
   if (-not (Test-Path $j.exit_file)) { return 'no exit code recorded' }
   $code = "$(Get-Content $j.exit_file -Raw -ErrorAction Ignore)".Trim()
   if ($code -eq '0') { return 'done' }
@@ -335,8 +344,9 @@ while ($true) {
           $r = $null
           # a B-segment job is archived by its exit code, so it must name the file, and a
           # stale one from an earlier run is removed before the launch
-          $noExitFile = $j -and "$($j.cmd)" -match 'guardjob_bseg' -and -not $j.exit_file
-          if ($j -and $j.exit_file) { Remove-Item $j.exit_file -Force -ErrorAction Ignore }
+          $noExitFile = ($j -and "$($j.cmd)" -match 'guardjob_bseg' -and -not $j.exit_file) -or
+            ($j -and $j.exit_file -and -not (Test-ExitFilePath "$($j.exit_file)"))
+          if ($j -and $j.exit_file -and -not $noExitFile) { Remove-Item $j.exit_file -Force -ErrorAction Ignore }
           if ($j -and $j.cmd -and -not $noExitFile -and -not ($j.exit_file -and (Test-Path $j.exit_file))) {
             $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create `
               -Arguments @{ CommandLine = $j.cmd }
