@@ -1,0 +1,328 @@
+"""Windows queue cutover and process-ownership regressions without a GPU."""
+
+import json
+import shutil
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.skipif(
+    sys.platform != "win32", reason="Windows PowerShell worker"
+)
+WORKER = Path(__file__).resolve().parents[1] / "training" / "worker" / "sc_worker"
+POWERSHELL = ("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass")
+
+
+def write_json(path, value):
+    path.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8-sig")
+
+
+def wait_for_file(file, process, timeout=50):
+    deadline = time.monotonic() + timeout
+    while not file.exists() and process.poll() is None and time.monotonic() < deadline:
+        time.sleep(0.2)
+    assert file.exists(), f"Expected {file.name}; process exit code: {process.poll()}"
+
+
+def launch_runner(script, config, *, name="test_worker"):
+    return subprocess.Popen(
+        (*POWERSHELL, "-File", str(script), "-Name", name, "-Config", str(config)),
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+
+
+def stop_process(process):
+    if process.poll() is None:
+        process.terminate()
+        process.wait(timeout=10)
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    (
+        "same-name",
+        "legacy",
+        "surviving-child",
+        "late-grandchild",
+        "not-ready",
+        "late-job",
+        "legacy-pending",
+        "unreadable",
+        "dry-run",
+    ),
+)
+def test_handover_transaction(tmp_path, scenario):
+    harness = Path(__file__).with_name("powershell") / "worker_handover.ps1"
+    result = subprocess.run(
+        (
+            *POWERSHELL,
+            "-File",
+            str(harness),
+            "-Root",
+            str(tmp_path),
+            "-WorkerSource",
+            str(WORKER),
+            "-Scenario",
+            scenario,
+        ),
+        capture_output=True,
+        text=True,
+        timeout=35,
+    )
+    log_path = tmp_path / "runner" / "handover.log"
+    diagnostics = (
+        f"exit {result.returncode}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    )
+    assert log_path.is_file(), f"Missing handover log\n{diagnostics}"
+    assert result.returncode == 0, diagnostics + log_path.read_text(
+        encoding="utf-8-sig"
+    )
+    assert f"PASS {scenario}" in result.stdout, diagnostics
+
+
+@pytest.mark.parametrize(
+    "config_text",
+    (
+        None,
+        "{broken",
+        '{"queues":[]}',
+        '{"queues":[{"name":"test_worker","guard":{}}]}',
+    ),
+)
+def test_runner_refuses_missing_or_invalid_config(tmp_path, config_text):
+    config = tmp_path / "worker.json"
+    if config_text is not None:
+        config.write_text(config_text, encoding="utf-8")
+    result = subprocess.run(
+        (
+            *POWERSHELL,
+            "-File",
+            str(WORKER / "queue_runner.ps1"),
+            "-Name",
+            "test_worker",
+            "-Config",
+            str(config),
+        ),
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert result.returncode == 2, result.stderr
+    assert "REFUSES to start" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "window",
+    [
+        False,
+        None,
+        [],
+        "",
+        {},
+        {"days": "Monday", "open": "07:00", "close": "14:30"},
+        {"days": [], "open": "07:00", "close": "14:30"},
+        {"days": ["Monday"], "open": "21:00", "close": "07:00"},
+    ],
+)
+def test_runner_refuses_malformed_window(tmp_path, window):
+    queue = tmp_path / "queue"
+    config = tmp_path / "worker.json"
+    write_json(config, worker_config(tmp_path, window=window))
+    process = launch_runner(WORKER / "queue_runner.ps1", config)
+    try:
+        assert process.wait(timeout=8) == 2
+        assert not (queue / "runner.ready").exists()
+        assert "window for test_worker is invalid" in (queue / "runner.log").read_text()
+    finally:
+        stop_process(process)
+
+
+def worker_config(tmp_path, **options):
+    return {
+        "queues": [
+            {
+                "name": "test_worker",
+                "queue": str(tmp_path / "queue"),
+                "logs": str(tmp_path / "logs"),
+                "min_free_gb": 0,
+                **options,
+            }
+        ]
+    }
+
+
+def test_paused_runner_refuses_readiness_without_initial_guard_poll(tmp_path):
+    for name in ("queue_runner.ps1", "process_tree.ps1"):
+        shutil.copyfile(WORKER / name, tmp_path / name)
+    (tmp_path / "game_detect.ps1").write_text(
+        "function Get-ActiveGame { throw 'fixture GPU poll failure' }", encoding="ascii"
+    )
+    queue = tmp_path / "queue"
+    queue.mkdir()
+    (queue / "handover.pause").touch()
+    config = tmp_path / "worker.json"
+    write_json(
+        config,
+        worker_config(
+            tmp_path, guard={"beacon_file": "unused", "beacon_task": "unused"}
+        ),
+    )
+    process = launch_runner(tmp_path / "queue_runner.ps1", config)
+    try:
+        assert process.wait(timeout=8) == 2
+        assert not (queue / "runner.ready").exists()
+        assert not (queue / "runner.status").exists()
+        assert "initial guard poll failed" in (queue / "runner.log").read_text()
+    finally:
+        stop_process(process)
+
+
+def test_runner_enforces_job_fields_and_one_process_per_queue(tmp_path):
+    if datetime.now().strftime("%H:%M") >= "23:54":
+        pytest.skip("Window fixtures need five minutes before midnight")
+    queue = tmp_path / "queue"
+    pending = queue / "pending"
+    pending.mkdir(parents=True)
+    config = tmp_path / "worker.json"
+    window = {
+        "days": [datetime.now().strftime("%A")],
+        "open": "00:00",
+        "close": "23:59",
+    }
+    options = {
+        "queue": str(queue),
+        "logs": str(tmp_path / "logs"),
+        "min_free_gb": 0,
+        "window": window,
+    }
+    alias = dict(
+        options,
+        name="other_worker",
+        queue=str(queue.parent / "unused" / ".." / "QUEUE"),
+    )
+    write_json(config, {"queues": [dict(options, name="test_worker"), alias]})
+    write_json(
+        pending / "001_bad_time.json",
+        {"cmd": "exit 0", "est_min": 1, "not_before": "yesterdayish"},
+    )
+    write_json(pending / "002_missing_minutes.json", {"cmd": "exit 0"})
+    write_json(
+        pending / "003_good_job.json",
+        {"cmd": "echo streamed", "est_min": 1, "desc": "café"},
+    )
+    process = launch_runner(WORKER / "queue_runner.ps1", config)
+    try:
+        wait_for_file(queue / "runner.ready", process)
+        duplicate = launch_runner(
+            WORKER / "queue_runner.ps1", config, name="other_worker"
+        )
+        try:
+            assert duplicate.wait(timeout=15) == 2
+        finally:
+            stop_process(duplicate)
+        wait_for_file(queue / "done" / "003_good_job.json", process)
+        for job, error in [
+            ("001_bad_time", "invalid not_before"),
+            ("002_missing_minutes", "requires positive est_min"),
+        ]:
+            reason = json.loads(
+                (queue / "failed" / f"{job}.result.json").read_text(
+                    encoding="utf-8-sig"
+                )
+            )
+            assert error in reason["result"]
+        assert "streamed" in (tmp_path / "logs" / "003_good_job.log").read_text()
+        assert "café" in (queue / "done" / "003_good_job.json").read_text(
+            encoding="utf-8-sig"
+        )
+    finally:
+        stop_process(process)
+
+
+def test_runner_closes_stale_process_before_releasing_running_job(tmp_path):
+    queue = tmp_path / "queue"
+    running = queue / "running"
+    running.mkdir(parents=True)
+    config = tmp_path / "worker.json"
+    write_json(
+        config,
+        {
+            "queues": [
+                {
+                    "name": "test_worker",
+                    "queue": str(queue),
+                    "logs": str(tmp_path / "logs"),
+                    "min_free_gb": 0,
+                }
+            ]
+        },
+    )
+    write_json(running / "001_old.json", {"cmd": "exit 0"})
+    sleeping = subprocess.Popen(
+        (*POWERSHELL, "-Command", "Start-Sleep -Seconds 120"),
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    try:
+        creation = subprocess.check_output(
+            (
+                *POWERSHELL,
+                "-Command",
+                f"(Get-CimInstance Win32_Process -Filter 'ProcessId={sleeping.pid}').CreationDate.ToUniversalTime().Ticks",
+            ),
+            text=True,
+            timeout=20,
+        ).strip()
+        write_json(
+            running / "001_old.json.pid", [{"pid": sleeping.pid, "created": creation}]
+        )
+        process = launch_runner(WORKER / "queue_runner.ps1", config)
+        try:
+            wait_for_file(queue / "failed" / "001_old.json", process)
+            sleeping.wait(timeout=2)
+            assert not (running / "001_old.json.pid").exists()
+        finally:
+            stop_process(process)
+    finally:
+        stop_process(sleeping)
+
+
+def test_runner_refreshes_game_guard_before_launch(tmp_path):
+    for name in ("queue_runner.ps1", "process_tree.ps1"):
+        shutil.copyfile(WORKER / name, tmp_path / name)
+    # The first poll allows dispatch. A game enters on the fresh prelaunch poll.
+    (tmp_path / "game_detect.ps1").write_text(
+        "function Get-ActiveGame { $script:pollCount++; if ($script:pollCount -gt 1) { 'fixture game' } }\n",
+        encoding="ascii",
+    )
+    queue = tmp_path / "queue"
+    pending = queue / "pending"
+    pending.mkdir(parents=True)
+    config = tmp_path / "worker.json"
+    write_json(
+        config,
+        {
+            "queues": [
+                {
+                    "name": "test_worker",
+                    "queue": str(queue),
+                    "logs": str(tmp_path / "logs"),
+                    "min_free_gb": 0,
+                    "guard": {"beacon_file": "unused.txt", "beacon_task": "unused"},
+                }
+            ]
+        },
+    )
+    job = pending / "001_blocked.json"
+    write_json(job, {"cmd": "echo must not run"})
+    process = launch_runner(tmp_path / "queue_runner.ps1", config)
+    try:
+        wait_for_file(queue / "runner.status", process)
+        assert "paused: game (fixture game)" in (queue / "runner.status").read_text()
+        assert job.exists()
+        assert not (tmp_path / "logs" / "001_blocked.log").exists()
+    finally:
+        stop_process(process)

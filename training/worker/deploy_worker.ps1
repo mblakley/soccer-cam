@@ -12,17 +12,17 @@
 #   5. Registers a single Scheduled Task (cleans up old ones)
 #   6. Starts the worker and verifies it's running
 #
-# Gate-queue mode (a GPU worker that runs queued gate and measurement jobs, not the
-# pipeline; see training/docs/FLEET.md section 8):
-#   .\training\worker\deploy_worker.ps1 -Mode GateQueue -Machine JARED-LAPTOP `
-#       -CredentialFile "$env:LOCALAPPDATA\credentials\jared-laptop-training.xml"
-# It copies training/worker/sc_worker/{queue_runner,docker_up}.ps1 to C:\sc-worker\runner,
-# registers two runners of queue_runner.ps1 (at startup, as the worker's user, whether or not
-# anyone is logged on): sc_queue_runner for GPU jobs (C:\sc-worker\queue) and sc_stack_runner
-# for test-stack jobs (C:\sc-worker\ttt\queue, logs in C:\sc-worker\ttt\jobs, which run beside
-# GPU jobs), plus sc_docker_up (no trigger: a stack job starts it). It checks that both runners
-# started, and refuses while either queue has a job running. Run it from any machine with
-# remoting to the worker.
+# Gate-queue mode: the one job runner for every GPU worker (laptop, server, gaming PC), set up by
+# the box-local <Root>\runner\worker.json (never in this repository; see the header of
+# training/worker/sc_worker/queue_runner.ps1 for its fields):
+#   .\training\worker\deploy_worker.ps1 -Mode GateQueue -Machine <host> -CredentialFile <cred.xml> [-Root <dir>]
+# Stages hash-checked files and registers any new queue tasks disabled. Existing queue tasks stay
+# in place until the handover. Tasks run with Password logon under the worker account, including the
+# one-shot handover, so no console session is required. The handover checks idle, stops the old
+# processes, installs and verifies the new runner, and restores the prior runner if startup fails.
+# -WhenIdle waits for a gap. -DryRun checks the staged files and queues without moving jobs or
+# changing runner tasks. For a different legacy runner, specify -OldTasks, -KillMatch, -BusyDir,
+# -BusyMatch and -HoldDir as appropriate. The deploy does not wake a sleeping machine.
 
 param(
     [Parameter(Mandatory=$true)]
@@ -30,107 +30,174 @@ param(
     [ValidateSet("PipelineWorker", "GateQueue")]
     [string]$Mode = "PipelineWorker",
     # GateQueue: an Export-Clixml'd PSCredential for the worker's account
-    [string]$CredentialFile
+    [string]$CredentialFile,
+    [string]$Root = "C:\sc-worker",
+    [switch]$WhenIdle,
+    [string[]]$OldTasks = @(),
+    [string[]]$BusyDir = @(),
+    [string]$BusyMatch = "",
+    [string]$KillMatch = "",
+    [string[]]$HoldDir = @(),
+    [string]$ReturnTo = "",
+    [switch]$DryRun
 )
 
 $ErrorActionPreference = "Stop"
 
 if ($Mode -eq "GateQueue") {
     if (-not $CredentialFile) { throw "-Mode GateQueue needs -CredentialFile" }
-    $GqCred = Import-Clixml $CredentialFile
-    $GqBase = "C:\sc-worker"
-    $GqSrc = Join-Path $PSScriptRoot "sc_worker"
-    $GqFiles = @("queue_runner.ps1", "docker_up.ps1")
-    # Two independent queues, both run by queue_runner.ps1: GPU jobs, and test-stack jobs that
-    # may run beside them (no memory guard: a stack job stops its own stack on low memory).
-    $GqRunners = @(
-        @{ Name = "sc_queue_runner"; Queue = "$GqBase\queue"; Args = "" },
-        @{ Name = "sc_stack_runner"; Queue = "$GqBase\ttt\queue"
-           Args = "-Name sc_stack_runner -Queue $GqBase\ttt\queue -Logs $GqBase\ttt\jobs -MinFreeGB 0" }
-    )
-    Write-Host "Deploying the gate queue to $Machine..."
-    $S = New-PSSession -ComputerName $Machine -Credential $GqCred
+    $credential = Import-Clixml -LiteralPath $CredentialFile
+    $repo = $PSScriptRoot | Split-Path | Split-Path
+    $workerSource = Join-Path $PSScriptRoot "sc_worker"
+    $runner = Join-Path $Root "runner"
+    $stage = Join-Path $runner ("next-" + [Guid]::NewGuid().ToString("N"))
+    if (-not (Test-WSMan $Machine -ErrorAction SilentlyContinue)) { throw "Worker unreachable. Recheck without waking it: $Machine" }
+    $session = New-PSSession -ComputerName $Machine -Credential $credential
     try {
-        Write-Host "[1/4] Directories, and both queues must be idle..."
-        $busy = Invoke-Command -Session $S -ScriptBlock {
-            param($B, $Queues)
-            foreach ($d in "runner", "logs", "results", "ttt\jobs") {
-                New-Item -ItemType Directory -Force -Path (Join-Path $B $d) | Out-Null
-            }
-            foreach ($q in $Queues) {
-                foreach ($d in "pending", "running", "done", "failed") {
-                    New-Item -ItemType Directory -Force -Path (Join-Path $q $d) | Out-Null
-                }
-                @(Get-ChildItem "$q\running" -Filter *.json) | ForEach-Object { $_.FullName }
-            }
-        } -ArgumentList $GqBase, @($GqRunners | ForEach-Object { $_.Queue })
-        if (@($busy).Count -gt 0) { throw "jobs are running ($(@($busy) -join ', ')): deploy when the queues are idle" }
+        $cfgText = Invoke-Command -Session $session -ScriptBlock {
+            param($dir)
+            Get-Content -LiteralPath (Join-Path $dir 'worker.json') -Raw -Encoding UTF8
+        } -ArgumentList $runner
+        $config = $cfgText | ConvertFrom-Json
+        $queues = @($config.queues | Where-Object { $_ })
+        if (-not $queues.Count -or @($queues | Where-Object {
+            $_.name -notmatch '^[A-Za-z0-9_-]+$' -or
+            $_.queue -notmatch '^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/])' -or
+            $_.logs -notmatch '^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/])'
+        }).Count) { throw "worker.json needs named queues with absolute paths" }
+        if (@($queues | Group-Object name | Where-Object Count -gt 1).Count -or
+            @($queues | Group-Object { [IO.Path]::GetFullPath($_.queue).TrimEnd('\', '/') } | Where-Object Count -gt 1).Count) {
+            throw "worker.json queue names and paths must be unique"
+        }
+        $taskUser = if ($config.task.user) { $config.task.user } else { $credential.UserName }
+        if ($config.task.logon -and $config.task.logon -ne "Password") { throw 'GateQueue tasks require Password logon' }
+        if (($taskUser -split '\\')[-1] -ne ($credential.UserName -split '\\')[-1]) {
+            throw 'Deploy with credentials for the configured task account'
+        }
+        if ($OldTasks.Count -and $OldTasks -match '[^A-Za-z0-9_-]') { throw 'Invalid legacy task name' }
 
-        Write-Host "[2/4] Copying the runner scripts..."
-        foreach ($f in $GqFiles) {
-            $local = Join-Path $GqSrc $f
-            $remote = "$GqBase\runner\$f"
-            Copy-Item -ToSession $S -Path $local -Destination $remote -Force
-            $want = (Get-FileHash $local -Algorithm SHA256).Hash
-            $got = Invoke-Command -Session $S -ScriptBlock { param($p) (Get-FileHash $p -Algorithm SHA256).Hash } -ArgumentList $remote
-            if ($got -ne $want) { throw "$f changed in the copy ($got, expected $want)" }
-            Write-Host "  $f $($want.Substring(0, 12))"
+        $queueNames = @($queues | ForEach-Object { $_.name })
+        $queuePaths = @($queues | ForEach-Object { $_.queue })
+        $existing = @(Invoke-Command -Session $session -ScriptBlock {
+            param($Names, $Staging, $Paths, $User, $Dry)
+            $ErrorActionPreference = 'Stop'
+            $handover = Get-ScheduledTask -TaskName sc_runner_handover -ErrorAction SilentlyContinue
+            if ($handover -and $handover.State -eq 'Running') { throw 'A handover is already running' }
+            foreach ($name in $Names) {
+                $task = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+                if (-not $task) { continue }
+                if ($task.Principal.LogonType -ne 'Password' -or
+                    ($task.Principal.UserId -split '\\')[-1] -ne ($User -split '\\')[-1]) {
+                    throw "Use a new task name to switch the identity of '$name'"
+                }
+                $name
+            }
+            foreach ($queue in $Paths) {
+                foreach ($name in 'pending', 'running', 'done', 'failed') {
+                    $dir = Join-Path $queue $name
+                    if (-not $Dry) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+                }
+            }
+            New-Item -ItemType Directory -Path $Staging | Out-Null
+        } -ArgumentList $queueNames, $stage, $queuePaths, $taskUser, ([bool]$DryRun))
+        $old = @(@($OldTasks) + $existing | Select-Object -Unique)
+        if (@($OldTasks | Where-Object { $_ -notin $existing }).Count -and -not $KillMatch) {
+            throw '-KillMatch is required for a legacy runner with a different task name'
         }
 
-        Write-Host "[3/4] Registering $(($GqRunners | ForEach-Object { $_.Name }) -join ', ') and sc_docker_up..."
-        $since = Invoke-Command -Session $S -ScriptBlock {
-            param($B, $User, $Pass, $Runners)
-            $ErrorActionPreference = "Stop"
-            $ps = "powershell.exe"
-            # The runners idle between jobs; stopping them here is safe because the queues are idle.
-            foreach ($n in @($Runners | ForEach-Object { $_.Name }) + "sc_docker_up") {
-                if (Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue) {
-                    Stop-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue
-                    Unregister-ScheduledTask -TaskName $n -Confirm:$false
+        $files = @('queue_runner.ps1', 'game_detect.ps1', 'process_tree.ps1', 'handover.ps1', 'docker_up.ps1' |
+            ForEach-Object { @{ local = Join-Path $workerSource $_; destination = Join-Path $runner $_; source = $_ } })
+        $i = 0
+        foreach ($extra in $config.extra_files) {
+            if (-not [IO.Path]::IsPathRooted($extra.dst)) { throw 'extra_files needs an absolute destination' }
+            $candidate = [IO.Path]::GetFullPath((Join-Path $repo $extra.src))
+            if (-not $candidate.StartsWith("$repo\", [StringComparison]::OrdinalIgnoreCase)) { throw 'extra_files source must be within the repository' }
+            $files += @{ local = $candidate; destination = $extra.dst; source = "extra-$i" }
+            $i++
+        }
+        $manifest = foreach ($file in $files) {
+            $hash = (Get-FileHash -LiteralPath $file.local -Algorithm SHA256).Hash
+            Copy-Item -ToSession $session -LiteralPath $file.local -Destination (Join-Path $stage $file.source)
+            @{ source = $file.source; destination = $file.destination; sha256 = $hash }
+        }
+        $plan = @{
+            RunnerDir = $runner
+            StageDir = $stage
+            OldTasks = $old
+            NewTasks = $queueNames
+            BusyDir = @($queuePaths | ForEach-Object { Join-Path $_ 'running' }) + $BusyDir
+            BusyMatch = $BusyMatch
+            KillMatch = $KillMatch
+            HoldDir = @($queuePaths | ForEach-Object { Join-Path $_ 'pending' }) + $HoldDir
+            ReturnTo = $ReturnTo
+            NewQueues = $queuePaths
+            DryRun = [bool]$DryRun
+            RequireIdle = -not [bool]$WhenIdle
+        }
+        $manifestJson = ConvertTo-Json -InputObject @($manifest) -Depth 4
+        $planJson = ConvertTo-Json -InputObject $plan -Depth 4
+        Invoke-Command -Session $session -ScriptBlock {
+            param($Runner, $Stage, $Manifest, $Plan, $User, $Password, $Queues, $Exists, $Docker, $Dry)
+            $ErrorActionPreference = 'Stop'
+            Set-Content -LiteralPath (Join-Path $Stage 'install.json') -Value $Manifest -Encoding UTF8
+            Set-Content -LiteralPath (Join-Path $Stage 'handover.json') -Value $Plan -Encoding UTF8
+            $runnerFile = Join-Path $Runner 'queue_runner.ps1'
+            if (-not $Dry) {
+                $settings = New-ScheduledTaskSettingsSet -Disable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+                    -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) `
+                    -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+                foreach ($queue in $Queues) {
+                    if ($queue.name -in $Exists) { continue } # existing tasks stay untouched until the handover
+                    $args = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -Name "{1}" -Queue "{2}"' -f $runnerFile, $queue.name, $queue.queue
+                    Register-ScheduledTask -TaskName $queue.name -Action (New-ScheduledTaskAction -Execute powershell.exe -Argument $args) `
+                        -Trigger (New-ScheduledTaskTrigger -AtStartup) -Settings $settings -RunLevel Highest -User $User -Password $Password | Out-Null
+                }
+                if ($Docker -and -not (Get-ScheduledTask -TaskName sc_docker_up -ErrorAction SilentlyContinue)) {
+                    $dockerSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+                        -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 15)
+                    $args = '-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f (Join-Path $Runner 'docker_up.ps1')
+                    Register-ScheduledTask -TaskName sc_docker_up -Action (New-ScheduledTaskAction -Execute powershell.exe -Argument $args) `
+                        -Settings $dockerSettings -RunLevel Highest -User $User -Password $Password | Out-Null
                 }
             }
-            $since = Get-Date
-            $runner = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-                -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) `
-                -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
-            foreach ($r in $Runners) {
-                Register-ScheduledTask -TaskName $r.Name -Trigger (New-ScheduledTaskTrigger -AtStartup) `
-                    -Action (New-ScheduledTaskAction -Execute $ps -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File $B\runner\queue_runner.ps1 $($r.Args)".Trim()) `
-                    -Settings $runner -RunLevel Highest -User $User -Password $Pass `
-                    -Description "Soccer-cam job queue runner $($r.Queue) (deploy_worker.ps1 -Mode GateQueue)" | Out-Null
+            # Password logon provides the worker's network identity even when nobody is signed in.
+            # Only the location of the plan is passed to the task, never the password or command strings.
+            $quotedStage = $Stage.Replace("'", "''")
+            $command = @"
+`$ErrorActionPreference = 'Stop'
+`$stage = '$quotedStage'
+`$plan = @{}
+(Get-Content -LiteralPath (Join-Path `$stage 'handover.json') -Raw -Encoding UTF8 | ConvertFrom-Json).PSObject.Properties |
+    ForEach-Object { `$plan[`$_.Name] = `$_.Value }
+& (Join-Path `$stage 'handover.ps1') @plan
+exit `$LASTEXITCODE
+"@
+            $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+            $action = New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded"
+            $handoverTask = Get-ScheduledTask -TaskName sc_runner_handover -ErrorAction SilentlyContinue
+            if ($handoverTask.State -eq 'Running') { throw 'A handover is already running' }
+            $handoverSettings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 13)
+            Register-ScheduledTask -TaskName sc_runner_handover -Action $action -Settings $handoverSettings `
+                -RunLevel Highest -User $User -Password $Password -Force | Out-Null
+            Start-ScheduledTask -TaskName sc_runner_handover
+        } -ArgumentList $runner, $stage, $manifestJson, $planJson, $taskUser, $credential.GetNetworkCredential().Password,
+            $queues, $existing, ([bool]$config.docker_up), ([bool]$DryRun)
+        Write-Host "Handover scheduled on $Machine. Follow $runner\handover.log."
+        if (-not $WhenIdle) {
+            Invoke-Command -Session $session -ScriptBlock {
+                $deadline = (Get-Date).AddMinutes(3)
+                do {
+                    Start-Sleep 2
+                    $state = (Get-ScheduledTask -TaskName sc_runner_handover).State
+                } while ($state -in 'Queued','Running' -and (Get-Date) -lt $deadline)
+                if ($state -in 'Queued','Running') { throw 'Handover still running; inspect handover.log' }
+                $result = (Get-ScheduledTaskInfo -TaskName sc_runner_handover).LastTaskResult
+                if ($result -ne 0) { throw "Handover failed ($result); inspect handover.log" }
             }
-            $docker = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-                -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 15)
-            Register-ScheduledTask -TaskName "sc_docker_up" `
-                -Action (New-ScheduledTaskAction -Execute $ps -Argument "-NoProfile -ExecutionPolicy Bypass -File $B\runner\docker_up.ps1") `
-                -Settings $docker -RunLevel Highest -User $User -Password $Pass `
-                -Description "Starts Docker Desktop for a stack session; never on a trigger (deploy_worker.ps1 -Mode GateQueue)" | Out-Null
-            foreach ($r in $Runners) { Start-ScheduledTask -TaskName $r.Name }
-            $since
-        } -ArgumentList $GqBase, $GqCred.UserName, $GqCred.GetNetworkCredential().Password, $GqRunners
-
-        Write-Host "[4/4] Checking that the runners started..."
-        foreach ($r in $GqRunners) {
-            $line = $null
-            foreach ($i in 1..15) {
-                Start-Sleep -Seconds 2
-                $line = Invoke-Command -Session $S -ScriptBlock {
-                    param($Q, $Since)
-                    Get-Content "$Q\runner.log" -ErrorAction SilentlyContinue | Where-Object {
-                        $_ -match '^(\S+ \S+) runner START' -and [datetime]$Matches[1] -ge $Since.AddSeconds(-1)
-                    } | Select-Object -Last 1
-                } -ArgumentList $r.Queue, $since
-                if ($line) { break }
-            }
-            if (-not $line) { throw "$($r.Name) did not log a START within 30 s: see $($r.Queue)\runner.log" }
-            $state = Invoke-Command -Session $S -ScriptBlock { param($n) (Get-ScheduledTask -TaskName $n).State.ToString() } -ArgumentList $r.Name
-            if ($state -ne "Running") { throw "$($r.Name) is $state after starting" }
-            Write-Host "  $($r.Name): $line (task $state)"
         }
     } finally {
-        Remove-PSSession $S
+        Remove-PSSession $session
     }
-    Write-Host "Gate queue deployed to $Machine."
     exit 0
 }
 
