@@ -848,7 +848,8 @@ fixes the routing between them.**
    Where this entry summarises draft 6, draft 6 wins.
 2. **Fast detection:** EXP-BALL-81 (YOLOX-Tiny on human labels). Its step 3 is this program's
    first training job (J1); see "J1".
-3. **Selector context:** EXP-BALL-80 (amendments 1 to 4).
+3. **Selector context:** EXP-BALL-80 (amendments 1 to 4). Its estimator decides only its own
+   adoption. J1, J2, J3, S1, the E-rows and E9 do not depend on it, and are not held by it.
 
 **What the evidence says, and why following comes first (records, not memory):**
 - **Detection is mostly there.** On the dense Spencerport window, B's candidate ceiling is R15
@@ -1144,6 +1145,12 @@ estimates, replaced by each run's log.
 6. **E9 decides on product runs (J4).** The replay screens only. (Blocker 6, ruling 6)
 7. **EXP-BALL-80's top-up** now weights each stratum's hit difference and scored share separately
    (EXP-BALL-80 amendment 4). (Blocker 7, ruling 7)
+10. **r3 (2026-12-07 ~00:30, before any run): EXP-BALL-80 amendment 4 is stratified by game ×
+    divergence**, with each cell weighted by its active-frame count, and the review's 2:1 example
+    is added as a check: it gives +2.0, not +3.7. (r2 NO-GO, new blocker)
+11. **EXP-BALL-80's estimator holds up nothing here.** J1, J2, J3, S1, the E-rows and E9 use
+    draft 6's scoring and S1's rule. None of them reads EXP-BALL-80's step-2 or top-up estimate.
+    That estimate decides only EXP-BALL-80's own adoption, so no job in this entry waits for it.
 8. **Draft 6's comparator hold and the superiority-only guard** are restated. Each deciding game's
    selector fold is named. The pooled-versus-Sullivan reading and BU15's two roles are stated.
    (Should-fixes)
@@ -2024,24 +2031,63 @@ marked *(review addition)* pin down points amendment 1 left open.
     Orchestrator confirmed the cap at ~20:05.) The chosen (k, τ)'s median widened field of view
     is reported with the result, so Mark's side-by-side render check can judge the zoom-out.
 
-**Amendment 4 (2026-12-06 ~23:45, before any result; EXP-BALL-82's review, Orchestrator ruling):
-the top-up estimate weights each stratum's scored share.** Step 2's top-up estimate above
-weights each stratum's gain among scored frames by that stratum's share of all active-play
-frames. When the two strata have different shares of scorable frames (ball frames), that
-misstates the gain over scored frames.
-- **The example.** Divergent frames are half of active play but only 10% of them are scorable,
-  and every other frame is. Stratum gains of +20 and −2 points then report +9, while the true
-  gain over scored frames is 0.
-- **Replacement, for both strata s (divergent, non-divergent):**
-  - W_s is the stratum's share of active play;
-  - m_s is the frames labelled in s (ball, not visible or out of play);
-  - n_s is the scored frames among them;
-  - b_s and c_s are as in step 2.
+**Amendment 4 (2026-12-06 ~23:45, revised r3 ~00:30 12-07, before any result; EXP-BALL-82's
+review, Orchestrator ruling): the top-up estimate is stratified by game and divergence, and each
+cell is weighted by its active-frame count.**
 
-  estimate = [Σ_s W_s·(b_s − c_s)/m_s] / [Σ_s W_s·n_s/m_s]
+Step 2's top-up estimate above has two errors:
+- **Scorable share.** It weights each stratum's gain among scored frames by the stratum's share of
+  active play. When strata differ in their share of scorable (ball) frames, that misstates the
+  gain over scored frames.
+- **Game length.** The initial draw takes 200 frames per game, whatever the game's length, so a
+  short game's frames are more likely to be drawn. Pooling a stratum across games then
+  over-weights short games.
 
-  The hit differences and the scored denominators are weighted separately. The adopt condition
-  is unchanged: estimate ≥ +0.03 and the sign test on the divergent frames at p < .05.
+**Replacement.**
+- **Cells.** Each cell c is one game × one stratum (divergent, non-divergent).
+- **Equal inclusion within a cell.** Within a cell every active-play frame has the same chance of
+  being labelled:
+  - the initial draw is uniform within the game;
+  - the top-up is uniform over the pooled divergent frames not yet labelled.
+- **Terms, for each cell c:**
+  - A_c = the cell's active-play frame count;
+  - m_c = the frames labelled in c, from both draws (ball, not visible or out of play);
+  - n_c = the scored frames among them;
+  - b_c and c_c are as in step 2, counted in c.
+- **Estimate:**
+
+  estimate = [Σ_c A_c·(b_c − c_c)/m_c] / [Σ_c A_c·n_c/m_c]
+
+  So the hit differences and the scored denominators are weighted separately, cell by cell, by
+  the cell's frames.
+- **Empty cells.** A cell with A_c > 0 but no labelled frame (m_c = 0) stops the computation with
+  a non-zero exit. It is not dropped.
+- **Adopt condition, unchanged:** estimate ≥ +0.03 and the sign test on the divergent frames at
+  p < .05.
+
+**Checks.** The implementation must reproduce both of these exactly before it scores anything.
+- **Check 1, scorable share (one game).**
+  - Setup: divergent frames are half of active play, but only 10% of them are scorable, and every
+    non-divergent frame is. Gains among scored frames are +20 points (divergent) and −2
+    (non-divergent).
+  - Old estimate: +9. True gain over scored frames: 0.
+  - With A = 0.5 and 0.5, m = 100 per cell: n = 10 and 100, b − c = +2 and −2.
+  - Estimate = (0.5·2/100 − 0.5·2/100) / (0.5·10/100 + 0.5·100/100) = **0**.
+- **Check 2, game length (the review's example).**
+  - Setup: game L has 2N active frames and game S has N. Half of each is divergent, and every
+    frame is scorable. Divergent gains are −8 points in L and +28 in S, with no net change
+    elsewhere. The true pooled gain is (N·(−0.08) + (N/2)·0.28) / 3N = **+2.0 points**.
+  - Sample:
+    - the initial draw has 100 divergent and 100 non-divergent frames per game;
+    - net wins are −8 (L) and +28 (S);
+    - the top-up adds 100 divergent frames from L (−8) and 50 from S (+14).
+  - Cells:
+    - L divergent: A = N, m = 200, b − c = −16;
+    - S divergent: A = N/2, m = 150, b − c = +42;
+    - each non-divergent cell: m = 100, b − c = 0.
+  - Estimate = (N·(−16/200) + (N/2)·(42/150)) / 3N = 0.06N / 3N = **+2.0 points**. This is
+    below the +3 adopt bar.
+  - The pooled-stratum form gave +3.7 (0.5 × 26/350), which would wrongly have adopted.
 
 *Why (the review's measurement, read-only, on the only dense chain the fit games have today: the
 current detector + v7).*
