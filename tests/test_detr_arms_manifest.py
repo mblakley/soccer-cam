@@ -1774,3 +1774,28 @@ def test_train_precision_sets_and_records_the_float_modes():
         torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32 = saved[
             1:
         ]
+
+
+def test_a_later_replay_stage_reads_only_rows_from_this_input_set(tmp_path):
+    a = type("A", (), {"expect_cands_sha": "c1,c2", "expect_grid": 4, "ko_guard_s": 15.0,
+                       "grid_anchor": "segment", "expect_lowres_weights_sha": "w"})()  # fmt: skip
+    tracked = {"args": {"expect_cands_sha": "c1,c2", "expect_grid": 4, "ko_guard_s": 15.0,
+                        "grid_anchor": "segment", "expect_lowres_weights_sha": None},
+               "inputs_sha256": {"g/game.json": "gj"}}  # fmt: skip
+    assert tps.prior_inputs_problem(tracked, a, "gj") is None  # 5a read no low-res dump
+    assert "game.json" in tps.prior_inputs_problem(tracked, a, "other")
+    for k, v in (("expect_cands_sha", "c1,c3"), ("expect_grid", 8), ("ko_guard_s", 10.0),
+                 ("grid_anchor", "kickoff"), ("expect_lowres_weights_sha", "w2")):  # fmt: skip
+        prior = {**tracked, "args": {**tracked["args"], k: v}}
+        assert k in tps.prior_inputs_problem(prior, a, "gj"), k
+    # end to end: a finished file whose inputs record is of another candidate set is refused
+    p = tmp_path / "tracked.jsonl"
+    _finished_file(p, [{"game": "g", "policy": "full"}], tracked["args"])
+    ins = json.loads(Path(str(p) + ".inputs.json").read_text())
+    ins["inputs_sha256"] = {"g/game.json": "gj"}
+    Path(str(p) + ".inputs.json").write_text(json.dumps(ins))
+    assert len(tps.read_policy_rows([str(p)], "g", a, "gj")) == 1
+    ins["args"]["expect_cands_sha"] = "c9,c9"
+    Path(str(p) + ".inputs.json").write_text(json.dumps(ins))
+    with pytest.raises(SystemExit, match="other inputs"):
+        tps.read_policy_rows([str(p)], "g", a, "gj")

@@ -354,11 +354,35 @@ def lowres_args_problem(largs: dict, a) -> str | None:
     return None
 
 
-def read_policy_rows(paths: list[str], game_id: str) -> list[dict]:
+BOUND_ARGS = ("expect_cands_sha", "expect_grid", "ko_guard_s", "grid_anchor")
+
+
+def prior_inputs_problem(prior: dict, a, game_json_sha: str) -> str | None:
+    """Why an earlier stage's inputs record is not this run's input set: the same game.json
+    bytes, gate-chain candidate files, grid, phase and kickoff guard, and, if that stage read
+    low-res candidates, the same checkpoint (EXP-BALL-81 review round 4)."""
+    pa = prior.get("args") or {}
+    bad = {k: pa.get(k) for k in BOUND_ARGS if pa.get(k) != getattr(a, k, None)}
+    if pa.get("expect_lowres_weights_sha") not in (None, a.expect_lowres_weights_sha):
+        bad["expect_lowres_weights_sha"] = pa.get("expect_lowres_weights_sha")
+    if game_json_sha not in (prior.get("inputs_sha256") or {}).values():
+        bad["game.json"] = "other bytes"
+    return f"run on other inputs: {bad}" if bad else None
+
+
+def read_policy_rows(
+    paths: list[str], game_id: str, a=None, game_json_sha: str | None = None
+) -> list[dict]:
     """Rows of finished grid outputs only: each file needs its ``.complete.json`` naming the
-    bytes read, and every row must be of this game."""
+    bytes read, and every row must be of this game. With ``a``, the file's inputs record must
+    also be this run's input set (``prior_inputs_problem``)."""
     rows: list[dict] = []
     for p in paths:
+        if a is not None:
+            prior = json.loads(Path(p + ".inputs.json").read_text(encoding="utf-8"))
+            problem = prior_inputs_problem(prior, a, str(game_json_sha))
+            if problem:
+                raise SystemExit(f"{p}: {problem}")
         rec = json.loads(Path(p + ".complete.json").read_text(encoding="utf-8"))
         blob = Path(p).read_bytes()
         INPUT_SHA256[p] = hashlib.sha256(blob).hexdigest()
@@ -1572,7 +1596,9 @@ def _main():
         # here by the rule (EXP-BALL-75), never hand-picked
         # B-only settings and proposal settings are shortlisted separately, --inframe-n each,
         # so K3 always has its B-only reference among the scored settings
-        rows_ = read_policy_rows(a.inframe_policies, gj["game_id"])
+        rows_ = read_policy_rows(
+            a.inframe_policies, gj["game_id"], a, INPUT_SHA256[str(gd / "game.json")]
+        )
         full_row, qual = tracker_qualifying(
             [r for r in rows_ if not r.get("lr_mode")], a.inframe_n
         )
@@ -1677,7 +1703,10 @@ def _main():
     base_keys = ("conf", "r0", "v", "t_sweep", "p_sweep", "backoff", "k")
     if a.policies_from:
         _, qual = tracker_qualifying(
-            read_policy_rows(a.policies_from, gj["game_id"]), a.policies_n
+            read_policy_rows(
+                a.policies_from, gj["game_id"], a, INPUT_SHA256[str(gd / "game.json")]
+            ),
+            a.policies_n,
         )
         if not qual:
             raise SystemExit(

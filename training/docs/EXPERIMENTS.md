@@ -1150,6 +1150,7 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
      --out $Y\run1 --coco-init $Y\yolox_tiny.pth
      --expect-init-sha 9de513de589ac98bb92d3bca53b5af7b9acfa9b0bacb831f7999d0f7afaee8f0
      --input 640 --epochs 40 --batch 16 --lr-scale 1.0 --warmup-epochs 5 --max-minutes 240
+     --precision bf16
      --expect-train-sha <step 2's train sha256> --expect-valid-sha <step 2's valid sha256>
      --expect-train-games flash__2024.05.01_vs_RNYFC_away flash__2024.05.10_vs_NY_Rush_away flash__2026.03.21_vs_Cuyahoga_Valley_SA_home flash__2026.05.10_vs_Upper_90_FC_home heat__2024.06.20_vs_Chili_away heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28 heat__2026.05.27_vs_Chili_Vortex_away heat__2026.05.28_vs_Fairport_away heat__2026.05.30_vs_Fairport_away heat__2026.05.30_vs_Western_NY_Flash_away heat__2026.06.01_vs_Pittsford_Mustangs_away heat__2026.06.04_vs_Irondequoit_away heat__2026.06.07_vs_BU15_-_Flaitz_away heat__2026.06.07_vs_Lakefront_SC_home heat__2026.06.08_vs_Hilton_Heat_Flaitz_away heat__2026.06.10_vs_Lakefront_SC_away
      --expect-val-games flash__2026.05.09_vs_Cleveland_Force_SC_White_home
@@ -1161,7 +1162,7 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
      --game-dir 'F:\Heat_2012s\2026.05.31 - vs Spencerport gold 2 (away)'
      --frames active --stride 4 --ko-guard-s 15 --burst 1 --grid-anchor segment
      --tile 560 --overlap 64 --scale 1 --floor 0.05 --top-k 20 --no-hwaccel --device cuda
-     --expect-weights-sha <step 3's best_sha256>
+     --no-tf32 --expect-weights-sha <step 3's best_sha256>
      --out $Y\spc_active_s4_yolox.jsonl
    ```
    `--device cuda` (added 2026-12-06, rehearsal): the YOLOX labeler takes `--device` like
@@ -1302,6 +1303,43 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
    - The selector is read once: the bytes hashed are the bytes the selection loads.
    - A proposal row whose local frame index lies outside its segment is refused (it would
      alias a frame of the next segment).
+
+**Amended 2026-12-06 (review round 4): the device and the precision, before any run.**
+- **Device.** The GPU steps (3, 4 and 6) run on one device, the RTX 4070 Laptop GPU, for every
+  model-producing step; the CPU steps (0, 1, 2 and 5) stay on the GPU server, which holds the
+  video and the gate-chain files. The device text below (venv, paths, data movement) replaces
+  "Where and how much" for those three steps; the replay's inputs are unchanged.
+- **Precision, by Mark's standing rule (fastest settings for the hardware, tolerance-checked;
+  what ships is a portable fp32 export).**
+  - Training (step 3): `--precision bf16`. The training forward and loss run under bf16 autocast
+    with TF32 on. Validation runs outside autocast, so the checkpoint choice is made at fp32
+    (TF32 matmul aside), and the saved EMA weights are fp32. The mode, the torch version and
+    the GPU are written into the checkpoint's `meta.precision`. `--precision fp32` turns TF32
+    off for matmul and cuDNN, since cuDNN allows TF32 by default on this card. There is one
+    trained arm (YOLOX), so every arm trains the same way.
+  - Tolerance check, before step 3, same tiles, init, seed and flags except these:
+    `--epochs 5 --warmup-epochs 5 --max-minutes 60`, once with `--precision fp32` (`--out
+    $Y	ol_fp32`) and once with `--precision bf16` (`--out $Y	ol_bf16`). bf16 passes if both
+    runs complete with finite losses, and at epoch 5 its `val_recall_exact` is at most 0.03
+    below fp32's, and its mean training loss is within 5% of fp32's. Both are read from each
+    run's `train_log.json`. If either test fails, step 3 runs with `--precision fp32`, and the
+    record says why. The two short runs' checkpoints are never used. Step 4 accepts only step
+    3's pinned `best_sha256`.
+  - Candidate dumps (steps 4 and 6): full fp32, with `--no-tf32` and no autocast. These dumps
+    are the experiment's measurement of the tile-picker as it would ship (an fp32 export). K1
+    compares their candidates with B's fp32 gate-chain candidates at the 0.05 floor, and the
+    policy cuts at conf 0.1 and 0.25. Reduced precision moves scores near those cuts, so it
+    would change a comparison the experiment depends on. The replay refuses a dump whose
+    recorded arguments lack `no_tf32` (`lowres_args_problem`).
+- **K1 on the same labels.** `decide` now also refuses unless B's and YOLOX's far-band rows have
+  the same label count `n`. Both sources sit on the same grid, so the counts should already be
+  equal. If they ever differ, the two shares would be over different label sets.
+- **One input set across the replay stages.** 5b reads 5a's rows, and 5d reads 5a's and 5b's.
+  Each such read now checks the earlier file's `.inputs.json` against the running stage. It
+  refuses unless the earlier stage had the same game.json bytes, gate-chain files
+  (`expect_cands_sha`), grid, grid phase and kickoff guard, and, if that stage read a low-res
+  dump, the same checkpoint (`prior_inputs_problem`). `decide` already checks the three
+  finished stages it reads (round 3 should-fix 4).
 
 **Where and how much.**
 - Everything runs on the GPU server (`DESKTOP-5L867J8`, GTX 1060 6 GB), in
