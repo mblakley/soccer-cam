@@ -1,0 +1,82 @@
+# 008c's B detection on the two fit games, on the RTX 4070 laptop (the steward's
+# _handoff/4070-008c-jobspec.md, 2026-12-06). One device, Lenovo GameZone mode 3 asserted at
+# the start and end of each game, --no-tf32, the propose settings unchanged. A game is re-run
+# with the identical command until its .meta.json says complete (propose resumes and drops a
+# partly written frame), at most 3 attempts. Outputs go to the server share for import-detect.
+# Every guard fails the job: nothing runs on an input or a mode the spec doesn't name.
+param([string]$Out = 'C:\sc-worker\results\b008c')
+$ErrorActionPreference = 'Continue'
+$sha = '73173e03d5eff18690215ee30b5e0485c5981525'
+$code = 'C:\sc-worker\code\73173e03'
+$py = 'C:\sc-worker\venv\Scripts\python.exe'
+$ckpt = 'C:\sc-worker\inputs\checkpoint_best_ema.pth'
+$ckptSha = 'dd4b2c01f09d0cb96e673b935769ecec846a9ee04a2ca5f83754f74697cba839'
+$share = '\\192.168.86.152\training\deploy\b_arm_import'
+$games = [ordered]@{
+  'heat__2026.05.30_vs_Fairport_away'      = 'C:\sc-worker\games\2026.05.30 - vs Fairport (away)'
+  'heat__2026.06.07_vs_BU15_-_Flaitz_away' = 'C:\sc-worker\games\2026.06.07 - vs BU15 - Flaitz (away)'
+}
+New-Item -ItemType Directory -Force $Out | Out-Null
+$st = Join-Path $Out 'status.log'
+function St([string]$m) { "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $m" | Add-Content $st }
+function Fail([string]$m) { St "FAILED: $m"; exit 2 }
+function Mode {
+  $gz = Get-CimInstance -Namespace root\WMI -ClassName LENOVO_GAMEZONE_DATA | Select-Object -First 1
+  (Invoke-CimMethod -InputObject $gz -MethodName GetSmartFanMode).Data
+}
+function CheckMode([string]$when) {
+  $m = Mode
+  St "power mode $m ($when)"
+  if ($m -ne 3) { Fail "power mode $m at $when, expected 3 (Performance)" }
+}
+function Complete([string]$jsonl) {
+  $mp = "$jsonl.meta.json"
+  if (-not (Test-Path $mp)) { return $false }
+  try { return [bool]((Get-Content $mp -Raw | ConvertFrom-Json).complete) } catch { return $false }
+}
+
+if ((Get-Content "$code\REVISION" -Raw).Trim() -ne $sha) { Fail "code at $code is not $sha" }
+if ((Get-FileHash $ckpt -Algorithm SHA256).Hash.ToLower() -ne $ckptSha) { Fail 'checkpoint sha256' }
+$drv = (& nvidia-smi --query-gpu=name,driver_version --format=csv,noheader) -join ''
+St "START code $sha; gpu+driver: $drv"
+
+$env:PYTHONPATH = $code
+$env:PATH = "C:\sc-worker\venv\Lib\site-packages\torch\lib;$env:PATH"
+$env:PYTHONUNBUFFERED = '1'
+Push-Location $code
+foreach ($gid in $games.Keys) {
+  $dir = $games[$gid]
+  $jsonl = Join-Path $Out "B_$gid.jsonl"
+  CheckMode "start $gid"
+  $t0 = Get-Date
+  $attempt = 0
+  while (-not (Complete $jsonl)) {
+    $attempt++
+    if ($attempt -gt 3) { Fail "$gid not complete after 3 attempts" }
+    St "$gid attempt $attempt"
+    $log = Join-Path $Out "propose_$gid.log"
+    & $py -m training.cli.clean_label_proposals propose --labeler rfdetr --variant Small --weights $ckpt `
+      --expect-weights-sha $ckptSha --no-hwaccel --no-tf32 --game-dir $dir --frames active `
+      --ko-guard-s 0.0 --grid-anchor clip --stride 4 --floor 0.05 --tile 560 --out $jsonl *>> $log
+    St "$gid attempt $attempt rc=$LASTEXITCODE"
+  }
+  CheckMode "end $gid"
+  $min = [math]::Round(((Get-Date) - $t0).TotalMinutes, 1)
+  $last = Get-Content (Join-Path $Out "propose_$gid.log") | Where-Object { $_ -match 's/frame|^done ' } | Select-Object -Last 2
+  St "$gid complete in $min min; $($last -join ' | ')"
+}
+Pop-Location
+
+$drv2 = (& nvidia-smi --query-gpu=name,driver_version --format=csv,noheader) -join ''
+if ($drv2 -ne $drv) { Fail "gpu/driver changed during the run: $drv -> $drv2" }
+New-Item -ItemType Directory -Force $share -ErrorAction SilentlyContinue | Out-Null
+foreach ($gid in $games.Keys) {
+  foreach ($f in "B_$gid.jsonl", "B_$gid.jsonl.meta.json") {
+    Copy-Item (Join-Path $Out $f) (Join-Path $share $f) -Force
+    $a = (Get-FileHash (Join-Path $Out $f)).Hash; $b = (Get-FileHash (Join-Path $share $f)).Hash
+    if ($a -ne $b) { Fail "copy of $f to the share differs" }
+    St "pushed $f sha256 $($a.ToLower())"
+  }
+}
+St 'DONE'
+exit 0
