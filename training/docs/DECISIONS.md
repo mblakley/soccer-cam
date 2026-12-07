@@ -7,6 +7,27 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-06: Tile recipes are chosen on development games; the gate is read once, for the finalist (Orchestrator, EXP-BALL-82 review)
+
+**Decision.** The detection-cost recipe (tracked tiles, proposal passes, band routing, stride) is
+chosen and frozen on the development benchmark's deciding games, by EXP-BALL-82's E9 (the
+ball-in-frame design's E9). It is never chosen on a gate game: no shortlist, adopt rule, setting
+or veto reads Spencerport gold 2 05.31, Niagara Falls 07.12 or Chili Vortex 07.06. The gate is
+read once, for the frozen finalist, its shipping configuration included.
+- This holds whether or not B_selB passes the gate.
+- It supersedes the gate-game choice in EXP-BALL-81 steps 4 to 6 (choose on Spencerport, confirm
+  on Niagara Falls and Chili Vortex) and in EXP-BALL-75's adopt rule.
+- DECISIONS 2026-12-05 (e) stands: what ships must score 0.90 pooled in frame on the gate's truth
+  sets. Its configuration now comes from E9, not from a choice made on those sets.
+
+**Why.** The review of EXP-BALL-82 (r1, NO-GO) found that on a B pass, EXP-BALL-81 and
+EXP-BALL-75 would let gate truth choose the shipping recipe. A recipe chosen on the gate games
+leaves no unspent gate for the finalist. The ball-in-frame design already rules that "E9 chooses
+nothing on a gate game"; this makes that rule program-wide.
+
+**Consequence.** A passing B_selB ships a tiled, overnight-speed configuration only after E9 has
+chosen it on development games.
+
 ## 2026-12-06: The release gate runs on current main; its chains are kept if main detects the same
 
 **Decision.** The release gate's code (verdict binding, selector, clean-label exclusions) is

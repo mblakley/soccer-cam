@@ -1,20 +1,23 @@
 # Current Status
 
-*Last updated: 2026-12-06 — the next ball model's program plan (detection and following, on the 4070) is declared; nothing of it has run.*
+*Last updated: 2026-12-06 — the next ball model's program plan (EXP-BALL-82) revised after review (r2); nothing of it has run.*
 
-## 2026-12-06 ~22:00 — The next ball model: one program plan for detection and following, on the 4070 (EXP-BALL-82)
+## 2026-12-06 ~23:45 — The next ball model: one program plan for detection and following, on the 4070 (EXP-BALL-82, r2)
 
-Branch `plan/ball-detect-follow-4070` (off `exp81/yolox-on-4070-bf16-training`). Docs only, needs the
-independent review's GO; nothing is queued.
-- **Following** is the ball-in-frame design (PR #282), adopted unchanged: development benchmark of four
-  non-gate games, E0-E9, S1-S9 smoothness limits. **Fast detection** is EXP-BALL-81: its step 3 is the
-  4070's first training job (J1, about 1-2.5 h). **J2** runs B_selB's chain on the four deciding games on
-  the 4070 (13-20 h), the input every following decision needs.
-- **Decisive first experiment (S1):** design E0 on J2's chains. If at least a third of missed clicks have
-  a 1 s detection gap, a detector-quality retrain opens; otherwise GPU training stays on speed.
-- The B verdict changes only EXP-BALL-81's gate-game steps (run as declared on a pass; superseded by E9 on
-  the deciding games on a fail, ruled). Mark's labelling: the agreed 400-frame working set (29 min),
-  after the reserved-frame-id check exists.
+Branch `plan/ball-detect-follow-4070` (off `exp81/yolox-on-4070-bf16-training`). Docs only, nothing
+queued. r1 was NO-GO; r2 answers every finding, and goes back for review.
+- **Following** is the ball-in-frame design (PR #282), adopted unchanged: four non-gate deciding games,
+  E0-E9, the S1-S9 limits as draft 6 binds them.
+- **J1**, the 4070's first training job, is EXP-BALL-81 step 3 at its GO commit. It is gated only by
+  that GO, about 1-2.5 h.
+- **J2** is B_selB's chain on the four deciding games on the 4070, 13-20 h, with fresh,
+  source-verified clips. Each deciding game's selector is named so none scores in sample.
+- **Decisive first experiment (S1):** design E0 on J2. A detector-quality retrain opens only if
+  there are at least 30 missed clicks and at least a third of them have a 1 s detection gap.
+- **Tile recipes are chosen on development games on both branches of the B verdict.** E9 decides
+  on product runs, and the gate is read once, for the finalist (DECISIONS 2026-12-06).
+- Mark's labelling: the agreed 400-frame working set (29 min), after the reserved-frame-id check
+  exists.
 
 ## 2026-12-06 — Dev builds carry their own version, so an install can update to one locally without a loop
 
