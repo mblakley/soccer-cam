@@ -8,6 +8,7 @@ than quietly mangled.
 """
 
 import configparser
+from pathlib import Path
 
 import pytest
 
@@ -416,3 +417,10 @@ class TestRetiredSettings:
         assert config.ttt.enabled is True
         assert "ttt_sync_enabled" not in type(config.ttt).model_fields
         assert not hasattr(config.ttt, "ttt_sync_enabled")
+
+
+def test_the_checked_in_e2e_config_is_at_the_current_schema():
+    """A new migration must bring the e2e config along, so the e2e run tests the
+    file as checked in rather than a migrated copy of it."""
+    path = Path(__file__).parent / "e2e" / "e2e_test_config.ini"
+    assert cm.pending(cm._read_raw(path)) == []

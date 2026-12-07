@@ -1,6 +1,16 @@
 # Current Status
 
-*Last updated: 2026-12-06 — Moment clips upload to YouTube again on installs with a publisher token.*
+*Last updated: 2026-12-06 — The e2e test no longer rewrites its checked-in config.*
+
+## 2026-12-06 — The e2e test no longer rewrites its checked-in config, and says when it has no clips
+
+`tests/e2e/test_runner.py::test_complete_pipeline` failed in any fresh clone or worktree: the
+camera simulator serves `tests/e2e/test_clips/*.mp4` as its recordings, which are large and
+gitignored, so it listed no files and the run timed out after 90 s with every stage pending. It
+now skips with that reason when there are no clips. Every run also migrated and rewrote
+`tests/e2e/e2e_test_config.ini` (schema v2 against v6, dropping its comments). The file is now at
+v6, a unit test keeps it at the current schema, and the runner gives the apps a temp copy (they
+also keep a lock file beside it) and asserts the checked-in file is unchanged after the run.
 
 ## 2026-12-06 — Moment clips upload to YouTube again on installs with a publisher token
 

@@ -15,6 +15,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -63,13 +64,22 @@ def setup_e2e_environment(project_root: Path) -> None:
     logger.info("  - USE_MOCK_SERVICES: true")
 
 
+CHECKED_IN_CONFIG = Path(__file__).parent / "e2e_test_config.ini"
+CLIPS_DIR = Path(__file__).parent / "test_clips"
+
+
 class E2ETestRunner:
     """End-to-End test runner that orchestrates the complete video processing pipeline."""
 
     def __init__(self, config_path: str = None):
-        self.config_path = config_path or str(
-            Path(__file__).parent / "e2e_test_config.ini"
+        # The apps under test write their config back (schema migration, the
+        # settings editor) and keep a lock file beside it, so they run on a temp
+        # copy: the checked-in file must never change.
+        source = Path(config_path) if config_path else CHECKED_IN_CONFIG
+        self.config_path = str(
+            Path(tempfile.mkdtemp(prefix="soccer-cam-e2e-")) / "config.ini"
         )
+        shutil.copy2(source, self.config_path)
         self.project_root = Path(__file__).parent.parent.parent
 
         # Load configuration
@@ -1543,8 +1553,17 @@ class TestE2EPipeline:
     @pytest.mark.e2e
     async def test_complete_pipeline(self):
         """Test the complete video processing pipeline end-to-end."""
+        if not any(CLIPS_DIR.glob("*.mp4")):
+            # The simulator serves these as its recordings. They are large and
+            # gitignored, so a fresh clone or worktree has none, and without them
+            # the camera lists no files and the pipeline never starts.
+            pytest.skip(f"no camera simulator clips in {CLIPS_DIR}")
+        checked_in = CHECKED_IN_CONFIG.read_bytes()
         runner = E2ETestRunner()
         success = await runner.run_e2e_test()
+        assert CHECKED_IN_CONFIG.read_bytes() == checked_in, (
+            "the e2e run changed the checked-in e2e_test_config.ini"
+        )
         assert success, "E2E pipeline test failed"
 
 
