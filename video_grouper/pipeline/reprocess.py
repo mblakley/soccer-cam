@@ -41,6 +41,7 @@ import json
 import logging
 from datetime import UTC
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -185,6 +186,7 @@ def read_reprocess_request(group_dir: Path) -> ReprocessRequest | None:
 def apply_overrides(
     specs: list[StepSpec],
     request: ReprocessRequest,
+    step_defaults: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[list[StepSpec], list[str]]:
     """Return ``(new_specs, preseed_step_ids)``.
 
@@ -219,10 +221,17 @@ def apply_overrides(
                 e,
             )
         else:
-            swapped = [
-                StepSpec(step_id=sid, type=stype, config=dict(cfg))
-                for sid, stype, cfg in rows
-            ]
+            # A preset leaves install-specific settings blank (AutoCam's path and
+            # licence); fill them from the install's own ([AUTOCAM]), as
+            # load_config does for a configured AutoCam step.
+            defaults = step_defaults or {}
+            swapped = []
+            for sid, stype, cfg in rows:
+                merged = dict(cfg)
+                for key, value in (defaults.get(stype) or {}).items():
+                    if value and not merged.get(key):
+                        merged[key] = value
+                swapped.append(StepSpec(step_id=sid, type=stype, config=merged))
             return swapped, []
 
     new_specs: list[StepSpec] = []

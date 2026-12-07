@@ -1,6 +1,58 @@
 # Current Status
 
-*Last updated: 2026-12-06 — A highlight reel left rendering resumes, or Team Tech Tools hands it back.*
+*Last updated: 2026-12-06 — An AutoCam re-run that can't happen fails at once, with what to do.*
+
+## 2026-12-06 — An AutoCam re-run that can't happen fails at once, with what to do
+
+Team Tech Tools can ask any install to re-run a game with AutoCam ("Re-process with a different
+provider"). Three ways that went wrong, all fixed:
+
+- **AutoCam not set up:** the service handed the step to the tray anyway, where it failed with
+  only a log line. A step can now say why it can't run (`unavailable_reason`), checked before a
+  handoff. The AutoCam step fails at once with "AutoCam isn't set up on this camera's computer:
+  install and license it and set its path in Soccer-Cam's settings, or re-run with the built-in
+  pipeline" (or that it isn't at its configured path). Team Tech Tools shows a failed step's error.
+- **No tray running** (a service-only install, nobody signed in): the game waited at
+  `awaiting_tray` forever. The service now reads the tray's lock file (its PID, checked against
+  PID reuse); once no tray has been running for 10 minutes the step fails with a message saying
+  so. A running tray working through a queue of renders is never timed out.
+- **Licensed installs too:** a preset swap built a fresh AutoCam step without the install's
+  `[AUTOCAM]` path and licence, and the tray only ran a pipeline processor when a configured step
+  needed it, so even a set-up install's re-run could not run. The swap now takes `[AUTOCAM]`'s
+  settings, and the tray runs its processor whenever AutoCam is set up.
+
+AutoCam stays an option: an install with a valid licence can use it (Mark, 2026-12-06). Tests in
+`tests/test_autocam_rerun_failures.py`.
+
+## 2026-12-06 — The e2e test no longer rewrites its checked-in config, and says when it has no clips
+
+`tests/e2e/test_runner.py::test_complete_pipeline` failed in any fresh clone or worktree: the
+camera simulator serves `tests/e2e/test_clips/*.mp4` as its recordings, which are large and
+gitignored, so it listed no files and the run timed out after 90 s with every stage pending. It
+now skips with that reason when there are no clips. Every run also migrated and rewrote
+`tests/e2e/e2e_test_config.ini` (schema v2 against v6, dropping its comments). The file is now at
+v6, a unit test keeps it at the current schema, and the runner gives the apps a temp copy (they
+also keep a lock file beside it) and asserts the checked-in file is unchanged after the run.
+
+The runner also stopped, before and after every run, any python.exe on the machine whose command
+line mentioned `video_grouper`, `run.py` or `tray.main`, and every `GUI.exe` (AutoCam) by name:
+on a shared machine that stops other work (a GPU job importing `video_grouper`, another
+checkout's app). It now records the processes it starts with their creation times
+(`tests/e2e/owned_processes.py`), adds their descendants while it watches the run (AutoCam's
+GUI is a grandchild), and stops only those, and only while each PID still belongs to the same
+process. `kill_test_processes.py` does the same. Tests in `tests/test_e2e_owned_processes.py`,
+with real processes, including a look-alike with the same command line that must survive.
+
+## 2026-12-06 — Moment clips upload to YouTube again on installs with a publisher token
+
+A clip's YouTube upload failed with a 401 ("Expected OAuth 2 access token") on every try, while
+the full-game upload from the same token worked (local integration walk). `load_youtube_credentials`
+adds the saved quota project with google-auth's `with_quota_project`, whose copy drops the token's
+expiry. A token with no expiry reads as valid forever, so neither `ensure_valid_token` nor the
+upload's `_refresh_if_expiring` refreshed it, and the upload transport does not replay a 401. A
+full-game upload first checks the channel's long-upload status through the normal client, which
+refreshes on a 401; a clip is short, makes no such call, and sent the expired token. The copy now
+keeps the expiry. Tests in `tests/test_youtube_quota_project.py`.
 
 ## 2026-12-06 — Settings shows every optional field (`X | None`), update_api_url among them
 

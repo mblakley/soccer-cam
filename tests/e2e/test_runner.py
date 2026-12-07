@@ -15,6 +15,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -32,6 +33,10 @@ except ImportError:
     sys.path.insert(0, str(project_root))
     from video_grouper.utils.config import load_config
     from video_grouper.utils.logger import setup_logging_from_config
+
+if str(project_root) not in sys.path:
+    sys.path.insert(0, str(project_root))
+from tests.e2e.owned_processes import OwnedProcesses  # noqa: E402
 
 # Import mock NTFY service at module level (optional for tests)
 try:
@@ -63,13 +68,22 @@ def setup_e2e_environment(project_root: Path) -> None:
     logger.info("  - USE_MOCK_SERVICES: true")
 
 
+CHECKED_IN_CONFIG = Path(__file__).parent / "e2e_test_config.ini"
+CLIPS_DIR = Path(__file__).parent / "test_clips"
+
+
 class E2ETestRunner:
     """End-to-End test runner that orchestrates the complete video processing pipeline."""
 
     def __init__(self, config_path: str = None):
-        self.config_path = config_path or str(
-            Path(__file__).parent / "e2e_test_config.ini"
+        # The apps under test write their config back (schema migration, the
+        # settings editor) and keep a lock file beside it, so they run on a temp
+        # copy: the checked-in file must never change.
+        source = Path(config_path) if config_path else CHECKED_IN_CONFIG
+        self.config_path = str(
+            Path(tempfile.mkdtemp(prefix="soccer-cam-e2e-")) / "config.ini"
         )
+        shutil.copy2(source, self.config_path)
         self.project_root = Path(__file__).parent.parent.parent
 
         # Load configuration
@@ -81,8 +95,10 @@ class E2ETestRunner:
         self.tray_process: subprocess.Popen | None = None
         self.processes_to_cleanup: list[subprocess.Popen] = []
 
-        # PID tracking file for persistent process management
-        self.pid_file = self.project_root / "tests/e2e/test_pids.json"
+        # The processes this run started (and theirs): teardown stops only these,
+        # never anything matched by name. Kept on disk so the next run can clean
+        # up after one that died.
+        self.owned = OwnedProcesses(self.project_root / "tests/e2e/test_pids.json")
 
         # Test data paths - use absolute paths based on project root
         self.test_data_path = self.project_root / "tests/e2e/test_data"
@@ -267,263 +283,11 @@ class E2ETestRunner:
             ],
         }
 
-    def _add_process_to_pid_file(self, process_name: str, process: subprocess.Popen):
-        """Add a process to the PID tracking file."""
-        try:
-            # Load existing PIDs
-            pids = {}
-            if self.pid_file.exists():
-                with open(self.pid_file) as f:
-                    pids = json.load(f)
-
-            # Add new process
-            pids[process_name] = process.pid
-
-            # Save back to file
-            with open(self.pid_file, "w") as f:
-                json.dump(pids, f, indent=2)
-
-            logger.info(f"Added {process_name} (PID: {process.pid}) to PID file")
-        except Exception as e:
-            logger.warning(f"Could not add {process_name} to PID file: {e}")
-
-    def _kill_pids_from_file(self):
-        """Kill any processes whose PIDs are stored in the PID file."""
-        try:
-            if self.pid_file.exists():
-                with open(self.pid_file) as f:
-                    pids = json.load(f)
-            else:
-                logger.info("No PID file found")
-                return
-        except Exception as e:
-            logger.warning(f"Could not load PID file: {e}")
-            return
-
-        if not pids:
-            logger.info("PID file is empty")
-            return
-
-        logger.info(f"Found PID file with {len(pids)} processes to check")
-        killed_count = 0
-
-        for process_name, pid in pids.items():
-            try:
-                # Check if process is still running
-                try:
-                    import psutil
-
-                    if psutil.pid_exists(pid):
-                        proc = psutil.Process(pid)
-                        logger.info(
-                            f"Found existing {process_name} process (PID: {pid}), terminating..."
-                        )
-                        proc.terminate()
-                        try:
-                            proc.wait(timeout=3)
-                            logger.info(
-                                f"Successfully terminated {process_name} (PID: {pid})"
-                            )
-                            killed_count += 1
-                        except psutil.TimeoutExpired:
-                            logger.warning(f"Force killing {process_name} (PID: {pid})")
-                            proc.kill()
-                            killed_count += 1
-                    else:
-                        logger.debug(
-                            f"Process {process_name} (PID: {pid}) is no longer running"
-                        )
-                except ImportError:
-                    # Fallback: use os.kill to check and terminate
-                    import os
-
-                    try:
-                        os.kill(pid, signal.SIGTERM)
-                        logger.info(f"Sent SIGTERM to {process_name} (PID: {pid})")
-                        killed_count += 1
-                    except (ProcessLookupError, PermissionError):
-                        logger.debug(
-                            f"Process {process_name} (PID: {pid}) is no longer running"
-                        )
-            except Exception as e:
-                logger.warning(
-                    f"Error checking process {process_name} (PID: {pid}): {e}"
-                )
-
-        if killed_count > 0:
-            logger.info(f"Killed {killed_count} processes from PID file")
-            time.sleep(2)
-
-        # Clear the PID file
-        try:
-            if self.pid_file.exists():
-                self.pid_file.unlink()
-                logger.info("Cleared PID file")
-        except Exception as e:
-            logger.warning(f"Could not clear PID file: {e}")
-
-    def _kill_existing_python_processes(self):
-        """Kill any existing Python processes that might be from test runs."""
-        try:
-            import psutil
-
-            killed_count = 0
-            current_pid = os.getpid()
-            logger.info("Checking for existing Python processes from test runs...")
-
-            for proc in psutil.process_iter(["pid", "name", "cmdline"]):
-                try:
-                    if proc.info["name"] == "python.exe":
-                        # Skip the current process
-                        if proc.info["pid"] == current_pid:
-                            logger.debug(
-                                f"Skipping current process (PID: {current_pid})"
-                            )
-                            continue
-
-                        cmdline = proc.info["cmdline"]
-                        if cmdline:
-                            # Check if this is a process we might have started
-                            cmd_str = " ".join(cmdline)
-                            # Skip the current test runner process
-                            if (
-                                "test_runner.py" in cmd_str
-                                and proc.info["pid"] == current_pid
-                            ):
-                                logger.debug(
-                                    f"Skipping current test runner process (PID: {current_pid})"
-                                )
-                                continue
-                            # Only kill specific test processes, not the test runner itself
-                            if any(
-                                keyword in cmd_str
-                                for keyword in ["video_grouper", "run.py", "tray.main"]
-                            ):
-                                logger.info(
-                                    f"Found test process (PID: {proc.info['pid']}): {cmd_str}"
-                                )
-                                proc.terminate()
-                                try:
-                                    proc.wait(timeout=3)
-                                    logger.info(
-                                        f"Successfully terminated process (PID: {proc.info['pid']})"
-                                    )
-                                    killed_count += 1
-                                except psutil.TimeoutExpired:
-                                    logger.warning(
-                                        f"Force killing process (PID: {proc.info['pid']})"
-                                    )
-                                    proc.kill()
-                                    killed_count += 1
-                except (
-                    psutil.NoSuchProcess,
-                    psutil.AccessDenied,
-                    psutil.ZombieProcess,
-                ):
-                    pass
-
-            if killed_count > 0:
-                logger.info(f"Killed {killed_count} test processes")
-                time.sleep(2)
-            else:
-                logger.info("No test processes found")
-
-        except ImportError:
-            logger.warning("psutil not available, using fallback method")
-            self._kill_existing_python_processes_fallback()
-        except Exception as e:
-            logger.warning(f"Error killing existing processes with psutil: {e}")
-            self._kill_existing_python_processes_fallback()
-
-    def _kill_existing_python_processes_fallback(self):
-        """Fallback method to kill Python processes using Windows commands."""
-        try:
-            current_pid = os.getpid()
-            # Use tasklist to find Python processes
-            result = subprocess.run(
-                ["tasklist", "/FI", "IMAGENAME eq python.exe", "/FO", "CSV"],
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-
-            lines = result.stdout.strip().split("\n")[1:]  # Skip header
-            killed_count = 0
-
-            for line in lines:
-                if line.strip():
-                    parts = line.strip('"').split('","')
-                    if len(parts) >= 2:
-                        pid = parts[1]
-                        # Skip the current process
-                        if int(pid) == current_pid:
-                            logger.debug(
-                                f"Skipping current process (PID: {current_pid})"
-                            )
-                            continue
-
-                        try:
-                            # Use wmic to get command line
-                            wmic_result = subprocess.run(
-                                [
-                                    "wmic",
-                                    "process",
-                                    "where",
-                                    f"ProcessId={pid}",
-                                    "get",
-                                    "CommandLine",
-                                    "/FORMAT:CSV",
-                                ],
-                                capture_output=True,
-                                text=True,
-                                check=True,
-                            )
-                            cmd_str = wmic_result.stdout
-                            # Skip the current test runner process
-                            if "test_runner.py" in cmd_str and int(pid) == current_pid:
-                                logger.debug(
-                                    f"Skipping current test runner process (PID: {current_pid})"
-                                )
-                                continue
-                            # Only kill specific test processes, not the test runner itself
-                            if any(
-                                keyword in cmd_str
-                                for keyword in ["video_grouper", "run.py", "tray.main"]
-                            ):
-                                logger.info(
-                                    f"Found test process (PID: {pid}), killing..."
-                                )
-                                subprocess.run(
-                                    ["taskkill", "/PID", pid, "/F"], check=True
-                                )
-                                killed_count += 1
-                        except subprocess.CalledProcessError:
-                            pass  # Process might have already terminated
-
-            if killed_count > 0:
-                logger.info(f"Killed {killed_count} test processes")
-                time.sleep(2)
-            else:
-                logger.info("No test processes found")
-
-        except Exception as e:
-            logger.warning(f"Error in fallback process killing: {e}")
-
-    def _kill_autocam_gui_process(self):
-        """Kill any running Autocam GUI.exe process from previous test runs."""
-        try:
-            result = subprocess.run(
-                ["taskkill", "/F", "/IM", "GUI.exe"],
-                capture_output=True,
-                text=True,
-            )
-            if result.returncode == 0:
-                logger.info("Killed Autocam GUI.exe process")
-                time.sleep(2)
-            else:
-                logger.debug("No Autocam GUI.exe process found to kill")
-        except Exception as e:
-            logger.warning(f"Error killing Autocam GUI.exe: {e}")
+    def _stop_owned_processes(self):
+        """Stop the processes this run (or a previous run that died) started."""
+        stopped = self.owned.stop_all()
+        if stopped:
+            logger.info(f"Stopped {stopped} process(es) started by the e2e run")
 
     def setup_test_environment(self) -> bool:
         """Set up the test environment."""
@@ -532,9 +296,7 @@ class E2ETestRunner:
 
             # Kill any existing processes from previous test runs
             logger.info("Cleaning up any existing processes from previous test runs...")
-            self._kill_pids_from_file()
-            self._kill_existing_python_processes()
-            self._kill_autocam_gui_process()
+            self._stop_owned_processes()
 
             # Create test logs directory first
             self.test_logs_path.mkdir(parents=True, exist_ok=True)
@@ -767,7 +529,7 @@ class E2ETestRunner:
                 )
 
             self.processes_to_cleanup.append(self.video_grouper_process)
-            self._add_process_to_pid_file("video_grouper", self.video_grouper_process)
+            self.owned.add(self.video_grouper_process.pid)
 
             # Give it a moment to start
             time.sleep(3)
@@ -792,8 +554,7 @@ class E2ETestRunner:
         try:
             logger.info("=== Starting Tray Application ===")
 
-            # Kill any existing tray agent processes and clean up lock files
-            self._kill_existing_tray_agents()
+            # A previous run's tray was stopped in setup; clear its lock file
             self._cleanup_tray_lock_file()
 
             # Build the command to start tray agent with absolute paths
@@ -832,7 +593,7 @@ class E2ETestRunner:
                 )
 
             self.processes_to_cleanup.append(self.tray_process)
-            self._add_process_to_pid_file("tray", self.tray_process)
+            self.owned.add(self.tray_process.pid)
 
             # Wait for the tray agent to acquire its lock file (up to 60 seconds)
             config_dir = Path(self.config_path).parent
@@ -862,112 +623,6 @@ class E2ETestRunner:
         except Exception as e:
             logger.error(f"Failed to start tray app: {e}")
             return False
-
-    def _kill_existing_tray_agents(self):
-        """Kill any existing tray agent processes to ensure only one runs at a time."""
-        killed_count = 0
-
-        try:
-            import psutil
-
-            # Find all Python processes that might be tray agents
-            for proc in psutil.process_iter(["pid", "name", "cmdline"]):
-                try:
-                    if proc.info["name"] == "python.exe":
-                        cmdline = proc.info["cmdline"]
-                        # Look for specific tray agent command line patterns
-                        if cmdline and any(
-                            "video_grouper.tray.main" in arg for arg in cmdline
-                        ):
-                            logger.info(
-                                f"Found tray agent process (PID: {proc.info['pid']}), terminating..."
-                            )
-                            proc.terminate()
-                            try:
-                                proc.wait(
-                                    timeout=5
-                                )  # Wait up to 5 seconds for graceful termination
-                                logger.info(
-                                    f"Successfully terminated tray agent process (PID: {proc.info['pid']})"
-                                )
-                                killed_count += 1
-                            except psutil.TimeoutExpired:
-                                logger.warning(
-                                    f"Force killing tray agent process (PID: {proc.info['pid']})"
-                                )
-                                proc.kill()
-                                killed_count += 1
-                except (
-                    psutil.NoSuchProcess,
-                    psutil.AccessDenied,
-                    psutil.ZombieProcess,
-                ):
-                    # Process might have already terminated or we don't have permission
-                    pass
-
-            # Give a moment for processes to terminate
-            if killed_count > 0:
-                time.sleep(2)
-                logger.info(f"Killed {killed_count} existing tray agent process(es)")
-
-        except ImportError:
-            logger.warning("psutil not available, trying fallback method")
-            self._kill_existing_tray_agents_fallback()
-        except Exception as e:
-            logger.warning(f"Error killing existing tray agents with psutil: {e}")
-            self._kill_existing_tray_agents_fallback()
-
-    def _kill_existing_tray_agents_fallback(self):
-        """Fallback method to kill tray agents using Windows tasklist/taskkill commands."""
-        try:
-            import subprocess
-
-            # Use tasklist to find Python processes
-            result = subprocess.run(
-                ["tasklist", "/FI", "IMAGENAME eq python.exe", "/FO", "CSV"],
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-
-            lines = result.stdout.strip().split("\n")[1:]  # Skip header
-            for line in lines:
-                if line.strip():
-                    parts = line.strip('"').split('","')
-                    if len(parts) >= 2:
-                        pid = parts[1]
-                        # Check if this process is running our tray agent
-                        try:
-                            # Use wmic to get command line
-                            wmic_result = subprocess.run(
-                                [
-                                    "wmic",
-                                    "process",
-                                    "where",
-                                    f"ProcessId={pid}",
-                                    "get",
-                                    "CommandLine",
-                                    "/FORMAT:CSV",
-                                ],
-                                capture_output=True,
-                                text=True,
-                                check=True,
-                            )
-                            if "video_grouper.tray.main" in wmic_result.stdout:
-                                logger.info(
-                                    f"Found tray agent process (PID: {pid}), killing..."
-                                )
-                                subprocess.run(
-                                    ["taskkill", "/PID", pid, "/F"], check=True
-                                )
-                                logger.info(
-                                    f"Successfully killed tray agent process (PID: {pid})"
-                                )
-                        except subprocess.CalledProcessError:
-                            pass  # Process might have already terminated
-
-        except Exception as e:
-            logger.warning(f"Error in fallback tray agent killing: {e}")
 
     def _check_processes_running(self) -> bool:
         """Check if all processes are still running."""
@@ -1313,6 +968,10 @@ class E2ETestRunner:
                 logger.error(f"Test timeout after {max_wait_minutes} minutes")
                 return False
 
+            # Note what the apps have started (AutoCam), so teardown stops it
+            # even if its parent has exited by then
+            self.owned.add_descendants()
+
             # Check if processes are still running
             if not self._check_processes_running():
                 logger.error("One or more processes have stopped unexpectedly")
@@ -1440,41 +1099,13 @@ class E2ETestRunner:
         """Clean up the test environment."""
         logger.info("=== Cleaning up Test Environment ===")
 
-        # Stop all processes
+        # Stop every process this run started, with its descendants (AutoCam's
+        # GUI included), and nothing else
+        self._stop_owned_processes()
         for process in self.processes_to_cleanup:
-            if (
-                process and hasattr(process, "poll") and process.poll() is None
-            ):  # Process is still running
-                try:
-                    logger.info(f"Terminating process {process.pid}")
-                    process.terminate()
-
-                    # Wait up to 5 seconds for graceful shutdown
-                    try:
-                        process.wait(timeout=5)
-                        logger.info(f"Process {process.pid} terminated gracefully")
-                    except subprocess.TimeoutExpired:
-                        logger.warning(
-                            f"Process {process.pid} did not terminate gracefully, killing it"
-                        )
-                        process.kill()
-                        try:
-                            process.wait(timeout=2)
-                            logger.info(f"Process {process.pid} killed")
-                        except subprocess.TimeoutExpired:
-                            logger.error(f"Process {process.pid} could not be killed")
-
-                except Exception as e:
-                    logger.warning(f"Error stopping process {process.pid}: {e}")
-
-        # Ensure all tray agent processes are killed
-        logger.info("Ensuring all tray agent processes are terminated...")
-        self._kill_existing_tray_agents()
-        self._kill_autocam_gui_process()
-
-        # Kill any processes from PID file
-        logger.info("Killing any remaining processes from PID file...")
-        self._kill_pids_from_file()
+            if process and process.poll() is None:
+                logger.warning(f"Process {process.pid} still running; killing it")
+                process.kill()
 
         # Wait a moment for processes to fully terminate
         time.sleep(2)
@@ -1524,16 +1155,9 @@ class E2ETestRunner:
             await self.cleanup_test_environment()
             # Final cleanup to ensure no processes are left running
             logger.info("Final cleanup: ensuring no test processes remain...")
-            self._kill_pids_from_file()
-            self._kill_existing_tray_agents()
-            self._kill_autocam_gui_process()
-            self._kill_existing_python_processes()
-            time.sleep(1)  # Brief wait for processes to terminate
+            self._stop_owned_processes()
             self._cleanup_tray_lock_file()
-
-            # Try one more time after a longer wait
-            time.sleep(2)
-            self._cleanup_tray_lock_file()
+            shutil.rmtree(Path(self.config_path).parent, ignore_errors=True)
 
 
 class TestE2EPipeline:
@@ -1543,8 +1167,17 @@ class TestE2EPipeline:
     @pytest.mark.e2e
     async def test_complete_pipeline(self):
         """Test the complete video processing pipeline end-to-end."""
+        if not any(CLIPS_DIR.glob("*.mp4")):
+            # The simulator serves these as its recordings. They are large and
+            # gitignored, so a fresh clone or worktree has none, and without them
+            # the camera lists no files and the pipeline never starts.
+            pytest.skip(f"no camera simulator clips in {CLIPS_DIR}")
+        checked_in = CHECKED_IN_CONFIG.read_bytes()
         runner = E2ETestRunner()
         success = await runner.run_e2e_test()
+        assert CHECKED_IN_CONFIG.read_bytes() == checked_in, (
+            "the e2e run changed the checked-in e2e_test_config.ini"
+        )
         assert success, "E2E pipeline test failed"
 
 
@@ -1555,10 +1188,7 @@ async def main():
     def signal_handler(signum, frame):
         logger.info("Received interrupt signal, cleaning up...")
         asyncio.create_task(runner.cleanup_test_environment())
-        runner._kill_pids_from_file()
-        runner._kill_existing_tray_agents()
-        runner._kill_autocam_gui_process()
-        runner._kill_existing_python_processes()
+        runner._stop_owned_processes()
         runner._cleanup_tray_lock_file()
         sys.exit(1)
 

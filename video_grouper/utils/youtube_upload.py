@@ -620,7 +620,12 @@ def load_youtube_credentials(token_file: str):
             "dashboard."
         )
     creds = google.oauth2.credentials.Credentials.from_authorized_user_info(data)
-    return creds.with_quota_project(saved["project_id"])
+    with_project = creds.with_quota_project(saved["project_id"])
+    # google-auth's copy drops the expiry, and a token with no expiry reads as
+    # valid forever: nothing refreshed it, and an upload with no call before it
+    # (a clip) sent the stale token and got a 401.
+    with_project.expiry = creds.expiry
+    return with_project
 
 
 def make_youtube_flow(credentials_file: str, redirect_uri: str) -> InstalledAppFlow:

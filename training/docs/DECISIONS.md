@@ -7,6 +7,25 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-06: Segment overlaps at the camera roll are fixed in firmware only
+
+Segment overlaps from the 4932 firmware's forced rollover are fixed in firmware only (build 4933,
+the camera's native 60 s split; reolink-duo3-tweaks); no combine-side cut.
+
+## 2026-12-06: The full-field video always uploads, even when processing fails
+
+**Context.** In the local integration walk a recording's `field_detect` step failed (the camera
+was pointed at a room, not a field), and the install still uploaded the full-field video to
+YouTube (`pipeline_processor`, "queuing the full-field upload … despite the processing failure").
+The walk asked whether that upload should wait for processing to succeed.
+
+**Decision (Mark, 2026-12-06):** "Yes, the full field video should always go up". A failed
+processing step never holds back the full-field video; the group stays at `pipeline_failed` so
+the processing can be retried.
+
+**How to apply.** Don't gate the full-field upload on processing. A processing failure is shown
+and retried on its own.
+
 ## 2026-12-05: ball_detect processes camera files with missing timing, and records how much was estimated
 
 **Context.** Damaged camera recordings are normal in this product: a frame can arrive with no
