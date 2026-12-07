@@ -1233,9 +1233,11 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
    step used the pinned selector. K1 reads exactly one `band far, input_px all` ceiling row for
    source `B` and one for `yolox` (both at 560 px tiles) and stops if either is absent. K3 and
    Adopt read the in-frame rows' own `iris_s_raw` and `tiles_raw` (no join). The decision is
-   the record's `stopped_by` or its `adopted` setting.
-6. **Confirmation on Niagara Falls and Chili Vortex (only if `decision.json` adopts a
-   setting).** For each game `<G>` (its dir `$GD`, its gate-chain dirs `$G\<G>__h1`/`__h2`, its
+   the record's `stopped_by` or its `adopted` setting. `decide` writes the record and then
+   exits 0 if it adopts a setting, or 3 if a rule stopped the experiment. 1 or 2 is a refusal
+   or an argument error. The run order branches on that exit code, never on a JSON field
+   (amended 2026-12-06, review round 4).
+6. **Confirmation on Niagara Falls and Chili Vortex (only if 5e exited 0).** For each game `<G>` (its dir `$GD`, its gate-chain dirs `$G\<G>__h1`/`__h2`, its
    second half's offset `<off2>` from its game.json): step 4's command with `--game-dir $GD
    --out $Y\<G>_active_s4_yolox.jsonl`, then
 
@@ -1254,8 +1256,8 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
    `--inframe-settings` replays exactly `decision.json`'s two settings, full frame and the
    adopted one, with no tracker step and no re-selection. `confirm` refuses rows not replayed
    from that record, and reports `confirmed` only if the adopted setting is within 2 points of
-   that game's full frame overall and in every band. One `false` on either game fails the
-   experiment. The gate chain's files for both games come from gate item 010 (`gate_run.py B`
+   that game's full frame overall and in every band. It exits 0 if confirmed, 3 if not, and
+   1 on a refusal. An exit of 3 on either game fails the experiment. The gate chain's files for both games come from gate item 010 (`gate_run.py B`
    runs all three gate games).
 
    **Local rehearsal of steps 0-6 (2026-12-06, at 56978ece, before any run).** Every command

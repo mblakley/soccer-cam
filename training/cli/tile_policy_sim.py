@@ -1908,6 +1908,11 @@ def decide(ceilings: str, proposals: str, inframe_rows: str, selector_sha: str) 
     }
 
 
+NOT_ADOPTED = (
+    3  # decide stopped by K1/K2/K3, or confirm found the setting does not hold
+)
+
+
 def confirm(decision: str, inframe_rows: str) -> dict:
     """A confirmation game: the frozen adopted setting must hold the in-frame share within
     2 points of that game's full frame, overall and in every band. No re-tuning."""
@@ -1951,6 +1956,11 @@ def _cmd_decide(argv: list[str]) -> None:
             raise SystemExit("confirm needs --decision")
         res = confirm(a.decision, a.inframe_rows)
     print(json.dumps(res))
+    # the experiment's answer is the exit code, never a JSON field a chain must parse:
+    # 0 = adopted / confirmed, NOT_ADOPTED (3) = stopped by a rule or not confirmed;
+    # 1 and 2 stay errors (a refusal, bad arguments)
+    if not (res.get("adopted") if a.mode == "decide" else res.get("confirmed")):
+        sys.exit(NOT_ADOPTED)
 
 
 def main() -> None:

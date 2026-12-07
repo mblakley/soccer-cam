@@ -1293,6 +1293,31 @@ def test_confirm_replays_exactly_the_adopted_setting(tmp_path):
     assert tps.confirm(str(dec), run("ok.jsonl", 96))["confirmed"]
     assert not tps.confirm(str(dec), run("bad.jsonl", 95))["confirmed"]
 
+    # the chain branches on the exit code: 0 confirmed, 3 not confirmed, 1 a refusal
+    def cli(*argv):
+        try:
+            tps._cmd_decide(list(argv))
+        except SystemExit as e:
+            return e.code
+        return 0
+
+    rows = ("--inframe-rows",)
+    assert cli("confirm", "--decision", str(dec), *rows, run("ok2.jsonl", 96)) == 0
+    assert cli("confirm", "--decision", str(dec), *rows, run("bad2.jsonl", 95)) == 3
+    sub = tmp_path / "k1"
+    sub.mkdir()
+    c, p, i = _decision_inputs(sub, y_far=79)
+    assert cli("decide", "--ceilings", c, "--proposals", p, "--inframe-rows", i,
+               "--expect-selector-sha", "aa" * 32, "--decision", str(sub / "d.json")) == 3  # fmt: skip
+    assert (
+        json.loads((sub / "d.json").read_text())["stopped_by"] == "K1"
+    )  # record first
+    sub = tmp_path / "adopt"
+    sub.mkdir()
+    c, p, i = _decision_inputs(sub)
+    assert cli("decide", "--ceilings", c, "--proposals", p, "--inframe-rows", i,
+               "--expect-selector-sha", "aa" * 32, "--decision", str(sub / "d.json")) == 0  # fmt: skip
+
 
 def test_a_save_pretrained_run_publishes_and_loads_by_every_file(tmp_path, monkeypatch):
     # self-review round 7: D-FINE saves model.safetensors + configs; counting only .pth/.pt
