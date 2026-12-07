@@ -2039,6 +2039,20 @@ Orchestrator; review round 7).**
       it, resume by re-running, and the import naming the GPU
       (`b_arm.py import-detect <dir> "NVIDIA GeForce RTX 4070 Laptop GPU"`). The runner also
       refuses to start unless the power mode is Performance, and records the mode and driver.
+- **Deploy amendment, 2026-12-06 ~20:20 (before 008b, the Chili halves or any import has run):
+  the server's gate checkout is fa5a7405, not 73173e03.** fa5a7405 is 73173e03 plus the reviewed
+  import of halves made on another GPU (`gate_run.py import-chain`, amendment 8 on that branch):
+  3 files, additions only. `video_grouper`, `run_pipeline_chain.py` and `pinned_chain.py` are
+  byte-identical to 73173e03 and to the checkout that made the existing halves (e30c64a0), so no
+  chain and no 008b code changes. The checkout item keeps its chain-unchanged precondition, and
+  the 008b item keeps its own sha check.
+  - **What runs after the imports.** The held item that would resume B's chains on the server
+    (the old root `gate_run.py B`) is the fallback only. It is released only if Chili is not
+    imported, and then it runs the missing halves on the 1060. If both Chili halves are
+    imported, it is retired unrun. With every half present it computes nothing, but it would
+    still rewrite `gate_clip.json` (same bytes) in all six placed halves. The scoring then reads
+    the imported halves, recorded by `chain_inputs.json` (`bound_by: "import"`), through the
+    deploy snapshot and 008f as declared.
 - **Known mismatches that remain, disclosed rather than corrected:**
   - **Window features are trained on sparse gaps.** B_selB's selector is trained on B's
     candidates at the human-labelled frames of the 12 training games (008b,
