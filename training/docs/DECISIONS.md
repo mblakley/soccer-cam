@@ -1500,7 +1500,7 @@ data-local to F:/G:) and FORTNITE-OP (RTX 3060 Ti: ~2.5x faster, sporadically av
 family gaming PC and games preempt everything, incl. one crash under combined load).
 
 **Policy:**
-- **Training runs → FORTNITE-OP job queue** (`\server	raining\deploy\queue\{pending,running,done}`,
+- **Training runs → FORTNITE-OP job queue** (`\\server\training\deploy\queue\{pending,running,done}`,
   FIFO json job specs `{desc, cmd, resume_cmd}`). The `Ph1GameGuard` scheduled task (runs as the
   `training` user, at-startup, auto-restart) polls every 20 s: any GPU-heavy game (worker
   `idle_games` list + Epic/Steam/Riot-path processes >500 MB) → training procs KILLED immediately
@@ -1628,12 +1628,12 @@ in the wrong frame on rotated games with every hash still matching.
    segments; vision-checked 05.10/Hershey); the 2 `needs_flip=True` games (`flash__2025.05.17`, `heat__2025.06.02`) are
    untagged AND upright (vision-checked), game.json 0. So `needs_flip` is wrong both ways and is no longer read.
    **Existing tile data (read-only audit 2026-12-06):** `training/tasks/tile.py` and `label.py` flipped on payload `needs_flip`
-   (the final successful tile tasks carried payload NULL = no flip). Packs are in `F:	raining_data	ile_packs\<game>\`
+   (the final successful tile tasks carried payload NULL = no flip). Packs are in `F:\training_data\tile_packs\<game>\`
    (D: copies emptied). `flash__2025.05.17_vs_NY_Rush_away`: tiled 2026-04-13/14, upright, correct (592,809 tiles).
    `flash__2024.05.10_vs_NY_Rush_away` (519,645 tiles, tiled 2026-04-15/16) and `heat__2024.05.19_vs_Byron_Bergen_home`
    (461,055 tiles, 2026-04-15/16): tiles are UPSIDE-DOWN (vision-checked), and their ONNX labels were made on flipped
    frames (label task payload `needs_flip=true`), so the boxes point at empty grass on the unflipped tiles (vision-checked).
-   `flash__2024.05.10_vs_NY_Rush_away` feeds `F:	raining_shards\shard_v2` (2026-04-22): 4,000 train label files.
+   `flash__2024.05.10_vs_NY_Rush_away` feeds `F:\training_shards\shard_v2` (2026-04-22): 4,000 train label files.
    `heat__2025.06.02_vs_Fairport_home` and `flash__2024.05.25_Hershey_Tournament` were never tiled. The video-frame
    pipeline (`segment_decode`, `reference_label_dataset`, `generate_field_outline_labels`) applies game.json
    `video_rotation` and is not affected. Data not repaired here.
