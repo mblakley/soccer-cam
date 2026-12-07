@@ -1894,6 +1894,22 @@ Orchestrator; review round 7).**
     `training/cli/run_pipeline_chain.py`, `training/__init__.py`, `training/cli/__init__.py`;
     `video_grouper` imports nothing from `training`). The item refuses the checkout if that diff
     is not empty.
+- **Chili h2 amendment, 2026-12-07 ~07:05 (Orchestrator GO; before 008b or any Chili h2 output
+  is on the server): the server runs 008b before Chili h2.** This changes the Chili amendment of
+  2026-12-06 ~21:15 (commit 0f04f526 on `gate/verdict-binding-on-main`), which said that if h2 was
+  not imported by about 08:00 the resume item would run h2 on the 1060 straight after h1.
+  - **Why.** The import of the 4070's h2 (`gate_run.py import-chain`, run 06:56 on 12-07) refused
+    it: `detections.json` names the detector by the path the laptop resolved
+    (`C:\sc-worker\chili4070\g\...\B.onnx`, behind a drive substitution), not the server's path.
+    Every other check passed before that one, including the detector's sha256 against the pin.
+    The refusal stands; nothing was edited.
+  - **New order on the 1060.** When the resume item finishes h1 and starts h2, a one-shot hold
+    stops it before h2 does any work and sets the empty h2 dir aside, as the Niagara hold did.
+    008b then runs. Meanwhile the import is changed to accept a recorded detector path that
+    differs from the server's only when the producer's recorded detector sha256 equals the pin.
+    That change gets an independent review. With a GO, h2 is imported after 008b and before
+    009f, with no 1060 time. Without one, h2 re-runs on the 1060 after 008b. Either way each half
+    is made whole on one GPU, and no rule that reads the halves changes.
 - **Known mismatches that remain, disclosed rather than corrected:**
   - **Window features are trained on sparse gaps.** B_selB's selector is trained on B's
     candidates at the human-labelled frames of the 12 training games (008b,
