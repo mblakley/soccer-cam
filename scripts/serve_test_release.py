@@ -1,18 +1,29 @@
 """Local stand-in for GitHub Releases API. Used for host-PC E2E
 tests of the auto-upgrade flow without having to cut a real release.
 
-Usage:
+Usage (a CI build's artifact: SoccerCamSetup.exe with its version.json):
 
     uv run python scripts/serve_test_release.py \\
-        --exe video_grouper/dist/SoccerCamSetup.exe \\
-        --version 0.3.7 \\
+        --exe path/to/artifact/SoccerCamSetup.exe \\
         --port 9876
 
-Then in another shell:
+Then set Settings -> APP -> update_api_url on the dashboard to
 
-    setx SOCCER_CAM_UPDATE_API_URL ^
-        http://127.0.0.1:9876/repos/mblakley/soccer-cam/releases/latest
-    Restart-Service SoccerCamService
+    http://127.0.0.1:9876/repos/mblakley/soccer-cam/releases/latest
+
+(or the SOCCER_CAM_UPDATE_API_URL environment variable for the service).
+
+The release is advertised under the installer's OWN version, read from the
+``version.json`` CI writes beside it. Once the install has updated, it runs the
+version it is offered, so its next check finds nothing newer: no reinstall
+loop. ``--version`` may only repeat that version. Clear update_api_url when
+done.
+
+``--legacy-bootstrap`` is for an install from before dev builds carried their
+own version: it reports 0.0.0 and reads only vX.Y.Z tags, so it can never take
+a ``vX.Y.Z.devN`` release. This advertises the build as v0.0.1 instead, which
+that install takes once; the build it installs reports its real dev version,
+which is above 0.0.1, so it is not offered the build again.
 
 The service's UpdateCheckProcessor will hit this server next tick,
 download the .exe, verify its digest (which we compute fresh at
@@ -23,16 +34,13 @@ Type, asset.digest, browser_download_url, streaming Content-Length
 on the asset download) so the same code path exercised here is the
 one that runs against production github.com. Tampering with the
 served bytes via ``--tamper`` exercises the digest-mismatch refusal.
-
-See the plan at
-``~/.claude/plans/investigate-the-auto-upgrade-process-jiggly-gem.md``
-for the broader test strategy.
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import logging
 import sys
 from datetime import UTC, datetime
@@ -41,6 +49,7 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from packaging.version import Version
 
 logger = logging.getLogger("serve_test_release")
 
@@ -149,6 +158,53 @@ def build_app(
     return app
 
 
+LEGACY_BOOTSTRAP_VERSION = "0.0.1"
+
+
+def installer_version(exe_path: Path, version_file: Path | None = None) -> str | None:
+    """The version recorded beside the installer (CI's ``version.json``), else None."""
+    path = version_file or exe_path.with_name("version.json")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    version = data.get("version") if isinstance(data, dict) else None
+    return str(version) if version else None
+
+
+def advertised_version(
+    exe_path: Path,
+    *,
+    requested: str | None = None,
+    version_file: Path | None = None,
+    legacy_bootstrap: bool = False,
+) -> str:
+    """The version to serve the installer as: its own. Never another, which is
+    what made an updated install see the same build as newer again."""
+    own = installer_version(exe_path, version_file)
+    if own is None:
+        if requested is None:
+            raise SystemExit(
+                f"No version.json beside {exe_path}: give --version, the version "
+                "this installer reports (a CI build's version.json has it)"
+            )
+        own = requested
+    elif requested is not None and Version(requested) != Version(own):
+        raise SystemExit(
+            f"--version {requested} is not this installer's version ({own}): "
+            "serving it under another version makes the updated install see it "
+            "as newer again"
+        )
+    if legacy_bootstrap:
+        if Version(own) <= Version(LEGACY_BOOTSTRAP_VERSION):
+            raise SystemExit(
+                f"--legacy-bootstrap needs a build above {LEGACY_BOOTSTRAP_VERSION} "
+                f"(this one is {own}), or the updated install would take it again"
+            )
+        return LEGACY_BOOTSTRAP_VERSION
+    return own
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -156,8 +212,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--version",
-        required=True,
-        help="Version string for the fake release (e.g. 0.3.7)",
+        default=None,
+        help="Only when the installer has no version.json beside it: the version "
+        "it reports. Refused if it differs from version.json.",
+    )
+    parser.add_argument(
+        "--version-file",
+        type=Path,
+        default=None,
+        help="The build's version.json (default: beside --exe)",
+    )
+    parser.add_argument(
+        "--legacy-bootstrap",
+        action="store_true",
+        help="Advertise the build as v0.0.1, for an install from before dev "
+        "builds carried their own version (it reports 0.0.0)",
     )
     parser.add_argument("--port", type=int, default=9876)
     parser.add_argument("--owner", default="mblakley")
@@ -174,9 +243,16 @@ def main(argv: list[str] | None = None) -> int:
         format="%(asctime)s | %(levelname)-7s | %(name)s | %(message)s",
     )
 
+    exe = args.exe.resolve()
+    version = advertised_version(
+        exe,
+        requested=args.version,
+        version_file=args.version_file,
+        legacy_bootstrap=args.legacy_bootstrap,
+    )
     app = build_app(
-        args.exe.resolve(),
-        args.version,
+        exe,
+        version,
         owner=args.owner,
         repo=args.repo,
         tamper=args.tamper,

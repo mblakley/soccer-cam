@@ -1,4 +1,4 @@
-"""A restart request's lifecycle on this side (free launch audit finding 5, 2026-12-05).
+"""A restart request's lifecycle on this side (2026-12-05).
 
 TTT moves a restart request pending -> claimed -> running -> completed | failed |
 cancelled; this install moves it once it holds the request. The contract is in

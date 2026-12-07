@@ -270,6 +270,7 @@ class MockTTTApiClient:
         *,
         stage: str,
         percent: int,
+        **_render: Any,
     ) -> dict[str, Any]:
         clamped = int(max(0, min(100, percent)))
         for r in self._highlights:

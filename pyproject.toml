@@ -383,4 +383,6 @@ dev = [
     "ruff>=0.5.5",
     "pre-commit>=3.7.1",
     "pytest-xdist>=3.8.0",
+    # The e2e runner stops only the processes it started (tests/e2e/owned_processes.py)
+    "psutil>=5.9.0",
 ]

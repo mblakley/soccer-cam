@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from typing import cast
 
 from pydantic import BaseModel
@@ -21,6 +22,21 @@ from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
 
 logger = logging.getLogger(__name__)
+
+# What the coach sees when AutoCam can't run (TTT shows a failed step's error).
+AUTOCAM_NOT_SET_UP = (
+    "AutoCam isn't set up on this camera's computer: install and license it and "
+    "set its path in Soccer-Cam's settings, or re-run with the built-in pipeline."
+)
+AUTOCAM_NOT_FOUND = (
+    "AutoCam isn't installed where Soccer-Cam's settings say ({path}): reinstall "
+    "it or fix its path, or re-run with the built-in pipeline."
+)
+AUTOCAM_NO_TRAY = (
+    "AutoCam runs in the Soccer-Cam tray app, which isn't running on this camera's "
+    "computer: sign in to Windows there so the tray starts, or re-run with the "
+    "built-in pipeline."
+)
 
 
 class AutocamStepConfig(BaseModel):
@@ -61,6 +77,15 @@ class AutocamStep(PipelineStep[AutocamStepConfig]):
     runtime = "tray"
     requires = ()
     resources = ("autocam_ui",)
+    no_runtime_message = AUTOCAM_NO_TRAY
+
+    def unavailable_reason(self) -> str | None:
+        executable = (self.config.executable or "").strip()
+        if not executable:
+            return AUTOCAM_NOT_SET_UP
+        if not os.path.isfile(executable):
+            return AUTOCAM_NOT_FOUND.format(path=executable)
+        return None
 
     async def run(self, manifest: PipelineManifest, ctx: StepContext) -> bool:
         # Guaranteed present: the step declares consumes = ("input_path",) and

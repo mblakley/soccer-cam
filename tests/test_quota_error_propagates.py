@@ -15,6 +15,7 @@ log string that the same patch had renamed.
 from __future__ import annotations
 
 import inspect
+import json
 
 import pytest
 
@@ -61,13 +62,28 @@ def test_quota_error_survives_a_broad_except_pattern():
 
 def test_all_quota_reasons_map_to_the_error():
     """429/rateLimitExceeded is what YouTube actually returned for the
-    daily cap; it must be classified alongside the 403 variants."""
-    src = inspect.getsource(YouTubeUploader.upload_video)
+    daily cap; it must be classified alongside the 403 variants (and a 429
+    without a reason still is one)."""
+    from types import SimpleNamespace
+
+    from video_grouper.utils.youtube_upload import _quota_reason
+
+    def http_error(status, reason=None):
+        body = {"error": {"errors": [{"reason": reason}]}} if reason else {}
+        return SimpleNamespace(
+            resp=SimpleNamespace(status=status), content=json.dumps(body).encode()
+        )
+
     for reason in (
         "uploadLimitExceeded",
         "quotaExceeded",
         "rateLimitExceeded",
         "dailyLimitExceeded",
     ):
-        assert reason in src, f"{reason} is not classified as a quota condition"
-    assert "400, 403, 429" in src, "429 must be parsed for an error reason"
+        for status in (400, 403, 429):
+            assert _quota_reason(http_error(status, reason)) == reason, (
+                f"{reason} is not classified as a quota condition"
+            )
+    assert _quota_reason(http_error(429)) == "rateLimitExceeded"
+    assert _quota_reason(http_error(403, "forbidden")) == ""
+    assert _quota_reason(http_error(500, "quotaExceeded")) == ""

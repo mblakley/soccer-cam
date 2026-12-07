@@ -192,6 +192,7 @@ class SoccerCamApp:
             from video_grouper.task_processors.pipeline_processor import (
                 PipelineProcessor,
             )
+            from video_grouper.utils.tray_presence import tray_lock_path
 
             self.pipeline_processor = PipelineProcessor(
                 storage_path=self.storage_path,
@@ -200,6 +201,11 @@ class SoccerCamApp:
                 runtime="service",
                 resource_manager=self.resource_manager,
                 integrations=self.integrations,
+                tray_lock=(
+                    tray_lock_path(self.config_path)
+                    if self.config_path is not None
+                    else None
+                ),
             )
             self.pipeline_discovery_processor = PipelineDiscoveryProcessor(
                 storage_path=self.storage_path,
@@ -590,7 +596,6 @@ class SoccerCamApp:
                 api_client=self._moment_api_client,
                 clip_processor=self.clip_processor,
                 poll_interval=self.poll_interval,
-                discover_legacy_highlights=not use_shared_session,
                 # TTT's work counter says when tags changed; a moment-tagging
                 # service of its own has none, so it is asked on a timer.
                 changes=self.remote_changes if use_shared_session else None,

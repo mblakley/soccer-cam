@@ -54,8 +54,12 @@ class PipelineProcessor(QueueProcessor):
         resource_manager=None,
         ntfy_processor=None,
         integrations=None,
+        tray_lock: Path | None = None,
     ):
         super().__init__(storage_path, config)
+        # The tray's lock file (beside config.ini): the service checks it to fail
+        # a step handed to a tray that isn't running. None: never times out.
+        self.tray_lock = tray_lock
         # The app hands in its integrations so one TTT session backs every
         # port; a standalone processor resolves its own.
         if integrations is None:
@@ -185,6 +189,8 @@ class PipelineProcessor(QueueProcessor):
                 resource_manager=self.resource_manager,
                 recordings=self.integrations.recordings,
                 pipeline_preset=pipeline_preset,
+                step_defaults=self._step_defaults(),
+                runtime_running=self._runtime_running,
             )
             result = await runner.run(item.input_path, item.output_path, ctx)
 
@@ -230,7 +236,9 @@ class PipelineProcessor(QueueProcessor):
                 # A failed processing step does not hold back the full-field
                 # video: it uploads and is published on its own, and the group
                 # stays at pipeline_failed so it can be retried (see
-                # YoutubeUploadTask.full_field_only).
+                # YoutubeUploadTask.full_field_only). Mark's decision:
+                # training/docs/DECISIONS.md, 2026-12-06, "The full-field video
+                # always uploads, even when processing fails".
                 if self.config.youtube.enabled:
                     logger.info(
                         "PIPELINE: queuing the full-field upload for %s despite "
@@ -240,6 +248,22 @@ class PipelineProcessor(QueueProcessor):
                     await self._add_to_youtube_queue(item.group_dir)
         except Exception as e:
             logger.error("PIPELINE: error processing task %s: %s", item, e)
+
+    def _step_defaults(self) -> dict[str, dict[str, str]]:
+        """Install-level settings for a step a reprocess preset swaps in."""
+        autocam = {
+            key: value
+            for key in ("executable", "license_key")
+            if (value := getattr(self.config.autocam, key, None))
+        }
+        return {"autocam": autocam, "autocam_cli": autocam} if autocam else {}
+
+    def _runtime_running(self, runtime: str) -> bool | None:
+        if runtime != "tray" or self.tray_lock is None:
+            return None
+        from video_grouper.utils.tray_presence import tray_is_running
+
+        return tray_is_running(self.tray_lock)
 
     async def _notify_problem(self, title: str, message: str) -> bool:
         """A pipeline step's alert to the camera manager, sent through NTFY.

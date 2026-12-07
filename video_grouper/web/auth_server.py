@@ -28,7 +28,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
@@ -999,39 +999,91 @@ def _render_queues_section(status: dict | None) -> str:
     return "<table><tr><th>Processor</th><th>Queue size</th></tr>" + rows + "</table>"
 
 
-def _render_cameras_section(status: dict | None) -> str:
-    cameras = (status or {}).get("cameras") or []
+def _configured_cameras(config_path: Path | None) -> list[dict] | None:
+    """Every ``[CAMERA.*]`` in config.ini, turned off ones included: name, type,
+    IP and whether it is on. None without a readable config (the live status
+    list is all there is then)."""
+    if config_path is None or not Path(config_path).exists():
+        return None
+    try:
+        from video_grouper.utils.config import load_config
+
+        config = load_config(Path(config_path))
+    except Exception as exc:  # noqa: BLE001 -- the dashboard must render
+        logger.warning("dashboard: could not read cameras from config: %s", exc)
+        return None
+    return [
+        {
+            "name": cam.name,
+            "type": cam.type,
+            "ip": cam.device_ip,
+            "enabled": cam.enabled,
+        }
+        for cam in config.cameras
+    ]
+
+
+def _render_cameras_section(
+    status: dict | None, configured: list[dict] | None = None
+) -> str:
+    """The Cameras card. ``configured`` (every camera in config.ini) lists a
+    turned off camera too, with a button to turn it back on: the service
+    doesn't run a camera that is off, so the live status never mentions it,
+    and without this the only way back was editing config.ini by hand."""
+    live = {str(c.get("name")): c for c in ((status or {}).get("cameras") or [])}
+    if configured is None:
+        cameras = [dict(c, enabled=True) for c in live.values()]
+    else:
+        cameras = configured
     if not cameras:
         # An empty screen is an invitation to act, not a dead end.
         return (
             '<p class="muted">No cameras configured yet.</p>'
             '<p><a class="btn btn-sm" href="/setup/camera?add=1">Add a camera</a></p>'
         )
+    toggles = configured is not None
     rows = []
     for c in cameras:
-        connected = c.get("connected")
-        if connected is True:
+        name = str(c.get("name", "?"))
+        enabled = c.get("enabled", True) is not False
+        connected = live.get(name, {}).get("connected")
+        if not enabled:
+            dot = '<span class="status-dot off"></span>Off'
+        elif connected is True:
             dot = '<span class="status-dot on"></span>Connected'
         elif connected is False:
             dot = '<span class="status-dot bad"></span>Not connected'
         else:
             dot = '<span class="status-dot off"></span>Unknown'
+        action = ""
+        if toggles:
+            verb, label = ("disable", "Turn off") if enabled else ("enable", "Turn on")
+            action = (
+                f'<td><form method="post" action="/cameras/{html.escape(quote(name, safe=""))}/{verb}">'
+                f'<button type="submit" class="btn btn-sm btn-secondary">{label}</button>'
+                "</form></td>"
+            )
+        kind = c.get("type") or live.get(name, {}).get("type")
         rows.append(
             "<tr>"
-            f"<td>{html.escape(str(c.get('name', '?')))}</td>"
-            f"<td><code>{html.escape(str(c.get('ip', '?')))}</code></td>"
-            f"<td>{dot}</td>"
-            "</tr>"
+            f"<td>{html.escape(name)}</td>"
+            + (f"<td>{html.escape(str(kind))}</td>" if toggles else "")
+            + f"<td><code>{html.escape(str(c.get('ip', '?')))}</code></td>"
+            f"<td>{dot}</td>" + action + "</tr>"
         )
+    head = (
+        "<tr><th>Name</th><th>Type</th><th>IP</th><th>Status</th><th></th></tr>"
+        if toggles
+        else "<tr><th>Name</th><th>IP</th><th>Status</th></tr>"
+    )
     # Seam calibration is a camera job, so it is launched from the cameras --
     # not from a global menu where it would sit unused between remounts.
     return (
-        "<table><tr><th>Name</th><th>IP</th><th>Status</th></tr>"
-        + "".join(rows)
-        + "</table>"
+        "<table>" + head + "".join(rows) + "</table>"
         '<p class="btn-row" style="margin-top:16px">'
         '<a class="btn btn-sm btn-secondary" href="/stitch">Calibrate seam</a>'
         '<span class="hint">Realign the stitch after a knock or a remount.</span>'
+        '<a class="btn btn-sm btn-secondary" href="/setup/camera?add=1">Add a camera</a>'
         "</p>"
     )
 
@@ -1743,7 +1795,10 @@ def create_app(
             .replace("__TRAY_BLOCK__", _render_tray_section(storage))
             .replace("__UPDATES_BLOCK__", _render_updates_section(_update_snapshot()))
             .replace("__QUEUES_BLOCK__", _render_queues_section(status))
-            .replace("__CAMERAS_BLOCK__", _render_cameras_section(status))
+            .replace(
+                "__CAMERAS_BLOCK__",
+                _render_cameras_section(status, _configured_cameras(config_path)),
+            )
             .replace(
                 "__GAMES_BLOCK__",
                 _render_games_section(
@@ -2213,6 +2268,46 @@ def create_app(
             skip_detect,
         )
         return RedirectResponse(url="/", status_code=303)
+
+    # {name:path}: a camera's name is free text from setup, and Starlette decodes an
+    # encoded "/" before routing.
+    @app.post("/cameras/{name:path}/{action}")
+    def set_camera_enabled(name: str, action: str) -> Response:
+        """Turn a camera on or off: flips only its ``enabled`` in config.ini and
+        keeps everything else, its stored sign-in included. The service sees
+        config.ini change and restarts itself, as a Settings save does."""
+        if action not in ("enable", "disable") or config_path is None:
+            raise HTTPException(status_code=404, detail="not found")
+        from video_grouper.utils.config import load_config, save_config
+
+        try:
+            config = load_config(Path(config_path))
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(
+                status_code=500, detail="could not read config.ini"
+            ) from exc
+        camera = next((c for c in config.cameras if c.name == name), None)
+        if camera is None:
+            raise HTTPException(status_code=404, detail="camera not found")
+        enabled = action == "enable"
+        if camera.enabled != enabled:
+            camera.enabled = enabled
+            try:
+                save_config(config, Path(config_path))
+            except OSError as exc:
+                logger.error("dashboard: could not save camera %s: %s", name, exc)
+                token = _add_flash("bad", f"Could not save config.ini: {exc}")
+                return RedirectResponse(url=f"/?flash={token}#cameras", status_code=303)
+            logger.info(
+                "dashboard: camera %s turned %s", name, "on" if enabled else "off"
+            )
+        message = (
+            f"Camera {name} is on. The service restarts to start it; give it a minute."
+            if enabled
+            else f"Camera {name} is off. The service restarts to stop it."
+        )
+        token = _add_flash("ok", message)
+        return RedirectResponse(url=f"/?flash={token}#cameras", status_code=303)
 
     @app.post("/recordings/{name}/cancel")
     async def cancel_recording(name: str) -> Response:

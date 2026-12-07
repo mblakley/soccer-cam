@@ -205,6 +205,37 @@ class TestTTTApiClient(unittest.TestCase):
             params, {"camera_id": "cam-1", "team_id": "team-1", "machine_id": "m-1"}
         )
 
+    def test_the_reel_poll_can_ask_for_this_installs_own_renders(self):
+        """With include_claimed the install's unfinished renders come
+        back too, so a restart resumes them. Only alongside its machine id."""
+        self.client._http.request = Mock(return_value=_mock_response(200, []))
+        self.client.get_pending_highlights("cam-1", "m-1", include_claimed=True)
+        params = self.client._http.request.call_args[1]["params"]
+        self.assertEqual(params["include_claimed"], "true")
+        self.client.get_pending_highlights("cam-1", None, include_claimed=True)
+        params = self.client._http.request.call_args[1]["params"]
+        self.assertNotIn("include_claimed", params)
+
+    def test_reel_reports_name_the_install(self):
+        """Progress and results are taken only from the install holding the
+        claim, so each PATCH carries ?machine_id= (and nothing when it isn't known)."""
+        self.client._http.request = Mock(return_value=_mock_response(200, {}))
+        calls = [
+            lambda m: self.client.update_highlight_progress(
+                "r1", stage="trimming", percent=5, machine_id=m
+            ),
+            lambda m: self.client.complete_highlight(
+                "r1", file_path="/x.mp4", youtube_video_id="YT", machine_id=m
+            ),
+            lambda m: self.client.fail_highlight("r1", "boom", m),
+        ]
+        for call in calls:
+            call("m-1")
+            kw = self.client._http.request.call_args[1]
+            self.assertEqual(kw["params"], {"machine_id": "m-1"})
+            call(None)
+            self.assertFalse(self.client._http.request.call_args[1].get("params"))
+
     def test_reel_calls_without_a_machine_id_send_none(self):
         self.client._http.request = Mock(return_value=_mock_response(200, []))
         self.client.get_pending_highlights("cam-1")

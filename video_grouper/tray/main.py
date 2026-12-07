@@ -26,6 +26,7 @@ from video_grouper.task_processors.register_tasks import register_tray_tasks
 from video_grouper.utils.config import Config, load_config
 from video_grouper.utils.logger import get_logger, setup_logging
 from video_grouper.utils.paths import get_shared_data_path
+from video_grouper.utils.tray_presence import TRAY_LOCK_FILENAME, tray_runs_pipeline
 from video_grouper.utils.youtube_upload import authenticate_youtube
 from video_grouper.version import get_full_version, get_version
 
@@ -64,8 +65,7 @@ class UpdateStatusPoller(threading.Thread):
     in-tray check + exe-swap install path. The actual GitHub poll
     and (in Phase 2) the installer spawn both live in the service
     now; the tray is just the UI surface that surfaces what the
-    service has staged. See
-    ``~/.claude/plans/investigate-the-auto-upgrade-process-jiggly-gem.md``.
+    service has staged.
 
     Two transitions matter:
 
@@ -399,27 +399,8 @@ class SystemTrayIcon(QSystemTrayIcon):
             logger.warning("No config loaded, skipping processor initialization")
 
     def _pipeline_has_tray_step(self) -> bool:
-        """True if the configured pipeline contains a tray-runtime step.
-
-        Cheap metadata-only check via ``get_step_meta`` — registers the built-in
-        steps (the tray bundle's register_steps drops the heavy ONNX/cv2 ones
-        that fail to import, leaving e.g. autocam) and inspects each configured
-        step's runtime. Never imports the inference stack.
-        """
-        try:
-            import video_grouper.pipeline.register_steps  # noqa: F401
-            from video_grouper.pipeline import get_step_meta
-        except Exception:
-            logger.warning("Tray: could not load pipeline step registry", exc_info=True)
-            return False
-        for spec in self.config.pipeline.ordered_steps():
-            try:
-                meta = get_step_meta(spec.type)
-            except ValueError:
-                continue
-            if meta.runtime == "tray":
-                return True
-        return False
+        """True if this tray must run a pipeline processor (see ``tray_runs_pipeline``)."""
+        return tray_runs_pipeline(self.config)
 
     async def initialize(self):
         """Initialize the tray app asynchronously."""
@@ -781,7 +762,7 @@ async def main():
     # Create lock file path in the same directory as the config
     config_dir = config_path.parent
     config_dir.mkdir(parents=True, exist_ok=True)
-    lock_file_path = config_dir / "tray_agent.lock"
+    lock_file_path = config_dir / TRAY_LOCK_FILENAME
 
     # Create and acquire lock
     lock = TrayAgentLock(str(lock_file_path))

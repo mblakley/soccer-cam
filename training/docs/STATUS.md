@@ -25,6 +25,180 @@ its DECISIONS entries, 2026-12-06 and 2026-12-06 (b) to (e).
   minutes), then the confirmation set in two batches of 200 (14 minutes each, the second
   only if the first is undecided).
 
+## 2026-12-06 — An AutoCam re-run that can't happen fails at once, with what to do
+
+Team Tech Tools can ask any install to re-run a game with AutoCam ("Re-process with a different
+provider"). Three ways that went wrong, all fixed:
+
+- **AutoCam not set up:** the service handed the step to the tray anyway, where it failed with
+  only a log line. A step can now say why it can't run (`unavailable_reason`), checked before a
+  handoff. The AutoCam step fails at once with "AutoCam isn't set up on this camera's computer:
+  install and license it and set its path in Soccer-Cam's settings, or re-run with the built-in
+  pipeline" (or that it isn't at its configured path). Team Tech Tools shows a failed step's error.
+- **No tray running** (a service-only install, nobody signed in): the game waited at
+  `awaiting_tray` forever. The service now reads the tray's lock file (its PID, checked against
+  PID reuse); once no tray has been running for 10 minutes the step fails with a message saying
+  so. A running tray working through a queue of renders is never timed out.
+- **Licensed installs too:** a preset swap built a fresh AutoCam step without the install's
+  `[AUTOCAM]` path and licence, and the tray only ran a pipeline processor when a configured step
+  needed it, so even a set-up install's re-run could not run. The swap now takes `[AUTOCAM]`'s
+  settings, and the tray runs its processor whenever AutoCam is set up.
+
+AutoCam stays an option: an install with a valid licence can use it (Mark, 2026-12-06). Tests in
+`tests/test_autocam_rerun_failures.py`.
+
+## 2026-12-06 — The e2e test no longer rewrites its checked-in config, and says when it has no clips
+
+`tests/e2e/test_runner.py::test_complete_pipeline` failed in any fresh clone or worktree: the
+camera simulator serves `tests/e2e/test_clips/*.mp4` as its recordings, which are large and
+gitignored, so it listed no files and the run timed out after 90 s with every stage pending. It
+now skips with that reason when there are no clips. Every run also migrated and rewrote
+`tests/e2e/e2e_test_config.ini` (schema v2 against v6, dropping its comments). The file is now at
+v6, a unit test keeps it at the current schema, and the runner gives the apps a temp copy (they
+also keep a lock file beside it) and asserts the checked-in file is unchanged after the run.
+
+The runner also stopped, before and after every run, any python.exe on the machine whose command
+line mentioned `video_grouper`, `run.py` or `tray.main`, and every `GUI.exe` (AutoCam) by name:
+on a shared machine that stops other work (a GPU job importing `video_grouper`, another
+checkout's app). It now records the processes it starts with their creation times
+(`tests/e2e/owned_processes.py`), adds their descendants while it watches the run (AutoCam's
+GUI is a grandchild), and stops only those, and only while each PID still belongs to the same
+process. `kill_test_processes.py` does the same. Tests in `tests/test_e2e_owned_processes.py`,
+with real processes, including a look-alike with the same command line that must survive.
+
+## 2026-12-06 — Moment clips upload to YouTube again on installs with a publisher token
+
+A clip's YouTube upload failed with a 401 ("Expected OAuth 2 access token") on every try, while
+the full-game upload from the same token worked (local integration walk). `load_youtube_credentials`
+adds the saved quota project with google-auth's `with_quota_project`, whose copy drops the token's
+expiry. A token with no expiry reads as valid forever, so neither `ensure_valid_token` nor the
+upload's `_refresh_if_expiring` refreshed it, and the upload transport does not replay a 401. A
+full-game upload first checks the channel's long-upload status through the normal client, which
+refreshes on a 401; a clip is short, makes no such call, and sent the expired token. The copy now
+keeps the expiry. Tests in `tests/test_youtube_quota_project.py`.
+
+## 2026-12-06 — Settings shows every optional field (`X | None`), update_api_url among them
+
+The dashboard's Settings editor recognised only `typing.Union` as an optional type. Every optional
+field in `config.py` is written `X | None` (origin `types.UnionType`), so all of them were silently
+left off the form: `APP.update_api_url` (needed to point an install at a local release server),
+`APP.storage_path`, the TeamSnap and PlayMetrics credentials and team fields, `NTFY.topic`, and
+others. The editor now treats both forms alike (`config_editor._is_union`). An optional text field
+left empty saves as unset, so its key stays out of `config.ini` rather than being written empty.
+Secret fields keep their rule: shown masked, and left blank they keep the stored value. Tests in
+`tests/web/test_config_editor.py`, including one that fails if any scalar or optional-scalar field
+of any section is missing from the form.
+
+## 2026-12-06 — Dev builds carry their own version, so an install can update to one locally without a loop
+
+Every dev build was stamped 0.0.0, and the updater compares only that: an install could not
+tell the dev build it runs from one it is offered, so serving any build above 0.0.0 to test an
+upgrade offered the updated install the same build again. Mark: "We need to figure out how to
+update locally without getting into a loop".
+
+- A dev build is now the next patch release after the newest `vX.Y.Z` tag plus its commit
+  count, and the app reports `X.Y.Z.devN` (`scripts/stamp_version.py`,
+  `video_grouper/version.py: app_version_string`): above the last release, below the next, in
+  commit order between dev builds. Tag builds are unchanged. The installer's version resource
+  stays numeric (`X.Y.Z.N`).
+- The updater also reads `vX.Y.Z.devN` tags. GitHub only ever gets release tags, so what an
+  install takes from GitHub is unchanged, and a dev install still takes the next release.
+- CI writes `version.json` beside `SoccerCamSetup.exe` in the build artifact;
+  `scripts/serve_test_release.py` advertises the installer under that version only (a
+  different `--version` is refused), so after the update the next check finds nothing newer.
+  `--legacy-bootstrap` serves it once as `v0.0.1` to an install from before this change.
+- How to: `docs/DEVELOPMENT.md` "Testing an upgrade locally". Tests:
+  `tests/test_dev_build_version.py`.
+- Side effect: a dev build now reports `X.Y.Z` (the release it leads up to) instead of `0.0.0`
+  where the plain version is used: device health (`__version__`) and the model licence
+  request's `pipeline_version`.
+## 2026-12-06 — A camera that is turned off can be turned back on from the dashboard
+
+A camera set to `enabled = False` in `config.ini` was invisible in the dashboard: the service
+doesn't start a camera that is off, so the Cameras card (built from live status) said "No
+cameras configured yet", and the only ways back were editing `config.ini` as an administrator
+or "Add a camera", which makes a second camera and asks for the password again. Mark: "A user
+needs to be able to change this setting!"
+
+- The Cameras card now lists every `[CAMERA.*]` in `config.ini` (name, type, IP, status), a
+  camera that is off included ("Off"), with **Turn on / Turn off** per camera.
+- `POST /cameras/{name}/enable|disable` flips only that camera's `enabled` and keeps the rest
+  of its section (the button's address carries the name URL-encoded, so a name with
+  "#", "?" or "/" still reaches it), its stored sign-in included (the same load/save Settings uses). The service
+  sees `config.ini` change and restarts itself, as after a Settings save. The dashboard's
+  Origin check covers it like every other change.
+- "Add a camera" stays, for a camera that is genuinely new.
+- Tests: `tests/web/test_auth_server.py` (listed when off, turn on keeps every other field,
+  off and on again, a name with "#" and "/", unknown camera / action / cross-site post
+  refused, no config path).
+
+## 2026-12-05 — A highlight reel left rendering resumes, or Team Tech Tools hands it back
+
+A reel whose render stopped part-way (crash, restart, auto-update, sleep) stayed "Rendering" in
+Team Tech Tools for good: the re-claim got 409 and was skipped, and only the dead run could have
+reported. Team Tech Tools now treats a claim as a 20-minute lease, extended by progress; the
+install holding it may claim again; a lapsed reel goes back to pending, and fails on the second
+lapse. On this side (updated 2026-12-06):
+- **The poll lists this install's own unfinished reels** (`include_claimed`), and the persisted
+  queue re-runs one that was in progress.
+- **A render receipt** (`highlights/receipts/<reel id>.json`) is keyed by the render: the clips,
+  their offsets, each source's content (its size and a hash of 1 MiB at its start, middle and end)
+  and the renderer version (`RENDER_VERSION`), not the sources' names or times. It makes a resumed run report an upload Team Tech Tools never recorded instead of
+  uploading again, and upload a cut still on disk instead of cutting again.
+  - **The YouTube upload session** is saved in it once YouTube opens the session and before any
+    byte is sent, and the attempt's start before that. After a stop, the next run asks YouTube
+    about that session: finished, its id is used; partly sent (same cut), the upload continues.
+  - **Every upload is tagged with its reel and render** (`soccercam-reel-<reel>-<render>`), and
+    before any new upload the channel's uploads are searched for that tag: an earlier upload found
+    there is used instead (an expired session, a lost answer, another install's run, a corrupt
+    receipt). The search goes back to the reel's creation (the whole channel without it), however
+    many pages; one that can't get there uploads nothing and is tried later. When an attempt had
+    no outcome, it looks again over about two minutes first. Nothing is ever deleted from YouTube;
+    extra copies are logged. Signed in to another channel than an attempt went to, the reel is
+    not uploaded and says why.
+  - A saved id whose processing check never finished is checked again before it is reported. A
+    rejected or discarded id is recorded in the receipt and never reported, reused or adopted.
+  - Nothing an earlier render left unrecorded is discarded (kept as `superseded`). A receipt that
+    is there but can't be read stops the run; a corrupt one is kept aside and the channel searched.
+  - When YouTube can't say whether an earlier upload finished, or whether it kept a video (every
+    check failed), or an upload was interrupted once its session was open, the reel is tried
+    again later (no sooner than YouTube asks), not failed and never reported on a guess.
+- **Only the current claim uploads.** A claim without a token is refused. Every report carries the
+  install's id and the claim's token; right before uploading, a progress report must be accepted,
+  and a refused one (409), a failed check or a failed lookup stops the run before anything is
+  uploaded. Each trim and the join also start only after TTT took a report. Chunks are sized from
+  the measured rate to take about 2 minutes (256 KiB multiples, up to 8 MiB); each is sent only
+  after TTT took a report for the one before, and a heartbeat renews the lease every minute while a
+  chunk is in flight. A refusal, a chunk report that fails three times, or ten minutes without TTT
+  confirming the claim stops the upload (the session is kept, to resume later). A check that
+  failed (the claim may still be ours) means try later, not fail.
+- **Fence and takeovers (2026-12-06):** every request on an upload session (each chunk, the
+  status query, a resend) waits for TTT to take a report from the claim, and the stop is checked
+  again after the report; the transport never re-sends beneath the fence (token refreshed first, a
+  401 is unknown, httplib2's reconnect retry and redirects off). Chunk size is fixed per session; a live 308 is waited out or, claiming the whole
+  file, probed later. Each render request has its own tag; a request keeps the sources it was
+  first cut from, and a resume cut from other sources asks the earlier cut's session and searches
+  its tag first. Receipts never drop an upload TTT didn't take. Upload reports carry the channel:
+  TTT records each claim's channel, a takeover searches patiently, and a takeover on another
+  channel tells the reel's owner (nothing is deleted). Quota at any step waits for the reset; a
+  search fits in a fifth of the daily quota. The remaining duplicate windows are listed in
+  DECISIONS ("What can still upload a reel twice").
+- **Work is listed at least every 15 minutes while reels are handled**: a render that stopped on
+  another computer is lapsed only when someone reads its reel.
+- **A reel whose result never got through** (its complete and fail reports both failed) is listed
+  again every minute until it is settled or no longer listed.
+- **Cuts go to `highlights/<reel id>/`** and are pruned at startup 30 days after the result is
+  recorded (`[STORAGE] highlight_cut_retention_days`); only reel-id folders inside `highlights/`
+  are touched, and a receipt that can't be read or holds an unrecorded upload is kept; one
+  recording an earlier render's upload (`superseded`) keeps its receipt and its cut. Nothing
+  is pruned through a symlink or junction; corrupt receipts set aside and settled superseded
+  entries are bounded (never one that may record an upload); rejected ids aren't.
+- Tests: `tests/test_highlight_reel_processor.py`, `tests/test_youtube_upload_session.py` (the
+  real insert request over a scripted transport; YouTube simulated),
+  `tests/test_highlight_reel_real_media.py` (real cut and concatenation on generated video),
+  `tests/test_ttt_poller.py`, `tests/integrations/work/test_ttt_work_source.py`, and
+  `tests/integration/ttt/test_ttt_highlight_reel_resume.py` against the real Team Tech Tools
+  handler on a local stack.
 
 ## 2026-12-05 — ball_detect converts only the frames it reads, and decodes ahead when inference runs on a GPU
 
@@ -88,11 +262,11 @@ Product follow-up from EXP-DEV-5 (experiment branch `experiment/clean-ball-label
 
 ## 2026-12-05 — Team Tech Tools restart requests finish, on the install that holds the footage
 
-Free launch audit finding 5. A camera manager's **Restart from here** stayed "claimed" for good:
+A camera manager's **Restart from here** stayed "claimed" for good:
 the restart was applied, then reported `completed` straight from `claimed`, which TTT refuses
 (claimed -> running -> completed), so the request never settled and blocked any later restart. A
 second install of the same team also claimed the owner's request, found no folder and failed it.
-Branch `fix/restart-request-lifecycle`, with the matching TTT change (T3.111):
+Team Tech Tools now runs a restart request through claimed, running and completed. On this side:
 - **The folder is looked up before claiming.** An install without the recording leaves the
   request alone. Claims and reports carry this install's id; TTT gives a request only to the
   install that downloaded the recording. A recording with no install on record goes to the first
@@ -828,7 +1002,7 @@ bullet, and the 2026-11-28 section above is the current state.*
   (task #20) → W3 loss discipline (miss-cost sweep + never-pan-on-coast policy) → W4 far-play
   framing (consumes task #19 ray-geometry) → W5 operator-imitation parameter fit. Parallel GPU
   lane: task #21 Dahua-refresh (may TRAIN, may NOT promote before the W1 table lands on the
-  current champion — no-straddle rule). Plan: `~/.claude/plans/kickoff-the-virtual-glowing-pancake.md`.
+  current champion — no-straddle rule).
 - **git:** `feat/geometry-conditioned-detector` MERGED to main (`75cb434`) under the hard gate:
   referee hashes `4a0d63e (now 3b6dee6)` (compose_verdict rule-set) + `ac1f42c (now c7c327e)` (statistical referee v3) both
   reachable from main and still cited in DECISIONS; CURRENT STATE and CLAUDE.md rule 8 intact;
@@ -1352,8 +1526,7 @@ can't follow. Second hard-neg round (hn2) ran overnight. Detector artifact now =
 ## Game-phase detection — untrimmed-KO opt-in localize + PRODUCTION-SAFE (2026-06-30, latest)
 
 Committed on `feat/phase-detection-game-start`: `3638bab` (detector) + `6888858` (S1 guard docs);
-NOT pushed. See EXPERIMENTS.md **EXP-PHASE-14** and `~/.claude/plans/untrimmed-ko-handoff.md` (final
-state) for the full write-up.
+NOT pushed. See EXPERIMENTS.md **EXP-PHASE-14** for the full write-up.
 
 **Trimmed reolink 54/63 (86%) — up from 53/63 (EXP-PHASE-15, 2026-07-01):** halftime anchor is now
 Mark's "whistle just before the field-empty; else the decline onset", with **central** dip selection
@@ -1385,8 +1558,7 @@ The 5 combined misses are genuinely signal-limited; 3 correctly untrusted (→NT
 **DECISION (Mark) — RESOLVED 2026-07-02:** flip the game-start default TO phase-detection. Shipped on `main`
 (`game_start_method = phase_detection`, commit `55bf501`): Reolink-first, Dahua→NTFY fallback, `ko_trustworthy`
 gate, 60s trim backup. Accepted the 64% display accuracy + human-verify (safety bar met; the gap is display-quality,
-caught by the S3 verify loop, not trim-safety). See cross-repo plan `~/.claude/plans/idempotent-sniffing-blanket.md`
-§10 (decision) + §14 (verification, 131 tests green). Post-trim display continues to use phases regardless.
+caught by the S3 verify loop, not trim-safety). Verification: 131 tests green. Post-trim display continues to use phases regardless.
 
 ## Game-phase detection — kickoff signature + GT review (2026-06-30, earlier)
 
@@ -2076,7 +2248,7 @@ and registered:
   `mblakley/soccer-cam`, encrypted asset `field_outline-2.0.0.enc`
   (sha256 `058b287a8cf1786e87d7a3be3902ff0981f67049909ebf786f1d1d7fb10b167f`).
 - Registered in TTT as seed data (`core.model_versions`, channel=stable, tier=free,
-  master_key_id=mk_2026_06) — TTT PR #48 → `development` → applies to preview Supabase.
+  master_key_id=mk_2026_06), applied to TTT's preview Supabase.
 - **This is the field filter v3 must always use — never the full-frame fallback.** Source:
   `video_grouper/inference/field_detector.py`.
 
