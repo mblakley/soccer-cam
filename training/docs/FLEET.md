@@ -34,19 +34,19 @@ machines on first contact — this doc describes roles and patterns, not live st
   physical signal, never a presence beacon alone (a dead beacon once read "idle" and
   a training crashed the box mid-Fortnite). Stale beacon fails safe to "present."
   Jobs resume from best.pt across pauses.
-- **General jobs on F-OP (2026-12-07):** a laptop-queue-shaped job (`{"desc","cmd"}`) runs on
-  F-OP through `fop/guardjob_run.ps1`, dispatched by the guard: its log streams to
-  `D:\opstage\gpuq\logs\<name>.log`, it runs only inside the box's run window (a box-local `window.json`, not in this
-  repository), and a job marked
-  `resumable` (one that continues where it stopped when re-run with the same command, like
-  `propose`) is stopped at the window's close or by a game and continues in the next window; other jobs
-  need `est_min` and must fit. The guard kills the job's whole process tree on a game, and the
-  wrapper stops its job if the guard stops polling. F-OP's environment mirrors the laptop's:
-  `D:\opstage\gpuq\venv` (the laptop venv's pins, Python 3.13.12), code exports by commit under
-  `D:\opstage\gpuq\code\<sha8>` (same `git archive` bytes), inputs under `D:\opstage\gpuq\inputs`.
-  So `sc_worker/b008c_4070.ps1 -Root D:\opstage\gpuq -NoPowerMode` runs the same `propose`
-  command there. Deploy with `fop/deploy_fop.ps1` (sha-checked; checks the guard polls after
-  the restart).
+- **One runner on every GPU worker (2026-12-07):** the laptop, the server and the gaming PC all run
+  `sc_worker/queue_runner.ps1`, set up by a box-local `<root>\runner\worker.json` (queue and log dirs,
+  memory floor, and optionally a run window and the game guard; never in this repository) and
+  deployed only with `deploy_worker.ps1 -Mode GateQueue -Machine <host> -Root <root>`. One job format
+  everywhere: `{"desc","cmd"}` plus optional `code_sha` (refused unless `<root>\code\<sha8>\REVISION`
+  holds it), `resumable`, `est_min`, `not_before`. Jobs run one at a time in ordinal name order; the log
+  streams to `<logs>\<job>.log`; exit 0 = done, anything else = failed (never retried by the runner).
+  On the gaming PC the guard (`game_detect.ps1`, the former standalone guard's detection) stops the job's
+  whole process tree when a game takes the GPU and requeues it with a cooldown; at the window's close a
+  resumable job is paused until the next opening. A new runner takes over at the next gap
+  (`deploy_worker.ps1 -WhenIdle`: `handover.ps1` holds new jobs, waits for the running one to end,
+  switches). The gaming PC's environment mirrors the laptop's (same venv pins, same `git archive`
+  code bytes), so `sc_worker/b008c_4070.ps1 -Root <root> -NoPowerMode` runs the same `propose` command.
 - **Checkpoint waiter (per-arm overlap):** don't serialize train-all-then-eval-all.
   The waiter installs each checkpoint as it lands and immediately starts that arm's
   evals on the 1060 while the next arm trains on the 4070. This alone cut a verdict

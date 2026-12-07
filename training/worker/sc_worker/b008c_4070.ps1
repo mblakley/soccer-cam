@@ -6,7 +6,7 @@
 # Every guard fails the job: nothing runs on an input or a mode the spec doesn't name.
 # -Only limits the run to the named games (plan C', 2026-12-06: the 4070 makes the BU15 fold only);
 # -Share is where the outputs are pushed for import.
-# The guarded overflow worker runs the same script (2026-12-07) under fop/guardjob_run.ps1 with -Root D:\opstage\gpuq
+# The guarded overflow worker runs the same script (2026-12-07) as a queue_runner.ps1 job with -Root D:\opstage\gpuq
 # (its own venv with the laptop venv's pins, the same code export and checkpoint, staged games) and
 # -NoPowerMode (a desktop has no laptop power mode). The propose command is identical.
 param(
