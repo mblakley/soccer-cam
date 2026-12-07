@@ -5,7 +5,10 @@
 # -Tag names the results folder (here and on the share). -ExpectMode is the Lenovo GameZone
 # smart-fan mode the run declares (FLEET.md section 8.4): it is read at the start and the
 # end, both reads go in status.log, and the run fails if either differs.
-param([string]$Code = 'C:\sc-worker\code\8db85f72', [string]$Tag = 'm4070', [int]$ExpectMode = 0)
+# -Game is the game folder under C:\sc-worker\games for the propose step; -ProposeOnly skips
+# the B.onnx calibration runs.
+param([string]$Code = 'C:\sc-worker\code\8db85f72', [string]$Tag = 'm4070', [int]$ExpectMode = 0,
+      [string]$Game = '2026.05.30 - vs Fairport (away)', [switch]$ProposeOnly)
 $ErrorActionPreference = 'Continue'
 $py = 'C:\sc-worker\venv\Scripts\python.exe'
 $in = 'C:\sc-worker\inputs'
@@ -72,7 +75,8 @@ if ((Py 'smoke' @('C:\sc-worker\scratch\smoke.py')) -ne 0) { Fail 'smoke' }
 Get-Content (Join-Path $out 'smoke.log') | Select-Object -Last 1 | Set-Content (Join-Path $out 'smoke.json')
 
 # 2. B's ONNX detection on the calibration clip, as 090 on F-OP
-foreach ($r in @(@('A_tf32_on', @()), @('B_tf32_off', @('--cuda-option', 'use_tf32=0')))) {
+$calib = if ($ProposeOnly) { @() } else { @(@('A_tf32_on', @()), @('B_tf32_off', @('--cuda-option', 'use_tf32=0'))) }
+foreach ($r in $calib) {
   $a = @($bench, 'detect', '--video', "$in\calib\calib_seg03_first120s.mp4", '--model', "$in\B.onnx",
          '--game-json', "$in\calib\game.json", '--stride', '4', '--out', "$out\$($r[0]).report.json",
          '--cands-out', "$out\$($r[0]).cands.json", '--label', "4070 laptop $($r[0])") + $r[1]
@@ -82,10 +86,10 @@ foreach ($r in @(@('A_tf32_on', @()), @('B_tf32_off', @('--cuda-option', 'use_tf
 # 3. 008c's propose settings (b_arm.DETECT_ARGS) on 400 frames of Fairport 05.30, under the load sampler
 $props = 'C:\sc-worker\scratch\fair_props.jsonl'
 Remove-Item "$props*" -ErrorAction SilentlyContinue
-$a = @($bench, 'profile', '--out', "$out\propose.profile.json", '--label', '4070 laptop propose 008c settings', '--',
+$a = @($bench, 'profile', '--out', "$out\propose.profile.json", '--label', "4070 laptop propose 008c settings: $Game", '--',
        $py, '-m', 'training.cli.clean_label_proposals', 'propose', '--labeler', 'rfdetr', '--variant', 'Small',
        '--weights', "$in\checkpoint_best_ema.pth", '--expect-weights-sha', $want["$in\checkpoint_best_ema.pth"],
-       '--no-hwaccel', '--no-tf32', '--game-dir', 'C:\sc-worker\games\2026.05.30 - vs Fairport (away)',
+       '--no-hwaccel', '--no-tf32', '--game-dir', "C:\sc-worker\games\$Game",
        '--frames', 'active', '--ko-guard-s', '0', '--grid-anchor', 'clip', '--stride', '4',
        '--floor', '0.05', '--tile', '560', '--overlap', '64', '--batch', '8', '--top-k', '20',
        '--max-frames', '400', '--out', $props)
