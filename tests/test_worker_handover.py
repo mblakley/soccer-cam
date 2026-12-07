@@ -46,6 +46,7 @@ def stop_process(process):
     (
         "same-name",
         "legacy",
+        "surviving-child",
         "not-ready",
         "late-job",
         "legacy-pending",
@@ -71,9 +72,15 @@ def test_handover_transaction(tmp_path, scenario):
         text=True,
         timeout=35,
     )
-    log = (tmp_path / "runner" / "handover.log").read_text(encoding="utf-8-sig")
-    assert result.returncode == 0, result.stderr + log
-    assert f"PASS {scenario}" in result.stdout
+    log_path = tmp_path / "runner" / "handover.log"
+    diagnostics = (
+        f"exit {result.returncode}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    )
+    assert log_path.is_file(), f"Missing handover log\n{diagnostics}"
+    assert result.returncode == 0, diagnostics + log_path.read_text(
+        encoding="utf-8-sig"
+    )
+    assert f"PASS {scenario}" in result.stdout, diagnostics
 
 
 @pytest.mark.parametrize(
@@ -105,6 +112,72 @@ def test_runner_refuses_missing_or_invalid_config(tmp_path, config_text):
     )
     assert result.returncode == 2, result.stderr
     assert "REFUSES to start" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "window",
+    [
+        False,
+        None,
+        [],
+        "",
+        {},
+        {"days": "Monday", "open": "07:00", "close": "14:30"},
+        {"days": [], "open": "07:00", "close": "14:30"},
+        {"days": ["Monday"], "open": "21:00", "close": "07:00"},
+    ],
+)
+def test_runner_refuses_malformed_window(tmp_path, window):
+    queue = tmp_path / "queue"
+    config = tmp_path / "worker.json"
+    write_json(config, worker_config(tmp_path, window=window))
+    process = launch_runner(WORKER / "queue_runner.ps1", config)
+    try:
+        assert process.wait(timeout=8) == 2
+        assert not (queue / "runner.ready").exists()
+        assert "window for test_worker is invalid" in (queue / "runner.log").read_text()
+    finally:
+        stop_process(process)
+
+
+def worker_config(tmp_path, **options):
+    return {
+        "queues": [
+            {
+                "name": "test_worker",
+                "queue": str(tmp_path / "queue"),
+                "logs": str(tmp_path / "logs"),
+                "min_free_gb": 0,
+                **options,
+            }
+        ]
+    }
+
+
+def test_paused_runner_refuses_readiness_without_initial_guard_poll(tmp_path):
+    for name in ("queue_runner.ps1", "process_tree.ps1"):
+        shutil.copyfile(WORKER / name, tmp_path / name)
+    (tmp_path / "game_detect.ps1").write_text(
+        "function Get-ActiveGame { throw 'fixture GPU poll failure' }", encoding="ascii"
+    )
+    queue = tmp_path / "queue"
+    queue.mkdir()
+    (queue / "handover.pause").touch()
+    config = tmp_path / "worker.json"
+    write_json(
+        config,
+        worker_config(
+            tmp_path, guard={"beacon_file": "unused", "beacon_task": "unused"}
+        ),
+    )
+    process = launch_runner(tmp_path / "queue_runner.ps1", config)
+    try:
+        assert process.wait(timeout=8) == 2
+        assert not (queue / "runner.ready").exists()
+        assert not (queue / "runner.status").exists()
+        assert "initial guard poll failed" in (queue / "runner.log").read_text()
+    finally:
+        stop_process(process)
 
 
 def test_runner_enforces_job_fields_and_one_process_per_queue(tmp_path):

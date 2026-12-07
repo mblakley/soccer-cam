@@ -27,7 +27,8 @@
 # min_free_gb for 15 s (0 = off; a test-stack queue stops its own stack instead).
 # Window (optional): no job starts outside it; at the close a running job is stopped; a resumable
 # one goes back to pending until the next opening, any other one is failed ("killed at window end").
-# Windows must end on the same day. A non-resumable job starts only if est_min x 1.3 fits.
+# Omit the window property for an unrestricted queue. Configured windows must end on the same
+# day. A non-resumable job starts only if est_min x 1.3 fits.
 # Guard (optional; a gaming PC): game_detect.ps1 is polled every 20 s. A game stops the running job
 # (whole process tree) and puts it back in pending with a cooldown of 15 min x times preempted (max
 # 60); after 6 preemptions it goes to failed. No job starts until no game has been seen for 5 min.
@@ -83,17 +84,24 @@ if (-not $ownsQueue) { [Console]::Error.WriteLine("queue already has a runner: $
 
 # --- optional run window -------------------------------------------------------------------------
 $W = $null
-if ($entry -and $entry.window) {
+if ($entry.PSObject.Properties['window']) {
   try {
-    if ($entry.window.open -notmatch '^([01][0-9]|2[0-3]):[0-5][0-9]$' -or
-        $entry.window.close -notmatch '^([01][0-9]|2[0-3]):[0-5][0-9]$') { throw 'expected HH:mm' }
-    $W = @{ days = @($entry.window.days | ForEach-Object {
-              if ($_ -notin [Enum]::GetNames([DayOfWeek])) { throw "invalid day $_" }
-              [DayOfWeek]"$_"
-            })
-            open = [TimeSpan]::Parse("$($entry.window.open)"); close = [TimeSpan]::Parse("$($entry.window.close)") }
+    $window = $entry.window
+    if ($window -isnot [pscustomobject] -or $window.days -isnot [array]) { throw 'expected a window object with a days array' }
+    if ($window.open -isnot [string] -or $window.open -notmatch '^([01][0-9]|2[0-3]):[0-5][0-9]$' -or
+        $window.close -isnot [string] -or $window.close -notmatch '^([01][0-9]|2[0-3]):[0-5][0-9]$') { throw 'expected HH:mm' }
+    $days = @(foreach ($day in $window.days) {
+      if ($day -isnot [string] -or $day -notin [Enum]::GetNames([DayOfWeek])) { throw "invalid day $day" }
+      [DayOfWeek]$day
+    })
+    $W = @{ days = $days; open = [TimeSpan]::Parse($window.open); close = [TimeSpan]::Parse($window.close) }
     if (-not $W.days.Count -or $W.close -le $W.open) { throw 'empty or overnight window' }
-  } catch { Note "runner REFUSES to start: worker.json window for $Name is invalid ($_)"; exit 2 }
+  } catch {
+    $message = "runner REFUSES to start: worker.json window for $Name is invalid ($_)"
+    Note $message
+    [Console]::Error.WriteLine($message)
+    exit 2
+  }
 }
 function In-Window([datetime]$t) {
   if (-not $W) { return $true }
@@ -174,6 +182,15 @@ foreach ($stale in Get-ChildItem (Join-Path $q 'running') -Filter *.json) {
     Note "interrupted: $($stale.Name) (was running when the runner stopped)"
     Finish $stale 'failed' @{ job = $stale.Name; result = 'interrupted'; noted = (Get-Date).ToString('o') }
   }
+}
+# The paused startup heartbeat authorizes handover. Confirm guard access before advertising
+# readiness, even outside an allowed window or while handover.pause prevents dispatch.
+try { $null = Poll-Guard -Fresh }
+catch {
+  $message = "runner REFUSES to start: initial guard poll failed ($_)"
+  Note $message
+  [Console]::Error.WriteLine($message)
+  exit 2
 }
 Note "runner START pid $PID ($Name; queue $q; guard $([bool]$G))"
 $runnerProcess = (Get-WorkerProcesses) | Where-Object ProcessId -eq $PID | Select-Object -First 1

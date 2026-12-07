@@ -2,7 +2,7 @@
 param(
   [Parameter(Mandatory)] [string]$Root,
   [Parameter(Mandatory)] [string]$WorkerSource,
-  [ValidateSet('same-name', 'legacy', 'not-ready', 'late-job', 'legacy-pending', 'unreadable', 'dry-run')]
+  [ValidateSet('same-name', 'legacy', 'surviving-child', 'not-ready', 'late-job', 'legacy-pending', 'unreadable', 'dry-run')]
   [string]$Scenario
 )
 $ErrorActionPreference = 'Stop'
@@ -24,7 +24,7 @@ $origHash = (Get-FileHash $job).Hash
 $legacyJob = Join-Path $pending '002_legacy.ps1'
 if ($Scenario -eq 'legacy-pending') { [IO.File]::WriteAllText($legacyJob, "exit 0`r`n", [Text.Encoding]::ASCII); $legacyHash=(Get-FileHash $legacyJob).Hash }
 
-$legacy = $Scenario -in 'legacy', 'legacy-pending'
+$legacy = $Scenario -in 'legacy', 'legacy-pending', 'surviving-child'
 $newName = 'sc_test_runner'
 $oldName = if ($legacy) { 'legacy_test' } else { $newName }
 $oldCommand = if ($legacy) { 'uv run python C:\test\legacy_queue.py' } else { "powershell.exe -File `"$oldRunnerFile`"" }
@@ -48,9 +48,14 @@ function Get-CimInstance { @($global:workerHandover_processes.Values) }
 function Get-Process([int]$Id) { $global:workerHandover_processes[$Id] }
 function taskkill.exe {
   $processId = [int]$args[-1]
+  if ($Scenario -eq 'surviving-child' -and $processId -eq $childPid) { return }
   $null = $global:workerHandover_processes.Remove($processId)
 }
-function Stop-Process($InputObject) { $null = $global:workerHandover_processes.Remove([int]$InputObject.ProcessId) }
+function Stop-Process($InputObject) {
+  $processId = [int]$InputObject.ProcessId
+  if ($Scenario -eq 'surviving-child' -and $processId -eq $childPid) { return }
+  $null = $global:workerHandover_processes.Remove($processId)
+}
 function Start-Sleep { }
 function Get-ScheduledTask([string]$TaskName) { $global:workerHandover_tasks[$TaskName] }
 function Export-ScheduledTask([string]$TaskName) { '<Task />' }
@@ -94,6 +99,19 @@ $killMatch = if ($legacy) { 'legacy_queue\.py' } else { '' }
 & (Join-Path $WorkerSource 'handover.ps1') -RunnerDir $runner -StageDir $stage -OldTasks @($oldName) -NewTasks @($newName) `
   -BusyDir @($busyDir) -HoldDir @($pending) -NewQueues @($queue) -KillMatch $killMatch -RequireIdle -DryRun:($Scenario -eq 'dry-run')
 $handoverResult = $LASTEXITCODE
+if ($Scenario -eq 'surviving-child') {
+  $heldJob = @(Get-ChildItem -LiteralPath (Join-Path $queue 'handover_hold') -Recurse -Filter '001_test.json')
+  if ($handoverResult -eq 0 -or $global:workerHandover_starts -ne 0 -or
+      $global:workerHandover_tasks[$oldName].State -ne 'Disabled' -or
+      $global:workerHandover_processes.ContainsKey($oldPid) -or
+      -not $global:workerHandover_processes.ContainsKey($childPid) -or
+      (Test-Path -LiteralPath $job) -or $heldJob.Count -ne 1 -or (Get-FileHash $heldJob[0].FullName).Hash -ne $origHash -or
+      -not (Test-Path -LiteralPath (Join-Path $queue 'handover.pause'))) {
+    throw 'rollback exposed held work or started another dispatcher while an old child survived'
+  }
+  Write-Output "PASS $Scenario"
+  exit 0
+}
 if (-not (Test-Path -LiteralPath $job) -or (Get-FileHash $job).Hash -ne $origHash) { throw 'job did not return byte-for-byte' }
 if (Test-Path -LiteralPath (Join-Path $queue 'handover.pause')) { throw 'queue left paused' }
 switch ($Scenario) {

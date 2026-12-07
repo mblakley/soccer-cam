@@ -145,6 +145,8 @@ $installed = @{}
 $pause = @()
 $newStarted = @()
 $oldChanged = $false
+$oldStopAttempted = $false
+$oldOwned = @()
 $confirmed = $false
 $newPending = @($NewQueues | ForEach-Object { Join-Path $_ 'pending' })
 $lock = $null
@@ -207,6 +209,8 @@ try {
   $roots = @(Runner-Processes $processes | Sort-Object -Property pid -Unique)
   $runningCount = @($oldStates.Values | Where-Object { $_ -eq 'Running' }).Count
   if ($roots.Count -lt $runningCount) { throw 'inspectable process identity required for every running old task' }
+  $oldOwned = @(Get-WorkerTree $processes $roots)
+  $oldStopAttempted = $true
   Stop-Runners $OldTasks $roots
   Write-HandoverLog 'old runner processes stopped'
   if ($busy = Busy (Get-WorkerProcesses)) { throw "queue became busy before install: $busy" }
@@ -284,6 +288,16 @@ try {
       }
       if ($oldChanged) {
         foreach ($name in $actionsChanged) { Set-ScheduledTask -TaskName $name -Action $oldActions[$name] | Out-Null }
+        if ($oldStopAttempted) {
+          # A stopped scheduler task can leave its child dispatcher alive. Restore jobs and
+          # re-enable tasks only after checking the previously owned tree as well as its roots.
+          $processes = Get-WorkerProcesses
+          $survivors = @(Get-WorkerTree $processes $oldOwned | Where-Object { Find-ProcessIdentity $processes $_ })
+          if ($survivors.Count -or @(Runner-Processes $processes).Count) {
+            foreach ($name in $OldTasks) { Disable-ScheduledTask -TaskName $name | Out-Null }
+            throw 'old dispatcher process tree still alive; keeping tasks disabled and jobs held'
+          }
+        }
         foreach ($name in $oldStates.Keys) {
           if ($oldStates[$name] -eq 'Disabled') { continue }
           Enable-ScheduledTask -TaskName $name | Out-Null
