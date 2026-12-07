@@ -1156,6 +1156,11 @@ estimates, replaced by each run's log.
    (Should-fixes)
 9. **The named fan utility** is replaced by "Performance power mode". (Nit 2)
 
+**Independent review (2026-12-07 ~00:45): GO at 41715187** (round 3; rounds 1 and 2 were NO-GO,
+every finding closed). The output is `_handoff/reviews/codex-exp82/out3.utf8.txt`. The one nit,
+that check 2's "would wrongly have adopted" overstated it, was fixed afterwards in wording only.
+J1 still waits for EXP-BALL-81's own GO; J2 onward may be queued.
+
 **Result:** pending.
 
 ---
@@ -2087,7 +2092,9 @@ Step 2's top-up estimate above has two errors:
     - each non-divergent cell: m = 100, b − c = 0.
   - Estimate = (N·(−16/200) + (N/2)·(42/150)) / 3N = 0.06N / 3N = **+2.0 points**. This is
     below the +3 adopt bar.
-  - The pooled-stratum form gave +3.7 (0.5 × 26/350), which would wrongly have adopted.
+  - The pooled-stratum form gave +3.7 (0.5 × 26/350). That clears the +3 gain bar, although the
+    sign test can still stop an adoption (for example, 188 wins against 162 losses fit these net
+    counts at one-sided p ≈ 0.09).
 
 *Why (the review's measurement, read-only, on the only dense chain the fit games have today: the
 current detector + v7).*
