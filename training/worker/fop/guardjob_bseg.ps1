@@ -11,7 +11,8 @@
 # only when its sidecar matches this job exactly (Test-Sidecar). A real segment needs
 # training_record (sha256) and push_dir in the job; it is DONE only after its detections and
 # sidecar are pushed to push_dir\<name>\ with their sha256 checked.
-# Exit: 0 done or skipped, 2 refused, 3 failed, 4 killed at the window end, 5 push failed.
+# Exit: 0 done or skipped, 2 refused (incl. a push target holding another job's result), 3 failed,
+# 4 killed at the window end, 5 push failed.
 param(
   [Parameter(Mandatory)] [string] $JobFile   # JSON with the bseg_run.py arguments
 )
@@ -30,6 +31,25 @@ function St($m) { "$([DateTime]::Now.ToString('yyyy-MM-dd HH:mm:ss')) $m" | Add-
 if ($job.mode -eq 'real') {
   if (-not $job.push_dir) { St "REFUSED real segment without push_dir"; exit 2 }
   if ("$($job.training_record)" -notmatch '^[0-9a-f]{64}$') { St "REFUSED real segment without a training_record sha256"; exit 2 }
+}
+
+# A result already at push_dir\<name> may be replaced only when it is this job's own (the same
+# segment, ONNX and training record): another model's verified result is never deleted.
+# A destination with detections but no sidecar is a push that failed part-way (the sidecar
+# goes first), so it holds no verified result. Returns $null when the push may go ahead.
+function Test-PushTarget {
+  $old = Join-Path (Join-Path $job.push_dir $name) 'sidecar.json'
+  if (-not (Test-Path $old)) { return $null }
+  try { $o = Get-Content $old -Raw -ErrorAction Stop | ConvertFrom-Json } catch { return "$old does not parse" }
+  $mine = ("$($o.segment)" -eq "$($job.segment)") -and
+    ("$($o.detector.onnx_sha256)" -eq "$($job.onnx_sha256)".ToLower()) -and
+    ("$($o.detector.training_record_sha256)" -eq "$($job.training_record)")
+  if (-not $mine) { return "$old is another job's result (segment $($o.segment), onnx $($o.detector.onnx_sha256))" }
+  return $null
+}
+if ($job.mode -eq 'real') {
+  $why = Test-PushTarget
+  if ($why) { St "REFUSED push target: $why"; exit 2 }
 }
 
 # A sidecar counts only when it is complete and describes THIS job (inputs, detector, grid, mode,
@@ -71,8 +91,10 @@ function Push-Result([string]$dir) {
     $dst = Join-Path $job.push_dir $name
     New-Item -ItemType Directory -Force $dst -ErrorAction Stop | Out-Null
     $sc = Get-Content (Join-Path $dir 'sidecar.json') -Raw | ConvertFrom-Json
-    # an earlier result under this name (a re-run, or another model) goes first, sidecar
-    # before detections, so a push that fails part-way never leaves an old complete pair
+    # this job's earlier result goes first, sidecar before detections, so a push that fails
+    # part-way never leaves an old complete pair; another job's result is never touched
+    $why = Test-PushTarget
+    if ($why) { St "PUSH REFUSED: $why"; return $false }
     foreach ($f in 'sidecar.json', "$($sc.detections.file)") {
       $d = Join-Path $dst $f
       if (Test-Path $d) { Remove-Item $d -Force -ErrorAction Stop; St "removed the earlier $f at $dst" }
