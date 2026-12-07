@@ -51,6 +51,13 @@ def run_tile(
         manifest.close()
 
 
+def pack_name(segment: str, rotation: int | None) -> str:
+    """Pack file name for a segment. The rotation is part of the name (and so of the pack path the
+    manifest records): a re-tile under another rotation writes a NEW file, so a pack cached
+    from an earlier tiling is never read with the new manifest's offsets."""
+    return f"{segment}.r{int(rotation or 0) % 360}.pack"
+
+
 def _tile_segments(manifest, io, cfg, game_id: str, payload: dict) -> dict:
     """Inner tiling logic — separated so manifest.close() is guaranteed."""
     from training.data_prep.game_manifest import GameManifest
@@ -140,7 +147,7 @@ def _tile_segments(manifest, io, cfg, game_id: str, payload: dict) -> dict:
             logger.info("  Tiling segment: %s", segment)
 
         t0 = time.time()
-        pack_path = io.local_packs / f"{segment}.pack"
+        pack_path = io.local_packs / pack_name(segment, video_rotation)
         stats = _tile_segment_to_pack(
             video_path=video_path,
             segment=segment,

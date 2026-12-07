@@ -413,3 +413,86 @@ def test_extract_frames_lets_a_rotation_conflict_propagate(tmp_path, monkeypatch
     )  # fmt: skip
     with pytest.raises(RotatedVideoError):  # tag says 180, game.json says upright
         extract_frames(seg, tmp_path / "out", frame_interval=1, video_rotation=0)
+
+
+class _Meta:
+    def __init__(self, recorded):
+        self.recorded = recorded
+
+    def get_metadata(self, key):
+        assert key == "tile_rotation"
+        return self.recorded
+
+
+@pytest.mark.parametrize(
+    "recorded,game_json,ok",
+    [
+        (None, None, False),  # unreachable game.json, nothing recorded: refuse
+        (None, {"video_rotation": 180}, False),
+        (None, {"other": 1}, False),  # readable but rotation not confirmed 0
+        (None, {"video_rotation": 0}, True),
+        ("180", None, True),  # recorded rotation trusted when game.json is unreachable
+        ("180", {"video_rotation": -180}, True),
+        ("0", {"video_rotation": -180}, False),
+    ],
+)
+def test_training_tile_rotation_rule(tmp_path, monkeypatch, recorded, game_json, ok):
+    import training.tasks.io as io_mod
+    from training.tasks.train import _check_tiles_rotation
+
+    vdir = None
+    if game_json is not None:
+        vdir = tmp_path / "vid"
+        vdir.mkdir()
+        (vdir / "game.json").write_text(json.dumps(game_json))
+    monkeypatch.setattr(
+        io_mod,
+        "TaskIO",
+        lambda *a, **k: SimpleNamespace(video_path=lambda: vdir),
+    )
+    if ok:
+        _check_tiles_rotation(_Meta(recorded), "g", tmp_path, "")
+    else:
+        with pytest.raises(RotatedVideoError):
+            _check_tiles_rotation(_Meta(recorded), "g", tmp_path, "")
+
+
+def test_retile_never_reads_an_old_cached_pack(tmp_path, monkeypatch):
+    import training.tasks.io as io_mod
+    from training.data_prep.game_manifest import GameManifest
+    from training.tasks.tile import pack_name
+    from training.tasks.train import _build_split
+
+    assert pack_name("seg", 180) != pack_name("seg", None)  # new name per rotation
+    server = tmp_path / "server"
+    game = server / "g"
+    (game / "tile_packs").mkdir(parents=True)
+    new = pack_name("seg", 180)
+    (game / "tile_packs" / new).write_bytes(b"NEWJPEG")
+    with GameManifest(game) as m:
+        m.conn.execute("INSERT INTO segments (segment) VALUES ('seg')")
+        m.insert_tiles([("seg", 0, 0, 0)])
+        m.update_pack_info("seg", 0, 0, 0, str(game / "tile_packs" / new), 0, 7)
+        m.upsert_label("seg_frame_000000_r0_c0", 0, 0.5, 0.5, 0.1, 0.1)
+        m.set_metadata("tile_rotation", "180")
+        m.conn.commit()
+    work = tmp_path / "work"
+    stale = work / "g" / "tile_packs" / "seg.pack"  # cached by a pre-retile job
+    stale.parent.mkdir(parents=True)
+    stale.write_bytes(b"OLDJPEG")
+    vdir = tmp_path / "vid"
+    vdir.mkdir()
+    (vdir / "game.json").write_text(json.dumps({"video_rotation": -180}))
+    monkeypatch.setattr(
+        io_mod, "TaskIO", lambda *a, **k: SimpleNamespace(video_path=lambda: vdir)
+    )
+    images, labels = tmp_path / "images", tmp_path / "labels"
+    n = _build_split(
+        game_ids=["g"],
+        server_games_dir=server,
+        images_dir=images,
+        labels_dir=labels,
+        local_work_dir=work,
+    )
+    assert n == 1
+    assert (images / "g" / "seg_frame_000000_r0_c0.jpg").read_bytes() == b"NEWJPEG"
