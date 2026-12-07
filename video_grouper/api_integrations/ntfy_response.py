@@ -7,6 +7,7 @@ controlled inputs to simulate user interaction during E2E testing.
 
 import asyncio
 import logging
+import os
 
 from video_grouper.api_integrations.mock_ntfy_communication import mock_ntfy_comm
 
@@ -91,9 +92,14 @@ class NtfyResponseService:
         # Register callback to receive messages from the mock communication system
         mock_ntfy_comm.register_response_callback(self._handle_new_message)
 
-        # Also subscribe to real NTFY topic to respond to real requests
-        logger.info(f"Subscribing to real NTFY topic: {self.topic}")
-        self._real_ntfy_task = asyncio.create_task(self._real_ntfy_forever())
+        # Also subscribe to the real NTFY topic to respond to real requests --
+        # except under the mock NTFY API (tests), where every message is
+        # in-process and an answer must never be posted to a public server.
+        if os.environ.get("USE_MOCK_NTFY", "false").lower() == "true":
+            logger.info("Mock NTFY: not subscribing to the real NTFY topic")
+        else:
+            logger.info(f"Subscribing to real NTFY topic: {self.topic}")
+            self._real_ntfy_task = asyncio.create_task(self._real_ntfy_forever())
 
         logger.info(f"Successfully subscribed to NTFY topic: {self.topic}")
 

@@ -11,8 +11,25 @@ The E2E test suite simulates the complete video processing workflow:
 3. **Video Combination**: Files combined into single MP4
 4. **Match Info Collection**: Mock TeamSnap/PlayMetrics return overlapping match data
 5. **Video Trimming**: Combined file trimmed based on match timing
-6. **Autocam Processing**: Mock automation processes the trimmed file
-7. **Completion**: Pipeline marked as complete
+6. **Processing**: the built-in (homegrown) pipeline runs on each trimmed game,
+   in the service (no AutoCam, no tray, nothing on screen)
+7. **Upload**: mock YouTube upload of each game
+
+### Processing: how far the run goes
+
+The ball detector is licensed. Set `E2E_BALL_MODEL_PATH` to a local plaintext
+`.onnx` (local test use only) and the run takes all seven built-in steps.
+Without it the run stops after `phase_detect` (stitch_correct, field_detect,
+phase_detect) and logs that it did. The field model is the public one, which
+field_detect downloads itself. `E2E_DEVICE` (for example `cpu`) overrides the
+inference device, `cuda:0` by default.
+
+Progress and success are read from each game's own `state.json` and
+`pipeline_state.json`: every planned step `complete` (or `skipped`) and the
+game at `pipeline_complete`. A failed step fails the run at once.
+
+The camera simulator serves the clips in `tests/e2e/test_clips/`. They are
+large and gitignored: without them the test skips.
 
 ## Quick Start
 
@@ -46,9 +63,12 @@ uv run python -m pytest tests/e2e/ -v -m e2e
 
 The test uses `e2e_test_config.ini` which:
 - Enables the camera simulator (`type = simulator`)
-- Configures mock services (TeamSnap, PlayMetrics, Autocam)
+- Configures mock services (TeamSnap, PlayMetrics, NTFY, YouTube)
+- Points NTFY at a local address nothing listens on: nothing is ever posted
+  to the public ntfy.sh
 - Sets test-friendly intervals and timeouts
-- Disables YouTube uploads for basic testing
+
+The runner works on a temp copy, so the checked-in file never changes.
 
 ## Test Components
 
@@ -57,12 +77,13 @@ The test uses `e2e_test_config.ini` which:
 - **Camera Simulator**: `video_grouper/cameras/simulator.py`
 - **Mock TeamSnap**: `video_grouper/api_integrations/mock_teamsnap.py`
 - **Mock PlayMetrics**: `video_grouper/api_integrations/mock_playmetrics.py`
-- **Mock Autocam**: `video_grouper/tray/mock_autocam_automation.py`
+- **Mock NTFY**: `video_grouper/api_integrations/mock_ntfy_api.py` (in-process)
 
 ### Test Runner
 
 - **Main Runner**: `test_runner.py` - Orchestrates the complete test
-- **Process Management**: Starts video_grouper and tray as subprocesses
+- **Process Management**: Starts video_grouper as a subprocess and stops only
+  the processes it started (`owned_processes.py`)
 - **Progress Monitoring**: Tracks pipeline completion through state files
 - **Cleanup**: Ensures proper process termination and file cleanup
 
@@ -75,7 +96,7 @@ Test data is stored in:
 ## Environment Variables
 
 The test automatically sets these environment variables:
-- `USE_MOCK_AUTOCAM=true`
+- `USE_MOCK_NTFY=true`
 - `USE_MOCK_TEAMSNAP=true`
 - `USE_MOCK_PLAYMETRICS=true`
 - `USE_MOCK_SERVICES=true`
@@ -87,7 +108,7 @@ The test runner provides real-time progress updates showing:
 - Files discovered and downloaded
 - Video combination status
 - Match info collection
-- Trimming and autocam completion
+- Trimming, each game's processing steps, and upload
 
 ## Troubleshooting
 

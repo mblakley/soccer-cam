@@ -36,6 +36,12 @@ except ImportError:
 
 if str(project_root) not in sys.path:
     sys.path.insert(0, str(project_root))
+from tests.e2e.e2e_pipeline import (  # noqa: E402
+    DEVICE_ENV,
+    games,
+    plan_from_env,
+    write_pipeline,
+)
 from tests.e2e.owned_processes import OwnedProcesses  # noqa: E402
 
 # Import mock NTFY service at module level (optional for tests)
@@ -53,7 +59,9 @@ def setup_e2e_environment(project_root: Path) -> None:
     # Set environment variables - simple and direct
     os.environ.update(
         {
-            "USE_MOCK_NTFY": "false",  # Use real NTFY API for sending requests
+            # Never the public ntfy.sh: the app's notifications and the
+            # auto-responder's answers stay in-process.
+            "USE_MOCK_NTFY": "true",
             "USE_MOCK_TEAMSNAP": "true",
             "USE_MOCK_PLAYMETRICS": "true",
             "USE_MOCK_SERVICES": "true",
@@ -62,7 +70,7 @@ def setup_e2e_environment(project_root: Path) -> None:
     )
 
     logger.info("E2E environment configured:")
-    logger.info("  - USE_MOCK_NTFY: false (using real NTFY API)")
+    logger.info("  - USE_MOCK_NTFY: true (in-process, never ntfy.sh)")
     logger.info("  - USE_MOCK_TEAMSNAP: true")
     logger.info("  - USE_MOCK_PLAYMETRICS: true")
     logger.info("  - USE_MOCK_SERVICES: true")
@@ -86,13 +94,16 @@ class E2ETestRunner:
         shutil.copy2(source, self.config_path)
         self.project_root = Path(__file__).parent.parent.parent
 
+        # The built-in pipeline; how far it goes depends on the ball model
+        self.pipeline_plan = plan_from_env()
+        write_pipeline(self.config_path, self.pipeline_plan, os.environ.get(DEVICE_ENV))
+
         # Load configuration
         self.config = load_config(self.config_path)
         setup_logging_from_config(self.config)
 
         # Process management
         self.video_grouper_process: subprocess.Popen | None = None
-        self.tray_process: subprocess.Popen | None = None
         self.processes_to_cleanup: list[subprocess.Popen] = []
 
         # The processes this run started (and theirs): teardown stops only these,
@@ -108,7 +119,6 @@ class E2ETestRunner:
         self.video_grouper_log_path = (
             self.test_logs_path / f"{self.config.logging.app_name}.log"
         )
-        self.tray_log_path = self.test_logs_path / "tray_app.log"
 
         # Pipeline progress tracking
         self.pipeline_stages = {
@@ -125,8 +135,8 @@ class E2ETestRunner:
             "timing_info_populated": False,  # Phase 2: Timing info from NTFY
             "trimming_started": False,
             "trimming_completed": False,
-            "autocam_started": False,
-            "autocam_completed": False,
+            "pipeline_started": False,
+            "pipeline_completed": False,
             "upload_started": False,
             "upload_completed": False,
         }
@@ -141,7 +151,7 @@ class E2ETestRunner:
             "groups_created": 0,
             "combines_completed": 0,
             "trims_completed": 0,
-            "autocams_completed": 0,
+            "pipelines_completed": 0,
             "uploads_completed": 0,
         }
         self.multi_group_patterns: dict[str, list[str]] = {
@@ -151,9 +161,6 @@ class E2ETestRunner:
             ],
             "trims_completed": [
                 "VIDEO: Successfully completed task: TrimTask",
-            ],
-            "autocams_completed": [
-                "AUTOCAM: Successfully completed task",
             ],
             "uploads_completed": [
                 "UPLOAD: Successfully completed task",
@@ -255,18 +262,10 @@ class E2ETestRunner:
                 "Trimmed video created",
                 "VIDEO: Successfully completed task: TrimTask",
             ],
-            "autocam_started": [
-                "Starting Once Autocam automation",
-                "Starting autocam task",
-                "Queuing autocam task",
-                "AUTOCAM: Processing task",
+            "pipeline_started": [
+                "PIPELINE: processing task",
             ],
-            "autocam_completed": [
-                "Automation script finished, closing application",
-                "Autocam completed",
-                "Autocam processing finished",
-                "AUTOCAM: Successfully completed task",
-            ],
+            # pipeline_completed is read from each game's own files
             "upload_started": [
                 "Starting upload task",
                 "Uploading to YouTube",
@@ -308,32 +307,8 @@ class E2ETestRunner:
                         f"Removing existing test data directory: {self.test_data_path}"
                     )
 
-                    # Preserve YouTube credentials if they exist
-                    youtube_credentials_backup = None
-                    youtube_dir = self.test_data_path / "youtube"
-                    if youtube_dir.exists():
-                        youtube_credentials_backup = {
-                            "client_secret": youtube_dir / "client_secret.json",
-                            "token": youtube_dir / "token.json",
-                        }
-                        # Read the files before deletion
-                        for key, file_path in youtube_credentials_backup.items():
-                            if file_path.exists():
-                                with open(file_path) as f:
-                                    youtube_credentials_backup[key] = f.read()
-
                     shutil.rmtree(self.test_data_path)
                     logger.info("Successfully removed test data directory")
-
-                    # Restore YouTube credentials if they existed
-                    if youtube_credentials_backup:
-                        youtube_dir.mkdir(parents=True, exist_ok=True)
-                        for key, content in youtube_credentials_backup.items():
-                            if content:  # Only restore if we have content
-                                file_path = youtube_dir / f"{key}.json"
-                                with open(file_path, "w") as f:
-                                    f.write(content)
-                                logger.info(f"Restored YouTube credentials: {key}")
 
                 except PermissionError as e:
                     logger.warning(f"Could not remove test data directory: {e}")
@@ -356,25 +331,8 @@ class E2ETestRunner:
             self.test_data_path.mkdir(parents=True, exist_ok=True)
             logger.info(f"Created clean test data directory: {self.test_data_path}")
 
-            # Copy YouTube credentials from shared_data to test_data
-            youtube_source_dir = self.project_root / "shared_data" / "youtube"
-            youtube_dest_dir = self.test_data_path / "youtube"
-            if youtube_source_dir.exists():
-                youtube_dest_dir.mkdir(parents=True, exist_ok=True)
-                for file_name in ["client_secret.json", "token.json"]:
-                    source_file = youtube_source_dir / file_name
-                    dest_file = youtube_dest_dir / file_name
-                    if source_file.exists():
-                        shutil.copy2(source_file, dest_file)
-                        logger.info(f"Copied YouTube credentials: {file_name}")
-                    else:
-                        logger.warning(
-                            f"YouTube credentials file not found: {source_file}"
-                        )
-            else:
-                logger.warning(
-                    f"YouTube credentials directory not found: {youtube_source_dir}"
-                )
+            # YouTube runs in mock mode ([YOUTUBE] use_mock): no credentials
+            # are copied in, so no real token ever reaches the test data.
 
             # Create latest_video.txt with yesterday at midnight to avoid timezone issues
             yesterday = datetime.now() - timedelta(days=1)
@@ -394,7 +352,7 @@ class E2ETestRunner:
                 "download_queue_state.json",
                 "video_queue_state.json",
                 "upload_queue_state.json",
-                "autocam_queue_state.json",
+                "pipeline_queue_state.json",
                 "youtube_queue_state.json",
             ]
 
@@ -549,127 +507,12 @@ class E2ETestRunner:
             logger.error(f"Failed to start video grouper app: {e}")
             return False
 
-    def start_tray_app(self) -> bool:
-        """Start the tray application as a subprocess with file logging."""
-        try:
-            logger.info("=== Starting Tray Application ===")
-
-            # A previous run's tray was stopped in setup; clear its lock file
-            self._cleanup_tray_lock_file()
-
-            # Build the command to start tray agent with absolute paths
-            config_path_abs = os.path.abspath(self.config_path)
-
-            # Create a dedicated log file for this subprocess
-            subprocess_log_path = self.test_logs_path / "tray_subprocess.log"
-
-            cmd = [
-                "uv",
-                "run",
-                "python",
-                "-m",
-                "video_grouper.tray.main",
-                config_path_abs,
-            ]
-
-            logger.info(f"Starting tray agent with command: {' '.join(cmd)}")
-            logger.info(f"Tray subprocess log file: {subprocess_log_path}")
-
-            # Set up environment variables for the tray agent
-            env = os.environ.copy()
-            # Environment variables are already set by setup_e2e_environment, just copy them
-
-            # Start the process with logging to file
-            with open(subprocess_log_path, "w") as log_file:
-                self.tray_process = subprocess.Popen(
-                    cmd,
-                    stdout=log_file,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    bufsize=1,
-                    universal_newlines=True,
-                    env=env,
-                    cwd=str(self.project_root),
-                )
-
-            self.processes_to_cleanup.append(self.tray_process)
-            self.owned.add(self.tray_process.pid)
-
-            # Wait for the tray agent to acquire its lock file (up to 60 seconds)
-            config_dir = Path(self.config_path).parent
-            lock_file_path = config_dir / "tray_agent.lock"
-            tray_start_deadline = time.time() + 60
-            while time.time() < tray_start_deadline:
-                # Check if process crashed
-                if self.tray_process.poll() is not None:
-                    logger.error("Tray agent process failed to start")
-                    self._cleanup_tray_lock_file()
-                    return False
-                if lock_file_path.exists():
-                    break
-                time.sleep(2)
-
-            if not lock_file_path.exists():
-                logger.error(
-                    "Tray agent lock file not found after 60s - tray agent may not be running properly"
-                )
-                return False
-
-            logger.info(f"[OK] Tray agent started (PID: {self.tray_process.pid})")
-            logger.info(f"[OK] Logging to: {subprocess_log_path}")
-            logger.info(f"[OK] Tray agent lock file created: {lock_file_path}")
-            return True
-
-        except Exception as e:
-            logger.error(f"Failed to start tray app: {e}")
-            return False
-
     def _check_processes_running(self) -> bool:
         """Check if all processes are still running."""
         if self.video_grouper_process and self.video_grouper_process.poll() is not None:
             logger.error("Video grouper process has stopped")
             return False
-        if self.tray_process and self.tray_process.poll() is not None:
-            logger.error("Tray process has stopped")
-            # Clean up any stale lock files when tray process stops
-            self._cleanup_tray_lock_file()
-            return False
         return True
-
-    def _cleanup_tray_lock_file(self):
-        """Clean up any stale tray agent lock files."""
-        try:
-            config_dir = Path(self.config_path).parent
-            lock_file_path = config_dir / "tray_agent.lock"
-            if lock_file_path.exists():
-                logger.info(f"Removing stale tray agent lock file: {lock_file_path}")
-                try:
-                    lock_file_path.unlink()
-                    logger.info(
-                        f"Successfully removed tray agent lock file: {lock_file_path}"
-                    )
-                except PermissionError:
-                    logger.warning(
-                        f"Permission denied removing lock file: {lock_file_path}"
-                    )
-                    # Try to force remove on Windows
-                    try:
-                        import os
-
-                        os.remove(str(lock_file_path))
-                        logger.info(
-                            f"Force removed tray agent lock file: {lock_file_path}"
-                        )
-                    except Exception as e2:
-                        logger.error(f"Could not force remove lock file: {e2}")
-                except FileNotFoundError:
-                    logger.info(f"Lock file already removed: {lock_file_path}")
-                except Exception as e:
-                    logger.error(f"Unexpected error removing lock file: {e}")
-            else:
-                logger.debug(f"No tray agent lock file found at: {lock_file_path}")
-        except Exception as e:
-            logger.warning(f"Error in tray agent lock file cleanup: {e}")
 
     def _read_log_file(self, log_path: Path) -> str:
         """Read the contents of a log file."""
@@ -781,12 +624,8 @@ class E2ETestRunner:
         return False
 
     def _update_pipeline_progress(self, log_content: str) -> dict[str, bool]:
-        """Update pipeline progress based on log content."""
-        # Also check tray agent logs for autocam processing
-        tray_log_path = self.test_logs_path / "tray_subprocess.log"
-        tray_log_content = self._read_log_file(tray_log_path)
-        combined_log_content = log_content + "\n" + tray_log_content
-
+        """Update pipeline progress based on log content and the games' files."""
+        combined_log_content = log_content
         updated_stages = {}
 
         for stage in self.pipeline_stages:
@@ -794,7 +633,9 @@ class E2ETestRunner:
                 stage_completed = False
 
                 # Special handling for match_info.ini file checks
-                if stage == "team_info_populated" or stage == "timing_info_populated":
+                if stage == "pipeline_completed":
+                    stage_completed = self._pipelines_completed() > 0
+                elif stage == "team_info_populated" or stage == "timing_info_populated":
                     # Check actual match_info.ini files in test data directories
                     stage_completed = self._check_match_info_files(stage)
                 elif stage == "ntfy_queued":
@@ -862,6 +703,14 @@ class E2ETestRunner:
         Returns True if any count increased (resets inactivity timeout).
         """
         changed = False
+        done = self._pipelines_completed()
+        if done > self.multi_group_counts["pipelines_completed"]:
+            logger.info(
+                f"Multi-group progress: pipelines_completed = "
+                f"{done}/{self.expected_group_count}"
+            )
+            self.multi_group_counts["pipelines_completed"] = done
+            changed = True
         for key, patterns in self.multi_group_patterns.items():
             # Count total occurrences of any pattern for this key
             count = 0
@@ -876,6 +725,23 @@ class E2ETestRunner:
                     f"(was {old})"
                 )
         return changed
+
+    def _pipelines_completed(self) -> int:
+        """Games whose every planned step completed, per their own files."""
+        return sum(
+            game.finished(self.pipeline_plan.steps)
+            for game in games(self.test_data_path)
+        )
+
+    def _pipeline_snapshot(self) -> dict[str, tuple]:
+        """Each game's status and step statuses: a change is progress."""
+        return {
+            game.group_dir.name: (game.status, tuple(sorted(game.steps.items())))
+            for game in games(self.test_data_path)
+        }
+
+    def _failed_games(self) -> list:
+        return [game for game in games(self.test_data_path) if game.failed()]
 
     def _all_groups_complete(self) -> bool:
         """Check if all multi-group counts have reached the expected count."""
@@ -951,6 +817,8 @@ class E2ETestRunner:
     def monitor_pipeline_progress(self, max_wait_minutes: int = 10) -> bool:
         """Monitor the pipeline progress through log files."""
         logger.info("=== Monitoring Pipeline Progress ===")
+        logger.info(f"Pipeline: {self.pipeline_plan.describe()}")
+        last_snapshot: dict[str, tuple] = {}
 
         start_time = datetime.now()
         max_wait_seconds = max_wait_minutes * 60
@@ -968,8 +836,8 @@ class E2ETestRunner:
                 logger.error(f"Test timeout after {max_wait_minutes} minutes")
                 return False
 
-            # Note what the apps have started (AutoCam), so teardown stops it
-            # even if its parent has exited by then
+            # Note what the app has started (ffmpeg, inference workers), so
+            # teardown stops it even if its parent has exited by then
             self.owned.add_descendants()
 
             # Check if processes are still running
@@ -991,15 +859,26 @@ class E2ETestRunner:
                 last_log_size = current_log_size
 
             # Update pipeline progress and track when stages actually change
-            # Include tray log for autocam patterns (tray agent handles autocam)
-            tray_log_path = self.test_logs_path / "tray_subprocess.log"
-            tray_log_content = self._read_log_file(tray_log_path)
-            all_logs = combined_log_content + "\n" + tray_log_content
-
             updated_stages = self._update_pipeline_progress(combined_log_content)
-            multi_group_changed = self._update_multi_group_progress(all_logs)
+            multi_group_changed = self._update_multi_group_progress(
+                combined_log_content
+            )
+            snapshot = self._pipeline_snapshot()
+            steps_changed = snapshot != last_snapshot
+            if steps_changed and snapshot:
+                logger.info(f"Game pipeline state: {snapshot}")
+            last_snapshot = snapshot
 
-            if updated_stages or multi_group_changed:
+            failed = self._failed_games()
+            if failed:
+                for game in failed:
+                    logger.error(
+                        f"Processing failed for {game.group_dir.name}: "
+                        f"status={game.status}, steps={game.steps}"
+                    )
+                return False
+
+            if updated_stages or multi_group_changed or steps_changed:
                 last_pipeline_change_time = datetime.now()
                 if updated_stages:
                     logger.info(
@@ -1008,8 +887,8 @@ class E2ETestRunner:
 
             # Use multi-group counts (not booleans) to detect if heavy stages
             # are still in progress for group 2 after group 1 completes.
-            autocam_started = self.pipeline_stages.get("autocam_started", False)
-            autocams_done = self.multi_group_counts["autocams_completed"]
+            pipeline_started = self.pipeline_stages.get("pipeline_started", False)
+            pipelines_done = self.multi_group_counts["pipelines_completed"]
             upload_started = self.pipeline_stages.get("upload_started", False)
             uploads_done = self.multi_group_counts["uploads_completed"]
 
@@ -1021,10 +900,11 @@ class E2ETestRunner:
             trimming_started = self.pipeline_stages.get("trimming_started", False)
             trims_done = self.multi_group_counts["trims_completed"]
 
-            if autocam_started and autocams_done < self.expected_group_count:
-                # Autocam is running - heavy AI processing takes up to 90 minutes
-                timeout_seconds = 5400  # 90 minutes
-                timeout_description = "90 minutes (autocam processing)"
+            if pipeline_started and pipelines_done < self.expected_group_count:
+                # A step can run long without a status change (inference on a
+                # cold GPU, a model download); any step change resets this
+                timeout_seconds = 1800  # 30 minutes
+                timeout_description = "30 minutes (processing step)"
             elif upload_started and uploads_done < self.expected_group_count:
                 # Upload is running - give it 10 minutes for large files
                 timeout_seconds = 600  # 10 minutes
@@ -1099,8 +979,8 @@ class E2ETestRunner:
         """Clean up the test environment."""
         logger.info("=== Cleaning up Test Environment ===")
 
-        # Stop every process this run started, with its descendants (AutoCam's
-        # GUI included), and nothing else
+        # Stop every process this run started, with its descendants, and
+        # nothing else
         self._stop_owned_processes()
         for process in self.processes_to_cleanup:
             if process and process.poll() is None:
@@ -1109,10 +989,6 @@ class E2ETestRunner:
 
         # Wait a moment for processes to fully terminate
         time.sleep(2)
-
-        # Clean up any remaining lock files
-        logger.info("Cleaning up tray agent lock files...")
-        self._cleanup_tray_lock_file()
 
         # Stop Docker camera simulator
         self._stop_simulator_container()
@@ -1137,8 +1013,7 @@ class E2ETestRunner:
             if not self.start_video_grouper_app():
                 return False
 
-            if not self.start_tray_app():
-                return False
+            # No tray: every built-in pipeline step runs in the service
 
             # NTFY response service is now started by the video_grouper application
             # when USE_MOCK_NTFY environment variable is set
@@ -1156,7 +1031,6 @@ class E2ETestRunner:
             # Final cleanup to ensure no processes are left running
             logger.info("Final cleanup: ensuring no test processes remain...")
             self._stop_owned_processes()
-            self._cleanup_tray_lock_file()
             shutil.rmtree(Path(self.config_path).parent, ignore_errors=True)
 
 
@@ -1189,7 +1063,6 @@ async def main():
         logger.info("Received interrupt signal, cleaning up...")
         asyncio.create_task(runner.cleanup_test_environment())
         runner._stop_owned_processes()
-        runner._cleanup_tray_lock_file()
         sys.exit(1)
 
     # Set up signal handlers for cleanup
