@@ -1,6 +1,17 @@
 # Current Status
 
-*Last updated: 2026-12-06 — A highlight reel left rendering resumes, or Team Tech Tools hands it back.*
+*Last updated: 2026-12-06 — Moment clips upload to YouTube again on installs with a publisher token.*
+
+## 2026-12-06 — Moment clips upload to YouTube again on installs with a publisher token
+
+A clip's YouTube upload failed with a 401 ("Expected OAuth 2 access token") on every try, while
+the full-game upload from the same token worked (local integration walk). `load_youtube_credentials`
+adds the saved quota project with google-auth's `with_quota_project`, whose copy drops the token's
+expiry. A token with no expiry reads as valid forever, so neither `ensure_valid_token` nor the
+upload's `_refresh_if_expiring` refreshed it, and the upload transport does not replay a 401. A
+full-game upload first checks the channel's long-upload status through the normal client, which
+refreshes on a 401; a clip is short, makes no such call, and sent the expired token. The copy now
+keeps the expiry. Tests in `tests/test_youtube_quota_project.py`.
 
 ## 2026-12-06 — Settings shows every optional field (`X | None`), update_api_url among them
 

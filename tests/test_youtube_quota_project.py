@@ -5,8 +5,10 @@ Error envelopes are the ones captured live in E1.6 (ROADMAP.md, 2026-11-27).
 
 from __future__ import annotations
 
+import datetime
 import json
 
+import google.oauth2.credentials
 import pytest
 
 from video_grouper.utils import youtube_upload
@@ -533,3 +535,50 @@ def test_rate_limited_project_creation_retries_instead_of_out_of_projects():
     yt = ScriptedSession({("GET", "/channels"): [(200, {"items": [{"id": "UC"}]})]})
     status, _, _ = _run(setup, yt)
     assert status["phase"] == Phase.READY
+
+
+def test_publisher_token_keeps_its_expiry(tmp_path, publisher):
+    """An expired publisher token is refreshed, not sent as is.
+
+    ``with_quota_project`` copies the credentials without their expiry, so the
+    copy looked valid forever: nothing refreshed it, and a clip's upload (no
+    channel check before it, token replay off) got a 401 from YouTube
+    (local walk, 2026-12-06)."""
+    token = _token(tmp_path / "youtube" / "token.json", PUBLISHER_ID)
+    data = json.loads(token.read_text())
+    data["expiry"] = "2026-12-03T02:32:55Z"
+    token.write_text(json.dumps(data))
+    write_quota_project(tmp_path / "youtube", "soccer-cam-abc12345", None)
+
+    creds = youtube_upload.load_youtube_credentials(str(token))
+
+    assert creds.quota_project_id == "soccer-cam-abc12345"
+    assert creds.expiry is not None and creds.expired
+    assert not creds.valid
+
+
+def test_expired_publisher_token_is_refreshed_before_the_upload(
+    tmp_path, publisher, monkeypatch
+):
+    """``ensure_valid_token`` refreshes and saves an expired publisher token."""
+    token = _token(tmp_path / "youtube" / "token.json", PUBLISHER_ID)
+    data = json.loads(token.read_text())
+    data["expiry"] = "2026-12-03T02:32:55Z"
+    token.write_text(json.dumps(data))
+    write_quota_project(tmp_path / "youtube", "soccer-cam-abc12345", None)
+    refreshed = []
+
+    def fake_refresh(self, request):
+        refreshed.append(self.quota_project_id)
+        self.token = "fresh"
+        self.expiry = datetime.datetime(2999, 1, 1)
+
+    monkeypatch.setattr(google.oauth2.credentials.Credentials, "refresh", fake_refresh)
+
+    ok, message = youtube_upload.ensure_valid_token(
+        str(tmp_path / "youtube" / "client_secret.json"), str(token)
+    )
+
+    assert ok and "refreshed" in message
+    assert refreshed == ["soccer-cam-abc12345"]
+    assert json.loads(token.read_text())["token"] == "fresh"
