@@ -11,13 +11,128 @@
 #   4. Copies ONNX model if not present
 #   5. Registers a single Scheduled Task (cleans up old ones)
 #   6. Starts the worker and verifies it's running
+#
+# Gate-queue mode (a GPU worker that runs queued gate and measurement jobs, not the
+# pipeline; see training/docs/FLEET.md section 8):
+#   .\training\worker\deploy_worker.ps1 -Mode GateQueue -Machine JARED-LAPTOP `
+#       -CredentialFile "$env:LOCALAPPDATA\credentials\jared-laptop-training.xml"
+# It copies training/worker/sc_worker/{queue_runner,docker_up}.ps1 to C:\sc-worker\runner,
+# registers two runners of queue_runner.ps1 (at startup, as the worker's user, whether or not
+# anyone is logged on): sc_queue_runner for GPU jobs (C:\sc-worker\queue) and sc_stack_runner
+# for test-stack jobs (C:\sc-worker\ttt\queue, logs in C:\sc-worker\ttt\jobs, which run beside
+# GPU jobs), plus sc_docker_up (no trigger: a stack job starts it). It checks that both runners
+# started, and refuses while either queue has a job running. Run it from any machine with
+# remoting to the worker.
 
 param(
     [Parameter(Mandatory=$true)]
-    [string]$Machine
+    [string]$Machine,
+    [ValidateSet("PipelineWorker", "GateQueue")]
+    [string]$Mode = "PipelineWorker",
+    # GateQueue: an Export-Clixml'd PSCredential for the worker's account
+    [string]$CredentialFile
 )
 
 $ErrorActionPreference = "Stop"
+
+if ($Mode -eq "GateQueue") {
+    if (-not $CredentialFile) { throw "-Mode GateQueue needs -CredentialFile" }
+    $GqCred = Import-Clixml $CredentialFile
+    $GqBase = "C:\sc-worker"
+    $GqSrc = Join-Path $PSScriptRoot "sc_worker"
+    $GqFiles = @("queue_runner.ps1", "docker_up.ps1")
+    # Two independent queues, both run by queue_runner.ps1: GPU jobs, and test-stack jobs that
+    # may run beside them (no memory guard: a stack job stops its own stack on low memory).
+    $GqRunners = @(
+        @{ Name = "sc_queue_runner"; Queue = "$GqBase\queue"; Args = "" },
+        @{ Name = "sc_stack_runner"; Queue = "$GqBase\ttt\queue"
+           Args = "-Name sc_stack_runner -Queue $GqBase\ttt\queue -Logs $GqBase\ttt\jobs -MinFreeGB 0" }
+    )
+    Write-Host "Deploying the gate queue to $Machine..."
+    $S = New-PSSession -ComputerName $Machine -Credential $GqCred
+    try {
+        Write-Host "[1/4] Directories, and both queues must be idle..."
+        $busy = Invoke-Command -Session $S -ScriptBlock {
+            param($B, $Queues)
+            foreach ($d in "runner", "logs", "results", "ttt\jobs") {
+                New-Item -ItemType Directory -Force -Path (Join-Path $B $d) | Out-Null
+            }
+            foreach ($q in $Queues) {
+                foreach ($d in "pending", "running", "done", "failed") {
+                    New-Item -ItemType Directory -Force -Path (Join-Path $q $d) | Out-Null
+                }
+                @(Get-ChildItem "$q\running" -Filter *.json) | ForEach-Object { $_.FullName }
+            }
+        } -ArgumentList $GqBase, @($GqRunners | ForEach-Object { $_.Queue })
+        if (@($busy).Count -gt 0) { throw "jobs are running ($(@($busy) -join ', ')): deploy when the queues are idle" }
+
+        Write-Host "[2/4] Copying the runner scripts..."
+        foreach ($f in $GqFiles) {
+            $local = Join-Path $GqSrc $f
+            $remote = "$GqBase\runner\$f"
+            Copy-Item -ToSession $S -Path $local -Destination $remote -Force
+            $want = (Get-FileHash $local -Algorithm SHA256).Hash
+            $got = Invoke-Command -Session $S -ScriptBlock { param($p) (Get-FileHash $p -Algorithm SHA256).Hash } -ArgumentList $remote
+            if ($got -ne $want) { throw "$f changed in the copy ($got, expected $want)" }
+            Write-Host "  $f $($want.Substring(0, 12))"
+        }
+
+        Write-Host "[3/4] Registering $(($GqRunners | ForEach-Object { $_.Name }) -join ', ') and sc_docker_up..."
+        $since = Invoke-Command -Session $S -ScriptBlock {
+            param($B, $User, $Pass, $Runners)
+            $ErrorActionPreference = "Stop"
+            $ps = "powershell.exe"
+            # The runners idle between jobs; stopping them here is safe because the queues are idle.
+            foreach ($n in @($Runners | ForEach-Object { $_.Name }) + "sc_docker_up") {
+                if (Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue) {
+                    Stop-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue
+                    Unregister-ScheduledTask -TaskName $n -Confirm:$false
+                }
+            }
+            $since = Get-Date
+            $runner = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+                -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) `
+                -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+            foreach ($r in $Runners) {
+                Register-ScheduledTask -TaskName $r.Name -Trigger (New-ScheduledTaskTrigger -AtStartup) `
+                    -Action (New-ScheduledTaskAction -Execute $ps -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File $B\runner\queue_runner.ps1 $($r.Args)".Trim()) `
+                    -Settings $runner -RunLevel Highest -User $User -Password $Pass `
+                    -Description "Soccer-cam job queue runner $($r.Queue) (deploy_worker.ps1 -Mode GateQueue)" | Out-Null
+            }
+            $docker = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+                -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 15)
+            Register-ScheduledTask -TaskName "sc_docker_up" `
+                -Action (New-ScheduledTaskAction -Execute $ps -Argument "-NoProfile -ExecutionPolicy Bypass -File $B\runner\docker_up.ps1") `
+                -Settings $docker -RunLevel Highest -User $User -Password $Pass `
+                -Description "Starts Docker Desktop for a stack session; never on a trigger (deploy_worker.ps1 -Mode GateQueue)" | Out-Null
+            foreach ($r in $Runners) { Start-ScheduledTask -TaskName $r.Name }
+            $since
+        } -ArgumentList $GqBase, $GqCred.UserName, $GqCred.GetNetworkCredential().Password, $GqRunners
+
+        Write-Host "[4/4] Checking that the runners started..."
+        foreach ($r in $GqRunners) {
+            $line = $null
+            foreach ($i in 1..15) {
+                Start-Sleep -Seconds 2
+                $line = Invoke-Command -Session $S -ScriptBlock {
+                    param($Q, $Since)
+                    Get-Content "$Q\runner.log" -ErrorAction SilentlyContinue | Where-Object {
+                        $_ -match '^(\S+ \S+) runner START' -and [datetime]$Matches[1] -ge $Since.AddSeconds(-1)
+                    } | Select-Object -Last 1
+                } -ArgumentList $r.Queue, $since
+                if ($line) { break }
+            }
+            if (-not $line) { throw "$($r.Name) did not log a START within 30 s: see $($r.Queue)\runner.log" }
+            $state = Invoke-Command -Session $S -ScriptBlock { param($n) (Get-ScheduledTask -TaskName $n).State.ToString() } -ArgumentList $r.Name
+            if ($state -ne "Running") { throw "$($r.Name) is $state after starting" }
+            Write-Host "  $($r.Name): $line (task $state)"
+        }
+    } finally {
+        Remove-PSSession $S
+    }
+    Write-Host "Gate queue deployed to $Machine."
+    exit 0
+}
 
 # ── Machine definitions ──────────────────────────────────────────────
 # Customize these for your environment

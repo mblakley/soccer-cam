@@ -10,8 +10,8 @@ machines on first contact — this doc describes roles and patterns, not live st
 | Machine | GPU / compute | Role | Availability | Data locality |
 |---|---|---|---|---|
 | **Server** (GPU training server) | GTX 1060 6GB; **slow/low-spec CPU** | Always-on anchor: orchestration + chain ownership, instrument evals/dumps, data home | 24/7 (the reliable box) | F:\ game archives + eval-game video; G:\ballresearch analysis outputs; F:\archive\ |
-| **4070 laptop** (jared-laptop) | RTX 4070 8GB; **fast CPU** | Fastest trainer (~4–5× the 1060); big-dump node when clips are staged; **CPU-heavy batch analysis node** (amendment, Mark 2026-07-24) | **Opportunistic** — it's a laptop; may leave the network | Local staging dir (~12 GB/game for dumps); pulls stores/code from the share |
-| **FORTNITE-OP** | RTX 3060 Ti 8GB | Guarded overflow trainer: queue-fed, yields to gaming | Interruptible (gaming, heat shutdowns at night) | Stores must be STAGED to local disk before jobs run |
+| **4070 laptop** (JARED-LAPTOP, Lenovo LOQ 15ARP9) | RTX 4070 Laptop 8GB; Ryzen 7 7435HS, 16 GB | **Primary GPU worker** (Mark 2026-12-06), queue-fed (§8); CPU-heavy batch analysis node (Mark 2026-07-24); remote host for test stacks and heavy test runs | **Full-time and exclusive to us** (Mark 2026-12-06) | `C:\sc-worker` (§8): code by git archive, inputs staged with sha256 |
+| **FORTNITE-OP** | RTX 3060 Ti 8GB | **Overflow GPU worker** behind the 4070 (2026-12-06): guarded queue, yields to gaming | **Daytime only**: sleeps overnight (Mark 2026-12-06); interruptible by gaming | Stores must be STAGED to local disk before jobs run |
 | **Host laptop** | i7-1270P, Iris Xe 96EU | **The product-target machine.** DirectML eval path certified to-the-digit vs server | Mark's machine | — |
 
 ## 2. Job placement (decision table)
@@ -79,7 +79,12 @@ machines on first contact — this doc describes roles and patterns, not live st
 - **F-OP is a gaming PC first.** The guard enforces it; never bypass. Expect evening
   pauses and heat-driven overnight shutdowns — the queue absorbs both. If a result is
   deadline-sensitive, it doesn't belong on F-OP.
-- **The 4070 laptop is opportunistic.** Grab it when offered, stage what it needs,
+- **F-OP sleeps overnight; the server 1060 and the 4070 don't** (Mark 2026-12-06: "Fortnite-OP
+  usually sleeps overnight. The other 2 GPUs don't sleep."). Plan no overnight work on F-OP and
+  never wake it remotely. A job, deploy or fallback plan that needs F-OP at night waits for
+  morning, and anything that starts F-OP work first checks it is reachable and waits (no
+  error) if it isn't.
+- **(Superseded 2026-12-06: the 4070 is now full-time and exclusive, §8.) The 4070 laptop is opportunistic.** Grab it when offered, stage what it needs,
   and design chains so its disappearance strands nothing (server-side waiter picks up
   whatever it pushed; unfinished work re-queues elsewhere).
 - **The host laptop is the product oracle, not a worker.** Its Iris Xe numbers are
@@ -131,3 +136,137 @@ machines on first contact — this doc describes roles and patterns, not live st
   (benchmark-set games, iron 06.15 holdout) at hn4s4 + mgctrl provenance on F-OP + 1060
   in parallel with the CPU reads — widens composite coverage, W5 fit base, generality
   claims. Stage-then-run; one dump per GPU; server owns the chain.
+
+## 8. JARED-LAPTOP as the primary GPU worker (2026-12-06)
+
+Mark, 2026-12-06: "The 4070 laptop is online again - you have exclusive access to it,
+full time". It is the primary GPU worker; FORTNITE-OP is overflow. Reached by PS remoting
+as `training` (an admin), cred `%LOCALAPPDATA%\credentials\jared-laptop-training.xml`.
+
+**Device.** Lenovo LOQ 15ARP9 (83JC), Ryzen 7 7435HS (16 threads), 15.7 GB RAM, RTX 4070
+Laptop GPU 8 GB. `torch.cuda.get_device_name(0)` = `NVIDIA GeForce RTX 4070 Laptop GPU`,
+capability 8.9, driver 591.66. Windows 11 Home 26200.9974, BIOS PQCN32WW. A gate or
+experiment step that runs here declares the device string **and the Lenovo power mode**
+(§8.4) before its results exist.
+
+### 8.1 Layout (`C:\sc-worker`; the old `C:\soccer-cam-label` and `C:\soccer-cam-train` are untouched)
+
+| Path | What |
+|---|---|
+| `code\<sha8>\` | The code: `git archive` of one commit, with a `REVISION` file holding the full sha. The laptop has no git. |
+| `venv\` | The GPU environment: the server's cleanlab venv pins exactly (102 packages: torch 2.14.1+cu126, onnxruntime-gpu 1.24.4, rfdetr 1.12.1, av 19.0.2), less `sam2` (an sdist that compiles here; propose with rfdetr never imports it). **Read-only to everyone**: 008c and BIF declare it. It has no pytest. |
+| `venvs\<sha8>\` | Per-checkout test venvs: `UV_PROJECT_ENVIRONMENT=C:\sc-worker\venvs\<sha8>` + `uv sync --frozen --extra ml` in the checkout; delete when done. |
+| `uvcache\` | The shared uv cache (`UV_CACHE_DIR`). uv is `C:\Users\training\.local\bin\uv.exe`. |
+| `games\`, `inputs\` | Staged video (the two fit games, whole) and models, each copied with its sha256 checked. |
+| `queue\`, `logs\`, `runner\`, `results\` | The job queue (§8.2). |
+| `tools\` | `gpu_stage_bench.py`, Supabase CLI 3.5.0, portable Node 20.20.2, py-spy. |
+
+ORT's CUDA provider finds cuDNN only through PATH: a job puts
+`C:\sc-worker\venv\Lib\site-packages\torch\lib` first, or the session silently falls back to
+the CPU (`gpu_stage_bench` refuses that).
+
+### 8.2 Running GPU jobs
+
+One scheduled task, `sc_queue_runner` (at startup, as `training`, whether or not anyone is
+signed in), runs `training/worker/sc_worker/queue_runner.ps1`: name-ordered JSON jobs
+`{"desc", "cmd"}` in `C:\sc-worker\queue\pending` (write `.tmp`, then rename), one at a time.
+Exit 0 moves a job to `done`, anything else to `failed`, with a `.result.json` beside it.
+A job found in `running` at startup (a reboot) goes to `failed` as "interrupted", never
+re-run blind. Each job pushes its own results to `\\192.168.86.152\training\deploy\results\`
+(the runner's logon reaches the share; a remoting session does not, the double hop). No
+gaming guard: the laptop is ours. **No GPU job while `laptop-stack.lock` or
+`laptop-run.lock` is held** (§8.3).
+
+This queue is not the pipeline's `PipelineWorker`, but it is deployed the same one way,
+never by hand: `deploy_worker.ps1 -Mode GateQueue -Machine JARED-LAPTOP -CredentialFile
+"$env:LOCALAPPDATA\credentials\jared-laptop-training.xml"`. That copies
+`training/worker/sc_worker/{queue_runner,docker_up}.ps1` to `C:\sc-worker\runner` (checking
+sha256), registers `sc_queue_runner` (at startup) and `sc_docker_up` (no trigger), and
+fails unless the runner logs a fresh START. It refuses while a job is running. Re-run it to
+change either script; don't edit them on the laptop.
+
+### 8.3 Docker stacks (TTT test stacks) and heavy test runs
+
+Mark: "You can install docker on the laptop, that's fine, just don't auto-start it or the
+containers". Installed 2026-12-06:
+- **WSL 3.0.5.0**, from Microsoft (`wsl --install --no-distribution`).
+- **Docker Desktop 4.101.0.247714**, from desktop.docker.com, signature valid for Docker Inc,
+  installer sha256 a0b3689e…. Installed all-users with `--backend=wsl-2` and without
+  `--always-run-service`. Docker's licence is free for small businesses (under 250
+  employees and $10M revenue), which covers this.
+- **Supabase CLI 3.5.0**, TTT CI's pin, from its GitHub release; sha256 9fde1963… matches
+  the release checksums.
+- Portable **Node 20.20.2**, from nodejs.org, SHA256-checked; added by a TTT worker.
+
+Nothing starts on its own:
+- `com.docker.service` is Manual; `AutoStart` is false in `settings-store.json`.
+- The HKCU Run entry the installer added for `training` was removed.
+- Jared's Run key has no Docker entry.
+- The VM is capped in `C:\Users\training\.wslconfig`: 4 GB, 6 processors,
+  `autoMemoryReclaim=gradual`.
+
+A stack session (tested end to end with nobody signed in):
+1. Take `_handoff/laptop-stack.lock` on Mark's PC (HEAVY-RUN-LOCK.md); no other laptop
+   lock may be held. Check that the laptop has at least 6 GB available **before Docker
+   starts**: its VM takes most of its 4 GB at once, so a check after start reads about
+   4 GB. Abort if availability falls under 2 GB mid-run.
+2. Ship the checkout by `git archive` to `C:\sc-worker\ttt\<sha>` (with `REVISION`).
+3. `Start-ScheduledTask sc_docker_up` (runs `training/worker/sc_worker/docker_up.ps1`).
+   Docker Desktop started from a remoting session dies with the session; started this
+   way it stays up. It takes about 27 s cold, 3 s warm.
+4. In every remoting call:
+   - `$env:DOCKER_CONFIG='C:\sc-worker\docker-config'`
+   - put `C:\sc-worker\docker-bin` and `C:\sc-worker\tools\supabase-3.5.0` first on PATH
+   - take `...\Docker\Docker\resources\bin` off PATH.
+
+   Why: the credential helpers there need a desktop logon, and without this an image pull
+   fails with "A specified logon session does not exist". `docker-bin` holds only a
+   `docker.exe` symlink.
+5. Run `supabase start` / `db reset` from the checkout. Ports: API 54321, DB 54322,
+   Studio 54323, Mailpit 54324, analytics 54327. The default images (8 GB) are cached.
+6. Always end with `supabase stop --no-backup`, then `docker desktop stop`, then
+   `wsl --shutdown` (without that, the VM keeps its RAM). Then release the lock.
+   The CLI gives its containers `restart: unless-stopped`; `supabase stop` removes them.
+
+**Beside GPU jobs** (Mark 2026-12-06: "You should be able to run GPU jobs on the 4070, even if
+it's using some memory for docker"). Measured the same day:
+- the default stack's containers take 2.0 GB; before the cap, the VM grew to 5.5 GB;
+- Jared's signed-in session holds about 4 GB;
+- 008c's propose takes up to 2.5 GB RSS and 8.6 threads.
+
+So the GPU runner stops a job whose run leaves under 1 GB available for 15 s (§8.2), and a stack
+stops itself under 2 GB. A stack beside a GPU job slows the job's CPU stages (EXP-DEV-9), so a
+measurement says whether a stack was up. **Cleanup kills only your own processes:** the PIDs you
+started, or processes whose path is under your own directory (`C:\sc-worker\ttt\`). Never kill by
+name or by `C:\sc-worker\*`: on 2026-12-06 a cleanup by path killed a GPU job.
+
+**Stack jobs.** A stack session can run unattended as a job, detached from any remoting session,
+in a second queue that runs beside the GPU queue: `sc_stack_runner`, the same `queue_runner.ps1`
+with `-Queue C:\sc-worker\ttt\queue -Logs C:\sc-worker\ttt\jobs -MinFreeGB 0` (the GPU runner's
+memory guard is off here: killing a stack job's process tree would leave Docker running).
+- Put the script in `C:\sc-worker\ttt\jobs\<name>.ps1`, then drop
+  `C:\sc-worker\ttt\queue\pending\<name>.json` = `{"desc": "...", "cmd": "powershell -NoProfile
+  -ExecutionPolicy Bypass -File C:\sc-worker\ttt\jobs\<name>.ps1"}` (write `.tmp`, then rename).
+- The job runs as `training`; its stdout and stderr go to `C:\sc-worker\ttt\jobs\<name>.log` and
+  `.log.err`. When it ends, the JSON moves to `done\` (exit 0) or `failed\`, with
+  `<name>.result.json` (`rc`, `minutes`, `started`) beside it.
+- Jobs in this queue run one at a time, in name order. The job takes `laptop-stack.lock`, starts
+  Docker with `sc_docker_up`, checks the 6 GB itself, and always runs the stop recipe.
+
+### 8.4 Power mode, updates, measurements
+
+- **Power mode.** Lenovo GameZone smart-fan mode is read and set through WMI:
+  `root\WMI` `LENOVO_GAMEZONE_DATA` `GetSmartFanMode` / `SetSmartFanMode`
+  It read back 2 on 2026-12-06, before any change. In that mode the GPU hit its
+  software power cap under load (median 52 W, max 94 W). Mark approved Performance mode
+  on AC (2026-12-06). The mode numbers are confirmed by read-back when it is switched,
+  and recorded here with the re-measurement.
+- **Windows Update.**
+  - All updates were installed 2026-12-06 (Mark: "You can install Windows updates and
+    reboot the 4070 laptop"): KB5132061, .NET KB5127690, AMD, Lenovo and audio drivers,
+    and Lenovo firmware. The NVIDIA driver stays at 591.66.
+  - Then **paused until 2026-12-13 17:27 local** (22:27 UTC), through the same registry
+    values Settings → "Pause for 1 week" writes. After that, updates can restart the
+    laptop, so re-pause or plan around it before then.
+- **Measured** (EXP-DEV-9): B's ONNX detection is CPU-bound here; propose at 008c's
+  settings runs 0.60 s per frame (Balanced mode).
