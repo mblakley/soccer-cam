@@ -558,3 +558,117 @@ def test_missing_pack_refuses_the_split_and_leaves_nothing(tmp_path, monkeypatch
             local_work_dir=tmp_path / "work2",
         )
     assert not (images / "g").exists() and not (labels / "g").exists()
+
+
+def _export_game(tmp_path, monkeypatch, *, source=None, pack_bytes=b"JPEGDATA"):
+    """One game 'g' with one labeled tile whose pack is on the server share."""
+    import training.tasks.io as io_mod
+    from training.data_prep.game_manifest import GameManifest
+    from training.tasks.tile import pack_name
+
+    server = tmp_path / "server"
+    game = server / "g"
+    (game / "tile_packs").mkdir(parents=True)
+    name = pack_name("seg", 180)
+    (game / "tile_packs" / name).write_bytes(pack_bytes)
+    with GameManifest(game) as m:
+        m.conn.execute("INSERT INTO segments (segment) VALUES ('seg')")
+        m.insert_tiles([("seg", 0, 0, 0)])
+        m.update_pack_info(
+            "seg", 0, 0, 0, str(game / "tile_packs" / name), 0, len(pack_bytes)
+        )
+        m.upsert_label("seg_frame_000000_r0_c0", 0, 0.5, 0.5, 0.1, 0.1, source=source)
+        m.set_metadata("tile_rotation", "180")
+        m.conn.commit()
+    vdir = tmp_path / "vid"
+    vdir.mkdir()
+    (vdir / "game.json").write_text(json.dumps({"video_rotation": -180}))
+    monkeypatch.setattr(
+        io_mod, "TaskIO", lambda *a, **k: SimpleNamespace(video_path=lambda: vdir)
+    )
+    return {
+        "game_ids": ["g"],
+        "server_games_dir": server,
+        "images_dir": tmp_path / "images",
+        "labels_dir": tmp_path / "labels",
+        "local_work_dir": tmp_path / "work",
+    }
+
+
+def test_undeletable_old_export_fails_the_split(tmp_path, monkeypatch):
+    import shutil
+
+    from training.tasks.train import _build_split
+
+    kw = _export_game(tmp_path, monkeypatch)
+    stale = kw["images_dir"] / "g" / "old_upside_down.jpg"
+    stale.parent.mkdir(parents=True)
+    stale.write_bytes(b"OLD")
+    real = shutil.rmtree
+
+    def _locked(path, ignore_errors=False, **k):
+        if ignore_errors:  # best-effort cleanup after a failure
+            return None
+        raise PermissionError(f"locked: {path}")
+
+    monkeypatch.setattr(shutil, "rmtree", _locked)
+    with pytest.raises(PermissionError, match="locked"):
+        _build_split(**kw)
+    monkeypatch.setattr(shutil, "rmtree", real)
+    assert stale.exists()  # never silently trained on: the task failed instead
+
+
+def test_game_without_manifest_does_not_keep_its_old_export(tmp_path, monkeypatch):
+    from training.tasks.train import _build_split
+
+    kw = _export_game(tmp_path, monkeypatch)
+    (kw["server_games_dir"] / "g" / "manifest.db").unlink()
+    stale = kw["images_dir"] / "g" / "old.jpg"
+    stale.parent.mkdir(parents=True)
+    stale.write_bytes(b"OLD")
+    old_label = kw["labels_dir"] / "g" / "old.txt"
+    old_label.parent.mkdir(parents=True)
+    old_label.write_text("0 0.5 0.5 0.1 0.1")
+    assert _build_split(**kw) == 0
+    assert not (kw["images_dir"] / "g").exists()
+    assert not (kw["labels_dir"] / "g").exists()
+
+
+def test_oversample_label_copy_failure_raises(tmp_path, monkeypatch):
+    import shutil
+
+    from training.tasks.train import _build_split
+
+    kw = _export_game(tmp_path, monkeypatch, source="human_gap_review")  # 3x oversample
+    real = shutil.copy2
+
+    def _flaky(src, dst, **k):
+        if "_dup" in str(dst):
+            raise PermissionError("label copy denied")
+        return real(src, dst, **k)
+
+    monkeypatch.setattr(shutil, "copy2", _flaky)
+    with pytest.raises(PermissionError, match="label copy denied"):
+        _build_split(**kw)
+    assert not (kw["images_dir"] / "g").exists()  # no unlabeled duplicate left behind
+
+
+def test_unreadable_source_pack_at_staging_is_a_named_runtime_error(
+    tmp_path, monkeypatch
+):
+    import shutil
+
+    from training.tasks.train import _build_split
+
+    kw = _export_game(tmp_path, monkeypatch)
+    real = shutil.copy2
+
+    def _denied(src, dst, **k):
+        if str(dst).endswith(".pack"):
+            raise PermissionError("pack denied")
+        return real(src, dst, **k)
+
+    monkeypatch.setattr(shutil, "copy2", _denied)
+    with pytest.raises(RuntimeError, match=r"seg\.r180\.pack.*unreadable.*pack denied"):
+        _build_split(**kw)
+    assert not (kw["images_dir"] / "g").exists()

@@ -309,6 +309,13 @@ def _build_split_games(
     total = 0
     for game_id in game_ids:
         game_dir = server_games_dir / game_id
+        game_images = images_dir / game_id
+        game_labels = labels_dir / game_id
+        # Write fresh: a retry must not keep JPEGs or labels from an earlier attempt, even for a
+        # game skipped below. A directory that cannot be deleted fails the task.
+        for stale in (game_images, game_labels):
+            if stale.exists():
+                shutil.rmtree(stale)
 
         # Pull manifest to local
         local_game = local_work_dir / game_id
@@ -330,11 +337,6 @@ def _build_split_games(
             _check_tiles_rotation(manifest, game_id, local_work_dir, server_share)
             # Get all positive tiles (have labels)
             labeled_stems = manifest.get_labeled_stems()
-            game_images = images_dir / game_id
-            game_labels = labels_dir / game_id
-            # Write fresh: a retry must not keep JPEGs or labels from an earlier attempt.
-            shutil.rmtree(game_images, ignore_errors=True)
-            shutil.rmtree(game_labels, ignore_errors=True)
             game_images.mkdir(parents=True, exist_ok=True)
             game_labels.mkdir(parents=True, exist_ok=True)
 
@@ -405,7 +407,12 @@ def _build_split_games(
                             pack_name,
                             src.stat().st_size / 1e9,
                         )
-                        shutil.copy2(str(src), str(pack_path))
+                        try:
+                            shutil.copy2(str(src), str(pack_path))
+                        except OSError as e:
+                            raise RuntimeError(
+                                f"{game_id}: pack {pack_name} is unreadable for tile {stem}: {e}"
+                            ) from e
 
                     try:
                         with open(pack_path, "rb") as f:
@@ -417,28 +424,25 @@ def _build_split_games(
                         raise RuntimeError(
                             f"{game_id}: pack {pack_name} is unreadable for tile {stem}: {e}"
                         ) from e
-                    try:
-                        (game_images / f"{stem}.jpg").write_bytes(jpeg_bytes)
+                    (game_images / f"{stem}.jpg").write_bytes(jpeg_bytes)
+                    extracted += 1
+
+                    # Write empty label file for negatives
+                    if not has_label:
+                        (game_labels / f"{stem}.txt").write_text("")
+
+                    # Oversample priority tiles (gap-adjacent / human-verified)
+                    repeat = priority_stems.get(stem, 1)
+                    label_file = game_labels / f"{stem}.txt"
+                    for dup in range(1, repeat):
+                        dup_stem = f"{stem}_dup{dup}"
+                        (game_images / f"{dup_stem}.jpg").write_bytes(jpeg_bytes)
+                        if label_file.exists():
+                            shutil.copy2(
+                                str(label_file),
+                                str(game_labels / f"{dup_stem}.txt"),
+                            )
                         extracted += 1
-
-                        # Write empty label file for negatives
-                        if not has_label:
-                            (game_labels / f"{stem}.txt").write_text("")
-
-                        # Oversample priority tiles (gap-adjacent / human-verified)
-                        repeat = priority_stems.get(stem, 1)
-                        label_file = game_labels / f"{stem}.txt"
-                        for dup in range(1, repeat):
-                            dup_stem = f"{stem}_dup{dup}"
-                            (game_images / f"{dup_stem}.jpg").write_bytes(jpeg_bytes)
-                            if label_file.exists():
-                                shutil.copy2(
-                                    str(label_file),
-                                    str(game_labels / f"{dup_stem}.txt"),
-                                )
-                            extracted += 1
-                    except Exception as e:
-                        logger.debug("Failed to extract tile %s: %s", stem, e)
         finally:
             manifest.close()
 
