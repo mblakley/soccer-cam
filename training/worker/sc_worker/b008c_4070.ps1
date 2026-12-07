@@ -4,14 +4,20 @@
 # with the identical command until its .meta.json says complete (propose resumes and drops a
 # partly written frame), at most 3 attempts. Outputs go to the server share for import-detect.
 # Every guard fails the job: nothing runs on an input or a mode the spec doesn't name.
-param([string]$Out = 'C:\sc-worker\results\b008c')
+# -Only limits the run to the named games (plan C', 2026-12-06: the 4070 makes the BU15 fold only);
+# -Share is where the outputs are pushed for import.
+param(
+  [string]$Out = 'C:\sc-worker\results\b008c',
+  [string[]]$Only,
+  [string]$Share = '\\192.168.86.152\training\deploy\b_arm_import'
+)
 $ErrorActionPreference = 'Continue'
 $sha = '73173e03d5eff18690215ee30b5e0485c5981525'
 $code = 'C:\sc-worker\code\73173e03'
 $py = 'C:\sc-worker\venv\Scripts\python.exe'
 $ckpt = 'C:\sc-worker\inputs\checkpoint_best_ema.pth'
 $ckptSha = 'dd4b2c01f09d0cb96e673b935769ecec846a9ee04a2ca5f83754f74697cba839'
-$share = '\\192.168.86.152\training\deploy\b_arm_import'
+$share = $Share
 $games = [ordered]@{
   'heat__2026.05.30_vs_Fairport_away'      = 'C:\sc-worker\games\2026.05.30 - vs Fairport (away)'
   'heat__2026.06.07_vs_BU15_-_Flaitz_away' = 'C:\sc-worker\games\2026.06.07 - vs BU15 - Flaitz (away)'
@@ -28,6 +34,11 @@ function CheckMode([string]$when) {
   $m = Mode
   St "power mode $m ($when)"
   if ($m -ne 3) { Fail "power mode $m at $when, expected 3 (Performance)" }
+}
+if ($Only) {
+  foreach ($g in $Only) { if (-not $games.Contains($g)) { Fail "-Only names $g, which is not one of this job's games" } }
+  foreach ($g in @($games.Keys)) { if ($Only -notcontains $g) { $games.Remove($g) } }
+  St "only: $($games.Keys -join ', ')"
 }
 function Complete([string]$jsonl) {
   $mp = "$jsonl.meta.json"
