@@ -118,11 +118,16 @@ def main() -> None:
         )
 
     sys.path.insert(0, str(repo))
+    # imported from the pinned repo just put on sys.path; ruff versions disagree on how to
+    # sort this block (first-party or not), so it is left as written
+    # isort: off
     import onnxruntime as ort
     from training.data_prep.reference_label_dataset import held_out_digest
 
     import video_grouper.pipeline.steps.ball_detect as bd_step
     from video_grouper.pipeline.steps.ball_detect import BallDetectStepConfig
+
+    # isort: on
 
     seen: dict = {}
     orig = bd_step.create_session
