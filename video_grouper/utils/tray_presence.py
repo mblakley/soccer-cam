@@ -47,7 +47,9 @@ def tray_is_running(lock_path: Path) -> bool | None:
     try:
         process = psutil.Process(int(text))
         return process.create_time() <= written + 1.0
-    except psutil.NoSuchProcess:
+    except (psutil.NoSuchProcess, FileNotFoundError, ProcessLookupError):
+        # Gone. (On Linux a process that has just exited can surface as its
+        # missing /proc entry rather than NoSuchProcess.)
         return False
     except psutil.Error as exc:
         logger.debug("tray presence: cannot inspect PID %s: %s", text, exc)
