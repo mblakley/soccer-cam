@@ -27,8 +27,9 @@ import hashlib
 import json
 import logging
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from video_grouper.integrations.recordings import StepReport
 from video_grouper.pipeline import create_step, get_step_meta
@@ -53,6 +54,12 @@ _STEP_LABELS: dict[str, str] = {
     "fanout": "Fanout",
     "licensed_model": "Licensed Model",
 }
+
+
+# How long a step handed to another runtime (the tray) may wait while that
+# runtime isn't running at all before it fails. A running tray working through
+# a queue of renders is never timed out.
+RUNTIME_MISSING_TIMEOUT_SECONDS = 600
 
 
 @dataclass
@@ -109,10 +116,18 @@ class PipelineRunner:
         resource_manager: ResourceManager | None = None,
         recordings: IRecordingSink | None = None,
         pipeline_preset: str | None = None,
+        step_defaults: dict[str, dict[str, Any]] | None = None,
+        runtime_running: Callable[[str], bool | None] | None = None,
     ):
         self.specs = list(specs)
         self.runtime = runtime
         self.resource_manager = resource_manager
+        # Install-level settings for a step type ([AUTOCAM]'s path and licence),
+        # filled into a step a reprocess preset swaps in (see apply_overrides).
+        self._step_defaults = step_defaults or {}
+        # Whether another runtime (e.g. "tray") is running on this install: True,
+        # False, or None when it can't be told. None never times a handoff out.
+        self._runtime_running = runtime_running
         # Where step progress is reported (None: nowhere).
         self._recordings = recordings
         self._group_dir: str | None = None
@@ -140,7 +155,9 @@ class PipelineRunner:
         specs = list(self.specs)
         req = read_reprocess_request(ctx.group_dir)
         if req is not None:
-            specs, preseed_ids = apply_overrides(specs, req)
+            specs, preseed_ids = apply_overrides(
+                specs, req, step_defaults=self._step_defaults
+            )
             for sid in preseed_ids:
                 manifest.replay_step(sid)
             logger.info(
@@ -192,7 +209,41 @@ class PipelineRunner:
 
             # Cross-session handoff: this runtime can't run the step.
             if meta.runtime not in ("any", self.runtime):
+                # A step that could never run there (AutoCam not set up) fails
+                # now, with its reason, rather than waiting for nothing.
+                try:
+                    handed_off = create_step(spec.type, spec.config)
+                except Exception as e:  # noqa: BLE001 — config/validation surfaced as failure
+                    return self._fail(
+                        manifest,
+                        spec.step_id,
+                        f"could not construct step: {e}",
+                        spec.type,
+                    )
+                reason = handed_off.unavailable_reason()
+                if reason:
+                    await self._report_step(
+                        spec.step_id, spec.type, "failed", error=reason
+                    )
+                    return self._fail(manifest, spec.step_id, reason, spec.type)
                 manifest.mark_awaiting(spec.step_id, spec.type, meta.runtime)
+                running = (
+                    self._runtime_running(meta.runtime)
+                    if self._runtime_running is not None
+                    else None
+                )
+                missing_for = manifest.runtime_missing_for(
+                    spec.step_id, running is False
+                )
+                if missing_for >= RUNTIME_MISSING_TIMEOUT_SECONDS:
+                    message = handed_off.no_runtime_message or (
+                        f"step {spec.type!r} runs in the {meta.runtime} app, which "
+                        "isn't running on this computer"
+                    )
+                    await self._report_step(
+                        spec.step_id, spec.type, "failed", error=message
+                    )
+                    return self._fail(manifest, spec.step_id, message, spec.type)
                 logger.info(
                     "pipeline: step %s needs runtime %r; handing off (this=%r)",
                     spec.step_id,

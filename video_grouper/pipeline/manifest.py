@@ -207,6 +207,32 @@ class PipelineManifest:
         rec["status"] = f"awaiting_{runtime}"
         self.save()
 
+    def runtime_missing_for(self, step_id: str, missing: bool) -> float:
+        """Seconds the awaited runtime has been missing, without a break; 0 if present.
+
+        Called on each pass over a handed-off step with whether its runtime (the
+        tray) is there right now. A runtime that comes back resets the clock.
+        """
+        rec = self._find(step_id)
+        if rec is None:
+            return 0.0
+        if not missing:
+            if rec.pop("runtime_missing_since", None) is not None:
+                self.save()
+            return 0.0
+        since = rec.get("runtime_missing_since")
+        if since is None:
+            rec["runtime_missing_since"] = _now()
+            self.save()
+            return 0.0
+        try:
+            started = datetime.fromisoformat(since)
+        except ValueError:
+            rec["runtime_missing_since"] = _now()
+            self.save()
+            return 0.0
+        return (datetime.now(UTC) - started).total_seconds()
+
     def mark_awaiting_tray(self, step_id: str, step_type: str) -> None:
         """Back-compat shorthand for ``mark_awaiting(..., "tray")``."""
         self.mark_awaiting(step_id, step_type, "tray")
