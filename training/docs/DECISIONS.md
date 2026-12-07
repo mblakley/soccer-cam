@@ -7,6 +7,11 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-06: Segment overlaps at the camera roll are fixed in firmware only
+
+Segment overlaps from the 4932 firmware's forced rollover are fixed in firmware only (build 4933,
+the camera's native 60 s split; reolink-duo3-tweaks); no combine-side cut.
+
 ## 2026-12-06: The full-field video always uploads, even when processing fails
 
 **Context.** In the local integration walk a recording's `field_detect` step failed (the camera
