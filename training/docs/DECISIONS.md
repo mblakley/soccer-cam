@@ -1603,6 +1603,26 @@ Measured basis: EXP-BALL-16.
 
 ---
 
+## 2026-12-06: Rotation rule is mandatory for every decode path; guard test + debt list
+
+**Why:** rotation had been recorded in several places over time and each new session re-derived it. A
+review of the bseg chain (PR #294) found it decodes with PyAV and ignores rotation: detections would land
+in the wrong frame on rotated games with every hash still matching.
+
+**Decision (restates 2026-06-26, no change of substance):**
+1. **Canonical source = `game.json` `video_rotation`** beside the resolved video (`0` or `-180`; 0 for ~95
+   games, -180 for the tag-corrected ones). `orientation`/`needs_flip` are not instructions.
+2. **Every PyAV decode path must use `segment_decode.iter_frames_from_segments`** (or `apply_display_rotation`
+   + `resolve_video_rotation`, `warped_dataset.py`), **or refuse rotated inputs** (nonzero `video_rotation`).
+3. **Guard:** `tests/test_decode_rotation_guard.py` classifies every file calling `av.open(` as
+   handles / autodetect / no-pixels / known-gap; an unclassified new decode path fails the test.
+   `known-gap` files are the open debt, not an endorsement.
+4. **Required follow-up (not done here):** the ball_detect-based chains (`detect_video_candidates`,
+   `ball_detector.py`) apply no rotation; the gate/bseg chain driver (`run_pipeline_chain.py`) should refuse a
+   nonzero `video_rotation`. All current gate and 008b games are `video_rotation=0`.
+
+---
+
 ## 2026-06-26: `orientation` is RAW-camera provenance, NOT a flip instruction — derive flip from the resolved video's rotation tag
 
 **The trap:** the registry/`game.json` `orientation` field (12 `upside_down`, 91 right-side-up) describes how the

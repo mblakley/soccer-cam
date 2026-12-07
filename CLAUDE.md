@@ -28,6 +28,21 @@ Soccer-cam (video-grouper) is an automated pipeline for downloading, processing,
    and continue. (Added 2026-07-24 after the first-window trap bit a third time, the second
    time sailing past an existing soft warning.)
 
+## Rotated games (read before writing ANY video decode)
+
+**Some games are rotated.** About 8 of 103 store upside-down pixels plus a display-matrix tag
+(`rotation=-180`). cv2 applies the tag; **PyAV and ffmpeg-libav ignore it**, so a PyAV decode that skips
+rotation puts every detection/label/polygon in the wrong frame while every hash still matches.
+
+- **Canonical source:** `game.json` `video_rotation` beside the video (the resolved video's display tag;
+  `0` or `-180`). Never derive a flip from `orientation` or `needs_flip` (stale/provenance only). Full rule:
+  `training/docs/DECISIONS.md` 2026-06-26 and 2026-12-06.
+- **Any PyAV decode path MUST** go through `training.data_prep.segment_decode.iter_frames_from_segments`
+  (pass `video_rotation`), or apply `warped_dataset.apply_display_rotation(img, resolve_video_rotation(path, ...))`,
+  **or refuse** inputs whose `video_rotation` is nonzero. Silently ignoring it is a bug.
+- `tests/test_decode_rotation_guard.py` fails if a new file calls `av.open(` without being classified there;
+  its `known-gap` entries are the open debt list.
+
 ## Game Naming Convention
 
 All games use this format everywhere — tiles, labels, shards, manifests, configs:
