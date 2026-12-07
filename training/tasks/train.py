@@ -274,8 +274,36 @@ def _build_split(
 ) -> int:
     """Build one split (train or val) by extracting tiles from pack files.
 
-    Returns total tile count.
+    Returns total tile count. Raises (naming the pack) if a manifest tile's pack is missing or
+    unreadable, and leaves no partial split behind.
     """
+    try:
+        return _build_split_games(
+            game_ids,
+            server_games_dir,
+            images_dir,
+            labels_dir,
+            local_work_dir,
+            neg_ratio,
+            server_share,
+        )
+    except BaseException:
+        # Never leave a partial split behind: a missing pack refuses the whole build.
+        for game_id in game_ids:
+            shutil.rmtree(images_dir / game_id, ignore_errors=True)
+            shutil.rmtree(labels_dir / game_id, ignore_errors=True)
+        raise
+
+
+def _build_split_games(
+    game_ids,
+    server_games_dir,
+    images_dir,
+    labels_dir,
+    local_work_dir,
+    neg_ratio,
+    server_share,
+) -> int:
     from training.data_prep.game_manifest import GameManifest
 
     total = 0
@@ -304,6 +332,9 @@ def _build_split(
             labeled_stems = manifest.get_labeled_stems()
             game_images = images_dir / game_id
             game_labels = labels_dir / game_id
+            # Write fresh: a retry must not keep JPEGs or labels from an earlier attempt.
+            shutil.rmtree(game_images, ignore_errors=True)
+            shutil.rmtree(game_labels, ignore_errors=True)
             game_images.mkdir(parents=True, exist_ok=True)
             game_labels.mkdir(parents=True, exist_ok=True)
 
@@ -360,8 +391,11 @@ def _build_split(
 
                             try:
                                 src = Path(_resolve_pack_path(pack_file))
-                            except FileNotFoundError:
-                                continue
+                            except FileNotFoundError as e:
+                                raise FileNotFoundError(
+                                    f"{game_id}: pack {pack_name} (needed by tile {stem}) is not "
+                                    "available locally, on the server share or in the archive"
+                                ) from e
 
                         logger.info(
                             "    Staging pack %s to local SSD (%.1f GB)",
@@ -374,7 +408,13 @@ def _build_split(
                         with open(pack_path, "rb") as f:
                             f.seek(tile_info["pack_offset"])
                             jpeg_bytes = f.read(tile_info["pack_size"])
-
+                        if len(jpeg_bytes) != tile_info["pack_size"]:
+                            raise OSError("short read")
+                    except Exception as e:
+                        raise RuntimeError(
+                            f"{game_id}: pack {pack_name} is unreadable for tile {stem}: {e}"
+                        ) from e
+                    try:
                         (game_images / f"{stem}.jpg").write_bytes(jpeg_bytes)
                         extracted += 1
 

@@ -59,6 +59,7 @@ def test_resolve_default_zero_when_no_game_json(tmp_path):
 
 import shutil  # noqa: E402
 import subprocess  # noqa: E402
+import sys  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
 import pytest  # noqa: E402
@@ -496,3 +497,50 @@ def test_retile_never_reads_an_old_cached_pack(tmp_path, monkeypatch):
     )
     assert n == 1
     assert (images / "g" / "seg_frame_000000_r0_c0.jpg").read_bytes() == b"NEWJPEG"
+
+
+def test_missing_pack_refuses_the_split_and_leaves_nothing(tmp_path, monkeypatch):
+    import training.tasks.io as io_mod
+    from training.data_prep.game_manifest import GameManifest
+    from training.tasks.tile import pack_name
+    from training.tasks.train import _build_split
+
+    server = tmp_path / "server"
+    game = server / "g"
+    (game / "tile_packs").mkdir(parents=True)
+    name = pack_name("seg", 180)  # the rebuilt pack was never staged anywhere reachable
+    with GameManifest(game) as m:
+        m.conn.execute("INSERT INTO segments (segment) VALUES ('seg')")
+        m.insert_tiles([("seg", 0, 0, 0)])
+        m.update_pack_info("seg", 0, 0, 0, str(tmp_path / "gone" / name), 0, 7)
+        m.upsert_label("seg_frame_000000_r0_c0", 0, 0.5, 0.5, 0.1, 0.1)
+        m.set_metadata("tile_rotation", "180")
+        m.conn.commit()
+    vdir = tmp_path / "vid"
+    vdir.mkdir()
+    (vdir / "game.json").write_text(json.dumps({"video_rotation": -180}))
+    monkeypatch.setattr(
+        io_mod, "TaskIO", lambda *a, **k: SimpleNamespace(video_path=lambda: vdir)
+    )
+
+    def _nowhere(_pack_file):  # the archive lookup (its module needs ultralytics)
+        raise FileNotFoundError(_pack_file)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "training.data_prep.manifest_dataset",
+        SimpleNamespace(_resolve_pack_path=_nowhere),
+    )
+    images, labels = tmp_path / "images", tmp_path / "labels"
+    stale = images / "g" / "stale.jpg"  # left by an earlier attempt
+    stale.parent.mkdir(parents=True)
+    stale.write_bytes(b"OLD")
+    with pytest.raises(FileNotFoundError, match="seg.r180.pack"):
+        _build_split(
+            game_ids=["g"],
+            server_games_dir=server,
+            images_dir=images,
+            labels_dir=labels,
+            local_work_dir=tmp_path / "work",
+        )
+    assert not (images / "g").exists() and not (labels / "g").exists()
