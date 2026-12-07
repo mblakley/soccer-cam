@@ -35,6 +35,7 @@ from video_grouper.inference.iso_warp import (
     far_margin_polygon,
     native_iso_warp,
 )
+from video_grouper.inference.ort_cuda import create_ort_session
 from video_grouper.inference.ort_privacy import disable_ort_telemetry
 from video_grouper.utils.video_rotation import RotatedVideoError, refuse_rotated
 
@@ -107,7 +108,7 @@ def create_session(
     providers.append("CPUExecutionProvider")
 
     extra = {"sess_options": sess_options} if sess_options is not None else {}
-    sess = ort.InferenceSession(str(model_path), providers=providers, **extra)
+    sess = create_ort_session(ort, str(model_path), providers=providers, **extra)
     logger.info("ONNX session using: %s", sess.get_providers())
     status = execution_status(sess, use_gpu)
     if status["gpu_fallback"]:

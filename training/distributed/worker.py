@@ -20,6 +20,8 @@ import socket
 import time
 from pathlib import Path
 
+from video_grouper.inference.ort_cuda import create_ort_session
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
@@ -227,7 +229,7 @@ def do_label(game_id: str, video_path: Path):
         "DmlExecutionProvider",
         "CPUExecutionProvider",
     ]
-    sess = ort.InferenceSession(str(model), providers=providers)
+    sess = create_ort_session(ort, str(model), providers=providers)
     logger.info("ONNX providers: %s", sess.get_providers())
 
     output_dir = Path(LABELS_DIR) / game_id

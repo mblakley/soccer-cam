@@ -16,6 +16,8 @@ from cryptography.exceptions import InvalidSignature, InvalidTag
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from video_grouper.inference.ort_cuda import create_ort_session
+
 logger = logging.getLogger(__name__)
 
 ARTIFACT_MAGIC = b"TTBM"
@@ -413,8 +415,8 @@ class SecureLoader:
         providers = _select_providers()
         try:
             extra = {"sess_options": session_options} if session_options else {}
-            session = _onnxruntime().InferenceSession(
-                plaintext, providers=providers, **extra
+            session = create_ort_session(
+                _onnxruntime(), plaintext, providers=providers, **extra
             )
         except Exception as exc:
             raise SecureLoaderError(f"ONNX Runtime rejected the model: {exc}") from exc

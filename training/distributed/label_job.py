@@ -39,6 +39,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from video_grouper.inference.ort_cuda import create_ort_session
+
 try:
     import onnxruntime as ort
 except ImportError:
@@ -415,7 +417,7 @@ def run_label_job(
         providers.append("DmlExecutionProvider")
     providers.append("CPUExecutionProvider")
 
-    sess = ort.InferenceSession(str(model_path), providers=providers)
+    sess = create_ort_session(ort, str(model_path), providers=providers)
     actual = sess.get_providers()
     logger.info("ONNX providers: %s", actual)
 
