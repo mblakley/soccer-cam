@@ -100,6 +100,33 @@ def test_decode_path_table_is_current():
     assert not bad, f"unknown status: {bad}"
 
 
+def test_no_decoder_reads_the_stale_needs_flip_flag():
+    """cv2 decoders (training tasks) never call av.open, so the table above cannot see them: the
+    registry's needs_flip is wrong both ways (DECISIONS 2026-12-06). Rotation comes from
+    game.json video_rotation through video_grouper.utils.video_rotation."""
+    allowed = {
+        "training/data_prep/game_registry.py",  # writes the legacy field
+        "training/pipeline/registry.py",  # stores it
+        "training/pipeline/migrate.py",
+        "training/data_prep/mass_tile.py",  # log line only
+    }
+    offenders = []
+    for p in (ROOT / "training").rglob("*.py"):
+        rel = p.relative_to(ROOT).as_posix()
+        if rel in allowed:
+            continue
+        for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+            s = line.strip()
+            if not s.startswith("#") and re.search(
+                r"""get\(["']needs_flip|\[["']needs_flip["']\]|flip\s*=\s*needs_flip|if needs_flip""",
+                s,
+            ):
+                offenders.append(f"{rel}: {s}")
+    assert not offenders, "stale flip logic; use video_rotation: " + "; ".join(
+        offenders
+    )
+
+
 def test_handles_entries_really_reference_rotation():
     for rel, status in DECODE_PATHS.items():
         if status not in ("handles", "refuses"):

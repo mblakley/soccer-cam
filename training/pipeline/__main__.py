@@ -263,16 +263,18 @@ def cmd_enqueue(args):
     cfg = load_config()
     q = WorkQueue(cfg.paths.work_queue_db)
 
-    # Build payload like the orchestrator does — ensures needs_flip
+    # Build payload like the orchestrator does — ensures video_rotation
     # and camera_type are passed for tile/label tasks
     payload = None
     if args.type in ("tile", "label") and args.game:
+        from video_grouper.utils.video_rotation import game_json_rotation
+
         reg = GameRegistry(cfg.paths.registry_db)
         game = reg.get_game(args.game)
         reg.close()
         if game:
             payload = {
-                "needs_flip": bool(game.get("needs_flip")),
+                "video_rotation": game_json_rotation(game.get("video_path")),
                 "camera_type": game.get("camera_type", "dahua"),
             }
 

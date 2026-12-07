@@ -129,7 +129,7 @@ def detect_field_boundary(
 
     # Reconstruct panoramic frame from tiles
     # NOTE: Tiles are already right-side up (flipping happens during tiling).
-    # needs_flip only applies when reading from original video files.
+    # Rotation (game.json video_rotation) was applied during tiling; tiles are already upright.
     packs_dir = task_io.local_packs
     pano = reconstruct_panoramic(manifest, segment, frame_idx, packs_dir)
     if pano is None:

@@ -16,6 +16,10 @@ import time
 from pathlib import Path
 
 from training.tasks import register_task
+from video_grouper.utils.video_rotation import (
+    apply_display_rotation,
+    cv2_extra_rotation,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +38,9 @@ def run_label(
     """Run ONNX ball detection on full video frames for a game."""
     game_id = item["game_id"]
     payload = item.get("payload") or {}
-    needs_flip = payload.get("needs_flip", False)
+    payload_rotation = payload.get(
+        "video_rotation"
+    )  # game.json canonical; needs_flip unused
 
     from training.tasks.io import TaskIO
 
@@ -87,6 +93,13 @@ def run_label(
             raise FileNotFoundError(f"No video path found for {game_id}")
 
         # Find segment video files (only [F] or [0@0] markers = individual segments)
+        from video_grouper.utils.video_rotation import game_json_rotation
+
+        video_rotation = (
+            payload_rotation
+            if payload_rotation is not None
+            else game_json_rotation(video_dir)
+        )
         video_files = sorted(video_dir.glob("*.mp4"))
         segment_videos = [
             v for v in video_files if "[F]" in v.name or "[0@0]" in v.name
@@ -124,6 +137,7 @@ def run_label(
             if not cap.isOpened():
                 logger.error("  Cannot open: %s", seg_video.name)
                 continue
+            extra_rot = cv2_extra_rotation(cap, video_rotation)  # cv2 applied the tag
 
             frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
             logger.info(
@@ -145,8 +159,7 @@ def run_label(
                 if fi % FRAME_INTERVAL == 0:
                     ret, frame = cap.retrieve()
                     if ret:
-                        if needs_flip:
-                            frame = cv2.flip(frame, -1)
+                        frame = apply_display_rotation(frame, extra_rot)
                         dets = detect_balls(frame, session, conf_threshold)
                         seg_dets += len(dets)
                         for det in dets:
@@ -231,7 +244,11 @@ def run_label(
 
 
 def _prescan_segment(
-    video_path: Path, session, conf_threshold: float, cv2, flip: bool = False
+    video_path: Path,
+    session,
+    conf_threshold: float,
+    cv2,
+    video_rotation: int | None = None,
 ) -> bool:
     """Sample 5 frames from a segment to check for game footage.
 
@@ -244,6 +261,7 @@ def _prescan_segment(
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
         return False
+    extra_rot = cv2_extra_rotation(cap, video_rotation)
 
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     if total < 10:
@@ -258,8 +276,7 @@ def _prescan_segment(
         ret, frame = cap.read()
         if not ret:
             continue
-        if flip:
-            frame = cv2.flip(frame, -1)
+        frame = apply_display_rotation(frame, extra_rot)
         dets = detect_balls(frame, session, conf_threshold)
         if dets:
             found = True

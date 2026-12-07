@@ -208,3 +208,69 @@ def test_extract_frames_applies_rotation_once(
     other = stored if expect_rotated else stored[::-1, ::-1]
     err = lambda a, b: float(abs(a.astype(float) - b.astype(float)).mean())  # noqa: E731
     assert err(got, want) < err(got, other)
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs the ffmpeg CLI")
+@pytest.mark.parametrize(
+    "tagged,game_rot,expect_rotated",
+    [
+        (False, -180, True),  # untagged upside-down game: tiles must come out upright
+        (
+            True,
+            -180,
+            True,
+        ),  # tag-method game: rotated once (cv2 applies the tag), not twice
+        (False, 0, False),  # upright game (registry needs_flip=True is ignored)
+        (True, None, True),  # no game.json: the file's tag
+    ],
+)
+def test_tile_task_applies_rotation_once(tmp_path, tagged, game_rot, expect_rotated):
+    from unittest.mock import MagicMock
+
+    import cv2
+    import numpy as np
+
+    from training.tasks.tile import _tile_segment_to_pack
+
+    base = tmp_path / "base.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+         "testsrc=size=320x180:rate=5:duration=1", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+         str(base)],
+        check=True,
+    )  # fmt: skip
+    seg = tmp_path / "seg.mp4"
+    if tagged:
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-display_rotation", "180", "-i", str(base),
+             "-c", "copy", str(seg)],
+            check=True,
+        )  # fmt: skip
+    else:
+        shutil.copy(base, seg)
+    stored = cv2.VideoCapture(str(base)).read()[1]
+    pack = tmp_path / "seg.pack"
+    _tile_segment_to_pack(
+        video_path=seg,
+        segment="seg",
+        pack_path=pack,
+        manifest=MagicMock(),
+        frame_interval=1,
+        tile_cols=2,
+        tile_rows=1,
+        tile_size=64,
+        video_rotation=game_rot,
+        encode_threads=1,
+        read_ahead=2,
+        batch_frames=1,
+    )
+    first = pack.read_bytes().split(b"\xff\xd8\xff")[1]
+    tile = cv2.imdecode(np.frombuffer(b"\xff\xd8\xff" + first, np.uint8), 1)
+    h, w = stored.shape[:2]
+    up = stored[::-1, ::-1]
+    # the first tile sits at row 0, col 0 of whichever frame orientation was tiled
+    want = (up if expect_rotated else stored)[:64, :64]
+    other = (stored if expect_rotated else up)[:64, :64]
+    err = lambda a, b: float(abs(a.astype(float) - b.astype(float)).mean())  # noqa: E731
+    assert tile.shape[:2] == (64, 64) and (h, w) == (180, 320)
+    assert err(tile, want) < err(tile, other)
