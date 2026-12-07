@@ -1623,10 +1623,16 @@ in the wrong frame on rotated games with every hash still matching.
    training-only decoders APPLY rotation, and for them **game.json `video_rotation` decides, not the file's tag alone**
    (`effective_rotation(frame, canonical)`: applied exactly once; a tag that contradicts game.json raises).
    Registry probe 2026-12-06 (server, read-only, 14 games with `needs_flip`, `video_rotation != 0` or `upside_down`):
-   9 tag-method games (raw.mp4 tag -180, game.json -180); **3 games are upside-down with NO tag and game.json -180**
+   7 tag-method games (raw.mp4 tag -180, game.json -180); **3 games are upside-down with NO tag and game.json -180**
    (`flash__2024.05.10_vs_NY_Rush_away` raw segments, `flash__2024.05.25_Hershey_Tournament`, `heat__2024.05.19_vs_Byron_Bergen_home`
    segments; vision-checked 05.10/Hershey); the 2 `needs_flip=True` games (`flash__2025.05.17`, `heat__2025.06.02`) are
    untagged AND upright (vision-checked), game.json 0. So `needs_flip` is wrong both ways and is no longer read.
+   Corrected 2026-12-06 (re-probe of all 105 registry games: 95 have game.json 0, 10 have -180, none lack the key): the
+   split is **7 tag-method + 3 untagged upside-down = 10, all game.json -180** (an earlier count of 9 tag-method was wrong).
+   `flash__2024.10.04_vs_RNYFC_MLS_Next_away` and `flash__2024.10.13_vs_Kenmore_away` (registry `orientation` upside_down,
+   `video_source` corrected) are untagged AND upright (vision-checked raw and segment frames), so their game.json 0 is
+   correct; with the 2 `needs_flip` games that makes 4 of the 14 flagged games upright with game.json 0. The registry's
+   `needs_flip` / `orientation` fields are not authoritative; game.json `video_rotation` is.
    **Existing tile data (read-only audit 2026-12-06):** `training/tasks/tile.py` and `label.py` flipped on payload `needs_flip`
    (the final successful tile tasks carried payload NULL = no flip). Packs are in `F:\training_data\tile_packs\<game>\`
    (D: copies emptied). `flash__2025.05.17_vs_NY_Rush_away`: tiled 2026-04-13/14, upright, correct (592,809 tiles).
