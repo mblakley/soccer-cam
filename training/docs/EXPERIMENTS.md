@@ -2053,6 +2053,24 @@ Orchestrator; review round 7).**
     still rewrite `gate_clip.json` (same bytes) in all six placed halves. The scoring then reads
     the imported halves, recorded by `chain_inputs.json` (`bound_by: "import"`), through the
     deploy snapshot and 008f as declared.
+- **Chili amendment, 2026-12-06 ~21:15 (before either Chili half has run anywhere): one half per
+  GPU.** Chili's second half runs on the RTX 4070 Laptop GPU and its first half on the server's
+  GTX 1060, at the same time. Running both halves on the 4070 would end about 13:50 on 12-07;
+  this split ends about 11:40.
+  - **On the 4070:** the pinned runner (`chili4070.ps1`, sha256 `35cd671e…`) runs Chili h2 only.
+    `gate_run.py import-chain` imports it with amendment 8's checks, including the 50-frame
+    resample on the server, and records `produced_on` with that GPU's name.
+  - **On the 1060:** after Niagara, the server runs the held resume item (the old root
+    `gate_run.py B`, the same bytes as 009b, now queued as 009e). It takes the halves in order,
+    so it runs Chili h1 first. It skips h2 if h2 has been imported by then.
+  - **Never two GPUs on one half.** The import runs as soon as h2 is pushed, which is expected
+    well before h1 ends. If h2 is not imported by about 08:00 on 12-07, the 4070's h2 job is
+    stopped and its output discarded. The resume item then runs h2 on the 1060 after h1. The
+    04:15 fallback rule of the deploy amendment is replaced by this one.
+  - **The record.** Each half's GPU is on record: `chain_inputs.json` (`bound_by: "import"`)
+    with `produced_on`, for an imported half; the chain's own record, for a half made on the
+    server. The gate already mixes GPUs across games. Within Chili it now mixes them across
+    halves, and amendment 8's per-half resample check covers each imported half.
 - **Known mismatches that remain, disclosed rather than corrected:**
   - **Window features are trained on sparse gaps.** B_selB's selector is trained on B's
     candidates at the human-labelled frames of the 12 training games (008b,
