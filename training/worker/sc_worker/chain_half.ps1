@@ -21,8 +21,8 @@
 param(
   [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9_.\-]+__h[12]$')][string]$Stem,
   [Parameter(Mandatory)][string]$In,    # the game's staged dir (SHA256SUMS.txt, sources.json, game.json, clips, B.onnx)
-  [Parameter(Mandatory)][string]$Out,   # push root; this half goes to $Out\$Stem
-  [Parameter(Mandatory)][string]$ExpectGpu,
+  [Parameter(Mandatory)][string]$Out,   # push root; this half goes to $Out\$ExpectGpu\$Stem
+  [Parameter(Mandatory)][ValidateSet('NVIDIA GeForce RTX 3060 Ti', 'NVIDIA GeForce RTX 4070 Laptop GPU')][string]$ExpectGpu,
   [string]$Root = 'C:\sc-worker',
   [switch]$NoPowerMode
 )
@@ -37,7 +37,7 @@ $inL = "$w\in\$Stem"
 $wd = "$w\wd\$Stem"
 $outL = "$w\out\$Stem"
 $prof = "$w\prof\$Stem"
-$dst = Join-Path $Out $Stem
+$dst = Join-Path (Join-Path $Out $ExpectGpu) $Stem
 $rc = 1
 $smi = $null; $sampler = $null
 

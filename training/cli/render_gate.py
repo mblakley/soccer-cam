@@ -491,7 +491,14 @@ def score_rows(rows: list[dict], view_for) -> dict:
     }
 
 
-def cmd_score(a) -> None:
+def cmd_score_j2(a) -> None:
+    from training.cli.j2_manifest import load_pins  # noqa: PLC0415
+
+    pins = load_pins(Path(a.manifest).resolve(), a.manifest_sha)
+    cmd_score(a, j2_pins=pins)
+
+
+def cmd_score(a, *, j2_pins=None) -> None:
     from training.cli import gate_verdict as gv  # noqa: PLC0415
     from video_grouper.inference.field_geometry import field_lateral_yaw_extent
     from video_grouper.pipeline.steps.render import (
@@ -502,7 +509,8 @@ def cmd_score(a) -> None:
         _resolve_geometry,
     )
 
-    release = release_arm(a.model)
+    model = a.model if j2_pins is None else "EXP-BALL-82 J2 B_selB"
+    release = j2_pins is None and release_arm(model)
     game_dir, truth = Path(a.game_dir), Path(a.truth_dir)
     # every file the score is computed from is read ONCE and parsed from those bytes; their
     # digests must be the fingerprint's (round-7 review V2: game.json and the camera paths were
@@ -511,6 +519,14 @@ def cmd_score(a) -> None:
     gj_bytes = (game_dir / "game.json").read_bytes()
     read_sha["game_json_sha256"] = hashlib.sha256(gj_bytes).hexdigest()
     gj = json.loads(gj_bytes)
+    if j2_pins is None:
+        work_dirs = [Path(w) for w in a.work_dir]
+    else:
+        pin = j2_pins.get(gj["game_id"])
+        if pin is None:
+            raise SystemExit(f"{gj['game_id']}: no approved J2 placement")
+        root = Path(a.replay_root) / pin.gpu / pin.gid
+        work_dirs = [root / stem for stem in pin.stems()]
     segs = gj["segments"]
     src_w, src_h = int(segs[0]["w"]), int(segs[0]["h"])
     # Each chain ran on a half clip; its frame index is clip-local. The truth frames are
@@ -519,8 +535,7 @@ def cmd_score(a) -> None:
     chains = []
     paths = {}
     halves_seen: list[int] = []
-    for w in a.work_dir:
-        work = Path(w)
+    for work in work_dirs:
         mb = (work / CLIP_META).read_bytes()
         db = (work / "detections.json").read_bytes()
         cb = (work / "camera_path.json").read_bytes()
@@ -577,7 +592,7 @@ def cmd_score(a) -> None:
     # applies to information arms only
     why = release_truth_problem(truth_record) if release else None
     if why:
-        raise SystemExit(f"{truth.name}: release arm {a.model}: {why}; not scoring")
+        raise SystemExit(f"{truth.name}: release arm {model}: {why}; not scoring")
     if not release and truth_record["scorable_rows"] < a.min_labels:
         raise SystemExit(
             f"{truth.name}: {truth_record['scorable_rows']} scorable labels < --min-labels "
@@ -586,13 +601,20 @@ def cmd_score(a) -> None:
     # what this score was computed from, by content: each half's detector, selector,
     # detections and camera path (its chain_inputs.json, which must still match its outputs)
     # and the truth set; pool recomputes it and refuses a score whose inputs have changed
-    inputs = gv.score_inputs(truth, [Path(w) for w in a.work_dir], a.game_dir)
-    if inputs is None:
-        raise SystemExit(
-            "a chain is unfinished, unbound (no chain_inputs.json) or no longer matches its "
-            "recorded outputs/selector; refusing to score"
+    if j2_pins is None:
+        inputs = gv.score_inputs(truth, work_dirs, a.game_dir)
+        if inputs is None:
+            raise SystemExit(
+                "a chain is unfinished, unbound (no chain_inputs.json) or no longer matches its "
+                "recorded outputs/selector; refusing to score"
+            )
+        require_chains_of(model, inputs)
+    else:
+        from training.cli.j2_manifest import score_inputs  # noqa: PLC0415
+
+        inputs = score_inputs(
+            pin, work_dirs, read_sha["game_json_sha256"], truth_record
         )
-    require_chains_of(a.model, inputs)
     # the bytes parsed above are the bytes fingerprinted, and so is the truth read_truth_set
     # hashed while parsing it
     have = {"game_json_sha256": inputs.get("game_json_sha256")} | {
@@ -638,14 +660,14 @@ def cmd_score(a) -> None:
     res = score_rows(labels, view_for)
     res |= {
         "game_id": gj["game_id"],
-        "model": a.model,
+        "model": model,
         "truth": truth_record,
         "truth_set": truth.name,
         "truth_rows": truth_summary,
         "min_labels": a.min_labels,
         "game_dir": str(game_dir.resolve()),
         "truth_dir": str(truth.resolve()),
-        "work_dirs": [str(Path(w).resolve()) for w in a.work_dir],
+        "work_dirs": [str(w.resolve()) for w in work_dirs],
         "inputs": inputs,
     }
     Path(a.out).write_text(json.dumps(res, indent=1))
@@ -653,7 +675,7 @@ def cmd_score(a) -> None:
     lo, hi = res["wilson95"]
     rate = res["in_frame"]
     print(
-        f"{gj['game_id']} [{a.model}]: in frame {c['in']}/{res['scored']} "
+        f"{gj['game_id']} [{model}]: in frame {c['in']}/{res['scored']} "
         f"= {rate if rate is None else round(rate, 3)} (95% {lo:.3f}-{hi:.3f}); "
         f"not visible {c['not_visible']}, out of play {c['out_of_play']}, unjudged {c['unjudged']}"
     )
@@ -899,6 +921,15 @@ def main() -> None:
     sc.add_argument("--out", required=True)
     sc.add_argument("--min-labels", type=int, default=200)
     sc.set_defaults(fn=cmd_score)
+    j2 = sub.add_parser("score-j2", help="score one approved J2 development game")
+    j2.add_argument("--game-dir", required=True)
+    j2.add_argument("--truth-dir", required=True)
+    j2.add_argument("--replay-root", required=True)
+    j2.add_argument("--manifest", required=True)
+    j2.add_argument("--manifest-sha", required=True)
+    j2.add_argument("--out", required=True)
+    j2.add_argument("--min-labels", type=int, required=True)
+    j2.set_defaults(fn=cmd_score_j2)
     hc = sub.add_parser("half-clips", help="one chain input clip per active-play half")
     hc.add_argument("--game-dir", required=True)
     hc.add_argument("--out-dir", required=True)

@@ -1190,7 +1190,8 @@ before any J2 job is released): J2 runs on two GPUs, each deciding game whole on
   are set aside and never read.
   - **Fallback, fixed now.** If the 3060 Ti has not pushed both Fairport 05.30 halves when the
     4070 has finished its three games, the 4070 makes both Fairport 05.30 halves. Any 3060 Ti
-    half of that game is then set aside.
+    half of that game stays in its own GPU output directory. After the fallback is recorded in
+    the approval manifest, replay and scoring read both halves from the 4070 directory.
 - **What "one GPU" protected still holds** (as in the gate's amendment 8 and its one-GPU-per-fold
   amendment). Every arm on a game reads that game's single `detections.json`, so following
   decisions (E0b to E8, N1) still compare arms on identical candidates. What changes is which
@@ -1209,9 +1210,9 @@ before any J2 job is released): J2 runs on two GPUs, each deciding game whole on
     `--start-at ball_select --stop-after plan_camera`. No score map is used.
   - The CPU job verifies the detector's `produced_on.json` against the staged clip, game.json,
     sidecar and model pin, and checks the recorded hashes of `field_polygon.json` and
-    `detections.json` before replay. It checks the selector bytes against the declared per-game
-    SHA and records that SHA, the detector's `produced_on.json` SHA and final artifact hashes.
-    A detection-only output cannot be scored. S1 waits for both replayed halves of all four games.
+    `detections.json` before replay. Each job replays a complete game using one frozen selector
+    and publishes both halves together. Both receipts bind the approved manifest, selector,
+    detection receipt and final artifact hashes. S1 waits for the replayed pairs of all four games.
 - **The GPU is recorded and checked.**
   - Each half's job names its GPU from the table, and the runner refuses any other device
     (torch's device name) or a driver that changes during the run.
@@ -1234,9 +1235,29 @@ before any J2 job is released): J2 runs on two GPUs, each deciding game whole on
   - `training/worker/sc_worker/chain_half.ps1` detects one half as one queue job, with the
     guards above and those of "J2 and J3 inputs" (space check, `finally` clean-up, non-zero exits).
     It pushes the polygon and detections with `produced_on.json` last. Each file is pushed
-    as `.tmp`, checked by SHA and renamed. The CPU job publishes separately from these artifacts.
+    as `.tmp`, checked by SHA and renamed. The GPU name is a directory under the output root.
   - The worker checks its own copy of B.onnx by SHA. Unlike the gate's Chili halves, no drive
     substitution makes its recorded path the server's. Its identity is the SHA in `produced_on.json`.
+- **Approval before replay and scoring.** Confirm the gate's finished `b_arm choose` recipe and
+  the published selector hash. Use the selected recipe's Fairport 05.30 fold from that run.
+  Train the Fairport 05.28 fold with `selB_run train --exclude` on that game, using the chosen
+  recipe's knockouts. Read each Fairport fold's `*.record.json` for the selector SHA and games.
+  The Fairport 05.28 output is named `selB_loo_<game_id>.npz` for `current` or
+  `selB_window_ko_loo_<game_id>.npz` for `window_ko`. Hilton and Sullivan use the published
+  `selector_humanonly_B.npz` and its full training list.
+  - Put the three checked selector files beside a JSON approval manifest with `experiment` set
+    to `EXP-BALL-82 J2`, `recipe` set to `current` or `window_ko`, and `games` keyed by the four
+    deciding game ids. Every entry has `gpu` (exact name), `selector` (basename),
+    `selector_sha256` (64 lowercase hex characters) and `training_games` (game ids from the
+    training record). Record the approved manifest SHA separately before replay or scoring.
+  - `python -m training.cli.replay_half --staged <game staging dir> --detected <GPU output root>
+    --out <replay root> --chain-code <73173e03 export> --manifest <approval.json>
+    --manifest-sha <approved SHA>` checks both GPU receipts first and writes
+    `<replay root>/<GPU name>/<game_id>/<game_id>__h[12]` together.
+  - `python -m training.cli.render_gate score-j2 --game-dir <canonical game dir>
+    --truth-dir <truth dir> --replay-root <replay root> --manifest <approval.json>
+    --manifest-sha <approved SHA> --min-labels <required rows> --out <score.json>` finds the two halves through the same
+    approval and verifies their receipts before using the existing renderer's in-frame metric.
 - **Times.** The 4070's three games are about 33 h at the measured rate. The 3060 Ti's
   Fairport 05.30 is about 5 h of GPU time. That figure is not measured for the chain: it is
   scaled from `propose`'s speed on the two cards (0.61 against 0.95 s per frame). The first
