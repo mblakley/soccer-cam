@@ -1,6 +1,6 @@
 # Current Status
 
-*Last updated: 2026-12-06 — The e2e test no longer rewrites its checked-in config.*
+*Last updated: 2026-12-06 — The e2e test stops only the processes it started, and leaves its checked-in config alone.*
 
 ## 2026-12-06 — The e2e test no longer rewrites its checked-in config, and says when it has no clips
 
@@ -11,6 +11,15 @@ now skips with that reason when there are no clips. Every run also migrated and 
 `tests/e2e/e2e_test_config.ini` (schema v2 against v6, dropping its comments). The file is now at
 v6, a unit test keeps it at the current schema, and the runner gives the apps a temp copy (they
 also keep a lock file beside it) and asserts the checked-in file is unchanged after the run.
+
+The runner also stopped, before and after every run, any python.exe on the machine whose command
+line mentioned `video_grouper`, `run.py` or `tray.main`, and every `GUI.exe` (AutoCam) by name:
+on a shared machine that stops other work (a GPU job importing `video_grouper`, another
+checkout's app). It now records the processes it starts with their creation times
+(`tests/e2e/owned_processes.py`), adds their descendants while it watches the run (AutoCam's
+GUI is a grandchild), and stops only those, and only while each PID still belongs to the same
+process. `kill_test_processes.py` does the same. Tests in `tests/test_e2e_owned_processes.py`,
+with real processes, including a look-alike with the same command line that must survive.
 
 ## 2026-12-06 — Moment clips upload to YouTube again on installs with a publisher token
 
