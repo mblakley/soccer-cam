@@ -1341,6 +1341,91 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
   dump, the same checkpoint (`prior_inputs_problem`). `decide` already checks the three
   finished stages it reads (round 3 should-fix 4).
 
+**The device text (2026-12-06, review round 4, before any run).**
+
+Every model-producing step runs on one device, JARED-LAPTOP's NVIDIA GeForce RTX 4070 Laptop GPU
+(compute capability 8.9, 8 GB, driver 591.66, power mode Performance, fan mode 3). Nothing EXP-81 produces
+comes from another GPU. If the laptop becomes unavailable, the experiment waits; it does not move
+part-way to another GPU.
+
+- **Steps on the 4070:** step 3 (train-yolox) and the GPU dumps: step 4 (Spencerport) and step 6
+  (Niagara Falls and Chili Vortex, only if a setting is adopted).
+- **Steps that stay on the server** (CPU; they need F: or G:): steps 0 (frame counts), 1 (re-link),
+  2 (frame-count pre-step and the tile rebuild) and 5 (replay and decide).
+
+**Venv.** Its own venv, `C:\sc-worker\venvs\<sha8>` on the laptop, where `<sha8>` is the checkout's
+commit. It is never `C:\sc-worker\venv`, which the gate's other laptop jobs use.
+- Built in two layers, both `uv pip install --require-hashes`:
+  1. The gate venv's versions, each pinned by the sha256 its index publishes for this platform
+     (cp313, win_amd64), read 2026-12-06:
+
+     | wheel | sha256 |
+     |---|---|
+     | torch-2.14.1+cu126-cp313-cp313-win_amd64.whl (download.pytorch.org/whl/cu126) | `92d0ae66f10ae9dfaaf85d684d6794a3d6ca4ed938dcfaa25e94c54cff3764eb` |
+     | torchvision-0.29.1+cu126-cp313-cp313-win_amd64.whl (same index) | `62ac510088a541bfe1a4abefe0c963c973199aa93b900ba165798887e4485b70` |
+     | numpy-2.5.5-cp313-cp313-win_amd64.whl (PyPI) | `e0608d1585557b68dcb6a70a41654f7536567960afad79d91752d2863b242b68` |
+     | opencv_python_headless-5.1.0.95-cp37-abi3-win_amd64.whl (PyPI) | `2fd11ce2e88feb28869ad5762a31546ce0062e7c55c130c425ccd3918a19e4fa` |
+
+     `--require-hashes` needs a hash for every package, so layer 1 installs from a lock that
+     `uv pip compile --generate-hashes` makes from these four pins: their transitive
+     dependencies (pillow, sympy, networkx, jinja2, fsspec, filelock and others) are pinned by
+     version and sha256 too. The lock is committed as
+     `training/experiments/exp_ball_81_base.lock.txt` (sha256 `64b3c22268626f03…`), and its sha256 goes
+     into the run record with the venv's `uv pip freeze`.
+  2. The table above (yolox 0.3.0 sdist, loguru, thop, tabulate, win32-setctime, colorama,
+     av 19.0.2), `--no-deps --no-build-isolation`, after layer 1.
+- Then the import check exactly as written in step 3, with the checkout on PYTHONPATH.
+- Python is 3.13.12 (`C:\Python313`), as on the server. av 19.0.2's wheel is abi3 (cp312+).
+
+**Data movement: server to laptop, every file checked.**
+- **Tiles:** `$C\tiles_link_verdicts` is copied to `C:\sc-worker\exp81\tiles_link_verdicts`.
+  - The copy is checked against a per-file sha256 list written on the server after step 2.
+  - train-yolox re-checks the build manifest's annotation sha256s, and the four pins, as written.
+- **Video for each dump:** each game dir's segments, game.json and `media_sha256.jsonl` go to
+  `C:\sc-worker\exp81\games\<game dir name>`.
+  - Checked against a server-side sha256 list of the same files, like 008c's byte check
+    (2026-12-06, 359 of 359).
+  - propose's own `video_identity` check and strict frame counts then apply as written.
+- **Weights:** `yolox_tiny.pth` is fetched once to `C:\sc-worker\exp81\yolox_tiny.pth` and checked
+  against `9de513de…` (train-yolox checks it again via `--expect-init-sha`).
+- **Results go back to the server for step 5,** to `$Y` (the run dir with `train_log.json` and
+  `best.pth`; the dump `.jsonl` with its producer record). Each is copied as `.tmp`,
+  sha256-checked against the laptop's file, then renamed.
+
+**Clean-up.** After each dump, its held-out game's video (Spencerport, Niagara Falls, Chili Vortex)
+and that dump's local working files are deleted from the laptop, whether the dump succeeded or
+failed, as chili4070.ps1 does. A retry copies them again. The tiles (training games only) stay
+until the experiment ends.
+
+**Paths.** In steps 3, 4 and 6 on the laptop:
+- `$py` is `C:\sc-worker\venvs\<sha8>\Scripts\python.exe`;
+- `$C` is `C:\sc-worker\exp81` (it holds `tiles_link_verdicts`);
+- `$Y` is `C:\sc-worker\exp81\yolox`;
+- `--game-dir` is `C:\sc-worker\exp81\games\<game dir name>`.
+
+Every other flag is unchanged. Steps 0, 1, 2 and 5 keep the server paths.
+
+**Runner.** Each step runs as a job in the laptop's GPU queue (`training/docs/FLEET.md`),
+one at a time.
+- The job records the GPU name, driver, CUDA and the venv freeze's sha256, and asserts fan mode 3
+  at its start and end (a mismatch fails the step).
+- The runner stops a job when available memory stays under 1 GB ; such a step is failed,
+  never resumed.
+- A failed or killed step is re-run from scratch, per this section's guards.
+
+**Times on the 4070 (estimates, to be replaced by what the run logs).**
+- **Training** (40 epochs, batch 16, input 640; the image count is step 2's): not yet measured on the 4070. The 1060 estimate was 2-3 h, and the 4070 will be faster. A training-step timing in this venv (batch 16, 640; fp32 with TF32 off, fp32 with TF32 on, bf16; synthetic data, so a GPU-side lower bound) runs right after the current gate job. Its numbers are sent as a follow-up and go in here.
+  - The first epoch's minutes are logged.
+  - The 240-minute cap holds.
+- **Spencerport dump** (17,450 active-play frames at stride 4, 60 tiles each): at most about 3.5 h. That bound is B's measured rate on this GPU (0.90 s per frame at 75 tiles, BU15, 2026-12-06), scaled to 60 tiles and 17,450 frames. YOLOX-Tiny is much lighter than B, so the dump is expected to be bound by video decode rather than by the GPU. propose's progress log gives the real rate.
+
+**Device for comparisons.** K1 compares YOLOX's candidates (this GPU, fp32, TF32 off) with
+B's gate-chain candidates on the same Spencerport frames. Those were made on the GTX 1060 (a
+Pascal card, so fp32), and the in-frame step scores B's tiles from the same files. Both sides
+are fp32, but on two GPUs. Their rounding differences have not been measured for these two
+models, and this is disclosed rather than corrected. B's files are the gate's own: re-making
+them on the 4070 would change what is being compared.
+
 **Where and how much.**
 - Everything runs on the GPU server (`DESKTOP-5L867J8`, GTX 1060 6 GB), in
   `G:\pipeline_work\test\yolox\venv`, and only after B's gate verdict frees the GPU (about
