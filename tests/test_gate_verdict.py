@@ -1703,6 +1703,20 @@ def test_import_chain_places_only_halves_made_from_these_inputs_and_resampled_he
         {f: [(10.0, 20.0, 0.5, 5.0)] for f in frames}, 0.05, 20)  # fmt: skip
     refused("'score': 0.4")
     g["redetect"] = real_redetect
+    # the detector named by another path (the producer's drive substitution, resolved): with a
+    # produced_on detector sha256 other than the pin it is refused; with the pin it is placed
+    # below (the final import), path recorded in the evidence (2026-12-07)
+    det_ok = {
+        **det_ok,
+        "model": {**(det_ok.get("model") or {}), "path": r"C:\elsewhere\B.onnx"},
+    }
+    rehash(**{"detections.json": det_ok})
+    po = json.loads((h1 / "produced_on.json").read_text())
+    (h1 / "produced_on.json").write_text(
+        json.dumps({**po, "inputs": {**po["inputs"], "onnx": "0" * 64}})
+    )
+    refused("input onnx")
+    (h1 / "produced_on.json").write_text(json.dumps(po))
     # a dir already there is never overwritten
     (g["CHAIN"] / "B" / f"{gid}__h1").mkdir(parents=True)
     with pytest.raises(SystemExit) as e:
@@ -1762,6 +1776,9 @@ def test_import_chain_places_only_halves_made_from_these_inputs_and_resampled_he
         rec = json.loads((wd / gv.CHAIN_INPUTS).read_text())
         assert rec["bound_by"] == "import"
         assert rec["evidence"]["produced_on"]["gpu"] == "GPU X"
+        assert rec["evidence"]["detector_path_recorded"] == (
+            r"C:\elsewhere\B.onnx" if h == "h1" else str(g["MODELS"] / "B.onnx")
+        )
         assert len(rec["evidence"]["resample"]["frames"]) == 50
         ins = g["chain_inputs"]("B", gid, str(gdir), g["CLIPS"] / f"{stem}.mp4",
                                 str(g["MODELS"] / "B.onnx"), g["V7"], None, None, None)  # fmt: skip

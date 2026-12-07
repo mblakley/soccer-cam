@@ -959,8 +959,13 @@ def import_chain(model: str, src: Path, gpu: str) -> None:
         poly = json.loads(blobs["field_polygon.json"].decode("utf-8"))
         if poly.get("polygon") != gj["field_polygon"]:
             why.append("field_polygon.json is not game.json's field polygon")
-        if (det.get("model") or {}).get("path") != str(onnx):
-            why.append(f"detections name {(det.get('model') or {}).get('path')}")
+        # the detector is named by the path the producer resolved, which on another machine
+        # can differ (a drive substitution resolves to its real folder). A path other than
+        # this server's is accepted only when produced_on's recorded detector sha256 is the
+        # pin; the bytes, not the path, decide (2026-12-07, Chili h2)
+        det_path = (det.get("model") or {}).get("path")
+        if det_path != str(onnx) and (po.get("inputs") or {}).get("onnx") != pin:
+            why.append(f"detections name {det_path}")
         if int(det.get("stride", 0)) != BallDetectStepConfig().detect_frame_interval:
             why.append(f"stride {det.get('stride')}")
         if int(det.get("n_frames", -1)) != int(meta["n_frames"]):
@@ -1053,6 +1058,7 @@ def import_chain(model: str, src: Path, gpu: str) -> None:
         rec["bound_by"] = "import"
         rec["evidence"] = {
             "rule": "EXP-BALL-79 amendment 8",
+            "detector_path_recorded": det_path,
             "produced_on": po,
             "produced_on_sha256": gv.sha256_file(po_p),
             "resample": res,
