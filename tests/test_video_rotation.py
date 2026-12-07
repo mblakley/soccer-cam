@@ -274,3 +274,142 @@ def test_tile_task_applies_rotation_once(tmp_path, tagged, game_rot, expect_rota
     err = lambda a, b: float(abs(a.astype(float) - b.astype(float)).mean())  # noqa: E731
     assert tile.shape[:2] == (64, 64) and (h, w) == (180, 320)
     assert err(tile, want) < err(tile, other)
+
+
+class _FakeCap:
+    """cv2 capture stand-in: reports ``meta`` as the tag; applies it only if ``honors_auto``."""
+
+    def __init__(self, meta, honors_auto):
+        import cv2
+
+        self._cv2, self.meta, self.honors_auto, self.auto = cv2, meta, honors_auto, 0
+
+    def set(self, prop, value):
+        if prop == self._cv2.CAP_PROP_ORIENTATION_AUTO and self.honors_auto:
+            self.auto = value
+        return self.honors_auto
+
+    def get(self, prop):
+        if prop == self._cv2.CAP_PROP_ORIENTATION_AUTO:
+            return self.auto
+        if prop == self._cv2.CAP_PROP_ORIENTATION_META:
+            return self.meta
+        return 0
+
+
+@pytest.mark.parametrize(
+    "meta,honors_auto,canonical,expect",
+    [
+        (180, True, 180, 0),  # cv2 applied the tag: nothing left
+        (180, False, 180, 180),  # auto OFF: cv2 reports the tag but did not apply it
+        (180, False, None, 180),  # auto off, tag decides
+        (180, True, None, 0),
+        (0, True, 180, 180),  # untagged upside-down game
+        (0, False, 180, 180),
+        (0, True, 0, 0),
+        (0, False, None, 0),
+    ],
+)
+def test_cv2_extra_rotation_checks_that_auto_orientation_is_on(
+    meta, honors_auto, canonical, expect
+):
+    from video_grouper.utils.video_rotation import cv2_extra_rotation
+
+    assert cv2_extra_rotation(_FakeCap(meta, honors_auto), canonical) == expect
+
+
+def test_cv2_extra_rotation_tag_conflicting_with_game_json_raises():
+    from video_grouper.utils.video_rotation import (
+        RotatedVideoError,
+        cv2_extra_rotation,
+    )
+
+    with pytest.raises(RotatedVideoError):
+        cv2_extra_rotation(_FakeCap(180, True), 0)
+
+
+def test_resolve_canonical_rotation_game_json_wins_and_conflict_raises(tmp_path):
+    from video_grouper.utils.video_rotation import (
+        RotatedVideoError,
+        resolve_canonical_rotation,
+    )
+
+    assert resolve_canonical_rotation(tmp_path, None) is None
+    assert resolve_canonical_rotation(tmp_path, -180) == 180  # unreachable game.json
+    (tmp_path / "game.json").write_text(json.dumps({"video_rotation": -180}))
+    assert resolve_canonical_rotation(tmp_path, None) == 180
+    assert resolve_canonical_rotation(tmp_path, 180) == 180
+    with pytest.raises(RotatedVideoError):
+        resolve_canonical_rotation(tmp_path, 0)  # payload disagrees, even with 0
+
+
+def test_require_unrotated_game_refuses_rotated_and_unreadable(tmp_path):
+    from video_grouper.utils.video_rotation import (
+        RotatedVideoError,
+        require_unrotated_game,
+    )
+
+    with pytest.raises(RotatedVideoError, match="tasks/tile.py"):
+        require_unrotated_game(tmp_path, "tool")  # no game.json
+    (tmp_path / "game.json").write_text("{not json")
+    with pytest.raises(RotatedVideoError):
+        require_unrotated_game(tmp_path, "tool")
+    (tmp_path / "game.json").write_text(json.dumps({"video_rotation": -180}))
+    with pytest.raises(RotatedVideoError, match="tasks/tile.py"):
+        require_unrotated_game(tmp_path, "tool")
+    (tmp_path / "game.json").write_text(json.dumps({"video_rotation": 0}))
+    require_unrotated_game(tmp_path, "tool")
+    require_unrotated_game(tmp_path / "seg.mp4", "tool")
+
+
+def test_retired_tilers_refuse_rotated_games(tmp_path):
+    from training.data_prep.mass_tile import tile_game
+    from video_grouper.utils.video_rotation import RotatedVideoError
+
+    (tmp_path / "game.json").write_text(json.dumps({"video_rotation": -180}))
+    game = {"game_id": "g", "path": str(tmp_path)}
+    with pytest.raises(RotatedVideoError, match="mass_tile.py"):
+        tile_game(game, [tmp_path / "seg.mp4"], tmp_path / "tiles")
+
+
+def test_check_pack_rotation():
+    from video_grouper.utils.video_rotation import (
+        RotatedVideoError,
+        check_pack_rotation,
+    )
+
+    check_pack_rotation(None, 0, "g")  # old pack, upright game
+    check_pack_rotation(None, None, "g")
+    check_pack_rotation(180, -180, "g")
+    check_pack_rotation(0, 0, "g")
+    with pytest.raises(RotatedVideoError):
+        check_pack_rotation(None, 180, "g")  # tiled before rotation was recorded
+    with pytest.raises(RotatedVideoError):
+        check_pack_rotation(0, 180, "g")
+    with pytest.raises(RotatedVideoError):
+        check_pack_rotation(180, 0, "g")
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs the ffmpeg CLI")
+def test_extract_frames_lets_a_rotation_conflict_propagate(tmp_path, monkeypatch):
+    import av
+
+    from training.data_prep.extract_frames import extract_frames
+    from video_grouper.utils.video_rotation import RotatedVideoError
+
+    monkeypatch.setattr(av, "open", av.container.open)  # conftest mocks av.open
+    base = tmp_path / "base.mp4"
+    seg = tmp_path / "seg.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+         "testsrc=size=320x180:rate=5:duration=1", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+         str(base)],
+        check=True,
+    )  # fmt: skip
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-display_rotation", "180", "-i", str(base),
+         "-c", "copy", str(seg)],
+        check=True,
+    )  # fmt: skip
+    with pytest.raises(RotatedVideoError):  # tag says 180, game.json says upright
+        extract_frames(seg, tmp_path / "out", frame_interval=1, video_rotation=0)

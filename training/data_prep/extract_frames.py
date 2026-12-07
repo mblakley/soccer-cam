@@ -13,6 +13,7 @@ import numpy as np
 
 try:
     from video_grouper.utils.video_rotation import (
+        RotatedVideoError,
         apply_display_rotation,
         cv2_extra_rotation,
         effective_rotation,
@@ -21,6 +22,7 @@ except (
     ImportError
 ):  # standalone deploy (deploy_tiling.ps1 copies video_rotation.py beside this file)
     from video_rotation import (  # type: ignore[no-redef]
+        RotatedVideoError,
         apply_display_rotation,
         cv2_extra_rotation,
         effective_rotation,
@@ -154,6 +156,8 @@ def _extract_frames_av(
                 frame_idx += 1
         except av.error.InvalidDataError:
             continue
+        except RotatedVideoError:
+            raise
         except Exception as e:
             logger.debug("Skipping corrupt frame at %d: %s", frame_idx, e)
             continue

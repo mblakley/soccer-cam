@@ -45,7 +45,7 @@ from pathlib import Path
 sys.path.insert(0, r'$dst')
 from extract_frames import extract_frames
 from tile_frames import tile_frame
-from video_rotation import game_json_rotation
+from video_rotation import require_unrotated_game
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(message)s')
 logger = logging.getLogger()
@@ -100,6 +100,14 @@ for game in games:
         lock_file.unlink(missing_ok=True)
         continue
 
+    # Retired tool: refuses rotated games and games without a readable game.json.
+    try:
+        require_unrotated_game(game.get('path'), 'deploy_tiling.ps1')
+    except Exception as e:
+        logger.warning(f'Skipping {gid}: {e}')
+        lock_file.unlink(missing_ok=True)
+        continue
+
     tiles_dir.mkdir(parents=True, exist_ok=True)
 
     for video in sorted(segments):
@@ -109,7 +117,7 @@ for game in games:
             continue
 
         frames_dir = Path(r'C:\soccer-cam-label\temp_frames') / seg_id
-        n = extract_frames(video, frames_dir, diff_threshold=DIFF_THRESHOLD, frame_interval=FRAME_INTERVAL, video_rotation=game_json_rotation(game.get('path')))
+        n = extract_frames(video, frames_dir, diff_threshold=DIFF_THRESHOLD, frame_interval=FRAME_INTERVAL, video_rotation=0)
         for fp in sorted(frames_dir.rglob('*.jpg')):
             tile_frame(fp, tiles_dir, cols=7, rows=3, tile_size=640)
         shutil.rmtree(frames_dir, ignore_errors=True)

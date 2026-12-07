@@ -78,6 +78,7 @@ def run_train(
         labels_dir=local_labels_train,
         local_work_dir=local_work_dir,
         neg_ratio=cfg.training.neg_ratio,
+        server_share=server_share,
     )
     val_tile_count = _build_split(
         game_ids=val_games,
@@ -86,6 +87,7 @@ def run_train(
         labels_dir=local_labels_val,
         local_work_dir=local_work_dir,
         neg_ratio=cfg.training.neg_ratio,
+        server_share=server_share,
     )
     build_time = time.time() - t0
     logger.info(
@@ -241,6 +243,7 @@ def _build_split(
     labels_dir: Path,
     local_work_dir: Path,
     neg_ratio: float = 1.0,
+    server_share: str = "",
 ) -> int:
     """Build one split (train or val) by extracting tiles from pack files.
 
@@ -269,6 +272,21 @@ def _build_split(
         manifest.open(create=False)
 
         try:
+            # Refuse tiles made under another rotation than game.json's (or with none recorded
+            # for a rotated game): they are upside-down or their labels are misaligned.
+            from training.tasks.io import TaskIO
+            from video_grouper.utils.video_rotation import (
+                check_pack_rotation,
+                game_json_rotation,
+            )
+
+            vdir = TaskIO(game_id, local_work_dir, server_share).video_path()
+            canonical = game_json_rotation(vdir) if vdir else None
+            if canonical is not None:
+                recorded = manifest.get_metadata("tile_rotation")
+                check_pack_rotation(
+                    None if recorded is None else int(recorded), canonical, game_id
+                )
             # Get all positive tiles (have labels)
             labeled_stems = manifest.get_labeled_stems()
             game_images = images_dir / game_id

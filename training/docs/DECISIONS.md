@@ -1642,6 +1642,15 @@ in the wrong frame on rotated games with every hash still matching.
 5. **Gate chain (not changed here, pinned):** `run_pipeline_chain.py` and `bseg_run.py` should refuse a nonzero
    `video_rotation` up front. `ball_detector` now refuses a tagged file itself, so a chain on a rotated game
    fails loudly at the first frame.
+6. **Codex round 2 (2026-12-06):** (a) the retired tilers (`mass_tile` incl. `--remote`, `tile_laptop`, `tile_remote`,
+   `deploy_tiling.ps1`) refuse any game whose game.json is unreadable or has nonzero `video_rotation` (they never fall
+   back to the tag); use `tasks/tile.py`. `label_job.py` refuses the same way. (b) `tile.py` records `tile_rotation` in
+   the pack manifest; `label.py`, `train.py` and a tile resume refuse a game with nonzero rotation whose recorded
+   rotation is missing or differs. This blocks the 05.10 NY Rush and Bergen tiles until re-tiled. (c) A readable
+   game.json wins; a queue payload that disagrees raises; the payload is used only when game.json is unreachable.
+   (d) `cv2_extra_rotation` sets `CAP_PROP_ORIENTATION_AUTO=1` and reads it back; if auto is off it applies the tag
+   itself. (e) `RotatedVideoError` propagates out of `extract_frames` and `tile_laptop`. Left alone by decision:
+   `run_pipeline_chain` and rotation that first appears on a later frame.
 
 ---
 

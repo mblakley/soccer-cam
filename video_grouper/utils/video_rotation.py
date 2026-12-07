@@ -89,14 +89,86 @@ def effective_rotation(frame: Any, canonical: int | None = None) -> int:
 
 
 def cv2_extra_rotation(cap: Any, canonical: int | None = None) -> int:
-    """Extra rotation to apply to cv2 frames. cv2 already applies the file's tag, so only the
-    part ``canonical`` adds beyond it (an untagged upside-down game) is left: 0 or 180."""
-    if canonical is None:
-        return 0
+    """Extra rotation to apply to frames read from a cv2 capture: 0 or 180.
+
+    Asks cv2 to apply the file's tag (``CAP_PROP_ORIENTATION_AUTO=1``) and reads the setting back:
+    some builds ignore it, and then cv2 hands back stored pixels even though it reports the tag. If
+    auto is on, cv2 applied the tag and only what ``canonical`` adds beyond it is left; if auto is
+    off, the whole rotation is left for the caller. With no ``canonical`` the tag decides. A tag
+    that disagrees with ``canonical`` raises, like :func:`effective_rotation`.
+    """
     import cv2  # noqa: PLC0415
 
-    applied = normalize_rotation(cap.get(cv2.CAP_PROP_ORIENTATION_META) or 0)
-    return (normalize_rotation(canonical) - applied) % 360
+    cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 1)
+    auto_on = bool(cap.get(cv2.CAP_PROP_ORIENTATION_AUTO))
+    tag = normalize_rotation(cap.get(cv2.CAP_PROP_ORIENTATION_META) or 0)
+    want = tag if canonical is None else normalize_rotation(canonical)
+    if tag and tag != want:
+        raise RotatedVideoError(
+            f"file tag rotation {tag} conflicts with game.json video_rotation {canonical}"
+        )
+    return (want - (tag if auto_on else 0)) % 360
+
+
+def resolve_canonical_rotation(
+    where: object, payload_rotation: Any = None
+) -> int | None:
+    """The rotation a tile/label task uses. A readable ``game.json`` wins and a payload that
+    disagrees with it raises; the payload is used only when game.json is unreachable."""
+    gj = game_json_rotation(where)
+    if gj is None:
+        return (
+            None if payload_rotation is None else normalize_rotation(payload_rotation)
+        )
+    if payload_rotation is not None and normalize_rotation(payload_rotation) != gj:
+        raise RotatedVideoError(
+            f"queue payload video_rotation {payload_rotation} conflicts with game.json "
+            f"video_rotation {gj} for {where}"
+        )
+    return gj
+
+
+def require_unrotated_game(where: object, tool: str) -> None:
+    """For the retired standalone tilers: refuse any game whose game.json cannot be read or whose
+    canonical rotation is nonzero. They never fall back to the file's tag."""
+    import json  # noqa: PLC0415
+    from pathlib import Path  # noqa: PLC0415
+
+    p = Path(str(where)) if where else None
+    gj = None if p is None else (p if p.is_dir() else p.parent) / "game.json"
+    try:
+        data = json.loads(gj.read_text(encoding="utf-8")) if gj else None
+    except (OSError, ValueError):
+        data = None
+    if not isinstance(data, dict):
+        raise RotatedVideoError(
+            f"{tool} refuses {where}: its game.json cannot be read, so its rotation is unknown. "
+            "Use the live tile task (training/tasks/tile.py) instead."
+        )
+    if normalize_rotation(data.get("video_rotation")):
+        raise RotatedVideoError(
+            f"{tool} refuses {where}: game.json video_rotation={data.get('video_rotation')} and "
+            "this retired tool cannot apply it. Use the live tile task (training/tasks/tile.py)."
+        )
+
+
+def check_pack_rotation(recorded: Any, canonical: int | None, game_id: str) -> None:
+    """Refuse tiles made under a different rotation than the game's canonical one. ``recorded`` is
+    the rotation tile.py stored in the pack manifest (None for packs tiled before it was recorded).
+    A missing record is accepted only for an unrotated game."""
+    want = normalize_rotation(canonical)
+    if recorded is None:
+        if want:
+            raise RotatedVideoError(
+                f"{game_id}: tiles record no rotation but game.json video_rotation is {canonical}; "
+                "they predate the rotation fix and may be upside-down. Re-tile this game."
+            )
+        return
+    if normalize_rotation(recorded) != want:
+        raise RotatedVideoError(
+            f"{game_id}: tiles were made with rotation {recorded} but game.json video_rotation "
+            f"is {canonical}. Re-tile this game."
+        )
 
 
 def rotated_message(source: object, rotation: int) -> str:

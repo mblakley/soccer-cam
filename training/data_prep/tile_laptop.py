@@ -23,10 +23,11 @@ import numpy as np
 import psutil
 
 from video_grouper.utils.video_rotation import (
+    RotatedVideoError,
     apply_display_rotation,
     cv2_extra_rotation,
     effective_rotation,
-    game_json_rotation,
+    require_unrotated_game,
 )
 
 try:
@@ -215,6 +216,8 @@ def process_video_av(video_path, seg_id, gid, zf, video_rotation=None):
         except MemoryError:
             logger.error("    OOM at frame %d! Stopping segment.", frame_idx)
             break
+        except RotatedVideoError:
+            raise
         except Exception as e:
             logger.warning(
                 "    Error at frame %d: %s %s", frame_idx, type(e).__name__, e
@@ -301,7 +304,6 @@ while True:
     game_dir = staging / gid
     game = registry.get(gid, {})
     videos = sorted(game_dir.glob("*.mp4"))
-    video_rotation = game_json_rotation(game.get("path"))
 
     logger.info("=== %s (%d segments) ===", gid, len(videos))
     log_resources(logger, "game start")
@@ -311,6 +313,9 @@ while True:
     seg_zips = []
 
     try:
+        # Retired tool: refuses rotated games and games without a readable game.json.
+        require_unrotated_game(game.get("path"), "tile_laptop.py")
+        video_rotation = 0
         for video in videos:
             seg_id = video.stem
             seg_zip_path = LOCAL_ZIPS / f"{gid}_{seg_id}.zip"

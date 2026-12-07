@@ -54,7 +54,10 @@ def run_tile(
 def _tile_segments(manifest, io, cfg, game_id: str, payload: dict) -> dict:
     """Inner tiling logic — separated so manifest.close() is guaranteed."""
     from training.data_prep.game_manifest import GameManifest
-    from video_grouper.utils.video_rotation import game_json_rotation
+    from video_grouper.utils.video_rotation import (
+        check_pack_rotation,
+        resolve_canonical_rotation,
+    )
 
     # Canonical game.json video_rotation (DECISIONS 2026-12-06); needs_flip is stale and unused.
     payload_rotation = payload.get("video_rotation")
@@ -73,11 +76,15 @@ def _tile_segments(manifest, io, cfg, game_id: str, payload: dict) -> dict:
     if not source_video_dir:
         raise FileNotFoundError(f"No video path found for {game_id}")
 
-    video_rotation = (
-        payload_rotation
-        if payload_rotation is not None
-        else game_json_rotation(source_video_dir)
-    )
+    # game.json wins; a conflicting payload raises. Payload only if game.json is unreachable.
+    video_rotation = resolve_canonical_rotation(source_video_dir, payload_rotation)
+    # Appending to tiles made under another rotation would mix upright and flipped frames.
+    recorded = manifest.get_metadata("tile_rotation")
+    if manifest.get_tile_count() > 0:
+        check_pack_rotation(
+            None if recorded is None else int(recorded), video_rotation, game_id
+        )
+    manifest.set_metadata("tile_rotation", str(video_rotation or 0))
     all_videos = sorted(source_video_dir.glob("*.mp4")) + sorted(
         source_video_dir.glob("*.dav")
     )

@@ -93,12 +93,17 @@ def run_label(
             raise FileNotFoundError(f"No video path found for {game_id}")
 
         # Find segment video files (only [F] or [0@0] markers = individual segments)
-        from video_grouper.utils.video_rotation import game_json_rotation
+        from video_grouper.utils.video_rotation import (
+            check_pack_rotation,
+            resolve_canonical_rotation,
+        )
 
-        video_rotation = (
-            payload_rotation
-            if payload_rotation is not None
-            else game_json_rotation(video_dir)
+        # game.json wins; a conflicting payload raises. Payload only if game.json is unreachable.
+        video_rotation = resolve_canonical_rotation(video_dir, payload_rotation)
+        # Labels are written onto the tiles, so they must be the tiles' upright orientation.
+        recorded = manifest.get_metadata("tile_rotation")
+        check_pack_rotation(
+            None if recorded is None else int(recorded), video_rotation, game_id
         )
         video_files = sorted(video_dir.glob("*.mp4"))
         segment_videos = [
