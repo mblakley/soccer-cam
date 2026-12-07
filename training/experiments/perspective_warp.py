@@ -18,10 +18,15 @@ import av
 import cv2
 import numpy as np
 
-from video_grouper.utils.video_rotation import apply_display_rotation, frame_rotation
+from video_grouper.utils.video_rotation import (
+    apply_display_rotation,
+    effective_rotation,
+    game_json_rotation,
+)
 
 VIDEO, DETS, OUT = sys.argv[1], sys.argv[2], sys.argv[3]
 os.makedirs(OUT, exist_ok=True)
+GAME_ROT = game_json_rotation(VIDEO)  # canonical, else the file's own tag
 
 det = json.load(open(DETS))
 hi = sorted((d for d in det if d["conf"] >= 0.55), key=lambda d: d["frame_idx"])
@@ -35,7 +40,7 @@ def grab(c, s, idx):
         fi = int(round(float(fr.pts * s.time_base) * float(s.average_rate)))
         if fi >= idx:
             return apply_display_rotation(
-                fr.to_ndarray(format="bgr24"), frame_rotation(fr)
+                fr.to_ndarray(format="bgr24"), effective_rotation(fr, GAME_ROT)
             )
     return None
 

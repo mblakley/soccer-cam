@@ -22,7 +22,12 @@ import cv2
 import numpy as np
 import psutil
 
-from video_grouper.utils.video_rotation import apply_display_rotation, frame_rotation
+from video_grouper.utils.video_rotation import (
+    apply_display_rotation,
+    cv2_extra_rotation,
+    effective_rotation,
+    game_json_rotation,
+)
 
 try:
     import av
@@ -153,7 +158,7 @@ def tile_frame_to_zip(frame, seg_id, frame_idx, gid, zf):
     return count
 
 
-def process_video_av(video_path, seg_id, gid, zf):
+def process_video_av(video_path, seg_id, gid, zf, video_rotation=None):
     """Decode with PyAV, tile in memory, write to zip."""
     container = av.open(str(video_path))
     stream = container.streams.video[0]
@@ -169,9 +174,10 @@ def process_video_av(video_path, seg_id, gid, zf):
         try:
             for av_frame in packet.decode():
                 if frame_idx % FRAME_INTERVAL == 0:
-                    # the file's own display-rotation tag (PyAV ignores it, cv2 applies it)
+                    # game.json video_rotation when known, else the file's own tag (PyAV ignores it)
                     frame = apply_display_rotation(
-                        av_frame.to_ndarray(format="bgr24"), frame_rotation(av_frame)
+                        av_frame.to_ndarray(format="bgr24"),
+                        effective_rotation(av_frame, video_rotation),
                     )
                     if prev_frame is not None:
                         try:
@@ -219,9 +225,10 @@ def process_video_av(video_path, seg_id, gid, zf):
     return extracted, total_tiles
 
 
-def process_video_cv2(video_path, seg_id, gid, zf):
+def process_video_cv2(video_path, seg_id, gid, zf, video_rotation=None):
     """Decode with cv2 fallback, tile in memory, write to zip."""
     cap = cv2.VideoCapture(str(video_path))
+    extra_rot = cv2_extra_rotation(cap, video_rotation)  # cv2 applied the tag already
     if not cap.isOpened():
         logger.error("Cannot open: %s", video_path)
         return 0, 0
@@ -242,6 +249,7 @@ def process_video_cv2(video_path, seg_id, gid, zf):
             break
 
         if frame_idx % FRAME_INTERVAL == 0:
+            frame = apply_display_rotation(frame, extra_rot)
             if prev_frame is not None:
                 try:
                     diff = np.mean(
@@ -293,6 +301,7 @@ while True:
     game_dir = staging / gid
     game = registry.get(gid, {})
     videos = sorted(game_dir.glob("*.mp4"))
+    video_rotation = game_json_rotation(game.get("path"))
 
     logger.info("=== %s (%d segments) ===", gid, len(videos))
     log_resources(logger, "game start")
@@ -324,9 +333,13 @@ while True:
             log_resources(logger, "before decode")
             with zipfile.ZipFile(seg_zip_path, "w", zipfile.ZIP_STORED) as zf:
                 if HAS_AV:
-                    n, nt = process_video_av(local_video, seg_id, gid, zf)
+                    n, nt = process_video_av(
+                        local_video, seg_id, gid, zf, video_rotation
+                    )
                 else:
-                    n, nt = process_video_cv2(local_video, seg_id, gid, zf)
+                    n, nt = process_video_cv2(
+                        local_video, seg_id, gid, zf, video_rotation
+                    )
 
             total_frames += n
             total_tiles += nt

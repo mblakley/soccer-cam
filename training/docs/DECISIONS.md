@@ -1620,7 +1620,13 @@ in the wrong frame on rotated games with every hash still matching.
    `-display_rotation 180`, reads -180). The product writes no tag and has no mount-rotation setting; a camera flip is
    baked into pixels. The tagged files are the dev-corrected Dahua archive. Product steps (`ball_detect`,
    `field_detect`, `fanout`/`render`, `stitch_correct`, stitch calibration) therefore REFUSE a tagged file;
-   training-only decoders APPLY the tag (the `needs_flip` flip in `extract_frames`/`tile_laptop` is replaced by the file's tag).
+   training-only decoders APPLY rotation, and for them **game.json `video_rotation` decides, not the file's tag alone**
+   (`effective_rotation(frame, canonical)`: applied exactly once; a tag that contradicts game.json raises).
+   Registry probe 2026-12-06 (server, read-only, 14 games with `needs_flip`, `video_rotation != 0` or `upside_down`):
+   9 tag-method games (raw.mp4 tag -180, game.json -180); **3 games are upside-down with NO tag and game.json -180**
+   (`flash__2024.05.10_vs_NY_Rush_away` raw segments, `flash__2024.05.25_Hershey_Tournament`, `heat__2024.05.19_vs_Byron_Bergen_home`
+   segments; vision-checked 05.10/Hershey); the 2 `needs_flip=True` games (`flash__2025.05.17`, `heat__2025.06.02`) are
+   untagged AND upright (vision-checked), game.json 0. So `needs_flip` is wrong both ways and is no longer read.
 4. **Guard:** `tests/test_decode_rotation_guard.py` classifies every file calling `av.open(` as
    handles / refuses / autodetect / no-pixels; an unclassified new decode path fails. No "known gap" status.
 5. **Gate chain (not changed here, pinned):** `run_pipeline_chain.py` and `bseg_run.py` should refuse a nonzero

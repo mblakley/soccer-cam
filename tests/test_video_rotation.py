@@ -117,3 +117,94 @@ def test_real_tagged_file_is_read_and_refused(tmp_path, monkeypatch):
         assert len(list(inline_frames(c, lambda i: False, 5.0))) == 5
     with av.open(str(tagged)) as c, pytest.raises(RotatedVideoError):
         list(inline_frames(c, lambda i: False, 5.0))
+
+
+# --- canonical game.json rotation vs the file tag (DECISIONS 2026-12-06) ---------------------
+
+from video_grouper.utils.video_rotation import (  # noqa: E402
+    effective_rotation,
+    game_json_rotation,
+)
+
+
+def test_effective_rotation_canonical_decides_exactly_once():
+    tagged = SimpleNamespace(rotation=-180)
+    untagged = SimpleNamespace(rotation=0)
+    assert effective_rotation(tagged, -180) == 180  # tag game: once, not 360
+    assert effective_rotation(untagged, -180) == 180  # untagged upside-down game
+    assert (
+        effective_rotation(untagged, 0) == 0
+    )  # baked/upright game, even if needs_flip
+    assert effective_rotation(tagged, None) == 180  # no game.json: the file's tag
+    assert effective_rotation(untagged, None) == 0
+    with pytest.raises(RotatedVideoError):  # tag says rotate, game.json says upright
+        effective_rotation(tagged, 0)
+
+
+def test_game_json_rotation_reads_beside_the_file(tmp_path):
+    vid = tmp_path / "seg.mp4"
+    assert game_json_rotation(vid) is None
+    (tmp_path / "game.json").write_text(json.dumps({"video_rotation": -180}))
+    assert game_json_rotation(vid) == 180
+    assert game_json_rotation(tmp_path) == 180
+    (tmp_path / "game.json").write_text(json.dumps({"other": 1}))
+    assert game_json_rotation(vid) is None
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs the ffmpeg CLI")
+@pytest.mark.parametrize(
+    "tagged,game_rot,expect_rotated",
+    [
+        (
+            False,
+            -180,
+            True,
+        ),  # untagged upside-down game (raw segments, video_rotation=-180)
+        (True, -180, True),  # tag-method game: rotated once, not twice
+        (False, 0, False),  # baked/upright game: nothing
+        (True, None, True),  # no game.json: the file's tag
+        (False, None, False),
+    ],
+)
+def test_extract_frames_applies_rotation_once(
+    tmp_path, monkeypatch, tagged, game_rot, expect_rotated
+):
+    import av
+    import cv2
+
+    from training.data_prep.extract_frames import extract_frames
+    from training.data_prep.warped_dataset import resolve_video_rotation  # noqa: F401
+
+    monkeypatch.setattr(av, "open", av.container.open)  # conftest mocks av.open
+    base = tmp_path / "base.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+         "testsrc=size=320x180:rate=5:duration=1", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+         str(base)],
+        check=True,
+    )  # fmt: skip
+    seg = tmp_path / "game" / "seg.mp4"
+    seg.parent.mkdir()
+    if tagged:
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-display_rotation", "180", "-i", str(base),
+             "-c", "copy", str(seg)],
+            check=True,
+        )  # fmt: skip
+    else:
+        shutil.copy(base, seg)
+    if game_rot is not None:
+        (seg.parent / "game.json").write_text(json.dumps({"video_rotation": game_rot}))
+    cap = cv2.VideoCapture(str(base))
+    ok, stored = cap.read()
+    assert ok
+    out_dir = tmp_path / "out"
+    n = extract_frames(
+        seg, out_dir, frame_interval=1, video_rotation=game_json_rotation(seg)
+    )
+    assert n >= 1
+    got = cv2.imread(str(sorted(out_dir.rglob("*.jpg"))[0]))
+    want = stored[::-1, ::-1] if expect_rotated else stored
+    other = stored if expect_rotated else stored[::-1, ::-1]
+    err = lambda a, b: float(abs(a.astype(float) - b.astype(float)).mean())  # noqa: E731
+    assert err(got, want) < err(got, other)

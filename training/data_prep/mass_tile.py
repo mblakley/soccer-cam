@@ -32,6 +32,7 @@ from pathlib import Path
 from training.data_prep.extract_frames import extract_frames
 from training.data_prep.game_registry import load_registry
 from training.data_prep.tile_frames import tile_frame
+from video_grouper.utils.video_rotation import game_json_rotation
 
 logging.basicConfig(
     level=logging.INFO,
@@ -184,6 +185,7 @@ def tile_game(game: dict, videos: list[Path], tiles_dir: Path) -> dict:
             frames_dir,
             diff_threshold=DIFF_THRESHOLD,
             frame_interval=FRAME_INTERVAL,
+            video_rotation=game_json_rotation(game.get("path")),
         )
 
         # Tile all frames

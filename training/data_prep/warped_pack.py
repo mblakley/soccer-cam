@@ -39,7 +39,11 @@ from pathlib import Path
 import numpy as np
 
 from training.data_prep.field_warp import FieldWarp, warp_frame
-from video_grouper.utils.video_rotation import apply_display_rotation, frame_rotation
+from video_grouper.utils.video_rotation import (
+    apply_display_rotation,
+    effective_rotation,
+    game_json_rotation,
+)
 
 # YOLO/most detectors require input dims divisible by the max stride (32).
 STRIDE = 32
@@ -321,12 +325,15 @@ class WarpedShard:
 
 
 def iter_video_frames(
-    video_path: Path | str, frame_interval: int = 8, max_frames: int | None = None
+    video_path: Path | str,
+    frame_interval: int = 8,
+    max_frames: int | None = None,
+    video_rotation: int | None = None,
 ) -> Iterator[tuple[int, np.ndarray]]:
     """Yield ``(src_frame_idx, BGR_uint8_frame)`` every ``frame_interval`` frames.
 
     Uses PyAV (not a subprocess ffmpeg CLI). Decodes sequentially and keeps every
-    ``frame_interval``-th frame. Frames are upright: the file's display-rotation tag is applied.
+    ``frame_interval``-th frame. Frames are upright: ``video_rotation`` (game.json) when given, else the file's tag.
     """
     import av  # lazy: only needed for the integration path
 
@@ -339,7 +346,8 @@ def iter_video_frames(
             if idx % frame_interval != 0:
                 continue
             bgr = apply_display_rotation(
-                frame.to_ndarray(format="bgr24"), frame_rotation(frame)
+                frame.to_ndarray(format="bgr24"),
+                effective_rotation(frame, video_rotation),
             )
             yield idx, bgr
             kept += 1
@@ -372,7 +380,12 @@ def build_warped_shard(
     indices: list[int] = []
 
     def _warped_frames():
-        for idx, bgr in iter_video_frames(video_path, frame_interval, max_frames):
+        for idx, bgr in iter_video_frames(
+            video_path,
+            frame_interval,
+            max_frames,
+            video_rotation=game_json_rotation(video_path),
+        ):
             indices.append(idx)
             yield warp_frame(bgr, warp)
 

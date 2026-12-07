@@ -24,6 +24,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from extract_frames import extract_frames
 from map_share import map_share
 from tile_frames import tile_frame
+from video_rotation import (
+    game_json_rotation,
+)  # standalone copy of video_grouper/utils/video_rotation.py
 
 logging.basicConfig(
     level=logging.INFO,
@@ -134,6 +137,7 @@ def tile_game(game: dict, videos: list[Path], tiles_dir: Path):
             frames_dir,
             diff_threshold=DIFF_THRESHOLD,
             frame_interval=FRAME_INTERVAL,
+            video_rotation=game_json_rotation(game.get("path")),
         )
 
         game_tiles.mkdir(parents=True, exist_ok=True)

@@ -46,6 +46,59 @@ def frame_rotation(frame: Any) -> int:
     return normalize_rotation(getattr(frame, "rotation", 0))
 
 
+def game_json_rotation(where: object) -> int | None:
+    """The canonical ``video_rotation`` from the ``game.json`` in ``where`` (a game directory, or a
+    file beside it); ``None`` when there is no game.json or it records none.
+
+    ``game.json`` ``video_rotation`` is the rotation PyAV-decoded pixels need to be upright. It is
+    NOT the same as the file's tag: some games are upside-down with no tag (raw camera segments,
+    ``video_rotation=-180``), some tagged files carry the same value (DECISIONS 2026-06-26).
+    """
+    import json  # noqa: PLC0415
+    from pathlib import Path  # noqa: PLC0415
+
+    if not where:
+        return None
+    p = Path(str(where))
+    gj = (p if p.is_dir() else p.parent) / "game.json"
+    try:
+        data = json.loads(gj.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if data.get("video_rotation") is None:
+        return None
+    return normalize_rotation(data["video_rotation"])
+
+
+def effective_rotation(frame: Any, canonical: int | None = None) -> int:
+    """The rotation to apply to this PyAV frame, applied exactly once.
+
+    ``canonical`` (game.json ``video_rotation``) decides when known, whatever the file's tag says;
+    with none, the file's own tag decides. A tagged file whose tag disagrees with game.json is a
+    data error and raises (a rotation applied or skipped wrongly would silently flip the labels).
+    """
+    tag = frame_rotation(frame)
+    if canonical is None:
+        return tag
+    want = normalize_rotation(canonical)
+    if tag and tag != want:
+        raise RotatedVideoError(
+            f"file tag rotation {tag} conflicts with game.json video_rotation {canonical}"
+        )
+    return want
+
+
+def cv2_extra_rotation(cap: Any, canonical: int | None = None) -> int:
+    """Extra rotation to apply to cv2 frames. cv2 already applies the file's tag, so only the
+    part ``canonical`` adds beyond it (an untagged upside-down game) is left: 0 or 180."""
+    if canonical is None:
+        return 0
+    import cv2  # noqa: PLC0415
+
+    applied = normalize_rotation(cap.get(cv2.CAP_PROP_ORIENTATION_META) or 0)
+    return (normalize_rotation(canonical) - applied) % 360
+
+
 def rotated_message(source: object, rotation: int) -> str:
     return (
         f"{source} carries a {rotation} degree display rotation tag, which this step does not "
