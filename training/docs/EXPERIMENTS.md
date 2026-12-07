@@ -1900,7 +1900,7 @@ Orchestrator; review round 7).**
   not imported by about 08:00 the resume item would run h2 on the 1060 straight after h1.
   - **Why.** The import of the 4070's h2 (`gate_run.py import-chain`, run 06:56 on 12-07) refused
     it: `detections.json` names the detector by the path the laptop resolved
-    (`C:\sc-worker\chili4070\g\...\B.onnx`, behind a drive substitution), not the server's path.
+    (a local folder behind a drive substitution), not the server's path.
     Every other check passed before that one, including the detector's sha256 against the pin.
     The refusal stands; nothing was edited.
   - **New order on the 1060.** When the resume item finishes h1 and starts h2, a one-shot hold
