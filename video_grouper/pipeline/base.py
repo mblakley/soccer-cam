@@ -115,8 +115,20 @@ class PipelineStep(ABC, Generic[ConfigT]):  # noqa: UP046 - explicit Generic[Con
     requires: ClassVar[tuple[str, ...]] = ()
     resources: ClassVar[tuple[str, ...]] = ()
 
+    # Shown when the step's runtime (the tray, for a tray step) isn't there to
+    # run it: the service hands the step off and nothing picks it up.
+    no_runtime_message: ClassVar[str] = ""
+
     def __init__(self, config: ConfigT) -> None:
         self.config: ConfigT = config
+
+    def unavailable_reason(self) -> str | None:
+        """Why this step can't run on this install, in words for the coach; None if it can.
+
+        Checked before the step is handed to another runtime, so a step that
+        could never run there fails at once with the reason rather than waiting.
+        """
+        return None
 
     @abstractmethod
     async def run(self, manifest: PipelineManifest, ctx: StepContext) -> bool:

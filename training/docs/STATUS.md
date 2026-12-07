@@ -1,6 +1,28 @@
 # Current Status
 
-*Last updated: 2026-12-06 — The e2e test stops only the processes it started, and leaves its checked-in config alone.*
+*Last updated: 2026-12-06 — An AutoCam re-run that can't happen fails at once, with what to do.*
+
+## 2026-12-06 — An AutoCam re-run that can't happen fails at once, with what to do
+
+Team Tech Tools can ask any install to re-run a game with AutoCam ("Re-process with a different
+provider"). Three ways that went wrong, all fixed:
+
+- **AutoCam not set up:** the service handed the step to the tray anyway, where it failed with
+  only a log line. A step can now say why it can't run (`unavailable_reason`), checked before a
+  handoff. The AutoCam step fails at once with "AutoCam isn't set up on this camera's computer:
+  install and license it and set its path in Soccer-Cam's settings, or re-run with the built-in
+  pipeline" (or that it isn't at its configured path). Team Tech Tools shows a failed step's error.
+- **No tray running** (a service-only install, nobody signed in): the game waited at
+  `awaiting_tray` forever. The service now reads the tray's lock file (its PID, checked against
+  PID reuse); once no tray has been running for 10 minutes the step fails with a message saying
+  so. A running tray working through a queue of renders is never timed out.
+- **Licensed installs too:** a preset swap built a fresh AutoCam step without the install's
+  `[AUTOCAM]` path and licence, and the tray only ran a pipeline processor when a configured step
+  needed it, so even a set-up install's re-run could not run. The swap now takes `[AUTOCAM]`'s
+  settings, and the tray runs its processor whenever AutoCam is set up.
+
+AutoCam stays an option: an install with a valid licence can use it (Mark, 2026-12-06). Tests in
+`tests/test_autocam_rerun_failures.py`.
 
 ## 2026-12-06 — The e2e test no longer rewrites its checked-in config, and says when it has no clips
 
