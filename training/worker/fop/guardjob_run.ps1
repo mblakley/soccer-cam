@@ -22,7 +22,7 @@
 # Exit: 0 done, 2 refused, 4 killed at the window end (not resumable), 75 paused (resume later),
 # else the job's own exit code. The code (and for 75 the not-before time) goes to the exit_file;
 # a summary to D:\opstage\gpuq\status\<name>.result.json, progress lines to <name>.status.
-# -EndAt (tests and calibration) ends the window earlier than 14:30, never later.
+# -EndAt (tests and calibration) ends the window earlier than 14:30, never later; once past, it is ignored.
 param([Parameter(Mandatory)] [string] $Name, [datetime] $EndAt = [datetime]::MaxValue)
 $ErrorActionPreference = 'Stop'
 $G = 'D:\opstage\gpuq'
@@ -70,7 +70,7 @@ $open = $now.Date.AddHours(7); $windowEnd = $now.Date.AddHours(14).AddMinutes(30
 if ($now.DayOfWeek -in 'Saturday', 'Sunday' -or $now -lt $open -or $now -ge $windowEnd) {
   Quit $PAUSE 'outside the weekday window 07:00-14:30' (Next-Open $now)
 }
-$deadline = if ($EndAt -lt $windowEnd) { $EndAt } else { $windowEnd }
+$deadline = if ($EndAt -gt $now -and $EndAt -lt $windowEnd) { $EndAt } else { $windowEnd }  # a past -EndAt is spent
 if (-not $resumable) {
   $est = [double]$job.est_min * $SAFETY
   if ($est -gt 450) { Quit 2 "est_min x $SAFETY = $([math]::Round($est)) min never fits the 07:00-14:30 window" }
