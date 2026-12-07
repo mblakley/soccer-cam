@@ -974,16 +974,26 @@ def import_chain(model: str, src: Path, gpu: str) -> None:
             log(f"REFUSED import {hd.name}: {'; '.join(why[:6])}")
             refused.append(hd.name)
             continue
-        wd.mkdir(parents=True)
-        os.link(clip, wd / clip.name)
-        (wd / "gate_clip.json").write_text(meta_p.read_text())
+        # built beside the half's dir and renamed into place whole: a crash leaves only the
+        # staging dir, which no consumer reads (they take the half's dir by name) and which a
+        # re-run refuses until it is set aside by hand
+        stage = wd.with_name(wd.name + ".importing")
+        if stage.exists():
+            log(
+                f"REFUSED import {hd.name}: {stage} is left from an earlier import; set it aside"
+            )
+            refused.append(hd.name)
+            continue
+        stage.mkdir(parents=True)
+        os.link(clip, stage / clip.name)
+        (stage / "gate_clip.json").write_text(meta_p.read_text())
         for n in IMPORT_OUTPUTS:
-            shutil.copyfile(hd / n, wd / n)
-            if gv.sha256_file(wd / n) != gv.sha256_file(hd / n):
+            shutil.copyfile(hd / n, stage / n)
+            if gv.sha256_file(stage / n) != gv.sha256_file(hd / n):
                 log(f"ABORT import {hd.name}: {n} copied with other bytes")
                 sys.exit(1)
         ins = chain_inputs(model, gid, str(gdir), clip, str(onnx), V7, None, None, None)
-        rec = gv.chain_record(ins, wd)
+        rec = gv.chain_record(ins, stage)
         rec["bound_by"] = "import"
         rec["evidence"] = {
             "rule": "EXP-BALL-79 amendment 8",
@@ -991,9 +1001,8 @@ def import_chain(model: str, src: Path, gpu: str) -> None:
             "produced_on_sha256": gv.sha256_file(po_p),
             "resample": res,
         }
-        tmp = wd / (gv.CHAIN_INPUTS + ".tmp")
-        tmp.write_text(json.dumps(rec, indent=1, sort_keys=True))
-        os.replace(tmp, wd / gv.CHAIN_INPUTS)
+        (stage / gv.CHAIN_INPUTS).write_text(json.dumps(rec, indent=1, sort_keys=True))
+        os.rename(stage, wd)  # fails if wd appeared meanwhile: never overwritten
         placed.append(hd.name)
         log(f"IMPORTED {model} {hd.name} from {gpu}: max diff {res['max_diff']}")
     if refused or not placed:

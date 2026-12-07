@@ -1662,6 +1662,10 @@ def test_import_chain_places_only_halves_made_from_these_inputs_and_resampled_he
         g["import_chain"]("B", src, "GPU X")
     assert e.value.code == 3 and "set it aside first" in g["LOG"].read_text()
     shutil.rmtree(g["CHAIN"] / "B")
+    # an earlier import that crashed left its staging dir: refused, and the half's own dir
+    # (the only one any consumer reads) was never created
+    (g["CHAIN"] / "B" / f"{gid}__h1.importing").mkdir(parents=True)
+    refused("left from an earlier import")
 
     # both halves placed and recorded
     g["import_chain"]("B", src, "GPU X")
