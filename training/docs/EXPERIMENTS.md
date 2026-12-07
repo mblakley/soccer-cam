@@ -934,7 +934,7 @@ independent review's GO. Times are estimates, replaced by what each run logs.
 
 | # | Job | Where | Estimate | Starts when |
 |---|---|---|---|---|
-| J1 | **First training job:** EXP-BALL-81's bf16 tolerance check, then step 3 (`train-yolox`, 40 epochs, batch 16, 640, `--precision bf16` if the check passes, else fp32) | 4070 | check 2 x 5 epochs, about 0.5 h; train 0.75-2 h (the 1060 estimate was 2-3 h; job 0085's step timing replaces this); cap 240 min | EXP-BALL-81's GO on its round-5a head (never before it), its steps 0-2 done on the server, tiles copied and checked |
+| J1 | **First training job:** EXP-BALL-81's bf16 tolerance check, then step 3 (`train-yolox`, 40 epochs, batch 16, 640, `--precision bf16` if the check passes, else fp32) | 4070 | check 2 x 5 epochs, about 0.5 h; train 0.75-2 h (the 1060 estimate was 2-3 h; job 0085's step timing replaces this); cap 240 min | EXP-BALL-81's GO on its round-5a-or-later head (never before it), its steps 0-2 done on the server, tiles copied and checked |
 | J2 | The clean chain's candidates on the four deciding games: B.onnx (`0207b0c1…`) through the gate's pinned chain command, one half at a time, the same command and guards as `chili4070.ps1` (EXP-BALL-79 amendment 8). The half clips (human halves, whole segments) are cut on the server by the gate's clip step and shipped with a SHA256SUMS, as for Chili. One half at a time, deleted after its outputs are pushed (C: had 37 GB free on 2026-12-06). The selection is replayed on the CPU with B_selB's leave-game-out folds | 4070 | about 80k detected frames at 0.57-0.9 s each: 13-20 h, plus about 15 min staging per game | after J1, or first if J1 is not cleared when the gate jobs end |
 | S1 | **The decisive first experiment** (below): design E0 on J2's chains, plus E0b | 4070 CPU | under 1 h | J2 done |
 | — | Mark labels the working set: 400 frames, about 29 min (300 and 21 min if EXP-BALL-80 has labelled its Fairport 05.30 frames) | — | — | the shared reserved-frame-id check exists (design section 6), and the first comparison is ready to score |
@@ -1012,17 +1012,18 @@ independent review's GO. Times are estimates, replaced by what each run logs.
 - **Venv (Orchestrator, 2026-12-06 ~22:30).** J1's venv is rebuilt as
   `C:\sc-worker\venvs\<sha8>`, where `<sha8>` is the commit that gets EXP-BALL-81's GO, by the
   procedure in EXP-BALL-81's device text (two layers, `--require-hashes`, the committed lock).
-  The existing `venvsbed023e` is not used for J1. J1's spec checks the venv path's sha8 against
+  The existing `venvs\2bed023e` is not used for J1. J1's spec checks the venv path's sha8 against
   the checkout's `REVISION` and records the freeze sha256.
 
 **Amendment 1 (2026-12-06 ~22:30, before any run; the review gate's must-fix and the
 Orchestrator's rulings).**
 - **J1 is pinned to EXP-BALL-81's GO head, not to 4fdd95da.** EXP-BALL-81 round 4 (4fdd95da,
-  this entry's base) was NO-GO. Its round-5a fix changes step 3 itself:
+  this entry's base) was NO-GO. Its round-5a fix changes step 3 itself (as the review gate
+  reported it):
   - cuDNN TF32 off during bf16 validation;
   - a preflight that refuses;
   - the weights path;
-  - the loss window used by the tolerance check.
+  - the loss window.
 
   So J1 is EXP-BALL-81's tolerance check and step 3 **as written at the commit that receives
   EXP-BALL-81's GO** (round 5a or later), character for character, with that commit's laptop
