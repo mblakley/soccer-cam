@@ -24,7 +24,8 @@ $games = [ordered]@{
 }
 New-Item -ItemType Directory -Force $Out | Out-Null
 $st = Join-Path $Out 'status.log'
-function St([string]$m) { "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $m" | Add-Content $st }
+# Every status line also goes to stdout, so the queue's <job>.log shows progress while it runs.
+function St([string]$m) { $l = "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $m"; $l | Add-Content $st; Write-Output $l }
 function Fail([string]$m) { St "FAILED: $m"; exit 2 }
 function Mode {
   $gz = Get-CimInstance -Namespace root\WMI -ClassName LENOVO_GAMEZONE_DATA | Select-Object -First 1
@@ -53,7 +54,7 @@ St "START code $sha; gpu+driver: $drv"
 
 $env:PYTHONPATH = $code
 $env:PATH = "C:\sc-worker\venv\Lib\site-packages\torch\lib;$env:PATH"
-$env:PYTHONUNBUFFERED = '1'
+$env:PYTHONUNBUFFERED = '1'; $env:PYTHONIOENCODING = 'utf-8'
 Push-Location $code
 foreach ($gid in $games.Keys) {
   $dir = $games[$gid]
@@ -68,7 +69,8 @@ foreach ($gid in $games.Keys) {
     $log = Join-Path $Out "propose_$gid.log"
     & $py -m training.cli.clean_label_proposals propose --labeler rfdetr --variant Small --weights $ckpt `
       --expect-weights-sha $ckptSha --no-hwaccel --no-tf32 --game-dir $dir --frames active `
-      --ko-guard-s 0.0 --grid-anchor clip --stride 4 --floor 0.05 --tile 560 --out $jsonl *>> $log
+      --ko-guard-s 0.0 --grid-anchor clip --stride 4 --floor 0.05 --tile 560 --out $jsonl 2>&1 |
+      ForEach-Object { $l = "$_"; Add-Content $log $l; Write-Output $l }
     St "$gid attempt $attempt rc=$LASTEXITCODE"
   }
   CheckMode "end $gid"
