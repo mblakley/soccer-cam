@@ -16,7 +16,6 @@ import time
 from pathlib import Path
 
 from training.tasks import register_task
-from video_grouper.inference.ort_cuda import create_ort_session
 from video_grouper.utils.video_rotation import (
     apply_display_rotation,
     cv2_extra_rotation,
@@ -79,7 +78,7 @@ def run_label(
             "DmlExecutionProvider",
             "CPUExecutionProvider",
         ]
-        session = create_ort_session(ort, str(model_path), providers=providers)
+        session = ort.InferenceSession(str(model_path), providers=providers)
         active_provider = session.get_providers()[0]
         logger.info(
             "Running ONNX inference with %s (conf=%.2f) on %s",
