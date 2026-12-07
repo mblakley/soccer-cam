@@ -159,6 +159,7 @@ if (Test-Path $work) {
   Remove-Item $work -Recurse -Force
 }
 $env:PYTHONPATH = $job.repo
+$env:PYTHONUNBUFFERED = '1'; $env:PYTHONIOENCODING = 'utf-8'
 $env:PATH = "C:\Python313\Lib\site-packages\torch\lib;$env:PATH"
 $log = Join-Path $BIF "logs\$name.log"
 New-Item -ItemType Directory -Force (Split-Path $log) | Out-Null

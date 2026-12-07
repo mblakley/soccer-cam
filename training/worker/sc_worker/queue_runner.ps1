@@ -9,6 +9,8 @@
 # "interrupted": it is never re-run blind. Each job pushes its own results to the server.
 # A job is stopped and failed if available memory stays under 1 GB for 15 s (jobs may run
 # beside a Docker stack or a test suite).
+# Logs stream: PYTHONUNBUFFERED=1 and PYTHONIOENCODING=utf-8 are set for every job, and a job's
+# stdout/stderr are file handles passed to the child, so <job>.log grows while it runs.
 #
 # Registered as the scheduled task sc_queue_runner (at startup, as the worker's user,
 # whether or not anyone is logged on); a second copy exits at once (a named mutex).
@@ -61,6 +63,9 @@ while ($true) {
   }
   $log = Join-Path $logs "$($item.BaseName).log"
   Note "run: $($item.Name): $($job.desc)"
+  # Streaming: child Python flushes per line, and Start-Process hands the log files to the child
+  # as its own stdout/stderr handles (no PowerShell buffering in between), so the log grows live.
+  $env:PYTHONUNBUFFERED = '1'; $env:PYTHONIOENCODING = 'utf-8'
   $p = Start-Process -FilePath cmd.exe -ArgumentList '/c', $job.cmd -RedirectStandardOutput $log `
     -RedirectStandardError "$log.err" -NoNewWindow -PassThru
   $null = $p.Handle  # without this, ExitCode is $null after the process exits

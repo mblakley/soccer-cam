@@ -167,6 +167,8 @@ the CPU (`gpu_stage_bench` refuses that).
 
 ### 8.2 Running GPU jobs
 
+**Logs stream (standing rule, 2026-12-07).** A long job's logs and outputs must be readable while it runs. The runner sets `PYTHONUNBUFFERED=1` and `PYTHONIOENCODING=utf-8` for every job and passes the log files to the child as its own stdout/stderr handles (no PowerShell buffering). A job script must echo its status lines to stdout and tee any child's output (`2>&1 | ForEach-Object { Add-Content $log $_; Write-Output $_ }`), and a Python writer flushes per record and prints a progress line every N frames. An empty `<job>.log` 20 minutes into a run is a bug.
+
 One scheduled task, `sc_queue_runner` (at startup, as `training`, whether or not anyone is
 signed in), runs `training/worker/sc_worker/queue_runner.ps1`: name-ordered JSON jobs
 `{"desc", "cmd"}` in `C:\sc-worker\queue\pending` (write `.tmp`, then rename), one at a time.
