@@ -1862,7 +1862,7 @@ Orchestrator; review round 7).**
     It then writes the same inputs and completion records detect
     writes, plus `B_<gid>.produced_on.json` naming the GPU. Then 008c's `detect` keeps them and
     `choose` runs as declared.
-- **Amendment, 2026-12-06 ~22:30 (before any 008b or 008c output exists): one GPU per fold,
+- **Amendment, 2026-12-06 ~21:25 (before any 008b or 008c output exists): one GPU per fold,
   and 008b off the server.** The verdict waits on 008c's two folds and on 008b. To finish them
   in parallel, each fit game's dense detection runs whole on one GPU, and the two games may use
   two different GPUs (the RTX 3060 Ti for Fairport, the RTX 4070 Laptop GPU for BU15).

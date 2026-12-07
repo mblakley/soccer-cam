@@ -1862,7 +1862,7 @@ def _fit_import_src(arm, monkeypatch, tmp_path, name):
 
 
 def test_import_detect_takes_each_fold_from_its_own_gpu(arm, monkeypatch, tmp_path):
-    """Amendment 2026-12-06 ~22:30: one fold per GPU. Each fit game is imported on its own,
+    """Amendment 2026-12-06 ~21:25: one fold per GPU. Each fit game is imported on its own,
     with its own producing GPU recorded; importing one leaves the other untouched; choose's
     input check passes only once both are in; detect then keeps both."""
     src_a, ck = _fit_import_src(arm, monkeypatch, tmp_path, "from_fop")
@@ -1966,7 +1966,7 @@ def _props_import_src(selb, monkeypatch, tmp_path, gids, **over):
 def test_import_props_then_props_makes_the_dumps_here_without_propose(
     selb, monkeypatch, tmp_path
 ):
-    """008b made on another GPU (amendment 2026-12-06 ~22:30): every training game's complete
+    """008b made on another GPU (amendment 2026-12-06 ~21:25): every training game's complete
     propose run is checked, then copied in with its GPU recorded; props then runs only the CPU
     dump step on them, never propose; the completion record binds the imported proposals."""
     gids = list(selb.ALLOWLIST[:2])

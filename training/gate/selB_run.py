@@ -427,7 +427,7 @@ def imported_props_ok(gid: str, p: Path, ck: str) -> bool:
 
 def import_props(src_dir: str, device_name: str) -> None:
     """Adopt B's training-game proposals (008b: ``props_argv`` plus --no-tf32) made on another
-    GPU (EXP-BALL-79 amendment 2026-12-06 ~22:30). Every one of the 12 games must be in
+    GPU (EXP-BALL-79 amendment 2026-12-06 ~21:25). Every one of the 12 games must be in
     ``src_dir`` as ``props_<gid>.jsonl`` + ``.meta.json``: a complete propose run with exactly
     PROPS_IMPORT_ARGS, from B's pinned checkpoint on a cuda device with the software decoder, on
     this machine's game.json, human-labelled frames and recordings (by content). All are checked

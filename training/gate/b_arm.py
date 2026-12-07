@@ -406,7 +406,7 @@ def import_detect(src_dir: str, device_name: str, games: list[str] | None = None
     """Adopt B's fit-game proposals made by ``detect``'s propose on another machine (EXP-BALL-79
     operational amendment, 2026-12-06). ``games`` (default: both fit games) are imported, each
     with ``device_name`` recorded as its producing GPU; a game not named is left as it is, so
-    the two folds can come from two GPUs, one import each (amendment 2026-12-06 ~22:30: one GPU
+    the two folds can come from two GPUs, one import each (amendment 2026-12-06 ~21:25: one GPU
     per fold, never two GPUs on one game's dump). For each imported game, ``<src_dir>/B_<gid>.jsonl`` and its ``.meta.json`` must be a complete
     propose run with detect's arguments, on this machine's game.json and this plan's frames, from
     B's pinned checkpoint, on a cuda device. They are then copied in and recorded exactly as a
