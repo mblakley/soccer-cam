@@ -1605,13 +1605,28 @@ def test_import_chain_places_only_halves_made_from_these_inputs_and_resampled_he
         wd = g["CHAIN"] / "B" / stem
         hd = src / stem
         hd.mkdir(parents=True)
-        for n in ("detections.json", "trajectory.json", "camera_path.json"):
-            shutil.copyfile(wd / n, hd / n)
+        shutil.copyfile(wd / "detections.json", hd / "detections.json")
+        # as the chain writes them: one row per clip frame (400), the half named in each
+        (hd / "trajectory.json").write_text(
+            json.dumps([None] * 399 + [[1.0, h == "h1"]])
+        )
+        (hd / "camera_path.json").write_text(
+            json.dumps(
+                {"schema": "camera_path/1", "half": h, "frames": [[1, 2, 3]] * 400}
+            )
+        )
         (hd / "field_polygon.json").write_text(
             json.dumps({"polygon": [[0, 0], [1, 0], [1, 1]]})
         )
+        outs = (
+            "field_polygon.json",
+            "detections.json",
+            "trajectory.json",
+            "camera_path.json",
+        )
         (hd / "produced_on.json").write_text(json.dumps({
-            "gpu": "GPU X", "code_sha": "c0de",
+            "gpu": "GPU X", "code_sha": "c0de", "half": stem,
+            "outputs": {n: sha(hd / n) for n in outs},
             "inputs": {"clip": sha(g["CLIPS"] / f"{stem}.mp4"),
                        "gate_clip": sha(g["CLIPS"] / f"{stem}.json"),
                        "game_json": sha(gdir / "game.json"), "onnx": g["ONNX_SHA256"]["B"],
@@ -1639,17 +1654,49 @@ def test_import_chain_places_only_halves_made_from_these_inputs_and_resampled_he
     )
     refused("input game_json")
     (h1 / "produced_on.json").write_text(json.dumps(po))
+    # a bundle produced for the other half
+    (h1 / "produced_on.json").write_text(json.dumps({**po, "half": f"{gid}__h2"}))
+    refused("produced_on names half")
+    (h1 / "produced_on.json").write_text(json.dumps(po))
+    # h2's camera path (or any file the producer did not hash for h1) copied into h1
+    h2 = src / f"{gid}__h2"
+    keep = (h1 / "camera_path.json").read_bytes()
+    shutil.copyfile(h2 / "camera_path.json", h1 / "camera_path.json")
+    refused("camera_path.json is not the file produced_on hashed")
+    (h1 / "camera_path.json").write_bytes(keep)
+
+    def rehash(**changes):
+        """Rewrite h1's outputs and hash them as the producer would: only the content check
+        can refuse them."""
+        for n, body in changes.items():
+            (h1 / n).write_text(json.dumps(body))
+        made = {n: sha(h1 / n) for n in po["outputs"]}
+        (h1 / "produced_on.json").write_text(json.dumps({**po, "outputs": made}))
+
+    det_ok = json.loads((h1 / "detections.json").read_text())
+    traj_ok = json.loads((h1 / "trajectory.json").read_text())
+    cam_ok = json.loads((h1 / "camera_path.json").read_text())
+    # detections missing the last fifth of the stride grid (the 50 sampled rows can still match)
+    tail = {k: v for k, v in det_ok["frames"].items() if int(k) < 320}
+    rehash(**{"detections.json": {**det_ok, "frames": tail}})
+    refused("detections do not hold every")
+    # a camera path, or trajectory, short of the clip
+    rehash(**{"detections.json": det_ok, "camera_path.json": {**cam_ok, "frames": cam_ok["frames"][:300]}})  # fmt: skip
+    refused("camera_path does not cover")
+    rehash(**{"camera_path.json": cam_ok, "trajectory.json": traj_ok[:300]})
+    refused("trajectory does not cover")
+    rehash(**{"trajectory.json": traj_ok})
+    assert json.loads((h1 / "produced_on.json").read_text()) == po
     # other chain code
     real_sub = g["subprocess"]
     g["subprocess"] = SimpleNamespace(run=lambda *a, **k: SimpleNamespace(returncode=1))
     refused("chain code at c0de differs")
     g["subprocess"] = real_sub
     # a field polygon that is not game.json's
-    (h1 / "field_polygon.json").write_text(json.dumps({"polygon": [[0, 0]]}))
+    rehash(**{"field_polygon.json": {"polygon": [[0, 0]]}})
     refused("not game.json's field polygon")
-    (h1 / "field_polygon.json").write_text(
-        json.dumps({"polygon": [[0, 0], [1, 0], [1, 1]]})
-    )
+    rehash(**{"field_polygon.json": {"polygon": [[0, 0], [1, 0], [1, 1]]}})
+    assert json.loads((h1 / "produced_on.json").read_text()) == po
     # the resample on this server's GPU does not match
     real_redetect = g["redetect"]
     g["redetect"] = lambda clip, onnx, poly, frames, s: (

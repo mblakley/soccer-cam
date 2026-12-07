@@ -935,6 +935,14 @@ def import_chain(model: str, src: Path, gpu: str) -> None:
         missing = [n for n in IMPORT_OUTPUTS if not (hd / n).is_file()]
         if missing:
             why.append(f"outputs missing {missing}")
+        # the bundle belongs to this half: the producer named the half and hashed each output
+        # it made, so a file from another half (or run) copied in is refused
+        if po.get("half") != hd.name:
+            why.append(f"produced_on names half {po.get('half')!r}, not {hd.name!r}")
+        made = po.get("outputs") or {}
+        for n in IMPORT_OUTPUTS:
+            if (hd / n).is_file() and made.get(n) != gv.sha256_file(hd / n):
+                why.append(f"{n} is not the file produced_on hashed")
         if why:
             log(f"REFUSED import {hd.name}: {'; '.join(why[:6])}")
             refused.append(hd.name)
@@ -954,6 +962,18 @@ def import_chain(model: str, src: Path, gpu: str) -> None:
         if int(det.get("n_frames", -1)) != int(meta["n_frames"]):
             why.append(f"n_frames {det.get('n_frames')} != clip {meta['n_frames']}")
         why += gv.frame_key_problems(det.get("frames"), int(meta["n_frames"]))
+        # whole, not just the sampled rows: the chain writes every stride frame of the clip
+        # (empty ones included), and plans a camera and trajectory row for every frame
+        n = int(meta["n_frames"])
+        step = BallDetectStepConfig().detect_frame_interval
+        if not why and set(det["frames"]) != {str(i) for i in range(0, n, step)}:
+            why.append(f"detections do not hold every {step}th frame of the {n}")
+        cam = json.loads((hd / "camera_path.json").read_text(encoding="utf-8"))
+        if not isinstance(cam, dict) or len(cam.get("frames") or []) != n:
+            why.append(f"camera_path does not cover the clip's {n} frames")
+        traj = json.loads((hd / "trajectory.json").read_text(encoding="utf-8"))
+        if not isinstance(traj, list) or len(traj) != n:
+            why.append(f"trajectory does not cover the clip's {n} frames")
         res = {}
         if not why:
             frames = gv.resample_frames(det["frames"].keys())
