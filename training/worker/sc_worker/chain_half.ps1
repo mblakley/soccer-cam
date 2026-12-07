@@ -1,9 +1,10 @@
-# One half of B's gate chain (pinned B.onnx, selector v7, through plan_camera) on this worker's GPU,
+# The detection step of one B gate half (pinned B.onnx) on this worker's GPU,
 # from a game's staged input set (training/cli/stage_half_clips.py), pushed with produced_on.json.
+# Use the game's approved B_selB selector in a separate CPU replay from these detections.
 # EXP-BALL-82 J2 (training/docs/EXPERIMENTS.md). The guards are the 4070 Chili half's (gate amendment 8):
 # - code: the gate's chain code export (73173e03, REVISION checked); the venv's onnxruntime, av, numpy and
 #   opencv versions asserted; TF32 off (NVIDIA_TF32_OVERRIDE=0); the CUDA provider read from the run log;
-#   every chain step ok=True;
+#   ball_detect must report ok=True;
 # - GPU: torch's device name must equal -ExpectGpu (the GPU the experiment entry places this game on);
 #   the driver must not change during the run; on a laptop the power mode reads Performance (3) at start
 #   and end (-NoPowerMode on a desktop, recorded as not checked);
@@ -11,15 +12,15 @@
 #   sources.json; game.json's video_rotation must be 0 (this chain reads the clip as stored; a rotated game
 #   is refused, never guessed);
 # - space: free space on the work drive at least twice the clip's size plus 5 GB, before copying;
-# - output: the 4 chain outputs + produced_on.json (game, game.json sha256, clip sha256 with its segments
-#   and their sha256s, the grid, B.onnx and selector sha256s, GPU, driver, power mode, load profile),
+# - output: field polygon, detections and produced_on.json (game, game.json sha256, clip with its segments
+#   and their sha256s, the grid, B.onnx sha256, GPU, driver, power mode, load profile),
 #   pushed file by file as .tmp, sha256-checked, renamed; produced_on.json last. A half already pushed
 #   (produced_on.json present) is refused; a partial push is set aside, never overwritten.
 # - clean-up: in finally, the half's local clip, work dir and outputs are deleted, pass or fail.
 # A half cannot resume: an interrupted half is re-run whole. Exit 0 = made and pushed; 1 = any failure.
 param(
   [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9_.\-]+__h[12]$')][string]$Stem,
-  [Parameter(Mandatory)][string]$In,    # the game's staged dir (SHA256SUMS.txt, sources.json, game.json, clips, B.onnx, selector)
+  [Parameter(Mandatory)][string]$In,    # the game's staged dir (SHA256SUMS.txt, sources.json, game.json, clips, B.onnx)
   [Parameter(Mandatory)][string]$Out,   # push root; this half goes to $Out\$Stem
   [Parameter(Mandatory)][string]$ExpectGpu,
   [string]$Root = 'C:\sc-worker',
@@ -29,7 +30,6 @@ $ErrorActionPreference = 'Stop'
 $codeSha = '73173e03d5eff18690215ee30b5e0485c5981525'
 $pin = '0207b0c170c69efb44c5a5179f52cf92db1bb3f7cc86777b816c4f0dadf8ce30'
 $wantVersions = '1.24.4 19.0.2 2.5.5 5.1.0'   # onnxruntime av numpy opencv: the server chain venv's
-$selName = 'selector_v7.npz'
 $code = "$Root\code\$($codeSha.Substring(0, 8))"
 $py = "$Root\venv\Scripts\python.exe"
 $w = "$Root\work\chain_half"
@@ -97,7 +97,7 @@ try {
     $h, $n = $line -split '\s+', 2
     $sums[$n.Trim()] = $h.ToLower()
   }
-  $need = 'game.json', 'sources.json', 'B.onnx', $selName, "$Stem.mp4", "$Stem.json"
+  $need = 'game.json', 'sources.json', 'B.onnx', "$Stem.mp4", "$Stem.json"
   foreach ($n in $need) { if (-not $sums.ContainsKey($n)) { throw "SHA256SUMS.txt has no $n" } }
   if ($sums['B.onnx'] -ne $pin) { throw "staged B.onnx is $($sums['B.onnx']), not the pinned $pin" }
   $clipBytes = (Get-Item "$In\$Stem.mp4").Length
@@ -115,7 +115,7 @@ try {
   if ($gj.game_id -ne $gid) { throw "game.json is $($gj.game_id), not $gid" }
   if ($null -eq $gj.video_rotation -or [int]$gj.video_rotation -ne 0) { throw "video_rotation is '$($gj.video_rotation)'; this chain is not built for a rotated game" }
   $src = Get-Content "$inL\sources.json" -Raw | ConvertFrom-Json
-  if ($src.game_id -ne $gid -or $src.game_json_sha256 -ne $sums['game.json'] -or $src.onnx_sha256 -ne $pin -or $src.selector_sha256 -ne $sums[$selName]) { throw 'sources.json does not match the staged files' }
+  if ($src.game_id -ne $gid -or $src.game_json_sha256 -ne $sums['game.json'] -or $src.onnx_sha256 -ne $pin -or $src.render_code_revision -ne $codeSha) { throw 'sources.json does not match the staged files or the pinned render code' }
   $half = $src.halves | Where-Object { $_.stem -eq $Stem }
   if (-not $half -or $half.clip_sha256 -ne $sums["$Stem.mp4"]) { throw "sources.json has no matching record of $Stem.mp4" }
   $meta = Get-Content "$inL\$Stem.json" -Raw | ConvertFrom-Json
@@ -144,7 +144,7 @@ while (Get-Process -Id `$pp -ErrorAction SilentlyContinue) {
   Push-Location $code
   $ErrorActionPreference = 'Continue'
   & $py -u -m training.gate.pinned_chain --expect-onnx-sha $pin --input "$wd\$Stem.mp4" --polygon-from-game-json "$inL\game.json" `
-    --detector-onnx "$inL\B.onnx" --work-dir $wd --stop-after plan_camera --selector-npz "$inL\$selName" 2>&1 |
+    --detector-onnx "$inL\B.onnx" --work-dir $wd --stop-after ball_detect 2>&1 |
     ForEach-Object { $l = "$_"; Add-Content -LiteralPath $log $l; Write-Output $l }
   $chainRc = $LASTEXITCODE
   $ErrorActionPreference = 'Stop'
@@ -158,7 +158,7 @@ while (Get-Process -Id `$pp -ErrorAction SilentlyContinue) {
   $prov = Select-String -LiteralPath $log -Pattern 'ONNX session using: (.*)$' | Select-Object -Last 1
   if (-not $prov -or $prov.Matches[0].Groups[1].Value -notmatch "^\['CUDAExecutionProvider'") { throw "not on CUDA: $($prov.Line)" }
   $okSteps = (Select-String -LiteralPath $log -Pattern '^=== (\w+): ok=True' | ForEach-Object { $_.Matches[0].Groups[1].Value }) -join ','
-  if ($okSteps -ne 'ball_detect,ball_select,plan_camera') { throw "steps ok: '$okSteps'" }
+  if ($okSteps -ne 'ball_detect') { throw "steps ok: '$okSteps'" }
 
   foreach ($p in $smi, $sampler) { if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
   # the samples are a record, not a guard: a missing file leaves the profile empty, never fails a made half
@@ -181,7 +181,7 @@ while (Get-Process -Id `$pp -ErrorAction SilentlyContinue) {
   }
 
   $made = [ordered]@{}
-  foreach ($n in 'field_polygon.json', 'detections.json', 'trajectory.json', 'camera_path.json') {
+  foreach ($n in 'field_polygon.json', 'detections.json') {
     Copy-Item "$wd\$n" "$outL\$n"
     $made[$n] = Sha "$outL\$n"
   }
@@ -189,10 +189,10 @@ while (Get-Process -Id `$pp -ErrorAction SilentlyContinue) {
   if (Test-Path "$prof\gpu.csv") { Copy-Item "$prof\gpu.csv" "$outL\load_gpu.csv" }
   if (Test-Path "$prof\host.csv") { Copy-Item "$prof\host.csv" "$outL\load_host.csv" }
   $po = [ordered]@{
-    experiment = 'EXP-BALL-82 J2'
+    experiment = 'EXP-BALL-82 J2'; stage = 'ball_detect'
     half = $Stem; game_id = $gid; outputs = $made
     inputs = [ordered]@{
-      game_json = $sums['game.json']; sources_json = $sums['sources.json']; onnx = $pin; selector = $sums[$selName]
+      game_json = $sums['game.json']; sources_json = $sums['sources.json']; onnx = $pin
       clip = $sums["$Stem.mp4"]; gate_clip = $sums["$Stem.json"]
       clip_segments = @($half.segments | ForEach-Object { [ordered]@{ seg = $_.seg; sha256 = $_.sha256; bytes = $_.bytes } })
       render_code_revision = $src.render_code_revision

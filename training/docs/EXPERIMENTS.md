@@ -960,7 +960,7 @@ estimates, replaced by each run's log.
 | # | Job | Where | Estimate | Starts when |
 |---|---|---|---|---|
 | J1 | **First training job:** EXP-BALL-81's tolerance check and step 3 exactly as written at EXP-BALL-81's GO commit (round 5a or later) | 4070 | tolerance check about 0.5 h; training 0.75-2 h; EXP-BALL-81's cap holds | EXP-BALL-81's GO, its steps 0-2 done on the server, tiles copied and checked |
-| J2 | The clean chain on the four deciding games: B.onnx (`0207b0c1…`) through the gate's pinned chain command, one half at a time, with `chili4070.ps1`'s guards; clips as in "J2 and J3 inputs" | 4070; Fairport 05.30 on an RTX 3060 Ti (amendment 2) | about 80k detected frames at 0.57-0.9 s each: 13-20 h, plus staging. Measured since: about 98.8k detected frames, about 41 h on the 4070 alone (amendment 2) | this entry's GO; after J1, or first if EXP-BALL-81's GO comes after the gate's laptop jobs end (Orchestrator) |
+| J2 | The clean B_selB chain on the four deciding games: pinned B.onnx (`0207b0c1…`) detects each half once, then CPU replay selects and plans with the approved per-game selector | 4070; Fairport 05.30 on an RTX 3060 Ti; replay on CPU (amendment 2) | about 98.8k detected frames, about 41 h on the 4070 alone (amendment 2), plus staging and CPU replay | this entry's GO; detection after J1, or first if EXP-BALL-81's GO comes after the gate's laptop jobs end (Orchestrator); each replay waits for its pinned selector |
 | S1 | **The decisive first experiment** (below): design E0 and E0b on J2's chains | 4070 CPU | under 1 h | J2 done, selectors written |
 | — | Mark labels the working set: 400 frames, about 29 min (300 frames and 21 min if EXP-BALL-80 has labelled its Fairport 05.30 frames) | — | — | the shared reserved-frame-id check exists (design section 6), and the first comparison is ready |
 | E-rows | Design rows E0b to E8, N1, and pilots N2 to N5, in design order | 4070 CPU; E7's person pass on the 4070 GPU | minutes to hours each | design section 7.2 |
@@ -1202,8 +1202,16 @@ before any J2 job is released): J2 runs on two GPUs, each deciding game whole on
   - The venv's onnxruntime-gpu 1.24.4, av 19.0.2, numpy 2.5.5 and opencv 5.1.0 are asserted.
   - TF32 is off (`NVIDIA_TF32_OVERRIDE=0`; both cards have TF32), so both compute in fp32.
   - The CUDA provider is read from the run log; every chain step must be `ok=True`.
-  - The command is the chain's own: pinned B.onnx (`0207b0c1…`), selector v7, the half clip,
-    game.json's polygon, `--stop-after plan_camera`.
+  - The GPU command is the chain's own detect step: pinned B.onnx (`0207b0c1…`), the
+    half clip, game.json's polygon and `--stop-after ball_detect`.
+  - CPU replay follows the gate's B_selB path. With the detector output copied into a fresh
+    work directory, replay the same clip and polygon with the approved game-specific selector,
+    `--start-at ball_select --stop-after plan_camera`. No score map is used.
+  - The CPU job verifies the detector's `produced_on.json` against the staged clip, game.json,
+    sidecar and model pin, and checks the recorded hashes of `field_polygon.json` and
+    `detections.json` before replay. It checks the selector bytes against the declared per-game
+    SHA and records that SHA, the detector's `produced_on.json` SHA and final artifact hashes.
+    A detection-only output cannot be scored. S1 waits for both replayed halves of all four games.
 - **The GPU is recorded and checked.**
   - Each half's job names its GPU from the table, and the runner refuses any other device
     (torch's device name) or a driver that changes during the run.
@@ -1221,14 +1229,14 @@ before any J2 job is released): J2 runs on two GPUs, each deciding game whole on
   - `training/cli/stage_half_clips.py` cuts each game's halves on the server. It runs
     `render_gate half-clips` from the `73173e03` export, into a new, empty directory. It hashes
     `game.json` and every source segment before the cut and again after it, and refuses a change.
-    It copies in game.json, the pinned B.onnx and selector v7, and writes `sources.json` and
+    It copies in game.json and the pinned B.onnx, and writes `sources.json` and
     `SHA256SUMS.txt`.
-  - `training/worker/sc_worker/chain_half.ps1` runs one half as one queue job, with the guards
-    above and those of "J2 and J3 inputs" (space check, `finally` clean-up, non-zero exits). It
-    pushes each file as `.tmp`, checks its sha256, then renames it, with `produced_on.json` last.
-  - B.onnx and the selector are read from the worker's own copies, checked by sha256. Unlike the
-    gate's Chili halves, no drive substitution makes their recorded paths the server's. Their
-    identity is the sha256 in `produced_on.json`.
+  - `training/worker/sc_worker/chain_half.ps1` detects one half as one queue job, with the
+    guards above and those of "J2 and J3 inputs" (space check, `finally` clean-up, non-zero exits).
+    It pushes the polygon and detections with `produced_on.json` last. Each file is pushed
+    as `.tmp`, checked by SHA and renamed. The CPU job publishes separately from these artifacts.
+  - The worker checks its own copy of B.onnx by SHA. Unlike the gate's Chili halves, no drive
+    substitution makes its recorded path the server's. Its identity is the SHA in `produced_on.json`.
 - **Times.** The 4070's three games are about 33 h at the measured rate. The 3060 Ti's
   Fairport 05.30 is about 5 h of GPU time. That figure is not measured for the chain: it is
   scaled from `propose`'s speed on the two cards (0.61 against 0.95 s per frame). The first

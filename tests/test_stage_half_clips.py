@@ -49,17 +49,16 @@ def _setup(tmp_path: Path, rotation=0):
     (code / "REVISION").write_text("a" * 40 + "\n")
     onnx = tmp_path / "B.onnx"
     onnx.write_bytes(PIN_BYTES)
-    sel = tmp_path / "selector_v7.npz"
-    sel.write_bytes(b"selector")
     args = ["--game-dir", str(gd), "--render-code", str(code), "--onnx", str(onnx),
-            "--onnx-sha", PIN, "--selector", str(sel), "--python", sys.executable]  # fmt: skip
+            "--onnx-sha", PIN, "--expect-revision", "a" * 40,
+            "--python", sys.executable]  # fmt: skip
     return gd, args
 
 
 def test_stages_and_binds_every_file(tmp_path):
     gd, args = _setup(tmp_path)
     out = tmp_path / "out"
-    shc.main([*args, "--out-dir", str(out), "--expect-revision", "a" * 40])
+    shc.main([*args, "--out-dir", str(out)])
     sums = dict(
         reversed(line.split("  ", 1))
         for line in (out / "SHA256SUMS.txt").read_text().splitlines()
@@ -71,6 +70,7 @@ def test_stages_and_binds_every_file(tmp_path):
     src = json.loads((out / "sources.json").read_text())
     assert src["game_json_sha256"] == sums["game.json"]
     assert src["onnx_sha256"] == PIN
+    assert "selector" not in src
     h1 = src["halves"][0]
     assert h1["clip_sha256"] == sums["heat__2026.01.01_vs_X_away__h1.mp4"]
     assert [s["seg"] for s in h1["segments"]] == ["s0", "s1"]
@@ -106,7 +106,6 @@ def test_refuses_another_detector(tmp_path):
 
 def test_wrong_revision_refused(tmp_path):
     _, args = _setup(tmp_path)
+    args[args.index("--expect-revision") + 1] = "b" * 40
     with pytest.raises(SystemExit):
-        shc.main(
-            [*args, "--out-dir", str(tmp_path / "out"), "--expect-revision", "b" * 40]
-        )
+        shc.main([*args, "--out-dir", str(tmp_path / "out")])

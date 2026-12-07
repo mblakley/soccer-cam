@@ -10,8 +10,8 @@ that revision, not this checkout's. Everything else here is bookkeeping around t
 - The sha256 of ``game.json`` and of every source segment is taken before the cut and again
   after it. A change in between refuses the game (the bytes the cut read are the recorded ones).
 - render_gate already refuses a clip whose packet count differs from its segments' frame count.
-- The game's ``game.json`` (the bytes hashed), the pinned detector and the selector are copied
-  in beside the clips, and ``<out>/sources.json`` records the game id, every half's play range,
+- The game's ``game.json`` (the bytes hashed) and the pinned detector are copied in beside
+  the clips, and ``<out>/sources.json`` records the game id, every half's play range,
   global offset, frame count, segments with their sha256s and sizes, and the clip's sha256.
 - ``SHA256SUMS.txt`` lists every file in the directory (``<sha256>  <name>``). A consumer checks
   every file it uses against it.
@@ -20,7 +20,7 @@ Exit 0 = staged; 1 = refused or failed (the partial directory is renamed ``*.fai
 
     python training/cli/stage_half_clips.py --game-dir <dir> --out-dir <new dir> \
       --render-code <export of the gate's chain code> --onnx <B.onnx> --onnx-sha <pin> \
-      --selector <selector.npz> [--python <interpreter for render_gate>]
+      --expect-revision <commit sha> [--python <interpreter for render_gate>]
 
 Only the standard library is used here, so any Python 3.11+ runs it; render_gate runs in
 ``--python`` (default: this interpreter) with ``--render-code`` on PYTHONPATH.
@@ -75,7 +75,7 @@ def stage(a: argparse.Namespace) -> None:
     if not rev_file.is_file():
         fail(f"{code} has no REVISION file")
     revision = rev_file.read_text().strip()
-    if a.expect_revision and revision != a.expect_revision:
+    if revision != a.expect_revision:
         fail(f"{code} is {revision}, not {a.expect_revision}")
 
     gj_bytes = (game_dir / "game.json").read_bytes()
@@ -158,8 +158,6 @@ def stage(a: argparse.Namespace) -> None:
         shutil.copyfile(a.onnx, out / "B.onnx")
         if sha256_file(out / "B.onnx") != onnx_sha:
             fail("the copied B.onnx differs from its source")
-        sel_name = Path(a.selector).name
-        shutil.copyfile(a.selector, out / sel_name)
         sources = {
             "game_id": gid,
             "game_dir": str(game_dir),
@@ -169,8 +167,6 @@ def stage(a: argparse.Namespace) -> None:
             "cut_by": "training.cli.render_gate half-clips",
             "halves": halves,
             "onnx_sha256": onnx_sha,
-            "selector": sel_name,
-            "selector_sha256": sha256_file(out / sel_name),
             "staged": time.strftime("%Y-%m-%dT%H:%M:%S"),
         }
         (out / "sources.json").write_text(json.dumps(sources, indent=1))
@@ -196,11 +192,10 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--render-code", required=True, help="code export holding REVISION")
     ap.add_argument(
-        "--expect-revision", default=None, help="refuse unless REVISION is this sha"
+        "--expect-revision", required=True, help="refuse unless REVISION is this sha"
     )
     ap.add_argument("--onnx", required=True)
     ap.add_argument("--onnx-sha", required=True)
-    ap.add_argument("--selector", required=True)
     ap.add_argument("--python", default=sys.executable)
     stage(ap.parse_args(argv))
 
