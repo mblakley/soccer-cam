@@ -230,7 +230,9 @@ class PipelineProcessor(QueueProcessor):
                 # A failed processing step does not hold back the full-field
                 # video: it uploads and is published on its own, and the group
                 # stays at pipeline_failed so it can be retried (see
-                # YoutubeUploadTask.full_field_only).
+                # YoutubeUploadTask.full_field_only). Mark's decision:
+                # training/docs/DECISIONS.md, 2026-12-06, "The full-field video
+                # always uploads, even when processing fails".
                 if self.config.youtube.enabled:
                     logger.info(
                         "PIPELINE: queuing the full-field upload for %s despite "
