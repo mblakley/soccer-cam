@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -1828,14 +1829,17 @@ def test_a_later_replay_stage_reads_only_rows_from_this_input_set(tmp_path):
 
 def _short_run(mode, recall, loss, **over):
     args = {
-        "tiles": "t",
+        "tiles": f"o_{mode}.tiles-{len(mode)}",  # each run's own private copy
         "epochs": 5,
         "batch": 16,
         "precision": mode,
         "out": f"o_{mode}",
     }
+    manifest = {"annotations_sha256": {"train": "a", "valid": "v"},
+                "images_sha256": {"train": "i", "valid": "j"}}  # fmt: skip
     meta = {"precision": {"mode": mode}, "train_ann_sha256": "a", "valid_ann_sha256": "v",
-            "coco_init_sha256": "c", "input": 640, "args": args}  # fmt: skip
+            "coco_init_sha256": "c", "input": 640, "args": args,
+            "tiles": f"o_{mode}.tiles-{len(mode)}", "tile_manifest": manifest}  # fmt: skip
     eps = [{"epoch": e, "loss": round(loss, 3), "loss_exact": loss,
             "val_recall_exact": recall} for e in range(1, 6)]  # fmt: skip
     return {"complete": True, "partial": False, "stopped_by_time_cap": False,
@@ -1879,3 +1883,61 @@ def test_validation_is_full_fp32_in_bf16_mode():
     torch.backends.cuda.matmul.allow_tf32 = torch.backends.cudnn.allow_tf32 = False
     src = Path("training/cli/detr_arms.py").read_text(encoding="utf-8")
     assert "with _fp32_math():  # validation is full fp32" in src
+
+
+def test_precision_check_at_the_real_boundaries():
+    """Review round 5a: the declared pair (same source tiles, two private copies) is evaluated,
+    never refused for its copy paths; other tile pixels are refused; the 5% limit is applied
+    to the stored values exactly (1.61 vs 1.6905000000000001 is just over it)."""
+    f32 = _short_run("fp32", 0.80, 1.61)
+    assert (
+        f32["meta"]["args"]["tiles"]
+        != _short_run("bf16", 0.8, 1.61)["meta"]["args"]["tiles"]
+    )
+    res = da.precision_check(f32, _short_run("bf16", 0.80, 1.6905000000000001))
+    assert res["loss_ok"] is False and res["use"] == "fp32"
+    assert da.precision_check(f32, _short_run("bf16", 0.80, 1.69))["use"] == "bf16"
+    assert da.precision_check(f32, _short_run("bf16", 0.80, 1.61))["use"] == "bf16"
+    other = _short_run("bf16", 0.80, 1.61)
+    other["meta"]["tile_manifest"] = {**other["meta"]["tile_manifest"],
+                                      "images_sha256": {"train": "X", "valid": "j"}}  # fmt: skip
+    with pytest.raises(SystemExit, match="other tiles"):
+        da.precision_check(f32, other)
+
+
+def test_precision_check_cli_exits_0_or_3_on_the_declared_pair(tmp_path):
+    import subprocess
+
+    for loss16, want in ((1.62, 0), (1.70, 3)):
+        p32, p16 = tmp_path / f"a{want}.json", tmp_path / f"b{want}.json"
+        p32.write_text(json.dumps(_short_run("fp32", 0.8, 1.61)))
+        p16.write_text(json.dumps(_short_run("bf16", 0.8, loss16)))
+        r = subprocess.run(
+            [sys.executable, "-m", "training.cli.detr_arms", "precision-check",
+             "--fp32-log", str(p32), "--bf16-log", str(p16),
+             "--out", str(tmp_path / f"r{want}.json")],
+            capture_output=True, text=True,
+        )  # fmt: skip
+        assert r.returncode == want, r.stderr
+
+
+def test_expect_gpu_is_checked_on_the_run_device_before_any_tile_is_read(
+    tmp_path, monkeypatch
+):
+    torch = pytest.importorskip("torch")
+    seen = []
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(
+        torch.cuda, "get_device_name", lambda d=None: seen.append(d) or "Other GPU"
+    )
+    a = SimpleNamespace(out=str(tmp_path / "run"), tiles=str(tmp_path / "t"),
+                        device="cuda:1", expect_gpu="NVIDIA GeForce RTX 4070 Laptop GPU")  # fmt: skip
+    monkeypatch.setattr(
+        da,
+        "verify_tile_manifest",
+        lambda p: pytest.fail("tiles read before the GPU check"),
+    )
+    with pytest.raises(SystemExit, match="Other GPU"):
+        da.train_on_unchanged_tiles(lambda a: None, a)
+    assert seen == [torch.device("cuda:1")]
+    assert not list(tmp_path.iterdir())  # no copy, no staging

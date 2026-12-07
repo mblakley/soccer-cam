@@ -1299,6 +1299,29 @@ def _yolox_pins(a) -> dict | None:
 PRECISIONS = ("fp32", "bf16")
 
 
+def device_gpu_name(dev: str) -> str | None:
+    """The name of the GPU ``dev`` (``cuda`` or ``cuda:N``) runs on; None off CUDA."""
+    import torch  # noqa: PLC0415
+
+    if not dev.startswith("cuda"):
+        return None
+    if not torch.cuda.is_available():
+        raise SystemExit(f"--device {dev} but no CUDA device")
+    return torch.cuda.get_device_name(torch.device(dev))
+
+
+def require_expected_gpu(a) -> None:
+    """``--expect-gpu``: refuse unless the run's own device (``--device``, index included) is
+    that GPU. Checked before the tile set is read or copied, and again in the trainer
+    (review round 5a, finding 5)."""
+    want = getattr(a, "expect_gpu", None)
+    if want is None:
+        return
+    got = device_gpu_name(a.device)
+    if got != want:
+        raise SystemExit(f"--expect-gpu {want!r}: this run's device is {got!r}")
+
+
 def train_precision(mode: str, dev: str) -> dict:
     """Set torch's float modes for ``train-yolox`` and return the record kept in the
     checkpoint's meta. ``fp32``: TF32 off for matmul and cuDNN (cuDNN allows TF32 by default, so
@@ -1325,7 +1348,7 @@ def train_precision(mode: str, dev: str) -> dict:
         "autocast": "bfloat16" if bf16 else None,
         "tf32": bf16,
         "torch": torch.__version__,
-        "gpu": torch.cuda.get_device_name(0) if dev.startswith("cuda") else None,
+        "gpu": device_gpu_name(dev),
     }
 
 
@@ -1404,12 +1427,7 @@ def cmd_train_yolox(a) -> None:
         )
     if dev.startswith("cuda") and not torch.cuda.is_available():
         raise SystemExit("--device cuda but no CUDA device")
-    if a.expect_gpu is not None:
-        got = torch.cuda.get_device_name(0) if dev.startswith("cuda") else None
-        if got != a.expect_gpu:
-            raise SystemExit(
-                f"--expect-gpu {a.expect_gpu!r}: this run's device is {got!r}"
-            )
+    require_expected_gpu(a)
     meta["precision"] = train_precision(a.precision, dev)
     bf16 = a.precision == "bf16"
     model, info = build_yolox(init_blob, trained=False, name=a.coco_init)
@@ -1579,10 +1597,25 @@ def precision_check(fp32_log: dict, bf16_log: dict) -> dict:
             raise SystemExit(f"{name} run: a non-finite loss")
         rows[name] = by[ep]
     m32, m16 = fp32_log["meta"], bf16_log["meta"]
+    # the source tile set, by its verified manifest (annotations AND image digests): each run
+    # trains on its own private copy, so the copy's path (args.tiles, meta.tiles) differs by
+    # design and is not compared (review round 5a, findings 3 and 4)
     for k in ("train_ann_sha256", "valid_ann_sha256", "coco_init_sha256", "input"):
         if m32.get(k) != m16.get(k):
             raise SystemExit(f"the two runs differ in {k}")
-    skip = {"precision", "out"}
+    t32, t16 = m32.get("tile_manifest"), m16.get("tile_manifest")
+    if not t32 or not (t32.get("images_sha256") or {}).get("train"):
+        raise SystemExit("the fp32 run records no tile manifest with image digests")
+    if t32 != t16:
+        diff = sorted(
+            k
+            for k in (t32.keys() | (t16 or {}).keys())
+            if t32.get(k) != (t16 or {}).get(k)
+        )
+        raise SystemExit(
+            f"the two runs trained on other tiles: manifest differs in {diff}"
+        )
+    skip = {"precision", "out", "tiles"}
     a32 = {k: v for k, v in m32["args"].items() if k not in skip}
     a16 = {k: v for k, v in m16["args"].items() if k not in skip}
     if a32 != a16:
@@ -1590,8 +1623,13 @@ def precision_check(fp32_log: dict, bf16_log: dict) -> dict:
         raise SystemExit(f"the two runs differ in arguments {diff}")
     r32, r16 = rows["fp32"]["val_recall_exact"], rows["bf16"]["val_recall_exact"]
     l32, l16 = rows["fp32"]["loss_exact"], rows["bf16"]["loss_exact"]
-    recall_ok = r16 >= r32 - PRECISION_TOL["recall_drop"]
-    loss_ok = abs(l16 - l32) <= PRECISION_TOL["loss_rel"] * l32
+    # exact arithmetic on the stored values: float subtraction and products can round a
+    # difference just over the limit onto it (review round 5a, finding 2)
+    from fractions import Fraction  # noqa: PLC0415
+
+    F = Fraction
+    recall_ok = F(r16) >= F(r32) - F(str(PRECISION_TOL["recall_drop"]))
+    loss_ok = abs(F(l16) - F(l32)) <= F(str(PRECISION_TOL["loss_rel"])) * F(l32)
     return {
         "rule": PRECISION_TOL,
         "fp32": {"val_recall_exact": r32, "loss_exact": l32},
@@ -1603,7 +1641,8 @@ def precision_check(fp32_log: dict, bf16_log: dict) -> dict:
 
 
 def cmd_precision_check(a) -> None:
-    """Writes the check's record and exits 0 if step 3 uses bf16, 3 if it uses fp32."""
+    """Writes the check's record and exits 0 if step 3 uses bf16, 3 if it uses fp32. Any other
+    exit (a refusal) means STOP: step 3 does not run in either mode."""
     res = precision_check(
         json.loads(Path(a.fp32_log).read_text(encoding="utf-8")),
         json.loads(Path(a.bf16_log).read_text(encoding="utf-8")),
@@ -1917,6 +1956,7 @@ def train_on_unchanged_tiles(train, a) -> None:
         raise SystemExit(
             f"{final} exists; use a new --out (a run is published only once)"
         )
+    require_expected_gpu(a)  # before any tile is read or copied
     staging = final.with_name(f"{final.name}.staging-{os.getpid()}")
     # the tile copy sits BESIDE staging, never in it: a trainer may require an empty --out
     copy = final.with_name(f"{final.name}.tiles-{os.getpid()}")

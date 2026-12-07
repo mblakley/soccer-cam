@@ -1150,7 +1150,7 @@ Every command is written out with every flag. Each step hard-fails on a guard; n
      --out $Y\run1 --coco-init $Y\yolox_tiny.pth
      --expect-init-sha 9de513de589ac98bb92d3bca53b5af7b9acfa9b0bacb831f7999d0f7afaee8f0
      --input 640 --epochs 40 --batch 16 --lr-scale 1.0 --warmup-epochs 5 --max-minutes 240
-     --precision <bf16 if the tolerance check exited 0, else fp32>
+     --precision <bf16 if the tolerance check exited 0; fp32 if it exited 3; any other exit: STOP>
      --expect-gpu "NVIDIA GeForce RTX 4070 Laptop GPU"
      --expect-train-sha <step 2's train sha256> --expect-valid-sha <step 2's valid sha256>
      --expect-train-games flash__2024.05.01_vs_RNYFC_away flash__2024.05.10_vs_NY_Rush_away flash__2026.03.21_vs_Cuyahoga_Valley_SA_home flash__2026.05.10_vs_Upper_90_FC_home heat__2024.06.20_vs_Chili_away heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28 heat__2026.05.27_vs_Chili_Vortex_away heat__2026.05.28_vs_Fairport_away heat__2026.05.30_vs_Fairport_away heat__2026.05.30_vs_Western_NY_Flash_away heat__2026.06.01_vs_Pittsford_Mustangs_away heat__2026.06.04_vs_Irondequoit_away heat__2026.06.07_vs_BU15_-_Flaitz_away heat__2026.06.07_vs_Lakefront_SC_home heat__2026.06.08_vs_Hilton_Heat_Flaitz_away heat__2026.06.10_vs_Lakefront_SC_away
@@ -1316,6 +1316,26 @@ preflight refusals, the weights path, the loss window) touch steps 0-3. So revie
 steps 0-3 only, and with its GO the tile rebuild and training may run. Round 5b covers steps 4-6
 and must be GO before any step-4 dump. No step-3 output depends on a 5b fix: the checkpoint is
 pinned by its sha256, and the replay reads it only through step 4.
+
+**Amended 2026-12-06 ~22:40 (review round 5a's NO-GO, before any run): the tolerance check and
+the GPU check.**
+- **Step 3 branches on the check's exit code:** 0 → `--precision bf16`; 3 → `--precision fp32`;
+  any other exit is a refusal, and step 3 does not run in either mode until it is resolved.
+- **Same source tiles, not the same copy path.** Each run trains on its own verified private
+  copy (`<out>.tiles-<pid>`), so the copy's path differs by design. The check no longer compares
+  it. It compares the source tile set by the verified manifest both runs record
+  (`tile_manifest`: annotation AND image digests) and refuses any difference. Before this, the
+  declared pair always refused, and two runs on other pixels with the same annotations passed.
+- **Exact arithmetic.** The recall and loss limits are applied to the stored values exactly
+  (`fractions.Fraction`). Floating-point subtraction had accepted 1.61 vs 1.6905000000000001,
+  which is just over 5%.
+- **`--expect-gpu` runs first, on the run's own device.** It is checked before the tile set
+  is read or copied, on `--device`'s index (`cuda:N`), not device 0. It is checked again in
+  the trainer.
+- **Out of scope, by ruling (DECISIONS 2026-12-06, "Human inputs are correct and frozen"):**
+  round 5a's segment-content finding (an archive restore putting a different same-length
+  recording under a segment's name). The recordings are frozen human inputs. The checks guard
+  against accidents in what this pipeline makes, not against replaced inputs. No change.
 
 **Amended 2026-12-06 (review round 4): the device and the precision, before any run.**
 - **Device.** The GPU steps (3, 4 and 6) run on one device, the RTX 4070 Laptop GPU, for every
