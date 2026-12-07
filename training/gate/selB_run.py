@@ -338,199 +338,6 @@ def supersede_dump(gid: str, dump: Path) -> None:
             supersede(f)
 
 
-def props_argv(ck: str, d, p: Path) -> list[str]:
-    """B's propose command for one training game: candidates on every human-labelled frame."""
-    return [
-        "training.cli.clean_label_proposals",
-        "propose",
-        "--labeler",
-        "rfdetr",
-        "--variant",
-        "Small",
-        "--weights",
-        str(CKPT),
-        "--expect-weights-sha",
-        ck,
-        "--no-hwaccel",
-        "--game-dir",
-        str(d),
-        "--frames",
-        "gt",
-        "--floor",
-        "0.05",
-        "--tile",
-        "560",
-        "--out",
-        str(p),
-    ]
-
-
-# every argument propose records for props_argv's command run elsewhere, plus --no-tf32 (an
-# Ampere-or-later card would otherwise compute in TF32; the server's Pascal card has none):
-# an imported run must have exactly these, and an argument not listed is refused, not ignored.
-# game_dir and weights are the producing machine's paths, bound by content instead.
-PROPS_IMPORT_ARGS = {
-    "cmd": "propose",
-    "labeler": "rfdetr",
-    "frames": "gt",
-    "burst": 1,
-    "grid_anchor": "kickoff",
-    "burst_step": 4,
-    "ko_guard_s": 15.0,
-    "target_frames": 0,
-    "gt_frames_only": False,
-    "span_lo": 0,
-    "span_hi": 10**9,
-    "allow_partial_checkpoint": False,
-    "variant": "Small",
-    "stride": 20,
-    "max_frames": None,
-    "tile": 560,
-    "overlap": 64,
-    "scale": 1.0,
-    "batch": 8,
-    "floor": 0.05,
-    "top_k": 20,
-    "no_hwaccel": True,
-    "no_tf32": True,
-    "device": None,
-    "allow_legacy_resume": False,
-    "verify_with": [],
-    "verify_top": 6,
-    "verify_crop": 160,
-    "verify_size": 640,
-    "verify_radius": 15.0,
-    "verify_floor": 0.1,
-}
-PROPS_PATH_ARGS = ("game_dir", "weights", "expect_weights_sha")
-
-
-def produced_on_path(gid: str) -> Path:
-    return OUT / f"props_{gid}.produced_on.json"
-
-
-def imported_props_ok(gid: str, p: Path, ck: str) -> bool:
-    """Whether ``p`` is an import (import_props) that still verifies. An import record whose
-    proposals no longer verify is refused, never re-proposed over (propose would resume a file
-    another machine made)."""
-    po = produced_on_path(gid)
-    if not po.exists():
-        return False
-    rec = json.loads(po.read_text(encoding="utf-8"))
-    _seen, bad = sg.proposals_production(p, DEVICE, DECODER, ck)
-    if not p.exists() or rec.get("jsonl_sha256") != sg.sha256_file(p) or bad:
-        fail(
-            f"ABORT {gid}: the imported proposals do not verify: {bad or 'bytes changed'}"
-        )
-    return True
-
-
-def import_props(src_dir: str, device_name: str) -> None:
-    """Adopt B's training-game proposals (008b: ``props_argv`` plus --no-tf32) made on another
-    GPU (EXP-BALL-79 amendment 2026-12-06 ~21:25). Every one of the 12 games must be in
-    ``src_dir`` as ``props_<gid>.jsonl`` + ``.meta.json``: a complete propose run with exactly
-    PROPS_IMPORT_ARGS, from B's pinned checkpoint on a cuda device with the software decoder, on
-    this machine's game.json, human-labelled frames and recordings (by content). All are checked
-    before any is copied in; a refusal copies nothing (exit 3). Each is recorded as a fresh
-    ``props`` input record plus ``props_<gid>.produced_on.json`` (the GPU); ``props`` then makes
-    the dumps and labels from them here, on the CPU, as for its own proposals."""
-    from training.cli import clean_label_proposals as clp  # noqa: PLC0415
-
-    if not device_name.strip():
-        fail("import-props needs the producing GPU's name")
-    gs = games()
-    ck = ckpt_sha()
-    src = Path(src_dir)
-    staged = []
-    for gid, d, _n in gs:
-        jl, mp = src / f"props_{gid}.jsonl", src / f"props_{gid}.jsonl.meta.json"
-        if not jl.exists() or not mp.exists():
-            fail(f"PRECONDITION FAILED: {jl} or its meta missing", 3)
-        meta = json.loads(mp.read_text(encoding="utf-8"))
-        args = meta.get("args") or {}
-        probs = [
-            f"{k}={args.get(k, '(absent)')!r}, the import requires {v!r}"
-            for k, v in PROPS_IMPORT_ARGS.items()
-            if k not in args or args[k] != v
-        ]
-        probs += [
-            f"argument {k}={args[k]!r} is not one the import allows"
-            for k in args
-            if k not in PROPS_IMPORT_ARGS and k not in PROPS_PATH_ARGS
-        ]
-        if args.get("expect_weights_sha") != ck:
-            probs.append("not run against B's pinned checkpoint digest")
-        if meta.get("game_id") != gid:
-            probs.append(f"game {meta.get('game_id')}")
-        gdir = Path(d)
-        gb = (gdir / "game.json").read_bytes()
-        if meta.get("game_json_sha256") != hashlib.sha256(gb).hexdigest():
-            probs.append("made on another game.json")
-        segs = json.loads(gb.decode("utf-8", errors="ignore"))["segments"]
-        balls, novis = clp.human_gt(gdir, dd.seg_offsets(segs))
-        frames = sorted(set(balls) | set(novis))
-        if (
-            meta.get("frames_sha256")
-            != hashlib.sha256(json.dumps(frames).encode()).hexdigest()
-        ):
-            probs.append(
-                "made on other frames than this machine's human-labelled frames"
-            )
-        here = clp.segment_identities(gdir, segs)
-        theirs = meta.get("segments") or {}
-        if theirs != here:
-            diff = sorted(
-                k for k in set(here) | set(theirs) if theirs.get(k) != here.get(k)
-            )
-            probs.append(f"made from other recordings of segments {diff[:5]}")
-        if meta.get("legacy_resumed"):
-            probs.append("a legacy resume")
-        _seen, bad = sg.proposals_production(jl, DEVICE, DECODER, ck)
-        probs += bad
-        if probs:
-            fail(f"PRECONDITION FAILED: import {jl.name}: " + "; ".join(probs), 3)
-        staged.append((gid, jl, mp))
-    for gid, jl, mp in staged:
-        p = OUT / f"props_{gid}.jsonl"
-        for f in (
-            p,
-            Path(str(p) + ".meta.json"),
-            OUT / f"props_{gid}.inputs.json",
-            OUT / f"cands_{gid}.pkl",
-            done_path(gid),
-            produced_on_path(gid),
-        ):
-            if f.exists():
-                supersede(f)
-        shutil.copyfile(jl, p)
-        shutil.copyfile(mp, Path(str(p) + ".meta.json"))
-        seen, bad = sg.proposals_production(p, DEVICE, DECODER, ck)
-        if bad:
-            fail(f"ABORT {gid}: the copy does not verify: " + "; ".join(bad))
-        sg.write_json_atomic(OUT / f"props_{gid}.inputs.json", props_want(gid, ck))
-        sg.write_json_atomic(
-            produced_on_path(gid),
-            {
-                "gpu": device_name,
-                "observed_device": seen["observed_device"],
-                "jsonl_sha256": sg.sha256_file(p),
-            },
-        )
-        log(f"IMPORT {gid}: {p.name} from {src} (made on {device_name})")
-    log("DONE import-props")
-
-
-def props_want(gid: str, ck: str) -> dict:
-    return {
-        "game_id": gid,
-        "checkpoint_sha256": ck,
-        "tile": 560,
-        "floor": 0.05,
-        "decoder": DECODER,
-        "device": DEVICE,
-    }
-
-
 def props():
     gs = games()
     ck = ckpt_sha()
@@ -542,7 +349,14 @@ def props():
         p = OUT / f"props_{gid}.jsonl"
         dump = OUT / f"cands_{gid}.pkl"
         rec = OUT / f"props_{gid}.inputs.json"
-        want = props_want(gid, ck)
+        want = {
+            "game_id": gid,
+            "checkpoint_sha256": ck,
+            "tile": 560,
+            "floor": 0.05,
+            "decoder": DECODER,
+            "device": DEVICE,
+        }
         if rec.exists():
             have = json.loads(rec.read_text(encoding="utf-8"))
             if have != want:
@@ -560,13 +374,33 @@ def props():
                 log(f"dump {gid}: not reusable ({'; '.join(why)})")
                 supersede_dump(gid, dump)
         if not dump.exists():
-            if imported_props_ok(gid, p, ck):
-                # made on another GPU and imported (import_props): no propose here
-                log(f"props {gid}: imported proposals, verified, kept")
-            else:
-                # propose resumes from the frames it already wrote, so an interrupted run
-                # continues
-                run(props_argv(ck, d, p), f"props_{gid}")
+            # propose resumes from the frames it already wrote, so an interrupted run continues
+            run(
+                [
+                    "training.cli.clean_label_proposals",
+                    "propose",
+                    "--labeler",
+                    "rfdetr",
+                    "--variant",
+                    "Small",
+                    "--weights",
+                    str(CKPT),
+                    "--expect-weights-sha",
+                    ck,
+                    "--no-hwaccel",
+                    "--game-dir",
+                    str(d),
+                    "--frames",
+                    "gt",
+                    "--floor",
+                    "0.05",
+                    "--tile",
+                    "560",
+                    "--out",
+                    str(p),
+                ],
+                f"props_{gid}",
+            )
             tmp = dump.with_name(dump.name + ".tmp")
             run(
                 [
@@ -1005,11 +839,8 @@ def train(a):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument(
-        "mode",
-        choices=("props", "train", "rebuild", "verify", "framecounts", "import-props"),
+        "mode", choices=("props", "train", "rebuild", "verify", "framecounts")
     )
-    ap.add_argument("--src", help="import-props: the directory of imported proposals")
-    ap.add_argument("--gpu", help="import-props: the producing GPU's name")
     ap.add_argument("--arm", choices=("A", "B"), default="B")
     ap.add_argument("--exclude", default=None)
     ap.add_argument("--out", default=None, help="train: a fresh .npz path (required)")
@@ -1022,10 +853,6 @@ if __name__ == "__main__":
     set_arm(a.arm)
     if a.mode == "framecounts":
         framecounts()
-    elif a.mode == "import-props":
-        if a.arm != "B" or not a.src or not a.gpu:
-            ap.error("import-props is arm B's and needs --src and --gpu")
-        import_props(a.src, a.gpu)
     elif a.mode == "props":
         props() if a.arm == "B" else props_a()
     elif a.mode == "verify":

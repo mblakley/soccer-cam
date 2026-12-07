@@ -101,7 +101,14 @@ def _stub_choose(arm, monkeypatch, counts, frames=None):
     def selb(exclude, npz, eval_gid, knockouts=()):
         Path(npz).write_bytes(f"net {exclude} {list(knockouts)}".encode())
 
-    def inframe(run_dir, gid, cands, selector, tag):
+    for (
+        gid
+    ) in arm.FIT:  # the fold proposals choose pins (their content is not read here)
+        f = arm.OUT / f"B_{gid}.jsonl"
+        if not f.exists():
+            f.write_text(f"proposals {gid}")
+
+    def inframe(run_dir, gid, cands, selector, tag, cands_sha=None):
         k, n = counts[tag]
         return k, n, (frames or {}).get(tag, "same")
 
@@ -151,7 +158,7 @@ def test_recipe_exact_tie_picks_knockout(arm, monkeypatch):
     seq = iter([(25, 50), (23, 50), (25, 50), (24, 50)])
     base = arm.inframe
 
-    def inframe(run_dir, gid, cands, selector, tag):
+    def inframe(run_dir, gid, cands, selector, tag, cands_sha=None):
         if tag in ("selB", "selBko"):
             k, n = next(seq)
             return k, n, "same"
@@ -1899,144 +1906,26 @@ def test_import_detect_takes_each_fold_from_its_own_gpu(arm, monkeypatch, tmp_pa
     assert (arm.OUT / f"B_{g1}.jsonl.meta.json").read_bytes() == before
 
 
-def test_props_import_args_are_what_propose_records_for_props_argv_with_no_tf32(
-    selb, monkeypatch
-):
-    """The import's argument set is exactly what propose records for selB's own command plus
-    --no-tf32 (an argument missing from the set would be refused, one extra ignored)."""
-    from training.cli import clean_label_proposals as clp
+def test_choose_scores_every_arm_on_one_pinned_copy_of_each_fold(arm, monkeypatch):
+    """Per-GPU import review r1, blocker 1: each fold's proposals are hashed once; every arm
+    is scored against that digest; proposals replaced mid-choose (an import landing) refuse
+    the run before anything is published."""
+    _stub_choose(arm, monkeypatch, COUNTS)
+    seen = []
+    g1 = next(iter(arm.FIT))
 
-    got = {}
-    monkeypatch.setattr(clp, "cmd_propose", lambda a: got.update(vars(a)))
-    argv = selb.props_argv("ck", "D:/g", Path("o.jsonl"))
-    monkeypatch.setattr(sys, "argv", ["clean_label_proposals", *argv[1:], "--no-tf32"])
-    clp.main()
-    got.pop("out")
-    assert {
-        k: v for k, v in got.items() if k not in selb.PROPS_PATH_ARGS
-    } == selb.PROPS_IMPORT_ARGS
+    def inframe(run_dir, gid, cands, selector, tag, cands_sha=None):
+        seen.append((gid, cands_sha))
+        if tag == "Braw" and gid == g1:  # a fold import lands between arm calls
+            (arm.OUT / f"B_{g1}.jsonl").write_text("imported later")
+        k, n = COUNTS[tag]
+        return k, n, "same"
 
-
-def _props_import_src(selb, monkeypatch, tmp_path, gids, **over):
-    from training.cli import clean_label_proposals as clp
-    from training.data_prep import store_versions as sv
-
-    monkeypatch.setattr(
-        sv,
-        "video_identity",
-        lambda p: {"sha256": hashlib.sha256(Path(p).read_bytes()).hexdigest()},
-    )
-    src = tmp_path / "from_fop"
-    src.mkdir(exist_ok=True)
-    games = []
-    for gid in gids:
-        gd = tmp_path / "g" / gid
-        if not gd.exists():
-            gd.parent.mkdir(exist_ok=True)
-            _propose_game(gd.parent, gid).rename(gd)
-            (gd / "s0.mp4").write_bytes(gid.encode())
-        games.append((gid, gd, 4))
-        jl = src / f"props_{gid}.jsonl"
-        jl.write_text("".join(json.dumps({"_frame": g}) + "\n" for g in (4, 8, 12, 16)))
-        meta = {
-            "game_id": gid,
-            "producer": {"device": "cuda:0", "weights_sha256": "ck"},
-            "args": {**selb.PROPS_IMPORT_ARGS, "expect_weights_sha": "ck"}
-            | {"game_dir": "x", "weights": "w"}
-            | over,
-            "game_json_sha256": hashlib.sha256(
-                (gd / "game.json").read_bytes()
-            ).hexdigest(),
-            "frames_sha256": hashlib.sha256(
-                json.dumps([4, 8, 12, 16]).encode()
-            ).hexdigest(),
-            "segments": clp.segment_identities(
-                gd, json.loads((gd / "game.json").read_text())["segments"]
-            ),
-            "legacy_resumed": False,
-            "complete": True,
-            "jsonl_sha256": hashlib.sha256(jl.read_bytes()).hexdigest(),
-        }
-        Path(str(jl) + ".meta.json").write_text(json.dumps(meta))
-    monkeypatch.setattr(selb, "games", lambda: games)
-    monkeypatch.setattr(selb, "ckpt_sha", lambda: "ck")
-    return src
-
-
-def test_import_props_then_props_makes_the_dumps_here_without_propose(
-    selb, monkeypatch, tmp_path
-):
-    """008b made on another GPU (amendment 2026-12-06 ~21:25): every training game's complete
-    propose run is checked, then copied in with its GPU recorded; props then runs only the CPU
-    dump step on them, never propose; the completion record binds the imported proposals."""
-    gids = list(selb.ALLOWLIST[:2])
-    src = _props_import_src(selb, monkeypatch, tmp_path, gids)
-    selb.import_props(str(src), "NVIDIA GeForce RTX 3060 Ti")
-    made = []
-
-    def run(args, name, env=None, logdir=None):
-        made.append(args[0])
-        assert args[0] == "training.cli.eval_detector", "propose ran on an import"
-        g = name.removeprefix("dump_")
-        Path(args[args.index("--dump-cands") + 1]).write_bytes(_dump_bytes(g))
-
-    monkeypatch.setattr(selb, "run", run)
-    monkeypatch.setattr(selb, "ensure_labels", lambda *a: None)
-    selb.props()
-    assert made == ["training.cli.eval_detector"] * 2
-    for g in gids:
-        po = json.loads((selb.OUT / f"props_{g}.produced_on.json").read_text())
-        assert (
-            po["gpu"] == "NVIDIA GeForce RTX 3060 Ti"
-            and po["observed_device"] == "cuda:0"
-        )
-        assert selb.produced_problems(g, selb.OUT / f"cands_{g}.pkl") == []
-    # an imported file changed afterwards is refused, not re-proposed over
-    (selb.OUT / f"cands_{gids[0]}.pkl").unlink()
-    with open(selb.OUT / f"props_{gids[0]}.jsonl", "a") as f:
-        f.write("\n")
+    pins = {g: arm.sg.sha256_file(arm.OUT / f"B_{g}.jsonl") for g in arm.FIT}
+    monkeypatch.setattr(arm, "inframe", inframe)
     with pytest.raises(SystemExit):
-        selb.props()
-
-
-@pytest.mark.parametrize(
-    "over,why",
-    [
-        ({"no_tf32": False}, "no_tf32"),
-        ({"stride": 4}, "stride"),
-        ({"new_option": 1}, "not one the import allows"),
-        ({"expect_weights_sha": "other"}, "pinned checkpoint"),
-    ],
-)
-def test_import_props_refuses_any_other_run_and_copies_nothing(
-    selb, monkeypatch, tmp_path, over, why
-):
-    gids = list(selb.ALLOWLIST[:2])
-    src = _props_import_src(selb, monkeypatch, tmp_path, gids)
-    m = json.loads((src / f"props_{gids[1]}.jsonl.meta.json").read_text())
-    m["args"] |= over
-    (src / f"props_{gids[1]}.jsonl.meta.json").write_text(json.dumps(m))
-    with pytest.raises(SystemExit) as e:
-        selb.import_props(str(src), "gpu")
-    assert e.value.code == 3 and why in selb.LOG.read_text()
-    assert not list(
-        selb.OUT.glob("props_*.jsonl")
-    )  # the good first game was not copied
-
-
-def test_import_props_refuses_other_frames_or_recordings(selb, monkeypatch, tmp_path):
-    gids = list(selb.ALLOWLIST[:1])
-    src = _props_import_src(selb, monkeypatch, tmp_path, gids)
-    mp = src / f"props_{gids[0]}.jsonl.meta.json"
-    good = mp.read_text()
-    for key, val, why in (
-        ("frames_sha256", "0" * 64, "human-labelled frames"),
-        ("segments", {"s0": "0" * 64}, "other recordings"),
-        ("game_json_sha256", "0" * 64, "another game.json"),
-    ):
-        m = json.loads(good)
-        m[key] = val
-        mp.write_text(json.dumps(m))
-        with pytest.raises(SystemExit) as e:
-            selb.import_props(str(src), "gpu")
-        assert e.value.code == 3 and why in selb.LOG.read_text(), key
+        arm.choose()
+    assert {(g, s) for g, s in seen} == {(g, pins[g]) for g in arm.FIT}
+    assert "changed during choose" in arm.LOG.read_text()
+    assert not arm.SEL_GATE.exists() and not arm.CHOICE.exists()
+    assert not arm.COMPLETE.exists()

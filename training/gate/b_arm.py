@@ -601,7 +601,7 @@ def clips(run_dir, gid):
     return out
 
 
-def inframe(run_dir, gid, cands, selector, tag):
+def inframe(run_dir, gid, cands, selector, tag, cands_sha=None):
     """(k, n, scored-frames digest) of one arm on one fold game, from tile_policy_sim's integers."""
     # B's proposals (props:) are checked to be exactly the gate's frame grid (stride, phase,
     # no trim) and to be the bytes hashed here; hn4's dump is stride 4 on its own grid, the
@@ -616,7 +616,7 @@ def inframe(run_dir, gid, cands, selector, tag):
             "--grid-anchor",
             GRID_ANCHOR,
             "--expect-cands-sha",
-            sg.sha256_file(Path(cands.partition(":")[2])),
+            cands_sha or sg.sha256_file(Path(cands.partition(":")[2])),
         ]
     txt = run(
         [
@@ -756,6 +756,10 @@ def _choose():
         fail(f"PRECONDITION FAILED: missing {CKPT}", 3)
     ck = ckpt_sha()
     check_detect_inputs(ck)
+    # each fold's proposals, hashed once: every arm is scored on exactly these bytes
+    # (tile_policy_sim --expect-cands-sha), and they are re-checked before anything is
+    # published, so an import landing mid-choose refuses the run (per-GPU import review r1)
+    pins = {k: sg.sha256_file(OUT / f"B_{k}.jsonl") for k in FIT}
     run_id = f"{time.strftime('%Y%m%d_%H%M%S')}_{os.getpid()}"
     run_dir = OUT / "runs" / run_id
     run_dir.mkdir(parents=True, exist_ok=False)
@@ -778,9 +782,9 @@ def _choose():
         selb(k, npz_ko, rest[0], KO)
         b = f"props:{OUT / f'B_{k}.jsonl'}"
         rows = {
-            "B_selB": inframe(run_dir, k, b, str(npz), "selB"),
-            "B_selB_window_ko": inframe(run_dir, k, b, str(npz_ko), "selBko"),
-            "B_raw_v7": inframe(run_dir, k, b, V7, "Braw"),
+            "B_selB": inframe(run_dir, k, b, str(npz), "selB", pins[k]),
+            "B_selB_window_ko": inframe(run_dir, k, b, str(npz_ko), "selBko", pins[k]),
+            "B_raw_v7": inframe(run_dir, k, b, V7, "Braw", pins[k]),
         }
         if HN4_ARMS:
             rows["B_cal"] = inframe(run_dir, k, f"props:{cal}", V7, "Bcal")
@@ -866,11 +870,18 @@ def _choose():
         "checkpoint_sha256": ck,
         "pooled": pooled,
         "folds": folds,
+        "fold_proposals_sha256": pins,
         "score_map": str(MAP_GATE) if HN4_ARMS else None,
         "selector": str(SEL_GATE),
         "selector_source": str(src),
     }
     sg.write_json_atomic(run_dir / "choice.json", choice)
+    now = {k: sg.sha256_file(OUT / f"B_{k}.jsonl") for k in FIT}
+    if now != pins:
+        fail(
+            "ABORT the fold proposals changed during choose, nothing published: "
+            + ", ".join(k for k in FIT if now[k] != pins[k])
+        )
     # validate the staged files the way their consumers load them, before anything is published
     staged_probs = score_map_problems(run_dir / "score_map.json") if HN4_ARMS else []
     if not staged_probs:
