@@ -1887,6 +1887,13 @@ Orchestrator; review round 7).**
     is made.
   - **Fallback.** Without this amendment's review GO by 06:00 on 12-07, nothing here is used.
     Both folds run on the 4070 and import with `import-detect`, as before.
+  - **Deployed (2026-12-06 ~21:50; review r2 GO at 8a71b4a2).** The gate checkout moves from
+    e30c64a0 to 8a71b4a2 before Chili h1 (queue item 009c), so the import, 008c and `choose` run
+    the reviewed code. Chili h1 runs the same chain code as Niagara and h2: `git diff e30c64a0
+    8a71b4a2` is empty over everything the chain executes (`video_grouper/`,
+    `training/cli/run_pipeline_chain.py`, `training/__init__.py`, `training/cli/__init__.py`;
+    `video_grouper` imports nothing from `training`). The item refuses the checkout if that diff
+    is not empty.
 - **Known mismatches that remain, disclosed rather than corrected:**
   - **Window features are trained on sparse gaps.** B_selB's selector is trained on B's
     candidates at the human-labelled frames of the 12 training games (008b,
