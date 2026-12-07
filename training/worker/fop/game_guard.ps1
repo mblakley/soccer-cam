@@ -10,9 +10,10 @@
 #     — on game preemption the job goes BACK to pending with cmd=resume_cmd)
 #   ...\queue\running\   ...\queue\done\   (claim = atomic move to running\)
 #
-# Yield: training procs are KILLED on game start (suspend would pin their VRAM);
-# the interrupted job returns to pending as its resume form. Resume/dispatch
-# happens after RESUME_AFTER_MIN game-free minutes.
+# Yield: training procs are KILLED on game start (suspend would pin their VRAM), each with its
+# whole process tree; the interrupted job returns to pending as its resume form. Resume/dispatch
+# happens after RESUME_AFTER_MIN game-free minutes. A job whose exit_file holds "75 <time>"
+# (guardjob_run.ps1: paused at the window end) also returns to pending, not before <time>.
 $ErrorActionPreference = 'Continue'
 $DIR = 'D:\ph1'
 $QUEUE = '\\192.168.86.152\training\deploy\queue'
@@ -197,11 +198,16 @@ function Detect-Game {
   }
   return $blip
 }
-# An exit_file may only be a <name>.exit under D:\opstage\bif\status\ (the dispatcher deletes it
-# before launch, so it must never name anything else, such as a pushed result)
+# An exit_file may only be a <name>.exit under D:\opstage\bif\status\ or D:\opstage\gpuq\status\
+# (the dispatcher deletes it before launch, so it must never name anything else, such as a result)
 function Test-ExitFilePath([string]$p) {
-  return $p -match '^D:\\opstage\\bif\\status\\[A-Za-z0-9_.-]+\.exit$' -and $p -notmatch '\.\.'
+  return $p -match '^D:\\opstage\\(bif|gpuq)\\status\\[A-Za-z0-9_.-]+\.exit$' -and $p -notmatch '\.\.'
 }
+# A job whose wrapper must name an exit_file (it is archived by its exit code)
+$EXIT_FILE_JOBS = 'guardjob_bseg|guardjob_run'
+# Exit code 75 in an exit_file = "paused, resume later" (guardjob_run.ps1 at the window end or
+# outside it): "75 <ISO time>" puts the job back in pending, not before that time.
+$RESUME_CODE = '75'
 
 # 'done', or why the job did not succeed, from the exit_file its JSON names (see the dispatcher).
 # An unreadable claim is never 'done'.
@@ -214,6 +220,7 @@ function Get-JobOutcome([string]$claimPath) {
   if (-not (Test-Path $j.exit_file)) { return 'no exit code recorded' }
   $code = "$(Get-Content $j.exit_file -Raw -ErrorAction Ignore)".Trim()
   if ($code -eq '0') { return 'done' }
+  if (($code -split '\s+')[0] -eq $RESUME_CODE) { return "resume $code" }
   return "exit $code"
 }
 
@@ -224,15 +231,34 @@ function Get-Trainers {
   }
 }
 
+function Stop-Tree([int]$procId) {
+  # the job's whole process tree: a wrapper's python child must not outlive it on the GPU
+  & taskkill.exe /PID $procId /T /F 2>&1 | Out-Null
+  Stop-Process -Id $procId -Force -ErrorAction Ignore
+}
+
 Log 'guard+dispatcher started'
-foreach ($d in 'pending', 'running', 'done') {
-  New-Item -ItemType Directory -Force -Path "$QUEUE\$d" -ErrorAction Ignore | Out-Null
+# On 2026-12-07 the guard started at logon (06:50), spun one core and logged nothing for 37 min
+# (no dispatch, no yield) until restarted; the queue share was the suspect. Wait for the share
+# with a log line per poll instead of creating directories on a share that is not there yet.
+while (-not (Test-Path "$QUEUE\pending")) {
+  Log "queue share $QUEUE not reachable yet; waiting"
+  Start-Sleep $POLL_S
+}
+foreach ($d in 'running', 'done', 'failed') {
+  if (-not (Test-Path "$QUEUE\$d")) { New-Item -ItemType Directory -Path "$QUEUE\$d" -ErrorAction Ignore | Out-Null }
 }
 $lastGameSeen = [DateTime]::MinValue
 $activeJob = $null  # path of the running\<job>.json this box claimed
 
-# adopt an orphaned claim from a previous guard incarnation (crash/reboot)
+# adopt an orphaned claim from a previous guard incarnation (crash/reboot): a job still running
+# from it is stopped (nobody would archive or yield it), the claim goes back to pending
 $orphan = Get-ChildItem "$QUEUE\running\*.fortnite-op.json" -ErrorAction Ignore | Select-Object -First 1
+$stale = @(Get-Trainers)
+if ($stale.Count) {
+  foreach ($t in $stale) { Stop-Tree $t.ProcessId }
+  Log "stopped $($stale.Count) job process(es) left by a previous guard"
+}
 if ($orphan) {
   Move-Item $orphan.FullName "$QUEUE\pending\$($orphan.Name -replace '\.fortnite-op', '')" -Force
   Log "requeued orphaned job $($orphan.Name)"
@@ -271,7 +297,7 @@ while ($true) {
   if ($game) {
     $lastGameSeen = [DateTime]::Now
     if ($trainers.Count -gt 0) {
-      foreach ($t in $trainers) { Stop-Process -Id $t.ProcessId -Force -ErrorAction Ignore }
+      foreach ($t in $trainers) { Stop-Tree $t.ProcessId }
       Log "PAUSED for $game (killed $($trainers.Count))"
       if ($activeJob -and (Test-Path $activeJob)) {
         # return the job to pending in its RESUME form
@@ -313,6 +339,19 @@ while ($true) {
       if ($to -eq 'done') {
         Move-Item $activeJob "$QUEUE\done\$name" -Force -ErrorAction Ignore
         Log "job finished -> done\$name"
+      } elseif ($to -like 'resume *') {
+        # paused by its wrapper (window end, or dispatched outside the window): back to pending
+        # with the wrapper's not_before. Not a game preemption, so the preemption count resets.
+        $j = Get-Content $activeJob -Raw | ConvertFrom-Json
+        $nb = [DateTime]::MinValue
+        $nbRaw = ($to -split '\s+')[2]
+        if (-not ($nbRaw -and [DateTime]::TryParse("$nbRaw", [ref]$nb))) { $nb = [DateTime]::Now.AddMinutes(30) }
+        $j | Add-Member -NotePropertyName requeues -NotePropertyValue 0 -Force
+        $j | Add-Member -NotePropertyName not_before -NotePropertyValue $nb.ToString('o') -Force
+        $pname = $name -replace '\.fortnite-op', ''
+        $j | ConvertTo-Json | Set-Content "$QUEUE\pending\$pname"
+        Remove-Item $activeJob -Force -ErrorAction Ignore
+        Log "job paused by its wrapper -> pending\$pname, not before $($nb.ToString('ddd HH:mm'))"
       } else {
         New-Item -ItemType Directory -Force -Path "$QUEUE\failed" -ErrorAction Ignore | Out-Null
         Move-Item $activeJob "$QUEUE\failed\$name" -Force -ErrorAction Ignore
@@ -344,7 +383,7 @@ while ($true) {
           $r = $null
           # a B-segment job is archived by its exit code, so it must name the file, and a
           # stale one from an earlier run is removed before the launch
-          $noExitFile = ($j -and "$($j.cmd)" -match 'guardjob_bseg' -and -not $j.exit_file) -or
+          $noExitFile = ($j -and "$($j.cmd)" -match $EXIT_FILE_JOBS -and -not $j.exit_file) -or
             ($j -and $j.exit_file -and -not (Test-ExitFilePath "$($j.exit_file)"))
           if ($j -and $j.exit_file -and -not $noExitFile) { Remove-Item $j.exit_file -Force -ErrorAction Ignore }
           if ($j -and $j.cmd -and -not $noExitFile -and -not ($j.exit_file -and (Test-Path $j.exit_file))) {

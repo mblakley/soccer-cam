@@ -34,6 +34,18 @@ machines on first contact — this doc describes roles and patterns, not live st
   physical signal, never a presence beacon alone (a dead beacon once read "idle" and
   a training crashed the box mid-Fortnite). Stale beacon fails safe to "present."
   Jobs resume from best.pt across pauses.
+- **General jobs on F-OP (2026-12-07):** a laptop-queue-shaped job (`{"desc","cmd"}`) runs on
+  F-OP through `fop/guardjob_run.ps1`, dispatched by the guard: its log streams to
+  `D:\opstage\gpuq\logs\<name>.log`, it runs Mon-Fri 07:00-14:30 only, and a job marked
+  `resumable` (one that continues where it stopped when re-run with the same command, like
+  `propose`) is stopped at 14:30 or by a game and continues in the next window; other jobs
+  need `est_min` and must fit. The guard kills the job's whole process tree on a game, and the
+  wrapper stops its job if the guard stops polling. F-OP's environment mirrors the laptop's:
+  `D:\opstage\gpuq\venv` (the laptop venv's pins, Python 3.13.12), code exports by commit under
+  `D:\opstage\gpuq\code\<sha8>` (same `git archive` bytes), inputs under `D:\opstage\gpuq\inputs`.
+  So `sc_worker/b008c_4070.ps1 -Root D:\opstage\gpuq -NoPowerMode` runs the same `propose`
+  command there. Deploy with `fop/deploy_fop.ps1` (sha-checked; checks the guard polls after
+  the restart).
 - **Checkpoint waiter (per-arm overlap):** don't serialize train-all-then-eval-all.
   The waiter installs each checkpoint as it lands and immediately starts that arm's
   evals on the 1060 while the next arm trains on the 4070. This alone cut a verdict

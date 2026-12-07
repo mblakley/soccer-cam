@@ -6,21 +6,26 @@
 # Every guard fails the job: nothing runs on an input or a mode the spec doesn't name.
 # -Only limits the run to the named games (plan C', 2026-12-06: the 4070 makes the BU15 fold only);
 # -Share is where the outputs are pushed for import.
+# FORTNITE-OP runs the same script (2026-12-07) under fop/guardjob_run.ps1 with -Root D:\opstage\gpuq
+# (its own venv with the laptop venv's pins, the same code export and checkpoint, staged games) and
+# -NoPowerMode (a desktop has no Lenovo power mode). The propose command is identical.
 param(
-  [string]$Out = 'C:\sc-worker\results\b008c',
+  [string]$Root = 'C:\sc-worker',
+  [string]$Out = "$Root\results\b008c",
   [string[]]$Only,
-  [string]$Share = '\\192.168.86.152\training\deploy\b_arm_import'
+  [string]$Share = '\\192.168.86.152\training\deploy\b_arm_import',
+  [switch]$NoPowerMode
 )
 $ErrorActionPreference = 'Continue'
 $sha = '73173e03d5eff18690215ee30b5e0485c5981525'
-$code = 'C:\sc-worker\code\73173e03'
-$py = 'C:\sc-worker\venv\Scripts\python.exe'
-$ckpt = 'C:\sc-worker\inputs\checkpoint_best_ema.pth'
+$code = "$Root\code\73173e03"
+$py = "$Root\venv\Scripts\python.exe"
+$ckpt = "$Root\inputs\checkpoint_best_ema.pth"
 $ckptSha = 'dd4b2c01f09d0cb96e673b935769ecec846a9ee04a2ca5f83754f74697cba839'
 $share = $Share
 $games = [ordered]@{
-  'heat__2026.05.30_vs_Fairport_away'      = 'C:\sc-worker\games\2026.05.30 - vs Fairport (away)'
-  'heat__2026.06.07_vs_BU15_-_Flaitz_away' = 'C:\sc-worker\games\2026.06.07 - vs BU15 - Flaitz (away)'
+  'heat__2026.05.30_vs_Fairport_away'      = "$Root\games\2026.05.30 - vs Fairport (away)"
+  'heat__2026.06.07_vs_BU15_-_Flaitz_away' = "$Root\games\2026.06.07 - vs BU15 - Flaitz (away)"
 }
 New-Item -ItemType Directory -Force $Out | Out-Null
 $st = Join-Path $Out 'status.log'
@@ -32,6 +37,7 @@ function Mode {
   (Invoke-CimMethod -InputObject $gz -MethodName GetSmartFanMode).Data
 }
 function CheckMode([string]$when) {
+  if ($NoPowerMode) { St "power mode not checked ($when, -NoPowerMode)"; return }
   $m = Mode
   St "power mode $m ($when)"
   if ($m -ne 3) { Fail "power mode $m at $when, expected 3 (Performance)" }
@@ -53,7 +59,7 @@ $drv = (& nvidia-smi --query-gpu=name,driver_version --format=csv,noheader) -joi
 St "START code $sha; gpu+driver: $drv"
 
 $env:PYTHONPATH = $code
-$env:PATH = "C:\sc-worker\venv\Lib\site-packages\torch\lib;$env:PATH"
+$env:PATH = "$Root\venv\Lib\site-packages\torch\lib;$env:PATH"
 $env:PYTHONUNBUFFERED = '1'; $env:PYTHONIOENCODING = 'utf-8'
 Push-Location $code
 foreach ($gid in $games.Keys) {
