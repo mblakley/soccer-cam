@@ -2020,6 +2020,25 @@ Orchestrator; review round 7).**
     It then writes the same inputs and completion records detect
     writes, plus `B_<gid>.produced_on.json` naming the GPU. Then 008c's `detect` keeps them and
     `choose` runs as declared.
+  - **Device change, 2026-12-06 ~21:45 (before any 008c output exists).** The whole dense
+    detection runs on the laptop worker's RTX 4070 Laptop GPU instead of the RTX 3060 Ti. That
+    worker runs it continuously rather than in weekday windows, and nothing made on the 3060 Ti
+    is kept or mixed in.
+    - **Measured there at 008c's exact arguments** (B's pinned checkpoint, `--no-tf32`,
+      `--no-hwaccel`, 560-px tiles, overlap 64, batch 8, top-k 20), 400 frames each, in the
+      laptop's Performance power mode (fan mode 3, both read at the start and the end of each run),
+      driver 591.66: Fairport 0.57 s per frame at 45 tiles (another job's CPU load was running, so
+      this is an upper bound) and BU15 0.90 s per frame at 75 tiles. Per tile, 12.7 and 12.0 ms
+      agree. That is about 3.0 h + 5.6 h for the 19,215 + 22,220 frames above.
+    - **The power mode does not change outputs.** A fixed 595-frame B.onnx detection on this GPU
+      gave the same candidates, frame by frame, in Performance mode as in the earlier default-mode
+      run, with TF32 on and off. (That is the ONNX chain detector; propose's own outputs across
+      power modes were not compared.)
+    - **Unchanged:** the propose command and arguments (`DETECT_ARGS`), `--no-tf32` (Ada would
+      otherwise use TF32), the game.json bytes, the recordings by content, one GPU for all of
+      it, resume by re-running, and the import naming the GPU
+      (`b_arm.py import-detect <dir> "NVIDIA GeForce RTX 4070 Laptop GPU"`). The runner also
+      refuses to start unless the power mode is Performance, and records the mode and driver.
 - **Known mismatches that remain, disclosed rather than corrected:**
   - **Window features are trained on sparse gaps.** B_selB's selector is trained on B's
     candidates at the human-labelled frames of the 12 training games (008b,
