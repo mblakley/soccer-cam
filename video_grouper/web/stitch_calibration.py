@@ -116,6 +116,7 @@ from video_grouper.utils.stitch_remap import (
     local_profile_path,
     read_dx_anchors,
 )
+from video_grouper.utils.video_rotation import RotatedVideoError, refuse_rotated
 from video_grouper.web import chrome
 
 logger = logging.getLogger(__name__)
@@ -738,6 +739,10 @@ def _frame_from_video(source: Path, seconds: float) -> Any:
                 int(seconds / float(stream.time_base)), stream=stream, backward=True
             )
         for frame in container.decode(stream):
+            try:
+                refuse_rotated(frame, source.name)
+            except RotatedVideoError as e:
+                raise HTTPException(415, str(e)) from None
             return np.ascontiguousarray(frame.to_ndarray(format="bgr24"))
     raise HTTPException(415, f"no decodable video frame in {source.name}")
 

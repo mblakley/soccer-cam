@@ -24,6 +24,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from extract_frames import extract_frames
 from map_share import map_share
 from tile_frames import tile_frame
+from video_rotation import (
+    require_unrotated_game,
+)  # standalone copy of video_grouper/utils/video_rotation.py
 
 logging.basicConfig(
     level=logging.INFO,
@@ -113,7 +116,8 @@ def find_videos(game: dict) -> list[Path]:
 def tile_game(game: dict, videos: list[Path], tiles_dir: Path):
     """Tile one game from network video sources."""
     game_id = game["game_id"]
-    needs_flip = game.get("needs_flip", False)
+    # Retired tool: refuses rotated games and games without a readable game.json.
+    require_unrotated_game(game.get("path"), "tile_remote.py")
     game_tiles = tiles_dir / game_id
     total_frames = 0
     total_tiles = 0
@@ -135,7 +139,7 @@ def tile_game(game: dict, videos: list[Path], tiles_dir: Path):
             frames_dir,
             diff_threshold=DIFF_THRESHOLD,
             frame_interval=FRAME_INTERVAL,
-            flip=needs_flip,
+            video_rotation=0,
         )
 
         game_tiles.mkdir(parents=True, exist_ok=True)

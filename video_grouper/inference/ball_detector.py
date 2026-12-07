@@ -36,6 +36,7 @@ from video_grouper.inference.iso_warp import (
     native_iso_warp,
 )
 from video_grouper.inference.ort_privacy import disable_ort_telemetry
+from video_grouper.utils.video_rotation import RotatedVideoError, refuse_rotated
 
 disable_ort_telemetry(ort)
 
@@ -725,6 +726,10 @@ def inline_frames(
                 fps,
             )
         timestamp = idx / fps if estimated else frame.time
+        if idx == 0:
+            # PyAV ignores the display-rotation tag: refuse rather than detect in the
+            # wrong frame (the tag is per stream, so the first frame decides).
+            refuse_rotated(frame, "the video")
         bgr = frame.to_ndarray(format="bgr24") if reads_pixels(idx) else None
         del frame
         yield DetectorFrame(bgr, idx, timestamp, estimated)
@@ -1059,6 +1064,8 @@ def detect_video_candidates(
                             )
                             if on_progress is not None:
                                 on_progress(len(cands), elapsed / len(cands))
+        except RotatedVideoError as e:
+            raise RotatedVideoError(f"{video_path}: {e}") from None
         finally:
             detector.close()
 

@@ -51,11 +51,23 @@ def run_tile(
         manifest.close()
 
 
+def pack_name(segment: str, rotation: int | None) -> str:
+    """Pack file name for a segment. The rotation is part of the name (and so of the pack path the
+    manifest records): a re-tile under another rotation writes a NEW file, so a pack cached
+    from an earlier tiling is never read with the new manifest's offsets."""
+    return f"{segment}.r{int(rotation or 0) % 360}.pack"
+
+
 def _tile_segments(manifest, io, cfg, game_id: str, payload: dict) -> dict:
     """Inner tiling logic — separated so manifest.close() is guaranteed."""
     from training.data_prep.game_manifest import GameManifest
+    from video_grouper.utils.video_rotation import (
+        check_pack_rotation,
+        resolve_canonical_rotation,
+    )
 
-    needs_flip = payload.get("needs_flip", False)
+    # Canonical game.json video_rotation (DECISIONS 2026-12-06); needs_flip is stale and unused.
+    payload_rotation = payload.get("video_rotation")
     frame_interval = cfg.tiling.frame_interval
     tile_cols = cfg.tiling.tile_cols
     tile_rows = cfg.tiling.tile_rows
@@ -71,6 +83,15 @@ def _tile_segments(manifest, io, cfg, game_id: str, payload: dict) -> dict:
     if not source_video_dir:
         raise FileNotFoundError(f"No video path found for {game_id}")
 
+    # game.json wins; a conflicting payload raises. Payload only if game.json is unreachable.
+    video_rotation = resolve_canonical_rotation(source_video_dir, payload_rotation)
+    # Appending to tiles made under another rotation would mix upright and flipped frames.
+    recorded = manifest.get_metadata("tile_rotation")
+    if manifest.get_tile_count() > 0:
+        check_pack_rotation(
+            None if recorded is None else int(recorded), video_rotation, game_id
+        )
+    manifest.set_metadata("tile_rotation", str(video_rotation or 0))
     all_videos = sorted(source_video_dir.glob("*.mp4")) + sorted(
         source_video_dir.glob("*.dav")
     )
@@ -126,7 +147,7 @@ def _tile_segments(manifest, io, cfg, game_id: str, payload: dict) -> dict:
             logger.info("  Tiling segment: %s", segment)
 
         t0 = time.time()
-        pack_path = io.local_packs / f"{segment}.pack"
+        pack_path = io.local_packs / pack_name(segment, video_rotation)
         stats = _tile_segment_to_pack(
             video_path=video_path,
             segment=segment,
@@ -136,7 +157,7 @@ def _tile_segments(manifest, io, cfg, game_id: str, payload: dict) -> dict:
             tile_cols=tile_cols,
             tile_rows=tile_rows,
             tile_size=tile_size,
-            flip=needs_flip,
+            video_rotation=video_rotation,
             start_frame=start_frame,
             encode_threads=getattr(cfg.tiling, "encode_threads", tile_rows * tile_cols),
             read_ahead=getattr(cfg.tiling, "read_ahead", 16),
@@ -255,7 +276,7 @@ def _tile_segment_to_pack(
     tile_cols: int = 7,
     tile_rows: int = 3,
     tile_size: int = 640,
-    flip: bool = False,
+    video_rotation: int | None = None,
     start_frame: int = 0,
     encode_threads: int = 21,
     read_ahead: int = 16,
@@ -277,9 +298,16 @@ def _tile_segment_to_pack(
 
     import cv2
 
+    from video_grouper.utils.video_rotation import (
+        apply_display_rotation,
+        cv2_extra_rotation,
+    )
+
     cap = cv2.VideoCapture(str(video_path), cv2.CAP_FFMPEG)
     if not cap.isOpened():
         raise RuntimeError(f"Cannot open video: {video_path}")
+    # cv2 already applied the file's tag; add only what game.json video_rotation needs beyond it.
+    extra_rot = cv2_extra_rotation(cap, video_rotation)
 
     # Auto-compute pipeline params from CPU count (0 = auto-detect)
     cpus = os.cpu_count() or 4
@@ -330,8 +358,7 @@ def _tile_segment_to_pack(
             if not ret:
                 frame_queue.put(_SENTINEL)
                 return
-            if flip:
-                frame = cv2.flip(frame, -1)
+            frame = apply_display_rotation(frame, extra_rot)
             frame_queue.put((fi, frame))
             fi += 1
 

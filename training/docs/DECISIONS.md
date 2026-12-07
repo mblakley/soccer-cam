@@ -1766,7 +1766,7 @@ data-local to F:/G:) and FORTNITE-OP (RTX 3060 Ti: ~2.5x faster, sporadically av
 family gaming PC and games preempt everything, incl. one crash under combined load).
 
 **Policy:**
-- **Training runs → FORTNITE-OP job queue** (`\server	raining\deploy\queue\{pending,running,done}`,
+- **Training runs → FORTNITE-OP job queue** (`\\server\training\deploy\queue\{pending,running,done}`,
   FIFO json job specs `{desc, cmd, resume_cmd}`). The `Ph1GameGuard` scheduled task (runs as the
   `training` user, at-startup, auto-restart) polls every 20 s: any GPU-heavy game (worker
   `idle_games` list + Epic/Steam/Riot-path processes >500 MB) → training procs KILLED immediately
@@ -1866,6 +1866,63 @@ the full *decode*, not the full read — still ~an order of magnitude less decod
 (`world_model.reranker.track_ball`) to produce the viewport. We do **not** train a viewport/end-to-end model.
 The detector's training labels were labels from a reference model, with human ball labels overriding them.
 Measured basis: EXP-BALL-16.
+
+---
+
+## 2026-12-06: Rotation rule is mandatory for every decode path; one helper + guard test
+
+**Why:** rotation had been recorded in several places over time and each new session re-derived it. A
+review of the bseg chain (PR #294) found it decodes with PyAV and ignores rotation: detections would land
+in the wrong frame on rotated games with every hash still matching.
+
+**Decision (restates 2026-06-26, no change of substance):**
+1. **Canonical source = `game.json` `video_rotation`** beside the resolved video (`0` or `-180`; 0 for ~95
+   games, -180 for the tag-corrected ones). `orientation`/`needs_flip` are not instructions.
+2. **One shared helper, `video_grouper/utils/video_rotation.py`** (product owns it; `training/` imports it and
+   `warped_dataset` re-exports `apply_display_rotation`). Every PyAV decode path **applies** rotation or
+   **refuses** it (`refuse_rotated` -> `RotatedVideoError` with a re-encode instruction).
+3. **Real inputs (probed 2026-12-06):** 90/90 customer recordings on the walk PC (Reolink segments, `combined.mp4`,
+   `-raw.mp4`; 7680x2160) carry NO display rotation (`ffprobe` side data empty; positive control, a copy made with
+   `-display_rotation 180`, reads -180). The product writes no tag and has no mount-rotation setting; a camera flip is
+   baked into pixels. The tagged files are the dev-corrected Dahua archive. Product steps (`ball_detect`,
+   `field_detect`, `fanout`/`render`, `stitch_correct`, stitch calibration) therefore REFUSE a tagged file;
+   training-only decoders APPLY rotation, and for them **game.json `video_rotation` decides, not the file's tag alone**
+   (`effective_rotation(frame, canonical)`: applied exactly once; a tag that contradicts game.json raises).
+   Registry probe 2026-12-06 (server, read-only, 14 games with `needs_flip`, `video_rotation != 0` or `upside_down`):
+   7 tag-method games (raw.mp4 tag -180, game.json -180); **3 games are upside-down with NO tag and game.json -180**
+   (`flash__2024.05.10_vs_NY_Rush_away` raw segments, `flash__2024.05.25_Hershey_Tournament`, `heat__2024.05.19_vs_Byron_Bergen_home`
+   segments; vision-checked 05.10/Hershey); the 2 `needs_flip=True` games (`flash__2025.05.17`, `heat__2025.06.02`) are
+   untagged AND upright (vision-checked), game.json 0. So `needs_flip` is wrong both ways and is no longer read.
+   Corrected 2026-12-06 (re-probe of all 105 registry games: 95 have game.json 0, 10 have -180, none lack the key): the
+   split is **7 tag-method + 3 untagged upside-down = 10, all game.json -180** (an earlier count of 9 tag-method was wrong).
+   `flash__2024.10.04_vs_RNYFC_MLS_Next_away` and `flash__2024.10.13_vs_Kenmore_away` (registry `orientation` upside_down,
+   `video_source` corrected) are untagged AND upright (vision-checked raw and segment frames), so their game.json 0 is
+   correct; with the 2 `needs_flip` games that makes 4 of the 14 flagged games upright with game.json 0. The registry's
+   `needs_flip` / `orientation` fields are not authoritative; game.json `video_rotation` is.
+   **Existing tile data (read-only audit 2026-12-06):** `training/tasks/tile.py` and `label.py` flipped on payload `needs_flip`
+   (the final successful tile tasks carried payload NULL = no flip). Packs are in `F:\training_data\tile_packs\<game>\`
+   (D: copies emptied). `flash__2025.05.17_vs_NY_Rush_away`: tiled 2026-04-13/14, upright, correct (592,809 tiles).
+   `flash__2024.05.10_vs_NY_Rush_away` (519,645 tiles, tiled 2026-04-15/16) and `heat__2024.05.19_vs_Byron_Bergen_home`
+   (461,055 tiles, 2026-04-15/16): tiles are UPSIDE-DOWN (vision-checked), and their ONNX labels were made on flipped
+   frames (label task payload `needs_flip=true`), so the boxes point at empty grass on the unflipped tiles (vision-checked).
+   `flash__2024.05.10_vs_NY_Rush_away` feeds `F:\training_shards\shard_v2` (2026-04-22): 4,000 train label files.
+   `heat__2025.06.02_vs_Fairport_home` and `flash__2024.05.25_Hershey_Tournament` were never tiled. The video-frame
+   pipeline (`segment_decode`, `reference_label_dataset`, `generate_field_outline_labels`) applies game.json
+   `video_rotation` and is not affected. Data not repaired here.
+4. **Guard:** `tests/test_decode_rotation_guard.py` classifies every file calling `av.open(` as
+   handles / refuses / autodetect / no-pixels; an unclassified new decode path fails. No "known gap" status.
+5. **Gate chain (not changed here, pinned):** `run_pipeline_chain.py` and `bseg_run.py` should refuse a nonzero
+   `video_rotation` up front. `ball_detector` now refuses a tagged file itself, so a chain on a rotated game
+   fails loudly at the first frame.
+6. **Codex round 2 (2026-12-06):** (a) the retired tilers (`mass_tile` incl. `--remote`, `tile_laptop`, `tile_remote`,
+   `deploy_tiling.ps1`) refuse any game whose game.json is unreadable or has nonzero `video_rotation` (they never fall
+   back to the tag); use `tasks/tile.py`. `label_job.py` refuses the same way. (b) `tile.py` records `tile_rotation` in
+   the pack manifest; `label.py`, `train.py` and a tile resume refuse a game with nonzero rotation whose recorded
+   rotation is missing or differs. This blocks the 05.10 NY Rush and Bergen tiles until re-tiled. (c) A readable
+   game.json wins; a queue payload that disagrees raises; the payload is used only when game.json is unreachable.
+   (d) `cv2_extra_rotation` sets `CAP_PROP_ORIENTATION_AUTO=1` and reads it back; if auto is off it applies the tag
+   itself. (e) `RotatedVideoError` propagates out of `extract_frames` and `tile_laptop`. Left alone by decision:
+   `run_pipeline_chain` and rotation that first appears on a later frame.
 
 ---
 

@@ -23,6 +23,7 @@ from training.pipeline.state_machine import (
     is_failed,
     next_task_for_game,
 )
+from video_grouper.utils.video_rotation import game_json_rotation
 
 logger = logging.getLogger(__name__)
 
@@ -453,7 +454,8 @@ class Orchestrator:
         if task_type == "stage":
             payload["video_path"] = game.get("video_path", "")
         if task_type in ("tile", "label"):
-            payload["needs_flip"] = bool(game.get("needs_flip"))
+            # canonical game.json rotation (None = unknown; the task reads it beside the video)
+            payload["video_rotation"] = game_json_rotation(game.get("video_path"))
             payload["camera_type"] = game.get("camera_type", "dahua")
         return payload
 

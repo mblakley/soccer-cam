@@ -11,6 +11,23 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+try:
+    from video_grouper.utils.video_rotation import (
+        RotatedVideoError,
+        apply_display_rotation,
+        cv2_extra_rotation,
+        effective_rotation,
+    )
+except (
+    ImportError
+):  # standalone deploy (deploy_tiling.ps1 copies video_rotation.py beside this file)
+    from video_rotation import (  # type: ignore[no-redef]
+        RotatedVideoError,
+        apply_display_rotation,
+        cv2_extra_rotation,
+        effective_rotation,
+    )
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_INTERVAL_SEC = 2.0
@@ -32,9 +49,15 @@ def extract_frames(
     diff_threshold: float = DEFAULT_DIFF_THRESHOLD,
     jpeg_quality: int = DEFAULT_JPEG_QUALITY,
     frame_interval: int | None = None,
-    flip: bool = False,
+    video_rotation: int | None = None,
 ) -> int:
-    """Extract frames from a video file at regular intervals."""
+    """Extract frames from a video file at regular intervals.
+
+    Frames come back upright. ``video_rotation`` is the game's canonical game.json value
+    (``game_json_rotation``); when None the file's own display-rotation tag decides. The
+    registry's ``needs_flip`` is not used: it is stale and would invert upright recordings
+    (DECISIONS 2026-06-26, 2026-12-06).
+    """
     if HAS_AV:
         return _extract_frames_av(
             video_path,
@@ -43,7 +66,7 @@ def extract_frames(
             diff_threshold,
             jpeg_quality,
             frame_interval,
-            flip,
+            video_rotation,
         )
     return _extract_frames_cv2(
         video_path,
@@ -52,7 +75,7 @@ def extract_frames(
         diff_threshold,
         jpeg_quality,
         frame_interval,
-        flip,
+        video_rotation,
     )
 
 
@@ -63,7 +86,7 @@ def _extract_frames_av(
     diff_threshold: float,
     jpeg_quality: int,
     frame_interval: int | None,
-    flip: bool,
+    video_rotation: int | None,
 ) -> int:
     """Extract frames using PyAV (ffmpeg). Robust against corrupt frames."""
     container = av.open(str(video_path))
@@ -83,6 +106,7 @@ def _extract_frames_av(
         fps,
         total_frames,
         frame_interval,
+        video_rotation,
     )
 
     prev_frame = None
@@ -94,10 +118,10 @@ def _extract_frames_av(
         try:
             for av_frame in packet.decode():
                 if frame_idx % frame_interval == 0:
-                    frame = av_frame.to_ndarray(format="bgr24")
-
-                    if flip:
-                        frame = cv2.flip(frame, -1)
+                    frame = apply_display_rotation(
+                        av_frame.to_ndarray(format="bgr24"),
+                        effective_rotation(av_frame, video_rotation),
+                    )
 
                     if prev_frame is not None:
                         try:
@@ -132,6 +156,8 @@ def _extract_frames_av(
                 frame_idx += 1
         except av.error.InvalidDataError:
             continue
+        except RotatedVideoError:
+            raise
         except Exception as e:
             logger.debug("Skipping corrupt frame at %d: %s", frame_idx, e)
             continue
@@ -148,13 +174,14 @@ def _extract_frames_cv2(
     diff_threshold: float,
     jpeg_quality: int,
     frame_interval: int | None,
-    flip: bool,
+    video_rotation: int | None,
 ) -> int:
     """Extract frames using cv2. Fallback if PyAV not available."""
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
         raise ValueError(f"Cannot open video: {video_path}")
 
+    extra_rot = cv2_extra_rotation(cap, video_rotation)  # cv2 applied the tag already
     fps = cap.get(cv2.CAP_PROP_FPS)
     total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     if frame_interval is None:
@@ -169,6 +196,7 @@ def _extract_frames_cv2(
         fps,
         total_frames,
         frame_interval,
+        video_rotation,
     )
 
     prev_frame = None
@@ -188,9 +216,7 @@ def _extract_frames_cv2(
             continue
 
         if frame_idx % frame_interval == 0:
-            if flip:
-                frame = cv2.flip(frame, -1)
-
+            frame = apply_display_rotation(frame, extra_rot)
             if prev_frame is not None:
                 try:
                     diff = np.mean(

@@ -48,6 +48,7 @@ from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
 from video_grouper.pipeline.steps.licensed_model import build_secure_loader_session
+from video_grouper.utils.video_rotation import refuse_rotated
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +147,7 @@ def _detect_field_polygon(
                 continue
             if frame is None:
                 continue
+            refuse_rotated(frame, video_path)
             per_frame.append(
                 _infer_keypoints(frame.to_ndarray(format="bgr24"), session)
             )

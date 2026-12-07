@@ -36,6 +36,9 @@ from video_grouper.inference.iso_warp import (  # noqa: F401  (product home)
     CropIsoWarp,
     field_band_from_polygon,
 )
+from video_grouper.utils.video_rotation import (  # noqa: F401  (the one helper; re-exported)
+    apply_display_rotation,
+)
 
 # Validated Reolink 05-27 ball-size gradient (EXPERIMENTS v2): far→near px by row.
 DEFAULT_REOLINK_GRADIENT = (
@@ -146,23 +149,6 @@ def warped_box(
 # ---------------------------------------------------------------------------
 # Dataset generation
 # ---------------------------------------------------------------------------
-
-
-def apply_display_rotation(img, video_rotation):
-    """Apply the resolved video's display-rotation in memory after a PyAV decode.
-
-    PyAV returns the *stored* pixels and ignores the container's display-matrix tag, whereas
-    cv2.VideoCapture auto-applies it. For the upside-down-mounted-camera games (``video_rotation``
-    == ±180) we flip 180° so PyAV-decoded frames match cv2 and the right-side-up labels/polygon —
-    otherwise those games' crops train upside-down. Driven by ``game.json``'s ``video_rotation``
-    (0 for 95 games, -180 for 8 tag-corrected games). Only 0/±180 occur in this corpus; a 180°
-    flip preserves W×H so no downstream shape change.
-    """
-    if video_rotation in (180, -180):
-        import cv2
-
-        return cv2.flip(img, -1)  # flip both axes == 180° rotation
-    return img
 
 
 def resolve_video_rotation(video_path, explicit=None):

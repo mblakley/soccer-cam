@@ -32,6 +32,7 @@ from pathlib import Path
 from training.data_prep.extract_frames import extract_frames
 from training.data_prep.game_registry import load_registry
 from training.data_prep.tile_frames import tile_frame
+from video_grouper.utils.video_rotation import require_unrotated_game
 
 logging.basicConfig(
     level=logging.INFO,
@@ -155,7 +156,9 @@ def copy_video_to_staging(game: dict, staging_dir: Path) -> list[Path]:
 def tile_game(game: dict, videos: list[Path], tiles_dir: Path) -> dict:
     """Extract frames and tile a single game from staged videos."""
     game_id = game["game_id"]
-    needs_flip = game.get("needs_flip", False)
+    # Retired tool: refuses rotated games and games without a readable game.json (including
+    # corrected-video and --remote sources). Use the live tile task (training/tasks/tile.py).
+    require_unrotated_game(game.get("path"), "mass_tile.py")
     game_tiles_dir = tiles_dir / game_id
 
     total_frames = 0
@@ -185,7 +188,7 @@ def tile_game(game: dict, videos: list[Path], tiles_dir: Path) -> dict:
             frames_dir,
             diff_threshold=DIFF_THRESHOLD,
             frame_interval=FRAME_INTERVAL,
-            flip=needs_flip,
+            video_rotation=0,
         )
 
         # Tile all frames

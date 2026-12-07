@@ -78,6 +78,7 @@ def run_train(
         labels_dir=local_labels_train,
         local_work_dir=local_work_dir,
         neg_ratio=cfg.training.neg_ratio,
+        server_share=server_share,
     )
     val_tile_count = _build_split(
         game_ids=val_games,
@@ -86,6 +87,7 @@ def run_train(
         labels_dir=local_labels_val,
         local_work_dir=local_work_dir,
         neg_ratio=cfg.training.neg_ratio,
+        server_share=server_share,
     )
     build_time = time.time() - t0
     logger.info(
@@ -233,6 +235,33 @@ def _get_priority_stems(manifest) -> dict[str, int]:
     return priority
 
 
+def _check_tiles_rotation(manifest, game_id, local_work_dir, server_share) -> None:
+    """Refuse tiles that may be upside-down or misaligned with their labels.
+
+    Tiles with NO recorded ``tile_rotation`` are used only when game.json is readable and its
+    rotation is 0. Tiles with a recorded rotation must match game.json's when it is reachable;
+    when it is not, the record is trusted.
+    """
+    from training.tasks.io import TaskIO
+    from video_grouper.utils.video_rotation import (
+        RotatedVideoError,
+        check_pack_rotation,
+        game_json_rotation,
+    )
+
+    vdir = TaskIO(game_id, local_work_dir, server_share).video_path()
+    canonical = game_json_rotation(vdir) if vdir else None
+    recorded = manifest.get_metadata("tile_rotation")
+    if recorded is None:
+        if canonical != 0:
+            raise RotatedVideoError(
+                f"{game_id}: tiles record no rotation and game.json does not confirm "
+                f"video_rotation 0 (got {canonical}); they may be upside-down. Re-tile this game."
+            )
+    elif canonical is not None:
+        check_pack_rotation(int(recorded), canonical, game_id)
+
+
 def _build_split(
     *,
     game_ids: list[str],
@@ -241,16 +270,52 @@ def _build_split(
     labels_dir: Path,
     local_work_dir: Path,
     neg_ratio: float = 1.0,
+    server_share: str = "",
 ) -> int:
     """Build one split (train or val) by extracting tiles from pack files.
 
-    Returns total tile count.
+    Returns total tile count. Raises (naming the pack) if a manifest tile's pack is missing or
+    unreadable, and leaves no partial split behind.
     """
+    try:
+        return _build_split_games(
+            game_ids,
+            server_games_dir,
+            images_dir,
+            labels_dir,
+            local_work_dir,
+            neg_ratio,
+            server_share,
+        )
+    except BaseException:
+        # Never leave a partial split behind: a missing pack refuses the whole build.
+        for game_id in game_ids:
+            shutil.rmtree(images_dir / game_id, ignore_errors=True)
+            shutil.rmtree(labels_dir / game_id, ignore_errors=True)
+        raise
+
+
+def _build_split_games(
+    game_ids,
+    server_games_dir,
+    images_dir,
+    labels_dir,
+    local_work_dir,
+    neg_ratio,
+    server_share,
+) -> int:
     from training.data_prep.game_manifest import GameManifest
 
     total = 0
     for game_id in game_ids:
         game_dir = server_games_dir / game_id
+        game_images = images_dir / game_id
+        game_labels = labels_dir / game_id
+        # Write fresh: a retry must not keep JPEGs or labels from an earlier attempt, even for a
+        # game skipped below. A directory that cannot be deleted fails the task.
+        for stale in (game_images, game_labels):
+            if stale.exists():
+                shutil.rmtree(stale)
 
         # Pull manifest to local
         local_game = local_work_dir / game_id
@@ -269,10 +334,9 @@ def _build_split(
         manifest.open(create=False)
 
         try:
+            _check_tiles_rotation(manifest, game_id, local_work_dir, server_share)
             # Get all positive tiles (have labels)
             labeled_stems = manifest.get_labeled_stems()
-            game_images = images_dir / game_id
-            game_labels = labels_dir / game_id
             game_images.mkdir(parents=True, exist_ok=True)
             game_labels.mkdir(parents=True, exist_ok=True)
 
@@ -311,7 +375,10 @@ def _build_split(
                     # Read from pack — always stage to local SSD first
                     pack_file = tile_info.get("pack_file")
                     if not pack_file:
-                        continue
+                        raise ValueError(
+                            f"{game_id}: manifest tile {stem} has no pack_file; "
+                            "refusing the split rather than dropping it"
+                        )
 
                     pack_name = Path(pack_file).name
                     local_pack_dir = local_game / "tile_packs"
@@ -329,42 +396,53 @@ def _build_split(
 
                             try:
                                 src = Path(_resolve_pack_path(pack_file))
-                            except FileNotFoundError:
-                                continue
+                            except FileNotFoundError as e:
+                                raise FileNotFoundError(
+                                    f"{game_id}: pack {pack_name} (needed by tile {stem}) is not "
+                                    "available locally, on the server share or in the archive"
+                                ) from e
 
                         logger.info(
                             "    Staging pack %s to local SSD (%.1f GB)",
                             pack_name,
                             src.stat().st_size / 1e9,
                         )
-                        shutil.copy2(str(src), str(pack_path))
+                        try:
+                            shutil.copy2(str(src), str(pack_path))
+                        except OSError as e:
+                            raise RuntimeError(
+                                f"{game_id}: pack {pack_name} is unreadable for tile {stem}: {e}"
+                            ) from e
 
                     try:
                         with open(pack_path, "rb") as f:
                             f.seek(tile_info["pack_offset"])
                             jpeg_bytes = f.read(tile_info["pack_size"])
-
-                        (game_images / f"{stem}.jpg").write_bytes(jpeg_bytes)
-                        extracted += 1
-
-                        # Write empty label file for negatives
-                        if not has_label:
-                            (game_labels / f"{stem}.txt").write_text("")
-
-                        # Oversample priority tiles (gap-adjacent / human-verified)
-                        repeat = priority_stems.get(stem, 1)
-                        label_file = game_labels / f"{stem}.txt"
-                        for dup in range(1, repeat):
-                            dup_stem = f"{stem}_dup{dup}"
-                            (game_images / f"{dup_stem}.jpg").write_bytes(jpeg_bytes)
-                            if label_file.exists():
-                                shutil.copy2(
-                                    str(label_file),
-                                    str(game_labels / f"{dup_stem}.txt"),
-                                )
-                            extracted += 1
+                        if len(jpeg_bytes) != tile_info["pack_size"]:
+                            raise OSError("short read")
                     except Exception as e:
-                        logger.debug("Failed to extract tile %s: %s", stem, e)
+                        raise RuntimeError(
+                            f"{game_id}: pack {pack_name} is unreadable for tile {stem}: {e}"
+                        ) from e
+                    (game_images / f"{stem}.jpg").write_bytes(jpeg_bytes)
+                    extracted += 1
+
+                    # Write empty label file for negatives
+                    if not has_label:
+                        (game_labels / f"{stem}.txt").write_text("")
+
+                    # Oversample priority tiles (gap-adjacent / human-verified)
+                    repeat = priority_stems.get(stem, 1)
+                    label_file = game_labels / f"{stem}.txt"
+                    for dup in range(1, repeat):
+                        dup_stem = f"{stem}_dup{dup}"
+                        (game_images / f"{dup_stem}.jpg").write_bytes(jpeg_bytes)
+                        if label_file.exists():
+                            shutil.copy2(
+                                str(label_file),
+                                str(game_labels / f"{dup_stem}.txt"),
+                            )
+                        extracted += 1
         finally:
             manifest.close()
 

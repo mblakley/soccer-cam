@@ -404,6 +404,11 @@ def run_label_job(
     use_gpu=True,
 ):
     """Run labeling on all segments in a video directory."""
+    from video_grouper.utils.video_rotation import require_unrotated_game
+
+    # This path decodes with cv2 and applies no game.json rotation: refuse rotated games and
+    # games without a readable game.json. The live label task (tasks/label.py) handles rotation.
+    require_unrotated_game(video_dir, "label_job.py")
     providers = []
     if use_gpu:
         providers.append("CUDAExecutionProvider")

@@ -24,6 +24,7 @@ from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.frame_consumer import FrameSourceInfo, create_frame_consumer
 from video_grouper.pipeline.manifest import PipelineManifest
+from video_grouper.utils.video_rotation import refuse_rotated
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +111,7 @@ class FrameFanoutStep(PipelineStep[FanoutStepConfig]):
                 # Decoding the end-of-stream packet (dts None) flushes the
                 # decoder's buffered frames, so it is not skipped.
                 for frame in cast("list[VideoFrame]", packet.decode()):
+                    refuse_rotated(frame, in_path)
                     rgb = frame.to_ndarray(format="rgb24")
                     for c in self._consumers:
                         c.consume(rgb, frame.pts, frame_idx)
