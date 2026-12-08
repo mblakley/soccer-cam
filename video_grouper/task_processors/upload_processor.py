@@ -1,12 +1,19 @@
 import asyncio
 import logging
 import time
+from pathlib import Path
 from typing import Any
 
 from video_grouper.integrations.recordings import IRecordingSink, StepReport
 from video_grouper.integrations.recordings.base import PublicationSaveError
 from video_grouper.integrations.recordings.sources.null import NullRecordingSink
 from video_grouper.models import DirectoryState
+from video_grouper.pipeline.reprocess import read_reprocess_request
+from video_grouper.pipeline.stabilization_publication import (
+    read_publication,
+    record_outcome,
+    render_identity,
+)
 from video_grouper.utils.config import Config
 
 from .base_queue_processor import QueueProcessor
@@ -73,6 +80,51 @@ class UploadProcessor(QueueProcessor):
             # reports below need the group's real folder, not one under the
             # working directory (only the Windows service runs from storage).
             group_dir = str(_group_path(item.get_item_path(), self.storage_path))
+            publication = None
+            if isinstance(item, YoutubeUploadTask):
+                active = read_reprocess_request(Path(group_dir))
+                publication = read_publication(Path(group_dir))
+                if (
+                    active
+                    and active.request_id
+                    and (
+                        not publication
+                        or publication["request_id"] != active.request_id
+                    )
+                ):
+                    return  # The new render has yet to reach the upload queue.
+                if (
+                    not active
+                    or not active.request_id
+                    or (publication and publication["status"] == "published")
+                ):
+                    publication = None
+                if publication and publication["status"] != "rendered":
+                    # The candidate is waiting for acknowledgment or has settled.
+                    return
+                if publication:
+                    existing = (
+                        DirectoryState(group_dir).get_uploaded_videos().get("processed")
+                    )
+                    if not existing:
+                        _, processed = item._video_paths(group_dir)
+                        identity = (
+                            await asyncio.to_thread(render_identity, Path(processed))
+                            if processed and Path(processed).is_file()
+                            else {}
+                        )
+                        if (
+                            identity.get("output_path") != publication["output_path"]
+                            or identity.get("output_sha256")
+                            != publication["output_sha256"]
+                        ):
+                            record_outcome(
+                                Path(group_dir),
+                                publication,
+                                status="blocked",
+                                error="The requested render is unavailable or has changed",
+                            )
+                            return
 
             if _youtube_recheck_not_due(item, group_dir):
                 # Uploaded and waiting on YouTube; the state auditor re-queues
@@ -132,6 +184,37 @@ class UploadProcessor(QueueProcessor):
                 # trimmed full-field one. A recording that wasn't processed
                 # has only the full-field video, which is still reported.
                 yt_video_id = getattr(item, "youtube_video_id", None)
+                current_request = read_reprocess_request(Path(group_dir))
+                if (
+                    current_request
+                    and current_request.request_id
+                    and (
+                        not publication
+                        or current_request.request_id != publication["request_id"]
+                    )
+                ):
+                    current_publication = read_publication(Path(group_dir))
+                    if (
+                        not current_publication
+                        or current_publication["request_id"]
+                        != current_request.request_id
+                        or current_publication["status"] != "published"
+                    ):
+                        logger.info(
+                            "UPLOAD: a different stabilization request now owns the recording"
+                        )
+                        return
+                if publication and (
+                    not yt_video_id
+                    or yt_video_id == publication.get("previous_video_id")
+                    or not current_request
+                    or current_request.request_id != publication["request_id"]
+                    or read_publication(Path(group_dir)) != publication
+                ):
+                    logger.warning(
+                        "UPLOAD: no new playable upload for this stabilization request"
+                    )
+                    return
                 yt_url = f"https://youtu.be/{yt_video_id}" if yt_video_id else None
                 raw_video_id = getattr(item, "raw_youtube_video_id", None)
                 raw_url = f"https://youtu.be/{raw_video_id}" if raw_video_id else None
@@ -174,6 +257,16 @@ class UploadProcessor(QueueProcessor):
                         {"processed": yt_video_id, "raw": raw_video_id},
                         recorded_at,
                     )
+
+                if publication:
+                    if recorded_at is not None:
+                        record_outcome(
+                            Path(group_dir),
+                            publication,
+                            status="submitted",
+                            video_id=yt_video_id,
+                        )
+                    return
 
                 if getattr(item, "full_field_only", False):
                     # Processing did not finish: the full-field video is
@@ -226,6 +319,15 @@ class UploadProcessor(QueueProcessor):
                             e,
                         )
             elif getattr(item, "youtube_outcome", None) in ("waiting", "blocked"):
+                if publication:
+                    if item.youtube_outcome == "blocked":
+                        record_outcome(
+                            Path(group_dir),
+                            publication,
+                            status="blocked",
+                            error=item.youtube_reason,
+                        )
+                    return
                 await self._report_not_playable(item, group_dir)
             elif getattr(item, "youtube_outcome", None) == "not_due":
                 pass

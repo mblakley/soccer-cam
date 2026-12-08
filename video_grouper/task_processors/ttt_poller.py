@@ -406,13 +406,55 @@ class TTTPoller(PollingProcessor):
 
         local = self._read_local_status(group_dir)
         new_status, current_step, error = self._map_local_to_ttt(local)
-        if new_status is None or new_status == item.status:
-            return
         try:
+            from video_grouper.pipeline.reprocess import read_reprocess_request
+            from video_grouper.pipeline.stabilization_publication import (
+                read_publication,
+                record_outcome,
+            )
+
+            outcome = None
+            publication = read_publication(group_dir)
+            request = read_reprocess_request(group_dir)
+            matches = publication and publication["request_id"] == req_id
+            if matches and publication:
+                phase = publication["status"]
+                if phase == "submitted":
+                    remote = (await self.work.details(item)).get("recording") or {}
+                    expected_recording = item.payload.get("recording_id")
+                    if (
+                        not expected_recording
+                        or str(remote.get("id")) != str(expected_recording)
+                        or remote.get("youtube_video_id") != publication.get("video_id")
+                    ):
+                        return
+                    if not record_outcome(
+                        group_dir,
+                        publication,
+                        status="published",
+                        video_id=publication["video_id"],
+                    ):
+                        return
+                    phase = "published"
+                if phase == "published":
+                    new_status, outcome = "completed", "uploaded"
+                elif phase == "local":
+                    new_status = "completed"
+                elif phase == "blocked":
+                    # Keep the previous playback when the candidate cannot play.
+                    new_status, outcome = "completed", "upload_blocked"
+                elif phase == "rendered" and new_status == "completed":
+                    new_status, current_step = "running", "upload"
+            elif request and request.request_id == req_id and new_status == "completed":
+                # A group status alone cannot settle a request-owned render.
+                return
+
+            if new_status is None or new_status == item.status:
+                return
             if new_status == "running":
                 await self.work.progress(item, current_step or "")
             elif new_status == "completed":
-                await self.work.complete(item, {})
+                await self.work.complete(item, {"outcome": outcome} if outcome else {})
             elif new_status == "cancelled":
                 await self.work.cancelled(item)
             else:

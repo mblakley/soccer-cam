@@ -210,7 +210,12 @@ class PipelineProcessor(QueueProcessor):
 
             if result.status == "complete":
                 logger.info("PIPELINE: task completed: %s", item)
-                await self._handle_successful_completion(item)
+                if result.stabilization_request_id:
+                    await self._handle_successful_completion(
+                        item, result.stabilization_request_id
+                    )
+                else:
+                    await self._handle_successful_completion(item)
             elif result.status == "awaiting":
                 logger.info(
                     "PIPELINE: %s awaiting runtime %r; leaving for the other "
@@ -378,7 +383,9 @@ class PipelineProcessor(QueueProcessor):
             )
         return None
 
-    async def _handle_successful_completion(self, item: PipelineTask) -> None:
+    async def _handle_successful_completion(
+        self, item: PipelineTask, stabilization_request_id: str | None = None
+    ) -> None:
         group_dir = item.group_dir
         group_name = group_dir.name
 
@@ -394,10 +401,43 @@ class PipelineProcessor(QueueProcessor):
             return
 
         try:
-            _edit_state(
-                state_file,
-                lambda state_data: state_data.update(status="pipeline_complete"),
-            )
+            if stabilization_request_id:
+                from video_grouper.pipeline.reprocess import read_reprocess_request
+                from video_grouper.pipeline.stabilization_publication import (
+                    KEY,
+                    prepare_publication,
+                    render_identity,
+                )
+
+                rendered = await asyncio.to_thread(
+                    render_identity, Path(item.output_path)
+                )
+                queue_upload = False
+
+                def mark_render(state_data: dict) -> None:
+                    nonlocal queue_upload
+                    active = read_reprocess_request(group_dir)
+                    if active is None or active.request_id != stabilization_request_id:
+                        return
+                    prepare_publication(
+                        state_data,
+                        stabilization_request_id,
+                        rendered,
+                        upload=self.config.youtube.enabled,
+                    )
+                    phase = state_data[KEY]["status"]
+                    if phase in {"rendered", "local"}:
+                        state_data["status"] = "pipeline_complete"
+                        queue_upload = phase == "rendered"
+
+                _edit_state(state_file, mark_render)
+                if not queue_upload:
+                    return
+            else:
+                _edit_state(
+                    state_file,
+                    lambda state_data: state_data.update(status="pipeline_complete"),
+                )
         except (OSError, json.JSONDecodeError) as e:
             logger.error(
                 "PIPELINE: could not update status for group %s: %s", group_name, e

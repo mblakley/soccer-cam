@@ -85,6 +85,7 @@ class PipelineResult:
     # keys on this to fire reactive recovery (localize → keyframe-cut re-combine)
     # instead of failing the game outright. ``None`` for every other failure.
     error_kind: str | None = None
+    stabilization_request_id: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -355,7 +356,15 @@ class PipelineRunner:
                 failed_step=culprit.step_id if culprit else None,
                 error=msg,
             )
-        return PipelineResult("complete")
+        return PipelineResult(
+            "complete",
+            stabilization_request_id=(
+                req.request_id
+                if req is not None
+                and any(spec.type == "motion_analysis" for spec in specs)
+                else None
+            ),
+        )
 
     # ------------------------------------------------------------------
 

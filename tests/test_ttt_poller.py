@@ -19,6 +19,11 @@ from video_grouper.integrations.work import (
     WorkItem,
 )
 from video_grouper.integrations.work.fake import FakeWorkSource
+from video_grouper.pipeline.stabilization_publication import (
+    prepare_publication,
+    read_publication,
+    record_outcome,
+)
 from video_grouper.task_processors.tasks.clip.clip_request_task import (
     ClipRequestTask,
 )
@@ -356,6 +361,59 @@ async def test_reprocess_terminal_local_state_is_reported_and_untracked(
     (call,) = work.called(verb)
     assert call.id == "rp1" and call.args == args
     assert "rp1" not in poller._reprocess_tracked
+
+
+@pytest.mark.asyncio
+async def test_stabilization_completes_only_after_the_recording_shows_the_new_video(
+    tmp_path,
+):
+    group = _seed_reprocess(tmp_path, "pipeline_complete")
+    (group / "reprocess_request.json").write_text(
+        json.dumps({"request_id": "rp1", "stabilization_strength": "heavy"}),
+        encoding="utf-8",
+    )
+    state_path = group / "state.json"
+    state = json.loads(state_path.read_bytes())
+    state["uploaded_videos"] = {"raw": "full-field", "processed": "previous-video"}
+    prepare_publication(
+        state,
+        "rp1",
+        {"output_path": "rendered.mp4", "output_sha256": "test-identity"},
+        upload=True,
+    )
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+    assert state["uploaded_videos"] == {"raw": "full-field"}
+
+    async def check(remote_video):
+        work = FakeWorkSource(
+            [_in_flight()],
+            details={
+                "rp1": {
+                    "recording": {
+                        "id": "rec-1",
+                        "file_group": _GROUP,
+                        "youtube_video_id": remote_video,
+                    }
+                }
+            },
+        )
+        poller = _mk_poller(tmp_path, work, reprocess_request_processor=_mk_processor())
+        await poller.discover_work()
+        return work.called("complete")
+
+    assert await check("previous-video") == []
+    publication = read_publication(group)
+    assert publication is not None
+    assert not record_outcome(
+        group, publication, status="submitted", video_id="previous-video"
+    )
+    state["uploaded_videos"]["processed"] = "new-video"
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+    assert record_outcome(group, publication, status="submitted", video_id="new-video")
+    assert await check("previous-video") == []
+    (call,) = await check("new-video")
+    assert call.args == ({"outcome": "uploaded"},)
+    assert json.loads(state_path.read_bytes())["status"] == "complete"
 
 
 @pytest.mark.asyncio

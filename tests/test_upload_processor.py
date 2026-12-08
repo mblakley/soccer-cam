@@ -1,12 +1,21 @@
 """Tests for the UploadProcessor."""
 
+import json
 import os
 import tempfile
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
+from video_grouper.integrations.recordings.fake import FakeRecordingSink
+from video_grouper.models import DirectoryState
+from video_grouper.pipeline.stabilization_publication import (
+    prepare_publication,
+    read_publication,
+    render_identity,
+)
 from video_grouper.task_processors.tasks.upload import YoutubeUploadTask
 from video_grouper.task_processors.upload_processor import UploadProcessor
 
@@ -39,6 +48,68 @@ def create_mock_youtube_upload_task(group_dir: str) -> YoutubeUploadTask:
 def _abs_group(storage: str) -> str:
     """An absolute group folder on every OS ("/test/group" isn't on Windows)."""
     return os.path.join(storage, "group")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("playable", [True, False])
+async def test_stabilization_upload_submits_only_the_new_playable_render(
+    tmp_path, mock_config, playable
+):
+    group = tmp_path / "2026.12.08-10.00.00"
+    media = group / "videos"
+    media.mkdir(parents=True)
+    (media / "match-raw.mp4").write_bytes(b"full-field")
+    candidate = media / "match.mp4"
+    candidate.write_bytes(b"new stabilized output")
+    before = {
+        "status": "pipeline_complete",
+        "uploaded_videos": {"raw": "raw-1", "processed": "old-1"},
+    }
+    prepare_publication(before, "request-1", render_identity(candidate), upload=True)
+    (group / "state.json").write_text(json.dumps(before), encoding="utf-8")
+    (group / "reprocess_request.json").write_text(
+        json.dumps({"request_id": "request-1", "stabilization_strength": "heavy"}),
+        encoding="utf-8",
+    )
+    processor = UploadProcessor(str(tmp_path), mock_config)
+    sink = FakeRecordingSink()
+    processor.recordings = sink
+    item = YoutubeUploadTask(group_dir=group.name)
+
+    async def provider(upload):
+        state = DirectoryState(str(group))
+        state.record_uploaded_video("processed", "candidate-1")
+        upload.youtube_video_id = "candidate-1"
+        upload.raw_youtube_video_id = "raw-1"
+        upload.youtube_outcome = "ready" if playable else "blocked"
+        upload.youtube_reason = "Rejected by test provider" if not playable else ""
+        upload.youtube_ready_ids = {"raw": "raw-1"}
+        if playable:
+            state.mark_youtube_playable(["candidate-1", "raw-1"])
+        return playable
+
+    with (
+        patch.object(processor, "_upload_to_youtube", side_effect=provider),
+        patch(
+            "video_grouper.task_processors.upload_processor._first_recording_start",
+            return_value=datetime(2026, 12, 8),
+        ),
+    ):
+        await processor.process_item(item)
+    publication = read_publication(group)
+    assert publication is not None
+    assert publication["previous_video_id"] == "old-1"
+    if playable:
+        assert (
+            publication["status"] == "submitted"
+            and publication["video_id"] == "candidate-1"
+        )
+        assert sink.published_videos[0][1] == "https://youtu.be/candidate-1"
+        assert DirectoryState(str(group)).status == "pipeline_complete"
+    else:
+        assert publication["status"] == "blocked"
+        assert sink.published_videos == []
+        assert DirectoryState(str(group)).get_uploaded_videos()["processed"] == "old-1"
 
 
 class TestUploadProcessor:
