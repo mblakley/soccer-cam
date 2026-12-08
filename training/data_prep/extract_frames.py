@@ -101,7 +101,7 @@ def _extract_frames_av(
     video_name = video_path.stem
 
     logger.info(
-        "Extracting frames from %s (%.1f fps, %d total, every %d frames) [PyAV]",
+        "Extracting frames from %s (%.1f fps, %d total, every %d frames, configured rotation %s) [PyAV]",
         video_path.name,
         fps,
         total_frames,
@@ -191,7 +191,7 @@ def _extract_frames_cv2(
     video_name = video_path.stem
 
     logger.info(
-        "Extracting frames from %s (%.1f fps, %d total, every %d frames) [cv2]",
+        "Extracting frames from %s (%.1f fps, %d total, every %d frames, configured rotation %s) [cv2]",
         video_path.name,
         fps,
         total_frames,
