@@ -1,6 +1,7 @@
 """Tests for the TTT API client."""
 
 import json
+import os
 import tempfile
 import time
 import unittest
@@ -1120,12 +1121,16 @@ def test_a_refused_refresh_keeps_a_sign_in_that_landed_meanwhile(tmp_path):
 
     c = _signed_in(tmp_path, expires_in=-10)
     other = _client(tmp_path)
+    previous_stat = c._token_file.stat()
 
     def refused(*args, **kwargs):
         other._access_token = "fresh.e30.s"
         other._refresh_token_value = "from-browser"
         other._expires_at = _time.time() + 3600
         other._save_tokens()  # the sign-in landing on disk
+        os.utime(
+            c._token_file, ns=(previous_stat.st_atime_ns, previous_stat.st_mtime_ns)
+        )
         return _mock_response(403, text='{"detail":"invalid_grant: rejected"}')
 
     c._http.post.side_effect = refused

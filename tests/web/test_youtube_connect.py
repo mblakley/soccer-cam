@@ -18,7 +18,6 @@ from video_grouper.utils.youtube_quota_project import write_quota_project
 from video_grouper.web import youtube_connect
 from video_grouper.web.auth_server import (
     _render_youtube_section,
-    _success_page,
     create_app,
 )
 from video_grouper.web.setup.router import _carry_ttt_tokens
@@ -300,15 +299,12 @@ def test_dashboard_shows_quota_project(tmp_path, publisher):
     assert "soccer-cam-abc12345" in html and "a@x.com" in html
 
 
-def test_ttt_success_offers_youtube_button_not_redirect(tmp_path, publisher):
-    page = _success_page(tmp_path, None)
-    assert "/auth/youtube/connect" in page
-    assert "location.href" not in page  # a choice, never automatic
-
-
-def test_ttt_success_from_wizard_returns_there(tmp_path, publisher):
-    page = _success_page(tmp_path, "/setup/ttt")
-    assert 'location.href="/setup/ttt"' in page
+def test_status_page_keeps_youtube_connection_optional(tmp_path, publisher):
+    app = create_app(TTTConfig(), str(tmp_path))
+    with TestClient(app, base_url="http://localhost:8765") as client:
+        resp = client.get("/", follow_redirects=False)
+    assert resp.status_code == 200
+    assert 'href="/auth/youtube/connect"' in resp.text
 
 
 def test_quota_page_explains_before_asking(client, publisher, tmp_path):

@@ -225,13 +225,14 @@ def render_all() -> dict[str, str]:
         )
     )
     recording_config.youtube.enabled = True
+    dashboard = chrome.page(
+        "Status",
+        dash,
+        active="/",
+        capture_state=auth_server._capture_state(_STATUS),
+    )
     pages = {
-        "dashboard.html": chrome.page(
-            "Status",
-            dash,
-            active="/",
-            capture_state=auth_server._capture_state(_STATUS),
-        ),
+        "dashboard.html": dashboard,
         "config.html": config_editor._render_page(_sample_config(), ""),
         "config-error.html": config_editor._render_page(
             _sample_config(),
@@ -246,7 +247,8 @@ def render_all() -> dict[str, str]:
             setup_router._camera_body(_CameraState()),
         ),
         "setup-getting-started.html": render_getting_started(recording_config),
-        "signed-in.html": auth_server._SUCCESS_PAGE,
+        # The live OAuth callback returns to the dashboard.
+        "signed-in.html": dashboard,
         "sign-in-failed.html": auth_server._error_page(
             "The identity provider rejected the sign-in. Check that the "
             "provider is enabled for this deployment, then try again."

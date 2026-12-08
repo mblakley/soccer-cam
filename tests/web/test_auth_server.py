@@ -1218,9 +1218,9 @@ def test_api_url_resolution(monkeypatch, built_url):
     assert ttt_api.resolve_api_base_url("https://dev.example/") == "https://dev.example"
 
 
-def _redeem(client, storage, *, auto_claim=None, token_status=200):
+def _redeem(client, storage, *, auto_claim=None, token_status=200, login_path="/login"):
     """Run /login then /ttt/callback with TTT's token endpoint stubbed."""
-    _, q = _start_login(client)
+    _, q = _start_login(client, path=login_path)
     state = q["state"][0]
     exp = int(time.time()) + 3600
     tokens = {
@@ -1243,13 +1243,18 @@ def _redeem(client, storage, *, auto_claim=None, token_status=200):
             auth_server, "auto_claim_camera_manager", side_effect=auto_claim
         ) as claim,
     ):
-        resp = client.get(f"/ttt/callback?code=one-time&state={state}")
+        resp = client.get(
+            f"/ttt/callback?code=one-time&state={state}", follow_redirects=False
+        )
     return resp, seen, claim
 
 
 def test_callback_redeems_code_and_stores_refreshable_session(storage, client):
     resp, seen, claim = _redeem(client, storage)
-    assert resp.status_code == 200 and "Signed in" in resp.text
+    assert resp.status_code == 303
+    assert resp.headers["location"] == "/"
+    assert resp.headers["cache-control"] == "no-store"
+    assert resp.headers["referrer-policy"] == "no-referrer"
     assert seen["url"].endswith("/api/device-auth/token")
     assert seen["json"]["code"] == "one-time"
     assert seen["json"]["redirect_uri"] == "http://localhost:8765/ttt/callback"
@@ -1288,8 +1293,17 @@ def test_callback_surfaces_rejected_code(storage, client):
 
 
 def test_login_from_wizard_returns_there(storage, client):
-    _, q = _start_login(client, path="/login?return_to=/setup/ttt")
-    assert auth_server._ttt_sign_in_states[q["state"][0]]["return_to"] == "/setup/ttt"
+    resp, _, _ = _redeem(client, storage, login_path="/login?return_to=/setup/ttt")
+    assert resp.status_code == 303
+    assert resp.headers["location"] == "/setup/ttt"
+
+
+def test_callback_does_not_redirect_to_an_external_address(storage, client):
+    resp, _, _ = _redeem(
+        client, storage, login_path="/login?return_to=https://outside.example"
+    )
+    assert resp.status_code == 303
+    assert resp.headers["location"] == "/"
 
 
 def test_dashboard_stays_signed_in_on_refresh_token(storage, client):
