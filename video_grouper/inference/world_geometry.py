@@ -38,9 +38,17 @@ inference time.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from hashlib import sha256
 
 import cv2
 import numpy as np
+
+
+def polygon_sha256(polygon: np.ndarray) -> str:
+    """Fingerprint the ordered field coordinates for media-bound artifacts."""
+    points = np.asarray(polygon, dtype="<f8")
+    return sha256(points.tobytes(order="C")).hexdigest()
+
 
 # Real-world ball diameter. Size 5 (regulation, U12+) = 0.22 m; size 4 ~ 0.20 m.
 SOCCER_BALL_DIAMETER_M = 0.22

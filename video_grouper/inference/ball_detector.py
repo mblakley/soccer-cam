@@ -20,6 +20,7 @@ import time
 import weakref
 from collections.abc import Callable, Generator, Iterator
 from dataclasses import dataclass
+from hashlib import file_digest
 from pathlib import Path
 from typing import Literal, Protocol
 
@@ -37,6 +38,7 @@ from video_grouper.inference.iso_warp import (
 )
 from video_grouper.inference.ort_cuda import create_ort_session
 from video_grouper.inference.ort_privacy import disable_ort_telemetry
+from video_grouper.inference.world_geometry import polygon_sha256
 from video_grouper.utils.video_rotation import RotatedVideoError, refuse_rotated
 
 disable_ort_telemetry(ort)
@@ -967,6 +969,7 @@ def detect_video_candidates(
     box_format: BoxFormat | None = None,
     ball_class: int | None = None,
     decode_threads: int = 0,
+    bind_input: bool = False,
     on_progress: Callable[[int, float], None] | None = None,
 ) -> tuple[dict[int, list[CandidateRow]], dict]:
     """Decode the video and collect the detector's rows at sampled indices.
@@ -985,12 +988,22 @@ def detect_video_candidates(
     the mean per sampled frame so far), so a caller can check where the model
     runs without waiting for the whole video. The returned info carries
     ``seconds_per_detected_frame`` (whole run, decode included).
+    ``bind_input`` records a source-byte and field-coordinate identity for later reuse.
     """
     import av  # noqa: PLC0415
 
     if decode_threads < 0:
         raise ValueError("decode_threads must be 0 (automatic) or more")
     t0 = time.monotonic()
+    input_binding = None
+    source_stamp = None
+    if bind_input:
+        with video_path.open("rb") as source:
+            source_stamp = os.fstat(source.fileno())
+            input_binding = {
+                "video_sha256": file_digest(source, "sha256").hexdigest(),
+                "polygon_sha256": polygon_sha256(polygon),
+            }
     cands: dict[int, list[CandidateRow]] = {}
     n_frames = 0
     estimated_times = 0
@@ -1072,6 +1085,14 @@ def detect_video_candidates(
 
     if n_frames == 0:
         raise RuntimeError(f"detect: {video_path} has no video frames")
+    if source_stamp is not None:
+        end_stamp = video_path.stat()
+        if (end_stamp.st_ino, end_stamp.st_size, end_stamp.st_mtime_ns) != (
+            source_stamp.st_ino,
+            source_stamp.st_size,
+            source_stamp.st_mtime_ns,
+        ):
+            raise RuntimeError("detect: source changed during ball detection")
     elapsed = time.monotonic() - t0
     logger.info(
         "detect DONE: %d/%d frames sampled in %.0fs", len(cands), n_frames, elapsed
@@ -1081,6 +1102,7 @@ def detect_video_candidates(
         "src_h": src_h,
         "fps": fps,
         "n_frames": n_frames,
+        "input_binding": input_binding,
         "seconds_per_detected_frame": round(elapsed / len(cands), 3) if cands else None,
         # Damaged camera files are processed, not refused (DECISIONS 2026-12-05);
         # how much timing was estimated is recorded so a consumer can refuse it.

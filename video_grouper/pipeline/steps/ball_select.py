@@ -42,7 +42,7 @@ from video_grouper.inference.ball_tracker import (
     rerank,
 )
 from video_grouper.inference.camera_planner import upsample_track
-from video_grouper.inference.world_geometry import build_field_geometry
+from video_grouper.inference.world_geometry import build_field_geometry, polygon_sha256
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
@@ -52,6 +52,7 @@ from video_grouper.pipeline.steps.licensed_model import (
     payload_key,
     selector_digest,
 )
+from video_grouper.pipeline.steps.render_motion import RenderMotion
 
 logger = logging.getLogger(__name__)
 
@@ -113,6 +114,50 @@ def _read_candidates(detections_path: str) -> dict:
             f"(got {art.get('schema')!r}) — re-run ball_detect."
         )
     return art
+
+
+def _reference_candidates(
+    art: dict, field_path: str, motion_path: str, source_path: str
+) -> dict:
+    """Return a planning-space copy, keeping the detections file in raw pixels."""
+    motion = RenderMotion.load(motion_path, source_path)
+    with Path(field_path).open(encoding="utf-8") as field:
+        polygon = np.asarray(json.load(field)["polygon"], dtype=np.float64)
+    expected = {
+        "video_sha256": motion.input_sha256,
+        "polygon_sha256": polygon_sha256(polygon),
+    }
+    if art.get("input_binding") != expected:
+        raise ValueError(
+            "select: motion and raw detections use different source or field geometry"
+        )
+    if (art.get("src_w"), art.get("src_h")) != motion.source_size or art.get(
+        "n_frames"
+    ) != len(motion.frames):
+        raise ValueError(
+            "select: motion and raw detections disagree on source dimensions or frame count"
+        )
+
+    frames: dict[str, list] = {}
+    for index, rows in art["frames"].items():
+        g = int(index)
+        if not 0 <= g < len(motion.frames):
+            raise ValueError(
+                f"select: raw detections refer to invalid source frame {g}"
+            )
+        frames[index] = moved = []
+        if not rows:
+            continue
+        mapping = np.asarray(motion.frames[g].sampling_affine)
+        inverse = np.linalg.inv(mapping[:, :2])
+        size_scale = float(np.sqrt(np.linalg.det(inverse)))
+        for row in rows:
+            x, y = inverse @ (np.asarray(row[:2]) - mapping[:, 2]) + motion.safe_inset
+            tail = list(row[2:])
+            if len(tail) >= 2 and tail[1] is not None:
+                tail[1] *= size_scale
+            moved.append([float(x), float(y), *tail])
+    return art | {"frames": frames}
 
 
 def _run_selection(
@@ -283,6 +328,10 @@ class BallSelectStep(PipelineStep[BallSelectStepConfig]):
             )
 
         art = await asyncio.to_thread(_read_candidates, detections_path)
+        if motion_path := manifest.get("render_motion_path"):
+            art = await asyncio.to_thread(
+                _reference_candidates, art, polygon_path, motion_path, str(in_path)
+            )
         populated = await asyncio.to_thread(
             _run_selection,
             art,

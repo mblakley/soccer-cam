@@ -1,6 +1,7 @@
 """Per-recording detector contract and compatibility with candidates/2 artifacts."""
 
 import json
+from hashlib import sha256
 from types import SimpleNamespace
 
 import av
@@ -111,8 +112,13 @@ def test_heatmap_artifact_matches_before_refactor(tmp_path, fixture_video, out_c
     _run_detection_with_session(
         str(fixture_video), str(out), TemporalSession(out_ch), FIELD, cfg
     )
-    # Golden artifact from the video loop at 6db50ed, before extracting the adapters.
-    assert json.loads(out.read_text()) == {
+    artifact = json.loads(out.read_text())
+    assert artifact.pop("input_binding") == {
+        "video_sha256": sha256(fixture_video.read_bytes()).hexdigest(),
+        "polygon_sha256": sha256(np.asarray(FIELD, dtype="<f8").tobytes()).hexdigest(),
+    }
+    # The original artifact fields still match the video loop before extraction.
+    assert artifact == {
         "schema": "candidates/2",
         "stride": 2,
         "src_w": 1920,

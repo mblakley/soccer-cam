@@ -181,6 +181,7 @@ def _run_detection_with_session(
             boundary_margin=cfg.detect_boundary_margin,
             target_width=cfg.detect_target_width,
             decode_threads=cfg.decode_threads,
+            bind_input=True,
             on_progress=progress,
         )
     finally:
@@ -199,6 +200,8 @@ def _run_detection_with_session(
         "timing": info["timing"],
         "frames": {str(g): rows for g, rows in sorted(cands.items())},
     }
+    if binding := info.get("input_binding"):
+        artifact["input_binding"] = binding
     status = execution_status(session, use_gpu, placement)
     status["seconds_per_detected_frame"] = info.get("seconds_per_detected_frame")
     _log_status(status)
