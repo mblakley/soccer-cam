@@ -189,50 +189,6 @@ def _capture_state(status: dict | None) -> str:
     return "idle"
 
 
-_SUCCESS_PAGE = _chrome.notice_page(
-    "Signed in",
-    "Signed in to Team Tech Tools",
-    '<p class="muted">Returning to status&hellip;</p>'
-    '<p><a href="/">Continue now</a></p>',
-    tone="ok",
-    extra_js='setTimeout(function(){location.href="/";}, 2000);',
-)
-
-
-def _success_page(storage: Path, return_to: str | None) -> str:
-    """Page shown after TTT sign-in.
-
-    From the wizard (``return_to`` set) it goes straight back there -- the
-    wizard's YouTube step carries the Connect button. From the dashboard it
-    offers Connect YouTube as a button when this build has the publisher
-    client and nothing is connected yet; the user may want a different Google
-    account for YouTube than for TTT, so it never starts on its own.
-    """
-    from video_grouper.web.youtube_connect import _safe_return, youtube_connection
-
-    if return_to:
-        target = _safe_return(return_to)
-        return _chrome.notice_page(
-            "Signed in",
-            "Signed in to Team Tech Tools",
-            f'<p class="muted">Returning&hellip;</p><p><a href="{target}">Continue now</a></p>',
-            tone="ok",
-            extra_js=f'setTimeout(function(){{location.href="{target}";}}, 1000);',
-        )
-    conn = youtube_connection(storage)
-    if conn["available"] and not conn["connected"]:
-        return _chrome.notice_page(
-            "Signed in",
-            "Signed in to Team Tech Tools",
-            "<p>Connect a YouTube account so soccer-cam can upload your games. "
-            "You'll choose which Google account and channel to use.</p>"
-            '<p><a class="btn" href="/auth/youtube/connect">Connect YouTube</a> '
-            '<a class="btn btn-ghost" href="/">Not now</a></p>',
-            tone="ok",
-        )
-    return _SUCCESS_PAGE
-
-
 def _error_page(message: str) -> str:
     """Render a sign-in failure. ``message`` is escaped by the caller."""
     return _chrome.notice_page(
@@ -1871,14 +1827,18 @@ def create_app(
     @app.get("/ttt/callback", response_class=HTMLResponse)
     def ttt_callback(
         code: str | None = None, state: str | None = None, error: str | None = None
-    ) -> HTMLResponse:
+    ) -> Response:
         """TTT sends the browser back here with a one-time code."""
+        from video_grouper.web.youtube_connect import _safe_return
+
+        headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
         _ttt_states_gc()
         entry = _ttt_sign_in_states.pop(state or "", None)
         if error == "access_denied":
             return HTMLResponse(
                 _error_page(message="Sign-in was cancelled. Nothing was changed."),
                 status_code=400,
+                headers=headers,
             )
         if error or not code or entry is None:
             return HTMLResponse(
@@ -1889,6 +1849,7 @@ def create_app(
                     )
                 ),
                 status_code=400,
+                headers=headers,
             )
         sign_in_storage = Path(entry.get("wizard_storage") or storage)
         sign_in_client = client
@@ -1902,13 +1863,18 @@ def create_app(
         except (OSError, TTTApiError) as exc:
             logger.error("TTT sign-in failed: %s", exc)
             return HTMLResponse(
-                _error_page(message="Team Tech Tools didn't accept the sign-in."),
+                _error_page(
+                    message="Start a fresh sign-in from the Soccer-Cam dashboard."
+                ),
                 status_code=400,
+                headers=headers,
             )
         finally:
             if sign_in_client is not client:
                 sign_in_client.close()
-        return HTMLResponse(_success_page(sign_in_storage, entry["return_to"]))
+        return RedirectResponse(
+            _safe_return(entry["return_to"]), status_code=303, headers=headers
+        )
 
     @app.post("/auth/youtube/upload-credentials", response_class=HTMLResponse)
     async def youtube_upload_credentials(
