@@ -19,6 +19,7 @@ import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, cast
 
 from pydantic import BaseModel
@@ -56,6 +57,11 @@ from video_grouper.pipeline.frame_consumer import (
     register_frame_consumer,
 )
 from video_grouper.pipeline.manifest import PipelineManifest
+from video_grouper.pipeline.steps.render_motion import (
+    Affine,
+    RenderMotion,
+    source_coordinates,
+)
 from video_grouper.utils.video_rotation import refuse_rotated
 
 logger = logging.getLogger(__name__)
@@ -246,7 +252,16 @@ def _make_warper(geom: _ViewGeom, cfg: RenderStepConfig, src_w, src_h, out_w, ou
         return None
 
 
-def _warp_frame(rgb, geom: _ViewGeom, cfg: RenderStepConfig, params, view_yaw, warper):
+def _warp_frame(
+    rgb,
+    geom: _ViewGeom,
+    cfg: RenderStepConfig,
+    params,
+    view_yaw,
+    warper,
+    sampling: Affine | None = None,
+    inset: tuple[int, int] = (0, 0),
+):
     """Render one frame: the GPU OpenCL warp (constant pano + crop box) when ``warper`` is
     present, else the cv2 remap path. Both return an ``out_h x out_w x 3`` uint8 image."""
     if warper is not None:
@@ -256,6 +271,8 @@ def _warp_frame(rgb, geom: _ViewGeom, cfg: RenderStepConfig, params, view_yaw, w
     import cv2
 
     map_x, map_y = _project_maps(geom, cfg, params, view_yaw)
+    if sampling is not None:
+        map_x, map_y = source_coordinates(map_x, map_y, inset, sampling)
     return cv2.remap(
         rgb,
         map_x,
@@ -478,6 +495,7 @@ def _render_video(
     camera_path_file: str,
     field_polygon_path: str | None,
     cfg: RenderStepConfig,
+    motion: RenderMotion | None = None,
 ) -> None:
     """Sync helper: execute the planner's per-frame commands over the cylindrical
     projection (feasibility clamps only) and encode the broadcast output."""
@@ -494,6 +512,9 @@ def _render_video(
         in_video = in_container.streams.video[0]
         src_w = in_video.width
         src_h = in_video.height
+        if motion is not None and motion.source_size != (src_w, src_h):
+            raise ValueError("render motion: source dimensions mismatch")
+        inset = motion.safe_inset if motion is not None else (0, 0)
 
         polygon = _polygon_or_full_frame(polygon, src_w, src_h)
         geom = _resolve_geometry(src_w, src_h, cfg, polygon)
@@ -522,7 +543,11 @@ def _render_video(
             next((s for s in in_container.streams if s.type == "audio"), None),
         )
 
-        warper = _make_warper(geom, cfg, src_w, src_h, out_w, out_h)
+        warper = (
+            _make_warper(geom, cfg, src_w, src_h, out_w, out_h)
+            if motion is None
+            else None
+        )
 
         with av.open(output_path, mode="w") as out_container:
             out_stream = out_container.add_stream("h264", rate=in_video.average_rate)
@@ -544,11 +569,7 @@ def _render_video(
             audio_passthrough = False
             if in_audio is not None:
                 try:
-                    # add_stream(template=...) is a real (deprecated) PyAV API that
-                    # routes to add_stream_from_template, but av's stubs only type
-                    # add_stream with a required positional codec_name — so the
-                    # keyword-only template form matches no overload. Stub gap.
-                    out_audio = out_container.add_stream(template=in_audio)  # type: ignore[call-overload]
+                    out_audio = out_container.add_stream_from_template(in_audio)
                     audio_passthrough = True
                 except Exception:
                     out_audio = out_container.add_stream("aac", rate=in_audio.rate)
@@ -565,6 +586,11 @@ def _render_video(
                     # stream's packets, so the frames are VideoFrames.
                     for frame in cast("list[VideoFrame]", packet.decode()):
                         refuse_rotated(frame, input_path)
+                        sampling = (
+                            motion.sampling_for(frame_idx, frame.pts, frame.time_base)
+                            if motion is not None
+                            else None
+                        )
                         params, view_yaw = _frame_view(
                             _command_for(commands, cmd_g0, frame_idx),
                             geom,
@@ -585,6 +611,8 @@ def _render_video(
                             src_h,
                             params.src_hfov_deg,
                         )
+                        if sampling is not None:
+                            cx, cy = source_coordinates(cx, cy, inset, sampling)
                         t = (
                             float(frame.pts * in_video.time_base)
                             if frame.pts is not None and in_video.time_base
@@ -599,7 +627,9 @@ def _render_video(
                         )
 
                         rgb = frame.to_ndarray(format="rgb24")
-                        rendered = _warp_frame(rgb, geom, cfg, params, view_yaw, warper)
+                        rendered = _warp_frame(
+                            rgb, geom, cfg, params, view_yaw, warper, sampling, inset
+                        )
                         new_frame = av.VideoFrame.from_ndarray(rendered, format="rgb24")
                         new_frame.pts = frame.pts
                         for v_packet in out_stream.encode(new_frame):
@@ -619,6 +649,8 @@ def _render_video(
                             for a_packet in out_audio.encode(a_frame):
                                 out_container.mux(a_packet)
 
+            if motion is not None and frame_idx != len(motion.frames):
+                raise ValueError("render motion: corrections outlast the decoded input")
             for v_packet in out_stream.encode():
                 out_container.mux(v_packet)
             if in_audio is not None and not audio_passthrough and out_audio is not None:
@@ -795,14 +827,25 @@ class RenderStep(PipelineStep[RenderStepConfig]):
                 f"{self.config.render_camera_path_key!r} — run plan_camera first."
             )
 
-        await asyncio.to_thread(
-            _render_video,
-            str(in_path),
-            str(out_path),
-            cast(str, camera_path_file),
-            field_polygon_path,
-            self.config,
-        )
+        motion_path = manifest.get("render_motion_path")
+        if motion_path is None:
+            await asyncio.to_thread(
+                _render_video,
+                str(in_path),
+                str(out_path),
+                cast(str, camera_path_file),
+                field_polygon_path,
+                self.config,
+            )
+        else:
+            await asyncio.to_thread(
+                self._render_with_motion,
+                in_path,
+                out_path,
+                cast(str, camera_path_file),
+                field_polygon_path,
+                motion_path,
+            )
         # This renderer preserves the trimmed source's presentation timestamps.
         from video_grouper.utils.recording_timeline import (
             read_media_spans,
@@ -812,6 +855,29 @@ class RenderStep(PipelineStep[RenderStepConfig]):
         save_media_spans(str(out_path), read_media_spans(str(in_path)))
         logger.info("render: wrote broadcast-style output to %s", out_path)
         return True
+
+    def _render_with_motion(
+        self,
+        in_path: Path,
+        out_path: Path,
+        camera_path_file: str,
+        field_polygon_path: str | None,
+        motion_path: str,
+    ) -> None:
+        motion = RenderMotion.load(motion_path, str(in_path))
+        # A clock or frame-count mismatch can surface at the end of decode.
+        # Publish the staged encode only after the entire track has validated.
+        with TemporaryDirectory(prefix="render-motion-", dir=out_path.parent) as tmp:
+            staged = Path(tmp) / out_path.name
+            _render_video(
+                str(in_path),
+                str(staged),
+                camera_path_file,
+                field_polygon_path,
+                self.config,
+                motion,
+            )
+            staged.replace(out_path)
 
 
 register_step(RenderStep.name, RenderStep, RenderStepConfig)
