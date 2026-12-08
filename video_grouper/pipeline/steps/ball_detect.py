@@ -31,6 +31,7 @@ import json
 import logging
 import threading
 from collections.abc import Callable
+from hashlib import file_digest
 from pathlib import Path
 from typing import Any, cast
 
@@ -51,6 +52,7 @@ from video_grouper.inference.ball_detector import (
     node_placement,
     placement_session_options,
 )
+from video_grouper.inference.world_geometry import polygon_sha256
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
@@ -109,6 +111,9 @@ class BallDetectStepConfig(BaseModel):
     # threads when inference runs on a GPU, serially on the CPU (where decoding
     # ahead slows the PC's other apps). N > 0 decodes ahead with N threads.
     decode_threads: int = Field(default=0, ge=0)
+    # The runner uses this to distinguish a new requested detector pass from a resume.
+    reprocess_key: str | None = None
+    reuse_raw_detections: bool = False
 
 
 def _load_polygon(path: str | None) -> np.ndarray | None:
@@ -124,6 +129,31 @@ def _load_polygon(path: str | None) -> np.ndarray | None:
     if not poly or len(poly) < 3:
         return None
     return np.asarray(poly, float)
+
+
+def _matches_cached_input(detections: Path, source: Path, polygon: np.ndarray) -> bool:
+    """An older or moved cache is safe to replace with a normal detector run."""
+    try:
+        raw = json.loads(detections.read_bytes())
+        if not isinstance(raw, dict) or raw.get("schema") not in {
+            "candidates/1",
+            "candidates/2",
+        }:
+            return False
+        binding = raw.get("input_binding")
+        if (
+            not isinstance(binding, dict)
+            or binding.get("polygon_sha256") != polygon_sha256(polygon)
+            or not isinstance(raw.get("frames"), dict)
+            or not raw["frames"]
+        ):
+            return False
+        with source.open("rb") as media:
+            return (
+                binding.get("video_sha256") == file_digest(media, "sha256").hexdigest()
+            )
+    except (OSError, ValueError):
+        return False
 
 
 def _run_detection_with_session(
@@ -259,6 +289,17 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
         polygon = _load_polygon(manifest.get("field_polygon_path"))
         if polygon is None:
             raise RuntimeError("detect: missing field polygon. Run field_detect first.")
+        if cfg.reuse_raw_detections:
+            detections = in_path.with_name("detections.json")
+            if await asyncio.to_thread(
+                _matches_cached_input, detections, in_path, polygon
+            ):
+                manifest.put("detections_path", str(detections))
+                logger.info("detect: reused raw candidates bound to %s", in_path.name)
+                return True
+            logger.info(
+                "detect: no candidates bound to the current source and field; redetecting"
+            )
 
         # The licensed loader always asks for an available GPU provider; where the
         # nodes run is only worth checking when a GPU was asked for.

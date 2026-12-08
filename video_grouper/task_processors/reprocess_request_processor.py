@@ -172,6 +172,7 @@ class ReprocessRequestProcessor(QueueProcessor):
                 return
 
             local_request = {
+                "request_id": str(ttt_id),
                 "stabilization_strength": claimed["stabilization_strength"],
                 "skip_detect": claimed["skip_detect"],
                 "requested_at": claimed.get("created_at"),

@@ -135,15 +135,10 @@ class ReprocessRequest(BaseModel):
     pipeline's global config.
     """
 
-    # Sets ``stabilization_strength`` on the stabilize step's config.
-    # When None, no change. ``StabilizeStepConfig._apply_strength_preset``
-    # validates the value, so a typo here surfaces as a step-construction
-    # error rather than a silent miss.
+    # Activates the Homegrown motion analysis or configures a legacy stabilize step.
     stabilization_strength: str | None = None
 
-    # Cheap-reprocess: swap the detect step for transform_detections so
-    # the previous run's detections get forwarded through the new
-    # motion.json instead of re-running ONNX. Saves ~minutes per game.
+    # Reuse candidates when the detector can prove their source and geometry.
     skip_detect: bool = False
 
     # Config swap (e.g. autocam -> homegrown): when set, this run's processing
@@ -155,6 +150,7 @@ class ReprocessRequest(BaseModel):
     # Provenance: ISO 8601 timestamp + who asked. Surfaced in logs only.
     requested_at: str | None = None
     requested_by: str | None = None  # e.g. "tray" or "ttt:user-uuid"
+    request_id: str | None = None
 
 
 def read_reprocess_request(group_dir: Path) -> ReprocessRequest | None:
@@ -188,23 +184,7 @@ def apply_overrides(
     request: ReprocessRequest,
     step_defaults: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[list[StepSpec], list[str]]:
-    """Return ``(new_specs, preseed_step_ids)``.
-
-    ``new_specs`` is the pipeline with the request's overrides applied:
-    the stabilize step's config patched, and (if ``skip_detect`` is set)
-    the detect step dropped from the list. The pipeline's existing
-    ``transform_detections`` step (in the ``broadcast_stabilized`` preset)
-    already handles lifting raw-coord detections into the new stabilized
-    space using the patched motion sidecar — so reprocess + skip_detect
-    just needs the previous run's raw detections preseeded as input to
-    ``transform_detections`` for the ONNX pass to be elided correctly.
-
-    ``preseed_step_ids`` is the step ids whose recorded produced
-    artifacts must be replayed into the working manifest BEFORE the
-    runner loop, so the replacement step sees them as inputs. For
-    ``skip_detect`` this is the dropped detect step's id (so
-    ``transform_detections`` sees the previous detection JSON).
-    """
+    """Return the request's step list and any legacy artifacts to preseed."""
     # A config-preset swap replaces the whole processing pipeline for this run
     # (autocam <-> homegrown): the preset defines the new ordered step list and
     # nothing is preseeded (a fresh run under the new provider). The manifest was
@@ -232,7 +212,15 @@ def apply_overrides(
                     if value and not merged.get(key):
                         merged[key] = value
                 swapped.append(StepSpec(step_id=sid, type=stype, config=merged))
-            return swapped, []
+            if request.stabilization_strength is None:
+                return swapped, []
+            specs = swapped
+            request = request.model_copy(update={"skip_detect": False})
+
+    if request.stabilization_strength is not None and not any(
+        spec.type == "stabilize" for spec in specs
+    ):
+        return _with_homegrown_motion(specs, request), []
 
     new_specs: list[StepSpec] = []
     preseed: list[str] = []
@@ -253,6 +241,46 @@ def apply_overrides(
         else:
             new_specs.append(spec)
     return new_specs, preseed
+
+
+def _with_homegrown_motion(
+    specs: list[StepSpec], request: ReprocessRequest
+) -> list[StepSpec]:
+    required = ["field_detect", "ball_detect", "ball_select", "plan_camera", "render"]
+    if [step.type for step in specs if step.type in required] != required or any(
+        step.type in {"autocam", "motion_analysis", "fanout"}
+        or step.step_id == "motion_analysis"
+        for step in specs
+    ):
+        raise ValueError("Stabilization is available on the Homegrown camera pipeline")
+    steps = []
+    request_key = request.request_id or request.requested_at
+    for step in specs:
+        if step.type != "ball_detect":
+            steps.append(step)
+            continue
+        steps.append(
+            StepSpec(
+                step.step_id,
+                step.type,
+                step.config
+                | {
+                    "reuse_raw_detections": request.skip_detect,
+                    "reprocess_key": request_key,
+                },
+            )
+        )
+        steps.append(
+            StepSpec(
+                "motion_analysis",
+                "motion_analysis",
+                {
+                    "stabilization_strength": request.stabilization_strength,
+                    "request_key": request_key,
+                },
+            )
+        )
+    return steps
 
 
 # ---------------------------------------------------------------------------

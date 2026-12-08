@@ -142,11 +142,7 @@ class PipelineRunner:
         # steps are replayed on top so a re-run never sees its own stale output.
         manifest.reset_working_artifacts()
 
-        # Per-recording reprocess override: stabilization_strength patch +
-        # optional cheap-detect (swap detect for transform_detections). If
-        # the override drops a step from the spec list, the runner's
-        # current replay logic would miss its produced artifacts, so we
-        # explicitly replay them up-front.
+        # Shape this recording's requested pipeline and restore legacy skipped inputs.
         from video_grouper.pipeline.reprocess import (
             apply_overrides,
             read_reprocess_request,
@@ -155,9 +151,14 @@ class PipelineRunner:
         specs = list(self.specs)
         req = read_reprocess_request(ctx.group_dir)
         if req is not None:
-            specs, preseed_ids = apply_overrides(
-                specs, req, step_defaults=self._step_defaults
-            )
+            try:
+                specs, preseed_ids = apply_overrides(
+                    specs, req, step_defaults=self._step_defaults
+                )
+            except ValueError as exc:
+                return self._fail(
+                    manifest, "motion_analysis", str(exc), "motion_analysis"
+                )
             for sid in preseed_ids:
                 manifest.replay_step(sid)
             logger.info(

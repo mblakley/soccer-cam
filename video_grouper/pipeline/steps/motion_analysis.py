@@ -16,12 +16,21 @@ from video_grouper.pipeline.manifest import PipelineManifest
 from video_grouper.pipeline.steps.render_motion import RenderMotion
 from video_grouper.utils.video_rotation import refuse_rotated
 
-# Translation budget at 7680-wide source, rotation budget in degrees and log-scale.
-_BUDGETS = {"light": (30.0, 0.5, 0.003), "standard": (60.0, 1.0, 0.005)}
+type StabilizationStrength = Literal["light", "standard", "heavy", "extreme"]
+
+# Translation at 7680-wide source, rotation in degrees, log-scale, and smoothing seconds.
+_PRESETS = {
+    "light": (30.0, 0.5, 0.003, 0.40),
+    "standard": (60.0, 1.0, 0.005, 0.40),
+    "heavy": (80.0, 1.5, 0.005, 0.60),
+    "extreme": (100.0, 2.5, 0.008, 0.80),
+}
 
 
 class MotionAnalysisConfig(BaseModel):
-    stabilization_strength: Literal["light", "standard"] = "standard"
+    stabilization_strength: StabilizationStrength = "standard"
+    # Included in the pipeline fingerprint to give a new request its own analysis.
+    request_key: str | None = None
 
 
 def _regions(width: int, height: int, polygon: np.ndarray):
@@ -42,10 +51,12 @@ def _regions(width: int, height: int, polygon: np.ndarray):
     ]
 
 
-def _smooth_residual(timestamps: np.ndarray, path: np.ndarray, budgets: np.ndarray):
+def _smooth_residual(
+    timestamps: np.ndarray, path: np.ndarray, budgets: np.ndarray, smooth_seconds: float
+):
     """Use a finite, symmetric filter over source seconds, then bound its corrections."""
-    offsets = np.linspace(-1.0, 1.0, 21)
-    weights = np.exp(-0.5 * (offsets / 0.40) ** 2)
+    offsets = np.linspace(-2.5, 2.5, 21) * smooth_seconds
+    weights = np.exp(-0.5 * (offsets / smooth_seconds) ** 2)
     weights /= weights.sum()
     smoothed = np.zeros_like(path)
     for offset, weight in zip(offsets, weights, strict=True):
@@ -73,6 +84,7 @@ def analyze_motion(
         digest = file_digest(source, "sha256").hexdigest()
     points: list[int] = []
     deltas: list[tuple[float, float, float, float]] = []
+    sample_scale = 0.5 if cfg.stabilization_strength == "light" else 1.0
     with av.open(str(input_path)) as media:
         stream = media.streams.video[0]
         width, height = stream.width, stream.height
@@ -103,12 +115,23 @@ def analyze_motion(
                 )
                 for y, x, h, w in regions
             ]
+            if sample_scale < 1.0:
+                current = [
+                    cv2.resize(
+                        patch,
+                        None,
+                        fx=sample_scale,
+                        fy=sample_scale,
+                        interpolation=cv2.INTER_AREA,
+                    ).astype(np.float32, copy=False)
+                    for patch in current
+                ]
             delta = (0.0, 0.0, 0.0, 0.0)
             if previous:
                 vectors, valid = [], []
                 for old, new in zip(previous, current, strict=True):
                     shift, response = cv2.phaseCorrelate(old, new)
-                    vectors.append(shift)
+                    vectors.append((shift[0] / sample_scale, shift[1] / sample_scale))
                     valid.append(response >= 0.05 and bool(np.isfinite(shift).all()))
                 if sum(valid) >= 3:
                     mask = np.asarray(valid, dtype=np.bool_)
@@ -136,10 +159,12 @@ def analyze_motion(
         raise ValueError("motion analysis: source contains no decoded video frames")
 
     seconds = (np.asarray(points) - points[0]) * float(time_base)
-    translation, rotation, scale = _BUDGETS[cfg.stabilization_strength]
+    translation, rotation, scale, smooth_seconds = _PRESETS[cfg.stabilization_strength]
     translation *= width / 7680
     limits = np.asarray([translation, translation, math.radians(rotation), scale])
-    residual = _smooth_residual(seconds, np.cumsum(deltas, axis=0), limits)
+    residual = _smooth_residual(
+        seconds, np.cumsum(deltas, axis=0), limits, smooth_seconds
+    )
     # The fit maps earlier positions to the current positions. The residual is
     # therefore already the destination-to-source sampling correction.
     frames = []
