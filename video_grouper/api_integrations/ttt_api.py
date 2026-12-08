@@ -371,7 +371,7 @@ class TTTApiClient:
         self._token_mtime = self._token_file.stat().st_mtime
         logger.debug("Saved TTT tokens to %s", self._token_file)
 
-    def _sync_from_disk(self) -> None:
+    def _sync_from_disk(self, *, force: bool = False) -> None:
         """Adopt a sign-in or sign-out written by another instance.
 
         The app builds several clients (clip requests, jobs, phases, the web
@@ -387,7 +387,7 @@ class TTTApiClient:
                     self._expires_at = self._token_mtime = None
                     self._sync = None
                 return
-            if mtime != self._token_mtime:
+            if force or mtime != self._token_mtime:
                 self._load_tokens()
 
     def _store_auth_response(self, data: dict[str, Any]) -> None:
@@ -526,7 +526,9 @@ class TTTApiClient:
         self._token_file.parent.mkdir(parents=True, exist_ok=True)
         with FileLock(str(self._token_file), timeout=30):
             stale = self._refresh_token_value
-            self._sync_from_disk()
+            # The refresh decision needs the stored session even if the
+            # filesystem gives two consecutive writes the same timestamp.
+            self._sync_from_disk(force=True)
             if (
                 self._refresh_token_value != stale
                 and self._expires_at
@@ -564,7 +566,7 @@ class TTTApiClient:
                 # retrying while still looking signed in. (Run under the
                 # token-file lock after re-reading the file, so this is the
                 # newest refresh token, not one another client already rotated.)
-                self._sync_from_disk()
+                self._sync_from_disk(force=True)
                 if self._refresh_token_value == sent:
                     logger.warning(
                         "TTT refused this install's session; sign in to Team Tech "
