@@ -84,19 +84,18 @@ def test_handover_transaction(tmp_path, scenario):
     assert f"PASS {scenario}" in result.stdout, diagnostics
 
 
-@pytest.mark.parametrize("local_root", (False, True), ids=("remote-drive", "local"))
-def test_deploy_dry_run_plan(tmp_path, local_root):
-    """A worker root on a drive only the worker has (the server's G:) deploys from this PC, and a
-    first install's dry run creates the new queue's empty dirs so the handover can read them."""
+@pytest.mark.parametrize("scenario", ("remote-drive", "local", "no-killmatch"))
+def test_deploy_dry_run_plan(tmp_path, scenario):
+    """A worker root on a drive only the worker has (the server's G:) deploys from this PC; a
+    first install's dry run creates the new queue's empty dirs so the handover can read them,
+    but only after every check has passed."""
     harness = Path(__file__).with_name("powershell") / "deploy_gatequeue.ps1"
-    command = [*POWERSHELL, "-File", str(harness)]
+    command = [*POWERSHELL, "-File", str(harness), "-Scenario", scenario]
     command += ["-Deploy", str(WORKER.parent / "deploy_worker.ps1")]
-    if local_root:
-        command += ["-LocalRoot", str(tmp_path / "gpuq")]
+    command += ["-LocalRoot", str(tmp_path / "gpuq")]
     result = subprocess.run(command, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
-    expected = "deploy-dry-run-queue-dirs" if local_root else "deploy-remote-drive"
-    assert f"PASS {expected}" in result.stdout, result.stdout
+    assert f"PASS deploy-{scenario}" in result.stdout, result.stdout
 
 
 @pytest.mark.parametrize(

@@ -20,9 +20,11 @@
 # in place until the handover. Tasks run with Password logon under the worker account, including the
 # one-shot handover, so no console session is required. The handover checks idle, stops the old
 # processes, installs and verifies the new runner, and restores the prior runner if startup fails.
-# -WhenIdle waits for a gap. -DryRun checks the staged files and queues (creating empty queue dirs)
-# without moving jobs or changing runner tasks. For a different legacy runner, specify -OldTasks, -KillMatch, -BusyDir,
-# -BusyMatch and -HoldDir as appropriate. The deploy does not wake a sleeping machine.
+# -WhenIdle waits for a gap. -DryRun checks the staged files and queues without moving jobs or
+# changing runner tasks; it creates the configured queues' empty dirs, leaves a staging dir, and
+# registers and runs the one-shot handover task in its dry-run form. For a different legacy runner,
+# specify -OldTasks, -KillMatch, -BusyDir, -BusyMatch and -HoldDir as appropriate. The deploy does
+# not wake a sleeping machine.
 
 param(
     [Parameter(Mandatory=$true)]
@@ -50,9 +52,11 @@ if ($Mode -eq "GateQueue") {
     $repo = $PSScriptRoot | Split-Path | Split-Path
     $workerSource = Join-Path $PSScriptRoot "sc_worker"
     # $Root and the queue dirs are paths on the worker. Join-Path resolves the drive on this PC and
-    # fails for a drive only the worker has (G:), so remote paths are built with [IO.Path]::Combine.
-    $runner = [IO.Path]::Combine($Root, "runner")
-    $stage = [IO.Path]::Combine($runner, "next-" + [Guid]::NewGuid().ToString("N"))
+    # fails for a drive only the worker has (G:), so remote paths are joined as strings. Always add
+    # the separator: [IO.Path]::Combine('G:', 'runner') is the drive-relative 'G:runner'.
+    function Join-WorkerPath([string]$Base, [string]$Child) { $Base.TrimEnd('\', '/') + '\' + $Child }
+    $runner = Join-WorkerPath $Root "runner"
+    $stage = Join-WorkerPath $runner ("next-" + [Guid]::NewGuid().ToString("N"))
     if (-not (Test-WSMan $Machine -ErrorAction SilentlyContinue)) { throw "Worker unreachable. Recheck without waking it: $Machine" }
     $session = New-PSSession -ComputerName $Machine -Credential $credential
     try {
@@ -81,11 +85,11 @@ if ($Mode -eq "GateQueue") {
         $queueNames = @($queues | ForEach-Object { $_.name })
         $queuePaths = @($queues | ForEach-Object { $_.queue })
         $existing = @(Invoke-Command -Session $session -ScriptBlock {
-            param($Names, $Staging, $Paths, $User)
+            param($Names, $Staging, $Paths, $User, $Legacy, $HasKillMatch)
             $ErrorActionPreference = 'Stop'
             $handover = Get-ScheduledTask -TaskName sc_runner_handover -ErrorAction SilentlyContinue
             if ($handover -and $handover.State -eq 'Running') { throw 'A handover is already running' }
-            foreach ($name in $Names) {
+            $found = @(foreach ($name in $Names) {
                 $task = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
                 if (-not $task) { continue }
                 if ($task.Principal.LogonType -ne 'Password' -or
@@ -93,23 +97,24 @@ if ($Mode -eq "GateQueue") {
                     throw "Use a new task name to switch the identity of '$name'"
                 }
                 $name
+            })
+            if (@($Legacy | Where-Object { $_ -notin $found }).Count -and -not $HasKillMatch) {
+                throw '-KillMatch is required for a legacy runner with a different task name'
             }
-            # Empty queue dirs are created on a dry run too: the handover's dry run reads them, and
-            # creating them moves no job and changes no task. A first install's dry run needs them.
+            # Every check has passed. Empty queue dirs are created on a dry run too: the handover's
+            # dry run reads them, and creating them moves no job and changes no task.
             foreach ($queue in $Paths) {
                 foreach ($name in 'pending', 'running', 'done', 'failed') {
                     New-Item -ItemType Directory -Force -Path (Join-Path $queue $name) | Out-Null
                 }
             }
             New-Item -ItemType Directory -Path $Staging | Out-Null
-        } -ArgumentList $queueNames, $stage, $queuePaths, $taskUser)
+            $found
+        } -ArgumentList $queueNames, $stage, $queuePaths, $taskUser, (@($OldTasks)), ([bool]$KillMatch))
         $old = @(@($OldTasks) + $existing | Select-Object -Unique)
-        if (@($OldTasks | Where-Object { $_ -notin $existing }).Count -and -not $KillMatch) {
-            throw '-KillMatch is required for a legacy runner with a different task name'
-        }
 
         $files = @('queue_runner.ps1', 'game_detect.ps1', 'process_tree.ps1', 'handover.ps1', 'docker_up.ps1' |
-            ForEach-Object { @{ local = Join-Path $workerSource $_; destination = [IO.Path]::Combine($runner, $_); source = $_ } })
+            ForEach-Object { @{ local = Join-Path $workerSource $_; destination = Join-WorkerPath $runner $_; source = $_ } })
         $i = 0
         foreach ($extra in $config.extra_files) {
             if (-not [IO.Path]::IsPathRooted($extra.dst)) { throw 'extra_files needs an absolute destination' }
@@ -120,7 +125,7 @@ if ($Mode -eq "GateQueue") {
         }
         $manifest = foreach ($file in $files) {
             $hash = (Get-FileHash -LiteralPath $file.local -Algorithm SHA256).Hash
-            Copy-Item -ToSession $session -LiteralPath $file.local -Destination ([IO.Path]::Combine($stage, $file.source))
+            Copy-Item -ToSession $session -LiteralPath $file.local -Destination (Join-WorkerPath $stage $file.source)
             @{ source = $file.source; destination = $file.destination; sha256 = $hash }
         }
         $plan = @{
@@ -128,10 +133,10 @@ if ($Mode -eq "GateQueue") {
             StageDir = $stage
             OldTasks = $old
             NewTasks = $queueNames
-            BusyDir = @($queuePaths | ForEach-Object { [IO.Path]::Combine($_, 'running') }) + $BusyDir
+            BusyDir = @($queuePaths | ForEach-Object { Join-WorkerPath $_ 'running' }) + $BusyDir
             BusyMatch = $BusyMatch
             KillMatch = $KillMatch
-            HoldDir = @($queuePaths | ForEach-Object { [IO.Path]::Combine($_, 'pending') }) + $HoldDir
+            HoldDir = @($queuePaths | ForEach-Object { Join-WorkerPath $_ 'pending' }) + $HoldDir
             ReturnTo = $ReturnTo
             NewQueues = $queuePaths
             DryRun = [bool]$DryRun
