@@ -1,6 +1,26 @@
 # Current Status
 
-*Last updated: 2026-12-06 — a design for keeping the ball in frame is written; none of its experiments has run.*
+*Last updated: 2026-12-09 — a GPU worker whose root is on a drive the deploying PC lacks can be deployed.*
+
+## 2026-12-09 — A GPU worker whose root is on a drive the deploying PC lacks can be deployed
+
+- `deploy_worker.ps1 -Mode GateQueue` built the worker's runner, staging and queue paths with
+  `Join-Path`, which resolves the drive on the PC running the deploy. A worker root on a drive only
+  the worker has (the GPU training server's `G:` work disk) failed before anything was sent. Those
+  paths are now joined as strings with an explicit separator (a bare `G:` root gives `G:\runner`,
+  not the drive-relative `G:runner`); paths on the deploying PC are unchanged.
+- A dry run before the first install to a new queue path always failed: the deploy skipped creating
+  the queue's dirs on `-DryRun`, and the handover's dry run then found no `pending` to read. A dry
+  run now creates the empty queue dirs too (no job moves, no task changes), and only after every
+  check has passed: the `-KillMatch` requirement for a legacy task moved ahead of the creation.
+- The script's header now says what a dry run does change: it creates the empty queue dirs, leaves
+  a staging dir, and registers and runs the one-shot handover task in its dry-run form.
+- Test: `tests/powershell/deploy_gatequeue.ps1`, run by `tests/test_worker_handover.py`, runs the
+  deploy with the remoting and task cmdlets replaced. Three cases: a bare root on a drive letter the
+  test PC lacks (checks the plan it would send: runner and staging dirs, installed files, busy and
+  hold dirs; the previous script fails with "Cannot find drive"), a local root where the queue check
+  runs for real (fails on the previous script because the dry run left no queue dirs), and a legacy
+  task without `-KillMatch` (refused before any queue dir exists).
 
 ## 2026-12-06 — Ball-in-frame design written; none of its experiments has run
 

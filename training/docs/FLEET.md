@@ -37,9 +37,10 @@ machines on first contact — this doc describes roles and patterns, not live st
 - **One runner on every GPU worker (2026-12-07):** the laptop, the server and the gaming PC all run
   `sc_worker/queue_runner.ps1`, set up by a box-local `<root>\runner\worker.json` (queue and log dirs,
   memory floor, and optionally a run window and the game guard; never in this repository) and
-  deployed only with `deploy_worker.ps1 -Mode GateQueue -Machine <host> -Root <root>`. One job format
-  everywhere: `{"desc","cmd"}` plus optional `code_sha` (refused unless `<root>\code\<sha8>\REVISION`
-  holds it), `resumable`, `est_min`, `not_before`. A windowed queue requires a positive `est_min`.
+  deployed only with `deploy_worker.ps1 -Mode GateQueue -Machine <host> -Root <root>`. The root may be
+  on a drive only the worker has (the server's `G:`): the deploy builds worker paths as strings and
+  never resolves them on the PC it runs from. One job format everywhere: `{"desc","cmd"}` plus
+  optional `code_sha` (refused unless `<root>\code\<sha8>\REVISION` holds it), `resumable`, `est_min`, `not_before`. A windowed queue requires a positive `est_min`.
   Windows start and close on the same day. Jobs run one at a time in ordinal name order; the log
   streams to `<logs>\<job>.log`; exit 0 = done, anything else = failed (never retried by the runner).
   On the gaming PC the guard (`game_detect.ps1`, the former standalone guard's detection) stops the job's
@@ -48,11 +49,14 @@ machines on first contact — this doc describes roles and patterns, not live st
   (`deploy_worker.ps1 -WhenIdle`). The handover holds pending jobs, verifies the old process tree has
   stopped, and starts the new runner paused. It releases jobs after the new process and heartbeat are
   confirmed. Failed startup restores the old task actions, files, and pending jobs. Dry runs check
-  staging and queue access without moving a job. Staged backups and `handover.log` remain available
+  staging and queue access without moving a job (they create the queues' empty dirs once every check
+  has passed, so a first install can be dry-run). Staged backups and `handover.log` remain available
   for recovery. Task registration uses Password logon under the worker account so the runner and
   handover can run without a console login. Before moving a queue, redirect its producers and drain
-  legacy script jobs. The new runner accepts JSON jobs only. The `cmd` must keep job work in its
-  foreground process tree.
+  legacy script jobs. The new runner accepts JSON jobs only. A legacy dispatcher that runs its script
+  from `pending` is handed over with `-BusyDir`/`-HoldDir` naming that `pending` and a `-BusyMatch`
+  that matches the running script's process, so the running script counts as busy and is never
+  moved. The `cmd` must keep job work in its foreground process tree.
   The overflow worker's environment mirrors the primary worker's venv and code archive, so
   `sc_worker/b008c_4070.ps1 -Root <root> -NoPowerMode` runs the same `propose` command. Set `-Share`
   explicitly or set `job_defaults.b008c_share` in the box-local `worker.json` for the publish target.
