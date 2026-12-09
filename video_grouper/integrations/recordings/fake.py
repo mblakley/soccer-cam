@@ -51,9 +51,10 @@ class FakeRecordingSink(IRecordingSink):
         recorded_at: datetime,
         full_field_video_url: str | None = None,
         playback_spans: UploadSpans | None = None,
-    ) -> None:
+    ) -> bool:
         self.published_videos.append((group_dir, video_url, recorded_at))
         self.full_field_videos.append(full_field_video_url)
+        return True
 
     async def team_game(self, group_dir: str) -> bool:
         return group_dir in self.team_games

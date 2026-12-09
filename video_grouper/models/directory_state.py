@@ -767,17 +767,21 @@ class DirectoryState:
         video_id: str,
         playback_spans: list[CameraSpan] | None = None,
         *,
-        on_write: Callable[[dict], None] | None = None,
+        on_write: Callable[[dict], bool] | None = None,
     ) -> None:
         """Remember that *kind* is already on YouTube as *video_id*.
 
         In the same write, a group with no availability record is marked
         "unchecked": YouTube hasn't been asked whether this upload plays, so a
         restart before that check must not restore the group as published.
-        *on_write* records anything else that must land in that same write.
+        *on_write* records anything else that must land in that same write; it
+        runs first, and when it returns False the upload is not recorded (it
+        was made for an attempt that has since been replaced).
         """
 
         def assign(state_data: dict) -> None:
+            if on_write is not None and not on_write(state_data):
+                return
             for field, updates in (
                 ("uploaded_videos", {kind: video_id}),
                 (
@@ -797,8 +801,6 @@ class DirectoryState:
                     **UNCHECKED_AVAILABILITY,
                     "videos": {},
                 }
-            if on_write is not None:
-                on_write(state_data)
 
         self._update_state("uploaded_videos", assign, strict=True)
 

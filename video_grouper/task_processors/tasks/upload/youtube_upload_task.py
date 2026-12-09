@@ -219,7 +219,10 @@ class YoutubeUploadTask(BaseUploadTask):
     # report both videos of the recording.
     raw_youtube_video_id: str | None = field(default=None, compare=False, hash=False)
     playback_spans: UploadSpans = field(default_factory=dict, compare=False, hash=False)
-    _upload_receipts: dict[str, tuple[str, list[CameraSpan]]] = field(
+    # Receipts whose local write failed, kept until it succeeds: kind ->
+    # (video id, spans, the publication attempt the upload was made for, as it
+    # was when the upload started).
+    _upload_receipts: dict[str, tuple[str, list[CameraSpan], dict | None]] = field(
         default_factory=dict, init=False, repr=False, compare=False, hash=False
     )
     # After execute(): what YouTube says about the uploaded videos. One of
@@ -252,6 +255,20 @@ class YoutubeUploadTask(BaseUploadTask):
     # Reasons for videos YouTube rejected during this run's upload, by id: the
     # rejection is already confirmed even if a later status lookup fails.
     _rejected: dict = field(default_factory=dict, compare=False, hash=False, repr=False)
+
+    def begin_pass(self) -> None:
+        """Forget what an earlier pass of this task found. A task the queue
+        retries is the same object: nothing it set last time (a video id, a
+        YouTube answer) may stand in for this pass's own result."""
+        self.youtube_video_id = self.raw_youtube_video_id = None
+        self.playback_spans = {}
+        self.youtube_outcome = None
+        self.youtube_reason = ""
+        self.youtube_ready_ids = {}
+        self.youtube_newly_blocked = False
+        self.full_field_only = False
+        self.failure_reason = ""
+        self.publication = None
 
     def get_platform(self) -> str:
         """Return the platform identifier."""
@@ -336,10 +353,13 @@ class YoutubeUploadTask(BaseUploadTask):
     def _save_upload_receipts(self, state: DirectoryState) -> None:
         # A local write may fail after the provider returned an ID. Keep its
         # receipt on the queued task until the write succeeds.
-        for kind, (video_id, spans) in list(self._upload_receipts.items()):
+        for kind, (video_id, spans, publication) in list(self._upload_receipts.items()):
             try:
                 state.record_uploaded_video(
-                    kind, video_id, spans, on_write=self._binder(kind, video_id)
+                    kind,
+                    video_id,
+                    spans,
+                    on_write=self._binder(kind, video_id, publication),
                 )
             except Exception as e:
                 raise PublicationSaveError(
@@ -548,7 +568,7 @@ class YoutubeUploadTask(BaseUploadTask):
                     privacy_status=privacy_status,
                     playlist_id=playlist_id,
                     on_video_id=self._receipt_saver(
-                        _state, "processed", spans, self._binder
+                        _state, "processed", spans, self.publication
                     ),
                 )
 
@@ -560,7 +580,11 @@ class YoutubeUploadTask(BaseUploadTask):
                 else:
                     # Expose for UploadProcessor → TTT step artifact reporting
                     self.youtube_video_id = video_id
-                    self._upload_receipts["processed"] = (video_id, spans)
+                    self._upload_receipts["processed"] = (
+                        video_id,
+                        spans,
+                        self.publication,
+                    )
                     self._save_upload_receipts(_state)
 
             # Upload raw (trimmed full-field) video
@@ -600,7 +624,7 @@ class YoutubeUploadTask(BaseUploadTask):
                     success = False
                 else:
                     self.raw_youtube_video_id = video_id
-                    self._upload_receipts["raw"] = (video_id, spans)
+                    self._upload_receipts["raw"] = (video_id, spans, None)
                     self._save_upload_receipts(_state)
 
             if success:
@@ -651,8 +675,9 @@ class YoutubeUploadTask(BaseUploadTask):
             logger.error(f"Error during YouTube upload for {self.group_dir}: {e}")
             return False
 
-    @staticmethod
-    def _receipt_saver(state: DirectoryState, kind: str, spans, binder=None):
+    def _receipt_saver(
+        self, state: DirectoryState, kind: str, spans, publication: dict | None = None
+    ):
         """Save the upload's id the moment YouTube returns it, before the
         processing check and playlist insert, so a stop in between finds the
         upload instead of making a duplicate (the uploader logs a failure here;
@@ -663,19 +688,21 @@ class YoutubeUploadTask(BaseUploadTask):
                 kind,
                 video_id,
                 spans,
-                on_write=binder(kind, video_id) if binder else None,
+                on_write=self._binder(kind, video_id, publication),
             )
 
         return save
 
-    def _binder(self, kind: str, video_id: str):
+    @staticmethod
+    def _binder(kind: str, video_id: str, publication: dict | None):
         """What else the receipt's write records: the requested render's
-        attempt owns its processed upload."""
-        if kind != "processed" or not self.publication:
+        attempt the upload was made for (*publication*, captured when the
+        upload started) owns its processed upload; a replaced attempt's upload
+        is not recorded at all."""
+        if kind != "processed" or not publication:
             return None
         from video_grouper.pipeline.stabilization_publication import bind_upload
 
-        publication = self.publication
         return lambda state_data: bind_upload(state_data, publication, video_id)
 
     async def _upload(self, uploader, path: str, *args, **kwargs) -> str | None:

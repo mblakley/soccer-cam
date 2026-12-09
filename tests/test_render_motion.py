@@ -6,8 +6,6 @@ frame's presentation timestamp; the renderer refuses a track that does not
 match, and keeps the previous output when it does. Synthetic clips only.
 """
 
-from __future__ import annotations
-
 import json
 from fractions import Fraction
 from hashlib import sha256

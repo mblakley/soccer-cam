@@ -78,7 +78,10 @@ async def test_stabilization_upload_publishes_only_the_new_playable_render(
 
     async def provider(upload):
         state = DirectoryState(str(group))
-        state.record_uploaded_video("processed", "candidate-1")
+        # Saved as the real upload saves it: bound to the attempt it was for.
+        upload._receipt_saver(state, "processed", None, upload.publication)(
+            "candidate-1"
+        )
         upload.youtube_video_id = "candidate-1"
         upload.raw_youtube_video_id = "raw-1"
         upload.youtube_outcome = "ready" if playable else "blocked"
@@ -437,10 +440,13 @@ class TestUploadReportsThroughTheRecordingSink:
         group_path = Path(temp_storage) / (group or "group")
         group_path.mkdir()
         task = create_mock_youtube_upload_task(group or _abs_group(temp_storage))
-        if video_id:
+
+        async def execute(*args, **kwargs):
+            # What a real upload sets on the task during the pass.
             task.youtube_video_id = video_id
-        if raw_video_id:
             task.raw_youtube_video_id = raw_video_id
+            return succeeded
+
         with (
             patch(
                 "video_grouper.utils.youtube_upload.ensure_valid_token",
@@ -452,7 +458,7 @@ class TestUploadReportsThroughTheRecordingSink:
                 return_value=__import__("datetime").datetime(2026, 6, 1, 10, 0),
             ),
         ):
-            run.return_value = succeeded
+            run.side_effect = execute
             await processor.process_item(task)
         return processor.recordings
 

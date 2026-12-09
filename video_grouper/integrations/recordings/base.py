@@ -57,12 +57,14 @@ class IRecordingSink(Provider, ABC):
         recorded_at: datetime,
         full_field_video_url: str | None = None,
         playback_spans: UploadSpans | None = None,
-    ) -> None:
+    ) -> bool:
         """The game's videos are online: ``video_url`` is the processed (ball-
         following) video and ``full_field_video_url`` the trimmed full-field
         video. Either may be None (a recording that wasn't processed has only
         the full-field video), never both. Raises PublicationSaveError if a
-        required checkpoint could not be saved locally."""
+        required checkpoint could not be saved locally. True when the
+        publication was sent, or saved to be delivered; False when nothing was
+        sent (e.g. not signed in, or a recording that can't be attached)."""
 
     async def retry_publications(self) -> None:
         """Deliver any saved publication reports that are still pending."""

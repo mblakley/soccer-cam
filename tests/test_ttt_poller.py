@@ -19,7 +19,10 @@ from video_grouper.integrations.work import (
     WorkItem,
 )
 from video_grouper.integrations.work.fake import FakeWorkSource
+from video_grouper.models import DirectoryState
 from video_grouper.pipeline.stabilization_publication import (
+    bind_upload,
+    note_page_published,
     prepare_publication,
     read_publication,
     record_outcome,
@@ -412,19 +415,37 @@ async def test_stabilization_completes_only_after_the_recording_shows_the_new_vi
     )
     state["uploaded_videos"]["processed"] = "new-video"
     state_path.write_text(json.dumps(state), encoding="utf-8")
+    # A receipt this attempt did not bind when it was saved is not its upload.
     assert not record_outcome(
         group, publication, status="published", video_id="new-video"
+    )
+    assert not record_upload(group, publication, "new-video")
+    DirectoryState(str(group)).record_uploaded_video(
+        "processed",
+        "new-video",
+        on_write=lambda data: bind_upload(data, publication, "new-video"),
     )
     assert record_upload(group, publication, "new-video")
     publication = read_publication(group)
     assert publication is not None
     assert record_outcome(group, publication, status="published", video_id="new-video")
-    # Complete on the computer at once; the request waits for TTT.
-    assert json.loads(state_path.read_bytes())["status"] == "complete"
+    # The group completes only once the game's publication is saved (the
+    # upload processor does that); the request waits for that and for TTT.
+    assert json.loads(state_path.read_bytes())["status"] == "pipeline_complete"
+    assert await check("new-video") == []
+    assert note_page_published(group, "new-video")
+    # Saved for delivery but not delivered yet: still waiting.
+    outbox = tmp_path / "ttt" / "recording-publications.json"
+    outbox.parent.mkdir()
+    outbox.write_text(
+        json.dumps({"k": {"request": {"recording_group_dir": group.name}}}),
+        encoding="utf-8",
+    )
+    assert await check("new-video") == []
+    outbox.write_text("{}", encoding="utf-8")
     assert await check("previous-video") == []
     (call,) = await check("new-video")
     assert call.args == ({"outcome": "uploaded"},)
-    assert json.loads(state_path.read_bytes())["status"] == "complete"
 
 
 @pytest.mark.asyncio

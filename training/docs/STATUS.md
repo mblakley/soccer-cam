@@ -7,10 +7,15 @@
 Branch `feat/request-bound-stabilization-publication`. See DECISIONS 2026-12-09.
 - A requested strength on Homegrown runs `motion_analysis` and a stabilized render, bound to the
   exact source bytes and frame clock. Its upload replaces the recording's video only once it
-  plays and TTT shows the new id; a blocked upload keeps the previous video.
+  plays, the game's publication is delivered and TTT shows the new id (waited on for at most
+  24 hours); a blocked upload keeps the previous video and is asked about again every 6 hours.
 - Restart from Upload after a blocked upload now uploads the same render again as a new attempt
   and settles the restart from that attempt only. Before, the restart set the group to
   `pipeline_complete`, the upload step returned without retrying, and the restart never settled.
+- After an independent review: an upload receipt kept on a retried task is bound to the attempt
+  it was made for (it was published as a newer request's video); the group completes only after
+  the game's publication is saved; the attempt is judged on the stabilized video alone; raw
+  detections are reused only from the same model version.
 - Covered by tests: a lost upload-step report, an identical re-render, a late upload from an
   earlier request, a stop right after the upload, a run queued during the upload, a render made
   with uploads off, and a refused request (which no longer holds back the full-field video or

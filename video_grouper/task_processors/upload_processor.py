@@ -11,13 +11,14 @@ from video_grouper.models import DirectoryState
 from video_grouper.pipeline.reprocess import read_reprocess_request
 from video_grouper.pipeline.stabilization_publication import (
     RENDERED,
-    SETTLED,
     drop_untrusted_upload,
+    note_page_published,
     read_publication,
     record_outcome,
     record_upload,
     render_identity,
     render_stat,
+    reopen_for_recheck,
     start_local_upload,
 )
 from video_grouper.utils.config import Config
@@ -66,6 +67,8 @@ class UploadProcessor(QueueProcessor):
         self.archive_processor = archive_processor
         # Where upload progress is reported; the app wires the real sink.
         self.recordings: IRecordingSink = NullRecordingSink()
+        # Holds already logged at info level (repeats are logged at debug).
+        self._holds_logged: set[tuple] = set()
 
     @property
     def queue_type(self) -> QueueType:
@@ -89,13 +92,16 @@ class UploadProcessor(QueueProcessor):
             # reports below need the group's real folder, not one under the
             # working directory (only the Windows service runs from storage).
             group_dir = str(_group_path(item.get_item_path(), self.storage_path))
-            publication = None
+            publication: dict | None = None
             if isinstance(item, YoutubeUploadTask):
+                # A retried task is the same object: start from nothing.
+                item.begin_pass()
                 gate = await self._requested_publication(item, Path(group_dir))
                 if gate is _HOLD:
                     return
-                publication = gate
-                # Its receipt is bound to this attempt in the write that saves it.
+                publication = gate if isinstance(gate, dict) else None
+                # Its receipts are bound to this attempt in the write that
+                # saves them (as the attempt is now, not when they are saved).
                 item.publication = publication
 
             if _youtube_recheck_not_due(item, group_dir):
@@ -144,8 +150,9 @@ class UploadProcessor(QueueProcessor):
             success = restored or await self._upload_to_youtube(item)
             uploaded_id = getattr(item, "youtube_video_id", None)
             if publication and uploaded_id:
-                # Bind the receipt to this attempt; an attempt that was replaced
-                # meanwhile has its receipt removed and reports nothing.
+                # Only this attempt's own upload (bound to it when its receipt
+                # was saved) counts; anything else has its receipt removed and
+                # reports nothing.
                 if not await asyncio.to_thread(
                     record_upload, Path(group_dir), publication, uploaded_id
                 ):
@@ -171,65 +178,23 @@ class UploadProcessor(QueueProcessor):
                 # trimmed full-field one. A recording that wasn't processed
                 # has only the full-field video, which is still reported.
                 yt_video_id = getattr(item, "youtube_video_id", None)
-                outcome = None
-                if publication:
-                    outcome = await asyncio.to_thread(
-                        record_outcome,
-                        Path(group_dir),
-                        publication,
-                        status="published",
-                        video_id=yt_video_id,
+                if publication and not await asyncio.to_thread(
+                    record_outcome,
+                    Path(group_dir),
+                    publication,
+                    status="published",
+                    video_id=yt_video_id,
+                ):
+                    # Never point the recording at the previous video or at
+                    # an upload another attempt owns.
+                    logger.warning(
+                        "UPLOAD: no new playable upload for this stabilization request"
                     )
-                    if outcome is None:
-                        # Never point the recording at the previous video or at
-                        # an upload another attempt owns.
-                        logger.warning(
-                            "UPLOAD: no new playable upload for this "
-                            "stabilization request"
-                        )
-                        return
-                yt_url = f"https://youtu.be/{yt_video_id}" if yt_video_id else None
+                    return
                 raw_video_id = getattr(item, "raw_youtube_video_id", None)
-                raw_url = f"https://youtu.be/{raw_video_id}" if raw_video_id else None
-                # The step's video link: the processed video, else the
-                # full-field one.
-                link_id = yt_video_id or raw_video_id
-                link_url = yt_url or raw_url
-                await self.recordings.progress(
-                    group_dir,
-                    StepReport(
-                        step_id="upload",
-                        step_type="upload",
-                        label="YouTube Upload",
-                        status="complete",
-                        artifacts=(
-                            {"youtube_url": link_url, "youtube_video_id": link_id}
-                            if link_id
-                            else None
-                        ),
-                    ),
+                recorded_at = await self._publish(
+                    group_dir, yt_video_id, raw_video_id, item.playback_spans
                 )
-                recorded_at = (
-                    _first_recording_start(group_dir) if yt_url or raw_url else None
-                )
-                if recorded_at is not None:
-                    timeline = (
-                        {"playback_spans": item.playback_spans}
-                        if item.playback_spans
-                        else {}
-                    )
-                    await self.recordings.published(
-                        group_dir,
-                        yt_url,
-                        recorded_at,
-                        full_field_video_url=raw_url,
-                        **timeline,
-                    )
-                    await self._watch_published(
-                        group_dir,
-                        {"processed": yt_video_id, "raw": raw_video_id},
-                        recorded_at,
-                    )
 
                 if not publication and getattr(item, "full_field_only", False):
                     # Processing did not finish: the full-field video is
@@ -244,28 +209,19 @@ class UploadProcessor(QueueProcessor):
                         )
                     await self._after_full_field_only(item, group_dir)
                     return
-                if publication and outcome != SETTLED:
-                    # A retry or another run was queued during the upload; the
-                    # group is that run's now (not complete, not archived).
-                    logger.info(
-                        "UPLOAD: a new run of %s was queued during the upload; "
-                        "not completing it",
-                        item.get_item_path(),
-                    )
-                    return
                 # Keep the group eligible for recovery until publication has
-                # been sent or saved for retry outside the recording folder.
-                # (A requested render's publication completed the group above.)
-                if (
-                    not publication
-                    and isinstance(item, YoutubeUploadTask)
-                    and (yt_url or raw_url)
+                # been sent or saved for retry outside the recording folder
+                # (a requested render's new video too: until then a failed
+                # save leaves it for the state auditor to publish again).
+                if isinstance(item, YoutubeUploadTask) and (
+                    yt_video_id or raw_video_id
                 ):
                     if not await asyncio.to_thread(
                         _complete_unless_retried, group_dir, self.storage_path
                     ):
-                        # A retry started while this upload ran: leave the
-                        # group to it (the retry's own upload completes it).
+                        # A retry or another run started while this upload
+                        # ran: leave the group to it (not complete, not
+                        # archived; that run's own upload completes it).
                         logger.info(
                             "UPLOAD: a retry of %s started during the upload; "
                             "not completing it",
@@ -297,14 +253,7 @@ class UploadProcessor(QueueProcessor):
                         )
             elif getattr(item, "youtube_outcome", None) in ("waiting", "blocked"):
                 if publication:
-                    if item.youtube_outcome == "blocked" and await asyncio.to_thread(
-                        record_outcome,
-                        Path(group_dir),
-                        publication,
-                        status="blocked",
-                        error=item.youtube_reason,
-                    ):
-                        await self._report_kept_video(group_dir, publication)
+                    await self._requested_not_playable(item, group_dir, publication)
                     return
                 await self._report_not_playable(item, group_dir)
             elif getattr(item, "youtube_outcome", None) == "not_due":
@@ -351,32 +300,213 @@ class UploadProcessor(QueueProcessor):
             return None
         publication = read_publication(group_dir)
         if not publication or publication["request_id"] != active.request_id:
-            return _HOLD  # The new render has yet to reach the upload queue.
+            self._log_hold(
+                group_dir,
+                ("render", active.request_id),
+                "the render for request %s has not finished; its upload waits",
+                active.request_id,
+            )
+            return _HOLD
         if publication["status"] == "published":
             return None
         if publication["status"] == "local" and self.config.youtube.enabled:
             # Rendered while uploads were off; they are on now.
-            publication = await asyncio.to_thread(
+            started = await asyncio.to_thread(
                 start_local_upload, group_dir, publication
             )
-            if publication is None:
-                return _HOLD  # Changed meanwhile; the next pass sees it.
+            if started is None:
+                logger.info(
+                    "UPLOAD: %s: the requested render changed as its upload "
+                    "started; looking again at the next pass",
+                    group_dir.name,
+                )
+                return _HOLD
+            publication = started
+        if publication["status"] == "blocked":
+            reopened = await asyncio.to_thread(
+                reopen_for_recheck, group_dir, publication, time.time()
+            )
+            if reopened is None:
+                self._log_hold(
+                    group_dir,
+                    ("blocked", publication.get("attempt")),
+                    "the requested render's upload is blocked (%s); the recording "
+                    "keeps its previous video. YouTube is asked again every few "
+                    "hours; restart from Upload to upload it again",
+                    publication.get("error"),
+                )
+                return _HOLD
+            logger.info(
+                "UPLOAD: %s: asking YouTube again about blocked upload %s",
+                group_dir.name,
+                reopened.get("uploaded_id"),
+            )
+            publication = reopened
         if publication["status"] != RENDERED:
-            return _HOLD  # Settled (blocked), or uploads are off (local).
+            self._log_hold(
+                group_dir,
+                ("local", publication.get("attempt")),
+                "YouTube uploads are off; the requested render uploads once "
+                "they are on",
+            )
+            return _HOLD
         if await asyncio.to_thread(drop_untrusted_upload, group_dir, publication):
             return publication  # This attempt's own upload, being checked.
         _, processed = item._video_paths(str(group_dir))
         if not await asyncio.to_thread(_is_requested_render, processed, publication):
+            error = "The requested render is unavailable or has changed"
             if await asyncio.to_thread(
-                record_outcome,
-                group_dir,
-                publication,
-                status="blocked",
-                error="The requested render is unavailable or has changed",
+                record_outcome, group_dir, publication, status="blocked", error=error
             ):
-                await self._report_kept_video(str(group_dir), publication)
+                logger.error(
+                    "UPLOAD: %s: %s; the recording keeps its previous video",
+                    group_dir.name,
+                    error,
+                )
+                await self._report_kept_video(
+                    str(group_dir), {**publication, "error": error}
+                )
             return _HOLD
         return publication
+
+    def _log_hold(self, group_dir: Path, key: tuple, message: str, *args) -> None:
+        """Say why a requested render's upload waits: at info level the first
+        time (per group and reason), then at debug, since the state auditor
+        queues the upload again every minute."""
+        full = (str(group_dir), *key)
+        log = logger.debug if full in self._holds_logged else logger.info
+        self._holds_logged.add(full)
+        log("UPLOAD: %s: " + message, group_dir.name, *args)
+
+    async def _publish(
+        self,
+        group_dir: str,
+        tracked_id: str | None,
+        raw_id: str | None,
+        spans: dict,
+    ):
+        """Report the playable videos: the upload step (linked to the processed
+        video, else the full-field one) and the game's publication. Records
+        that the game's publication was sent or saved for delivery, and returns
+        when the recording began (None if neither video is given or the start
+        is unknown)."""
+        tracked_url = f"https://youtu.be/{tracked_id}" if tracked_id else None
+        raw_url = f"https://youtu.be/{raw_id}" if raw_id else None
+        link_id = tracked_id or raw_id
+        await self.recordings.progress(
+            group_dir,
+            StepReport(
+                step_id="upload",
+                step_type="upload",
+                label="YouTube Upload",
+                status="complete",
+                artifacts=(
+                    {"youtube_url": tracked_url or raw_url, "youtube_video_id": link_id}
+                    if link_id
+                    else None
+                ),
+            ),
+        )
+        recorded_at = _first_recording_start(group_dir) if link_id else None
+        if recorded_at is None:
+            return None
+        sent = await self.recordings.published(
+            group_dir,
+            tracked_url,
+            recorded_at,
+            full_field_video_url=raw_url,
+            **({"playback_spans": spans} if spans else {}),
+        )
+        if sent and tracked_id:
+            try:
+                await asyncio.to_thread(
+                    note_page_published, Path(group_dir), tracked_id
+                )
+            except (OSError, ValueError) as e:
+                raise PublicationSaveError(
+                    f"Could not record the publication of {group_dir}"
+                ) from e
+        await self._watch_published(
+            group_dir, {"processed": tracked_id, "raw": raw_id}, recorded_at
+        )
+        return recorded_at
+
+    async def _requested_not_playable(
+        self, item: YoutubeUploadTask, group_dir: str, publication: dict
+    ) -> None:
+        """The requested render's attempt uploaded, but YouTube does not play
+        all of it. It is judged on the stabilized video alone: if that plays and
+        only the full-field video is blocked, the stabilized video is published
+        (the full-field one is re-checked like any blocked game's). Otherwise
+        the attempt is blocked and the recording keeps its previous video."""
+        uploaded_id = item.youtube_video_id
+        reason = item.youtube_reason
+        if item.youtube_outcome != "blocked":
+            logger.info(
+                "UPLOAD: %s: the requested render's upload is not playable yet. %s",
+                item.get_item_path(),
+                reason,
+            )
+            return
+        if uploaded_id and item.youtube_ready_ids.get("processed") == uploaded_id:
+            if not await asyncio.to_thread(
+                record_outcome,
+                Path(group_dir),
+                publication,
+                status="published",
+                video_id=uploaded_id,
+            ):
+                logger.warning(
+                    "UPLOAD: no new playable upload for this stabilization request"
+                )
+                return
+            logger.warning(
+                "UPLOAD: %s: publishing the stabilized video; the full-field video "
+                "will not play. %s",
+                item.get_item_path(),
+                reason,
+            )
+            spans = item.playback_spans or {}
+            await self._publish(
+                group_dir,
+                uploaded_id,
+                None,
+                {"tracked": spans["tracked"]} if spans.get("tracked") else {},
+            )
+            if item.youtube_newly_blocked:
+                await self._send_blocked_notice(item, reason)
+            return
+        if not await asyncio.to_thread(
+            record_outcome,
+            Path(group_dir),
+            publication,
+            status="blocked",
+            error=reason,
+        ):
+            return
+        logger.error(
+            "UPLOAD: %s: the requested render will not play; the recording keeps "
+            "its previous video. %s",
+            item.get_item_path(),
+            reason,
+        )
+        await self._report_kept_video(group_dir, {**publication, "error": reason})
+        if not publication.get("rechecks"):
+            # Told once per attempt, not at every later re-check.
+            await self._send_blocked_notice(item, reason)
+
+    async def _send_blocked_notice(self, item: BaseUploadTask, reason: str) -> None:
+        if not self.ntfy_service:
+            return
+        try:
+            await self.ntfy_service.send_notification(
+                title="YouTube video blocked",
+                message=f"{item.get_item_path()}: {reason}",
+            )
+        except Exception as ntfy_err:  # noqa: BLE001
+            logger.warning(
+                "UPLOAD: could not send blocked-video notification: %s", ntfy_err
+            )
 
     async def _report_kept_video(self, group_dir: str, publication: dict) -> None:
         """A blocked requested render leaves the recording on its previous
@@ -507,7 +637,7 @@ class UploadProcessor(QueueProcessor):
                 for view, vid in (("tracked", tracked), ("full_field", full_field))
                 if vid and view in spans
             }
-            await self.recordings.published(
+            sent = await self.recordings.published(
                 group_dir,
                 f"https://youtu.be/{tracked}" if tracked else None,
                 recorded_at,
@@ -516,17 +646,18 @@ class UploadProcessor(QueueProcessor):
                 ),
                 **({"playback_spans": playable_spans} if playable_spans else {}),
             )
+            if sent and tracked:
+                try:
+                    await asyncio.to_thread(
+                        note_page_published, Path(group_dir), tracked
+                    )
+                except (OSError, ValueError) as e:
+                    raise PublicationSaveError(
+                        f"Could not record the publication of {group_dir}"
+                    ) from e
             await self._watch_published(group_dir, ready, recorded_at)
-        if item.youtube_newly_blocked and self.ntfy_service:
-            try:
-                await self.ntfy_service.send_notification(
-                    title="YouTube video blocked",
-                    message=f"{item.get_item_path()}: {reason}",
-                )
-            except Exception as ntfy_err:  # noqa: BLE001
-                logger.warning(
-                    "UPLOAD: could not send blocked-video notification: %s", ntfy_err
-                )
+        if item.youtube_newly_blocked:
+            await self._send_blocked_notice(item, reason)
 
     async def _watch_published(self, group_dir: str, videos: dict, recorded_at) -> None:
         """Keep checking the published videos for a late block (see

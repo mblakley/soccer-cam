@@ -2,6 +2,7 @@
 
 import asyncio
 import math
+from contextlib import ExitStack
 from hashlib import file_digest
 from pathlib import Path
 from typing import Literal, cast
@@ -79,12 +80,15 @@ def analyze_motion(
     if polygon is None or polygon.shape != (10, 2) or not np.isfinite(polygon).all():
         raise ValueError("motion analysis: a valid field outline is required")
 
-    with input_path.open("rb") as source:
-        digest = file_digest(source, "sha256").hexdigest()
     points: list[int] = []
     deltas: list[tuple[float, float, float, float]] = []
     sample_scale = 0.5 if cfg.stabilization_strength == "light" else 1.0
-    with av.open(str(input_path)) as media:
+    # Hashed and decoded through one open file: the corrections are measured
+    # on the very bytes the digest names, even if the path is replaced.
+    with input_path.open("rb") as source, ExitStack() as stack:
+        digest = file_digest(source, "sha256").hexdigest()
+        source.seek(0)
+        media = stack.enter_context(av.open(source, mode="r"))
         stream = media.streams.video[0]
         width, height = stream.width, stream.height
         time_base = stream.time_base

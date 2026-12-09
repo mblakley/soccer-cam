@@ -16,8 +16,6 @@ Everything runs on folders on disk with the real processors. YouTube and TTT
 are simulated; nothing calls Google or TTT.
 """
 
-from __future__ import annotations
-
 import json
 import os
 from datetime import datetime
@@ -39,6 +37,7 @@ from video_grouper.pipeline.reprocess import (
 )
 from video_grouper.pipeline.stabilization_publication import (
     KEY,
+    bind_upload,
     prepare_publication,
     read_publication,
     record_outcome,
@@ -890,10 +889,20 @@ def test_only_the_attempts_own_new_upload_can_publish(tmp_path):
     assert not record_outcome(
         tmp_path, publication, status="published", video_id=_PREVIOUS
     )
+    # Bound to the attempt in the write that saves the receipt.
+    DirectoryState(str(tmp_path)).record_uploaded_video(
+        "processed",
+        "yt-new",
+        on_write=lambda data: bind_upload(data, publication, "yt-new"),
+    )
     assert record_upload(tmp_path, publication, "yt-new")
-    assert record_outcome(tmp_path, publication, status="published", video_id="yt-new")
+    assert record_outcome(
+        tmp_path, publication, status="published", video_id="yt-new", now=100.0
+    )
     after = json.loads((tmp_path / "state.json").read_text(encoding="utf-8"))
-    assert after["status"] == "complete"
+    assert after[KEY]["published_at"] == 100.0
+    # Completing the group waits for the game's publication to be saved.
+    assert after["status"] == "upload_blocked"
 
 
 def test_the_first_attempt_is_keyed_by_the_request(tmp_path):
@@ -957,3 +966,285 @@ def test_a_failed_run_is_not_reopened_for_upload(tmp_path):
     after = json.loads((tmp_path / "state.json").read_text())
     assert after["status"] == "pipeline_failed"
     assert after[KEY]["status"] == "blocked"
+
+
+# ---------------------------------------------------------------------------
+# Review findings: stale receipts on a retried task, settling only once the
+# game page moved, a bounded wait for TTT, replays, the full-field video
+# ---------------------------------------------------------------------------
+
+
+def _fail_processed_receipt_writes():
+    """Saving the stabilized video's receipt fails (a state.json write error)."""
+    real = DirectoryState.record_uploaded_video
+
+    def record(self, kind, *args, **kwargs):
+        if kind == "processed":
+            raise OSError("state.json could not be written")
+        return real(self, kind, *args, **kwargs)
+
+    return patch.object(DirectoryState, "record_uploaded_video", record)
+
+
+@pytest.mark.asyncio
+async def test_a_receipt_kept_on_a_retried_task_is_not_published_for_a_newer_request(
+    tmp_path,
+):
+    """Attempt A's receipt could not be saved, so it stays on the queued task.
+    A newer request renders before the retry: the retry must not publish A's
+    video as the newer request's; the newer render is uploaded instead."""
+    from video_grouper.integrations.recordings.base import PublicationSaveError
+
+    group, rendered = await _published_recording(tmp_path)
+    h = _Harness(tmp_path, group, rendered)
+    await h.render_completes()
+    (task,) = h.queued
+    with _fail_processed_receipt_writes(), pytest.raises(PublicationSaveError):
+        await h.drain_uploads()
+    assert task._upload_receipts["processed"][0] == "yt-tracked-1"
+
+    # Request 2 renders new bytes and takes over the publication.
+    (group / "reprocess_request.json").write_text(
+        json.dumps({"request_id": "stabilize-2", "stabilization_strength": "light"}),
+        encoding="utf-8",
+    )
+    rendered.write_bytes(b"newer render")
+    await h.pipeline._handle_successful_completion(
+        PipelineTask(group, str(rendered), str(rendered)), "stabilize-2"
+    )
+    # The queue retries the same task object (the new request's is a duplicate).
+    h.queued[:] = [task]
+    await h.drain_uploads()
+
+    assert h.youtube.uploads == ["g.mp4", "g.mp4"]
+    publication = read_publication(group)
+    assert (publication["request_id"], publication["status"]) == (
+        "stabilize-2",
+        "published",
+    )
+    assert publication["video_id"] == "yt-tracked-2"
+    assert h.state()["uploaded_videos"]["processed"] == "yt-tracked-2"
+    assert all(
+        "yt-tracked-1" not in (url or "") for _, url, _ in h.sink.published_videos
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_retried_task_starts_each_pass_without_the_last_passes_results(
+    tmp_path,
+):
+    group, rendered = await _published_recording(tmp_path)
+    h = _Harness(tmp_path, group, rendered)
+    task = YoutubeUploadTask(group_dir=_GROUP)
+    task.youtube_video_id = "yt-from-an-earlier-pass"
+    task.raw_youtube_video_id = "yt-raw-from-an-earlier-pass"
+    task.youtube_outcome = "blocked"
+    # The requested render has not finished: this pass waits.
+    h.queued.append(task)
+    await h.drain_uploads()
+    assert (task.youtube_video_id, task.raw_youtube_video_id) == (None, None)
+    assert task.youtube_outcome is None
+    assert h.sink.published_videos == [] and h.youtube.uploads == []
+
+
+@pytest.mark.asyncio
+async def test_the_request_settles_only_once_the_game_publication_is_saved(tmp_path):
+    """Saving the game's publication fails after the new video went live: the
+    group stays open for recovery, and the request does not report "uploaded"
+    even when TTT's recording shows the new video. Recovery publishes it."""
+    from video_grouper.integrations.recordings.base import PublicationSaveError
+
+    group, rendered = await _published_recording(tmp_path)
+    h = _Harness(tmp_path, group, rendered)
+    await h.render_completes()
+    real_published = h.sink.published
+
+    async def save_fails(*args, **kwargs):
+        raise PublicationSaveError("the publication could not be saved")
+
+    h.sink.published = save_fails  # type: ignore[method-assign]
+    with pytest.raises(PublicationSaveError):
+        await h.drain_uploads()
+    publication = read_publication(group)
+    assert (publication["status"], publication["video_id"]) == (
+        "published",
+        "yt-tracked-1",
+    )
+    assert not publication.get("page_published")
+    assert h.state()["status"] == "pipeline_complete"  # recovery queues it again
+
+    h.ttt_video = "yt-tracked-1"  # e.g. the upload step's report got through
+    work = await h.poll(_stabilization_in_flight())
+    assert work.called("complete") == [] and work.called("fail") == []
+
+    # The state auditor queues the upload again; it publishes the game page.
+    h.sink.published = real_published  # type: ignore[method-assign]
+    h.requeue_upload()
+    await h.drain_uploads()
+    assert h.youtube.uploads == ["g.mp4"]
+    assert h.sink.published_videos[-1][1] == "https://youtu.be/yt-tracked-1"
+    assert h.state()["status"] == "complete"
+    assert read_publication(group)["page_published"] is True
+    (call,) = (await h.poll(_stabilization_in_flight())).called("complete")
+    assert call.args == ({"outcome": "uploaded"},)
+
+
+@pytest.mark.asyncio
+async def test_waiting_for_ttt_to_show_the_new_video_is_bounded(tmp_path):
+    """TTT's recording never shows the new video: the upload step is reported
+    again a few times at most, then the request fails with the reason."""
+    group, rendered = await _published_recording(tmp_path)
+    h = _Harness(tmp_path, group, rendered)
+    await h.render_completes()
+    await h.drain_uploads()
+    assert read_publication(group)["page_published"] is True
+    for _ in range(5):
+        work = await h.poll(_stabilization_in_flight())
+        assert work.called("complete") == [] and work.called("fail") == []
+    assert h.ttt.update_recording_step.call_count == TTTPoller.ACK_MAX_RESENDS
+
+    state = h.state()
+    state[KEY]["published_at"] -= TTTPoller.ACK_TIMEOUT_SECONDS
+    (group / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    work = await h.poll(_stabilization_in_flight())
+    (call,) = work.called("fail")
+    assert "did not show the new video yt-tracked-1" in call.args[0]
+    assert work.called("complete") == []
+    assert h.ttt.update_recording_step.call_count == TTTPoller.ACK_MAX_RESENDS
+
+
+@pytest.mark.asyncio
+async def test_a_restart_replayed_after_its_attempt_finished_does_not_upload_again(
+    tmp_path,
+):
+    h = await _blocked_candidate(tmp_path)
+    await h.restart("restart-1")
+    h.youtube.blocked.add("yt-tracked-2")
+    h.requeue_upload()
+    await h.drain_uploads()
+    assert read_publication(h.group)["status"] == "blocked"
+
+    # A stop before the restart's receipt was saved applies it again.
+    info = apply_restart(
+        h.group,
+        "upload",
+        None,
+        storage_path=h.storage,
+        requested_by="t",
+        request_id="restart-1",
+    )
+    assert info == {"publication_attempt": "restart-1"}
+    assert read_publication(h.group)["status"] == "blocked"
+    assert h.state()["status"] == "upload_blocked"
+    h.requeue_upload()
+    await h.drain_uploads()
+    assert h.youtube.uploads == ["g.mp4", "g.mp4"]
+
+
+@pytest.mark.asyncio
+async def test_a_blocked_full_field_video_does_not_block_the_stabilized_one(tmp_path):
+    """Only the full-field video is claimed: the stabilized video plays, so it
+    is published, and the full-field video is re-checked like any blocked
+    game's instead of the stabilized render being uploaded again."""
+    group, rendered = await _published_recording(tmp_path)
+    h = _Harness(tmp_path, group, rendered)
+    await h.render_completes()
+    h.youtube.blocked.add(_RAW)
+    await h.drain_uploads()
+    assert h.youtube.uploads == ["g.mp4"]
+    publication = read_publication(group)
+    assert (publication["status"], publication["video_id"]) == (
+        "published",
+        "yt-tracked-1",
+    )
+    assert h.sink.published_videos[-1][1] == "https://youtu.be/yt-tracked-1"
+    assert h.sink.full_field_videos[-1] is None
+    assert h.state()["status"] == "upload_blocked"
+    h.ttt_video = "yt-tracked-1"
+    (call,) = (await h.poll(_stabilization_in_flight())).called("complete")
+    assert call.args == ({"outcome": "uploaded"},)
+
+    # Further passes upload nothing again.
+    h.requeue_upload()
+    await h.drain_uploads()
+    assert h.youtube.uploads == ["g.mp4"]
+
+
+def _make_recheck_due(h: _Harness) -> None:
+    state = h.state()
+    state[KEY]["recheck_at"] = 0
+    (h.group / "state.json").write_text(json.dumps(state), encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_a_blocked_stabilized_upload_is_asked_about_again_and_published(
+    tmp_path,
+):
+    """Like a blocked game, the blocked stabilized upload is re-checked every
+    few hours; once its claim is released it is published without a restart
+    and without uploading again."""
+    h = await _blocked_candidate(tmp_path)
+    h.youtube.blocked.clear()
+    # Not due yet: nothing is asked or uploaded.
+    h.requeue_upload()
+    await h.drain_uploads()
+    assert read_publication(h.group)["status"] == "blocked"
+
+    _make_recheck_due(h)
+    h.requeue_upload()
+    await h.drain_uploads()
+    assert h.youtube.uploads == ["g.mp4"]
+    publication = read_publication(h.group)
+    assert (publication["status"], publication["video_id"]) == (
+        "published",
+        "yt-tracked-1",
+    )
+    assert h.state()["status"] == "complete"
+    assert h.state()["uploaded_videos"]["processed"] == "yt-tracked-1"
+    assert h.sink.published_videos[-1][1] == "https://youtu.be/yt-tracked-1"
+
+
+@pytest.mark.asyncio
+async def test_the_camera_manager_is_told_once_when_a_stabilized_upload_is_blocked(
+    tmp_path,
+):
+    group, rendered = await _published_recording(tmp_path)
+    h = _Harness(tmp_path, group, rendered)
+    h.upload.ntfy_service = MagicMock(send_notification=AsyncMock(return_value=True))
+    await h.render_completes()
+    h.youtube.blocked.add("yt-tracked-1")
+    await h.drain_uploads()
+    (call,) = h.upload.ntfy_service.send_notification.await_args_list
+    assert call.kwargs["title"] == "YouTube video blocked"
+    assert "Rejected by the test provider" in call.kwargs["message"]
+
+    # Still blocked at the re-check: not told again.
+    _make_recheck_due(h)
+    h.requeue_upload()
+    await h.drain_uploads()
+    publication = read_publication(group)
+    assert publication["status"] == "blocked"
+    assert publication["recheck_at"] > 0
+    assert h.state()["uploaded_videos"]["processed"] == _PREVIOUS
+    assert h.upload.ntfy_service.send_notification.await_count == 1
+    assert h.youtube.uploads == ["g.mp4"]
+
+
+def test_a_render_that_changes_while_it_is_hashed_is_refused(tmp_path):
+    from video_grouper.pipeline import stabilization_publication
+
+    render = tmp_path / "g.mp4"
+    render.write_bytes(b"render")
+    real_digest = stabilization_publication.file_digest
+
+    def digest_while_rewritten(media, name):
+        result = real_digest(media, name)
+        with render.open("ab") as more:
+            more.write(b" and more")
+        return result
+
+    with (
+        patch.object(stabilization_publication, "file_digest", digest_while_rewritten),
+        pytest.raises(OSError, match="changed while it was hashed"),
+    ):
+        stabilization_publication.render_identity_and_stat(render)

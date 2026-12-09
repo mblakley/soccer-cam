@@ -561,7 +561,11 @@ def _restart_requested_upload(group_dir: Path, request_id: str | None) -> str | 
     recording has no open request-bound publication (the ordinary restart
     applies). See :func:`stabilization_publication.restart_upload`.
     """
-    from video_grouper.pipeline.stabilization_publication import restart_upload
+    from video_grouper.pipeline.stabilization_publication import (
+        KEY,
+        RENDERED,
+        restart_upload,
+    )
     from video_grouper.utils.atomic_json import update_json
 
     active = read_reprocess_request(group_dir)
@@ -573,7 +577,8 @@ def _restart_requested_upload(group_dir: Path, request_id: str | None) -> str | 
     def mutate(state: dict) -> None:
         nonlocal attempt
         attempt = restart_upload(state, active_id, request_id)
-        if attempt is not None:
+        # A replayed restart whose attempt already finished keeps its status.
+        if attempt is not None and state[KEY].get("status") == RENDERED:
             state["status"] = "pipeline_complete"
             state.pop("error_message", None)
 

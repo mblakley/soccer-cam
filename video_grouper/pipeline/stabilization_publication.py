@@ -8,11 +8,16 @@ only when this attempt recorded it. Until a new upload plays, the recording
 keeps its previously published video; a blocked attempt restores it.
 """
 
+import logging
+import os
+import time
 from hashlib import file_digest
 from pathlib import Path
 from uuid import uuid4
 
 from video_grouper.utils.atomic_json import read_json, update_json
+
+logger = logging.getLogger(__name__)
 
 KEY = "stabilization_publication"
 
@@ -28,11 +33,23 @@ def render_stat(path: Path) -> list[int]:
 
 def render_identity(path: Path) -> dict[str, str]:
     """Identify the completed output before it becomes eligible for upload."""
+    return render_identity_and_stat(path)[0]
+
+
+def render_identity_and_stat(path: Path) -> tuple[dict[str, str], list[int]]:
+    """The render's identity and its size and time, from one open file.
+
+    Raises OSError if the file changed while it was hashed, so a render being
+    rewritten is never recorded under the hash of other bytes.
+    """
     with path.open("rb") as media:
-        return {
-            "output_path": str(path.resolve()),
-            "output_sha256": file_digest(media, "sha256").hexdigest(),
-        }
+        before = os.fstat(media.fileno())
+        digest = file_digest(media, "sha256").hexdigest()
+        after = os.fstat(media.fileno())
+    stat = [before.st_size, before.st_mtime_ns]
+    if stat != [after.st_size, after.st_mtime_ns]:
+        raise OSError(f"{path} changed while it was hashed")
+    return {"output_path": str(path.resolve()), "output_sha256": digest}, stat
 
 
 def prepare_publication(
@@ -97,6 +114,10 @@ def restart_upload(
     status = current.get("status")
     if status == RENDERED:
         return current.get("attempt") or current["request_id"]
+    if restart_id and current.get("attempt") == restart_id:
+        # This restart was applied before and its attempt has finished (a stop
+        # before the restart's receipt was saved): don't upload again.
+        return restart_id
     if status not in STARTABLE_STATUSES:
         return None
     return start_attempt(state, restart_id or f"local-{uuid4().hex}")
@@ -116,7 +137,16 @@ def start_attempt(state: dict, attempt: str) -> str:
     """
     current = state[KEY]
     current.update(
-        attempt=attempt, status=RENDERED, video_id=None, uploaded_id=None, error=None
+        attempt=attempt,
+        status=RENDERED,
+        video_id=None,
+        uploaded_id=None,
+        error=None,
+        published_at=None,
+        page_published=None,
+        ack_resends=None,
+        recheck_at=None,
+        rechecks=None,
     )
     uploaded = dict(state.get("uploaded_videos") or {})
     uploaded.pop("processed", None)
@@ -162,33 +192,49 @@ def _owns(current: dict, publication: dict) -> bool:
     )
 
 
-def bind_upload(state: dict, publication: dict | None, video_id: str) -> None:
-    """In the same write that saves an upload's receipt: mark it as this
+def bind_upload(state: dict, publication: dict | None, video_id: str) -> bool:
+    """In the same write that saves an upload's receipt: mark it as the
     attempt's own, so a stop before the upload returns does not upload the
-    render again. Nothing is bound for an attempt that was replaced."""
+    render again.
+
+    *publication* is the attempt the upload was made for, as it was when the
+    upload started. False when that attempt no longer owns the publication (a
+    newer attempt or request replaced it): the receipt must not be recorded as
+    the recording's tracked video, or the newer attempt would adopt it.
+    """
+    if publication is None:
+        return True  # an ordinary upload
     current = state.get(KEY) or {}
-    if (
-        publication
-        and _owns(current, publication)
-        and current.get("status") == RENDERED
-    ):
+    if _owns(current, publication) and current.get("status") == RENDERED:
         current["uploaded_id"] = video_id
+        return True
+    logger.warning(
+        "YouTube video %s was uploaded for attempt %s, which was replaced; "
+        "not using it (remove it from YouTube if unwanted)",
+        video_id,
+        publication.get("attempt"),
+    )
+    return False
 
 
 def record_upload(group_dir: Path, publication: dict, video_id: str) -> bool:
-    """Record that this attempt uploaded *video_id*.
+    """True when *video_id* is this attempt's own upload: its receipt was bound
+    to this attempt in the write that saved it.
 
-    An upload finishing after its attempt was replaced leaves its receipt in
-    ``uploaded_videos``; that receipt is removed here so the attempt that now
-    owns the recording uploads its own render instead of adopting it.
+    Anything else (an upload finishing after its attempt was replaced, a
+    receipt this attempt did not record) has its receipt removed, so the
+    attempt that owns the recording uploads its own render instead.
     """
     accepted = False
 
     def mutate(state: dict) -> None:
         nonlocal accepted
         current = state.get(KEY) or {}
-        if _owns(current, publication) and current.get("status") == RENDERED:
-            current["uploaded_id"] = video_id
+        if (
+            _owns(current, publication)
+            and current.get("status") == RENDERED
+            and current.get("uploaded_id") == video_id
+        ):
             accepted = True
             return
         uploaded = state.get("uploaded_videos") or {}
@@ -226,13 +272,6 @@ def drop_untrusted_upload(group_dir: Path, publication: dict) -> bool:
     return trusted
 
 
-#: record_outcome: the result was applied and the group settled with it.
-SETTLED = "settled"
-#: record_outcome: the result was applied, but a retry or another run was
-#: queued meanwhile, so the group's status is left to that run.
-RECORDED = "recorded"
-
-
 def record_outcome(
     group_dir: Path,
     publication: dict,
@@ -240,22 +279,28 @@ def record_outcome(
     status: str,
     video_id: str | None = None,
     error: str | None = None,
-) -> str | None:
+    now: float | None = None,
+) -> bool:
     """Apply an upload result only if the same attempt still owns the publication.
 
     ``published`` needs the attempt's own new upload (never the previous
-    video); it completes the group. ``blocked`` restores the previous video as
-    the recording's tracked video. Returns None when the result was not
-    applied, else :data:`SETTLED` or :data:`RECORDED` (the group's status was
-    left alone because a retry or another run was queued during the upload).
+    video). It leaves the group's status alone: the upload completes the group
+    only once the game's publication has been sent or saved for delivery, so a
+    failure in between leaves it for recovery. ``blocked`` restores the
+    previous video as the recording's tracked video and settles the group
+    ``upload_blocked`` (unless a retry or another run was queued during the
+    upload); YouTube is asked about the blocked upload again every few hours.
+    False when the result was not applied.
     """
     from video_grouper.task_processors.tasks.upload.youtube_upload_task import (
+        YOUTUBE_BLOCKED_RECHECK_SECONDS,
         tracked_view_pending,
     )
 
     if status not in {"published", "blocked"}:
         raise ValueError(f"unknown publication outcome {status!r}")
-    accepted: str | None = None
+    now = time.time() if now is None else now
+    accepted = False
 
     def mutate(state: dict) -> None:
         nonlocal accepted
@@ -271,18 +316,106 @@ def record_outcome(
         ):
             return
         current.update(status=status, video_id=video_id, error=error)
-        if status == "blocked":
-            restored = dict(uploaded)
-            if current.get("previous_video_id"):
-                restored["processed"] = current["previous_video_id"]
-            else:
-                restored.pop("processed", None)
-            state["uploaded_videos"] = restored
-        if tracked_view_pending(state.get("status"), str(group_dir)):
-            accepted = RECORDED
+        accepted = True
+        if status == "published":
+            # When the new video went live: TTT's acknowledgment of it is
+            # waited for for a bounded time from here.
+            current["published_at"] = now
             return
-        state["status"] = group_status_for(current)
-        accepted = SETTLED
+        current["recheck_at"] = (
+            now + YOUTUBE_BLOCKED_RECHECK_SECONDS
+            if current.get("uploaded_id")
+            else None
+        )
+        restored = dict(uploaded)
+        if current.get("previous_video_id"):
+            restored["processed"] = current["previous_video_id"]
+        else:
+            restored.pop("processed", None)
+        state["uploaded_videos"] = restored
+        if not tracked_view_pending(state.get("status"), str(group_dir)):
+            state["status"] = group_status_for(current)
 
     update_json(str(group_dir / "state.json"), mutate, strict=True)
     return accepted
+
+
+def note_page_published(group_dir: Path, video_id: str) -> bool:
+    """The game's publication of *video_id* was sent to the recording's
+    destination or saved for delivery. Recorded on the publication that went
+    live with that video; True if there was one. An ordinary group (no such
+    publication) is not written."""
+    current = read_publication(group_dir)
+    if not current or current.get("video_id") != video_id:
+        return False
+    noted = False
+
+    def mutate(state: dict) -> None:
+        nonlocal noted
+        current = state.get(KEY)
+        if (
+            isinstance(current, dict)
+            and current.get("status") == "published"
+            and current.get("video_id") == video_id
+        ):
+            current["page_published"] = True
+            noted = True
+
+    update_json(str(group_dir / "state.json"), mutate, strict=True)
+    return noted
+
+
+def reopen_for_recheck(group_dir: Path, publication: dict, now: float) -> dict | None:
+    """A blocked attempt whose re-check is due: ask YouTube about its upload
+    again, as the ordinary upload does for a blocked game every few hours (a
+    released claim then publishes it without a restart). The upload becomes
+    the tracked receipt again, unchecked, for the same attempt; the previous
+    video is restored once more if it is still blocked. Returns the reopened
+    publication, or None if there is nothing to re-check or it changed."""
+    reopened = None
+
+    def mutate(state: dict) -> None:
+        nonlocal reopened
+        current = state.get(KEY) or {}
+        uploaded_id = current.get("uploaded_id")
+        recheck_at = current.get("recheck_at")
+        if (
+            not _owns(current, publication)
+            or current.get("status") != "blocked"
+            or not uploaded_id
+            or not isinstance(recheck_at, int | float)
+            or recheck_at > now
+        ):
+            return
+        current.update(
+            status=RENDERED,
+            error=None,
+            recheck_at=None,
+            rechecks=int(current.get("rechecks") or 0) + 1,
+        )
+        state["uploaded_videos"] = {
+            **(state.get("uploaded_videos") or {}),
+            "processed": uploaded_id,
+        }
+        state["youtube_availability"] = None
+        reopened = dict(current)
+
+    update_json(str(group_dir / "state.json"), mutate, strict=True)
+    return reopened
+
+
+def note_ack_resend(group_dir: Path, publication: dict) -> int | None:
+    """Count one more re-send of the new video to TTT for this attempt; the
+    new count, or None if the attempt no longer owns the publication."""
+    count = None
+
+    def mutate(state: dict) -> None:
+        nonlocal count
+        current = state.get(KEY) or {}
+        if not _owns(current, publication) or current.get("status") != "published":
+            return
+        count = int(current.get("ack_resends") or 0) + 1
+        current["ack_resends"] = count
+
+    update_json(str(group_dir / "state.json"), mutate, strict=True)
+    return count

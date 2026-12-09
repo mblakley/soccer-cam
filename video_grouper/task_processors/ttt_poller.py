@@ -149,6 +149,14 @@ class TTTPoller(PollingProcessor):
         }
         # Reprocess-request lifecycle tracking — request_id -> group_dir.
         self._reprocess_tracked: dict[str, Path] = {}
+        # A published stabilized video waiting for TTT to show it, by
+        # (request, attempt): when it was first seen without a recorded
+        # publication time (wall clock), and when its upload step was last
+        # re-sent (self._clock).
+        self._ack_first_seen: dict[tuple[str, str], float] = {}
+        self._ack_resent_at: dict[tuple[str, str], float] = {}
+        self._ack_gave_up: set[tuple[str, str]] = set()
+        self._wall_clock = time.time
 
         wired = [
             n
@@ -182,6 +190,14 @@ class TTTPoller(PollingProcessor):
     # stopped on another computer is moved on only when someone reads its reel (TTT lapses
     # leases lazily, with no scheduler), and that changes no counter until then.
     MAX_LISTING_AGE_SECONDS = 15 * 60
+    # A requested stabilized video that went live is waited on this long for
+    # the game's publication to be delivered and TTT's recording to show it;
+    # then the request fails and the recording keeps what TTT shows.
+    ACK_TIMEOUT_SECONDS = 24 * 60 * 60
+    # The upload step's report is re-sent at most this many times per attempt
+    # (TTT raises an alert for each one it takes), this far apart.
+    ACK_MAX_RESENDS = 3
+    ACK_RESEND_SECONDS = 15 * 60
 
     async def discover_work(self) -> None:
         """One tick: list the wired kinds if anything may be new, then the
@@ -419,9 +435,14 @@ class TTTPoller(PollingProcessor):
             if matches and publication:
                 phase = publication["status"]
                 if phase == "published":
-                    if not await self._acknowledged(item, group_dir, publication):
+                    settled = await self._publication_settled(
+                        item, group_dir, publication
+                    )
+                    if settled is None:
                         return
-                    new_status, outcome = "completed", "uploaded"
+                    new_status = settled["status"]
+                    outcome = settled.get("outcome")
+                    error = settled.get("error")
                 elif phase == "local":
                     new_status = "completed"
                 elif phase == "blocked":
@@ -539,50 +560,132 @@ class TTTPoller(PollingProcessor):
             logger.info("reprocess: restart %s settled: %s", req_id, status)
             self._reprocess_tracked.pop(req_id, None)
 
-    async def _acknowledged(
+    async def _publication_settled(
         self, item: WorkItem, group_dir: Path, publication: dict
-    ) -> bool:
-        """True once TTT's recording shows the published attempt's new video.
+    ) -> dict | None:
+        """How a request whose stabilized video went live settles, or None
+        while that is still waited on.
 
-        The recording takes the id from the upload step's report. That report is
-        best effort, so while the recording still shows another video it is
-        sent again here, each time the request is listed.
+        ``uploaded`` only once the game's publication of the new video was
+        delivered (not just saved for delivery) and TTT's recording shows it.
+        The recording takes the id from the upload step's report; while it
+        shows another video, that report is sent again, a few times at most.
+        After ``ACK_TIMEOUT_SECONDS`` the request fails, and the recording keeps
+        the video TTT shows.
         """
+        from video_grouper.integrations.recordings.sources.ttt import (
+            publication_pending,
+        )
+
         video_id = publication.get("video_id")
         recording_id = item.payload.get("recording_id")
-        if not video_id or not recording_id:
-            return False
+        key = (item.id, str(publication.get("attempt")))
+        published_at = publication.get("published_at")
+        now = self._wall_clock()
+        if not isinstance(published_at, int | float):
+            published_at = self._ack_first_seen.setdefault(key, now)
+        expired = now - published_at >= self.ACK_TIMEOUT_SECONDS
+        hours = self.ACK_TIMEOUT_SECONDS // 3600
+
+        def give_up(why: str) -> dict:
+            if key not in self._ack_gave_up:
+                self._ack_gave_up.add(key)
+                logger.warning("reprocess: %s: %s", item.id, why)
+            return {
+                "status": "failed",
+                "error": f"{why} within {hours} hours of going live on YouTube; "
+                "the recording keeps the video Team Tech Tools shows",
+            }
+
+        delivered = bool(publication.get("page_published")) and not (
+            await asyncio.to_thread(publication_pending, self.storage_path, group_dir)
+        )
+        if not delivered or not video_id or not recording_id:
+            if expired:
+                return give_up(
+                    f"The game's publication of the new video {video_id} was not "
+                    "delivered"
+                )
+            return None
         try:
             remote = (await self.work.details(item)).get("recording") or {}
         except Exception as exc:  # noqa: BLE001 -- asked again next poll
             logger.warning("reprocess: could not read %s (%s)", item.id, exc)
-            return False
-        if str(remote.get("id")) != str(recording_id):
-            return False
-        if remote.get("youtube_video_id") == video_id:
-            return True
-        if self.ttt_client is not None:
-            try:
-                await asyncio.to_thread(
-                    lambda: self.ttt_client.update_recording_step(
-                        str(recording_id),
-                        step_id="upload",
-                        step_type="upload",
-                        label="YouTube Upload",
-                        status="complete",
-                        artifacts={
-                            "youtube_url": f"https://youtu.be/{video_id}",
-                            "youtube_video_id": video_id,
-                        },
-                    )
+            remote = None
+        same_recording = remote is not None and str(remote.get("id")) == str(
+            recording_id
+        )
+        if same_recording and remote and remote.get("youtube_video_id") == video_id:
+            self._ack_first_seen.pop(key, None)
+            self._ack_resent_at.pop(key, None)
+            return {"status": "completed", "outcome": "uploaded"}
+        if expired:
+            return give_up(f"Team Tech Tools did not show the new video {video_id}")
+        if same_recording:
+            await self._resend_upload_step(
+                item, group_dir, publication, key, str(recording_id), video_id
+            )
+        return None
+
+    async def _resend_upload_step(
+        self,
+        item: WorkItem,
+        group_dir: Path,
+        publication: dict,
+        key: tuple[str, str],
+        recording_id: str,
+        video_id: str,
+    ) -> None:
+        """Report the upload step with the new video again (bounded: TTT
+        raises an alert for each report it takes)."""
+        from video_grouper.pipeline.stabilization_publication import note_ack_resend
+
+        if self.ttt_client is None:
+            return
+        if int(publication.get("ack_resends") or 0) >= self.ACK_MAX_RESENDS:
+            return
+        last = self._ack_resent_at.get(key)
+        if last is not None and self._clock() - last < self.ACK_RESEND_SECONDS:
+            return
+        try:
+            count = await asyncio.to_thread(note_ack_resend, group_dir, publication)
+        except Exception as exc:  # noqa: BLE001 -- tried again next poll
+            logger.warning(
+                "reprocess: could not save a re-send for %s (%s)", item.id, exc
+            )
+            return
+        if count is None or count > self.ACK_MAX_RESENDS:
+            return
+        self._ack_resent_at[key] = self._clock()
+        logger.info(
+            "reprocess: %s: TTT's recording does not show %s yet; reporting it "
+            "again (%d of %d)",
+            item.id,
+            video_id,
+            count,
+            self.ACK_MAX_RESENDS,
+        )
+        client = self.ttt_client
+        try:
+            await asyncio.to_thread(
+                lambda: client.update_recording_step(
+                    recording_id,
+                    step_id="upload",
+                    step_type="upload",
+                    label="YouTube Upload",
+                    status="complete",
+                    artifacts={
+                        "youtube_url": f"https://youtu.be/{video_id}",
+                        "youtube_video_id": video_id,
+                    },
                 )
-            except Exception as exc:  # noqa: BLE001 -- sent again next poll
-                logger.warning(
-                    "reprocess: could not report the new video for %s (%s)",
-                    item.id,
-                    exc,
-                )
-        return False
+            )
+        except Exception as exc:  # noqa: BLE001 -- counted; the deadline bounds it
+            logger.warning(
+                "reprocess: could not report the new video for %s (%s)",
+                item.id,
+                exc,
+            )
 
     async def _publication_progress(
         self, item: WorkItem, group_dir: Path, attempt: str
@@ -610,9 +713,14 @@ class TTTPoller(PollingProcessor):
             )
         phase = publication.get("status")
         if phase == "published":
-            if await self._acknowledged(item, group_dir, publication):
-                return out("completed", outcome="uploaded")
-            return out("running", step="upload")
+            settled = await self._publication_settled(item, group_dir, publication)
+            if settled is None:
+                return out("running", step="upload")
+            return out(
+                settled["status"],
+                error=settled.get("error"),
+                outcome=settled.get("outcome"),
+            )
         if phase == "blocked":
             # The previously published video stays the recording's video.
             return out("completed", outcome="upload_blocked")

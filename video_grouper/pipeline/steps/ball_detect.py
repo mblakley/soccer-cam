@@ -143,11 +143,28 @@ def _detector_sha256(cfg: BallDetectStepConfig) -> str:
     return sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
 
 
+def _model_identity(info: Any) -> dict | None:
+    """Which model made a set of candidates: a licensed model's key and
+    version, or a local model file's SHA-256. None when that is unknown."""
+    if not isinstance(info, dict):
+        return None
+    if info.get("source") == "licensed" and info.get("key") and info.get("version"):
+        return {"source": "licensed", "key": info["key"], "version": info["version"]}
+    if info.get("source") == "path" and info.get("sha256"):
+        return {"source": "path", "sha256": info["sha256"]}
+    return None
+
+
 def _matches_cached_input(
-    detections: Path, source: Path, polygon: np.ndarray, cfg: BallDetectStepConfig
+    detections: Path,
+    source: Path,
+    polygon: np.ndarray,
+    cfg: BallDetectStepConfig,
+    model_info: dict | None,
 ) -> bool:
-    """Reuse candidates only from the same source bytes, field outline and
-    detection settings; anything else is replaced by a normal detector run."""
+    """Reuse candidates only from the same source bytes, field outline,
+    detection settings and model version (*model_info*: the model this run
+    opened); anything else is replaced by a normal detector run."""
     try:
         raw = json.loads(detections.read_bytes())
         if not isinstance(raw, dict) or raw.get("schema") not in {
@@ -164,12 +181,23 @@ def _matches_cached_input(
             or not raw["frames"]
         ):
             return False
+        current = _model_identity(model_info)
+        if current is None or _model_identity(raw.get("model")) != current:
+            return False
         with source.open("rb") as media:
             return (
                 binding.get("video_sha256") == file_digest(media, "sha256").hexdigest()
             )
     except (OSError, ValueError):
         return False
+
+
+def _file_sha256(path: Path) -> str | None:
+    try:
+        with path.open("rb") as model:
+            return file_digest(model, "sha256").hexdigest()
+    except OSError:
+        return None  # unknown: its candidates are never reused
 
 
 def _run_detection_with_session(
@@ -305,24 +333,38 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
         polygon = _load_polygon(manifest.get("field_polygon_path"))
         if polygon is None:
             raise RuntimeError("detect: missing field polygon. Run field_detect first.")
-        if cfg.reuse_raw_detections:
-            detections = in_path.with_name("detections.json")
-            if await asyncio.to_thread(
-                _matches_cached_input, detections, in_path, polygon, cfg
-            ):
-                manifest.put("detections_path", str(detections))
-                logger.info("detect: reused raw candidates bound to %s", in_path.name)
-                return True
-            logger.info(
-                "detect: no candidates bound to the current source and field; redetecting"
-            )
 
         # The licensed loader always asks for an available GPU provider; where the
         # nodes run is only worth checking when a GPU was asked for.
         use_gpu = bool(not cfg.model_path or cfg.device.startswith(("cuda", "gpu")))
         opts = placement_session_options() if use_gpu else None
         try:
-            return await self._detect(manifest, ctx, in_path, polygon, use_gpu, opts)
+            # Opened first even to reuse candidates: which model version runs now
+            # is known only once it is opened, and only candidates from that same
+            # version may be reused.
+            session, model_info = await self._open_model(ctx, opts)
+            if cfg.reuse_raw_detections:
+                detections = in_path.with_name("detections.json")
+                if await asyncio.to_thread(
+                    _matches_cached_input,
+                    detections,
+                    in_path,
+                    polygon,
+                    cfg,
+                    model_info,
+                ):
+                    manifest.put("detections_path", str(detections))
+                    logger.info(
+                        "detect: reused raw candidates bound to %s", in_path.name
+                    )
+                    return True
+                logger.info(
+                    "detect: no candidates bound to the current source, field, "
+                    "settings and model version; redetecting"
+                )
+            return await self._detect(
+                manifest, ctx, in_path, polygon, use_gpu, session, model_info
+            )
         finally:
             discard_placement_trace(opts)
 
@@ -333,11 +375,11 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
         in_path: Path,
         polygon: np.ndarray,
         use_gpu: bool,
-        opts: Any,
+        session: Any,
+        model_info: dict,
     ) -> bool:
         cfg = self.config
         detections_path = in_path.with_name("detections.json")
-        session, model_info = await self._open_model(ctx, opts)
 
         loop = asyncio.get_running_loop()
         recording = ctx.group_dir.name
@@ -390,6 +432,8 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
             return session, {
                 "source": "path",
                 "path": str(path),
+                # The model file's version: candidates are reused only from it.
+                "sha256": await asyncio.to_thread(_file_sha256, path),
                 "selector_sha256": digest,
             }
 

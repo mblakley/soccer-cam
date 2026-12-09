@@ -408,20 +408,22 @@ class PipelineProcessor(QueueProcessor):
                     RENDERED,
                     group_status_for,
                     prepare_publication,
-                    render_identity,
-                    render_stat,
+                    render_identity_and_stat,
                 )
 
-                rendered = await asyncio.to_thread(
-                    render_identity, Path(item.output_path)
+                # Hashed and stat'ed from one open file, so the stat that lets
+                # the upload skip re-hashing describes the hashed bytes.
+                rendered, stat = await asyncio.to_thread(
+                    render_identity_and_stat, Path(item.output_path)
                 )
-                stat = await asyncio.to_thread(render_stat, Path(item.output_path))
                 queue_upload = False
+                replaced = False
 
                 def mark_render(state_data: dict) -> None:
-                    nonlocal queue_upload
+                    nonlocal queue_upload, replaced
                     active = read_reprocess_request(group_dir)
                     if active is None or active.request_id != stabilization_request_id:
+                        replaced = True
                         return
                     prepare_publication(
                         state_data,
@@ -439,6 +441,13 @@ class PipelineProcessor(QueueProcessor):
                     queue_upload = publication["status"] == RENDERED
 
                 _edit_state(state_file, mark_render)
+                if replaced:
+                    logger.info(
+                        "PIPELINE: %s: request %s is no longer the recording's "
+                        "request; its render is not published",
+                        group_name,
+                        stabilization_request_id,
+                    )
                 if not queue_upload:
                     return
             else:
