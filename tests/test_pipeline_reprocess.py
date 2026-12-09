@@ -290,6 +290,25 @@ async def test_runner_rejects_stabilization_on_autocam_before_touching_existing_
     ) == {"stabilization_strength": "heavy"}
 
 
+def test_a_request_that_replaced_the_refused_one_stays(tmp_path):
+    from video_grouper.pipeline.reprocess import (
+        read_reprocess_request,
+        set_aside_refused_request,
+    )
+
+    (tmp_path / "reprocess_request.json").write_text(
+        json.dumps({"stabilization_strength": "heavy"}), encoding="utf-8"
+    )
+    refused = read_reprocess_request(tmp_path)
+    assert refused is not None
+    (tmp_path / "reprocess_request.json").write_text(
+        json.dumps({"config_preset": "homegrown"}), encoding="utf-8"
+    )
+    set_aside_refused_request(tmp_path, refused)
+    assert (tmp_path / "reprocess_request.json").exists()
+    assert not (tmp_path / "reprocess_request.refused.json").exists()
+
+
 # ---------------------------------------------------------------------------
 # End-to-end runner integration
 # ---------------------------------------------------------------------------

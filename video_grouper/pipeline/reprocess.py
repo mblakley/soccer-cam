@@ -157,10 +157,13 @@ class ReprocessRequest(BaseModel):
 REFUSED_REQUEST_FILENAME = "reprocess_request.refused.json"
 
 
-def set_aside_refused_request(group_dir: Path) -> None:
+def set_aside_refused_request(group_dir: Path, refused: ReprocessRequest) -> None:
     """Move a request this install refused out of the way (kept beside it for
-    reference), so later runs of the recording run without it."""
+    reference), so later runs of the recording run without it. A request that
+    replaced it meanwhile is left in place."""
     path = Path(group_dir) / REPROCESS_REQUEST_FILENAME
+    if read_reprocess_request(group_dir) != refused:
+        return
     try:
         os.replace(path, path.with_name(REFUSED_REQUEST_FILENAME))
     except FileNotFoundError:

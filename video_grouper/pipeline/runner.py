@@ -162,7 +162,7 @@ class PipelineRunner:
                 # is set aside (kept for reference), so a later run is not
                 # refused again or held back by a step it does not have.
                 logger.error("pipeline: request refused: %s", exc)
-                set_aside_refused_request(ctx.group_dir)
+                set_aside_refused_request(ctx.group_dir, req)
                 return PipelineResult("failed", error=str(exc))
             for sid in preseed_ids:
                 manifest.replay_step(sid)
