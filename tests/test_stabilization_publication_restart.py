@@ -26,6 +26,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from video_grouper.integrations.recordings.fake import FakeRecordingSink
+from video_grouper.integrations.recordings.sources.null import NullRecordingSink
 from video_grouper.integrations.work import REPROCESS, WorkItem
 from video_grouper.integrations.work.fake import FakeWorkSource
 from video_grouper.models import DirectoryState, RecordingFile
@@ -1284,6 +1285,36 @@ async def test_a_restart_during_a_blocked_re_check_uploads_again(tmp_path):
     assert call.args == ({"outcome": "uploaded"},)
 
 
+@pytest.mark.asyncio
+async def test_a_restart_during_a_re_check_pass_uploads_the_render_once(tmp_path):
+    """The restart lands while the re-check pass is under way (here while it
+    asks TTT about the game): the pass was given the replaced attempt, and must
+    not upload for it. The restart's own attempt uploads the render once."""
+    h = await _blocked_candidate(tmp_path)
+    _make_recheck_due(h)
+    real_team_game = h.sink.team_game
+
+    async def restart_arrives(group_dir):
+        h.sink.team_game = real_team_game  # type: ignore[method-assign]
+        await h.restart("restart-1")
+        return await real_team_game(group_dir)
+
+    h.sink.team_game = restart_arrives  # type: ignore[method-assign]
+    h.requeue_upload()
+    await h.drain_uploads()
+    assert h.youtube.uploads == ["g.mp4"]  # the blocked one only
+    publication = read_publication(h.group)
+    assert (publication["attempt"], publication["status"]) == ("restart-1", "rendered")
+    assert "processed" not in h.state()["uploaded_videos"]
+
+    h.requeue_upload()
+    await h.drain_uploads()
+    assert h.youtube.uploads == ["g.mp4", "g.mp4"]
+    publication = read_publication(h.group)
+    assert (publication["attempt"], publication["status"]) == ("restart-1", "published")
+    assert publication["video_id"] == "yt-tracked-2"
+
+
 def test_a_restart_replayed_during_its_own_re_check_is_followed():
     state = _state_with("rendered", attempt="restart-1", rechecks=1)
     before = json.loads(json.dumps(state))
@@ -1309,6 +1340,45 @@ def _sink_does_not_send(h: _Harness):
 
     h.sink.published = not_sent  # type: ignore[method-assign]
     return real
+
+
+@pytest.mark.asyncio
+async def test_without_a_destination_the_group_completes_at_once(tmp_path):
+    """TTT off: the Null sink never takes a publication, so there is nothing to
+    send again; the group completes and is archived as soon as the new video
+    plays, not 24 hours later."""
+    h = await _blocked_candidate(tmp_path)
+    h.upload.recordings = NullRecordingSink()
+    archive = h.upload.archive_processor = MagicMock(add_work=AsyncMock())
+    apply_restart(
+        h.group, "upload", None, storage_path=h.storage, requested_by="dashboard"
+    )
+    h.requeue_upload()
+    await h.drain_uploads()
+    publication = read_publication(h.group)
+    assert publication["status"] == "published"
+    assert not publication.get("page_tried_at")
+    assert h.state()["status"] == "complete"
+    assert archive.add_work.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_publication_the_destination_never_takes_is_not_held(tmp_path):
+    """A recording the destination will never attach (a mixed-camera one):
+    sending it again is no use, so the group completes at once."""
+    h = await _blocked_candidate(tmp_path)
+    real = h.sink.published
+
+    async def never_taken(*args, **kwargs):
+        await real(*args, **kwargs)
+        return None
+
+    h.sink.published = never_taken  # type: ignore[method-assign]
+    await h.restart("restart-1")
+    h.requeue_upload()
+    await h.drain_uploads()
+    assert read_publication(h.group)["status"] == "published"
+    assert h.state()["status"] == "complete"
 
 
 def _age(h: _Harness, **fields) -> None:

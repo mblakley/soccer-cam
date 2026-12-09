@@ -26,22 +26,34 @@ an independent review after it merged:
 **Decision.**
 - A blocked upload being re-checked is not an upload under way: a restart from Upload during it
   starts a new attempt keyed by the restart. Only the same restart applied again (after a stop)
-  follows it.
+  follows it. Just before uploading, a pass checks that its attempt still owns the publication
+  and is not yet uploaded. A pass whose attempt was replaced meanwhile (a restart that landed
+  during it) uploads nothing and reports nothing; the replacing attempt uploads the render once.
 - When the game's publication of a requested render's new video is not sent, the group stays
   open (not complete, not archived) and only that publication is sent again, at most every 15
   minutes, until 24 hours after the video went live: the same deadline after which the request
-  fails. Then the group completes.
+  fails. Then the group completes. Only a publication that may still be taken is held for: the
+  sink answers True (sent or saved), False (not sent, may be later: signed out, no team yet) or
+  None (never: no destination because TTT is off, a mixed-camera recording, a recording
+  registered at another destination). On None the group completes at once.
 - A pass that only re-checks a blocked upload, or only sends the game's publication again, does
   not report the upload step "running", and reports nothing when nothing changed. A re-check
   that finds the upload playable reports the new video once. This is the rule for every blocked
-  game, requested render or not: a pass of a group that is `upload_blocked`, whose last YouTube
-  answer was "blocked", is a re-check. It still publishes a view that has become playable and
-  still reports a change of outcome (playable, or processing again).
+  game, requested render or not: a pass of a group whose last YouTube answer was "blocked" and
+  that still waits on it (`upload_blocked`, or a failed run whose full-field video is blocked,
+  which keeps its status) is a re-check. It is silent only when it finds exactly what the last
+  check did: the same outcome, and for each video the same id, state and reason. Any change is
+  reported once: a view that plays now, a different block, or processing again.
 - A restart from Upload of a blocked game is not a re-check: it sets the group back to
-  `pipeline_complete`, so its result is reported, and the camera manager is told again.
+  `pipeline_complete`, so its result is reported, and the camera manager is told again. A
+  failed run keeps `pipeline_failed` on a restart from Upload, so a restart that finds its
+  full-field video blocked exactly as before is quiet; the restart request itself still settles
+  from the group's status.
 
 **Rejected.** Retrying an unsent publication on every pass of the state auditor (about once a
-minute): a destination that refuses it would be asked all day. Completing the group at once and
+minute): a destination that refuses it would be asked all day. Holding the group for every
+unsent publication: with TTT off, every requested render would keep its group open for 24
+hours. Completing the group at once and
 leaving the request to fail: the new video would never reach the game page even after the
 camera manager signs in again.
 

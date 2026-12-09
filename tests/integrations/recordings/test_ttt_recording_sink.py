@@ -17,6 +17,7 @@ from video_grouper.integrations.recordings.sources.ttt import (
     phases_to_session_fields,
 )
 from video_grouper.integrations.registry import IntegrationContext
+from video_grouper.models import DirectoryState, RecordingFile
 from video_grouper.task_processors.upload_processor import UploadProcessor
 from video_grouper.task_processors.upload_recovery_processor import (
     UploadRecoveryProcessor,
@@ -675,10 +676,42 @@ async def test_scheduled_report_retries_exact_game_after_archive(tmp_path, monke
 @pytest.mark.asyncio
 async def test_published_with_no_video_reports_nothing(tmp_path):
     client = _client()
-    await TTTRecordingSink(client, "cam").published(
+    sent = await TTTRecordingSink(client, "cam").published(
         str(_group(tmp_path)), None, datetime(2026, 6, 1)
     )
     client.auto_match_video.assert_not_called()
+    assert sent is None  # never: nothing to send again
+
+
+@pytest.mark.asyncio
+async def test_published_never_takes_mixed_camera_footage(tmp_path):
+    """None, not False: TTT will never take it, so the upload does not keep
+    the group open to send it again."""
+    group = _group(tmp_path)
+    state = DirectoryState(str(group))
+    start = datetime(2026, 6, 1, 10)
+    for camera in ("north", "south"):
+        await state.add_file(
+            f"/x/{camera}.mp4",
+            RecordingFile(
+                start, start, f"/x/{camera}.mp4", metadata={"camera_name": camera}
+            ),
+        )
+    client = _client()
+    sent = await TTTRecordingSink(client, "cam").published(
+        str(group), "https://youtu.be/v", start
+    )
+    client.auto_match_video.assert_not_called()
+    assert sent is None
+
+
+@pytest.mark.asyncio
+async def test_published_signed_out_may_be_sent_later(tmp_path):
+    client = _client(signed_in=False)
+    sent = await TTTRecordingSink(client, "cam").published(
+        str(_group(tmp_path)), "https://youtu.be/v", datetime(2026, 6, 1)
+    )
+    assert sent is False
 
 
 @pytest.mark.asyncio

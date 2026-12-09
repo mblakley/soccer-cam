@@ -227,7 +227,9 @@ class YoutubeUploadTask(BaseUploadTask):
     )
     # After execute(): what YouTube says about the uploaded videos. One of
     # "ready" (all play), "waiting" (still processing), "blocked" (at least
-    # one will not play), "not_due" (waiting, and not time to ask again), or
+    # one will not play), "not_due" (waiting, and not time to ask again),
+    # "superseded" (a restart or newer request replaced the requested render's
+    # attempt before its upload: nothing uploaded, nothing to report), or
     # None (the upload itself did not finish). ``youtube_reason`` says why for
     # anything but "ready"; ``youtube_ready_ids`` maps kind -> id of the
     # videos that play; ``youtube_newly_blocked`` is True the first time a
@@ -238,6 +240,9 @@ class YoutubeUploadTask(BaseUploadTask):
         default_factory=dict, compare=False, hash=False, repr=False
     )
     youtube_newly_blocked: bool = field(default=False, compare=False, hash=False)
+    # True when this check found what the last one did: the same outcome, and
+    # for each video the same id, state and reason.
+    youtube_unchanged: bool = field(default=False, compare=False, hash=False)
     # Set by execute()/restore_completed_upload(): processing failed (or a
     # retry is pending), so only the full-field video is uploaded and
     # published, and the group keeps its status instead of completing.
@@ -274,6 +279,7 @@ class YoutubeUploadTask(BaseUploadTask):
         self.youtube_reason = ""
         self.youtube_ready_ids = {}
         self.youtube_newly_blocked = False
+        self.youtube_unchanged = False
         self.full_field_only = False
         self.failure_reason = ""
         self.publication = None
@@ -557,6 +563,26 @@ class YoutubeUploadTask(BaseUploadTask):
                     _state.status,
                 )
             elif processed_video_path and os.path.exists(processed_video_path):
+                from pathlib import Path
+
+                from video_grouper.pipeline.stabilization_publication import (
+                    still_uploads,
+                )
+
+                if not await asyncio.to_thread(
+                    still_uploads, Path(resolved_group_dir), self.publication
+                ):
+                    # A restart or a newer request replaced this pass's
+                    # attempt since it started: that attempt uploads the
+                    # render. Uploading it here too would leave a copy on
+                    # YouTube that nothing uses.
+                    logger.info(
+                        "YOUTUBE_UPLOAD: %s: this upload attempt was replaced; "
+                        "not uploading",
+                        self.group_dir,
+                    )
+                    self.youtube_outcome = "superseded"
+                    return False
                 spans = camera_spans(processed_video_path, files)
                 logger.info(f"Uploading processed video: {processed_video_path}")
                 title = match_info.get_youtube_title("processed")
@@ -884,20 +910,20 @@ class YoutubeUploadTask(BaseUploadTask):
                 why = f"YouTube is still processing it after {hours} hours"
             reasons.append(f"{_KIND_LABELS.get(kind, kind)}: {why}")
         reason = "YouTube: " + "; ".join(reasons)
+        videos = {
+            kind: {"id": uploaded[kind], "state": r.state, "reason": r.reason}
+            for kind, r in results.items()
+        }
+        self.youtube_unchanged = (
+            previous.get("outcome") == outcome and previous.get("videos") == videos
+        )
         state.set_youtube_availability(
             {
                 "outcome": outcome,
                 "since": since,
                 "checked_at": now,
                 "next_check": now + delay,
-                "videos": {
-                    kind: {
-                        "id": uploaded[kind],
-                        "state": r.state,
-                        "reason": r.reason,
-                    }
-                    for kind, r in results.items()
-                },
+                "videos": videos,
             }
         )
         self.youtube_outcome = outcome

@@ -203,6 +203,18 @@ def _owns(current: dict, publication: dict) -> bool:
     )
 
 
+def still_uploads(group_dir: Path, publication: dict | None) -> bool:
+    """Just before uploading: True when *publication* (the attempt this upload
+    is for, as it was when the pass started) still owns the publication and
+    has not been uploaded. False when a restart or a newer request replaced it
+    meanwhile: its upload would be refused by bind_upload and left on YouTube,
+    and the attempt that replaced it uploads the render itself."""
+    if publication is None:
+        return True  # an ordinary upload
+    current = read_publication(group_dir) or {}
+    return _owns(current, publication) and current.get("status") == RENDERED
+
+
 def bind_upload(state: dict, publication: dict | None, video_id: str) -> bool:
     """In the same write that saves an upload's receipt: mark it as the
     attempt's own, so a stop before the upload returns does not upload the

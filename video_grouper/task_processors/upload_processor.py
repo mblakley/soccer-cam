@@ -213,7 +213,7 @@ class UploadProcessor(QueueProcessor):
                 )
                 if (
                     yt_video_id
-                    and not sent
+                    and sent is False
                     and await asyncio.to_thread(
                         hold_unsent_page, Path(group_dir), yt_video_id, time.time()
                     )
@@ -290,7 +290,9 @@ class UploadProcessor(QueueProcessor):
                     await self._requested_not_playable(item, group_dir, publication)
                     return
                 await self._report_not_playable(item, group_dir)
-            elif getattr(item, "youtube_outcome", None) == "not_due":
+            elif getattr(item, "youtube_outcome", None) in ("not_due", "superseded"):
+                # Not due: nothing new. Superseded: the attempt that replaced
+                # this one uploads and reports.
                 pass
             else:
                 logger.error(f"UPLOAD: Task execution failed: {item}")
@@ -434,13 +436,14 @@ class UploadProcessor(QueueProcessor):
         spans: dict,
         *,
         report_step: bool = True,
-    ) -> tuple[Any, bool]:
+    ) -> tuple[Any, bool | None]:
         """Report the playable videos: the upload step (linked to the processed
         video, else the full-field one; not with *report_step* False, when it
         was reported before) and the game's publication. Records that the
         game's publication was sent or saved for delivery. Returns when the
         recording began (None if neither video is given or the start is
-        unknown) and whether the game's publication was sent."""
+        unknown) and what the sink answered (see IRecordingSink.published):
+        True sent, False not sent but may be later, None nothing to send."""
         tracked_url = f"https://youtu.be/{tracked_id}" if tracked_id else None
         raw_url = f"https://youtu.be/{raw_id}" if raw_id else None
         link_id = tracked_id or raw_id
@@ -464,7 +467,7 @@ class UploadProcessor(QueueProcessor):
             )
         recorded_at = _first_recording_start(group_dir) if link_id else None
         if recorded_at is None:
-            return None, False
+            return None, None
         sent = await self.recordings.published(
             group_dir,
             tracked_url,
@@ -484,7 +487,7 @@ class UploadProcessor(QueueProcessor):
         await self._watch_published(
             group_dir, {"processed": tracked_id, "raw": raw_id}, recorded_at
         )
-        return recorded_at, bool(sent)
+        return recorded_at, None if sent is None else bool(sent)
 
     async def _requested_not_playable(
         self, item: YoutubeUploadTask, group_dir: str, publication: dict
@@ -668,10 +671,13 @@ class UploadProcessor(QueueProcessor):
             getattr(item, "quiet_pass", False)
             and outcome == "blocked"
             and not item.youtube_newly_blocked
+            and getattr(item, "youtube_unchanged", False)
         )
         if still_blocked:
-            # A re-check that found the videos still blocked: the upload step
-            # already says so (TTT raises an alert for each "failed" report).
+            # A re-check that found exactly what the last one did: the upload
+            # step already says so (TTT raises an alert for each "failed"
+            # report). A change within "blocked" (one video plays now, or
+            # another reason) is reported.
             logger.info(
                 "UPLOAD: %s is still blocked on YouTube. %s",
                 item.get_item_path(),
@@ -916,16 +922,21 @@ def _is_requested_render(processed: str | None, publication: dict) -> bool:
 
 
 def _rechecking_blocked(group_dir: str) -> bool:
-    """The group is ``upload_blocked`` and YouTube's last answer was "blocked":
-    this pass only asks YouTube again. A restart from Upload sets the group
-    back to ``pipeline_complete``, so it is reported as usual."""
+    """YouTube's last answer was "blocked" and the group still waits on it:
+    ``upload_blocked``, or a failed run whose full-field video is blocked
+    (it keeps its status). This pass only asks YouTube again. A restart from
+    Upload of a finished run sets the group back to ``pipeline_complete``, so
+    it is reported as usual."""
+    from .tasks.upload.youtube_upload_task import tracked_view_pending
+
     try:
         state = DirectoryState(group_dir)
         record = state.get_youtube_availability()
-        return (
-            isinstance(record, dict)
-            and record.get("outcome") == "blocked"
-            and state.status == UPLOAD_BLOCKED_STATUS
+        if not (isinstance(record, dict) and record.get("outcome") == "blocked"):
+            return False
+        status = state.status
+        return status == UPLOAD_BLOCKED_STATUS or (
+            status != "pipeline_complete" and tracked_view_pending(status, group_dir)
         )
     except Exception:  # noqa: BLE001 -- unreadable: report as usual
         return False

@@ -425,6 +425,54 @@ async def test_a_re_check_that_finds_it_still_blocked_reports_nothing(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_a_re_check_that_finds_a_different_block_reports_it_once(tmp_path):
+    """Still blocked, but not as before: the tracked video plays now and only
+    the full-field one is blocked. The upload step must not keep the old error
+    naming both; the new state is reported once, then nothing."""
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"TRACKED": CLAIMED, "FULLFIELD": BLOCKED_EVERYWHERE})
+    first, _ = await _process(storage, group, youtube)
+    assert "ball-following" in _upload_steps(first)[-1].error
+
+    youtube.items["TRACKED"] = PLAYS
+    _due(group, storage)
+    changed, _ = await _process(storage, group, youtube)
+    (step,) = _upload_steps(changed)
+    assert step.status == "failed"
+    assert "ball-following" not in step.error
+    assert "full-field" in step.error.lower()
+    assert changed.published_videos[0][1] == "https://youtu.be/TRACKED"
+
+    _due(group, storage)
+    unchanged, _ = await _process(storage, group, youtube)
+    assert _upload_steps(unchanged) == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_run_whose_full_field_video_is_blocked_reports_it_once(
+    tmp_path,
+):
+    """Processing failed, so only the full-field video is uploaded, and the
+    group keeps its status. Its re-checks are quiet too while it stays
+    blocked."""
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    await _state(group, storage).update_group_status("pipeline_failed")
+    youtube = _YouTube({"FULLFIELD": BLOCKED_EVERYWHERE})
+    first, _ = await _process(storage, group, youtube)
+    assert youtube.uploads == ["FULLFIELD"]
+    assert [s.status for s in _upload_steps(first)] == ["running", "failed"]
+
+    for _ in range(2):
+        _due(group, storage)
+        recheck, _ = await _process(storage, group, youtube)
+        assert _upload_steps(recheck) == []
+    assert youtube.checks.count("FULLFIELD") == 3
+    assert _state(group, storage).status == "pipeline_failed"
+
+
+@pytest.mark.asyncio
 async def test_a_re_check_that_finds_it_playable_reports_it_complete_once(tmp_path):
     storage, group = _make_group(tmp_path)
     await _prepare_state(group, storage)

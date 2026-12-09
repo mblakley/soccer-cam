@@ -605,9 +605,10 @@ class TTTRecordingSink(IRecordingSink):
         recorded_at: datetime,
         full_field_video_url: str | None = None,
         playback_spans: UploadSpans | None = None,
-    ) -> bool:
+    ) -> bool | None:
+        # None: TTT never takes this publication (sending it again is no use).
         if not (video_url or full_field_video_url):
-            return False
+            return None
         checkpoint_required = bool(self._publications_path)
         try:
             from video_grouper.models import DirectoryState
@@ -617,7 +618,7 @@ class TTTRecordingSink(IRecordingSink):
                 logger.warning(
                     "TTT: refusing to attach mixed-camera footage from %s", group_dir
                 )
-                return False
+                return None
             scope = state.ttt_recording_scope
             path = self._publications_path if state.ttt_recording_id and scope else None
             checkpoint_required = bool(path)
@@ -677,7 +678,7 @@ class TTTRecordingSink(IRecordingSink):
                         "TTT: recording %s must be registered at this destination before attaching it",
                         group_dir,
                     )
-                    return False
+                    return None
                 if not await self._signed_in():
                     return False
                 team_id = await asyncio.to_thread(
