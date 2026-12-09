@@ -347,3 +347,29 @@ def test_ray_homography_rejects_rays_on_both_sides():
     rays = PanoramaProjection(_PANO_W, _PANO_H).pixels_to_rays(_pano_pixels(world))
     rays[3] = -rays[3]
     assert _fit_ray_homography(rays, world, L, W) is None
+
+
+def test_panorama_size_prior_is_smooth_above_the_horizon():
+    # Above the horizon the ground point lies behind the camera. The size prior
+    # must still be measured beside the pixel, not half a turn away (which put
+    # a 15000 px spike at the centre column of the detector band).
+    geom = build_field_geometry(
+        np.array(NEAR_TOUCHLINE_POLYGON), image_size=(_PANO_W, _PANO_H)
+    )
+    xs = np.arange(3800.0, 3881.0, 4.0)
+    for y in (720.0, 900.0):
+        sizes = geom.expected_ball_diameter_px(
+            np.column_stack([xs, np.full_like(xs, y)])
+        )
+        assert np.all(np.isfinite(sizes))
+        assert sizes.max() < 50.0
+        assert sizes.max() - sizes.min() < 1.0
+    # On the field, the round trip lands back on the pixel itself.
+    pts = np.array([[1000.0, 1300.0], [3840.0, 1600.0], [6500.0, 1250.0]])
+    assert np.allclose(geom.world_to_image(geom.image_to_world(pts)), pts, atol=1e-6)
+
+
+def test_panorama_fallback_ignores_unusable_frame_size():
+    # build_field_geometry never raises: a zero frame size skips the fallback.
+    poly = np.array(NEAR_TOUCHLINE_POLYGON)
+    assert not build_field_geometry(poly, image_size=(0, 2160)).valid

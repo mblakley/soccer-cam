@@ -186,6 +186,8 @@ def _run_selection(
         )
     else:
         logger.info("select: using learned selector")
+        # The frame size of the polygon's pixel space (raw source pixels), which
+        # the field geometry's panorama fallback needs.
         src_w, src_h = art.get("src_w"), art.get("src_h")
         traj = _learned_trajectory(
             frames,

@@ -142,6 +142,10 @@ class PanoramaProjection:
     src_h: int
     hfov_deg: float = PANORAMA_SRC_HFOV_DEG
 
+    def __post_init__(self) -> None:
+        if self.src_w <= 0 or self.src_h <= 0 or not 0.0 < self.hfov_deg <= 360.0:
+            raise ValueError(f"invalid panorama projection: {self}")
+
     @property
     def _deg_per_px(self) -> float:
         return self.hfov_deg / self.src_w
@@ -298,6 +302,30 @@ class FieldGeometry:
             return self.panorama.rays_to_pixels(hom @ self.h_world2img.T)
         return _apply_homography(self.h_world2img, pts_xy)
 
+    def _world_to_image_beside(self, ref_rays: np.ndarray):
+        """``world_to_image`` taking each ray on the side of ``ref_rays``.
+
+        A homography fixes a ray only up to sign. ``world_to_image`` takes the
+        side that looks at the ground, which for a pixel above the horizon is the
+        opposite direction (``image_to_world`` gives the ground point behind the
+        camera), so the size prior there would be measured half a turn away, and
+        across the yaw wrap. Like the planar fit, which maps such a pixel back
+        to itself, this keeps the round trip on the pixel's own side.
+        """
+        assert self.panorama is not None and self.h_world2img is not None
+        proj, h = self.panorama, self.h_world2img
+
+        def to_image(pts_xy: np.ndarray) -> np.ndarray:
+            pts = np.asarray(pts_xy, dtype=np.float64).reshape(-1, 2)
+            hom = np.concatenate([pts, np.ones((pts.shape[0], 1))], axis=1)
+            rays = hom @ h.T
+            rays = np.where(
+                np.sum(rays * ref_rays, axis=1, keepdims=True) < 0, -rays, rays
+            )
+            return proj.rays_to_pixels(rays)
+
+        return to_image
+
     # ---- size prior (the geometric discriminator) -------------------------
 
     def expected_ball_diameter_px(self, pts_xy: np.ndarray) -> np.ndarray:
@@ -316,13 +344,16 @@ class FieldGeometry:
             return np.full(pts.shape[0], self.fallback_ball_px)
 
         world = self.image_to_world(pts)  # (M, 2)
+        to_image = self.world_to_image
+        if self.panorama is not None:
+            to_image = self._world_to_image_beside(self.panorama.pixels_to_rays(pts))
         half = self.ball_diameter_m / 2.0
         sizes = np.empty(pts.shape[0], dtype=np.float64)
         for axis in (0, 1):  # world-X then world-Y oriented segment
             off = np.zeros((1, 2))
             off[0, axis] = half
-            img_plus = self.world_to_image(world + off)
-            img_minus = self.world_to_image(world - off)
+            img_plus = to_image(world + off)
+            img_minus = to_image(world - off)
             seg = np.linalg.norm(img_plus - img_minus, axis=1)
             sizes = seg if axis == 0 else (sizes + seg)
         return sizes / 2.0
@@ -465,7 +496,12 @@ def build_field_geometry(
                     if err <= MAX_REPROJ_ERROR_PX:
                         h_img2world, h_world2img = h, h_inv
 
-        if h_img2world is None and image_size is not None:
+        if (
+            h_img2world is None
+            and image_size is not None
+            and min(image_size) > 0
+            and 0.0 < src_hfov_deg <= 360.0
+        ):
             proj = PanoramaProjection(
                 int(image_size[0]), int(image_size[1]), float(src_hfov_deg)
             )
