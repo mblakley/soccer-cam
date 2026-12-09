@@ -1,6 +1,24 @@
 # Current Status
 
-*Last updated: 2026-12-09 — a requested stabilization now changes the render and publishes its own video; a restart from Upload retries a blocked one.*
+*Last updated: 2026-12-09 — a blocked game's re-checks report nothing new; a restart during one uploads again; an unsent game publication is sent again.*
+
+## 2026-12-09 — Follow-up to the requested stabilized render's publication
+
+Branch `fix/stabilized-recheck-restart-and-unsent-publication`. See DECISIONS 2026-12-09 (b).
+- A restart from Upload during a blocked upload's re-check now uploads again as its own attempt.
+- A game publication the destination did not take keeps the group open and is sent again every
+  15 minutes, for up to 24 hours after the video went live; one it never takes (TTT off, a
+  mixed-camera recording) completes the group at once.
+- A pass whose attempt a restart replaced while it ran uploads nothing (no orphan upload).
+- A blocked result whose report TTT did not take is reported again at the next re-check (and a
+  changed requested render's at the next pass) until TTT takes it, without a new phone notice.
+- A restart from Upload of a blocked game asks YouTube at once and reports its result, also when
+  it lands while a re-check is waiting on YouTube.
+- Re-checks that find nothing new no longer report the upload step (each report raised a TTT
+  alert), for a requested render, an ordinary blocked game and a failed run's blocked full-field
+  video alike; a different block is reported once. Verified with simulated
+  YouTube and TTT on temporary folders (`tests/test_stabilization_publication_restart.py`,
+  `tests/test_youtube_availability.py`, `tests/integrations/recordings/`).
 
 ## 2026-12-09 — Requested stabilization renders, publishes, and retries on its own upload attempt
 

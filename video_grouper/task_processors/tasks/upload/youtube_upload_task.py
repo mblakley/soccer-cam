@@ -174,6 +174,16 @@ def _waiting_on_youtube(group_dir: str) -> bool:
     return isinstance(DirectoryState(group_dir).get_youtube_availability(), dict)
 
 
+def _asked_by_restart(record: dict | None) -> bool:
+    """The availability record carries a restart from Upload's marks: due now
+    and not reported (see DirectoryState.recheck_youtube_now)."""
+    return (
+        isinstance(record, dict)
+        and record.get("next_check") == 0
+        and record.get("reported") is False
+    )
+
+
 def youtube_recheck_not_due(group_dir: str, now: float | None = None) -> bool:
     """True while *group_dir*'s videos are uploaded but waiting on YouTube
     (processing or blocked) and the next availability check is not due yet.
@@ -227,7 +237,10 @@ class YoutubeUploadTask(BaseUploadTask):
     )
     # After execute(): what YouTube says about the uploaded videos. One of
     # "ready" (all play), "waiting" (still processing), "blocked" (at least
-    # one will not play), "not_due" (waiting, and not time to ask again), or
+    # one will not play), "not_due" (waiting, and not time to ask again),
+    # "superseded" (a restart or newer request replaced the requested render's
+    # attempt before its upload, or changed the availability record while
+    # YouTube was asked: nothing to report, the next pass does), or
     # None (the upload itself did not finish). ``youtube_reason`` says why for
     # anything but "ready"; ``youtube_ready_ids`` maps kind -> id of the
     # videos that play; ``youtube_newly_blocked`` is True the first time a
@@ -238,6 +251,13 @@ class YoutubeUploadTask(BaseUploadTask):
         default_factory=dict, compare=False, hash=False, repr=False
     )
     youtube_newly_blocked: bool = field(default=False, compare=False, hash=False)
+    # True when this check found what the last one did (the same outcome, and
+    # for each video the same id, state and reason) and that result reached
+    # the recording's destination: it need not be reported again.
+    youtube_unchanged: bool = field(default=False, compare=False, hash=False)
+    # When this pass's availability record was written (its ``checked_at``),
+    # so the processor marks that record's result reported, not a later one.
+    youtube_checked_at: float | None = field(default=None, compare=False, hash=False)
     # Set by execute()/restore_completed_upload(): processing failed (or a
     # retry is pending), so only the full-field video is uploaded and
     # published, and the group keeps its status instead of completing.
@@ -252,6 +272,14 @@ class YoutubeUploadTask(BaseUploadTask):
     # UploadProcessor; not saved). The processed video's receipt is bound to it
     # in the same write that saves it.
     publication: dict | None = field(default=None, compare=False, hash=False)
+    # Set by the UploadProcessor for a pass that only asks YouTube again about
+    # a blocked upload, or only tries the game's publication again: the upload
+    # step is not reported "running" again, nor an unchanged result (TTT
+    # raises an alert for each "complete" or "failed" report it takes).
+    quiet_pass: bool = field(default=False, compare=False, hash=False)
+    # Set with quiet_pass for a pass that only sends the game's publication of
+    # an already reported video again: its completion is not reported again.
+    resend_only: bool = field(default=False, compare=False, hash=False)
     # Reasons for videos YouTube rejected during this run's upload, by id: the
     # rejection is already confirmed even if a later status lookup fails.
     _rejected: dict = field(default_factory=dict, compare=False, hash=False, repr=False)
@@ -266,9 +294,13 @@ class YoutubeUploadTask(BaseUploadTask):
         self.youtube_reason = ""
         self.youtube_ready_ids = {}
         self.youtube_newly_blocked = False
+        self.youtube_unchanged = False
+        self.youtube_checked_at = None
         self.full_field_only = False
         self.failure_reason = ""
         self.publication = None
+        self.quiet_pass = False
+        self.resend_only = False
 
     def get_platform(self) -> str:
         """Return the platform identifier."""
@@ -547,6 +579,26 @@ class YoutubeUploadTask(BaseUploadTask):
                     _state.status,
                 )
             elif processed_video_path and os.path.exists(processed_video_path):
+                from pathlib import Path
+
+                from video_grouper.pipeline.stabilization_publication import (
+                    still_uploads,
+                )
+
+                if not await asyncio.to_thread(
+                    still_uploads, Path(resolved_group_dir), self.publication
+                ):
+                    # A restart or a newer request replaced this pass's
+                    # attempt since it started: that attempt uploads the
+                    # render. Uploading it here too would leave a copy on
+                    # YouTube that nothing uses.
+                    logger.info(
+                        "YOUTUBE_UPLOAD: %s: this upload attempt was replaced; "
+                        "not uploading",
+                        self.group_dir,
+                    )
+                    self.youtube_outcome = "superseded"
+                    return False
                 spans = camera_spans(processed_video_path, files)
                 logger.info(f"Uploading processed video: {processed_video_path}")
                 title = match_info.get_youtube_title("processed")
@@ -807,7 +859,11 @@ class YoutubeUploadTask(BaseUploadTask):
             return True
 
         now = time.time()
-        previous = state.get_youtube_availability() or {}
+        # What the record says now (after YouTube answered): a restart from
+        # Upload during the lookup is seen here, and the record is written
+        # below only if nothing changed it since.
+        seen = state.get_youtube_availability()
+        previous = seen or {}
         # YouTube no longer has a video it accepted (seen on two checks in a
         # row, so one odd lookup can't cause a duplicate): forget its receipt
         # so the next run uploads it again instead of re-checking a dead id.
@@ -874,22 +930,42 @@ class YoutubeUploadTask(BaseUploadTask):
                 why = f"YouTube is still processing it after {hours} hours"
             reasons.append(f"{_KIND_LABELS.get(kind, kind)}: {why}")
         reason = "YouTube: " + "; ".join(reasons)
-        state.set_youtube_availability(
+        videos = {
+            kind: {"id": uploaded[kind], "state": r.state, "reason": r.reason}
+            for kind, r in results.items()
+        }
+        # ``reported``: the last report of this result reached the recording's
+        # destination (the upload processor records it after reporting; a
+        # restart from Upload clears it). A record saved before it was kept
+        # counts as reported. A changed result is new: not reported yet.
+        self.youtube_unchanged = (
+            previous.get("outcome") == outcome
+            and previous.get("videos") == videos
+            and previous.get("reported", True) is not False
+        )
+        self.youtube_checked_at = now
+        saved, status_now = state.save_youtube_check(
+            seen,
             {
                 "outcome": outcome,
                 "since": since,
                 "checked_at": now,
                 "next_check": now + delay,
-                "videos": {
-                    kind: {
-                        "id": uploaded[kind],
-                        "state": r.state,
-                        "reason": r.reason,
-                    }
-                    for kind, r in results.items()
-                },
-            }
+                "videos": videos,
+                "reported": self.youtube_unchanged,
+            },
         )
+        if not saved:
+            # A restart from Upload (or a new attempt) changed the record
+            # while YouTube was asked: leave it and the status to it. Its
+            # pass, due now, asks again and reports.
+            logger.info(
+                "YOUTUBE_UPLOAD: %s: restarted while YouTube was asked; the "
+                "next pass checks and reports",
+                self.group_dir,
+            )
+            self.youtube_outcome = "superseded"
+            return False
         self.youtube_outcome = outcome
         self.youtube_reason = reason
         if self.full_field_only:
@@ -902,17 +978,29 @@ class YoutubeUploadTask(BaseUploadTask):
             log = logger.error if outcome == "blocked" else logger.info
             log("YOUTUBE_UPLOAD: %s not published yet. %s", self.group_dir, reason)
             return False
+        # The status this pass began with: a status changed since (a retry or
+        # a new run queued) is left alone below. Except a restart from Upload
+        # that set it back while YouTube was asked (the record this check read
+        # carries its marks): this pass asked YouTube for it, so its result
+        # is the restart's.
+        expected = state.status
+        if (
+            status_now != expected
+            and status_now == "pipeline_complete"
+            and _asked_by_restart(seen)
+        ):
+            expected = status_now
         self.youtube_newly_blocked = (
-            outcome == "blocked" and state.status != UPLOAD_BLOCKED_STATUS
+            outcome == "blocked" and expected != UPLOAD_BLOCKED_STATUS
         )
         if outcome == "blocked":
             status = UPLOAD_BLOCKED_STATUS
-        elif state.status == UPLOAD_BLOCKED_STATUS:
+        elif expected == UPLOAD_BLOCKED_STATUS:
             # The block cleared; the sibling is still processing.
             status = "pipeline_complete"
         else:
-            status = state.status
-        if not state.replace_status(state.status, status, reason):
+            status = expected
+        if not state.replace_status(expected, status, reason):
             # A retry changed the status during this upload: leave it.
             state.set_error_message(reason)
         log = logger.error if outcome == "blocked" else logger.info

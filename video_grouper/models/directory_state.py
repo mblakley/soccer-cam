@@ -853,6 +853,56 @@ class DirectoryState:
         """Store (or with None, clear) the YouTube availability record."""
         self._update_state_field("youtube_availability", value)
 
+    def save_youtube_check(
+        self, seen: dict | None, record: dict
+    ) -> tuple[bool, str | None]:
+        """Store an availability check's *record*, in one locked write, only if
+        the record on disk is still *seen* (what the check read before it).
+        Returns whether it was stored, and the group's status as it is now.
+        Not stored when another writer changed the record meanwhile (a restart
+        from Upload marking it due now and not reported): the check must not
+        put its schedule back over that."""
+
+        def assign(state_data: dict) -> tuple[bool, str | None]:
+            current = state_data.get("youtube_availability")
+            if (current if isinstance(current, dict) else None) != seen:
+                return False, state_data.get("status")
+            state_data["youtube_availability"] = record
+            return True, state_data.get("status")
+
+        result = self._update_state("youtube_availability", assign, strict=True)
+        return result if isinstance(result, tuple) else (False, None)
+
+    def note_youtube_reported(self, checked_at: float, delivered: bool) -> None:
+        """Record whether the result of the availability check made at
+        *checked_at* reached the recording's destination. A re-check that finds
+        the same result again stays quiet only once it has; a later check's
+        record, or one a restart from Upload marked due now, is left alone."""
+
+        def assign(state_data: dict) -> None:
+            record = state_data.get("youtube_availability")
+            if (
+                isinstance(record, dict)
+                and record.get("checked_at") == checked_at
+                and record.get("next_check") != 0
+            ):
+                record["reported"] = delivered
+
+        self._update_state("youtube_availability", assign)
+
+    def recheck_youtube_now(self) -> None:
+        """A restart from Upload: YouTube is asked again at the next pass, not
+        when the scheduled re-check is due, and that pass reports its result
+        even if nothing changed."""
+
+        def assign(state_data: dict) -> None:
+            record = state_data.get("youtube_availability")
+            if isinstance(record, dict):
+                record["next_check"] = 0
+                record["reported"] = False
+
+        self._update_state("youtube_availability", assign)
+
     def mark_youtube_unchecked(self) -> None:
         """Give a group with no availability record an "unchecked" one, due now
         (see record_uploaded_video)."""

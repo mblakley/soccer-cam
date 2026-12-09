@@ -24,6 +24,13 @@ KEY = "stabilization_publication"
 #: The only status in which an attempt is still under way.
 RENDERED = "rendered"
 
+#: How long a new video that went live is waited on: for the game's
+#: publication of it to be sent (and delivered) and TTT's recording to show it.
+PUBLICATION_DEADLINE_SECONDS = 24 * 60 * 60
+#: How often the game's publication of a new video is tried again when its
+#: destination did not take it (e.g. not signed in).
+PAGE_RETRY_SECONDS = 15 * 60
+
 
 def render_stat(path: Path) -> list[int]:
     """Size and modification time: a render unchanged since it was hashed."""
@@ -100,9 +107,11 @@ def restart_upload(
     Returns the attempt the restart now waits on, or None when no request-bound
     publication is open (the ordinary restart applies). A blocked attempt is
     replaced by a new one, keyed by *restart_id*, that uploads the same render
-    again; one still under way is followed rather than restarted. The previously
-    published video stays recorded as the one to restore if this upload is
-    blocked too.
+    again; one still under way is followed rather than restarted. A blocked
+    attempt that is only being asked about again (:func:`reopen_for_recheck`)
+    is not under way: the restart replaces it with a new upload too. The
+    previously published video stays recorded as the one to restore if this
+    upload is blocked too.
     """
     current = state.get(KEY)
     if (
@@ -112,13 +121,14 @@ def restart_upload(
     ):
         return None
     status = current.get("status")
-    if status == RENDERED:
+    rechecking = status == RENDERED and bool(current.get("rechecks"))
+    if status == RENDERED and not (rechecking and restart_id != current.get("attempt")):
         return current.get("attempt") or current["request_id"]
     if restart_id and current.get("attempt") == restart_id:
         # This restart was applied before and its attempt has finished (a stop
         # before the restart's receipt was saved): don't upload again.
         return restart_id
-    if status not in STARTABLE_STATUSES:
+    if status not in STARTABLE_STATUSES and not rechecking:
         return None
     return start_attempt(state, restart_id or f"local-{uuid4().hex}")
 
@@ -147,6 +157,10 @@ def start_attempt(state: dict, attempt: str) -> str:
         ack_resends=None,
         recheck_at=None,
         rechecks=None,
+        page_tried_at=None,
+        result_reported=None,
+        result_tried_at=None,
+        result_first_tried_at=None,
     )
     uploaded = dict(state.get("uploaded_videos") or {})
     uploaded.pop("processed", None)
@@ -190,6 +204,18 @@ def _owns(current: dict, publication: dict) -> bool:
         current.get(k) == publication.get(k)
         for k in ("request_id", "output_sha256", "attempt")
     )
+
+
+def still_uploads(group_dir: Path, publication: dict | None) -> bool:
+    """Just before uploading: True when *publication* (the attempt this upload
+    is for, as it was when the pass started) still owns the publication and
+    has not been uploaded. False when a restart or a newer request replaced it
+    meanwhile: its upload would be refused by bind_upload and left on YouTube,
+    and the attempt that replaced it uploads the render itself."""
+    if publication is None:
+        return True  # an ordinary upload
+    current = read_publication(group_dir) or {}
+    return _owns(current, publication) and current.get("status") == RENDERED
 
 
 def bind_upload(state: dict, publication: dict | None, video_id: str) -> bool:
@@ -363,6 +389,107 @@ def note_page_published(group_dir: Path, video_id: str) -> bool:
 
     update_json(str(group_dir / "state.json"), mutate, strict=True)
     return noted
+
+
+def hold_unsent_page(group_dir: Path, video_id: str, now: float) -> bool:
+    """The game's publication of the new video *video_id* was not sent (its
+    destination did not take it). True: keep the group open so it is tried
+    again after :data:`PAGE_RETRY_SECONDS` (the attempt time is recorded).
+    False: not a requested render's new video, or
+    :data:`PUBLICATION_DEADLINE_SECONDS` have passed since it went live (the
+    group completes, and the request fails with the reason)."""
+    current = read_publication(group_dir)
+    if (
+        not current
+        or current.get("status") != "published"
+        or current.get("video_id") != video_id
+        or current.get("page_published")
+    ):
+        return False
+    held = False
+
+    def mutate(state: dict) -> None:
+        nonlocal held
+        current = state.get(KEY)
+        if (
+            not isinstance(current, dict)
+            or current.get("status") != "published"
+            or current.get("video_id") != video_id
+            or current.get("page_published")
+        ):
+            return
+        published_at = current.get("published_at")
+        if (
+            isinstance(published_at, int | float)
+            and now - published_at >= PUBLICATION_DEADLINE_SECONDS
+        ):
+            return
+        current["page_tried_at"] = now
+        held = True
+
+    update_json(str(group_dir / "state.json"), mutate, strict=True)
+    return held
+
+
+def note_result_reported(
+    group_dir: Path, publication: dict, delivered: bool, now: float | None = None
+) -> None:
+    """Record whether the upload step's report of a blocked attempt (the
+    recording keeps its previous video) reached the recording's destination,
+    and when it was sent (see :func:`kept_video_resend_due`). Its re-checks
+    report that again until one has; then they stay quiet while the attempt
+    stays blocked. Only the same, still blocked attempt is written."""
+    now = time.time() if now is None else now
+
+    def mutate(state: dict) -> None:
+        current = state.get(KEY)
+        if (
+            isinstance(current, dict)
+            and _owns(current, publication)
+            and current.get("status") == "blocked"
+        ):
+            current["result_reported"] = delivered
+            current["result_tried_at"] = now
+            if not isinstance(current.get("result_first_tried_at"), int | float):
+                current["result_first_tried_at"] = now
+
+    update_json(str(group_dir / "state.json"), mutate, strict=True)
+
+
+def kept_video_resend_due(publication: dict, now: float) -> bool | None:
+    """For a blocked attempt with nothing uploaded (a render that changed on
+    disk, so no re-check repeats its report): whether the report that the
+    recording keeps its previous video, which the destination did not take,
+    is due to be sent again. At most every :data:`PAGE_RETRY_SECONDS`, and
+    not after :data:`PUBLICATION_DEADLINE_SECONDS` from the first try, like
+    the game's publication of a new video. None when there is nothing to send
+    again (taken, never tried, or an upload whose re-check reports it); False
+    when not yet, or no longer, due."""
+    if publication.get("result_reported") is not False or publication.get(
+        "uploaded_id"
+    ):
+        return None
+    tried = publication.get("result_tried_at")
+    first = publication.get("result_first_tried_at")
+    if not isinstance(tried, int | float):
+        return True  # saved before tries were timed
+    if isinstance(first, int | float) and now - first >= PUBLICATION_DEADLINE_SECONDS:
+        return False
+    return now - tried >= PAGE_RETRY_SECONDS
+
+
+def page_retry_wait(publication: dict, now: float) -> float | None:
+    """Seconds until the game's publication of a published new video that
+    was not sent may be tried again; 0 when due, None when there is nothing to
+    try again (sent, or never tried)."""
+    tried = publication.get("page_tried_at")
+    if (
+        publication.get("status") != "published"
+        or publication.get("page_published")
+        or not isinstance(tried, int | float)
+    ):
+        return None
+    return max(0.0, tried + PAGE_RETRY_SECONDS - now)
 
 
 def reopen_for_recheck(group_dir: Path, publication: dict, now: float) -> dict | None:

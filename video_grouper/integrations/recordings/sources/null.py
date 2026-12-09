@@ -25,8 +25,8 @@ class NullRecordingSink(IRecordingSink):
     ) -> None:
         return None
 
-    async def progress(self, group_dir: str, report: StepReport) -> None:
-        return None
+    async def progress(self, group_dir: str, report: StepReport) -> bool | None:
+        return None  # no destination
 
     async def published(
         self,
@@ -35,8 +35,8 @@ class NullRecordingSink(IRecordingSink):
         recorded_at: datetime,
         full_field_video_url: str | None = None,
         playback_spans: UploadSpans | None = None,
-    ) -> bool:
-        return False
+    ) -> bool | None:
+        return None  # no destination: nothing to deliver, now or later
 
     async def phases(self, group_dir: str, payload: dict[str, Any]) -> bool:
         return False

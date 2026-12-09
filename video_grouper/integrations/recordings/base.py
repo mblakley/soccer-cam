@@ -46,8 +46,10 @@ class IRecordingSink(Provider, ABC):
         the camera's name, when known)."""
 
     @abstractmethod
-    async def progress(self, group_dir: str, report: StepReport) -> None:
-        """A processing step changed state."""
+    async def progress(self, group_dir: str, report: StepReport) -> bool | None:
+        """A processing step changed state. Returns True when the destination
+        took the report, False when it did not (it may later: e.g. not signed
+        in, or the request failed), None when there is nowhere to send it."""
 
     @abstractmethod
     async def published(
@@ -57,14 +59,16 @@ class IRecordingSink(Provider, ABC):
         recorded_at: datetime,
         full_field_video_url: str | None = None,
         playback_spans: UploadSpans | None = None,
-    ) -> bool:
+    ) -> bool | None:
         """The game's videos are online: ``video_url`` is the processed (ball-
         following) video and ``full_field_video_url`` the trimmed full-field
         video. Either may be None (a recording that wasn't processed has only
         the full-field video), never both. Raises PublicationSaveError if a
         required checkpoint could not be saved locally. True when the
-        publication was sent, or saved to be delivered; False when nothing was
-        sent (e.g. not signed in, or a recording that can't be attached)."""
+        publication was sent, or saved to be delivered; False when it was not
+        sent but may be later (e.g. not signed in, no team chosen yet); None
+        when this sink never takes it (no destination, or a recording it
+        cannot attach), so there is nothing to send again."""
 
     async def retry_publications(self) -> None:
         """Deliver any saved publication reports that are still pending."""
