@@ -25,8 +25,8 @@ class NullRecordingSink(IRecordingSink):
     ) -> None:
         return None
 
-    async def progress(self, group_dir: str, report: StepReport) -> None:
-        return None
+    async def progress(self, group_dir: str, report: StepReport) -> bool | None:
+        return None  # no destination
 
     async def published(
         self,

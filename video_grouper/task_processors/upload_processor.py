@@ -16,6 +16,7 @@ from video_grouper.pipeline.stabilization_publication import (
     drop_untrusted_upload,
     hold_unsent_page,
     note_page_published,
+    note_result_reported,
     page_retry_wait,
     read_publication,
     record_outcome,
@@ -390,8 +391,9 @@ class UploadProcessor(QueueProcessor):
                 reopened.get("uploaded_id"),
             )
             publication = reopened
-            # Only YouTube is asked again: nothing new to report unless it plays.
-            item.quiet_pass = True
+            # Only YouTube is asked again: nothing new to report unless it
+            # plays, once the destination took the last report.
+            item.quiet_pass = reopened.get("result_reported") is not False
         if publication["status"] != RENDERED:
             self._log_hold(
                 group_dir,
@@ -548,12 +550,34 @@ class UploadProcessor(QueueProcessor):
             item.get_item_path(),
             reason,
         )
-        if not publication.get("rechecks"):
+        rechecking = bool(publication.get("rechecks"))
+        if rechecking and publication.get("result_reported") is not False:
             # Reported and told once per attempt, not at every later re-check:
             # the upload step already shows the previous video, and TTT raises
             # an alert for each completion report it takes.
-            await self._report_kept_video(group_dir, {**publication, "error": reason})
+            return
+        # The first time, or a re-check after the report did not reach the
+        # destination (e.g. TTT was unreachable): report it (again).
+        delivered = await self._report_kept_video(
+            group_dir, {**publication, "error": reason}
+        )
+        if not rechecking:
+            # The camera manager is told once per attempt.
             await self._send_blocked_notice(item, reason)
+        try:
+            await asyncio.to_thread(
+                note_result_reported,
+                Path(group_dir),
+                publication,
+                delivered is not False,
+            )
+        except (OSError, ValueError, TimeoutError) as e:
+            logger.warning(
+                "UPLOAD: %s: could not record whether the blocked upload was "
+                "reported: %s",
+                item.get_item_path(),
+                e,
+            )
 
     async def _send_blocked_notice(self, item: BaseUploadTask, reason: str) -> None:
         if not self.ntfy_service:
@@ -568,11 +592,15 @@ class UploadProcessor(QueueProcessor):
                 "UPLOAD: could not send blocked-video notification: %s", ntfy_err
             )
 
-    async def _report_kept_video(self, group_dir: str, publication: dict) -> None:
+    async def _report_kept_video(
+        self, group_dir: str, publication: dict
+    ) -> bool | None:
         """A blocked requested render leaves the recording on its previous
-        video: say so on the upload step instead of leaving it running."""
+        video: say so on the upload step instead of leaving it running.
+        Returns whether the destination took the report (see
+        IRecordingSink.progress)."""
         previous = publication.get("previous_video_id")
-        await self.recordings.progress(
+        return await self.recordings.progress(
             group_dir,
             StepReport(
                 step_id="upload",
@@ -684,7 +712,7 @@ class UploadProcessor(QueueProcessor):
                 reason,
             )
         else:
-            await self.recordings.progress(
+            delivered = await self.recordings.progress(
                 group_dir,
                 StepReport(
                     step_id="upload",
@@ -702,6 +730,15 @@ class UploadProcessor(QueueProcessor):
                     },
                 ),
             )
+            checked_at = getattr(item, "youtube_checked_at", None)
+            if checked_at is not None:
+                # A re-check that finds the same block again stays quiet only
+                # once this report has reached the destination.
+                await asyncio.to_thread(
+                    DirectoryState(group_dir).note_youtube_reported,
+                    checked_at,
+                    delivered is not False,
+                )
         if outcome != "blocked":
             return
         recorded_at = _first_recording_start(group_dir)
@@ -933,6 +970,10 @@ def _rechecking_blocked(group_dir: str) -> bool:
         state = DirectoryState(group_dir)
         record = state.get_youtube_availability()
         if not (isinstance(record, dict) and record.get("outcome") == "blocked"):
+            return False
+        if record.get("reported", True) is False:
+            # The last report did not reach the destination, or a restart
+            # from Upload asks for the result: this pass reports as usual.
             return False
         status = state.status
         return status == UPLOAD_BLOCKED_STATUS or (

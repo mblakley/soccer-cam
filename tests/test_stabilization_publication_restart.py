@@ -1232,6 +1232,54 @@ async def test_the_camera_manager_is_told_once_when_a_stabilized_upload_is_block
     assert h.youtube.uploads == ["g.mp4"]
 
 
+@pytest.mark.asyncio
+async def test_a_kept_video_report_ttt_did_not_take_is_sent_again_at_the_re_check(
+    tmp_path,
+):
+    """TTT was unreachable when the stabilized upload was found blocked, so
+    its upload step still says "running". The next re-check that finds it
+    still blocked reports the recording's kept (previous) video again,
+    without telling the camera manager again; once TTT has it, the re-checks
+    are quiet."""
+    group, rendered = await _published_recording(tmp_path)
+    h = _Harness(tmp_path, group, rendered)
+    h.upload.ntfy_service = MagicMock(send_notification=AsyncMock(return_value=True))
+    await h.render_completes()
+    h.youtube.blocked.add("yt-tracked-1")
+    h.sink.progress_delivered = False
+    await h.drain_uploads()
+    assert [status for status, _ in _upload_steps(h)] == ["running", "complete"]
+    assert read_publication(group)["result_reported"] is False
+
+    h.sink.progress_delivered = True  # TTT is back
+    h.sink.steps.clear()
+    _make_recheck_due(h)
+    h.requeue_upload()
+    await h.drain_uploads()
+    assert _upload_steps(h) == [
+        ("running", None),
+        (
+            "complete",
+            {
+                "youtube_url": f"https://youtu.be/{_PREVIOUS}",
+                "youtube_video_id": _PREVIOUS,
+            },
+        ),
+    ]
+    publication = read_publication(group)
+    assert publication["status"] == "blocked"
+    assert publication["result_reported"] is True
+
+    h.sink.steps.clear()
+    _make_recheck_due(h)
+    h.requeue_upload()
+    await h.drain_uploads()
+    assert _upload_steps(h) == []
+    assert h.upload.ntfy_service.send_notification.await_count == 1
+    assert h.youtube.uploads == ["g.mp4"]
+    assert h.state()["uploaded_videos"]["processed"] == _PREVIOUS
+
+
 def test_a_render_that_changes_while_it_is_hashed_is_refused(tmp_path):
     from video_grouper.pipeline import stabilization_publication
 

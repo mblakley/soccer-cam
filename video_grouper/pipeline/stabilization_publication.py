@@ -158,6 +158,7 @@ def start_attempt(state: dict, attempt: str) -> str:
         recheck_at=None,
         rechecks=None,
         page_tried_at=None,
+        result_reported=None,
     )
     uploaded = dict(state.get("uploaded_videos") or {})
     uploaded.pop("processed", None)
@@ -426,6 +427,25 @@ def hold_unsent_page(group_dir: Path, video_id: str, now: float) -> bool:
 
     update_json(str(group_dir / "state.json"), mutate, strict=True)
     return held
+
+
+def note_result_reported(group_dir: Path, publication: dict, delivered: bool) -> None:
+    """Record whether the upload step's report of a blocked attempt (the
+    recording keeps its previous video) reached the recording's destination.
+    Its re-checks report that again until one has; then they stay quiet while
+    the attempt stays blocked. Only the same, still blocked attempt is
+    written."""
+
+    def mutate(state: dict) -> None:
+        current = state.get(KEY)
+        if (
+            isinstance(current, dict)
+            and _owns(current, publication)
+            and current.get("status") == "blocked"
+        ):
+            current["result_reported"] = delivered
+
+    update_json(str(group_dir / "state.json"), mutate, strict=True)
 
 
 def page_retry_wait(publication: dict, now: float) -> float | None:

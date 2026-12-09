@@ -233,13 +233,16 @@ class _YouTube:
         return availability_from_item(self.items.get(video_id))
 
 
-async def _process(storage, group, youtube, ntfy=None):
+async def _process(storage, group, youtube, ntfy=None, delivered=True):
+    """One upload pass. *delivered*: what the sink answers for each step report
+    (False: TTT did not take it)."""
     config = MagicMock()
     config.youtube.enabled = True
     config.youtube.use_mock = False
     config.youtube.privacy_status = "unlisted"
     processor = UploadProcessor(str(storage), config, ntfy_service=ntfy)
     sink = processor.recordings = FakeRecordingSink()
+    sink.progress_delivered = delivered
     paths = (str(storage / "client_secret.json"), str(storage / "tok.json"))
     with (
         patch(
@@ -501,12 +504,76 @@ async def test_a_restart_from_upload_of_a_blocked_game_is_reported(tmp_path):
 
     apply_restart(group, "upload", None, storage_path=storage, requested_by="test")
     # This fixture's video files are placeholders: the restarted pass only
-    # asks YouTube, as it does once the videos are uploaded and checked.
-    _due(group, storage)
+    # asks YouTube, as it does once the videos are uploaded and checked. It
+    # does so at once, not at the scheduled re-check hours later.
     restarted, _ = await _process(storage, group, youtube, ntfy=ntfy)
 
     assert [s.status for s in _upload_steps(restarted)] == ["running", "failed"]
     assert ntfy.send_notification.await_count == 2
+    assert _state(group, storage).status == UPLOAD_BLOCKED_STATUS
+
+
+@pytest.mark.asyncio
+async def test_a_restart_from_upload_of_a_failed_run_reports_its_block_once(
+    tmp_path,
+):
+    """Processing failed and the full-field video is blocked. Someone restarts
+    from Upload: YouTube is asked at once, and the unchanged block is reported
+    once (the step shows the restart's result) without telling the camera
+    manager again. Later re-checks are quiet again."""
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    await _state(group, storage).update_group_status("pipeline_failed")
+    youtube = _YouTube({"FULLFIELD": BLOCKED_EVERYWHERE})
+    ntfy = MagicMock()
+    ntfy.send_notification = AsyncMock()
+    await _process(storage, group, youtube, ntfy=ntfy)
+    assert ntfy.send_notification.await_count == 1
+
+    apply_restart(group, "upload", None, storage_path=storage, requested_by="test")
+    restarted, _ = await _process(storage, group, youtube, ntfy=ntfy)
+
+    assert [s.status for s in _upload_steps(restarted)] == ["running", "failed"]
+    assert "full-field" in _upload_steps(restarted)[-1].error.lower()
+    assert youtube.checks.count("FULLFIELD") == 2
+    assert ntfy.send_notification.await_count == 1
+    assert _state(group, storage).status == "pipeline_failed"
+
+    _due(group, storage)
+    later, _ = await _process(storage, group, youtube, ntfy=ntfy)
+    assert _upload_steps(later) == []
+
+
+@pytest.mark.asyncio
+async def test_a_block_report_ttt_did_not_take_is_sent_again_at_the_re_check(
+    tmp_path,
+):
+    """TTT was unreachable when the block was found: the upload step there
+    still says "running". The next re-check finds the same block and reports
+    it again, without telling the camera manager again; once TTT has it, the
+    re-checks are quiet."""
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"TRACKED": CLAIMED, "FULLFIELD": PLAYS})
+    ntfy = MagicMock()
+    ntfy.send_notification = AsyncMock()
+    lost, _ = await _process(storage, group, youtube, ntfy=ntfy, delivered=False)
+    assert [s.status for s in _upload_steps(lost)] == ["running", "failed"]
+
+    for _ in range(2):  # still unreachable: sent again each time
+        _due(group, storage)
+        retried, _ = await _process(storage, group, youtube, ntfy=ntfy, delivered=False)
+        assert [s.status for s in _upload_steps(retried)] == ["running", "failed"]
+
+    _due(group, storage)
+    repaired, _ = await _process(storage, group, youtube, ntfy=ntfy)
+    assert [s.status for s in _upload_steps(repaired)] == ["running", "failed"]
+    assert "ball-following" in _upload_steps(repaired)[-1].error
+
+    _due(group, storage)
+    quiet, _ = await _process(storage, group, youtube, ntfy=ntfy)
+    assert _upload_steps(quiet) == []
+    assert ntfy.send_notification.await_count == 1
     assert _state(group, storage).status == UPLOAD_BLOCKED_STATUS
 
 

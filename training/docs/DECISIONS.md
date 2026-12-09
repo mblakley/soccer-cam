@@ -44,18 +44,29 @@ an independent review after it merged:
   which keeps its status) is a re-check. It is silent only when it finds exactly what the last
   check did: the same outcome, and for each video the same id, state and reason. Any change is
   reported once: a view that plays now, a different block, or processing again.
-- A restart from Upload of a blocked game is not a re-check: it sets the group back to
-  `pipeline_complete`, so its result is reported, and the camera manager is told again. A
-  failed run keeps `pipeline_failed` on a restart from Upload, so a restart that finds its
-  full-field video blocked exactly as before is quiet; the restart request itself still settles
-  from the group's status.
+- Silence needs the last report to have arrived. A step report answers whether the destination
+  took it: True, False (not taken: TTT unreachable, signed out, the recording not registered
+  yet) or None (no destination). Whether the last report of a blocked result arrived is saved
+  with it (the availability record's `reported`; a blocked attempt's `result_reported`). A
+  re-check that finds the same block stays silent only when it did; otherwise it reports the
+  result again, at each re-check until one arrives, but never tells the camera manager again.
+  A record saved before this rule counts as reported.
+- A restart from Upload is asked for by someone, so its result is reported once even when
+  nothing changed. Of a blocked game: it asks YouTube at the next pass instead of waiting for
+  the scheduled re-check (up to 6 hours), and that pass reports the result. A finished run goes
+  back to `pipeline_complete`, so the camera manager is told again; a failed run keeps
+  `pipeline_failed`, and an unchanged block of its full-field video is reported without telling
+  the camera manager again. A requested render's blocked attempt is uploaded again as a new
+  attempt (above), which reports as any upload does.
 
 **Rejected.** Retrying an unsent publication on every pass of the state auditor (about once a
 minute): a destination that refuses it would be asked all day. Holding the group for every
 unsent publication: with TTT off, every requested render would keep its group open for 24
 hours. Completing the group at once and
 leaving the request to fail: the new video would never reach the game page even after the
-camera manager signs in again.
+camera manager signs in again. Re-reporting an unchanged block at every re-check whatever the
+last report's fate: the alert per report that this rule exists to stop. Treating a sent report as
+taken: TTT's step report is best effort, so a lost one left the step "running" for good.
 
 ## 2026-12-09: A requested stabilization publishes its own render; a restart from Upload uploads it again as a new attempt
 

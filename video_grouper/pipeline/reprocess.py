@@ -543,6 +543,12 @@ def apply_restart(
             group_dir,
             "pipeline_failed" if failed else "pipeline_complete",
         )
+        # Videos already uploaded and waiting on YouTube (e.g. blocked): ask
+        # again now, not at the scheduled re-check, and report the answer
+        # even if it has not changed. Someone asked for this restart.
+        from video_grouper.models import DirectoryState
+
+        DirectoryState(str(group_dir)).recheck_youtube_now()
 
     elif from_step == DOWNLOAD_STEP:
         return _restart_download(group_dir)

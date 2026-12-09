@@ -46,8 +46,10 @@ class IRecordingSink(Provider, ABC):
         the camera's name, when known)."""
 
     @abstractmethod
-    async def progress(self, group_dir: str, report: StepReport) -> None:
-        """A processing step changed state."""
+    async def progress(self, group_dir: str, report: StepReport) -> bool | None:
+        """A processing step changed state. Returns True when the destination
+        took the report, False when it did not (it may later: e.g. not signed
+        in, or the request failed), None when there is nowhere to send it."""
 
     @abstractmethod
     async def published(

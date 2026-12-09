@@ -853,6 +853,32 @@ class DirectoryState:
         """Store (or with None, clear) the YouTube availability record."""
         self._update_state_field("youtube_availability", value)
 
+    def note_youtube_reported(self, checked_at: float, delivered: bool) -> None:
+        """Record whether the result of the availability check made at
+        *checked_at* reached the recording's destination. A re-check that finds
+        the same result again stays quiet only once it has; a later check's
+        record is left alone."""
+
+        def assign(state_data: dict) -> None:
+            record = state_data.get("youtube_availability")
+            if isinstance(record, dict) and record.get("checked_at") == checked_at:
+                record["reported"] = delivered
+
+        self._update_state("youtube_availability", assign)
+
+    def recheck_youtube_now(self) -> None:
+        """A restart from Upload: YouTube is asked again at the next pass, not
+        when the scheduled re-check is due, and that pass reports its result
+        even if nothing changed."""
+
+        def assign(state_data: dict) -> None:
+            record = state_data.get("youtube_availability")
+            if isinstance(record, dict):
+                record["next_check"] = 0
+                record["reported"] = False
+
+        self._update_state("youtube_availability", assign)
+
     def mark_youtube_unchecked(self) -> None:
         """Give a group with no availability record an "unchecked" one, due now
         (see record_uploaded_video)."""

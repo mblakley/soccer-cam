@@ -318,9 +318,10 @@ async def test_progress_updates_the_registered_recording(tmp_path):
         artifacts={"youtube_video_id": "v"},
         pipeline_preset="homegrown",
     )
-    await TTTRecordingSink(client, "cam").progress(
+    delivered = await TTTRecordingSink(client, "cam").progress(
         str(_group(tmp_path, recording_id="rec-9")), report
     )
+    assert delivered is True
     args, kwargs = client.update_recording_step.call_args
     assert args == ("rec-9",)
     assert kwargs["status"] == "complete"
@@ -330,10 +331,35 @@ async def test_progress_updates_the_registered_recording(tmp_path):
 
 @pytest.mark.asyncio
 async def test_progress_without_a_registered_recording_does_nothing(tmp_path):
+    """Not delivered (False): TTT may take it once the recording is
+    registered."""
     client = _client()
-    await TTTRecordingSink(client, "cam").progress(
+    delivered = await TTTRecordingSink(client, "cam").progress(
         str(_group(tmp_path)), StepReport("download", "download", "Download", "running")
     )
+    assert delivered is False
+    client.update_recording_step.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_progress_of_a_multi_camera_recording_has_no_destination(tmp_path):
+    """None, not False: TTT has no step for mixed camera footage, so there is
+    nothing to report again later."""
+    group = _group(tmp_path, recording_id="r")
+    state = DirectoryState(str(group))
+    start = datetime(2026, 6, 1, 10)
+    for camera in ("north", "south"):
+        await state.add_file(
+            f"/x/{camera}.mp4",
+            RecordingFile(
+                start, start, f"/x/{camera}.mp4", metadata={"camera_name": camera}
+            ),
+        )
+    client = _client()
+    delivered = await TTTRecordingSink(client, "cam").progress(
+        str(group), StepReport("upload", "upload", "YouTube Upload", "failed")
+    )
+    assert delivered is None
     client.update_recording_step.assert_not_called()
 
 
@@ -341,10 +367,11 @@ async def test_progress_without_a_registered_recording_does_nothing(tmp_path):
 async def test_progress_errors_are_swallowed(tmp_path):
     client = _client()
     client.update_recording_step.side_effect = RuntimeError("boom")
-    await TTTRecordingSink(client, "cam").progress(
+    delivered = await TTTRecordingSink(client, "cam").progress(
         str(_group(tmp_path, recording_id="r")),
         StepReport("download", "download", "Download", "failed"),
     )
+    assert delivered is False
 
 
 # -- published ----------------------------------------------------------------
@@ -758,7 +785,7 @@ async def test_nothing_is_called_while_signed_out(tmp_path):
     sink = TTTRecordingSink(client, "cam")
     group = str(_group(tmp_path, recording_id="r"))
     await sink.published(group, "https://youtu.be/v", datetime(2026, 6, 1))
-    await sink.progress(group, StepReport("x", "x", "X", "running"))
+    assert await sink.progress(group, StepReport("x", "x", "X", "running")) is False
     assert await sink.phases(group, {"times": {"kickoff": 1.0}}) is False
     client.auto_match_video.assert_not_called()
     client.update_recording_step.assert_not_called()

@@ -240,9 +240,13 @@ class YoutubeUploadTask(BaseUploadTask):
         default_factory=dict, compare=False, hash=False, repr=False
     )
     youtube_newly_blocked: bool = field(default=False, compare=False, hash=False)
-    # True when this check found what the last one did: the same outcome, and
-    # for each video the same id, state and reason.
+    # True when this check found what the last one did (the same outcome, and
+    # for each video the same id, state and reason) and that result reached
+    # the recording's destination: it need not be reported again.
     youtube_unchanged: bool = field(default=False, compare=False, hash=False)
+    # When this pass's availability record was written (its ``checked_at``),
+    # so the processor marks that record's result reported, not a later one.
+    youtube_checked_at: float | None = field(default=None, compare=False, hash=False)
     # Set by execute()/restore_completed_upload(): processing failed (or a
     # retry is pending), so only the full-field video is uploaded and
     # published, and the group keeps its status instead of completing.
@@ -280,6 +284,7 @@ class YoutubeUploadTask(BaseUploadTask):
         self.youtube_ready_ids = {}
         self.youtube_newly_blocked = False
         self.youtube_unchanged = False
+        self.youtube_checked_at = None
         self.full_field_only = False
         self.failure_reason = ""
         self.publication = None
@@ -914,9 +919,16 @@ class YoutubeUploadTask(BaseUploadTask):
             kind: {"id": uploaded[kind], "state": r.state, "reason": r.reason}
             for kind, r in results.items()
         }
+        # ``reported``: the last report of this result reached the recording's
+        # destination (the upload processor records it after reporting; a
+        # restart from Upload clears it). A record saved before it was kept
+        # counts as reported. A changed result is new: not reported yet.
         self.youtube_unchanged = (
-            previous.get("outcome") == outcome and previous.get("videos") == videos
+            previous.get("outcome") == outcome
+            and previous.get("videos") == videos
+            and previous.get("reported", True) is not False
         )
+        self.youtube_checked_at = now
         state.set_youtube_availability(
             {
                 "outcome": outcome,
@@ -924,6 +936,7 @@ class YoutubeUploadTask(BaseUploadTask):
                 "checked_at": now,
                 "next_check": now + delay,
                 "videos": videos,
+                "reported": self.youtube_unchanged,
             }
         )
         self.youtube_outcome = outcome

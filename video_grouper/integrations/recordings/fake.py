@@ -30,6 +30,9 @@ class FakeRecordingSink(IRecordingSink):
         self._accept_phases = accept_phases
         # Groups team_game() answers True for.
         self.team_games: set[str] = set()
+        # What progress() answers (False: the report was recorded but, like a
+        # failed send to TTT, not delivered).
+        self.progress_delivered: bool | None = True
 
     @classmethod
     def from_context(cls, context) -> None:
@@ -41,8 +44,9 @@ class FakeRecordingSink(IRecordingSink):
         self.found.append((group_dir, list(files)))
         self.found_by_camera.append(camera)
 
-    async def progress(self, group_dir: str, report: StepReport) -> None:
+    async def progress(self, group_dir: str, report: StepReport) -> bool | None:
         self.steps.append((group_dir, report))
+        return self.progress_delivered
 
     async def published(
         self,

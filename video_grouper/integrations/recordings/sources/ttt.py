@@ -455,21 +455,25 @@ class TTTRecordingSink(IRecordingSink):
             ) from exc
         return True
 
-    async def progress(self, group_dir: str, report: StepReport) -> None:
+    async def progress(self, group_dir: str, report: StepReport) -> bool | None:
+        """Best effort: never raises. True once TTT took the report; None when
+        this recording has no TTT step to report (more than one camera, or
+        registered with another TTT); False otherwise (not registered or not
+        signed in yet, or the request failed)."""
         try:
             from video_grouper.models import DirectoryState
 
             state = DirectoryState(group_dir)
             recording_id = state.ttt_recording_id
             if len(state.camera_names) > 1:
-                return
+                return None
             if (
                 state.ttt_recording_scope
                 and state.ttt_recording_scope.get("endpoint") != self._endpoint()
             ):
-                return
+                return None
             if not recording_id or not await self._signed_in():
-                return
+                return False
             await asyncio.to_thread(
                 lambda: self._client.update_recording_step(
                     recording_id,
@@ -485,10 +489,12 @@ class TTTRecordingSink(IRecordingSink):
                     pipeline_preset=report.pipeline_preset,
                 )
             )
+            return True
         except Exception as e:
             logger.warning(
                 "TTT: step %s for %s failed: %s", report.step_id, group_dir, e
             )
+            return False
 
     def _timeline_payload(
         self, spans: list[CameraSpan]
