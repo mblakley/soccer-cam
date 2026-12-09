@@ -499,7 +499,8 @@ def build_field_geometry(
         if (
             h_img2world is None
             and image_size is not None
-            and min(image_size) > 0
+            and bool(np.all(np.isfinite(image_size)))
+            and min(int(image_size[0]), int(image_size[1])) > 0
             and 0.0 < src_hfov_deg <= 360.0
         ):
             proj = PanoramaProjection(

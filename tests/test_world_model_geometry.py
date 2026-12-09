@@ -373,3 +373,5 @@ def test_panorama_fallback_ignores_unusable_frame_size():
     # build_field_geometry never raises: a zero frame size skips the fallback.
     poly = np.array(NEAR_TOUCHLINE_POLYGON)
     assert not build_field_geometry(poly, image_size=(0, 2160)).valid
+    assert not build_field_geometry(poly, image_size=(0.5, 2160)).valid
+    assert not build_field_geometry(poly, image_size=(float("nan"), 2160)).valid
