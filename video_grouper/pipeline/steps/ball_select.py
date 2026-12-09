@@ -186,7 +186,18 @@ def _run_selection(
         )
     else:
         logger.info("select: using learned selector")
-        traj = _learned_trajectory(frames, ef, polygon, cfg, selector, n_frames)
+        # The frame size of the polygon's pixel space (raw source pixels), which
+        # the field geometry's panorama fallback needs.
+        src_w, src_h = art.get("src_w"), art.get("src_h")
+        traj = _learned_trajectory(
+            frames,
+            ef,
+            polygon,
+            cfg,
+            selector,
+            n_frames,
+            image_size=(int(src_w), int(src_h)) if src_w and src_h else None,
+        )
     with open(output_json_path, "w", encoding="utf-8") as f:
         json.dump(traj, f)
     return sum(1 for p in traj if p is not None)
@@ -251,8 +262,9 @@ def _learned_trajectory(
     cfg: BallSelectStepConfig,
     selector: str | BinaryIO,
     n_frames: int,
+    image_size: tuple[int, int] | None = None,
 ) -> list[tuple[float, float] | None]:
-    geom = build_field_geometry(polygon)
+    geom = build_field_geometry(polygon, image_size=image_size)
     if not geom.valid:
         raise RuntimeError(
             "select: could not fit a field-plane homography from the polygon — "

@@ -199,7 +199,10 @@ def main() -> None:
     vdir = Path(args.game_dir)
     gj = json.loads((vdir / "game.json").read_text(encoding="utf-8", errors="ignore"))
     poly = gj["field_polygon"]
-    geom = build_field_geometry(np.asarray(poly, float))
+    seg0 = next(s for s in gj["segments"] if s.get("frames"))
+    geom = build_field_geometry(
+        np.asarray(poly, float), image_size=(int(seg0["w"]), int(seg0["h"]))
+    )
     if not geom.valid:
         raise SystemExit(
             "held-out game geometry is neutral — need a valid homography for meters"

@@ -31,6 +31,17 @@ Polygon layout (from ``video_grouper.inference.field_detector``)::
 
 near sideline: index 0 (left) .. 4 (right);  far sideline: index 5 (right) .. 9 (left).
 
+**Panorama fallback.** The source is an equirectangular ~180 degree panorama
+(``cylindrical_view``), not a pinhole image, so straight touchlines bow. Seen from
+a moderate distance the bow is mild and one planar homography on pixels fits well
+enough (the usual case, kept exactly as it was). When the camera stands close to
+the near touchline, the near line bows so hard that no planar homography on pixels
+fits it. Then, and only when the caller passes the frame size, the homography is
+fit on viewing rays instead: each pixel becomes a unit ray under the same
+equirectangular model the framer uses, and rays to a ground plane map to it by an
+exact homography. ``FieldGeometry.panorama`` records which space the homography
+is in; callers use ``image_to_world`` / ``world_to_image`` and never the matrices.
+
 Pure numpy + cv2 (no torch / onnxruntime) so it imports at both training and
 inference time.
 """
@@ -83,6 +94,12 @@ MIN_POLYGON_AREA_PX = 50_000.0
 # a possible future upgrade if stronger rejection is needed.
 MAX_REPROJ_ERROR_PX = 1000.0
 
+# Horizontal field of view of the source panorama, as the framer assumes
+# (``render_src_hfov_deg`` in pipeline/steps/render.py). Used only by the panorama
+# fallback fit; pixels are square, so the vertical field of view is
+# ``hfov * src_h / src_w``.
+PANORAMA_SRC_HFOV_DEG = 180.0
+
 
 def _apply_homography(h: np.ndarray, pts: np.ndarray) -> np.ndarray:
     """Apply a 3x3 homography to ``(M, 2)`` points in float64.
@@ -99,6 +116,89 @@ def _apply_homography(h: np.ndarray, pts: np.ndarray) -> np.ndarray:
     # the very failure this guard exists to prevent.
     w = np.where(np.abs(w) < 1e-12, np.where(w < 0.0, -1e-12, 1e-12), w)
     return hom[:, :2] / w
+
+
+def _apply_ray_homography(h: np.ndarray, rays: np.ndarray) -> np.ndarray:
+    """Map ``(M, 3)`` viewing rays through a ray->world homography to ``(M, 2)``.
+
+    The same divide-by-w guard as :func:`_apply_homography`.
+    """
+    hom = np.asarray(rays, dtype=np.float64).reshape(-1, 3) @ h.T
+    w = hom[:, 2:3]
+    w = np.where(np.abs(w) < 1e-12, np.where(w < 0.0, -1e-12, 1e-12), w)
+    return hom[:, :2] / w
+
+
+@dataclass(frozen=True)
+class PanoramaProjection:
+    """Equirectangular source panorama: pixel <-> unit viewing ray.
+
+    Same model as ``cylindrical_view.pixel_to_yaw_pitch``: column is linear in
+    yaw over ``hfov_deg``, row is linear in pitch over ``hfov_deg * src_h /
+    src_w``, both centered on the frame. Rays are ``(x right, y down, z forward)``.
+    """
+
+    src_w: int
+    src_h: int
+    hfov_deg: float = PANORAMA_SRC_HFOV_DEG
+
+    def __post_init__(self) -> None:
+        if self.src_w <= 0 or self.src_h <= 0 or not 0.0 < self.hfov_deg <= 360.0:
+            raise ValueError(f"invalid panorama projection: {self}")
+
+    @property
+    def _deg_per_px(self) -> float:
+        return self.hfov_deg / self.src_w
+
+    def pixels_to_rays(self, pts_xy: np.ndarray) -> np.ndarray:
+        """``(M, 2)`` source pixels -> ``(M, 3)`` unit rays."""
+        pts = np.asarray(pts_xy, dtype=np.float64).reshape(-1, 2)
+        yaw = np.deg2rad((pts[:, 0] - self.src_w / 2.0) * self._deg_per_px)
+        pitch = np.deg2rad((pts[:, 1] - self.src_h / 2.0) * self._deg_per_px)
+        cp = np.cos(pitch)
+        return np.column_stack([cp * np.sin(yaw), np.sin(pitch), cp * np.cos(yaw)])
+
+    def rays_to_pixels(self, rays: np.ndarray) -> np.ndarray:
+        """``(M, 3)`` rays (any length) -> ``(M, 2)`` source pixels."""
+        r = np.asarray(rays, dtype=np.float64).reshape(-1, 3)
+        yaw = np.degrees(np.arctan2(r[:, 0], r[:, 2]))
+        pitch = np.degrees(np.arctan2(r[:, 1], np.hypot(r[:, 0], r[:, 2])))
+        return np.column_stack(
+            [
+                yaw / self._deg_per_px + self.src_w / 2.0,
+                pitch / self._deg_per_px + self.src_h / 2.0,
+            ]
+        )
+
+
+def _fit_ray_homography(
+    rays: np.ndarray, world: np.ndarray, length_m: float, width_m: float
+) -> np.ndarray | None:
+    """Least-squares (DLT) homography from ``(N, 3)`` rays to ``(N, 2)`` world.
+
+    World is scaled to a unit square for conditioning; rays are unit already.
+    The sign is fixed so every input ray maps with a positive scale (the rays
+    point at the ground in front of the camera); returns ``None`` when the fit
+    is degenerate or the input rays do not agree on that sign.
+    """
+    wn = world / np.array([length_m, width_m])
+    rows = []
+    for (a, b, c), (x, y) in zip(rays, wn, strict=True):
+        rows.append([a, b, c, 0.0, 0.0, 0.0, -x * a, -x * b, -x * c])
+        rows.append([0.0, 0.0, 0.0, a, b, c, -y * a, -y * b, -y * c])
+    try:
+        hn = np.linalg.svd(np.asarray(rows))[2][-1].reshape(3, 3)
+    except np.linalg.LinAlgError:
+        return None
+    h = np.diag([length_m, width_m, 1.0]) @ hn
+    scale = rays @ h[2]
+    if not np.all(np.isfinite(scale)) or np.any(np.abs(scale) < 1e-12):
+        return None
+    if np.all(scale < 0):
+        h = -h
+    elif not np.all(scale > 0):
+        return None
+    return h
 
 
 def _polygon_ordering_ok(poly: np.ndarray) -> bool:
@@ -160,6 +260,11 @@ class FieldGeometry:
         ball_diameter_m: Real ball diameter used for the size prior.
         valid: True if a usable homography was fit; False = neutral fallback.
         fallback_ball_px: Uniform apparent ball size used when neutral.
+        panorama: ``None`` when the homographies map image pixels (the usual
+            planar fit). Set when the planar fit failed and the panorama
+            fallback was used: the homographies then map viewing rays under
+            this projection, so read positions only through
+            ``image_to_world`` / ``world_to_image``.
     """
 
     polygon: np.ndarray | None
@@ -170,6 +275,7 @@ class FieldGeometry:
     ball_diameter_m: float
     valid: bool
     fallback_ball_px: float
+    panorama: PanoramaProjection | None = None
 
     # ---- coordinate transforms --------------------------------------------
 
@@ -181,13 +287,44 @@ class FieldGeometry:
         """
         if not self.valid or self.h_img2world is None:
             raise ValueError("image_to_world requires a valid (non-neutral) geometry")
+        if self.panorama is not None:
+            rays = self.panorama.pixels_to_rays(pts_xy)
+            return _apply_ray_homography(self.h_img2world, rays)
         return _apply_homography(self.h_img2world, pts_xy)
 
     def world_to_image(self, pts_xy: np.ndarray) -> np.ndarray:
         """Map field-plane metric ``(X, Y)`` to source pixel ``(x, y)``."""
         if not self.valid or self.h_world2img is None:
             raise ValueError("world_to_image requires a valid (non-neutral) geometry")
+        if self.panorama is not None:
+            pts = np.asarray(pts_xy, dtype=np.float64).reshape(-1, 2)
+            hom = np.concatenate([pts, np.ones((pts.shape[0], 1))], axis=1)
+            return self.panorama.rays_to_pixels(hom @ self.h_world2img.T)
         return _apply_homography(self.h_world2img, pts_xy)
+
+    def _world_to_image_beside(self, ref_rays: np.ndarray):
+        """``world_to_image`` taking each ray on the side of ``ref_rays``.
+
+        A homography fixes a ray only up to sign. ``world_to_image`` takes the
+        side that looks at the ground, which for a pixel above the horizon is the
+        opposite direction (``image_to_world`` gives the ground point behind the
+        camera), so the size prior there would be measured half a turn away, and
+        across the yaw wrap. Like the planar fit, which maps such a pixel back
+        to itself, this keeps the round trip on the pixel's own side.
+        """
+        assert self.panorama is not None and self.h_world2img is not None
+        proj, h = self.panorama, self.h_world2img
+
+        def to_image(pts_xy: np.ndarray) -> np.ndarray:
+            pts = np.asarray(pts_xy, dtype=np.float64).reshape(-1, 2)
+            hom = np.concatenate([pts, np.ones((pts.shape[0], 1))], axis=1)
+            rays = hom @ h.T
+            rays = np.where(
+                np.sum(rays * ref_rays, axis=1, keepdims=True) < 0, -rays, rays
+            )
+            return proj.rays_to_pixels(rays)
+
+        return to_image
 
     # ---- size prior (the geometric discriminator) -------------------------
 
@@ -207,13 +344,16 @@ class FieldGeometry:
             return np.full(pts.shape[0], self.fallback_ball_px)
 
         world = self.image_to_world(pts)  # (M, 2)
+        to_image = self.world_to_image
+        if self.panorama is not None:
+            to_image = self._world_to_image_beside(self.panorama.pixels_to_rays(pts))
         half = self.ball_diameter_m / 2.0
         sizes = np.empty(pts.shape[0], dtype=np.float64)
         for axis in (0, 1):  # world-X then world-Y oriented segment
             off = np.zeros((1, 2))
             off[0, axis] = half
-            img_plus = self.world_to_image(world + off)
-            img_minus = self.world_to_image(world - off)
+            img_plus = to_image(world + off)
+            img_minus = to_image(world - off)
             seg = np.linalg.norm(img_plus - img_minus, axis=1)
             sizes = seg if axis == 0 else (sizes + seg)
         return sizes / 2.0
@@ -283,6 +423,8 @@ def build_field_geometry(
     field_width_m: float = DEFAULT_FIELD_WIDTH_M,
     ball_diameter_m: float = SOCCER_BALL_DIAMETER_M,
     fallback_ball_px: float = DEFAULT_FALLBACK_BALL_PX,
+    image_size: tuple[int, int] | None = None,
+    src_hfov_deg: float = PANORAMA_SRC_HFOV_DEG,
 ) -> FieldGeometry:
     """Build :class:`FieldGeometry` from an auto-detected 10-point polygon.
 
@@ -298,12 +440,20 @@ def build_field_geometry(
       homography fit (low reprojection error). If either fails, ``valid`` is
       False and the size prior falls back to uniform, but support still works.
 
+    The planar fit on pixels is tried first and, when it passes, is the result
+    exactly as before. Only when it fails the reprojection gate and
+    ``image_size`` is given is the panorama fallback tried: the same fit on
+    viewing rays (module docstring), held to the same pixel gate.
+
     Args:
         polygon: ``(10, 2)`` field polygon in source pixels, or ``None``.
         field_length_m: World X extent (touchline length).
         field_width_m: World Y extent (near->far distance).
         ball_diameter_m: Real ball diameter for the size prior.
         fallback_ball_px: Uniform apparent ball size when the homography is unfit.
+        image_size: ``(width, height)`` of the source frame the polygon is in.
+            Enables the panorama fallback; without it only the planar fit runs.
+        src_hfov_deg: Horizontal field of view of the source panorama.
     """
     poly_support: np.ndarray | None = None
     if polygon is not None:
@@ -317,6 +467,7 @@ def build_field_geometry(
 
     h_img2world: np.ndarray | None = None
     h_world2img: np.ndarray | None = None
+    panorama: PanoramaProjection | None = None
     # Ordering gate BEFORE the metric fit: a near/far-flipped polygon fits a
     # perfectly valid homography (the reprojection gate cannot see it) but its
     # field_depth + size prior come out BACKWARDS. Support keeps working (it
@@ -345,6 +496,37 @@ def build_field_geometry(
                     if err <= MAX_REPROJ_ERROR_PX:
                         h_img2world, h_world2img = h, h_inv
 
+        if (
+            h_img2world is None
+            and image_size is not None
+            and bool(np.all(np.isfinite(image_size)))
+            and min(int(image_size[0]), int(image_size[1])) > 0
+            and 0.0 < src_hfov_deg <= 360.0
+        ):
+            proj = PanoramaProjection(
+                int(image_size[0]), int(image_size[1]), float(src_hfov_deg)
+            )
+            h_ray = _fit_ray_homography(
+                proj.pixels_to_rays(poly_support), world, field_length_m, field_width_m
+            )
+            if h_ray is not None:
+                try:
+                    h_ray_inv = np.linalg.inv(h_ray)
+                except np.linalg.LinAlgError:
+                    h_ray_inv = None
+                if h_ray_inv is not None:
+                    # Same measure as the planar gate: the equal-spaced world
+                    # points mapped back to source pixels vs the polygon.
+                    hom = np.concatenate([world, np.ones((len(world), 1))], axis=1)
+                    reproj = proj.rays_to_pixels(hom @ h_ray_inv.T)
+                    if np.all(np.isfinite(reproj)):
+                        err = float(
+                            np.mean(np.linalg.norm(reproj - poly_support, axis=1))
+                        )
+                        if err <= MAX_REPROJ_ERROR_PX:
+                            h_img2world, h_world2img = h_ray, h_ray_inv
+                            panorama = proj
+
     return FieldGeometry(
         polygon=None if poly_support is None else poly_support.astype(np.float32),
         h_img2world=h_img2world,
@@ -354,4 +536,5 @@ def build_field_geometry(
         ball_diameter_m=ball_diameter_m,
         valid=h_img2world is not None,
         fallback_ball_px=fallback_ball_px,
+        panorama=panorama,
     )

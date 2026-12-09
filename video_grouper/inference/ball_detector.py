@@ -400,7 +400,9 @@ def band_geo_map_u8(polygon: np.ndarray, warp: CropIsoWarp) -> np.ndarray:
         build_field_geometry,
     )
 
-    geom = build_field_geometry(np.asarray(polygon, dtype=np.float64))
+    geom = build_field_geometry(
+        np.asarray(polygon, dtype=np.float64), image_size=(warp.src_w, warp.src_h)
+    )
     if not geom.valid:
         raise ValueError(
             "gray3geo detector requires valid metric field geometry, but the "

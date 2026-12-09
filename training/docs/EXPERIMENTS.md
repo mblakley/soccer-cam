@@ -4,6 +4,40 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-GEOM-01: drawn touchlines are great circles of the panorama, not straight lines (2026-12-09)
+
+**Question.** Is the planar pixel homography's failure on `heat__2025.07.22_vs_Fairport_away`
+a bad outline or the wrong projection model, and does a fit on viewing rays (DECISIONS
+2026-12-09 (d)) represent the field?
+
+**Method.** All 76 10-point outlines in the registry (44 Dahua 4096x1800, 26 Reolink 7680x2160,
+6 other). For each touchline, the distance of its three inner points from (a) the straight pixel
+line through its two corners and (b) the great circle through the corner rays under the 180 degree
+equirectangular model, measured in pixels. Also the mean reprojection error of the equal-spaced
+rectangle for the planar and the ray fit, and an overlay of the ray fit's mapped 5 m grid,
+boundary, halfway line and centre circle on four frames of 07.22 (18:31, 18:50, 19:04, 19:35).
+
+**Result.**
+
+| Outlines | n | inner points off straight line (median px) | off great circle (median px) | great circle closer |
+|---|---|---|---|---|
+| Reolink | 26 | 326 | 54 | 25 |
+| Dahua | 44 | 277 | 105 | 44 |
+| Dahua `.dav` only | 4 | 293 | 144 | 3 |
+| processed | 2 | 99 | 82 | 1 |
+
+07.22: near line 604/836/612 px off straight, 40/34/13 px off the great circle; far line ~30 px
+either way. Reprojection: planar 1302 px (rejected), rays 289 px (inside the 66-547 px band of
+the passing games). The overlay lies on the field on all four frames (camera fixed): the near
+touchline follows the painted line, the centre circle and halfway line sit on the painted ones
+within a metre or two, the fitted corners a few metres inside the corner flags.
+
+**Conclusion.** The outline is right and the pixel-planar model is wrong for a camera at the
+touchline. The ray fit represents it; its residual is the equal-spacing target (the human inner
+points are not at the quarter marks), shared with every planar fit. On the equal-spacing metric
+the ray fit is worse than planar for most Reolink outlines (median 525 against 317 px), so it is
+used only as the fallback.
+
 ## EXP-HYB-01: the hybrid detection and framing loop: order of experiments (pre-declared 2026-12-09)
 
 **Question:** does a whole-panorama near detector in front of detector B, with the automatic

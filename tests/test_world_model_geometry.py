@@ -224,3 +224,154 @@ def test_apply_homography_negative_near_zero_w_is_finite():
     h = np.array([[1.0, 0.0, 10.0], [0.0, 1.0, 20.0], [0.0, 0.0, -5e-13]])
     out = _apply_homography(h, np.array([[0.0, 0.0]]))
     assert np.all(np.isfinite(out))
+
+
+# ---- panorama fallback (camera close to the near touchline) -----------------
+
+_PANO_W, _PANO_H = 7680, 2160
+
+
+def _pano_pixels(world_xy: np.ndarray, cam=(47.5, -5.0, 2.0), tilt_deg=0.0):
+    """Ground points seen by a synthetic 180 degree equirectangular panorama.
+
+    The camera stands ``-cam[1]`` m behind the near touchline at mid-field,
+    ``cam[2]`` m up, tilted down ``tilt_deg``: the near touchline bows hard
+    (mid-line near the bottom row, corners near the far line), as in a
+    recording made right at the touchline.
+    """
+    p = np.asarray(world_xy, dtype=float).reshape(-1, 2)
+    d = np.column_stack([p[:, 0] - cam[0], p[:, 1] - cam[1], -cam[2] * np.ones(len(p))])
+    t = np.deg2rad(tilt_deg)
+    # camera frame: x right (= world X), y down (= -world Z), z forward (= world Y)
+    x, y, z = d[:, 0], -d[:, 2], d[:, 1]
+    y, z = y * np.cos(t) - z * np.sin(t), y * np.sin(t) + z * np.cos(t)
+    yaw = np.degrees(np.arctan2(x, z))
+    pitch = np.degrees(np.arctan2(y, np.hypot(x, z)))
+    deg_per_px = 180.0 / _PANO_W
+    return np.column_stack(
+        [yaw / deg_per_px + _PANO_W / 2, pitch / deg_per_px + _PANO_H / 2]
+    )
+
+
+# The human outline of a recording made at the near touchline (2025-07-22): the
+# planar fit misses it by ~1300 px on average, the panorama fit by ~290 px.
+NEAR_TOUCHLINE_POLYGON = [
+    [545.1, 1312.7],
+    [1952.9, 1909.4],
+    [4025.7, 2130.2],
+    [5775.0, 1897.5],
+    [7314.6, 1276.9],
+    [5505.4, 1139.7],
+    [4570.9, 1175.5],
+    [3977.8, 1181.4],
+    [3055.2, 1193.4],
+    [2270.5, 1163.5],
+]
+
+
+def test_panorama_projection_matches_framer_model():
+    from video_grouper.inference.cylindrical_view import pixel_to_yaw_pitch
+    from video_grouper.inference.world_geometry import PanoramaProjection
+
+    proj = PanoramaProjection(_PANO_W, _PANO_H)
+    pts = np.array([[100.0, 50.0], [3840.0, 1080.0], [7000.0, 2100.0]])
+    rays = proj.pixels_to_rays(pts)
+    assert np.allclose(np.linalg.norm(rays, axis=1), 1.0)
+    assert np.allclose(proj.rays_to_pixels(rays), pts, atol=1e-6)
+    assert np.allclose(proj.rays_to_pixels(rays * 7.5), pts, atol=1e-6)
+    for (px, py), (rx, ry, rz) in zip(pts, rays, strict=True):
+        yaw, pitch = pixel_to_yaw_pitch(px, py, _PANO_W, _PANO_H, 180.0)
+        assert np.isclose(np.degrees(np.arctan2(rx, rz)), yaw)
+        assert np.isclose(np.degrees(np.arcsin(ry)), pitch)
+
+
+def test_panorama_fallback_recovers_close_camera_field():
+    world = _touchline_world_points(L, W)
+    poly = _pano_pixels(world)
+    # Planar fit on pixels cannot represent the bowed near touchline.
+    assert not build_field_geometry(poly, field_length_m=L, field_width_m=W).valid
+    geom = build_field_geometry(
+        poly, field_length_m=L, field_width_m=W, image_size=(_PANO_W, _PANO_H)
+    )
+    assert geom.valid
+    assert geom.panorama is not None
+    assert np.allclose(geom.image_to_world(poly), world, atol=1e-6)
+    inner = np.array([[10.0, 5.0], [47.5, 30.0], [80.0, 55.0], [30.0, 2.0]])
+    assert np.allclose(geom.image_to_world(_pano_pixels(inner)), inner, atol=1e-6)
+    assert np.allclose(geom.world_to_image(inner), _pano_pixels(inner), atol=1e-6)
+    near, far = geom.expected_ball_diameter_px(
+        _pano_pixels([[47.5, 3.0], [47.5, 57.0]])
+    )
+    assert near > 4 * far
+
+
+def test_planar_fit_unchanged_when_image_size_given():
+    poly = _make_polygon()
+    a = build_field_geometry(poly, field_length_m=L, field_width_m=W)
+    b = build_field_geometry(
+        poly, field_length_m=L, field_width_m=W, image_size=(4096, 1800)
+    )
+    assert b.panorama is None
+    assert a.h_img2world.tobytes() == b.h_img2world.tobytes()
+    assert a.h_world2img.tobytes() == b.h_world2img.tobytes()
+
+
+def test_real_near_touchline_outline_needs_panorama_fit():
+    poly = np.array(NEAR_TOUCHLINE_POLYGON)
+    assert not build_field_geometry(poly).valid
+    geom = build_field_geometry(poly, image_size=(_PANO_W, _PANO_H))
+    assert geom.valid and geom.panorama is not None
+    reproj = geom.world_to_image(_touchline_world_points(95.0, 60.0))
+    assert np.mean(np.linalg.norm(reproj - poly, axis=1)) < 400.0
+    # The near touchline (bottom of frame) is larger than the far one.
+    near, far = geom.expected_ball_diameter_px(
+        np.array([[4000.0, 2000.0], [4000.0, 1200.0]])
+    )
+    assert near > far
+
+
+def test_panorama_fallback_does_not_rescue_flipped_polygon():
+    poly = _pano_pixels(_touchline_world_points(L, W))
+    swapped = np.concatenate([poly[5:10][::-1], poly[0:5][::-1]], axis=0)
+    geom = build_field_geometry(swapped, image_size=(_PANO_W, _PANO_H))
+    assert not geom.valid
+
+
+def test_ray_homography_rejects_rays_on_both_sides():
+    from video_grouper.inference.world_geometry import (
+        PanoramaProjection,
+        _fit_ray_homography,
+    )
+
+    world = _touchline_world_points(L, W)
+    rays = PanoramaProjection(_PANO_W, _PANO_H).pixels_to_rays(_pano_pixels(world))
+    rays[3] = -rays[3]
+    assert _fit_ray_homography(rays, world, L, W) is None
+
+
+def test_panorama_size_prior_is_smooth_above_the_horizon():
+    # Above the horizon the ground point lies behind the camera. The size prior
+    # must still be measured beside the pixel, not half a turn away (which put
+    # a 15000 px spike at the centre column of the detector band).
+    geom = build_field_geometry(
+        np.array(NEAR_TOUCHLINE_POLYGON), image_size=(_PANO_W, _PANO_H)
+    )
+    xs = np.arange(3800.0, 3881.0, 4.0)
+    for y in (720.0, 900.0):
+        sizes = geom.expected_ball_diameter_px(
+            np.column_stack([xs, np.full_like(xs, y)])
+        )
+        assert np.all(np.isfinite(sizes))
+        assert sizes.max() < 50.0
+        assert sizes.max() - sizes.min() < 1.0
+    # On the field, the round trip lands back on the pixel itself.
+    pts = np.array([[1000.0, 1300.0], [3840.0, 1600.0], [6500.0, 1250.0]])
+    assert np.allclose(geom.world_to_image(geom.image_to_world(pts)), pts, atol=1e-6)
+
+
+def test_panorama_fallback_ignores_unusable_frame_size():
+    # build_field_geometry never raises: a zero frame size skips the fallback.
+    poly = np.array(NEAR_TOUCHLINE_POLYGON)
+    assert not build_field_geometry(poly, image_size=(0, 2160)).valid
+    assert not build_field_geometry(poly, image_size=(0.5, 2160)).valid
+    assert not build_field_geometry(poly, image_size=(float("nan"), 2160)).valid
