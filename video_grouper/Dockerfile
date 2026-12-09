@@ -12,19 +12,31 @@
 ARG CUDA_BASE=nvidia/cuda:12.6.3-base-ubuntu22.04
 ARG PYTHON_VERSION=3.13
 
+# ─── apt sources ──────────────────────────────────────────────────────
+# The deadsnakes PPA (for the Python interpreter) added directly: its signing
+# key and source line, instead of software-properties-common's
+# add-apt-repository. That package pulls in dbus, Python 3.10 and more just to
+# add the PPA, and a security.ubuntu.com mirror whose index listed a newer dbus
+# than its pool held failed the build with a 404. apt also retries failed
+# downloads, so one out-of-step mirror is not a failed build.
+FROM ${CUDA_BASE} AS apt_sources
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+ADD --chmod=644 https://keyserver.ubuntu.com/pks/lookup?op=get&search=0xF23C5A6CF475977595C89F51BA6932366A755776 /etc/apt/keyrings/deadsnakes.asc
+RUN . /etc/os-release && \
+    echo "deb [signed-by=/etc/apt/keyrings/deadsnakes.asc] https://ppa.launchpadcontent.net/deadsnakes/ppa/ubuntu ${VERSION_CODENAME} main" \
+        > /etc/apt/sources.list.d/deadsnakes.list && \
+    printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/80-retries
+
 # ─── Builder ──────────────────────────────────────────────────────────
-FROM ${CUDA_BASE} AS builder
+FROM apt_sources AS builder
 
 ARG PYTHON_VERSION
-ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
-        software-properties-common ca-certificates curl && \
-    add-apt-repository -y ppa:deadsnakes/ppa && \
-    apt-get update && \
-    apt-get install -y --no-install-recommends \
-        python${PYTHON_VERSION} python${PYTHON_VERSION}-venv && \
+        curl python${PYTHON_VERSION} python${PYTHON_VERSION}-venv && \
     rm -rf /var/lib/apt/lists/* && \
     ln -sf /usr/bin/python${PYTHON_VERSION} /usr/local/bin/python
 
@@ -52,18 +64,13 @@ RUN find /app/.venv -name "*.so*" -type f -exec strip --strip-unneeded {} + 2>/d
 # builder's strip step above really runs, and it breaks numpy's bundled
 # OpenBLAS ("ELF load command address/offset not page-aligned"). Build tools are
 # pinned to the uv.lock versions; only the .so reaches the runtime stage.
-FROM ${CUDA_BASE} AS native
+FROM apt_sources AS native
 
 ARG PYTHON_VERSION
-ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
-        software-properties-common ca-certificates curl && \
-    add-apt-repository -y ppa:deadsnakes/ppa && \
-    apt-get update && \
-    apt-get install -y --no-install-recommends \
-        python${PYTHON_VERSION} python${PYTHON_VERSION}-venv \
+        curl python${PYTHON_VERSION} python${PYTHON_VERSION}-venv \
         python${PYTHON_VERSION}-dev build-essential && \
     rm -rf /var/lib/apt/lists/*
 
@@ -79,30 +86,22 @@ RUN uv venv /tmp/native-build --python /usr/bin/python${PYTHON_VERSION} && \
     ls video_grouper/ball_tracking/_secure_loader_native*.so
 
 # ─── Runtime ──────────────────────────────────────────────────────────
-FROM ${CUDA_BASE} AS runtime
+FROM apt_sources AS runtime
 
 ARG VERSION=0.0.0
 ARG BUILD_NUMBER=0
 ARG PYTHON_VERSION
-ENV DEBIAN_FRONTEND=noninteractive
 
 # Install only what's needed at runtime:
 #   - python interpreter (deadsnakes)
 #   - cuda-cudart-12-6 (CUDA runtime API — required by onnxruntime-gpu)
 #   - libcublas-12-6 (BLAS for matmul; cuDNN is bundled in the ORT wheel)
-# software-properties-common is purged after we're done with the PPA.
 # PyAV bundles libavcodec/libavformat — no system ffmpeg needed.
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends \
-        software-properties-common ca-certificates && \
-    add-apt-repository -y ppa:deadsnakes/ppa && \
-    apt-get update && \
     apt-get install -y --no-install-recommends \
         python${PYTHON_VERSION} \
         cuda-cudart-12-6 \
         libcublas-12-6 && \
-    apt-get purge -y software-properties-common && \
-    apt-get autoremove -y && \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/* && \
     ln -sf /usr/bin/python${PYTHON_VERSION} /usr/local/bin/python
 
