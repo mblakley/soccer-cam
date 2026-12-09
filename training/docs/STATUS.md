@@ -1,6 +1,14 @@
 # Current Status
 
-*Last updated: 2026-12-09 — the Docker image adds the deadsnakes PPA directly (no software-properties-common), so an out-of-step Ubuntu mirror no longer fails its build.*
+*Last updated: 2026-12-09 — field geometry falls back to a fit on panorama viewing rays when the planar fit fails, so the near-touchline 2025-07-22 outline gets metric geometry; passing games are unchanged.*
+
+## 2026-12-09 — Field geometry handles a camera at the near touchline
+
+Branch `fix/panorama-aware-field-geometry`. See DECISIONS 2026-12-09 (d), EXPERIMENTS EXP-GEOM-01.
+- `build_field_geometry(..., image_size=(w, h))` fits on panorama viewing rays when the planar
+  pixel fit fails. `heat__2025.07.22_vs_Fairport_away`: 1302 px (rejected) -> 289 px (valid).
+- The 75 outlines that already passed give byte-identical geometry (matrices, mapped points, size
+  prior, support), with or without `image_size`.
 
 ## 2026-12-09 — Docker image build no longer depends on software-properties-common
 

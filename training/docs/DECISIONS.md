@@ -7,6 +7,48 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-09 (d): Field geometry falls back to a fit on panorama viewing rays when the planar fit fails
+
+**Context.** `build_field_geometry` fits one planar homography from the 10-point outline to a
+95 x 60 m rectangle on image pixels and rejects it above a mean reprojection error of 1000 px. The
+human-set outline of `heat__2025.07.22_vs_Fairport_away` is correct, but the camera stood right at
+the near touchline: the panorama bows the near touchline to row 2130 of 2160 in the middle and up
+toward the far line at the corners. The planar fit misses it by 1302 px on average (near points
+4147/1861/523/1937/4276 px), so the game has no metric geometry and cannot be planned for mining.
+The other 75 10-point outlines in the registry fit at 66-547 px.
+
+The source is a ~180 degree panorama with columns linear in azimuth (`cylindrical_view`,
+`render_src_hfov_deg = 180.0`), not a pinhole image. Under that model a straight world line is a
+great circle of viewing rays, and rays to a ground plane map to it by an exact homography.
+Measured over all 76 outlines (EXPERIMENTS, EXP-GEOM-01), the three inner points of each drawn
+touchline lie a median 54 px from the great circle through its corners on Reolink panoramas
+(326 px from the straight line), 105 px on Dahua (277 px). For this game: 11-40 px on great
+circles, 600-836 px off the straight near line.
+
+**Decision.** Keep the planar pixel fit first and unchanged. Only when it fails the gate, and only
+when the caller passes the frame size (`image_size`), fit the same homography on viewing rays
+(pixel -> unit ray under the framer's equirectangular model, `PanoramaProjection`), and hold it
+to the same 1000 px gate measured in source pixels. `FieldGeometry.panorama` records that the
+matrices then map rays; `image_to_world` / `world_to_image` hide the difference, and no caller
+reads the matrices. Callers that know the frame size pass it: the select step, the gray3geo
+detector's geometry plane, `plan_camera_path`, `replay_fullgame`, `eval_detector`. Callers that
+only hold a pickled polygon (`sweep_tracker`, `compose_verdict`, `clip_eval`, `iron_eval`) keep the
+planar fit alone.
+
+Rejected: fitting every game on rays. It would change the geometry, gray3geo planes and pinned
+results of all 75 games that pass today, and on Reolink outlines the equal-spacing target fits
+worse on rays (median 525 px against 317 px planar) because drawn inner points are not at the
+quarter marks; the projection is better, the target is the limit.
+
+**Consequences.** The 07.22 outline fits at 289 px mean (near 208/714/213/771/244, far
+226/77/78/100/260). A mapped 5 m grid lies on the field on frames from the start, middle and end
+of play; the camera did not move. The fitted corners sit a few metres inside the corner flags and
+the halfway line ~1-2 m left of the painted one: the same equal-spacing compromise every game's
+fit makes, since the human inner points are not at the quarter marks. All 75 passing outlines give
+byte-identical matrices, mapped points, size prior and support with and without `image_size`.
+The flat 180 degree model is the renderer's; the measured non-uniformity of the stitched panorama
+(DECISIONS 2026-08-17) remains unmodelled here as it is there.
+
 ## 2026-12-09 (c): The Docker image adds the deadsnakes PPA directly, without software-properties-common
 
 **Context.** "Build Docker Container" failed on #306 and #308, and again on re-runs: apt got a

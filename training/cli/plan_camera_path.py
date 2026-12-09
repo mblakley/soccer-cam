@@ -131,9 +131,9 @@ def main() -> None:
     ef, cands, _meta = load_fullgame_candidates(Path(args.fullgame_dir))
     gj = json.loads((gd / "game.json").read_text(encoding="utf-8", errors="ignore"))
     polygon = np.asarray(gj["field_polygon"], float)
-    geom = build_field_geometry(polygon)
     seg0 = gj["segments"][0]
     src_w, src_h = int(seg0["w"]), int(seg0["h"])
+    geom = build_field_geometry(polygon, image_size=(src_w, src_h))
     frames = [
         [Candidate(x=x, y=y, score=s, size_px=None) for (x, y, s, _z) in cands[g]]
         for g in ef

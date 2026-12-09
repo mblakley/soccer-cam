@@ -79,7 +79,11 @@ def main() -> None:
     gd = Path(args.game_dir)
     ef, cands, _meta = load_fullgame_candidates(Path(args.fullgame_dir))
     gj = json.loads((gd / "game.json").read_text(encoding="utf-8", errors="ignore"))
-    geom = build_field_geometry(np.asarray(gj["field_polygon"], float))
+    seg0 = next(s for s in gj["segments"] if s.get("frames"))
+    geom = build_field_geometry(
+        np.asarray(gj["field_polygon"], float),
+        image_size=(int(seg0["w"]), int(seg0["h"])),
+    )
     if not geom.valid:
         raise SystemExit("field polygon does not fit a valid homography")
     offs = dd.seg_offsets(gj["segments"])
