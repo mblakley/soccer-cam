@@ -83,8 +83,8 @@ changes follow from the gate miss and the training-frame measurements above:
   with neither read.
 - **Second validation game:** Pittsford Mustangs 06.01 (away), 28 near and 27 far frames. Limits:
   23 of 28 near found at score 0.05 after routing, and an alarm on at most 5 of 55 frames. The
-  frames, as source frame numbers (the positions are the human-set ones on those frames; the
-  run's source plan, sha256 ce221912..., holds them):
+  frames, as source frame numbers (the positions are those of the training annotations on
+  those frames; the run's source plan, sha256 ce221912..., holds them):
   Near: 7496, 9936, 15304, 25688, 40072, 42576, 47840, 62944, 63000, 64760, 65328, 67392, 67536,
   71088, 74232, 82056, 84008, 84384, 87088, 87824, 89472, 93904, 98200, 101088, 104200, 104728,
   106208, 106448.
