@@ -127,7 +127,8 @@ def _reference_candidates(
         "video_sha256": motion.input_sha256,
         "polygon_sha256": polygon_sha256(polygon),
     }
-    if art.get("input_binding") != expected:
+    binding = art.get("input_binding") or {}
+    if {key: binding.get(key) for key in expected} != expected:
         raise ValueError(
             "select: motion and raw detections use different source or field geometry"
         )

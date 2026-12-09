@@ -319,6 +319,8 @@ class TestReprocessEndpoint:
         assert out["skip_detect"] is True
         assert out["requested_by"] == "tray"
         assert out["requested_at"]  # ISO 8601 string
+        # Its own id binds the requested render to its own upload.
+        assert out["request_id"].startswith("local-")
 
     def test_post_without_skip_detect_falls_back_to_false(self, storage, client):
         _write_game(storage, self.GAME, "complete")

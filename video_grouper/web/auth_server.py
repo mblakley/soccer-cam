@@ -24,6 +24,7 @@ import logging
 import re
 import secrets
 import time
+import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -2210,6 +2211,9 @@ def create_app(
             raise HTTPException(status_code=400, detail="invalid strength")
         skip_detect = bool(form.get("skip_detect"))
         payload = {
+            # Binds the requested render to its own upload (see
+            # pipeline/stabilization_publication.py).
+            "request_id": f"local-{uuid.uuid4().hex}",
             "stabilization_strength": strength,
             "skip_detect": skip_detect,
             "requested_at": datetime.now(UTC).isoformat(),

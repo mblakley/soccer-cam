@@ -405,6 +405,8 @@ class PipelineProcessor(QueueProcessor):
                 from video_grouper.pipeline.reprocess import read_reprocess_request
                 from video_grouper.pipeline.stabilization_publication import (
                     KEY,
+                    RENDERED,
+                    group_status_for,
                     prepare_publication,
                     render_identity,
                 )
@@ -425,10 +427,12 @@ class PipelineProcessor(QueueProcessor):
                         rendered,
                         upload=self.config.youtube.enabled,
                     )
-                    phase = state_data[KEY]["status"]
-                    if phase in {"rendered", "local"}:
-                        state_data["status"] = "pipeline_complete"
-                        queue_upload = phase == "rendered"
+                    # Always leave a settled status: a re-run that rendered the
+                    # same bytes keeps its publication's outcome rather than
+                    # being queued for processing again.
+                    publication = state_data[KEY]
+                    state_data["status"] = group_status_for(publication)
+                    queue_upload = publication["status"] == RENDERED
 
                 _edit_state(state_file, mark_render)
                 if not queue_upload:

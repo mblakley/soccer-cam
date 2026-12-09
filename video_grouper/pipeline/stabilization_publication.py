@@ -1,9 +1,11 @@
 """Keep a stabilization request bound to its own rendered video and upload.
 
-Each upload of the requested render is one *attempt*. Results are applied only
-to the attempt that started them, so a late answer from an earlier attempt can
-never settle a newer one. The previously published video stays the recording's
-playable video until a new upload has played and been acknowledged.
+Each upload of the requested render is one *attempt*, and ends ``published``
+(the new upload plays) or ``blocked`` (YouTube will not play it). Results are
+applied only to the attempt that started them, so a late answer from an
+earlier attempt can never settle a newer one, and an upload receipt is trusted
+only when this attempt recorded it. Until a new upload plays, the recording
+keeps its previously published video; a blocked attempt restores it.
 """
 
 from hashlib import file_digest
@@ -13,6 +15,9 @@ from uuid import uuid4
 from video_grouper.utils.atomic_json import read_json, update_json
 
 KEY = "stabilization_publication"
+
+#: The only status in which an attempt is still under way.
+RENDERED = "rendered"
 
 
 def render_identity(path: Path) -> dict[str, str]:
@@ -27,14 +32,18 @@ def render_identity(path: Path) -> dict[str, str]:
 def prepare_publication(
     state: dict, request_id: str, rendered: dict[str, str], *, upload: bool
 ) -> None:
-    """Use a fresh tracked upload while retaining the previously published ID."""
+    """Use a fresh tracked upload while retaining the previously published ID.
+
+    The same request and render again (a re-run that produced identical bytes)
+    leaves the publication as it is.
+    """
     identity = {"request_id": request_id, **rendered}
     previous = state.get(KEY) or {}
     if all(previous.get(key) == value for key, value in identity.items()):
         return
     uploaded = dict(state.get("uploaded_videos") or {})
     tracked_id = uploaded.get("processed")
-    if previous and previous.get("status") in {"rendered", "submitted", "blocked"}:
+    if previous and previous.get("status") in {RENDERED, "blocked"}:
         tracked_id = previous.get("previous_video_id")
     if not upload:
         state[KEY] = {**identity, "previous_video_id": tracked_id, "status": "local"}
@@ -43,15 +52,21 @@ def prepare_publication(
         **identity,
         "attempt": request_id,
         "previous_video_id": tracked_id,
-        "status": "rendered",
+        "status": RENDERED,
     }
     uploaded.pop("processed", None)
     state["uploaded_videos"] = uploaded
     state["youtube_availability"] = None
 
 
-#: Statuses in which an attempt is still under way: a restart follows it.
-IN_PROGRESS_STATUSES = frozenset({"rendered", "submitted"})
+def group_status_for(publication: dict) -> str:
+    """The group status that matches the publication's state."""
+    status = publication.get("status")
+    if status == "published":
+        return "complete"
+    if status == "blocked":
+        return "upload_blocked"
+    return "pipeline_complete"
 
 
 def restart_upload(
@@ -74,12 +89,14 @@ def restart_upload(
     ):
         return None
     status = current.get("status")
-    if status in IN_PROGRESS_STATUSES:
+    if status == RENDERED:
         return current.get("attempt") or current["request_id"]
     if status != "blocked":
         return None
     attempt = restart_id or f"local-{uuid4().hex}"
-    current.update(attempt=attempt, status="rendered", video_id=None, error=None)
+    current.update(
+        attempt=attempt, status=RENDERED, video_id=None, uploaded_id=None, error=None
+    )
     uploaded = dict(state.get("uploaded_videos") or {})
     uploaded.pop("processed", None)
     state["uploaded_videos"] = uploaded
@@ -97,6 +114,64 @@ def read_publication(group_dir: Path) -> dict | None:
     )
 
 
+def _owns(current: dict, publication: dict) -> bool:
+    return all(
+        current.get(k) == publication.get(k)
+        for k in ("request_id", "output_sha256", "attempt")
+    )
+
+
+def record_upload(group_dir: Path, publication: dict, video_id: str) -> bool:
+    """Record that this attempt uploaded *video_id*.
+
+    An upload finishing after its attempt was replaced leaves its receipt in
+    ``uploaded_videos``; that receipt is removed here so the attempt that now
+    owns the recording uploads its own render instead of adopting it.
+    """
+    accepted = False
+
+    def mutate(state: dict) -> None:
+        nonlocal accepted
+        current = state.get(KEY) or {}
+        if _owns(current, publication) and current.get("status") == RENDERED:
+            current["uploaded_id"] = video_id
+            accepted = True
+            return
+        uploaded = state.get("uploaded_videos") or {}
+        if uploaded.get("processed") == video_id:
+            uploaded.pop("processed")
+            state["youtube_availability"] = None
+
+    update_json(str(group_dir / "state.json"), mutate, strict=True)
+    return accepted
+
+
+def drop_untrusted_upload(group_dir: Path, publication: dict) -> bool:
+    """True when the tracked upload receipt is this attempt's own upload.
+
+    A receipt this attempt did not record (an earlier attempt's or request's
+    upload that finished after this attempt began) is removed, so the requested
+    render is uploaded instead of an older video being adopted as it.
+    """
+    trusted = False
+
+    def mutate(state: dict) -> None:
+        nonlocal trusted
+        current = state.get(KEY) or {}
+        uploaded = state.get("uploaded_videos") or {}
+        processed = uploaded.get("processed")
+        if not processed or not _owns(current, publication):
+            return
+        if processed == current.get("uploaded_id"):
+            trusted = True
+            return
+        uploaded.pop("processed")
+        state["youtube_availability"] = None
+
+    update_json(str(group_dir / "state.json"), mutate, strict=True)
+    return trusted
+
+
 def record_outcome(
     group_dir: Path,
     publication: dict,
@@ -105,37 +180,38 @@ def record_outcome(
     video_id: str | None = None,
     error: str | None = None,
 ) -> bool:
-    """Apply the upload result only if the same attempt still owns the publication."""
+    """Apply an upload result only if the same attempt still owns the publication.
+
+    ``published`` needs the attempt's own new upload (never the previous
+    video); it completes the group. ``blocked`` restores the previous video as
+    the recording's tracked video.
+    """
+    if status not in {"published", "blocked"}:
+        raise ValueError(f"unknown publication outcome {status!r}")
     accepted = False
 
     def mutate(state: dict) -> None:
         nonlocal accepted
         current = state.get(KEY) or {}
-        if any(
-            current.get(k) != publication.get(k)
-            for k in ("request_id", "output_sha256", "attempt")
-        ):
-            return
-        if current.get("status") in {"published", "blocked"}:
-            return
-        if video_id and video_id == current.get("previous_video_id"):
+        if not _owns(current, publication) or current.get("status") != RENDERED:
             return
         uploaded = state.get("uploaded_videos") or {}
-        if (
-            status in {"submitted", "published"}
-            and uploaded.get("processed") != video_id
+        if status == "published" and (
+            not video_id
+            or video_id == current.get("previous_video_id")
+            or video_id != current.get("uploaded_id")
+            or uploaded.get("processed") != video_id
         ):
             return
         current.update(status=status, video_id=video_id, error=error)
-        if status == "published":
-            state["status"] = "complete"
         if status == "blocked":
-            state["status"] = "upload_blocked"
+            restored = dict(uploaded)
             if current.get("previous_video_id"):
-                state["uploaded_videos"] = {
-                    **uploaded,
-                    "processed": current["previous_video_id"],
-                }
+                restored["processed"] = current["previous_video_id"]
+            else:
+                restored.pop("processed", None)
+            state["uploaded_videos"] = restored
+        state["status"] = group_status_for(current)
         accepted = True
 
     update_json(str(group_dir / "state.json"), mutate, strict=True)

@@ -157,9 +157,10 @@ class PipelineRunner:
                     specs, req, step_defaults=self._step_defaults
                 )
             except ValueError as exc:
-                return self._fail(
-                    manifest, "motion_analysis", str(exc), "motion_analysis"
-                )
+                # Refused before any step ran: no step record, so a later run of
+                # this pipeline is not held back by a step it does not have.
+                logger.error("pipeline: request refused: %s", exc)
+                return PipelineResult("failed", error=str(exc))
             for sid in preseed_ids:
                 manifest.replay_step(sid)
             logger.info(

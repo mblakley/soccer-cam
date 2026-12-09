@@ -17,6 +17,7 @@ from video_grouper.inference.ball_detector import (
 from video_grouper.inference.yolo_detector import YoloBoxDetector
 from video_grouper.pipeline.steps.ball_detect import (
     BallDetectStepConfig,
+    _detector_sha256,
     _run_detection_with_session,
 )
 
@@ -116,6 +117,7 @@ def test_heatmap_artifact_matches_before_refactor(tmp_path, fixture_video, out_c
     assert artifact.pop("input_binding") == {
         "video_sha256": sha256(fixture_video.read_bytes()).hexdigest(),
         "polygon_sha256": sha256(np.asarray(FIELD, dtype="<f8").tobytes()).hexdigest(),
+        "detector_sha256": _detector_sha256(cfg),
     }
     # The original artifact fields still match the video loop before extraction.
     assert artifact == {

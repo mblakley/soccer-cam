@@ -31,7 +31,7 @@ import json
 import logging
 import threading
 from collections.abc import Callable
-from hashlib import file_digest
+from hashlib import file_digest, sha256
 from pathlib import Path
 from typing import Any, cast
 
@@ -131,8 +131,23 @@ def _load_polygon(path: str | None) -> np.ndarray | None:
     return np.asarray(poly, float)
 
 
-def _matches_cached_input(detections: Path, source: Path, polygon: np.ndarray) -> bool:
-    """An older or moved cache is safe to replace with a normal detector run."""
+#: Settings that change where or how fast detection runs, not what it finds.
+_RUN_ONLY_SETTINGS = frozenset(
+    {"reprocess_key", "reuse_raw_detections", "decode_threads", "device"}
+)
+
+
+def _detector_sha256(cfg: BallDetectStepConfig) -> str:
+    """Fingerprint the detection settings a cached result was made with."""
+    settings = cfg.model_dump(mode="json", exclude=set(_RUN_ONLY_SETTINGS))
+    return sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
+
+
+def _matches_cached_input(
+    detections: Path, source: Path, polygon: np.ndarray, cfg: BallDetectStepConfig
+) -> bool:
+    """Reuse candidates only from the same source bytes, field outline and
+    detection settings; anything else is replaced by a normal detector run."""
     try:
         raw = json.loads(detections.read_bytes())
         if not isinstance(raw, dict) or raw.get("schema") not in {
@@ -144,6 +159,7 @@ def _matches_cached_input(detections: Path, source: Path, polygon: np.ndarray) -
         if (
             not isinstance(binding, dict)
             or binding.get("polygon_sha256") != polygon_sha256(polygon)
+            or binding.get("detector_sha256") != _detector_sha256(cfg)
             or not isinstance(raw.get("frames"), dict)
             or not raw["frames"]
         ):
@@ -231,7 +247,7 @@ def _run_detection_with_session(
         "frames": {str(g): rows for g, rows in sorted(cands.items())},
     }
     if binding := info.get("input_binding"):
-        artifact["input_binding"] = binding
+        artifact["input_binding"] = binding | {"detector_sha256": _detector_sha256(cfg)}
     status = execution_status(session, use_gpu, placement)
     status["seconds_per_detected_frame"] = info.get("seconds_per_detected_frame")
     _log_status(status)
@@ -292,7 +308,7 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
         if cfg.reuse_raw_detections:
             detections = in_path.with_name("detections.json")
             if await asyncio.to_thread(
-                _matches_cached_input, detections, in_path, polygon
+                _matches_cached_input, detections, in_path, polygon, cfg
             ):
                 manifest.put("detections_path", str(detections))
                 logger.info("detect: reused raw candidates bound to %s", in_path.name)

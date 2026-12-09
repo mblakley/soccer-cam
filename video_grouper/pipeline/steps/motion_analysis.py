@@ -4,7 +4,6 @@ import asyncio
 import math
 from hashlib import file_digest
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Literal, cast
 
 import numpy as np
@@ -198,10 +197,11 @@ class MotionAnalysisStep(PipelineStep[MotionAnalysisConfig]):
         field = Path(cast(str, manifest.get("field_polygon_path")))
         motion = await asyncio.to_thread(analyze_motion, source, field, self.config)
         out_path = ctx.group_dir / "render-motion.json"
-        with TemporaryDirectory(prefix="motion-analysis-", dir=out_path.parent) as tmp:
-            staged = Path(tmp) / out_path.name
-            staged.write_text(motion.model_dump_json(), encoding="utf-8")
-            staged.replace(out_path)
+        # A sibling file, never a folder: the upload finds the recording's
+        # videos as the group folder's only subfolder.
+        staged = out_path.with_name(f".{out_path.name}.tmp")
+        staged.write_text(motion.model_dump_json(), encoding="utf-8")
+        staged.replace(out_path)
         manifest.put("render_motion_path", str(out_path))
         return True
 

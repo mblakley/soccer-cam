@@ -303,6 +303,8 @@ REQUEUE_TERMINAL_STATUSES: frozenset[str] = frozenset(
         "pipeline_cancelled",
         "complete",
         "ball_tracking_complete",
+        # Uploaded, but YouTube will not play the (requested) tracked video.
+        "upload_blocked",
         # Older releases wrote a bare "failed" group status; a recording an
         # upgraded install still holds in it must stay re-queueable.
         "failed",
@@ -547,7 +549,7 @@ def _restart_requested_upload(group_dir: Path, request_id: str | None) -> str | 
 
     active = read_reprocess_request(group_dir)
     active_id = active.request_id if active is not None else None
-    if not active_id:
+    if not active_id or not (Path(group_dir) / "state.json").exists():
         return None
     attempt: str | None = None
 

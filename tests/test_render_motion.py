@@ -265,3 +265,44 @@ def test_a_mismatched_track_keeps_the_previous_output(tmp_path):
     assert [
         p.name for p in tmp_path.iterdir() if p.name.startswith("render-motion-")
     ] == []
+
+
+def _jitter(path: Path) -> float:
+    """Mean frame-to-frame motion of the rendered view, in output pixels."""
+    import cv2
+
+    _, images = _decoded(path)
+    gray = [np.float32(cv2.cvtColor(i, cv2.COLOR_RGB2GRAY)) for i in images]
+    return float(
+        np.mean(
+            [
+                np.hypot(*cv2.phaseCorrelate(a, b)[0])
+                for a, b in zip(gray[:-1], gray[1:], strict=True)
+            ]
+        )
+    )
+
+
+def test_the_analyzed_track_reduces_shake_in_the_render(tmp_path):
+    clip = tmp_path / "in.mp4"
+    _clip(clip)
+    track = analyze_motion(
+        clip,
+        _field(tmp_path / "field.json"),
+        MotionAnalysisConfig(stabilization_strength="heavy"),
+    )
+    saved = tmp_path / "render-motion.json"
+    saved.write_text(track.model_dump_json(), encoding="utf-8")
+    cam = str(_path(tmp_path))
+    shaky, steady = tmp_path / "shaky.mp4", tmp_path / "steady.mp4"
+    _render_video(str(clip), str(shaky), cam, None, _cfg(), None)
+    _render_video(
+        str(clip),
+        str(steady),
+        cam,
+        None,
+        _cfg(),
+        RenderMotion.load(str(saved), str(clip)),
+    )
+    # Measured about 9.2 px without the track and 2.2 px with it.
+    assert _jitter(steady) < 0.5 * _jitter(shaky)

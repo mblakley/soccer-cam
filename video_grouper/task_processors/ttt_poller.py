@@ -418,11 +418,9 @@ class TTTPoller(PollingProcessor):
             matches = publication and publication["request_id"] == req_id
             if matches and publication:
                 phase = publication["status"]
-                if phase == "submitted":
+                if phase == "published":
                     if not await self._acknowledged(item, group_dir, publication):
                         return
-                    phase = "published"
-                if phase == "published":
                     new_status, outcome = "completed", "uploaded"
                 elif phase == "local":
                     new_status = "completed"
@@ -544,30 +542,47 @@ class TTTPoller(PollingProcessor):
     async def _acknowledged(
         self, item: WorkItem, group_dir: Path, publication: dict
     ) -> bool:
-        """True once TTT's recording shows the attempt's new video, which is
-        then recorded as published. Until then the recording keeps playing the
-        previously published video."""
-        from video_grouper.pipeline.stabilization_publication import record_outcome
+        """True once TTT's recording shows the published attempt's new video.
 
+        The recording takes the id from the upload step's report. That report is
+        best effort, so while the recording still shows another video it is
+        sent again here, each time the request is listed.
+        """
+        video_id = publication.get("video_id")
+        recording_id = item.payload.get("recording_id")
+        if not video_id or not recording_id:
+            return False
         try:
             remote = (await self.work.details(item)).get("recording") or {}
         except Exception as exc:  # noqa: BLE001 -- asked again next poll
             logger.warning("reprocess: could not read %s (%s)", item.id, exc)
             return False
-        expected_recording = item.payload.get("recording_id")
-        if (
-            not expected_recording
-            or str(remote.get("id")) != str(expected_recording)
-            or not publication.get("video_id")
-            or remote.get("youtube_video_id") != publication.get("video_id")
-        ):
+        if str(remote.get("id")) != str(recording_id):
             return False
-        return record_outcome(
-            group_dir,
-            publication,
-            status="published",
-            video_id=publication["video_id"],
-        )
+        if remote.get("youtube_video_id") == video_id:
+            return True
+        if self.ttt_client is not None:
+            try:
+                await asyncio.to_thread(
+                    lambda: self.ttt_client.update_recording_step(
+                        str(recording_id),
+                        step_id="upload",
+                        step_type="upload",
+                        label="YouTube Upload",
+                        status="complete",
+                        artifacts={
+                            "youtube_url": f"https://youtu.be/{video_id}",
+                            "youtube_video_id": video_id,
+                        },
+                    )
+                )
+            except Exception as exc:  # noqa: BLE001 -- sent again next poll
+                logger.warning(
+                    "reprocess: could not report the new video for %s (%s)",
+                    item.id,
+                    exc,
+                )
+        return False
 
     async def _publication_progress(
         self, item: WorkItem, group_dir: Path, attempt: str
@@ -591,15 +606,13 @@ class TTTPoller(PollingProcessor):
         if not isinstance(publication, dict) or publication.get("attempt") != attempt:
             return out(
                 "failed",
-                error="A newer request replaced this upload before it finished",
+                error="Another request replaced this upload attempt before it finished",
             )
         phase = publication.get("status")
-        if phase == "submitted" and await self._acknowledged(
-            item, group_dir, publication
-        ):
-            phase = "published"
         if phase == "published":
-            return out("completed", outcome="uploaded")
+            if await self._acknowledged(item, group_dir, publication):
+                return out("completed", outcome="uploaded")
+            return out("running", step="upload")
         if phase == "blocked":
             # The previously published video stays the recording's video.
             return out("completed", outcome="upload_blocked")
@@ -622,10 +635,12 @@ class TTTPoller(PollingProcessor):
         state_path = group_dir / "state.json"
         if state_path.exists():
             try:
-                out["state_status"] = json.loads(
-                    state_path.read_text(encoding="utf-8")
-                ).get("status")
-            except (OSError, json.JSONDecodeError):
+                state = json.loads(state_path.read_text(encoding="utf-8"))
+                out["state_status"] = state.get("status")
+                # A run refused before any step ran records its reason here.
+                if state.get("pipeline_error"):
+                    out["error"] = state["pipeline_error"]
+            except (OSError, json.JSONDecodeError, AttributeError):
                 pass
         pipe_path = group_dir / "pipeline_state.json"
         if pipe_path.exists():

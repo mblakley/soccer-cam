@@ -275,6 +275,14 @@ async def test_runner_rejects_stabilization_on_autocam_before_touching_existing_
     assert result.status == "failed"
     assert "Homegrown" in (result.error or "")
     assert output.read_bytes() == b"prior render"
+    # No step record: a later run without the request is not held back.
+    manifest = tmp_path / "pipeline_state.json"
+    steps = (
+        json.loads(manifest.read_text(encoding="utf-8")).get("steps", [])
+        if manifest.exists()
+        else []
+    )
+    assert [step for step in steps if step.get("status") == "failed"] == []
 
 
 # ---------------------------------------------------------------------------

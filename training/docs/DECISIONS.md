@@ -21,26 +21,40 @@ request done while its published video was still the old one.
   stabilized space from the raw detections (which stay in source pixels), and `render` applies the
   corrections. Any mismatch (other source bytes, field geometry, frame count or clock) fails the
   run, and the previous output stays in place. AutoCam refuses a stabilization request before
-  touching anything.
-- The requested render replaces the recording's video only after its upload plays on YouTube and
-  TTT's recording shows the new id. Until then, and when YouTube blocks it, the recording keeps
-  its previously published video.
-- Each upload of the render is an *attempt*. A result is applied only to the attempt that started
-  it, so a late answer for an earlier attempt can never settle a newer one.
+  any step runs; the refusal records no step, so a later run is not held back by it. A refused or
+  failed request run still uploads the full-field video, as any failed run does.
+- `ball_detect` reuses earlier raw detections only for the same source bytes, field outline and
+  detection settings (a fingerprint of the step's settings). A licensed model's version is not
+  part of that fingerprint.
+- Each upload of the render is an *attempt*, and ends `published` (it plays) or `blocked`. A
+  result is applied only to the attempt that started it, and an upload receipt is trusted only
+  when this attempt recorded it, so a late answer or a late upload from an earlier attempt or
+  request can never settle or stand in for a newer one.
+- A playable upload completes the group on the computer at once. The request (and any restart
+  waiting on it) settles as `uploaded` only when TTT's recording shows the new id; until then
+  the upload step's report is sent to TTT again each time the request is listed. A blocked
+  upload restores the previous video as the recording's tracked video, reports the upload step
+  complete with that video, and leaves the group at `upload_blocked` (its render kept for a
+  retry). A re-run that renders identical bytes keeps its attempt's outcome.
 - A restart from the Upload step on a blocked attempt uploads the same render again as a new
   attempt, keyed by the restart request (a dashboard restart gets a local id). An attempt still
-  under way (uploading, or waiting for TTT to show the new id) is followed, not started again.
-  The restart request settles from that attempt only: `uploaded` once TTT shows the new video,
-  `upload_blocked` (previous video kept) when YouTube blocks it again, and failed when a newer
-  stabilization request replaced the attempt. The group's status never settles it.
+  under way is followed, not started again. The restart settles from that attempt only:
+  `uploaded`, `upload_blocked` (previous video kept), or failed when another request replaced
+  the attempt. The group's status never settles it.
+- A stabilization request made from the dashboard carries its own request id, so its render
+  publishes the same way.
+- The stabilized render runs on the CPU (`cv2.remap`), as the full-field warp does.
 
 **Rejected.** Settling the restart from the group's status, as an ordinary restart does: other
-writers (an earlier attempt's late result, YouTube's re-checks) change that status. Re-checking
-the blocked upload instead of uploading again: the restart is the camera manager asking for a new
-upload of the requested render.
+writers (an earlier attempt's late result, YouTube's re-checks) change that status. Waiting for
+TTT's acknowledgment before completing the group on the computer: TTT's step report is best
+effort, so a lost report would hold the recording open with nothing to retry it. Re-checking
+the blocked upload instead of uploading again: the restart is the camera manager asking for a
+new upload of the requested render.
 
 **Not changed.** A restart from a processing step still replaces `reprocess_request.json` and
-re-runs without the requested strength.
+re-runs without the requested strength. A restart from Upload with YouTube uploads turned off
+waits until they are turned on again.
 
 ## 2026-12-09: Ball work runs as one loop over a hybrid of detection and framing, one candidate at a time
 
