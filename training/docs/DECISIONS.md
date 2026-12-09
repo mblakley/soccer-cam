@@ -7,7 +7,7 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
-## 2026-12-09 (b): A requested render's re-checks report nothing new; a restart during one uploads again; an unsent publication is sent again
+## 2026-12-09 (b): A blocked game's re-checks report nothing new; a restart during one uploads again; an unsent publication is sent again
 
 **Context.** Three gaps in the 2026-12-09 publication of a requested stabilized render, found by
 an independent review after it merged:
@@ -19,6 +19,9 @@ an independent review after it merged:
   nothing sent it again; the request failed 24 hours later.
 - Every re-check that found the upload still blocked reported the upload step "complete" with
   the previous video again, and TTT raises an "upload complete" alert for each such report.
+- The same held for an ordinary blocked game (no stabilization request): each 6-hourly re-check
+  reported the upload step "running" and then "failed" again, and TTT raises a "recording
+  failed" alert for each "failed" report.
 
 **Decision.**
 - A blocked upload being re-checked is not an upload under way: a restart from Upload during it
@@ -30,15 +33,17 @@ an independent review after it merged:
   fails. Then the group completes.
 - A pass that only re-checks a blocked upload, or only sends the game's publication again, does
   not report the upload step "running", and reports nothing when nothing changed. A re-check
-  that finds the upload playable reports the new video once.
+  that finds the upload playable reports the new video once. This is the rule for every blocked
+  game, requested render or not: a pass of a group that is `upload_blocked`, whose last YouTube
+  answer was "blocked", is a re-check. It still publishes a view that has become playable and
+  still reports a change of outcome (playable, or processing again).
+- A restart from Upload of a blocked game is not a re-check: it sets the group back to
+  `pipeline_complete`, so its result is reported, and the camera manager is told again.
 
 **Rejected.** Retrying an unsent publication on every pass of the state auditor (about once a
 minute): a destination that refuses it would be asked all day. Completing the group at once and
 leaving the request to fail: the new video would never reach the game page even after the
 camera manager signs in again.
-
-**Not changed.** An ordinary blocked game (no stabilization request) still reports its upload
-step "failed" at each 6-hourly re-check, which raises a TTT "recording failed" alert each time.
 
 ## 2026-12-09: A requested stabilization publishes its own render; a restart from Upload uploads it again as a new attempt
 

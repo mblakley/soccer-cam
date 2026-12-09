@@ -1,6 +1,6 @@
 # Current Status
 
-*Last updated: 2026-12-09 — a requested render's re-checks report nothing new; a restart during one uploads again; an unsent game publication is sent again.*
+*Last updated: 2026-12-09 — a blocked game's re-checks report nothing new; a restart during one uploads again; an unsent game publication is sent again.*
 
 ## 2026-12-09 — Follow-up to the requested stabilized render's publication
 
@@ -9,8 +9,9 @@ Branch `fix/stabilized-recheck-restart-and-unsent-publication`. See DECISIONS 20
 - A game publication the destination did not take keeps the group open and is sent again every
   15 minutes, for up to 24 hours after the video went live.
 - Re-checks that find nothing new no longer report the upload step (each report raised a TTT
-  alert). Verified with simulated YouTube and TTT on temporary folders
-  (`tests/test_stabilization_publication_restart.py`).
+  alert), for a requested render and for an ordinary blocked game alike. Verified with simulated
+  YouTube and TTT on temporary folders (`tests/test_stabilization_publication_restart.py`,
+  `tests/test_youtube_availability.py`).
 
 ## 2026-12-09 — Requested stabilization renders, publishes, and retries on its own upload attempt
 

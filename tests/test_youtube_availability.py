@@ -27,6 +27,7 @@ from video_grouper.models.directory_state import (
     UPLOAD_BLOCKED_STATUS,
 )
 from video_grouper.models.recording_file import RecordingFile
+from video_grouper.pipeline.reprocess import apply_restart
 from video_grouper.task_processors.tasks.upload import youtube_upload_task as yt_task
 from video_grouper.task_processors.tasks.upload.youtube_upload_task import (
     YoutubeUploadTask,
@@ -400,6 +401,65 @@ async def test_a_content_id_block_flags_the_group_and_publishes_only_what_plays(
     assert _state(group, storage).status == "complete"
     assert sink_done.published_videos[0][1] == "https://youtu.be/TRACKED"
     assert youtube.uploads == ["TRACKED", "FULLFIELD"]
+
+
+@pytest.mark.asyncio
+async def test_a_re_check_that_finds_it_still_blocked_reports_nothing(tmp_path):
+    """TTT raises a "recording failed" alert for each "failed" report: a
+    re-check every 6 hours that finds the game still blocked must not report
+    the upload step again."""
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"TRACKED": CLAIMED, "FULLFIELD": PLAYS})
+    sink, _ = await _process(storage, group, youtube)
+    assert [s.status for s in _upload_steps(sink)] == ["running", "failed"]
+
+    for _ in range(2):
+        _due(group, storage)
+        recheck, _ = await _process(storage, group, youtube)
+        assert _upload_steps(recheck) == []
+        # The full-field video still plays, and is still the game's video.
+        assert recheck.full_field_videos == ["https://youtu.be/FULLFIELD"]
+    assert youtube.checks.count("TRACKED") == 3
+    assert _state(group, storage).status == UPLOAD_BLOCKED_STATUS
+
+
+@pytest.mark.asyncio
+async def test_a_re_check_that_finds_it_playable_reports_it_complete_once(tmp_path):
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"TRACKED": CLAIMED, "FULLFIELD": PLAYS})
+    await _process(storage, group, youtube)
+
+    youtube.items["TRACKED"] = PLAYS  # the claim is released
+    _due(group, storage)
+    recheck, _ = await _process(storage, group, youtube)
+
+    assert [s.status for s in _upload_steps(recheck)] == ["complete"]
+    assert recheck.published_videos[0][1] == "https://youtu.be/TRACKED"
+    assert _state(group, storage).status == "complete"
+
+
+@pytest.mark.asyncio
+async def test_a_restart_from_upload_of_a_blocked_game_is_reported(tmp_path):
+    """A restart is asked for by someone: its result is reported, and the
+    camera manager is told again, even though nothing changed on YouTube."""
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"TRACKED": CLAIMED, "FULLFIELD": PLAYS})
+    ntfy = MagicMock()
+    ntfy.send_notification = AsyncMock()
+    await _process(storage, group, youtube, ntfy=ntfy)
+
+    apply_restart(group, "upload", None, storage_path=storage, requested_by="test")
+    # This fixture's video files are placeholders: the restarted pass only
+    # asks YouTube, as it does once the videos are uploaded and checked.
+    _due(group, storage)
+    restarted, _ = await _process(storage, group, youtube, ntfy=ntfy)
+
+    assert [s.status for s in _upload_steps(restarted)] == ["running", "failed"]
+    assert ntfy.send_notification.await_count == 2
+    assert _state(group, storage).status == UPLOAD_BLOCKED_STATUS
 
 
 @pytest.mark.asyncio
