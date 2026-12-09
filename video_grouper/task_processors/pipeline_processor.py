@@ -409,11 +409,13 @@ class PipelineProcessor(QueueProcessor):
                     group_status_for,
                     prepare_publication,
                     render_identity,
+                    render_stat,
                 )
 
                 rendered = await asyncio.to_thread(
                     render_identity, Path(item.output_path)
                 )
+                stat = await asyncio.to_thread(render_stat, Path(item.output_path))
                 queue_upload = False
 
                 def mark_render(state_data: dict) -> None:
@@ -431,6 +433,8 @@ class PipelineProcessor(QueueProcessor):
                     # same bytes keeps its publication's outcome rather than
                     # being queued for processing again.
                     publication = state_data[KEY]
+                    # Lets the upload skip hashing a render unchanged since now.
+                    publication["output_stat"] = stat
                     state_data["status"] = group_status_for(publication)
                     queue_upload = publication["status"] == RENDERED
 

@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from datetime import UTC
 from pathlib import Path
 from typing import Any
@@ -151,6 +152,19 @@ class ReprocessRequest(BaseModel):
     requested_at: str | None = None
     requested_by: str | None = None  # e.g. "tray" or "ttt:user-uuid"
     request_id: str | None = None
+
+
+REFUSED_REQUEST_FILENAME = "reprocess_request.refused.json"
+
+
+def set_aside_refused_request(group_dir: Path) -> None:
+    """Move a request this install refused out of the way (kept beside it for
+    reference), so later runs of the recording run without it."""
+    path = Path(group_dir) / REPROCESS_REQUEST_FILENAME
+    try:
+        os.replace(path, path.with_name(REFUSED_REQUEST_FILENAME))
+    except FileNotFoundError:
+        pass
 
 
 def read_reprocess_request(group_dir: Path) -> ReprocessRequest | None:

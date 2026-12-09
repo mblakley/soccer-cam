@@ -11,9 +11,10 @@ Branch `feat/request-bound-stabilization-publication`. See DECISIONS 2026-12-09.
 - Restart from Upload after a blocked upload now uploads the same render again as a new attempt
   and settles the restart from that attempt only. Before, the restart set the group to
   `pipeline_complete`, the upload step returned without retrying, and the restart never settled.
-- An independent review found ways the first version could stall or adopt the wrong video (a
-  lost step report, an identical re-render, a late upload from an earlier request, a refused
-  request holding back the full-field video); each is fixed and has a test.
+- Covered by tests: a lost upload-step report, an identical re-render, a late upload from an
+  earlier request, a stop right after the upload, a run queued during the upload, a render made
+  with uploads off, and a refused request (which no longer holds back the full-field video or
+  later runs).
 - Verified with simulated YouTube and TTT on temporary folders (`tests/test_stabilization_publication_restart.py`,
   `tests/test_render_motion.py`). A real upload and playback of a stabilized render is not part
   of this change.

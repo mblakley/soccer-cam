@@ -11,11 +11,14 @@ from video_grouper.models import DirectoryState
 from video_grouper.pipeline.reprocess import read_reprocess_request
 from video_grouper.pipeline.stabilization_publication import (
     RENDERED,
+    SETTLED,
     drop_untrusted_upload,
     read_publication,
     record_outcome,
     record_upload,
     render_identity,
+    render_stat,
+    start_local_upload,
 )
 from video_grouper.utils.config import Config
 
@@ -92,6 +95,8 @@ class UploadProcessor(QueueProcessor):
                 if gate is _HOLD:
                     return
                 publication = gate
+                # Its receipt is bound to this attempt in the write that saves it.
+                item.publication = publication
 
             if _youtube_recheck_not_due(item, group_dir):
                 # Uploaded and waiting on YouTube; the state auditor re-queues
@@ -144,10 +149,11 @@ class UploadProcessor(QueueProcessor):
                 if not await asyncio.to_thread(
                     record_upload, Path(group_dir), publication, uploaded_id
                 ):
-                    logger.info(
-                        "UPLOAD: %s: a newer request replaced this upload; "
-                        "not publishing it",
+                    logger.warning(
+                        "UPLOAD: %s: another request replaced this upload attempt; "
+                        "not publishing YouTube video %s (remove it if unwanted)",
                         group_dir,
+                        uploaded_id,
                     )
                     return
                 publication = {**publication, "uploaded_id": uploaded_id}
@@ -165,19 +171,23 @@ class UploadProcessor(QueueProcessor):
                 # trimmed full-field one. A recording that wasn't processed
                 # has only the full-field video, which is still reported.
                 yt_video_id = getattr(item, "youtube_video_id", None)
-                if publication and not await asyncio.to_thread(
-                    record_outcome,
-                    Path(group_dir),
-                    publication,
-                    status="published",
-                    video_id=yt_video_id,
-                ):
-                    # Never point the recording at the previous video or at an
-                    # upload another attempt owns.
-                    logger.warning(
-                        "UPLOAD: no new playable upload for this stabilization request"
+                outcome = None
+                if publication:
+                    outcome = await asyncio.to_thread(
+                        record_outcome,
+                        Path(group_dir),
+                        publication,
+                        status="published",
+                        video_id=yt_video_id,
                     )
-                    return
+                    if outcome is None:
+                        # Never point the recording at the previous video or at
+                        # an upload another attempt owns.
+                        logger.warning(
+                            "UPLOAD: no new playable upload for this "
+                            "stabilization request"
+                        )
+                        return
                 yt_url = f"https://youtu.be/{yt_video_id}" if yt_video_id else None
                 raw_video_id = getattr(item, "raw_youtube_video_id", None)
                 raw_url = f"https://youtu.be/{raw_video_id}" if raw_video_id else None
@@ -233,6 +243,15 @@ class UploadProcessor(QueueProcessor):
                             raw_video_id,
                         )
                     await self._after_full_field_only(item, group_dir)
+                    return
+                if publication and outcome != SETTLED:
+                    # A retry or another run was queued during the upload; the
+                    # group is that run's now (not complete, not archived).
+                    logger.info(
+                        "UPLOAD: a new run of %s was queued during the upload; "
+                        "not completing it",
+                        item.get_item_path(),
+                    )
                     return
                 # Keep the group eligible for recovery until publication has
                 # been sent or saved for retry outside the recording folder.
@@ -335,20 +354,19 @@ class UploadProcessor(QueueProcessor):
             return _HOLD  # The new render has yet to reach the upload queue.
         if publication["status"] == "published":
             return None
+        if publication["status"] == "local" and self.config.youtube.enabled:
+            # Rendered while uploads were off; they are on now.
+            publication = await asyncio.to_thread(
+                start_local_upload, group_dir, publication
+            )
+            if publication is None:
+                return _HOLD  # Changed meanwhile; the next pass sees it.
         if publication["status"] != RENDERED:
-            return _HOLD  # Settled (blocked), or never meant for upload (local).
+            return _HOLD  # Settled (blocked), or uploads are off (local).
         if await asyncio.to_thread(drop_untrusted_upload, group_dir, publication):
             return publication  # This attempt's own upload, being checked.
         _, processed = item._video_paths(str(group_dir))
-        identity = (
-            await asyncio.to_thread(render_identity, Path(processed))
-            if processed and Path(processed).is_file()
-            else {}
-        )
-        if (
-            identity.get("output_path") != publication["output_path"]
-            or identity.get("output_sha256") != publication["output_sha256"]
-        ):
+        if not await asyncio.to_thread(_is_requested_render, processed, publication):
             if await asyncio.to_thread(
                 record_outcome,
                 group_dir,
@@ -679,6 +697,20 @@ def _youtube_recheck_not_due(item: BaseUploadTask, group_dir: str) -> bool:
         return youtube_recheck_not_due(group_dir)
     except Exception:  # noqa: BLE001 -- unreadable state: just run the task
         return False
+
+
+def _is_requested_render(processed: str | None, publication: dict) -> bool:
+    """True when the render on disk is the requested one. Hashing a whole game
+    is slow, so a render unchanged (same size and time) since it was hashed is
+    not hashed again each time the upload is queued."""
+    if not processed or not Path(processed).is_file():
+        return False
+    path = Path(processed)
+    if str(path.resolve()) != publication.get("output_path"):
+        return False
+    if publication.get("output_stat") == render_stat(path):
+        return True
+    return render_identity(path).get("output_sha256") == publication["output_sha256"]
 
 
 def _complete_unless_retried(group_dir: str, storage_path: str) -> bool:

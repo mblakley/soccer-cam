@@ -21,21 +21,30 @@ request done while its published video was still the old one.
   stabilized space from the raw detections (which stay in source pixels), and `render` applies the
   corrections. Any mismatch (other source bytes, field geometry, frame count or clock) fails the
   run, and the previous output stays in place. AutoCam refuses a stabilization request before
-  any step runs; the refusal records no step, so a later run is not held back by it. A refused or
-  failed request run still uploads the full-field video, as any failed run does.
+  any step runs; the refusal records no step and moves the request aside to
+  `reprocess_request.refused.json`, so later runs are neither refused again nor held back. A
+  refused or failed request run still uploads the full-field video, as any failed run does.
 - `ball_detect` reuses earlier raw detections only for the same source bytes, field outline and
   detection settings (a fingerprint of the step's settings). A licensed model's version is not
   part of that fingerprint.
 - Each upload of the render is an *attempt*, and ends `published` (it plays) or `blocked`. A
   result is applied only to the attempt that started it, and an upload receipt is trusted only
-  when this attempt recorded it, so a late answer or a late upload from an earlier attempt or
-  request can never settle or stand in for a newer one.
+  when this attempt recorded it (in the same write that saves the receipt, so a stop right after
+  the upload does not upload the game again), so a late answer or a late upload from an earlier
+  attempt or request can never settle or stand in for a newer one.
 - A playable upload completes the group on the computer at once. The request (and any restart
   waiting on it) settles as `uploaded` only when TTT's recording shows the new id; until then
   the upload step's report is sent to TTT again each time the request is listed. A blocked
   upload restores the previous video as the recording's tracked video, reports the upload step
   complete with that video, and leaves the group at `upload_blocked` (its render kept for a
-  retry). A re-run that renders identical bytes keeps its attempt's outcome.
+  retry). A re-run that renders identical bytes keeps its attempt's outcome. When another run
+  or a retry was queued while the upload ran, the result is still recorded but the group's
+  status is left to that run (the group is neither completed nor archived).
+- A render made while YouTube uploads were off is kept as `local`; once uploads are on it
+  uploads as an attempt like any other, and a restart from Upload starts one too (with
+  uploads still off, that attempt waits for them).
+- The render is hashed when it is made; the upload re-hashes it only if its size or
+  modification time changed since.
 - A restart from the Upload step on a blocked attempt uploads the same render again as a new
   attempt, keyed by the restart request (a dashboard restart gets a local id). An attempt still
   under way is followed, not started again. The restart settles from that attempt only:
@@ -53,8 +62,7 @@ the blocked upload instead of uploading again: the restart is the camera manager
 new upload of the requested render.
 
 **Not changed.** A restart from a processing step still replaces `reprocess_request.json` and
-re-runs without the requested strength. A restart from Upload with YouTube uploads turned off
-waits until they are turned on again.
+re-runs without the requested strength.
 
 ## 2026-12-09: Ball work runs as one loop over a hybrid of detection and framing, one candidate at a time
 

@@ -245,6 +245,10 @@ class YoutubeUploadTask(BaseUploadTask):
     # Set by the upload processor: the recording is linked to a scheduled
     # game of the install's team, so both views use team_game_privacy.
     team_game: bool = field(default=False, compare=False, hash=False)
+    # The requested render's upload attempt this task serves (set by the
+    # UploadProcessor; not saved). The processed video's receipt is bound to it
+    # in the same write that saves it.
+    publication: dict | None = field(default=None, compare=False, hash=False)
     # Reasons for videos YouTube rejected during this run's upload, by id: the
     # rejection is already confirmed even if a later status lookup fails.
     _rejected: dict = field(default_factory=dict, compare=False, hash=False, repr=False)
@@ -334,7 +338,9 @@ class YoutubeUploadTask(BaseUploadTask):
         # receipt on the queued task until the write succeeds.
         for kind, (video_id, spans) in list(self._upload_receipts.items()):
             try:
-                state.record_uploaded_video(kind, video_id, spans)
+                state.record_uploaded_video(
+                    kind, video_id, spans, on_write=self._binder(kind, video_id)
+                )
             except Exception as e:
                 raise PublicationSaveError(
                     f"Could not save YouTube upload receipt for {self.group_dir}"
@@ -541,7 +547,9 @@ class YoutubeUploadTask(BaseUploadTask):
                     description,
                     privacy_status=privacy_status,
                     playlist_id=playlist_id,
-                    on_video_id=self._receipt_saver(_state, "processed", spans),
+                    on_video_id=self._receipt_saver(
+                        _state, "processed", spans, self._binder
+                    ),
                 )
 
                 if not video_id:
@@ -644,16 +652,31 @@ class YoutubeUploadTask(BaseUploadTask):
             return False
 
     @staticmethod
-    def _receipt_saver(state: DirectoryState, kind: str, spans):
+    def _receipt_saver(state: DirectoryState, kind: str, spans, binder=None):
         """Save the upload's id the moment YouTube returns it, before the
         processing check and playlist insert, so a stop in between finds the
         upload instead of making a duplicate (the uploader logs a failure here;
         the receipt is saved again after the upload returns)."""
 
         def save(video_id: str) -> None:
-            state.record_uploaded_video(kind, video_id, spans)
+            state.record_uploaded_video(
+                kind,
+                video_id,
+                spans,
+                on_write=binder(kind, video_id) if binder else None,
+            )
 
         return save
+
+    def _binder(self, kind: str, video_id: str):
+        """What else the receipt's write records: the requested render's
+        attempt owns its processed upload."""
+        if kind != "processed" or not self.publication:
+            return None
+        from video_grouper.pipeline.stabilization_publication import bind_upload
+
+        publication = self.publication
+        return lambda state_data: bind_upload(state_data, publication, video_id)
 
     async def _upload(self, uploader, path: str, *args, **kwargs) -> str | None:
         """Upload one video. A video YouTube rejects right after the upload

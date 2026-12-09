@@ -283,6 +283,11 @@ async def test_runner_rejects_stabilization_on_autocam_before_touching_existing_
         else []
     )
     assert [step for step in steps if step.get("status") == "failed"] == []
+    # The refused request is set aside, so the next run is not refused again.
+    assert not (tmp_path / "reprocess_request.json").exists()
+    assert json.loads(
+        (tmp_path / "reprocess_request.refused.json").read_text(encoding="utf-8")
+    ) == {"stabilization_strength": "heavy"}
 
 
 # ---------------------------------------------------------------------------

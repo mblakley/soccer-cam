@@ -290,10 +290,10 @@ async def test_retry_saves_a_provider_receipt_that_failed_to_write(tmp_path):
     config.privacy_status = "unlisted"
     real_record = DirectoryState.record_uploaded_video
 
-    def fail_receipt_write(state, kind, video_id, spans):
+    def fail_receipt_write(state, kind, video_id, spans, **kwargs):
         if kind == "raw":
             raise OSError("temporary write failure")
-        real_record(state, kind, video_id, spans)
+        real_record(state, kind, video_id, spans, **kwargs)
 
     with (
         patch(

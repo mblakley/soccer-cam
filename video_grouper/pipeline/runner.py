@@ -147,6 +147,7 @@ class PipelineRunner:
         from video_grouper.pipeline.reprocess import (
             apply_overrides,
             read_reprocess_request,
+            set_aside_refused_request,
         )
 
         specs = list(self.specs)
@@ -157,9 +158,11 @@ class PipelineRunner:
                     specs, req, step_defaults=self._step_defaults
                 )
             except ValueError as exc:
-                # Refused before any step ran: no step record, so a later run of
-                # this pipeline is not held back by a step it does not have.
+                # Refused before any step ran. No step record, and the request
+                # is set aside (kept for reference), so a later run is not
+                # refused again or held back by a step it does not have.
                 logger.error("pipeline: request refused: %s", exc)
+                set_aside_refused_request(ctx.group_dir)
                 return PipelineResult("failed", error=str(exc))
             for sid in preseed_ids:
                 manifest.replay_step(sid)
