@@ -69,6 +69,7 @@ from ..integrations.work import (
     WorkItem,
 )
 from ..integrations.work.sources.null import NullWorkSource
+from ..pipeline.stabilization_publication import PUBLICATION_DEADLINE_SECONDS
 from ..utils.config import Config
 from .base_polling_processor import PollingProcessor
 from .recording_locator import ready_broadcast_for, trimmed_raw_for
@@ -193,7 +194,7 @@ class TTTPoller(PollingProcessor):
     # A requested stabilized video that went live is waited on this long for
     # the game's publication to be delivered and TTT's recording to show it;
     # then the request fails and the recording keeps what TTT shows.
-    ACK_TIMEOUT_SECONDS = 24 * 60 * 60
+    ACK_TIMEOUT_SECONDS = PUBLICATION_DEADLINE_SECONDS
     # The upload step's report is re-sent at most this many times per attempt
     # (TTT raises an alert for each one it takes), this far apart.
     ACK_MAX_RESENDS = 3

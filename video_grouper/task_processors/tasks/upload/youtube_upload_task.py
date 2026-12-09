@@ -252,6 +252,11 @@ class YoutubeUploadTask(BaseUploadTask):
     # UploadProcessor; not saved). The processed video's receipt is bound to it
     # in the same write that saves it.
     publication: dict | None = field(default=None, compare=False, hash=False)
+    # Set by the UploadProcessor for a pass that only asks YouTube again about
+    # a blocked upload, or only tries the game's publication again: the upload
+    # step is not reported "running" again, nor its unchanged result (TTT
+    # raises an alert for each completion report it takes).
+    quiet_pass: bool = field(default=False, compare=False, hash=False)
     # Reasons for videos YouTube rejected during this run's upload, by id: the
     # rejection is already confirmed even if a later status lookup fails.
     _rejected: dict = field(default_factory=dict, compare=False, hash=False, repr=False)
@@ -269,6 +274,7 @@ class YoutubeUploadTask(BaseUploadTask):
         self.full_field_only = False
         self.failure_reason = ""
         self.publication = None
+        self.quiet_pass = False
 
     def get_platform(self) -> str:
         """Return the platform identifier."""

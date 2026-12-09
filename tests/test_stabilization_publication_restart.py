@@ -43,6 +43,7 @@ from video_grouper.pipeline.stabilization_publication import (
     record_outcome,
     record_upload,
     render_identity,
+    reopen_for_recheck,
     restart_upload,
 )
 from video_grouper.task_processors.pipeline_processor import PipelineProcessor
@@ -1248,3 +1249,174 @@ def test_a_render_that_changes_while_it_is_hashed_is_refused(tmp_path):
         pytest.raises(OSError, match="changed while it was hashed"),
     ):
         stabilization_publication.render_identity_and_stat(render)
+
+
+# ---------------------------------------------------------------------------
+# A restart during a re-check, a publication the destination did not take,
+# and re-checks that report nothing new
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_restart_during_a_blocked_re_check_uploads_again(tmp_path):
+    """A restart from Upload arrives while the blocked upload is being asked
+    about again: the restart is a new upload of its own, not a follower of
+    the re-check (which may sit open while YouTube's lookup fails)."""
+    h = await _blocked_candidate(tmp_path)
+    blocked = read_publication(h.group)
+    assert reopen_for_recheck(h.group, blocked, now=blocked["recheck_at"])
+    assert read_publication(h.group)["status"] == "rendered"
+
+    await h.restart("restart-1")
+    receipt = restart_receipt(h.group, "restart-1")
+    assert receipt["publication_attempt"] == "restart-1"
+    publication = read_publication(h.group)
+    assert (publication["attempt"], publication["status"]) == ("restart-1", "rendered")
+    assert not publication.get("rechecks")
+    assert publication["previous_video_id"] == _PREVIOUS
+    assert "processed" not in h.state()["uploaded_videos"]
+
+    h.requeue_upload()
+    await h.drain_uploads()
+    assert h.youtube.uploads == ["g.mp4", "g.mp4"]
+    h.ttt_video = "yt-tracked-2"
+    (call,) = (await h.poll(_restart_in_flight("restart-1"))).called("complete")
+    assert call.args == ({"outcome": "uploaded"},)
+
+
+def test_a_restart_replayed_during_its_own_re_check_is_followed():
+    state = _state_with("rendered", attempt="restart-1", rechecks=1)
+    before = json.loads(json.dumps(state))
+    assert restart_upload(state, _REQUEST, "restart-1") == "restart-1"
+    assert state == before
+
+
+def test_any_other_restart_during_a_re_check_starts_a_new_attempt():
+    state = _state_with("rendered", rechecks=1, uploaded_id="yt-blocked")
+    assert restart_upload(state, _REQUEST, "restart-2") == "restart-2"
+    assert state[KEY]["attempt"] == "restart-2"
+    assert state[KEY]["uploaded_id"] is None
+    assert not state[KEY]["rechecks"]
+
+
+def _sink_does_not_send(h: _Harness):
+    """The destination does not take the game's publication (e.g. signed out)."""
+    real = h.sink.published
+
+    async def not_sent(*args, **kwargs):
+        await real(*args, **kwargs)
+        return False
+
+    h.sink.published = not_sent  # type: ignore[method-assign]
+    return real
+
+
+def _age(h: _Harness, **fields) -> None:
+    state = h.state()
+    for name, seconds in fields.items():
+        state[KEY][name] -= seconds
+    (h.group / "state.json").write_text(json.dumps(state), encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_a_publication_the_destination_did_not_take_is_sent_again(tmp_path):
+    from video_grouper.pipeline.stabilization_publication import PAGE_RETRY_SECONDS
+
+    group, rendered = await _published_recording(tmp_path)
+    h = _Harness(tmp_path, group, rendered)
+    archive = MagicMock(add_work=AsyncMock())
+    h.upload.archive_processor = archive
+    await h.render_completes()
+    real = _sink_does_not_send(h)
+    await h.drain_uploads()
+    publication = read_publication(group)
+    assert (publication["status"], publication["video_id"]) == (
+        "published",
+        "yt-tracked-1",
+    )
+    assert not publication.get("page_published")
+    assert publication["page_tried_at"] > 0
+    # Kept open to send it again: not complete, not archived.
+    assert h.state()["status"] == "pipeline_complete"
+    assert archive.add_work.await_count == 0
+
+    # Not due yet: nothing is sent or reported.
+    sent, steps = len(h.sink.published_videos), len(_upload_steps(h))
+    h.requeue_upload()
+    await h.drain_uploads()
+    assert len(h.sink.published_videos) == sent
+    assert len(_upload_steps(h)) == steps
+
+    # Due: only the game's publication is sent again (no new upload, and the
+    # upload step is not reported again: TTT alerts on each completion).
+    h.sink.published = real  # type: ignore[method-assign]
+    _age(h, page_tried_at=PAGE_RETRY_SECONDS)
+    h.requeue_upload()
+    await h.drain_uploads()
+    assert h.youtube.uploads == ["g.mp4"]
+    assert len(h.sink.published_videos) == sent + 1
+    assert len(_upload_steps(h)) == steps
+    assert read_publication(group)["page_published"] is True
+    assert h.state()["status"] == "complete"
+    assert archive.add_work.await_count == 1
+    h.ttt_video = "yt-tracked-1"
+    (call,) = (await h.poll(_stabilization_in_flight())).called("complete")
+    assert call.args == ({"outcome": "uploaded"},)
+
+
+@pytest.mark.asyncio
+async def test_a_publication_never_taken_is_given_up_after_the_deadline(tmp_path):
+    from video_grouper.pipeline.stabilization_publication import (
+        PAGE_RETRY_SECONDS,
+        PUBLICATION_DEADLINE_SECONDS,
+    )
+
+    group, rendered = await _published_recording(tmp_path)
+    h = _Harness(tmp_path, group, rendered)
+    await h.render_completes()
+    _sink_does_not_send(h)
+    await h.drain_uploads()
+    assert h.state()["status"] == "pipeline_complete"
+
+    _age(
+        h,
+        page_tried_at=PAGE_RETRY_SECONDS,
+        published_at=PUBLICATION_DEADLINE_SECONDS,
+    )
+    h.requeue_upload()
+    await h.drain_uploads()
+    assert h.state()["status"] == "complete"
+    assert not read_publication(group).get("page_published")
+    (call,) = (await h.poll(_stabilization_in_flight())).called("fail")
+    assert "was not delivered" in call.args[0]
+
+
+@pytest.mark.asyncio
+async def test_a_re_check_that_finds_the_upload_still_blocked_reports_nothing(
+    tmp_path,
+):
+    """Each completion report raises a TTT alert: a re-check that changes
+    nothing reports nothing; one that finds the upload playable reports it."""
+    h = await _blocked_candidate(tmp_path)
+    steps = len(_upload_steps(h))
+    for _ in range(2):
+        _make_recheck_due(h)
+        h.requeue_upload()
+        await h.drain_uploads()
+        assert read_publication(h.group)["status"] == "blocked"
+    assert len(_upload_steps(h)) == steps
+
+    h.youtube.blocked.clear()
+    _make_recheck_due(h)
+    h.requeue_upload()
+    await h.drain_uploads()
+    assert read_publication(h.group)["status"] == "published"
+    assert _upload_steps(h)[steps:] == [
+        (
+            "complete",
+            {
+                "youtube_url": "https://youtu.be/yt-tracked-1",
+                "youtube_video_id": "yt-tracked-1",
+            },
+        )
+    ]
