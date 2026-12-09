@@ -7,6 +7,26 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-09 (c): The Docker image adds the deadsnakes PPA directly, without software-properties-common
+
+**Context.** "Build Docker Container" failed on #306 and #308, and again on re-runs: apt got a
+404 for `dbus 1.12.20-2ubuntu4.3` from security.ubuntu.com. The cause is that mirror's
+round-robin hosts being out of step: two of them list and serve `4.3`, while a third still has
+the older index (`4.2`) and not the `4.3` file. apt read the index from one host and fetched the
+package from the other. `dbus` was in the image only because `software-properties-common`
+(installed in every stage just to run `add-apt-repository` for the deadsnakes PPA) depends on it.
+`apt-get update` already ran in the same layer as each install, and no version is pinned.
+
+**Decision.** The image adds the PPA directly: its signing key (`ADD` from keyserver.ubuntu.com
+by fingerprint) and a `signed-by` source line, in one small `apt_sources` stage that the builder,
+native and runtime stages build from. `software-properties-common` and what it pulls in (dbus,
+the system Python 3.10, PackageKit) are no longer installed. apt retries failed downloads
+(`Acquire::Retries "3"`), so one out-of-step mirror host does not fail the build.
+
+**Rejected.** Re-running the job until a good mirror host answers: the failure recurs. Pinning
+`dbus` to the version the lagging host has: a superseded version disappears from the mirror
+later, which is the same failure.
+
 ## 2026-12-09 (b): A blocked game's re-checks report nothing new; a restart during one uploads again; an unsent publication is sent again
 
 **Context.** Three gaps in the 2026-12-09 publication of a requested stabilized render, found by

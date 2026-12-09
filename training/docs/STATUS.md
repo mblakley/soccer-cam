@@ -1,6 +1,14 @@
 # Current Status
 
-*Last updated: 2026-12-09 — a blocked game's re-checks report nothing new; a restart during one uploads again; an unsent game publication is sent again.*
+*Last updated: 2026-12-09 — the Docker image adds the deadsnakes PPA directly (no software-properties-common), so an out-of-step Ubuntu mirror no longer fails its build.*
+
+## 2026-12-09 — Docker image build no longer depends on software-properties-common
+
+Branch `fix/docker-apt-without-software-properties`. See DECISIONS 2026-12-09 (c).
+- "Build Docker Container" failed repeatedly on a 404 for `dbus` from security.ubuntu.com, whose
+  hosts were out of step. The image now adds the deadsnakes PPA by key and source line, so
+  `dbus` and the rest of `software-properties-common` are not installed, and apt retries
+  failed downloads.
 
 ## 2026-12-09 — Follow-up to the requested stabilized render's publication
 
