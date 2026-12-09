@@ -7,6 +7,58 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-09: Ball work runs as one loop over a hybrid of detection and framing, one candidate at a time
+
+**Context.** Mark's direction (2026-12-09): iterate on a hybrid of ball detection and ball
+framing until the thresholds are met, with detection split by near against mid and far, and
+informed by the ball's position in the frame, the field's position in the frame and the ball's
+position on the field. The aim is a chain that is both quick and accurate. This sets the order
+of work. None of the experiments in `BALL_IN_FRAME_DESIGN.md` has run, and its reservation
+rules still bind any labelling on its four games. This loop uses those games. Its read of
+Lakefront SC Sullivan 06.06, the one game that design's detectors have not seen, is the
+first result taken on that game; after it, Sullivan is no longer an unread game there.
+
+**Decisions.**
+1. **The hybrid.** A small single-pass detector reads the whole downscaled panorama and is
+   trusted only for near balls. Detector B runs on native tiles only where the field geometry
+   says the ball would be too small for it (mid and far). The framer turns both into the camera.
+2. **One candidate per iteration, four measures, thresholds fixed in advance and never lowered.**
+   - Near detector alone, on the Cleveland validation game: at least 23 of 28 near balls
+     found at score 0.05 after routing, and a false alarm on at most 11 of 117 frames. Mid and
+     far are reported only. (The framer's candidate selector was fitted with Cleveland labels;
+     it is not part of this score.)
+   - BU15 replay: ball-in-frame for the hybrid against full B on the same labelled frames.
+   - Full-game ball-in-frame on human-set positions, visible and obscured counted apart, with
+     motion (pan reversals, behaviour when the ball is lost, far-side zoom). Floor 0.90 before
+     any manual review; target 0.99.
+   - Processing time on the GTX 1060 with fresh inference, decode to camera path. Reported,
+     with no cutoff yet.
+   Every camera must also keep the blank share of each output frame at or under 5% and tilt
+   between consecutive frames at or under 15 degrees per second. Other motion figures are
+   reported, not limits.
+3. **What routing and the framer may use.** The expected ball size band from the field
+   geometry, the position in the frame, the field outline's place in the frame, and the ball's
+   position on the field. Also the standing ideas: tiles steered by the last reliable
+   position and physics, backfill after a miss, selection by player cluster and in-field
+   position, a ball that cannot teleport and stays stopped once stopped, a longer look-ahead
+   and a different pan speed on the far side, a steady camera when the ball is lost, and
+   interpolation through frames with no visible ball.
+4. **Labels.** Nothing is trained on or tuned against a scoring label. The deciding game is
+   read once, for one locked candidate, as counts only (in frame, lost, gained), after
+   checking that no fitted part of that candidate has used it. A later candidate reads it
+   again only after a new unused deciding game is pinned with its positions and the same
+   limits, and it must pass both. Once a game's scored rows have been
+   inspected it is spent: never tuned on, never scored again. Games are never pooled, and a
+   labelled position the scorer cannot place counts as out of frame. The release-gate games
+   are not read by this loop.
+5. **Not repeated.** Routing B by tracked tiles alone. On an earlier BU15 development set of
+   78 visible positions (not the 85 used below) it kept 70 against 78 for full B: all 44 far
+   balls, 5 of 6 mid, and only 21 of 28 near. One full sweep in four kept 60 of 71 on a third
+   development game, where every sweep kept 70. The
+   near balls are what the whole-panorama detector is for; that and the framer changes above
+   are the new parts.
+
+
 ## 2026-12-06 (e): Ball-in-frame design: procedure after a third review (no late arms, one order of outcomes, one reservation list)
 
 **Context.** A third independent review, of the design's fifth draft, found no fault with

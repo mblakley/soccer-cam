@@ -4,6 +4,55 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-HYB-01: the hybrid detection and framing loop: order of experiments (pre-declared 2026-12-09)
+
+**Question:** does a whole-panorama near detector in front of detector B, with the automatic
+framer, meet the measures in DECISIONS 2026-12-09? Smallest deciding step first.
+
+| Step | What runs | How it is read |
+|---|---|---|
+| H1 | Train the near detector at 1920x544 on 231 frames from six games: 154 near frames from four games, plus 77 mid and far scenes from Fairport 05.30 and Hilton 06.08. None comes from Cleveland, BU15 or Sullivan. An earlier run at four sizes had no near ball in its training split, and its published weights were from the first epoch and returned zero or non-finite outputs; it found none. The checkpoint is chosen on training frames before Cleveland is read. | Cleveland near gate, as in DECISIONS. On a fail the checkpoint is kept, the cause is measured on training frames, and there is one retrain at the same size. The retrain reads Cleveland a second time. Before it does, a second validation game that no read has used is pinned in this entry with its positions (at least 20 near) and the same limits (0.8 of near positions found, the same alarm rate as a count rounded down), and both games must pass. |
+| H2 | BU15 replay: near detector on the whole frame, B rows only in mid and far tiles, same camera recipe as the comparator | Comparator: the archived full-B camera path for these frames (sha256 460b27d6...), 78 of 85 visible and 6 of 8 obscured in frame. Visible decides; obscured, and the positions lost and gained, are reported. 77 of 85 visible is required before H3 reads Sullivan. |
+| F1 | The automatic framer as it stands, on the whole Hilton 06.08 game from B and person rows at one frame in four. Candidate, two controls, labels and scorer were fixed before any camera path existed. | A descriptive baseline, per event: Hilton has 31 human-set positions in four bursts, and they were training labels for B. |
+| F2 | Reject fixed detector responses before association (finding below) | Advanced only if all three hold: (a) the unchanged framer on the whole Fairport 05.30 development game shows both association paths selecting the same fixed response; (b) constructed sequences pass through both real association paths and the far cluster: a fixed response beside a moving ball, a ball that arrives, rests and leaves beside one and on one, repeated set-piece rests at one spot, a dribble through a fixed spot; (c) on Fairport 05.30 and on BU15, neither visible nor obscured in-frame count falls against the same recipe with the rule off. |
+| H3 | Near-detector stream over a whole game, replayed with the stored B rows: Hilton 06.08 as a rehearsal (not independent: both detectors trained on Hilton frames), then Lakefront SC Sullivan 06.06 | Two arms, the same framer revision and flags: stored B rows alone, and the hybrid. Both camera paths and the scoring rows are locked before the read. Sullivan decides: visible in frame at 0.90 or more (binding), 0.99 the target, and no more than 0.03 under the B-alone arm; obscured, and counts lost and gained, are reported. |
+| T | The H3 recipe on the GTX 1060, fresh inference | Seconds per source second, decode to camera path. Reported only. |
+
+Lakefront SC Sullivan 06.06 has 186 human-set ball positions spread over the game. They are
+not a random sample: they were labelled for sets chosen for detector disagreement (113),
+near and close balls (72) and hard frames (2; one frame is in two sets), so 0.90 on them is
+not the whole-game rate.
+No fitted part has used the game: it is held out of B's training, the candidate selector was
+fitted on seven other games, and the camera weights on BU15. The check is repeated for the
+locked candidate, including any retrain and F2's values, before the read, and a second
+candidate reads Sullivan only under DECISIONS item 4.
+
+**Finding behind F2 (2026-12-09).** On two bursts of a game scored blind on 2026-12-08, the
+automatic framer kept 0 of 19 visible positions in frame; its two controls kept 19 of 19. Replaying
+the same association on the stored detections, without a new camera:
+- One fixed response sat near the far touchline (about 1 px outside the outline at the
+  median) in all 161 detected frames across both bursts, with the top score in 156 of them
+  (median 0.70).
+- Both association paths chose it in every frame. The framer read that as agreement and
+  composed on that spot, zooming to 30 degrees in one burst and 50 in the other. The response
+  nearest each labelled position ranked second at 13 of the 19.
+- The existing guard flags a fixed response only when it is more than 45 px outside the outline
+  and no player is within 252 px. The first condition held in no frame (the second in 102 of
+  161), so the guard never fired.
+- The controls did not track better. They stayed at 55 to 59 degrees and covered both places.
+That game is spent. The rule was prompted by it, so its development basis is step (a), and
+its values are set on development games only. On Fairport 05.30, without labels, about twelve
+spots per half hold a response in 10% to 47% of detected frames, in runs of 80 to 1,660
+seconds, most of them on the far touchline and the same spots in both halves.
+
+Later, one line each, each its own candidate: depth-aware look-ahead and pan speed; a steady
+camera when the ball is lost; a stopped ball stays stopped; interpolation through frames with
+no visible ball; the near and mid/far detectors at several input sizes (after H1 to H3).
+
+**Result.** None yet. H1 and F1 are running.
+
+---
+
 ## EXP-DEV-9: what the RTX 4070 laptop does with B's detection and 008c's propose (2026-12-06)
 
 **Question:** JARED-LAPTOP became the primary GPU worker (FLEET.md §8). How fast does it run

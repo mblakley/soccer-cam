@@ -1,6 +1,14 @@
 # Current Status
 
-*Last updated: 2026-12-09 — a GPU worker whose root is on a drive the deploying PC lacks can be deployed.*
+*Last updated: 2026-12-09 — ball work runs as one loop over a hybrid of detection and framing.*
+
+## 2026-12-09 — Ball work now runs as one loop over a hybrid of detection and framing
+
+- DECISIONS 2026-12-09 records Mark's direction and the four fixed measures; EXPERIMENTS
+  EXP-HYB-01 has the order of experiments and the finding behind the framer's next change.
+- Running: the near detector's training and Cleveland gate (H1), and the automatic framer on
+  the whole Hilton 06.08 game (F1). No result yet. The framer's next change (F2) is advanced
+  only if its three development checks hold.
 
 ## 2026-12-09 — A GPU worker whose root is on a drive the deploying PC lacks can be deployed
 
