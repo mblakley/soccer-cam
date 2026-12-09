@@ -1,6 +1,17 @@
 # Current Status
 
-*Last updated: 2026-12-06 — a design for keeping the ball in frame is written; none of its experiments has run.*
+*Last updated: 2026-12-09 — a GPU worker whose root is on a drive the deploying PC lacks can be deployed.*
+
+## 2026-12-09 — A GPU worker whose root is on a drive the deploying PC lacks can be deployed
+
+- `deploy_worker.ps1 -Mode GateQueue` built the worker's runner, staging and queue paths with
+  `Join-Path`, which resolves the drive on the PC running the deploy. A worker root on a drive only
+  the worker has (the GPU training server's `G:` work disk) failed before anything was sent. Those
+  paths are now built as plain strings (`[IO.Path]::Combine`); paths on the deploying PC are unchanged.
+- Test: `tests/powershell/deploy_gatequeue.ps1`, run by `tests/test_worker_handover.py`, runs the
+  deploy with the remoting cmdlets replaced, against a root on a drive letter the test PC lacks, and
+  checks the plan it would send (runner and staging dirs, installed files, busy and hold dirs). On the
+  previous script it fails with "Cannot find drive".
 
 ## 2026-12-06 — Ball-in-frame design written; none of its experiments has run
 

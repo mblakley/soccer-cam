@@ -49,8 +49,10 @@ if ($Mode -eq "GateQueue") {
     $credential = Import-Clixml -LiteralPath $CredentialFile
     $repo = $PSScriptRoot | Split-Path | Split-Path
     $workerSource = Join-Path $PSScriptRoot "sc_worker"
-    $runner = Join-Path $Root "runner"
-    $stage = Join-Path $runner ("next-" + [Guid]::NewGuid().ToString("N"))
+    # $Root and the queue dirs are paths on the worker. Join-Path resolves the drive on this PC and
+    # fails for a drive only the worker has (G:), so remote paths are built with [IO.Path]::Combine.
+    $runner = [IO.Path]::Combine($Root, "runner")
+    $stage = [IO.Path]::Combine($runner, "next-" + [Guid]::NewGuid().ToString("N"))
     if (-not (Test-WSMan $Machine -ErrorAction SilentlyContinue)) { throw "Worker unreachable. Recheck without waking it: $Machine" }
     $session = New-PSSession -ComputerName $Machine -Credential $credential
     try {
@@ -106,7 +108,7 @@ if ($Mode -eq "GateQueue") {
         }
 
         $files = @('queue_runner.ps1', 'game_detect.ps1', 'process_tree.ps1', 'handover.ps1', 'docker_up.ps1' |
-            ForEach-Object { @{ local = Join-Path $workerSource $_; destination = Join-Path $runner $_; source = $_ } })
+            ForEach-Object { @{ local = Join-Path $workerSource $_; destination = [IO.Path]::Combine($runner, $_); source = $_ } })
         $i = 0
         foreach ($extra in $config.extra_files) {
             if (-not [IO.Path]::IsPathRooted($extra.dst)) { throw 'extra_files needs an absolute destination' }
@@ -117,7 +119,7 @@ if ($Mode -eq "GateQueue") {
         }
         $manifest = foreach ($file in $files) {
             $hash = (Get-FileHash -LiteralPath $file.local -Algorithm SHA256).Hash
-            Copy-Item -ToSession $session -LiteralPath $file.local -Destination (Join-Path $stage $file.source)
+            Copy-Item -ToSession $session -LiteralPath $file.local -Destination ([IO.Path]::Combine($stage, $file.source))
             @{ source = $file.source; destination = $file.destination; sha256 = $hash }
         }
         $plan = @{
@@ -125,10 +127,10 @@ if ($Mode -eq "GateQueue") {
             StageDir = $stage
             OldTasks = $old
             NewTasks = $queueNames
-            BusyDir = @($queuePaths | ForEach-Object { Join-Path $_ 'running' }) + $BusyDir
+            BusyDir = @($queuePaths | ForEach-Object { [IO.Path]::Combine($_, 'running') }) + $BusyDir
             BusyMatch = $BusyMatch
             KillMatch = $KillMatch
-            HoldDir = @($queuePaths | ForEach-Object { Join-Path $_ 'pending' }) + $HoldDir
+            HoldDir = @($queuePaths | ForEach-Object { [IO.Path]::Combine($_, 'pending') }) + $HoldDir
             ReturnTo = $ReturnTo
             NewQueues = $queuePaths
             DryRun = [bool]$DryRun
