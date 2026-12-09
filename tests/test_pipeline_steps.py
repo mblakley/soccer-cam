@@ -437,5 +437,7 @@ async def test_detect_local_model_path_wins_over_sign_in(tmp_path, monkeypatch):
     assert art["model"] == {
         "source": "path",
         "path": str(Path("m.onnx").resolve()),
+        # The file's version; unknown here (not on disk), so never reused.
+        "sha256": None,
         "selector_sha256": None,
     }

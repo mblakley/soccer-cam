@@ -54,6 +54,7 @@ DECODE_PATHS: dict[str, str] = {
     "video_grouper/inference/ball_detector.py": "refuses",
     "video_grouper/pipeline/steps/field_detect.py": "refuses",
     "video_grouper/pipeline/steps/fanout.py": "refuses",
+    "video_grouper/pipeline/steps/motion_analysis.py": "refuses",
     "video_grouper/pipeline/steps/render.py": "refuses",
     "video_grouper/pipeline/steps/stitch_correct.py": "refuses",
     "video_grouper/web/stitch_calibration.py": "refuses",

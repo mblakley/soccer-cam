@@ -35,8 +35,8 @@ class NullRecordingSink(IRecordingSink):
         recorded_at: datetime,
         full_field_video_url: str | None = None,
         playback_spans: UploadSpans | None = None,
-    ) -> None:
-        return None
+    ) -> bool:
+        return False
 
     async def phases(self, group_dir: str, payload: dict[str, Any]) -> bool:
         return False

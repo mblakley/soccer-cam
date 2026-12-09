@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 import json
+from hashlib import sha256
 
 import numpy as np
 import pytest
 
 from video_grouper.inference.ball_selector import FEATURE_NAMES
+from video_grouper.inference.world_geometry import polygon_sha256
 from video_grouper.pipeline import _STEP_REGISTRY  # noqa: PLC2701 (test-only)
 from video_grouper.pipeline.steps.ball_select import (
     BallSelectStepConfig,
     _read_candidates,
+    _reference_candidates,
     _run_selection,
 )
+from video_grouper.pipeline.steps.render_motion import source_coordinates
 
 POLY = [
     [100.0, 1000.0],
@@ -27,6 +31,56 @@ POLY = [
     [640.0, 295.0],
     [320.0, 300.0],
 ]
+
+
+@pytest.mark.parametrize("schema", ["candidates/1", "candidates/2"])
+def test_motion_projects_candidates_without_rewriting_raw_coordinates(tmp_path, schema):
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"unchanged bytes for source identity")
+    field = tmp_path / "field.json"
+    field.write_text(json.dumps({"polygon": POLY}), encoding="utf-8")
+    digest = sha256(source.read_bytes()).hexdigest()
+    inset = (5, 7)
+    affine = ((1.08, -0.03, 11.0), (0.03, 1.08, -8.0))
+    reference = (960.0, 710.0)
+    x, y = source_coordinates(*reference, inset, affine)
+    raw = [x, y, 0.81]
+    if schema == "candidates/2":
+        raw.append(10 * np.hypot(1.08, 0.03))
+    art = {
+        "schema": schema,
+        "input_binding": {
+            "video_sha256": digest,
+            "polygon_sha256": polygon_sha256(np.asarray(POLY)),
+        },
+        "src_w": 1920,
+        "src_h": 1080,
+        "n_frames": 1,
+        "frames": {"0": [raw]},
+    }
+    motion = tmp_path / "motion.json"
+    motion.write_text(
+        json.dumps(
+            {
+                "format": "render_motion/1",
+                "input_sha256": digest,
+                "source_size": [1920, 1080],
+                "frames": [{"pts": 12, "sampling_affine": affine}],
+                "safe_inset": inset,
+                "time_base": [1, 20],
+            }
+        ),
+        encoding="utf-8",
+    )
+    original = json.dumps(art)
+    result = _reference_candidates(art, str(field), str(motion), str(source))
+    expected = [*reference, 0.81] + ([10.0] if schema == "candidates/2" else [])
+    assert result["frames"]["0"][0] == pytest.approx(expected)
+    assert json.dumps(art) == original
+
+    field.write_text(json.dumps({"polygon": POLY[::-1]}), encoding="utf-8")
+    with pytest.raises(ValueError, match="different source or field geometry"):
+        _reference_candidates(art, str(field), str(motion), str(source))
 
 
 def _write_selector_npz(path, n_features):

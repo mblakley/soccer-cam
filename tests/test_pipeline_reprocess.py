@@ -225,6 +225,90 @@ def test_skip_detect_without_detect_in_specs_is_noop():
     assert preseed == []
 
 
+@pytest.mark.parametrize("strength", ["light", "standard", "heavy", "extreme"])
+def test_homegrown_stabilization_inserts_analysis_after_raw_detection(strength):
+    from video_grouper.pipeline import create_step
+    from video_grouper.pipeline.presets import get_preset
+
+    specs = [StepSpec(*row) for row in get_preset("homegrown")]
+    request = ReprocessRequest(
+        stabilization_strength=strength, skip_detect=True, request_id="paid-1"
+    )
+    steps, preseed = apply_overrides(specs, request)
+    detector = next(i for i, step in enumerate(steps) if step.type == "ball_detect")
+    assert preseed == []
+    assert [step.type for step in steps[detector : detector + 3]] == [
+        "ball_detect",
+        "motion_analysis",
+        "ball_select",
+    ]
+    assert steps[detector].config["reuse_raw_detections"] is True
+    motion = create_step("motion_analysis", steps[detector + 1].config)
+    assert motion.config.model_dump() == {
+        "stabilization_strength": strength,
+        "request_key": "paid-1",
+    }
+    next_steps, _ = apply_overrides(
+        specs, request.model_copy(update={"request_id": "paid-2"})
+    )
+    assert next_steps[detector + 1].config["request_key"] == "paid-2"
+
+
+@pytest.mark.asyncio
+async def test_runner_rejects_stabilization_on_autocam_before_touching_existing_output(
+    tmp_path,
+):
+    from video_grouper.pipeline.base import StepContext
+    from video_grouper.pipeline.runner import PipelineRunner
+
+    source = tmp_path / "in.mp4"
+    source.write_bytes(b"source")
+    output = tmp_path / "out.mp4"
+    output.write_bytes(b"prior render")
+    (tmp_path / "reprocess_request.json").write_text(
+        json.dumps({"stabilization_strength": "heavy"}), encoding="utf-8"
+    )
+    runner = PipelineRunner([StepSpec("autocam", "autocam", {})])
+    result = await runner.run(
+        str(source), str(output), StepContext(tmp_path, None, tmp_path)
+    )
+    assert result.status == "failed"
+    assert "Homegrown" in (result.error or "")
+    assert output.read_bytes() == b"prior render"
+    # No step record: a later run without the request is not held back.
+    manifest = tmp_path / "pipeline_state.json"
+    steps = (
+        json.loads(manifest.read_text(encoding="utf-8")).get("steps", [])
+        if manifest.exists()
+        else []
+    )
+    assert [step for step in steps if step.get("status") == "failed"] == []
+    # The refused request is set aside, so the next run is not refused again.
+    assert not (tmp_path / "reprocess_request.json").exists()
+    assert json.loads(
+        (tmp_path / "reprocess_request.refused.json").read_text(encoding="utf-8")
+    ) == {"stabilization_strength": "heavy"}
+
+
+def test_a_request_that_replaced_the_refused_one_stays(tmp_path):
+    from video_grouper.pipeline.reprocess import (
+        read_reprocess_request,
+        set_aside_refused_request,
+    )
+
+    (tmp_path / "reprocess_request.json").write_text(
+        json.dumps({"stabilization_strength": "heavy"}), encoding="utf-8"
+    )
+    refused = read_reprocess_request(tmp_path)
+    assert refused is not None
+    (tmp_path / "reprocess_request.json").write_text(
+        json.dumps({"config_preset": "homegrown"}), encoding="utf-8"
+    )
+    set_aside_refused_request(tmp_path, refused)
+    assert (tmp_path / "reprocess_request.json").exists()
+    assert not (tmp_path / "reprocess_request.refused.json").exists()
+
+
 # ---------------------------------------------------------------------------
 # End-to-end runner integration
 # ---------------------------------------------------------------------------

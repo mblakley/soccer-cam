@@ -85,6 +85,7 @@ class PipelineResult:
     # keys on this to fire reactive recovery (localize → keyframe-cut re-combine)
     # instead of failing the game outright. ``None`` for every other failure.
     error_kind: str | None = None
+    stabilization_request_id: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -142,22 +143,27 @@ class PipelineRunner:
         # steps are replayed on top so a re-run never sees its own stale output.
         manifest.reset_working_artifacts()
 
-        # Per-recording reprocess override: stabilization_strength patch +
-        # optional cheap-detect (swap detect for transform_detections). If
-        # the override drops a step from the spec list, the runner's
-        # current replay logic would miss its produced artifacts, so we
-        # explicitly replay them up-front.
+        # Shape this recording's requested pipeline and restore legacy skipped inputs.
         from video_grouper.pipeline.reprocess import (
             apply_overrides,
             read_reprocess_request,
+            set_aside_refused_request,
         )
 
         specs = list(self.specs)
         req = read_reprocess_request(ctx.group_dir)
         if req is not None:
-            specs, preseed_ids = apply_overrides(
-                specs, req, step_defaults=self._step_defaults
-            )
+            try:
+                specs, preseed_ids = apply_overrides(
+                    specs, req, step_defaults=self._step_defaults
+                )
+            except ValueError as exc:
+                # Refused before any step ran. No step record, and the request
+                # is set aside (kept for reference), so a later run is not
+                # refused again or held back by a step it does not have.
+                logger.error("pipeline: request refused: %s", exc)
+                set_aside_refused_request(ctx.group_dir, req)
+                return PipelineResult("failed", error=str(exc))
             for sid in preseed_ids:
                 manifest.replay_step(sid)
             logger.info(
@@ -354,7 +360,15 @@ class PipelineRunner:
                 failed_step=culprit.step_id if culprit else None,
                 error=msg,
             )
-        return PipelineResult("complete")
+        return PipelineResult(
+            "complete",
+            stabilization_request_id=(
+                req.request_id
+                if req is not None
+                and any(spec.type == "motion_analysis" for spec in specs)
+                else None
+            ),
+        )
 
     # ------------------------------------------------------------------
 

@@ -31,6 +31,7 @@ import json
 import logging
 import threading
 from collections.abc import Callable
+from hashlib import file_digest, sha256
 from pathlib import Path
 from typing import Any, cast
 
@@ -51,6 +52,7 @@ from video_grouper.inference.ball_detector import (
     node_placement,
     placement_session_options,
 )
+from video_grouper.inference.world_geometry import polygon_sha256
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
@@ -109,6 +111,9 @@ class BallDetectStepConfig(BaseModel):
     # threads when inference runs on a GPU, serially on the CPU (where decoding
     # ahead slows the PC's other apps). N > 0 decodes ahead with N threads.
     decode_threads: int = Field(default=0, ge=0)
+    # The runner uses this to distinguish a new requested detector pass from a resume.
+    reprocess_key: str | None = None
+    reuse_raw_detections: bool = False
 
 
 def _load_polygon(path: str | None) -> np.ndarray | None:
@@ -124,6 +129,75 @@ def _load_polygon(path: str | None) -> np.ndarray | None:
     if not poly or len(poly) < 3:
         return None
     return np.asarray(poly, float)
+
+
+#: Settings that change where or how fast detection runs, not what it finds.
+_RUN_ONLY_SETTINGS = frozenset(
+    {"reprocess_key", "reuse_raw_detections", "decode_threads", "device"}
+)
+
+
+def _detector_sha256(cfg: BallDetectStepConfig) -> str:
+    """Fingerprint the detection settings a cached result was made with."""
+    settings = cfg.model_dump(mode="json", exclude=set(_RUN_ONLY_SETTINGS))
+    return sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
+
+
+def _model_identity(info: Any) -> dict | None:
+    """Which model made a set of candidates: a licensed model's key and
+    version, or a local model file's SHA-256. None when that is unknown."""
+    if not isinstance(info, dict):
+        return None
+    if info.get("source") == "licensed" and info.get("key") and info.get("version"):
+        return {"source": "licensed", "key": info["key"], "version": info["version"]}
+    if info.get("source") == "path" and info.get("sha256"):
+        return {"source": "path", "sha256": info["sha256"]}
+    return None
+
+
+def _matches_cached_input(
+    detections: Path,
+    source: Path,
+    polygon: np.ndarray,
+    cfg: BallDetectStepConfig,
+    model_info: dict | None,
+) -> bool:
+    """Reuse candidates only from the same source bytes, field outline,
+    detection settings and model version (*model_info*: the model this run
+    opened); anything else is replaced by a normal detector run."""
+    try:
+        raw = json.loads(detections.read_bytes())
+        if not isinstance(raw, dict) or raw.get("schema") not in {
+            "candidates/1",
+            "candidates/2",
+        }:
+            return False
+        binding = raw.get("input_binding")
+        if (
+            not isinstance(binding, dict)
+            or binding.get("polygon_sha256") != polygon_sha256(polygon)
+            or binding.get("detector_sha256") != _detector_sha256(cfg)
+            or not isinstance(raw.get("frames"), dict)
+            or not raw["frames"]
+        ):
+            return False
+        current = _model_identity(model_info)
+        if current is None or _model_identity(raw.get("model")) != current:
+            return False
+        with source.open("rb") as media:
+            return (
+                binding.get("video_sha256") == file_digest(media, "sha256").hexdigest()
+            )
+    except (OSError, ValueError):
+        return False
+
+
+def _file_sha256(path: Path) -> str | None:
+    try:
+        with path.open("rb") as model:
+            return file_digest(model, "sha256").hexdigest()
+    except OSError:
+        return None  # unknown: its candidates are never reused
 
 
 def _run_detection_with_session(
@@ -181,6 +255,7 @@ def _run_detection_with_session(
             boundary_margin=cfg.detect_boundary_margin,
             target_width=cfg.detect_target_width,
             decode_threads=cfg.decode_threads,
+            bind_input=True,
             on_progress=progress,
         )
     finally:
@@ -199,6 +274,8 @@ def _run_detection_with_session(
         "timing": info["timing"],
         "frames": {str(g): rows for g, rows in sorted(cands.items())},
     }
+    if binding := info.get("input_binding"):
+        artifact["input_binding"] = binding | {"detector_sha256": _detector_sha256(cfg)}
     status = execution_status(session, use_gpu, placement)
     status["seconds_per_detected_frame"] = info.get("seconds_per_detected_frame")
     _log_status(status)
@@ -262,7 +339,32 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
         use_gpu = bool(not cfg.model_path or cfg.device.startswith(("cuda", "gpu")))
         opts = placement_session_options() if use_gpu else None
         try:
-            return await self._detect(manifest, ctx, in_path, polygon, use_gpu, opts)
+            # Opened first even to reuse candidates: which model version runs now
+            # is known only once it is opened, and only candidates from that same
+            # version may be reused.
+            session, model_info = await self._open_model(ctx, opts)
+            if cfg.reuse_raw_detections:
+                detections = in_path.with_name("detections.json")
+                if await asyncio.to_thread(
+                    _matches_cached_input,
+                    detections,
+                    in_path,
+                    polygon,
+                    cfg,
+                    model_info,
+                ):
+                    manifest.put("detections_path", str(detections))
+                    logger.info(
+                        "detect: reused raw candidates bound to %s", in_path.name
+                    )
+                    return True
+                logger.info(
+                    "detect: no candidates bound to the current source, field, "
+                    "settings and model version; redetecting"
+                )
+            return await self._detect(
+                manifest, ctx, in_path, polygon, use_gpu, session, model_info
+            )
         finally:
             discard_placement_trace(opts)
 
@@ -273,11 +375,11 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
         in_path: Path,
         polygon: np.ndarray,
         use_gpu: bool,
-        opts: Any,
+        session: Any,
+        model_info: dict,
     ) -> bool:
         cfg = self.config
         detections_path = in_path.with_name("detections.json")
-        session, model_info = await self._open_model(ctx, opts)
 
         loop = asyncio.get_running_loop()
         recording = ctx.group_dir.name
@@ -330,6 +432,8 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
             return session, {
                 "source": "path",
                 "path": str(path),
+                # The model file's version: candidates are reused only from it.
+                "sha256": await asyncio.to_thread(_file_sha256, path),
                 "selector_sha256": digest,
             }
 

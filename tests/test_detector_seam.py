@@ -1,6 +1,7 @@
 """Per-recording detector contract and compatibility with candidates/2 artifacts."""
 
 import json
+from hashlib import sha256
 from types import SimpleNamespace
 
 import av
@@ -16,6 +17,7 @@ from video_grouper.inference.ball_detector import (
 from video_grouper.inference.yolo_detector import YoloBoxDetector
 from video_grouper.pipeline.steps.ball_detect import (
     BallDetectStepConfig,
+    _detector_sha256,
     _run_detection_with_session,
 )
 
@@ -111,8 +113,14 @@ def test_heatmap_artifact_matches_before_refactor(tmp_path, fixture_video, out_c
     _run_detection_with_session(
         str(fixture_video), str(out), TemporalSession(out_ch), FIELD, cfg
     )
-    # Golden artifact from the video loop at 6db50ed, before extracting the adapters.
-    assert json.loads(out.read_text()) == {
+    artifact = json.loads(out.read_text())
+    assert artifact.pop("input_binding") == {
+        "video_sha256": sha256(fixture_video.read_bytes()).hexdigest(),
+        "polygon_sha256": sha256(np.asarray(FIELD, dtype="<f8").tobytes()).hexdigest(),
+        "detector_sha256": _detector_sha256(cfg),
+    }
+    # The original artifact fields still match the video loop before extraction.
+    assert artifact == {
         "schema": "candidates/2",
         "stride": 2,
         "src_w": 1920,
@@ -431,3 +439,66 @@ def test_bottom_touching_heatmap_uses_clipped_band_transform():
     assert detector.mask[39, 48]
     rows = detector.detect(DetectorFrame(_red_frame(192, 101), 0, 0.0))
     assert rows[0][:3] == (96, round(src_y, 1), 1.0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "now_running, reused",
+    [
+        ({"source": "licensed", "key": "ball", "version": "1.4.0"}, True),
+        ({"source": "licensed", "key": "ball", "version": "1.5.0"}, False),
+        ({"source": "licensed", "key": "other-ball", "version": "1.4.0"}, False),
+    ],
+)
+async def test_detections_are_reused_only_from_the_same_model_version(
+    tmp_path, fixture_video, monkeypatch, now_running, reused
+):
+    """Requested stabilization reuses earlier raw detections, but only those the
+    model version now running made: another version detects afresh."""
+    from video_grouper.pipeline.base import StepContext
+    from video_grouper.pipeline.manifest import PipelineManifest
+    from video_grouper.pipeline.steps import ball_detect
+
+    cfg = BallDetectStepConfig(
+        detect_frame_interval=2,
+        detect_tile_w=64,
+        detect_overlap=8,
+        detect_target_width=480,
+        detect_far_margin=8,
+        detect_top_k=3,
+        reuse_raw_detections=True,
+    )
+    detections = fixture_video.with_name("detections.json")
+    made_by = {"source": "licensed", "key": "ball", "version": "1.4.0"}
+    _run_detection_with_session(
+        str(fixture_video), str(detections), TemporalSession(), FIELD, cfg, made_by
+    )
+    before = json.loads(detections.read_text())
+    assert before["model"]["version"] == "1.4.0"
+
+    async def open_model(self, ctx, opts=None):
+        return TemporalSession(), dict(now_running)
+
+    monkeypatch.setattr(ball_detect.BallDetectStep, "_open_model", open_model)
+    field = tmp_path / "field.json"
+    field.write_text(json.dumps({"polygon": FIELD.tolist()}))
+    group = tmp_path / "group"
+    group.mkdir()
+    manifest = PipelineManifest.load_or_init(group, str(fixture_video), "out.mp4")
+    manifest.put("field_polygon_path", str(field))
+    step = ball_detect.BallDetectStep(cfg)
+    assert await step.run(manifest, StepContext(group, None, tmp_path))
+
+    after = json.loads(detections.read_text())
+    assert manifest.get("detections_path") == str(detections)
+    assert after["model"]["version"] == now_running["version"]
+    assert after["model"]["key"] == now_running["key"]
+    assert (after == before) is reused
+
+
+def test_an_unknown_model_version_is_never_reused():
+    from video_grouper.pipeline.steps.ball_detect import _model_identity
+
+    assert _model_identity({"source": "path", "path": "m.onnx"}) is None
+    assert _model_identity({"source": "licensed", "key": "ball"}) is None
+    assert _model_identity(None) is None

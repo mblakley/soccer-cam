@@ -172,6 +172,7 @@ class ReprocessRequestProcessor(QueueProcessor):
                 return
 
             local_request = {
+                "request_id": str(ttt_id),
                 "stabilization_strength": claimed["stabilization_strength"],
                 "skip_detect": claimed["skip_detect"],
                 "requested_at": claimed.get("created_at"),
@@ -412,6 +413,7 @@ class ReprocessRequestProcessor(QueueProcessor):
                     config_preset,
                     storage_path=self.storage_path,
                     requested_by=f"ttt:restart:{from_step}",
+                    request_id=str(request.id),
                 )
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
