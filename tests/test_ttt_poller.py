@@ -23,6 +23,7 @@ from video_grouper.pipeline.stabilization_publication import (
     prepare_publication,
     read_publication,
     record_outcome,
+    record_upload,
 )
 from video_grouper.task_processors.tasks.clip.clip_request_task import (
     ClipRequestTask,
@@ -404,12 +405,22 @@ async def test_stabilization_completes_only_after_the_recording_shows_the_new_vi
     assert await check("previous-video") == []
     publication = read_publication(group)
     assert publication is not None
+    # The previous video, or an upload this attempt did not record, never
+    # publishes the request.
     assert not record_outcome(
-        group, publication, status="submitted", video_id="previous-video"
+        group, publication, status="published", video_id="previous-video"
     )
     state["uploaded_videos"]["processed"] = "new-video"
     state_path.write_text(json.dumps(state), encoding="utf-8")
-    assert record_outcome(group, publication, status="submitted", video_id="new-video")
+    assert not record_outcome(
+        group, publication, status="published", video_id="new-video"
+    )
+    assert record_upload(group, publication, "new-video")
+    publication = read_publication(group)
+    assert publication is not None
+    assert record_outcome(group, publication, status="published", video_id="new-video")
+    # Complete on the computer at once; the request waits for TTT.
+    assert json.loads(state_path.read_bytes())["status"] == "complete"
     assert await check("previous-video") == []
     (call,) = await check("new-video")
     assert call.args == ({"outcome": "uploaded"},)

@@ -52,7 +52,7 @@ def _abs_group(storage: str) -> str:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("playable", [True, False])
-async def test_stabilization_upload_submits_only_the_new_playable_render(
+async def test_stabilization_upload_publishes_only_the_new_playable_render(
     tmp_path, mock_config, playable
 ):
     group = tmp_path / "2026.12.08-10.00.00"
@@ -101,15 +101,17 @@ async def test_stabilization_upload_submits_only_the_new_playable_render(
     assert publication["previous_video_id"] == "old-1"
     if playable:
         assert (
-            publication["status"] == "submitted"
+            publication["status"] == "published"
             and publication["video_id"] == "candidate-1"
+            and publication["uploaded_id"] == "candidate-1"
         )
         assert sink.published_videos[0][1] == "https://youtu.be/candidate-1"
-        assert DirectoryState(str(group)).status == "pipeline_complete"
+        assert DirectoryState(str(group)).status == "complete"
     else:
         assert publication["status"] == "blocked"
         assert sink.published_videos == []
         assert DirectoryState(str(group)).get_uploaded_videos()["processed"] == "old-1"
+        assert DirectoryState(str(group)).status == "upload_blocked"
 
 
 class TestUploadProcessor:
