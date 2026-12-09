@@ -49,7 +49,53 @@ Later, one line each, each its own candidate: depth-aware look-ahead and pan spe
 camera when the ball is lost; a stopped ball stays stopped; interpolation through frames with
 no visible ball; the near and mid/far detectors at several input sizes (after H1 to H3).
 
-**Result.** None yet. H1 and F1 are running.
+**H1 result (2026-12-09): the Cleveland gate was missed.** After routing, the locked
+checkpoint found 0 of 28 near balls (1 of 28 before routing) and raised an alarm on 18 of 117
+frames (limit 11). Mid 0 of 15 and far 0 of 74, reported only. A separate re-score of the same
+weights on CPU gave the same counts. Training ran its 36 epochs with no non-finite value. The
+weights are kept (sha256 ef44fd57...).
+
+What was measured afterwards:
+- On its own training frames the checkpoint found 127 of 154 near balls before routing and 107
+  after (24 lie outside the near tiles). The median score at the ball was 0.45 to 0.57 in each
+  of the four games. On Cleveland the median score at the ball was 0.0002, and 5 of the 28 near
+  frames had any response at 0.05 or more.
+- 27 of the 28 Cleveland near balls lie in near tiles, so routing did not cause the miss.
+- Each training game was on one side only. The four games with near balls gave no frame without
+  one, and all 77 frames without one came from two other games, where the checkpoint raised
+  nothing. A frame's game was enough to tell a positive from a negative.
+- The only augmentation was a horizontal flip, and the loss was still falling at the last epoch.
+- Cleveland's 28 near frames come from few events: 9 from one sideline scene and 8 from one
+  throw-in.
+
+**H1 retrain, declared 2026-12-09 before it runs.** Same size, starting weights and loss. The
+changes follow from the gate miss and the training-frame measurements above:
+- **Training frames:** 400 from nine training-split games, none from Cleveland, BU15 or the seven
+  held-out games. 244 are near balls from eight games and 156 are far scenes from nine, so eight
+  games give both. Mid frames are not used.
+- **Augmentation:** flip, scale 0.8 to 1.25, shift of up to 10% of each side, and mild contrast,
+  saturation and brightness.
+- **Checkpoint choice:** 44 epochs. The checkpoint is chosen on Lakefront SC 06.07 (home), a
+  training-split game that gives no gradient: 35 near and 35 far frames. An epoch that passes
+  that game's limits comes first, then the most near balls found at the alarm budget.
+- **Order of reads:** the locked checkpoint must pass on Lakefront 06.07 (28 of 35 near, an
+  alarm on at most 6 of 70 frames) before either validation game is read. A miss there stops
+  the run with neither read.
+- **Second validation game:** Pittsford Mustangs 06.01 (away), 28 near and 27 far frames. Limits:
+  23 of 28 near found at score 0.05 after routing, and an alarm on at most 5 of 55 frames. The
+  frames are fixed in the run's source plan (sha256 a5a89377...). No near-detector training,
+  checkpoint choice or read has used the game. It is in B's training split, so its positions
+  were training labels for B. It has the same opponent as the training game Pittsford 05.07,
+  also away, and is counted as the same field. Cleveland is likewise a Flash home game, as
+  are the training games Upper 90 and Cuyahoga Valley.
+- **Cleveland:** the same 117 frames and limits (23 of 28, at most 11 of 117), read once more
+  with the weights locked. Both validation games must pass.
+- A planned frame that fails its registration check against the stored tile is dropped. Each
+  game's limits are then 0.8 of its registered near frames, rounded up, and 11/117 of its
+  registered frames, rounded down. Fewer than 20 registered near frames in Lakefront 06.07 or
+  Pittsford 06.01 stops the run before training.
+
+**Result.** H1 missed its gate; the retrain has not run. F1 is running.
 
 ---
 

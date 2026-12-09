@@ -28,9 +28,14 @@ Branch `feat/request-bound-stabilization-publication`. See DECISIONS 2026-12-09.
 
 - DECISIONS 2026-12-09 records Mark's direction and the four fixed measures; EXPERIMENTS
   EXP-HYB-01 has the order of experiments and the finding behind the framer's next change.
-- Running: the near detector's training and Cleveland gate (H1), and the automatic framer on
-  the whole Hilton 06.08 game (F1). No result yet. The framer's next change (F2) is advanced
-  only if its three development checks hold.
+- H1 missed the Cleveland gate (2026-12-09): 0 of 28 near balls found after routing, and an alarm
+  on 18 of 117 frames. The checkpoint found its own training games' balls and did not carry to
+  another game. EXPERIMENTS EXP-HYB-01 has the measurements and the one retrain, declared before
+  it runs: both sides from every game, scale and shift augmentation, the checkpoint chosen on a
+  game outside the gradient, and a second validation game (Pittsford Mustangs 06.01) that must
+  pass with Cleveland.
+- Running: the automatic framer on the whole Hilton 06.08 game (F1). The framer's next change
+  (F2) is advanced only if its three development checks hold.
 
 ## 2026-12-09 — A GPU worker whose root is on a drive the deploying PC lacks can be deployed
 
