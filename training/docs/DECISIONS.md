@@ -7,6 +7,41 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-09: A requested stabilization publishes its own render; a restart from Upload uploads it again as a new attempt
+
+**Context.** A stabilization strength requested for a recording changed nothing on the built-in
+Homegrown pipeline: it has no stabilize step, so every strength produced the same render. The
+re-run also ended at `pipeline_complete` like any other run, so a recording could report the
+request done while its published video was still the old one.
+
+**Decision.**
+- On Homegrown, a requested strength adds `motion_analysis` after `ball_detect`. It measures
+  camera shake on the source's own clock and writes `render-motion.json`, bound to the source's
+  SHA-256 and to every decoded frame's presentation timestamp. `ball_select` plans in the
+  stabilized space from the raw detections (which stay in source pixels), and `render` applies the
+  corrections. Any mismatch (other source bytes, field geometry, frame count or clock) fails the
+  run, and the previous output stays in place. AutoCam refuses a stabilization request before
+  touching anything.
+- The requested render replaces the recording's video only after its upload plays on YouTube and
+  TTT's recording shows the new id. Until then, and when YouTube blocks it, the recording keeps
+  its previously published video.
+- Each upload of the render is an *attempt*. A result is applied only to the attempt that started
+  it, so a late answer for an earlier attempt can never settle a newer one.
+- A restart from the Upload step on a blocked attempt uploads the same render again as a new
+  attempt, keyed by the restart request (a dashboard restart gets a local id). An attempt still
+  under way (uploading, or waiting for TTT to show the new id) is followed, not started again.
+  The restart request settles from that attempt only: `uploaded` once TTT shows the new video,
+  `upload_blocked` (previous video kept) when YouTube blocks it again, and failed when a newer
+  stabilization request replaced the attempt. The group's status never settles it.
+
+**Rejected.** Settling the restart from the group's status, as an ordinary restart does: other
+writers (an earlier attempt's late result, YouTube's re-checks) change that status. Re-checking
+the blocked upload instead of uploading again: the restart is the camera manager asking for a new
+upload of the requested render.
+
+**Not changed.** A restart from a processing step still replaces `reprocess_request.json` and
+re-runs without the requested strength.
+
 ## 2026-12-09: Ball work runs as one loop over a hybrid of detection and framing, one candidate at a time
 
 **Context.** Mark's direction (2026-12-09): iterate on a hybrid of ball detection and ball

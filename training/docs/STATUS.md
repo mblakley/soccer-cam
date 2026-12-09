@@ -1,6 +1,19 @@
 # Current Status
 
-*Last updated: 2026-12-09 — ball work runs as one loop over a hybrid of detection and framing.*
+*Last updated: 2026-12-09 — a requested stabilization now changes the render and publishes its own video; a restart from Upload retries a blocked one.*
+
+## 2026-12-09 — Requested stabilization renders, publishes, and retries on its own upload attempt
+
+Branch `feat/request-bound-stabilization-publication`. See DECISIONS 2026-12-09.
+- A requested strength on Homegrown runs `motion_analysis` and a stabilized render, bound to the
+  exact source bytes and frame clock. Its upload replaces the recording's video only once it
+  plays and TTT shows the new id; a blocked upload keeps the previous video.
+- Restart from Upload after a blocked upload now uploads the same render again as a new attempt
+  and settles the restart from that attempt only. Before, the restart set the group to
+  `pipeline_complete`, the upload step returned without retrying, and the restart never settled.
+- Verified with simulated YouTube and TTT on temporary folders (`tests/test_stabilization_publication_restart.py`,
+  `tests/test_render_motion.py`). A real upload and playback of a stabilized render is not part
+  of this change.
 
 ## 2026-12-09 — Ball work now runs as one loop over a hybrid of detection and framing
 

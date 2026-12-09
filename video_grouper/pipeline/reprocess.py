@@ -466,6 +466,7 @@ def apply_restart(
     *,
     storage_path: str | Path,
     requested_by: str,
+    request_id: str | None = None,
 ) -> dict:
     """Reset *group_dir* so processing re-runs from *from_step*.
 
@@ -473,10 +474,13 @@ def apply_restart(
     pipeline step id. ``config_preset`` applies to a pipeline step only.
     Raises ``ValueError`` when the restart cannot be applied (unknown preset,
     or a re-trim before the game's team and start time are recorded).
+    ``request_id`` identifies a remote restart request, when there is one.
 
     Returns what was done: for ``download``, ``{"missing": [...], "files":
     N}``: the camera files that were not on disk and are fetched again, and
-    how many files the recording has. ``{}`` otherwise.
+    how many files the recording has. For ``upload`` of a requested
+    stabilized render, ``{"publication_attempt": id}``: the upload attempt
+    whose result settles this restart. ``{}`` otherwise.
     """
     group_dir = Path(group_dir)
     if from_step == TRIM_STEP:
@@ -508,12 +512,17 @@ def apply_restart(
         # picks up to queue the upload again. A run that failed stays
         # "pipeline_failed": its full-field video uploads, never the failed
         # run's partial render.
+        failed = pipeline_has_failed_step(group_dir) or _read_status(group_dir) in (
+            "pipeline_failed",
+            "pipeline_cancelled",
+        )
+        if not failed:
+            attempt = _restart_requested_upload(group_dir, request_id)
+            if attempt is not None:
+                return {"publication_attempt": attempt}
         write_group_status(
             group_dir,
-            "pipeline_failed"
-            if pipeline_has_failed_step(group_dir)
-            or _read_status(group_dir) in ("pipeline_failed", "pipeline_cancelled")
-            else "pipeline_complete",
+            "pipeline_failed" if failed else "pipeline_complete",
         )
 
     elif from_step == DOWNLOAD_STEP:
@@ -524,6 +533,39 @@ def apply_restart(
             group_dir, from_step, config_preset, requested_by=requested_by
         )
     return {}
+
+
+def _restart_requested_upload(group_dir: Path, request_id: str | None) -> str | None:
+    """Upload the requested stabilized render again, in one locked write.
+
+    Returns the publication attempt the restart waits on, or None when the
+    recording has no open request-bound publication (the ordinary restart
+    applies). See :func:`stabilization_publication.restart_upload`.
+    """
+    from video_grouper.pipeline.stabilization_publication import restart_upload
+    from video_grouper.utils.atomic_json import update_json
+
+    active = read_reprocess_request(group_dir)
+    active_id = active.request_id if active is not None else None
+    if not active_id:
+        return None
+    attempt: str | None = None
+
+    def mutate(state: dict) -> None:
+        nonlocal attempt
+        attempt = restart_upload(state, active_id, request_id)
+        if attempt is not None:
+            state["status"] = "pipeline_complete"
+            state.pop("error_message", None)
+
+    update_json(str(Path(group_dir) / "state.json"), mutate, strict=True)
+    if attempt is not None:
+        logger.info(
+            "restart: %s uploads the requested render as attempt %s",
+            Path(group_dir).name,
+            attempt,
+        )
+    return attempt
 
 
 # Settled file statuses a Download restart leaves alone.

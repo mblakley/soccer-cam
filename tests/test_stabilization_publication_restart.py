@@ -1,0 +1,609 @@
+"""Restarting the upload of a requested stabilized render.
+
+A requested stabilization renders a new video that replaces the recording's
+published one only after the new upload plays on YouTube and TTT's recording
+shows it. When YouTube blocks the new upload, the recording keeps its previous
+video. A restart from the Upload step then uploads the same render again as a
+new attempt, keyed by the restart request:
+
+- the previous video stays the recording's video until the new one plays and
+  is acknowledged; a blocked retry restores it again;
+- the restart request settles from its own attempt only: never from the
+  group's status, and never from a result of an earlier attempt;
+- an attempt still under way is followed, not started again.
+
+Everything runs on folders on disk with the real processors. YouTube and TTT
+are simulated; nothing calls Google or TTT.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from video_grouper.integrations.recordings.fake import FakeRecordingSink
+from video_grouper.integrations.work import REPROCESS, WorkItem
+from video_grouper.integrations.work.fake import FakeWorkSource
+from video_grouper.models import DirectoryState, RecordingFile
+from video_grouper.pipeline.reprocess import (
+    apply_restart,
+    restart_receipt,
+    write_restart_receipt,
+)
+from video_grouper.pipeline.stabilization_publication import (
+    KEY,
+    prepare_publication,
+    read_publication,
+    record_outcome,
+    render_identity,
+    restart_upload,
+)
+from video_grouper.task_processors.pipeline_processor import PipelineProcessor
+from video_grouper.task_processors.reprocess_request_processor import (
+    ReprocessRequestProcessor,
+)
+from video_grouper.task_processors.tasks.pipeline import PipelineTask
+from video_grouper.task_processors.tasks.ttt.reprocess_request_task import (
+    ReprocessRequestTask,
+)
+from video_grouper.task_processors.tasks.upload.youtube_upload_task import (
+    YoutubeUploadTask,
+)
+from video_grouper.task_processors.ttt_poller import TTTPoller
+from video_grouper.task_processors.upload_processor import UploadProcessor
+from video_grouper.utils.youtube_upload import VideoAvailability
+
+_GROUP = "2026.12.08-10.00.00"
+_REQUEST = "stabilize-1"
+_PREVIOUS = "yt-previous-tracked"
+_RAW = "yt-full-field"
+
+
+@pytest.fixture(autouse=True)
+def mock_file_system():  # noqa: PT004
+    yield None
+
+
+@pytest.fixture(autouse=True)
+def mock_ffmpeg():  # noqa: PT004
+    yield None
+
+
+# ---------------------------------------------------------------------------
+# A published recording, a requested stabilized render, simulated providers
+# ---------------------------------------------------------------------------
+
+
+class _YouTube:
+    """Simulated YouTube: a new id per upload, scripted availability."""
+
+    def __init__(self):
+        self.uploads: list[str] = []
+        self.blocked: set[str] = set()
+
+    def upload_video(self, path, title, description, privacy_status=None, **_):
+        self.uploads.append(os.path.basename(path))
+        return f"yt-tracked-{len(self.uploads)}"
+
+    def check_availability(self, vid):
+        if vid in self.blocked:
+            return VideoAvailability("blocked", "Rejected by the test provider")
+        return VideoAvailability("ready")
+
+    def get_or_create_playlist(self, *a, **k):
+        return "PL"
+
+
+async def _published_recording(storage: Path) -> tuple[Path, Path]:
+    """A recording whose tracked and full-field videos are already published,
+    with a requested stabilized render now on disk at the tracked path."""
+    group = storage / _GROUP
+    videos = group / "2026.12.08 - Team vs Opp (Venue)"
+    videos.mkdir(parents=True)
+    (videos / "g-raw.mp4").write_bytes(b"full-field")
+    rendered = videos / "g.mp4"
+    rendered.write_bytes(b"requested stabilized render")
+    (group / "match_info.ini").write_text(
+        "[MATCH]\nmy_team_name = Team\nopponent_team_name = Opp\n"
+        "location = Venue\nstart_time_offset = 00:00\ntotal_duration = \n",
+        encoding="utf-8",
+    )
+    (storage / "client_secret.json").write_text("{}", encoding="utf-8")
+    state = DirectoryState(str(group), str(storage))
+    start = datetime(2026, 12, 8, 10, 0, 0)
+    file = RecordingFile(start, datetime(2026, 12, 8, 11, 0, 0), "camera.mp4")
+    await state.add_file(file.file_path, file)
+    state.record_uploaded_video("raw", _RAW)
+    state.record_uploaded_video("processed", _PREVIOUS)
+    state.mark_youtube_playable([_RAW, _PREVIOUS])
+    await state.update_group_status("complete")
+    (group / "reprocess_request.json").write_text(
+        json.dumps({"request_id": _REQUEST, "stabilization_strength": "heavy"}),
+        encoding="utf-8",
+    )
+    return group, rendered
+
+
+def _config():
+    config = MagicMock()
+    config.youtube.enabled = True
+    config.youtube.use_mock = False
+    config.youtube.privacy_status = "unlisted"
+    config.ttt.enabled = True
+    config.team_for.return_value = None
+    return config
+
+
+def _row(request_id: str, **over) -> dict:
+    row = {
+        "id": request_id,
+        "kind": "restart",
+        "status": "pending",
+        "recording_id": "rec-1",
+        "phases": {"from_step": "upload", "config_preset": None},
+        "cancel_requested": False,
+    }
+    row.update(over)
+    return row
+
+
+class _Harness:
+    """The real pipeline completion, upload, restart and poller code paths."""
+
+    def __init__(self, storage: Path, group: Path, rendered: Path):
+        self.storage, self.group, self.rendered = storage, group, rendered
+        self.config = _config()
+        self.youtube = _YouTube()
+        self.sink = FakeRecordingSink()
+        self.upload = UploadProcessor(str(storage), self.config)
+        self.upload.recordings = self.sink
+        self.queued: list[YoutubeUploadTask] = []
+        self.upload.add_work = AsyncMock(side_effect=self._queue)  # type: ignore[method-assign]
+        self.pipeline = PipelineProcessor(
+            storage_path=str(storage),
+            config=self.config,
+            upload_processor=self.upload,
+            runtime="service",
+            integrations=SimpleNamespace(entitlements=None, recordings=self.sink),
+        )
+        # What TTT's recording shows; the poller reads it from the request.
+        self.ttt_video = _PREVIOUS
+
+    async def _queue(self, task, *a, **k):
+        self.queued.append(task)
+        return True
+
+    async def render_completes(self) -> None:
+        await self.pipeline._handle_successful_completion(
+            PipelineTask(self.group, str(self.rendered), str(self.rendered)),
+            _REQUEST,
+        )
+
+    def requeue_upload(self) -> None:
+        """What the state auditor and pipeline discovery do for a
+        ``pipeline_complete`` group."""
+        self.queued.append(YoutubeUploadTask(group_dir=_GROUP))
+
+    async def drain_uploads(self) -> None:
+        with (
+            patch(
+                "video_grouper.utils.youtube_upload.get_youtube_paths",
+                return_value=(
+                    str(self.storage / "client_secret.json"),
+                    str(self.storage / "token.json"),
+                ),
+            ),
+            patch(
+                "video_grouper.utils.youtube_upload.ensure_valid_token",
+                return_value=(True, "ok"),
+            ),
+            patch(
+                "video_grouper.utils.youtube_upload.YouTubeUploader",
+                return_value=self.youtube,
+            ),
+            patch.object(
+                YoutubeUploadTask,
+                "_get_playlist_names",
+                return_value=("PL", "PL - FF"),
+            ),
+        ):
+            while self.queued:
+                await self.upload.process_item(self.queued.pop(0))
+
+    def _details(self, request_id: str) -> dict:
+        return {
+            request_id: {
+                "recording": {
+                    "id": "rec-1",
+                    "file_group": _GROUP,
+                    "youtube_video_id": self.ttt_video,
+                }
+            }
+        }
+
+    async def restart(self, request_id: str) -> FakeWorkSource:
+        """TTT hands this install a restart-from-Upload request."""
+        work = FakeWorkSource(
+            claims={request_id: _row(request_id, status="claimed")},
+            details=self._details(request_id),
+        )
+        processor = ReprocessRequestProcessor(
+            storage_path=str(self.storage),
+            config=MagicMock(),
+            work=work,
+            resource_manager=None,
+        )
+        await processor.process_item(
+            ReprocessRequestTask(ttt_id=request_id, payload=_row(request_id))
+        )
+        return work
+
+    async def poll(self, item: WorkItem) -> FakeWorkSource:
+        """One TTT listing with *item* in flight."""
+        work = FakeWorkSource([item], details=self._details(item.id))
+        ttt = MagicMock()
+        ttt.ensure_signed_in.return_value = True
+        poller = TTTPoller(
+            storage_path=str(self.storage),
+            config=self.config,
+            ttt_client=ttt,
+            work=work,
+            reprocess_request_processor=MagicMock(add_work=AsyncMock()),
+        )
+        await poller.discover_work()
+        return work
+
+    def state(self) -> dict:
+        return json.loads((self.group / "state.json").read_text(encoding="utf-8"))
+
+
+def _restart_in_flight(request_id: str) -> WorkItem:
+    return WorkItem(
+        REPROCESS,
+        request_id,
+        _row(request_id, status="running", current_step="upload"),
+        "running",
+    )
+
+
+def _stabilization_in_flight() -> WorkItem:
+    row = {
+        "id": _REQUEST,
+        "kind": "reprocess",
+        "status": "running",
+        "recording_id": "rec-1",
+        "stabilization_strength": "heavy",
+    }
+    return WorkItem(REPROCESS, _REQUEST, row, "running")
+
+
+async def _blocked_candidate(tmp_path: Path) -> _Harness:
+    """The requested render uploaded and YouTube blocked it; the request
+    settled with ``upload_blocked`` and the previous video kept playing."""
+    group, rendered = await _published_recording(tmp_path)
+    h = _Harness(tmp_path, group, rendered)
+    await h.render_completes()
+    assert len(h.queued) == 1
+    h.youtube.blocked.add("yt-tracked-1")
+    await h.drain_uploads()
+    assert h.youtube.uploads == ["g.mp4"]
+    publication = read_publication(group)
+    assert publication is not None
+    assert publication["status"] == "blocked"
+    assert publication["previous_video_id"] == _PREVIOUS
+    state = h.state()
+    assert state["status"] == "upload_blocked"
+    assert state["uploaded_videos"]["processed"] == _PREVIOUS
+    assert h.sink.published_videos == []  # the recording was never repointed
+    (settled,) = (await h.poll(_stabilization_in_flight())).called("complete")
+    assert settled.args == ({"outcome": "upload_blocked"},)
+    return h
+
+
+# ---------------------------------------------------------------------------
+# End to end: blocked candidate -> restart from Upload -> settled retry
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_restart_uploads_the_blocked_render_again_and_settles_on_the_new_video(
+    tmp_path,
+):
+    h = await _blocked_candidate(tmp_path)
+    before = read_publication(h.group)
+    assert before is not None
+
+    # Restart from Upload: applied once, reported running at the upload.
+    work = await h.restart("restart-1")
+    assert [c.verb for c in work.called("progress")] == ["progress"]
+    assert work.called("progress")[0].args[0] == "upload"
+    receipt = restart_receipt(h.group, "restart-1")
+    assert receipt is not None
+    assert receipt["publication_attempt"] == "restart-1"
+    publication = read_publication(h.group)
+    assert publication is not None
+    assert publication["attempt"] == "restart-1"
+    assert publication["status"] == "rendered"
+    assert publication["previous_video_id"] == _PREVIOUS
+    assert h.state()["status"] == "pipeline_complete"
+    assert h.sink.published_videos == []  # TTT still shows the previous video
+
+    # A late result for the blocked attempt is ignored.
+    assert not record_outcome(
+        h.group, before, status="blocked", error="late answer from attempt 1"
+    )
+    assert read_publication(h.group) == publication
+
+    # The state auditor re-queues the upload; the same render goes up again.
+    h.requeue_upload()
+    await h.drain_uploads()
+    assert h.youtube.uploads == ["g.mp4", "g.mp4"]
+    publication = read_publication(h.group)
+    assert publication is not None
+    assert publication["status"] == "submitted"
+    assert publication["video_id"] == "yt-tracked-2"
+    assert h.sink.published_videos[-1][1] == "https://youtu.be/yt-tracked-2"
+
+    # Until TTT's recording shows the new video, the restart keeps running.
+    assert (await h.poll(_restart_in_flight("restart-1"))).called("complete") == []
+    assert read_publication(h.group)["status"] == "submitted"
+
+    h.ttt_video = "yt-tracked-2"
+    work = await h.poll(_restart_in_flight("restart-1"))
+    (call,) = work.called("complete")
+    assert call.args == ({"outcome": "uploaded"},)
+    assert read_publication(h.group)["status"] == "published"
+    assert h.state()["status"] == "complete"
+    assert h.state()["uploaded_videos"]["processed"] == "yt-tracked-2"
+    assert restart_receipt(h.group, "restart-1")["reported"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_a_retry_that_is_blocked_again_keeps_the_previous_video(tmp_path):
+    h = await _blocked_candidate(tmp_path)
+    await h.restart("restart-1")
+    h.youtube.blocked.add("yt-tracked-2")
+    h.requeue_upload()
+    await h.drain_uploads()
+
+    publication = read_publication(h.group)
+    assert publication is not None
+    assert (publication["attempt"], publication["status"]) == ("restart-1", "blocked")
+    assert h.state()["uploaded_videos"]["processed"] == _PREVIOUS
+    assert h.sink.published_videos == []
+    (call,) = (await h.poll(_restart_in_flight("restart-1"))).called("complete")
+    assert call.args == ({"outcome": "upload_blocked"},)
+
+    # A second restart is a fresh attempt of its own.
+    await h.restart("restart-2")
+    assert read_publication(h.group)["attempt"] == "restart-2"
+    h.youtube.blocked.clear()
+    h.requeue_upload()
+    await h.drain_uploads()
+    h.ttt_video = "yt-tracked-3"
+    (call,) = (await h.poll(_restart_in_flight("restart-2"))).called("complete")
+    assert call.args == ({"outcome": "uploaded"},)
+
+
+@pytest.mark.asyncio
+async def test_the_restart_does_not_settle_from_the_group_status(tmp_path):
+    """Something else writing ``upload_blocked`` (or ``complete``) to the group
+    does not settle a restart that waits on its own upload attempt."""
+    h = await _blocked_candidate(tmp_path)
+    await h.restart("restart-1")
+    for status in ("upload_blocked", "complete"):
+        state = h.state()
+        state["status"] = status
+        (h.group / "state.json").write_text(json.dumps(state), encoding="utf-8")
+        work = await h.poll(_restart_in_flight("restart-1"))
+        assert work.called("complete") == []
+        assert work.called("fail") == []
+        assert restart_receipt(h.group, "restart-1").get("verdict") is None
+
+
+@pytest.mark.asyncio
+async def test_a_newer_request_replacing_the_attempt_fails_the_restart(tmp_path):
+    h = await _blocked_candidate(tmp_path)
+    await h.restart("restart-1")
+    # A new stabilization request renders and takes over the publication.
+    (h.group / "reprocess_request.json").write_text(
+        json.dumps({"request_id": "stabilize-2", "stabilization_strength": "light"}),
+        encoding="utf-8",
+    )
+    state = h.state()
+    prepare_publication(
+        state, "stabilize-2", {"output_path": "x", "output_sha256": "y"}, upload=True
+    )
+    (h.group / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    assert read_publication(h.group)["previous_video_id"] == _PREVIOUS
+
+    work = await h.poll(_restart_in_flight("restart-1"))
+    (call,) = work.called("fail")
+    assert "newer request" in call.args[0]
+    assert restart_receipt(h.group, "restart-1")["verdict"]["status"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_applying_the_same_restart_twice_keeps_one_attempt(tmp_path):
+    """A crash between applying a restart and saving its receipt applies it
+    again on the next start; the second apply follows the first attempt."""
+    h = await _blocked_candidate(tmp_path)
+    first = apply_restart(
+        h.group,
+        "upload",
+        None,
+        storage_path=h.storage,
+        requested_by="t",
+        request_id="restart-1",
+    )
+    again = apply_restart(
+        h.group,
+        "upload",
+        None,
+        storage_path=h.storage,
+        requested_by="t",
+        request_id="restart-1",
+    )
+    assert first == again == {"publication_attempt": "restart-1"}
+
+
+# ---------------------------------------------------------------------------
+# Units: the publication's restart rules
+# ---------------------------------------------------------------------------
+
+
+def _state_with(status: str, **publication) -> dict:
+    return {
+        "status": "upload_blocked",
+        "uploaded_videos": {"raw": _RAW, "processed": _PREVIOUS},
+        "youtube_availability": {"outcome": "blocked", "next_check": 1e12},
+        KEY: {
+            "request_id": _REQUEST,
+            "output_path": "g.mp4",
+            "output_sha256": "abc",
+            "attempt": _REQUEST,
+            "previous_video_id": _PREVIOUS,
+            "status": status,
+            **publication,
+        },
+    }
+
+
+def test_a_blocked_attempt_is_replaced_by_one_keyed_by_the_restart():
+    state = _state_with("blocked", error="Rejected")
+    assert restart_upload(state, _REQUEST, "restart-1") == "restart-1"
+    assert state[KEY]["attempt"] == "restart-1"
+    assert state[KEY]["status"] == "rendered"
+    assert state[KEY]["error"] is None
+    assert state[KEY]["previous_video_id"] == _PREVIOUS
+    assert state["uploaded_videos"] == {"raw": _RAW}
+    assert state["youtube_availability"] is None
+
+
+def test_a_local_restart_gets_its_own_attempt_id():
+    state = _state_with("blocked")
+    attempt = restart_upload(state, _REQUEST, None)
+    assert attempt is not None and attempt.startswith("local-")
+    other = _state_with("blocked")
+    assert restart_upload(other, _REQUEST, None) != attempt
+
+
+@pytest.mark.parametrize("status", ["rendered", "submitted"])
+def test_an_attempt_under_way_is_followed_not_restarted(status):
+    state = _state_with(status, video_id="yt-candidate")
+    before = json.loads(json.dumps(state))
+    assert restart_upload(state, _REQUEST, "restart-1") == _REQUEST
+    assert state == before
+
+
+@pytest.mark.parametrize(
+    "status, active",
+    [
+        ("published", _REQUEST),  # finished: the ordinary restart applies
+        ("local", _REQUEST),  # never meant for upload
+        ("blocked", "another-request"),  # the render belongs to another request
+        ("blocked", None),  # no request owns the recording now
+    ],
+)
+def test_no_request_bound_restart_otherwise(status, active):
+    state = _state_with(status)
+    before = json.loads(json.dumps(state))
+    assert restart_upload(state, active, "restart-1") is None
+    assert state == before
+
+
+def test_results_are_applied_only_to_their_own_attempt(tmp_path):
+    state = _state_with("blocked")
+    restart_upload(state, _REQUEST, "restart-1")
+    (tmp_path / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    stale = {**state[KEY], "attempt": _REQUEST}
+    current = read_publication(tmp_path)
+    assert current is not None
+
+    assert not record_outcome(tmp_path, stale, status="blocked", error="late")
+    assert read_publication(tmp_path) == current
+    assert record_outcome(tmp_path, current, status="blocked", error="again")
+    after = json.loads((tmp_path / "state.json").read_text(encoding="utf-8"))
+    assert after[KEY]["status"] == "blocked"
+    assert after["uploaded_videos"]["processed"] == _PREVIOUS
+
+
+def test_the_first_attempt_is_keyed_by_the_request(tmp_path):
+    render = tmp_path / "g.mp4"
+    render.write_bytes(b"render")
+    state: dict = {"uploaded_videos": {"processed": _PREVIOUS}}
+    prepare_publication(state, _REQUEST, render_identity(render), upload=True)
+    assert state[KEY]["attempt"] == _REQUEST
+
+
+def test_a_restart_without_a_publication_is_the_ordinary_restart(tmp_path):
+    (tmp_path / "state.json").write_text(
+        json.dumps({"status": "upload_blocked"}), encoding="utf-8"
+    )
+    (tmp_path / "reprocess_request.json").write_text(
+        json.dumps({"request_id": _REQUEST, "stabilization_strength": "heavy"}),
+        encoding="utf-8",
+    )
+    info = apply_restart(
+        tmp_path,
+        "upload",
+        None,
+        storage_path=tmp_path,
+        requested_by="t",
+        request_id="restart-1",
+    )
+    assert info == {}
+    assert json.loads((tmp_path / "state.json").read_text())["status"] == (
+        "pipeline_complete"
+    )
+
+
+def test_a_failed_run_is_not_reopened_for_upload(tmp_path):
+    state = _state_with("blocked")
+    state["status"] = "pipeline_failed"
+    (tmp_path / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    (tmp_path / "reprocess_request.json").write_text(
+        json.dumps({"request_id": _REQUEST, "stabilization_strength": "heavy"}),
+        encoding="utf-8",
+    )
+    info = apply_restart(
+        tmp_path,
+        "upload",
+        None,
+        storage_path=tmp_path,
+        requested_by="t",
+        request_id="restart-1",
+    )
+    assert info == {}
+    after = json.loads((tmp_path / "state.json").read_text())
+    assert after["status"] == "pipeline_failed"
+    assert after[KEY]["status"] == "blocked"
+
+
+@pytest.mark.asyncio
+async def test_a_followed_attempt_settles_the_restart_when_it_is_acknowledged(
+    tmp_path,
+):
+    group, rendered = await _published_recording(tmp_path)
+    h = _Harness(tmp_path, group, rendered)
+    await h.render_completes()  # rendered, upload queued, not yet run
+    info = apply_restart(
+        group,
+        "upload",
+        None,
+        storage_path=tmp_path,
+        requested_by="t",
+        request_id="restart-1",
+    )
+    assert info == {"publication_attempt": _REQUEST}
+    write_restart_receipt(group, "restart-1", from_step="upload", applied=True, **info)
+    await h.drain_uploads()
+    h.ttt_video = "yt-tracked-1"
+    (call,) = (await h.poll(_restart_in_flight("restart-1"))).called("complete")
+    assert call.args == ({"outcome": "uploaded"},)

@@ -410,7 +410,6 @@ class TTTPoller(PollingProcessor):
             from video_grouper.pipeline.reprocess import read_reprocess_request
             from video_grouper.pipeline.stabilization_publication import (
                 read_publication,
-                record_outcome,
             )
 
             outcome = None
@@ -420,20 +419,7 @@ class TTTPoller(PollingProcessor):
             if matches and publication:
                 phase = publication["status"]
                 if phase == "submitted":
-                    remote = (await self.work.details(item)).get("recording") or {}
-                    expected_recording = item.payload.get("recording_id")
-                    if (
-                        not expected_recording
-                        or str(remote.get("id")) != str(expected_recording)
-                        or remote.get("youtube_video_id") != publication.get("video_id")
-                    ):
-                        return
-                    if not record_outcome(
-                        group_dir,
-                        publication,
-                        status="published",
-                        video_id=publication["video_id"],
-                    ):
+                    if not await self._acknowledged(item, group_dir, publication):
                         return
                     phase = "published"
                 if phase == "published":
@@ -505,7 +491,14 @@ class TTTPoller(PollingProcessor):
 
         # A final verdict, once reached, is the one reported until TTT has it:
         # the folder may move on meanwhile (a retried download, say).
-        progress = receipt.get("verdict") or restart_progress(group_dir, receipt)
+        progress = receipt.get("verdict")
+        if progress is None:
+            attempt = receipt.get("publication_attempt")
+            progress = (
+                await self._publication_progress(item, group_dir, str(attempt))
+                if attempt
+                else restart_progress(group_dir, receipt)
+            )
         status = progress["status"]
         if status == "unknown":
             return  # state.json could not be read this time; look next poll
@@ -547,6 +540,70 @@ class TTTPoller(PollingProcessor):
         if status in ("completed", "cancelled", "failed"):
             logger.info("reprocess: restart %s settled: %s", req_id, status)
             self._reprocess_tracked.pop(req_id, None)
+
+    async def _acknowledged(
+        self, item: WorkItem, group_dir: Path, publication: dict
+    ) -> bool:
+        """True once TTT's recording shows the attempt's new video, which is
+        then recorded as published. Until then the recording keeps playing the
+        previously published video."""
+        from video_grouper.pipeline.stabilization_publication import record_outcome
+
+        try:
+            remote = (await self.work.details(item)).get("recording") or {}
+        except Exception as exc:  # noqa: BLE001 -- asked again next poll
+            logger.warning("reprocess: could not read %s (%s)", item.id, exc)
+            return False
+        expected_recording = item.payload.get("recording_id")
+        if (
+            not expected_recording
+            or str(remote.get("id")) != str(expected_recording)
+            or not publication.get("video_id")
+            or remote.get("youtube_video_id") != publication.get("video_id")
+        ):
+            return False
+        return record_outcome(
+            group_dir,
+            publication,
+            status="published",
+            video_id=publication["video_id"],
+        )
+
+    async def _publication_progress(
+        self, item: WorkItem, group_dir: Path, attempt: str
+    ) -> dict:
+        """A restart of the requested render's upload settles from its own
+        upload attempt only, never from the group's status (which an earlier
+        attempt or another request may have written)."""
+        from video_grouper.pipeline.stabilization_publication import KEY
+        from video_grouper.utils.atomic_json import read_json
+
+        def out(st, step=None, error=None, outcome=None):
+            return {"status": st, "step": step, "error": error, "outcome": outcome}
+
+        try:
+            state = read_json(str(group_dir / "state.json"))
+        except Exception:  # noqa: BLE001 -- read it again next poll
+            state = None
+        if not isinstance(state, dict):
+            return out("unknown")
+        publication = state.get(KEY)
+        if not isinstance(publication, dict) or publication.get("attempt") != attempt:
+            return out(
+                "failed",
+                error="A newer request replaced this upload before it finished",
+            )
+        phase = publication.get("status")
+        if phase == "submitted" and await self._acknowledged(
+            item, group_dir, publication
+        ):
+            phase = "published"
+        if phase == "published":
+            return out("completed", outcome="uploaded")
+        if phase == "blocked":
+            # The previously published video stays the recording's video.
+            return out("completed", outcome="upload_blocked")
+        return out("running", step="upload")
 
     async def _resolve_reprocess_group_dir(self, item: WorkItem) -> Path | None:
         try:
