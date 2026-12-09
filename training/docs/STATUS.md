@@ -8,10 +8,14 @@
   `Join-Path`, which resolves the drive on the PC running the deploy. A worker root on a drive only
   the worker has (the GPU training server's `G:` work disk) failed before anything was sent. Those
   paths are now built as plain strings (`[IO.Path]::Combine`); paths on the deploying PC are unchanged.
+- A dry run before the first install to a new queue path always failed: the deploy skipped creating
+  the queue's dirs on `-DryRun`, and the handover's dry run then found no `pending` to read. A dry
+  run now creates the empty queue dirs too (no job moves, no task changes).
 - Test: `tests/powershell/deploy_gatequeue.ps1`, run by `tests/test_worker_handover.py`, runs the
   deploy with the remoting cmdlets replaced, against a root on a drive letter the test PC lacks, and
   checks the plan it would send (runner and staging dirs, installed files, busy and hold dirs). On the
-  previous script it fails with "Cannot find drive".
+  previous script it fails with "Cannot find drive". A second case runs the deploy's queue check for
+  real on a local root and fails on the previous script because the dry run left no queue dirs.
 
 ## 2026-12-06 — Ball-in-frame design written; none of its experiments has run
 

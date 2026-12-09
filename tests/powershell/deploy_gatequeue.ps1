@@ -1,13 +1,19 @@
-# deploy_worker.ps1 -Mode GateQueue against a worker whose root is on a drive this PC lacks.
+# deploy_worker.ps1 -Mode GateQueue -DryRun against a worker whose root is on a drive this PC lacks,
+# or (-LocalRoot) on a local path, where the queue-check block runs for real: a first install's dry run
+# must find (create) the new queue's empty dirs.
 # The remoting cmdlets are replaced by functions (a function takes precedence over a cmdlet), so
 # the plan and the copy destinations the deploy would send are recorded instead of sent.
-param([Parameter(Mandatory)] [string] $Deploy)
+param([Parameter(Mandatory)] [string] $Deploy, [string] $LocalRoot)
 $ErrorActionPreference = 'Stop'
 
-$present = @((Get-PSDrive -PSProvider FileSystem).Name)
-$drive = @('Q', 'R', 'S', 'U', 'V', 'W', 'Y', 'Z' | Where-Object { $_ -notin $present })[0]
-if (-not $drive) { throw 'no absent drive letter for the fixture' }
-$root = "${drive}:\worker root\gpuq"
+if ($LocalRoot) {
+  $root = $LocalRoot
+} else {
+  $present = @((Get-PSDrive -PSProvider FileSystem).Name)
+  $drive = @('Q', 'R', 'S', 'U', 'V', 'W', 'Y', 'Z' | Where-Object { $_ -notin $present })[0]
+  if (-not $drive) { throw 'no absent drive letter for the fixture' }
+  $root = "${drive}:\worker root\gpuq"
+}
 $queue = "$root\queue"
 $legacyPending = "$root\pending"
 $fixtureConfig = @{
@@ -18,7 +24,9 @@ $fixtureConfig = @{
 
 # Mocks run in the deploy script's scope ($script: would be its scope), so they record into a
 # uniquely named object the deploy cannot shadow.
-$fixtureRecord = @{ calls = [Collections.ArrayList]::new(); copies = [Collections.ArrayList]::new() }
+$fixtureRecord = @{
+  calls = [Collections.ArrayList]::new(); copies = [Collections.ArrayList]::new(); local = [bool]$LocalRoot
+}
 function Import-Clixml {
   param([string] $LiteralPath)
   New-Object PSCredential('WORKER\training', (ConvertTo-SecureString 'fixture' -AsPlainText -Force))
@@ -31,7 +39,8 @@ function Invoke-Command {
   param($Session, [scriptblock] $ScriptBlock, [object[]] $ArgumentList)
   $null = $fixtureRecord.calls.Add(@($ArgumentList))
   if ($fixtureRecord.calls.Count -eq 1) { return $fixtureConfig }   # worker.json
-  # later calls: existing task names (none), the install, the handover wait
+  # The queue check (call 2) runs here for a local root; the install and the handover wait never run.
+  if ($fixtureRecord.local -and $fixtureRecord.calls.Count -eq 2) { return & $ScriptBlock @ArgumentList }
 }
 
 & $Deploy -Mode GateQueue -Machine fixture-host -CredentialFile fixture.xml -Root $root -DryRun `
@@ -54,4 +63,12 @@ if ((@($plan.BusyDir) -join '|') -ne "$queue\running|$legacyPending") { throw "B
 if ((@($plan.HoldDir) -join '|') -ne "$queue\pending|$legacyPending") { throw "HoldDir $($plan.HoldDir -join ', ')" }
 if ((@($plan.NewQueues) -join '|') -ne $queue -or (@($plan.OldTasks) -join '|') -ne 'legacy_queue' -or
     $plan.RunnerDir -ne $runner -or -not $plan.DryRun -or -not $plan.RequireIdle) { throw 'unexpected plan' }
-'PASS deploy-remote-drive'
+if ($LocalRoot) {
+  foreach ($name in 'pending', 'running', 'done', 'failed') {
+    if (-not (Test-Path -LiteralPath "$queue\$name" -PathType Container)) { throw "dry run left no $queue\$name" }
+  }
+  if (-not (Test-Path -LiteralPath $stage -PathType Container)) { throw 'dry run did not create its staging dir' }
+  'PASS deploy-dry-run-queue-dirs'
+} else {
+  'PASS deploy-remote-drive'
+}

@@ -20,8 +20,8 @@
 # in place until the handover. Tasks run with Password logon under the worker account, including the
 # one-shot handover, so no console session is required. The handover checks idle, stops the old
 # processes, installs and verifies the new runner, and restores the prior runner if startup fails.
-# -WhenIdle waits for a gap. -DryRun checks the staged files and queues without moving jobs or
-# changing runner tasks. For a different legacy runner, specify -OldTasks, -KillMatch, -BusyDir,
+# -WhenIdle waits for a gap. -DryRun checks the staged files and queues (creating empty queue dirs)
+# without moving jobs or changing runner tasks. For a different legacy runner, specify -OldTasks, -KillMatch, -BusyDir,
 # -BusyMatch and -HoldDir as appropriate. The deploy does not wake a sleeping machine.
 
 param(
@@ -81,7 +81,7 @@ if ($Mode -eq "GateQueue") {
         $queueNames = @($queues | ForEach-Object { $_.name })
         $queuePaths = @($queues | ForEach-Object { $_.queue })
         $existing = @(Invoke-Command -Session $session -ScriptBlock {
-            param($Names, $Staging, $Paths, $User, $Dry)
+            param($Names, $Staging, $Paths, $User)
             $ErrorActionPreference = 'Stop'
             $handover = Get-ScheduledTask -TaskName sc_runner_handover -ErrorAction SilentlyContinue
             if ($handover -and $handover.State -eq 'Running') { throw 'A handover is already running' }
@@ -94,14 +94,15 @@ if ($Mode -eq "GateQueue") {
                 }
                 $name
             }
+            # Empty queue dirs are created on a dry run too: the handover's dry run reads them, and
+            # creating them moves no job and changes no task. A first install's dry run needs them.
             foreach ($queue in $Paths) {
                 foreach ($name in 'pending', 'running', 'done', 'failed') {
-                    $dir = Join-Path $queue $name
-                    if (-not $Dry) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+                    New-Item -ItemType Directory -Force -Path (Join-Path $queue $name) | Out-Null
                 }
             }
             New-Item -ItemType Directory -Path $Staging | Out-Null
-        } -ArgumentList $queueNames, $stage, $queuePaths, $taskUser, ([bool]$DryRun))
+        } -ArgumentList $queueNames, $stage, $queuePaths, $taskUser)
         $old = @(@($OldTasks) + $existing | Select-Object -Unique)
         if (@($OldTasks | Where-Object { $_ -notin $existing }).Count -and -not $KillMatch) {
             throw '-KillMatch is required for a legacy runner with a different task name'
