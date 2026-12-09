@@ -8,6 +8,11 @@
 #   no-killmatch  a legacy task without -KillMatch is refused before any queue dir is created
 param([Parameter(Mandatory)] [string] $Deploy, [Parameter(Mandatory)] [string] $Scenario, [string] $LocalRoot)
 $ErrorActionPreference = 'Stop'
+# The CI parent is PowerShell 7. Load the child host's inbox modules by path so Get-FileHash and
+# ConvertTo-SecureString exist in Windows PowerShell even when its inherited module lookup fails.
+foreach ($module in 'Microsoft.PowerShell.Utility', 'Microsoft.PowerShell.Security') {
+  Import-Module -Name (Join-Path $PSHOME "Modules\$module\$module.psd1") -Force -ErrorAction Stop
+}
 
 if ($Scenario -eq 'remote-drive') {
   $present = @((Get-PSDrive -PSProvider FileSystem).Name)
