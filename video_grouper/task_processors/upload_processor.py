@@ -15,6 +15,7 @@ from video_grouper.pipeline.stabilization_publication import (
     RENDERED,
     drop_untrusted_upload,
     hold_unsent_page,
+    kept_video_resend_due,
     note_page_published,
     note_result_reported,
     page_retry_wait,
@@ -376,12 +377,11 @@ class UploadProcessor(QueueProcessor):
                 reopen_for_recheck, group_dir, publication, time.time()
             )
             if reopened is None:
-                if publication.get("result_reported") is False and not publication.get(
-                    "uploaded_id"
-                ):
+                if kept_video_resend_due(publication, time.time()):
                     # Nothing uploaded, so no re-check repeats its report (a
-                    # render that changed on disk): send it again until the
-                    # destination takes it.
+                    # render that changed on disk): send it again, at most
+                    # every 15 minutes and for a day, until the destination
+                    # takes it (the state auditor queues the group each minute).
                     await self._report_blocked_kept_video(
                         group_dir, publication, publication.get("error")
                     )

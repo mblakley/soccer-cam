@@ -38,6 +38,8 @@ from video_grouper.pipeline.reprocess import (
 )
 from video_grouper.pipeline.stabilization_publication import (
     KEY,
+    PAGE_RETRY_SECONDS,
+    PUBLICATION_DEADLINE_SECONDS,
     bind_upload,
     prepare_publication,
     read_publication,
@@ -1232,12 +1234,20 @@ async def test_the_camera_manager_is_told_once_when_a_stabilized_upload_is_block
     assert h.youtube.uploads == ["g.mp4"]
 
 
-@pytest.mark.asyncio
-async def test_a_changed_render_report_ttt_did_not_take_is_sent_again(tmp_path):
+def _age_kept_video_report(h: _Harness, seconds: float, *, first: bool = False) -> None:
+    """Move the last (and with *first*, the first) try of the kept-video
+    report *seconds* into the past."""
+    state = h.state()
+    keys = ["result_tried_at"] + (["result_first_tried_at"] if first else [])
+    for key in keys:
+        state[KEY][key] -= seconds
+    (h.group / "state.json").write_text(json.dumps(state), encoding="utf-8")
+
+
+async def _changed_render_report_lost(tmp_path) -> _Harness:
     """The requested render changed on disk before its upload, so nothing was
-    uploaded and no re-check will come. TTT did not take the report that the
-    recording keeps its previous video: the next pass sends it again, once
-    TTT has it the passes are quiet, and nothing is uploaded."""
+    uploaded and no re-check will come; TTT did not take the report that the
+    recording keeps its previous video."""
     group, rendered = await _published_recording(tmp_path)
     h = _Harness(tmp_path, group, rendered)
     await h.render_completes()
@@ -1248,19 +1258,65 @@ async def test_a_changed_render_report_ttt_did_not_take_is_sent_again(tmp_path):
     assert publication["status"] == "blocked"
     assert publication["result_reported"] is False
     assert [status for status, _ in _upload_steps(h)] == ["complete"]
-
-    h.sink.progress_delivered = True  # TTT is back
     h.sink.steps.clear()
+    return h
+
+
+@pytest.mark.asyncio
+async def test_a_changed_render_report_ttt_did_not_take_is_sent_again(tmp_path):
+    """The lost report is sent again once 15 minutes have passed; once TTT
+    has it the passes are quiet, and nothing is uploaded."""
+    h = await _changed_render_report_lost(tmp_path)
+    h.sink.progress_delivered = True  # TTT is back
+    _age_kept_video_report(h, PAGE_RETRY_SECONDS)
     h.requeue_upload()
     await h.drain_uploads()
     assert [status for status, _ in _upload_steps(h)] == ["complete"]
-    assert read_publication(group)["result_reported"] is True
+    assert read_publication(h.group)["result_reported"] is True
 
     h.sink.steps.clear()
+    _age_kept_video_report(h, PAGE_RETRY_SECONDS)
     h.requeue_upload()
     await h.drain_uploads()
     assert _upload_steps(h) == []
     assert h.youtube.uploads == []
+
+
+@pytest.mark.asyncio
+async def test_a_lost_changed_render_report_is_not_sent_again_within_15_minutes(
+    tmp_path,
+):
+    """The state auditor queues the group every minute: a destination that
+    does not take the report is asked at most every 15 minutes, not at each
+    pass."""
+    h = await _changed_render_report_lost(tmp_path)
+    for _ in range(3):
+        h.requeue_upload()
+        await h.drain_uploads()
+    assert _upload_steps(h) == []
+
+    _age_kept_video_report(h, PAGE_RETRY_SECONDS)
+    h.requeue_upload()
+    await h.drain_uploads()
+    assert [status for status, _ in _upload_steps(h)] == ["complete"]
+    h.sink.steps.clear()
+    h.requeue_upload()
+    await h.drain_uploads()
+    assert _upload_steps(h) == []
+
+
+@pytest.mark.asyncio
+async def test_a_lost_changed_render_report_is_given_up_after_a_day(tmp_path):
+    """A destination that never takes the report (e.g. the recording was
+    removed there) is not asked forever: not after 24 hours from the first
+    try, the same deadline as the game's publication of a new video."""
+    h = await _changed_render_report_lost(tmp_path)
+    _age_kept_video_report(h, PUBLICATION_DEADLINE_SECONDS, first=True)
+    for _ in range(2):
+        h.requeue_upload()
+        await h.drain_uploads()
+    assert _upload_steps(h) == []
+    assert read_publication(h.group)["result_reported"] is False
 
 
 @pytest.mark.asyncio

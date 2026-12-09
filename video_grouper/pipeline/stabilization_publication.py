@@ -159,6 +159,8 @@ def start_attempt(state: dict, attempt: str) -> str:
         rechecks=None,
         page_tried_at=None,
         result_reported=None,
+        result_tried_at=None,
+        result_first_tried_at=None,
     )
     uploaded = dict(state.get("uploaded_videos") or {})
     uploaded.pop("processed", None)
@@ -429,12 +431,15 @@ def hold_unsent_page(group_dir: Path, video_id: str, now: float) -> bool:
     return held
 
 
-def note_result_reported(group_dir: Path, publication: dict, delivered: bool) -> None:
+def note_result_reported(
+    group_dir: Path, publication: dict, delivered: bool, now: float | None = None
+) -> None:
     """Record whether the upload step's report of a blocked attempt (the
-    recording keeps its previous video) reached the recording's destination.
-    Its re-checks report that again until one has; then they stay quiet while
-    the attempt stays blocked. Only the same, still blocked attempt is
-    written."""
+    recording keeps its previous video) reached the recording's destination,
+    and when it was sent (see :func:`kept_video_resend_due`). Its re-checks
+    report that again until one has; then they stay quiet while the attempt
+    stays blocked. Only the same, still blocked attempt is written."""
+    now = time.time() if now is None else now
 
     def mutate(state: dict) -> None:
         current = state.get(KEY)
@@ -444,8 +449,33 @@ def note_result_reported(group_dir: Path, publication: dict, delivered: bool) ->
             and current.get("status") == "blocked"
         ):
             current["result_reported"] = delivered
+            current["result_tried_at"] = now
+            if not isinstance(current.get("result_first_tried_at"), int | float):
+                current["result_first_tried_at"] = now
 
     update_json(str(group_dir / "state.json"), mutate, strict=True)
+
+
+def kept_video_resend_due(publication: dict, now: float) -> bool | None:
+    """For a blocked attempt with nothing uploaded (a render that changed on
+    disk, so no re-check repeats its report): whether the report that the
+    recording keeps its previous video, which the destination did not take,
+    is due to be sent again. At most every :data:`PAGE_RETRY_SECONDS`, and
+    not after :data:`PUBLICATION_DEADLINE_SECONDS` from the first try, like
+    the game's publication of a new video. None when there is nothing to send
+    again (taken, never tried, or an upload whose re-check reports it); False
+    when not yet, or no longer, due."""
+    if publication.get("result_reported") is not False or publication.get(
+        "uploaded_id"
+    ):
+        return None
+    tried = publication.get("result_tried_at")
+    first = publication.get("result_first_tried_at")
+    if not isinstance(tried, int | float):
+        return True  # saved before tries were timed
+    if isinstance(first, int | float) and now - first >= PUBLICATION_DEADLINE_SECONDS:
+        return False
+    return now - tried >= PAGE_RETRY_SECONDS
 
 
 def page_retry_wait(publication: dict, now: float) -> float | None:

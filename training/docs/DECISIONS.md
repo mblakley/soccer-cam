@@ -69,15 +69,20 @@ an independent review after it merged:
   a result reported never overwrites a restart's due-now record.
 - A requested render that changed on disk before its upload is recorded blocked with nothing
   uploaded, so no re-check will repeat its report. Until the destination takes that report
-  (the recording keeps its previous video), each pass sends it again; then they are quiet.
+  (the recording keeps its previous video), it is sent again at most every 15 minutes, and not
+  after 24 hours from the first try (the same limits as an unsent publication of a new video);
+  once taken, the passes are quiet.
 
 **Rejected.** Retrying an unsent publication on every pass of the state auditor (about once a
 minute): a destination that refuses it would be asked all day. Holding the group for every
 unsent publication: with TTT off, every requested render would keep its group open for 24
-hours. Completing the group at once and leaving the request to fail: the new video would never reach the game page even after the
-camera manager signs in again. Re-reporting an unchanged block at every re-check whatever the
-last report's fate: the alert per report that this rule exists to stop. Treating a sent report as
-taken: TTT's step report is best effort, so a lost one left the step "running" for good.
+hours. Completing the group at once and leaving the request to fail: the new video would never
+reach the game page even after the camera manager signs in again. Re-reporting an unchanged
+block at every re-check whatever the last report's fate: the alert per report that this rule
+exists to stop. Treating a sent report as taken: TTT's step report is best effort, so a lost one
+left the step "running" for good. Sending a changed render's lost report again at every pass:
+like an unsent publication, a destination that refuses it (a recording removed there) would be
+asked every minute, for good.
 
 ## 2026-12-09: A requested stabilization publishes its own render; a restart from Upload uploads it again as a new attempt
 
