@@ -58,12 +58,23 @@ an independent review after it merged:
   `pipeline_failed`, and an unchanged block of its full-field video is reported without telling
   the camera manager again. A requested render's blocked attempt is uploaded again as a new
   attempt (above), which reports as any upload does.
+- A restart can land while a re-check pass waits on YouTube's answer. The pass reads the
+  availability record again after YouTube answers. When that record carries a restart's marks
+  and the group is back at `pipeline_complete`, the pass serves the restart: it reports its
+  result (and a finished run's notice) and sets the group `upload_blocked`. Any other status
+  change since the pass began (a new run queued) is still left alone. The pass saves its
+  answer only if the record is still what it read, in the same locked write that reads the
+  status. If a restart changed the record in between, the pass saves nothing, reports nothing
+  and leaves the status alone; the next pass, due at once, asks YouTube and reports. Marking
+  a result reported never overwrites a restart's due-now record.
+- A requested render that changed on disk before its upload is recorded blocked with nothing
+  uploaded, so no re-check will repeat its report. Until the destination takes that report
+  (the recording keeps its previous video), each pass sends it again; then they are quiet.
 
 **Rejected.** Retrying an unsent publication on every pass of the state auditor (about once a
 minute): a destination that refuses it would be asked all day. Holding the group for every
 unsent publication: with TTT off, every requested render would keep its group open for 24
-hours. Completing the group at once and
-leaving the request to fail: the new video would never reach the game page even after the
+hours. Completing the group at once and leaving the request to fail: the new video would never reach the game page even after the
 camera manager signs in again. Re-reporting an unchanged block at every re-check whatever the
 last report's fate: the alert per report that this rule exists to stop. Treating a sent report as
 taken: TTT's step report is best effort, so a lost one left the step "running" for good.

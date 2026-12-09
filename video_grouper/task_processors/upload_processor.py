@@ -376,6 +376,15 @@ class UploadProcessor(QueueProcessor):
                 reopen_for_recheck, group_dir, publication, time.time()
             )
             if reopened is None:
+                if publication.get("result_reported") is False and not publication.get(
+                    "uploaded_id"
+                ):
+                    # Nothing uploaded, so no re-check repeats its report (a
+                    # render that changed on disk): send it again until the
+                    # destination takes it.
+                    await self._report_blocked_kept_video(
+                        group_dir, publication, publication.get("error")
+                    )
                 self._log_hold(
                     group_dir,
                     ("blocked", publication.get("attempt")),
@@ -415,11 +424,30 @@ class UploadProcessor(QueueProcessor):
                     group_dir.name,
                     error,
                 )
-                await self._report_kept_video(
-                    str(group_dir), {**publication, "error": error}
-                )
+                await self._report_blocked_kept_video(group_dir, publication, error)
             return _HOLD
         return publication
+
+    async def _report_blocked_kept_video(
+        self, group_dir: Path, publication: dict, error: str | None
+    ) -> None:
+        """Report that the blocked attempt leaves the recording on its previous
+        video, and record whether the destination took the report (until it
+        has, the next pass sends it again)."""
+        delivered = await self._report_kept_video(
+            str(group_dir), {**publication, "error": error}
+        )
+        try:
+            await asyncio.to_thread(
+                note_result_reported, group_dir, publication, delivered is not False
+            )
+        except (OSError, ValueError, TimeoutError) as e:
+            logger.warning(
+                "UPLOAD: %s: could not record whether the blocked upload was "
+                "reported: %s",
+                group_dir.name,
+                e,
+            )
 
     def _log_hold(self, group_dir: Path, key: tuple, message: str, *args) -> None:
         """Say why a requested render's upload waits: at info level the first

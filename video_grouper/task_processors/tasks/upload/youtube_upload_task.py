@@ -174,6 +174,16 @@ def _waiting_on_youtube(group_dir: str) -> bool:
     return isinstance(DirectoryState(group_dir).get_youtube_availability(), dict)
 
 
+def _asked_by_restart(record: dict | None) -> bool:
+    """The availability record carries a restart from Upload's marks: due now
+    and not reported (see DirectoryState.recheck_youtube_now)."""
+    return (
+        isinstance(record, dict)
+        and record.get("next_check") == 0
+        and record.get("reported") is False
+    )
+
+
 def youtube_recheck_not_due(group_dir: str, now: float | None = None) -> bool:
     """True while *group_dir*'s videos are uploaded but waiting on YouTube
     (processing or blocked) and the next availability check is not due yet.
@@ -229,7 +239,8 @@ class YoutubeUploadTask(BaseUploadTask):
     # "ready" (all play), "waiting" (still processing), "blocked" (at least
     # one will not play), "not_due" (waiting, and not time to ask again),
     # "superseded" (a restart or newer request replaced the requested render's
-    # attempt before its upload: nothing uploaded, nothing to report), or
+    # attempt before its upload, or changed the availability record while
+    # YouTube was asked: nothing to report, the next pass does), or
     # None (the upload itself did not finish). ``youtube_reason`` says why for
     # anything but "ready"; ``youtube_ready_ids`` maps kind -> id of the
     # videos that play; ``youtube_newly_blocked`` is True the first time a
@@ -848,7 +859,11 @@ class YoutubeUploadTask(BaseUploadTask):
             return True
 
         now = time.time()
-        previous = state.get_youtube_availability() or {}
+        # What the record says now (after YouTube answered): a restart from
+        # Upload during the lookup is seen here, and the record is written
+        # below only if nothing changed it since.
+        seen = state.get_youtube_availability()
+        previous = seen or {}
         # YouTube no longer has a video it accepted (seen on two checks in a
         # row, so one odd lookup can't cause a duplicate): forget its receipt
         # so the next run uploads it again instead of re-checking a dead id.
@@ -929,7 +944,8 @@ class YoutubeUploadTask(BaseUploadTask):
             and previous.get("reported", True) is not False
         )
         self.youtube_checked_at = now
-        state.set_youtube_availability(
+        saved, status_now = state.save_youtube_check(
+            seen,
             {
                 "outcome": outcome,
                 "since": since,
@@ -937,8 +953,19 @@ class YoutubeUploadTask(BaseUploadTask):
                 "next_check": now + delay,
                 "videos": videos,
                 "reported": self.youtube_unchanged,
-            }
+            },
         )
+        if not saved:
+            # A restart from Upload (or a new attempt) changed the record
+            # while YouTube was asked: leave it and the status to it. Its
+            # pass, due now, asks again and reports.
+            logger.info(
+                "YOUTUBE_UPLOAD: %s: restarted while YouTube was asked; the "
+                "next pass checks and reports",
+                self.group_dir,
+            )
+            self.youtube_outcome = "superseded"
+            return False
         self.youtube_outcome = outcome
         self.youtube_reason = reason
         if self.full_field_only:
@@ -951,17 +978,29 @@ class YoutubeUploadTask(BaseUploadTask):
             log = logger.error if outcome == "blocked" else logger.info
             log("YOUTUBE_UPLOAD: %s not published yet. %s", self.group_dir, reason)
             return False
+        # The status this pass began with: a status changed since (a retry or
+        # a new run queued) is left alone below. Except a restart from Upload
+        # that set it back while YouTube was asked (the record this check read
+        # carries its marks): this pass asked YouTube for it, so its result
+        # is the restart's.
+        expected = state.status
+        if (
+            status_now != expected
+            and status_now == "pipeline_complete"
+            and _asked_by_restart(seen)
+        ):
+            expected = status_now
         self.youtube_newly_blocked = (
-            outcome == "blocked" and state.status != UPLOAD_BLOCKED_STATUS
+            outcome == "blocked" and expected != UPLOAD_BLOCKED_STATUS
         )
         if outcome == "blocked":
             status = UPLOAD_BLOCKED_STATUS
-        elif state.status == UPLOAD_BLOCKED_STATUS:
+        elif expected == UPLOAD_BLOCKED_STATUS:
             # The block cleared; the sibling is still processing.
             status = "pipeline_complete"
         else:
-            status = state.status
-        if not state.replace_status(state.status, status, reason):
+            status = expected
+        if not state.replace_status(expected, status, reason):
             # A retry changed the status during this upload: leave it.
             state.set_error_message(reason)
         log = logger.error if outcome == "blocked" else logger.info

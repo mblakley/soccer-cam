@@ -1233,6 +1233,37 @@ async def test_the_camera_manager_is_told_once_when_a_stabilized_upload_is_block
 
 
 @pytest.mark.asyncio
+async def test_a_changed_render_report_ttt_did_not_take_is_sent_again(tmp_path):
+    """The requested render changed on disk before its upload, so nothing was
+    uploaded and no re-check will come. TTT did not take the report that the
+    recording keeps its previous video: the next pass sends it again, once
+    TTT has it the passes are quiet, and nothing is uploaded."""
+    group, rendered = await _published_recording(tmp_path)
+    h = _Harness(tmp_path, group, rendered)
+    await h.render_completes()
+    rendered.write_bytes(rendered.read_bytes() + b"changed")
+    h.sink.progress_delivered = False
+    await h.drain_uploads()
+    publication = read_publication(group)
+    assert publication["status"] == "blocked"
+    assert publication["result_reported"] is False
+    assert [status for status, _ in _upload_steps(h)] == ["complete"]
+
+    h.sink.progress_delivered = True  # TTT is back
+    h.sink.steps.clear()
+    h.requeue_upload()
+    await h.drain_uploads()
+    assert [status for status, _ in _upload_steps(h)] == ["complete"]
+    assert read_publication(group)["result_reported"] is True
+
+    h.sink.steps.clear()
+    h.requeue_upload()
+    await h.drain_uploads()
+    assert _upload_steps(h) == []
+    assert h.youtube.uploads == []
+
+
+@pytest.mark.asyncio
 async def test_a_kept_video_report_ttt_did_not_take_is_sent_again_at_the_re_check(
     tmp_path,
 ):

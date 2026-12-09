@@ -513,6 +513,76 @@ async def test_a_restart_from_upload_of_a_blocked_game_is_reported(tmp_path):
     assert _state(group, storage).status == UPLOAD_BLOCKED_STATUS
 
 
+def _restart_once_during(group, storage, target, name):
+    """Patch *target*.*name* so a restart from Upload lands the first time it
+    is called (that is, while a pass is under way), then call through."""
+    real = getattr(target, name)
+    fired = []
+
+    def wrapper(*args, **kwargs):
+        if not fired:
+            fired.append(True)
+            apply_restart(
+                group, "upload", None, storage_path=storage, requested_by="test"
+            )
+        return real(*args, **kwargs)
+
+    return patch.object(target, name, wrapper)
+
+
+@pytest.mark.asyncio
+async def test_a_restart_while_a_re_check_asks_youtube_is_reported(tmp_path):
+    """The restart lands while a quiet re-check is waiting on YouTube's answer.
+    The pass must not keep the status and schedule it began with: it reports
+    the result for the restart (and tells the camera manager again), and the
+    group ends upload_blocked. Later re-checks are quiet."""
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"TRACKED": CLAIMED, "FULLFIELD": PLAYS})
+    ntfy = MagicMock()
+    ntfy.send_notification = AsyncMock()
+    await _process(storage, group, youtube, ntfy=ntfy)
+
+    _due(group, storage)
+    with _restart_once_during(group, storage, youtube, "check_availability"):
+        during, _ = await _process(storage, group, youtube, ntfy=ntfy)
+    assert [s.status for s in _upload_steps(during)] == ["failed"]
+    assert ntfy.send_notification.await_count == 2
+    assert _state(group, storage).status == UPLOAD_BLOCKED_STATUS
+
+    _due(group, storage)
+    later, _ = await _process(storage, group, youtube, ntfy=ntfy)
+    assert _upload_steps(later) == []
+
+
+@pytest.mark.asyncio
+async def test_a_restart_just_before_a_re_check_saves_its_answer_is_kept(tmp_path):
+    """The restart lands after the re-check read the availability record and
+    before it saved YouTube's answer: the pass leaves the restart's marks (due
+    now, not reported) and the status alone, and reports nothing. The next
+    pass asks YouTube at once and reports the restart's result."""
+    storage, group = _make_group(tmp_path)
+    await _prepare_state(group, storage)
+    youtube = _YouTube({"TRACKED": CLAIMED, "FULLFIELD": PLAYS})
+    ntfy = MagicMock()
+    ntfy.send_notification = AsyncMock()
+    await _process(storage, group, youtube, ntfy=ntfy)
+
+    _due(group, storage)
+    with _restart_once_during(group, storage, DirectoryState, "save_youtube_check"):
+        during, _ = await _process(storage, group, youtube, ntfy=ntfy)
+    assert _upload_steps(during) == []
+    state = _state(group, storage)
+    assert state.status == "pipeline_complete"
+    record = state.get_youtube_availability()
+    assert (record["next_check"], record["reported"]) == (0, False)
+
+    after, _ = await _process(storage, group, youtube, ntfy=ntfy)
+    assert [s.status for s in _upload_steps(after)] == ["running", "failed"]
+    assert ntfy.send_notification.await_count == 2
+    assert _state(group, storage).status == UPLOAD_BLOCKED_STATUS
+
+
 @pytest.mark.asyncio
 async def test_a_restart_from_upload_of_a_failed_run_reports_its_block_once(
     tmp_path,
