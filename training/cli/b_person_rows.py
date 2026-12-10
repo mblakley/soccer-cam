@@ -11,6 +11,11 @@ One run covers global frames ``[start, end)`` at a stride (default 4) on the glo
 Each detected frame is handled on its own (the detector keeps no history), so ranges can be run in
 any order, on any machine, and joined. Every wanted frame must decode, or the run fails.
 
+``--frames FRAMES.json`` reads a json list of global frames instead of a range (any frames, not
+only the stride grid). ``--person-tiles`` adds the far-band person boxes of
+``far_person_rows`` (four 2560-px tiles, merged into the full-frame boxes at IoU 0.5). The
+output records the code commit, the machine and the UTC time of the run (``run``).
+
     python -m training.cli.b_person_rows --game-json <game.json> --segments-dir <dir> \
         --b-model B.onnx --b-sha256 <hex> --person-model person.onnx --person-sha256 <hex> \
         --start 0 --end 2960 --output rows.json
@@ -26,6 +31,7 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
+from training.cli.row_jobs import run_record, wanted_frames
 from training.data_prep.segment_decode import iter_frames_from_segments
 from video_grouper.inference.ball_detector import (
     DetectorConfig,
@@ -78,14 +84,15 @@ def main() -> None:
     p.add_argument("--b-sha256", required=True)
     p.add_argument("--person-model", type=Path, required=True)
     p.add_argument("--person-sha256", required=True)
-    p.add_argument("--start", type=int, required=True)
-    p.add_argument("--end", type=int, required=True)
+    p.add_argument("--start", type=int)
+    p.add_argument("--end", type=int)
+    p.add_argument("--frames", type=Path, help="json list of global frames")
     p.add_argument("--stride", type=int, default=4)
+    p.add_argument("--person-tiles", action="store_true")
     p.add_argument("--provider", default="CUDAExecutionProvider")
     p.add_argument("--output", type=Path, required=True)
     args = p.parse_args()
-    if args.start % args.stride or args.end <= args.start:
-        raise SystemExit("start must be on the stride grid and before end")
+    wanted = wanted_frames(args.frames, args.start, args.end, args.stride)
     for path, want in (
         (args.b_model, args.b_sha256),
         (args.person_model, args.person_sha256),
@@ -100,12 +107,11 @@ def main() -> None:
     polygon = np.asarray(game["field_polygon"], np.float32).reshape(-1, 2)
     ball_session = _session(args.b_model, args.provider)
     person_session = _session(args.person_model, args.provider)
-    wanted = list(range(args.start, args.end, args.stride))
-
-    detector = None
+    detector = tiler = None
     width = height = 0
     frames, balls, players, counts = [], [], [], []
-    totals = {"decode": 0.0, "ball": 0.0, "person": 0.0}
+    totals = {"decode": 0.0, "ball": 0.0, "person": 0.0, "person_tiles": 0.0}
+    tile_added = 0
     t = time.monotonic()
     for g, bgr in iter_frames_from_segments(
         args.segments_dir, game["segments"], wanted, vrot, hwaccel=False
@@ -116,6 +122,10 @@ def main() -> None:
             detector = DetrBoxDetector(
                 ball_session, DetectorConfig(polygon, width, height, stride=args.stride)
             )
+            if args.person_tiles:
+                from training.cli.far_person_rows import Tiler  # noqa: PLC0415
+
+                tiler = Tiler(person_session, polygon, width, height)
         if bgr.shape[:2] != (height, width):
             raise SystemExit(
                 f"frame {g} is {bgr.shape[:2]}, expected {(height, width)}"
@@ -126,6 +136,15 @@ def main() -> None:
         t = time.monotonic()
         boxes = persons(bgr, person_session)
         totals["person"] += time.monotonic() - t
+        if tiler is not None:
+            from training.cli.far_person_rows import merge  # noqa: PLC0415
+
+            t = time.monotonic()
+            full = np.asarray(boxes).reshape(-1, 4).tolist()
+            merged = merge(full, tiler(g, bgr))
+            tile_added += len(merged) - len(full)
+            boxes = merged
+            totals["person_tiles"] += time.monotonic() - t
         frames.append(g)
         balls.append(encode_candidates(rows, polygon, width, height).tolist())
         players.append(
@@ -156,6 +175,10 @@ def main() -> None:
         "start": args.start,
         "end": args.end,
         "stride": args.stride,
+        "run": run_record(args.frames),
+        "person_tiles": None
+        if tiler is None
+        else {"tiles": len(tiler.origins), "boxes_added": tile_added},
         "width": width,
         "height": height,
         "polygon_px": polygon.tolist(),

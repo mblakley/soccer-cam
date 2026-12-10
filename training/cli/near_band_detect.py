@@ -7,7 +7,8 @@ the detector was scored with: score (objectness x class) at least 0.05, the 60 b
 whose centre maps inside the source image, the first 12. Rows are written in source pixels.
 
 Output JSON: ``{"rows": {global_frame: [[x, y, score], ...]}, "checkpoint_sha256", ...,
-"timing": {...}}``. Every wanted frame must decode, or the run fails.
+"timing": {...}, "run": {...}}``. Every wanted frame must decode, or the run fails.
+``--frames FRAMES.json`` reads a json list of global frames instead of ``--start``/``--end``.
 """
 
 import argparse
@@ -86,12 +87,9 @@ def main():
     p.add_argument("--segments-dir", type=Path, required=True)
     p.add_argument("--checkpoint", type=Path, required=True)
     p.add_argument("--checkpoint-sha256", required=True)
-    p.add_argument(
-        "--start", type=int, required=True, help="first global frame (detected)"
-    )
-    p.add_argument(
-        "--end", type=int, required=True, help="end global frame (exclusive)"
-    )
+    p.add_argument("--start", type=int, help="first global frame (detected)")
+    p.add_argument("--end", type=int, help="end global frame (exclusive)")
+    p.add_argument("--frames", type=Path, help="json list of global frames")
     p.add_argument("--stride", type=int, default=4)
     p.add_argument("--output", type=Path, required=True)
     args = p.parse_args()
@@ -100,7 +98,9 @@ def main():
         raise SystemExit("checkpoint digest differs")
     game = json.loads(args.game_json.read_bytes())
     vrot = int(game.get("video_rotation") or 0)
-    wanted = list(range(args.start, args.end, args.stride))
+    from training.cli.row_jobs import run_record, wanted_frames  # noqa: PLC0415
+
+    wanted = wanted_frames(args.frames, args.start, args.end, args.stride)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     started = time.monotonic()
     model, meta = load_model(args.checkpoint, device)
@@ -132,6 +132,7 @@ def main():
         "start": args.start,
         "end": args.end,
         "stride": args.stride,
+        "run": run_record(args.frames),
         "checkpoint_sha256": args.checkpoint_sha256.lower(),
         "checkpoint_meta": meta,
         "device": device,

@@ -4,6 +4,53 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-HYB-06: detector rows on every eligible labelled game, for a failure heatmap (declared 2026-12-10)
+
+**Question.** Where on the camera frame and on the field do balls get lost, across every game
+with human-set ball positions: no detector row near the ball, a row that is outscored, the
+track choosing something else, or the camera leaving it? This entry produces the detector rows;
+the per-row attribution and the heatmaps (camera frame and normalised field) are built on them.
+Fairport 05.28 and 05.30 are covered by the clip loop's own rows.
+
+**Games.** Every game in the registry with human-set positions (the game's `ball_labels.jsonl`
+plus its far-label sets, one row per frame), except the three gate games, Irondequoit 06.15
+and its same-opponent siblings (Irondequoit 06.04, Chili Vortex 05.27), the frozen games
+(Hilton Heat Flaitz 06.08, Lakefront SC Sullivan 06.06), the validation games (Cleveland Force
+05.09, Pittsford 06.01, Fairport 06.06) and the clip loop's games (Fairport 05.28 and 05.30).
+Eleven games remain:
+
+| Game | Camera | Label frames (ball) | Detector B trained on it | Near detector trained on it |
+|---|---|---|---|---|
+| Cuyahoga Valley SA 03.21 | Reolink | 77 (76) | yes | yes |
+| Upper 90 FC 05.10 | Reolink | 86 (75) | yes | yes |
+| Pittsford Mustangs 05.07 | Reolink | 817 (664) | yes | yes |
+| Western NY Flash 05.30 | Reolink | 76 (72) | yes | yes |
+| West Seneca 05.31 (a gate game's venue) | Reolink | 34 (34) | no | no |
+| BU15 Flaitz 06.07 (a gate game's venue) | Reolink | 234 (192) | yes | no |
+| Lakefront SC home 06.07 | Reolink | 960 (802) | yes | no |
+| Lakefront SC away 06.10 | Reolink | 67 (60) | yes | no |
+| RNYFC 2024.05.01 | Dahua | 6 (6) | yes | not run |
+| NY Rush 2024.05.10 | Dahua | 8 (8) | yes | not run |
+| Chili 2024.06.20 | Dahua | 12 (12) | yes | not run |
+
+The person model is a stock model trained on none of these games. **Detector B trained on every
+game here but West Seneca, so the detection misses are an optimistic lower bound;** the trained
+layer is drawn apart in every figure, as are the Dahua games and the two games at a gate
+game's venue. Tracking and framing failures are informative on all of them.
+
+**Rows (fixed now).** Detector B (sha256 0207b0c1...) on its native tiles; the near-band
+detector the hybrid uses (round 5, sha256 2d90aef8...; 7680 x 2160 only, so not on the Dahua
+games); person boxes from the full frame plus the four far-band tiles of EXP-HYB-04. Two stages:
+1. On every labelled frame (2,377 frames), for the detection-miss heatmap. GTX 1060, in chunks
+   of at most 30 minutes, about 3 hours.
+2. On every fourth frame within 10 s of each labelled frame, windows merged where they overlap
+   (63,385 frames), the context the track and the camera need. Smallest games first: the RTX
+   4070 laptop overnight, then a 3060 Ti in its daytime window; about 18 to 28 GPU hours.
+Each output records the code commit, model and label-file digests, the machine and the UTC time.
+No label is used to fit anything here.
+
+---
+
 ## EXP-HYB-05: a crop verifier that re-scores detector-B candidates (declared 2026-12-10)
 
 **Question.** In clip-ladder step 1 (Fairport 05.30, global 8616-12156, development data) both
