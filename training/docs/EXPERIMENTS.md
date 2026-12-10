@@ -63,8 +63,9 @@ reading; the holdout decides adoption.
 then 4 verifier fits of a few minutes each.
 
 **Result (2026-12-10): neither arm passes; B's rows stay as they are.** Code `b89d3489`
-(rebased here). 53 minutes on the 4070. Each fit saw about 930 positives (780 from
-tiles, the rest the other half's human-set balls) and 10,000 to 16,000 negatives.
+(rebased here). 53 minutes on the 4070. Each fit saw 930 or 959 positives (780 from
+tiles, the rest the other half's human-set ball crops and the B candidates within 12 px of them)
+and 9,875 to 16,083 negatives.
 
 | Measure | B (before) | `cross` | `self` |
 |---|---|---|---|
@@ -75,8 +76,8 @@ tiles, the rest the other half's human-set balls) and 10,000 to 16,000 negatives
 | B-has-it, selection misses | 169, 40 | 168, 43 | 163, 40 |
 
 - The verifier more than halves the decoy share, but it also lowers the real far ball's scores
-  (median down a third to a half), so the track finds fewer far balls (rule: track-hit +5 and far
-  not down; both fail; the decoy halving alone passes).
+  (median down a third to a half), and the track finds fewer far balls (rule: track-hit +5 and
+  far not down; both fail; the decoy halving alone passes).
 - On the step-1 clip alone (14 human-set rows, diagnostic): track-hit 10 before, 9 `cross`,
   10 `self`; in view 13, 12, 13.
 - Why the far ball's scores fall was not measured here. B already scores the real far ball low
