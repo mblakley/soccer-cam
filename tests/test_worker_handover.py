@@ -298,7 +298,13 @@ def test_runner_closes_stale_process_before_releasing_running_job(tmp_path):
         try:
             wait_for_file(queue / "failed" / "001_old.json", process)
             sleeping.wait(timeout=2)
-            assert not (running / "001_old.json.pid").exists()
+            # Finish moves the job out of running first and only then drops its ownership
+            # record (a runner stopping in between must still find the record), so wait
+            pid = running / "001_old.json.pid"
+            deadline = time.monotonic() + 10
+            while pid.exists() and time.monotonic() < deadline:
+                time.sleep(0.1)
+            assert not pid.exists()
         finally:
             stop_process(process)
     finally:
