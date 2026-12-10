@@ -3,6 +3,7 @@ framer reads back."""
 
 import json
 from argparse import Namespace
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -76,6 +77,10 @@ def test_dense_half_rewrite_loads_in_the_clip_framer(tmp_path, monkeypatch):
     monkeypatch.setattr(fpr, "iter_frames_from_clip", fake_clip)
     monkeypatch.setattr(fpr, "tile_boxes", fake_tiles)
     monkeypatch.setattr(fpr, "_sha256", lambda path: "ab" * 32)
+    stored = (np.arange(4 * updates) * 7500 + 1).tolist()
+    monkeypatch.setattr(
+        fpr, "clip_presentation_pts", lambda clip: (stored, Fraction(1, 150000))
+    )
     out = tmp_path / "h1-far"
     args = Namespace(dense_half=half, clip=tmp_path / "h1.mp4", output=out)
     record = {}
@@ -95,3 +100,14 @@ def test_dense_half_rewrite_loads_in_the_clip_framer(tmp_path, monkeypatch):
         added = after["player_boxes"][u][1:]
         assert len(added) == n_added
         assert any(np.allclose(b, far, atol=1e-6) for b in added)
+
+
+def test_same_frames_needs_the_same_count_and_times(monkeypatch):
+    clip = (
+        [0, 25, 50, 75],
+        Fraction(1, 6000),
+    )  # stored at 1/150000: 0, 625, 1250, 1875
+    monkeypatch.setattr(fpr, "clip_presentation_pts", lambda path: clip)
+    assert fpr.same_frames("c", [0, 625, 1250, 1875], "1/150000")
+    assert not fpr.same_frames("c", [0, 625, 1250], "1/150000")
+    assert not fpr.same_frames("c", [0, 625, 1875, 2500], "1/150000")

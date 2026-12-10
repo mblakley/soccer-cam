@@ -78,8 +78,10 @@ listed separately. A box on no person: none in any arm.
 `training/cli/far_person_rows.py` adds the `tiles05` boxes to the stored rows the framer reads, in
 the same format and on the same frames (every 4th). The stored full-frame boxes are kept as they
 are, so only the far-band additions differ; a tile box is added unless it overlaps a stored box or
-a more confident tile box at IoU 0.5 (EXP-HYB-04 merged all boxes by confidence instead). Ball rows
-are copied unchanged. Rows written:
+a more confident tile box already added, at IoU 0.5 (EXP-HYB-04 merged all boxes by confidence
+instead). Ball rows are copied unchanged. Before a half is decoded, its clip's frames (count and
+presentation times) must equal the frames stored with the rows, so row u is clip frame 4u. Rows
+written:
 - Fairport 05.30, both halves (development), from the half clips the stored rows were made from.
   The step-1 clip (8616-12156) lies inside the first half.
 - Fairport 05.28, global 16508-20448: the fresh clip 16708-20248 with the 200-frame margin the

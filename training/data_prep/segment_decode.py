@@ -158,3 +158,14 @@ def extract_frames_from_segments(
             cluster_gap=cluster_gap,
         )
     )
+
+
+def clip_presentation_pts(clip):
+    """``(pts, time_base)``: the sorted packet pts of a clip's video stream, the order in which
+    ``iter_frames_from_clip`` numbers its frames, and the stream's time base (a Fraction)."""
+    import av  # noqa: PLC0415
+
+    with av.open(str(clip)) as c:
+        s = c.streams.video[0]
+        pts = sorted(p.pts for p in c.demux(s) if p.pts is not None)
+        return pts, s.time_base

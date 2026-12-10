@@ -28,12 +28,14 @@ import hashlib
 import json
 import shutil
 import time
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
 
 from training.cli.person_far_tiles import NMS_IOU, far_tiles, iou, tile_boxes
 from training.data_prep.segment_decode import (
+    clip_presentation_pts,
     iter_frames_from_clip,
     iter_frames_from_segments,
 )
@@ -51,6 +53,16 @@ def merge(stored, tiles):
         if all(iou(box, k) < NMS_IOU for k in kept):
             kept.append([float(v) for v in box[:4]])
     return kept
+
+
+def same_frames(clip, stored_pts, stored_time_base):
+    """Whether the clip's frames, in the order ``iter_frames_from_clip`` numbers them, are the
+    stored rows' frames: the same count and the same presentation times."""
+    pts, time_base = clip_presentation_pts(clip)
+    if len(pts) != len(stored_pts):
+        return False
+    scale = Fraction(time_base) / Fraction(stored_time_base)
+    return all(p * scale == q for p, q in zip(pts, stored_pts, strict=True))
 
 
 def _sha256(path):
@@ -99,6 +111,13 @@ def dense_half(args, polygon, vrot, session, record):
     ]:
         raise SystemExit("blocks are not contiguous")
 
+    stored_pts = []
+    for block in blocks:
+        with np.load(block) as data:
+            stored_pts.extend(int(v) for v in data["pts"])
+    if not same_frames(args.clip, stored_pts, src["time_base"]):
+        raise SystemExit("the clip's frame order differs from the stored rows' frames")
+
     tiler = Tiler(session, polygon, width, height)
     wanted = {stride * u: offset + stride * u for u in range(updates)}
     added = {}
@@ -144,6 +163,7 @@ def dense_half(args, polygon, vrot, session, record):
             "format": "dense_half",
             "input": str(args.dense_half),
             "clip_sha256": src["source_sha_expected"],
+            "frame_order_checked": len(stored_pts),
             "global_offset": offset,
             "rows": updates,
             "tile_boxes_added": new_boxes,
