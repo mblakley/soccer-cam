@@ -214,7 +214,7 @@ def tile_crops(tiles_dir, games, rng):
         for a in coco["annotations"]:
             anns.setdefault(a["image_id"], []).append(a["bbox"])
         for im in coco["images"]:
-            game = im["file_name"].rsplit("_", 3)[0]
+            game = im["game_id"]  # the tile writer records it; never parse the name
             if game not in games:
                 continue
             img = cv2.imread(str(Path(tiles_dir) / split / im["file_name"]))

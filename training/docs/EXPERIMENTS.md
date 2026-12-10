@@ -21,17 +21,22 @@ decoys, so that the framer's unchanged track choice gets a cleaner signal?
 - Training data for the model that re-scores half H, so that no label of H is used:
   - ball crops and background crops from the detector's tile set (560 source px tiles), games
     Flash 2024.05.01 RNYFC, 2024.05.10 NY Rush, 2026.03.21 Cuyahoga, 2026.05.10 Upper 90;
-    Heat 2024.06.20 Chili, 2026.05.07 Pittsford, 2026.05.30 Western NY Flash, 2026.06.07 and
-    2026.06.10 Lakefront. The tiles' balls are human-set rows and labels from a reference model.
-    No tile of Fairport 05.28 or 05.30, of a frozen or validation game, or of an Irondequoit game
-    (the holdout's venue) is used;
+    Heat 2024.06.20 Chili, 2026.05.07 Pittsford, 2026.05.30 Western NY Flash (the game's
+    `game_id` field, both tile annotation files pinned by hash). The tiles' balls are human-set
+    rows and labels from a reference model. No tile of Fairport 05.28 or 05.30, of a frozen or
+    validation game, or of a game at the holdout's venue (Irondequoit 06.04, Lakefront 06.07 and
+    06.10, per the venue check in `BALL_IN_FRAME_DESIGN.md`) is used. Western NY Flash 05.30 was
+    recorded four hours before Fairport 05.30 and one frame cannot rule out the same park, which
+    could flatter the development reading slightly;
   - the other half's human-set ball crops and the B candidates within 12 px of them (positives),
     and that half's candidates on a labelled frame farther than the dev scorer's match radius
     (max(40 px, 3 x expected diameter)) from the ball (negatives);
   - label-free fixed-spot negatives: candidates at a place (40 px cells, with neighbours) where B
-    responds on at least 40% of the detected frames within +/-30 s; at most 6,000 per half. On
-    Fairport 05.30 this marks 27% and 68% of the decoy-region rows scoring 0.2 or more (halves 1
-    and 2) and 4 of 102 and 3 of 70 B rows on a human-set ball.
+    responds (score at least 0.1) on at least 40% of the detected frames within +/-30 s; at most
+    6,000 per half. On Fairport 05.30 this marks 27% and 68% of the decoy-region rows scoring 0.2
+    or more (halves 1 and 2). Of the human-set balls with a B row within 12 px (nearest row per
+    ball), it marks 4 of 102 in half 1 (step-1 window included) and 3 of 70 in half 2. These
+    settings were chosen while looking at this game's labels.
 - Arms: `cross` uses the other half's data only; `self` adds half H's own fixed-spot negatives
   (no label of H is read, so this is available on any new game).
 - Never trained on: the step-1 clip with its track margin and 1,200 frames each side (global
@@ -43,9 +48,10 @@ decoys, so that the framer's unchanged track choice gets a cleaner signal?
    least 0.3, inside source x 6950-7400, y 900-1200.
 2. Real far ball: for human-set rows with expected diameter under 14 px, the best score within
    the match radius (0 when none): median, and the share at least 0.3.
-3. Track choice: the clip worker's development scorer (`track_dev.py`, default track settings, all
-   Fairport 05.30 human-set rows including the step-1 clip: 190 rows) on the re-scored rows:
-   track-hit, B-has-it and selection misses. Before: track-hit 133 of 190 (0.700), far 97 of 151.
+3. Track choice: the clip worker's development scorer (`track_dev.py`, sha256 a44750db, default
+   track settings, `TD_ALL=1` so all 190 Fairport 05.30 human-set rows count, the step-1 clip
+   included; busy cost 0; the dense-rows directory pointed at the re-scored rows): track-hit,
+   B-has-it and selection misses. Before: track-hit 133 of 190 (0.700), far 97 of 151.
 
 **Decision rule.** An arm goes to the clip worker as its B rows if its track-hit rises by at least
 5 rows, far track-hit does not fall, and the decoy share at 0.3 falls by at least half. If both
