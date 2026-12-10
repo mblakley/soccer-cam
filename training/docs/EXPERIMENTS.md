@@ -233,6 +233,69 @@ the labelled decoded frame. Of those 39, 24 are new near training rows; 11 are f
   the alarms come mostly from extra responses on frames that hold a near ball. Those alarms have not yet been looked at by eye.
 - Nothing was promoted; neither validation game was read.
 
+**Round 6: the background budget of the objectness loss (declared 2026-12-10, job 060g).** What
+were round 5's alarms? Re-scored on the CPU, its four checkpoints (each arm at its picked and last
+epoch) reproduce its counts exactly. 15 Fairport 06.06 frames alarmed in at least one of them. By
+eye: on 8 the response is a near player's shoe, sock or foot; on 2 a spare ball beside the field;
+on 1 a hand; on 2 a dark object at the far edge of the field; on 1 a response 12 px from the ball
+(just outside the match radius); on 1 a light patch 26 px from a ball the model missed. Each
+object draws a cluster of 2 to 7 kept predictions, and a few frames hold two such objects. So the
+alarms are mostly real objects that are not the ball, not repeated responses to the ball, and
+merging predictions would not remove them. The loss keeps every foreground cell but only the 32
+strongest background cells per image. The hypothesis is that this budget is too small to push
+down every shoe in a crowded near frame. On its own training frames round 5's control alarmed on
+only 13 of 160 near frames (1 of 312 others), so most of the gap is in transfer to a new game.
+- Three arms, one difference: the number of strongest background cells the objectness loss keeps
+  per image, 32 (round 5's control, run again), 128 and 512. All: round 5's control rows (the
+  Fairport 05.30 rows were not kept), the same initial weights, seed, recipe, 24 epochs and
+  scoring, read every epoch on round 5's prepared Fairport 06.06 frames (28 near, 28 far). The
+  objectness sum is divided by the number of foreground cells, so a larger budget also makes the
+  objectness term heavier against the box and class terms; a win cannot separate the two.
+- Declared before the run: an arm with more than 32 cells qualifies if, over the last 8 epochs,
+  its mean alarm frames are at most 0.75 of control's and its mean near hits at least control's
+  less 2.8 (a tenth of 28). Of the qualifying arms the one with fewer mean alarm frames is kept
+  (a tie goes to the smaller number); an arm whose training-only overfit test fails or whose
+  objective diverges does not qualify. Separately, round 6 passes the transfer limits if the
+  kept arm's epoch picked by the retrain's order finds at least 23 of 28 near balls with an
+  alarm on at most 5 of 56 frames.
+- Fairport 06.06 was read by round 5 and its alarms chose this change, so any pass is a
+  development reading; the validation games stay unread until a checkpoint is locked. Two of
+  the 15 alarm frames are spare balls, which no change to the background term should be expected
+  to remove. All three arms run on the same GPU. Control is not a bit-for-bit repeat of round 5's
+  (other arm order, nondeterministic GPU kernels); the difference between the two gives a rough
+  measure of run-to-run noise and is reported.
+- Replicate, declared as a confirmation only (it did not enter the rule): if an arm was kept,
+  the same arm would be trained once more on a second GPU (a GTX 1060) with different seeds.
+  Withdrawn on 2026-12-10 while round 6 was running, before any arm with a larger budget had
+  started: that GPU went to other work. No replicate runs.
+
+**Round 6 result (2026-12-10, job 060g): not kept. A larger background budget did not lower the
+alarms.** Both larger budgets had more mean alarm frames than control (9.3 and 11.1 against 7.9),
+by less than two runs of the control recipe differ. All three arms started from the same
+initial model, passed the overfit test and did not diverge (about 36 minutes per full stage).
+
+| Arm (K) | mean near hits, last 8 | mean alarm frames, last 8 | qualifies | epoch by the retrain's order | that epoch: near, alarm frames |
+|---|---|---|---|---|---|
+| 32 (control) | 22.9 | 7.9 | (control) | 24 | 23, 6 |
+| 128 | 23.5 | 9.3 | no | 22 | 23, 5 (within the limits) |
+| 512 | 23.8 | 11.1 | no | 18 | 24, 13 |
+
+- No arm qualifies: each needed at most 5.9 mean alarm frames (0.75 of control's 7.9), and both
+  are above control's mean. Round 6 does not pass the transfer limits.
+- At a single epoch, 128 stays within the limits at epochs 16 and 22, with 23 of 28 near balls
+  and 5 alarm frames. Its own mean is worse than control's, and Fairport 06.06 both picks that
+  epoch and scores it, so this is not evidence for the change.
+- Noise: this control repeats round 5's control except for arm order and GPU nondeterminism.
+  Round 5's control had means of 23.9 near hits and 12.1 alarm frames; this one has 22.9 and 7.9.
+  A difference of about 4 alarm frames between two runs of the same recipe is larger than any arm
+  effect measured in rounds 5 and 6.
+- Over the last 12 epochs, alarm frames change by up to 8 from one epoch to the next in control
+  and 128, and by up to 4 in 512. One run's last-8 mean is too noisy to separate an effect of a
+  few frames out of 56 transfer frames.
+- On their own training frames, all arms finish at 121 to 123 of 160 near hits, with 17 to 21
+  alarm frames of 472. The extra background cells barely changed what the model fits.
+- Nothing was promoted; neither validation game was read.
+
 ---
 
 ## EXP-DEV-9: what the RTX 4070 laptop does with B's detection and 008c's propose (2026-12-06)
