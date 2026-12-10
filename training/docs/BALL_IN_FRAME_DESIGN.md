@@ -433,10 +433,10 @@ panoramic camera. The parts are standard and the combination is this project's o
     speeds for that. Gravity does not scale, so the flight fit estimates the scale as a
     by-product. Novel idea N3 is a pilot of that estimate. A pilot cannot replace the
     assumption: that would take a named arm under section 6.
-- **Check before use.** Geometry through the curved projection has already cost this project
-  one bug class (DECISIONS' current state). The replacement is certified before any stage depends on it, on
-  lines not used in the fit: the distortion is fitted on some non-gate games and checked on
-  others, and each game's pose is fitted on one subset of its lines and checked on the rest.
+- **Check before use.** Geometry through the curved projection has already cost this project one
+  bug class (DECISIONS' current state). The replacement is certified before any stage depends on
+  it, on lines not used in the fit: the distortion is fitted on some non-gate games and checked
+  on others, and each game's pose is fitted on one subset of its lines and checked on the rest.
 - **The lenses, not an ideal panorama (constraint 18).** Mark: "Again, optics! There's a
   progressive distortion on the lenses, depending on how the camera is positioned relative to
   the field", and "the dahua has 2 lenses too!". The source is not an exact equirectangular
@@ -452,10 +452,11 @@ panoramic camera. The parts are standard and the combination is this project's o
     the panorama's ends.
   - **Where the lines come from.** A painted-line extractor finds the white line pixels on a
     median of several frames (players removed) and assigns them to the field's lines from the
-    outline-only pose. It is a separate change, measured before use against the held-out lines
-    above, and asks Mark for nothing. A customer's run gets its pose the same way, with no
-    person. Until the extractor is measured, a customer runs on the shared distortion with the
-    outline-only pose.
+    outline-only pose. It is a separate change, measured before use against the human-set
+    outlines of non-gate games: the touchlines and goal lines it finds must pass within 3 px
+    (declared) of the human outline's edges. It asks Mark for nothing. A customer's run gets
+    its pose the same way, with no person. Until the extractor is measured, a customer runs on
+    the shared distortion with the outline-only pose.
   - **Shared where the optics are shared.** Distortion parameters are fitted per camera model
     across games and the pose per game. One set per model holds if, on every game, the shared
     set's held-out line residual is within 2 px (declared) of that game's own fit; if it does
@@ -640,8 +641,8 @@ section 4.3's region tag.
 
 | Zone | Likely states, and the events that cause them | What the track expects next | What the camera expects |
 |---|---|---|---|
-| Goal area and penalty area, and the apron behind that goal line | Keeper possession, shots and saves, goal kicks after the ball crosses the goal line | A keeper release: a punt (long flight up-field) or a throw or roll (short); a rebound | A wider hold for shots and crosses; on a hold by the keeper, anticipate the punt's landing corridor |
 | Corners | Corner kicks after the ball crosses the goal line | A cross: a high flight into the penalty area | The corner and the box together |
+| Goal area and penalty area, and the apron behind that goal line between the two corner zones | Keeper possession, shots and saves, goal kicks after the ball crosses the goal line | A keeper release: a punt (long flight up-field) or a throw or roll (short); a rebound | A wider hold for shots and crosses; on a hold by the keeper, anticipate the punt's landing corridor |
 | Touchline bands (inside the line and the apron beyond it) | Throw-ins after the ball crosses; the ball fetched in the apron | A throw-in from near the crossing; a short flight back into the field | Dead-ball view at the crossing, then the throw's landing area |
 | End thirds (outside the penalty areas; no team is assigned) | Clearances | A long lofted flight up-field | Wider, leading up-field |
 | Centre spot | Kickoffs after a goal or at the start of a half | A short pass from the spot | The centre circle |
@@ -1089,6 +1090,7 @@ Every design experiment runs here first. Only finalists reach the gate.
   | Every arm comparison | The working set, labelled once, in full | 400; 300 if EXP-BALL-80 has labelled its Fairport 05.30 frames | 29; 21 |
   | Is the frozen finalist ready for a gate attempt | Confirmation set: batch 3, then batch 4 only if undecided | 200, then 200 | 14, then 14 |
   | E4a's flight fit | Consecutive labels already made; new ones only below 20 flights | At most 180, outside the lists, and only with Mark's agreement first | At most 13 |
+  | E3a's phase key | A phase (ground, air, held) on existing consecutive labels | About 300 keys on existing labels, no new frames, only with Mark's agreement first | About 10 (about 30 keys a minute, assumed: a key on an existing label is quicker than a click) |
 
   - **Why the working set is labelled in full.** Drafts 2 and 3 labelled only frames where
     two arms' views differed, to save clicks. Review showed three things. Skipping frames
@@ -1107,7 +1109,8 @@ Every design experiment runs here first. Only finalists reach the gate.
     14 more only if the first confirmation batch is undecided. BU15's 200 are not asked for
     by this design (EXP-BALL-80 may ask for them). The 1,000 Mark agreed to stays the
     ceiling. E4a's flights are consecutive frames, a different kind of label from the list
-    frames Mark agreed to, and that agreement does not cover them. The ask goes to the
+    frames Mark agreed to, and that agreement does not cover them. E3a's phase key is a
+    different kind of label too, and is asked for the same way. The ask goes to the
     Orchestrator when its trigger fires, with its minutes, and Mark is asked then.
   - **An ask that was dropped.** Drafts 3 and 4 had a second conditional ask: 300 dense
     labels on twelve short segments, about 21 minutes, for three replays through the

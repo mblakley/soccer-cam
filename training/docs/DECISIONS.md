@@ -27,19 +27,21 @@ being attributed by stage:
 Decided:
 
 - **No more cost tuning on the ground-plane track model.** The framer's track scores steps by
-  ground-metre speed through a flat homography. A ball in the air or in a keeper's hands is
-  not on the ground, so those steps are priced wrongly whatever the weights. On one of
-  Mark's labelled losses, the step into a lofted ball reads as 40.9 m/s on the ground over 1.02 s: five
-  times the track's 8 m/s speed sigma, and at its 40 m/s cut. Framer work now follows `BALL_IN_FRAME_DESIGN.md`'s motion model,
-  smallest piece first and each piece measured alone, as its section 7 sets out.
-- **The design gains the four rulings** (draft 7, its section 11.5). Constraints 15 to 18
-  quote them. The camera model (4.2) gains a distortion model per lens half (both camera
-  models have two) and the stitch seam, calibrated on the painted lines from our own video,
-  shared per camera model and checked. It adds a goalkeeper mode and state: no ballistic physics while held, then a
-  launch, with the punt's landing corridor anticipated. It adds zone-conditioned play-state
-  priors, learned from human labels with provenance; games the detector was trained on are
-  allowed for priors; the never-used games, BU15 and gate-venue games are not. Attribution reports failures by zone and phase.
-  E3a measures the zone priors and the keeper state alone.
+  ground-metre speed through a flat homography. A ball in the air or in a keeper's hands is not
+  on the ground, so those steps are priced wrongly whatever the weights. On one of Mark's
+  labelled losses, the step into a lofted ball reads as 40.9 m/s on the ground over 1.02 s: five
+  times the track's 8 m/s speed sigma, and at its 40 m/s cut. Framer work now follows
+  `BALL_IN_FRAME_DESIGN.md`'s motion model, smallest piece first and each piece measured alone,
+  as its section 7 sets out.
+- **The design gains the four rulings** (draft 7, its section 11.5). Constraints 15 to 18 quote
+  them. The camera model (4.2) gains a distortion model per lens half (both camera models have
+  two) and the stitch seam, calibrated on the painted lines from our own video, shared per
+  camera model and checked. It adds a goalkeeper mode and state: no ballistic physics while
+  held, then a launch, with the punt's landing corridor anticipated. It adds zone-conditioned
+  play-state priors, learned from human labels with provenance; games the detector was trained
+  on are allowed for priors; the never-used games, BU15 and gate-venue games are not.
+  Attribution reports failures by zone and phase. E3a measures the zone priors and the keeper
+  state alone.
 - **Scope: find and follow the ball only.** Mark: "For now, we are just trying to find and
   follow the ball". The play-state and zone model carries the ball's physical states, where
   the next state can start and the zone priors that change the track or the camera.
