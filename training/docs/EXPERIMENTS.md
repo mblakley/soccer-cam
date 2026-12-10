@@ -179,6 +179,81 @@ then the second half (about 55 min) as a separate job.
 
 ---
 
+## EXP-HYB-02 follow-up: clip 1's two ball losses, track settings, a tighter far lens (2026-12-10)
+
+Clip 1 is development data from here on (its rows were used to choose the settings below).
+
+**Losses.** Watching step 1's video, the ball was lost at 0:31-0:51 and 1:42-1:53. Both are the
+track choosing a cluster of B rows on spectators standing on the right goal line near the near
+corner (source x 7000-7350, y 950-1100; B scores 0.2-0.64, positions jittering 100-250 px, so the
+fixed-response rule does not remove them; present in 19% of first-half detected frames) while the
+real far-side ball scores only 0.1-0.3. The camera follows the track correctly.
+
+**Track settings** (B rows, 190 human-set rows of Fairport 05.30, both halves; track hit = chosen
+row within reach of the human position):
+
+| settings | track hit | selection misses |
+|---|---|---|
+| defaults (miss 2.1, speed sigma 8 m/s, lonely 0.7) | 133/190 (0.700) | 40 |
+| miss 3.2, speed sigma 12 m/s, lonely 0 | 150/190 (0.789) | 21 |
+| the same + a cost on spots that hold rows in many frames (1.0 / 2.0 / 3.0) | 152 / 149 / 132 | 19 / 22 / 39 |
+
+The spot cost was dropped (+2 rows at best). The person rows behind the lonely rule miss most
+far-side players: a median 18 boxes a frame, of which 4 have their feet inside the field, and by
+eye about 1 to 6 of some 20 far-side players are boxed; so the lonely rule penalised far balls and
+player-based cues cannot be judged on these rows (far-band person tiles: EXP-HYB-04). The new
+settings stay overrides (`clip_framer --config`), not defaults: as defaults they fail
+`test_the_track_follows_the_moving_ball_not_a_stronger_jumping_decoy` (on a frame where the ball is
+missed the track takes a strong decoy within reach instead of a miss).
+
+**Far lens.** Lens 34/40/48/56 deg (was 40/44/50/56) with a 32 deg floor (was 36): on 21 3-minute
+B-only windows of Fairport 05.30, 173/190 rows in frame with or without it, pan reversals
+3.79 against 3.60 a minute. A 30 deg / 28 deg floor variant stopped the run: HiGHS' default dual
+simplex ended one pan chunk with "Solve error" (status 4) on a feasible problem (interior point
+and simplex without presolve solve it). A failed axis solve now retries with those algorithms
+(the same problem, so the same optimum). Only if none solves it and
+`PathConfig.relax_caps_on_failure` is set are the speed and acceleration caps doubled,
+quadrupled, and finally dropped (the chunk's head is always kept, so the path stays continuous
+at chunk seams); otherwise the plan fails. Each retry is listed in `diagnostics.json` under
+`path_solve_fallbacks`.
+
+**Renders (RTX 4070 laptop, code eb1d029c, tuned settings + far lens).** Clip 1: rows in frame
+12/13 for step 1, tuned and tuned + far lens alike (the same far-side row, frame 11920); lens p50
+44.1 / 42.5 / 36.9 deg; pan reversals 3.7 / 4.0 / 5.3 a minute. Over 0:31-0:51 the tuned track
+leaves the spectators (0 of 98 updates on them against 37 for step 1, and on the far side for all
+98); over 1:42-1:53 it does not (42 of 55 against 40). The second loss needs the far ball to
+score above the spectators, a detector question. Fresh clip 1 (Fairport 05.28, first half, global
+16708-20248, pinned before any path existed) was rendered against the full-game video's camera;
+it is scored on human-set positions set for it, blind to the paths.
+
+**Human-set dense rows (2026-12-10).** One position every 100 frames on fresh clip 1 (36 frames: 28
+ball, 7 obscured with the position set where the ball is hidden, 1 not visible and left out) and
+one every 20 frames over clip 1's two losses (35 frames: 27 ball, 5 obscured, 3 not visible).
+
+| fresh clip 1, ball rows in frame (95% Wilson) | old (full-game video) | offline, step-1 settings | tuned | tuned + far lens |
+|---|---|---|---|---|
+| ball (28) | 28 (0.88-1.00) | 26 (0.77-0.98) | 24 (0.69-0.94) | 24 (0.69-0.94) |
+| ball + obscured (35) | 34 | 33 | 31 | 31 |
+
+Paired against the old camera, tuned + far lens wins 0 ball rows and loses 4 (exact sign test
+p 0.125); with obscured rows, 1 and 4. Against the step-1 settings it loses 2 and wins none. The
+tuned settings do not carry over to the new clip: on three of the four misses the track holds a
+confident trail on another object 1,100 to 3,000 px from the ball; the fourth is the clip's first
+frame, with the ball at the bottom of the panorama, which only the old camera's 70 deg view holds.
+
+Clip 1's losses, seconds out of frame (each position stands for at most 1 s each side):
+
+| span | old | step-1 settings | tuned | tuned + far lens |
+|---|---|---|---|---|
+| 0:31-0:52 (20 positions) | 7.1 | 14.7 | 8.6 | 8.6 |
+| 1:42-1:54 (12 positions) | 0.0 | 0.0 | 4.0 | 6.1 |
+
+Over 1:42-1:54 the step-1 camera counts as in frame although it was judged lost by eye: it holds
+the near-corner spectators and the ball sits at the top-left edge of the view (edge margin
+0.02-0.14). Ball in frame at any margin is more lenient than the eye. Verdict: neither the tuned
+settings nor the far lens beat the old camera on the new clip; the clip ladder does not move to
+step 2.
+
 ## EXP-HYB-02: clip ladder, step 1: a smooth offline framer on a 3-minute clip (declared 2026-12-10)
 
 **Question.** Does an offline framer that plans the whole clip at once (one ball track, then an

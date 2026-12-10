@@ -1,6 +1,27 @@
 # Current Status
 
-*Last updated: 2026-12-10 — a crop verifier on detector-B candidates halves the decoy share but also lowers far-ball scores; track-hit falls (133 to 127 of 190), not kept.*
+*Last updated: 2026-12-10 — clip ladder: tuned track settings fix one of clip 1's losses but lose to the old camera on a new clip (24 vs 28 of 28); path solves no longer abort a run.*
+
+## 2026-12-10 — Clip ladder: clip 1's ball losses, track settings, path solve fallback
+
+Branch `feat/far-side-track-choice`. See EXPERIMENTS "EXP-HYB-02 follow-up".
+
+- Both of clip 1's ball losses are the track choosing B rows on spectators by the near corner
+  while the far ball scores only 0.1-0.3. Track settings miss 3.2 / speed sigma 12 m/s / lonely 0
+  raise track hit on Fairport 05.30's 190 human-set rows from 0.700 to 0.789 and fix the first
+  loss, not the second. They are passed with `clip_framer --config` (json overrides; the settings
+  used are written to `diagnostics.json`), not made defaults. On a new clip with human-set rows
+  (Fairport 05.28) they do not carry over: ball rows in frame 24 of 28 against 28 for the old
+  camera (0 wins, 4 losses) and 26 for the step-1 settings, so the ladder stays at step 1.
+- The full-frame person rows box only a few of the far-side players (median 4 boxes a frame
+  inside the field), so player-based track cues are judged again on the far-band person rows
+  (EXP-HYB-04).
+- A tighter lens for small far balls (34 deg, floor 32) costs no rows in frame on 21 dev windows.
+- A camera axis solve that HiGHS' default algorithm cannot finish is retried with other HiGHS
+  algorithms instead of aborting the plan; caps are relaxed step by step only when
+  `relax_caps_on_failure` is set. Each retry is recorded in `diagnostics.json`.
+- `far_upscale_rows.py` writes plain-int tile origins (its json dump crashed) and writes its rows
+  before failing on frames that did not decode.
 
 ## 2026-12-10 — A crop verifier on detector-B candidates: not kept
 
@@ -24,7 +45,6 @@ Branch `feat/person-far-tiles`. See EXPERIMENTS EXP-HYB-04.
   times the added time. The 4-tile arm goes forward: about +0.22 s a frame on the 4070, an estimated
   0.26 s a frame in all on the 1060.
 - `persons(..., scores=True)` returns each box's confidence; the default return is unchanged.
-
 
 ## 2026-12-10 — Clip ladder step 1: an offline clip framer
 

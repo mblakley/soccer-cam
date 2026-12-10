@@ -200,3 +200,103 @@ def ball_in_frame(view: RenderedView, commands, g_start: int, rows) -> dict:
             "rows": len(sel),
         }
     return {"summary": summary, "rows": out}
+
+
+def reference_positions(
+    frames,
+    rows,
+    polygon_px,
+    diameters,
+    *,
+    min_score=0.5,
+    neighbour_score=0.3,
+    reach_diameters=12.0,
+    min_reach_px=40.0,
+):
+    """Per detected frame, one detector row trusted as the ball, or None.
+
+    A row is trusted when it scores at least ``min_score``, lies inside the field outline,
+    and both neighbouring detected frames hold a row of at least ``neighbour_score`` within
+    ``reach_diameters`` expected diameters (at least ``min_reach_px``). A frame with more
+    than one such row is ambiguous and gets None. ``rows``: per frame ``(x, y, score)`` source
+    px rows; ``diameters``: per frame, the expected ball diameter of each row."""
+    poly = np.asarray(polygon_px, dtype=np.float32).reshape(-1, 1, 2)
+    out = [None] * len(frames)
+    for k in range(1, len(frames) - 1):
+        r = np.asarray(rows[k], dtype=np.float64).reshape(-1, 3)
+        good = []
+        for i in np.flatnonzero(r[:, 2] >= min_score):
+            x, y = float(r[i, 0]), float(r[i, 1])
+            if cv2.pointPolygonTest(poly, (x, y), False) < 0:
+                continue
+            reach = max(min_reach_px, reach_diameters * float(diameters[k][i]))
+            ok = True
+            for j in (k - 1, k + 1):
+                n = np.asarray(rows[j], dtype=np.float64).reshape(-1, 3)
+                n = n[n[:, 2] >= neighbour_score]
+                if not len(n) or np.min(np.hypot(n[:, 0] - x, n[:, 1] - y)) > reach:
+                    ok = False
+                    break
+            if ok:
+                good.append((x, y))
+        if len(good) == 1:
+            out[k] = good[0]
+    return out
+
+
+def loss_report(
+    view: RenderedView, commands, g_start: int, refs, fps: float, *, max_gap_s=2.0
+):
+    """Dense ball-in-frame: losses of view between trusted per-frame ball positions.
+
+    ``refs``: ``(global frame, (x, y))`` in increasing frame order. Each position stands for
+    the time half-way to its neighbours, at most ``max_gap_s / 2`` on each side, so sparse
+    positions do not stretch a loss. A loss is a run of consecutive positions out of frame
+    with no gap over ``max_gap_s`` between them."""
+    refs = [(int(f), xy) for f, xy in refs if 0 <= int(f) - g_start < len(commands)]
+    if not refs:
+        return {
+            "positions": 0,
+            "in_frame": 0,
+            "covered_s": 0.0,
+            "lost_s": 0.0,
+            "longest_loss_s": 0.0,
+            "losses": [],
+        }
+    frames = np.asarray([f for f, _ in refs], dtype=np.float64)
+    inside = np.asarray(
+        [view.contains(_round(commands[f - g_start]), xy)[0] for f, xy in refs]
+    )
+    half = max_gap_s / 2 * fps
+    gaps = np.diff(frames)
+    left = np.r_[half, np.minimum(gaps / 2, half)]
+    right = np.r_[np.minimum(gaps / 2, half), half]
+    span = (left + right) / fps
+    losses, run = [], []
+    for i in range(len(refs)):
+        if not inside[i] and run and gaps[i - 1] > max_gap_s * fps:
+            losses.append(run)
+            run = []
+        if not inside[i]:
+            run.append(i)
+        elif run:
+            losses.append(run)
+            run = []
+    if run:
+        losses.append(run)
+    items = [
+        {
+            "first_frame": int(frames[r[0]]),
+            "last_frame": int(frames[r[-1]]),
+            "seconds": float(span[r].sum()),
+        }
+        for r in losses
+    ]
+    return {
+        "positions": len(refs),
+        "in_frame": int(inside.sum()),
+        "covered_s": float(span.sum()),
+        "lost_s": float(span[~inside].sum()),
+        "longest_loss_s": max((x["seconds"] for x in items), default=0.0),
+        "losses": items,
+    }

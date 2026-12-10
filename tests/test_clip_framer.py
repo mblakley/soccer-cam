@@ -1,15 +1,21 @@
 """The clip framer: one ball track over all rows, then smooth L1 camera axes."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 # the framer's L1 solves use scipy, which is in the training-only `ml` extra
 pytest.importorskip("scipy")
 
+from scipy.optimize import linprog  # noqa: E402
+
 from training.cli.clip_framer import (  # noqa: E402
     TrackConfig,
+    _l1_problem,
     ball_series,
     l1_path,
+    l1_path_chunked,
     route,
     track_ball,
 )
@@ -107,3 +113,133 @@ def test_a_ball_that_moves_away_is_followed_at_capped_speed_without_reversals():
     assert np.max(np.abs(step)) <= 1.5 + 1e-6
     assert np.max(np.abs(np.diff(step))) <= 0.1 + 1e-6
     assert abs(y[-1] - 40) <= 5 + 1e-6
+
+
+def _within_caps(y, lo, hi, speed, accel, head=None):
+    tol = 1e-6
+    assert np.all(np.isfinite(y))
+    assert np.all(y >= lo - tol) and np.all(y <= hi + tol)
+    assert np.max(np.abs(np.diff(y))) <= speed + tol
+    assert np.max(np.abs(np.diff(y, 2))) <= accel + tol
+    if head is not None:
+        assert np.allclose(y[: len(head)], head)
+
+
+def test_a_solver_error_on_a_feasible_pan_chunk_is_retried_not_fatal():
+    # A real pan chunk (Fairport 05.30 H2, 3-min dev window at 61400, lens 30-56 deg)
+    # on which HiGHS' default dual simplex stopped with "Solve error" (status 4) and
+    # aborted the whole plan, although the problem is feasible.
+    z = np.load(
+        Path(__file__).parent / "fixtures" / "clip_framer" / "pan_solve_error.npz"
+    )
+    tiers = [
+        (z[f"t{k}_0"], z[f"t{k}_1"], z[f"t{k}_2"], int(z[f"t{k}_side"]))
+        for k in range(5)
+    ]
+    lo, hi, smooth, head = z["lo"], z["hi"], tuple(z["smooth"]), z["head"]
+    speed, accel = float(z["speed"]), float(z["accel"])
+    c, a, b, bounds, _ = _l1_problem(tiers, lo, hi, smooth, speed, accel, head)
+    default_fails = (
+        linprog(c, A_ub=a, b_ub=b, bounds=bounds, method="highs").status != 0
+    )
+    log = []
+    y = l1_path(tiers, lo, hi, smooth, speed, accel, head, log, "pan")
+    _within_caps(y, lo, hi, speed, accel, head)
+    # the same problem is solved by another algorithm: caps untouched, no flag needed
+    assert len(log) == int(default_fails)
+    for entry in log:
+        assert entry["axis"] == "pan" and entry["failed"][0]["status"] == 4
+        assert entry["solved_with"]["cap_scale"] == 1.0
+
+
+def _falling_bound(relax):
+    # The upper bound drops from 10 to 1 at update 30, faster than the caps allow from
+    # 9.5; the second chunk (updates 17-47) starts from the first chunk's head.
+    n = 60
+    lo, hi = np.zeros(n), np.where(np.arange(n) < 30, 10.0, 1.0)
+    log = []
+    y = l1_path_chunked(
+        [(np.full(n, 9.5), 0.0, 1.0, 0)],
+        lo,
+        hi,
+        (2.0, 60.0, 600.0),
+        1.5,
+        0.1,
+        30,
+        10,
+        log=log,
+        label="tilt",
+        relax_caps=relax,
+    )
+    return y, lo, hi, log
+
+
+def test_caps_that_cannot_be_met_fail_unless_relaxing_is_allowed():
+    with pytest.raises(RuntimeError, match="relax_caps_on_failure"):
+        _falling_bound(relax=False)
+
+
+def test_allowed_relaxation_doubles_the_caps_keeps_the_seam_and_is_recorded():
+    y, lo, hi, log = _falling_bound(relax=True)
+    assert np.all(y >= lo - 1e-6) and np.all(y <= hi + 1e-6)
+    assert np.allclose(y[:20], 9.5)  # the head the second chunk started from is kept
+    assert np.max(np.abs(np.diff(y))) <= 2 * 1.5 + 1e-6
+    (entry,) = log
+    assert entry["axis"] == "tilt updates 17-47"
+    assert [f["status"] for f in entry["failed"]] == [2, 2, 2]  # infeasible as given
+    assert entry["solved_with"]["cap_scale"] == 2.0
+
+
+def test_the_last_relaxation_drops_the_caps_but_keeps_the_head():
+    # the head reaches the upper bound still moving up; no finite cap here can stop it
+    n = 40
+    head = np.array([8.0, 9.0, 10.0])
+    log = []
+    y = l1_path(
+        [(np.full(n, 5.0), 1.0, 1.0, 0)],
+        np.zeros(n),
+        np.full(n, 10.0),
+        (2.0, 60.0, 600.0),
+        1.5,
+        0.001,
+        head,
+        log,
+        "tilt",
+        relax_caps=True,
+    )
+    assert np.allclose(y[:3], head) and np.all(y <= 10 + 1e-6) and np.all(y >= -1e-6)
+    (entry,) = log
+    assert [f["cap_scale"] for f in entry["failed"]] == [1.0, 1.0, 1.0, 2.0, 4.0]
+    assert entry["solved_with"]["cap_scale"] is None
+
+
+def test_a_solve_that_works_first_time_records_nothing():
+    n = 100
+    log = []
+    l1_path(
+        [(np.full(n, 5.0), 1.0, 1.0, 0)],
+        np.zeros(n),
+        np.full(n, 10.0),
+        (2.0, 60.0, 600.0),
+        1.5,
+        0.1,
+        log=log,
+    )
+    assert log == []
+
+
+def test_config_overrides_set_fields_and_refuse_unknown_names():
+    from training.cli.clip_framer import PathConfig, config_from_overrides
+
+    track, path = config_from_overrides(
+        {"track": {"miss_cost": 3.2}, "path": {"lens_deg": [34, 40, 48, 56]}}
+    )
+    assert track.miss_cost == 3.2 and track.restart_cost == TrackConfig().restart_cost
+    assert path.lens_deg == (34, 40, 48, 56)
+    assert config_from_overrides({}) == (TrackConfig(), PathConfig())
+    for bad in ({"track": {"miss_cots": 1.0}}, {"camera": {}}):
+        try:
+            config_from_overrides(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {bad}")
