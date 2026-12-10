@@ -6,7 +6,8 @@ One run covers global frames ``[start, end)`` at a stride (default 4) on the glo
 - ``balls``: B's candidates as the framer stores them, normalised ``[x, y, score, size, outside]``
   rows, best 12 first, zero-padded to 12;
 - ``player_boxes``: person boxes, normalised ``[x1, y1, x2, y2]``;
-- ``players_in_field``: how many people stand inside the field outline.
+- ``players_in_field``: how many people stand inside the field outline (counting the tile boxes
+  too with ``--person-tiles``).
 
 Each detected frame is handled on its own (the detector keeps no history), so ranges can be run in
 any order, on any machine, and joined. Every wanted frame must decode, or the run fails.
@@ -119,8 +120,12 @@ def main() -> None:
         totals["decode"] += time.monotonic() - t
         if detector is None:
             height, width = bgr.shape[:2]
+            # the detector skips frames off its stride; a listed frame may be any frame
             detector = DetrBoxDetector(
-                ball_session, DetectorConfig(polygon, width, height, stride=args.stride)
+                ball_session,
+                DetectorConfig(
+                    polygon, width, height, stride=1 if args.frames else args.stride
+                ),
             )
             if args.person_tiles:
                 from training.cli.far_person_rows import Tiler  # noqa: PLC0415
