@@ -79,9 +79,9 @@ tiles, the rest the other half's human-set balls) and 10,000 to 16,000 negatives
   not down; both fail; the decoy halving alone passes).
 - On the step-1 clip alone (14 human-set rows, diagnostic): track-hit 10 before, 9 `cross`,
   10 `self`; in view 13, 12, 13.
-- Why the far ball loses as much as the decoys was not measured here. The next lever for the
-  decoys is a cheaper one that leaves B's scores alone, such as the track's own penalty on a
-  place where B responds for long stretches.
+- Why the far ball's scores fall was not measured here. B already scores the real far ball low
+  (0.1-0.3 in the step-1 losses), so the next lever lifts the far ball itself rather than
+  suppressing decoys (a track cost on long-lived busy places was already tried and did not help).
 
 ---
 
