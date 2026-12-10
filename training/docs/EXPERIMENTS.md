@@ -227,10 +227,10 @@ the labelled decoded frame. Of those 39, 24 are new near training rows; 11 are f
   (treat, epoch 21) and 24 with 10 (control, epoch 10). No epoch of either arm met both limits;
   every epoch from the fifth on found 21 to 25 near balls. On their own training rows at the last
   epoch, treat found 144 of 184 near balls and control 118 of 160.
-- At the last epoch the same 4 near balls were missed by both arms. Treat's 9 alarm frames were
-  7 frames with a near ball and 2 without (control: 9 and 1), so on this game near recall is
-  close to the limit and the alarms come mostly from extra responses on frames that hold a near
-  ball. Those alarms have not yet been looked at by eye.
+- At the last epoch the same 4 near balls were missed by both arms (one of them, frame 86712, is
+  not on a near tile, so it can never be a routed hit). Treat's 9 alarm frames were 7 frames with
+  a near ball and 2 without (control: 9 and 1), so on this game near recall meets the limit and
+  the alarms come mostly from extra responses on frames that hold a near ball. Those alarms have not yet been looked at by eye.
 - Nothing was promoted; neither validation game was read.
 
 ---

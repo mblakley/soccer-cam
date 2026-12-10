@@ -19,7 +19,7 @@ Branch `fix/review-set-frame-mapping`. See DECISIONS 2026-12-10 and 2026-12-09 (
   game, with the rule declared in EXPERIMENTS before the run.
 - Round 5 result: the added rows were not kept (both arms found 23.9 of 28 near balls over the
   last 8 epochs) and the transfer limits were missed: 24 of 28 near balls but 6 alarm frames
-  against 5 at the picked epoch. On the new game recall is near the limit; the alarms, mostly
+  against 5 at the picked epoch. On the new game recall meets the limit; the alarms, mostly
   extra responses on frames that hold a near ball, are what fails. Neither validation game was read.
 
 ## 2026-12-09 — Code-only runner redeploys keep their task

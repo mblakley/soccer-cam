@@ -59,9 +59,9 @@ detector B's training targets, the YOLOX 026 annotations (887 of 2,567 labelled 
 row), and the 2026-12-09 near-detector runs (060b, 060c). Re-scored at the judged frames, 060c's
 transfer result moves from 26 to 31 of 60 near balls and from 11 to 4 alarm frames of 100
 (still a miss). Earlier verdicts are not re-read here; a later read of a pinned label file uses
-the new hashes. Rows written from now on take each verdict's frame from the set's own bookkeeping
-(as `review_set_rows` does), never from a seek in video; an integer `ts` is not by itself the sign of
-an on-frame row.
+the new hashes. Rows written from now on take each verdict's frame from the set's own
+bookkeeping (as `review_set_rows` does), never from a seek in video; an integer `ts` is not by
+itself the sign of an on-frame row.
 
 
 ## 2026-12-09 (d): Field geometry falls back to a fit on panorama viewing rays when the planar fit fails
