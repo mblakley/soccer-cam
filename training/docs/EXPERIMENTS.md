@@ -49,21 +49,27 @@ model or input size made for 40-100 px people.
 Code `a2790f09`. Counted by eye on each frame's far band, one arm at a time (that arm's far boxes
 drawn alone and numbered). People standing on the far touchline among the spectators (feet on
 the outline) are persons but not players: they are not counted as visible, and a box on one is
-listed separately. A box on no person: none in any arm.
+listed separately; people playing on or at the touchline are counted. A box on no person: none in
+any arm. A review recount (2026-12-10) found players the first count missed, all unboxed by every
+arm: at 60000 two players chasing the ball along the far touchline (counted as one) and two
+players hidden behind another; at 9440 a player hidden behind another and one running along the
+far touchline. The table below includes them. A keeper on the left goal line at 60000, boxed by
+both tile arms, stands just outside the outline and is not counted; counting him changes nothing.
 
 | Frame | Far players visible | `full` boxed | `tiles05` boxed | `tiles1x` boxed | Touchline boxes `tiles05` / `tiles1x` |
 |---|---|---|---|---|---|
-| 9440 | 17 | 5 | 16 | 16 | 1 / 1 |
+| 9440 | 19 | 5 | 16 | 16 | 1 / 1 |
 | 10700 | 22 | 1 | 18 | 20 | 0 / 1 |
 | 30000 | 22 | 2 | 19 | 20 | 0 / 1 |
-| 60000 | 19 | 1 | 18 | 17 | 1 / 3 |
+| 60000 | 22 | 1 | 18 | 17 | 1 / 3 |
 | 75000 | 11 | 2 | 10 | 11 | 0 / 2 |
-| **Total** | **91** | **11 (0.12)** | **81 (0.89)** | **84 (0.92)** | **2 / 8** |
+| **Total** | **96** | **11 (0.11)** | **81 (0.84)** | **84 (0.88)** | **2 / 8** |
 
 - The tool's own far-half box counts (measure 2) are 11, 83 and 92. They equal the boxed players
   plus the touchline boxes, so the eye count and the tool agree.
-- Missed by `tiles05`: mostly a player partly hidden behind another, where one box covers both
-  (7 of 10). One small far runner at 60000 is missed by every arm.
+- Missed by `tiles05` (15): players partly hidden behind another, where one box covers both or
+  none does, and small players running along the far touchline. 9 of the 15 are missed by every
+  arm.
 - Cost on the 4070, median seconds per frame: `full` 0.061; added tiles: `tiles05` +0.220 (4 tiles),
   `tiles1x` +0.394 (7 tiles). Estimated 1060 cost per frame: `tiles05` 0.26 s (0.29 s by tile
   count), `tiles1x` 0.43 s (0.46 s), against the full pass alone at 0.057 s. For scale, B's rows
