@@ -1,6 +1,19 @@
 # Current Status
 
-*Last updated: 2026-12-10 — clip ladder step 1: the offline clip framer on a 3-minute Fairport 05.30 clip; motion a tenth of the automatic framer's, ball in frame 12 of 13.*
+*Last updated: 2026-12-10 — far-band person tiles box 0.89 of far players (full frame 0.12) for about 0.26 s a frame on the 1060.*
+
+## 2026-12-10 — Person boxes on far players from far-band tiles
+
+Branch `feat/person-far-tiles`. See EXPERIMENTS EXP-HYB-04.
+
+- The deployed person pass shrinks the whole panorama into one 1280 input, so far players arrive
+  about 10 px tall: it boxed 11 of 91 far players on five Fairport 05.30 frames.
+- The same model on four 2560 px tiles over the far band, each resized to 1280, merged with the
+  full pass, boxed 81 of 91 with no box on a non-person; native 1280 tiles (7) boxed 84 for nearly
+  twice the time. The 4-tile arm goes forward: about +0.22 s a frame on the 4070, an estimated
+  0.26 s a frame in all on the 1060.
+- `persons(..., scores=True)` returns each box's confidence; the default return is unchanged.
+
 
 ## 2026-12-10 — Clip ladder step 1: an offline clip framer
 

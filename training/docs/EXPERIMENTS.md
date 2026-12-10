@@ -45,6 +45,35 @@ model or input size made for 40-100 px people.
 
 **Run.** 4070 laptop, one queued job, a few minutes (5 frames, 3 timed repeats).
 
+**Result (2026-12-10): `tiles05` passes and goes forward; `tiles1x` passes too but costs more.**
+Code `a2790f09`. Counted by eye on each frame's far band, one arm at a time (that arm's far boxes
+drawn alone and numbered). People standing on the far touchline among the spectators (feet on
+the outline) are persons but not players: they are not counted as visible, and a box on one is
+listed separately. A box on no person: none in any arm.
+
+| Frame | Far players visible | `full` boxed | `tiles05` boxed | `tiles1x` boxed | Touchline boxes `tiles05` / `tiles1x` |
+|---|---|---|---|---|---|
+| 9440 | 17 | 5 | 16 | 16 | 1 / 1 |
+| 10700 | 22 | 1 | 18 | 20 | 0 / 1 |
+| 30000 | 22 | 2 | 19 | 20 | 0 / 1 |
+| 60000 | 19 | 1 | 18 | 17 | 1 / 3 |
+| 75000 | 11 | 2 | 10 | 11 | 0 / 2 |
+| **Total** | **91** | **11 (0.12)** | **81 (0.89)** | **84 (0.92)** | **2 / 8** |
+
+- The tool's own far-half box counts (measure 2) are 11, 83 and 92. They equal the boxed players
+  plus the touchline boxes, so the eye count and the tool agree.
+- Missed by `tiles05`: mostly a player partly hidden behind another, where one box covers both
+  (7 of 10). One small far runner at 60000 is missed by every arm.
+- Cost on the 4070, median seconds per frame: `full` 0.061; added tiles: `tiles05` +0.220 (4 tiles),
+  `tiles1x` +0.394 (7 tiles). Estimated 1060 cost per frame: `tiles05` 0.26 s (0.29 s by tile
+  count), `tiles1x` 0.43 s (0.46 s), against the full pass alone at 0.057 s. For scale, B's rows
+  took 2.66 s per detected frame on the 1060 in the same receipt.
+- Rule: both arms clear 0.75 and are more than 0.4 above `full`, and neither has a box on no
+  person, so the cheaper `tiles05` goes forward. If touchline people were counted as false boxes,
+  `tiles1x` (1.6 per frame) would fail and `tiles05` (0.4) would still pass.
+- One game, five frames, development data. Whether the release's person pass adopts the tiles
+  belongs to the framer work that uses the cues.
+
 ---
 
 ## EXP-HYB-02: clip ladder, step 1: a smooth offline framer on a 3-minute clip (declared 2026-12-10)
