@@ -74,6 +74,19 @@ listed separately. A box on no person: none in any arm.
 - One game, five frames, development data. Whether the release's person pass adopts the tiles
   belongs to the framer work that uses the cues.
 
+**Rows for the clip loop (declared 2026-12-10).** So the clip framer's player cues can be re-tested,
+`training/cli/far_person_rows.py` adds the `tiles05` boxes to the stored rows the framer reads, in
+the same format and on the same frames (every 4th). The stored full-frame boxes are kept as they
+are, so only the far-band additions differ; a tile box is added unless it overlaps a stored box or
+a more confident tile box at IoU 0.5 (EXP-HYB-04 merged all boxes by confidence instead). Ball rows
+are copied unchanged. Rows written:
+- Fairport 05.30, both halves (development), from the half clips the stored rows were made from.
+  The step-1 clip (8616-12156) lies inside the first half.
+- Fairport 05.28, global 16508-20448: the fresh clip 16708-20248 with the 200-frame margin the
+  framer's track reads. That clip is scored only; nothing is tuned on these rows.
+No label is read. 4070 laptop: first the 05.28 window and the 05.30 first half (about 75 min),
+then the second half (about 55 min) as a separate job.
+
 ---
 
 ## EXP-HYB-02: clip ladder, step 1: a smooth offline framer on a 3-minute clip (declared 2026-12-10)

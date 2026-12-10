@@ -67,6 +67,22 @@ def iter_frames_from_segments(
             )
 
 
+def iter_frames_from_clip(
+    clip,
+    local_to_global: dict[int, int],
+    vrot,
+    *,
+    hwaccel: bool = False,
+    cluster_gap: int = 30,
+) -> Iterator[tuple[int, np.ndarray]]:
+    """Yield ``(global_frame, bgr_ndarray)`` from one clip (a half clip, say) for the wanted
+    presentation-order indices ``local_to_global``, in ascending order, with display rotation
+    ``vrot`` applied. Unlike ``iter_frames_from_segments`` a decode error is raised."""
+    import av  # noqa: PLC0415
+
+    yield from _iter_one(av, str(clip), local_to_global, vrot, hwaccel, cluster_gap)
+
+
 def _iter_one(av, clip, local, vrot, hwaccel, cluster_gap):
     from training.data_prep.warped_dataset import (  # noqa: PLC0415
         apply_display_rotation,
