@@ -423,7 +423,7 @@ def test_yielding_job_is_requeued_behind_the_job_it_yields_to(tmp_path):
         "run:002_long.json",
         "done:002_long.json",
     ], events
-    assert "yielded, exit 75" in events[1]
+    assert "yielded to 001_urgent, exit 75" in events[1]
     job = json.loads((queue / "done" / "002_long.json").read_text(encoding="utf-8-sig"))
     assert job["requeues"] == 0
     assert "yielded" in job["last_result"]["result"]
@@ -495,3 +495,31 @@ def test_startable_query_applies_the_dispatch_rules(tmp_path):
     # The query reads only: no runner files, no new queue dirs, every job where it was.
     assert sorted(p.name for p in queue.iterdir()) == ["handover.pause", "pending"]
     assert len(list(pending.iterdir())) == 5
+
+
+def test_yield_with_no_earlier_job_backs_off_instead_of_spinning(tmp_path):
+    queue = tmp_path / "queue"
+    pending = queue / "pending"
+    pending.mkdir(parents=True)
+    config = tmp_path / "worker.json"
+    write_json(config, worker_config(tmp_path))
+    write_json(pending / "001_alone.json", {"cmd": "exit 75", "resumable": True})
+    process = launch_runner(WORKER / "queue_runner.ps1", config)
+    try:
+        deadline = time.time() + 50
+        while time.time() < deadline and "requeued" not in (
+            (queue / "runner.log").read_text()
+            if (queue / "runner.log").exists()
+            else ""
+        ):
+            time.sleep(0.5)
+        time.sleep(6)  # an immediate restart would have run again by now
+    finally:
+        stop_process(process)
+    log = (queue / "runner.log").read_text()
+    assert log.count("run: 001_alone.json") == 1, log
+    assert "yielded with no earlier startable job" in log
+    job = json.loads((pending / "001_alone.json").read_text(encoding="utf-8-sig"))
+    assert datetime.fromisoformat(job["not_before"]) > datetime.now()
+    assert job["requeues"] == 0
+    assert not list((queue / "failed").iterdir())

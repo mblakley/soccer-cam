@@ -21,7 +21,8 @@
 # Exit 0 -> done, anything else -> failed; each run leaves <job>.result.json beside the job file and
 # a line in <queue>\runner.log. A failed job is never retried by the runner. Exit 75 from a resumable
 # job means "yielded": it goes back to pending unchanged (no failure, no preemption count) and starts
-# again in name order, so a startable job that sorts before it runs first; exit 75 from a job that is
+# again in name order, so a startable job that sorts before it runs first (with none, it waits 5 min
+# rather than restart at once); exit 75 from a job that is
 # not resumable is a failure like any other code. A job in running when
 # the runner starts (reboot, kill) has its recorded process tree stopped before it is moved to
 # failed as "interrupted", or back to pending if resumable. <queue>\runner.status is the heartbeat.
@@ -40,7 +41,7 @@
 # [-Before <job>] [-Config <worker.json>] prints, in name order, the pending jobs the runner could
 # start now by its own rules (valid job, not_before passed, inside the window, est_min x 1.3 fits
 # what is left of it, no handover pause); -Before keeps only jobs that sort before <job>. Exit 0 if
-# it printed any, 1 if none, 2 if the configuration is unusable. It reads only; it does not take the
+# it printed any, 1 if none, 2 if the configuration or the query fails. It reads only; it does not take the
 # queue or poll the game guard. Every job runs with SC_QUEUE_RUNNER (this script), SC_QUEUE_NAME,
 # SC_QUEUE_CONFIG and SC_QUEUE_JOB (its own name) set, so a long resumable job can ask
 #   & powershell -NoProfile -File $env:SC_QUEUE_RUNNER -Name $env:SC_QUEUE_NAME -Config $env:SC_QUEUE_CONFIG -Startable -Before $env:SC_QUEUE_JOB
@@ -154,13 +155,18 @@ function Get-Candidates([datetime]$now) {
 }
 
 if ($Startable) {
-  $now = Get-Date
-  $names = @()
-  if ((In-Window $now) -and -not (Test-Path -LiteralPath (Join-Path $q 'handover.pause'))) {
-    $cutoff = if ($Before -and $Before -notlike '*.json') { "$Before.json" } else { $Before }
-    $names = @(Get-Candidates $now | Where-Object {
-      $_.startable -and (-not $cutoff -or [string]::CompareOrdinal($_.file.Name, $cutoff) -lt 0)
-    } | ForEach-Object { $_.file.BaseName })
+  try {
+    $now = Get-Date
+    $names = @()
+    if ((In-Window $now) -and -not (Test-Path -LiteralPath (Join-Path $q 'handover.pause'))) {
+      $cutoff = if ($Before -and $Before -notlike '*.json') { "$Before.json" } else { $Before }
+      $names = @(Get-Candidates $now | Where-Object {
+        $_.startable -and (-not $cutoff -or [string]::CompareOrdinal($_.file.Name, $cutoff) -lt 0)
+      } | ForEach-Object { $_.file.BaseName })
+    }
+  } catch {
+    [Console]::Error.WriteLine("startable query failed: $_")
+    exit 2
   }
   $names
   exit $(if ($names.Count) { 0 } else { 1 })
@@ -183,6 +189,7 @@ if ($entry -and $entry.guard) {
 $GUARD_POLL_S = 20; $RESUME_AFTER_MIN = 5
 $COOLDOWN_MIN = 15; $COOLDOWN_MAX_MIN = 60; $MAX_REQUEUES = 6
 $YIELD_EXIT = 75   # EX_TEMPFAIL: a resumable job stepped aside; requeue it, not a failure
+$YIELD_BACKOFF_MIN = 5   # a yield with no earlier startable job waits this long, instead of restarting at once
 $lastGameSeen = [datetime]::MinValue
 $lastGuardPoll = [datetime]::MinValue
 $script:game = $null
@@ -306,7 +313,7 @@ while ($true) {
   $env:PYTHONUNBUFFERED = '1'; $env:PYTHONIOENCODING = 'utf-8'
   # What a job needs to ask this runner's -Startable query (see the header).
   $env:SC_QUEUE_RUNNER = $PSCommandPath; $env:SC_QUEUE_NAME = $Name
-  $env:SC_QUEUE_CONFIG = $Config; $env:SC_QUEUE_JOB = $item.BaseName
+  $env:SC_QUEUE_CONFIG = [IO.Path]::GetFullPath($Config); $env:SC_QUEUE_JOB = $item.BaseName
   $p = Start-Process -FilePath cmd.exe -ArgumentList '/c', $job.cmd -RedirectStandardOutput $log `
     -RedirectStandardError "$log.err" -NoNewWindow -PassThru
   $null = $p.Handle  # without this, ExitCode is $null after the process exits
@@ -369,10 +376,17 @@ while ($true) {
     continue
   }
   if ($rc -eq $YIELD_EXIT -and $null -eq $oom -and $job.resumable) {
-    # Stepped aside (e.g. for a job that sorts before it): back to pending as it was, no failure
-    # and no preemption count; name order decides what starts next.
+    # Stepped aside for a job that sorts before it: back to pending as it was, no failure and no
+    # preemption count; name order decides what starts next. With no such job, a restart now would
+    # just yield again, so it waits YIELD_BACKOFF_MIN instead of spinning.
+    $now = Get-Date
+    $earlier = @(Get-Candidates $now | Where-Object { $_.startable -and [string]::CompareOrdinal($_.file.Name, $item.Name) -lt 0 })
     $res.result = "yielded (exit $YIELD_EXIT); requeued"
-    Requeue $item $job (Get-Date) ([int]$job.requeues) "yielded, exit $YIELD_EXIT after $min min" $res
+    if ($earlier.Count) {
+      Requeue $item $job $now ([int]$job.requeues) "yielded to $($earlier[0].file.BaseName), exit $YIELD_EXIT after $min min" $res
+    } else {
+      Requeue $item $job $now.AddMinutes($YIELD_BACKOFF_MIN) ([int]$job.requeues) "yielded with no earlier startable job, exit $YIELD_EXIT after $min min; backing off" $res
+    }
     continue
   }
   $to = if ($rc -eq 0 -and $null -eq $oom) { 'done' } else { 'failed' }
