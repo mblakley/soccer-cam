@@ -4,6 +4,50 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-HYB-02: clip ladder, step 1: a smooth offline framer on a 3-minute clip (declared 2026-12-10)
+
+**Question.** Does an offline framer that plans the whole clip at once (one ball track, then an
+L1-smoothed camera) look smoother than the automatic framer on the same clip, while keeping the
+ball in frame, and does the near-band detector help it? Ladder rules: DECISIONS 2026-12-10 (b).
+
+**Framer** (`training/cli/clip_framer.py`; measurement `training/cli/framer_measure.py`):
+- Rows: detector B everywhere the field geometry expects a ball under 14 source px, the near-band
+  detector where it expects 14 px or more (hybrid arm); B alone in the other arm. Fixed responses
+  are removed first with the run-length rule of EXP-HYB-01 F2, found over the whole half.
+- Track: shortest path over all rows (row cost -log score, a missed detected frame 2.1, a step
+  between rows by its speed on the field, a jump 6.0), over the clip plus 10 s each side; gaps up
+  to 3 s between linked rows are bridged on the field.
+- Camera: pan, tilt and lens each one L1 fit with dead zones (ball within the middle 45% of the
+  half-width costs nothing; past 90% costs ten times more), L1 weights on the first three
+  differences, and caps: pan 30 deg/s and 40 deg/s^2, tilt 8 deg/s, lens 6 deg/s. Lens 40 to 56
+  degrees by expected ball size, wider while the ball is bridged, 60 while lost. Pitch kept
+  where the rendered view samples at most 4% outside the source; the view's sides kept inside
+  the panorama.
+- Values were set on synthetic tests and on a label-free development window of the same half
+  (global frames 20000 to 23540: 3.7 pan reversals a minute, 158 deg of pan a minute, blank
+  share at most 0.041, every tracked ball position in frame), not on the scored clip.
+
+**Clip 1 (pinned before any camera path for it existed).** `heat__2026.05.30_vs_Fairport_away`,
+first half, global frames 8616 to 12156 (3,540 frames, about 180 s), rotation 0. Rule: the
+first-half 3-minute window at least 1,200 frames from the framer development windows with the
+most visible human-set positions, excluding the `mined_near` rows that trained the near detector:
+13 visible positions (hard 4, mid 5, diverge 2, near_close 2), none obscured.
+B and person rows: the dense acquisition of that half (one detected frame in four). Near rows:
+the best near-band checkpoint so far, round 5 treat (sha256 2d90aef8...), run fresh on the
+detected frames.
+
+**Arms.** Old: the automatic framer's protected camera (the full-game run's code, 514d0948) on
+the same clip's rows. New: the offline framer, hybrid rows. Reported only: the offline framer on
+B rows alone. The video stacks old above new.
+
+**Read.** Visible in frame per arm (13 rows; floor 0.90, target 0.99), and motion per arm from
+the renderer's applied view: pan reversals a minute, pan travel a minute, p95 pan speed and
+acceleration, peak tilt (limit 15 deg/s), largest blank share (limit 0.05), lens percentiles.
+Fairport 05.30 is a training game for B and for the near detector's background rows, and a
+framer development game, so these are development readings; Mark's eye decides the step.
+
+---
+
 ## EXP-GEOM-01: drawn touchlines are great circles of the panorama, not straight lines (2026-12-09)
 
 **Question.** Is the planar pixel homography's failure on `heat__2025.07.22_vs_Fairport_away`
