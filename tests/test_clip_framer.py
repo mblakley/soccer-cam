@@ -1,8 +1,12 @@
 """The clip framer: one ball track over all rows, then smooth L1 camera axes."""
 
 import numpy as np
+import pytest
 
-from training.cli.clip_framer import (
+# the framer's L1 solves use scipy, which is in the training-only `ml` extra
+pytest.importorskip("scipy")
+
+from training.cli.clip_framer import (  # noqa: E402
     TrackConfig,
     ball_series,
     l1_path,
