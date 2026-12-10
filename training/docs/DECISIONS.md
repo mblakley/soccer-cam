@@ -7,6 +7,58 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-10: Near detector round 5: Hilton 06.08 stays out, Chili 05.27 is spent, Fairport 06.06 is the transfer game
+
+**Context.** Round 4 of the near-band detector (EXPERIMENTS EXP-HYB-01) met its own rule but
+missed the Chili 05.27 transfer limits: its best epoch found 40 of 54 near balls with an alarm
+on 9 of 94 frames, against 44 and 8. Recall is now the limit. A person has reviewed the near-ball
+candidates mined from two games: 39 confirmed balls on Fairport 05.30 and 85 on Hilton 06.08.
+
+**Decisions (Mark).**
+1. Hilton 06.08 is frozen and unseen: round 5 neither reads nor trains on it. Its reviewed
+   candidates are not used, and the 22 background scenes and 7 background canvases that rounds
+   1 to 4 took from it leave training.
+2. Round 5 trains on the 39 confirmed Fairport 05.30 near balls plus the existing negatives.
+3. Chili 05.27 is spent as a transfer game. Round 5 is read on a new transfer game that is not
+   frozen (Hilton 06.08, Lakefront SC Sullivan 06.06) and not used in training, declared with
+   its rule before any result. It is Fairport 06.06 (away); EXPERIMENTS has why and its limits.
+
+## 2026-12-09 (e): Label rows written one or two frames late are moved in place (an exception to append-only)
+
+**Context.** The label files (`ball_labels.jsonl` beside each game's video) are append-only. The
+first consolidation of review verdicts into them (2026-06-26) wrote some rows one or two frames
+after the frame the person judged. For a review set cut from a whole-game or start-trimmed
+recording, that script measured the set's frame offset by seeking in the video and comparing
+frames, and its sweep credited every frame to an offset one too high; on one game the seek
+landed one further. Rows of sets cut from one segment's own clip, and every row written later
+(integer `ts`), sit on the judged frame. Found while diagnosing the 2026-12-09 near-detector
+retrain: on its transfer game 36 of 60 near positions were a frame late, and the ball had moved
+20 to 70 px in the scored frame.
+
+**Decision (Mark).** Fix the rows in place rather than append correction rows, so every reader
+gets the judged frame without a supersede rule:
+- Only sets whose offset was confirmed on decoded frames (the stored review image matched against
+  the frames around the row, by eye on click sheets, or by agreement with another set that
+  labelled the same ball), each with its own offset. 9 sets on 4 games (1,051 rows) and then 24
+  sets on 6 games (1,951 rows); one game's three sets (Irondequoit 06.15) are held because their
+  images disagree.
+- Each moved row keeps its fields and gains `frame_fix` (`from` the old `seg`/`f`, `offset`,
+  `reason`, `date`). No row was dropped or added, and none moved across a segment start.
+- Every file was copied to an archive on the training data drive with its checksum list before
+  the write; the write checks the live file still has the hash the dry run read; the written
+  files were checked on decoded frames afterwards.
+- `training/data_prep/game_sidecars.py` gains `review_set_rows`, which maps a set's verdicts from
+  the set's own bookkeeping (segment clip, game frame axis, or an explicit measured offset) and
+  never seeks in video.
+
+**Consequences.** Anything built from the label files before 2026-12-09 read the late rows. Checked:
+detector B's training targets, the YOLOX 026 annotations (887 of 2,567 labelled frames on a late
+row), and the 2026-12-09 near-detector runs (060b, 060c). Re-scored at the judged frames, 060c's
+transfer result moves from 26 to 31 of 60 near balls and from 11 to 4 alarm frames of 100
+(still a miss). Earlier verdicts are not re-read here; a later read of a pinned label file uses
+the new hashes. Rows written from now on come from `review_set_rows`.
+
+
 ## 2026-12-09 (d): Field geometry falls back to a fit on panorama viewing rays when the planar fit fails
 
 **Context.** `build_field_geometry` fits one planar homography from the 10-point outline to a
