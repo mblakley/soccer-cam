@@ -226,6 +226,34 @@ score above the spectators, a detector question. Fresh clip 1 (Fairport 05.28, f
 16708-20248, pinned before any path existed) was rendered against the full-game video's camera;
 it is scored on human-set positions set for it, blind to the paths.
 
+**Human-set dense rows (2026-12-10).** One position every 100 frames on fresh clip 1 (36 frames: 28
+ball, 7 obscured with the position set where the ball is hidden, 1 not visible and left out) and
+one every 20 frames over clip 1's two losses (35 frames: 27 ball, 5 obscured, 3 not visible).
+
+| fresh clip 1, ball rows in frame (95% Wilson) | old (full-game video) | offline, step-1 settings | tuned | tuned + far lens |
+|---|---|---|---|---|
+| ball (28) | 28 (0.88-1.00) | 26 (0.77-0.98) | 24 (0.69-0.94) | 24 (0.69-0.94) |
+| ball + obscured (35) | 34 | 33 | 31 | 31 |
+
+Paired against the old camera, tuned + far lens wins 0 ball rows and loses 4 (exact sign test
+p 0.125); with obscured rows, 1 and 4. Against the step-1 settings it loses 2 and wins none. The
+tuned settings do not carry over to the new clip: on three of the four misses the track holds a
+confident trail on another object 1,100 to 3,000 px from the ball; the fourth is the clip's first
+frame, with the ball at the bottom of the panorama, which only the old camera's 70 deg view holds.
+
+Clip 1's losses, seconds out of frame (each position stands for at most 1 s each side):
+
+| span | old | step-1 settings | tuned | tuned + far lens |
+|---|---|---|---|---|
+| 0:31-0:52 (20 positions) | 7.1 | 14.7 | 8.6 | 8.6 |
+| 1:42-1:54 (12 positions) | 0.0 | 0.0 | 4.0 | 6.1 |
+
+Over 1:42-1:54 the step-1 camera counts as in frame although it was judged lost by eye: it holds
+the near-corner spectators and the ball sits at the top-left edge of the view (edge margin
+0.02-0.14). Ball in frame at any margin is more lenient than the eye. Verdict: neither the tuned
+settings nor the far lens beat the old camera on the new clip; the clip ladder does not move to
+step 2.
+
 ## EXP-HYB-02: clip ladder, step 1: a smooth offline framer on a 3-minute clip (declared 2026-12-10)
 
 **Question.** Does an offline framer that plans the whole clip at once (one ball track, then an

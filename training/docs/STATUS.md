@@ -1,6 +1,6 @@
 # Current Status
 
-*Last updated: 2026-12-10 — clip ladder: tuned track settings fix one of clip 1's two ball losses; framer path solves no longer abort a run.*
+*Last updated: 2026-12-10 — clip ladder: tuned track settings fix one of clip 1's losses but lose to the old camera on a new clip (24 vs 28 of 28); path solves no longer abort a run.*
 
 ## 2026-12-10 — Clip ladder: clip 1's ball losses, track settings, path solve fallback
 
@@ -10,7 +10,9 @@ Branch `feat/far-side-track-choice`. See EXPERIMENTS "EXP-HYB-02 follow-up".
   while the far ball scores only 0.1-0.3. Track settings miss 3.2 / speed sigma 12 m/s / lonely 0
   raise track hit on Fairport 05.30's 190 human-set rows from 0.700 to 0.789 and fix the first
   loss, not the second. They are passed with `clip_framer --config` (json overrides; the settings
-  used are written to `diagnostics.json`), not made defaults.
+  used are written to `diagnostics.json`), not made defaults. On a new clip with human-set rows
+  (Fairport 05.28) they do not carry over: ball rows in frame 24 of 28 against 28 for the old
+  camera (0 wins, 4 losses) and 26 for the step-1 settings, so the ladder stays at step 1.
 - The full-frame person rows box only a few of the far-side players (median 4 boxes a frame
   inside the field), so player-based track cues are judged again on the far-band person rows
   (EXP-HYB-04).
