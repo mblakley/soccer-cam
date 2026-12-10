@@ -1,6 +1,22 @@
 # Current Status
 
-*Last updated: 2026-12-10 — near-detector round 6 declared: round 5's alarms are mostly near players' shoes and feet; three arms vary the objectness loss's background budget.*
+*Last updated: 2026-12-10 — clip ladder step 1: the offline clip framer on a 3-minute Fairport 05.30 clip; motion a tenth of the automatic framer's, ball in frame 12 of 13.*
+
+## 2026-12-10 — Clip ladder step 1: an offline clip framer
+
+Branch `feat/smooth-clip-framer`. See DECISIONS 2026-12-10 (b), EXPERIMENTS EXP-HYB-02.
+
+- The hybrid detection and the framer are now developed on a ladder of clips (3 min, 10 min, one
+  half, the whole game), each step's video judged by eye before the next.
+- `training/cli/clip_framer.py` plans a whole clip at once: one shortest-path ball track over B and
+  near-band rows, then pan, tilt and lens each as one L1-smoothed path with dead zones and caps.
+  `framer_measure.py` scores ball in frame and motion from the renderer's own view; `clip_render.py`
+  stacks the old and new cameras in one video.
+- Step 1 (Fairport 05.30, first half, 3 min): pan reversals 3.7 a minute against 39 for the automatic
+  framer, pan travel 215 against 642 deg a minute; ball in frame 12 of 13 rows. The miss is a
+  far-side ball the track lost to a weaker trail. The near detector changes little on this clip.
+- B and person rows can now be computed over short frame ranges (`training/cli/b_person_rows.py`),
+  so long games run as independent chunks.
 
 ## 2026-12-10 — Near detector round 5; label rows on their judged frames
 

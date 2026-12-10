@@ -53,6 +53,27 @@ acceleration, peak tilt (limit 15 deg/s), largest blank share (limit 0.05), lens
 Fairport 05.30 is a training game for B and for the near detector's background rows, and a
 framer development game, so these are development readings; Mark's eye decides the step.
 
+**Result (2026-12-10, RTX 4070 laptop, code f2985900).**
+
+| arm | in frame, rows | in frame, moments | pan reversals/min | pan deg/min | p95 pan deg/s | p95 pan deg/s^2 | tilt reversals/min | lens reversals/min | max blank | lens p10/p50/p90 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| old (automatic) | 13/13 | 11/11 | 39.0 | 642 | 36.9 | 130 | 12.7 | 9.0 | 0.050 | 59/65/69 |
+| new, hybrid | 12/13 | 10/11 | 3.7 | 215 | 13.3 | 9.3 | 4.7 | 5.7 | 0.041 | 42/44/51 |
+| new, B only | 12/13 | 10/11 | 4.3 | 228 | 13.2 | 9.2 | 5.0 | 4.7 | 0.041 | 42/44/53 |
+
+- The new camera moves about a tenth as often and a third as far as the old one, at a lower peak speed
+  and with a fourteenth of the p95 acceleration. Ball in frame is 0.92 by row, above the floor but below
+  the target.
+- The one miss (frame 11920, a far-side ball near the top of the panorama) is a track error, not a
+  camera limit. B scores the ball 0.23 within 3 px of the human-set position, but the shortest path
+  is following a weaker far-side trail about 730 px to the right, mostly bridged, and the view stays
+  with that trail. The old camera kept the ball, at its edge, with a lens about 22 degrees wider.
+- The near detector barely changes this clip: 160 near rows in the tracked span, 16 on the track,
+  and the same miss. Only one scoring row is in the near band. Its effect on the motion is small: pan
+  travel goes from 228 to 215 deg/min.
+- Time on the 4070: near rows 171 s for 985 detected frames (decode included); each plan about
+  110 s on the CPU; the stacked render of two paths 342 s for 3,540 frames.
+
 ---
 
 ## EXP-GEOM-01: drawn touchlines are great circles of the panorama, not straight lines (2026-12-09)
