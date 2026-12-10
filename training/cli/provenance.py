@@ -71,6 +71,7 @@ def git_state(repo) -> dict:
             )
         return done.stdout
 
+    repo = Path(git("rev-parse", "--show-toplevel").decode().strip())
     commit = git("rev-parse", "HEAD").decode().strip()
     diff = git(
         "diff",

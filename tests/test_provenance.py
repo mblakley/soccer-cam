@@ -83,6 +83,15 @@ def test_a_new_untracked_file_marks_the_checkout_dirty(tmp_path):
     assert provenance.git_state(repo)["diff_sha256"] != first
 
 
+def test_a_subfolder_sees_untracked_files_anywhere_in_the_checkout(tmp_path):
+    repo = _repo(tmp_path)
+    (repo / "sub").mkdir()
+    (repo / "root_note.py").write_text("x = 1\n")
+    state = provenance.git_state(repo / "sub")
+    assert state["dirty"] is True and state["untracked"] == ["root_note.py"]
+    assert state == provenance.git_state(repo)
+
+
 def test_a_missing_input_or_an_empty_directory_is_refused(tmp_path):
     with pytest.raises(FileNotFoundError):
         provenance.manifest_sha256(tmp_path / "not-there")
