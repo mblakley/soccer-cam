@@ -1,6 +1,17 @@
 # Current Status
 
-*Last updated: 2026-12-10 — far-band person tiles box 0.84 of far players (full frame 0.11) for about 0.26 s a frame on the 1060.*
+*Last updated: 2026-12-10 — a crop verifier on detector-B candidates halves the decoy share but also lowers far-ball scores; track-hit falls (133 to 127 of 190), not kept.*
+
+## 2026-12-10 — A crop verifier on detector-B candidates: not kept
+
+Branch `feat/b-candidate-verifier`. See EXPERIMENTS EXP-HYB-05.
+
+- A small CNN on 48 px crops around each stored B candidate re-scored Fairport 05.30's rows
+  (score = sqrt(B x verifier)), trained without any label of the half it re-scores.
+- It cut the share of first-half frames with a decoy above 0.3 at the right goal line from 0.039
+  to 0.013-0.017, but the real far ball's median best score fell from 0.54 to 0.26-0.36, and the
+  development track-hit fell from 133 to 126-127 of 190 (far 97 to 90-91). B's rows stay as they are.
+- `training/cli/b_candidate_crops.py` and `training/cli/b_verifier.py` stay for later crop work.
 
 ## 2026-12-10 — Person boxes on far players from far-band tiles
 

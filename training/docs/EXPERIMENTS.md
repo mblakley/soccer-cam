@@ -62,6 +62,27 @@ reading; the holdout decides adoption.
 **Run.** 4070 laptop, one queued job: crops (decode of both half clips, about 30-40 minutes),
 then 4 verifier fits of a few minutes each.
 
+**Result (2026-12-10): neither arm passes; B's rows stay as they are.** Code `b89d3489`
+(rebased here). 53 minutes on the 4070. Each fit saw about 930 positives (780 from
+tiles, the rest the other half's human-set balls) and 10,000 to 16,000 negatives.
+
+| Measure | B (before) | `cross` | `self` |
+|---|---|---|---|
+| Decoy share at 0.2 / 0.3 (first half) | 0.089 / 0.039 | 0.051 / 0.017 | 0.033 / 0.013 |
+| Real far ball: median best score, share at 0.3 (151 rows) | 0.544, 0.695 | 0.364, 0.563 | 0.263, 0.450 |
+| Track-hit (190 rows) | 133 (0.700) | 127 (0.668) | 126 (0.663) |
+| Far / near track-hit | 97 / 36 | 91 / 36 | 90 / 36 |
+| B-has-it, selection misses | 169, 40 | 168, 43 | 163, 40 |
+
+- The verifier more than halves the decoy share, but it also lowers the real far ball's scores
+  (median down a third to a half), so the track finds fewer far balls (rule: track-hit +5 and far
+  not down; both fail; the decoy halving alone passes).
+- On the step-1 clip alone (14 human-set rows, diagnostic): track-hit 10 before, 9 `cross`,
+  10 `self`; in view 13, 12, 13.
+- Why the far ball loses as much as the decoys was not measured here. The next lever for the
+  decoys is a cheaper one that leaves B's scores alone, such as the track's own penalty on a
+  place where B responds for long stretches.
+
 ---
 
 ## EXP-HYB-04: person boxes on far-side players from tiles over the far band (declared 2026-12-10)
