@@ -18,7 +18,10 @@ candidates mined from two games: 39 confirmed balls on Fairport 05.30 and 85 on 
 1. Hilton 06.08 is frozen and unseen: round 5 neither reads nor trains on it. Its reviewed
    candidates are not used, and the 22 background scenes and 7 background canvases that rounds
    1 to 4 took from it leave training.
-2. Round 5 trains on the 39 confirmed Fairport 05.30 near balls plus the existing negatives.
+2. Round 5 trains on the confirmed Fairport 05.30 near-ball candidates plus the existing negatives.
+   Of the 39 confirmed balls, 24 are new near rows; the rest are far or mid balls the person
+   clicked instead of the hint, or sit beside a near frame already in training (EXPERIMENTS
+   EXP-HYB-01, round 5).
 3. Chili 05.27 is spent as a transfer game. Round 5 is read on a new transfer game that is not
    frozen (Hilton 06.08, Lakefront SC Sullivan 06.06) and not used in training, declared with
    its rule before any result. It is Fairport 06.06 (away); EXPERIMENTS has why and its limits.
@@ -30,8 +33,8 @@ first consolidation of review verdicts into them (2026-06-26) wrote some rows on
 after the frame the person judged. For a review set cut from a whole-game or start-trimmed
 recording, that script measured the set's frame offset by seeking in the video and comparing
 frames, and its sweep credited every frame to an offset one too high; on one game the seek
-landed one further. Rows of sets cut from one segment's own clip, and every row written later
-(integer `ts`), sit on the judged frame. Found while diagnosing the 2026-12-09 near-detector
+landed one further. Rows of sets cut from one segment's own clip, and the rows written by the
+later per-set consolidations (integer `ts`), sit on the judged frame. Found while diagnosing the 2026-12-09 near-detector
 retrain: on its transfer game 36 of 60 near positions were a frame late, and the ball had moved
 20 to 70 px in the scored frame.
 
@@ -56,7 +59,9 @@ detector B's training targets, the YOLOX 026 annotations (887 of 2,567 labelled 
 row), and the 2026-12-09 near-detector runs (060b, 060c). Re-scored at the judged frames, 060c's
 transfer result moves from 26 to 31 of 60 near balls and from 11 to 4 alarm frames of 100
 (still a miss). Earlier verdicts are not re-read here; a later read of a pinned label file uses
-the new hashes. Rows written from now on come from `review_set_rows`.
+the new hashes. Rows written from now on take each verdict's frame from the set's own bookkeeping
+(as `review_set_rows` does), never from a seek in video; an integer `ts` is not by itself the sign of
+an on-frame row.
 
 
 ## 2026-12-09 (d): Field geometry falls back to a fit on panorama viewing rays when the planar fit fails
