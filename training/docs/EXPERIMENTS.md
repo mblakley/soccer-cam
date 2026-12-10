@@ -8,6 +8,60 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-HYB-03: detector B on 2x-upscaled far-band tiles (declared 2026-12-10, before any run)
+
+**Question.** In clip 1 (Fairport 05.30, global 8616-12156, development data) the second ball loss
+(1:42-1:53) is the track taking B rows on spectators by the right goal line (scores 0.2-0.64)
+while B scores the real far ball 0.1-0.3; the tuned track does not fix it. Does running B a second
+time on 2x-upscaled tiles over the far band lift the real far ball enough that the unchanged
+framer keeps it? Test time only: same model (B, sha256 0207b0c1...), no training.
+
+**Arms.** `native`: B's own 45 tiles of 560 source px for this game's outline. `far2x`: the native
+rows plus B on 66 tiles of 280 source px (each resized to the model input, so the ball is twice as
+large) covering every point where the field geometry expects a ball under 8 px across, plus the
+strip above the far touchline; the far tiles' rows and then the two arms' rows are merged by B's
+own greedy merge (12 px, best 20). Both arms run in one process on the same decoded frame
+(`training/cli/far_upscale_rows.py`).
+
+**Data (development only).** Fairport 05.30, raw segments pinned by digest:
+- every detected frame of global 8416-12352 (step 4: clip 1 and its track margin, 985 frames);
+- every frame that holds a human-set visible ball row (190 rows on 183 frames, both halves;
+  `ball_labels.jsonl` sha256 a459697b...). One row per frame is scored, the first in the file:
+  183 rows, of which 74 expect a ball under 8 px across.
+- Mark's loss-window set for clip 1 (every 20th frame of 9240-9660 and 10620-10860; 27 visible
+  ball rows, human-set, sha256 0636a585...), all inside the window, scored the same way and
+  reported separately.
+- Not used: Fairport 05.28 (step 2 and fresh clip 1), Irondequoit 06.15 (held out).
+
+**Measures (fixed now; `training/cli/far_upscale_measure.py`).**
+1. Far recall on the 183 rows (and on the loss-window set, all rows): rows expecting a ball under 8 px (also under 14 px). A hit is a
+   row scoring at least 0.3 within max(12 px, 3 x the expected diameter) of the label; also at
+   0.5, and the median of the best score within that radius (0 when none).
+2. False rows: rows scoring at least 0.3 in the far band and outside that radius of the frame's
+   label, mean per labelled frame.
+3. Framing: clip 1 re-planned with each arm's rows spliced into the stored first half (near rows,
+   person rows, framer code and the tuned track settings, `config-tuned.json`, unchanged), hybrid
+   arm. Scored on clip 1's 13 pinned rows (in frame), the dense losses (seconds lost, longest
+   loss, on the human-set rows plus the loss-window set) and, over 1:42-1:53 (global 10621-10837),
+   the track positions on the spectator spot (source x 6950-7400, y 900-1150).
+4. Cost: B seconds per frame for each arm on the RTX 4070 laptop. The far tiles add 66 to the
+   45 native ones, so B time rises about 147% (tile count; the run reports the measured rise).
+
+**Decision rule.** far2x goes forward as a candidate for the hybrid only if all hold:
+- far hits at 0.3 (under 8 px) rise by at least 3 rows and at least 25%;
+- false rows per frame rise by at most 1.5x;
+- framing loses no clip-1 row the native arm keeps in frame, and the 1:42-1:53 spectator
+  positions fall.
+Otherwise it is reported and dropped. Adopting it also needs Mark's call on the time cost on the
+customer GPU; this experiment only reports the cost. If it goes forward, the track settings are
+re-checked on far2x rows.
+
+**Run.** One queued job on the laptop, about an hour (1,156 frames at 111 tiles each, about 2.5 s
+a frame, plus staging the segments and two plans). Measures 1, 2 and 4 run in the job; 3's scores
+run locally on the published paths.
+
+---
+
 ## EXP-HYB-05: a crop verifier that re-scores detector-B candidates (declared 2026-12-10)
 
 **Question.** In clip-ladder step 1 (Fairport 05.30, global 8616-12156, development data) both
