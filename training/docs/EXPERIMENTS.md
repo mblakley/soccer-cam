@@ -29,12 +29,14 @@ play. No other game is read.
 **Measures** (fixed now):
 1. Far coverage, counted by eye on each frame's far-band picture: a far player is a person whose
    feet stand inside the field outline beyond the line halfway across the field (drawn on the
-   picture from the field geometry). Coverage = far players boxed / far players visible, summed
-   over the 5 frames, per arm. False far boxes: boxes in the far half on no person, per frame.
+   picture from the field geometry). Counted on full-resolution crops about 1,900 px wide.
+   Coverage = far players boxed / far players visible, summed over the 5 frames, per arm. False far boxes: boxes in the far half on no person, per frame.
 2. The tool's own count of boxes with feet in the far half, per arm (a cross-check of 1).
-3. Cost: median person seconds per frame on the 4070 for `full` and for each arm's added tiles;
-   on the 1060, estimated as (1 + tiles) x the measured 1060 full pass (57 ms per frame over 750
-   frames of Fairport 05.28, the clip worker's B and person run), since the 1060 is busy.
+3. Cost: median person seconds per frame on the 4070 for `full` and for each arm's added tiles.
+   On the 1060 (busy, so not measured here): its measured full pass, 57 ms per frame (42.5 s of
+   person time over 750 detected frames of Fairport 05.28 in a B and person rows run), scaled by
+   each arm's 4070 ratio (full + added tiles) / full; the tile-count scaling (1 + tiles) is shown
+   beside it. Cost is reported and does not decide.
 
 **Decision rule.** An arm goes forward as the release's person pass if far coverage is at least
 0.75, at least 0.4 above `full`'s, with at most 1 false far box per frame on average. If both
