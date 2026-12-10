@@ -4,6 +4,99 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-HYB-04: person boxes on far-side players from tiles over the far band (declared 2026-12-10)
+
+**Question.** The framer's player cues (nearest players, players converging, possession) need
+person boxes on the far side. The deployed person pass letterboxes the whole 7680x2160 panorama
+into one 1280x1280 input, so a far player about 60 source px tall arrives about 10 px tall. On
+clip-ladder step 1 (Fairport 05.30) it boxed about 1 of 19 visible far players at frame 10700 and
+about 6 of 20 at frame 9440. Does running the same model on tiles over the far band box most far
+players, and what does it cost? Test time only: same model (sha256 `c97bed9c...`), same 0.30
+threshold, no training.
+
+**Arms** (`training/cli/person_far_tiles.py`, one process, same decoded frame):
+- `full`: the deployed pass.
+- `tiles1x`: `full` plus the model on one row of native-scale 1280x1280 tiles (7 on this game)
+  from 300 px above the far touchline down, across the field outline's width.
+- `tiles05`: `full` plus the model on 2560x2560 tiles of the same band, each resized to 1280
+  (half scale, 4 tiles).
+Tile boxes touching an inner tile edge are dropped; all boxes are merged by greedy IoU 0.5 NMS.
+
+**Data** (development only): Fairport 05.30, global frames 9440 and 10700 (the step-1 frames
+above; step 1 is development data), 30000 (first half) and 60000, 75000 (second half), all in
+play. No other game is read.
+
+**Measures** (fixed now):
+1. Far coverage, counted by eye on each frame's far-band picture: a far player is a person whose
+   feet stand inside the field outline beyond the line halfway across the field (drawn on the
+   picture from the field geometry). Counted on full-resolution crops about 1,900 px wide.
+   Coverage = far players boxed / far players visible, summed over the 5 frames, per arm. False far boxes: boxes in the far half on no person, per frame.
+2. The tool's own count of boxes with feet in the far half, per arm (a cross-check of 1).
+3. Cost: median person seconds per frame on the 4070 for `full` and for each arm's added tiles.
+   On the 1060 (busy, so not measured here): its measured full pass, 57 ms per frame (42.5 s of
+   person time over 750 detected frames of Fairport 05.28 in a B and person rows run), scaled by
+   each arm's 4070 ratio (full + added tiles) / full; the tile-count scaling (1 + tiles) is shown
+   beside it. Cost is reported and does not decide.
+
+**Decision rule.** An arm goes forward as the release's person pass if far coverage is at least
+0.75, at least 0.4 above `full`'s, with at most 1 false far box per frame on average. If both
+pass, the cheaper (`tiles05`) goes forward. Otherwise both are reported and the next lever is a
+model or input size made for 40-100 px people.
+
+**Run.** 4070 laptop, one queued job, a few minutes (5 frames, 3 timed repeats).
+
+**Result (2026-12-10): `tiles05` passes and goes forward; `tiles1x` passes too but costs more.**
+Code `a2790f09`. Counted by eye on each frame's far band, one arm at a time (that arm's far boxes
+drawn alone and numbered). People standing on the far touchline among the spectators (feet on
+the outline) are persons but not players: they are not counted as visible, and a box on one is
+listed separately; people playing on or at the touchline are counted. A box on no person: none in
+any arm. A review recount (2026-12-10) found players the first count missed, all unboxed by every
+arm: at 60000 two players chasing the ball along the far touchline (counted as one) and two
+players hidden behind another; at 9440 a player hidden behind another and one running along the
+far touchline. The table below includes them. A keeper on the left goal line at 60000, boxed by
+both tile arms, stands just outside the outline and is not counted; counting him changes nothing.
+
+| Frame | Far players visible | `full` boxed | `tiles05` boxed | `tiles1x` boxed | Touchline boxes `tiles05` / `tiles1x` |
+|---|---|---|---|---|---|
+| 9440 | 19 | 5 | 16 | 16 | 1 / 1 |
+| 10700 | 22 | 1 | 18 | 20 | 0 / 1 |
+| 30000 | 22 | 2 | 19 | 20 | 0 / 1 |
+| 60000 | 22 | 1 | 18 | 17 | 1 / 3 |
+| 75000 | 11 | 2 | 10 | 11 | 0 / 2 |
+| **Total** | **96** | **11 (0.11)** | **81 (0.84)** | **84 (0.88)** | **2 / 8** |
+
+- The tool's own far-half box counts (measure 2) are 11, 83 and 92. They equal the boxed players
+  plus the touchline boxes, so the eye count and the tool agree.
+- Missed by `tiles05` (15): players partly hidden behind another, where one box covers both or
+  none does, and small players running along the far touchline. 9 of the 15 are missed by every
+  arm.
+- Cost on the 4070, median seconds per frame: `full` 0.061; added tiles: `tiles05` +0.220 (4 tiles),
+  `tiles1x` +0.394 (7 tiles). Estimated 1060 cost per frame: `tiles05` 0.26 s (0.29 s by tile
+  count), `tiles1x` 0.43 s (0.46 s), against the full pass alone at 0.057 s. For scale, B's rows
+  took 2.66 s per detected frame on the 1060 in the same receipt.
+- Rule: both arms clear 0.75 and are more than 0.4 above `full`, and neither has a box on no
+  person, so the cheaper `tiles05` goes forward. If touchline people were counted as false boxes,
+  `tiles1x` (1.6 per frame) would fail and `tiles05` (0.4) would still pass.
+- One game, five frames, development data. Whether the release's person pass adopts the tiles
+  belongs to the framer work that uses the cues.
+
+**Rows for the clip loop (declared 2026-12-10).** So the clip framer's player cues can be re-tested,
+`training/cli/far_person_rows.py` adds the `tiles05` boxes to the stored rows the framer reads, in
+the same format and on the same frames (every 4th). The stored full-frame boxes are kept as they
+are, so only the far-band additions differ; a tile box is added unless it overlaps a stored box or
+a more confident tile box already added, at IoU 0.5 (EXP-HYB-04 merged all boxes by confidence
+instead). Ball rows are copied unchanged. Before a half is decoded, its clip's frames (count and
+presentation times) must equal the frames stored with the rows, so row u is clip frame 4u. Rows
+written:
+- Fairport 05.30, both halves (development), from the half clips the stored rows were made from.
+  The step-1 clip (8616-12156) lies inside the first half.
+- Fairport 05.28, global 16508-20448: the fresh clip 16708-20248 with the 200-frame margin the
+  framer's track reads. That clip is scored only; nothing is tuned on these rows.
+No label is read. 4070 laptop: first the 05.28 window and the 05.30 first half (about 75 min),
+then the second half (about 55 min) as a separate job.
+
+---
+
 ## EXP-HYB-02: clip ladder, step 1: a smooth offline framer on a 3-minute clip (declared 2026-12-10)
 
 **Question.** Does an offline framer that plans the whole clip at once (one ball track, then an

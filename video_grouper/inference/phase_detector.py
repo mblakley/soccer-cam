@@ -143,7 +143,9 @@ def sess(model_path):
 
 
 # ---------- player-on-field curve ----------
-def persons(frame, session, thr=0.30):
+def persons(frame, session, thr=0.30, scores=False):
+    """Person boxes ``(x1, y1, x2, y2)`` in ``frame`` px from one letterboxed 1280x1280 pass;
+    with ``scores`` each box also carries its confidence as a fifth value."""
     h, w = frame.shape[:2]
     r = min(1280 / h, 1280 / w)
     nh, nw = int(round(h * r)), int(round(w * r))
@@ -153,12 +155,13 @@ def persons(frame, session, thr=0.30):
     blob = canvas[:, :, ::-1].transpose(2, 0, 1)[None].astype(np.float32) / 255.0
     s = session
     out = s.run(None, {s.get_inputs()[0].name: blob})[0][0]
-    res = []
+    res: list[tuple] = []
     for row in out:
         x1, y1, x2, y2, conf, cls = row[:6]
         if conf < thr or int(round(cls)) != 0:
             continue
-        res.append(((x1 - left) / r, (y1 - top) / r, (x2 - left) / r, (y2 - top) / r))
+        box = ((x1 - left) / r, (y1 - top) / r, (x2 - left) / r, (y2 - top) / r)
+        res.append((*box, conf) if scores else box)
     return res
 
 
