@@ -45,6 +45,7 @@ def stop_process(process):
     "scenario",
     (
         "same-name",
+        "same-name-new-action",
         "legacy",
         "surviving-child",
         "late-grandchild",

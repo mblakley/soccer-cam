@@ -2,7 +2,7 @@
 param(
   [Parameter(Mandatory)] [string]$Root,
   [Parameter(Mandatory)] [string]$WorkerSource,
-  [ValidateSet('same-name', 'legacy', 'surviving-child', 'late-grandchild', 'not-ready', 'late-job', 'legacy-pending', 'unreadable', 'dry-run')]
+  [ValidateSet('same-name', 'same-name-new-action', 'legacy', 'surviving-child', 'late-grandchild', 'not-ready', 'late-job', 'legacy-pending', 'unreadable', 'dry-run')]
   [string]$Scenario
 )
 $ErrorActionPreference = 'Stop'
@@ -39,9 +39,13 @@ $childPid = 900002
 $newPid = 900003
 $grandchildPid = 900004
 $survivorPid = if ($lateGrandchild) { $grandchildPid } else { $childPid }
+function FakeAction([string]$Arguments) { [pscustomobject]@{ Execute='powershell.exe'; Arguments=$Arguments } }
+# The action deploy_worker.ps1 registers; a same-name redeploy keeps it unchanged.
+$runnerArgs = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -Name "{1}" -Queue "{2}"' -f $oldRunnerFile, $newName, $queue
+$oldArgs = if ($legacy -or $Scenario -eq 'same-name-new-action') { 'old action' } else { $runnerArgs }
 $global:workerHandover_tasks = @{}
-$global:workerHandover_tasks[$oldName] = [pscustomobject]@{ State='Running'; Actions=@('old action') }
-if ($legacy) { $global:workerHandover_tasks[$newName] = [pscustomobject]@{ State='Disabled'; Actions=@('new action') } }
+$global:workerHandover_tasks[$oldName] = [pscustomobject]@{ State='Running'; Actions=@(FakeAction $oldArgs) }
+if ($legacy) { $global:workerHandover_tasks[$newName] = [pscustomobject]@{ State='Disabled'; Actions=@(FakeAction $runnerArgs) } }
 $global:workerHandover_processes = @{}
 function FakeProcess([int]$Id, [string]$Command, [int]$Parent=0) {
   [pscustomobject]@{ ProcessId=$Id; CommandLine=$Command; CreationDate=(Get-Date); Name='test-process.exe'; ParentProcessId=$Parent }
@@ -89,16 +93,16 @@ function Stop-ScheduledTask([string]$TaskName) {
   $global:workerHandover_tasks[$TaskName].State = 'Ready'
   # Match the scheduler behavior under test: stopping the task does not kill its process tree.
 }
-function New-ScheduledTaskAction([string]$Execute, [string]$Argument) { $Argument }
+function New-ScheduledTaskAction([string]$Execute, [string]$Argument) { FakeAction $Argument }
 function Set-ScheduledTask([string]$TaskName, $Action) {
+  # Windows refuses an action change on a Password-logon task without the password.
   $global:workerHandover_actionUpdates++
-  if ($Action -ne 'old action' -and $global:workerHandover_processes.ContainsKey($oldPid)) { throw 'action updated before old PID died' }
-  $global:workerHandover_tasks[$TaskName].Actions = @($Action)
+  throw 'The user name or password is incorrect.'
 }
 function Start-ScheduledTask([string]$TaskName) {
   $global:workerHandover_starts++
   $global:workerHandover_tasks[$TaskName].State = 'Running'
-  if ($TaskName -eq $newName -and $global:workerHandover_tasks[$TaskName].Actions[0] -ne 'old action') {
+  if ($TaskName -eq $newName -and (Get-Content -LiteralPath $oldRunnerFile) -eq 'new code') {
     if ($global:workerHandover_processes.ContainsKey($oldPid) -or $global:workerHandover_processes.ContainsKey($childPid)) { throw 'new task started with old processes alive' }
     $global:workerHandover_processes[$newPid] = FakeProcess $newPid "powershell.exe -File `"$oldRunnerFile`""
     if ($Scenario -ne 'not-ready') {
@@ -135,13 +139,23 @@ if (Test-Path -LiteralPath (Join-Path $queue 'handover.pause')) { throw 'queue l
 switch ($Scenario) {
   { $_ -in 'same-name', 'legacy' } {
     if ($handoverResult -ne 0 -or $global:workerHandover_stops -ne 1 -or $global:workerHandover_starts -ne 1 -or
+        $global:workerHandover_actionUpdates -or
         (Get-Content $oldRunnerFile) -ne 'new code' -or -not $global:workerHandover_processes.ContainsKey($newPid)) {
       throw 'successful switch did not start exactly one new task'
     }
   }
+  'same-name-new-action' {
+    if ($handoverResult -eq 0 -or $global:workerHandover_disabled -or $global:workerHandover_stops -or
+        $global:workerHandover_starts -or $global:workerHandover_actionUpdates -or
+        (Get-Content $oldRunnerFile) -ne 'old code' -or -not $global:workerHandover_processes.ContainsKey($oldPid) -or
+        $global:workerHandover_tasks[$oldName].State -ne 'Running' -or
+        -not (Select-String -LiteralPath (Join-Path $runner 'handover.log') -SimpleMatch 'redeploy it under a new task name' -Quiet)) {
+      throw 'an action change on an existing task was not refused before any change'
+    }
+  }
   'not-ready' {
     if ($handoverResult -eq 0 -or (Get-Content $oldRunnerFile) -ne 'old code' -or
-        $global:workerHandover_tasks[$oldName].Actions[0] -ne 'old action' -or $global:workerHandover_starts -ne 2 -or
+        $global:workerHandover_tasks[$oldName].Actions[0].Arguments -ne $runnerArgs -or $global:workerHandover_starts -ne 2 -or
         -not $global:workerHandover_processes.ContainsKey($oldPid) -or $global:workerHandover_processes.ContainsKey($newPid)) {
       throw 'timeout did not roll back the executable, action, processes and jobs'
     }
