@@ -7,7 +7,7 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
-## 2026-12-10 (c): Error attribution on games detector B trained on is read as a ceiling
+## 2026-12-10 (e): Error attribution on games detector B trained on is read as a ceiling
 
 **Context.** Error attribution sorts each human-set ball row into detection, tracking, framing or OK.
 Its games, Fairport 05.30 and 05.28, are both in detector B's training inputs. The all-games rows
