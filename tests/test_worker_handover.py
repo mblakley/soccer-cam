@@ -340,3 +340,186 @@ def test_runner_refreshes_game_guard_before_launch(tmp_path):
         assert not (tmp_path / "logs" / "001_blocked.log").exists()
     finally:
         stop_process(process)
+
+
+def run_query(config, *extra):
+    return subprocess.run(
+        (
+            *POWERSHELL,
+            "-File",
+            str(WORKER / "queue_runner.ps1"),
+            "-Name",
+            "test_worker",
+            "-Config",
+            str(config),
+            "-Startable",
+            *extra,
+        ),
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+def test_yielding_job_is_requeued_behind_the_job_it_yields_to(tmp_path):
+    """Exit 75 from a resumable job puts it back in pending without a failure; the job that sorts
+    before it runs first. The job decides to yield with the runner's own -Startable query."""
+    queue = tmp_path / "queue"
+    pending = queue / "pending"
+    pending.mkdir(parents=True)
+    config = tmp_path / "worker.json"
+    write_json(config, worker_config(tmp_path))
+    marker = tmp_path / "yielded.marker"
+    helper = tmp_path / "long_job.ps1"
+    query = (
+        "& powershell -NoProfile -ExecutionPolicy Bypass -File $env:SC_QUEUE_RUNNER "
+        "-Name $env:SC_QUEUE_NAME -Config $env:SC_QUEUE_CONFIG -Startable -Before $env:SC_QUEUE_JOB"
+    )
+    helper.write_text(
+        "\n".join(
+            (
+                f"$urgent = '{pending / '001_urgent.json'}'",
+                f"if (-not (Test-Path '{marker}')) {{",
+                f"  New-Item -ItemType File '{marker}' | Out-Null",
+                '  \'{"cmd": "echo urgent ran", "desc": "urgent"}\' | Set-Content "$urgent.tmp"',
+                '  Move-Item "$urgent.tmp" $urgent',
+                f"  {query}",
+                "  if ($LASTEXITCODE -eq 0) { exit 75 }",
+                "  exit 9",
+                "}",
+                query,
+                "if ($LASTEXITCODE -ne 1) { exit 8 }",
+                "'long job finished'",
+            )
+        ),
+        encoding="utf-8",
+    )
+    write_json(
+        pending / "002_long.json",
+        {
+            "cmd": f'powershell -NoProfile -ExecutionPolicy Bypass -File "{helper}"',
+            "desc": "long",
+            "resumable": True,
+        },
+    )
+    process = launch_runner(WORKER / "queue_runner.ps1", config)
+    try:
+        wait_for_file(queue / "done" / "002_long.json", process, timeout=60)
+    finally:
+        stop_process(process)
+    events = [
+        line.split(" ", 2)[2]
+        for line in (queue / "runner.log").read_text().splitlines()
+        if "runner START" not in line
+    ]
+    order = [
+        e.split(":")[0] + ":" + e.split(":")[1].strip().split(" ")[0] for e in events
+    ]
+    assert order == [
+        "run:002_long.json",
+        "requeued:002_long.json",
+        "run:001_urgent.json",
+        "done:001_urgent.json",
+        "run:002_long.json",
+        "done:002_long.json",
+    ], events
+    assert "yielded to 001_urgent, exit 75" in events[1]
+    job = json.loads((queue / "done" / "002_long.json").read_text(encoding="utf-8-sig"))
+    assert job["requeues"] == 0
+    assert "yielded" in job["last_result"]["result"]
+    assert not list((queue / "failed").iterdir())
+    logs = tmp_path / "logs"
+    assert "long job finished" in (logs / "002_long.log").read_text()
+    first_attempt = [p for p in logs.glob("002_long.*.log") if p.name != "002_long.log"]
+    assert first_attempt and "001_urgent" in first_attempt[0].read_text()
+
+
+def test_exit_75_from_a_job_that_is_not_resumable_fails_it(tmp_path):
+    queue = tmp_path / "queue"
+    pending = queue / "pending"
+    pending.mkdir(parents=True)
+    config = tmp_path / "worker.json"
+    write_json(config, worker_config(tmp_path))
+    write_json(pending / "001_once.json", {"cmd": "exit 75"})
+    process = launch_runner(WORKER / "queue_runner.ps1", config)
+    try:
+        wait_for_file(queue / "failed" / "001_once.json", process)
+    finally:
+        stop_process(process)
+    result = json.loads(
+        (queue / "failed" / "001_once.result.json").read_text(encoding="utf-8-sig")
+    )
+    assert result["rc"] == 75
+    assert not (pending / "001_once.json").exists()
+
+
+def test_startable_query_applies_the_dispatch_rules(tmp_path):
+    if datetime.now().strftime("%H:%M") >= "23:54":
+        pytest.skip("Window fixtures need five minutes before midnight")
+    queue = tmp_path / "queue"
+    pending = queue / "pending"
+    pending.mkdir(parents=True)
+    config = tmp_path / "worker.json"
+    window = {
+        "days": [datetime.now().strftime("%A")],
+        "open": "00:00",
+        "close": "23:59",
+    }
+    write_json(config, worker_config(tmp_path, window=window))
+    write_json(
+        pending / "001_later.json",
+        {"cmd": "exit 0", "est_min": 1, "not_before": "2999-01-01T00:00:00"},
+    )
+    write_json(pending / "002_too_long.json", {"cmd": "exit 0", "est_min": 2000})
+    write_json(pending / "003_ok.json", {"cmd": "exit 0", "est_min": 1})
+    write_json(
+        pending / "004_ok.json", {"cmd": "exit 0", "est_min": 1, "resumable": True}
+    )
+    write_json(pending / "005_no_estimate.json", {"cmd": "exit 0"})
+
+    result = run_query(config)
+    assert (result.returncode, result.stdout.split()) == (0, ["003_ok", "004_ok"]), (
+        result.stderr
+    )
+    for before in ("004_ok", "004_ok.json"):
+        result = run_query(config, "-Before", before)
+        assert (result.returncode, result.stdout.split()) == (0, ["003_ok"]), (
+            result.stderr
+        )
+    result = run_query(config, "-Before", "003_ok")
+    assert (result.returncode, result.stdout.split()) == (1, []), result.stderr
+
+    (queue / "handover.pause").touch()
+    result = run_query(config)
+    assert (result.returncode, result.stdout.split()) == (1, []), result.stderr
+    # The query reads only: no runner files, no new queue dirs, every job where it was.
+    assert sorted(p.name for p in queue.iterdir()) == ["handover.pause", "pending"]
+    assert len(list(pending.iterdir())) == 5
+
+
+def test_yield_with_no_earlier_job_backs_off_instead_of_spinning(tmp_path):
+    queue = tmp_path / "queue"
+    pending = queue / "pending"
+    pending.mkdir(parents=True)
+    config = tmp_path / "worker.json"
+    write_json(config, worker_config(tmp_path))
+    write_json(pending / "001_alone.json", {"cmd": "exit 75", "resumable": True})
+    process = launch_runner(WORKER / "queue_runner.ps1", config)
+    try:
+        deadline = time.time() + 50
+        while time.time() < deadline and "requeued" not in (
+            (queue / "runner.log").read_text()
+            if (queue / "runner.log").exists()
+            else ""
+        ):
+            time.sleep(0.5)
+        time.sleep(6)  # an immediate restart would have run again by now
+    finally:
+        stop_process(process)
+    log = (queue / "runner.log").read_text()
+    assert log.count("run: 001_alone.json") == 1, log
+    assert "yielded with no earlier startable job" in log
+    job = json.loads((pending / "001_alone.json").read_text(encoding="utf-8-sig"))
+    assert datetime.fromisoformat(job["not_before"]) > datetime.now()
+    assert job["requeues"] == 0
+    assert not list((queue / "failed").iterdir())
