@@ -7,6 +7,21 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-10 (c): Error attribution on games detector B trained on is read as a ceiling
+
+**Context.** Error attribution sorts each human-set ball row into detection, tracking, framing or OK.
+Its games, Fairport 05.30 and 05.28, are both in detector B's training inputs. The all-games rows
+(EXP-HYB-06) record per game whether B, the near detector and the person model trained on it.
+
+**Decision (Mark).** Scoring on trained-on games is accepted: "we want it to be accurate on the ball
+detections, even if it has to cheat a little to do it, so we can see how 'good' we could do for
+those far balls". These results are labelled "ceiling (trained-on)" and read as follows:
+- Misses at the tracking and framing stages are what the track and the camera lose even with
+  near-best detections.
+- Far-band detection misses are where even a detector fitted to the game does not see the ball.
+- Neither is evidence of how a detector does on a game it has not seen. Games B did not train on
+  are reported as a separate layer.
+
 ## 2026-12-10 (b): The hybrid and the framer are developed on a ladder of clips, from short to the whole game
 
 **Context.** A whole game rendered on the GTX 1060 with the automatic framer was watched end to
