@@ -59,7 +59,9 @@ class TrackConfig:
     max_speed_mps: float = 40.0
     lonely_m: float = 10.0  # no player feet this close ...
     lonely_cost: float = 0.7  # ... costs this much, unless the row scores at least 0.5
-    interp_max_s: float = 3.0
+    interp_max_s: float = (
+        3.0  # confidence decay scale; links already cap gaps at max_link_s
+    )
     pad_s: float = 10.0  # track context outside the clip
 
 
@@ -515,24 +517,27 @@ def plan_clip(
     if not inside.any():
         raise ValueError("No detected frames in the clip")
     # The track is found over the clip plus a margin on each side, so its ends have the
-    # same context as the middle; the margin has B rows only.
+    # same context as the middle. Both arms see the same rows in the margin: the hybrid arm
+    # needs near rows for every detected frame of the padded span.
     pad = int(round(track_cfg.pad_s / max(float(np.median(np.diff(times))), 1e-6)))
     first, last = np.flatnonzero(inside)[[0, -1]]
     span = np.arange(max(0, first - pad), min(len(frames), last + pad + 1))
     in_clip = inside[span]
     near_rows = None
+    near_removed = 0
     if hybrid:
-        missing = [int(f) for f in frames[span][in_clip] if str(int(f)) not in near]
+        missing = [int(f) for f in frames[span] if str(int(f)) not in near]
         if missing:
             raise ValueError(
-                f"Near rows missing for {len(missing)} detected frames, first {missing[0]}"
+                f"Near rows missing for {len(missing)} detected frames of the padded span "
+                f"{int(frames[span[0]])}..{int(frames[span[-1]])}, first {missing[0]}"
             )
         near_rows = [
             np.asarray(near[str(int(frames[k]))], dtype=np.float64).reshape(-1, 3)
-            if inside[k]
-            else np.zeros((0, 3))
             for k in span
         ]
+        # the same fixed-response rule as for B, over the span the near rows cover
+        near_rows, near_removed = remove_fixed(times[span], near_rows, height)
     rows, sources = route([b_all[k] for k in span], near_rows, geometry, hybrid)
     feet = feet_world([obs["player_boxes"][k] for k in span], width, height, geometry)
     choice, is_link = track_ball(times[span], rows, geometry, feet, track_cfg)
@@ -687,6 +692,7 @@ def plan_clip(
         "hybrid": hybrid,
         "detected_frames": int(len(sel)),
         "fixed_rows_removed_whole_half": removed,
+        "fixed_near_rows_removed_span": near_removed,
         "rows_by_detector": {
             "b": int(sum((s == 0).sum() for s in sources)),
             "near": int(sum((s == 1).sum() for s in sources)),
