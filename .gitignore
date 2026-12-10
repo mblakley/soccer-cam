@@ -223,3 +223,6 @@ certs/
 # Stray test/demo media outputs at repo root
 /*.mp4
 /*.mp4.jsonl
+
+# far-label context frames (generated per set by training/cli/build_label_context.py)
+training/static/far_ctx/
