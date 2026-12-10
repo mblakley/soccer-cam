@@ -4,6 +4,88 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-HYB-05: a crop verifier that re-scores detector-B candidates (declared 2026-12-10)
+
+**Question.** In clip-ladder step 1 (Fairport 05.30, global 8616-12156, development data) both
+camera losses come from the track choosing a cluster of B responses on spectators standing on the
+right goal line near the near-right corner. B scores them 0.2-0.64 while it scores the real far
+ball 0.1-0.3. Can a small classifier on a crop around each B candidate separate the ball from such
+decoys, so that the framer's unchanged track choice gets a cleaner signal?
+
+**Method** (`training/cli/b_candidate_crops.py`, `training/cli/b_verifier.py`):
+- Crops: 48x48 source px around every stored B candidate of Fairport 05.30's dense rows (both
+  halves, every 4th frame, the 12 best per frame) and around every human-set visible ball, cut
+  from the half clips the rows were made from (display rotation applied).
+- Verifier: a 6-layer CNN, 12 epochs, a quarter of every batch positives, flips, +/-4 px shifts
+  and brightness jitter. New score = sqrt(B score x verifier probability); positions unchanged.
+- Training data for the model that re-scores half H, so that no label of H is used:
+  - ball crops and background crops from the detector's tile set (560 source px tiles), games
+    Flash 2024.05.01 RNYFC, 2024.05.10 NY Rush, 2026.03.21 Cuyahoga, 2026.05.10 Upper 90;
+    Heat 2024.06.20 Chili, 2026.05.07 Pittsford, 2026.05.30 Western NY Flash (the game's
+    `game_id` field, both tile annotation files pinned by hash). The tiles' balls are human-set
+    rows and labels from a reference model. No tile of Fairport 05.28 or 05.30, of a frozen or
+    validation game, or of a game at the holdout's venue (Irondequoit 06.04, Lakefront 06.07 and
+    06.10, per the venue check in `BALL_IN_FRAME_DESIGN.md`) is used. Western NY Flash 05.30 was
+    recorded four hours before Fairport 05.30 and one frame cannot rule out the same park, which
+    could flatter the development reading slightly;
+  - the other half's human-set ball crops and the B candidates within 12 px of them (positives),
+    and that half's candidates on a labelled frame farther than the dev scorer's match radius
+    (max(40 px, 3 x expected diameter)) from the ball (negatives);
+  - label-free fixed-spot negatives: candidates at a place (40 px cells, with neighbours) where B
+    responds (score at least 0.1) on at least 40% of the detected frames within +/-30 s; at most
+    6,000 per half. On Fairport 05.30 this marks 27% and 68% of the decoy-region rows scoring 0.2
+    or more (halves 1 and 2). Of the human-set balls with a B row within 12 px (nearest row per
+    ball), it marks 4 of 102 in half 1 (step-1 window included) and 3 of 70 in half 2. These
+    settings were chosen while looking at this game's labels.
+- Arms: `cross` uses the other half's data only; `self` adds half H's own fixed-spot negatives
+  (no label of H is read, so this is available on any new game).
+- Never trained on: the step-1 clip with its track margin and 1,200 frames each side (global
+  7416-13356), Fairport 05.28 (step 2 and the fresh clip), Irondequoit 06.15, and every frozen or
+  validation game.
+
+**Measures** (fixed now), before (B) and after, per arm:
+1. Decoy share: the share of first-half detected frames with a row scoring at least 0.2, and at
+   least 0.3, inside source x 6950-7400, y 900-1200.
+2. Real far ball: for human-set rows with expected diameter under 14 px, the best score within
+   the match radius (0 when none): median, and the share at least 0.3.
+3. Track choice: the clip worker's development scorer (`track_dev.py`, sha256 a44750db, default
+   track settings, `TD_ALL=1` so all 190 Fairport 05.30 human-set rows count, the step-1 clip
+   included; busy cost 0; the dense-rows directory pointed at the re-scored rows): track-hit,
+   B-has-it and selection misses. Before: track-hit 133 of 190 (0.700), far 97 of 151.
+
+**Decision rule.** An arm goes to the clip worker as its B rows if its track-hit rises by at least
+5 rows, far track-hit does not fall, and the decoy share at 0.3 falls by at least half. If both
+arms pass, the one with the higher track-hit goes (a tie goes to `cross`). Fairport 05.30's labels
+are read for both the training of the other half and the score, so any pass is a development
+reading; the holdout decides adoption.
+
+**Run.** 4070 laptop, one queued job: crops (decode of both half clips, about 30-40 minutes),
+then 4 verifier fits of a few minutes each.
+
+**Result (2026-12-10): neither arm passes; B's rows stay as they are.** Code `b89d3489`
+(rebased here). 53 minutes on the 4070. Each fit saw 930 or 959 positives (780 from
+tiles, the rest the other half's human-set ball crops and the B candidates within 12 px of them)
+and 9,875 to 16,083 negatives.
+
+| Measure | B (before) | `cross` | `self` |
+|---|---|---|---|
+| Decoy share at 0.2 / 0.3 (first half) | 0.089 / 0.039 | 0.051 / 0.017 | 0.033 / 0.013 |
+| Real far ball: median best score, share at 0.3 (151 rows) | 0.544, 0.695 | 0.364, 0.563 | 0.263, 0.450 |
+| Track-hit (190 rows) | 133 (0.700) | 127 (0.668) | 126 (0.663) |
+| Far / near track-hit | 97 / 36 | 91 / 36 | 90 / 36 |
+| B-has-it, selection misses | 169, 40 | 168, 43 | 163, 40 |
+
+- The verifier more than halves the decoy share, but it also lowers the real far ball's scores
+  (median down a third to a half), and the track finds fewer far balls (rule: track-hit +5 and
+  far not down; both fail; the decoy halving alone passes).
+- On the step-1 clip alone (14 human-set rows, diagnostic): track-hit 10 before, 9 `cross`,
+  10 `self`; in view 13, 12, 13.
+- Why the far ball's scores fall was not measured here. B already scores the real far ball low
+  (0.1-0.3 in the step-1 losses), so the next lever lifts the far ball itself rather than
+  suppressing decoys (a track cost on long-lived busy places was already tried and did not help).
+
+---
+
 ## EXP-HYB-04: person boxes on far-side players from tiles over the far band (declared 2026-12-10)
 
 **Question.** The framer's player cues (nearest players, players converging, possession) need
