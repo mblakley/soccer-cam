@@ -3,7 +3,7 @@
 Mark labels one frame per second; to see where the ball came from or went he steps +-N frames.
 Context frames are decoded exactly like the set's own frames (training.data_prep.segment_decode:
 raw segment clips, presentation order, game.json segment mapping, same JPEG encode) and written
-as ``<out>/<set>/g<global>.jpg`` plus ``index.json``. Offset 0 is NOT stored (the page uses the set's own
+as ``<out>/<set>/g<global>.jpg`` plus ``index.json``. Only scale-1 (full-frame) sets are supported. Offset 0 is NOT stored (the page uses the set's own
 strip); it is decoded here only to prove the decode path matches the stored strip.
 
     python -m training.cli.build_label_context <far_label dir> <set> <out dir> [--radius 10]
@@ -63,6 +63,10 @@ def main():
             same = stored == data.tobytes()
             if not same:  # encoder build may differ: fall back to pixels of the decoded stored image
                 ref = cv2.imdecode(np.frombuffer(stored, np.uint8), cv2.IMREAD_COLOR)
+                if ref.shape != image.shape:
+                    raise SystemExit(
+                        f"set strips are {ref.shape}, source frames {image.shape}: only scale-1 sets are supported"
+                    )
                 diff = float(
                     np.abs(
                         ref.astype(np.int16)
