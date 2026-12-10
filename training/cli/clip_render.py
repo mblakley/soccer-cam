@@ -1,0 +1,156 @@
+"""Render one clip through several camera paths and stack them in one video.
+
+Each path is a camera_path/1 artifact over global frames. Every frame of
+``[start, end)`` is decoded once from the raw segments (frame-exact, display rotation
+applied), each path's view is rendered with the product renderer's own projection
+(``_frame_view`` + ``_warp_frame``, cylindrical, cv2 remap), scaled to the panel size,
+captioned, and the panels are stacked top to bottom. Output: H.264, one frame per source
+frame, at the clip's average frame rate.
+"""
+
+import argparse
+import json
+import time
+from fractions import Fraction
+from pathlib import Path
+
+import numpy as np
+
+from training.cli.framer_measure import RenderedView
+from video_grouper.pipeline.steps.render import _frame_view, _warp_frame
+
+
+def load_path(path: Path):
+    art = json.loads(path.read_bytes())
+    return np.asarray(art["frames"], dtype=float), int(art.get("g_start", 0))
+
+
+def caption(image, text):
+    import cv2  # noqa: PLC0415
+
+    cv2.rectangle(image, (0, 0), (12 + 14 * len(text), 40), (0, 0, 0), -1)
+    cv2.putText(
+        image,
+        text,
+        (8, 28),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.8,
+        (255, 255, 255),
+        2,
+        cv2.LINE_AA,
+    )
+    return image
+
+
+def main():
+    import av  # noqa: PLC0415
+    import cv2  # noqa: PLC0415
+
+    from training.data_prep.segment_decode import (
+        iter_frames_from_segments,  # noqa: PLC0415
+    )
+
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("--game-json", type=Path, required=True)
+    p.add_argument("--segments-dir", type=Path, required=True)
+    p.add_argument("--start", type=int, required=True)
+    p.add_argument("--end", type=int, required=True)
+    p.add_argument(
+        "--path",
+        type=Path,
+        action="append",
+        required=True,
+        help="camera_path/1, top first",
+    )
+    p.add_argument("--label", action="append", required=True)
+    p.add_argument("--panel", default="1280x720")
+    p.add_argument("--fps", type=float, required=True)
+    p.add_argument("--bitrate", default="10M")
+    p.add_argument("--output", type=Path, required=True)
+    args = p.parse_args()
+    if len(args.path) != len(args.label):
+        raise SystemExit("one label per path")
+    cv2.setNumThreads(4)
+    game = json.loads(args.game_json.read_bytes())
+    vrot = int(game.get("video_rotation") or 0)
+    width = int(game["segments"][0]["w"])
+    height = int(game["segments"][0]["h"])
+    polygon = np.asarray(game["field_polygon"], dtype=np.float32).reshape(-1, 2)
+    view = RenderedView(polygon, width, height)
+    out_w, out_h = view.cfg.render_output_width, view.cfg.render_output_height
+    pw, ph = (int(v) for v in args.panel.split("x"))
+    paths = [load_path(p) for p in args.path]
+    for (cmds, g0), p in zip(paths, args.path, strict=True):
+        if g0 > args.start or g0 + len(cmds) < args.end:
+            raise SystemExit(f"{p} does not cover [{args.start}, {args.end})")
+    wanted = list(range(args.start, args.end))
+    rate = Fraction(round(args.fps * 1000), 1000)
+    started = time.monotonic()
+    warp_s = 0.0
+    count = 0
+    tmp = args.output.with_suffix(".partial.mp4")
+    with av.open(str(tmp), mode="w") as out:
+        stream = out.add_stream("h264", rate=rate)
+        stream.width, stream.height = pw, ph * len(paths)
+        stream.pix_fmt = "yuv420p"
+        stream.bit_rate = int(float(args.bitrate.rstrip("M")) * 1_000_000)
+        expected = args.start
+        for g, image in iter_frames_from_segments(
+            args.segments_dir, game["segments"], wanted, vrot, hwaccel=False
+        ):
+            if g != expected:
+                raise SystemExit(f"decode skipped from {expected} to {g}")
+            expected += 1
+            t = time.monotonic()
+            panels = []
+            for (cmds, g0), label in zip(paths, args.label, strict=True):
+                command = tuple(round(float(v), 2) for v in cmds[g - g0])
+                params, yaw = _frame_view(
+                    command,
+                    view.geometry,
+                    view.cfg,
+                    view.yaw_min,
+                    view.yaw_max,
+                    width,
+                    height,
+                    out_w,
+                    out_h,
+                )
+                rendered = _warp_frame(
+                    image, view.geometry, view.cfg, params, yaw, None
+                )
+                panel = cv2.resize(rendered, (pw, ph), interpolation=cv2.INTER_AREA)
+                panels.append(caption(panel, label))
+            warp_s += time.monotonic() - t
+            frame = av.VideoFrame.from_ndarray(np.vstack(panels), format="bgr24")
+            frame.pts = count
+            frame.time_base = 1 / rate
+            for packet in stream.encode(frame):
+                out.mux(packet)
+            count += 1
+            if count % 500 == 0:
+                print(
+                    f"rendered {count}/{len(wanted)} frames, {time.monotonic() - started:.0f} s",
+                    flush=True,
+                )
+        for packet in stream.encode():
+            out.mux(packet)
+    if count != len(wanted):
+        raise SystemExit(f"rendered {count} of {len(wanted)} frames")
+    tmp.replace(args.output)
+    receipt = {
+        "output": args.output.name,
+        "frames": count,
+        "paths": [str(p) for p in args.path],
+        "labels": args.label,
+        "seconds": time.monotonic() - started,
+        "warp_seconds": warp_s,
+    }
+    args.output.with_suffix(".json").write_text(
+        json.dumps(receipt, indent=1), encoding="utf-8"
+    )
+    print(json.dumps(receipt), flush=True)
+
+
+if __name__ == "__main__":
+    main()

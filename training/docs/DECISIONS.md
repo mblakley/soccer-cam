@@ -7,6 +7,28 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-10 (b): The hybrid and the framer are developed on a ladder of clips, from short to the whole game
+
+**Context.** A whole game rendered on the GTX 1060 with the automatic framer was watched end to
+end and judged not smooth. Its first half measured 2,558 pan reversals in about 30 minutes of
+video and 27,317 degrees of pan travel (the run's own camera-quality record). Detector rounds had
+been running on their own, without the camera they feed.
+
+**Decisions (Mark).**
+1. Detection and framing are iterated together on short clips. A clip is made to look right first,
+   then the length grows in steps: about 2 to 3 minutes, then about 10 minutes, then one half,
+   then the whole game.
+2. Each step uses a new clip, pinned with its scoring rows before any camera path exists for it,
+   so values are never tuned on what is scored. Values are set on other windows, without labels.
+3. Each step produces a stacked comparison video of the same clip (the previous camera above,
+   the new one below). Mark judges smoothness by eye and decides whether the next, longer step
+   runs. Ball-in-frame on human-set positions (floor 0.90, target 0.99, as in DECISIONS
+   2026-12-09) and the motion figures are reported with it, where positions exist.
+4. When a detector change helps the camera, or the camera exposes a detector weakness, the next
+   step says so; that loop between the two is the point of the ladder.
+5. Quick iteration runs on the RTX 4070; longer passes and the timing of the whole chain run on
+   the GTX 1060.
+
 ## 2026-12-10: Near detector round 5: Hilton 06.08 stays out, Chili 05.27 is spent, Fairport 06.06 is the transfer game
 
 **Context.** Round 4 of the near-band detector (EXPERIMENTS EXP-HYB-01) met its own rule but
