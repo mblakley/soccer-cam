@@ -186,6 +186,17 @@ person channel in the detector, person centroids as framing fallback). Planned e
   per-tile phase-correlate alignment of the 3-frame window (not the full stabilize-step port).
   Wind blur (intra-exposure) still unmeasured.
 
+## Game-event detector (Future — Mark, 2026-12-10)
+
+- [ ] Extend the game-phase detector to identify game events: goals, goal kicks, punts, corner
+      kicks, throw-ins, free kicks, kickoffs and shots on goal. Mark: "Ideally, we would improve
+      the game phase detector to be able to identify goals, goal kicks, punts, corner kicks,
+      throw-ins, free kicks, kickoffs, shots on goal, etc - that would come out of the
+      understanding of the rules and states of the game. For now, we are just trying to find
+      and follow the ball". It builds on the ball states and zone priors of
+      `BALL_IN_FRAME_DESIGN.md` (rolling, flying, held, out of play; restart places; keeper
+      launch). It is not part of the ball-in-frame work.
+
 ## Video Inventory System (Future)
 
 Build `training/data_prep/video_inventory.py`:

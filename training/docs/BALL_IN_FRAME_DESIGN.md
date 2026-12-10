@@ -588,12 +588,18 @@ gap:
   there, and the person boxes of section 4.6 are the input. A wrong guess costs one false
   hold, priced like any other state change.
 
-**Zones condition the play state (constraint 17, R10).** The state machine above has one set
+**Zones condition the play state (constraint 17, R10).** Scope: only what helps find and
+follow the ball. The model carries the ball's physical states (rolling, flying, held, out of
+play), where the next state can start (the restart places, a keeper's launch) and the zone
+priors that change the track or the camera. It does not classify game events (goals, shots,
+free kicks and the rest). Mark: "For now, we are just trying to find and follow the ball"; an
+event detector is a later project (ROADMAP, game-event detector). The events named in the
+table below say only why a zone's priors differ. The state machine above has one set
 of transitions everywhere. Where the ball is changes which states are likely, how they move
 from one to the next and which motion prior applies. Zones are defined in ground metres from
 the outline and the Laws' markings, scaled to the field:
 
-| Zone | Likely states and events | What the track expects next | What the camera expects |
+| Zone | Likely states, and the events that cause them | What the track expects next | What the camera expects |
 |---|---|---|---|
 | Goal area and penalty area | Keeper possession, shots and saves, goal kicks after the ball crosses the goal line | A keeper release: a punt (long flight up-field) or a throw or roll (short); a rebound | A wider hold for shots and crosses; on a hold by the keeper, anticipate the punt's landing corridor |
 | Corners | Corner kicks after the ball crosses the goal line | A cross: a high flight into the penalty area | The corner and the box together |
@@ -1771,4 +1777,4 @@ attributed by stage. Nothing measured here was fitted to gate truth.
 |---|---|---|---|
 | 1 | "it's a dome over the field, where the ball is normally found...that means a ball kicked in the air might be 'outside the field' in 2D space" | Constraint 15; R4 names the air as a second reason the image point leaves the outline. Attribution tags airborne rows | 1, 4.4 |
 | 2 | "the rules of the game...ball goes out of bounds, it gets picked up and thrown in. Goalkeeper can pick the ball up, etc" | Constraint 16. A goalkeeper mode (no ballistic physics while held, then a launch) and a keeper-possession state with a punt landing corridor; a planner row for it | 1, 4.4, 4.5, 4.8 |
-| 3 | "That means different positions on the field may follow different patterns" | Constraint 17 and R10. Zone-conditioned state mix, transitions and motion priors, learned from human labels with provenance; attribution by zone × phase; a planner row for open play in a penalty area; E3a measures the priors alone | 1, 4.5, 4.8, 7.2 |
+| 3 | "That means different positions on the field may follow different patterns" | Constraint 17 and R10. Scoped to finding and following the ball; no event classification (a later ROADMAP project, at Mark's word). Zone-conditioned state mix, transitions and motion priors, learned from human labels with provenance; attribution by zone × phase; a planner row for open play in a penalty area; E3a measures the priors alone | 1, 4.5, 4.8, 7.2 |
