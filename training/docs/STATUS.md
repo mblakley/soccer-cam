@@ -21,7 +21,7 @@ Branch `fix/review-set-frame-mapping`. See DECISIONS 2026-12-10 and 2026-12-09 (
   last 8 epochs) and the transfer limits were missed: 24 of 28 near balls but 6 alarm frames
   against 5 at the picked epoch. On the new game recall meets the limit; the alarms, mostly
   extra responses on frames that hold a near ball, are what fails. Neither validation game was read.
-- Round 6 (declared, running): round 5's alarm frames, looked at one by one, are mostly near
+- Round 6 (declared, pending): round 5's alarm frames, looked at one by one, are mostly near
   players' shoes and feet, plus 2 spare balls; the loss keeps only the 32 strongest background
   cells per image. Three arms keep 32, 128 or 512 of them; EXPERIMENTS EXP-HYB-01 has the rule.
 
