@@ -20,6 +20,8 @@ being attributed by stage:
 - "the rules of the game...ball goes out of bounds, it gets picked up and thrown in.
   Goalkeeper can pick the ball up, etc"
 - "That means different positions on the field may follow different patterns"
+- "Again, optics! There's a progressive distortion on the lenses, depending on how the camera
+  is positioned relative to the field", and "the dahua has 2 lenses too!"
 - On the framer's track cost: physics, as the design already says.
 
 Decided:
@@ -27,17 +29,24 @@ Decided:
 - **No more cost tuning on the ground-plane track model.** The framer's track scores steps by
   ground-metre speed through a flat homography. A ball in the air or in a keeper's hands is
   not on the ground, so those steps are priced wrongly whatever the weights. On one of
-  Mark's labelled losses, the step into a lofted ball reads as 40.9 m/s on the ground, past the
-  track's 40 m/s cut. Framer work now follows `BALL_IN_FRAME_DESIGN.md`'s motion model,
+  Mark's labelled losses, the step into a lofted ball reads as 40.9 m/s on the ground over 1.02 s: five
+  times the track's 8 m/s speed sigma, and at its 40 m/s cut. Framer work now follows `BALL_IN_FRAME_DESIGN.md`'s motion model,
   smallest piece first and each piece measured alone, as its section 7 sets out.
-- **The design gains the three rulings** (draft 7, its section 11.5). Constraints 15 to 17
-  quote them. It adds a goalkeeper mode and state: no ballistic physics while held, then a
+- **The design gains the four rulings** (draft 7, its section 11.5). Constraints 15 to 18
+  quote them. The camera model (4.2) gains a distortion model per lens half (both camera
+  models have two) and the stitch seam, calibrated on the painted lines from our own video,
+  shared per camera model and checked. It adds a goalkeeper mode and state: no ballistic physics while held, then a
   launch, with the punt's landing corridor anticipated. It adds zone-conditioned play-state
   priors, learned from human labels with provenance; games the detector was trained on are
   allowed for priors, and gate games are not. Attribution reports failures by zone and phase.
   E3a measures the zone priors and the keeper state alone.
+- **Scope: find and follow the ball only.** Mark: "For now, we are just trying to find and
+  follow the ball". The play-state and zone model carries the ball's physical states, where
+  the next state can start and the zone priors that change the track or the camera.
+  Game-event classification is a later project (ROADMAP, game-event detector).
 
 
+## 2026-12-10 (c): Every measured result carries its provenance
 
 Mark: every set of findings is tied to the code, models, configs, labels and input rows that made it,
 so two runs can be compared and what changed between them can be answered.
