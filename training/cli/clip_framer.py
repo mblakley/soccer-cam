@@ -126,6 +126,13 @@ def candidate_rows(balls, width, height) -> np.ndarray:
     return np.c_[arr[:, 0] * width, arr[:, 1] * height, arr[:, 2]]
 
 
+def near_xys(rows):
+    """Near-band rows of one frame as an ``(n, 3)`` array of ``x, y, score``; later columns (box
+    width and height, in files written from 2026-12-10) are dropped."""
+    a = np.asarray(rows, dtype=np.float64)
+    return a.reshape(0, 3) if a.size == 0 else a.reshape(len(rows), -1)[:, :3]
+
+
 def route(b_rows, near_rows, geometry, hybrid: bool):
     """Keep each detector's rows only in its own size band (B everywhere without hybrid)."""
     out, src = [], []
@@ -638,10 +645,7 @@ def plan_clip(
                 f"Near rows missing for {len(missing)} detected frames of the padded span "
                 f"{int(frames[span[0]])}..{int(frames[span[-1]])}, first {missing[0]}"
             )
-        near_rows = [
-            np.asarray(near[str(int(frames[k]))], dtype=np.float64).reshape(-1, 3)
-            for k in span
-        ]
+        near_rows = [near_xys(near[str(int(frames[k]))]) for k in span]
         # the same fixed-response rule as for B, over the span the near rows cover
         near_rows, near_removed = remove_fixed(times[span], near_rows, height)
     rows, sources = route([b_all[k] for k in span], near_rows, geometry, hybrid)

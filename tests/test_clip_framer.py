@@ -16,6 +16,7 @@ from training.cli.clip_framer import (  # noqa: E402
     ball_series,
     l1_path,
     l1_path_chunked,
+    near_xys,
     route,
     track_ball,
 )
@@ -243,3 +244,11 @@ def test_config_overrides_set_fields_and_refuse_unknown_names():
         except ValueError:
             continue
         raise AssertionError(f"accepted {bad}")
+
+
+def test_near_xys_reads_old_and_new_near_rows():
+    old = [[10.0, 20.0, 0.5], [30.0, 40.0, 0.2]]
+    new = [[10.0, 20.0, 0.5, 14.0, 12.0], [30.0, 40.0, 0.2, 8.0, 9.0]]
+    assert near_xys(old).tolist() == old
+    assert near_xys(new).tolist() == old
+    assert near_xys([]).shape == (0, 3)

@@ -4,9 +4,11 @@ The detector is YOLOX-Tiny with one class, trained on the near band of the panor
 rows 832 to 2048, every column, resized to 3840 x 608 (half scale) with ``INTER_AREA``,
 BGR, unnormalised, as its training canvases were cut. Each frame's rows are the collector
 the detector was scored with: score (objectness x class) at least 0.05, the 60 best, those
-whose centre maps inside the source image, the first 12. Rows are written in source pixels.
+whose centre maps inside the source image, the first 12. Rows are written in source pixels:
+``[x, y, score, w, h]``, the box centre and the box width and height (the canvas box scaled back
+by 2; ``row_format`` in the output says so). Files written before 2026-12-10 hold ``[x, y, score]``.
 
-Output JSON: ``{"rows": {global_frame: [[x, y, score], ...]}, "checkpoint_sha256", ...,
+Output JSON: ``{"rows": {global_frame: [[x, y, score, w, h], ...]}, "checkpoint_sha256", ...,
 "timing": {...}, "run": {...}}``. Every wanted frame must decode, or the run fails.
 ``--frames FRAMES.json`` reads a json list of global frames instead of ``--start``/``--end``.
 """
@@ -22,6 +24,10 @@ import numpy as np
 BAND_ROWS = (832, 2048)
 CANVAS = (3840, 608)
 NATIVE = (7680, 2160)
+SCALE = (
+    0.5  # canvas px per source px, on both axes (7680 -> 3840, 1216 band rows -> 608)
+)
+ROW_FORMAT = ["x", "y", "score", "w", "h"]  # source px
 FLOOR = 0.05
 TOP = 60
 KEEP = 12
@@ -46,16 +52,27 @@ def band_canvas(image: np.ndarray) -> np.ndarray:
 
 
 def collect(raw: np.ndarray) -> list[list[float]]:
-    """Decoded YOLOX rows ``(cx, cy, w, h, obj, cls)`` on the canvas -> source-px rows."""
+    """Decoded YOLOX rows ``(cx, cy, w, h, obj, cls)`` on the canvas -> source-px
+    ``[x, y, score, w, h]`` rows."""
     if raw.ndim != 2 or raw.shape[1] != 6 or not np.isfinite(raw).all():
         raise ValueError("Nonfinite or malformed prediction")
     scores = raw[:, 4] * raw[:, 5]
-    native = np.c_[raw[:, 0] / 0.5, raw[:, 1] / 0.5 + BAND_ROWS[0]]
+    native = np.c_[raw[:, 0] / SCALE, raw[:, 1] / SCALE + BAND_ROWS[0]]
+    size = raw[:, 2:4] / SCALE
     inside = np.all((native >= 0) & (native < NATIVE), axis=1)
     passing = np.flatnonzero(scores >= FLOOR)
     best = passing[np.argsort(-scores[passing], kind="stable")][:TOP]
     kept = best[inside[best]][:KEEP]
-    return [[float(native[i, 0]), float(native[i, 1]), float(scores[i])] for i in kept]
+    return [
+        [
+            float(native[i, 0]),
+            float(native[i, 1]),
+            float(scores[i]),
+            float(size[i, 0]),
+            float(size[i, 1]),
+        ]
+        for i in kept
+    ]
 
 
 def load_model(checkpoint: Path, device: str):
@@ -144,6 +161,7 @@ def main():
             "color": "bgr24",
         },
         "collector": {"floor": FLOOR, "top": TOP, "keep": KEEP},
+        "row_format": ROW_FORMAT,
         "timing": {
             "frames": len(rows),
             "seconds": time.monotonic() - started,
