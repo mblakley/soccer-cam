@@ -7,6 +7,26 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-10 (c): Every measured result carries its provenance
+
+Mark: every set of findings is tied to the code, models, configs, labels and input rows that made it,
+so two runs can be compared and what changed between them can be answered.
+
+- Each result file carries a provenance block from `training/cli/provenance.py`. This covers scores,
+  comparisons, attributions, diagnostics and figures. The block holds:
+  - the soccer-cam commit, plus a dirty flag and the diff's hash;
+  - hashes of any script outside the repository;
+  - the B, near and person model shas;
+  - the configs with their hashes;
+  - label set ids with the labels file sha256 and row counts;
+  - content hashes of the input rows;
+  - the game ids and a UTC time.
+- Figures show the block's short form as a footer.
+- Each finding also gets one line in an append-only JSONL results index, kept beside the work.
+- Results made before this rule are back-filled where their inputs still exist. Fields that cannot
+  be recovered are listed as unknown, not guessed.
+
+
 ## 2026-12-10 (b): The hybrid and the framer are developed on a ladder of clips, from short to the whole game
 
 **Context.** A whole game rendered on the GTX 1060 with the automatic framer was watched end to
