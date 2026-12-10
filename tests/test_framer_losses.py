@@ -58,3 +58,19 @@ def test_only_a_strong_corroborated_single_row_inside_the_field_is_trusted():
     out = reference_positions(np.arange(len(rows)), rows, poly, diam)
     assert out[1] == (500.0, 500.0)
     assert out[3] is None and out[5] is None
+
+
+def test_far_tile_origins_are_plain_ints_that_serialise():
+    import json
+
+    from training.cli.far_upscale_rows import far_tiles
+
+    # Fairport 05.30's field outline (7680x2160 panorama)
+    polygon = [
+        [184.6, 1198.8], [2534.0, 1378.3], [3726.2, 1360.4], [5361.6, 1318.7],
+        [7452.4, 1235.1], [5804.9, 453.5], [4427.1, 244.6], [3714.2, 202.9],
+        [3252.9, 226.7], [2318.4, 322.2],
+    ]  # fmt: skip
+    tiles, size = far_tiles(polygon, 7680, 2160, 8.0, 2.0)
+    assert tiles and all(type(v) is int for t in tiles for v in t)
+    json.dumps({"far_tiles": tiles, "far_tile_px": size})

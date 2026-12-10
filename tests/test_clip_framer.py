@@ -1,5 +1,7 @@
 """The clip framer: one ball track over all rows, then smooth L1 camera axes."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -107,6 +109,86 @@ def test_a_ball_that_moves_away_is_followed_at_capped_speed_without_reversals():
     assert np.max(np.abs(step)) <= 1.5 + 1e-6
     assert np.max(np.abs(np.diff(step))) <= 0.1 + 1e-6
     assert abs(y[-1] - 40) <= 5 + 1e-6
+
+
+def _within_caps(y, lo, hi, speed, accel, head=None):
+    tol = 1e-6
+    assert np.all(np.isfinite(y))
+    assert np.all(y >= lo - tol) and np.all(y <= hi + tol)
+    assert np.max(np.abs(np.diff(y))) <= speed + tol
+    assert np.max(np.abs(np.diff(y, 2))) <= accel + tol
+    if head is not None:
+        assert np.allclose(y[: len(head)], head)
+
+
+def test_a_solver_error_on_a_feasible_pan_chunk_is_retried_not_fatal():
+    # A real pan chunk (Fairport 05.30 H2, 3-min dev window at 61400, lens 30-56 deg)
+    # on which HiGHS' default dual simplex stopped with "Solve error" (status 4) and
+    # aborted the whole plan, although the problem is feasible.
+    z = np.load(
+        Path(__file__).parent / "fixtures" / "clip_framer" / "pan_solve_error.npz"
+    )
+    tiers = [
+        (z[f"t{k}_0"], z[f"t{k}_1"], z[f"t{k}_2"], int(z[f"t{k}_side"]))
+        for k in range(5)
+    ]
+    speed, accel = float(z["speed"]), float(z["accel"])
+    log = []
+    y = l1_path(
+        tiers, z["lo"], z["hi"], tuple(z["smooth"]), speed, accel, z["head"], log, "pan"
+    )
+    _within_caps(y, z["lo"], z["hi"], speed, accel, z["head"])
+    # the same problem, so only the algorithm may change; another scipy may not fail
+    for entry in log:
+        assert entry["axis"] == "pan"
+        assert entry["solved_with"]["cap_scale"] == 1.0
+        assert entry["solved_with"]["fixed_head"]
+
+
+def test_an_infeasible_chunk_head_relaxes_step_by_step_and_is_recorded():
+    # The head arrives at the upper bound still moving up; with this acceleration cap
+    # it cannot stop in time, so every solve with the head fixed is infeasible.
+    n = 40
+    lo, hi = np.zeros(n), np.full(n, 10.0)
+    head = np.array([8.0, 9.0, 10.0])
+    log = []
+    y = l1_path(
+        [(np.full(n, 5.0), 1.0, 1.0, 0)],
+        lo,
+        hi,
+        (2.0, 60.0, 600.0),
+        1.5,
+        0.01,
+        head,
+        log,
+        "tilt",
+    )
+    assert np.all(y >= -1e-6) and np.all(y <= 10 + 1e-6)
+    (entry,) = log
+    assert entry["axis"] == "tilt"
+    assert [f["cap_scale"] for f in entry["failed"]] == [1.0, 1.0, 1.0, 2.0, 4.0]
+    assert all(f["status"] == 2 for f in entry["failed"])  # infeasible
+    assert entry["solved_with"] == {
+        "method": "highs-ipm",
+        "presolve": True,
+        "cap_scale": None,
+        "fixed_head": False,
+    }
+
+
+def test_a_solve_that_works_first_time_records_nothing():
+    n = 100
+    log = []
+    l1_path(
+        [(np.full(n, 5.0), 1.0, 1.0, 0)],
+        np.zeros(n),
+        np.full(n, 10.0),
+        (2.0, 60.0, 600.0),
+        1.5,
+        0.1,
+        log=log,
+    )
+    assert log == []
 
 
 def test_config_overrides_set_fields_and_refuse_unknown_names():

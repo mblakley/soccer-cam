@@ -67,7 +67,7 @@ def far_tiles(polygon, width, height, far_px, scale, overlap=32):
             & (pts[:, 1] < y + size)
         )
         if sel.any():
-            keep.append((x, y))
+            keep.append((int(x), int(y)))  # plain ints: the origins go into the json
     return keep, size
 
 
@@ -149,9 +149,8 @@ def main():
                 flush=True,
             )
         t = time.monotonic()
+    # a missing frame still fails the run, but after the rows that did decode are written
     missing = sorted(set(wanted) - {int(k) for k in out})
-    if missing:
-        raise SystemExit(f"{len(missing)} frames did not decode, first {missing[0]}")
     doc = {
         "schema": "far_upscale_rows/1",
         "game": game["game_id"],
@@ -165,11 +164,14 @@ def main():
         "providers": session.get_providers(),
         "timing": {"frames": len(out), "seconds": time.monotonic() - started, **timing},
         "rows": out,
+        "missing": missing,
     }
     tmp = args.output.with_suffix(".partial")
     tmp.write_text(json.dumps(doc), encoding="utf-8")
     tmp.replace(args.output)
     print(json.dumps(doc["timing"]), flush=True)
+    if missing:
+        raise SystemExit(f"{len(missing)} frames did not decode, first {missing[0]}")
 
 
 if __name__ == "__main__":
