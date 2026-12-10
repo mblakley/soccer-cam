@@ -6,6 +6,7 @@ merged as B merges its own tiles). Measures, per arm, against human-set ball row
 distinct frame, the first in file order):
 
 - hits: rows with a row scoring at least 0.3 within ``max(12, 3 x expected diameter)`` px;
+- recall under 14 px: the same hits on rows expecting a ball under 14 px across;
 - far recall: rows whose expected diameter is under ``--far-px``; a hit is a row scoring at least
   0.3 (and 0.5) within ``max(12, 3 x expected diameter)`` px of the label; also the best score in
   that radius (0 when none), median;
@@ -34,6 +35,7 @@ from video_grouper.inference.detr_detector import MERGE_RADIUS, TOP_K, merge
 from video_grouper.inference.world_geometry import build_field_geometry
 
 ARMS = ("native", "far2x")
+MID_PX = 14.0  # recall is also reported for balls expected under this size (the band stays --far-px)
 
 
 def arm_rows(entry, arm):
@@ -92,7 +94,7 @@ def measure(doc, labels, geometry, polygon, far_px):
     frames = {int(k): v for k, v in doc["rows"].items()}
     scored = sorted(g for g in labels if g in frames)
     for arm in ARMS:
-        far, best, false_rows, hits = [], [], [], 0
+        far, best, false_rows, hits, mid_best = [], [], [], 0, []
         for g in scored:
             p = np.asarray(labels[g], np.float64)
             d = float(geometry.expected_ball_diameter_px(p[None])[0])
@@ -105,15 +107,19 @@ def measure(doc, labels, geometry, polygon, far_px):
             if np.isfinite(d) and d < far_px:
                 far.append(g)
                 best.append(top)
+            if np.isfinite(d) and d < MID_PX:
+                mid_best.append(top)
             strong = rows[(rows[:, 2] >= 0.3) & (dist >= tol)]
             band = in_far_band(geometry, polygon, strong[:, :2], far_px)
             false_rows.append(int(band.sum()))
-        best = np.asarray(best)
+        best, mid_best = np.asarray(best), np.asarray(mid_best)
         out[arm] = {
             "far_rows": len(far),
             "far_hits_0.3": int((best >= 0.3).sum()),
             "far_hits_0.5": int((best >= 0.5).sum()),
             "far_best_median": float(np.median(best)) if len(best) else 0.0,
+            f"under_{MID_PX:g}px_rows": len(mid_best),
+            f"under_{MID_PX:g}px_hits_0.3": int((mid_best >= 0.3).sum()),
             "labelled_frames": len(scored),
             "hits_0.3": int(hits),
             "false_rows_per_frame": float(np.mean(false_rows)) if false_rows else 0.0,

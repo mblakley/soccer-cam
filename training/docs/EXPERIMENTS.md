@@ -34,30 +34,38 @@ own greedy merge (12 px, best 20). Both arms run in one process on the same deco
 - Not used: Fairport 05.28 (step 2 and fresh clip 1), Irondequoit 06.15 (held out).
 
 **Measures (fixed now; `training/cli/far_upscale_measure.py`).**
-1. Far recall on the 183 rows (and on the loss-window set, all rows): rows expecting a ball under 8 px (also under 14 px). A hit is a
-   row scoring at least 0.3 within max(12 px, 3 x the expected diameter) of the label; also at
-   0.5, and the median of the best score within that radius (0 when none).
+1. Far recall on the 183 rows: the 74 rows expecting a ball under 8 px (also reported: the rows
+   under 14 px, and the loss-window set). A hit is a row scoring at least 0.3 within
+   max(12 px, 3 x the expected diameter) of the label; also at 0.5, and the median of the best
+   score within that radius (0 when none).
 2. False rows: rows scoring at least 0.3 in the far band and outside that radius of the frame's
    label, mean per labelled frame.
 3. Framing: clip 1 re-planned with each arm's rows spliced into the stored first half (near rows,
    person rows, framer code and the tuned track settings, `config-tuned.json`, unchanged), hybrid
-   arm. Scored on clip 1's 13 pinned rows (in frame), the dense losses (seconds lost, longest
-   loss, on the human-set rows plus the loss-window set) and, over 1:42-1:53 (global 10621-10837),
-   the track positions on the spectator spot (source x 6950-7400, y 900-1150).
+   arm. Scored on clip 1's 13 pinned rows (in frame, by the step's scorer), the dense losses
+   (seconds lost, longest loss, on the human-set rows plus the loss-window set) and the spectator
+   count: the track's ball positions (`track.json`) on frames 10621-10837 (1:42-1:53) inside
+   source x 6950-7400, y 900-1150.
 4. Cost: B seconds per frame for each arm on the RTX 4070 laptop. The far tiles add 66 to the
    45 native ones, so B time rises about 147% (tile count; the run reports the measured rise).
 
 **Decision rule.** far2x goes forward as a candidate for the hybrid only if all hold:
-- far hits at 0.3 (under 8 px) rise by at least 3 rows and at least 25%;
-- false rows per frame rise by at most 1.5x;
-- framing loses no clip-1 row the native arm keeps in frame, and the 1:42-1:53 spectator
-  positions fall.
-Otherwise it is reported and dropped. Adopting it also needs Mark's call on the time cost on the
+- far hits at 0.3 on the 74 under-8 px rows of the 183-row set rise by at least 3 rows and at
+  least 25%;
+- false rows per frame rise by at most 1.5x (if native has none, far2x may have at most 0.1 a
+  frame);
+- framing loses none of the 13 clip-1 rows the native arm keeps in frame, and the spectator
+  count is strictly lower than native's.
+Otherwise it is reported and dropped. The under-14 px rows, the loss-window set, the 0.5 hits,
+the median score and the dense losses are reported only. Adopting it also needs Mark's call on the time cost on the
 customer GPU; this experiment only reports the cost. If it goes forward, the track settings are
-re-checked on far2x rows.
+re-checked on far2x rows. Fairport 05.30 is a training game for B, and these human-set rows were
+very likely among its training targets at native tile scale, which favours the native arm; this
+is a development reading. The native arm is computed in the same run (not taken from the stored
+rows), so arms are compared with each other only.
 
-**Run.** One queued job on the laptop, about an hour (1,156 frames at 111 tiles each, about 2.5 s
-a frame, plus staging the segments and two plans). Measures 1, 2 and 4 run in the job; 3's scores
+**Run.** One queued job on the laptop, about 1 to 1.3 hours (1,156 frames at 111 tiles each,
+about 3 s a frame, plus staging the segments and two plans). Measures 1, 2 and 4 run in the job; 3's scores
 run locally on the published paths.
 
 ---

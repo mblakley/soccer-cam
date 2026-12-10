@@ -43,6 +43,7 @@ def test_measure_counts_far_hits_and_false_rows():
     assert (native["hits_0.3"], far2x["hits_0.3"]) == (0, 1)
     assert (native["far_hits_0.5"], far2x["far_hits_0.5"]) == (0, 1)
     assert native["far_best_median"] == 0.1  # median of 0.2 and 0.0
+    assert (far2x["under_14px_rows"], far2x["under_14px_hits_0.3"]) == (2, 1)
     # the 0.6 row at (3000, 500) is inside the outline and far from frame 100's label
     assert native["false_rows_per_frame"] == far2x["false_rows_per_frame"] == 0.5
 
@@ -51,6 +52,7 @@ def test_measure_leaves_near_balls_out_of_far_recall():
     doc = {"rows": {"100": ENTRY}}
     out = fum.measure(doc, {100: (1000.0, 400.0)}, FlatGeometry(20.0), POLYGON, 8.0)
     assert out["native"]["far_rows"] == 0
+    assert out["native"]["under_14px_rows"] == 0  # 20 px is not under 14
     assert out["native"]["false_rows_per_frame"] == 0.0  # no point is in the far band
 
 
@@ -89,3 +91,22 @@ def test_far_set_rows_keeps_visible_balls(tmp_path):
     ]
     path.write_text(json.dumps({"labels": labels}))
     assert fum.far_set_rows(path) == {100: (10.0, 20.0)}
+
+
+def test_human_rows_maps_segment_frames_to_global_and_keeps_the_first_row(tmp_path):
+    game = {
+        "segments": [
+            {"seg": "a", "global_offset": 0},
+            {"seg": "b", "global_offset": 500},
+        ]
+    }
+    lines = [
+        {"_meta": {"schema": "ball_labels/1"}},
+        {"seg": "b", "f": 7, "a": "ball", "p": [1, 2]},
+        {"seg": "b", "f": 7, "a": "ball", "p": [3, 4]},
+        {"seg": "a", "f": 9, "a": "not_visible"},
+        {"seg": "a", "f": 3, "a": "ball", "p": [5, 6]},
+    ]
+    path = tmp_path / "ball_labels.jsonl"
+    path.write_text("".join(json.dumps(x) + "\n" for x in lines))
+    assert fum.human_rows(path, game) == {507: (1.0, 2.0), 3: (5.0, 6.0)}
