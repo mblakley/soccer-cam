@@ -33,10 +33,12 @@ Eleven games remain:
 | NY Rush 2024.05.10 | Dahua | 8 (8) | yes | not run |
 | Chili 2024.06.20 | Dahua | 12 (12) | yes | not run |
 
-The person model is a stock model trained on none of these games. **Detector B trained on every
-game here but West Seneca, so the detection misses are an optimistic lower bound;** the trained
-layer is drawn apart in every figure, as are the Dahua games and the two games at a gate
-game's venue. Tracking and framing failures are informative on all of them.
+The person model is a stock model trained on none of these games. Detector B trained on every
+game here but West Seneca. Mark (2026-12-10): "we want it to be accurate on the ball
+detections, even if it has to cheat a little to do it, so we can see how 'good' we could do for
+those far balls". So the trained-on games are the **ceiling layer**: detection near its best,
+which isolates what tracking and framing lose. West Seneca is the **unseen layer**. Every figure
+draws the two apart, and also the Dahua games and the two games at a gate game's venue.
 
 **Rows (fixed now).** Detector B (sha256 0207b0c1...) on its native tiles; the near-band
 detector the hybrid uses (round 5, sha256 2d90aef8...; 7680 x 2160 only, so not on the Dahua
