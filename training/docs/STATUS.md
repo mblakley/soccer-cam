@@ -1,6 +1,26 @@
 # Current Status
 
-*Last updated: 2026-12-09 — field geometry falls back to a fit on panorama viewing rays when the planar fit fails, so the near-touchline 2025-07-22 outline gets metric geometry; passing games are unchanged.*
+*Last updated: 2026-12-10 — near-detector round 5 ran: Fairport 05.30's reviewed near balls not kept, transfer limits missed on alarms (Fairport 06.06); late label rows moved to their judged frames.*
+
+## 2026-12-10 — Near detector round 5; label rows on their judged frames
+
+Branch `fix/review-set-frame-mapping`. See DECISIONS 2026-12-10 and 2026-12-09 (e), EXPERIMENTS EXP-HYB-01.
+
+- The H1 retrain missed its transfer limits (26 of 60 near balls, 11 alarm frames of 100), so
+  Cleveland and Pittsford 06.01 stayed unread. Two development runs followed on the near band at
+  half scale: the scale check (declared result "whole", on alarms) and round 4 (background
+  canvases: kept; 40 of 54 near balls with 9 alarm frames at the picked epoch, short of the limits).
+  Recall is now the limit.
+- Label rows that the first consolidation wrote one or two frames late were moved to the judged
+  frames in place, 3,002 rows on 10 games, each marked `frame_fix`; Irondequoit 06.15 is held.
+  `game_sidecars.review_set_rows` maps review verdicts without seeking in video.
+- Fairport 05.30's 39 reviewed near-ball verdicts are in its label file. Round 5 adds the 24 that
+  are new near rows, drops Hilton 06.08 from training, and reads Fairport 06.06 as its transfer
+  game, with the rule declared in EXPERIMENTS before the run.
+- Round 5 result: the added rows were not kept (both arms found 23.9 of 28 near balls over the
+  last 8 epochs) and the transfer limits were missed: 24 of 28 near balls but 6 alarm frames
+  against 5 at the picked epoch. On the new game recall meets the limit; the alarms, mostly
+  extra responses on frames that hold a near ball, are what fails. Neither validation game was read.
 
 ## 2026-12-09 — Code-only runner redeploys keep their task
 

@@ -144,6 +144,95 @@ changes follow from the gate miss and the training-frame measurements above:
 
 **Result.** H1 missed its gate; the retrain has not run. F1 is running.
 
+**H1 retrain result (2026-12-09): the transfer limits were missed; neither validation game was
+read.** The checkpoint chosen at epoch 32 found 26 of 60 near balls on Chili 05.27 at the alarm
+budget (limit 48) and raised an alarm on 11 of 100 frames (limit 9), so the run stopped before
+Cleveland and Pittsford 06.01. Both stay unread by this retrain. Afterwards, 36 of the 60 Chili
+near positions were found to sit one frame after the frame the person judged (DECISIONS
+2026-12-09 (e)). Re-scored at the judged frames, as a diagnostic only, the same weights find 31 of
+60 with an alarm on 4 of 100 frames, still a miss. On its own training frames it found 108 of 172
+near balls, so the recipe did not fit near balls well even where it trained.
+
+**Scale check (2026-12-09, development only, job 060d).** Does the same recipe do better with the
+near band at half scale? Two arms, one difference: `whole` is the retrain's input (the whole
+panorama on a 1920x544 canvas, quarter scale); `band` is native rows 832 to 2048, every column, at
+half scale on a 3840x608 canvas. Same initial weights, seed, frames, draws, augmentation and
+scoring; 24 epochs each; the match radius stated in native pixels (12, or half the box). Labels at
+the judged frames: training 160 near and 116 far frames from eight games, Chili 05.27 54 near and
+40 far. 18 near rows were left out (13 review verdicts with no label-file row, 5 from per-segment
+sets not yet checked on frames).
+- Declared before the run: the band is taken only if its mean routed near hits over the last 8
+  epochs beat the whole arm's by at least 5.4 (a tenth of 54), with mean alarm frames no more
+  than the larger of the whole arm's and 8 (11 per 117 frames).
+- Result: near hits 29.1 (whole) against 39.4 (band); alarm frames 17.3 against 21.3. The band
+  failed the alarm clause, so the declared result is "whole". At the last epoch both arms found
+  27 of the near balls, the band alone 18, the whole arm alone 0, neither 9.
+- The band's last-epoch alarms (32 frames), by eye: about 20 on near players' feet, socks,
+  knees, shorts and shirt badges; about 6 on sideline objects (two spare balls, bags,
+  spectators, a corner flag); 4 on one fixed bright speck; 4 on a prediction 30 to 50 px from a
+  ball at a player's feet or in his hands. On its own training frames it alarmed on 51 of 160
+  near frames and on 1 of 116 frames without a near ball: near players appeared in training
+  almost only beside the near ball.
+Chili 05.27 had chosen the retrain's weights, so this is a development reading; nothing was
+promoted.
+
+**Round 4: background canvases (2026-12-09, development only, job 060e).** The scale check's band
+arm plus background canvases: training-game frames whose labelled ball is far (above native row
+732, expected diameter under 10 px, at least 10 frames from any planned frame), so the near band
+holds players and no game ball. 333 candidates, all registered against their reference tiles;
+per game the 120 the band model scored highest were used, 225 in all (Pittsford 05.07 120,
+Fairport 05.30 71, the other five games 34). Only 36 of them drew a routed response at 0.05, so
+the set is mostly ordinary far-ball background, not hard examples. The extra rows lengthen each
+epoch about 1.8 times.
+- Declared before the run: keep the background for the next round only if, over the last 8 of 24
+  epochs on Chili 05.27, mean alarm frames are at most 10.625 (half the band arm's 21.25) and mean
+  near hits at least 33.975 (39.375 less a tenth of 54).
+- Result: 35.4 near hits and 7.0 alarm frames: kept. The epoch the retrain's order picks
+  (epoch 13) found 40 of 54 with 9 alarm frames, against Chili's limits of 44 and 8, and no epoch
+  met both. Near hits at a 9-frame alarm budget were 36.1 (scale check) against 35.0 (round 4), and
+  the most hits at 8 alarm frames or fewer were 38 in both: the background lowered scores more
+  than it moved the trade-off. Recall is now the limit.
+- Last-epoch alarms (7 frames): white shoes or socks of near players 4, a spare ball by a bag 1,
+  a white object in the far trees 1, a prediction 16 px off the ball 1.
+H1, its retrain, the scale check and round 4 all trained on background frames from Hilton 06.08
+(in the last two, 22 scenes, plus 7 canvases in round 4).
+
+**Round 5: reviewed near balls from Fairport 05.30 (declared 2026-12-10, job 060f).** Does adding
+near balls that a person confirmed raise recall on a game the detector has never seen? Round 4's
+recipe and rows, with the changes in DECISIONS 2026-12-10: everything from Hilton 06.08 is removed
+(22 scenes, 7 canvases) and Chili 05.27 is no longer read. A person reviewed 44 near-ball
+candidates on Fairport 05.30 (hints from a tiled detector, each confirmed or rejected); 39 were
+balls, written to the game's label file after the stored review image of every one was matched to
+the labelled decoded frame. Of those 39, 24 are new near training rows; 11 are far or mid balls
+(expected diameter under 14 px) and 4 sit within 10 frames of a near frame already in training.
+- Two arms, one difference, same seed, recipe and scoring: `control` is round 4's training rows
+  without Hilton 06.08; `treat` adds the 24 rows.
+- Transfer game: Fairport 06.06 (away), read by no near-detector run before. It is the only game
+  that is neither frozen, spent nor used in training with at least 20 near balls on frames known
+  to be right: 28 near rows spread across the game (human-set; 27 fall on a near tile) and 28 far
+  frames chosen as before, 56 frames in all. Each near row is matched to its stored review image
+  before use. Caveat: Fairport 05.28 and 05.30 are in training and the club may use one park for
+  all three; a frame from each looks like a different field, but that is not established.
+- Declared before the run: the 24 rows are kept for the next round only if, over the last 8 of 24
+  epochs on Fairport 06.06, treat's mean near hits beat control's by at least 2.8 (a tenth of 28)
+  and treat's mean alarm frames are at most the larger of control's and 5 (11 per 117 frames).
+  Separately, round 5 passes the transfer limits if the epoch picked by the retrain's order finds
+  at least 23 of the 28 near balls with an alarm on at most 5 of the 56 frames.
+- Fairport 06.06 picks treat's epoch, so a pass is a development reading; the validation games
+  (Cleveland, Pittsford 06.01) stay unread until a checkpoint is locked.
+- Result (2026-12-10): **not kept, and the transfer limits were missed.** All 80 planned rows
+  matched their stored review images on the decoded frames. Over the last 8 epochs both arms
+  found 23.9 of the 28 near balls; mean alarm frames were 11.1 (treat) and 12.1 (control),
+  against a limit of 5. The epoch the retrain's order picks found 24 of 28 with 6 alarm frames
+  (treat, epoch 21) and 24 with 10 (control, epoch 10). No epoch of either arm met both limits;
+  every epoch from the fifth on found 21 to 25 near balls. On their own training rows at the last
+  epoch, treat found 144 of 184 near balls and control 118 of 160.
+- At the last epoch the same 4 near balls were missed by both arms (one of them, frame 86712, is
+  not on a near tile, so it can never be a routed hit). Treat's 9 alarm frames were 7 frames with
+  a near ball and 2 without (control: 9 and 1), so on this game near recall meets the limit and
+  the alarms come mostly from extra responses on frames that hold a near ball. Those alarms have not yet been looked at by eye.
+- Nothing was promoted; neither validation game was read.
+
 ---
 
 ## EXP-DEV-9: what the RTX 4070 laptop does with B's detection and 008c's propose (2026-12-06)

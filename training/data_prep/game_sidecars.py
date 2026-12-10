@@ -59,3 +59,107 @@ def load_human_labels(
             elif a in ("not_visible", "out_of_play"):
                 novis.add(g)
     return balls, novis
+
+
+def locate_frame(segments: list[dict], global_frame: int) -> tuple[str, int]:
+    """``(seg, f)`` of a global frame: the segment whose ``[global_offset, global_offset + frames)``
+    holds it. Raises ``ValueError`` for a frame outside the game."""
+    for s in segments:
+        start = int(s["global_offset"])
+        if start <= global_frame < start + int(s["frames"]):
+            return s["seg"], global_frame - start
+    raise ValueError(f"frame {global_frame} is outside the game's segments")
+
+
+def _clip_stem(manifest: dict) -> str:
+    name = (
+        str(manifest.get("clip") or "")
+        .replace("\\", "/")
+        .rstrip("/")
+        .rsplit("/", 1)[-1]
+    )
+    return name[:-4] if name.lower().endswith(".mp4") else name
+
+
+def review_set_frame_basis(manifest: dict, segments: list[dict]) -> str:
+    """How a review set numbers its frames, from the set's own manifest:
+
+    - ``"segment"``: the set was cut from one segment's clip; ``frame_idx`` is that segment's ``f``;
+    - ``"game"``: ``frame_idx`` is the game's global frame (the manifest says so in ``frame_basis``,
+      or the clip is the game's ``combined.mp4``, which is the segments joined end to end);
+    - ``"other"``: the set was cut from another recording (for example a start-trimmed copy). Its
+      frame numbers mean nothing on the game's axis without a measured offset.
+    """
+    stem = _clip_stem(manifest)
+    if any(s["seg"] == stem for s in segments):
+        return "segment"
+    if "global_offset" in str(manifest.get("frame_basis") or "") or stem == "combined":
+        return "game"
+    return "other"
+
+
+def review_set_rows(
+    labels: list[dict],
+    manifest: dict,
+    segments: list[dict],
+    *,
+    set_name: str,
+    src: str = "human",
+    offset: int | None = None,
+) -> list[dict]:
+    """``ball_labels.jsonl`` rows for a review set's verdicts, each at the frame the person judged.
+
+    The frame comes from the set's bookkeeping, never from matching video: a seek-and-compare
+    measurement of the offset wrote every row of the first consolidation one or two frames late
+    (DECISIONS 2026-12-09). ``frame_idx`` maps as :func:`review_set_frame_basis` says. A manifest
+    frame that carries its own ``seg`` and ``f`` must agree with that mapping. A set on another
+    recording needs ``offset`` (game frame = ``frame_idx + offset``), measured by the caller and
+    checked on decoded frames; without it this refuses, and ``offset`` is refused for a set whose
+    basis is already known.
+
+    Rows are ``{"seg", "f", "a", "src", "set", "ts"}`` plus ``"p": [x, y]`` for a ball verdict.
+    """
+    basis = review_set_frame_basis(manifest, segments)
+    if basis == "other" and offset is None:
+        raise ValueError(
+            f"{set_name}: cut from another recording; a measured frame offset is required"
+        )
+    if basis != "other" and offset is not None:
+        raise ValueError(
+            f"{set_name}: its frame basis is known ({basis}); no offset applies"
+        )
+    named = {
+        int(e["frame_idx"]): (e["seg"], int(e["f"]))
+        for e in manifest.get("frames") or []
+        if e.get("seg") is not None and e.get("f") is not None
+    }
+    by_seg = {s["seg"]: s for s in segments}
+    rows = []
+    for label in labels:
+        index = int(label["frame_idx"])
+        if basis == "segment":
+            seg, f = _clip_stem(manifest), index
+            if not 0 <= f < int(by_seg[seg]["frames"]):
+                raise ValueError(f"{set_name}: frame {index} is outside segment {seg}")
+        else:
+            seg, f = locate_frame(segments, index + (offset or 0))
+        if index in named and named[index] != (seg, f):
+            raise ValueError(
+                f"{set_name}: frame {index} maps to {(seg, f)} but its manifest names {named[index]}"
+            )
+        row = {
+            "seg": seg,
+            "f": f,
+            "a": label["action"],
+            "src": src,
+            "set": set_name,
+            "ts": label.get("submitted_at"),
+        }
+        if label["action"] == "ball":
+            if label.get("x") is None or label.get("y") is None:
+                raise ValueError(
+                    f"{set_name}: ball verdict at frame {index} has no position"
+                )
+            row["p"] = [float(label["x"]), float(label["y"])]
+        rows.append(row)
+    return rows
