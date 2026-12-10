@@ -6,6 +6,12 @@ what changed). Design only: no code,
 no model, no gate arm is changed by this document.
 Code references are to `origin/main` at 62aea207 unless a branch is named.*
 
+*Draft 7, 2026-12-10, adds three rulings from Mark. (1) The ball moves in a dome over the
+field, so an airborne ball leaves the outline in the image. (2) The goalkeeper may pick the ball
+up. (3) Different places on the field follow different patterns. They become constraints 15 to
+17, a goalkeeper mode and state (4.4, 4.5), zone-conditioned play-state priors (4.5) and two
+planner rows (4.8). Section 11.5 lists the changes.*
+
 *Where the cited records live. Entries up to July 2026 are in this branch's DECISIONS and
 EXPERIMENTS. The December 2026 ball-gate entries (the release gate and pass rule in DECISIONS
 2026-12-04 and 2026-12-05; EXP-BALL-75, 79 and 80; EXP-DEV-1 and 5; EXP-MASK-1; EXP-FIELD-1;
@@ -32,7 +38,8 @@ EXP-GATE-SPC-CHECK) are on `origin/fix/gate-verdict-binding` and reach main with
   3. every ball-like object tracked as its own short track with a physical motion model
      (ground, air, held or hidden);
   4. one global choice of the game ball's track per half, with a play-state model built on the
-     rules of soccer (out over a line, then a restart at a known place);
+     rules of soccer (out over a line, then a restart at a known place; the goalkeeper's
+     hold and release), whose likely states depend on the zone the ball is in;
   5. players as supporting evidence and as the fallback target;
   6. a camera path solved offline for smoothness, with the ball's uncertainty region held
      inside the frame, widening before it ever jumps.
@@ -80,6 +87,9 @@ Quotes marked *relayed 2026-12-06* reached this design through the Orchestrator 
 | 12 | Ship requirement | "Ideally I want to be able to run on a laptop without a dedicated GPU, or a phone/tablet from the past 3 years, and have it process 90 minutes of video 'overnight'." | DECISIONS 2026-12-04 |
 | 13 | One path | "ONE PATH THROUGH OUR HOMEGROWN CODE"; the planner owns all camera intelligence and the renderer only executes | DECISIONS 2026-07-10; STATUS 2026-07-09 |
 | 14 | Labelling budget | Mark's clicks are the scarcest resource: every ask names its consumer and its cost | DECISIONS 2026-07-23 (e) |
+| 15 | The ball flies in a dome over the field | "it's a dome over the field, where the ball is normally found...that means a ball kicked in the air might be 'outside the field' in 2D space" | relayed 2026-12-10; DECISIONS 2026-12-10 (d) |
+| 16 | The rules decide who may hold the ball | "the rules of the game...ball goes out of bounds, it gets picked up and thrown in. Goalkeeper can pick the ball up, etc" | relayed 2026-12-10; DECISIONS 2026-12-10 (d) |
+| 17 | Patterns depend on where the ball is | "That means different positions on the field may follow different patterns" | relayed 2026-12-10; DECISIONS 2026-12-10 (d) |
 
 **Derived requirements.**
 
@@ -89,7 +99,9 @@ Quotes marked *relayed 2026-12-06* reached this design through the Orchestrator 
 - **R3.** A candidate far from the predicted position wins only on strong, sustained evidence
   (5, 9).
 - **R4.** The field outline is evidence, never a hard filter. The game ball leaves it at every
-  throw-in, corner and goal kick (8).
+  throw-in, corner and goal kick (8), and its image point leaves it whenever it is in the air
+  (15). A ball held by the goalkeeper is about chest height, so its image point sits above
+  its ground point too (16).
 - **R5.** A ball that was never in play has no path from the game ball and is never followed
   (7, 9).
 - **R6.** The framing changes only incrementally from the previous frame, within rate and
@@ -99,6 +111,9 @@ Quotes marked *relayed 2026-12-06* reached this design through the Orchestrator 
   or less. Mark chose "Allow a little black" over none (relayed 2026-12-06).
 - **R9.** Selection and planning stay cheap on a laptop CPU. Today they take 0.03 h per game
   (EXP-DEV-5), and anything added states its cost (12).
+- **R10.** The likely play state, its transitions and its motion prior depend on where on the
+  field the ball is (17). They are learned from human labels where the labels allow, and
+  each learned value records its provenance.
 
 ---
 
@@ -446,6 +461,7 @@ part and IMM is one ordinary way to run it.
 | Air | Ballistic: a straight ground track slowing under air drag, height under g = 9.81 m/s² | A view ray. The image point leaves the ground outline while the ball is up |
 | Above the view | The air state carried on while the ball is over the top of the panorama | Nothing, and nothing is expected: coasting here is correct, not a miss (from the second design) |
 | Held or hidden | Moves with the carrier or stays put, at player speed at most | Often nothing |
+| Held by the goalkeeper | No ballistic physics. Moves with the keeper at player speed, about chest height (roughly 1 to 1.5 m), only inside the keeper's own penalty area (Law 12). Ends in a release: a throw or roll (Ground, or a short Air), or a punt or drop-kick (a long, high Air landing well up-field) | Small and often occluded by the keeper's body; when seen, the image point sits above the keeper's feet, not on the ground |
 
 - **(a) Speed limit in metres.** The limit is a ground speed, converted to pixels by the
   camera model, so a far ball may move few pixels per frame and a near ball many.
@@ -472,6 +488,15 @@ part and IMM is one ordinary way to run it.
   standard ball-roll test) and bounces as a decaying sequence of short flights (rebound speed
   ratio about 0.55 to 0.7 from the standard rebound test). Both narrow the prediction during
   occlusion. Neither is a hard rule.
+- **(d) The goalkeeper (constraint 16).** Handled the way possession is: no ballistic
+  physics while the ball is held, then a launch into the Air or Ground model. The release is
+  predictable in kind but not in time. A punt or drop-kick goes up-field and high, often over
+  the top of the panorama (the Above-the-view row). So the moment the keeper holds the ball,
+  the model already carries a punt landing corridor, from the keeper's position towards the
+  far half, with its width from the zone priors of section 4.5. A throw or roll stays short
+  and low. Some youth formats forbid punts and drop-kicks; where a game's rules do, that
+  release branch is off. The six-second limit on holding the ball (Law 12) bounds how long
+  the state lasts.
 - **Gating.** A candidate joins a track only inside the predicted region (statistical gate)
   and inside the hard reach for the mode (I1).
 - **What is standard.** Phase-specific physics (a line for a rolling ball, a curve for a
@@ -531,6 +556,7 @@ gap:
 | Out over a goal line | The same at a goal line | The apron behind that line | Goal kick from that goal area, or a corner at the nearer corner |
 | Goal | The track ends in a goal mouth | The goal, then the centre | Kickoff at the centre spot |
 | Stopped in field | The ball stands still with players around it | Where it stopped | Free kick there |
+| Keeper possession | The track ends or slows into a lone player in their own penalty area nearest the goal, during play or after a shot or cross | Inside that penalty area, with the keeper, at chest height; often unseen | In play by a throw or roll (short), or by a punt or drop-kick (long flight into the punt landing corridor) |
 | Not in play | Outside the halves (`phase_detect` or human halves) | Not tracked | Kickoff |
 
 - The ball that goes out is followed as far as it travels. Continuity decides that, not the
@@ -557,6 +583,37 @@ gap:
     recorded in EXPERIMENTS.
 - Stopped play is where the camera wandered most: 56% of the divergent frames in the Pittsford
   viewport labels were stoppages (DECISIONS 2026-07-23 (h)).
+- **The keeper is known only from evidence.** There is no team or kit model, so "the keeper"
+  is the player who stands nearest the goal inside the penalty area while the ball dies
+  there, and the person boxes of section 4.6 are the input. A wrong guess costs one false
+  hold, priced like any other state change.
+
+**Zones condition the play state (constraint 17, R10).** The state machine above has one set
+of transitions everywhere. Where the ball is changes which states are likely, how they move
+from one to the next and which motion prior applies. Zones are defined in ground metres from
+the outline and the Laws' markings, scaled to the field:
+
+| Zone | Likely states and events | What the track expects next | What the camera expects |
+|---|---|---|---|
+| Goal area and penalty area | Keeper possession, shots and saves, goal kicks after the ball crosses the goal line | A keeper release: a punt (long flight up-field) or a throw or roll (short); a rebound | A wider hold for shots and crosses; on a hold by the keeper, anticipate the punt's landing corridor |
+| Corners | Corner kicks after the ball crosses the goal line | A cross: a high flight into the penalty area | The corner and the box together |
+| Touchline bands (inside the line and the apron beyond it) | Throw-ins after the ball crosses; the ball fetched in the apron | A throw-in from near the crossing; a short flight back into the field | Dead-ball view at the crossing, then the throw's landing area |
+| Defensive thirds | Clearances | A long lofted flight up-field | Wider, leading up-field |
+| Centre spot | Kickoffs after a goal or at the start of a half | A short pass from the spot | The centre circle |
+| Open midfield | Mostly rolling and possession | Ground motion near the player cluster | The calibrated zoom curve |
+
+- **Learned, not set by hand, where the labels allow.** Each zone's state mix, its
+  transition odds and its landing-region widths are fitted on human ball labels, with the
+  phase of each label assigned by the rules of section 7.1's reading 4 and the modes above.
+  Games the detector was trained on are allowed for these priors: they describe the game, not
+  the detector. Gate games and confirmation frames are never used. The fit runs before the
+  freeze of section 6.
+- **Provenance.** Each fitted value records the games, label set ids and hashes and the code
+  commit that produced it (DECISIONS 2026-12-10 (c)). A zone with too few labelled events
+  keeps the declared starting value of the restart regions (10 m, no time limit) and says so.
+- **Attribution reads by zone and phase.** Every error attribution breaks its failures down
+  by zone × phase, so that far-touchline throw-ins, keeper punts and open midfield play are
+  seen to fail differently, or the same.
 
 **Step 4. Smooth.** A smoother per mode over the chosen path gives position, velocity,
 uncertainty and state at every source frame.
@@ -626,6 +683,8 @@ limits allow" and the solve never fails.
 | Two hypotheses | Both, if they fit the widest view; otherwise the better supported, held | Widest |
 | Out of play | The exit point, settling on the restart spot | Dead-ball view, steady |
 | Stopped in field | Where it stopped | Dead-ball view |
+| Keeper possession | The keeper, with the view leaning up-field towards the punt landing corridor; on release, the corridor (like Flight) | Wider than open play, so the release is in frame |
+| Open play in a penalty area | The ball, with room towards the goal for a shot or cross | Wider hold than the zoom curve (zone prior, section 4.5) |
 | Lost in play | Last known area, drifting slowly to the player cluster | Widest |
 
 The camera never cuts to a new place. A legitimate switch (the ball really is elsewhere) is
@@ -1375,6 +1434,7 @@ row needs.
 | E1 | Track evidence (origin, alibi, local dwell, region) as priors in the existing search, against the base as it stands after E0b | E0b is decided | Section 6 | None |
 | E2 | The offline planner (section 4.8) on the base's trajectories, against the base's planner | E0 has run | Section 6's non-inferiority rule with its declared margin (hunting halved) and the whole S table, absolute limits included, and under 0.05 h per game on the laptop | 10 quick reversals in the comparator |
 | E3 | The play-state model (eligibility while out, restart regions, kickoff anchors), against the base | E1, E8 or E8b is adopted | Section 6's order, with this statistical reading. Adopted if, on the boundary subset, D ≥ +0.08 with block-test p < .05, and, pooled over the whole working set, L ≥ −0.03. Otherwise dropped if the subset's U < +0.08 or the pooled U < −0.03. Otherwise inconclusive | 60 scored subset frames |
+| E3a | The zone priors and the keeper state (section 4.5), fitted and measured alone on human labels. No rendered arm. Fitted on non-gate games, trained-on games allowed; read on non-gate games held out from the fit | E0 has run | Both, measured alone: on the held-out games the zone-conditioned prior predicts each labelled ball's next phase and its region better than the same prior without zones (mean log-likelihood per event, block test over games); and the keeper's punt corridor holds the human landing of at least 2 punts in 3 | Fewer than 30 labelled events of the zone's kind on the held-out games, per zone row; fewer than 10 labelled punts |
 | E4a | The speed cap and the flight fit, measured alone on human labels. No rendered arm | 20 flights exist, or Mark agrees to the clicks for them | Both parts, each as set out below: the ground-speed audit shows no step above 36 m/s; and the flight fit's median landing error is 8 m or less and below the launch cone's on the same flights | Flight part: fewer than 20 flights with a human-judged landing. Speed part: fewer than 50 measurable ground steps |
 | E4 | The ground, air and above-view motion model with the cap, in the chain, against the base | E1 is decided, and E4a is final and has not failed | Section 6, and no measurable human-labelled ground step on a deciding game is forbidden by the model. With no such steps the audit is recorded as empty, not as passed | None |
 | E5 | More candidates where the track is uncertain, against the base. The named recipe is the per-region quota of section 4.3. One further recipe (backfill on skipped frames, or apron and corridor tiles on GPU), only if the quota is not adopted, at p < .025 | E1 is decided | Section 6. Candidate coverage on labelled frames is reported and decides nothing | None |
@@ -1701,3 +1761,14 @@ The review's verdict was "no-go" on procedure and wording. Nothing was added to 
 | 8 | E0, E4a and N5 claimed more than they observe | E0's pooled figure is two paths, and "within 60 px" is nearness. E4a shows position at a given time and observed steps only; short flights are left out. N5's inputs are matched | 5, 7.1, 7.2 |
 | 9 | A readiness look could pass on a handful of frames | Each look has a minimum scored count, in all and per game | 6 |
 | 10 | Stale text; GPU estimate not auditable | The games table, E0's summary lines, the reconciliation row and DECISIONS are brought into line. The GPU table gives each half's frame range and fps; one row was wrong and is corrected (71 to 70 hours) | 6, 9, 10.2 |
+
+### 11.5 Rulings on 2026-12-10 (draft 7)
+
+Three rulings from Mark, relayed through the Orchestrator while the framer's errors were being
+attributed by stage. Nothing measured here was fitted to gate truth.
+
+| # | Ruling | What changed | Section |
+|---|---|---|---|
+| 1 | "it's a dome over the field, where the ball is normally found...that means a ball kicked in the air might be 'outside the field' in 2D space" | Constraint 15; R4 names the air as a second reason the image point leaves the outline. Attribution tags airborne rows | 1, 4.4 |
+| 2 | "the rules of the game...ball goes out of bounds, it gets picked up and thrown in. Goalkeeper can pick the ball up, etc" | Constraint 16. A goalkeeper mode (no ballistic physics while held, then a launch) and a keeper-possession state with a punt landing corridor; a planner row for it | 1, 4.4, 4.5, 4.8 |
+| 3 | "That means different positions on the field may follow different patterns" | Constraint 17 and R10. Zone-conditioned state mix, transitions and motion priors, learned from human labels with provenance; attribution by zone × phase; a planner row for open play in a penalty area; E3a measures the priors alone | 1, 4.5, 4.8, 7.2 |

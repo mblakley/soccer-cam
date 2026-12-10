@@ -7,7 +7,37 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
-## 2026-12-10 (c): Every measured result carries its provenance
+## 2026-12-10 (d): The framer follows the ball-in-frame design's physics; airborne, goalkeeper and zone rulings added to it
+
+Mark's rulings, relayed while the hybrid framer's misses on Fairport 05.30 and 05.28 were
+being attributed by stage:
+
+- On labels above the far edge of the outline: "Yes, you're seeing throw-ins". Crops of three
+  such labels at full resolution showed one throw-in, held overhead at the far touchline, and
+  two balls high in the air above the field.
+- "it's a dome over the field, where the ball is normally found...that means a ball kicked in
+  the air might be 'outside the field' in 2D space"
+- "the rules of the game...ball goes out of bounds, it gets picked up and thrown in.
+  Goalkeeper can pick the ball up, etc"
+- "That means different positions on the field may follow different patterns"
+- On the framer's track cost: physics, as the design already says.
+
+Decided:
+
+- **No more cost tuning on the ground-plane track model.** The framer's track scores steps by
+  ground-metre speed through a flat homography. A ball in the air or in a keeper's hands is
+  not on the ground, so those steps are priced wrongly whatever the weights. On one of
+  Mark's labelled losses, the step into a lofted ball reads as 40.9 m/s on the ground, past the
+  track's 40 m/s cut. Framer work now follows `BALL_IN_FRAME_DESIGN.md`'s motion model,
+  smallest piece first and each piece measured alone, as its section 7 sets out.
+- **The design gains the three rulings** (draft 7, its section 11.5). Constraints 15 to 17
+  quote them. It adds a goalkeeper mode and state: no ballistic physics while held, then a
+  launch, with the punt's landing corridor anticipated. It adds zone-conditioned play-state
+  priors, learned from human labels with provenance; games the detector was trained on are
+  allowed for priors, and gate games are not. Attribution reports failures by zone and phase.
+  E3a measures the zone priors and the keeper state alone.
+
+
 
 Mark: every set of findings is tied to the code, models, configs, labels and input rows that made it,
 so two runs can be compared and what changed between them can be answered.
