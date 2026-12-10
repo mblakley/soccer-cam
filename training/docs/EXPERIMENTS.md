@@ -4,6 +4,47 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-HYB-04: person boxes on far-side players from tiles over the far band (declared 2026-12-10)
+
+**Question.** The framer's player cues (nearest players, players converging, possession) need
+person boxes on the far side. The deployed person pass letterboxes the whole 7680x2160 panorama
+into one 1280x1280 input, so a far player about 60 source px tall arrives about 10 px tall. On
+clip-ladder step 1 (Fairport 05.30) it boxed about 1 of 19 visible far players at frame 10700 and
+about 6 of 20 at frame 9440. Does running the same model on tiles over the far band box most far
+players, and what does it cost? Test time only: same model (sha256 `c97bed9c...`), same 0.30
+threshold, no training.
+
+**Arms** (`training/cli/person_far_tiles.py`, one process, same decoded frame):
+- `full`: the deployed pass.
+- `tiles1x`: `full` plus the model on one row of native-scale 1280x1280 tiles (7 on this game)
+  from 300 px above the far touchline down, across the field outline's width.
+- `tiles05`: `full` plus the model on 2560x2560 tiles of the same band, each resized to 1280
+  (half scale, 4 tiles).
+Tile boxes touching an inner tile edge are dropped; all boxes are merged by greedy IoU 0.5 NMS.
+
+**Data** (development only): Fairport 05.30, global frames 9440 and 10700 (the step-1 frames
+above; step 1 is development data), 30000 (first half) and 60000, 75000 (second half), all in
+play. No other game is read.
+
+**Measures** (fixed now):
+1. Far coverage, counted by eye on each frame's far-band picture: a far player is a person whose
+   feet stand inside the field outline beyond the line halfway across the field (drawn on the
+   picture from the field geometry). Coverage = far players boxed / far players visible, summed
+   over the 5 frames, per arm. False far boxes: boxes in the far half on no person, per frame.
+2. The tool's own count of boxes with feet in the far half, per arm (a cross-check of 1).
+3. Cost: median person seconds per frame on the 4070 for `full` and for each arm's added tiles;
+   on the 1060, estimated as (1 + tiles) x the measured 1060 full pass (57 ms per frame over 750
+   frames of Fairport 05.28, the clip worker's B and person run), since the 1060 is busy.
+
+**Decision rule.** An arm goes forward as the release's person pass if far coverage is at least
+0.75, at least 0.4 above `full`'s, with at most 1 false far box per frame on average. If both
+pass, the cheaper (`tiles05`) goes forward. Otherwise both are reported and the next lever is a
+model or input size made for 40-100 px people.
+
+**Run.** 4070 laptop, one queued job, a few minutes (5 frames, 3 timed repeats).
+
+---
+
 ## EXP-HYB-02: clip ladder, step 1: a smooth offline framer on a 3-minute clip (declared 2026-12-10)
 
 **Question.** Does an offline framer that plans the whole clip at once (one ball track, then an
