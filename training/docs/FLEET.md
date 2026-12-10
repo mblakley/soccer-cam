@@ -42,7 +42,14 @@ machines on first contact — this doc describes roles and patterns, not live st
   never resolves them on the PC it runs from. One job format everywhere: `{"desc","cmd"}` plus
   optional `code_sha` (refused unless `<root>\code\<sha8>\REVISION` holds it), `resumable`, `est_min`, `not_before`. A windowed queue requires a positive `est_min`.
   Windows start and close on the same day. Jobs run one at a time in ordinal name order; the log
-  streams to `<logs>\<job>.log`; exit 0 = done, anything else = failed (never retried by the runner).
+  streams to `<logs>\<job>.log`; exit 0 = done, anything else = failed (never retried by the runner),
+  except that exit 75 from a `resumable` job means it yielded: it goes back to pending unchanged (no
+  failure, no preemption count) and starts again in name order, after any startable job that sorts
+  before it. A job decides whether to yield by asking the runner's own dispatch rule:
+  `queue_runner.ps1 -Name <queue> -Config <worker.json> -Startable [-Before <job>]` prints the pending
+  jobs it could start now (not_before passed, inside the window, `est_min` x 1.3 fits, no handover
+  pause) and exits 0 if there are any, 1 if none. Every job gets `SC_QUEUE_RUNNER`, `SC_QUEUE_NAME`,
+  `SC_QUEUE_CONFIG` and `SC_QUEUE_JOB` in its environment for that call (`-Before $env:SC_QUEUE_JOB`).
   On the gaming PC the guard (`game_detect.ps1`, the former standalone guard's detection) stops the job's
   whole process tree when a game takes the GPU and requeues it with a cooldown; at the window's close a
   resumable job is paused until the next opening. A new runner takes over at the next gap

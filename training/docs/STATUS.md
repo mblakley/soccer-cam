@@ -2,6 +2,16 @@
 
 *Last updated: 2026-12-09 — field geometry falls back to a fit on panorama viewing rays when the planar fit fails, so the near-touchline 2025-07-22 outline gets metric geometry; passing games are unchanged.*
 
+## 2026-12-09 — A resumable job can yield to the queue
+
+Branch `feat/runner-yield-exit-and-startable-query` (`training/worker/sc_worker/queue_runner.ps1`, FLEET.md).
+- Exit 75 from a `resumable` job requeues it unchanged instead of moving it to `done`/`failed`; it runs
+  again after any startable job that sorts before it. A job that is not resumable still fails on 75.
+- `queue_runner.ps1 -Startable [-Before <job>]` answers "what could the runner start now" with the same
+  rule the dispatch loop uses (shared `Get-Candidates`); it only reads. Jobs get `SC_QUEUE_*` env vars
+  to call it.
+- Tests: `tests/test_worker_handover.py` (yield then resume, 75 without `resumable`, the query's rules).
+
 ## 2026-12-09 — Field geometry handles a camera at the near touchline
 
 Branch `fix/panorama-aware-field-geometry`. See DECISIONS 2026-12-09 (d), EXPERIMENTS EXP-GEOM-01.

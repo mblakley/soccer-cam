@@ -19,7 +19,10 @@
 # Jobs run one at a time in ordinal name order. Output streams to <logs>\<job>.log (+ .err), with
 # PYTHONUNBUFFERED=1 / PYTHONIOENCODING=utf-8; earlier attempts' logs are kept as <job>.<time>.log.
 # Exit 0 -> done, anything else -> failed; each run leaves <job>.result.json beside the job file and
-# a line in <queue>\runner.log. A failed job is never retried by the runner. A job in running when
+# a line in <queue>\runner.log. A failed job is never retried by the runner. Exit 75 from a resumable
+# job means "yielded": it goes back to pending unchanged (no failure, no preemption count) and starts
+# again in name order, so a startable job that sorts before it runs first; exit 75 from a job that is
+# not resumable is a failure like any other code. A job in running when
 # the runner starts (reboot, kill) has its recorded process tree stopped before it is moved to
 # failed as "interrupted", or back to pending if resumable. <queue>\runner.status is the heartbeat.
 #
@@ -32,11 +35,22 @@
 # Guard (optional; a gaming PC): game_detect.ps1 is polled every 20 s. A game stops the running job
 # (whole process tree) and puts it back in pending with a cooldown of 15 min x times preempted (max
 # 60); after 6 preemptions it goes to failed. No job starts until no game has been seen for 5 min.
+#
+# Startable query (for a job deciding whether to yield): queue_runner.ps1 -Name <queue> -Startable
+# [-Before <job>] [-Config <worker.json>] prints, in name order, the pending jobs the runner could
+# start now by its own rules (valid job, not_before passed, inside the window, est_min x 1.3 fits
+# what is left of it, no handover pause); -Before keeps only jobs that sort before <job>. Exit 0 if
+# it printed any, 1 if none, 2 if the configuration is unusable. It reads only; it does not take the
+# queue or poll the game guard. Every job runs with SC_QUEUE_RUNNER (this script), SC_QUEUE_NAME,
+# SC_QUEUE_CONFIG and SC_QUEUE_JOB (its own name) set, so a long resumable job can ask
+#   & powershell -NoProfile -File $env:SC_QUEUE_RUNNER -Name $env:SC_QUEUE_NAME -Config $env:SC_QUEUE_CONFIG -Startable -Before $env:SC_QUEUE_JOB
+# at a safe point and exit 75 when the answer is 0.
 param(
   [string]$Name = 'sc_queue_runner',
   [string]$Config = (Join-Path $PSScriptRoot 'worker.json'),
   [string]$Queue, [string]$Logs, [double]$MinFreeGB = -1,
-  [switch]$TestConfigFallback
+  [switch]$TestConfigFallback,
+  [switch]$Startable, [string]$Before
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'process_tree.ps1')
@@ -67,20 +81,15 @@ try {
   exit 2
 }
 $root = if ($cfg.root) { $cfg.root } else { Split-Path $q }
-foreach ($d in 'pending', 'running', 'done', 'failed') { New-Item -ItemType Directory -Force (Join-Path $q $d) | Out-Null }
-New-Item -ItemType Directory -Force $Logs | Out-Null
+if (-not $Startable) {
+  foreach ($d in 'pending', 'running', 'done', 'failed') { New-Item -ItemType Directory -Force (Join-Path $q $d) | Out-Null }
+  New-Item -ItemType Directory -Force $Logs | Out-Null
+}
 $rlog = Join-Path $q 'runner.log'
 $rstatus = Join-Path $q 'runner.status'
 function Note([string]$m) { "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $m" | Add-Content $rlog }
 function Log([string]$m) { Note $m }   # game_detect.ps1 logs through this
 function Beat([string]$m) { "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $m" | Set-Content $rstatus }
-
-$sha256 = [Security.Cryptography.SHA256]::Create()
-try { $queueKey = [Convert]::ToBase64String($sha256.ComputeHash([Text.Encoding]::UTF8.GetBytes($q.ToUpperInvariant()))) }
-finally { $sha256.Dispose() }
-$mutex = New-Object System.Threading.Mutex($false, "Global\sc-queue-$queueKey")
-try { $ownsQueue = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $ownsQueue = $true }
-if (-not $ownsQueue) { [Console]::Error.WriteLine("queue already has a runner: $q"); exit 2 }
 
 # --- optional run window -------------------------------------------------------------------------
 $W = $null
@@ -98,7 +107,7 @@ if ($entry.PSObject.Properties['window']) {
     if (-not $W.days.Count -or $W.close -le $W.open) { throw 'empty or overnight window' }
   } catch {
     $message = "runner REFUSES to start: worker.json window for $Name is invalid ($_)"
-    Note $message
+    if (-not $Startable) { Note $message }
     [Console]::Error.WriteLine($message)
     exit 2
   }
@@ -115,6 +124,55 @@ function Next-Open([datetime]$t) {
   return $d.Add($W.open)
 }
 
+# --- which pending jobs could start now (the dispatch rule, shared with -Startable) ----------------
+$SAFETY = 1.3
+function Read-Job($path) { try { Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $null } }
+function Get-Candidates([datetime]$now) {
+  # Pending jobs in ordinal name order (Sort-Object is culture-aware: '0115_' vs '011_' sorted
+  # unexpectedly). A job with a problem is refused when reached; a waiting one is skipped for now.
+  $pending = Join-Path $q 'pending'
+  if (-not (Test-Path -LiteralPath $pending)) { return }
+  $ordered = [System.Collections.Generic.List[object]]::new()
+  foreach ($c in @(Get-ChildItem $pending -Filter *.json -File | Where-Object { $_.Name -notlike '*.result.json' })) { $ordered.Add($c) }
+  $ordered.Sort([Comparison[object]] { param($a, $b) [string]::CompareOrdinal($a.Name, $b.Name) })
+  foreach ($c in $ordered) {
+    $j = Read-Job $c.FullName
+    $nb = [datetime]::MinValue
+    $problem = $null
+    $wait = $false
+    if (-not $j -or -not $j.cmd) { $problem = 'no cmd or invalid JSON' }
+    elseif ($null -ne $j.not_before -and -not [datetime]::TryParse("$($j.not_before)", [ref]$nb)) { $problem = 'invalid not_before' }
+    elseif ($W) {
+      $minutes = $j.est_min -as [double]
+      if ($null -eq $minutes -or $minutes -le 0 -or [double]::IsInfinity($minutes) -or [double]::IsNaN($minutes)) { $problem = 'windowed queue requires positive est_min' }
+      elseif (-not $j.resumable -and $minutes * $SAFETY -gt ($W.close - $W.open).TotalMinutes) { $problem = 'estimated duration exceeds the run window' }
+      elseif (-not $j.resumable -and $minutes * $SAFETY -gt ((Window-Close $now) - $now).TotalMinutes) { $wait = $true }
+    }
+    if (-not $problem -and $nb -gt $now) { $wait = $true }
+    [pscustomobject]@{ file = $c; problem = $problem; startable = -not $problem -and -not $wait }
+  }
+}
+
+if ($Startable) {
+  $now = Get-Date
+  $names = @()
+  if ((In-Window $now) -and -not (Test-Path -LiteralPath (Join-Path $q 'handover.pause'))) {
+    $cutoff = if ($Before -and $Before -notlike '*.json') { "$Before.json" } else { $Before }
+    $names = @(Get-Candidates $now | Where-Object {
+      $_.startable -and (-not $cutoff -or [string]::CompareOrdinal($_.file.Name, $cutoff) -lt 0)
+    } | ForEach-Object { $_.file.BaseName })
+  }
+  $names
+  exit $(if ($names.Count) { 0 } else { 1 })
+}
+
+$sha256 = [Security.Cryptography.SHA256]::Create()
+try { $queueKey = [Convert]::ToBase64String($sha256.ComputeHash([Text.Encoding]::UTF8.GetBytes($q.ToUpperInvariant()))) }
+finally { $sha256.Dispose() }
+$mutex = New-Object System.Threading.Mutex($false, "Global\sc-queue-$queueKey")
+try { $ownsQueue = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $ownsQueue = $true }
+if (-not $ownsQueue) { [Console]::Error.WriteLine("queue already has a runner: $q"); exit 2 }
+
 # --- optional game guard -------------------------------------------------------------------------
 $G = $null
 if ($entry -and $entry.guard) {
@@ -124,7 +182,7 @@ if ($entry -and $entry.guard) {
 }
 $GUARD_POLL_S = 20; $RESUME_AFTER_MIN = 5
 $COOLDOWN_MIN = 15; $COOLDOWN_MAX_MIN = 60; $MAX_REQUEUES = 6
-$SAFETY = 1.3
+$YIELD_EXIT = 75   # EX_TEMPFAIL: a resumable job stepped aside; requeue it, not a failure
 $lastGameSeen = [datetime]::MinValue
 $lastGuardPoll = [datetime]::MinValue
 $script:game = $null
@@ -154,7 +212,6 @@ function Requeue($item, $job, [datetime]$notBefore, [int]$requeues, [string]$why
   if (Test-Path -LiteralPath "$($item.FullName).pid") { Remove-Item -LiteralPath "$($item.FullName).pid" }
   Note "requeued: $($item.Name) ($why), not before $($notBefore.ToString('ddd HH:mm'))"
 }
-function Read-Job($path) { try { Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $null } }
 function Ntfy-Maybe($t, $b) { if ($G) { Ntfy $t $b } }
 function Write-Ownership([string]$path, $identities) {
   ConvertTo-Json -InputObject @($identities) -Compress | Set-Content -LiteralPath "$path.tmp" -Encoding UTF8
@@ -205,28 +262,12 @@ while ($true) {
   if ($game) { Beat "paused: game ($game)"; Start-Sleep 5; continue }
   if ($G -and ($now - $lastGameSeen).TotalMinutes -lt $RESUME_AFTER_MIN) { Beat 'paused: game-free cooldown'; Start-Sleep 5; continue }
   if (-not (In-Window $now)) { Beat "paused: outside the run window (opens $((Next-Open $now).ToString('ddd HH:mm')))"; Start-Sleep 30; continue }
-  $next = $null
-  $cands = @(Get-ChildItem (Join-Path $q 'pending') -Filter *.json -File | Where-Object { $_.Name -notlike '*.result.json' })
-  # ordinal name order (Sort-Object is culture-aware: '0115_' vs '011_' sorted unexpectedly)
-  $ordered = [System.Collections.Generic.List[object]]::new()
-  foreach ($c in $cands) { $ordered.Add($c) }
-  $ordered.Sort([Comparison[object]] { param($a, $b) [string]::CompareOrdinal($a.Name, $b.Name) })
-  foreach ($c in $ordered) {
-    $j = Read-Job $c.FullName
-    $nb = [datetime]::MinValue
-    $problem = $null
-    if (-not $j -or -not $j.cmd) { $problem = 'no cmd or invalid JSON' }
-    elseif ($null -ne $j.not_before -and -not [datetime]::TryParse("$($j.not_before)", [ref]$nb)) { $problem = 'invalid not_before' }
-    elseif ($W) {
-      $minutes = $j.est_min -as [double]
-      if ($null -eq $minutes -or $minutes -le 0 -or [double]::IsInfinity($minutes) -or [double]::IsNaN($minutes)) { $problem = 'windowed queue requires positive est_min' }
-      elseif (-not $j.resumable -and $minutes * $SAFETY -gt ($W.close - $W.open).TotalMinutes) { $problem = 'estimated duration exceeds the run window' }
-      elseif (-not $j.resumable -and $minutes * $SAFETY -gt ((Window-Close $now) - $now).TotalMinutes) { continue }
-    }
-    if (-not $problem -and $nb -gt $now) { continue }
-    $next = $c; break
-  }
-  if (-not $next) { Beat "idle: $($cands.Count) pending, none startable"; Start-Sleep $(if ($cands.Count) { 15 } else { 30 }); continue }
+  $cands = @(Get-Candidates $now)
+  # the first job that is startable or has a problem (refused below); waiting ones are skipped
+  $pick = $cands | Where-Object { $_.problem -or $_.startable } | Select-Object -First 1
+  if (-not $pick) { Beat "idle: $($cands.Count) pending, none startable"; Start-Sleep $(if ($cands.Count) { 15 } else { 30 }); continue }
+  $next = $pick.file
+  $problem = $pick.problem
   $dest = Join-Path $q "running\$($next.Name)"
   try { Move-Item $next.FullName $dest -ErrorAction Stop } catch { Start-Sleep 5; continue }
   $item = Get-Item -LiteralPath $dest
@@ -263,6 +304,9 @@ while ($true) {
   # Streaming: child Python flushes per line, and Start-Process hands the log files to the child
   # as its own stdout/stderr handles (no PowerShell buffering in between), so the log grows live.
   $env:PYTHONUNBUFFERED = '1'; $env:PYTHONIOENCODING = 'utf-8'
+  # What a job needs to ask this runner's -Startable query (see the header).
+  $env:SC_QUEUE_RUNNER = $PSCommandPath; $env:SC_QUEUE_NAME = $Name
+  $env:SC_QUEUE_CONFIG = $Config; $env:SC_QUEUE_JOB = $item.BaseName
   $p = Start-Process -FilePath cmd.exe -ArgumentList '/c', $job.cmd -RedirectStandardOutput $log `
     -RedirectStandardError "$log.err" -NoNewWindow -PassThru
   $null = $p.Handle  # without this, ExitCode is $null after the process exits
@@ -322,6 +366,13 @@ while ($true) {
       Note "failed: $($item.Name) killed at the window end after $min min"
       Finish $item 'failed' $res
     }
+    continue
+  }
+  if ($rc -eq $YIELD_EXIT -and $null -eq $oom -and $job.resumable) {
+    # Stepped aside (e.g. for a job that sorts before it): back to pending as it was, no failure
+    # and no preemption count; name order decides what starts next.
+    $res.result = "yielded (exit $YIELD_EXIT); requeued"
+    Requeue $item $job (Get-Date) ([int]$job.requeues) "yielded, exit $YIELD_EXIT after $min min" $res
     continue
   }
   $to = if ($rc -eq 0 -and $null -eq $oom) { 'done' } else { 'failed' }
