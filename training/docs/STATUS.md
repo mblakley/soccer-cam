@@ -23,8 +23,9 @@ Branch `fix/review-set-frame-mapping`. See DECISIONS 2026-12-10 and 2026-12-09 (
   extra responses on frames that hold a near ball, are what fails. Neither validation game was read.
 - Round 6 (not kept): round 5's alarm frames, looked at one by one, are mostly near players'
   shoes and feet, plus 2 spare balls. Keeping 128 or 512 of the strongest background cells per
-  image, instead of 32, raised the mean alarm frames (7.9 to 9.3 and 11.1). Two runs of the same
-  recipe differ by about 4 alarm frames, more than any arm effect so far; see EXPERIMENTS EXP-HYB-01.
+  image, instead of 32, did not lower the alarms: both had more mean alarm frames than control
+  (9.3 and 11.1 against 7.9), by less than the about 4 frames that two runs of the same recipe
+  differ by; see EXPERIMENTS EXP-HYB-01.
 
 ## 2026-12-09 — Code-only runner redeploys keep their task
 

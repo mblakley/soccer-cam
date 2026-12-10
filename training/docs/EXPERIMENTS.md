@@ -265,13 +265,14 @@ only 13 of 160 near frames (1 of 312 others), so most of the gap is in transfer 
   (other arm order, nondeterministic GPU kernels); the difference between the two gives a rough
   measure of run-to-run noise and is reported.
 - Replicate, declared as a confirmation only (it did not enter the rule): if an arm was kept,
-  the same arm would be trained once more on a second GPU (a GTX 1060 with the same software
-  versions) with different seeds. Withdrawn on 2026-12-10 while round 6 was running and before
-  any result was read: that GPU went to other work. No replicate runs.
+  the same arm would be trained once more on a second GPU (a GTX 1060) with different seeds.
+  Withdrawn on 2026-12-10 while round 6 was running, before any arm with a larger budget had
+  started: that GPU went to other work. No replicate runs.
 
 **Round 6 result (2026-12-10, job 060g): not kept. A larger background budget did not lower the
-alarms; it raised them.** All three arms passed the overfit test and none diverged (about 36
-minutes per full stage).
+alarms.** Both larger budgets had more mean alarm frames than control (9.3 and 11.1 against 7.9),
+by less than two runs of the control recipe differ. All three arms started from the same
+initial model, passed the overfit test and did not diverge (about 36 minutes per full stage).
 
 | Arm (K) | mean near hits, last 8 | mean alarm frames, last 8 | qualifies | epoch by the retrain's order | that epoch: near, alarm frames |
 |---|---|---|---|---|---|
@@ -279,8 +280,8 @@ minutes per full stage).
 | 128 | 23.5 | 9.3 | no | 22 | 23, 5 (within the limits) |
 | 512 | 23.8 | 11.1 | no | 18 | 24, 13 |
 
-- No arm qualifies: each must reach 0.75 of control's mean alarm frames (5.9), and both are above
-  control's mean. Round 6 does not pass the transfer limits.
+- No arm qualifies: each needed at most 5.9 mean alarm frames (0.75 of control's 7.9), and both
+  are above control's mean. Round 6 does not pass the transfer limits.
 - At a single epoch, 128 stays within the limits at epochs 16 and 22, with 23 of 28 near balls
   and 5 alarm frames. Its own mean is worse than control's, and Fairport 06.06 both picks that
   epoch and scores it, so this is not evidence for the change.
@@ -292,7 +293,7 @@ minutes per full stage).
   and 128, and by up to 4 in 512. One run's last-8 mean is too noisy to separate an effect of a
   few frames out of 56 transfer frames.
 - On their own training frames, all arms finish at 121 to 123 of 160 near hits, with 17 to 21
-  alarm frames of 472. The extra background cells did not change what the model fits.
+  alarm frames of 472. The extra background cells barely changed what the model fits.
 - Nothing was promoted; neither validation game was read.
 
 ---
