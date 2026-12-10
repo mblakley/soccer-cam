@@ -269,6 +269,32 @@ only 13 of 160 near frames (1 of 312 others), so most of the gap is in transfer 
   versions) with different seeds. Withdrawn on 2026-12-10 while round 6 was running and before
   any result was read: that GPU went to other work. No replicate runs.
 
+**Round 6 result (2026-12-10, job 060g): not kept. A larger background budget did not lower the
+alarms; it raised them.** All three arms passed the overfit test and none diverged (about 36
+minutes per full stage).
+
+| Arm (K) | mean near hits, last 8 | mean alarm frames, last 8 | qualifies | epoch by the retrain's order | that epoch: near, alarm frames |
+|---|---|---|---|---|---|
+| 32 (control) | 22.9 | 7.9 | (control) | 24 | 23, 6 |
+| 128 | 23.5 | 9.3 | no | 22 | 23, 5 (within the limits) |
+| 512 | 23.8 | 11.1 | no | 18 | 24, 13 |
+
+- No arm qualifies: each must reach 0.75 of control's mean alarm frames (5.9), and both are above
+  control's mean. Round 6 does not pass the transfer limits.
+- At a single epoch, 128 stays within the limits at epochs 16 and 22, with 23 of 28 near balls
+  and 5 alarm frames. Its own mean is worse than control's, and Fairport 06.06 both picks that
+  epoch and scores it, so this is not evidence for the change.
+- Noise: this control repeats round 5's control except for arm order and GPU nondeterminism.
+  Round 5's control had means of 23.9 near hits and 12.1 alarm frames; this one has 22.9 and 7.9.
+  A difference of about 4 alarm frames between two runs of the same recipe is larger than any arm
+  effect measured in rounds 5 and 6.
+- Over the last 12 epochs, alarm frames change by up to 8 from one epoch to the next in control
+  and 128, and by up to 4 in 512. One run's last-8 mean is too noisy to separate an effect of a
+  few frames out of 56 transfer frames.
+- On their own training frames, all arms finish at 121 to 123 of 160 near hits, with 17 to 21
+  alarm frames of 472. The extra background cells did not change what the model fits.
+- Nothing was promoted; neither validation game was read.
+
 ---
 
 ## EXP-DEV-9: what the RTX 4070 laptop does with B's detection and 008c's propose (2026-12-06)
