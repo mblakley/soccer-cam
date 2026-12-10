@@ -131,7 +131,7 @@ def main():
         "video_rotation": vrot,
         "start": args.start,
         "end": args.end,
-        "stride": args.stride,
+        "stride": None if args.frames else args.stride,  # listed frames carry no stride
         "run": run_record(args.frames),
         "checkpoint_sha256": args.checkpoint_sha256.lower(),
         "checkpoint_meta": meta,
