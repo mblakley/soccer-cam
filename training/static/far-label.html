@@ -56,6 +56,7 @@
   <span id="frameLbl" class="pill">—</span>
   <span id="kindLbl" class="pill">—</span>
   <span id="zoomLbl" class="pill">1.0×</span>
+  <span id="offLbl" class="pill gap" style="display:none"></span>
   <div class="prog"><i id="progBar"></i></div>
   <span id="progLbl" class="pill">0 / 0</span>
 </header>
@@ -84,6 +85,12 @@
   <button id="bFar" class="primary">▶ Next far to review <kbd>F</kbd></button>
   <button id="bUnlab" class="ghost">Next unlabeled <kbd>U</kbd></button>
   <button id="bReset" class="ghost" title="Zoom out to the whole frame width">Full width <kbd>0</kbd></button>
+  <span id="stepGrp" style="display:none;gap:8px;align-items:center">
+    <button id="bBack" class="ghost" title="View the frame before (up to 10 back). Clicks still save to the labelled frame.">◀ −1 frame <kbd>,</kbd></button>
+    <button id="bFwd" class="ghost" title="View the frame after (up to 10 ahead). Clicks still save to the labelled frame.">+1 frame ▶ <kbd>.</kbd></button>
+    <button id="bZero" class="ghost" title="Back to the frame being labelled">Labelled frame <kbd>/</kbd></button>
+  </span>
+  <label class="pill" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="keepZoom"> Preserve zoom between frames</label>
 </div>
 <p class="hint">
   Pre-seeded with automatic hints; far balls and frames without a hint need review. Press <kbd>F</kbd> to jump to the next
@@ -94,6 +101,9 @@
   The close-up (right of the frame) shows the native pixels ×4 around the mark, or around the pointer while it is over the frame. <kbd>B</kbd> then click = ball <b>obscured</b> at that spot
   (dashed yellow circle). <kbd>D</kbd> toggles <b>distractor</b> mode: click each ball-like decoy (orange ✕,
   several allowed, no auto-advance; <kbd>D</kbd>/<kbd>Esc</kbd> exits — then still judge the game ball itself).
+  <b>Step frames</b>: <kbd>,</kbd> / <kbd>.</kbd> view one frame back / ahead of the labelled frame (up to ±10, 20&nbsp;fps; the header shows the offset),
+  <kbd>/</kbd> returns to the labelled frame. A click always saves to the <b>labelled</b> frame, wherever you are viewing.
+  Tick <b>Preserve zoom between frames</b> to keep the same zoom and pan while stepping or moving to the next/previous frame.
   Scroll = zoom, drag = pan, <kbd>0</kbd> = the whole frame width. Sets cut as whole frames open each item zoomed on its mark;
   scroll out or drag to reach any part of the frame, and a click anywhere is saved at its full-frame position.
 </p>
@@ -117,6 +127,12 @@ let M=null, frames=[], byIdx={}, labels={}, cur=0, FARY=480;
 let pending="ball";   // what the NEXT click does: "ball" (visible) / "obscured" / "distractor" (mark decoys)
 let z=1, tx=0, ty=0, baseScale=1, fitted=false;  // view transform (display px); `fitted` keeps zoom+pan across frames
 let userZ=null;  // whole-frame sets: the zoom last chosen with the wheel (each item still opens on its mark)
+let off=0, ctxHave=null, ctxBase="", ctxCache=new Map();  // context stepping: offset in frames, available globals
+const OFFMAX=10;
+const keepZoomEl=document.getElementById("keepZoom");
+keepZoomEl.checked = localStorage.getItem("farLabelKeepZoom")==="1";
+keepZoomEl.addEventListener("change",()=>{ localStorage.setItem("farLabelKeepZoom", keepZoomEl.checked?"1":"0"); keepZoomEl.blur(); });
+let viewSet=false;  // a view transform has been established (so there is something to preserve)
 let lastVW=0, lastVH=0;  // view size when the transform was last applied (a resize reads the new size)
 let dragging=false, moved=0, sx=0, sy=0, stx=0, sty=0;
 const view=document.getElementById("view"), wrap=document.getElementById("wrap");
@@ -127,8 +143,55 @@ async function load(){
   frames = M.frames; frames.forEach((f,i)=>byIdx[f.frame_idx]=i);
   (M.labels||[]).forEach(l=>labels[l.frame_idx]=l);
   FARY = Math.min(480, M.far_cut||480);
+  try{
+    const r = await fetch(`/static/far_ctx/${SET}/index.json`);
+    if (r.ok){ const ix=await r.json(); ctxHave=new Set(ix.frames); ctxBase=`/static/far_ctx/${SET}/`;
+      document.getElementById("stepGrp").style.display="inline-flex"; }
+  }catch(err){ /* no context frames for this set: stepping stays hidden */ }
   cur = -1; advanceReview();
 }
+// global frame viewed at offset o from the labelled frame (null when no image exists)
+function ctxAvail(o){
+  if (o===0) return true;
+  if (!ctxHave || Math.abs(o)>OFFMAX) return false;
+  return ctxHave.has(frame().frame_idx+o);
+}
+function ctxUrl(g){
+  const hit=ctxCache.get(g); if (hit) return Promise.resolve(hit);
+  return fetch(`${ctxBase}g${String(g).padStart(6,"0")}.jpg`).then(r=>{ if(!r.ok) throw new Error(r.status); return r.blob(); })
+    .then(b=>{ const u=URL.createObjectURL(b); ctxCache.set(g,u);
+      while (ctxCache.size>40){ const k=ctxCache.keys().next().value; URL.revokeObjectURL(ctxCache.get(k)); ctxCache.delete(k); }
+      return u; });
+}
+let loadTok=0;
+function loadView(){
+  const f=frame(), tok=++loadTok;
+  img.onload=()=>{ if(tok===loadTok){ applyDims(); prefetch(f,tok); } };
+  const ol=document.getElementById("offLbl");
+  if (off===0){
+    ol.style.display="none";
+    img.src=`${API}/strip/${f.frame_idx}?t=${Date.now()}`;
+    if (img.complete && img.naturalWidth) applyDims();
+  } else {
+    ol.style.display=""; ol.textContent=`viewing ${off>0?"+":"−"}${Math.abs(off)} (frame ${f.frame_idx+off}) · clicks save to ${f.frame_idx}`;
+    ctxUrl(f.frame_idx+off).then(u=>{ if(tok===loadTok){ img.src=u; } }).catch(()=>{ if(tok===loadTok){ off=0; loadView(); } });
+  }
+}
+// after the viewed image has arrived, fetch the neighbours one at a time (never competing with it)
+async function prefetch(f,tok){
+  for (const d of [1,-1,2,-2]){
+    if (tok!==loadTok) return;
+    const o=off+d;
+    if (Math.abs(o)<=OFFMAX && o!==0 && ctxAvail(o)) await ctxUrl(f.frame_idx+o).catch(()=>{});
+  }
+}
+function step(d){
+  if (!ctxHave) return;
+  const o=off+d;
+  if (Math.abs(o)>OFFMAX || !ctxAvail(o)) return;
+  off=o; loadView();
+}
+function stepZero(){ if (off!==0){ off=0; loadView(); } }
 function firstUnlabeled(){ for(let i=0;i<frames.length;i++) if(!labels[frames[i].frame_idx]) return i; return 0; }
 function frame(){ return frames[cur]; }
 
@@ -142,9 +205,7 @@ function show(){
   const n=frames.length, done=Object.keys(labels).length;
   document.getElementById("progLbl").textContent=`${done} / ${n}`;
   document.getElementById("progBar").style.width=(100*done/n)+"%";
-  img.onload=()=>{ applyDims(); };
-  img.src=`${API}/strip/${f.frame_idx}?t=${Date.now()}`;
-  if (img.complete && img.naturalWidth) applyDims();
+  off=0; loadView();
 }
 
 function _sizeStrip(){
@@ -160,6 +221,10 @@ function _sizeStrip(){
 // the hint), view_w source px wide, or at the zoom the labeler last chose with the wheel. The
 // whole frame stays reachable: scroll out / drag, or 0 = full width.
 function startView(){
+  if (keepZoomEl.checked && viewSet){  // same zoom and pan centre as the previous image (all frames share one size)
+    baseScale = _sizeStrip(); applyTransform(); draw(); return;  // no clamp: the view must not move
+  }
+  viewSet=true;
   const f=frame(), lab=labels[f.frame_idx];
   const mx=(lab&&lab.x!=null?lab.x:f.hint_x), my=(lab&&lab.x!=null?lab.y:f.hint_y);
   baseScale = _sizeStrip();
@@ -229,6 +294,13 @@ function arrowMark(nx,ny,color,dashed,k){
 function draw(){
   ctx.clearRect(0,0,ov.width,ov.height);
   const f=frame(); const k=baseScale/z;
+  if (off!==0){  // a context frame: no marks (they belong to the labelled frame); the close-up stays on the saved/hinted spot
+    const lab0=labels[f.frame_idx];
+    if (lab0 && lab0.x!=null) drawMag(lab0.x-f.crop_x0, lab0.y-f.crop_y0, `close-up: labelled frame's mark (viewing ${off>0?"+":"−"}${Math.abs(off)})`);
+    else if (isSeeded(f) && f.hint_x!=null) drawMag(f.hint_x-f.crop_x0, f.hint_y-f.crop_y0, "close-up: hint");
+    else drawMag(null,null,"close-up: point at the frame");
+    return;
+  }
   // ghost path = the hint's position in neighbouring frames; hollow rings so a ball under one stays visible
   (f.context||[]).forEach(c=>{ const gx=c.x-f.crop_x0, gy=c.y-f.crop_y0, r=Math.max(6,8*k);
     ctx.beginPath(); ctx.arc(gx,gy,r,0,2*Math.PI); ctx.setLineDash([]); ctx.lineWidth=Math.max(0.6,1.5*k);
@@ -315,7 +387,7 @@ view.addEventListener("pointerup",(e)=>{
   dragging=false;
   if (moved < 6){ // a click, not a pan
     const [nx,ny]=toNatural(e.clientX,e.clientY);
-    if (nx>=0&&ny>=0&&nx<=img.naturalWidth&&ny<=img.naturalHeight){
+    if (img.naturalWidth&&nx>=0&&ny>=0&&nx<=img.naturalWidth&&ny<=img.naturalHeight){  // not while an image is still loading
       const f=frame(); const gx=f.crop_x0+nx, gy=f.crop_y0+ny;
       if (pending==="distractor"){ addDistractor(gx, gy); }  // stay in the mode, keep marking
       else { post(pending, gx, gy); setPending("ball"); }
@@ -380,6 +452,9 @@ document.getElementById("bNext").onclick=next;
 document.getElementById("bFar").onclick=gotoFar;
 document.getElementById("bUnlab").onclick=gotoUnlabeled;
 document.getElementById("bReset").onclick=resetZoom;
+document.getElementById("bBack").onclick=()=>step(-1);
+document.getElementById("bFwd").onclick=()=>step(1);
+document.getElementById("bZero").onclick=stepZero;
 addEventListener("keydown",(e)=>{
   if(!SET || !frames.length || cur<0) return;   // set index / still loading: no item to act on
   if(e.key==="c"||e.key==="C") document.getElementById("bConfirm").click();
@@ -393,6 +468,9 @@ addEventListener("keydown",(e)=>{
   else if(e.key==="u"||e.key==="U") gotoUnlabeled();
   else if(e.key==="f"||e.key==="F") gotoFar();
   else if(e.key==="0") resetZoom();
+  else if(e.key===",") step(-1);
+  else if(e.key===".") step(1);
+  else if(e.key==="/") { e.preventDefault(); stepZero(); }
 });
 addEventListener("resize", ()=>{
   if(!SET || !frames.length || cur<0 || !img.naturalWidth) return;
