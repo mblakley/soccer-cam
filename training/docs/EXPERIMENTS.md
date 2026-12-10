@@ -264,11 +264,10 @@ only 13 of 160 near frames (1 of 312 others), so most of the gap is in transfer 
   to remove. All three arms run on the same GPU. Control is not a bit-for-bit repeat of round 5's
   (other arm order, nondeterministic GPU kernels); the difference between the two gives a rough
   measure of run-to-run noise and is reported.
-- Replicate, declared now as a confirmation only (it does not enter the rule): if an arm is kept,
-  the same arm is trained once more on the second GPU (a GTX 1060 with the same software
-  versions) with different seeds (initial weights 1, data order 44) and read the same way. Its
-  last-8-epoch means and its picked epoch against the limits are reported beside the result. If
-  no arm is kept, no replicate runs.
+- Replicate, declared as a confirmation only (it did not enter the rule): if an arm was kept,
+  the same arm would be trained once more on a second GPU (a GTX 1060 with the same software
+  versions) with different seeds. Withdrawn on 2026-12-10 while round 6 was running and before
+  any result was read: that GPU went to other work. No replicate runs.
 
 ---
 
