@@ -1,6 +1,6 @@
 # Current Status
 
-*Last updated: 2026-12-10 — near-detector round 5 declared (Fairport 05.30 reviewed near balls; transfer game Fairport 06.06); late label rows moved to their judged frames.*
+*Last updated: 2026-12-10 — near-detector round 5 ran: Fairport 05.30's reviewed near balls not kept, transfer limits missed on alarms (Fairport 06.06); late label rows moved to their judged frames.*
 
 ## 2026-12-10 — Near detector round 5; label rows on their judged frames
 
@@ -17,6 +17,10 @@ Branch `fix/review-set-frame-mapping`. See DECISIONS 2026-12-10 and 2026-12-09 (
 - Fairport 05.30's 39 reviewed near-ball verdicts are in its label file. Round 5 adds the 24 that
   are new near rows, drops Hilton 06.08 from training, and reads Fairport 06.06 as its transfer
   game, with the rule declared in EXPERIMENTS before the run.
+- Round 5 result: the added rows were not kept (both arms found 23.9 of 28 near balls over the
+  last 8 epochs) and the transfer limits were missed: 24 of 28 near balls but 6 alarm frames
+  against 5 at the picked epoch. On the new game recall is near the limit; the alarms, mostly
+  extra responses on frames that hold a near ball, are what fails. Neither validation game was read.
 
 ## 2026-12-09 — Code-only runner redeploys keep their task
 

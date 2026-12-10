@@ -220,6 +220,18 @@ the labelled decoded frame. Of those 39, 24 are new near training rows; 11 are f
   at least 23 of the 28 near balls with an alarm on at most 5 of the 56 frames.
 - Fairport 06.06 picks treat's epoch, so a pass is a development reading; the validation games
   (Cleveland, Pittsford 06.01) stay unread until a checkpoint is locked.
+- Result (2026-12-10): **not kept, and the transfer limits were missed.** All 80 planned rows
+  matched their stored review images on the decoded frames. Over the last 8 epochs both arms
+  found 23.9 of the 28 near balls; mean alarm frames were 11.1 (treat) and 12.1 (control),
+  against a limit of 5. The epoch the retrain's order picks found 24 of 28 with 6 alarm frames
+  (treat, epoch 21) and 24 with 10 (control, epoch 10). No epoch of either arm met both limits;
+  every epoch from the fifth on found 21 to 25 near balls. On their own training rows at the last
+  epoch, treat found 144 of 184 near balls and control 118 of 160.
+- At the last epoch the same 4 near balls were missed by both arms. Treat's 9 alarm frames were
+  7 frames with a near ball and 2 without (control: 9 and 1), so on this game near recall is
+  close to the limit and the alarms come mostly from extra responses on frames that hold a near
+  ball. Those alarms have not yet been looked at by eye.
+- Nothing was promoted; neither validation game was read.
 
 ---
 
