@@ -1,6 +1,6 @@
 # Current Status
 
-*Last updated: 2026-12-10 — near-detector round 5 ran: Fairport 05.30's reviewed near balls not kept, transfer limits missed on alarms (Fairport 06.06); late label rows moved to their judged frames.*
+*Last updated: 2026-12-10 — near-detector round 6 declared: round 5's alarms are mostly near players' shoes and feet; three arms vary the objectness loss's background budget.*
 
 ## 2026-12-10 — Near detector round 5; label rows on their judged frames
 
@@ -21,6 +21,9 @@ Branch `fix/review-set-frame-mapping`. See DECISIONS 2026-12-10 and 2026-12-09 (
   last 8 epochs) and the transfer limits were missed: 24 of 28 near balls but 6 alarm frames
   against 5 at the picked epoch. On the new game recall meets the limit; the alarms, mostly
   extra responses on frames that hold a near ball, are what fails. Neither validation game was read.
+- Round 6 (declared, running): round 5's alarm frames, looked at one by one, are mostly near
+  players' shoes and feet, plus 2 spare balls; the loss keeps only the 32 strongest background
+  cells per image. Three arms keep 32, 128 or 512 of them; EXPERIMENTS EXP-HYB-01 has the rule.
 
 ## 2026-12-09 — Code-only runner redeploys keep their task
 

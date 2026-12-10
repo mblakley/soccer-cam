@@ -233,6 +233,33 @@ the labelled decoded frame. Of those 39, 24 are new near training rows; 11 are f
   the alarms come mostly from extra responses on frames that hold a near ball. Those alarms have not yet been looked at by eye.
 - Nothing was promoted; neither validation game was read.
 
+**Round 6: the background budget of the objectness loss (declared 2026-12-10, job 060g).** What
+were round 5's alarms? Re-scored on the CPU, its four checkpoints (each arm at its picked and last
+epoch) reproduce its counts exactly. 15 Fairport 06.06 frames alarmed in at least one of them. By
+eye: on 8 the response is a near player's shoe, sock or foot; on 2 a spare ball beside the field;
+on 1 a hand; on 2 a dark object at the far edge of the field; on 1 a response 12 px from the ball
+(just outside the match radius); on 1 a light patch 26 px from a ball the model missed. Each is a
+cluster of 3 to 7 kept predictions on one object. So the alarms are mostly real objects that are
+not the ball, not repeated responses to the ball, and merging predictions would not remove them.
+The models also alarm on their own training frames (control: 14 of 472 at the last epoch). The
+loss keeps every foreground cell but only the 32 strongest background cells per image, so a near
+frame with many shoes contributes few of them.
+- Three arms, one difference: the number of strongest background cells the objectness loss keeps
+  per image, 32 (round 5's control, run again), 128 and 512. All: round 5's control rows (the
+  Fairport 05.30 rows were not kept), the same initial weights, seed, recipe, 24 epochs and
+  scoring, read every epoch on round 5's prepared Fairport 06.06 frames (28 near, 28 far).
+- Declared before the run: an arm with more than 32 cells qualifies if, over the last 8 epochs,
+  its mean alarm frames are at most 0.75 of control's and its mean near hits at least control's
+  less 2.8 (a tenth of 28). Of the qualifying arms the one with fewer mean alarm frames is kept
+  (a tie goes to the smaller number); an arm whose training-only overfit test fails or whose
+  objective diverges does not qualify. Separately, round 6 passes the transfer limits if the
+  kept arm's epoch picked by the retrain's order finds at least 23 of 28 near balls with an
+  alarm on at most 5 of 56 frames.
+- Fairport 06.06 was read by round 5 and its alarms chose this change, so any pass is a
+  development reading; the validation games stay unread until a checkpoint is locked. Two of
+  the 15 alarm frames are spare balls, which no change to the background term should be expected
+  to remove.
+
 ---
 
 ## EXP-DEV-9: what the RTX 4070 laptop does with B's detection and 008c's propose (2026-12-06)
