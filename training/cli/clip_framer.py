@@ -27,7 +27,7 @@ Output: a camera_path/1 artifact (one ``[cx_px, cy_px, hfov_deg]`` per source fr
 import argparse
 import json
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 
 import numpy as np
@@ -793,6 +793,24 @@ def load_observations(path):
     }
 
 
+def config_from_overrides(overrides):
+    """``TrackConfig`` and ``PathConfig`` with the given field overrides
+    (``{"track": {...}, "path": {...}}``). An unknown section or field is an error, so a
+    misspelt setting cannot silently fall back to its default."""
+    unknown = set(overrides) - {"track", "path"}
+    if unknown:
+        raise ValueError(f"unknown config sections: {sorted(unknown)}")
+    out = []
+    for name, cls in (("track", TrackConfig), ("path", PathConfig)):
+        given = dict(overrides.get(name, {}))
+        bad = set(given) - {f.name for f in fields(cls)}
+        if bad:
+            raise ValueError(f"unknown {name} settings: {sorted(bad)}")
+        given = {k: tuple(v) if isinstance(v, list) else v for k, v in given.items()}
+        out.append(replace(cls(), **given))
+    return tuple(out)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     src = p.add_mutually_exclusive_group(required=True)
@@ -808,7 +826,15 @@ def main():
     p.add_argument("--end", type=int, required=True)
     p.add_argument("--arm", choices=("hybrid", "b"), default="hybrid")
     p.add_argument("--output", type=Path, required=True)
+    p.add_argument(
+        "--config",
+        type=Path,
+        help='json {"track": {...}, "path": {...}}: TrackConfig / PathConfig field overrides',
+    )
     args = p.parse_args()
+    track_cfg, path_cfg = config_from_overrides(
+        json.loads(args.config.read_bytes()) if args.config else {}
+    )
     obs = (
         load_dense_half(args.dense_half, args.game_id)
         if args.dense_half
@@ -818,8 +844,15 @@ def main():
     if args.arm == "hybrid":
         near = json.loads(args.near.read_bytes())["rows"]
     commands, diag, track = plan_clip(
-        obs, near, args.start, args.end, hybrid=args.arm == "hybrid"
+        obs,
+        near,
+        args.start,
+        args.end,
+        hybrid=args.arm == "hybrid",
+        track_cfg=track_cfg,
+        path_cfg=path_cfg,
     )
+    diag["config"] = {"track": asdict(track_cfg), "path": asdict(path_cfg)}
     args.output.mkdir(parents=True, exist_ok=True)
     save_camera_path(
         args.output / "camera_path.json",

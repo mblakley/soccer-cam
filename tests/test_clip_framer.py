@@ -107,3 +107,20 @@ def test_a_ball_that_moves_away_is_followed_at_capped_speed_without_reversals():
     assert np.max(np.abs(step)) <= 1.5 + 1e-6
     assert np.max(np.abs(np.diff(step))) <= 0.1 + 1e-6
     assert abs(y[-1] - 40) <= 5 + 1e-6
+
+
+def test_config_overrides_set_fields_and_refuse_unknown_names():
+    from training.cli.clip_framer import PathConfig, config_from_overrides
+
+    track, path = config_from_overrides(
+        {"track": {"miss_cost": 3.2}, "path": {"lens_deg": [34, 40, 48, 56]}}
+    )
+    assert track.miss_cost == 3.2 and track.restart_cost == TrackConfig().restart_cost
+    assert path.lens_deg == (34, 40, 48, 56)
+    assert config_from_overrides({}) == (TrackConfig(), PathConfig())
+    for bad in ({"track": {"miss_cots": 1.0}}, {"camera": {}}):
+        try:
+            config_from_overrides(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {bad}")
