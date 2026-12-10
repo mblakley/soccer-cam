@@ -45,6 +45,7 @@ def stop_process(process):
     "scenario",
     (
         "same-name",
+        "same-name-new-action",
         "legacy",
         "surviving-child",
         "late-grandchild",
@@ -523,3 +524,22 @@ def test_yield_with_no_earlier_job_backs_off_instead_of_spinning(tmp_path):
     assert datetime.fromisoformat(job["not_before"]) > datetime.now()
     assert job["requeues"] == 0
     assert not list((queue / "failed").iterdir())
+
+
+def test_handover_expects_the_action_deploy_registers():
+    """A same-name redeploy keeps the task's action only if it is what deploy_worker.ps1 registered."""
+    fmt = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File"
+    lines = {
+        name: [
+            line.strip()
+            for line in (WORKER.parent / name).read_text(encoding="utf-8").splitlines()
+            if fmt in line
+        ]
+        for name in ("deploy_worker.ps1", "sc_worker/handover.ps1")
+    }
+    deploy = lines["deploy_worker.ps1"]
+    handover = lines["sc_worker/handover.ps1"]
+    assert len(deploy) == 1 and len(handover) == 1, lines
+    template = handover[0].split("' -f")[0].strip("'")
+    assert deploy[0].split(" = ", 1)[1].startswith(f"'{template}' -f "), lines
+    assert "Register-ScheduledTask" in (WORKER.parent / "deploy_worker.ps1").read_text()

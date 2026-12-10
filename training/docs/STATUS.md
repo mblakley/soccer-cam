@@ -2,6 +2,16 @@
 
 *Last updated: 2026-12-09 — field geometry falls back to a fit on panorama viewing rays when the planar fit fails, so the near-touchline 2025-07-22 outline gets metric geometry; passing games are unchanged.*
 
+## 2026-12-09 — Code-only runner redeploys keep their task
+
+Branch `fix/handover-same-name-redeploy` (`training/worker/sc_worker/handover.ps1`, FLEET.md).
+- A same-name redeploy rolled back with "The user name or password is incorrect": the handover reset
+  each existing task's action with `Set-ScheduledTask`, which Windows refuses on a Password-logon task
+  without the password (reproduced on a throwaway task). The action is now left alone when it already
+  runs this runner for its queue; a different action is refused before any change.
+- Test: `same-name` asserts no action update; new `same-name-new-action` asserts refusal with nothing
+  touched. The harness's `Set-ScheduledTask` mock now fails the way Windows does.
+
 ## 2026-12-09 — A resumable job can yield to the queue
 
 Branch `feat/runner-yield-exit-and-startable-query` (`training/worker/sc_worker/queue_runner.ps1`, FLEET.md).

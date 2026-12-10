@@ -138,9 +138,12 @@ function Check-Ready([string]$queue, [string]$task, [datetime]$since) {
       (Get-ScheduledTask -TaskName $task).State -eq 'Running')
 }
 
+function Runner-Arguments([string]$name, [string]$queue) {
+  # The action deploy_worker.ps1 registers for a queue task.
+  '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -Name "{1}" -Queue "{2}"' -f
+    (Join-Path $RunnerDir 'queue_runner.ps1'), $name, $queue
+}
 $oldStates = @{}
-$oldActions = @{}
-$actionsChanged = @()
 $installed = @{}
 $pause = @()
 $newStarted = @()
@@ -163,6 +166,18 @@ try {
   foreach ($entry in $manifest) {
     if ((Get-FileHash -LiteralPath (Join-Path $StageDir $entry.source) -Algorithm SHA256).Hash -ne $entry.sha256) {
       throw "staged file hash mismatch: $($entry.source)"
+    }
+  }
+  # A task kept under its own name must already run this runner for its queue. Changing the action
+  # of a Password-logon task needs the account password, which this script never holds (Windows:
+  # "The user name or password is incorrect"), so a different action is refused before any change.
+  for ($i = 0; $i -lt $NewTasks.Count; $i++) {
+    $name = $NewTasks[$i]
+    if ($name -notin $OldTasks) { continue }
+    $actions = @((Get-ScheduledTask -TaskName $name).Actions)
+    $expected = Runner-Arguments $name $NewQueues[$i]
+    if ($actions.Count -ne 1 -or "$($actions[0].Execute)" -ne 'powershell.exe' -or "$($actions[0].Arguments)" -ne $expected) {
+      throw "task $name does not run $expected; redeploy it under a new task name"
     }
   }
   $deadline = (Get-Date).AddHours($MaxHours)
@@ -189,7 +204,6 @@ try {
   foreach ($name in $OldTasks) {
     $task = Get-ScheduledTask -TaskName $name
     $oldStates[$name] = $task.State
-    if ($name -in $NewTasks) { $oldActions[$name] = $task.Actions }
     # Recovery evidence if Windows interrupts the handover process itself. Scheduler exports
     # contain the prior definition, including its action, without the account password.
     Export-ScheduledTask -TaskName $name | Set-Content -LiteralPath (Join-Path $StageDir "$name.old.xml") -Encoding UTF8
@@ -242,13 +256,6 @@ try {
   $since = [datetime]::UtcNow
   for ($i = 0; $i -lt $NewTasks.Count; $i++) {
     $name = $NewTasks[$i]
-    if ($oldActions.ContainsKey($name)) {
-      $action = New-ScheduledTaskAction -Execute powershell.exe -Argument (
-        '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -Name "{1}" -Queue "{2}"' -f
-          (Join-Path $RunnerDir 'queue_runner.ps1'), $name, $NewQueues[$i])
-      Set-ScheduledTask -TaskName $name -Action $action | Out-Null
-      $actionsChanged += $name
-    }
     $newStarted += $name
     Enable-ScheduledTask -TaskName $name | Out-Null
     Start-ScheduledTask -TaskName $name
@@ -289,7 +296,6 @@ try {
         }
       }
       if ($oldChanged) {
-        foreach ($name in $actionsChanged) { Set-ScheduledTask -TaskName $name -Action $oldActions[$name] | Out-Null }
         if ($oldStopAttempted) {
           # The stop check can find descendants after the first snapshot. Its failure is
           # conclusive even if a later scan cannot link a survivor to an exited parent.

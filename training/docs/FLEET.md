@@ -55,7 +55,11 @@ machines on first contact — this doc describes roles and patterns, not live st
   resumable job is paused until the next opening. A new runner takes over at the next gap
   (`deploy_worker.ps1 -WhenIdle`). The handover holds pending jobs, verifies the old process tree has
   stopped, and starts the new runner paused. It releases jobs after the new process and heartbeat are
-  confirmed. Failed startup restores the old task actions, files, and pending jobs. Dry runs check
+  confirmed. Failed startup restores the old tasks, files, and pending jobs. A code-only redeploy keeps
+  the task names: each existing queue task must already run `<root>\runner\queue_runner.ps1` for its
+  queue, so its action is left as it is (Windows refuses an action change on a Password-logon task
+  without the password, and the handover never holds it). A task whose action differs is refused
+  before anything changes, dry run included; use a new task name for that. Dry runs check
   staging and queue access without moving a job (they create the queues' empty dirs once every check
   has passed, so a first install can be dry-run). Staged backups and `handover.log` remain available
   for recovery. Task registration uses Password logon under the worker account so the runner and
