@@ -6,9 +6,9 @@ what changed). Design only: no code,
 no model, no gate arm is changed by this document.
 Code references are to `origin/main` at 62aea207 unless a branch is named.*
 
-*Draft 7, 2026-12-10, adds three rulings from Mark. (1) The ball moves in a dome over the
+*Draft 7, 2026-12-10, adds four rulings from Mark. (1) The ball moves in a dome over the
 field, so an airborne ball leaves the outline in the image. (2) The goalkeeper may pick the ball
-up. (3) Different places on the field follow different patterns. (4) Both cameras are two
+up. (3) Different places on the field follow different patterns. (4) Both camera models are two
 stitched lenses whose distortion lands on the field according to the camera's placement. They
 become constraints 15 to 18, R4 and R10 (1), a lens model in the camera model (4.2), a
 goalkeeper mode and state (4.4, 4.5), zone-conditioned play-state priors (4.5), two planner
@@ -411,9 +411,10 @@ panoramic camera. The parts are standard and the combination is this project's o
 
 ### 4.2 Geometry: one camera model
 
-- **Model.** Source pixel → view ray by the panorama projection the renderer already uses.
-  Camera pose and height from the outline's 10 points and the field size. Ground position by
-  intersecting the ray with the field plane.
+- **Model.** Source pixel → lens correction (below) → view ray by the panorama projection.
+  The pose and height are fitted per game on the painted lines (below), starting from the
+  outline's 10 points and the field size. Ground position by intersecting the ray with the
+  field plane.
 - **Why.** A flat homography on the panorama bends the interior and is meaningless above the
   horizon. Ray geometry gives the true image of a straight line, a correct metres-per-pixel at
   every point, and a position for a ball in the air (section 4.4).
@@ -433,9 +434,9 @@ panoramic camera. The parts are standard and the combination is this project's o
     by-product. Novel idea N3 is a pilot of that estimate. A pilot cannot replace the
     assumption: that would take a named arm under section 6.
 - **Check before use.** Geometry through the curved projection has already cost this project
-  one bug class (DECISIONS' current state). The replacement is certified on non-gate games
-  before any stage depends on it: field lines drawn through the model must lie on the painted
-  lines.
+  one bug class (DECISIONS' current state). The replacement is certified before any stage depends on it, on
+  lines not used in the fit: the distortion is fitted on some non-gate games and checked on
+  others, and each game's pose is fitted on one subset of its lines and checked on the rest.
 - **The lenses, not an ideal panorama (constraint 18).** Mark: "Again, optics! There's a
   progressive distortion on the lenses, depending on how the camera is positioned relative to
   the field", and "the dahua has 2 lenses too!". The source is not an exact equirectangular
@@ -449,8 +450,15 @@ panoramic camera. The parts are standard and the combination is this project's o
     lines are straight in the world. Distortion and pose are fitted so that they come out
     straight and lie on the paint. Residuals are reported by zone, near the seam and towards
     the panorama's ends.
+  - **Where the lines come from.** A painted-line extractor finds the white line pixels on a
+    median of several frames (players removed) and assigns them to the field's lines from the
+    outline-only pose. It is a separate change, measured before use against the held-out lines
+    above, and asks Mark for nothing. A customer's run gets its pose the same way, with no
+    person. Until the extractor is measured, a customer runs on the shared distortion with the
+    outline-only pose.
   - **Shared where the optics are shared.** Distortion parameters are fitted per camera model
-    across games and the pose per game. Whether one set per model holds is checked; if it does
+    across games and the pose per game. One set per model holds if, on every game, the shared
+    set's held-out line residual is within 2 px (declared) of that game's own fit; if it does
     not, the lens differs per unit and is fitted per unit.
   - **Measured from our own video only.** No lens or stitch parameter comes from any other
     source.
@@ -626,11 +634,13 @@ hold outside a penalty area). Where the ball is changes which states are likely,
 from one to the next and which motion prior applies. Zones are defined in ground metres from
 the outline and the Laws' markings, scaled to the field. A point belongs to the first row it
 falls in, top to bottom. Declared sizes: the touchline band reaches 5 m each side of a
-touchline; a corner is 10 m around a corner flag; the centre is the centre circle.
+touchline; a corner is 10 m around a corner flag; the centre spot zone is the centre circle.
+Open midfield is the rest of the field. A point beyond the apron has no zone and carries only
+section 4.3's region tag.
 
 | Zone | Likely states, and the events that cause them | What the track expects next | What the camera expects |
 |---|---|---|---|
-| Goal area and penalty area | Keeper possession, shots and saves, goal kicks after the ball crosses the goal line | A keeper release: a punt (long flight up-field) or a throw or roll (short); a rebound | A wider hold for shots and crosses; on a hold by the keeper, anticipate the punt's landing corridor |
+| Goal area and penalty area, and the apron behind that goal line | Keeper possession, shots and saves, goal kicks after the ball crosses the goal line | A keeper release: a punt (long flight up-field) or a throw or roll (short); a rebound | A wider hold for shots and crosses; on a hold by the keeper, anticipate the punt's landing corridor |
 | Corners | Corner kicks after the ball crosses the goal line | A cross: a high flight into the penalty area | The corner and the box together |
 | Touchline bands (inside the line and the apron beyond it) | Throw-ins after the ball crosses; the ball fetched in the apron | A throw-in from near the crossing; a short flight back into the field | Dead-ball view at the crossing, then the throw's landing area |
 | End thirds (outside the penalty areas; no team is assigned) | Clearances | A long lofted flight up-field | Wider, leading up-field |
@@ -639,10 +649,12 @@ touchline; a corner is 10 m around a corner flag; the centre is the centre circl
 
 - **Learned, not set by hand, where the labels allow.** Each zone's state mix, its
   transition odds and its landing-region widths are fitted on human ball labels, with the
-  phase of each label a person's judgement (ground, air, held), as E4a's audit uses it.
+  phase of each label a person's judgement (ground, air, held). No labelling tool records
+  that field today, so it is an ask through the Orchestrator (E3a).
   Games the detector was trained on are allowed for these priors: they describe the game, not
-  the detector. Never used: the games on section 6's never-used list, BU15 06.07, any game at a
-  gate game's venue (section 6's venue check), and any working or confirmation frame. The fit runs before the
+  the detector. Never used: the games on section 6's never-used list, BU15 06.07, any game that
+  section 6's venue check places at a gate or held-out venue, any game it has not checked,
+  and any working or confirmation frame. The fit runs before the
   freeze of section 6.
 - **Provenance.** Each fitted value records the games, label set ids and hashes and the code
   commit that produced it (DECISIONS 2026-12-10 (c)). A zone with too few labelled events
@@ -1241,7 +1253,8 @@ Every design experiment runs here first. Only finalists reach the gate.
     section 7.2 and nothing else. Written into EXPERIMENTS before the first human label is
     made on any working id: every recipe (E5's further recipe, E6's setting, E9's three
     recipes), every fitted value (the speed prior of section 4.4, the restart regions,
-    the zone priors and the keeper's punt corridor of section 4.5), every tie rule, the order of section 7 and every comparator branch.
+    the zone priors and the keeper's punt corridor of section 4.5), every tie rule, the
+    order of section 7 and every comparator branch.
     - That deadline covers the 100 Fairport 05.30 ids shared with EXP-BALL-80. The freeze
       is recorded before either experiment labels them. If EXP-BALL-80 labels them first,
       this design does not use them: Fairport 05.30's working half is drawn anew (the
@@ -1469,8 +1482,8 @@ row needs.
 | E0b | The shipped search replayed with the re-acquisition cap off (`reacq_cap_max_m = 0`), against the base. This is a replay of `rerank` with one field changed: the product step does not expose the field. A second build that also sets `reacq_dist_w = 0` runs only if the first is not adopted, at p < .025 | E0 has run | Section 6 | None |
 | E1 | Track evidence (origin, alibi, local dwell, region) as priors in the existing search, against the base as it stands after E0b | E0b is decided | Section 6 | None |
 | E2 | The offline planner (section 4.8) on the base's trajectories, against the base's planner | E0 has run | Section 6's non-inferiority rule with its declared margin (hunting halved) and the whole S table, absolute limits included, and under 0.05 h per game on the laptop | 10 quick reversals in the comparator |
-| E3a | The zone priors and the keeper state (section 4.5), fitted alone on human labels: a split of non-gate games declared before the fit, trained-on games allowed, with section 4.5's exclusions. No rendered arm | The labels it needs exist. It uses existing labels only and asks Mark for none | Two parts, each passed, failed or not decided, read point-wise with no significance test, like E4a. (a) On the held-out games, the zone prior's mean log-likelihood per labelled phase transition is at least 0.1 nats above the same prior without zones. (b) On human-named punts, the median landing error of the punt corridor's centre is 8 m or less and below the launch cone's, with the corridor's half-width capped at 10 m. E3a has failed when a part is measured and fails; E3 then runs without the zone priors and the keeper state | Part (a): fewer than 100 labelled transitions on the held-out games. Part (b): fewer than 10 punts with a human-named take-off and landing |
-| E3 | The play-state model (eligibility while out, restart regions, kickoff anchors, and the keeper state and zone priors unless E3a has failed), against the base | E1, E8 or E8b is adopted | Section 6's order, with this statistical reading. Adopted if, on the boundary subset, D ≥ +0.08 with block-test p < .05, and, pooled over the whole working set, L ≥ −0.03. Otherwise dropped if the subset's U < +0.08 or the pooled U < −0.03. Otherwise inconclusive | 60 scored subset frames |
+| E3a | The zone priors and the keeper state (section 4.5), fitted alone on human labels: a split of non-gate games declared before the fit, trained-on games allowed, with section 4.5's exclusions. No rendered arm. A transition is a pair of consecutive human labels at most 1 s apart, each with a person-judged phase (ground, air, held); a same-phase pair counts. No tool records phases today: the ask is a phase key on about 300 existing consecutive labels, about 10 minutes of Mark's time, put through the Orchestrator | The phase labels exist, or Mark agrees to them | Two parts, each passed, failed or not decided, read point-wise with no significance test, like E4a. (a) On the held-out games, the zone prior's mean log-likelihood per transition is at least 0.1 nats above the same prior without zones. (b) On human-named punts, the corridor's predicted landing point is the keeper's release position plus the fitted median punt distance along the field axis towards the far goal; the launch cone's point is its usual one (E4a). Both predictors get the human positions from release to 0.5 s after it and the landing time; the corridor point uses only the release position. Error is the ground distance to the human landing; passed if the corridor's median error is 8 m or less and below the cone's. E3a has failed when a part is measured and fails; E3 then runs without the zone priors and the keeper state. If E3a is skipped or not decided, E3 includes them at their declared starting values | Part (a): fewer than 100 transitions on the held-out games. Part (b): fewer than 10 punts with a human-named take-off and landing |
+| E3 | The play-state model (eligibility while out, restart regions, kickoff anchors, and the keeper state and zone priors unless E3a has failed), against the base. Its subset is frames at or outside the outline, so keeper and in-box zone effects are read only through the pooled L ≥ −0.03 | E1, E8 or E8b is adopted | Section 6's order, with this statistical reading. Adopted if, on the boundary subset, D ≥ +0.08 with block-test p < .05, and, pooled over the whole working set, L ≥ −0.03. Otherwise dropped if the subset's U < +0.08 or the pooled U < −0.03. Otherwise inconclusive | 60 scored subset frames |
 | E4a | The speed cap and the flight fit, measured alone on human labels. No rendered arm | 20 flights exist, or Mark agrees to the clicks for them | Both parts, each as set out below: the ground-speed audit shows no step above 36 m/s; and the flight fit's median landing error is 8 m or less and below the launch cone's on the same flights | Flight part: fewer than 20 flights with a human-judged landing. Speed part: fewer than 50 measurable ground steps |
 | E4 | The ground, air and above-view motion model with the cap, in the chain, against the base | E1 is decided, and E4a is final and has not failed | Section 6, and no measurable human-labelled ground step on a deciding game is forbidden by the model. With no such steps the audit is recorded as empty, not as passed | None |
 | E5 | More candidates where the track is uncertain, against the base. The named recipe is the per-region quota of section 4.3. One further recipe (backfill on skipped frames, or apron and corridor tiles on GPU), only if the quota is not adopted, at p < .025 | E1 is decided | Section 6. Candidate coverage on labelled frames is reported and decides nothing | None |
@@ -1560,7 +1573,8 @@ row needs.
   | Restart widths and timings, speed priors, track and path weights | Fitted on human labels of non-gate games, recorded before use |
   | Keeper hold time, penalty-area limit | The Laws of the Game, Law 12 (2025/26) |
   | Zone priors, keeper transition odds, punt corridor width, keeper's ball height | Declared starting values, then fitted on human labels of non-gate games (trained-on games allowed; the never-used list, BU15 and gate venues excluded), recorded before use |
-  | Lens distortion, seam and pose | Fitted on the painted lines of our own video, non-gate games first (section 4.2) |
+  | Lens distortion and seam | Fitted on the painted lines of non-gate games only (section 4.2) |
+  | Camera pose | Fitted per game on that game's own painted lines, gate games included; this reads no truth label (section 4.2) |
   | The base chain | B_selB, fixed by a ruling of the orchestrating session (section 6). No gate result enters |
   | S1 to S9 | Declared here; S1 to S8 answered by Mark, S9 accepted as a proposal by the orchestrating session. Baselines frozen on the deciding games (section 4.9) |
   | Adoption, confirmation and routing thresholds | Declared here from arithmetic (section 6, section 7) |

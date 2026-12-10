@@ -7,7 +7,7 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
-## 2026-12-10 (d): The framer follows the ball-in-frame design's physics; airborne, goalkeeper and zone rulings added to it
+## 2026-12-10 (d): The framer follows the ball-in-frame design's physics; airborne, goalkeeper, zone and lens rulings added to it
 
 Mark's rulings, relayed while the hybrid framer's misses on Fairport 05.30 and 05.28 were
 being attributed by stage:
@@ -38,7 +38,7 @@ Decided:
   shared per camera model and checked. It adds a goalkeeper mode and state: no ballistic physics while held, then a
   launch, with the punt's landing corridor anticipated. It adds zone-conditioned play-state
   priors, learned from human labels with provenance; games the detector was trained on are
-  allowed for priors, and gate games are not. Attribution reports failures by zone and phase.
+  allowed for priors; the never-used games, BU15 and gate-venue games are not. Attribution reports failures by zone and phase.
   E3a measures the zone priors and the keeper state alone.
 - **Scope: find and follow the ball only.** Mark: "For now, we are just trying to find and
   follow the ball". The play-state and zone model carries the ball's physical states, where
