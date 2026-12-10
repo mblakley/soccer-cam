@@ -8,10 +8,14 @@ import pytest
 # the framer's L1 solves use scipy, which is in the training-only `ml` extra
 pytest.importorskip("scipy")
 
+from scipy.optimize import linprog  # noqa: E402
+
 from training.cli.clip_framer import (  # noqa: E402
     TrackConfig,
+    _l1_problem,
     ball_series,
     l1_path,
+    l1_path_chunked,
     route,
     track_ball,
 )
@@ -132,48 +136,81 @@ def test_a_solver_error_on_a_feasible_pan_chunk_is_retried_not_fatal():
         (z[f"t{k}_0"], z[f"t{k}_1"], z[f"t{k}_2"], int(z[f"t{k}_side"]))
         for k in range(5)
     ]
+    lo, hi, smooth, head = z["lo"], z["hi"], tuple(z["smooth"]), z["head"]
     speed, accel = float(z["speed"]), float(z["accel"])
-    log = []
-    y = l1_path(
-        tiers, z["lo"], z["hi"], tuple(z["smooth"]), speed, accel, z["head"], log, "pan"
+    c, a, b, bounds, _ = _l1_problem(tiers, lo, hi, smooth, speed, accel, head)
+    default_fails = (
+        linprog(c, A_ub=a, b_ub=b, bounds=bounds, method="highs").status != 0
     )
-    _within_caps(y, z["lo"], z["hi"], speed, accel, z["head"])
-    # the same problem, so only the algorithm may change; another scipy may not fail
-    for entry in log:
-        assert entry["axis"] == "pan"
-        assert entry["solved_with"]["cap_scale"] == 1.0
-        assert entry["solved_with"]["fixed_head"]
-
-
-def test_an_infeasible_chunk_head_relaxes_step_by_step_and_is_recorded():
-    # The head arrives at the upper bound still moving up; with this acceleration cap
-    # it cannot stop in time, so every solve with the head fixed is infeasible.
-    n = 40
-    lo, hi = np.zeros(n), np.full(n, 10.0)
-    head = np.array([8.0, 9.0, 10.0])
     log = []
-    y = l1_path(
-        [(np.full(n, 5.0), 1.0, 1.0, 0)],
+    y = l1_path(tiers, lo, hi, smooth, speed, accel, head, log, "pan")
+    _within_caps(y, lo, hi, speed, accel, head)
+    # the same problem is solved by another algorithm: caps untouched, no flag needed
+    assert len(log) == int(default_fails)
+    for entry in log:
+        assert entry["axis"] == "pan" and entry["failed"][0]["status"] == 4
+        assert entry["solved_with"]["cap_scale"] == 1.0
+
+
+def _falling_bound(relax):
+    # The upper bound drops from 10 to 1 at update 30, faster than the caps allow from
+    # 9.5; the second chunk (updates 17-47) starts from the first chunk's head.
+    n = 60
+    lo, hi = np.zeros(n), np.where(np.arange(n) < 30, 10.0, 1.0)
+    log = []
+    y = l1_path_chunked(
+        [(np.full(n, 9.5), 0.0, 1.0, 0)],
         lo,
         hi,
         (2.0, 60.0, 600.0),
         1.5,
-        0.01,
+        0.1,
+        30,
+        10,
+        log=log,
+        label="tilt",
+        relax_caps=relax,
+    )
+    return y, lo, hi, log
+
+
+def test_caps_that_cannot_be_met_fail_unless_relaxing_is_allowed():
+    with pytest.raises(RuntimeError, match="relax_caps_on_failure"):
+        _falling_bound(relax=False)
+
+
+def test_allowed_relaxation_doubles_the_caps_keeps_the_seam_and_is_recorded():
+    y, lo, hi, log = _falling_bound(relax=True)
+    assert np.all(y >= lo - 1e-6) and np.all(y <= hi + 1e-6)
+    assert np.allclose(y[:20], 9.5)  # the head the second chunk started from is kept
+    assert np.max(np.abs(np.diff(y))) <= 2 * 1.5 + 1e-6
+    (entry,) = log
+    assert entry["axis"] == "tilt updates 17-47"
+    assert [f["status"] for f in entry["failed"]] == [2, 2, 2]  # infeasible as given
+    assert entry["solved_with"]["cap_scale"] == 2.0
+
+
+def test_the_last_relaxation_drops_the_caps_but_keeps_the_head():
+    # the head reaches the upper bound still moving up; no finite cap here can stop it
+    n = 40
+    head = np.array([8.0, 9.0, 10.0])
+    log = []
+    y = l1_path(
+        [(np.full(n, 5.0), 1.0, 1.0, 0)],
+        np.zeros(n),
+        np.full(n, 10.0),
+        (2.0, 60.0, 600.0),
+        1.5,
+        0.001,
         head,
         log,
         "tilt",
+        relax_caps=True,
     )
-    assert np.all(y >= -1e-6) and np.all(y <= 10 + 1e-6)
+    assert np.allclose(y[:3], head) and np.all(y <= 10 + 1e-6) and np.all(y >= -1e-6)
     (entry,) = log
-    assert entry["axis"] == "tilt"
     assert [f["cap_scale"] for f in entry["failed"]] == [1.0, 1.0, 1.0, 2.0, 4.0]
-    assert all(f["status"] == 2 for f in entry["failed"])  # infeasible
-    assert entry["solved_with"] == {
-        "method": "highs-ipm",
-        "presolve": True,
-        "cap_scale": None,
-        "fixed_head": False,
-    }
+    assert entry["solved_with"]["cap_scale"] is None
 
 
 def test_a_solve_that_works_first_time_records_nothing():

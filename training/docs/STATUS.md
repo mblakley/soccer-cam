@@ -15,8 +15,9 @@ Branch `feat/far-side-track-choice`. See EXPERIMENTS "EXP-HYB-02 follow-up".
   inside the field), so player-based track cues are judged again on the far-band person rows
   (EXP-HYB-04).
 - A tighter lens for small far balls (34 deg, floor 32) costs no rows in frame on 21 dev windows.
-- A camera axis solve that fails no longer aborts the plan: it retries other HiGHS algorithms, then
-  relaxes the caps step by step, and records each retry in `diagnostics.json`.
+- A camera axis solve that HiGHS' default algorithm cannot finish is retried with other HiGHS
+  algorithms instead of aborting the plan; caps are relaxed step by step only when
+  `relax_caps_on_failure` is set. Each retry is recorded in `diagnostics.json`.
 - `far_upscale_rows.py` writes plain-int tile origins (its json dump crashed) and writes its rows
   before failing on frames that did not decode.
 

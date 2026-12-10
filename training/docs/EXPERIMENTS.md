@@ -210,11 +210,14 @@ missed the track takes a strong decoy within reach instead of a miss).
 B-only windows of Fairport 05.30, 173/190 rows in frame with or without it, pan reversals
 3.79 against 3.60 a minute. A 30 deg / 28 deg floor variant stopped the run: HiGHS' default dual
 simplex ended one pan chunk with "Solve error" (status 4) on a feasible problem (interior point
-and simplex without presolve solve it). A failed axis solve now retries with those algorithms,
-then with the speed and acceleration caps doubled, quadrupled, and finally uncapped with the
-chunk's head free; each retry is listed in `diagnostics.json` under `path_solve_fallbacks`.
+and simplex without presolve solve it). A failed axis solve now retries with those algorithms
+(the same problem, so the same optimum). Only if none solves it and
+`PathConfig.relax_caps_on_failure` is set are the speed and acceleration caps doubled,
+quadrupled, and finally dropped (the chunk's head is always kept, so the path stays continuous
+at chunk seams); otherwise the plan fails. Each retry is listed in `diagnostics.json` under
+`path_solve_fallbacks`.
 
-**Renders (RTX 4070 laptop, code 1e3b394c, tuned settings + far lens).** Clip 1: rows in frame
+**Renders (RTX 4070 laptop, code eb1d029c, tuned settings + far lens).** Clip 1: rows in frame
 12/13 for step 1, tuned and tuned + far lens alike (the same far-side row, frame 11920); lens p50
 44.1 / 42.5 / 36.9 deg; pan reversals 3.7 / 4.0 / 5.3 a minute. Over 0:31-0:51 the tuned track
 leaves the spectators (0 of 98 updates on them against 37 for step 1, and on the far side for all

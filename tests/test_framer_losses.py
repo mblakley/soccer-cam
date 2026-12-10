@@ -49,8 +49,8 @@ def test_only_a_strong_corroborated_single_row_inside_the_field_is_trusted():
         [support],
         [strong],  # trusted: both neighbours hold a row nearby
         [support, [1500.0, 500.0, 0.9]],
-        [[1500.0, 500.0, 0.9]],  # outside the field
-        [support, [102.0, 101.0, 0.4]],
+        [[1500.0, 500.0, 0.9]],  # corroborated on both sides, but outside the field
+        [support, [102.0, 101.0, 0.4], [1502.0, 501.0, 0.4]],
         [strong, [100.0, 100.0, 0.7]],  # two corroborated candidates: ambiguous
         [support, [100.0, 100.0, 0.4]],
     ]
@@ -58,6 +58,12 @@ def test_only_a_strong_corroborated_single_row_inside_the_field_is_trusted():
     out = reference_positions(np.arange(len(rows)), rows, poly, diam)
     assert out[1] == (500.0, 500.0)
     assert out[3] is None and out[5] is None
+    # only the outline rejects frame 3: with an outline around everything it is trusted
+    big = [[-1e5, -1e5], [1e5, -1e5], [1e5, 1e5], [-1e5, 1e5]]
+    assert reference_positions(np.arange(len(rows)), rows, big, diam)[3] == (
+        1500.0,
+        500.0,
+    )
 
 
 def test_far_tile_origins_are_plain_ints_that_serialise():

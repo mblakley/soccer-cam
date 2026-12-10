@@ -160,7 +160,7 @@ def main():
         "far_px": args.far_px,
         "far_tiles": far,
         "far_tile_px": size,
-        "native_tiles": len(detector.origins),
+        "native_tiles": len(detector.origins) if detector is not None else 0,
         "providers": session.get_providers(),
         "timing": {"frames": len(out), "seconds": time.monotonic() - started, **timing},
         "rows": out,

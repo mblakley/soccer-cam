@@ -96,6 +96,10 @@ class PathConfig:
     lost_weight: float = 0.05
     chunk_frames: int = 3000
     chunk_overlap: int = 600
+    # A camera axis no HiGHS algorithm can solve within the speed / acceleration caps fails
+    # the plan unless this is set; then the caps are relaxed step by step (x2, x4, uncapped)
+    # and each relaxation is listed in diagnostics.json "path_solve_fallbacks".
+    relax_caps_on_failure: bool = False
 
 
 @dataclass
@@ -306,21 +310,35 @@ def _diff(n, order):
     return d
 
 
-# Tried in order when a solve fails. The first three re-solve the same problem with another
-# HiGHS algorithm (the default dual simplex can stop with a numerical "Solve error" on a
-# feasible problem); the rest relax the hard caps, and the last also frees the chunk head,
-# which leaves only the box bounds, so it always has a solution.
+# Tried in order when a solve fails: ``(method, options, cap_scale, relaxes_caps)``. The first
+# three re-solve the same problem with another HiGHS algorithm (the default dual simplex can
+# stop with a numerical "Solve error" on a feasible problem), so their answer is the exact
+# optimum. The rest relax the hard speed and acceleration caps and are tried only when the
+# caller allows it (``PathConfig.relax_caps_on_failure``). The last leaves only the box bounds
+# and the chunk head; the head holds values the previous chunk solved inside the same bounds,
+# so it always has a solution, and the head is never freed (that would jump at the seam).
 SOLVE_LADDER = (
-    ("highs", {}, 1.0, True),
-    ("highs-ipm", {}, 1.0, True),
-    ("highs-ds", {"presolve": False}, 1.0, True),
+    ("highs", {}, 1.0, False),
+    ("highs-ipm", {}, 1.0, False),
+    ("highs-ds", {"presolve": False}, 1.0, False),
     ("highs-ipm", {}, 2.0, True),
     ("highs-ipm", {}, 4.0, True),
-    ("highs-ipm", {}, None, False),
+    ("highs-ipm", {}, None, True),
 )
 
 
-def l1_path(tiers, lo, hi, smooth, speed, accel, fixed_head=None, log=None, label=""):
+def l1_path(
+    tiers,
+    lo,
+    hi,
+    smooth,
+    speed,
+    accel,
+    fixed_head=None,
+    log=None,
+    label="",
+    relax_caps=False,
+):
     """Solve one axis.
 
     ``tiers``: list of ``(target, half_width, weight, side)`` arrays/scalars; each adds a
@@ -329,11 +347,14 @@ def l1_path(tiers, lo, hi, smooth, speed, accel, fixed_head=None, log=None, labe
     ``weight * s``. ``smooth``: weights on |D1|, |D2|, |D3|. ``speed``/``accel``: caps per
     frame. ``fixed_head``: values for the first few frames (chunk continuity).
 
-    A failed solve is retried down ``SOLVE_LADDER`` instead of aborting the clip; each
-    retry is appended to ``log`` (a list) as ``{"axis": label, "step": ..., "status": ...}``
-    so the diagnostics show where the path is not the exact optimum."""
+    A failed solve is retried down ``SOLVE_LADDER``: other algorithms first, then (only with
+    ``relax_caps``) looser caps. A solve that needed a retry is appended to ``log`` (a list)
+    as ``{"axis": label, "failed": [...], "solved_with": {...}}``. Without ``relax_caps`` a
+    problem no algorithm solves raises, so caps are never broken unasked."""
     failures = []
-    for method, options, cap_scale, keep_head in SOLVE_LADDER:
+    for method, options, cap_scale, relaxes in SOLVE_LADDER:
+        if relaxes and not relax_caps:
+            break
         c, a, b, var_bounds, n = _l1_problem(
             tiers,
             lo,
@@ -341,7 +362,7 @@ def l1_path(tiers, lo, hi, smooth, speed, accel, fixed_head=None, log=None, labe
             smooth,
             None if cap_scale is None else speed * cap_scale,
             None if cap_scale is None else accel * cap_scale,
-            fixed_head if keep_head else None,
+            fixed_head,
         )
         res = linprog(
             c, A_ub=a, b_ub=b, bounds=var_bounds, method=method, options=options
@@ -350,7 +371,6 @@ def l1_path(tiers, lo, hi, smooth, speed, accel, fixed_head=None, log=None, labe
             "method": method,
             "presolve": options.get("presolve", True),
             "cap_scale": cap_scale,
-            "fixed_head": keep_head and fixed_head is not None,
         }
         if res.status == 0:
             if failures and log is not None:
@@ -359,7 +379,10 @@ def l1_path(tiers, lo, hi, smooth, speed, accel, fixed_head=None, log=None, labe
         failures.append(
             {**step, "status": int(res.status), "message": str(res.message)}
         )
-    raise RuntimeError(f"camera path solve failed ({label}): {failures}")
+    hint = (
+        "" if relax_caps else " (PathConfig.relax_caps_on_failure allows looser caps)"
+    )
+    raise RuntimeError(f"camera path solve failed ({label}){hint}: {failures}")
 
 
 def _l1_problem(tiers, lo, hi, smooth, speed, accel, fixed_head):
@@ -431,11 +454,33 @@ def _l1_problem(tiers, lo, hi, smooth, speed, accel, fixed_head):
 
 
 def l1_path_chunked(
-    tiers, lo, hi, smooth, speed, accel, chunk, overlap, log=None, label=""
+    tiers,
+    lo,
+    hi,
+    smooth,
+    speed,
+    accel,
+    chunk,
+    overlap,
+    log=None,
+    label="",
+    relax_caps=False,
 ):
+    if not 0 <= overlap < chunk - 3:
+        raise ValueError(f"chunk overlap {overlap} must be below chunk {chunk} - 3")
     n = len(lo)
     if n <= chunk:
-        return l1_path(tiers, lo, hi, smooth, speed, accel, log=log, label=label)
+        return l1_path(
+            tiers,
+            lo,
+            hi,
+            smooth,
+            speed,
+            accel,
+            log=log,
+            label=label,
+            relax_caps=relax_caps,
+        )
     out = np.zeros(n)
     start, head = 0, None
     while start < n:
@@ -458,6 +503,7 @@ def l1_path_chunked(
             fixed_head=head,
             log=log,
             label=f"{label} updates {start}-{end}",
+            relax_caps=relax_caps,
         )
         keep = end if end == n else end - overlap
         out[start:keep] = y[: keep - start]
@@ -686,6 +732,7 @@ def plan_clip(
         path_cfg.chunk_overlap,
         log=solve_log,
         label="lens",
+        relax_caps=path_cfg.relax_caps_on_failure,
     )
     half_h = lens_path / 2
     half_v = half_h * 9 / 16
@@ -717,6 +764,7 @@ def plan_clip(
         path_cfg.chunk_overlap,
         log=solve_log,
         label="pan",
+        relax_caps=path_cfg.relax_caps_on_failure,
     )
     pitch_lim = SRC_HFOV * height / width / 2
     tilt_lo, tilt_hi = blank_bounds(
@@ -748,6 +796,7 @@ def plan_clip(
         path_cfg.chunk_overlap,
         log=solve_log,
         label="tilt",
+        relax_caps=path_cfg.relax_caps_on_failure,
     )
     commands = []
     for i in range(n):
