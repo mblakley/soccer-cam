@@ -176,7 +176,9 @@ def precision_check(model, dataset: Path, device: str) -> dict:
     res = model.model_config.resolution
     batch = tile_batch(dataset, CHECK_TILES, res)
     x = torch.from_numpy(batch).to(device)
-    net = model.model.model.eval()
+    # rfdetr builds the model on the CPU and moves it to ``device`` only when it predicts or trains;
+    # this check calls the module directly, so it moves it first (training moves it there anyway)
+    net = model.model.model.to(device).eval()
     amp = (
         torch.bfloat16
         if torch.cuda.is_bf16_supported(including_emulation=False)
