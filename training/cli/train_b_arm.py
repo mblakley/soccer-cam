@@ -27,6 +27,7 @@ If ``<out>/last.ckpt`` exists, training resumes from it (the GPU queue's guard c
 import argparse
 import datetime as dt
 import hashlib
+import importlib.metadata
 import json
 import os
 from pathlib import Path
@@ -225,7 +226,10 @@ def main() -> None:
         code_revision=code_revision(),
         overrides={k: kw[k] for k in OVERRIDES if k != "resume"}
         | ({"amp_dtype": None} if cpu else {}),
-        versions={"rfdetr": rfdetr.__version__, "torch": torch.__version__},
+        versions={
+            p: importlib.metadata.version(p)
+            for p in ("rfdetr", "torch", "pytorch-lightning")
+        },
         gpu=None if cpu else torch.cuda.get_device_name(0),
     )
     prov["starts"].append(
