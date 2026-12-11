@@ -229,6 +229,14 @@ def precision_check(model, dataset: Path, device: str) -> dict:
     return out
 
 
+def _installed(dist: str) -> bool:
+    try:
+        importlib.metadata.version(dist)
+    except importlib.metadata.PackageNotFoundError:
+        return False
+    return True
+
+
 def export_onnx(ema: Path, out: Path, recipe: dict, dataset: Path) -> dict:
     """The end EMA weights as a portable fp32 ONNX (rfdetr's exporter, as B.onnx was made), checked
     against the same weights in PyTorch fp32 on CPU over ``PARITY_TILES`` tiles."""
@@ -286,6 +294,11 @@ def export_onnx(ema: Path, out: Path, recipe: dict, dataset: Path) -> dict:
     info = {
         "path": str(dst),
         "sha256": sha256_file(dst),
+        "versions": {
+            p: importlib.metadata.version(p)
+            for p in ("rfdetr", "torch", "onnx", "onnxruntime-gpu")
+            if _installed(p)
+        },
         "parity": {
             "tiles": len(batch),
             "max_score_diff": round(d_score, 6),

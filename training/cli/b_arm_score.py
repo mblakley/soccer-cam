@@ -5,7 +5,7 @@ of each target row (the human-set ball rows of one game outside ``--exclude``, p
 such as confirmed in-air rows), on each target's own grid, so every target frame is detected.
 Each detector then runs ``b_person_rows --frames --person-tiles`` on that list, with the same
 person model (``--frames`` comes with the label-frame rows change, ``feat/label-frame-rows``). The
-game comes from ``game.json``; a frozen, validation, gate or holdout game is refused.
+game comes from ``game.json``; only the declared development games (Fairport 05.30 and 05.28) are scored.
 
 ``score`` reads each detector's rows. Per target, on its own window, it runs the framer's
 unchanged path:
@@ -49,7 +49,9 @@ FAR_PX = 14.0
 FALSE_SCORE = 0.2
 # what every detector's rows must share: the scored difference is the ball detector alone
 SHARED = ("person_sha256", "polygon_px", "width", "height", "video_rotation")
-SCOREABLE = ("dev game", "clip-ladder development game")
+# the only games this development read may score (an allowlist: a game missing from every list is
+# not thereby a development game)
+SCOREABLE = ("heat__2026.05.30_vs_Fairport_away", "heat__2026.05.28_vs_Fairport_away")
 
 
 def human_rows(game_json: dict, labels_path: Path, exclude) -> list[dict]:
@@ -90,8 +92,9 @@ def cmd_frames(a) -> None:
     game_bytes = Path(a.game_json).read_bytes()
     game = json.loads(game_bytes)
     gid = game["game_id"]
-    if EXCLUDED.get(gid, "dev game") not in SCOREABLE:
-        raise SystemExit(f"{gid} is a {EXCLUDED[gid]} game: never scored here")
+    if gid not in SCOREABLE:
+        why = EXCLUDED.get(gid, "not a declared development")
+        raise SystemExit(f"{gid} is {why} game: never scored here")
     lo, hi = (int(v) for v in a.exclude.split(":"))
     targets = human_rows(game, Path(a.labels), (lo, hi))
     if a.extra:

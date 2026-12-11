@@ -187,6 +187,7 @@ def test_frozen_validation_and_holdout_games_are_refused(tmp_path, monkeypatch):
         "heat__2026.06.08_vs_Hilton_Heat_Flaitz_away",
         "heat__2026.06.01_vs_Pittsford_Mustangs_away",
         "heat__2026.06.15_vs_Irondequoit_away",
+        "heat__2026.07.06_vs_Chili_Vortex_away",  # in no exclusion list: still refused
     ):
         monkeypatch.setattr(sys, "argv", _frames_argv(tmp_path, gid))
         with pytest.raises(SystemExit, match="never scored"):

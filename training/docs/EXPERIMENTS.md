@@ -72,6 +72,8 @@ arms use):
   recorded four hours before the development game, so the same park cannot be ruled out. Both
   arms keep them, so the comparison between arms is not affected, but any reading against the
   holdout later must remember that both arms (and B) saw that venue.
+  Chili Vortex 05.27, the largest kept game, has no venue check against the Chili Vortex gate game
+  yet; the same applies to any later gate reading.
 - `control`: B's boxes unchanged (train annotations sha256 d32674d9...).
 - `resized`: side max(8, 1.2 x d) on the same centres (train annotations sha256 5beef775...).
   - d is the measured diameter: 1,023 balls.
@@ -108,8 +110,8 @@ arms use):
 - Windows: every 4th frame within 2 s of each row (2,989 frames, `training/cli/b_arm_score.py`).
   Each detector's rows come from `b_person_rows --frames --person-tiles` (the label-frame rows
   change) on that frame list, with the same person model; the scorer stops unless every detector
-  shares the game file, outline and person boxes, and refuses any frozen, validation, gate or
-  holdout game.
+  shares the game file, outline and person boxes, and scores only the declared development games
+  (Fairport 05.30 and 05.28).
 - The framer's fixed-response step only marks spots seen for over 60 s, so on these windows it
   removes nothing: false rows and the track include fixed responses the framer would drop on a
   whole half, the same way for every detector.
