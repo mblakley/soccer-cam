@@ -14,6 +14,7 @@ point). B's tiles also hold positions from a reference model that a person revie
 centre. No existing label carries a size set by a person (far-label can now take one by a drag,
 `d_px`; no training label has one yet). Earlier sessions were asked several times whether box size
 mattered and answered that it did not. **That answer is retracted.**
+
 This entry is the evidence and the plan for box sizes; DECISIONS 2026-12-10 "Flat-homography
 metres, the fixed field and synthesized ball sizes are superseded" (PR #328) records the wider
 change, with the ray model as the later source of expected size.
