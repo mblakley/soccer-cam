@@ -32,7 +32,7 @@ unless a p90 is given.
 
 | # | Fact | Source |
 |---|---|---|
-| G1 | The flat homography misses held-out painted-line points by **69-112 px** (median per game) and 94-667 px (p90). This is the framer's geometry today: `world_geometry.build_field_geometry`, which maps the 10 outline points to a 95 × 60 m rectangle. | PR #325; calibration run 7 |
+| G1 | The flat homography misses held-out painted-line points by **69-112 px** (median per game) and 94-667 px (p90). This is the framer's geometry today: `world_geometry.build_field_geometry`, which maps the 10 outline points to a rectangle of the game's size (95 × 60 m for every game before DECISIONS 2026-12-10 (h)). | PR #325; calibration run 7 |
 | G2 | The ideal two-half panorama projection with a per-game fitted pose misses the same points by **2.1-4.2 px** median and 5.4-9.9 px p90. This holds on all 7 games. | same |
 | G3 | **Far touchline under the ideal model.** The median is 1.0-5.0 px on Fairport 05.30, WNY Flash and Lakefront (165-358 points each); the tail is long (05.30's p90 is 64 px). On RNYFC it is within 2.1 px, but that pose is implausible (G8). It is off on Chili (15 px), NY Rush (43 px) and Fairport 05.28 (130 px, only 5 far points). The flat homography is off by 21-396 px on the far line. | same |
 | G4 | **The "60 px far-line error" comes from the flat homography, not the lens.** On Fairport 05.30 the far line is off by 51 px flat and 5 px ideal. PR #325 also reports two checks: the outline's far vertices lie within 16 px of the fitted far line (one corner is at 56 px), and a homography through those corners runs up to 50 px below the curved far line in mid-field. These two checks are PR #325's report and were not re-derived here from a saved artifact. | same |
@@ -97,8 +97,8 @@ through the flat homography (G1), so its boundaries carry that error.
     base (frame times against the assumed frame rate) and the vertical mapping (G11).
 - **A4. Ball size.** The ball is a sphere of known size. We assume size 5 (22 cm) from U13 and
   size 4 (about 20.5 cm) for younger teams; these are standard ball sizes, not measured here.
-  Check each game's age group.
-  - The code assumes 0.22 m everywhere (`world_geometry.SOCCER_BALL_DIAMETER_M`).
+  Each game's age group now sets it in the framer (DECISIONS 2026-12-10 (h)).
+  - The code assumes 0.22 m everywhere but the framer (`world_geometry.SOCCER_BALL_DIAMETER_M`).
   - Apparent diameter gives range along the viewing ray. It is weighed, never used as a gate.
     We assume it is noisy below about 9 px, the band where misses run at 57% (L2).
 - **A5. Where the ball can be.** The ball lives in a dome over the field and an apron around
@@ -121,7 +121,7 @@ through the flat homography (G1), so its boundaries carry that error.
 
 | Belief or mechanism | Where it lives | Replaced by | Why |
 |---|---|---|---|
-| A fixed 95 × 60 m field | `world_geometry.DEFAULT_FIELD_*`; design 4.2 before PR #325 | Length and width per game, with priors | G7, G12 |
+| A fixed 95 × 60 m field | `world_geometry.DEFAULT_FIELD_*`; design 4.2 before PR #325. Gone from the framer and the calibration (DECISIONS 2026-12-10 (h)); still the default of the product's ball selection and some training tools | Length and width per game, with priors | G7, G12 |
 | The flat homography for anything metric: speed, in/out, expected size, zones, box synthesis | `build_field_geometry` and every consumer | The ray camera model with a certified per-game pose | G1-G4 |
 | Synthesized box sizes; "box size doesn't matter" | B's tiles, the near detector's round-5 rows | Image-measured or human sizes | D1-D3; EXP-HYB-07 |
 | B's box size used as a size signal | size calibration, attribution's size ratios | A8 | D3 |

@@ -206,6 +206,176 @@ rule needs at least 9 more.
   - row-chunk sha256s are in the results index beside the work
     (`b-box-resize-20261210/results-index.jsonl`).
 
+---
+
+## EXP-HYB-03: detector B on 2x-upscaled far-band tiles (declared 2026-12-10, before any run): failed the false-row gate, dropped
+
+**Question.** In clip 1 (Fairport 05.30, global 8616-12156, development data) the second ball loss
+(1:42-1:53) is the track taking B rows on spectators by the right goal line (scores 0.2-0.64)
+while B scores the real far ball 0.1-0.3; the tuned track does not fix it. Does running B a second
+time on 2x-upscaled tiles over the far band lift the real far ball enough that the unchanged
+framer keeps it? Test time only: same model (B, sha256 0207b0c1...), no training.
+
+**Arms.** `native`: B's own 45 tiles of 560 source px for this game's outline. `far2x`: the native
+rows plus B on 66 tiles of 280 source px (each resized to the model input, so the ball is twice as
+large) covering every point where the field geometry expects a ball under 8 px across, plus the
+strip above the far touchline; the far tiles' rows and then the two arms' rows are merged by B's
+own greedy merge (12 px, best 20). Both arms run in one process on the same decoded frame
+(`training/cli/far_upscale_rows.py`).
+
+**Data (development only).** Fairport 05.30, raw segments pinned by digest:
+- every detected frame of global 8416-12352 (step 4: clip 1 and its track margin, 985 frames);
+- every frame that holds a human-set visible ball row (190 rows on 183 frames, both halves;
+  `ball_labels.jsonl` sha256 a459697b...). One row per frame is scored, the first in the file:
+  183 rows, of which 74 expect a ball under 8 px across.
+- Mark's loss-window set for clip 1 (every 20th frame of 9240-9660 and 10620-10860; 27 visible
+  ball rows, human-set, sha256 0636a585...), all inside the window, scored the same way and
+  reported separately.
+- Not used: Fairport 05.28 (step 2 and fresh clip 1), Irondequoit 06.15 (held out).
+
+**Measures (fixed now; `training/cli/far_upscale_measure.py`).**
+1. Far recall on the 183 rows: the 74 rows expecting a ball under 8 px (also reported: the rows
+   under 14 px, and the loss-window set). A hit is a row scoring at least 0.3 within
+   max(12 px, 3 x the expected diameter) of the label; also at 0.5, and the median of the best
+   score within that radius (0 when none).
+2. False rows: rows scoring at least 0.3 in the far band and outside that radius of the frame's
+   label, mean per labelled frame.
+3. Framing: clip 1 re-planned with each arm's rows spliced into the stored first half (near rows,
+   person rows, framer code and the tuned track settings, `config-tuned.json`, unchanged), hybrid
+   arm. Scored on clip 1's 13 pinned rows (in frame, by the step's scorer), the dense losses
+   (seconds lost, longest loss, on the human-set rows plus the loss-window set) and the spectator
+   count: the track's ball positions (`track.json`) on frames 10621-10837 (1:42-1:53) inside
+   source x 6950-7400, y 900-1150.
+4. Cost: B seconds per frame for each arm on the RTX 4070 laptop. The far tiles add 66 to the
+   45 native ones, so B time rises about 147% (tile count; the run reports the measured rise).
+
+**Decision rule.** far2x goes forward as a candidate for the hybrid only if all hold:
+- far hits at 0.3 on the 74 under-8 px rows of the 183-row set rise by at least 3 rows and at
+  least 25%;
+- false rows per frame rise by at most 1.5x (if native has none, far2x may have at most 0.1 a
+  frame);
+- framing loses none of the 13 clip-1 rows the native arm keeps in frame, and the spectator
+  count is strictly lower than native's.
+Otherwise it is reported and dropped. The under-14 px rows, the loss-window set, the 0.5 hits,
+the median score and the dense losses are reported only. Adopting it also needs Mark's call on the time cost on the
+customer GPU; this experiment only reports the cost. If it goes forward, the track settings are
+re-checked on far2x rows. Fairport 05.30 is a training game for B, and these human-set rows were
+very likely among its training targets at native tile scale, which favours the native arm; this
+is a development reading. The native arm is computed in the same run (not taken from the stored
+rows), so arms are compared with each other only.
+
+**Run.** One queued job on the laptop, about 1 to 1.3 hours (1,156 frames at 111 tiles each,
+about 3 s a frame, plus staging the segments and two plans). Measures 1, 2 and 4 run in the job; 3's scores
+run locally on the published paths.
+
+
+**Result (2026-12-10): dropped.** far2x fails the false-row gate. Its far hits and clip-1 framing
+pass their gates.
+
+| Measure | native | far2x | Gate |
+|---|---|---|---|
+| Far hits at 0.3, 74 rows under 8 px | 35 | 49 (+14, +40%) | at least +3 and +25%: pass |
+| False rows per labelled frame (score 0.3+, far band, outside the radius) | 0.284 | 2.836 (10.0x) | at most 1.5x: **fail** |
+| Clip 1 pinned rows in frame (of 13) | 12 | 13 | none of native's lost: pass |
+| Spectator count (track frames on the spectators, 10621-10837) | 42 of 54 | 0 of 54 | strictly lower: pass |
+
+Reported only:
+- Far hits at 0.5 (under 8 px): 23 and 37. Median best score: 0.29 and 0.49.
+- Under 14 px (144 rows): 98 and 112 hits. 14 px and up (39 rows): 37 and 37, the same, since
+  far2x keeps every native row. All 183 rows: 135 and 149.
+- Loss-window set (27 rows, all under 8 px): hits 6 and 11. False rows per frame: 0.185 and 2.148.
+- Dense losses on clip 1: 266 positions, 43 of them human-set, the rest corroborated detector rows
+  on the stored first half.
+  - native: 252 in frame, 15.1 of 123.9 s lost, human 31 of 43.
+  - far2x: 255 in frame, 11.7 s lost, human 32 of 43.
+  - The longest loss is 8.6 s in both arms (9300-9440); far2x does not touch it.
+- Plans: B rows routed 7,096 and 5,766; restarts 9 and 8.
+- Cost on the RTX 4070 laptop: B takes 1.17 s a frame on the native tiles. The far tiles add
+  1.53 s a frame, so B time rises 130% (the tile count suggested 147%).
+
+**Reading.** On clip 1, the extra far-band rows did not hurt the framing. They took the track off
+the spectators at the right goal line (42 frames to 0) and lifted the far ball's score. But they
+also bring about ten times the confident far-band rows away from the ball, which fails the gate
+fixed in advance. This is one development game that B trained on, so it favours native.
+Fairport 05.30's human-set rows were among B's own training targets (see EXP-HYB-07). The framing
+signal is kept as a candidate for a later, separately declared arm, after EXP-HYB-07: far tiles
+with their own score floor, or the far tiles run with a retrained B.
+
+**Provenance.**
+- Code `68bc0198` (this branch before its rebase onto main). Job `067a_far_upscale_rows_20261210`
+  ran on the laptop, 18:24-19:24, exit 0.
+- Inputs: B sha256 `0207b0c1...`; labels `a459697b...`; loss-window set `0636a585...`; rows.json
+  `4c9c70ae...`.
+- Results: measure.json `0e90fe52...`. Clip-1 scores (the clip ladder's step scorer on step 1's
+  pinned rows) `9d587f26...`. Dense losses `7bbd6d12...`.
+- The result file and the clip ladder's results index carry the full provenance block.
+
+---
+
+## Scale and airborne position on Fairport 05.30 (2026-12-10)
+
+**Question.** Eleven ball flights on Fairport 05.30, each confirmed by eye, fit a ballistic arc
+best at an apparent gravity of 2.5-6 m/s² under the line-fitted pose (DECISIONS 2026-12-10, "Each
+camera model gets its own lens model", #325). Fitted together with the pose and g = 9.81, they
+push the field width to whatever limit is allowed (80 m, then 100 m; camera 4.2-5.2 m up). Is
+the cause where B puts the ball in the air, or the scale the lines give?
+
+**Method.**
+- **Position:** B's row centre against the ball's centre in the full-resolution frame, on all 62
+  rows of the 11 flights (launch row included). The ball's centre is the weighted centroid of a
+  background-subtracted blob (median of the same crop 8 and 16 frames before and after) nearest
+  B's centre. Each pair was then checked by eye on 4x crops. Of the 62, 7 were dropped (ball not
+  visible or ambiguous). On 6 more, B sits on the ball but the blob locked onto a player, so
+  their offset is taken as 0. The offset (B minus ball) is split along the arc's image velocity
+  and towards the launch row.
+- **Scale:** line residuals are angles, so the lines fix the pose only up to one global scale:
+  they constrain the camera height per field width (h/W) and length per width (L/W), never W
+  itself. For each of the seven calibration games, h/W was fixed on a grid 0.03-0.10 (L free)
+  and L/W on 1.2-2.3 (h free). Rotation and camera x, y were refitted, then the held-out line
+  median was read. A shape is accepted at a held-out median of 5 px or less.
+
+**Result.**
+- **B is not biased in the air.** On the 44 airborne rows (55 with launch rows), the median
+  offset is 2.4 px and the median component along the velocity is 0.0 px, or 0.00 frames of
+  travel at a median 17 px per frame. 11 rows are more than 5 px off (median 13.6 px). Of those,
+  6 lag towards the launch and 3 lead, with no consistent sign, and none reaches half a frame of
+  travel. These are rows on another object or on a partly hidden ball, not a pull along a blur
+  trail; the ball shows no visible blur at this frame rate.
+- **The lines do not fix the shape.**
+  - On five of seven games, every h/W from 0.03 to 0.10 fits the held-out lines within 5 px.
+  - 05.30 accepts 0.04-0.07, best at 0.06 (3.8 px); Western NY accepts 0.03-0.08.
+  - L/W is free on every game.
+  - On 05.30, a plausible field fits the lines best: width 70 m and height 4.3 m give h/W 0.061.
+- **The time base is right.** The dense rows' frame timestamps give 20.000 fps (0.05 s per
+  frame median; single gaps of 0.0625 s) over all 11 flights, which is the rate the arcs
+  assume.
+- **The vertical mapping does not explain it.** A tangent vertical mapping, and a free vertical
+  pixels-per-radian ratio, both let the joint fit run the width to its bound again
+  (BALL_GEOMETRY_PHYSICS G11); the free ratio went to its own bound and fitted the flights
+  worse.
+- **So the flights' pull is not the lines' scale, B's position, the time base or the vertical
+  mapping.** Holding the shape, the apparent gravity grows with the width: 2.5-6 m/s² at 60 m
+  becomes 3.8-9 m/s² at 90 m, the 11v11 limit. Most flights still need a wider field than any
+  11v11 limit. That leaves the flight model, which has no drag and no spin. Drag and backspin
+  lift both make a lofted ball look lighter. This is not yet tested.
+
+**Conclusion.**
+- Detection position is ruled out as the cause.
+- A flight-fitted scale (design N3) is not usable until the flight model carries drag and lift,
+  or a measured field size shows what gravity the pure model sees.
+- Field size comes from a recorded size or the age group's prior (DECISIONS 2026-12-10, "Field
+  size per game"), with a camera-height prior in every pose fit.
+
+**Provenance.** The scripts ran outside the repository; their hashes are in each block.
+- Position: `2026-12-11T01:27:07Z soccer-cam 0028ba27 airborne_pos.py:807f74ff config
+  eye_codes:005661b8 blob:f30bb9c7 labels eye-flights-h1:c1f827f2(29) eye-flights-h2:48b8d780(14)
+  inputs f0530-h1.json:a643a91a f0530-h2.json:ead52b3e posjobs.json:4d212550
+  airborne_pos.json:4c49c6b1`. Unknown: the commit of the server checkout that ran the blob fit.
+- Scale: `2026-12-11T01:27:08Z soccer-cam 0028ba27 scale_profile.py:7ea5d1a4 config
+  h_over_w:7dc7834e l_over_w:d8ff66da accept_px:a19a1584 inputs spec.json:45cd94ac`.
+
+---
+
 ## EXP-HYB-05: a crop verifier that re-scores detector-B candidates (declared 2026-12-10)
 
 **Question.** In clip-ladder step 1 (Fairport 05.30, global 8616-12156, development data) both

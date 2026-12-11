@@ -4,6 +4,24 @@ Per-game observations about quality, orientation, and quirks. Machine-readable m
 
 ---
 
+## 2026-12-10 — TODO: recordings that show a room interior (clean up)
+
+The venue check for the camera-geometry work (BALL_GEOMETRY_PHYSICS.md) found median frames showing
+the inside of a room, not a field: the camera was recording before or after setup. Mark (2026-12-10):
+"we should clean up those clips".
+
+- `flash__2026.05.10_vs_Upper_90_FC_home` (the 11:19 recording)
+- `heat__2026.05.07_vs_Pittsford_Mustangs_away` (the 16:13 recording)
+- `heat__2026.05.30_vs_Spencerport_gold_2_away` (the 19:43 recording)
+- `heat__2026.05.31_vs_West_Seneca_Sc_away` (the 12:40 recording)
+
+**To do:** for each, find which segments are off-field, then trim them from the game (or mark them in
+`game.json` phases) so training, geometry fits and mining never read them. Recordings are only-copy
+data, so archive before deleting anything. Until then, geometry fits and flight mining skip these
+recordings.
+
+---
+
 ## 2026-07-22 — polygon-store cleanup findings (vision-verified, cross-cutting)
 
 - **Inverted stored polygons (repaired + Mark-confirmed):** `flash__2024.05.01_vs_RNYFC_away`,

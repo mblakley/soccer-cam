@@ -29,6 +29,33 @@ Branch `exp/b-measured-ball-boxes`. See EXPERIMENTS EXP-HYB-07 and DECISIONS 202
   games) on FORTNITE-OP. They are then scored on Fairport 05.30's development rows and the 7
   confirmed flights, with B as a reference.
 
+## 2026-12-10 — Field size per game; a camera-height prior; the flights' scale is not B's position
+
+See DECISIONS 2026-12-10 (h) and EXPERIMENTS "Scale and airborne position on Fairport 05.30".
+
+- The framer and the camera calibration use each game's recorded field size, else its age
+  group's prior. 2026 games stay 95 × 60 m; younger seasons are now 9v9 with a size-4 ball.
+- Every pose fit holds the camera height to a soft 3.7-4.9 m prior.
+- On Fairport 05.30's eye-confirmed flights, B's ball positions are not biased: median 2.4 px,
+  0 along the flight. The time base (20 fps) is right.
+- The painted lines leave the height per field width free on 5 of 7 games. So the flights'
+  wish for a field wider than 90 m points at the flight model (no drag, no lift), which is not
+  yet tested.
+
+## 2026-12-10 — Detector B on 2x-upscaled far-band tiles: dropped
+
+Branch `feat/far-upscale-rows`. See EXPERIMENTS EXP-HYB-03.
+
+- Running B a second time on 2x-upscaled tiles over the far band, on Fairport 05.30 (development):
+  - far hits on the 74 human-set rows under 8 px rise from 35 to 49;
+  - on clip 1 the track no longer locks onto the spectators (42 frames to 0), and 13 of 13 pinned
+    rows stay in frame, against 12;
+  - but false far-band rows rise from 0.28 to 2.84 a frame, past the 1.5x limit set in advance,
+    so it is dropped.
+- B time rises 130% on the RTX 4070.
+- The framing signal is a candidate for a later, separately declared arm after EXP-HYB-07: far
+  tiles with their own score floor, or far tiles with a retrained B.
+
 ## 2026-12-10 — Ball geometry, optics and physics: what is measured, what is superseded, what next
 
 See `BALL_GEOMETRY_PHYSICS.md` (facts with sources, assumptions, superseded items, order of
