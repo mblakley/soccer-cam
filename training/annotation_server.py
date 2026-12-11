@@ -1842,7 +1842,7 @@ async def submit_far_label(set_id: str, result: dict):
             d_px = float(result["d_px"])
         except (KeyError, TypeError, ValueError):
             d_px = 0.0
-        if d_px > 0:
+        if 0 < d_px < 5000:  # also rejects nan/inf
             row["d_px"] = round(d_px, 1)
             row["size_source"] = "human"
     elif result.get("size_source") == "none":

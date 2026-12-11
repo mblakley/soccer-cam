@@ -370,6 +370,7 @@ function toNatural(clientX, clientY){
 // wheel zoom toward cursor
 view.addEventListener("wheel",(e)=>{
   e.preventDefault();
+  if (sizing) return;   // zoom would move the anchor under the cursor mid-drag
   const r = view.getBoundingClientRect();
   const cx = e.clientX - r.left, cy = e.clientY - r.top;        // cursor in view px
   const ix = (cx - tx)/z, iy = (cy - ty)/z;                      // image natural px under cursor
@@ -389,17 +390,18 @@ function endSizing(){ sizing=null; sizeLbl.style.display="none"; if (frames.leng
 // Ball / obscured click: press on the ball centre and drag outward to give its size (circle radius =
 // drag distance in source px, so zoom is accounted for). Under SIZE_MIN screen px it is a plain click
 // ("no human size"). Pan with Shift+drag or the right/middle button; in distractor mode a drag still pans.
-const SIZE_MIN=3;
-let sizing=null;  // {cx,cy (natural px at the press), r (natural px, 0 until a real drag)}
+const SIZE_MIN=4;
+let sizing=null;  // {cx,cy (natural px at the press), r (natural px, 0 until a real drag), fidx, action}
 const sizeLbl=document.createElement("div");
 sizeLbl.style.cssText="position:fixed;display:none;z-index:9;pointer-events:none;background:rgba(0,0,0,.75);color:#fff;padding:2px 8px;border-radius:10px;font-size:13px";
 document.body.appendChild(sizeLbl);
 view.addEventListener("contextmenu",(e)=>e.preventDefault());
 view.addEventListener("pointerdown",(e)=>{
+  if (dragging) return;   // a second button during a drag changes nothing
   dragging=true; moved=0; sx=e.clientX; sy=e.clientY; stx=tx; sty=ty; sizing=null;
   if (e.button===0 && !e.shiftKey && pending!=="distractor" && img.naturalWidth){
     const [nx,ny]=toNatural(e.clientX,e.clientY);
-    if (nx>=0&&ny>=0&&nx<=img.naturalWidth&&ny<=img.naturalHeight) sizing={cx:nx,cy:ny,r:0};
+    if (nx>=0&&ny>=0&&nx<=img.naturalWidth&&ny<=img.naturalHeight) sizing={cx:nx,cy:ny,r:0,fidx:frame().frame_idx,action:pending};
   }
   view.setPointerCapture(e.pointerId);
 });
@@ -425,6 +427,7 @@ view.addEventListener("pointerup",(e)=>{
   dragging=false;
   if (sizing){
     const sz=sizing; endSizing();
+    if (frame().frame_idx!==sz.fidx || pending!==sz.action) return;  // the frame or mode changed mid-drag: drop it
     const f=frame(); const gx=f.crop_x0+sz.cx, gy=f.crop_y0+sz.cy;
     const size = sz.r>0 ? {d_px:Math.round(2*sz.r*10)/10, size_source:"human"} : {size_source:"none"};
     post(pending, gx, gy, size); setPending("ball");
@@ -503,6 +506,7 @@ document.getElementById("bFwd").onclick=()=>step(1);
 document.getElementById("bZero").onclick=stepZero;
 addEventListener("keydown",(e)=>{
   if(!SET || !frames.length || cur<0) return;   // set index / still loading: no item to act on
+  if(sizing) return;                            // mid-drag: keys wait for the release
   if(e.key==="c"||e.key==="C") document.getElementById("bConfirm").click();
   else if(e.key==="b"||e.key==="B") document.getElementById("bObsc").click();
   else if(e.key==="d"||e.key==="D") document.getElementById("bDist").click();
