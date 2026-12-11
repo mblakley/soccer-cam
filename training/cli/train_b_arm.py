@@ -238,8 +238,11 @@ def export_onnx(ema: Path, out: Path, recipe: dict, dataset: Path) -> dict:
     import torch  # noqa: PLC0415
 
     res = recipe["model_config"]["resolution"]
-    model = rfdetr.RFDETRSmall(resolution=res, device="cpu", pretrain_weights=str(ema))
-    check_model_config(model, recipe)
+    model = rfdetr.RFDETRSmall(
+        resolution=res, device="cpu", pretrain_weights=str(ema), num_classes=1
+    )
+    # model_name is a label training sets; a model built from weights leaves it unset
+    check_model_config(model, recipe, MODEL_FREE + ("model_name",))
     # rfdetr loads weights non-strictly: the model must hold exactly the EMA's tensors
     want = torch.load(ema, map_location="cpu", weights_only=False)["model"]
     have = model.model.model.state_dict()
