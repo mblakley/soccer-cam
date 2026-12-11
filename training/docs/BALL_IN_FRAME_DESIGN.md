@@ -428,8 +428,9 @@ panoramic camera. The parts are standard and the combination is this project's o
 
 > **Superseded or refined 2026-12-10; see `BALL_GEOMETRY_PHYSICS.md`.**
 > - **Field size.** Length and width are per-game unknowns with priors (G7, G12), as the
->   field-size bullet below says since PR #325. The code still sets the scale with a declared
->   60 m width.
+>   field-size bullet below says since PR #325. The framer and the calibration take each game's
+>   recorded size or its age group's prior (DECISIONS 2026-12-10 (h)); no game's scale is
+>   certified.
 > - **Scale.** Painted lines fix the field only up to scale. On Fairport 05.30, flights at
 >   g = 9.81 pushed the first N3 pilot past a plausible field, so the scale is not certified
 >   on any game yet (G9-G11).

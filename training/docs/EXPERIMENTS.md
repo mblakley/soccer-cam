@@ -146,22 +146,33 @@ the cause where B puts the ball in the air, or the scale the lines give?
   - 05.30 accepts 0.04-0.07, best at 0.06 (3.8 px); Western NY accepts 0.03-0.08.
   - L/W is free on every game.
   - On 05.30, a plausible field fits the lines best: width 70 m and height 4.3 m give h/W 0.061.
-- **So the flights' pull is not the lines' scale and not B's position.** Holding the shape, the
-  apparent gravity grows with the width (2.5-6 m/s² at 60 m becomes 3.8-9 m/s² at 90 m, the
-  11v11 limit). Most flights still need a wider field than any 11v11 limit. That points to the
-  flight model, which has no drag and no spin. Drag and backspin lift both make a lofted ball
-  look lighter. This is not yet tested.
+- **The time base is right.** The dense rows' frame timestamps give 20.000 fps (0.05 s per
+  frame median; single gaps of 0.0625 s) over all 11 flights, which is the rate the arcs
+  assume.
+- **The vertical mapping does not explain it.** A tangent vertical mapping, and a free vertical
+  pixels-per-radian ratio, both let the joint fit run the width to its bound again
+  (BALL_GEOMETRY_PHYSICS G11); the free ratio went to its own bound and fitted the flights
+  worse.
+- **So the flights' pull is not the lines' scale, B's position, the time base or the vertical
+  mapping.** Holding the shape, the apparent gravity grows with the width: 2.5-6 m/s² at 60 m
+  becomes 3.8-9 m/s² at 90 m, the 11v11 limit. Most flights still need a wider field than any
+  11v11 limit. That leaves the flight model, which has no drag and no spin. Drag and backspin
+  lift both make a lofted ball look lighter. This is not yet tested.
 
 **Conclusion.**
 - Detection position is ruled out as the cause.
 - A flight-fitted scale (design N3) is not usable until the flight model carries drag and lift,
-  or a measured field size shows what gravity the pure model sees. Mark has been asked for
-  05.30's field size.
+  or a measured field size shows what gravity the pure model sees.
 - Field size comes from a recorded size or the age group's prior (DECISIONS 2026-12-10, "Field
   size per game"), with a camera-height prior in every pose fit.
-- Data and scripts (handoff, not in the repository): `flights/airborne_pos.py`,
-  `flights/pos/airborne_bias.json` and the eye-check sheets, `flights/scale_profile.py`,
-  `flights/scale-profile.json`.
+
+**Provenance.** The scripts ran outside the repository; their hashes are in each block.
+- Position: `2026-12-11T01:27:07Z soccer-cam 0028ba27 airborne_pos.py:807f74ff config
+  eye_codes:005661b8 blob:f30bb9c7 labels eye-flights-h1:c1f827f2(29) eye-flights-h2:48b8d780(14)
+  inputs f0530-h1.json:a643a91a f0530-h2.json:ead52b3e posjobs.json:4d212550
+  airborne_pos.json:4c49c6b1`. Unknown: the commit of the server checkout that ran the blob fit.
+- Scale: `2026-12-11T01:27:08Z soccer-cam 0028ba27 scale_profile.py:7ea5d1a4 config
+  h_over_w:7dc7834e l_over_w:d8ff66da accept_px:a19a1584 inputs spec.json:45cd94ac`.
 
 ---
 
