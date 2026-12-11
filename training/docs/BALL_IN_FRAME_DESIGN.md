@@ -95,9 +95,9 @@ Quotes marked *relayed 2026-12-10* reached it the same way and are recorded in D
 | 16 | The rules decide who may hold the ball | "the rules of the game...ball goes out of bounds, it gets picked up and thrown in. Goalkeeper can pick the ball up, etc" | relayed 2026-12-10; DECISIONS 2026-12-10 (d) |
 | 17 | Patterns depend on where the ball is | "That means different positions on the field may follow different patterns" | relayed 2026-12-10; DECISIONS 2026-12-10 (d) |
 | 18 | The lenses distort, and how depends on placement | "Again, optics! There's a progressive distortion on the lenses, depending on how the camera is positioned relative to the field" | relayed 2026-12-10; DECISIONS 2026-12-10 (d) |
-| 19 | Each camera model has its own lens geometry | "The dahua camera lens geometry is different than reolink's" | relayed 2026-12-10; DECISIONS 2026-12-10 (f) |
-| 20 | The camera is normally 12 to 16 ft up | "normally 12 - 16ft up" (3.7 to 4.9 m) | relayed 2026-12-10; DECISIONS 2026-12-10 (f) |
-| 21 | The field is not a fixed size; some games are on football fields | "For U13 and up, the fields are full 11v11 fields (there are multiple games that were played on a football field). The field is NOT a fixed size, and varies for different venues, ages, etc"; "The Hilton vs Hilton game in June 2026 was on a football field. There were multiple Flash games on football field in 2026 too" | relayed 2026-12-10; DECISIONS 2026-12-10 (f) |
+| 19 | Each camera model has its own lens geometry | "The dahua camera lens geometry is different than reolink's" | relayed 2026-12-10; DECISIONS 2026-12-10 "Each camera model gets its own lens model" (#325) |
+| 20 | The camera is normally 12 to 16 ft up | "normally 12 - 16ft up" (3.7 to 4.9 m) | relayed 2026-12-10; DECISIONS 2026-12-10 "Each camera model gets its own lens model" (#325) |
+| 21 | The field is not a fixed size; some games are on football fields | "For U13 and up, the fields are full 11v11 fields (there are multiple games that were played on a football field). The field is NOT a fixed size, and varies for different venues, ages, etc"; "The Hilton vs Hilton game in June 2026 was on a football field. There were multiple Flash games on football field in 2026 too" | relayed 2026-12-10; DECISIONS 2026-12-10 "Each camera model gets its own lens model" (#325) |
 
 **Derived requirements.**
 
@@ -463,7 +463,7 @@ panoramic camera. The parts are standard and the combination is this project's o
   - **Calibrated from the painted lines.** Touchlines, goal lines, the halfway line and the box
     lines are straight in the world. Distortion and pose are fitted so that they come out
     straight and lie on the paint. Residuals are reported by zone, near the seam and towards
-    the panorama's ends. The first calibration (DECISIONS 2026-12-10 (f)) uses the touchlines,
+    the panorama's ends. The first calibration (DECISIONS 2026-12-10 "Each camera model gets its own lens model" (#325)) uses the touchlines,
     goal lines and halfway line; box lines are not used yet.
   - **Where the lines come from.** A painted-line extractor finds the white line pixels on a
     median of several frames (players removed) and assigns them to the field's lines from the

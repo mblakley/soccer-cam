@@ -70,10 +70,12 @@ Decided:
   where the slope falls below 0.2, and the inverse returns no pixel beyond the fold instead of
   a wrong one. Points behind the camera project to no pixel.
 - **Not yet certified: field length and camera height.** On 5 of 7 games the pose length sits
-  at a bound, because the lines in view do not fix it. Fitted camera heights of 1.3-3.2 m
-  (RNYFC excluded) are below Mark's 3.7-4.9 m. Run 7 predates the tightened pose limits
-  below; its RNYFC pose (28 m up, inside the field) is now outside them. Through the Fairport 05.30 pose, 11 eye-confirmed ball flights fit a ballistic arc
-  best at an apparent gravity of 2.5-6 m/s². On 8 of them 9.81 fits clearly worse, with or
+  at a bound, because the lines in view do not fix it. On the four Reolink games and NY Rush
+  the fitted camera heights are 1.3-3.2 m, below Mark's 3.7-4.9 m. Both other Dahua poses are
+  implausible: Chili 06.20 at 9.6 m (8.2 m with the shared lens) and RNYFC 05.01 at 28.4 m,
+  inside the field. Run 7 predates the tightened pose limits below, and RNYFC's pose is now
+  outside them. Through the Fairport 05.30 pose, 11 eye-confirmed ball flights fit a
+  ballistic arc best at an apparent gravity of 2.5-6 m/s². On 8 of them 9.81 fits clearly worse, with or
   without the ball-size term, so the model's metres are not yet fit for physics. Flights are
   a candidate measurement for scale and height (design N3). Until a game's pose passes that
   check, its 3-D flight classification is not used.

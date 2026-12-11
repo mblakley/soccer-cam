@@ -337,8 +337,9 @@ class CameraModel:
 # so that pixels known to lie on a painted line fall on that line's image: the residual of a pixel
 # is its angular distance from the plane through the camera centre and the world line, in pixels.
 
-# Each camera model has its own lens spec: the camera models' lens geometry differs
-# (DECISIONS 2026-12-10 (f)), so no start, limit or prior is shared between them. Starts are the
+# Each camera model has its own lens spec: the camera models' lens geometry differs (DECISIONS
+# 2026-12-10, "Each camera model gets its own lens model", #325), so no start, limit or prior is
+# shared between them. Starts are the
 # neutral stitched panorama of that model's own frame (each half spans 90 degrees over its half of
 # the width, no distortion, seam mid-frame); everything else is measured from our own video, by
 # the line fit on that model's own games. Limits: a distortion centre lies inside its own half
