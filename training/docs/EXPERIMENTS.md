@@ -8,6 +8,53 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-RAY-03: where the players run, as a lead to the far ball (declared 2026-12-11, before any run)
+
+Mark: "You may want to try relying more heavily on other signals on the far edge of the field,
+like player movement (generally one or more players runs toward the ball)."
+
+**What exists.**
+- The framer's player cues use positions only: the lonely cost from the nearest feet, and the
+  crowd centre for framing.
+- One development read measured motion: the `converge` cue, the mean cosine between each
+  moving player's 1 s motion and the direction to a point. It scored AUC 0.60 on far rows with
+  far-band person tiles. The AUC of about 0.7 on far rows came from the position cues
+  (nearest player 0.73, nearest five 0.71).
+- No convergence point has been built or tested.
+
+**Diagnostic (CPU).** Fairport 05.30 only, on the 197 windows and stored seed-0 rows of EXP-RAY-02.
+
+- **Person boxes:** those rows' boxes, with far-band tiles (`tiles05`), every 4th frame.
+- **Geometry:** the ray model (run-7 pose), with feet on the ray ground.
+- **Movers:** at the target frame, each player whose feet lie in the field or its 4 m apron is
+  matched to the nearest feet 5 updates earlier (about 1 s), within 5 m. A mover is a matched
+  player moving at least 1 m/s.
+- **Convergence point:** with at least 2 movers, the point that minimises the summed squared
+  distance to the movers' motion lines. It counts only when it lies in the field or apron and
+  at least half the movers are heading toward it. Otherwise the row has no point.
+- **Rows:**
+  - far-band rows: targets whose ray-expected diameter on the ground is under 14 px, or whose
+    ray misses the ground;
+  - lost rows: the 57 targets that none of the three detectors' unchanged tracks hold.
+- **Measures, per set:**
+  - coverage: rows with a point;
+  - hit: a point within 10 m of the true ball's ray ground point;
+  - false lead: a point more than 10 m away;
+  - better: the point is nearer the truth on the ground than each of the top-scoring candidate
+    and the unchanged track's ball (control and B rows);
+  - lead-only: rows with no candidate within the scorer's radius whose point is a hit.
+  - Rows whose truth has no ray ground point count in coverage but not in hit or false lead.
+
+**Rule (fixed before reading).** The lead goes on to the replay arms only if all three hold:
+1. far-band coverage ≥ 50 %;
+2. far-band false leads ≤ 50 % of covered rows;
+3. on the lost rows with a point, it is nearer the truth than the control track's ball on at
+   least half.
+
+The arms would be (a) a prior on far-band candidates and (b) a fallback target where no
+candidate exists. They run under EXP-RAY-02's pass rule, and restarts and the keeper's area
+count as part of the test. Otherwise it stops here.
+
 ## EXP-RAY-02: a ray-geometry tracker state slice, replayed on EXP-HYB-07's seed-0 rows (declared 2026-12-11, before any run)
 
 **Hypothesis.** The tracker loses balls above the far edge and in the air because it reads every
