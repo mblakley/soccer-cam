@@ -64,6 +64,13 @@ class TrackConfig:
         3.0  # confidence decay scale; links already cap gaps at max_link_s
     )
     pad_s: float = 10.0  # track context outside the clip
+    # After the track loses the ball (a gap no link bridges), carry the ball on at its last
+    # image velocity for up to coast_s (0 = off): the slope of the tracked positions over the
+    # last coast_fit_s, from at least coast_min_rows tracked frames.
+    coast_s: float = 0.0
+    coast_fit_s: float = 1.0
+    coast_min_rows: int = 3
+    coast_conf: float = 0.3
 
 
 @dataclass(frozen=True)
@@ -274,6 +281,52 @@ def ball_series(
                     - min(times[k] - times[a], times[b] - times[k]) / cfg.interp_max_s,
                 )
     return xy, conf
+
+
+def coast_series(times, xy, conf, width, height, cfg: TrackConfig = TrackConfig()):
+    """Carry the ball on at its last velocity into each lost run (``ball_series`` NaN).
+
+    The velocity is the least-squares slope, in source px per second, of the tracked
+    positions (confidence 1) in the ``coast_fit_s`` before the run; fewer than
+    ``coast_min_rows`` of them, no coast. Coasted positions last at most ``coast_s`` after
+    the last tracked frame, stay inside the image, and get ``coast_conf``. Returns new
+    arrays and a mask of the coasted frames."""
+    xy, conf = xy.copy(), conf.copy()
+    n = len(times)
+    coasted = np.zeros(n, dtype=bool)
+    if cfg.coast_s <= 0:
+        return xy, conf, coasted
+    lost = ~np.all(np.isfinite(xy), axis=1)
+    k = 1
+    while k < n:
+        if not (lost[k] and not lost[k - 1]):
+            k += 1
+            continue
+        start = k
+        while k < n and lost[k]:
+            k += 1
+        t0 = times[start - 1]
+        fit = [
+            j
+            for j in range(start - 1, -1, -1)
+            if t0 - times[j] <= cfg.coast_fit_s and conf[j] >= 1.0
+        ]
+        if len(fit) < cfg.coast_min_rows:
+            continue
+        t = times[fit]
+        v = [np.polyfit(t - t0, xy[fit, d], 1)[0] for d in (0, 1)]
+        last = xy[start - 1]
+        for j in range(start, k):
+            dt = times[j] - t0
+            if dt > cfg.coast_s:
+                break
+            xy[j] = [
+                np.clip(last[0] + v[0] * dt, 0.0, width - 1.0),
+                np.clip(last[1] + v[1] * dt, 0.0, height - 1.0),
+            ]
+            conf[j] = cfg.coast_conf
+            coasted[j] = True
+    return xy, conf, coasted
 
 
 def players_center(boxes, width, height) -> np.ndarray:
@@ -660,6 +713,10 @@ def plan_clip(
     feet = feet_world([obs["player_boxes"][k] for k in span], width, height, geometry)
     choice, is_link = track_ball(times[span], rows, geometry, feet, track_cfg)
     ball_xy, conf = ball_series(times[span], rows, choice, is_link, geometry, track_cfg)
+    ball_xy, conf, coasted = coast_series(
+        times[span], ball_xy, conf, width, height, track_cfg
+    )
+    coasted_clip = int(coasted[in_clip].sum())
     sel = span[in_clip]
     f_upd, t_upd = frames[sel], times[sel]
     rows = [r for r, c in zip(rows, in_clip, strict=True) if c]
@@ -835,7 +892,8 @@ def plan_clip(
         "tracked_near_rows": int(
             sum(sources[k][choice[k]] == 1 for k in range(len(sel)) if choice[k] >= 0)
         ),
-        "bridged_frames": int(((conf > 0) & (conf < 1)).sum()),
+        "bridged_frames": int(((conf > 0) & (conf < 1)).sum()) - coasted_clip,
+        "coasted_frames": coasted_clip,
         "lost_frames": int((~have).sum()),
         "restarts": int(((choice >= 0) & ~is_link).sum()),
         "fps": fps,

@@ -8,6 +8,40 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-COAST-01: carry a lost ball on its last velocity (declared 2026-12-11, before any run)
+
+Mark: "did we know the direction when we lost it, and let the framer follow that trajectory and
+velocity?" Today `clip_framer` links rows at most 2 s apart and bridges such a gap on a straight
+line in field coordinates. Past that the ball is lost. The lens then goes to 60° and the camera is
+only weakly drawn toward the players' median feet, with nothing taken from how the ball was moving.
+
+- **Arms.** `current`: `clip_framer` as on main (defaults). `coast`: the same, plus
+  `coast_series`. Where a lost run starts, the ball is carried on at its last velocity for up to
+  2 s and then left lost as today. The velocity is the least-squares slope of the tracked
+  positions in the last 1 s, from at least 3 of them, otherwise no coast. Coasted positions get
+  confidence 0.3, as a bridge's ends do, so the lens widens as it does across a bridge. The
+  velocity is in source pixels, not ray metres. The ray pose covers only 05.30, and DECISIONS
+  2026-12-11 (b) holds ray state work in the tracker until the speed constants are tested.
+  One setting, no sweep.
+- **Data.** Dev games only, CPU only, the stored rows. B arm (B's rows only), over the whole of
+  Fairport 05.30 H1 (5900-47240) and H2 (47240-82760), and 05.28 H1 (0-53640) and H2
+  (59640-113620).
+- **Truth.** `dense_losses.py` as in EXP-HYB-03: human-set rows where they exist, otherwise one
+  corroborated B row per detected frame. A human "not visible" or "out of play" removes that
+  frame's B row. Each position stands for up to 1 s each side. Both arms are scored on the same
+  positions.
+
+**Pass rule (fixed before scoring).** Coast passes if, summed over the four halves, its lost
+seconds are at least 10 % below current's and lower on at least 3 of the 4 halves, and the human-set
+positions in frame do not fall in total. A pass does not ship anything: the coast then goes into
+the clip ladder's next render, judged by eye.
+
+**Reported only.** Longest loss and loss count per half. The hybrid arm (B plus near-band rows) on
+the three dense clips that have near rows: clip 1 (05.30, 8616-12156), fresh1 (05.28, 16708-20248)
+and step 2 (05.28, 82400-94320). Mark's question at each track loss in the B arm that has a
+velocity and at least one truth position in the 2 s after its last tracked frame: is the coasted
+point nearer that truth than the last tracked point, and the median distance of each.
+
 ## EXP-RAY-05: the runners' cue, per far-band candidate (declared 2026-12-11, before any run)
 
 EXP-RAY-03's one meeting point of every mover's line is not a lead (57 of 59 judged points

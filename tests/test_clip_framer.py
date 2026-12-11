@@ -14,6 +14,7 @@ from training.cli.clip_framer import (  # noqa: E402
     TrackConfig,
     _l1_problem,
     ball_series,
+    coast_series,
     l1_path,
     l1_path_chunked,
     route,
@@ -243,3 +244,28 @@ def test_config_overrides_set_fields_and_refuse_unknown_names():
         except ValueError:
             continue
         raise AssertionError(f"accepted {bad}")
+
+
+def test_a_lost_ball_coasts_on_its_last_velocity_for_coast_s_then_stays_lost():
+    times = np.arange(20) * 0.2
+    xy = np.full((20, 2), np.nan)
+    xy[:6] = np.c_[100 + 50 * times[:6], np.full(6, 500.0)]  # 50 px/s to the right
+    conf = np.where(np.isfinite(xy[:, 0]), 1.0, 0.0)
+    cfg = TrackConfig(coast_s=1.0)
+    out, c, mask = coast_series(times, xy, conf, 4000, 1000, cfg)
+    assert mask.tolist() == [False] * 6 + [True] * 5 + [False] * 9
+    assert np.allclose(out[10], [100 + 50 * times[10], 500.0])
+    assert np.all(c[mask] == cfg.coast_conf) and np.isnan(out[11, 0])
+    # off by default: nothing changes
+    same, c0, m0 = coast_series(times, xy, conf, 4000, 1000, TrackConfig())
+    assert not m0.any() and np.array_equal(np.isnan(same), np.isnan(xy))
+
+
+def test_no_coast_without_enough_tracked_rows_before_the_loss():
+    times = np.arange(10) * 0.2
+    xy = np.full((10, 2), np.nan)
+    xy[3] = [100.0, 100.0]
+    xy[4] = [110.0, 100.0]  # two tracked rows: fewer than coast_min_rows
+    conf = np.where(np.isfinite(xy[:, 0]), 1.0, 0.0)
+    _, _, mask = coast_series(times, xy, conf, 4000, 1000, TrackConfig(coast_s=2.0))
+    assert not mask.any()
