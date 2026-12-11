@@ -1,6 +1,33 @@
 # Current Status
 
-*Last updated: 2026-12-10 — field size per game (recorded size or age-group prior) and a camera-height prior in the framer and calibration; B's airborne positions are unbiased.*
+*Last updated: 2026-12-11 — EXP-HYB-07 seed 0: B retrained on measured ball boxes shows no difference from B's synthesized boxes in track hit (116 vs 117 of 163).*
+
+## 2026-12-11 — EXP-HYB-07 seed 0: no difference shown
+
+- B was retrained twice with B's own recipe, on two tile sets that differ only in box size. On the
+  163 scored Fairport 05.30 rows, track hit is 117 for `control` (synthesized boxes) and 116 for
+  `resized` (measured boxes).
+- The declared rule needs `resized` to be at least 9 rows ahead, so no difference is shown. Far
+  is 86 against 85 and the flights are 10 against 9. Full table in EXPERIMENTS EXP-HYB-07.
+- Seed-1 reruns of both arms are running to estimate the seed spread. That spread is reported
+  only; it does not change the rule.
+
+## 2026-12-10 — Ball box sizes: measured against the image; B retrain arms queued
+
+Branch `exp/b-measured-ball-boxes`. See EXPERIMENTS EXP-HYB-07 and DECISIONS 2026-12-10 "Detector B trained on tiles of frozen, validation and benchmark games" and "Ball box sizes are synthesized, they are wrong, and they will be measured from the image".
+
+- Ball boxes for training are synthesized around ball centres; no existing label carries a size
+  set by a person. Measured from the image around 2,213 of B's training labels (1,023 measured), the
+  synthesized size is often wrong:
+  - measured / synthesized has quartiles 0.79 / 1.07 / 1.66;
+  - the median is 1.27 inside the field outline and 0.84 above its far edge.
+  The earlier answer that box size does not matter is retracted.
+- B (dd4b2c01) trained on tiles of Hilton 06.08 (frozen), Pittsford 06.01 (validation), and
+  Fairport 05.30 and 05.28. Three of the ball-in-frame benchmark's four deciding games are among
+  them. The past readings concerned are listed in DECISIONS 2026-12-10 "Detector B trained on tiles of frozen, validation and benchmark games"; none is re-scored.
+- Next: the `control` and `resized` arms (B's recipe, 19 epochs, seed 0, without those four
+  games) on FORTNITE-OP. They are then scored on Fairport 05.30's development rows and the 7
+  confirmed flights, with B as a reference.
 
 ## 2026-12-10 — Field size per game; a camera-height prior; the flights' scale is not B's position
 
