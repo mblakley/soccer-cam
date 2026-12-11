@@ -112,6 +112,59 @@ with their own score floor, or the far tiles run with a retrained B.
 
 ---
 
+## Scale and airborne position on Fairport 05.30 (2026-12-10)
+
+**Question.** Eleven ball flights on Fairport 05.30, each confirmed by eye, fit a ballistic arc
+best at an apparent gravity of 2.5-6 m/s² under the line-fitted pose (DECISIONS 2026-12-10, "Each
+camera model gets its own lens model", #325). Fitted together with the pose and g = 9.81, they
+push the field width to whatever limit is allowed (80 m, then 100 m; camera 4.2-5.2 m up). Is
+the cause where B puts the ball in the air, or the scale the lines give?
+
+**Method.**
+- **Position:** B's row centre against the ball's centre in the full-resolution frame, on all 62
+  rows of the 11 flights (launch row included). The ball's centre is the weighted centroid of a
+  background-subtracted blob (median of the same crop 8 and 16 frames before and after) nearest
+  B's centre. Each pair was then checked by eye on 4x crops. Of the 62, 7 were dropped (ball not
+  visible or ambiguous). On 6 more, B sits on the ball but the blob locked onto a player, so
+  their offset is taken as 0. The offset (B minus ball) is split along the arc's image velocity
+  and towards the launch row.
+- **Scale:** line residuals are angles, so the lines fix the pose only up to one global scale:
+  they constrain the camera height per field width (h/W) and length per width (L/W), never W
+  itself. For each of the seven calibration games, h/W was fixed on a grid 0.03-0.10 (L free)
+  and L/W on 1.2-2.3 (h free). Rotation and camera x, y were refitted, then the held-out line
+  median was read. A shape is accepted at a held-out median of 5 px or less.
+
+**Result.**
+- **B is not biased in the air.** On the 44 airborne rows (55 with launch rows), the median
+  offset is 2.4 px and the median component along the velocity is 0.0 px, or 0.00 frames of
+  travel at a median 17 px per frame. 11 rows are more than 5 px off (median 13.6 px). Of those,
+  6 lag towards the launch and 3 lead, with no consistent sign, and none reaches half a frame of
+  travel. These are rows on another object or on a partly hidden ball, not a pull along a blur
+  trail; the ball shows no visible blur at this frame rate.
+- **The lines do not fix the shape.**
+  - On five of seven games, every h/W from 0.03 to 0.10 fits the held-out lines within 5 px.
+  - 05.30 accepts 0.04-0.07, best at 0.06 (3.8 px); Western NY accepts 0.03-0.08.
+  - L/W is free on every game.
+  - On 05.30, a plausible field fits the lines best: width 70 m and height 4.3 m give h/W 0.061.
+- **So the flights' pull is not the lines' scale and not B's position.** Holding the shape, the
+  apparent gravity grows with the width (2.5-6 m/s² at 60 m becomes 3.8-9 m/s² at 90 m, the
+  11v11 limit). Most flights still need a wider field than any 11v11 limit. That points to the
+  flight model, which has no drag and no spin. Drag and backspin lift both make a lofted ball
+  look lighter. This is not yet tested.
+
+**Conclusion.**
+- Detection position is ruled out as the cause.
+- A flight-fitted scale (design N3) is not usable until the flight model carries drag and lift,
+  or a measured field size shows what gravity the pure model sees. Mark has been asked for
+  05.30's field size.
+- Field size comes from a recorded size or the age group's prior (DECISIONS 2026-12-10, "Field
+  size per game"), with a camera-height prior in every pose fit.
+- Data and scripts (handoff, not in the repository): `flights/airborne_pos.py`,
+  `flights/pos/airborne_bias.json` and the eye-check sheets, `flights/scale_profile.py`,
+  `flights/scale-profile.json`.
+
+---
+
 ## EXP-HYB-05: a crop verifier that re-scores detector-B candidates (declared 2026-12-10)
 
 **Question.** In clip-ladder step 1 (Fairport 05.30, global 8616-12156, development data) both

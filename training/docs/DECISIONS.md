@@ -6,6 +6,36 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-10: Field size per game, from a recorded size or the age group's prior; a camera-height prior in every pose fit
+
+Mark: "The field is NOT a fixed size, and varies for different venues, ages, etc", "For U13 and
+up, the fields are full 11v11 fields", and the camera is "normally 12 - 16ft up". This builds the
+part of the design's constraints 20 and 21 that needs no new measurement.
+
+- **Field size** (`video_grouper/inference/field_size.py`): a size recorded with the game
+  (`field_size_m: {"length", "width", "source"}` in `game.json` or the registry entry) wins.
+  Otherwise the team's birth year and the game's date give the U-age (seasonal year August to
+  July), the U-age gives the format, and the format gives a prior: 11v11 from U13 (Laws of the
+  Game range 90-120 × 45-90 m, nominal 95 × 60 m), 9v9 at U11-U12 (US Youth Soccer 70-80 × 45-55
+  yd, nominal 68.6 × 45.7 m), 7v7 at U9-U10 (55-65 × 35-45 yd, nominal 54.9 × 36.6 m). A prior
+  says so in its source (`prior:11v11 (U14)`). With neither a size nor an age, it refuses.
+- **Team ages** (`training/world_model/geometry.py`, `game_field_size`): Flash 2013, Heat 2012
+  (GAMES.md). So every 2026 game is 11v11 at the nominal 95 × 60 m, as before; the 2024 games
+  (U11-U12) are now 9v9 at 68.6 × 45.7 m.
+- **Users:** the framer (`clip_framer.plan_clip`, so its speed limits in m/s are in the game's
+  metres; the size and its source are in `diagnostics.json`) and the camera calibration (the
+  pose's declared width, the flat-homography baseline and the overlays). The product's ball
+  selection still uses the 95 × 60 m default of `build_field_geometry`.
+- **Camera height prior** (`camera_model.HEIGHT_PRIOR_M`, 3.7-4.9 m): zero inside the box, then 30
+  px per metre outside it, weighted by the square root of the line point count, in `fit_pose`
+  and `fit_lens_and_poses` when `height_prior_m` is given. The calibration CLI passes it.
+- **Why a prior and not a fit:** painted lines fix the pose only up to scale (EXPERIMENTS 2026-12-10,
+  "Scale and airborne position on Fairport 05.30"), and on five of seven games they also leave
+  the height per field width free. The flight-fitted scale (design N3) wants a field wider than
+  any 11v11 limit on 05.30, so it is not used.
+- **Not changed:** a measured size for any game (none is recorded yet; Mark has been asked for
+  05.30's field), and the product's ball selection.
+
 
 ## 2026-12-10 (g): Flat-homography metres, the fixed field and synthesized ball sizes are superseded; geometry is certified per game before anything metric ships
 

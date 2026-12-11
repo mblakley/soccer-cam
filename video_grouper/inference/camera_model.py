@@ -477,8 +477,25 @@ def camera_model_for(video_format, width, height) -> LensSpec:
 # A camera stands behind the near touchline or at most a few metres inside it (Y <= 0.04 width),
 # at most a quarter of the width up (15 m on a 60 m field), between half a width before the left
 # goal line and three widths along; the field is longer than wide but no more than 2.3 times.
-# Line residuals are angles, so the world's scale is fixed by the declared width (default 60 m).
+# Line residuals are angles, so the world's scale is fixed by the declared width (the game's
+# field size: training.world_model.geometry.game_field_size).
 _LENGTH_PER_WIDTH = (1.2, 2.3)
+
+# Camera height prior. Mark, 2026-12-10: the camera is "normally 12 - 16ft up" (3.7-4.9 m). Soft:
+# zero inside the box, then HEIGHT_PRIOR_PX_PER_M pixels per metre outside it, weighted by the
+# square root of the line point count so it counts like a shift of the whole line set; an odd
+# setup can still leave the box when its lines say so.
+HEIGHT_PRIOR_M = (3.7, 4.9)
+HEIGHT_PRIOR_PX_PER_M = 30.0
+
+
+def _height_penalty(pose, height_prior_m, n_points):
+    if height_prior_m is None:
+        return np.zeros(0)
+    lo, hi = height_prior_m
+    z = float(pose.centre[2])
+    out_m = max(0.0, lo - z, z - hi)
+    return np.array([HEIGHT_PRIOR_PX_PER_M * out_m * np.sqrt(max(n_points, 1))])
 
 
 def _pose_bounds(width_m, fit_length=True):
@@ -514,18 +531,33 @@ def _pose_starts(length_m, width_m):
 
 
 def fit_pose(
-    lens, size, lines_px, length_m=95.0, width_m=60.0, fit_length=True, loss="soft_l1"
+    lens,
+    size,
+    lines_px,
+    length_m=95.0,
+    width_m=60.0,
+    fit_length=True,
+    loss="soft_l1",
+    height_prior_m=None,
 ):
-    """Best pose for one game under a fixed lens. Returns ``(pose, residuals_px)``."""
+    """Best pose for one game under a fixed lens. Returns ``(pose, residuals_px)``.
+
+    ``height_prior_m``: ``(lo, hi)`` soft box on the camera height (e.g. :data:`HEIGHT_PRIOR_M`),
+    meaningful only when ``width_m`` is the game's field width; ``None`` leaves height free."""
     from scipy.optimize import least_squares  # noqa: PLC0415
 
     best = None
+    n_pts = sum(len(v) for v in lines_px.values())
     for start in _pose_starts(length_m, width_m):
         x0 = start.to_vector()
 
         def f(x):
             v = x if fit_length else np.r_[x, length_m]
-            return _residuals(lens, Pose.from_vector(v, width_m), size, lines_px)
+            pose = Pose.from_vector(v, width_m)
+            return np.r_[
+                _residuals(lens, pose, size, lines_px),
+                _height_penalty(pose, height_prior_m, n_pts),
+            ]
 
         lo, hi = _pose_bounds(width_m, fit_length)
         xs = _clip_into(x0 if fit_length else x0[:6], lo, hi)
@@ -555,7 +587,9 @@ def _monotonic_penalty(lens, size, floor=0.2, n=24):
     return np.concatenate(out)
 
 
-def fit_lens_and_poses(games, spec: LensSpec, fit_length=True, loss="soft_l1"):
+def fit_lens_and_poses(
+    games, spec: LensSpec, fit_length=True, loss="soft_l1", height_prior_m=None
+):
     """Shared lens of ONE camera model and one pose per game.
 
     ``games``: list of ``{"video_format", "size": (w, h), "lines": {name: (N, 2) px}, "pose": Pose}``, all from
@@ -596,6 +630,8 @@ def fit_lens_and_poses(games, spec: LensSpec, fit_length=True, loss="soft_l1"):
         parts = [(x[:N_LENS] - l0) / sigma, _monotonic_penalty(lens, spec.size)]
         for g, p in zip(games, poses, strict=True):
             parts.append(_residuals(lens, p, g["size"], g["lines"]))
+            n_pts = sum(len(v) for v in g["lines"].values())
+            parts.append(_height_penalty(p, height_prior_m, n_pts))
         return np.concatenate(parts)
 
     lo_parts = [np.asarray(spec.lo, dtype=np.float64)]

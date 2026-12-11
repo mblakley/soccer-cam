@@ -34,6 +34,7 @@ import numpy as np
 import scipy.sparse as sp
 from scipy.optimize import linprog
 
+from training.world_model.geometry import game_field_size
 from video_grouper.inference.camera_planner import save_camera_path
 from video_grouper.inference.cylindrical_view import (
     pixel_to_yaw_pitch,
@@ -599,19 +600,29 @@ def plan_clip(
     hybrid=True,
     track_cfg=TrackConfig(),
     path_cfg=PathConfig(),
+    field_size=None,
 ):
     """Plan a camera path for global frames ``[g_start, g_end)``.
 
     ``obs``: observation window (``frames``, ``times``, ``balls``, ``player_boxes``,
     ``field``, ``width``, ``height``), the stored B and person rows of a whole half.
-    ``near``: ``{frame: [[x_px, y_px, score], ...]}`` near-band rows (hybrid only)."""
+    ``near``: ``{frame: [[x_px, y_px, score], ...]}`` near-band rows (hybrid only).
+    ``field_size``: the game's :class:`~video_grouper.inference.field_size.FieldSize`; by default
+    resolved from ``obs["game"]`` (:func:`training.world_model.geometry.game_field_size`). All
+    metres, and so the speed limits in metres per second, are in this size's units."""
     started = time.monotonic()
     width, height = obs["width"], obs["height"]
     polygon = np.asarray(obs["field"], dtype=np.float32).reshape(-1, 2) * [
         width,
         height,
     ]
-    geometry = build_field_geometry(polygon.astype(np.float32))
+    if field_size is None:
+        field_size = game_field_size(obs.get("game", ""))
+    geometry = build_field_geometry(
+        polygon.astype(np.float32),
+        field_length_m=field_size.length_m,
+        field_width_m=field_size.width_m,
+    )
     if not geometry.valid:
         raise ValueError("Invalid field geometry")
     frames = np.asarray(obs["frames"])
@@ -806,6 +817,11 @@ def plan_clip(
         commands.append([float(x), float(y), float(lens_path[i])])
     diag = {
         "hybrid": hybrid,
+        "field_size_m": {
+            "length": field_size.length_m,
+            "width": field_size.width_m,
+            "source": field_size.source,
+        },
         "detected_frames": int(len(sel)),
         "fixed_rows_removed_whole_half": removed,
         "fixed_near_rows_removed_span": near_removed,

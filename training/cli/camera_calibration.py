@@ -18,7 +18,10 @@ For each game: a median of several frames (players removed) and the human-set ou
 usage: python -m training.cli.camera_calibration <spec.json> <out_dir>
 spec: {"games": [{"game", "video_format" (registry), "image", "polygon" (10 x 2 px)}]}
 Each camera model (from ``video_format`` and the frame size) gets its own lens; nothing is
-shared between models.
+shared between models. A game entry may carry ``field_size_m`` ({"length", "width", "source"});
+without it the field size is the prior of the team's age group on the game's date
+(``training.world_model.geometry.game_field_size``). Every pose fit holds the camera height to
+the soft 3.7-4.9 m prior (``HEIGHT_PRIOR_M``).
 """
 
 import json
@@ -30,7 +33,9 @@ import numpy as np
 
 from training.cli import provenance
 from training.cli.provenance import png_footer
+from training.world_model.geometry import game_field_size
 from video_grouper.inference.camera_model import (
+    HEIGHT_PRIOR_M,
     CameraModel,
     camera_model_for,
     field_lines,
@@ -249,9 +254,13 @@ def split_runs(cam, lines):
     return fit, held
 
 
-def homography_residuals(polygon, lines):
+def homography_residuals(polygon, lines, field):
     """The framer's flat homography: pixel -> ground -> nearest point on the line -> pixel."""
-    geo = build_field_geometry(np.asarray(polygon, np.float32))
+    geo = build_field_geometry(
+        np.asarray(polygon, np.float32),
+        field_length_m=field.length_m,
+        field_width_m=field.width_m,
+    )
     L, W = geo.field_length_m, geo.field_width_m
     ref = field_lines(L, W)
     out = {}
@@ -320,7 +329,11 @@ def calibrate_game(g):
     size = (w, h)
     spec = camera_model_for(g["video_format"], w, h)
     lens0 = spec.seed
-    pose, _ = fit_pose(lens0, size, outline_lines(g["polygon"]))
+    field = game_field_size(g["game"], g)
+    sized = {"width_m": field.width_m, "height_prior_m": HEIGHT_PRIOR_M}
+    pose, _ = fit_pose(
+        lens0, size, outline_lines(g["polygon"]), length_m=field.length_m, **sized
+    )
     cam = CameraModel(lens0, pose, w, h)
     pts = white_pixels(img, g["polygon"])
     segs = paint_segments(img, pts)
@@ -351,13 +364,14 @@ def calibrate_game(g):
 
     for band in BANDS_PX:
         lines = with_edge(assign(cam, segs, band * scale, fixed=fixed))
-        pose, _ = fit_pose(lens0, size, lines, length_m=pose.length_m)
+        pose, _ = fit_pose(lens0, size, lines, length_m=pose.length_m, **sized)
         cam = cam.with_pose(pose)
     lines = with_edge(assign(cam, segs, BANDS_PX[-1] * scale, fixed=fixed))
     far_source = "grass edge" if lines["far"] is edge else "paint"
     fit, held = split_runs(cam, lines)
-    pose_fit, _ = fit_pose(lens0, size, fit, length_m=pose.length_m)
+    pose_fit, _ = fit_pose(lens0, size, fit, length_m=pose.length_m, **sized)
     return {
+        "field": field,
         "size": size,
         "img": img,
         "spec": spec,
@@ -384,7 +398,11 @@ def overlay(path, g, cal, cam_ideal, cam_lens, block=None):
     for name, pts in cal["lines"].items():
         for x, y in pts.astype(int):
             cv2.circle(img, (x, y), 2, colours[name], -1)
-    geo = build_field_geometry(np.asarray(g["polygon"], np.float32))
+    geo = build_field_geometry(
+        np.asarray(g["polygon"], np.float32),
+        field_length_m=cal["field"].length_m,
+        field_width_m=cal["field"].width_m,
+    )
     for cam, col in ((cam_ideal, (0, 0, 255)), (cam_lens, (255, 255, 255))):
         if cam is None:
             continue
@@ -456,7 +474,9 @@ def main():
             }
             for g in games
         ]
-        lens_all, poses_all = fit_lens_and_poses(items, lspec)
+        lens_all, poses_all = fit_lens_and_poses(
+            items, lspec, height_prior_m=HEIGHT_PRIOR_M
+        )
         lenses[camera] = {
             "lens": lens_all,
             "poses": dict(zip([g["game"] for g in games], poses_all, strict=True)),
@@ -465,21 +485,30 @@ def main():
         for i, g in enumerate(games):
             c = cals[g["game"]]
             w, h = c["size"]
-            own_lens, (own_pose,) = fit_lens_and_poses([items[i]], lspec)
+            own_lens, (own_pose,) = fit_lens_and_poses(
+                [items[i]], lspec, height_prior_m=HEIGHT_PRIOR_M
+            )
             # lens from the other games of this camera model (none when it has one game),
             # pose from this game's fit runs
             lens_lo = pose_lo = cam_lo = None
             if len(games) > 1:
                 lens_lo, _ = fit_lens_and_poses(
-                    [it for j, it in enumerate(items) if j != i], lspec
+                    [it for j, it in enumerate(items) if j != i],
+                    lspec,
+                    height_prior_m=HEIGHT_PRIOR_M,
                 )
                 pose_lo, _ = fit_pose(
-                    lens_lo, c["size"], c["fit"], length_m=c["pose_ideal"].length_m
+                    lens_lo,
+                    c["size"],
+                    c["fit"],
+                    length_m=c["pose_ideal"].length_m,
+                    width_m=c["field"].width_m,
+                    height_prior_m=HEIGHT_PRIOR_M,
                 )
                 cam_lo = CameraModel(lens_lo, pose_lo, w, h)
             res = {
                 "flat homography (framer today)": homography_residuals(
-                    g["polygon"], c["held"]
+                    g["polygon"], c["held"], c["field"]
                 ),
                 "ideal panorama + fitted pose": model_residuals(
                     CameraModel(lspec.seed, c["pose_ideal"], w, h), c["held"]
@@ -499,6 +528,12 @@ def main():
                     "length_m": c["pose_ideal"].length_m,
                 },
                 "video_format": g["video_format"],
+                "field_size_m": {
+                    "length": c["field"].length_m,
+                    "width": c["field"].width_m,
+                    "source": c["field"].source,
+                },
+                "height_prior_m": list(HEIGHT_PRIOR_M),
                 "pose_shared": {
                     "rotvec": list(lenses[camera]["poses"][g["game"]].rotvec),
                     "centre_m": list(lenses[camera]["poses"][g["game"]].centre),

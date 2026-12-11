@@ -455,8 +455,10 @@ panoramic camera. The parts are standard and the combination is this project's o
     (`training/annotation_server.py:1953`). A customer-facing version is outside this design.
   - Because the outline is evidence and never a filter, an outline that is a little off costs
     accuracy, not the ball.
-  - Field size: **a per-game unknown** (constraint 21), no longer assumed 95 × 60 m (decided;
-    the code still fixes the scale by a declared 60 m width until the joint fit lands). Mark: "The
+  - Field size: **a per-game unknown** (constraint 21), no longer assumed 95 × 60 m. Built
+    (DECISIONS 2026-12-10, "Field size per game", #PR): a size recorded with the game
+    (`field_size_m`) wins, else the age group's prior; the flight-fitted scale is not built
+    (N3 has not passed). Mark: "The
     field is NOT a fixed size, and varies for different venues, ages, etc". Length and width
     are fitted per game, with priors by age group (11v11 from U13: roughly 90 to 120 m by 45 to
     90 m; smaller 9v9 and 7v7 ranges for younger teams, the team's age from the registry or
@@ -465,7 +467,8 @@ panoramic camera. The parts are standard and the combination is this project's o
     metres) together with the camera-height prior below. Every place that still assumes
     95 × 60 m (the framer's homography, attribution, speed caps) moves to the per-game size.
   - Camera height: Mark: "normally 12 - 16ft up" (constraint 20). A soft prior of 3.7 to
-    4.9 m with a wide tail for odd setups, never a fixed value (decided, not yet built).
+    4.9 m with a wide tail for odd setups, never a fixed value (built in every pose fit:
+    DECISIONS 2026-12-10, "Field size per game", #PR).
   - Football fields (constraint 21): some games, Hilton 06.08 and several 2026 Flash games,
     are on American football fields, where the soccer lines may be painted over the yard lines.
     Each game's geometry record carries its venue type (soccer pitch or football field) with
@@ -1880,5 +1883,5 @@ calibrated. Nothing measured here was fitted to gate truth.
 | 3 | "That means different positions on the field may follow different patterns" | Constraint 17 and R10. Scoped to finding and following the ball; no event classification (a later ROADMAP project, at Mark's word). Zone-conditioned state mix, transitions and motion priors, learned from human labels with provenance; attribution by zone × phase; a planner row for open play in a penalty area; E3a measures the priors alone | 1, 4.5, 4.8, 7.2 |
 | 4 | "Again, optics! There's a progressive distortion on the lenses, depending on how the camera is positioned relative to the field", then "the dahua has 2 lenses too!" | Constraint 18. The camera model gains a distortion model per lens half (both camera models have two) with its own centre and the seam, calibrated on the painted lines; distortion shared per camera model (checked), pose per game; measured from our own video only | 1, 4.2 |
 | 5 | "The dahua camera lens geometry is different than reolink's" | Constraint 19. One lens spec per camera model; no lens start, limit or prior is shared between camera models; image-space layers are kept per camera model | 4.2, 4.5 |
-| 6 | "normally 12 - 16ft up" | Constraint 20. Camera height becomes a soft prior of 3.7 to 4.9 m in the pose fit (decided, not yet built) | 4.2 |
+| 6 | "normally 12 - 16ft up" | Constraint 20. Camera height becomes a soft prior of 3.7 to 4.9 m in the pose fit (built: DECISIONS 2026-12-10, "Field size per game") | 4.2 |
 | 7 | "For U13 and up, the fields are full 11v11 fields (there are multiple games that were played on a football field). The field is NOT a fixed size, and varies for different venues, ages, etc", then "The Hilton vs Hilton game in June 2026 was on a football field. There were multiple Flash games on football field in 2026 too" | Constraint 21. Field length and width are per-game unknowns with priors by age; the 95 × 60 m assumption is retired; each game's geometry records its venue type, and football yard lines are kept out of the soccer-line fit | 4.2, N3 |
