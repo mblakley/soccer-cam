@@ -98,7 +98,7 @@ through the flat homography (G1), so its boundaries carry that error.
 - **A4. Ball size.** The ball is a sphere of known size. We assume size 5 (22 cm) from U13 and
   size 4 (about 20.5 cm) for younger teams; these are standard ball sizes, not measured here.
   Each game's age group now sets it in the framer (DECISIONS 2026-12-10 (h)).
-  - The code assumes 0.22 m everywhere (`world_geometry.SOCCER_BALL_DIAMETER_M`).
+  - The code assumes 0.22 m everywhere but the framer (`world_geometry.SOCCER_BALL_DIAMETER_M`).
   - Apparent diameter gives range along the viewing ray. It is weighed, never used as a gate.
     We assume it is noisy below about 9 px, the band where misses run at 57% (L2).
 - **A5. Where the ball can be.** The ball lives in a dome over the field and an apron around

@@ -19,7 +19,7 @@ from dataclasses import dataclass
 # Length and width ranges (m) and the nominal size used as the prior's centre, per format.
 # 11v11: the Laws of the Game range (90-120 x 45-90 m); nominal 95 x 60 m, the youth size the
 # framer assumed for every game before per-game sizes. 7v7: U.S. Soccer's small-sided standard
-# (55-65 x 35-45 yd). 9v9: 70-80 x 45-55 yd, the range state associations publish. Nominal at
+# (55-65 x 35-45 yd). 9v9: U.S. Soccer's small-sided standard (70-80 x 45-55 yd). Nominal at
 # the middle of each small-sided range. Ball: size 5 (0.22 m) from U13, size 4 (about 0.205 m,
 # 63.5-66 cm round) below.
 BALL_SIZE_5_M = 0.22
@@ -93,20 +93,20 @@ def field_size(
 ) -> FieldSize:
     """The game's field size: measured if recorded, else the age group's prior. Raises when
     neither is available, so no caller falls back to a size silently."""
-    spec: Format | None = None
-    fmt = age = None
+    age = None
     if birth_year is not None and date is not None:
         age = u_age(birth_year, date)
-        fmt = format_for_u_age(age)
-        spec = FORMATS[fmt]
-    ball_m = spec.ball_m if spec else BALL_SIZE_5_M
-    size = measured_size(record, ball_m)
-    if size is not None:
-        return size
-    if spec is None:
+    # a recorded size wins; the age, when known, still sets the ball (size 5 from U13)
+    ball_m = BALL_SIZE_5_M if age is None or age >= 13 else FORMATS["9v9"].ball_m
+    recorded = measured_size(record, ball_m)
+    if recorded is not None:
+        return recorded
+    if age is None:
         raise ValueError(
             "no measured field size and no birth year and date for a prior"
         )
+    fmt = format_for_u_age(age)
+    spec = FORMATS[fmt]
     return FieldSize(
         spec.nominal[0],
         spec.nominal[1],

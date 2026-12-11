@@ -466,7 +466,8 @@ panoramic camera. The parts are standard and the combination is this project's o
     team data). Painted lines fix the field's shape only up to scale, and its length only where
     the end lines are in view. The scale comes from flights (N3: gravity is 9.81 m/s² in real
     metres) together with the camera-height prior below. Every place that still assumes
-    95 × 60 m (the framer's homography, attribution, speed caps) moves to the per-game size.
+    95 × 60 m moves to the per-game size. The framer, its speed caps and the calibration have
+    (DECISIONS 2026-12-10 (h)); attribution and the other training tools listed there have not.
   - Camera height: Mark: "normally 12 - 16ft up" (constraint 20). A soft prior of 3.7 to
     4.9 m with a wide tail for odd setups, never a fixed value (built in every pose fit:
     DECISIONS 2026-12-10, "Field size per game", #329).

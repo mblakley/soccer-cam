@@ -22,7 +22,7 @@ used.
   - Otherwise the team's birth year and the game's date give the U-age (seasonal year August
     to July). The U-age gives the format, and the format gives a prior:
     - 11v11 from U13: Laws of the Game range 90-120 × 45-90 m, nominal 95 × 60 m.
-    - 9v9 at U11-U12: 70-80 × 45-55 yd, nominal 68.6 × 45.7 m.
+    - 9v9 at U11-U12: U.S. Soccer's 70-80 × 45-55 yd, nominal 68.6 × 45.7 m.
     - 7v7 at U9-U10: U.S. Soccer's 55-65 × 35-45 yd, nominal 54.9 × 36.6 m.
   - The ball is size 5 (0.22 m) from U13 and size 4 (0.205 m) below (BALL_GEOMETRY_PHYSICS
     A4).
@@ -37,14 +37,15 @@ used.
     `--game-id`.
   - The camera calibration: the pose's declared width, the flat-homography baseline and the
     overlays. A recorded size also fixes the length; a prior leaves the length free within
-    the pose bounds.
+    the pose bounds. The shared lens fit keeps the length free unless every game has a
+    recorded size.
 - **Camera height prior** (`camera_model.HEIGHT_PRIOR_M`, 3.7-4.9 m):
   - Zero inside the box. Outside it, one residual per line point of 1 px per metre, so under
     any loss it costs like moving every line point that far.
   - Used in `fit_pose` and `fit_lens_and_poses` when `height_prior_m` is given. The
     calibration passes it.
   - Lines that fix the height overrule it: clean synthetic lines from a camera 7 m up fit at
-    6.8 m, with the length within 2 %. Lines that leave the height free take the prior.
+    6.8 m, with the length within about 2 %. Lines that leave the height free take the prior.
   - On a three-game calibration run it is light: Chili 06.20 (now 9v9, 45.7 m wide) moves from
     9.6 m to 6.0 m, Western NY 05.30 from 2.2 m to 2.6 m, and Lakefront 06.06 stays at 2.9 m.
     Held-out line medians are 2.3-3.5 px. A heavier weight pulls clean 7 m lines into the box
@@ -59,9 +60,9 @@ used.
   - No game has a recorded size yet.
   - Venue type is not used: a game on an American football field gets its age group's prior.
   - Still on the 95 × 60 m default of `build_field_geometry`:
-    - the product's ball selection;
+    - the product's ball selection and ball detector (`ball_select`, `ball_detector`);
     - the training tools `b_verifier`, `eval_detector`, `replay_fullgame`, `sweep_tracker`,
-      `plan_camera_path`, `far_upscale_rows`, `person_far_tiles`, `world_model/clip_eval`,
+      `plan_camera_path`, `far_upscale_rows`, `far_upscale_measure`, `person_far_tiles`, `world_model/clip_eval`,
       `world_model/iron_eval` and `experiments/compose_verdict`.
 
 ## 2026-12-10 (g): Flat-homography metres, the fixed field and synthesized ball sizes are superseded; geometry is certified per game before anything metric ships

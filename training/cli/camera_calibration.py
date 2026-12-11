@@ -479,7 +479,9 @@ def main():
             }
             for g in games
         ]
-        fixed_length = any(cals[g["game"]]["field"].measured for g in games)
+        # the shared lens fit takes one fit_length for all games: free unless every game
+        # has a recorded size
+        fixed_length = all(cals[g["game"]]["field"].measured for g in games)
         lens_all, poses_all = fit_lens_and_poses(
             items, lspec, height_prior_m=HEIGHT_PRIOR_M, fit_length=not fixed_length
         )

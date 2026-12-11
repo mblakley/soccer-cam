@@ -32,6 +32,10 @@ def test_prior_by_age_group_is_labelled_as_a_prior():
     younger = field_size({}, 2012, dt.date(2024, 6, 20))
     assert younger.source.startswith("prior:9v9") and younger.width_m < 50
     assert s.ball_diameter_m == 0.22 and younger.ball_diameter_m == 0.205
+    small = field_size(
+        {"field_size_m": {"length": 40.0, "width": 25.0}}, 2018, dt.date(2026, 5, 1)
+    )  # U8: no format prior, but a recorded size still wins
+    assert (small.length_m, small.ball_diameter_m) == (40.0, 0.205)
 
 
 def test_a_recorded_size_wins_over_the_prior():
