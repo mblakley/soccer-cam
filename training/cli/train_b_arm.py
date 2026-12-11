@@ -30,6 +30,7 @@ import hashlib
 import importlib.metadata
 import json
 import os
+import sys
 from pathlib import Path
 
 from training.cli.ball_box_measure import code_revision
@@ -175,6 +176,9 @@ def main() -> None:
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--device", default="cuda")
     a = p.parse_args()
+    # rfdetr's progress tables are unicode; a job's redirected cp1252 stdout cannot encode them
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
 
     for path, want in ((a.recipe, a.recipe_sha256), (a.pretrain, a.pretrain_sha256)):
         got = sha256_file(path)
