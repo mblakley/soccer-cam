@@ -429,7 +429,7 @@ panoramic camera. The parts are standard and the combination is this project's o
 > **Superseded or refined 2026-12-10; see `BALL_GEOMETRY_PHYSICS.md`.**
 > - **Field size.** Length and width are per-game unknowns with priors (G7, G12), as the
 >   field-size bullet below says since PR #325. The framer and the calibration take each game's
->   recorded size or its age group's prior (DECISIONS 2026-12-10 (h)); no game's scale is
+>   recorded size or its age group's prior (DECISIONS 2026-12-10, "Field size per game", #329); no game's scale is
 >   certified.
 > - **Scale.** Painted lines fix the field only up to scale. On Fairport 05.30, flights at
 >   g = 9.81 pushed the first N3 pilot past a plausible field, so the scale is not certified
@@ -467,7 +467,7 @@ panoramic camera. The parts are standard and the combination is this project's o
     the end lines are in view. The scale comes from flights (N3: gravity is 9.81 m/s² in real
     metres) together with the camera-height prior below. Every place that still assumes
     95 × 60 m moves to the per-game size. The framer, its speed caps and the calibration have
-    (DECISIONS 2026-12-10 (h)); attribution and the other training tools listed there have not.
+    (DECISIONS 2026-12-10, "Field size per game", #329); attribution and the other training tools listed there have not.
   - Camera height: Mark: "normally 12 - 16ft up" (constraint 20). A soft prior of 3.7 to
     4.9 m with a wide tail for odd setups, never a fixed value (built in every pose fit:
     DECISIONS 2026-12-10, "Field size per game", #329).

@@ -44,7 +44,7 @@ Branch `exp/b-measured-ball-boxes`. See EXPERIMENTS EXP-HYB-07 and DECISIONS 202
 
 ## 2026-12-10 — Field size per game; a camera-height prior; the flights' scale is not B's position
 
-See DECISIONS 2026-12-10 (h) and EXPERIMENTS "Scale and airborne position on Fairport 05.30".
+See DECISIONS 2026-12-10, "Field size per game", #329 and EXPERIMENTS "Scale and airborne position on Fairport 05.30".
 
 - The framer and the camera calibration use each game's recorded field size, else its age
   group's prior. 2026 games stay 95 × 60 m; younger seasons are now 9v9 with a size-4 ball.
