@@ -8,7 +8,7 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
-## EXP-HYB-03: detector B on 2x-upscaled far-band tiles (declared 2026-12-10, before any run)
+## EXP-HYB-03: detector B on 2x-upscaled far-band tiles (declared 2026-12-10, before any run): failed the false-row gate, dropped
 
 **Question.** In clip 1 (Fairport 05.30, global 8616-12156, development data) the second ball loss
 (1:42-1:53) is the track taking B rows on spectators by the right goal line (scores 0.2-0.64)
@@ -67,6 +67,48 @@ rows), so arms are compared with each other only.
 **Run.** One queued job on the laptop, about 1 to 1.3 hours (1,156 frames at 111 tiles each,
 about 3 s a frame, plus staging the segments and two plans). Measures 1, 2 and 4 run in the job; 3's scores
 run locally on the published paths.
+
+
+**Result (2026-12-10): dropped.** far2x fails the false-row gate. Its far hits and clip-1 framing
+pass their gates.
+
+| Measure | native | far2x | Gate |
+|---|---|---|---|
+| Far hits at 0.3, 74 rows under 8 px | 35 | 49 (+14, +40%) | at least +3 and +25%: pass |
+| False rows per labelled frame (score 0.3+, far band, outside the radius) | 0.284 | 2.836 (10.0x) | at most 1.5x: **fail** |
+| Clip 1 pinned rows in frame (of 13) | 12 | 13 | none of native's lost: pass |
+| Spectator count (track frames on the spectators, 10621-10837) | 42 of 54 | 0 of 54 | strictly lower: pass |
+
+Reported only:
+- Far hits at 0.5 (under 8 px): 23 and 37. Median best score: 0.29 and 0.49.
+- Under 14 px (144 rows): 98 and 112 hits. 14 px and up (39 rows): 37 and 37, the same, since
+  far2x keeps every native row. All 183 rows: 135 and 149.
+- Loss-window set (27 rows, all under 8 px): hits 6 and 11. False rows per frame: 0.185 and 2.148.
+- Dense losses on clip 1: 266 positions, 43 of them human-set, the rest corroborated detector rows
+  on the stored first half.
+  - native: 252 in frame, 15.1 of 123.9 s lost, human 31 of 43.
+  - far2x: 255 in frame, 11.7 s lost, human 32 of 43.
+  - The longest loss is 8.6 s in both arms (9300-9440); far2x does not touch it.
+- Plans: B rows routed 7,096 and 5,766; restarts 9 and 8.
+- Cost on the RTX 4070 laptop: B takes 1.17 s a frame on the native tiles. The far tiles add
+  1.53 s a frame, so B time rises 130% (the tile count suggested 147%).
+
+**Reading.** On clip 1, the extra far-band rows did not hurt the framing. They took the track off
+the spectators at the right goal line (42 frames to 0) and lifted the far ball's score. But they
+also bring about ten times the confident far-band rows away from the ball, which fails the gate
+fixed in advance. This is one development game that B trained on, so it favours native.
+Fairport 05.30's human-set rows were among B's own training targets (see EXP-HYB-07). The framing
+signal is kept as a candidate for a later, separately declared arm, after EXP-HYB-07: far tiles
+with their own score floor, or the far tiles run with a retrained B.
+
+**Provenance.**
+- Code `68bc0198` (this branch before its rebase onto main). Job `067a_far_upscale_rows_20261210`
+  ran on the laptop, 18:24-19:24, exit 0.
+- Inputs: B sha256 `0207b0c1...`; labels `a459697b...`; loss-window set `0636a585...`; rows.json
+  `4c9c70ae...`.
+- Results: measure.json `0e90fe52...`. Clip-1 scores (the clip ladder's step scorer on step 1's
+  pinned rows) `9d587f26...`. Dense losses `7bbd6d12...`.
+- The result file and the clip ladder's results index carry the full provenance block.
 
 ---
 

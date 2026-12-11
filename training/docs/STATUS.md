@@ -1,6 +1,20 @@
 # Current Status
 
-*Last updated: 2026-12-10 — ball geometry and physics written down (`BALL_GEOMETRY_PHYSICS.md`): flat-homography metres and the 95 × 60 m field superseded; no game's metric scale is certified yet; next is settling the scale on Fairport 05.30.*
+*Last updated: 2026-12-10 — far-band 2x tiles for detector B dropped: far hits +40% and the spectator lock gone on clip 1, but ten times the false far rows.*
+
+## 2026-12-10 — Detector B on 2x-upscaled far-band tiles: dropped
+
+Branch `feat/far-upscale-rows`. See EXPERIMENTS EXP-HYB-03.
+
+- Running B a second time on 2x-upscaled tiles over the far band, on Fairport 05.30 (development):
+  - far hits on the 74 human-set rows under 8 px rise from 35 to 49;
+  - on clip 1 the track no longer locks onto the spectators (42 frames to 0), and 13 of 13 pinned
+    rows stay in frame, against 12;
+  - but false far-band rows rise from 0.28 to 2.84 a frame, past the 1.5x limit set in advance,
+    so it is dropped.
+- B time rises 130% on the RTX 4070.
+- The framing signal is a candidate for a later, separately declared arm after EXP-HYB-07: far
+  tiles with their own score floor, or far tiles with a retrained B.
 
 ## 2026-12-10 — Ball geometry, optics and physics: what is measured, what is superseded, what next
 
