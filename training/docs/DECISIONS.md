@@ -29,6 +29,10 @@ part of the design's constraints 20 and 21 that needs no new measurement.
 - **Camera height prior** (`camera_model.HEIGHT_PRIOR_M`, 3.7-4.9 m): zero inside the box, then 30
   px per metre outside it, weighted by the square root of the line point count, in `fit_pose`
   and `fit_lens_and_poses` when `height_prior_m` is given. The calibration CLI passes it.
+  - On a three-game run, Chili 06.20 (now 9v9, 45.7 m wide) moves from 9.6 m to 4.9 m.
+  - Western NY 05.30 moves from 2.2 m to 2.7 m and Lakefront 06.06 from 2.9 m to 3.0 m. Both
+    still sit below the box, because their lines prefer it at a 60 m width.
+  - Held-out line medians rise 0.6-0.8 px (to 2.8-3.5 px).
 - **Why a prior and not a fit:** painted lines fix the pose only up to scale (EXPERIMENTS 2026-12-10,
   "Scale and airborne position on Fairport 05.30"), and on five of seven games they also leave
   the height per field width free. The flight-fitted scale (design N3) wants a field wider than
