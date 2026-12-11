@@ -83,3 +83,17 @@ def test_model_config_must_match_except_weights_and_device():
     tba.check_model_config(_Model(ok), RECIPE)
     with pytest.raises(SystemExit):
         tba.check_model_config(_Model({**ok, "resolution": 560}), RECIPE)
+
+
+def test_classes_are_checked_after_training_not_before():
+    pre = {
+        "resolution": 512,
+        "pretrain_weights": "w",
+        "device": "cpu",
+        "amp": True,
+        "num_classes": 90,
+    }
+    recipe = {**RECIPE, "model_config": {**RECIPE["model_config"], "num_classes": 1}}
+    tba.check_model_config(_Model(pre), recipe, tba.MODEL_FREE + tba.SET_BY_TRAINING)
+    with pytest.raises(SystemExit):
+        tba.check_model_config(_Model(pre), recipe)

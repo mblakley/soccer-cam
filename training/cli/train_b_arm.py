@@ -29,8 +29,9 @@ import datetime as dt
 import hashlib
 import json
 import os
-import subprocess
 from pathlib import Path
+
+from training.cli.ball_box_measure import code_revision
 
 EPOCHS = 19
 SEED = 0
@@ -42,6 +43,8 @@ CHECK_BOX_TOL_PX = 1.0
 OVERRIDES = ("dataset_dir", "output_dir", "epochs", "early_stopping", "seed", "resume")
 # model config keys allowed to differ from the recipe's
 MODEL_FREE = ("pretrain_weights", "device")
+# set by training from the dataset (the pretrained model has COCO's classes): checked after training
+SET_BY_TRAINING = ("num_classes", "model_name")
 
 
 def sha256_file(path: Path) -> str:
@@ -50,19 +53,6 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
-
-
-def code_revision() -> str:
-    root = Path(__file__).resolve().parents[2]
-    rev = root / "REVISION"
-    if rev.exists():
-        return rev.read_text().strip()
-    return subprocess.run(
-        ["git", "-C", str(root), "rev-parse", "HEAD"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
 
 
 def train_kwargs(
@@ -83,13 +73,11 @@ def train_kwargs(
     return kw
 
 
-def check_model_config(model, recipe: dict) -> None:
+def check_model_config(model, recipe: dict, free=MODEL_FREE) -> None:
     got = model.model_config.model_dump()
     want = recipe["model_config"]
     diff = {
-        k: (got.get(k), v)
-        for k, v in want.items()
-        if k not in MODEL_FREE and got.get(k) != v
+        k: (got.get(k), v) for k, v in want.items() if k not in free and got.get(k) != v
     }
     if diff:
         raise SystemExit(f"model config differs from the recipe: {diff}")
@@ -212,7 +200,7 @@ def main() -> None:
         resolution=recipe["model_config"]["resolution"],
         pretrain_weights=str(a.pretrain),
     )
-    check_model_config(model, recipe)
+    check_model_config(model, recipe, MODEL_FREE + SET_BY_TRAINING)
     prov_path = a.out / "hyb07_run.json"
     prov = json.loads(prov_path.read_bytes()) if prov_path.exists() else {"starts": []}
     if cpu:
@@ -252,6 +240,7 @@ def main() -> None:
     print(json.dumps(prov, indent=1), flush=True)
 
     model.train(**kw)
+    check_model_config(model, recipe)
 
     ema = a.out / "last_ema.pth"
     if not ema.exists():

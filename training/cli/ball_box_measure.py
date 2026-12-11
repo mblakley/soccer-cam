@@ -49,6 +49,7 @@ import os
 import re
 import shutil
 import statistics
+import subprocess
 from pathlib import Path
 
 import cv2
@@ -86,6 +87,19 @@ EXCLUDED = {
     "heat__2026.05.30_vs_Fairport_away": "dev game",
     "heat__2026.05.28_vs_Fairport_away": "dev game's venue",
 }
+
+
+def code_revision() -> str:
+    root = Path(__file__).resolve().parents[2]
+    rev = root / "REVISION"
+    if rev.exists():
+        return rev.read_text().strip()
+    return subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
 
 
 def sha256_bytes(b: bytes) -> str:
@@ -323,6 +337,7 @@ def cmd_measure(a) -> None:
     summary = summarise(records)
     out = {
         "schema": "ball_box_measure/2",
+        "code_revision": code_revision(),
         "tiles": str(tiles),
         "registry": str(a.registry),
         "coco_sha256": sources,
@@ -510,6 +525,7 @@ def cmd_arms(a) -> None:
         rng.choice(sorted(keep), size=min(a.valid_n, len(keep)), replace=False).tolist()
     )
     report = {
+        "code_revision": code_revision(),
         "source_tiles": str(tiles),
         "source_train_coco_sha256": digest,
         "measure_sha256": sha256_bytes(meas_raw),
