@@ -1,9 +1,12 @@
 import numpy as np
 import pytest
 
-from training.cli.clip_framer import TrackConfig
-from training.world_model import ray_track as rt
-from video_grouper.inference.camera_model import CameraModel, Lens, Pose
+# the clip framer's solves use scipy, which is in the training-only `ml` extra
+pytest.importorskip("scipy")
+
+from training.cli.clip_framer import TrackConfig  # noqa: E402
+from training.world_model import ray_track as rt  # noqa: E402
+from video_grouper.inference.camera_model import CameraModel, Lens, Pose  # noqa: E402
 
 POSE = Pose((-0.4, 0.0, 0.0), (50.0, -6.0, 4.0), 100.0, 60.0)
 GEO = rt.RayGround(CameraModel(Lens(), POSE, 7680, 2160))
