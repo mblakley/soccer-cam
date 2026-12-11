@@ -10,7 +10,7 @@ and the model config are B's, except:
   default; the recipe sets none) epochs, and warmup is 0, so 19 epochs follow B's first 19 in
   schedule (B's best EMA came at its 19th epoch). The run stops unless the recipe holds this
   (:func:`check_recipe`);
-- ``seed`` 0 (B's was unset);
+- ``seed`` 0 (B's was unset; ``--seed`` sets another for the spread reruns);
 - the pretrain weights: the given file, pinned by sha256, in place of B's machine path;
 - precision: ``amp_dtype`` "fp16", the dtype B itself trained in (its "auto" resolved to fp16 on a
   GTX 1060; on Ampere "auto" would pick bf16, which on the check below moves scores up to 0.07 and
@@ -87,7 +87,12 @@ def sha256_file(path: Path) -> str:
 
 
 def train_kwargs(
-    recipe: dict, dataset: Path, out: Path, resume: Path | None, cpu: bool
+    recipe: dict,
+    dataset: Path,
+    out: Path,
+    resume: Path | None,
+    cpu: bool,
+    seed: int = SEED,
 ) -> dict:
     """B's train settings with the arm's overrides (see the module doc)."""
     kw = {k: v for k, v in recipe["train_config"].items() if k not in OVERRIDES}
@@ -96,7 +101,7 @@ def train_kwargs(
         output_dir=str(out),
         epochs=EPOCHS,
         early_stopping=False,
-        seed=SEED,
+        seed=seed,
         resume=str(resume) if resume else None,
     )
     kw["amp_dtype"] = None if cpu else AMP_DTYPE
@@ -156,17 +161,18 @@ def check_recipe(recipe: dict, train_fields) -> None:
 
 
 def check_same_run(
-    prov: dict, recipe_sha: str, pretrain_sha: str, digests: dict
+    prov: dict, recipe_sha: str, pretrain_sha: str, digests: dict, seed: int = SEED
 ) -> None:
-    """A run directory resumed or re-entered must be this arm's: same recipe, pretrain and data."""
+    """A run directory resumed or re-entered must be this arm's: same recipe, pretrain, data and seed."""
     if not prov.get("recipe_source"):
         return
     was = (
         prov["recipe_source"]["sha256"],
         prov["pretrain"]["sha256"],
         prov["dataset"]["coco_sha256"],
+        prov.get("overrides", {}).get("seed", SEED),
     )
-    if was != (recipe_sha, pretrain_sha, digests):
+    if was != (recipe_sha, pretrain_sha, digests, seed):
         raise SystemExit(
             f"{prov.get('dataset', {}).get('dir')}: the run directory is another run's"
         )
@@ -386,6 +392,12 @@ def main() -> None:
     )
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--device", default="cuda")
+    p.add_argument(
+        "--seed",
+        type=int,
+        default=SEED,
+        help="0 for the arms; others for spread reruns",
+    )
     a = p.parse_args()
     # rfdetr's progress tables are unicode; a job's redirected cp1252 stdout cannot encode them
     for stream in (sys.stdout, sys.stderr):
@@ -411,7 +423,9 @@ def main() -> None:
     a.out.mkdir(parents=True, exist_ok=True)
     prov_path = a.out / "hyb07_run.json"
     prov = json.loads(prov_path.read_bytes()) if prov_path.exists() else {"starts": []}
-    check_same_run(prov, a.recipe_sha256.lower(), a.pretrain_sha256.lower(), digests)
+    check_same_run(
+        prov, a.recipe_sha256.lower(), a.pretrain_sha256.lower(), digests, a.seed
+    )
     if (a.out / "last.ckpt").exists() and not prov.get("recipe_source"):
         raise SystemExit(f"{a.out}: last.ckpt without this arm's provenance")
     if "result" not in prov:
@@ -450,7 +464,7 @@ def train(
             raise SystemExit(f"precision check failed: {check}")
     # a failed check from an earlier start of this arm is superseded by this one's pass
     prov.pop("precision_check_failed", None)
-    kw = train_kwargs(recipe, a.dataset, a.out, resume, cpu)
+    kw = train_kwargs(recipe, a.dataset, a.out, resume, cpu, a.seed)
     prov.update(
         experiment="EXP-HYB-07",
         recipe_source={

@@ -51,6 +51,9 @@ def test_train_kwargs_keep_the_recipe_and_set_the_arm():
 def test_train_kwargs_resume_and_cpu():
     kw = tba.train_kwargs(RECIPE, Path("a"), Path("b"), Path("b/last.ckpt"), cpu=True)
     assert kw["resume"] == str(Path("b/last.ckpt")) and kw["amp_dtype"] is None
+    assert (
+        tba.train_kwargs(RECIPE, Path("a"), Path("b"), None, False, seed=1)["seed"] == 1
+    )
 
 
 def test_recipe_check_accepts_b_and_refuses_what_the_arm_cannot_follow():
@@ -88,6 +91,9 @@ def test_a_run_directory_is_only_re_entered_by_the_same_arm():
     tba.check_same_run(prov, "r", "p", digests)
     with pytest.raises(SystemExit, match="another run"):
         tba.check_same_run(prov, "r", "p", {**digests, "train": "other"})
+    with pytest.raises(SystemExit, match="another run"):
+        tba.check_same_run(prov, "r", "p", digests, seed=1)
+    tba.check_same_run({**prov, "overrides": {"seed": 1}}, "r", "p", digests, seed=1)
 
 
 class _Cfg:

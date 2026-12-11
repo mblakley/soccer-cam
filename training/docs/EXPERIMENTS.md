@@ -156,6 +156,14 @@ arms use):
   measured. A difference is read as real only when `resized` beats `control` by at least 9 of
   the 163 scored rows (5.5%) in track hit, with neither far nor the flights going the other way.
   Anything smaller is reported as no difference shown.
+- Seed reruns (declared 2026-12-11, before any arm's scoring rows were read):
+  - Both arms are trained again with seed 1: same recipe, data and code (`--seed 1`, run code
+    b3472475 or later), nothing else changed. They are scored on the same rows as `control-seed1`
+    and `resized-seed1`.
+  - They only estimate the seed-to-seed spread. The reading rule above is unchanged and is
+    applied to the seed-0 arms only.
+  - The spread is reported only. If either arm's seed-0 and seed-1 track hits differ by more than
+    the 9-row margin, the result is reported as within the noise.
 
 ## EXP-HYB-05: a crop verifier that re-scores detector-B candidates (declared 2026-12-10)
 
