@@ -61,6 +61,31 @@ def load_human_labels(
     return balls, novis
 
 
+def load_human_ball_sizes(jsonl_path, offsets: dict[str, int]) -> dict[int, float]:
+    """``{global_frame: diameter_px}`` for ball rows of ``ball_labels.jsonl`` whose size the person drew
+    (``size_source == "human"``). Frames without it have no human size: a builder that synthesizes a
+    box must use this value when present and only synthesize otherwise."""
+    sizes: dict[int, float] = {}
+    with open(jsonl_path) as fh:
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                o = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if "_meta" in o or o.get("seg") not in offsets:
+                continue
+            if (
+                o.get("a") == "ball"
+                and o.get("size_source") == "human"
+                and o.get("d_px")
+            ):
+                sizes[offsets[o["seg"]] + int(o["f"])] = float(o["d_px"])
+    return sizes
+
+
 def locate_frame(segments: list[dict], global_frame: int) -> tuple[str, int]:
     """``(seg, f)`` of a global frame: the segment whose ``[global_offset, global_offset + frames)``
     holds it. Raises ``ValueError`` for a frame outside the game."""
@@ -117,7 +142,8 @@ def review_set_rows(
     checked on decoded frames; without it this refuses, and ``offset`` is refused for a set whose
     basis is already known.
 
-    Rows are ``{"seg", "f", "a", "src", "set", "ts"}`` plus ``"p": [x, y]`` for a ball verdict.
+    Rows are ``{"seg", "f", "a", "src", "set", "ts"}`` plus ``"p": [x, y]`` for a ball verdict, and
+    ``"d_px"`` + ``"size_source": "human"`` when the person drew the ball's diameter.
     """
     basis = review_set_frame_basis(manifest, segments)
     if basis == "other" and offset is None:
@@ -161,5 +187,9 @@ def review_set_rows(
                     f"{set_name}: ball verdict at frame {index} has no position"
                 )
             row["p"] = [float(label["x"]), float(label["y"])]
+            if label.get("size_source") == "human" and label.get("d_px"):
+                # the person drew the ball's diameter (source px); synthesized sizes must yield to it
+                row["d_px"] = float(label["d_px"])
+                row["size_source"] = "human"
         rows.append(row)
     return rows
