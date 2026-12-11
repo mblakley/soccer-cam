@@ -1,6 +1,19 @@
 # Current Status
 
-*Last updated: 2026-12-10 — far-band 2x tiles for detector B dropped: far hits +40% and the spectator lock gone on clip 1, but ten times the false far rows.*
+*Last updated: 2026-12-10 — field size per game (recorded size or age-group prior) and a camera-height prior in the framer and calibration; B's airborne positions are unbiased.*
+
+## 2026-12-10 — Field size per game; a camera-height prior; the flights' scale is not B's position
+
+See DECISIONS 2026-12-10 (h) and EXPERIMENTS "Scale and airborne position on Fairport 05.30".
+
+- The framer and the camera calibration use each game's recorded field size, else its age
+  group's prior. 2026 games stay 95 × 60 m; younger seasons are now 9v9 with a size-4 ball.
+- Every pose fit holds the camera height to a soft 3.7-4.9 m prior.
+- On Fairport 05.30's eye-confirmed flights, B's ball positions are not biased: median 2.4 px,
+  0 along the flight. The time base (20 fps) is right.
+- The painted lines leave the height per field width free on 5 of 7 games. So the flights'
+  wish for a field wider than 90 m points at the flight model (no drag, no lift), which is not
+  yet tested.
 
 ## 2026-12-10 — Detector B on 2x-upscaled far-band tiles: dropped
 

@@ -34,6 +34,7 @@ import numpy as np
 import scipy.sparse as sp
 from scipy.optimize import linprog
 
+from training.world_model.geometry import game_field_size
 from video_grouper.inference.camera_planner import save_camera_path
 from video_grouper.inference.cylindrical_view import (
     pixel_to_yaw_pitch,
@@ -599,19 +600,30 @@ def plan_clip(
     hybrid=True,
     track_cfg=TrackConfig(),
     path_cfg=PathConfig(),
+    field_size=None,
 ):
     """Plan a camera path for global frames ``[g_start, g_end)``.
 
     ``obs``: observation window (``frames``, ``times``, ``balls``, ``player_boxes``,
     ``field``, ``width``, ``height``), the stored B and person rows of a whole half.
-    ``near``: ``{frame: [[x_px, y_px, score], ...]}`` near-band rows (hybrid only)."""
+    ``near``: ``{frame: [[x_px, y_px, score], ...]}`` near-band rows (hybrid only).
+    ``field_size``: the game's :class:`~video_grouper.inference.field_size.FieldSize`; by default
+    resolved from ``obs["game"]`` (:func:`training.world_model.geometry.game_field_size`). All
+    metres, and so the speed limits in metres per second, are in this size's units."""
     started = time.monotonic()
     width, height = obs["width"], obs["height"]
     polygon = np.asarray(obs["field"], dtype=np.float32).reshape(-1, 2) * [
         width,
         height,
     ]
-    geometry = build_field_geometry(polygon.astype(np.float32))
+    if field_size is None:
+        field_size = game_field_size(obs.get("game", ""))
+    geometry = build_field_geometry(
+        polygon.astype(np.float32),
+        field_length_m=field_size.length_m,
+        field_width_m=field_size.width_m,
+        ball_diameter_m=field_size.ball_diameter_m,
+    )
     if not geometry.valid:
         raise ValueError("Invalid field geometry")
     frames = np.asarray(obs["frames"])
@@ -806,6 +818,12 @@ def plan_clip(
         commands.append([float(x), float(y), float(lens_path[i])])
     diag = {
         "hybrid": hybrid,
+        "field_size_m": {
+            "length": field_size.length_m,
+            "width": field_size.width_m,
+            "source": field_size.source,
+            "ball_diameter": field_size.ball_diameter_m,
+        },
         "detected_frames": int(len(sel)),
         "fixed_rows_removed_whole_half": removed,
         "fixed_near_rows_removed_span": near_removed,
@@ -937,6 +955,12 @@ def main():
     )
     p.add_argument("--game-id", default="")
     p.add_argument(
+        "--game-json",
+        type=Path,
+        help="the game's game.json (or registry entry): its field_size_m, when recorded, "
+        "is the field size; otherwise the age group's prior from --game-id",
+    )
+    p.add_argument(
         "--near", type=Path, help="near-band rows json {frame: [[x,y,score],...]}"
     )
     p.add_argument("--start", type=int, required=True)
@@ -949,6 +973,8 @@ def main():
         help='json {"track": {...}, "path": {...}}: TrackConfig / PathConfig field overrides',
     )
     args = p.parse_args()
+    if args.dense_half and not args.game_id:
+        p.error("--dense-half needs --game-id (it names the game for its field size)")
     track_cfg, path_cfg = config_from_overrides(
         json.loads(args.config.read_bytes()) if args.config else {}
     )
@@ -960,6 +986,7 @@ def main():
     near = None
     if args.arm == "hybrid":
         near = json.loads(args.near.read_bytes())["rows"]
+    record = json.loads(args.game_json.read_bytes()) if args.game_json else None
     commands, diag, track = plan_clip(
         obs,
         near,
@@ -968,6 +995,7 @@ def main():
         hybrid=args.arm == "hybrid",
         track_cfg=track_cfg,
         path_cfg=path_cfg,
+        field_size=game_field_size(obs.get("game", ""), record),
     )
     diag["config"] = {"track": asdict(track_cfg), "path": asdict(path_cfg)}
     args.output.mkdir(parents=True, exist_ok=True)

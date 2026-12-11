@@ -124,7 +124,7 @@ def test_fit_recovers_pose_and_lens_from_lines():
             0.01,
         ),
     )
-    pose0, _ = fit_pose(spec.seed, SIZE, lines)
+    pose0, _ = fit_pose(spec.seed, SIZE, lines, length_m=95.0, width_m=60.0)
     lens, (pose,) = fit_lens_and_poses(
         [
             {
@@ -213,3 +213,29 @@ def test_wide_halves_round_trip_their_edge_pixels():
         px = np.array([[5.0, 500.0], [SIZE[0] - 5.0, 500.0], [SIZE[0] * 0.25, 600.0]])
         world = np.asarray(cam.pose.centre) + 10.0 * cam.rays(px)
         assert np.max(np.abs(cam.project(world) - px)) < 0.05
+
+
+def test_height_prior_is_soft_and_leaves_an_in_box_height_alone():
+    pytest.importorskip("scipy")
+    from video_grouper.inference.camera_model import HEIGHT_PRIOR_M, _height_penalty
+
+    inside = Pose(POSE.rotvec, (49.0, -6.0, 4.3), 98.0, 60.0)
+    assert not _height_penalty(inside, HEIGHT_PRIOR_M, 100).any()
+    above = Pose(POSE.rotvec, (49.0, -6.0, 5.9), 98.0, 60.0)
+    pen = _height_penalty(above, HEIGHT_PRIOR_M, 100)
+    assert len(pen) == 100 and pen[0] == pytest.approx(1.0)  # 1 px per point per metre
+    assert len(_height_penalty(above, None, 100)) == 0
+
+    ideal = Lens()
+    sized = {"length_m": 98.0, "width_m": 60.0, "height_prior_m": HEIGHT_PRIOR_M}
+    lines = _line_pixels(CameraModel(ideal, inside, *SIZE))
+    pose, _ = fit_pose(ideal, SIZE, lines, **sized)
+    assert pose.centre[2] == pytest.approx(4.3, abs=0.05)
+
+    # clean lines from a camera 7 m up overrule the prior: the height stays well above the
+    # box and the length moves by under 3 %
+    high = _line_pixels(CameraModel(ideal, POSE, *SIZE))
+    held, res = fit_pose(ideal, SIZE, high, **sized)
+    assert held.centre[2] > 6.5
+    assert held.length_m == pytest.approx(98.0, rel=0.03)
+    assert np.median(np.abs(res[: sum(len(v) for v in high.values())])) < 1.0
