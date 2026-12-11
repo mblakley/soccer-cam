@@ -28,6 +28,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from training.cli import provenance
+from training.cli.provenance import png_footer
 from video_grouper.inference.camera_model import (
     CameraModel,
     camera_model_for,
@@ -312,6 +314,8 @@ def outline_lines(polygon):
 
 def calibrate_game(g):
     img = cv2.imread(g["image"])
+    if img is None:
+        raise FileNotFoundError(g["image"])
     h, w = img.shape[:2]
     size = (w, h)
     spec = camera_model_for(g["video_format"], w, h)
@@ -368,7 +372,7 @@ def calibrate_game(g):
     }
 
 
-def overlay(path, g, cal, cam_ideal, cam_lens):
+def overlay(path, g, cal, cam_ideal, cam_lens, block=None):
     img = cal["img"].copy()
     colours = {
         "near": (0, 255, 0),
@@ -382,9 +386,12 @@ def overlay(path, g, cal, cam_ideal, cam_lens):
             cv2.circle(img, (x, y), 2, colours[name], -1)
     geo = build_field_geometry(np.asarray(g["polygon"], np.float32))
     for cam, col in ((cam_ideal, (0, 0, 255)), (cam_lens, (255, 255, 255))):
+        if cam is None:
+            continue
         for a, b in field_lines(cam.pose.length_m, cam.pose.width_m).values():
             t = np.linspace(0, 1, 400)[:, None]
             px = cam.project(np.asarray(a) + t * (np.asarray(b) - np.asarray(a)))
+            px = px[np.isfinite(px).all(axis=1)]
             cv2.polylines(
                 img, [px.astype(np.int32).reshape(-1, 1, 2)], False, col, 2, cv2.LINE_AA
             )
@@ -399,6 +406,11 @@ def overlay(path, g, cal, cam_ideal, cam_lens):
             2,
             cv2.LINE_AA,
         )
+    if block is not None:
+        from PIL import Image  # noqa: PLC0415
+
+        rgb = Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
+        img = cv2.cvtColor(np.asarray(png_footer(rgb, block)), cv2.COLOR_RGB2BGR)
     cv2.imwrite(str(path), img)
 
 
@@ -406,6 +418,12 @@ def main():
     spec = json.load(open(sys.argv[1]))
     out = Path(sys.argv[2])
     out.mkdir(parents=True, exist_ok=True)
+    block = provenance.build(
+        repo=Path(__file__).resolve().parents[2],
+        inputs=[g["image"] for g in spec["games"]],
+        configs={"spec": spec},
+        games=[g["game"] for g in spec["games"]],
+    )
     cals = {}
     for g in spec["games"]:
         cals[g["game"]] = calibrate_game(g)
@@ -431,6 +449,7 @@ def main():
         # shared lens on all games of this camera model only (sharing check and overlays)
         items = [
             {
+                "video_format": g["video_format"],
                 "size": cals[g["game"]]["size"],
                 "lines": cals[g["game"]]["fit"],
                 "pose": cals[g["game"]]["pose_ideal"],
@@ -447,17 +466,17 @@ def main():
             c = cals[g["game"]]
             w, h = c["size"]
             own_lens, (own_pose,) = fit_lens_and_poses([items[i]], lspec)
-            if (
-                len(games) > 1
-            ):  # lens from the other games, pose from this game's fit runs
+            # lens from the other games of this camera model (none when it has one game),
+            # pose from this game's fit runs
+            lens_lo = pose_lo = cam_lo = None
+            if len(games) > 1:
                 lens_lo, _ = fit_lens_and_poses(
                     [it for j, it in enumerate(items) if j != i], lspec
                 )
-            else:
-                lens_lo = own_lens
-            pose_lo, _ = fit_pose(
-                lens_lo, c["size"], c["fit"], length_m=c["pose_ideal"].length_m
-            )
+                pose_lo, _ = fit_pose(
+                    lens_lo, c["size"], c["fit"], length_m=c["pose_ideal"].length_m
+                )
+                cam_lo = CameraModel(lens_lo, pose_lo, w, h)
             res = {
                 "flat homography (framer today)": homography_residuals(
                     g["polygon"], c["held"]
@@ -465,8 +484,8 @@ def main():
                 "ideal panorama + fitted pose": model_residuals(
                     CameraModel(lspec.seed, c["pose_ideal"], w, h), c["held"]
                 ),
-                "lens from other games + pose": model_residuals(
-                    CameraModel(lens_lo, pose_lo, w, h), c["held"]
+                "lens from other games + pose": (
+                    model_residuals(cam_lo, c["held"]) if cam_lo is not None else None
                 ),
                 "lens fitted on this game + pose": model_residuals(
                     CameraModel(own_lens, own_pose, w, h), c["held"]
@@ -487,27 +506,39 @@ def main():
                     "width_m": lenses[camera]["poses"][g["game"]].width_m,
                 },
                 "lens_own": own_lens.to_vector().round(4).tolist(),
-                "lens_others": lens_lo.to_vector().round(4).tolist(),
+                "lens_others": (
+                    lens_lo.to_vector().round(4).tolist()
+                    if lens_lo is not None
+                    else None
+                ),
                 "held_out_points": {k: len(v) for k, v in c["held"].items()},
                 "far_source": c["far_source"],
                 "halfway_seed_pieces": c["halfway_seed_pieces"],
-                "residual_px": {k: table(v, c["held"], w) for k, v in res.items()},
+                "residual_px": {
+                    k: (table(v, c["held"], w) if v is not None else None)
+                    for k, v in res.items()
+                },
             }
             overlay(
                 out / f"{g['game']}-overlay.jpg",
                 g,
                 c,
                 CameraModel(lspec.seed, c["pose_ideal"], w, h),
-                CameraModel(lens_lo, pose_lo, w, h),
+                cam_lo,
+                block,
             )
             print(
                 g["game"],
-                {k: v["ALL"] for k, v in report[g["game"]]["residual_px"].items()},
+                {
+                    k: (v["ALL"] if v else None)
+                    for k, v in report[g["game"]]["residual_px"].items()
+                },
                 flush=True,
             )
     report["_lenses"] = {
         k: v["lens"].to_vector().round(5).tolist() for k, v in lenses.items()
     }
+    report["_provenance"] = block
     (out / "calibration.json").write_text(json.dumps(report, indent=1))
 
 

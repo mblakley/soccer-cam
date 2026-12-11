@@ -126,7 +126,15 @@ def test_fit_recovers_pose_and_lens_from_lines():
     )
     pose0, _ = fit_pose(spec.seed, SIZE, lines)
     lens, (pose,) = fit_lens_and_poses(
-        [{"size": SIZE, "lines": lines, "pose": pose0}], spec
+        [
+            {
+                "video_format": "test_segments",
+                "size": SIZE,
+                "lines": lines,
+                "pose": pose0,
+            }
+        ],
+        spec,
     )
     res = np.concatenate(list(line_residuals(lens, pose, SIZE, lines).values()))
     assert np.max(np.abs(res)) < 1.0
@@ -150,6 +158,50 @@ def test_each_camera_model_has_its_own_lens_spec():
 def test_shared_lens_fit_refuses_another_models_games():
     pytest.importorskip("scipy")
     dahua = CAMERA_MODELS["dahua_4096"]
-    game = {"size": (7680, 2160), "lines": {}, "pose": POSE}
+    game = {
+        "video_format": "reolink_segments",
+        "size": (7680, 2160),
+        "lines": {},
+        "pose": POSE,
+    }
     with pytest.raises(ValueError):
         fit_lens_and_poses([game], dahua)
+    # the right size is not enough: the video format must name the same camera model
+    game = {
+        "video_format": "reolink_segments",
+        "size": (4096, 1800),
+        "lines": {},
+        "pose": POSE,
+    }
+    with pytest.raises(ValueError):
+        fit_lens_and_poses([game], dahua)
+
+
+def test_distort_inverts_undistort_and_refuses_outside_monotonic_range():
+    cam = CameraModel(LENS, POSE, *SIZE)
+    rng = np.random.default_rng(1)
+    px = rng.uniform([0, 0], SIZE, size=(500, 2))
+    back = cam.distort(cam.undistort(px), cam._half(px[:, 0]))
+    assert np.max(np.abs(back - px)) < 0.05
+    # a lens past its monotonic range has no source pixel there: NaN, never a wrong pixel
+    bent = CameraModel(
+        Lens(centre=((0.05, 0.5), (0.75, 0.5)), k=((-0.5, -0.3), (0.0, 0.0))),
+        POSE,
+        *SIZE,
+    )
+    c = np.array([0.05 * SIZE[0], 0.5 * SIZE[1]])
+    inside = c + [0.2 * SIZE[0] / 2, 0.0]  # radius 0.2: on the monotonic branch
+    back = bent.distort(bent.undistort(inside[None]), np.array([0]))
+    assert np.max(np.abs(back - inside)) < 0.05
+    # the branch's largest radius is about 0.48; an ideal point at 0.9 has no source pixel
+    beyond = (c + [0.9 * SIZE[0] / 2, 0.0])[None]
+    assert np.isnan(bent.distort(beyond, np.array([0]))).all()
+
+
+def test_project_marks_points_behind_the_camera():
+    cam = CameraModel(LENS, POSE, *SIZE)
+    behind = np.array(
+        [[49.0, -40.0, 0.0]]
+    )  # well behind the camera, off its 180 degrees
+    assert np.isnan(cam.project(behind)).all()
+    assert np.isfinite(cam.project(np.array([[49.0, 30.0, 0.0]]))).all()

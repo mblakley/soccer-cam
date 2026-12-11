@@ -170,19 +170,59 @@ class CameraModel:
         c = np.asarray(self.lens.centre)[half] * [self.width, self.height]
         norm = self.width / 2.0
         d = (p - c) / norm
-        return c + d * self._scale(d, half)[:, None] * norm
+        out = c + d * self._scale(d, half)[:, None] * norm
+        # past the fold the mapping turns back on itself: no ideal pixel is trusted there
+        out[np.hypot(d[:, 0], d[:, 1]) >= self._r_fold()[half]] = np.nan
+        return out
 
     def distort(self, ideal, half) -> np.ndarray:
-        """Ideal pixels -> source pixels, on the given half (fixed-point inverse of undistort)."""
+        """Ideal pixels -> source pixels, on the given half: the inverse of :meth:`undistort` on its
+        monotonic branch, NaN where the lens has no source pixel."""
         q = np.asarray(ideal, dtype=np.float64).reshape(-1, 2)
         half = np.asarray(half, dtype=int).reshape(-1)
         c = np.asarray(self.lens.centre)[half] * [self.width, self.height]
         norm = self.width / 2.0
         dq = (q - c) / norm
-        d = dq.copy()
-        for _ in range(30):
-            d = dq / self._scale(d, half)[:, None]
-        return c + d * norm
+        # radial: r * s(r) = |dq|, solved by bisection on the monotonic branch [0, r_fold) that
+        # starts at the centre (r_fold: where the slope 1 + 3 k1 r^2 + 5 k2 r^4 first reaches 0).
+        # Beyond the fold the lens folds back on itself and the point has no source pixel.
+        rq = np.hypot(dq[:, 0], dq[:, 1])
+        k = np.asarray(self.lens.k, dtype=np.float64)[half]
+        k1, k2 = k[:, 0], k[:, 1]
+        r_fold = self._r_fold()[half]
+
+        def radial(r):
+            r2 = r * r
+            return r * (1.0 + k1 * r2 + k2 * r2 * r2)
+
+        lo, hi = np.zeros_like(rq), r_fold.copy()
+        ok = radial(hi) >= rq
+        for _ in range(60):
+            mid = 0.5 * (lo + hi)
+            below = radial(mid) < rq
+            lo = np.where(below, mid, lo)
+            hi = np.where(below, hi, mid)
+        r = 0.5 * (lo + hi)
+        ratio = np.divide(r, rq, out=np.ones_like(r), where=rq > 0)
+        out = c + dq * ratio[:, None] * norm
+        out[~ok] = np.nan  # outside the lens's monotonic range: no source pixel
+        return out
+
+    def _r_fold(self) -> np.ndarray:
+        """Per half, the normalised radius where the radial mapping's slope first reaches 0
+        (10, i.e. never within the frame, when it does not)."""
+        out = np.full(2, 10.0)
+        for half, (k1, k2) in enumerate(self.lens.k):
+            if k2:
+                roots = np.roots([5.0 * k2, 3.0 * k1, 1.0])
+            elif k1:
+                roots = np.array([-1.0 / (3.0 * k1)])
+            else:
+                roots = np.array([])
+            pos = [x.real for x in roots if abs(x.imag) < 1e-12 and x.real > 0]
+            if pos:
+                out[half] = min(np.sqrt(min(pos)), 10.0)
+        return out
 
     def _ideal_to_cam(self, q, half) -> np.ndarray:
         ppr = self._ppr(half)
@@ -214,7 +254,8 @@ class CameraModel:
         return r @ self.pose.rotation.T
 
     def project(self, world) -> np.ndarray:
-        """Field points ``(M, 3)`` (or ``(M, 2)`` on the ground) -> source pixels."""
+        """Field points ``(M, 3)`` (or ``(M, 2)`` on the ground) -> source pixels; NaN where the
+        point is behind the camera or outside the lens's monotonic range."""
         w = np.asarray(world, dtype=np.float64)
         w = w.reshape(-1, w.shape[-1])
         if w.shape[1] == 2:
@@ -232,7 +273,12 @@ class CameraModel:
             np.abs(right[both, 0] - self.lens.seam * self.width)
             < np.abs(left[both, 0] - self.lens.seam * self.width)
         ).astype(int)
-        return np.where(pick[:, None] == 1, right, left)
+        # a half whose lens cannot reach the point (NaN) yields to the other
+        pick[np.isnan(left[:, 0]) & ~np.isnan(right[:, 0])] = 1
+        pick[np.isnan(right[:, 0]) & ~np.isnan(left[:, 0])] = 0
+        out = np.where(pick[:, None] == 1, right, left)
+        out[cam[:, 2] <= 0] = np.nan  # behind the panorama's 180 degrees: not imaged
+        return out
 
     def ground(self, pts) -> np.ndarray:
         """Source pixels -> field-plane points ``(M, 2)``; NaN where the ray does not meet the ground."""
@@ -289,14 +335,14 @@ class CameraModel:
 # so that pixels known to lie on a painted line fall on that line's image: the residual of a pixel
 # is its angular distance from the plane through the camera centre and the world line, in pixels.
 
-# Each camera model has its own lens spec: the two cameras' lens geometry differs (Mark,
-# 2026-12-10: "The dahua camera lens geometry is different than reolink's"), so no start, limit
-# or prior is shared between them. Starts are the neutral stitched panorama of that model's own
-# frame (each half spans 90 degrees over its half of the width, no distortion, seam mid-frame);
-# everything else is measured by the line fit on that model's own games. Limits are physical:
-# a distortion centre lies inside its own half near mid height, the radial terms keep the
-# pixel <-> ideal mapping monotonic, the stitch misalignment is a few degrees at most. Nothing
-# here comes from firmware or vendor material.
+# Each camera model has its own lens spec: the camera models' lens geometry differs
+# (DECISIONS 2026-12-10 (f)), so no start, limit or prior is shared between them. Starts are the
+# neutral stitched panorama of that model's own frame (each half spans 90 degrees over its half of
+# the width, no distortion, seam mid-frame); everything else is measured from our own video, by
+# the line fit on that model's own games. Limits: a distortion centre lies inside its own half
+# near mid height and the stitch misalignment is a few degrees at most. The radial limits alone
+# do not keep the mapping monotonic over a whole half, so the shared fit adds a penalty where it
+# is not (:func:`_monotonic_penalty`), and :meth:`CameraModel.distort` returns NaN outside it.
 #           hfov L, R      seam  cu_L  cv_L  cu_R  cv_R  k1_L  k2_L  k1_R  k2_R  seam rotvec
 CAMERA_MODELS = {
     "reolink_duo_7680": LensSpec(
@@ -414,7 +460,7 @@ CAMERA_MODELS = {
 
 def camera_model_for(video_format, width, height) -> LensSpec:
     """The lens spec of a source: the registry's ``video_format`` and the decoded frame size
-    must name the same camera model."""
+    must name the same camera model. Dahua sources stored as ``dav_only`` are not mapped yet."""
     for spec in CAMERA_MODELS.values():
         if spec.video_format == video_format:
             if tuple(spec.size) != (int(width), int(height)):
@@ -425,15 +471,16 @@ def camera_model_for(video_format, width, height) -> LensSpec:
     raise ValueError(f"No lens spec for video_format {video_format!r}")
 
 
-# A camera stands on or behind the near touchline, above the ground, within the field's length
-# (plus run-off); the field is longer than wide but no more than 2.3 times. Line residuals are
-# angles, so the world's scale is fixed by the declared width (default 60 m).
+# A camera stands behind the near touchline or at most a few metres inside it (Y <= 0.04 width),
+# at most a quarter of the width up (15 m on a 60 m field), between half a width before the left
+# goal line and three widths along; the field is longer than wide but no more than 2.3 times.
+# Line residuals are angles, so the world's scale is fixed by the declared width (default 60 m).
 _LENGTH_PER_WIDTH = (1.2, 2.3)
 
 
 def _pose_bounds(width_m, fit_length=True):
     lo = np.r_[[-np.pi] * 3, -0.5 * width_m, -1.0 * width_m, 0.5]
-    hi = np.r_[[np.pi] * 3, 3.0 * width_m, 0.2 * width_m, 0.5 * width_m]
+    hi = np.r_[[np.pi] * 3, 3.0 * width_m, 0.04 * width_m, 0.25 * width_m]
     if fit_length:
         lo = np.r_[lo, _LENGTH_PER_WIDTH[0] * width_m]
         hi = np.r_[hi, _LENGTH_PER_WIDTH[1] * width_m]
@@ -487,10 +534,28 @@ def fit_pose(
     return pose, _residuals(lens, pose, size, lines_px)
 
 
+def _monotonic_penalty(lens, size, floor=0.2, n=24):
+    """Residuals that are zero while each half's radial mapping r * (1 + k1 r^2 + k2 r^4) keeps a
+    slope of at least ``floor`` out to that half's farthest corner, and grow where it does not."""
+    w, h = size
+    out = []
+    for half, (cu, cv) in enumerate(lens.centre):
+        x0, x1 = (0.0, lens.seam * w) if half == 0 else (lens.seam * w, float(w))
+        corners = np.array([[x0, 0.0], [x0, h], [x1, 0.0], [x1, h]])
+        r_max = np.max(np.hypot(corners[:, 0] - cu * w, corners[:, 1] - cv * h)) / (
+            w / 2.0
+        )
+        r2 = np.linspace(0.0, r_max, n) ** 2
+        k1, k2 = lens.k[half]
+        slope = 1.0 + 3.0 * k1 * r2 + 5.0 * k2 * r2 * r2
+        out.append(np.maximum(0.0, floor - slope) * 100.0)
+    return np.concatenate(out)
+
+
 def fit_lens_and_poses(games, spec: LensSpec, fit_length=True, loss="soft_l1"):
     """Shared lens of ONE camera model and one pose per game.
 
-    ``games``: list of ``{"size": (w, h), "lines": {name: (N, 2) px}, "pose": Pose}``, all from
+    ``games``: list of ``{"video_format", "size": (w, h), "lines": {name: (N, 2) px}, "pose": Pose}``, all from
     sources of ``spec``'s camera model, each with a starting pose (from :func:`fit_pose`).
     Returns ``(lens, [pose, ...])``. The lens starts at ``spec.seed``, is held near it by a weak
     prior (``spec.sigma``) so that a line set that cannot see a term leaves it alone, and stays
@@ -499,9 +564,13 @@ def fit_lens_and_poses(games, spec: LensSpec, fit_length=True, loss="soft_l1"):
     from scipy.optimize import least_squares  # noqa: PLC0415
 
     for g in games:
-        if tuple(g["size"]) != tuple(spec.size):
+        if (
+            tuple(g["size"]) != tuple(spec.size)
+            or g.get("video_format") != spec.video_format
+        ):
             raise ValueError(
-                f"{spec.name}: a game of size {g['size']}, expected {spec.size}"
+                f"{spec.name}: a game of {g.get('video_format')} {g['size']}, "
+                f"expected {spec.video_format} {spec.size}"
             )
     n_pose = 7 if fit_length else 6
     width = [g["pose"].width_m for g in games]
@@ -521,7 +590,7 @@ def fit_lens_and_poses(games, spec: LensSpec, fit_length=True, loss="soft_l1"):
 
     def f(x):
         lens, poses = unpack(x)
-        parts = [(x[:N_LENS] - l0) / sigma]
+        parts = [(x[:N_LENS] - l0) / sigma, _monotonic_penalty(lens, spec.size)]
         for g, p in zip(games, poses, strict=True):
             parts.append(_residuals(lens, p, g["size"], g["lines"]))
         return np.concatenate(parts)
