@@ -43,6 +43,22 @@ The replay would be the unchanged tracker with each far-band ground candidate's 
 0.5 per runner pointing at it (at most 3), at every window frame, under EXP-RAY-02's pass rule.
 Otherwise it stops here.
 
+**Result (2026-12-11): it fails all three conditions; stopped, no replay.** On the 126 far-band
+rows (EXP-RAY-03's), with a median of 5 runners per row:
+
+| Seed-0 rows | Covered | False leads | Ball on top: cue / detector | Ball has a cue |
+|---|---|---|---|---|
+| control | 72 (57 %) | 60 of 72 | 40 / 61 | 16 |
+| B | 58 (46 %) | 45 of 58 | 47 / 65 | 16 |
+
+- The ball is a candidate on 101 (control) and 113 (B) of these rows, but a runner points at it on
+  only 16. Ranking by the cue puts the ball on top less often than the detector's own score does.
+- So on these rows, runners pointing at a candidate within 20 m do not pick the ball. It stays a
+  standing suggestion; no other form of the cue is tried here.
+- Provenance: rule declared at d72e55f7, run with the same code. The script `runners.py` and its
+  output (runners.json sha256 fd10de07...) are kept with the run's outputs, not in the repo.
+  Inputs: EXP-RAY-02's windows, rows and pose (calibration-run7.json 21964ff3...).
+
 ## EXP-RAY-04: which part of the ray slice costs the inside rows (declared 2026-12-11, before any run)
 
 EXP-RAY-02's slice gains where it was aimed (set A +3 to +8 on every detector, B's human rows +9)
@@ -76,6 +92,38 @@ set-I rows (against the unchanged tracker) from the step before: (a) against the
 named as the part that costs the inside rows; each lost row is also listed with the first variant
 that loses it. A pass does not ship anything into the framer: the clip ladder's in-frame score
 decides.
+
+**Result (2026-12-11): no variant passes; the inside rows are lost to the ray ground metres
+(step a).** `slice` reproduces EXP-RAY-02's rows exactly. Against the unchanged tracker (human
+tracked of 163, set A of 78, set I lost / gained of 128):
+
+| Seed-0 rows | (a) ground | (b) dome | (c) slice | (d) field-cut |
+|---|---|---|---|---|
+| control (117, 24) | -13, -10, 12 / 6 | +0, +4, 9 / 9 | -1, +4, 10 / 9 | +1, +4, 10 / 9 |
+| B (116, 25) | -4, -7, 9 / 5 | +10, +4, 4 / 11 | +9, +3, 4 / 11 | +8, +4, 4 / 10 |
+| resized (116, 19) | -35, -11, 35 / 4 | +3, +8, 12 / 7 | +3, +8, 12 / 7 | +4, +9, 10 / 7 |
+
+- **Attribution (the declared one).** Lost set-I rows rise by 21 at step (a) (control 0 -> 12,
+  B 0 -> 9), fall by 8 at step (b) (to 9 and 4) and rise by 1 at step (c) (control 9 -> 10). So the
+  ray ground metres cost the inside rows. The dome links win some back, and the touchline prior
+  costs one row on control.
+- Of the 10 set-I rows the slice loses on control, (a) already loses 6, (b) adds 3 and (c) 1. On B,
+  (a) loses 2 of the 4 and (b) the other 2.
+- (d), the tighter cut and the touchline test along the field's length, leaves the lost set-I rows
+  at 10 (control) and 4 (B), as in (c); resized falls from 12 to 10. Tightening the dome bound does
+  not win the inside rows back.
+- **A likely cause, measured but not tested.** Inside the outline the ray model gives about twice
+  the flat model's metres per pixel (median 2.1 along x and 2.2 along y over set I's truth
+  points). On the rows (a) loses, it gives 3.0 (control) and 4.5-5.6 (B). None of those rows has
+  its truth outside the field or apron on the ray model. The tracker's speed cost (8 m/s per step
+  times the step, plus 1 m) and 40 m/s cap were set on flat metres, so the same image motion costs 2-5 times as
+  many metres on the ray model. Either those constants need ray metres, or the pose's scale
+  (uncertified; 05.30's 119 m length) stretches the far side. Neither is tested here.
+- Provenance: rule declared at d72e55f7, run with the same code (`b_arm_score score
+  --ray-variant`). Outputs are kept with the run's outputs, not in the repo: score-ground.json
+  615133a1..., score-dome.json ae279333..., score-slice.json 3b27c547..., score-field-cut.json
+  60fa59b9.... Inputs: EXP-RAY-02's windows (subset 34f5af85...), seed-0 rows and pose
+  (calibration-run7.json 21964ff3...).
 
 ## EXP-RAY-03: where the players run, as a lead to the far ball (declared 2026-12-11, before any run)
 

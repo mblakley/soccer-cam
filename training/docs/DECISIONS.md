@@ -6,6 +6,21 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-11 (b): The ray slice's inside-row cost is its ground metres; the runners' cue is not used
+
+- EXP-RAY-04 took EXP-RAY-02's slice apart on the same seed-0 rows. The ray model's ground metres
+  alone (no off-plane state) lose 12 (control) and 9 (B) tracked rows inside the outline. The dome
+  links win 8 of those back, and the touchline prior costs one more on control. Keeping off-plane
+  cuts over the field only changes no inside row. So the entry below was wrong to start the next
+  slice at the dome bound: the inside rows are lost before any off-plane state exists.
+- Measured, not tested: inside the outline the ray model reads about twice the flat model's metres
+  per pixel (3-5.6x on the lost rows), and the tracker's speed cost and cap were set on flat
+  metres. The next ray tracker work tests those constants in ray metres, or certifies the game's
+  scale, first. Nothing ships into the framer.
+- EXP-RAY-05: scoring each far-band candidate by the runners heading at it within 20 m picks the
+  ball less often than the detector's own score on both detectors. That cue is not used. Mark's
+  player-movement suggestion stays standing (design 4.10).
+
 ## 2026-12-11: Place, phase and far/near cells come from the ray model; the first ray tracker slice and the player meeting point are not used
 
 - **Cells on the ray model.** EXP-RAY-01 re-tagged the 05.28 and 05.30 attribution rows on the ray

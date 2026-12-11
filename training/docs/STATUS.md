@@ -1,6 +1,21 @@
 # Current Status
 
-*Last updated: 2026-12-11 — ray-model cells replace the flat ones (82% of attribution rows moved); the first ray tracker slice and the player meeting point both failed their declared rules.*
+*Last updated: 2026-12-11 — the ray slice's inside-row cost is the ray ground metres, not the dome links; the runners' cue fails its rule.*
+
+## 2026-12-11 — The ray slice taken apart; the runners' cue
+
+See EXPERIMENTS EXP-RAY-04 and -05 and DECISIONS 2026-12-11 (b).
+
+- **EXP-RAY-04:** the ray model's ground metres alone lose 12 (control) and 9 (B) tracked rows
+  inside the outline; the dome links win some back, and the touchline prior costs one. A tighter
+  dome cut changes no inside row. No variant passes. The ray model reads about 2x the flat
+  model's metres per pixel inside the outline (3-5.6x on the lost rows), against speed constants
+  set on flat metres: a likely cause, not tested.
+- **EXP-RAY-05:** runners pointing at a far-band candidate pick the ball less often than the
+  detector's own score (control 40 against 61, B 47 against 65), with 78-83 % false leads. No
+  replay.
+- **Next:** test the tracker's speed constants in ray metres, or certify 05.30's scale, before any
+  further ray state work. A far-ball test with no 8 px floor, after seed 1.
 
 ## 2026-12-11 — Ray-model cells; the first ray tracker slice and a player-movement lead fail
 
