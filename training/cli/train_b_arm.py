@@ -278,12 +278,11 @@ def export_onnx(ema: Path, out: Path, recipe: dict, dataset: Path) -> dict:
         boxes = next(o for o in outs if o.shape[-1] == 4)
         logits = next(o for o in outs if o.shape[-1] != 4)
         s_ref = ref["pred_logits"].float().sigmoid().amax(-1).numpy()
-        s_onnx = 1.0 / (1.0 + np.exp(-logits.astype(np.float64))).max(-1)
+        s_onnx = (1.0 / (1.0 + np.exp(-logits.astype(np.float64)))).max(-1)
         d_score = max(d_score, float(np.abs(s_ref - s_onnx).max()))
-        keep = s_ref >= CHECK_MIN_SCORE
-        if keep.any():
-            diff = np.abs(ref["pred_boxes"].float().numpy() - boxes).max(-1) * res
-            d_box = max(d_box, float(diff[keep].max()))
+        # every query's box, not only confident ones (a model early in training has none)
+        diff = np.abs(ref["pred_boxes"].float().numpy() - boxes).max() * res
+        d_box = max(d_box, float(diff))
     info = {
         "path": str(dst),
         "sha256": sha256_file(dst),
