@@ -66,3 +66,56 @@ def test_touchline_restart_is_cheaper():
     near = _px([[50.0, 59.0]])
     mid = _px([[50.0, 30.0]])
     assert GEO.near_touchline(near)[0] and not GEO.near_touchline(mid)[0]
+
+
+def test_field_cut_keeps_off_plane_cuts_over_the_field():
+    air = _px([[40.0, 30.0, 12.0]])
+    a, b, _ = GEO.cuts(air)
+    fa, fb, _ = GEO.cuts(air, 0.0)
+    assert a[0, 1] == pytest.approx(-rt.APRON_M, abs=1e-6)  # the apron's near edge
+    ends = np.r_[fa, fb]
+    assert ends[:, 1].min() == pytest.approx(0.0, abs=1e-6)
+    assert ends[:, 1].max() <= 60.0 + 1e-6 and ends[:, 0].min() >= -1e-6
+    # the narrower cut separates two high balls over opposite far corners
+    corners = _px([[3.0, 57.0, 8.0], [97.0, 57.0, 8.0]])
+    wa, wb, _ = GEO.cuts(corners)
+    na, nb, _ = GEO.cuts(corners, 0.0)
+    wide = rt.segment_distances(wa[:1], wb[:1], wa[1:], wb[1:])[0, 0]
+    narrow = rt.segment_distances(na[:1], nb[:1], na[1:], nb[1:])[0, 0]
+    assert narrow > wide
+
+
+def test_touchline_within_length_drops_points_behind_a_goal():
+    behind = _px([[-3.0, 58.0]])  # behind a goal line, within 4 m of the far touchline
+    assert GEO.near_touchline(behind)[0]
+    assert not GEO.near_touchline(behind, within_length=True)[0]
+    assert GEO.near_touchline(_px([[50.0, 59.0]]), within_length=True)[0]
+
+
+def test_variants():
+    from training.cli import b_arm_score
+    from training.cli.clip_framer import track_ball
+
+    assert tuple(rt.VARIANTS) == b_arm_score.RAY_VARIANTS
+    assert rt.VARIANTS["slice"] == rt.SliceConfig()
+    assert rt.VARIANTS["dome"].touchline_restart == 1.0
+    times = np.arange(6) * 0.2
+    world = [[30 + 2 * k, 20.0] for k in range(6)]
+    rows = [np.c_[_px([w]), [[0.3]]] for w in world]
+    got = rt.track("ground", times, rows, GEO, None, TrackConfig())
+    want = track_ball(times, rows, GEO, None, TrackConfig())
+    assert all(np.array_equal(g, w) for g, w in zip(got, want, strict=True))
+    for name in ("dome", "slice", "field-cut"):
+        choice, _ = rt.track(name, times, rows, GEO, None, TrackConfig())
+        assert (choice >= 0).all()
+
+
+def test_slice_variant_is_the_default_slice():
+    times = np.arange(10) * 0.2
+    world = [[30 + 2 * k, 59.0, 0.11] for k in range(5)] + [
+        [40 + 3 * k, 30.0, 3.0 + 2.5 * k] for k in range(5)
+    ]
+    rows = [np.c_[_px([w, [80.0, 10.0, 0.11]]), [[0.3], [0.2]]] for w in world]
+    a = rt.track("slice", times, rows, GEO, None, TrackConfig())
+    b = rt.track_ball_ray(times, rows, GEO, None, TrackConfig())
+    assert all(np.array_equal(x, y) for x, y in zip(a, b, strict=True))

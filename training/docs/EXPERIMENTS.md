@@ -8,6 +8,75 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-RAY-05: the runners' cue, per far-band candidate (declared 2026-12-11, before any run)
+
+EXP-RAY-03's one meeting point of every mover's line is not a lead (57 of 59 judged points
+false). Mark's idea is narrower: one or more players run toward the ball. Here each candidate is
+scored only by the runners heading at it and near it. The least-squares point is not repeated.
+
+**Diagnostic (CPU).** Fairport 05.30 only: EXP-RAY-02's 197 windows and stored seed-0 rows, with the
+same ray model (run-7 pose) and EXP-RAY-03's far-band rows: targets whose ray-expected diameter on
+the ground is under 14 px, or whose ray misses the ground.
+
+- **Candidates:** each detector's rows at the target frame after fixed-response removal and routing
+  (the tracker's input), for control and B. A candidate's place is its ray ground point when that
+  lies in the field or its 4 m apron. An off-plane candidate gets no cue.
+- **Runners:** person feet on the ray ground, in the field or apron, at the target frame and 5
+  updates earlier (about 1 s), each matched to the nearest earlier feet within 5 m. A runner is a
+  matched player moving at least 2 m/s.
+- **Cue:** a runner points at a candidate when the candidate's place is within 20 m of the runner
+  and within 30 degrees of the runner's direction of motion. A candidate's cue is the number of
+  runners pointing at it.
+- **Measures, per detector, on the far-band rows:**
+  - coverage: rows with a candidate whose cue is at least 1;
+  - false lead: a covered row whose highest-cue candidate (ties go to the higher score) is outside
+    the scorer's match radius of the truth;
+  - ranking: rows whose top candidate by cue, then score, is the ball (within the radius), against
+    rows whose top-scoring candidate is the ball (the detector's own ranking).
+
+**Rule (fixed before reading).** The cue goes to a replay only if, for both control and B:
+1. coverage is at least 50 % of the far-band rows;
+2. false leads are at most 50 % of the covered rows;
+3. the cue's ranking puts the ball on top on at least 3 more far-band rows than the detector's.
+
+The replay would be the unchanged tracker with each far-band ground candidate's emission lowered by
+0.5 per runner pointing at it (at most 3), at every window frame, under EXP-RAY-02's pass rule.
+Otherwise it stops here.
+
+## EXP-RAY-04: which part of the ray slice costs the inside rows (declared 2026-12-11, before any run)
+
+EXP-RAY-02's slice gains where it was aimed (set A +3 to +8 on every detector, B's human rows +9)
+but loses 4-12 tracked rows inside the outline. This takes it apart. CPU only; Fairport 05.30, the
+same 197 windows, seed-0 rows, pose, sets I and A, and scorer as EXP-RAY-02. Each variant changes
+only the tracker's geometry (`b_arm_score score --ray-calibration ... --ray-variant`):
+
+- (a) `ground`: the unchanged `track_ball` with the ray model's ground points for every candidate
+  and person's feet, wherever they land. A ray that misses the ground is unusable, as a point with
+  no ground place is in the unchanged tracker. No off-plane cuts, no touchline prior.
+- (b) `dome`: (a) plus the off-plane cuts and their links (EXP-RAY-02's dome over the field and its
+  4 m apron); no touchline prior.
+- (c) `slice`: (b) plus the touchline restart prior: EXP-RAY-02 as run. It must reproduce
+  EXP-RAY-02's rows.
+- (d) `field-cut`: (c) with the review's fix. The 05.30 camera stands at y = -5.6 m, outside the
+  apron's wall at y = -4 m, so every off-plane cut started within about 2 m of the camera and two
+  balls 8 m up over opposite far corners linked at 2.9 m. Here the off-plane cuts are kept over the
+  field rectangle only (no apron), which separates those two at 10.2 m, over the 9 m one-step cap.
+  The touchline restart applies only between the goal lines. Cuts still begin at the near
+  touchline, so two balls 8 m up and 40 m apart along the far touchline link at about 3.5 m. The
+  stored candidate size is the detector's box (B's median 38 px), not the ball's diameter, so it
+  is not used to place a ball along its ray.
+
+**Pass rule (fixed before scoring), per variant: EXP-RAY-02's, for both control and B.** The
+tracked human rows rise by at least 9 of 163 or set A's tracked rows by at least 8, and at most 2
+tracked set-I rows are lost, both against the unchanged tracker. Resized is reported, not ruled.
+
+**Attribution (fixed before scoring).** For control and B, each step's cost is the rise in lost
+set-I rows (against the unchanged tracker) from the step before: (a) against the unchanged tracker,
+(b) against (a), (c) against (b). The step with the largest rise, summed over control and B, is
+named as the part that costs the inside rows; each lost row is also listed with the first variant
+that loses it. A pass does not ship anything into the framer: the clip ladder's in-frame score
+decides.
+
 ## EXP-RAY-03: where the players run, as a lead to the far ball (declared 2026-12-11, before any run)
 
 Mark: "You may want to try relying more heavily on other signals on the far edge of the field,

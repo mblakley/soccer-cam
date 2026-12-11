@@ -50,6 +50,8 @@ FAR_PX = 14.0
 FALSE_SCORE = 0.2
 # what every detector's rows must share: the scored difference is the ball detector alone
 SHARED = ("person_sha256", "polygon_px", "width", "height", "video_rotation")
+# ``training.world_model.ray_track.VARIANTS`` (imported lazily: it needs scipy)
+RAY_VARIANTS = ("ground", "dome", "slice", "field-cut")
 # the only games this development read may score (an allowlist: a game missing from every list is
 # not thereby a development game)
 SCOREABLE = ("heat__2026.05.30_vs_Fairport_away", "heat__2026.05.28_vs_Fairport_away")
@@ -132,11 +134,16 @@ def cmd_frames(a) -> None:
 
 
 def score_detector(
-    rows_doc: dict, win: dict, subset: set[int], ray_calibration=None
+    rows_doc: dict,
+    win: dict,
+    subset: set[int],
+    ray_calibration=None,
+    ray_variant: str = "slice",
 ) -> dict:
     """``ray_calibration``: a camera-calibration report; when given, the track comes from the
     ray-geometry state slice (``training.world_model.ray_track``, EXP-RAY-02) with the game's
-    ``pose_ideal``, and everything else is unchanged."""
+    ``pose_ideal``, or from one of its parts (``ray_variant``, EXP-RAY-04), and everything else is
+    unchanged."""
     w, h = rows_doc["width"], rows_doc["height"]
     poly = np.asarray(rows_doc["polygon_px"], np.float32).reshape(-1, 2)
     geo = build_field_geometry(poly)
@@ -167,7 +174,7 @@ def score_detector(
             choice, link = cf.track_ball(times, rows, geo, feet, cfg)
         else:
             feet = cf.feet_world(boxes, w, h, ray)
-            choice, link = ray_track.track_ball_ray(times, rows, ray, feet, cfg)
+            choice, link = ray_track.track(ray_variant, times, rows, ray, feet, cfg)
         xy, _conf = cf.ball_series(times, rows, choice, link, geo, cfg)
         k0 = frames.index(t["frame"])
         p = np.asarray(t["xy"], float)
@@ -254,6 +261,7 @@ def cmd_score(a) -> None:
         }
         if a.ray_calibration
         else None,
+        "ray_variant": a.ray_variant if a.ray_calibration else None,
         "detectors": {},
     }
     shared = None
@@ -275,7 +283,7 @@ def cmd_score(a) -> None:
         elif same != shared:
             differ = sorted(k for k in same if same[k] != shared[k])
             raise SystemExit(f"{name}: {differ} differ from the first detector's")
-        res = score_detector(doc, win, subset, a.ray_calibration)
+        res = score_detector(doc, win, subset, a.ray_calibration, a.ray_variant)
         res["rows_sha256"] = [hashlib.sha256(r).hexdigest() for r in raws]
         out["detectors"][name] = res
         print(name, json.dumps(res["summary"]))
@@ -309,6 +317,12 @@ def main() -> None:
     s.add_argument(
         "--ray-calibration",
         help="camera-calibration report: track with the ray-geometry state slice (EXP-RAY-02)",
+    )
+    s.add_argument(
+        "--ray-variant",
+        default="slice",
+        choices=RAY_VARIANTS,
+        help="which part of the slice (EXP-RAY-04); used only with --ray-calibration",
     )
     s.add_argument("--out", required=True)
     a = p.parse_args()

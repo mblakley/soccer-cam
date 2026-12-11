@@ -15,14 +15,20 @@ restart costs are ``track_ball``'s, except that a restart into a candidate withi
 of a touchline (either side) costs ``TOUCHLINE_RESTART`` of the restart cost: play restarts there.
 
 Metres are those of the pose's declared field width; the scale is not certified.
+
+EXP-RAY-04 takes the slice apart (``VARIANTS``, ``track``): ``ground`` is ``track_ball`` itself on
+the ray model's ground points; ``dome`` adds the off-plane cuts and their links; ``slice`` adds the
+touchline restarts (EXP-RAY-02 as run); ``field-cut`` is the slice with the off-plane cuts kept over
+the field rectangle only and the touchline restart only along the field's length.
 """
 
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
-from training.cli.clip_framer import TrackConfig
+from training.cli.clip_framer import TrackConfig, track_ball
 from video_grouper.inference.camera_model import CameraModel, Lens, Pose
 
 APRON_M = 4.0
@@ -69,9 +75,11 @@ class RayGround:
             out[ok] = self.model.expected_diameter_px(g[ok])
         return out
 
-    def cuts(self, pts):
+    def cuts(self, pts, margin_m: float = APRON_M):
         """Per pixel: ``(a, b, ground)``. ``a``-``b`` is the 3-D segment the ball can occupy (equal
-        for a ground candidate), NaN when the ray never enters the dome."""
+        for a ground candidate), NaN when the ray never enters the dome. ``margin_m``: how far the
+        dome reaches past the field rectangle for an off-plane cut; a candidate is ground within
+        ``APRON_M`` whatever it is."""
         p = np.asarray(pts, dtype=np.float64).reshape(-1, 2)
         n = len(p)
         a = np.full((n, 3), np.nan)
@@ -88,8 +96,8 @@ class RayGround:
             c = np.asarray(self.model.pose.centre, dtype=np.float64)
             r = self.model.rays(p[off])
             L, W = self.field_length_m, self.field_width_m
-            lo = np.array([-APRON_M, -APRON_M, 0.0])
-            hi = np.array([L + APRON_M, W + APRON_M, DOME_TOP_M])
+            lo = np.array([-margin_m, -margin_m, 0.0])
+            hi = np.array([L + margin_m, W + margin_m, DOME_TOP_M])
             with np.errstate(divide="ignore", invalid="ignore"):
                 t1 = (lo - c) / r
                 t2 = (hi - c) / r
@@ -107,14 +115,19 @@ class RayGround:
             b[idx] = c + t9[hit, None] * r[hit]
         return a, b, ground
 
-    def near_touchline(self, pts) -> np.ndarray:
+    def near_touchline(self, pts, within_length: bool = False) -> np.ndarray:
+        """Ground point within ``TOUCHLINE_M`` of a touchline; with ``within_length`` only where it
+        lies between the goal lines (not behind a goal near a corner)."""
         g = self.image_to_world(pts)
-        W = self.field_width_m
-        y = g[:, 1]
+        W, L = self.field_width_m, self.field_length_m
+        x, y = g[:, 0], g[:, 1]
         with np.errstate(invalid="ignore"):
-            return np.isfinite(y) & (
+            near = np.isfinite(y) & (
                 (np.abs(y) <= TOUCHLINE_M) | (np.abs(W - y) <= TOUCHLINE_M)
             )
+            if within_length:
+                near &= (x >= 0) & (x <= L)
+        return near
 
 
 def segment_distances(a1, b1, a2, b2) -> np.ndarray:
@@ -166,8 +179,46 @@ def _point_segment_2d(pts, a, b) -> np.ndarray:
     return np.linalg.norm(q - t[..., None] * d, axis=-1)
 
 
+@dataclass(frozen=True)
+class SliceConfig:
+    """What of the slice is on (EXP-RAY-04). The defaults are the slice as EXP-RAY-02 ran it."""
+
+    cut_margin_m: float = APRON_M  # dome margin past the field for off-plane cuts
+    touchline_restart: float = TOUCHLINE_RESTART  # 1.0: no touchline prior
+    touchline_within_length: bool = False
+
+
+# None: ``track_ball`` on the ray model's ground points (no cuts, no touchline prior)
+VARIANTS = {
+    "ground": None,
+    "dome": SliceConfig(touchline_restart=1.0),
+    "slice": SliceConfig(),
+    "field-cut": SliceConfig(cut_margin_m=0.0, touchline_within_length=True),
+}
+
+
+def track(
+    variant: str,
+    times,
+    rows,
+    geo: RayGround,
+    feet_world=None,
+    cfg: TrackConfig = TrackConfig(),
+):
+    """Track with one of ``VARIANTS``; returns ``track_ball``'s ``(choice, is_link)``."""
+    sc = VARIANTS[variant]
+    if sc is None:
+        return track_ball(times, rows, geo, feet_world, cfg)
+    return track_ball_ray(times, rows, geo, feet_world, cfg, sc)
+
+
 def track_ball_ray(
-    times, rows, geo: RayGround, feet_world=None, cfg: TrackConfig = TrackConfig()
+    times,
+    rows,
+    geo: RayGround,
+    feet_world=None,
+    cfg: TrackConfig = TrackConfig(),
+    sc: SliceConfig = SliceConfig(),
 ):
     """``clip_framer.track_ball`` on ray cuts (see the module docstring). Same return value."""
     n = len(times)
@@ -177,13 +228,19 @@ def track_ball_ray(
     emit = []
     for r in rows:
         a, b, _ground = (
-            geo.cuts(r[:, :2]) if len(r) else (np.zeros((0, 3)),) * 2 + (None,)
+            geo.cuts(r[:, :2], sc.cut_margin_m)
+            if len(r)
+            else (np.zeros((0, 3)),) * 2 + (None,)
         )
         cut_a.append(a)
         cut_b.append(b)
         restart_k.append(
             cfg.restart_cost
-            * np.where(geo.near_touchline(r[:, :2]), TOUCHLINE_RESTART, 1.0)
+            * np.where(
+                geo.near_touchline(r[:, :2], sc.touchline_within_length),
+                sc.touchline_restart,
+                1.0,
+            )
             if len(r)
             else np.zeros(0)
         )
