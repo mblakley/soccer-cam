@@ -136,6 +136,8 @@ tracked of 163, set A of 78, set I lost / gained of 128):
   60fa59b9...; the per-row diffs and the metres-per-pixel measure, `rowdiff.py` and rowdiff.json
   440ecc58.... Inputs: EXP-RAY-02's windows (subset 34f5af85...), seed-0 rows and pose
   (calibration-run7.json 21964ff3...).
+- rowdiff.json's hash 440ecc58 was checked by the PR #334 reviewer and not re-verified by the
+  author. The file's location is unknown, so that file's provenance rests on the reviewer's check.
 
 ## EXP-RAY-03: where the players run, as a lead to the far ball (declared 2026-12-11, before any run)
 
