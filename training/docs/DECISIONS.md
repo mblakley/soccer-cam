@@ -45,6 +45,11 @@ used.
     calibration passes it.
   - Lines that fix the height overrule it: clean synthetic lines from a camera 7 m up fit at
     6.8 m, with the length within 2 %. Lines that leave the height free take the prior.
+  - On a three-game calibration run it is light: Chili 06.20 (now 9v9, 45.7 m wide) moves from
+    9.6 m to 6.0 m, Western NY 05.30 from 2.2 m to 2.6 m, and Lakefront 06.06 stays at 2.9 m.
+    Held-out line medians are 2.3-3.5 px. A heavier weight pulls clean 7 m lines into the box
+    and moves the length by up to 20 %, so the heights stay uncertified until the scale is
+    settled.
   - `fit_pose` now requires the length and width, so no caller falls back to 60 m.
 - **Why a prior and not a fit:** painted lines fix the pose only up to scale, and on five of
   seven games they also leave the height per field width free (EXPERIMENTS 2026-12-10, "Scale
