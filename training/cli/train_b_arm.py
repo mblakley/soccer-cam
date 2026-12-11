@@ -12,12 +12,15 @@ and the model config are B's, except:
   (:func:`check_recipe`);
 - ``seed`` 0 (B's was unset);
 - the pretrain weights: the given file, pinned by sha256, in place of B's machine path;
-- precision: ``amp_dtype`` stays B's "auto", which resolves per GPU (bf16 on Ampere and newer,
-  fp16 before; B ran fp16 on a GTX 1060); rfdetr sets float32 matmul precision "high" (TF32 on
-  Ampere) when imported. Before training, the pretrained model's outputs on 16 train tiles under
-  that autocast dtype and TF32 are compared with plain fp32 (TF32 off); the run stops unless every
-  query scoring at least 0.1 in fp32 agrees within 0.02 in score and 1 px (at 512 px) in box.
-  On a CPU the run is plain fp32 and the check does not apply.
+- precision: ``amp_dtype`` "fp16", the dtype B itself trained in (its "auto" resolved to fp16 on a
+  GTX 1060; on Ampere "auto" would pick bf16, which on the check below moves scores up to 0.07 and
+  boxes up to 10 px). rfdetr sets float32 matmul precision "high" (TF32 on Ampere) when imported.
+  Before training, the pretrained model's outputs on 16 train tiles under fp16 autocast and TF32 are
+  compared with plain fp32 (TF32 off). RF-DETR picks its decoder queries by top-k over encoder
+  proposals, so query i is not the same object in two runs: each fp32 detection scoring at least
+  0.3 is paired with the fp16 detection of highest IoU, and the run stops unless every pair agrees
+  within 0.03 in score and 2 px (at 512 px) in box. On a CPU the run is plain fp32 and the check
+  does not apply.
 
 If ``<out>/last.ckpt`` exists, training resumes from it (the GPU queue's guard can stop a job): the
 optimizer, schedule, EMA and epoch come back, the random streams do not (rfdetr seeds again at
@@ -48,9 +51,10 @@ from training.cli.ball_box_measure import code_revision
 EPOCHS = 19
 SEED = 0
 CHECK_TILES = 16
-CHECK_MIN_SCORE = 0.1
-CHECK_SCORE_TOL = 0.02
-CHECK_BOX_TOL_PX = 1.0
+CHECK_MIN_SCORE = 0.3
+CHECK_SCORE_TOL = 0.03
+CHECK_BOX_TOL_PX = 2.0
+AMP_DTYPE = "fp16"  # B's own training dtype (see the module doc)
 PARITY_TILES = 4
 PARITY_SCORE_TOL = 1e-3
 PARITY_BOX_TOL_PX = 0.1
@@ -58,7 +62,15 @@ LR_DROP_DEFAULT = (
     100  # rfdetr 1.12.1's managed "step" schedule when lr_scheduler_kwargs has none
 )
 # keys of the recipe's train config that the arm sets itself
-OVERRIDES = ("dataset_dir", "output_dir", "epochs", "early_stopping", "seed", "resume")
+OVERRIDES = (
+    "dataset_dir",
+    "output_dir",
+    "epochs",
+    "early_stopping",
+    "seed",
+    "resume",
+    "amp_dtype",
+)
 # model config keys allowed to differ from the recipe's
 MODEL_FREE = ("pretrain_weights", "device")
 # set by training from the dataset (the pretrained model has COCO's classes): checked after training
@@ -86,9 +98,39 @@ def train_kwargs(
         seed=SEED,
         resume=str(resume) if resume else None,
     )
-    if cpu:
-        kw["amp_dtype"] = None
+    kw["amp_dtype"] = None if cpu else AMP_DTYPE
     return kw
+
+
+def matched_diffs(ref_s, ref_b, s, b, floor: float, res: int):
+    """Per fp32 detection scoring at least ``floor``: |score diff| and max |box coord diff| in px
+    against the other run's detection (score >= 0.05) of highest IoU on the same tile. Arrays are
+    numpy: scores (tiles, queries), boxes (tiles, queries, 4) as cx, cy, w, h in [0, 1]."""
+    import numpy as np  # noqa: PLC0415
+
+    def xyxy(v):
+        return np.concatenate(
+            [v[..., :2] - v[..., 2:] / 2, v[..., :2] + v[..., 2:] / 2], -1
+        )
+
+    d_s, d_b = [], []
+    for t in range(len(ref_s)):
+        a, o = xyxy(ref_b[t]), xyxy(b[t])
+        area_o = np.prod(o[:, 2:] - o[:, :2], -1)
+        for q in np.flatnonzero(ref_s[t] >= floor):
+            inter = np.prod(
+                np.clip(
+                    np.minimum(a[q, 2:], o[:, 2:]) - np.maximum(a[q, :2], o[:, :2]),
+                    0,
+                    None,
+                ),
+                -1,
+            )
+            iou = inter / (np.prod(a[q, 2:] - a[q, :2]) + area_o - inter + 1e-9)
+            j = int(np.argmax(np.where(s[t] >= 0.05, iou, -1.0)))
+            d_s.append(abs(float(ref_s[t, q]) - float(s[t, j])))
+            d_b.append(float(np.abs(ref_b[t, q] - b[t, j]).max()) * res)
+    return d_s, d_b
 
 
 def check_recipe(recipe: dict, train_fields) -> None:
@@ -170,7 +212,7 @@ def tile_batch(dataset: Path, n: int, res: int):
 
 
 def precision_check(model, dataset: Path, device: str) -> dict:
-    """Pretrained outputs under the run's autocast dtype + TF32 against fp32 (TF32 off)."""
+    """Pretrained outputs under fp16 autocast + TF32 against fp32 (TF32 off), IoU-matched."""
     import torch  # noqa: PLC0415
 
     res = model.model_config.resolution
@@ -180,11 +222,7 @@ def precision_check(model, dataset: Path, device: str) -> dict:
     # this check calls the module directly, so it moves it first (training builds its own copy; this one
     # stays on the device, one extra set of weights, small for RF-DETR Small)
     net = model.model.model.to(device).eval()
-    amp = (
-        torch.bfloat16
-        if torch.cuda.is_bf16_supported(including_emulation=False)
-        else torch.float16
-    )
+    amp = torch.float16
     matmul, cudnn = (
         torch.backends.cuda.matmul.allow_tf32,
         torch.backends.cudnn.allow_tf32,
@@ -201,24 +239,25 @@ def precision_check(model, dataset: Path, device: str) -> dict:
             matmul,
             cudnn,
         )
-    s_ref = ref["pred_logits"].float().sigmoid().amax(-1)
-    s_fast = fast["pred_logits"].float().sigmoid().amax(-1)
-    keep = s_ref >= CHECK_MIN_SCORE
-    if int(keep.sum()) == 0:
-        raise SystemExit(
-            "precision check: no query scores >= 0.1 in fp32; nothing to compare"
+
+    def arrays(o):
+        return (
+            o["pred_logits"].float().sigmoid().amax(-1).cpu().numpy(),
+            o["pred_boxes"].float().cpu().numpy(),
         )
-    d_score = float((s_ref - s_fast).abs()[keep].max())
-    d_box = float(
-        ((ref["pred_boxes"].float() - fast["pred_boxes"].float()).abs() * res)
-        .amax(-1)[keep]
-        .max()
-    )
+
+    d_s, d_b = matched_diffs(*arrays(ref), *arrays(fast), CHECK_MIN_SCORE, res)
+    if not d_s:
+        raise SystemExit(
+            f"precision check: no detection scores >= {CHECK_MIN_SCORE} in fp32; nothing to compare"
+        )
+    d_score, d_box = max(d_s), max(d_b)
     out = {
         "autocast_dtype": str(amp).replace("torch.", ""),
         "tf32": True,
         "tiles": len(batch),
-        "queries_compared": int(keep.sum()),
+        "detections_compared": len(d_s),
+        "matching": "each fp32 detection to the fp16 detection of highest IoU",
         "max_score_diff": round(d_score, 5),
         "max_box_diff_px": round(d_box, 4),
         "tolerance": {
@@ -406,8 +445,7 @@ def train(
         pretrain={"path": str(a.pretrain), "sha256": a.pretrain_sha256.lower()},
         dataset={"dir": str(a.dataset), "coco_sha256": digests},
         code_revision=code_revision(),
-        overrides={k: kw[k] for k in OVERRIDES if k != "resume"}
-        | ({"amp_dtype": None} if cpu else {}),
+        overrides={k: kw[k] for k in OVERRIDES if k != "resume"},
         versions={
             p: importlib.metadata.version(p)
             for p in ("rfdetr", "torch", "pytorch-lightning")

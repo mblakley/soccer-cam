@@ -45,7 +45,7 @@ def test_train_kwargs_keep_the_recipe_and_set_the_arm():
         Path("D:/run")
     )
     assert kw["epochs"] == 19 and kw["early_stopping"] is False and kw["seed"] == 0
-    assert kw["resume"] is None and kw["amp_dtype"] == "auto"
+    assert kw["resume"] is None and kw["amp_dtype"] == "fp16"
 
 
 def test_train_kwargs_resume_and_cpu():
@@ -127,3 +127,21 @@ def test_classes_are_checked_after_training_not_before():
     tba.check_model_config(_Model(pre), recipe, tba.MODEL_FREE + tba.SET_BY_TRAINING)
     with pytest.raises(SystemExit):
         tba.check_model_config(_Model(pre), recipe)
+
+
+def test_precision_check_pairs_detections_by_iou_not_query_index():
+    import numpy as np
+
+    # two detections whose query slots swap between runs: by index they differ completely
+    ref_s = np.array([[0.9, 0.5, 0.01]])
+    ref_b = np.array(
+        [[[0.2, 0.2, 0.1, 0.1], [0.7, 0.7, 0.1, 0.1], [0.5, 0.5, 0.1, 0.1]]]
+    )
+    s = np.array([[0.49, 0.91, 0.01]])
+    b = np.array([[[0.7, 0.7, 0.1, 0.1], [0.2, 0.2, 0.1, 0.101], [0.5, 0.5, 0.1, 0.1]]])
+    d_s, d_b = tba.matched_diffs(ref_s, ref_b, s, b, 0.3, 512)
+    assert len(d_s) == 2 and max(d_s) < 0.02 and max(d_b) < 0.6  # 0.001 x 512 px
+    # a detection the other run lost entirely is paired with what overlaps most and shows the change
+    s_lost = np.array([[0.01, 0.91, 0.01]])
+    d_s, _ = tba.matched_diffs(ref_s, ref_b, s_lost, b, 0.3, 512)
+    assert max(d_s) > 0.4

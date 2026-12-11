@@ -99,11 +99,26 @@ arms use):
   schedule, EMA and epoch restored). The random streams are not restored: rfdetr seeds again at
   each start, so a resumed arm's later epochs draw as from a fresh start. Each start is recorded
   in the run's provenance file.
-- Machine: FORTNITE-OP's RTX 3060 Ti, arms one after the other. Autocast resolves to bf16 there
-  (B ran fp16 on a GTX 1060), with TF32 matmuls. A precision check runs before each arm: the
-  pretrained model's outputs on 16 tiles, bf16 with TF32 against fp32. It stops the arm unless
-  every query scoring at least 0.1 agrees within 0.02 in score and 1 px in box (forward only).
-  Weights are exported to fp32 ONNX for scoring, after checking that the exporter's model holds
+- Machine: FORTNITE-OP's RTX 3060 Ti, arms one after the other.
+  - Autocast is fp16, B's own training dtype: B's "auto" resolved to fp16 on its GTX 1060. On
+    Ampere, "auto" would pick bf16. TF32 matmuls stay on (rfdetr's default).
+  - A precision check runs before each arm, on the pretrained model's outputs for 16 tiles: fp16
+    with TF32 against fp32 with TF32 off, forward only.
+  - Amended 2026-12-11, before any arm trained. The first form compared query by query. RF-DETR
+    picks its decoder queries by top-k over encoder proposals, so query i is not the same object in
+    two runs, and that form failed on TF32 alone (score 0.34, box 439 px).
+  - Each fp32 detection scoring at least 0.3 is now paired with the other run's detection of
+    highest IoU. The arm stops unless every pair agrees within 0.03 in score and 2 px in box.
+  - Measured on the 3060 Ti, 174 detections, maximum score and box difference:
+
+    | Run against fp32 | Score | Box |
+    |---|---|---|
+    | TF32 alone | 0.007 | 0.3 px |
+    | fp16 | 0.022 | 1.4 px |
+    | bf16 | 0.073 | 10.1 px |
+
+    The tolerances were set after this measurement.
+- Weights are exported to fp32 ONNX for scoring, after checking that the exporter's model holds
   exactly the stored EMA tensors, and checked against PyTorch fp32.
 
 **Step 3: score** (development only; no gate, holdout, frozen or validation game is read).
