@@ -11,7 +11,7 @@ See EXPERIMENTS EXP-RAY-01, -02 and -03 and DECISIONS 2026-12-11.
 - **EXP-RAY-02:** ground or off-plane states, a dome link bound and touchline restarts gain 3-8
   rows above the far edge and in the air. They lose 4-12 rows inside the outline, so the slice
   fails.
-- **EXP-RAY-03:** players' meeting point is 10 m or more off on 57 of 59 far-band rows.
+- **EXP-RAY-03:** players' meeting point is more than 10 m off on 57 of 59 far-band rows.
 - **Next:** a tracker state model that keeps inside rows (find which part of the slice costs
   them). A far-ball test with no 8 px floor, after seed 1.
 

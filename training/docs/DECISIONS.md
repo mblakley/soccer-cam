@@ -16,7 +16,9 @@ content or decision changed.*
 - **Ray geometry enters the tracker only with an off-plane state, and the first slice is not
   enough.** EXP-RAY-02 tried ground and off-plane candidates, dome links and cheaper touchline
   restarts on the stored seed-0 rows. It gained above the far edge and in the air, but lost 4-12
-  tracked rows inside the outline on every detector. Nothing ships into the framer.
+  tracked rows inside the outline on every detector. Nothing ships into the framer. Its
+  off-plane link bound was too loose (the camera stands outside the dome), so the next slice
+  starts there.
 - **Player movement.** Mark: "You may want to try relying more heavily on other signals on the far
   edge of the field, like player movement (generally one or more players runs toward the ball)."
   The existing player cues use positions only. The first motion cue, the meeting point of all

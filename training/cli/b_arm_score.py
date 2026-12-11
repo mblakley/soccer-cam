@@ -248,6 +248,12 @@ def cmd_score(a) -> None:
         "subset_sha256": hashlib.sha256(Path(a.subset).read_bytes()).hexdigest()
         if a.subset
         else None,
+        "ray_calibration": {
+            "file": Path(a.ray_calibration).name,
+            "sha256": hashlib.sha256(Path(a.ray_calibration).read_bytes()).hexdigest(),
+        }
+        if a.ray_calibration
+        else None,
         "detectors": {},
     }
     shared = None

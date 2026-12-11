@@ -64,7 +64,9 @@ count as part of the test. Otherwise it stops here.
 - So a least-squares meeting point of every mover's line is not a lead. The movers include
   players holding their shape and runners away from the ball, so "one or more players runs
   toward the ball" is not tested by this point. A cue that picks the runners first is open.
-- Provenance: soccer-cam d47084c4, `converge.py`; inputs EXP-RAY-02's windows, rows and pose.
+- Provenance: rule declared at d47084c4; run with the tracker code of 738cdd51. The diagnostic
+  script `converge.py` is kept with the run's outputs, not in the repo. Inputs: EXP-RAY-02's
+  windows, rows and pose.
 
 ## EXP-RAY-02: a ray-geometry tracker state slice, replayed on EXP-HYB-07's seed-0 rows (declared 2026-12-11, before any run)
 
@@ -120,11 +122,20 @@ seed-0 scores (117 / 116 / 116).
 - But it trades rows inside the outline on every detector: 4-12 lost against 7-11 gained.
 - Which part costs the inside rows was not separated, because the rule says stop: the ray
   ground metres, the dome links, or the cheaper touchline restarts.
+- A likely cause, found in review and not tested: the dome link bound barely constrains. The
+  05.30 camera stands at y = -5.6 m, outside the dome wall at y = -4 m. So every off-plane cut
+  starts within a few metres of the camera, and two balls 8 m up over opposite far corners,
+  about 110 m apart, link at 2.9 m (one step allows 9 m).
+- Two details the declaration's wording does not spell out:
+  - the lonely cost uses person feet on the ray ground, and the horizontal distance from feet
+    to the cut;
+  - `near_touchline` tests y against the touchlines at any x, so an off-plane candidate behind
+    a goal line within 4 m of a touchline also gets the halved restart.
 - Code: `training/world_model/ray_track.py`; `b_arm_score score --ray-calibration`. The pose
   comes from run 7 (calibration-run7.json sha256 21964ff3...).
 - Rows: the seed-0 rows of EXP-HYB-07 (scoring code 0a0b2205, rows 5b40a50c; models B 0207b0c1,
   control 7241d592, resized 491501b9, person c97bed9c).
-- Code at d47084c4.
+- Code: 738cdd51 (rule declared at 68369dc2).
 
 ## EXP-RAY-01: place, phase and the far/near split re-tagged on the ray model (declared 2026-12-11, before any run)
 
@@ -168,7 +179,13 @@ and D2 (BALL_GEOMETRY_PHYSICS) and EXP-HYB-07's far/near split.**
   - The poses are run 7's, in metres of a declared 60 m width, and 05.30's length (119 m) is
     not certified. Places along the length near the goal lines are the least sure.
   - The phase rules are proxies, unchanged and not checked by eye.
-- Provenance: soccer-cam d47084c4; `raytag.py` with phase.py's rules; inputs the ±20 s step-1
+- D2's ray version (BALL_GEOMETRY_PHYSICS): the 1,320 measured labels of EXP-HYB-07's measure
+  (code 48e7d235), kept to the three games with a run-7 Reolink pose (05.28, 05.30, WNY 05.30;
+  140 labels). Each label's source position (tile origin plus box centre) is placed by the ray
+  model, and its measured diameter is compared to the synthesized one and to the ray-expected
+  one for a ball on the ground. The Dahua games' poses were not used.
+- Provenance: rule declared at 68369dc2, run with the code of 738cdd51; `raytag.py` with
+  phase.py's rules (diagnostic scripts kept with the run's outputs, not in the repo); inputs the ±20 s step-1
   attribution rows and their flat tags (rows-tagged.json 53be258c...) and calibration-run7.json
   (21964ff3...).
 
