@@ -11,9 +11,12 @@ detector's box, which would carry the trained sizes back in):
 
 - background: the median Lab colour of a ring around the centre;
 - contrast blob: pixels farther in Lab from the background than a threshold (Otsu over the window,
-  and 0.75x and 1.25x of it); the 8-connected component nearest the centre within
-  ``max(3, 0.6 x side)`` px; its equivalent diameter at each threshold and its extent at Otsu's;
-- radial edge: the radius of the strongest mean Sobel magnitude on circles about the blob centre.
+  and 0.75x and 1.25x of it), leaving out pixels of the opposite lightness polarity to the ball (the
+  camera's sharpening rings a white ball with a dark halo); the 8-connected component nearest the
+  centre within ``max(3, 0.6 x side)`` px, holes filled; its equivalent diameter at each threshold
+  and its extent at Otsu's;
+- radial edge: the radius where the ball-polarity lightness falls fastest outward, on circles about
+  the blob centre, searched within 0.5x to 1.6x the blob's radius.
 
 The label's diameter is the median of those estimates. It is unmeasured (with a reason) when fewer
 than three estimates exist, when they spread by more than 1.8x, when the blob touches the window
@@ -96,11 +99,12 @@ def _otsu(values: np.ndarray) -> float:
     return float(t)
 
 
-def _blob(diff: np.ndarray, t: float, centre: float, search: float):
-    """The component of ``diff > t`` nearest the window centre within ``search`` px, as
-    ``(area, extent, cx, cy, touches_edge)``, or None."""
-    mask = (diff > t).astype(np.uint8)
-    n, lab, stats, cents = cv2.connectedComponentsWithStats(mask, connectivity=8)
+def _blob(mask: np.ndarray, centre: float, search: float):
+    """The component of ``mask`` nearest the window centre within ``search`` px, with its holes
+    filled (a ball's dark patches), as ``(area, extent, cx, cy, touches_edge)``, or None."""
+    n, lab, stats, cents = cv2.connectedComponentsWithStats(
+        mask.astype(np.uint8), connectivity=8
+    )
     best, best_d = None, None
     yy, xx = np.nonzero(lab)
     if not len(yy):
@@ -113,8 +117,14 @@ def _blob(diff: np.ndarray, t: float, centre: float, search: float):
             best, best_d = k, dk
     if best is None:
         return None
-    x, y, w, h, area = stats[best]
-    size = diff.shape[0]
+    x, y, w, h, _ = stats[best]
+    contours, _h = cv2.findContours(
+        (lab == best).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE
+    )
+    filled = np.zeros(mask.shape, np.uint8)
+    cv2.drawContours(filled, contours, -1, 1, thickness=cv2.FILLED)
+    area = int(filled.sum())
+    size = mask.shape[0]
     touches = x == 0 or y == 0 or x + w >= size or y + h >= size
     return (
         int(area),
@@ -125,21 +135,24 @@ def _blob(diff: np.ndarray, t: float, centre: float, search: float):
     )
 
 
-def _radial_edge(gray: np.ndarray, cx: float, cy: float, r_max: float) -> float | None:
-    gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
-    gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
-    mag = np.hypot(gx, gy)
+def _radial_edge(
+    signed_l: np.ndarray, cx: float, cy: float, r_min: float, r_max: float
+) -> float | None:
+    """Diameter at the radius where the ball-polarity lightness (``signed_l``: lightness relative to
+    the background, sign set so the ball is positive) falls fastest going outward, on circles about
+    ``(cx, cy)``. A dark patch inside a white ball adds falls and rises on the same circle, which
+    average out; the ball's outline is a fall all round."""
     ang = np.linspace(0, 2 * np.pi, 48, endpoint=False)
-    radii = np.arange(1.0, max(1.5, r_max), 0.5)
+    radii = np.arange(max(1.0, r_min), r_max, 0.5)
     if len(radii) < 3:
         return None
     prof = []
     for r in radii:
         mx = (cx + r * np.cos(ang)).astype(np.float32).reshape(1, -1)
         my = (cy + r * np.sin(ang)).astype(np.float32).reshape(1, -1)
-        prof.append(float(cv2.remap(mag, mx, my, cv2.INTER_LINEAR).mean()))
-    k = int(np.argmax(prof))
-    return float(2 * radii[k])
+        prof.append(float(cv2.remap(signed_l, mx, my, cv2.INTER_LINEAR).mean()))
+    k = int(np.argmin(np.diff(prof)))
+    return float(radii[k] + radii[k + 1])
 
 
 def measure_ball(tile_bgr: np.ndarray, cx: float, cy: float, side: float) -> dict:
@@ -160,10 +173,16 @@ def measure_ball(tile_bgr: np.ndarray, cx: float, cy: float, side: float) -> dic
     t0 = _otsu(diff)
     centre = float(half)
     search = max(3.0, 0.6 * side)
+    # polarity: whether the ball is lighter or darker than its background, from the pixels that
+    # stand out near the label. The camera's sharpening draws a ring of the opposite polarity round
+    # the ball (a dark ring round a white ball); those pixels are not ball.
+    dl = lab[:, :, 0] - bg[0]
+    near = _ring_mask(size, 0.0, max(1.5, 0.5 * side)) & (diff > floor_t)
+    sign = 1.0 if dl[near].sum() >= 0 else -1.0
     est, blob0 = [], None
     for f in (0.75, 1.0, 1.25):
         t = max(floor_t, f * t0)
-        b = _blob(diff, t, centre, search)
+        b = _blob((diff > t) & (sign * dl > -0.5 * t), centre, search)
         if b is None:
             continue
         area, extent, bx, by, touches = b
@@ -175,10 +194,19 @@ def measure_ball(tile_bgr: np.ndarray, cx: float, cy: float, side: float) -> dic
         if f == 1.0:
             blob0 = b
             est.append(extent)
-    cxs, cys = (blob0[2], blob0[3]) if blob0 else (centre, centre)
-    edge = _radial_edge(lab[:, :, 0], cxs, cys, 0.7 * half)
-    if edge is not None and blob0 is not None:
-        est.append(edge)
+    if blob0 is not None:
+        # the outline's radius within 0.5x to 1.6x the blob's, so a dark patch's edge inside a
+        # white ball is not taken for it
+        r_blob = np.sqrt(blob0[0] / np.pi)
+        edge = _radial_edge(
+            (sign * dl).astype(np.float32),
+            blob0[2],
+            blob0[3],
+            0.5 * r_blob,
+            min(1.6 * r_blob, 0.9 * half),
+        )
+        if edge is not None:
+            est.append(edge)
     if len(est) < 3:
         return {
             "d": None,

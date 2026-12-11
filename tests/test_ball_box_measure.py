@@ -37,6 +37,26 @@ def test_measures_a_disc_within_20_percent(d):
     assert abs(r["d"] - d) / d < 0.2, r
 
 
+def test_sharpening_halo_is_not_counted_as_ball():
+    def halo(
+        big, s
+    ):  # a dark ring 1.5 px wide round a 10 px white ball, as the camera draws
+        cv2.circle(
+            big, (int(280.3 * s), int(275.6 * s)), int(6.5 * s), (25, 45, 30), -1
+        )
+
+    r = bbm.measure_ball(_tile(10.0, extra=halo), 280.3, 275.6, 8.0)
+    assert r["d"] is not None and abs(r["d"] - 10.0) / 10.0 < 0.15, r
+
+
+def test_ball_with_dark_patches_is_measured_whole():
+    img = _tile(16.0)
+    for dx, dy in ((0, 0), (4, -3), (-4, 3)):
+        cv2.circle(img, (280 + dx, 276 + dy), 2, (20, 20, 20), -1)
+    r = bbm.measure_ball(img, 280.3, 275.6, 14.0)
+    assert r["d"] is not None and abs(r["d"] - 16.0) / 16.0 < 0.2, r
+
+
 def test_dark_ball_against_sky_is_measured():
     def sky(big, s):
         big[: 300 * s] = (225, 205, 190)
