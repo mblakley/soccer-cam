@@ -8,7 +8,7 @@ product runs).
 import datetime as dt
 import re
 
-from video_grouper.inference.field_size import field_size
+from video_grouper.inference.field_size import FieldSize, field_size
 from video_grouper.inference.world_geometry import (  # noqa: F401
     DEFAULT_FALLBACK_BALL_PX,
     DEFAULT_FIELD_LENGTH_M,
@@ -27,7 +27,7 @@ from video_grouper.inference.world_geometry import (  # noqa: F401
 TEAM_BIRTH_YEAR = {"flash": 2013, "heat": 2012, "guzzetta": 2012}
 
 
-def game_field_size(game_id: str, record: dict | None = None):
+def game_field_size(game_id: str, record: dict | None = None) -> FieldSize:
     """Field size of a game: ``field_size_m`` from its ``game.json`` or registry entry when
     recorded, else the prior for the team's age group on the game's date
     (:func:`video_grouper.inference.field_size.field_size`). Raises when neither is known."""

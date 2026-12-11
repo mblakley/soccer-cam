@@ -482,11 +482,12 @@ def camera_model_for(video_format, width, height) -> LensSpec:
 _LENGTH_PER_WIDTH = (1.2, 2.3)
 
 # Camera height prior. Mark, 2026-12-10: the camera is "normally 12 - 16ft up" (3.7-4.9 m). Soft:
-# zero inside the box, then HEIGHT_PRIOR_PX_PER_M pixels per metre outside it, weighted by the
-# square root of the line point count so it counts like a shift of the whole line set; an odd
-# setup can still leave the box when its lines say so.
+# zero inside the box, then one residual per line point of HEIGHT_PRIOR_PX_PER_M pixels per metre
+# outside it, so under any loss it costs like shifting every line point by that much. Lines that
+# fix the height overrule it (clean lines from a camera 7 m up fit at 6.8 m); lines that leave the
+# height free (most games: EXPERIMENTS "Scale and airborne position on Fairport 05.30") take it.
 HEIGHT_PRIOR_M = (3.7, 4.9)
-HEIGHT_PRIOR_PX_PER_M = 30.0
+HEIGHT_PRIOR_PX_PER_M = 1.0
 
 
 def _height_penalty(pose, height_prior_m, n_points):
@@ -495,7 +496,7 @@ def _height_penalty(pose, height_prior_m, n_points):
     lo, hi = height_prior_m
     z = float(pose.centre[2])
     out_m = max(0.0, lo - z, z - hi)
-    return np.array([HEIGHT_PRIOR_PX_PER_M * out_m * np.sqrt(max(n_points, 1))])
+    return np.full(max(n_points, 1), HEIGHT_PRIOR_PX_PER_M * out_m)
 
 
 def _pose_bounds(width_m, fit_length=True):
@@ -534,8 +535,9 @@ def fit_pose(
     lens,
     size,
     lines_px,
-    length_m=95.0,
-    width_m=60.0,
+    *,
+    length_m,
+    width_m,
     fit_length=True,
     loss="soft_l1",
     height_prior_m=None,

@@ -330,7 +330,12 @@ def calibrate_game(g):
     spec = camera_model_for(g["video_format"], w, h)
     lens0 = spec.seed
     field = game_field_size(g["game"], g)
-    sized = {"width_m": field.width_m, "height_prior_m": HEIGHT_PRIOR_M}
+    # a recorded size fixes the length; a prior leaves it free within the pose bounds
+    sized = {
+        "width_m": field.width_m,
+        "height_prior_m": HEIGHT_PRIOR_M,
+        "fit_length": not field.measured,
+    }
     pose, _ = fit_pose(
         lens0, size, outline_lines(g["polygon"]), length_m=field.length_m, **sized
     )
@@ -474,8 +479,9 @@ def main():
             }
             for g in games
         ]
+        fixed_length = any(cals[g["game"]]["field"].measured for g in games)
         lens_all, poses_all = fit_lens_and_poses(
-            items, lspec, height_prior_m=HEIGHT_PRIOR_M
+            items, lspec, height_prior_m=HEIGHT_PRIOR_M, fit_length=not fixed_length
         )
         lenses[camera] = {
             "lens": lens_all,
@@ -486,7 +492,10 @@ def main():
             c = cals[g["game"]]
             w, h = c["size"]
             own_lens, (own_pose,) = fit_lens_and_poses(
-                [items[i]], lspec, height_prior_m=HEIGHT_PRIOR_M
+                [items[i]],
+                lspec,
+                height_prior_m=HEIGHT_PRIOR_M,
+                fit_length=not c["field"].measured,
             )
             # lens from the other games of this camera model (none when it has one game),
             # pose from this game's fit runs
@@ -496,6 +505,7 @@ def main():
                     [it for j, it in enumerate(items) if j != i],
                     lspec,
                     height_prior_m=HEIGHT_PRIOR_M,
+                    fit_length=not fixed_length,
                 )
                 pose_lo, _ = fit_pose(
                     lens_lo,
@@ -504,6 +514,7 @@ def main():
                     length_m=c["pose_ideal"].length_m,
                     width_m=c["field"].width_m,
                     height_prior_m=HEIGHT_PRIOR_M,
+                    fit_length=not c["field"].measured,
                 )
                 cam_lo = CameraModel(lens_lo, pose_lo, w, h)
             res = {
@@ -532,6 +543,8 @@ def main():
                     "length": c["field"].length_m,
                     "width": c["field"].width_m,
                     "source": c["field"].source,
+                    "length_range": list(c["field"].length_range_m),
+                    "width_range": list(c["field"].width_range_m),
                 },
                 "height_prior_m": list(HEIGHT_PRIOR_M),
                 "pose_shared": {

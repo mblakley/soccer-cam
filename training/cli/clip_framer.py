@@ -622,6 +622,7 @@ def plan_clip(
         polygon.astype(np.float32),
         field_length_m=field_size.length_m,
         field_width_m=field_size.width_m,
+        ball_diameter_m=field_size.ball_diameter_m,
     )
     if not geometry.valid:
         raise ValueError("Invalid field geometry")
@@ -821,6 +822,7 @@ def plan_clip(
             "length": field_size.length_m,
             "width": field_size.width_m,
             "source": field_size.source,
+            "ball_diameter": field_size.ball_diameter_m,
         },
         "detected_frames": int(len(sel)),
         "fixed_rows_removed_whole_half": removed,
@@ -953,6 +955,12 @@ def main():
     )
     p.add_argument("--game-id", default="")
     p.add_argument(
+        "--game-json",
+        type=Path,
+        help="the game's game.json (or registry entry): its field_size_m, when recorded, "
+        "is the field size; otherwise the age group's prior from --game-id",
+    )
+    p.add_argument(
         "--near", type=Path, help="near-band rows json {frame: [[x,y,score],...]}"
     )
     p.add_argument("--start", type=int, required=True)
@@ -965,6 +973,8 @@ def main():
         help='json {"track": {...}, "path": {...}}: TrackConfig / PathConfig field overrides',
     )
     args = p.parse_args()
+    if args.dense_half and not args.game_id:
+        p.error("--dense-half needs --game-id (it names the game for its field size)")
     track_cfg, path_cfg = config_from_overrides(
         json.loads(args.config.read_bytes()) if args.config else {}
     )
@@ -976,6 +986,7 @@ def main():
     near = None
     if args.arm == "hybrid":
         near = json.loads(args.near.read_bytes())["rows"]
+    record = json.loads(args.game_json.read_bytes()) if args.game_json else None
     commands, diag, track = plan_clip(
         obs,
         near,
@@ -984,6 +995,7 @@ def main():
         hybrid=args.arm == "hybrid",
         track_cfg=track_cfg,
         path_cfg=path_cfg,
+        field_size=game_field_size(obs.get("game", ""), record),
     )
     diag["config"] = {"track": asdict(track_cfg), "path": asdict(path_cfg)}
     args.output.mkdir(parents=True, exist_ok=True)

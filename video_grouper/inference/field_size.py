@@ -18,12 +18,25 @@ from dataclasses import dataclass
 
 # Length and width ranges (m) and the nominal size used as the prior's centre, per format.
 # 11v11: the Laws of the Game range (90-120 x 45-90 m); nominal 95 x 60 m, the youth size the
-# framer assumed for every game before per-game sizes. 9v9 and 7v7: US Youth Soccer's small-sided
-# recommendations (70-80 x 45-55 yd and 55-65 x 35-45 yd), nominal at their middle.
+# framer assumed for every game before per-game sizes. 7v7: U.S. Soccer's small-sided standard
+# (55-65 x 35-45 yd). 9v9: 70-80 x 45-55 yd, the range state associations publish. Nominal at
+# the middle of each small-sided range. Ball: size 5 (0.22 m) from U13, size 4 (about 0.205 m,
+# 63.5-66 cm round) below.
+BALL_SIZE_5_M = 0.22
+
+
+@dataclass(frozen=True)
+class Format:
+    length: tuple[float, float]
+    width: tuple[float, float]
+    nominal: tuple[float, float]
+    ball_m: float
+
+
 FORMATS = {
-    "11v11": {"length": (90.0, 120.0), "width": (45.0, 90.0), "nominal": (95.0, 60.0)},
-    "9v9": {"length": (64.0, 73.2), "width": (41.1, 50.3), "nominal": (68.6, 45.7)},
-    "7v7": {"length": (50.3, 59.4), "width": (32.0, 41.1), "nominal": (54.9, 36.6)},
+    "11v11": Format((90.0, 120.0), (45.0, 90.0), (95.0, 60.0), BALL_SIZE_5_M),
+    "9v9": Format((64.0, 73.2), (41.1, 50.3), (68.6, 45.7), 0.205),
+    "7v7": Format((50.3, 59.4), (32.0, 41.1), (54.9, 36.6), 0.205),
 }
 
 
@@ -34,6 +47,7 @@ class FieldSize:
     source: str
     length_range_m: tuple = ()
     width_range_m: tuple = ()
+    ball_diameter_m: float = BALL_SIZE_5_M
 
     @property
     def measured(self) -> bool:
@@ -59,7 +73,9 @@ def format_for_u_age(age: int) -> str:
     raise ValueError(f"no field size prior for U{age}")
 
 
-def measured_size(record: dict | None) -> FieldSize | None:
+def measured_size(
+    record: dict | None, ball_m: float = BALL_SIZE_5_M
+) -> FieldSize | None:
     """The ``field_size_m`` recorded with a game, if any."""
     entry = (record or {}).get("field_size_m")
     if not entry:
@@ -67,7 +83,9 @@ def measured_size(record: dict | None) -> FieldSize | None:
     length, width = float(entry["length"]), float(entry["width"])
     if not (length > 0 and width > 0):
         raise ValueError(f"invalid field_size_m {entry}")
-    return FieldSize(length, width, str(entry.get("source") or "measured"))
+    return FieldSize(
+        length, width, str(entry.get("source") or "measured"), ball_diameter_m=ball_m
+    )
 
 
 def field_size(
@@ -75,19 +93,25 @@ def field_size(
 ) -> FieldSize:
     """The game's field size: measured if recorded, else the age group's prior. Raises when
     neither is available, so no caller falls back to a size silently."""
-    size = measured_size(record)
+    spec: Format | None = None
+    fmt = age = None
+    if birth_year is not None and date is not None:
+        age = u_age(birth_year, date)
+        fmt = format_for_u_age(age)
+        spec = FORMATS[fmt]
+    ball_m = spec.ball_m if spec else BALL_SIZE_5_M
+    size = measured_size(record, ball_m)
     if size is not None:
         return size
-    if birth_year is None or date is None:
+    if spec is None:
         raise ValueError(
             "no measured field size and no birth year and date for a prior"
         )
-    age = u_age(birth_year, date)
-    fmt = format_for_u_age(age)
-    spec = FORMATS[fmt]
     return FieldSize(
-        *spec["nominal"],
+        spec.nominal[0],
+        spec.nominal[1],
         source=f"prior:{fmt} (U{age})",
-        length_range_m=spec["length"],
-        width_range_m=spec["width"],
+        length_range_m=spec.length,
+        width_range_m=spec.width,
+        ball_diameter_m=ball_m,
     )
