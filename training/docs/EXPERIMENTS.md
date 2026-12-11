@@ -120,6 +120,14 @@ arms use):
     The tolerances were set after this measurement.
 - Weights are exported to fp32 ONNX for scoring, after checking that the exporter's model holds
   exactly the stored EMA tensors, and checked against PyTorch fp32.
+  - Amended 2026-12-11, before any arm trained: the ONNX check against PyTorch fp32 is order-free,
+    for the same top-k reason. On the GPU smoke, a near-tie swapped two queries scoring under 0.02,
+    which moved 24 slots by up to 251 px.
+  - On 4 tiles, detections scoring at least 0.05 in either output are paired by IoU. All 300 query
+    scores per tile are also compared after sorting. Tolerances are unchanged: 0.001 in score and
+    0.1 px in box.
+  - Measured on the smoke weights: paired detections within 1e-4 in score and 0.002 px in box,
+    sorted scores within 3e-4.
 
 **Step 3: score** (development only; no gate, holdout, frozen or validation game is read).
 - Rows: Fairport 05.30's human-set visible ball rows outside the step-1 clip window (global

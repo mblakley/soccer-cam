@@ -58,6 +58,7 @@ AMP_DTYPE = "fp16"  # B's own training dtype (see the module doc)
 PARITY_TILES = 4
 PARITY_SCORE_TOL = 1e-3
 PARITY_BOX_TOL_PX = 0.1
+PARITY_MIN_SCORE = 0.05
 LR_DROP_DEFAULT = (
     100  # rfdetr 1.12.1's managed "step" schedule when lr_scheduler_kwargs has none
 )
@@ -103,8 +104,8 @@ def train_kwargs(
 
 
 def matched_diffs(ref_s, ref_b, s, b, floor: float, res: int):
-    """Per fp32 detection scoring at least ``floor``: |score diff| and max |box coord diff| in px
-    against the other run's detection (score >= 0.05) of highest IoU on the same tile. Arrays are
+    """Per reference detection scoring at least ``floor``: |score diff| and max |box coord diff| in
+    px against the other output's detection (score >= 0.05) of highest IoU on the same tile. Arrays are
     numpy: scores (tiles, queries), boxes (tiles, queries, 4) as cx, cy, w, h in [0, 1]."""
     import numpy as np  # noqa: PLC0415
 
@@ -320,7 +321,12 @@ def export_onnx(ema: Path, out: Path, recipe: dict, dataset: Path) -> dict:
     net = model.model.model.eval()
     sess = ort.InferenceSession(str(dst), providers=["CPUExecutionProvider"])
     name = sess.get_inputs()[0].name
-    d_score = d_box = 0.0
+    # the decoder's queries are a top-k over encoder scores, so a near-tie can swap two slots between
+    # PyTorch and ONNX (seen on the GPU smoke: two queries scoring < 0.02, 24 slots moved). So the
+    # check is order-free: detections scoring >= PARITY_MIN_SCORE in either output, IoU-paired with
+    # the other's, and all 300 query scores compared sorted.
+    d_score = d_box = d_sorted = 0.0
+    n_pairs = 0
     for x in batch:
         with torch.no_grad():
             ref = net(torch.from_numpy(x[None]))
@@ -329,10 +335,15 @@ def export_onnx(ema: Path, out: Path, recipe: dict, dataset: Path) -> dict:
         logits = next(o for o in outs if o.shape[-1] != 4)
         s_ref = ref["pred_logits"].float().sigmoid().amax(-1).numpy()
         s_onnx = (1.0 / (1.0 + np.exp(-logits.astype(np.float64)))).max(-1)
-        d_score = max(d_score, float(np.abs(s_ref - s_onnx).max()))
-        # every query's box, not only confident ones (a model early in training has none)
-        diff = np.abs(ref["pred_boxes"].float().numpy() - boxes).max() * res
-        d_box = max(d_box, float(diff))
+        b_ref = ref["pred_boxes"].float().numpy()
+        for args in ((s_ref, b_ref, s_onnx, boxes), (s_onnx, boxes, s_ref, b_ref)):
+            ds, db = matched_diffs(*args, PARITY_MIN_SCORE, res)
+            n_pairs += len(ds)
+            d_score, d_box = max([d_score, *ds]), max([d_box, *db])
+        # every query's score, order-free (a model early in training may have no detections)
+        d_sorted = max(
+            d_sorted, float(np.abs(np.sort(s_ref, -1) - np.sort(s_onnx, -1)).max())
+        )
     info = {
         "path": str(dst),
         "sha256": sha256_file(dst),
@@ -343,12 +354,15 @@ def export_onnx(ema: Path, out: Path, recipe: dict, dataset: Path) -> dict:
         },
         "parity": {
             "tiles": len(batch),
+            "detection_pairs": n_pairs,
             "max_score_diff": round(d_score, 6),
             "max_box_diff_px": round(d_box, 4),
+            "max_sorted_score_diff": round(d_sorted, 6),
+            "matching": f"detections >= {PARITY_MIN_SCORE} both ways by IoU; all scores sorted",
             "tolerance": {"score": PARITY_SCORE_TOL, "box_px": PARITY_BOX_TOL_PX},
         },
     }
-    if d_score > PARITY_SCORE_TOL or d_box > PARITY_BOX_TOL_PX:
+    if max(d_score, d_sorted) > PARITY_SCORE_TOL or d_box > PARITY_BOX_TOL_PX:
         raise SystemExit(f"ONNX export differs from the weights: {info['parity']}")
     return info
 
