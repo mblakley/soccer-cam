@@ -7,6 +7,87 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-10 (f): Each camera model gets its own lens model; the panorama camera is calibrated on painted lines with grass on both sides
+
+Mark, on the lens calibration: "The dahua camera lens geometry is different than reolink's".
+On the camera's height: "normally 12 - 16ft up". On the field: "For U13 and up, the fields are
+full 11v11 fields (there are multiple games that were played on a football field). The field is
+NOT a fixed size, and varies for different venues, ages, etc", and "The Hilton vs Hilton game
+in June 2026 was on a football field. There were multiple Flash games on football field in 2026
+too". These are the design's constraints 19 to 21.
+
+Decided:
+
+- **No lens parameter, prior or seed is shared between camera models.** `camera_model.py`
+  declares one `LensSpec` per camera model (`reolink_duo_7680`, `dahua_4096`). Each spec has
+  its own starting lens, bounds and prior: field of view per lens half, lens centres,
+  distortion, seam position and stitch rotation. A game's camera model comes from its
+  registry `video_format` and its source resolution, and a mismatch is an error. A shared lens
+  fit refuses games from two camera models. The starting lens is each model's own ideal
+  panorama, and no parameter comes from firmware. Within a camera model the lens is shared
+  across games, and each game gets its own pose. Image-space layers (detection and miss
+  heatmaps, size bands) are kept per camera model (design 4.2, 4.5).
+- **The calibration measures only paint.**
+  - A white pixel counts only with grass on both sides of the stroke, so cars, chairs and
+    fences no longer feed the far line.
+  - Lines are assigned as painted segments: the halfway line is seeded from its own paint
+    (with a fainter threshold if the paint is worn), and segments are re-assigned as the fit
+    tightens.
+  - Where the far touchline's paint is too sparse, the edge from grass to non-grass stands in
+    for it, but only within 40 px (at 7680 width, scaled to the frame) of the outline's far
+    line, since on some fields the grass runs on to a fence.
+  - Pose length is bounded to 1.2 to 2.3 field widths; the camera stands at most 0.04 widths
+    inside the near touchline and at most a quarter width up.
+  - Each lens half has a physical prior and bounds.
+  - Accuracy is measured on held-out runs along each line. Residuals are angles times pixels
+    per radian (pixels at the horizon), up to about 10% (Reolink) and 30% (Dahua) under true
+    pixels at the frame's top and bottom edges; the homography's are true pixels.
+- **Results on 7 games** (raycam run 7, held-out line residual in px, median/p90). The ideal
+  panorama with a fitted pose scores 2.1-4.2 / 5.4-9.9 on every game. The flat homography the
+  framer uses today scores 70-112 / 94-667.
+  - On the far touchline the ideal model holds within 1-5 px on Fairport 05.30, Western NY
+    Flash 05.30 and Lakefront 06.06. On RNYFC 05.01 it also holds (2 px), but that pose puts
+    the camera 28 m up and inside the field, with the near line out of view, so it is not
+    trusted.
+  - It does not hold on Chili 06.20 (15 px), NY Rush 05.10 (43 px) and Fairport 05.28 (130 px,
+    only 5 far points).
+  - Checked by eye on the overlays. On Fairport 05.30 the far line runs on the paint and the
+    grass edge, not the cars. On Chili 06.20 the halfway and the near line run on the paint.
+- **The 60 px far-line error is the flat homography, not the lens.** On Fairport 05.30 the
+  far touchline is off by 51 px under the flat homography and by 5 px under the ideal panorama
+  with no distortion. The human outline's far vertices sit within 16 px of the fitted far line,
+  except the right corner at 56 px. A homography through those corners cannot follow the
+  panorama's curved far line: it runs up to 50 px below it in mid-field.
+- **Fitted distortion is not adopted.** A lens fitted on the other games of the same camera
+  model never beats the ideal panorama on held-out lines. On Reolink it comes within 0.1-1.0
+  px; on Dahua it is 0.4-1.7 px worse. The ideal panorama is the camera model until a fitted
+  lens wins on held-out lines. Caveat: the held-out points were assigned to lines under the
+  ideal model (within 12 px), so a point a corrected lens would place on a line but the ideal
+  one would not is never scored; gaps this small may come from that selection. A fair test
+  assigns points independently of either model.
+- **The lens stays invertible.** The radial limits alone do not keep each half's mapping
+  monotonic (a cold review found limit corners that fold back), so the shared fit is penalised
+  where the slope falls below 0.2, and the inverse returns no pixel beyond the fold instead of
+  a wrong one. Points behind the camera project to no pixel.
+- **Not yet certified: field length and camera height.** On 5 of 7 games the pose length sits
+  at a bound, because the lines in view do not fix it. On the four Reolink games and NY Rush
+  the fitted camera heights are 1.3-3.2 m, below Mark's 3.7-4.9 m. Both other Dahua poses are
+  implausible: Chili 06.20 at 9.6 m (8.2 m with the shared lens) and RNYFC 05.01 at 28.4 m,
+  inside the field. Run 7 predates the tightened pose limits below, and RNYFC's pose is now
+  outside them. Through the Fairport 05.30 pose, 11 eye-confirmed ball flights fit a
+  ballistic arc best at an apparent gravity of 2.5-6 m/s². On 8 of them 9.81 fits clearly worse, with or
+  without the ball-size term, so the model's metres are not yet fit for physics. Flights are
+  a candidate measurement for scale and height (design N3). Until a game's pose passes that
+  check, its 3-D flight classification is not used.
+- **Field size is a per-game unknown, camera height a prior.** The 95 × 60 m assumption is
+  retired: length and width are fitted per game, with priors by age (11v11 from U13, roughly
+  90-120 m by 45-90 m; smaller for 9v9 and 7v7). The scale comes from flights (N3) with a soft
+  3.7-4.9 m height prior. Each game's geometry records its venue type (soccer pitch or football
+  field) with evidence; on football fields only the soccer lines are fitted. Decided here,
+  built in a follow-up: the height prior and per-game size in the pose fit, and the framer,
+  attribution and speed caps moved off 95 × 60 m. Until then the fit's scale is set by a
+  declared 60 m width.
+
 ## 2026-12-10 (d): The framer follows the ball-in-frame design's physics; airborne, goalkeeper, zone and lens rulings added to it
 
 Mark's rulings, relayed while the hybrid framer's misses on Fairport 05.30 and 05.28 were

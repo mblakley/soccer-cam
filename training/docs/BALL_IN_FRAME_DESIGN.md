@@ -95,6 +95,9 @@ Quotes marked *relayed 2026-12-10* reached it the same way and are recorded in D
 | 16 | The rules decide who may hold the ball | "the rules of the game...ball goes out of bounds, it gets picked up and thrown in. Goalkeeper can pick the ball up, etc" | relayed 2026-12-10; DECISIONS 2026-12-10 (d) |
 | 17 | Patterns depend on where the ball is | "That means different positions on the field may follow different patterns" | relayed 2026-12-10; DECISIONS 2026-12-10 (d) |
 | 18 | The lenses distort, and how depends on placement | "Again, optics! There's a progressive distortion on the lenses, depending on how the camera is positioned relative to the field" | relayed 2026-12-10; DECISIONS 2026-12-10 (d) |
+| 19 | Each camera model has its own lens geometry | "The dahua camera lens geometry is different than reolink's" | relayed 2026-12-10; DECISIONS 2026-12-10 "Each camera model gets its own lens model" (#325) |
+| 20 | The camera is normally 12 to 16 ft up | "normally 12 - 16ft up" (3.7 to 4.9 m) | relayed 2026-12-10; DECISIONS 2026-12-10 "Each camera model gets its own lens model" (#325) |
+| 21 | The field is not a fixed size; some games are on football fields | "For U13 and up, the fields are full 11v11 fields (there are multiple games that were played on a football field). The field is NOT a fixed size, and varies for different venues, ages, etc"; "The Hilton vs Hilton game in June 2026 was on a football field. There were multiple Flash games on football field in 2026 too" | relayed 2026-12-10; DECISIONS 2026-12-10 "Each camera model gets its own lens model" (#325) |
 
 **Derived requirements.**
 
@@ -428,11 +431,22 @@ panoramic camera. The parts are standard and the combination is this project's o
     (`training/annotation_server.py:1953`). A customer-facing version is outside this design.
   - Because the outline is evidence and never a filter, an outline that is a little off costs
     accuracy, not the ball.
-  - Field size: assumed (95 × 60 m), with no entry asked of the customer. An error in it
-    scales all metres together. The speed cap has about 25% of headroom over youth kick
-    speeds for that. Gravity does not scale, so the flight fit estimates the scale as a
-    by-product. Novel idea N3 is a pilot of that estimate. A pilot cannot replace the
-    assumption: that would take a named arm under section 6.
+  - Field size: **a per-game unknown** (constraint 21), no longer assumed 95 × 60 m (decided;
+    the code still fixes the scale by a declared 60 m width until the joint fit lands). Mark: "The
+    field is NOT a fixed size, and varies for different venues, ages, etc". Length and width
+    are fitted per game, with priors by age group (11v11 from U13: roughly 90 to 120 m by 45 to
+    90 m; smaller 9v9 and 7v7 ranges for younger teams, the team's age from the registry or
+    team data). Painted lines fix the field's shape only up to scale, and its length only where
+    the end lines are in view. The scale comes from flights (N3: gravity is 9.81 m/s² in real
+    metres) together with the camera-height prior below. Every place that still assumes
+    95 × 60 m (the framer's homography, attribution, speed caps) moves to the per-game size.
+  - Camera height: Mark: "normally 12 - 16ft up" (constraint 20). A soft prior of 3.7 to
+    4.9 m with a wide tail for odd setups, never a fixed value (decided, not yet built).
+  - Football fields (constraint 21): some games, Hilton 06.08 and several 2026 Flash games,
+    are on American football fields, where the soccer lines may be painted over the yard lines.
+    Each game's geometry record carries its venue type (soccer pitch or football field) with
+    the evidence. The calibration fits only the soccer lines; yard lines are distractors, or
+    extra straight lines for the lens and pose when they are identified as such.
 - **Check before use.** Geometry through the curved projection has already cost this project one
   bug class (DECISIONS' current state). The replacement is certified before any stage depends on
   it, on lines not used in the fit: the distortion is fitted on some non-gate games and checked
@@ -449,7 +463,8 @@ panoramic camera. The parts are standard and the combination is this project's o
   - **Calibrated from the painted lines.** Touchlines, goal lines, the halfway line and the box
     lines are straight in the world. Distortion and pose are fitted so that they come out
     straight and lie on the paint. Residuals are reported by zone, near the seam and towards
-    the panorama's ends.
+    the panorama's ends. The first calibration (DECISIONS 2026-12-10 "Each camera model gets its own lens model" (#325)) uses the touchlines,
+    goal lines and halfway line; box lines are not used yet.
   - **Where the lines come from.** A painted-line extractor finds the white line pixels on a
     median of several frames (players removed) and assigns them to the field's lines from the
     outline-only pose. It is a separate change, measured before use against the human-set
@@ -457,10 +472,15 @@ panoramic camera. The parts are standard and the combination is this project's o
     (declared) of the human outline's edges. It asks Mark for nothing. A customer's run gets
     its pose the same way, with no person. Until the extractor is measured, a customer runs on
     the shared distortion with the outline-only pose.
-  - **Shared where the optics are shared.** Distortion parameters are fitted per camera model
-    across games and the pose per game. One set per model holds if, on every game, the shared
-    set's held-out line residual is within 2 px (declared) of that game's own fit; if it does
-    not, the lens differs per unit and is fitted per unit.
+  - **Shared where the optics are shared, never across camera models.** Mark: "The dahua
+    camera lens geometry is different than reolink's". Each camera model has its own lens
+    model: field of view per lens half, distortion form, lens centres, seam position and stitch,
+    with its own starting values and physical limits. Nothing (parameters, priors or starting
+    values) passes from one model to the other. The model is chosen from the registry's
+    `video_format` and the source resolution, which must agree. Distortion parameters are
+    fitted per camera model across that model's games and the pose per game. One set per model
+    holds if, on every game, the shared set's held-out line residual is within 2 px (declared)
+    of that game's own fit; if it does not, the lens differs per unit and is fitted per unit.
   - **Measured from our own video only.** No lens or stitch parameter comes from any other
     source.
 
@@ -663,6 +683,10 @@ section 4.3's region tag.
 - **Attribution reads by zone and phase.** Every error attribution breaks its failures down
   by zone × phase, so that far-touchline throw-ins, keeper punts and open midfield play are
   seen to fail differently, or the same.
+- **Camera models kept apart.** Zone priors live in ground metres and so describe the game,
+  but every layer measured in the image (detection and miss heatmaps, size bands, image-space
+  attribution maps) is kept per camera model (Reolink, Dahua) and never pooled, because the
+  two lenses put the same ground point at different pixels and sizes (section 4.2).
 
 **Step 4. Smooth.** A smoother per mode over the chosen path gives position, velocity,
 uncertainty and state at every source frame.
@@ -904,14 +928,15 @@ announce.
   pilot runs on them (at least 30 separate stoppages and 20 minutes of open play; promising
   above 50% and under one false alarm a minute). Otherwise it is recorded as an idea.
 
-**N3. Gravity as the ruler.** The field size is assumed, so all metres carry one unknown
-scale. Every clean flight is a measurement of g in those metres. The scale that makes
-g = 9.81 calibrates the game with no user input.
+**N3. Gravity as the ruler.** The field size is a per-game unknown (constraint 21), and the
+painted lines fix the field only up to scale, so all metres carry one unknown scale. Every
+clean flight is a measurement of g in those metres. The scale that makes g = 9.81
+calibrates the game with no user input.
 - *Pilot:* fit the scale on E4a's human-named flights of each deciding game and compare it
   with that field's size measured from a map. Promising only if they agree within 5% on
   every deciding game that has 10 or more such flights. One field cannot show it; fewer
-  than two such games is not decided. Passing makes it worth an arm. It does not replace
-  the assumed field size.
+  than two such games is not decided. Passing makes it worth an arm. With the camera-height
+  prior (constraint 20), it is the scale estimate the per-game field size uses.
 
 **N4. A track-health signal.** One number per second for "the track may be wrong", from track
 evidence alone (weak origin, no players nearby, a competing hypothesis). It drives the widen
@@ -1820,8 +1845,9 @@ The review's verdict was "no-go" on procedure and wording. Nothing was added to 
 
 ### 11.5 Rulings on 2026-12-10 (draft 7)
 
-Four rulings from Mark, relayed through the Orchestrator while the framer's errors were being
-attributed by stage. Nothing measured here was fitted to gate truth.
+Seven rulings from Mark, relayed through the Orchestrator: the first four while the framer's
+errors were being attributed by stage, the last three while the camera model was being
+calibrated. Nothing measured here was fitted to gate truth.
 
 | # | Ruling | What changed | Section |
 |---|---|---|---|
@@ -1829,3 +1855,6 @@ attributed by stage. Nothing measured here was fitted to gate truth.
 | 2 | "the rules of the game...ball goes out of bounds, it gets picked up and thrown in. Goalkeeper can pick the ball up, etc" | Constraint 16. A goalkeeper mode (no ballistic physics while held, then a launch) and a keeper-possession state with a punt landing corridor; a planner row for it | 1, 4.4, 4.5, 4.8 |
 | 3 | "That means different positions on the field may follow different patterns" | Constraint 17 and R10. Scoped to finding and following the ball; no event classification (a later ROADMAP project, at Mark's word). Zone-conditioned state mix, transitions and motion priors, learned from human labels with provenance; attribution by zone × phase; a planner row for open play in a penalty area; E3a measures the priors alone | 1, 4.5, 4.8, 7.2 |
 | 4 | "Again, optics! There's a progressive distortion on the lenses, depending on how the camera is positioned relative to the field", then "the dahua has 2 lenses too!" | Constraint 18. The camera model gains a distortion model per lens half (both camera models have two) with its own centre and the seam, calibrated on the painted lines; distortion shared per camera model (checked), pose per game; measured from our own video only | 1, 4.2 |
+| 5 | "The dahua camera lens geometry is different than reolink's" | Constraint 19. One lens spec per camera model; no lens start, limit or prior is shared between camera models; image-space layers are kept per camera model | 4.2, 4.5 |
+| 6 | "normally 12 - 16ft up" | Constraint 20. Camera height becomes a soft prior of 3.7 to 4.9 m in the pose fit (decided, not yet built) | 4.2 |
+| 7 | "For U13 and up, the fields are full 11v11 fields (there are multiple games that were played on a football field). The field is NOT a fixed size, and varies for different venues, ages, etc", then "The Hilton vs Hilton game in June 2026 was on a football field. There were multiple Flash games on football field in 2026 too" | Constraint 21. Field length and width are per-game unknowns with priors by age; the 95 × 60 m assumption is retired; each game's geometry records its venue type, and football yard lines are kept out of the soccer-line fit | 4.2, N3 |
