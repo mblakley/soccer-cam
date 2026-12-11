@@ -8,6 +8,70 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-RAY-02: a ray-geometry tracker state slice, replayed on EXP-HYB-07's seed-0 rows (declared 2026-12-11, before any run)
+
+**Hypothesis.** The tracker loses balls above the far edge and in the air because it reads every
+candidate as a point on the ground through the flat homography. On the ray camera model, a ball
+off the ground plane cannot be linked by ground speed, so it needs its own state.
+
+**Method.** CPU only; no retraining. Fairport 05.30, the 197 windows of EXP-HYB-07's development
+read (163 human-set ball rows and 34 eye-confirmed flight rows). Stored seed-0 rows of three
+detectors: control, resized and B. `b_arm_score` scores each detector twice on the same windows,
+once with the unchanged `track_ball` and once with the slice. Only the tracker's geometry changes.
+Candidates, fixed-response removal, routing, person feet, the emission, miss and restart costs,
+`TrackConfig()`, `ball_series` and the match radius all stay as they are.
+
+- Camera: the ray model with Fairport 05.30's run-7 `pose_ideal` and the ideal panorama. Its
+  metres are in units of the declared 60 m width; the scale is not certified.
+- A candidate is **ground** when its ray meets the ground inside the field or within a 4 m
+  apron. Otherwise it is **off-plane**.
+- Ground to ground: the unchanged Gaussian speed cost and the 40 m/s cap, on ray ground points in
+  place of the homography's.
+- Any link with an off-plane candidate takes a ballistic angular bound. Each off-plane ray is cut
+  to the dome over the field and apron, 0-30 m up. The link's distance is the least 3-D distance
+  between the two candidates' cuts (a ground candidate's cut is its ground point). The same cost
+  and cap apply to that distance.
+- Touchline-restart prior: a restart into a candidate whose ground point lies within 4 m of a
+  touchline, either side, costs half the restart cost (3.0 in place of 6.0).
+- Rows are split by the image outline (Fairport 05.30's polygon):
+  - set I: the 128 rows inside the outline (119 human, 9 flight);
+  - set A: the 78 human rows outside the outline (44) plus all 34 flight rows. The analysis
+    that proposed this test counted 76 (42 human); the 2 rows are not resolved, so set A is
+    taken as computed here.
+
+**Pass rule (fixed before scoring).** Two conditions, and both must hold for the control rows and
+for the B rows:
+
+1. The tracked human rows rise by at least 9 of 163, or set A's tracked rows rise by at least 8.
+2. At most 2 rows of set I that the unchanged tracker tracks are lost.
+
+Otherwise stop and report. A pass does not ship the slice into the framer. Track hit is a proxy:
+the clip ladder's in-frame score decides.
+
+## EXP-RAY-01: place, phase and the far/near split re-tagged on the ray model (declared 2026-12-11, before any run)
+
+**Question.** Do the flat-homography tags behind L2, L3 and D2 (BALL_GEOMETRY_PHYSICS) and
+EXP-HYB-07's far/near split put rows in the same cells as the ray camera model?
+
+**Method.**
+- Rows: the 298 step-1 error-attribution rows of Fairport 05.28 and 05.30 (±20 s windows; the
+  source of L1-L3) and their proxy phase tags.
+- Ray model: each game's run-7 `pose_ideal` with the ideal panorama, in metres of the declared
+  60 m width (scale not certified).
+- Each row gets four cells, once flat and once on the ray:
+  - **place:** inside the field; within 4 m outside a line; 4-10 m outside; more than 10 m outside
+    or the ray misses the ground;
+  - **band:** near, middle or far third of the width, or outside;
+  - **far/near:** expected ball diameter under or at least 14 px (ray: a ball resting on the
+    ground at the ray's ground point);
+  - **phase:** the proxy phase rules unchanged (flying, keeper, out of play, possession,
+    rolling), fed ray ground points, ray expected sizes and ray ground feet.
+- A row changes cell when any of its four cells differ. Each dimension's share is reported too.
+
+**Rule (fixed before scoring).** If at least 20 % of the 298 rows change cell (60 or more), the
+same change replaces L2, L3, D2 and EXP-HYB-07's far/near split with their ray versions.
+Otherwise the flat figures stay, with the measured shares noted beside them.
+
 ## EXP-HYB-07: detector B retrained on ball boxes measured from the image (declared 2026-12-10)
 
 **Question.** B's training boxes are synthesized around ball centres (human-set centres, and
