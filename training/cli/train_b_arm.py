@@ -18,7 +18,10 @@ and the model config are B's, except:
   On a CPU the run is plain fp32 and the check does not apply.
 
 If ``<out>/last.ckpt`` exists, training resumes from it (the GPU queue's guard can stop a job).
-``<out>/hyb07_run.json`` records the provenance at the start and the result at the end.
+The end EMA weights are exported to a portable fp32 ONNX (``<out>/arm.onnx``, rfdetr's exporter, as
+B.onnx was made) and checked against the same weights in PyTorch fp32 on CPU (scores within 1e-3,
+boxes within 0.1 px). ``<out>/hyb07_run.json`` records the provenance at each start, the result
+and the export; a re-run skips the steps it records as done.
 
     python -m training.cli.train_b_arm --recipe training_config.json --recipe-sha256 <hex> \\
         --pretrain rf-detr-small.pth --pretrain-sha256 <hex> --dataset <arm dir> --out <run dir>
@@ -30,6 +33,7 @@ import hashlib
 import importlib.metadata
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -41,6 +45,9 @@ CHECK_TILES = 16
 CHECK_MIN_SCORE = 0.1
 CHECK_SCORE_TOL = 0.02
 CHECK_BOX_TOL_PX = 1.0
+PARITY_TILES = 4
+PARITY_SCORE_TOL = 1e-3
+PARITY_BOX_TOL_PX = 0.1
 # keys of the recipe's train config that the arm sets itself
 OVERRIDES = ("dataset_dir", "output_dir", "epochs", "early_stopping", "seed", "resume")
 # model config keys allowed to differ from the recipe's
@@ -85,16 +92,15 @@ def check_model_config(model, recipe: dict, free=MODEL_FREE) -> None:
         raise SystemExit(f"model config differs from the recipe: {diff}")
 
 
-def precision_check(model, dataset: Path, device: str) -> dict:
-    """Pretrained outputs under the run's autocast dtype + TF32 against fp32 (TF32 off)."""
+def tile_batch(dataset: Path, n: int, res: int):
+    """The first ``n`` train tiles holding a ball, resized and normalised as the model takes them
+    (float32 NCHW, ImageNet mean and std)."""
     import cv2  # noqa: PLC0415
     import numpy as np  # noqa: PLC0415
-    import torch  # noqa: PLC0415
 
     coco = json.loads((dataset / "train" / "_annotations.coco.json").read_bytes())
-    with_ball = sorted({a["image_id"] for a in coco["annotations"]})[:CHECK_TILES]
+    with_ball = sorted({a["image_id"] for a in coco["annotations"]})[:n]
     names = {im["id"]: im["file_name"] for im in coco["images"]}
-    res = model.model_config.resolution
     mean = np.array([0.485, 0.456, 0.406], np.float32)
     std = np.array([0.229, 0.224, 0.225], np.float32)
     batch = []
@@ -102,7 +108,16 @@ def precision_check(model, dataset: Path, device: str) -> dict:
         bgr = cv2.imread(str(dataset / "train" / names[i]), cv2.IMREAD_COLOR)
         rgb = cv2.resize(bgr, (res, res), interpolation=cv2.INTER_LINEAR)[:, :, ::-1]
         batch.append(((rgb.astype(np.float32) / 255.0 - mean) / std).transpose(2, 0, 1))
-    x = torch.from_numpy(np.stack(batch)).to(device)
+    return np.ascontiguousarray(np.stack(batch))
+
+
+def precision_check(model, dataset: Path, device: str) -> dict:
+    """Pretrained outputs under the run's autocast dtype + TF32 against fp32 (TF32 off)."""
+    import torch  # noqa: PLC0415
+
+    res = model.model_config.resolution
+    batch = tile_batch(dataset, CHECK_TILES, res)
+    x = torch.from_numpy(batch).to(device)
     net = model.model.model.eval()
     amp = (
         torch.bfloat16
@@ -156,6 +171,59 @@ def precision_check(model, dataset: Path, device: str) -> dict:
     return out
 
 
+def export_onnx(ema: Path, out: Path, recipe: dict, dataset: Path) -> dict:
+    """The end EMA weights as a portable fp32 ONNX (rfdetr's exporter, as B.onnx was made), checked
+    against the same weights in PyTorch fp32 on CPU over ``PARITY_TILES`` tiles."""
+    import numpy as np  # noqa: PLC0415
+    import onnxruntime as ort  # noqa: PLC0415
+    import rfdetr  # noqa: PLC0415
+    import torch  # noqa: PLC0415
+
+    res = recipe["model_config"]["resolution"]
+    model = rfdetr.RFDETRSmall(resolution=res, device="cpu", pretrain_weights=str(ema))
+    check_model_config(model, recipe)
+    tmp = out / "_onnx"
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    got = Path(model.export(output_dir=str(tmp), shape=(res, res)))
+    src = got if got.suffix == ".onnx" else next(tmp.rglob("*.onnx"))
+    dst = out / "arm.onnx"
+    src.replace(dst)
+    shutil.rmtree(tmp, ignore_errors=True)
+
+    batch = tile_batch(dataset, PARITY_TILES, res)
+    net = model.model.model.eval()
+    sess = ort.InferenceSession(str(dst), providers=["CPUExecutionProvider"])
+    name = sess.get_inputs()[0].name
+    d_score = d_box = 0.0
+    for x in batch:
+        with torch.no_grad():
+            ref = net(torch.from_numpy(x[None]))
+        outs = sess.run(None, {name: x[None]})
+        boxes = next(o for o in outs if o.shape[-1] == 4)
+        logits = next(o for o in outs if o.shape[-1] != 4)
+        s_ref = ref["pred_logits"].float().sigmoid().amax(-1).numpy()
+        s_onnx = 1.0 / (1.0 + np.exp(-logits.astype(np.float64))).max(-1)
+        d_score = max(d_score, float(np.abs(s_ref - s_onnx).max()))
+        keep = s_ref >= CHECK_MIN_SCORE
+        if keep.any():
+            diff = np.abs(ref["pred_boxes"].float().numpy() - boxes).max(-1) * res
+            d_box = max(d_box, float(diff[keep].max()))
+    info = {
+        "path": str(dst),
+        "sha256": sha256_file(dst),
+        "parity": {
+            "tiles": len(batch),
+            "max_score_diff": round(d_score, 6),
+            "max_box_diff_px": round(d_box, 4),
+            "tolerance": {"score": PARITY_SCORE_TOL, "box_px": PARITY_BOX_TOL_PX},
+        },
+    }
+    if d_score > PARITY_SCORE_TOL or d_box > PARITY_BOX_TOL_PX:
+        raise SystemExit(f"ONNX export differs from the weights: {info['parity']}")
+    return info
+
+
 def coco_digests(dataset: Path) -> dict:
     return {
         s: sha256_file(dataset / s / "_annotations.coco.json")
@@ -193,11 +261,27 @@ def main() -> None:
     if recipe.get("model_config_type") != "RFDETRSmallConfig":
         raise SystemExit("the recipe is not an RF-DETR Small run")
 
+    cpu = a.device == "cpu"
+    a.out.mkdir(parents=True, exist_ok=True)
+    prov_path = a.out / "hyb07_run.json"
+    prov = json.loads(prov_path.read_bytes()) if prov_path.exists() else {"starts": []}
+    if "result" not in prov:
+        train(a, recipe, digests, prov, prov_path, cpu)
+    if "onnx" not in prov:
+        prov["onnx"] = export_onnx(
+            Path(prov["result"]["weights"]), a.out, recipe, a.dataset
+        )
+        prov_path.write_text(json.dumps(prov, indent=1))
+        print(json.dumps(prov["onnx"], indent=1), flush=True)
+
+
+def train(
+    a, recipe: dict, digests: dict, prov: dict, prov_path: Path, cpu: bool
+) -> None:
+    """Train the arm (resuming from ``last.ckpt``), then record the end EMA weights in ``prov``."""
     import rfdetr  # noqa: PLC0415
     import torch  # noqa: PLC0415
 
-    cpu = a.device == "cpu"
-    a.out.mkdir(parents=True, exist_ok=True)
     resume = a.out / "last.ckpt"
     resume = resume if resume.exists() else None
     model = rfdetr.RFDETRSmall(
@@ -206,8 +290,6 @@ def main() -> None:
         pretrain_weights=str(a.pretrain),
     )
     check_model_config(model, recipe, MODEL_FREE + SET_BY_TRAINING)
-    prov_path = a.out / "hyb07_run.json"
-    prov = json.loads(prov_path.read_bytes()) if prov_path.exists() else {"starts": []}
     if cpu:
         check = {"applies": False, "reason": "cpu run is plain fp32"}
     else:
@@ -255,7 +337,7 @@ def main() -> None:
         raise SystemExit(f"training ended without {ema}")
     ck = torch.load(ema, map_location="cpu", weights_only=False)
     epoch = ck.get("epoch") if isinstance(ck, dict) else None
-    if epoch is not None and int(epoch) != EPOCHS - 1:
+    if epoch is None or int(epoch) != EPOCHS - 1:
         raise SystemExit(f"{ema} is from epoch {epoch}, not the last ({EPOCHS - 1})")
     prov["result"] = {
         "utc": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
