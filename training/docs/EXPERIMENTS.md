@@ -136,8 +136,11 @@ tracked of 163, set A of 78, set I lost / gained of 128):
   60fa59b9...; the per-row diffs and the metres-per-pixel measure, `rowdiff.py` and rowdiff.json
   440ecc58.... Inputs: EXP-RAY-02's windows (subset 34f5af85...), seed-0 rows and pose
   (calibration-run7.json 21964ff3...).
-- rowdiff.json's hash 440ecc58 was checked by the PR #334 reviewer and not re-verified by the
-  author. The file's location is unknown, so that file's provenance rests on the reviewer's check.
+  The author re-checked rowdiff.json (sha256 440ecc58..., kept with the run's outputs) against
+  every figure cited here: the lost rows and the step that first loses each, the dome step, the
+  field-cut swaps, the scale medians and the four score-file hashes. All match.
+- Over all of set I, 8 of the 128 truth points land 5.8-43.7 m outside the field on the ray
+  model (3 of them among the rows (a) loses).
 
 ## EXP-RAY-03: where the players run, as a lead to the far ball (declared 2026-12-11, before any run)
 
