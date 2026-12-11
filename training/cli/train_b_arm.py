@@ -434,6 +434,8 @@ def train(
                 json.dumps({**prov, "precision_check_failed": check}, indent=1)
             )
             raise SystemExit(f"precision check failed: {check}")
+    # a failed check from an earlier start of this arm is superseded by this one's pass
+    prov.pop("precision_check_failed", None)
     kw = train_kwargs(recipe, a.dataset, a.out, resume, cpu)
     prov.update(
         experiment="EXP-HYB-07",
