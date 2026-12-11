@@ -4,6 +4,105 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-HYB-07: detector B retrained on ball boxes measured from the image (declared 2026-12-10)
+
+**Question.** B's training boxes are synthesized from clicked centres: a square of side
+max(8 px, 1.2 x the flat-homography expected diameter). How far are they from the ball's real
+size in the image? And does B trained on measured sizes find and keep the ball better than B
+trained on the synthesized ones, with everything else held the same? DECISIONS 2026-12-10 (f)
+covers the box-size question.
+
+**Step 1: measure** (`training/cli/ball_box_measure.py measure`, CPU, 14 s).
+- Input: each label of B's tile set (560 px native tiles, B's run `B_conv`).
+- Method: fit the ball around the label centre in its tile, from the image alone (never from a
+  detector's box).
+  - Lab contrast to the local background at three thresholds. The camera's sharpening halo is
+    left out and the ball's dark patches are filled.
+  - The radius where the ball's lightness falls fastest outward.
+  - The median of these estimates is the diameter.
+- A label is unmeasured when:
+  - the estimates spread by more than 1.8x;
+  - the blob reaches the window's edge (merged with a player or a line);
+  - fewer than three estimates exist;
+  - the result is outside 3 to 60 px or outside 0.4x to 4x the synthesized diameter;
+  - the result is above 2.5x a synthesized diameter of at least 10 px and the blob is not clean.
+- Each label also gets a place from its game's field outline: inside it, above its far edge, or
+  elsewhere outside.
+- Tests: synthetic discs, a halo, patches, a dark ball on sky, a ball merged with a player, no
+  ball, and an irregular dark object.
+- By eye, on two contact sheets, about 40 of 48 measured balls were fitted right. The misses lock
+  onto a dark object that is not a ball; the cap was added for those.
+
+**Result, step 1** (code 48e7d235, measure.json sha256 76c9efb4..., the 2,213 train labels the
+arms use):
+
+| Synthesized diameter | Labels | Measured | Measured / synthesized, quartiles |
+|---|---|---|---|
+| 6.7 px or less (8 px floor box) | 823 | 393 (48%) | 0.83 / 1.03 / 1.54 |
+| 6.7-10 px | 469 | 222 (47%) | 0.81 / 1.17 / 1.76 |
+| 10-14 px | 341 | 155 (45%) | 0.76 / 1.19 / 1.96 |
+| 14 px or more | 580 | 253 (44%) | 0.68 / 1.03 / 1.59 |
+| all | 2,213 | 1,023 (46%) | 0.79 / 1.07 / 1.66 |
+
+- Unmeasured: 1,190 labels. Reasons: spread 550, touches the window 342, fewer than three
+  estimates 221, out of bounds 56, capped 21.
+- **The error is a per-label scatter, not a scale factor.** 31% of measured balls are more than
+  1.5x their synthesized size, and 21% are under 0.75x. Some balls of 25-46 px have synthesized
+  diameters of 9-17 px (balls close to the camera).
+- **The error depends on place.** Medians (quartiles):
+  - inside the outline: 1.27 (0.89-1.81), 711 measured;
+  - above the far edge: 0.84 (0.67-1.06), 272 measured;
+  - elsewhere outside: 0.80, 40 measured.
+  The flat geometry under-sizes balls on the pitch and over-sizes those seen above the far edge.
+- **The error depends on the game.** On Cleveland 05.09, B's validation split (not used here), the
+  median is 0.86 (0.60-1.14).
+
+**Step 2: arms** (`ball_box_measure arms`; `training/cli/train_b_arm.py`).
+- Data. Both arms use B's train tiles minus four games:
+  - Fairport 05.30 (the development game) and Fairport 05.28;
+  - Pittsford 06.01 (validation);
+  - Hilton 06.08 (frozen).
+  That leaves 4,426 tiles holding 2,213 balls from 12 games.
+- `control`: B's boxes unchanged (train annotations sha256 d32674d9...).
+- `resized`: side max(8, 1.2 x d) on the same centres (train annotations sha256 5beef775...).
+  - d is the measured diameter: 1,023 balls.
+  - Otherwise d is the synthesized diameter times the median measured ratio of the ball's place
+    and size band, where that cell has at least 30 measured labels: 1,152 balls.
+  - Otherwise d uses the size band's median: 38 balls.
+- `valid` and `test` are the same 200 train tiles in both arms (seed 0). They are used for logging
+  only.
+- Recipe: B's own `training_config.json` (`B_conv`, sha256 e9c211e8...), every setting as there,
+  except:
+  - 19 epochs and no early stopping. B's best EMA came at its 19th epoch, and its schedule never
+    drops the learning rate before epoch 100. Nothing is chosen on a validation game;
+  - the end-of-run EMA weights (`last_ema.pth`) are the result;
+  - seed 0 for both arms;
+  - the pretrain file pinned by sha256 (d81979a9...).
+- Machine: FORTNITE-OP's RTX 3060 Ti, arms one after the other. Autocast resolves to bf16 there
+  (B ran fp16 on a GTX 1060), with TF32 matmuls. A precision check runs before each arm: the
+  pretrained model's outputs on 16 tiles, bf16 with TF32 against fp32. It stops the arm unless
+  every query scoring at least 0.1 agrees within 0.02 in score and 1 px in box. Weights are
+  exported to fp32 ONNX for scoring.
+
+**Step 3: score** (development only; no gate, holdout, frozen or validation game is read).
+- Rows: Fairport 05.30's human-set rows outside the step-1 clip window (169, as the dev scorer
+  uses them), plus the 34 in-air rows of the 7 flights confirmed by eye on the same game.
+- Windows: every 4th frame within 2 s of each row. Each detector's rows come from the same
+  `b_person_rows` run (person rows and tiles the same).
+- Detectors: `control`, `resized`, and B itself as a reference. B trained on 183 of this game's
+  labels; the arms trained on none. B's rows on those labels are reported as their own subset.
+- Per detector:
+  - B-has-it: a row within max(40 px, 3 x expected diameter);
+  - track hit: the unchanged track (`clip_framer` defaults) run on each window;
+  - both, also split far (expected diameter under 14 px) and near;
+  - the flights' rows;
+  - false rows: rows scoring 0.2 or more that are not within the match radius on a labelled
+    frame, and the share of labelled frames whose best row is not the ball.
+- Reading. Each arm is one run with one seed, and seed-to-seed spread for this recipe is not
+  measured. A difference is read as real only when `resized` beats `control` by at least 9 of
+  the 169 rows (5%) in track hit, with neither far nor the flights going the other way.
+  Anything smaller is reported as no difference shown.
+
 ## EXP-HYB-05: a crop verifier that re-scores detector-B candidates (declared 2026-12-10)
 
 **Question.** In clip-ladder step 1 (Fairport 05.30, global 8616-12156, development data) both

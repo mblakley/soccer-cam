@@ -1,6 +1,23 @@
 # Current Status
 
-*Last updated: 2026-12-10 — clip ladder: tuned track settings fix one of clip 1's losses but lose to the old camera on a new clip (24 vs 28 of 28); path solves no longer abort a run.*
+*Last updated: 2026-12-10 — EXP-HYB-07: B's synthesized ball boxes measured against the image (often wrong, a per-label scatter); two B arms queued on FORTNITE-OP.*
+
+## 2026-12-10 — Ball box sizes: measured against the image; B retrain arms queued
+
+Branch `exp/b-measured-ball-boxes`. See EXPERIMENTS EXP-HYB-07 and DECISIONS 2026-12-10 (e), (f).
+
+- Ball boxes for training are synthesized from clicked centres. The size is never set by a
+  person. Measured from the image around 2,213 of B's training labels (1,023 measured), the
+  synthesized size is often wrong:
+  - measured / synthesized has quartiles 0.79 / 1.07 / 1.66;
+  - the median is 1.27 inside the field outline and 0.84 above its far edge.
+  The earlier answer that box size does not matter is retracted.
+- B (dd4b2c01) trained on tiles of Hilton 06.08 (frozen), Pittsford 06.01 (validation), and
+  Fairport 05.30 and 05.28. Three of the ball-in-frame benchmark's four deciding games are among
+  them. The past readings concerned are listed in DECISIONS (e); none is re-scored.
+- Next: the `control` and `resized` arms (B's recipe, 19 epochs, seed 0, without those four
+  games) on FORTNITE-OP. They are then scored on Fairport 05.30's development rows and the 7
+  confirmed flights, with B as a reference.
 
 ## 2026-12-10 — Clip ladder: clip 1's ball losses, track settings, path solve fallback
 

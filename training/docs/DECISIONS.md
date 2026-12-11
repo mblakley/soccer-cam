@@ -7,6 +7,74 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-10 (f): Ball box sizes are synthesized, they are wrong, and they will be measured from the image
+
+Mark labels the ball by clicking its centre (far-label and the other labelling pages store a
+point). No person ever sets a ball's size. Earlier sessions were asked several times whether
+box size mattered and answered that it did not. **That answer is retracted.**
+
+- **How sizes are made today.** Every training box or size-dependent target built from a ball
+  centre is synthesized:
+  - detector B's tiles (`detr_arms tiles`): a square of side max(8 px, 1.2 x the expected
+    diameter from the flat-field homography at the centre);
+  - the near detector's round-5 training rows: boxes of side 1.2 x the expected diameter, taken
+    from B's tile annotations;
+  - the older YOLO paths on `main`, which use fixed sizes: `correction_ingester.py` (30 px),
+    `gold_standard_exporter.py` (20 px in 640 tiles), `tasks/ingest_reviews.py` (20 px in 640
+    tiles), `flywheel/runner.py` (about 16 px in 640 tiles);
+  - the heatmap detector's targets: a fixed Gaussian sigma of 4 px (`heatmap_dataset.py`), not
+    tied to the ball's size.
+  `b_verifier.py` takes negatives outside 3 x the expected diameter. That uses the same size
+  model, though it is not a box.
+- **Evidence** (EXP-HYB-07). We measured the ball around 2,213 of B's training labels from the
+  image (1,023 measured). The synthesized size is often wrong, and per label it is a scatter, not
+  a scale factor:
+  - measured / synthesized diameter has quartiles 0.79 / 1.07 / 1.66;
+  - 31% of measured balls are more than 1.5 x their synthesized size, and 21% are under
+    0.75 x;
+  - the error depends on where the ball is: 1.27 (median) inside the field outline, 0.84 above
+    its far edge;
+  - it also depends on the game.
+  Whether training on measured sizes improves detection is what EXP-HYB-07's two arms test.
+  That answer is pending.
+- **Plan.** Box sizes come from the image, not from Mark: `ball_box_measure` fits the ball
+  around each clicked centre. Where it cannot, the box falls back to the synthesized size times
+  the median measured ratio for that place and size band. No relabelling is asked of Mark. If
+  EXP-HYB-07's re-sized arm wins, the same measurement replaces the synthesized size in every
+  builder listed above that still feeds training (B's tiles first, then the near detector's
+  rows). The fixed-size YOLO paths feed no current model; they change only if that model is
+  trained again.
+
+## 2026-12-10 (e): Detector B trained on tiles of frozen, validation and benchmark games; readings flagged, not re-scored
+
+B (checkpoint dd4b2c01, run `B_conv`) trained on tiles of 16 games. Its train split includes:
+
+| Game | B's train tiles | Ball labels | Role today |
+|---|---|---|---|
+| Hilton Heat Flaitz 06.08 | 58 | 29 | frozen; deciding game of the ball-in-frame development benchmark |
+| Pittsford 06.01 | 182 | 91 | validation game |
+| Fairport 05.30 | 366 | 183 | development game; deciding benchmark game |
+| Fairport 05.28 | 138 | 69 | deciding benchmark game |
+
+Its validation split was Cleveland 05.09 (416 labels). Lakefront SC Sullivan 06.06 is not in it.
+
+Readings that read B's rows on these games, so their claims can be re-read with this in mind
+(nothing is re-scored):
+
+- EXP-HYB-01 F1: the whole Hilton 06.08 game from B and person rows. It was already declared a
+  descriptive baseline on B's training labels.
+- EXP-HYB-01 H3: Hilton 06.08 as a rehearsal. It was already declared not independent.
+- `BALL_IN_FRAME_DESIGN.md` section 6, the development benchmark. Three of its four deciding
+  games (Hilton 06.08, Fairport 05.30, Fairport 05.28) are in B's train split, so any deciding
+  read made with B's rows reads B's own training games. Only Lakefront SC Sullivan 06.06 is
+  outside it.
+- The clip ladder (EXP-HYB-02 and its follow-up, EXP-HYB-05) on Fairport 05.30 and 05.28. These
+  are development reads on B's training games.
+- EXP-HYB-01's near-detector validation on Pittsford 06.01 scores the near detector alone. It
+  already notes that the game is in B's train split, and B's rows are not part of that score.
+
+EXP-HYB-07's arms leave these four games out of training altogether.
+
 ## 2026-12-10 (d): The framer follows the ball-in-frame design's physics; airborne, goalkeeper, zone and lens rulings added to it
 
 Mark's rulings, relayed while the hybrid framer's misses on Fairport 05.30 and 05.28 were
