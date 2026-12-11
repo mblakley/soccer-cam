@@ -1,0 +1,235 @@
+"""Score ball detectors on short windows around human-set rows: EXP-HYB-07's development read.
+
+``frames`` lists the detected frames: every ``--stride``-th global frame within ``--half-s`` seconds
+of each target row (the human-set ball rows of one game outside ``--exclude``, plus any extra rows
+such as confirmed in-air rows), on each target's own grid, so every target frame is detected.
+Each detector then runs ``b_person_rows --frames`` on that list, with the same person model.
+
+``score`` reads each detector's rows. Per target, on its own window, it runs the framer's
+unchanged path:
+- stored rows to candidates;
+- fixed responses removed;
+- B rows routed;
+- feet from the person boxes;
+- ``track_ball`` and ``ball_series`` with ``TrackConfig()`` defaults.
+It then reads, at the target frame:
+
+- ``det``: a candidate within the match radius max(40 px, 3 x expected diameter) of the row;
+- ``trk``: the track's ball within that radius;
+- ``false_rows``: candidates scoring at least 0.2 outside the radius;
+- ``top_is_ball``: the best-scoring candidate is within the radius.
+
+These are reported per detector for all rows, far (expected diameter under 14 px), near, the extra
+rows, and the rows in ``--subset`` (for example the rows whose frame the detector trained on).
+Every detector must cover every window frame, or the score stops.
+
+    python -m training.cli.b_arm_score frames --game-json game.json --labels ball_labels.jsonl \\
+        --game <id> --exclude 7416:13356 --extra flights.json --fps 19.7 --out windows.json
+    python -m training.cli.b_arm_score score --windows windows.json \\
+        --rows control=rows-control.json resized=rows-resized.json B=rows-B.json --out score.json
+"""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+import numpy as np
+
+from training.cli import clip_framer as cf
+from video_grouper.inference.world_geometry import build_field_geometry
+
+FAR_PX = 14.0
+FALSE_SCORE = 0.2
+
+
+def human_rows(game_json: dict, labels_path: Path, exclude) -> list[dict]:
+    """Human-set visible ball rows as global frames, outside ``[exclude[0], exclude[1])``."""
+    off = {s["seg"]: s["global_offset"] for s in game_json["segments"]}
+    out = []
+    for line in labels_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        r = json.loads(line)
+        if "_meta" in r or r.get("a") != "ball" or not r.get("p"):
+            continue
+        g = off[r["seg"]] + r["f"]
+        if exclude[0] <= g < exclude[1]:
+            continue
+        out.append(
+            {
+                "frame": int(g),
+                "xy": [float(v) for v in r["p"]],
+                "kind": "human",
+                "set": r["set"].split("__")[-1],
+            }
+        )
+    return out
+
+
+def window(frame: int, stride: int, k: int) -> list[int]:
+    return [frame + stride * j for j in range(-k, k + 1)]
+
+
+def cmd_frames(a) -> None:
+    game = json.loads(Path(a.game_json).read_bytes())
+    lo, hi = (int(v) for v in a.exclude.split(":"))
+    targets = human_rows(game, Path(a.labels), (lo, hi))
+    if a.extra:
+        for r in json.loads(Path(a.extra).read_bytes()):
+            targets.append(
+                {
+                    "frame": int(r["frame"]),
+                    "xy": [float(r["x"]), float(r["y"])],
+                    "kind": "extra",
+                    "set": r.get("set", "extra"),
+                }
+            )
+    k = int(round(a.half_s * a.fps / a.stride))
+    frames = sorted(
+        {f for t in targets for f in window(t["frame"], a.stride, k) if f >= 0}
+    )
+    out = {
+        "game": a.game,
+        "fps": a.fps,
+        "stride": a.stride,
+        "k": k,
+        "exclude": [lo, hi],
+        "labels_sha256": hashlib.sha256(Path(a.labels).read_bytes()).hexdigest(),
+        "extra_sha256": hashlib.sha256(Path(a.extra).read_bytes()).hexdigest()
+        if a.extra
+        else None,
+        "targets": targets,
+        "frames": frames,
+    }
+    Path(a.out).write_text(json.dumps(out), encoding="utf-8")
+    Path(a.frames_out).write_text(json.dumps(frames), encoding="utf-8")
+    print(f"targets {len(targets)} frames {len(frames)} k {k}")
+
+
+def score_detector(rows_doc: dict, win: dict, subset: set[int]) -> dict:
+    w, h = rows_doc["width"], rows_doc["height"]
+    poly = np.asarray(rows_doc["polygon_px"], np.float32).reshape(-1, 2)
+    geo = build_field_geometry(poly)
+    at = {int(g): i for i, g in enumerate(rows_doc["frames"])}
+    missing = [f for f in win["frames"] if f not in at]
+    if missing:
+        raise SystemExit(
+            f"{len(missing)} window frames have no rows (first {missing[:5]})"
+        )
+    per = []
+    for t in win["targets"]:
+        frames = [f for f in window(t["frame"], win["stride"], win["k"]) if f >= 0]
+        times = (np.asarray(frames, float) - t["frame"]) / win["fps"]
+        rows = [cf.candidate_rows(rows_doc["balls"][at[f]], w, h) for f in frames]
+        rows, _ = cf.remove_fixed(times, rows, h)
+        rows, _ = cf.route(rows, None, geo, False)
+        feet = cf.feet_world(
+            [rows_doc["player_boxes"][at[f]] for f in frames], w, h, geo
+        )
+        cfg = cf.TrackConfig()
+        choice, link = cf.track_ball(times, rows, geo, feet, cfg)
+        xy, _conf = cf.ball_series(times, rows, choice, link, geo, cfg)
+        k0 = frames.index(t["frame"])
+        p = np.asarray(t["xy"], float)
+        d_exp = float(cf.expected_diameter(geo, p[None])[0])
+        tol = max(40.0, 3 * d_exp)
+        cand = np.asarray(rows[k0], float).reshape(-1, 3)
+        dist = np.hypot(*(cand[:, :2] - p).T) if len(cand) else np.zeros(0)
+        det = bool(len(cand)) and float(dist.min()) < tol
+        trk = bool(np.all(np.isfinite(xy[k0])) and float(np.hypot(*(xy[k0] - p))) < tol)
+        false_rows = (
+            int(((cand[:, 2] >= FALSE_SCORE) & (dist >= tol)).sum()) if len(cand) else 0
+        )
+        top = bool(len(cand)) and float(dist[int(np.argmax(cand[:, 2]))]) < tol
+        per.append(
+            {
+                "frame": t["frame"],
+                "kind": t["kind"],
+                "set": t["set"],
+                "d_exp": round(d_exp, 2),
+                "det": det,
+                "trk": trk,
+                "false_rows": false_rows,
+                "top_is_ball": top,
+                "in_subset": t["frame"] in subset,
+            }
+        )
+    return {"rows_run": rows_doc.get("run"), "targets": per, "summary": summarise(per)}
+
+
+def summarise(per: list[dict]) -> dict:
+    groups = {
+        "human": [r for r in per if r["kind"] == "human"],
+        "human_far": [r for r in per if r["kind"] == "human" and r["d_exp"] < FAR_PX],
+        "human_near": [r for r in per if r["kind"] == "human" and r["d_exp"] >= FAR_PX],
+        "extra": [r for r in per if r["kind"] == "extra"],
+        "human_subset": [r for r in per if r["kind"] == "human" and r["in_subset"]],
+        "human_not_subset": [
+            r for r in per if r["kind"] == "human" and not r["in_subset"]
+        ],
+    }
+    return {
+        name: {
+            "rows": len(g),
+            "det": sum(r["det"] for r in g),
+            "trk": sum(r["trk"] for r in g),
+            "top_is_ball": sum(r["top_is_ball"] for r in g),
+            "false_rows_mean": round(float(np.mean([r["false_rows"] for r in g])), 3)
+            if g
+            else None,
+        }
+        for name, g in groups.items()
+    }
+
+
+def cmd_score(a) -> None:
+    win = json.loads(Path(a.windows).read_bytes())
+    subset = set(json.loads(Path(a.subset).read_bytes())) if a.subset else set()
+    out = {
+        "windows_sha256": hashlib.sha256(Path(a.windows).read_bytes()).hexdigest(),
+        "subset_sha256": hashlib.sha256(Path(a.subset).read_bytes()).hexdigest()
+        if a.subset
+        else None,
+        "detectors": {},
+    }
+    for spec in a.rows:
+        name, path = spec.split("=", 1)
+        raw = Path(path).read_bytes()
+        doc = json.loads(raw)
+        if doc["game"] != win["game"]:
+            raise SystemExit(f"{name}: rows are for {doc['game']}, not {win['game']}")
+        res = score_detector(doc, win, subset)
+        res["rows_sha256"] = hashlib.sha256(raw).hexdigest()
+        out["detectors"][name] = res
+        print(name, json.dumps(res["summary"]))
+    Path(a.out).write_text(json.dumps(out, indent=1), encoding="utf-8")
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    sub = p.add_subparsers(dest="cmd", required=True)
+    f = sub.add_parser("frames")
+    f.add_argument("--game-json", required=True)
+    f.add_argument("--labels", required=True)
+    f.add_argument("--game", required=True)
+    f.add_argument("--exclude", default="0:0", help="lo:hi global frames left out")
+    f.add_argument("--extra", help="json list of {frame, x, y} rows scored apart")
+    f.add_argument("--fps", type=float, required=True)
+    f.add_argument("--stride", type=int, default=4)
+    f.add_argument("--half-s", type=float, default=2.0)
+    f.add_argument("--out", required=True)
+    f.add_argument(
+        "--frames-out", required=True, help="the frame list for b_person_rows --frames"
+    )
+    s = sub.add_parser("score")
+    s.add_argument("--windows", required=True)
+    s.add_argument("--rows", nargs="+", required=True, help="name=b_person_rows.json")
+    s.add_argument("--subset", help="json list of target frames reported apart")
+    s.add_argument("--out", required=True)
+    a = p.parse_args()
+    {"frames": cmd_frames, "score": cmd_score}[a.cmd](a)
+
+
+if __name__ == "__main__":
+    main()
