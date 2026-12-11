@@ -237,3 +237,22 @@ def test_detectors_must_share_person_boxes_and_game_file(tmp_path, monkeypatch):
         else:
             with pytest.raises(SystemExit, match=needle):
                 bas.main()
+
+
+def test_row_chunks_merge_and_must_agree():
+    t = {"frame": 1000, "xy": [3700.0, 800.0], "kind": "human", "set": "hard"}
+    win = _windows([t])
+    whole = _rows_doc(win["frames"], lambda f: (3700.0, 800.0))
+    whole.update(
+        game_json_sha256="g1", person_sha256="p", video_rotation=0, b_sha256="b"
+    )
+    half = len(win["frames"]) // 2
+    a = {**whole, **{k: whole[k][:half] for k in ("frames", "balls", "player_boxes")}}
+    b = {**whole, **{k: whole[k][half:] for k in ("frames", "balls", "player_boxes")}}
+    merged = bas.merge_rows([a, b])
+    assert merged["frames"] == whole["frames"] and merged["balls"] == whole["balls"]
+    assert bas.score_detector(merged, win, set())["targets"][0]["det"]
+    with pytest.raises(SystemExit, match="b_sha256"):
+        bas.merge_rows([a, {**b, "b_sha256": "other"}])
+    with pytest.raises(SystemExit, match="overlap"):
+        bas.merge_rows([a, a])

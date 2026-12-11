@@ -25,7 +25,8 @@ It then reads, at the target frame:
 
 These are reported per detector for all rows, far (expected diameter under 14 px), near, the extra
 rows, and the rows in ``--subset`` (for example the rows whose frame the detector trained on).
-Every detector must cover every window frame, and all detectors must share the game file, outline,
+A detector's rows may come in chunks (``name=a.json+b.json``), merged after checking they share
+everything but their frames. Every detector must cover every window frame, and all detectors must share the game file, outline,
 person model and person boxes, or the score stops.
 
     python -m training.cli.b_arm_score frames --game-json game.json --labels ball_labels.jsonl \\
@@ -206,6 +207,24 @@ def summarise(per: list[dict]) -> dict:
     }
 
 
+def merge_rows(docs: list[dict]) -> dict:
+    """One detector's rows from several ``b_person_rows`` runs over disjoint frame lists (chunks):
+    every run must share the game file, models, outline and frame size."""
+    keys = ("game", "game_json_sha256", "b_sha256", "width", "height") + SHARED
+    first = docs[0]
+    for d in docs[1:]:
+        differ = [k for k in keys if d.get(k) != first.get(k)]
+        if differ:
+            raise SystemExit(f"row chunks differ in {differ}")
+    merged = {k: first.get(k) for k in keys}
+    for k in ("frames", "balls", "player_boxes"):
+        merged[k] = [v for d in docs for v in d[k]]
+    if len(set(merged["frames"])) != len(merged["frames"]):
+        raise SystemExit("row chunks overlap")
+    merged["run"] = [d.get("run") for d in docs]
+    return merged
+
+
 def cmd_score(a) -> None:
     win = json.loads(Path(a.windows).read_bytes())
     subset = set(json.loads(Path(a.subset).read_bytes())) if a.subset else set()
@@ -218,9 +237,9 @@ def cmd_score(a) -> None:
     }
     shared = None
     for spec in a.rows:
-        name, path = spec.split("=", 1)
-        raw = Path(path).read_bytes()
-        doc = json.loads(raw)
+        name, paths = spec.split("=", 1)
+        raws = [Path(p).read_bytes() for p in paths.split("+")]
+        doc = merge_rows([json.loads(r) for r in raws])
         if doc["game"] != win["game"]:
             raise SystemExit(f"{name}: rows are for {doc['game']}, not {win['game']}")
         if doc["game_json_sha256"] != win["game_json_sha256"]:
@@ -236,7 +255,7 @@ def cmd_score(a) -> None:
             differ = sorted(k for k in same if same[k] != shared[k])
             raise SystemExit(f"{name}: {differ} differ from the first detector's")
         res = score_detector(doc, win, subset)
-        res["rows_sha256"] = hashlib.sha256(raw).hexdigest()
+        res["rows_sha256"] = [hashlib.sha256(r).hexdigest() for r in raws]
         out["detectors"][name] = res
         print(name, json.dumps(res["summary"]))
     Path(a.out).write_text(json.dumps(out, indent=1), encoding="utf-8")
@@ -259,7 +278,12 @@ def main() -> None:
     )
     s = sub.add_parser("score")
     s.add_argument("--windows", required=True)
-    s.add_argument("--rows", nargs="+", required=True, help="name=b_person_rows.json")
+    s.add_argument(
+        "--rows",
+        nargs="+",
+        required=True,
+        help="name=rows.json, or name=a.json+b.json for one detector's row chunks",
+    )
     s.add_argument("--subset", help="json list of target frames reported apart")
     s.add_argument("--out", required=True)
     a = p.parse_args()
