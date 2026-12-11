@@ -39,7 +39,9 @@ via the field-outline polygon, never the full-frame fallback):
   uniform. Uniform vertical size, but near balls become ~3.7:1 ellipses.
 - **W2 homography-rectify** — use the field polygon to rectify the (curved, wide-angle) field to a
   canonical flat rectangle with uniform per-position **isotropic** scale (far never upscaled). Round
-  + uniform + barrel-corrected + camera-canonical. Most work.
+  + uniform + barrel-corrected + camera-canonical. Most work. *(2026-12-10: a flat homography
+  cannot rectify this panorama. It misses held-out painted lines by 69-112 px. Rectification
+  would need the per-camera-model ray model; see `BALL_GEOMETRY_PHYSICS.md`.)*
 
 **Resolution knob:** `target_width` ∈ {3264, 5120, 7680}. Train and infer must MATCH (or
 FixRes fine-tune). Floor = 3264, the lowest width in the sweep.

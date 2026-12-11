@@ -134,3 +134,21 @@ def test_a_ball_verdict_without_a_position_is_refused():
             SEGMENTS,
             set_name="g__hard",
         )
+
+
+def test_a_human_drawn_ball_size_passes_through_and_reads_back(tmp_path):
+    import json
+
+    from training.data_prep.game_sidecars import load_human_ball_sizes
+
+    sized = {**ball(5920, 5.0, 6.0), "d_px": 14.5, "size_source": "human"}
+    plain = {**ball(5919, 7.0, 8.0), "size_source": "none"}
+    rows = review_set_rows(
+        [sized, plain, ball(0)], COMBINED, SEGMENTS, set_name="g__sz"
+    )
+    assert rows[0]["d_px"] == 14.5 and rows[0]["size_source"] == "human"
+    assert "d_px" not in rows[1] and "size_source" not in rows[1]
+    assert "d_px" not in rows[2]
+    path = tmp_path / "ball_labels.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    assert load_human_ball_sizes(path, seg_offsets(SEGMENTS)) == {5920: 14.5}

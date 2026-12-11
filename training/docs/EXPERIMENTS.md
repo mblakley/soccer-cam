@@ -2,6 +2,10 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+> **Cross-link, 2026-12-10.** Entries that use flat-homography metres, expected ball sizes or a
+> fixed 95 × 60 m field read through geometry that is now superseded. See
+> `BALL_GEOMETRY_PHYSICS.md` (facts G1-G12, D1-D8) and DECISIONS 2026-12-10 (g).
+
 ---
 
 ## EXP-HYB-07: detector B retrained on ball boxes measured from the image (declared 2026-12-10)
@@ -306,6 +310,9 @@ then the second half (about 55 min) as a separate job.
 ---
 
 ## EXP-HYB-02 follow-up: clip 1's two ball losses, track settings, a tighter far lens (2026-12-10)
+
+*Cross-link: the track settings tuned here are superseded for new work
+(`BALL_GEOMETRY_PHYSICS.md` R2, section 3).*
 
 Clip 1 is development data from here on (its rows were used to choose the settings below).
 
@@ -2181,6 +2188,8 @@ balls" direction — but n=13 and the far-loss offsets it. **A training knob 3 s
 the physics is the wrong place to look for the physics.**
 
 **(c) Direct optics (the right target) — apparent ball size IS the polygon, nearly deterministically.**
+*(Cross-link 2026-12-10: these sizes come from the flat homography. Measured sizes scatter
+around them per label and by place: `BALL_GEOMETRY_PHYSICS.md` G1, D2.)*
 Across 63 games (every game.json with a valid 10-pt polygon), `expected_ball_diameter_px` at the
 near/mid/far touchline vs polygon shape:
 
@@ -2722,6 +2731,8 @@ conclusion in the original entry below (dynamic-σ dead, ball size constant) is 
 2. **Flawed measurement.** My "constant ~6px" area-threshold blob measure captured the ball's
    ~constant bright specular CORE, not its true extent — it badly under-measured near balls (17px→5px).
 
+*(Cross-link 2026-12-10: "exact" below is superseded. The homography misses held-out lines by
+69-112 px; see `BALL_GEOMETRY_PHYSICS.md` G1, D2.)*
 Geometry (a projected 22 cm ball via the field homography — exact, not a pixel measure) shows the real
 gradient:
 
