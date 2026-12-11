@@ -22,14 +22,23 @@ The label's diameter is the median of those estimates. It is unmeasured (with a 
 than three estimates exist, when they spread by more than 1.8x, when the blob touches the window
 edge (merged with a player or line), or when the result is outside 3 to 60 px or outside 0.4x to 4x
 the synthetic diameter (``side / 1.2``; for a box at the 8 px floor only the upper bound applies).
+A result above 2.5x the synthetic diameter, where that is at least 10 px, must also come from a
+clean blob (estimates within 1.35x, blob filling at least 0.6 of its bounding circle); otherwise
+it is unmeasured (``cap_unclean``): the misses seen by eye lock onto a dark object, not a ball.
+
+Each label also gets a place from its game's field outline (``game.json`` beside the video, via
+the registry): ``inside`` the outline, ``above`` its far edge (seen against trees or sky), or
+``outside_other``. The geometry's error depends on it.
 
 ``arms`` writes the control and the re-sized tile sets: the same train images (hard links),
 dropping the excluded games; boxes ``max(8, 1.2 x d)`` with d the measured diameter, or for an
-unmeasured label the synthetic diameter times its band's median measured / synthetic ratio
-(re-sized arm), or the original box (control). ``valid`` and ``test`` are the same fixed sample of
-train tiles in both arms (logging only: no checkpoint is chosen on them).
+unmeasured label the synthetic diameter times a median measured / synthetic ratio of the kept
+games' labels: that of its place and size band when the cell has at least 30 measured labels,
+else that of its band (re-sized arm); or the original box (control). ``valid`` and ``test`` are
+the same fixed sample of train tiles in both arms (logging only: no checkpoint is chosen on them).
 
-    python -m training.cli.ball_box_measure measure --tiles <tiles_link> --out measure.json --sheet sheet.png
+    python -m training.cli.ball_box_measure measure --tiles <tiles_link> --registry <game_registry.json> \
+        --out measure.json --sheet sheet.png
     python -m training.cli.ball_box_measure arms --tiles <tiles_link> --measure measure.json --out <dir>
 """
 
@@ -51,6 +60,10 @@ MARGIN = 1.2  # B's box side per ball diameter
 SPREAD_MAX = 1.8
 D_MIN, D_MAX = 3.0, 60.0
 RATIO_MIN, RATIO_MAX = 0.4, 4.0
+CAP_RATIO, CAP_MIN_SYNTH = 2.5, 10.0  # above this, only a clean blob is believed
+CLEAN_SPREAD, CLEAN_FILL = 1.35, 0.6
+CELL_MIN = 30  # measured labels a place x band cell needs for its own median
+PLACES = ("inside", "above", "outside_other")
 # bands by synthetic diameter (px); a box at the floor has a synthetic diameter of at most 8 / 1.2
 BANDS = (
     ("floor (<=6.7)", 0.0, 6.67),
@@ -227,6 +240,34 @@ def measure_ball(tile_bgr: np.ndarray, cx: float, cy: float, side: float) -> dic
         out.update(d=None, reason="bounds_px")
     elif d / synth > RATIO_MAX or (side > FLOOR + 1e-6 and d / synth < RATIO_MIN):
         out.update(d=None, reason="bounds_ratio")
+    else:
+        fill = blob0[0] / (np.pi * (blob0[1] / 2) ** 2) if blob0 is not None else 0.0
+        out["fill"] = round(float(fill), 2)
+        clean = spread <= CLEAN_SPREAD and fill >= CLEAN_FILL
+        if synth >= CAP_MIN_SYNTH and d / synth > CAP_RATIO and not clean:
+            out.update(d=None, reason="cap_unclean")
+    return out
+
+
+def place_of(poly: np.ndarray, x: float, y: float) -> str:
+    """``inside`` the field outline, ``above`` its far edge at this column, or ``outside_other``."""
+    if cv2.pointPolygonTest(poly.reshape(-1, 1, 2), (float(x), float(y)), False) >= 0:
+        return "inside"
+    ys = []
+    n = len(poly)
+    for i in range(n):
+        (x0, y0), (x1, y1) = poly[i], poly[(i + 1) % n]
+        if min(x0, x1) <= x <= max(x0, x1) and x0 != x1:
+            ys.append(y0 + (x - x0) * (y1 - y0) / (x1 - x0))
+    return "above" if ys and y < min(ys) else "outside_other"
+
+
+def load_polygons(registry: Path, games) -> dict:
+    paths = {g["game_id"]: g["path"] for g in json.loads(registry.read_bytes())}
+    out = {}
+    for game in sorted(games):
+        gj = json.loads((Path(paths[game]) / "game.json").read_bytes())
+        out[game] = np.asarray(gj["field_polygon"], np.float32).reshape(-1, 2)
     return out
 
 
@@ -238,8 +279,15 @@ def load_coco(tiles: Path, split: str):
 def cmd_measure(a) -> None:
     tiles = Path(a.tiles)
     records, sources = [], {}
+    cocos = {split: load_coco(tiles, split) for split in ("train", "valid")}
+    games = {
+        NAME.match(im["file_name"])["game"]
+        for c, _ in cocos.values()
+        for im in c["images"]
+    }
+    polys = load_polygons(Path(a.registry), games)
     for split in ("train", "valid"):
-        coco, digest = load_coco(tiles, split)
+        coco, digest = cocos[split]
         sources[split] = digest
         names = {im["id"]: im["file_name"] for im in coco["images"]}
         for an in coco["annotations"]:
@@ -264,13 +312,19 @@ def cmd_measure(a) -> None:
                     "synthetic_d": round(synth, 3),
                     "floored": side <= FLOOR + 1e-6,
                     "band": band(synth),
+                    "place": place_of(
+                        polys[m["game"]],
+                        int(m["tx"]) + x + w / 2,
+                        int(m["ty"]) + y + h / 2,
+                    ),
                     **r,
                 }
             )
     summary = summarise(records)
     out = {
-        "schema": "ball_box_measure/1",
+        "schema": "ball_box_measure/2",
         "tiles": str(tiles),
+        "registry": str(a.registry),
         "coco_sha256": sources,
         "params": {
             "spread_max": SPREAD_MAX,
@@ -278,6 +332,7 @@ def cmd_measure(a) -> None:
             "ratio": [RATIO_MIN, RATIO_MAX],
             "margin": MARGIN,
             "floor": FLOOR,
+            "cap": [CAP_RATIO, CAP_MIN_SYNTH, CLEAN_SPREAD, CLEAN_FILL],
         },
         "summary": summary,
         "records": records,
@@ -310,8 +365,49 @@ def summarise(records) -> dict:
                 else None,
                 "unmeasured": reasons,
             }
+        for pl in PLACES:
+            got = [
+                r["d"] / r["synthetic_d"]
+                for r in rs
+                if r["place"] == pl and r["d"] is not None
+            ]
+            per["place " + pl] = {
+                "labels": sum(1 for r in rs if r["place"] == pl),
+                "measured": len(got),
+                "ratio_p25_p50_p75": [
+                    round(float(np.percentile(got, q)), 3) for q in (25, 50, 75)
+                ]
+                if got
+                else None,
+            }
         out[split] = per
     return out
+
+
+def fallback_ratios(records) -> tuple[dict, dict]:
+    """Median measured / synthetic ratio per size band, and per place x band cell with at least
+    ``CELL_MIN`` measured labels."""
+    band_ratio, cell_ratio = {}, {}
+    for name, _, _ in BANDS:
+        got = [
+            r["d"] / r["synthetic_d"]
+            for r in records
+            if r["band"] == name and r["d"] is not None
+        ]
+        if len(got) < 20:
+            raise SystemExit(
+                f"band {name}: only {len(got)} measured labels, too few for its median"
+            )
+        band_ratio[name] = float(np.median(got))
+        for pl in PLACES:
+            got = [
+                r["d"] / r["synthetic_d"]
+                for r in records
+                if r["band"] == name and r["place"] == pl and r["d"] is not None
+            ]
+            if len(got) >= CELL_MIN:
+                cell_ratio[f"{pl}|{name}"] = float(np.median(got))
+    return band_ratio, cell_ratio
 
 
 def contact_sheet(tiles: Path, records, path: Path, n: int, seed: int = 0) -> None:
@@ -365,13 +461,18 @@ def contact_sheet(tiles: Path, records, path: Path, n: int, seed: int = 0) -> No
     cv2.imwrite(str(path), sheet)
 
 
-def resized_side(rec: dict, band_ratio: dict) -> float:
-    d = (
-        rec["d"]
-        if rec["d"] is not None
-        else rec["synthetic_d"] * band_ratio[rec["band"]]
-    )
-    return max(FLOOR, MARGIN * d)
+def resized_side(rec: dict, band_ratio: dict, cell_ratio: dict) -> tuple[float, str]:
+    """The re-sized arm's box side and its source: measured, fallback_cell or fallback_band."""
+    if rec["d"] is not None:
+        return max(FLOOR, MARGIN * rec["d"]), "measured"
+    key = f"{rec['place']}|{rec['band']}"
+    if key in cell_ratio:
+        return max(
+            FLOOR, MARGIN * rec["synthetic_d"] * cell_ratio[key]
+        ), "fallback_cell"
+    return max(
+        FLOOR, MARGIN * rec["synthetic_d"] * band_ratio[rec["band"]]
+    ), "fallback_band"
 
 
 def _link(src: Path, dst: Path) -> None:
@@ -388,19 +489,12 @@ def cmd_arms(a) -> None:
     coco, digest = load_coco(tiles, "train")
     if meas["coco_sha256"]["train"] != digest:
         raise SystemExit("the measurement was made on another train annotation file")
+    if meas.get("schema") != "ball_box_measure/2":
+        raise SystemExit("measure.json lacks places: re-run measure")
     by_file = {r["file"]: r for r in meas["records"] if r["split"] == "train"}
-    band_ratio = {}
-    for name, _, _ in BANDS:
-        got = [
-            r["d"] / r["synthetic_d"]
-            for r in by_file.values()
-            if r["band"] == name and r["d"] is not None
-        ]
-        if len(got) < 20:
-            raise SystemExit(
-                f"band {name}: only {len(got)} measured labels, too few for its median"
-            )
-        band_ratio[name] = float(np.median(got))
+    band_ratio, cell_ratio = fallback_ratios(
+        [r for r in by_file.values() if r["game"] not in EXCLUDED]
+    )
     names = {im["id"]: im for im in coco["images"]}
     keep_ids = []
     dropped = {}
@@ -420,6 +514,7 @@ def cmd_arms(a) -> None:
         "source_train_coco_sha256": digest,
         "measure_sha256": sha256_bytes(meas_raw),
         "band_ratio": band_ratio,
+        "cell_ratio": cell_ratio,
         "dropped_tiles_by_game": dropped,
         "valid_sample": len(sample),
         "seed": a.seed,
@@ -430,13 +525,18 @@ def cmd_arms(a) -> None:
         if root.exists():
             raise SystemExit(f"{root} exists")
         anns = []
+        sources: dict[str, int] = {}
         for an in coco["annotations"]:
             if an["image_id"] not in keep:
                 continue
             x, y, w, h = an["bbox"]
             cx, cy = x + w / 2, y + h / 2
             rec = by_file[names[an["image_id"]]["file_name"]]
-            side = max(w, h) if arm == "control" else resized_side(rec, band_ratio)
+            if arm == "control":
+                side, src = max(w, h), "original"
+            else:
+                side, src = resized_side(rec, band_ratio, cell_ratio)
+            sources[src] = sources.get(src, 0) + 1
             anns.append(
                 {
                     **an,
@@ -450,7 +550,7 @@ def cmd_arms(a) -> None:
                 }
             )
         splits = {"train": keep, "valid": sample, "test": sample}
-        report["arms"][arm] = {}
+        report["arms"][arm] = {"box_source": sources}
         for split, ids in splits.items():
             (root / split).mkdir(parents=True)
             imgs = [names[i] for i in sorted(ids)]
@@ -481,6 +581,7 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("measure")
     m.add_argument("--tiles", required=True)
+    m.add_argument("--registry", required=True)
     m.add_argument("--out", required=True)
     m.add_argument("--sheet")
     m.add_argument("--sheet-n", type=int, default=64)

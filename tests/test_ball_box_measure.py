@@ -85,8 +85,29 @@ def test_ball_merged_with_a_large_blob_is_unmeasured():
     }, r
 
 
-def _tiles_dir(tmp_path, games):
-    """A tiny tiles_link: one positive tile per game, plus its annotation file."""
+def test_place_of_field_outline():
+    poly = np.array([[0, 400], [1000, 300], [1000, 1000], [0, 1000]], np.float32)
+    assert bbm.place_of(poly, 500, 600) == "inside"
+    assert bbm.place_of(poly, 500, 200) == "above"
+    assert bbm.place_of(poly, 1500, 600) == "outside_other"
+
+
+def test_large_clean_ball_far_above_synthetic_is_kept():
+    r = bbm.measure_ball(_tile(36.0), 280.3, 275.6, 12.0)
+    assert r["d"] is not None and abs(r["d"] - 36.0) / 36.0 < 0.15, r
+
+
+def test_large_irregular_dark_object_is_not_taken_for_the_ball():
+    def boot(big, s):  # an L of dark pixels round the label, ~40 px across
+        cv2.rectangle(big, (262 * s, 258 * s), (300 * s, 266 * s), (15, 15, 15), -1)
+        cv2.rectangle(big, (262 * s, 258 * s), (270 * s, 296 * s), (15, 15, 15), -1)
+
+    r = bbm.measure_ball(_tile(0.0, extra=boot), 266.0, 262.0, 12.0)
+    assert r["d"] is None, r
+
+
+def _tiles_dir(tmp_path, games, polygons):
+    """A tiny tiles_link (one positive tile per entry) with a registry and each game's game.json."""
     root = tmp_path / "tiles"
     (root / "train").mkdir(parents=True)
     (root / "valid").mkdir()
@@ -114,25 +135,59 @@ def _tiles_dir(tmp_path, games):
     (root / "valid" / "_annotations.coco.json").write_text(
         json.dumps({"images": [], "annotations": [], "categories": cats})
     )
-    return root
+    reg = []
+    for game, poly in polygons.items():
+        gdir = tmp_path / "videos" / game
+        gdir.mkdir(parents=True)
+        (gdir / "game.json").write_text(json.dumps({"field_polygon": poly}))
+        reg.append({"game_id": game, "path": str(gdir)})
+    (tmp_path / "registry.json").write_text(json.dumps(reg))
+    return root, tmp_path / "registry.json"
 
 
 def test_arms_drop_excluded_games_and_resize_only_the_resized_arm(
     tmp_path, monkeypatch
 ):
-    games = []
-    # 21 labels in each band so every band has a median; one tile of an excluded game
-    for k, (d, side) in enumerate(
-        [(9.0, 8.0), (12.0, 9.6), (16.0, 14.4), (24.0, 19.2)]
-    ):
-        games += [(f"heat__2026.05.0{k + 1}_vs_A_away", d, side)] * 21
-    games.append(("heat__2026.06.01_vs_Pittsford_Mustangs_away", 12.0, 9.6))
-    tiles = _tiles_dir(tmp_path, games)
+    a, b = "heat__2026.05.01_vs_A_away", "heat__2026.05.02_vs_B_away"
+    excl = "heat__2026.06.01_vs_Pittsford_Mustangs_away"
+    whole = [[0, 0], [1000, 0], [1000, 1000], [0, 1000]]
+    below = [
+        [0, 400],
+        [1000, 400],
+        [1000, 1000],
+        [0, 1000],
+    ]  # the labels sit above its far edge
+    games = (
+        [(a, 9.0, 8.0)] * 21
+        + [(a, 12.0, 9.6)] * 35
+        + [(a, 16.0, 14.4)] * 21
+        + [(a, 24.0, 19.2)] * 21
+    )
+    games += [
+        (a, 0.0, 9.6)
+    ] * 2  # unmeasured, inside: the inside x 6.7-10 cell has 35 measured
+    games += [(b, 0.0, 14.4)]  # unmeasured, above: no cell, the 10-14 band's median
+    games += [(excl, 12.0, 9.6)]
+    tiles, reg = _tiles_dir(tmp_path, games, {a: whole, b: below, excl: whole})
     meas = tmp_path / "m.json"
     monkeypatch.setattr(
-        sys, "argv", ["x", "measure", "--tiles", str(tiles), "--out", str(meas)]
+        sys,
+        "argv",
+        [
+            "x",
+            "measure",
+            "--tiles",
+            str(tiles),
+            "--registry",
+            str(reg),
+            "--out",
+            str(meas),
+        ],
     )
     bbm.main()
+    recs = json.loads(meas.read_bytes())["records"]
+    assert {r["place"] for r in recs if r["game"] == a} == {"inside"}
+    assert {r["place"] for r in recs if r["game"] == b} == {"above"}
     out = tmp_path / "arms"
     monkeypatch.setattr(
         sys,
@@ -152,31 +207,40 @@ def test_arms_drop_excluded_games_and_resize_only_the_resized_arm(
     )
     bbm.main()
     rep = json.loads((out / "arms.json").read_bytes())
-    assert rep["dropped_tiles_by_game"] == {
-        "heat__2026.06.01_vs_Pittsford_Mustangs_away": 1
+    assert rep["dropped_tiles_by_game"] == {excl: 1}
+    assert rep["arms"]["control"]["box_source"] == {"original": 101}
+    assert rep["arms"]["resized"]["box_source"] == {
+        "measured": 98,
+        "fallback_cell": 2,
+        "fallback_band": 1,
     }
+    assert set(rep["cell_ratio"]) == {"inside|6.7-10"}
     ctl = json.loads(
         (out / "control" / "train" / "_annotations.coco.json").read_bytes()
     )
     rsz = json.loads(
         (out / "resized" / "train" / "_annotations.coco.json").read_bytes()
     )
-    assert len(ctl["images"]) == len(rsz["images"]) == 84
-    assert [a["image_id"] for a in ctl["annotations"]] == [
-        a["image_id"] for a in rsz["annotations"]
+    assert len(ctl["images"]) == len(rsz["images"]) == 101
+    assert [x["image_id"] for x in ctl["annotations"]] == [
+        x["image_id"] for x in rsz["annotations"]
     ]
     src = {
-        a["image_id"]: a["bbox"][2]
-        for a in json.loads((tiles / "train" / "_annotations.coco.json").read_bytes())[
+        x["image_id"]: x["bbox"][2]
+        for x in json.loads((tiles / "train" / "_annotations.coco.json").read_bytes())[
             "annotations"
         ]
     }
-    assert all(a["bbox"][2] == round(src[a["image_id"]], 1) for a in ctl["annotations"])
-    # the re-sized boxes follow the measured ball: about 1.2 x the drawn diameter
-    by_id = {a["image_id"]: a["bbox"][2] for a in rsz["annotations"]}
-    for i, (_, d, _) in enumerate(games[:-1]):
+    assert all(x["bbox"][2] == round(src[x["image_id"]], 1) for x in ctl["annotations"])
+    by_id = {x["image_id"]: x["bbox"][2] for x in rsz["annotations"]}
+    # measured boxes follow the drawn ball: about 1.2 x its diameter
+    for i, (_, d, _) in enumerate(games[:98]):
         assert abs(by_id[i] - max(8.0, 1.2 * d)) / (1.2 * d) < 0.25
-        # the box stays centred on the label
+    # fallbacks: synthetic diameter x the cell's (else the band's) median ratio
+    cell = rep["cell_ratio"]["inside|6.7-10"]
+    assert abs(by_id[98] - round(1.2 * 8.0 * cell, 1)) < 0.06
+    assert abs(by_id[100] - round(1.2 * 12.0 * rep["band_ratio"]["10-14"], 1)) < 0.06
+    # the box stays centred on the label
     a0 = rsz["annotations"][0]["bbox"]
     assert abs(a0[0] + a0[2] / 2 - 280.3) < 0.1 and abs(a0[1] + a0[3] / 2 - 275.6) < 0.1
     v1 = json.loads((out / "control" / "valid" / "_annotations.coco.json").read_bytes())
