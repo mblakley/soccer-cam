@@ -904,6 +904,7 @@ review rejects a passing path, the limits change by a dated decision, never by f
 | "Don't reward static" | **Extended** | From a per-cell occupancy to a per-object history (alibi, dwell) |
 | "Hold the camera where the ball was when play stopped" | **Adopted** | The out-of-play and stopped rows of section 4.8 |
 | Kickoff anchor ("one clear anchor per game") | **Adopted** | Wire the existing `anchors` input from the phases |
+| "You may want to try relying more heavily on other signals on the far edge of the field, like player movement (generally one or more players runs toward the ball)" (2026-12-11) | **Adopted as a test; first form failed** | Player cues so far used positions only. A least-squares meeting point of all movers' 1 s motion lines was no lead to the far ball (EXP-RAY-03: 57 of 59 false leads, median error 23 m). A cue that picks the runners toward a candidate is open |
 
 ### 4.11 Approaches tried before, and what this design rests on instead
 

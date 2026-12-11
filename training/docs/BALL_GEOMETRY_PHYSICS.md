@@ -50,7 +50,7 @@ unless a p90 is given.
 | # | Fact | Source |
 |---|---|---|
 | D1 | **Detector B's training boxes are synthesized.** Each box is a square of side max(8 px, 1.2 × the flat-homography expected ground diameter), centred on the label's position. That position is either a human click or a reference-model position that a person reviewed. No training label yet carries a human-set size; far-label takes one from PR #326. Across B's training set, box side / expected diameter has a median of 1.200. | EXP-HYB-07; orchestration artifacts (airborne share) |
-| D2 | **Measured size against synthesized size.** Measured from the image around 2,213 labels (code 48e7d235), 1,023 could be measured (46%). Measured / synthesized has quartiles **0.79 / 1.07 / 1.66**. 31% of the measured balls are over 1.5× and 21% are under 0.75×. The median is **1.27 inside the outline** and **0.84 above its far edge**, and 0.86 on Cleveland 05.09, B's validation game. By eye, about 40 of 48 measurements fitted the ball. An earlier pass over all 2,585 train labels (measure sha256 0d1d4698) agrees: 46% measured, median 1.11, 1.31 inside and 0.85 above. The error is a per-label scatter that depends on where the ball is, not one scale factor. | EXP-HYB-07; orchestration artifacts |
+| D2 | **Measured size against synthesized size.** Measured from the image around 2,213 labels (code 48e7d235), 1,023 could be measured (46%). Measured / synthesized has quartiles **0.79 / 1.07 / 1.66**. 31% of the measured balls are over 1.5× and 21% are under 0.75×. The median is **1.27 inside the outline** and **0.84 above its far edge**, and 0.86 on Cleveland 05.09, B's validation game. By eye, about 40 of 48 measurements fitted the ball. An earlier pass over all 2,585 train labels (measure sha256 0d1d4698) agrees: 46% measured, median 1.11, 1.31 inside and 0.85 above. The error is a per-label scatter that depends on where the ball is, not one scale factor. **Places on the ray model** (EXP-RAY-01; 140 measured labels on the three calibrated Reolink games 05.28, 05.30 and WNY 05.30): measured / synthesized is 1.37 inside the outline and 0.88 above its far edge by the flat place, but 1.36 inside the field (123), 1.03 more than 4 m out (12) and 1.12 with no ground point (3) by the ray place. So the low ratio above the far edge is not a property of balls off the field. Measured / ray-expected (ball on the ground) is 0.70 inside the field, and depends on size: 1.16 under 8 px (3), 1.05 at 8-14 px (28), 0.68 at 14 px or more (92). | EXP-HYB-07; orchestration artifacts |
 | D3 | **B's own box sizes reproduce its training rule.** On clear-ground rows of 05.28 and 05.30, B's box over the expected diameter is 1.22 at ≥ 14 px, 1.27 at 9-14 px, 1.38 at 6-9 px and 1.62 below 6 px. These medians (15-41 rows per band) are what the 1.2× rule plus the 8 px floor would give. B's box was never compared row by row with a measured size, so until it is, treat the box as carrying no size information of its own. | orchestration artifacts (phase tables) |
 | D4 | **High balls in B's training labels.** 185 of B's 2,585 training labels (7.2%) sit at least 10 expected diameters above the outline's far edge. Their boxes have a median of 8 px: at ≥ 20 diameters the p10-p90 range is all 8 px, and at 10-20 diameters the p90 is 11.8 px. In the 7 confirmed 05.30 flights, 15 of the 34 in-air rows are that high. | orchestration artifacts (airborne share) |
 | D5 | **B loses confidence in the air.** B scores the 7 confirmed 05.30 flights 0.07-0.44 while the ball is in the air. Only one near header reaches 0.5-0.8. So mining flights from B's strong rows finds almost none. | orchestration artifacts (worker log) |
@@ -61,14 +61,16 @@ unless a p90 is given.
 ### 1.3 Where frames are lost
 
 Fairport 05.28 and 05.30 have 298 human-set ball rows; the step-1 framer settings were used.
-Every world-space cell below (thirds, "outside field", phase and zone tags) was computed
-through the flat homography (G1), so its boundaries carry that error.
+L2 and L3 now give the ray model's cells (EXP-RAY-01): each game's run-7 pose on the ideal
+panorama, in metres of the declared 60 m width (scale not certified). The flat-homography cells
+moved 243 of the 298 rows (82%), so they are kept below only for comparison. L1 and L4 have no
+world-space cells.
 
 | # | Fact | Source |
 |---|---|---|
 | L1 | **97 misses (33%).** Detection accounts for 63: no candidate 27, a weak one 8, outscored 28. Tracking accounts for 27 and framing for 7. | orchestration artifacts (attribution tables) |
-| L2 | **Miss rate by place.** Far third 56%; near third 6%. Expected size under 9 px 57%. Ball above the outline's far edge in the image 95% (40 of 42). Right third 33%; left third 14%. Of the balls above the far edge, Mark: "Yes, you're seeing throw-ins". Three such crops showed 1 throw-in and 2 balls in the air. | same; DECISIONS 2026-12-10 (d) |
-| L3 | **Miss rate by phase** (proxy tags). Out of play or restart 41/104, flying 13/14, keeper 8/15, rolling 27/93, possession 8/72. | orchestration artifacts (phase tables) |
+| L2 | **Miss rate by place, on the ray model.** Far third 19/33 (58%); middle third 8/26; near third 8/149 (5%); outside the field or no ground point 62/90 (69%). Expected size on the ground under 9 px: 57/83 (69%). Along the field: left third 2/63, centre 13/92, right third 20/53 (38%). Above the outline's far edge in the image: 40 of 42 missed (an image cell, unchanged). On the ray those 42 balls sit inside the field (9), within 4 m of a line (6), 4-10 m out (3), more than 10 m out (17), or have no ground point (7). So "above the far edge" is not "off the field": it mixes far-touchline balls, balls in the air and balls the outline places wrongly. Mark, of those balls: "Yes, you're seeing throw-ins". Three crops showed 1 throw-in and 2 balls in the air. Flat cells, for comparison: far third 28/50, near third 7/108, under 9 px 72/126, right third 24/78, left third 14/92. | EXP-RAY-01; DECISIONS 2026-12-10 (d) |
+| L3 | **Miss rate by phase, on the ray model** (the proxy rules unchanged, fed ray ground points, sizes and feet). Flying 46/89, out of play or restart 15/41, keeper 3/5, rolling 19/69, possession 14/94. Half the rows (153 of 298) change phase. Most move from out of play (46) or rolling (27) to flying: on the ray their ground points lie far past a line or move faster than any ball rolls, which is what a ball off the plane does. These are still proxies; none is checked by eye. Flat tags, for comparison: out of play 41/104, flying 13/14, keeper 8/15, rolling 27/93, possession 8/72. | EXP-RAY-01 |
 | L4 | **Framing misses.** All 7 are in the lower half of the image. 6 sit at the panorama's side edges, and 6 are 20-35 m from the camera by size. | attribution tables |
 
 ### 1.4 Framing
@@ -100,7 +102,9 @@ through the flat homography (G1), so its boundaries carry that error.
   Each game's age group now sets it in the framer (DECISIONS 2026-12-10 (h)).
   - The code assumes 0.22 m everywhere but the framer (`world_geometry.SOCCER_BALL_DIAMETER_M`).
   - Apparent diameter gives range along the viewing ray. It is weighed, never used as a gate.
-    We assume it is noisy below about 9 px, the band where misses run at 57% (L2).
+  - Measured size against the ray model's expected size depends on the size itself (D2: 1.16,
+    1.05 and 0.68 under 8, at 8-14 and from 14 px). So the bias is not one scale error, and
+    size cannot yet check the scale.
 - **A5. Where the ball can be.** The ball lives in a dome over the field and an apron around
   it. It is rolling, flying, held by a keeper or player, or out of play and being fetched.
   - Its position is the ray plus a range, not the ground plane.
@@ -109,8 +113,9 @@ through the flat homography (G1), so its boundaries carry that error.
   and thirds. Zone priors are used only as far as they help find and follow the ball. Event
   classification is a later project.
 - **A7. Far detection.** Far-side detection is weak partly because of the labels (D1-D5), not
-  only the pixels. Correct sizes and airborne examples should raise it. EXP-HYB-07 tests the
-  first half of this.
+  only the pixels. Correct sizes and airborne examples should raise it. Untested for far balls:
+  EXP-HYB-07's resized boxes keep the 8 px floor, which left the smallest training boxes
+  unchanged (46% of the smallest, 49% of those above the far edge; arms at code 48e7d235).
 - **A8. Size evidence.** B's box is not a size measurement (D3). Size evidence comes from the
   image (EXP-HYB-07's measure, the human size in far-label, PR #326) or from the ray model's
   expected size. It never comes from B's box.
@@ -155,15 +160,19 @@ through the flat homography (G1), so its boundaries carry that error.
 3. **Replace the flat homography everywhere with the one camera module** (PR #325's
    `camera_model.py`). This covers the framer, attribution, expected size, the box builders
    and the zones. Image-space layers (heatmaps, size bands) stay per camera model.
-   - Then re-run the 05.28 and 05.30 attribution on the ray model before reading zone or phase
-     shares (section 1.3 carries G1's error).
+   - The 05.28 and 05.30 attribution is re-tagged on the ray model (EXP-RAY-01, section 1.3).
+   - The tracker does not take ray geometry alone. On ray ground metres a ball off the plane
+     jumps faster than the speed cap and loses its links. So ray geometry enters the tracker
+     only with an off-plane state (step 5). The smallest such slice, EXP-RAY-02, failed: it
+     lost 4-12 tracked rows inside the outline.
 4. **Read EXP-HYB-07 and act on it.** If the re-sized arm wins, measured boxes replace the
    synthesized ones in every builder.
    - Then add mined flights as airborne training examples, once step 2 certifies their game.
    - This is the largest expected detection gain, because 63 of the 97 misses are detection
      (L1, D1-D5).
 5. **A tracker state model on ray geometry.** The states are ground, air, held, keeper and out
-   of play.
+   of play. A ground or off-plane split with a dome link bound and a touchline-restart prior
+   (EXP-RAY-02) is not enough on its own.
    - Flights are ballistic, and restarts start from known places.
    - Size is weighed as range evidence.
    - The tiled person rows (D7) are evidence.
