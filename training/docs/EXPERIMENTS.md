@@ -9,7 +9,7 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 **Question.** B's training boxes are synthesized from clicked centres: a square of side
 max(8 px, 1.2 x the flat-homography expected diameter). How far are they from the ball's real
 size in the image? And does B trained on measured sizes find and keep the ball better than B
-trained on the synthesized ones, with everything else held the same? DECISIONS 2026-12-10 (f)
+trained on the synthesized ones, with everything else held the same? DECISIONS 2026-12-10 "Ball box sizes are synthesized, they are wrong, and they will be measured from the image"
 covers the box-size question.
 
 **Step 1: measure** (`training/cli/ball_box_measure.py measure`, CPU, 14 s).
