@@ -8,6 +8,140 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-RAY-05: the runners' cue, per far-band candidate (declared 2026-12-11, before any run)
+
+EXP-RAY-03's one meeting point of every mover's line is not a lead (57 of 59 judged points
+false). Mark's idea is narrower: one or more players run toward the ball. Here each candidate is
+scored only by the runners heading at it and near it. The least-squares point is not repeated.
+
+**Diagnostic (CPU).** Fairport 05.30 only: EXP-RAY-02's 197 windows and stored seed-0 rows, with the
+same ray model (run-7 pose) and EXP-RAY-03's far-band rows: targets whose ray-expected diameter on
+the ground is under 14 px, or whose ray misses the ground.
+
+- **Candidates:** each detector's rows at the target frame after fixed-response removal and routing
+  (the tracker's input), for control and B. A candidate's place is its ray ground point when that
+  lies in the field or its 4 m apron. An off-plane candidate gets no cue.
+- **Runners:** person feet on the ray ground, in the field or apron, at the target frame and 5
+  updates earlier (about 1 s), each matched to the nearest earlier feet within 5 m. A runner is a
+  matched player moving at least 2 m/s.
+- **Cue:** a runner points at a candidate when the candidate's place is within 20 m of the runner
+  and within 30 degrees of the runner's direction of motion. A candidate's cue is the number of
+  runners pointing at it.
+- **Measures, per detector, on the far-band rows:**
+  - coverage: rows with a candidate whose cue is at least 1;
+  - false lead: a covered row whose highest-cue candidate (ties go to the higher score) is outside
+    the scorer's match radius of the truth;
+  - ranking: rows whose top candidate by cue, then score, is the ball (within the radius), against
+    rows whose top-scoring candidate is the ball (the detector's own ranking).
+
+**Rule (fixed before reading).** The cue goes to a replay only if, for both control and B:
+1. coverage is at least 50 % of the far-band rows;
+2. false leads are at most 50 % of the covered rows;
+3. the cue's ranking puts the ball on top on at least 3 more far-band rows than the detector's.
+
+The replay would be the unchanged tracker with each far-band ground candidate's emission lowered by
+0.5 per runner pointing at it (at most 3), at every window frame, under EXP-RAY-02's pass rule.
+Otherwise it stops here.
+
+**Result (2026-12-11): it fails; stopped, no replay.** Control meets coverage only; B meets none of
+the three conditions. On the 126 far-band
+rows (EXP-RAY-03's), with a median of 5 runners per row:
+
+| Seed-0 rows | Covered | False leads | Ball on top: cue / detector | Ball has a cue |
+|---|---|---|---|---|
+| control | 72 (57 %) | 60 of 72 | 40 / 61 | 16 |
+| B | 58 (46 %) | 45 of 58 | 47 / 65 | 16 |
+
+- The ball is a candidate on 101 (control) and 113 (B) of these rows, but a runner points at it on
+  only 16. Ranking by the cue puts the ball on top less often than the detector's own score does.
+- So on these rows, runners pointing at a candidate within 20 m do not pick the ball. It stays a
+  standing suggestion; no other form of the cue is tried here.
+- Provenance: rule declared at d72e55f7, run with the same code. The script `runners.py` and its
+  output (runners.json sha256 fd10de07...) are kept with the run's outputs, not in the repo.
+  Inputs: EXP-RAY-02's windows, rows and pose (calibration-run7.json 21964ff3...).
+
+## EXP-RAY-04: which part of the ray slice costs the inside rows (declared 2026-12-11, before any run)
+
+EXP-RAY-02's slice gains where it was aimed (set A +3 to +8 on every detector, B's human rows +9)
+but loses 4-12 tracked rows inside the outline. This takes it apart. CPU only; Fairport 05.30, the
+same 197 windows, seed-0 rows, pose, sets I and A, and scorer as EXP-RAY-02. Each variant changes
+only the tracker's geometry (`b_arm_score score --ray-calibration ... --ray-variant`):
+
+- (a) `ground`: the unchanged `track_ball` with the ray model's ground points for every candidate
+  and person's feet, wherever they land. A ray that misses the ground is unusable, as a point with
+  no ground place is in the unchanged tracker. No off-plane cuts, no touchline prior.
+- (b) `dome`: (a) plus the off-plane cuts and their links (EXP-RAY-02's dome over the field and its
+  4 m apron); no touchline prior.
+- (c) `slice`: (b) plus the touchline restart prior: EXP-RAY-02 as run. It must reproduce
+  EXP-RAY-02's rows.
+- (d) `field-cut`: (c) with the review's fix. The 05.30 camera stands at y = -5.6 m, outside the
+  apron's wall at y = -4 m, so every off-plane cut started within about 2 m of the camera and two
+  balls 8 m up over opposite far corners linked at 2.9 m. Here the off-plane cuts are kept over the
+  field rectangle only (no apron), which separates those two at 10.2 m, over the 9 m one-step cap.
+  The touchline restart applies only between the goal lines. Cuts still begin at the near
+  touchline, so two balls 8 m up and 40 m apart along the far touchline link at about 3.5 m. The
+  stored candidate size is the detector's box (B's median 38 px), not the ball's diameter, so it
+  is not used to place a ball along its ray.
+
+**Pass rule (fixed before scoring), per variant: EXP-RAY-02's, for both control and B.** The
+tracked human rows rise by at least 9 of 163 or set A's tracked rows by at least 8, and at most 2
+tracked set-I rows are lost, both against the unchanged tracker. Resized is reported, not ruled.
+
+**Attribution (fixed before scoring).** For control and B, each step's cost is the rise in lost
+set-I rows (against the unchanged tracker) from the step before: (a) against the unchanged tracker,
+(b) against (a), (c) against (b). The step with the largest rise, summed over control and B, is
+named as the part that costs the inside rows; each lost row is also listed with the first variant
+that loses it. A pass does not ship anything into the framer: the clip ladder's in-frame score
+decides.
+
+**Result (2026-12-11): no variant passes; the inside rows are lost to the ray ground metres
+(step a).** `slice` reproduces EXP-RAY-02's rows exactly. Against the unchanged tracker (human
+tracked of 163, set A of 78, set I lost / gained of 128):
+
+| Seed-0 rows | (a) ground | (b) dome | (c) slice | (d) field-cut |
+|---|---|---|---|---|
+| control (117, 24) | -13, -10, 12 / 6 | +0, +4, 9 / 9 | -1, +4, 10 / 9 | +1, +4, 10 / 9 |
+| B (116, 25) | -4, -7, 9 / 5 | +10, +4, 4 / 11 | +9, +3, 4 / 11 | +8, +4, 4 / 10 |
+| resized (116, 19) | -35, -11, 35 / 4 | +3, +8, 12 / 7 | +3, +8, 12 / 7 | +4, +9, 10 / 7 |
+
+- **Attribution (the declared one).** Lost set-I rows rise by 21 at step (a) (control 0 -> 12,
+  B 0 -> 9), fall by a net 8 at step (b) (to 9 and 4) and rise by 1 at step (c) (control 9 -> 10).
+  So by the declared rule the ray ground metres are the part that costs the inside rows. The
+  dome step is not only a recovery: it wins back 13 rows (control 6, B 7) and newly loses 5
+  (3 and 2).
+- The set-I rows the slice loses, with the first variant that loses each:
+  - control (10): (a) 19452, 26576, 40424, 53524, 56496, 57904; (b) 31120, 33144, 71044;
+    (c) 15024. Two are flight rows (19452, 31120).
+  - B (4): (a) 19444, 19452; (b) 31120, 44664. All four are flight rows: B's slice loses no human
+    row inside the outline.
+  - So 8 of these 14 rows are first lost at (a) and 6 at the dome or touchline step.
+- (d), the tighter cut and the touchline test along the field's length, keeps the lost set-I
+  count at 10 (control) and 4 (B), but changes rows: control loses 71548 in place of 71044, and B
+  no longer gains 15116. Resized falls from 12 lost to 10. The tighter bound does not win the
+  inside rows back.
+- **A likely cause, measured but not tested.** At each truth pixel, a 10 px step along x and
+  along y is measured in ground metres on both models (`rowdiff.py`). Over set I's 128 truth
+  points, the ray model gives a median 2.1 (x) and 2.2 (y) times the flat model's metres per
+  pixel. Over all the rows (a) loses, it gives 2.0 / 2.6 (control, 12 rows) and 2.8 / 4.2 (B, 9).
+  On the slice-lost rows that (a) loses first it gives 3.0 / 2.9 (control, 6) and 5.6 / 4.5
+  (B, 2). Three of the rows (a) loses (two on control, one on B) have their truth 26-33 m outside
+  the field on the ray model, so the pose places some outline rows far off the field. The
+  tracker's speed cost (8 m/s times the step, plus 1 m) and its 40 m/s cap were set on flat
+  metres, so the same image motion counts 2-4 times the metres on the ray model. Either those
+  constants need ray metres, or the pose's scale (uncertified; 05.30's 119 m length) is off.
+  Neither is tested here.
+- Provenance: rule declared at d72e55f7, run with the same code (`b_arm_score score
+  --ray-variant`). Outputs are kept with the run's outputs, not in the repo: score-ground.json
+  615133a1..., score-dome.json ae279333..., score-slice.json 3b27c547..., score-field-cut.json
+  60fa59b9...; the per-row diffs and the metres-per-pixel measure, `rowdiff.py` and rowdiff.json
+  440ecc58.... Inputs: EXP-RAY-02's windows (subset 34f5af85...), seed-0 rows and pose
+  (calibration-run7.json 21964ff3...).
+  The author re-checked rowdiff.json (sha256 440ecc58..., kept with the run's outputs) against
+  every figure cited here: the lost rows and the step that first loses each, the dome step, the
+  field-cut swaps, the scale medians and the four score-file hashes. All match.
+- Over all of set I, 8 of the 128 truth points land 5.8-43.7 m outside the field on the ray
+  model (3 of them among the rows (a) loses).
+
 ## EXP-RAY-03: where the players run, as a lead to the far ball (declared 2026-12-11, before any run)
 
 Mark: "You may want to try relying more heavily on other signals on the far edge of the field,

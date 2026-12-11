@@ -164,8 +164,11 @@ world-space cells.
    - Hypothesis, not measured: on ray ground metres alone, a ball off the plane would jump
      faster than the speed cap and lose its links, so ray geometry enters the tracker with an
      off-plane state (step 5). The first such slice, EXP-RAY-02, failed: it lost 4-12 tracked
-     rows inside the outline. Its off-plane link bound was too loose to test the idea (the
-     camera stands outside the dome, so every off-plane cut starts near it).
+     rows inside the outline. EXP-RAY-04 found the ray ground metres alone the costliest part:
+     of the 14 inside rows the slice loses on control and B, 8 are first lost there and 6 at
+     the dome or touchline step. The ray model
+     reads about 2x the flat metres per pixel inside the outline, against speed constants set
+     on flat metres. Tightening the off-plane bound left as many inside rows lost.
 4. **Read EXP-HYB-07 and act on it.** If the re-sized arm wins, measured boxes replace the
    synthesized ones in every builder.
    - Then add mined flights as airborne training examples, once step 2 certifies their game.
@@ -173,8 +176,9 @@ world-space cells.
      (L1, D1-D5).
 5. **A tracker state model on ray geometry.** The states are ground, air, held, keeper and out
    of play. EXP-RAY-02's ground or off-plane split, dome link bound and touchline-restart
-   prior failed as built. Its dome bound linked almost any two off-plane candidates, which is
-   the first thing to fix.
+   prior failed as built. Its inside-row cost comes mostly from the ray ground metres
+   (EXP-RAY-04), so the speed cost and cap in ray metres, or the game's certified scale, come
+   first.
    - Flights are ballistic, and restarts start from known places.
    - Size is weighed as range evidence.
    - The tiled person rows (D7) are evidence.
