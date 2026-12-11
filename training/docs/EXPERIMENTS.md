@@ -165,6 +165,47 @@ arms use):
   - The spread is reported only. If either arm's seed-0 and seed-1 track hits differ by more than
     the 9-row margin, the result is reported as within the noise.
 
+**Result, seed 0 (2026-12-11): no difference shown.** Under the declared rule, `resized` does not beat
+`control`: track hit is 116 against 117 of the 163 scored rows. That is one row fewer, where the
+rule needs at least 9 more.
+- Paired by row, `resized` keeps the ball on 9 rows that `control` loses and loses it on 10 that
+  `control` keeps.
+- Far and the flights do not change materially: far is 85 against 86 and the flights 9 against
+  10, each one row lower for `resized`. On the flights that is 0 rows gained and 1 lost.
+
+| Scored rows, seed 0 | B (reference) | `control` | `resized` |
+|---|---|---|---|
+| Track hit, all (163) | 116 | 117 | 116 |
+| Track hit, far / near (127 / 36) | 83 / 33 | 86 / 31 | 85 / 31 |
+| Track hit, flights (34 extra rows) | 10 | 10 | 9 |
+| B-has-it, all | 150 | 141 | 140 |
+| Best row is the ball, all | 114 | 105 | 114 |
+| Mean false rows (score >= 0.2, outside the radius) | 1.56 | 1.73 | 1.99 |
+| Track hit, rows within 2 frames of a frame B trained on (127) | 89 | 92 | 88 |
+| Track hit, the other rows (36) | 27 | 25 | 28 |
+
+- Read only as description; the rule decides on track hit alone:
+  - with `resized`, the best-scoring row is the ball 9 more times (114 against 105);
+  - it also gives more false rows (1.99 against 1.73 a frame).
+- B trained on frames near 127 of the scored rows and the arms did not. On the 36 rows away from
+  those frames, B scores 27, `control` 25 and `resized` 28.
+- The far split and the near-trained subset both happen to hold 127 rows. They are different
+  sets that share 117 rows.
+- No validation numbers are compared across the arms, because their validation boxes differ.
+- The seed-1 reruns are still running. Their spread will be reported beside this result as
+  declared above.
+- Provenance:
+  - scoring code 0a0b2205 (clean); rows code 5b40a50c (export, jared-laptop); arms trained on
+    b3472475 (FORTNITE-OP, RTX 3060 Ti, fp16);
+  - models: B.onnx 0207b0c1..., `control` arm.onnx 7241d592... (end EMA, epoch 19), `resized`
+    arm.onnx 491501b9... (end EMA, epoch 19), person c97bed9c...;
+  - game heat__2026.05.30_vs_Fairport_away, game.json cd0a7148..., labels a459697b..., flights
+    86b625fb..., windows.json 84c85f1e... (197 targets, 2,989 frames, stride 4, k 10, exclude
+    7416-13356), subset 34f5af85..., `TrackConfig()` defaults;
+  - score.json cbdb0231...;
+  - row-chunk sha256s are in the results index beside the work
+    (`b-box-resize-20261210/results-index.jsonl`).
+
 ## EXP-HYB-05: a crop verifier that re-scores detector-B candidates (declared 2026-12-10)
 
 **Question.** In clip-ladder step 1 (Fairport 05.30, global 8616-12156, development data) both

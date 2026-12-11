@@ -1,6 +1,16 @@
 # Current Status
 
-*Last updated: 2026-12-10 — EXP-HYB-07: B's synthesized ball boxes measured against the image (often wrong, a per-label scatter); two B arms queued on FORTNITE-OP.*
+*Last updated: 2026-12-11 — EXP-HYB-07 seed 0: B retrained on measured ball boxes shows no difference from B's synthesized boxes in track hit (116 vs 117 of 163).*
+
+## 2026-12-11 — EXP-HYB-07 seed 0: no difference shown
+
+- B was retrained twice with B's own recipe, on two tile sets that differ only in box size. On the
+  163 scored Fairport 05.30 rows, track hit is 117 for `control` (synthesized boxes) and 116 for
+  `resized` (measured boxes).
+- The declared rule needs `resized` to be at least 9 rows ahead, so no difference is shown. Far
+  is 86 against 85 and the flights are 10 against 9. Full table in EXPERIMENTS EXP-HYB-07.
+- Seed-1 reruns of both arms are running to estimate the seed spread. That spread is reported
+  only; it does not change the rule.
 
 ## 2026-12-10 — Ball box sizes: measured against the image; B retrain arms queued
 
