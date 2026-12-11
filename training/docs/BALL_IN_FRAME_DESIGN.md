@@ -456,7 +456,7 @@ panoramic camera. The parts are standard and the combination is this project's o
   - Because the outline is evidence and never a filter, an outline that is a little off costs
     accuracy, not the ball.
   - Field size: **a per-game unknown** (constraint 21), no longer assumed 95 × 60 m. Built
-    (DECISIONS 2026-12-10, "Field size per game", #PR): a size recorded with the game
+    (DECISIONS 2026-12-10, "Field size per game", #329): a size recorded with the game
     (`field_size_m`) wins, else the age group's prior; the flight-fitted scale is not built
     (N3 has not passed). Mark: "The
     field is NOT a fixed size, and varies for different venues, ages, etc". Length and width
@@ -468,7 +468,7 @@ panoramic camera. The parts are standard and the combination is this project's o
     95 × 60 m (the framer's homography, attribution, speed caps) moves to the per-game size.
   - Camera height: Mark: "normally 12 - 16ft up" (constraint 20). A soft prior of 3.7 to
     4.9 m with a wide tail for odd setups, never a fixed value (built in every pose fit:
-    DECISIONS 2026-12-10, "Field size per game", #PR).
+    DECISIONS 2026-12-10, "Field size per game", #329).
   - Football fields (constraint 21): some games, Hilton 06.08 and several 2026 Flash games,
     are on American football fields, where the soccer lines may be painted over the yard lines.
     Each game's geometry record carries its venue type (soccer pitch or football field) with
