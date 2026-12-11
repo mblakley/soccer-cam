@@ -205,3 +205,11 @@ def test_project_marks_points_behind_the_camera():
     )  # well behind the camera, off its 180 degrees
     assert np.isnan(cam.project(behind)).all()
     assert np.isfinite(cam.project(np.array([[49.0, 30.0, 0.0]]))).all()
+
+
+def test_wide_halves_round_trip_their_edge_pixels():
+    for hfov in ((100.0, 100.0), (120.0, 118.0)):
+        cam = CameraModel(Lens(hfov_deg=hfov), POSE, *SIZE)
+        px = np.array([[5.0, 500.0], [SIZE[0] - 5.0, 500.0], [SIZE[0] * 0.25, 600.0]])
+        world = np.asarray(cam.pose.centre) + 10.0 * cam.rays(px)
+        assert np.max(np.abs(cam.project(world) - px)) < 0.05

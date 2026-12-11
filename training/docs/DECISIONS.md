@@ -71,7 +71,8 @@ Decided:
   a wrong one. Points behind the camera project to no pixel.
 - **Not yet certified: field length and camera height.** On 5 of 7 games the pose length sits
   at a bound, because the lines in view do not fix it. Fitted camera heights of 1.3-3.2 m
-  (RNYFC excluded) are below Mark's 3.7-4.9 m. Through the Fairport 05.30 pose, 11 eye-confirmed ball flights fit a ballistic arc
+  (RNYFC excluded) are below Mark's 3.7-4.9 m. Run 7 predates the tightened pose limits
+  below; its RNYFC pose (28 m up, inside the field) is now outside them. Through the Fairport 05.30 pose, 11 eye-confirmed ball flights fit a ballistic arc
   best at an apparent gravity of 2.5-6 m/s². On 8 of them 9.81 fits clearly worse, with or
   without the ball-size term, so the model's metres are not yet fit for physics. Flights are
   a candidate measurement for scale and height (design N3). Until a game's pose passes that
@@ -80,8 +81,10 @@ Decided:
   retired: length and width are fitted per game, with priors by age (11v11 from U13, roughly
   90-120 m by 45-90 m; smaller for 9v9 and 7v7). The scale comes from flights (N3) with a soft
   3.7-4.9 m height prior. Each game's geometry records its venue type (soccer pitch or football
-  field) with evidence; on football fields only the soccer lines are fitted. The framer,
-  attribution and speed caps move off 95 × 60 m in a follow-up.
+  field) with evidence; on football fields only the soccer lines are fitted. Decided here,
+  built in a follow-up: the height prior and per-game size in the pose fit, and the framer,
+  attribution and speed caps moved off 95 × 60 m. Until then the fit's scale is set by a
+  declared 60 m width.
 
 ## 2026-12-10 (d): The framer follows the ball-in-frame design's physics; airborne, goalkeeper, zone and lens rulings added to it
 

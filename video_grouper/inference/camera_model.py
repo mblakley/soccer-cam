@@ -255,7 +255,8 @@ class CameraModel:
 
     def project(self, world) -> np.ndarray:
         """Field points ``(M, 3)`` (or ``(M, 2)`` on the ground) -> source pixels; NaN where the
-        point is behind the camera or outside the lens's monotonic range."""
+        point lies beyond both halves' spans (behind the camera included) or outside the lens's
+        monotonic range."""
         w = np.asarray(world, dtype=np.float64)
         w = w.reshape(-1, w.shape[-1])
         if w.shape[1] == 2:
@@ -277,7 +278,8 @@ class CameraModel:
         pick[np.isnan(left[:, 0]) & ~np.isnan(right[:, 0])] = 1
         pick[np.isnan(right[:, 0]) & ~np.isnan(left[:, 0])] = 0
         out = np.where(pick[:, None] == 1, right, left)
-        out[cam[:, 2] <= 0] = np.nan  # behind the panorama's 180 degrees: not imaged
+        # beyond both halves' spans (behind the camera included) the point is not imaged
+        out[(out[:, 0] < 0) | (out[:, 0] >= self.width)] = np.nan
         return out
 
     def ground(self, pts) -> np.ndarray:
