@@ -179,8 +179,9 @@ and D2 (BALL_GEOMETRY_PHYSICS) and EXP-HYB-07's far/near split.**
   - The poses are run 7's, in metres of a declared 60 m width, and 05.30's length (119 m) is
     not certified. Places along the length near the goal lines are the least sure.
   - The phase rules are proxies, unchanged and not checked by eye.
-- D2's ray version (BALL_GEOMETRY_PHYSICS): the 1,320 measured labels of EXP-HYB-07's measure
-  (code 48e7d235), kept to the three games with a run-7 Reolink pose (05.28, 05.30, WNY 05.30;
+- D2's ray version (BALL_GEOMETRY_PHYSICS): the 1,320 measured labels among all 3,001 records
+  (train and validation) of EXP-HYB-07's measure (code 48e7d235, the same file as D2's 2,213
+  arm labels, which leave out 05.28 and 05.30), kept to the three games with a run-7 Reolink pose (05.28, 05.30, WNY 05.30;
   140 labels). Each label's source position (tile origin plus box centre) is placed by the ray
   model, and its measured diameter is compared to the synthesized one and to the ray-expected
   one for a ball on the ground. The Dahua games' poses were not used.
