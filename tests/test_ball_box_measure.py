@@ -167,7 +167,9 @@ def test_arms_drop_excluded_games_and_resize_only_the_resized_arm(
         (a, 0.0, 9.6)
     ] * 2  # unmeasured, inside: the inside x 6.7-10 cell has 35 measured
     games += [(b, 0.0, 14.4)]  # unmeasured, above: no cell, the 10-14 band's median
-    games += [(excl, 12.0, 9.6)]
+    # an excluded game with more labels than the kept cell, all far larger than synthetic: had it
+    # reached the fallback statistics, the inside x 6.7-10 median would move from 1.5 to 2.5
+    games += [(excl, 20.0, 9.6)] * 40
     tiles, reg = _tiles_dir(tmp_path, games, {a: whole, b: below, excl: whole})
     meas = tmp_path / "m.json"
     monkeypatch.setattr(
@@ -207,7 +209,7 @@ def test_arms_drop_excluded_games_and_resize_only_the_resized_arm(
     )
     bbm.main()
     rep = json.loads((out / "arms.json").read_bytes())
-    assert rep["dropped_tiles_by_game"] == {excl: 1}
+    assert rep["dropped_tiles_by_game"] == {excl: 40}
     assert rep["arms"]["control"]["box_source"] == {"original": 101}
     assert rep["arms"]["resized"]["box_source"] == {
         "measured": 98,
@@ -215,6 +217,9 @@ def test_arms_drop_excluded_games_and_resize_only_the_resized_arm(
         "fallback_band": 1,
     }
     assert set(rep["cell_ratio"]) == {"inside|6.7-10"}
+    assert (
+        abs(rep["cell_ratio"]["inside|6.7-10"] - 1.5) < 0.05
+    )  # 12 px drawn, 8 synthetic
     ctl = json.loads(
         (out / "control" / "train" / "_annotations.coco.json").read_bytes()
     )

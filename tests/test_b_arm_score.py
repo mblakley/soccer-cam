@@ -100,10 +100,11 @@ def test_frames_lists_each_target_window_outside_the_excluded_range(
     tmp_path, monkeypatch
 ):
     game = {
+        "game_id": "heat__2026.05.30_vs_Fairport_away",
         "segments": [
             {"seg": "a", "global_offset": 0},
             {"seg": "b", "global_offset": 5000},
-        ]
+        ],
     }
     labels = [
         {"_meta": 1},
@@ -117,6 +118,9 @@ def test_frames_lists_each_target_window_outside_the_excluded_range(
         },  # excluded
         {"seg": "b", "f": 7, "a": "ball", "p": [30, 40], "set": "x__near"},
         {"seg": "b", "f": 9, "a": "none", "set": "x__near"},
+        {"seg": "b", "f": 50, "a": "ball", "p": [5, 5], "set": "x__near"},
+        {"seg": "b", "f": 50, "a": "not_visible", "set": "x__near"},  # last wins
+        {"seg": "b", "f": 60, "a": "ball", "p": [5, 5], "src": "model"},
     ]
     (tmp_path / "game.json").write_text(json.dumps(game))
     (tmp_path / "l.jsonl").write_text("\n".join(json.dumps(r) for r in labels))
@@ -128,8 +132,6 @@ def test_frames_lists_each_target_window_outside_the_excluded_range(
         str(tmp_path / "game.json"),
         "--labels",
         str(tmp_path / "l.jsonl"),
-        "--game",
-        "g",
         "--exclude",
         "200:400",
         "--extra",
@@ -155,3 +157,82 @@ def test_frames_lists_each_target_window_outside_the_excluded_range(
         and 5007 in frames
         and 300 not in frames
     )
+
+
+def _frames_argv(tmp_path, game_id):
+    (tmp_path / "game.json").write_text(
+        json.dumps({"game_id": game_id, "segments": [{"seg": "a", "global_offset": 0}]})
+    )
+    (tmp_path / "l.jsonl").write_text(
+        json.dumps({"seg": "a", "f": 100, "a": "ball", "p": [1, 2], "set": "x__hard"})
+    )
+    return [
+        "x",
+        "frames",
+        "--game-json",
+        str(tmp_path / "game.json"),
+        "--labels",
+        str(tmp_path / "l.jsonl"),
+        "--fps",
+        "20",
+        "--out",
+        str(tmp_path / "w.json"),
+        "--frames-out",
+        str(tmp_path / "f.json"),
+    ]
+
+
+def test_frozen_validation_and_holdout_games_are_refused(tmp_path, monkeypatch):
+    for gid in (
+        "heat__2026.06.08_vs_Hilton_Heat_Flaitz_away",
+        "heat__2026.06.01_vs_Pittsford_Mustangs_away",
+        "heat__2026.06.15_vs_Irondequoit_away",
+    ):
+        monkeypatch.setattr(sys, "argv", _frames_argv(tmp_path, gid))
+        with pytest.raises(SystemExit, match="never scored"):
+            bas.main()
+
+
+def test_detectors_must_share_person_boxes_and_game_file(tmp_path, monkeypatch):
+    t = {"frame": 1000, "xy": [3700.0, 800.0], "kind": "human", "set": "hard"}
+    win = {**_windows([t]), "game_json_sha256": "g1"}
+    (tmp_path / "w.json").write_text(json.dumps(win))
+
+    def doc(**kw):
+        d = _rows_doc(win["frames"], lambda f: (3700.0, 800.0))
+        d.update(game_json_sha256="g1", person_sha256="p", video_rotation=0)
+        d.update(kw)
+        return d
+
+    other = doc()
+    other["player_boxes"] = [[[0.1, 0.1, 0.2, 0.3]]] + other["player_boxes"][1:]
+    cases = [
+        (doc(), None),
+        (other, "player_boxes"),
+        (doc(person_sha256="q"), "person_sha256"),
+        (doc(game_json_sha256="g2"), "another game.json"),
+    ]
+    for second, needle in cases:
+        (tmp_path / "a.json").write_text(json.dumps(doc()))
+        (tmp_path / "b.json").write_text(json.dumps(second))
+        argv = [
+            "x",
+            "score",
+            "--windows",
+            str(tmp_path / "w.json"),
+            "--rows",
+            f"A={tmp_path / 'a.json'}",
+            f"B={tmp_path / 'b.json'}",
+            "--out",
+            str(tmp_path / "s.json"),
+        ]
+        monkeypatch.setattr(sys, "argv", argv)
+        if needle is None:
+            bas.main()
+            assert set(json.loads((tmp_path / "s.json").read_bytes())["detectors"]) == {
+                "A",
+                "B",
+            }
+        else:
+            with pytest.raises(SystemExit, match=needle):
+                bas.main()

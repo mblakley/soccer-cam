@@ -3,12 +3,16 @@
 ``frames`` lists the detected frames: every ``--stride``-th global frame within ``--half-s`` seconds
 of each target row (the human-set ball rows of one game outside ``--exclude``, plus any extra rows
 such as confirmed in-air rows), on each target's own grid, so every target frame is detected.
-Each detector then runs ``b_person_rows --frames`` on that list, with the same person model.
+Each detector then runs ``b_person_rows --frames --person-tiles`` on that list, with the same
+person model (``--frames`` comes with the label-frame rows change, ``feat/label-frame-rows``). The
+game comes from ``game.json``; a frozen, validation, gate or holdout game is refused.
 
 ``score`` reads each detector's rows. Per target, on its own window, it runs the framer's
 unchanged path:
 - stored rows to candidates;
-- fixed responses removed;
+- fixed responses removed (the framer's step, but it only marks a spot seen for over 60 s, so on a
+  window of a few seconds it removes nothing: false rows and the track include fixed responses the
+  framer would drop on a whole half, alike for every detector);
 - B rows routed;
 - feet from the person boxes;
 - ``track_ball`` and ``ball_series`` with ``TrackConfig()`` defaults.
@@ -21,10 +25,11 @@ It then reads, at the target frame:
 
 These are reported per detector for all rows, far (expected diameter under 14 px), near, the extra
 rows, and the rows in ``--subset`` (for example the rows whose frame the detector trained on).
-Every detector must cover every window frame, or the score stops.
+Every detector must cover every window frame, and all detectors must share the game file, outline,
+person model and person boxes, or the score stops.
 
     python -m training.cli.b_arm_score frames --game-json game.json --labels ball_labels.jsonl \\
-        --game <id> --exclude 7416:13356 --extra flights.json --fps 19.7 --out windows.json
+        --exclude 7416:13356 --extra flights.json --fps 19.7 --out windows.json
     python -m training.cli.b_arm_score score --windows windows.json \\
         --rows control=rows-control.json resized=rows-resized.json B=rows-B.json --out score.json
 """
@@ -37,21 +42,31 @@ from pathlib import Path
 import numpy as np
 
 from training.cli import clip_framer as cf
+from training.cli.ball_box_measure import EXCLUDED
 from video_grouper.inference.world_geometry import build_field_geometry
 
 FAR_PX = 14.0
 FALSE_SCORE = 0.2
+# what every detector's rows must share: the scored difference is the ball detector alone
+SHARED = ("person_sha256", "polygon_px", "width", "height", "video_rotation")
+SCOREABLE = ("dev game", "clip-ladder development game")
 
 
 def human_rows(game_json: dict, labels_path: Path, exclude) -> list[dict]:
-    """Human-set visible ball rows as global frames, outside ``[exclude[0], exclude[1])``."""
+    """Human-set visible ball rows as global frames, outside ``[exclude[0], exclude[1])``. The
+    sidecar is append-only: the last human row of a segment frame is its verdict."""
     off = {s["seg"]: s["global_offset"] for s in game_json["segments"]}
-    out = []
+    last = {}
     for line in labels_path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
         r = json.loads(line)
-        if "_meta" in r or r.get("a") != "ball" or not r.get("p"):
+        if "seg" not in r or r.get("src", "human") != "human":
+            continue
+        last[(r["seg"], r["f"])] = r
+    out = []
+    for r in last.values():
+        if r.get("a") != "ball" or not r.get("p"):
             continue
         g = off[r["seg"]] + r["f"]
         if exclude[0] <= g < exclude[1]:
@@ -61,10 +76,10 @@ def human_rows(game_json: dict, labels_path: Path, exclude) -> list[dict]:
                 "frame": int(g),
                 "xy": [float(v) for v in r["p"]],
                 "kind": "human",
-                "set": r["set"].split("__")[-1],
+                "set": (r.get("set") or "").split("__")[-1],
             }
         )
-    return out
+    return sorted(out, key=lambda t: t["frame"])
 
 
 def window(frame: int, stride: int, k: int) -> list[int]:
@@ -72,7 +87,11 @@ def window(frame: int, stride: int, k: int) -> list[int]:
 
 
 def cmd_frames(a) -> None:
-    game = json.loads(Path(a.game_json).read_bytes())
+    game_bytes = Path(a.game_json).read_bytes()
+    game = json.loads(game_bytes)
+    gid = game["game_id"]
+    if EXCLUDED.get(gid, "dev game") not in SCOREABLE:
+        raise SystemExit(f"{gid} is a {EXCLUDED[gid]} game: never scored here")
     lo, hi = (int(v) for v in a.exclude.split(":"))
     targets = human_rows(game, Path(a.labels), (lo, hi))
     if a.extra:
@@ -90,7 +109,8 @@ def cmd_frames(a) -> None:
         {f for t in targets for f in window(t["frame"], a.stride, k) if f >= 0}
     )
     out = {
-        "game": a.game,
+        "game": gid,
+        "game_json_sha256": hashlib.sha256(game_bytes).hexdigest(),
         "fps": a.fps,
         "stride": a.stride,
         "k": k,
@@ -193,12 +213,25 @@ def cmd_score(a) -> None:
         else None,
         "detectors": {},
     }
+    shared = None
     for spec in a.rows:
         name, path = spec.split("=", 1)
         raw = Path(path).read_bytes()
         doc = json.loads(raw)
         if doc["game"] != win["game"]:
             raise SystemExit(f"{name}: rows are for {doc['game']}, not {win['game']}")
+        if doc["game_json_sha256"] != win["game_json_sha256"]:
+            raise SystemExit(f"{name}: rows were made from another game.json")
+        same = {k: doc[k] for k in SHARED}
+        at = {int(g): i for i, g in enumerate(doc["frames"])}
+        same["player_boxes"] = [
+            doc["player_boxes"][at[f]] for f in win["frames"] if f in at
+        ]
+        if shared is None:
+            shared = same
+        elif same != shared:
+            differ = sorted(k for k in same if same[k] != shared[k])
+            raise SystemExit(f"{name}: {differ} differ from the first detector's")
         res = score_detector(doc, win, subset)
         res["rows_sha256"] = hashlib.sha256(raw).hexdigest()
         out["detectors"][name] = res
@@ -212,7 +245,6 @@ def main() -> None:
     f = sub.add_parser("frames")
     f.add_argument("--game-json", required=True)
     f.add_argument("--labels", required=True)
-    f.add_argument("--game", required=True)
     f.add_argument("--exclude", default="0:0", help="lo:hi global frames left out")
     f.add_argument("--extra", help="json list of {frame, x, y} rows scored apart")
     f.add_argument("--fps", type=float, required=True)

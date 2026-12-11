@@ -6,8 +6,8 @@
 
 Branch `exp/b-measured-ball-boxes`. See EXPERIMENTS EXP-HYB-07 and DECISIONS 2026-12-10 "Detector B trained on tiles of frozen, validation and benchmark games" and "Ball box sizes are synthesized, they are wrong, and they will be measured from the image".
 
-- Ball boxes for training are synthesized from clicked centres. The size is never set by a
-  person. Measured from the image around 2,213 of B's training labels (1,023 measured), the
+- Ball boxes for training are synthesized around ball centres; no existing label carries a size
+  set by a person. Measured from the image around 2,213 of B's training labels (1,023 measured), the
   synthesized size is often wrong:
   - measured / synthesized has quartiles 0.79 / 1.07 / 1.66;
   - the median is 1.27 inside the field outline and 0.84 above its far edge.

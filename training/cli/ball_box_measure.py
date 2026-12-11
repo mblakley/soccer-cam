@@ -85,7 +85,7 @@ EXCLUDED = {
     "heat__2026.06.01_vs_Pittsford_Mustangs_away": "validation",
     "heat__2026.06.06_vs_Fairport_away": "validation/gate",
     "heat__2026.05.30_vs_Fairport_away": "dev game",
-    "heat__2026.05.28_vs_Fairport_away": "dev game's venue",
+    "heat__2026.05.28_vs_Fairport_away": "clip-ladder development game",
 }
 
 
@@ -506,7 +506,10 @@ def cmd_arms(a) -> None:
         raise SystemExit("the measurement was made on another train annotation file")
     if meas.get("schema") != "ball_box_measure/2":
         raise SystemExit("measure.json lacks places: re-run measure")
-    by_file = {r["file"]: r for r in meas["records"] if r["split"] == "train"}
+    train_records = [r for r in meas["records"] if r["split"] == "train"]
+    by_file = {r["file"]: r for r in train_records}
+    if len(by_file) != len(train_records):
+        raise SystemExit("a train tile holds more than one measured label")
     band_ratio, cell_ratio = fallback_ratios(
         [r for r in by_file.values() if r["game"] not in EXCLUDED]
     )

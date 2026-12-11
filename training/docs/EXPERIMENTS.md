@@ -6,7 +6,8 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ## EXP-HYB-07: detector B retrained on ball boxes measured from the image (declared 2026-12-10)
 
-**Question.** B's training boxes are synthesized from clicked centres: a square of side
+**Question.** B's training boxes are synthesized around ball centres (human-set centres, and
+positions from a reference model that a person reviewed): a square of side
 max(8 px, 1.2 x the flat-homography expected diameter). How far are they from the ball's real
 size in the image? And does B trained on measured sizes find and keep the ball better than B
 trained on the synthesized ones, with everything else held the same? DECISIONS 2026-12-10 "Ball box sizes are synthesized, they are wrong, and they will be measured from the image"
@@ -62,7 +63,15 @@ arms use):
   - Fairport 05.30 (the development game) and Fairport 05.28;
   - Pittsford 06.01 (validation);
   - Hilton 06.08 (frozen).
-  That leaves 4,426 tiles holding 2,213 balls from 12 games.
+  That leaves 4,426 tiles holding 2,213 balls from 12 games: Chili Vortex 05.27 (583 balls),
+  Lakefront 06.07 (560), Pittsford 05.07 (533), BU15 06.07 (192), Cuyahoga 03.21 (76), Upper 90
+  05.10 (75), Western NY Flash 05.30 (72), Lakefront 06.10 (60), Irondequoit 06.04 (36), Chili
+  2024 (12), NY Rush 2024 (8), RNYFC 2024 (6).
+- Kept as in B, and disclosed: Irondequoit 06.04 and Lakefront 06.07 and 06.10 share a venue with
+  the holdout (the venue check in `BALL_IN_FRAME_DESIGN.md`), and Western NY Flash 05.30 was
+  recorded four hours before the development game, so the same park cannot be ruled out. Both
+  arms keep them, so the comparison between arms is not affected, but any reading against the
+  holdout later must remember that both arms (and B) saw that venue.
 - `control`: B's boxes unchanged (train annotations sha256 d32674d9...).
 - `resized`: side max(8, 1.2 x d) on the same centres (train annotations sha256 5beef775...).
   - d is the measured diameter: 1,023 balls.
@@ -73,24 +82,40 @@ arms use):
   only.
 - Recipe: B's own `training_config.json` (`B_conv`, sha256 e9c211e8...), every setting as there,
   except:
-  - 19 epochs and no early stopping. B's best EMA came at its 19th epoch, and its schedule never
-    drops the learning rate before epoch 100. Nothing is chosen on a validation game;
+  - 19 epochs and no early stopping. B's best EMA came at its 19th epoch. B's recipe sets no
+    `lr_drop`, so rfdetr's managed step schedule keeps the learning rate until epoch 100, and
+    warmup is 0; the trainer stops unless the recipe still holds this. Nothing is chosen on a
+    validation game;
   - the end-of-run EMA weights (`last_ema.pth`) are the result;
   - seed 0 for both arms;
   - the pretrain file pinned by sha256 (d81979a9...).
+- Resume: the GPU queue can stop a job. The arm then resumes from its `last.ckpt` (optimizer,
+  schedule, EMA and epoch restored). The random streams are not restored: rfdetr seeds again at
+  each start, so a resumed arm's later epochs draw as from a fresh start. Each start is recorded
+  in the run's provenance file.
 - Machine: FORTNITE-OP's RTX 3060 Ti, arms one after the other. Autocast resolves to bf16 there
   (B ran fp16 on a GTX 1060), with TF32 matmuls. A precision check runs before each arm: the
   pretrained model's outputs on 16 tiles, bf16 with TF32 against fp32. It stops the arm unless
-  every query scoring at least 0.1 agrees within 0.02 in score and 1 px in box. Weights are
-  exported to fp32 ONNX for scoring.
+  every query scoring at least 0.1 agrees within 0.02 in score and 1 px in box (forward only).
+  Weights are exported to fp32 ONNX for scoring, after checking that the exporter's model holds
+  exactly the stored EMA tensors, and checked against PyTorch fp32.
 
 **Step 3: score** (development only; no gate, holdout, frozen or validation game is read).
-- Rows: Fairport 05.30's human-set rows outside the step-1 clip window (169, as the dev scorer
-  uses them), plus the 34 in-air rows of the 7 flights confirmed by eye on the same game.
-- Windows: every 4th frame within 2 s of each row. Each detector's rows come from the same
-  `b_person_rows` run (person rows and tiles the same).
+- Rows: Fairport 05.30's human-set visible ball rows outside the step-1 clip window (global
+  7416-13356): 169 rows on 163 frames. Six frames hold rows from two label sets; the sidecar's last
+  human row counts, so 163 are scored. Plus the 34 in-air rows of the 7 flights confirmed by eye on
+  the same game.
+- Windows: every 4th frame within 2 s of each row (2,989 frames, `training/cli/b_arm_score.py`).
+  Each detector's rows come from `b_person_rows --frames --person-tiles` (the label-frame rows
+  change) on that frame list, with the same person model; the scorer stops unless every detector
+  shares the game file, outline and person boxes, and refuses any frozen, validation, gate or
+  holdout game.
+- The framer's fixed-response step only marks spots seen for over 60 s, so on these windows it
+  removes nothing: false rows and the track include fixed responses the framer would drop on a
+  whole half, the same way for every detector.
 - Detectors: `control`, `resized`, and B itself as a reference. B trained on 183 of this game's
-  labels; the arms trained on none. B's rows on those labels are reported as their own subset.
+  labels; the arms trained on none. The 127 scored rows within 2 frames of a frame B trained on
+  are reported as their own subset.
 - Per detector:
   - B-has-it: a row within max(40 px, 3 x expected diameter);
   - track hit: the unchanged track (`clip_framer` defaults) run on each window;
@@ -100,7 +125,7 @@ arms use):
     frame, and the share of labelled frames whose best row is not the ball.
 - Reading. Each arm is one run with one seed, and seed-to-seed spread for this recipe is not
   measured. A difference is read as real only when `resized` beats `control` by at least 9 of
-  the 169 rows (5%) in track hit, with neither far nor the flights going the other way.
+  the 163 scored rows (5.5%) in track hit, with neither far nor the flights going the other way.
   Anything smaller is reported as no difference shown.
 
 ## EXP-HYB-05: a crop verifier that re-scores detector-B candidates (declared 2026-12-10)

@@ -53,11 +53,41 @@ def test_train_kwargs_resume_and_cpu():
     assert kw["resume"] == str(Path("b/last.ckpt")) and kw["amp_dtype"] is None
 
 
-def test_schedule_has_no_drop_within_the_arm():
-    # 19 epochs follow B's first 19 only while the managed step schedule has not dropped
+def test_recipe_check_accepts_b_and_refuses_what_the_arm_cannot_follow():
     tc = RECIPE["train_config"]
-    assert tc["lr_scheduler"] == "step" and tc["warmup_epochs"] == 0.0
-    assert tc["lr_scheduler_kwargs"].get("lr_drop", 100) > tba.EPOCHS
+    tba.check_recipe(RECIPE, tc)  # the default drop (100) comes after epoch 19
+    for change, needle in (
+        ({"lr_scheduler_kwargs": {"lr_drop": 10}}, "drops at epoch 10"),
+        ({"lr_scheduler": "cosine"}, "schedule"),
+        ({"warmup_epochs": 1.0}, "warmup"),
+        ({"checkpoint_interval": 1}, "last.ckpt"),
+    ):
+        bad = {**RECIPE, "train_config": {**tc, **change}}
+        with pytest.raises(SystemExit, match=needle):
+            tba.check_recipe(bad, tc)
+    with pytest.raises(SystemExit, match="not in the recipe"):
+        tba.check_recipe(RECIPE, list(tc) + ["new_setting"])
+
+
+def test_end_ema_must_be_stamped_with_the_finished_epoch_count():
+    # rfdetr stamps last_ema.pth in on_fit_end, when Lightning counts all 19 epochs as done
+    assert tba.check_end_ema({"epoch": 19}) == 19
+    for bad in ({"epoch": 18}, {}, None):
+        with pytest.raises(SystemExit):
+            tba.check_end_ema(bad)
+
+
+def test_a_run_directory_is_only_re_entered_by_the_same_arm():
+    digests = {"train": "a", "valid": "b", "test": "c"}
+    prov = {
+        "recipe_source": {"sha256": "r"},
+        "pretrain": {"sha256": "p"},
+        "dataset": {"dir": "D:/arm", "coco_sha256": digests},
+    }
+    tba.check_same_run({"starts": []}, "r", "p", digests)
+    tba.check_same_run(prov, "r", "p", digests)
+    with pytest.raises(SystemExit, match="another run"):
+        tba.check_same_run(prov, "r", "p", {**digests, "train": "other"})
 
 
 class _Cfg:

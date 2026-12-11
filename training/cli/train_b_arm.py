@@ -5,9 +5,11 @@ and the model config are B's, except:
 
 - ``dataset_dir`` and ``output_dir``: the arm's;
 - ``epochs`` 19 with early stopping off: a fixed length, so no checkpoint is chosen on a validation
-  game. The result is the EMA weights at the end (``last_ema.pth``). B's managed "step" schedule
-  drops the learning rate only after ``lr_drop`` (100) epochs, and warmup is 0, so 19 epochs follow
-  B's first 19 exactly in schedule (B's best EMA came at its 19th epoch);
+  game. The result is the EMA weights at the end (``last_ema.pth``, stamped epoch 19 by rfdetr).
+  B's managed "step" schedule drops the learning rate only after ``lr_drop`` (100, rfdetr's
+  default; the recipe sets none) epochs, and warmup is 0, so 19 epochs follow B's first 19 in
+  schedule (B's best EMA came at its 19th epoch). The run stops unless the recipe holds this
+  (:func:`check_recipe`);
 - ``seed`` 0 (B's was unset);
 - the pretrain weights: the given file, pinned by sha256, in place of B's machine path;
 - precision: ``amp_dtype`` stays B's "auto", which resolves per GPU (bf16 on Ampere and newer,
@@ -17,10 +19,14 @@ and the model config are B's, except:
   query scoring at least 0.1 in fp32 agrees within 0.02 in score and 1 px (at 512 px) in box.
   On a CPU the run is plain fp32 and the check does not apply.
 
-If ``<out>/last.ckpt`` exists, training resumes from it (the GPU queue's guard can stop a job).
+If ``<out>/last.ckpt`` exists, training resumes from it (the GPU queue's guard can stop a job): the
+optimizer, schedule, EMA and epoch come back, the random streams do not (rfdetr seeds again at
+each start, so a resumed arm's later epochs draw as from a fresh start). A run directory is only
+re-entered by the same recipe, pretrain and data. The precision check runs on the pretrained model,
+forward only.
 The end EMA weights are exported to a portable fp32 ONNX (``<out>/arm.onnx``, rfdetr's exporter, as
-B.onnx was made) and checked against the same weights in PyTorch fp32 on CPU (scores within 1e-3,
-boxes within 0.1 px). ``<out>/hyb07_run.json`` records the provenance at each start, the result
+B.onnx was made) after checking the loaded model holds exactly the stored EMA tensors, and checked
+against the same weights in PyTorch fp32 on CPU (scores within 1e-3, boxes within 0.1 px). ``<out>/hyb07_run.json`` records the provenance at each start, the result
 and the export; a re-run skips the steps it records as done.
 
     python -m training.cli.train_b_arm --recipe training_config.json --recipe-sha256 <hex> \\
@@ -48,6 +54,9 @@ CHECK_BOX_TOL_PX = 1.0
 PARITY_TILES = 4
 PARITY_SCORE_TOL = 1e-3
 PARITY_BOX_TOL_PX = 0.1
+LR_DROP_DEFAULT = (
+    100  # rfdetr 1.12.1's managed "step" schedule when lr_scheduler_kwargs has none
+)
 # keys of the recipe's train config that the arm sets itself
 OVERRIDES = ("dataset_dir", "output_dir", "epochs", "early_stopping", "seed", "resume")
 # model config keys allowed to differ from the recipe's
@@ -80,6 +89,55 @@ def train_kwargs(
     if cpu:
         kw["amp_dtype"] = None
     return kw
+
+
+def check_recipe(recipe: dict, train_fields) -> None:
+    """Stop unless the recipe holds what the arm relies on: a managed "step" schedule whose drop
+    comes after the arm's last epoch, no warmup, ``last.ckpt`` written each epoch (resume needs it:
+    rfdetr skips it when ``checkpoint_interval`` is 1), and every train setting of the installed
+    rfdetr given (a missing one would silently take this version's default)."""
+    tc = recipe["train_config"]
+    drop = int((tc.get("lr_scheduler_kwargs") or {}).get("lr_drop", LR_DROP_DEFAULT))
+    problems = []
+    if tc.get("lr_scheduler") != "step" or drop <= EPOCHS:
+        problems.append(f"schedule {tc.get('lr_scheduler')!r} drops at epoch {drop}")
+    if tc.get("warmup_epochs"):
+        problems.append(f"warmup_epochs {tc['warmup_epochs']}")
+    if tc.get("checkpoint_interval") == 1:
+        problems.append("checkpoint_interval 1 writes no last.ckpt to resume from")
+    missing = sorted(set(train_fields) - set(tc) - set(OVERRIDES))
+    if missing:
+        problems.append(f"train settings not in the recipe: {missing}")
+    if problems:
+        raise SystemExit(f"the recipe does not fit this arm: {problems}")
+
+
+def check_same_run(
+    prov: dict, recipe_sha: str, pretrain_sha: str, digests: dict
+) -> None:
+    """A run directory resumed or re-entered must be this arm's: same recipe, pretrain and data."""
+    if not prov.get("recipe_source"):
+        return
+    was = (
+        prov["recipe_source"]["sha256"],
+        prov["pretrain"]["sha256"],
+        prov["dataset"]["coco_sha256"],
+    )
+    if was != (recipe_sha, pretrain_sha, digests):
+        raise SystemExit(
+            f"{prov.get('dataset', {}).get('dir')}: the run directory is another run's"
+        )
+
+
+def check_end_ema(ck) -> int:
+    """The end EMA must be the end of the arm's last epoch. rfdetr stamps ``last_ema.pth`` in
+    ``on_fit_end`` with Lightning's epoch counter, which by then counts the finished epochs."""
+    epoch = ck.get("epoch") if isinstance(ck, dict) else None
+    if epoch is None or int(epoch) != EPOCHS:
+        raise SystemExit(
+            f"last_ema.pth is stamped epoch {epoch}, not the end of {EPOCHS}"
+        )
+    return int(epoch)
 
 
 def check_model_config(model, recipe: dict, free=MODEL_FREE) -> None:
@@ -182,6 +240,20 @@ def export_onnx(ema: Path, out: Path, recipe: dict, dataset: Path) -> dict:
     res = recipe["model_config"]["resolution"]
     model = rfdetr.RFDETRSmall(resolution=res, device="cpu", pretrain_weights=str(ema))
     check_model_config(model, recipe)
+    # rfdetr loads weights non-strictly: the model must hold exactly the EMA's tensors
+    want = torch.load(ema, map_location="cpu", weights_only=False)["model"]
+    have = model.model.model.state_dict()
+    bad = sorted(
+        k
+        for k in set(want) | set(have)
+        if k not in want
+        or k not in have
+        or not torch.equal(want[k].float(), have[k].float())
+    )
+    if bad:
+        raise SystemExit(
+            f"{ema}: {len(bad)} tensors did not load as stored, first {bad[:3]}"
+        )
     tmp = out / "_onnx"
     if tmp.exists():
         shutil.rmtree(tmp)
@@ -261,10 +333,16 @@ def main() -> None:
     if recipe.get("model_config_type") != "RFDETRSmallConfig":
         raise SystemExit("the recipe is not an RF-DETR Small run")
 
+    from rfdetr.config import TrainConfig  # noqa: PLC0415
+
+    check_recipe(recipe, TrainConfig.model_fields)
     cpu = a.device == "cpu"
     a.out.mkdir(parents=True, exist_ok=True)
     prov_path = a.out / "hyb07_run.json"
     prov = json.loads(prov_path.read_bytes()) if prov_path.exists() else {"starts": []}
+    check_same_run(prov, a.recipe_sha256.lower(), a.pretrain_sha256.lower(), digests)
+    if (a.out / "last.ckpt").exists() and not prov.get("recipe_source"):
+        raise SystemExit(f"{a.out}: last.ckpt without this arm's provenance")
     if "result" not in prov:
         train(a, recipe, digests, prov, prov_path, cpu)
     if "onnx" not in prov:
@@ -336,9 +414,7 @@ def train(
     if not ema.exists():
         raise SystemExit(f"training ended without {ema}")
     ck = torch.load(ema, map_location="cpu", weights_only=False)
-    epoch = ck.get("epoch") if isinstance(ck, dict) else None
-    if epoch is None or int(epoch) != EPOCHS - 1:
-        raise SystemExit(f"{ema} is from epoch {epoch}, not the last ({EPOCHS - 1})")
+    epoch = check_end_ema(ck)
     prov["result"] = {
         "utc": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         "weights": str(ema),

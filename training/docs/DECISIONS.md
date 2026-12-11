@@ -9,9 +9,11 @@ content or decision changed.*
 
 ## 2026-12-10 (f): Ball box sizes are synthesized, they are wrong, and they will be measured from the image
 
-Mark labels the ball by clicking its centre (far-label and the other labelling pages store a
-point). No person ever sets a ball's size. Earlier sessions were asked several times whether
-box size mattered and answered that it did not. **That answer is retracted.**
+Mark labels the ball by clicking its centre (far-label and the other labelling pages stored a
+point). B's tiles also hold positions from a reference model that a person reviewed, again a
+centre. No existing label carries a size set by a person (far-label can now take one by a drag,
+`d_px`; no training label has one yet). Earlier sessions were asked several times whether box size
+mattered and answered that it did not. **That answer is retracted.**
 
 - **How sizes are made today.** Every training box or size-dependent target built from a ball
   centre is synthesized:
@@ -38,7 +40,8 @@ box size mattered and answered that it did not. **That answer is retracted.**
   Whether training on measured sizes improves detection is what EXP-HYB-07's two arms test.
   That answer is pending.
 - **Plan.** Box sizes come from the image, not from Mark: `ball_box_measure` fits the ball
-  around each clicked centre. Where it cannot, the box falls back to the synthesized size times
+  around each centre. A size a person gave (far-label's drag) is used where it exists. Where
+  neither is available, the box falls back to the synthesized size times
   the median measured ratio for that place and size band. No relabelling is asked of Mark. If
   EXP-HYB-07's re-sized arm wins, the same measurement replaces the synthesized size in every
   builder listed above that still feeds training (B's tiles first, then the near detector's
