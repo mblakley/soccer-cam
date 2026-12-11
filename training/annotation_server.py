@@ -1817,7 +1817,8 @@ async def submit_far_label(set_id: str, result: dict):
     Expected: {"frame_idx": int,
     "action": "ball"|"obscured"|"not_visible"|"out_of_play"|"none",
     "x": float|null, "y": float|null,
-    "distractors": [[x, y], ...] (optional)} — all coords SOURCE pixels.
+    "distractors": [[x, y], ...] (optional),
+    "d_px": float, "size_source": "human"|"none" (optional)} — all coords SOURCE pixels.
 
     ``obscured`` = the game ball is hidden but the annotator marks where it is
     (selector/occlusion GT). ``distractors`` = ball-like objects that are NOT the
@@ -1835,6 +1836,17 @@ async def submit_far_label(set_id: str, result: dict):
         "source": result.get("source", "human"),
         "submitted_at": datetime.now(UTC).isoformat(),
     }
+    # human-drawn ball diameter (source px): additive; a plain click is explicitly "none"
+    if result.get("size_source") == "human":
+        try:
+            d_px = float(result["d_px"])
+        except (KeyError, TypeError, ValueError):
+            d_px = 0.0
+        if d_px > 0:
+            row["d_px"] = round(d_px, 1)
+            row["size_source"] = "human"
+    elif result.get("size_source") == "none":
+        row["size_source"] = "none"
     ds = result.get("distractors")
     if isinstance(ds, list):
         clean = []

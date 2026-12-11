@@ -104,7 +104,9 @@
   <b>Step frames</b>: <kbd>,</kbd> / <kbd>.</kbd> view one frame back / ahead of the labelled frame (up to ±10, 20&nbsp;fps; the header shows the offset),
   <kbd>/</kbd> returns to the labelled frame. A click always saves to the <b>labelled</b> frame, wherever you are viewing.
   Tick <b>Preserve zoom between frames</b> to keep the same zoom and pan while stepping or moving to the next/previous frame.
-  Scroll = zoom, drag = pan, <kbd>0</kbd> = the whole frame width. Sets cut as whole frames open each item zoomed on its mark;
+  <b>Ball size</b>: press on the ball's centre and <b>drag outward</b>; the cyan circle's diameter (source px) is shown and saved with the label.
+  A plain click saves the position only (no size). Pan with <kbd>Shift</kbd>+drag or the right/middle mouse button (a drag in distractor mode still pans).
+  Scroll = zoom, <kbd>Shift</kbd>+drag = pan, <kbd>0</kbd> = the whole frame width. Sets cut as whole frames open each item zoomed on its mark;
   scroll out or drag to reach any part of the frame, and a click anywhere is saved at its full-frame position.
 </p>
 
@@ -293,6 +295,13 @@ function arrowMark(nx,ny,color,dashed,k){
   ctx.lineTo(tipx-head*Math.cos(a+0.45), tipy-head*Math.sin(a+0.45));
   ctx.closePath(); ctx.fill();
 }
+// live / saved size circle (natural px), thin dark under-stroke so it reads on grass and sky
+function sizeCircle(nx,ny,r){
+  const k=baseScale/z;
+  ctx.setLineDash([]);
+  ctx.strokeStyle="rgba(0,0,0,.7)"; ctx.lineWidth=Math.max(2.5,4*k); ctx.beginPath(); ctx.arc(nx,ny,r,0,2*Math.PI); ctx.stroke();
+  ctx.strokeStyle="#00e5ff"; ctx.lineWidth=Math.max(1,2*k); ctx.beginPath(); ctx.arc(nx,ny,r,0,2*Math.PI); ctx.stroke();
+}
 function draw(){
   ctx.clearRect(0,0,ov.width,ov.height);
   const f=frame(); const k=baseScale/z;
@@ -316,6 +325,8 @@ function draw(){
   } else if (!lab || lab.action==="none"){  // "none" = only decoys marked, game ball unjudged
     arrowMark(f.hint_x-f.crop_x0, f.hint_y-f.crop_y0, isSeeded(f)?"var(--color-success)":"var(--color-warning)", true, k);
   }
+  if (lab && lab.d_px && lab.size_source==="human" && lab.x!=null && (lab.action==="ball"||lab.action==="obscured"))
+    sizeCircle(lab.x-f.crop_x0, lab.y-f.crop_y0, lab.d_px/2);
   if (lab && lab.distractors){  // decoy balls = NOT the game ball (identity negatives)
     for (const d of lab.distractors) xMark(d[0]-f.crop_x0, d[1]-f.crop_y0, "var(--color-warning)", k);
   }
@@ -372,9 +383,26 @@ view.addEventListener("wheel",(e)=>{
 view.addEventListener("pointerleave",()=>{ if(!dragging && frames.length) draw(); });
 // the browser's own image drag would cancel the pointer stream mid-pan (and leave `dragging` stuck)
 view.addEventListener("dragstart",(e)=>e.preventDefault());
-view.addEventListener("pointercancel",()=>{ dragging=false; });
+view.addEventListener("pointercancel",()=>{ dragging=false; endSizing(); });
+function endSizing(){ sizing=null; sizeLbl.style.display="none"; if (frames.length) draw(); }
 // drag to pan / click to label
-view.addEventListener("pointerdown",(e)=>{ dragging=true; moved=0; sx=e.clientX; sy=e.clientY; stx=tx; sty=ty; view.setPointerCapture(e.pointerId); });
+// Ball / obscured click: press on the ball centre and drag outward to give its size (circle radius =
+// drag distance in source px, so zoom is accounted for). Under SIZE_MIN screen px it is a plain click
+// ("no human size"). Pan with Shift+drag or the right/middle button; in distractor mode a drag still pans.
+const SIZE_MIN=3;
+let sizing=null;  // {cx,cy (natural px at the press), r (natural px, 0 until a real drag)}
+const sizeLbl=document.createElement("div");
+sizeLbl.style.cssText="position:fixed;display:none;z-index:9;pointer-events:none;background:rgba(0,0,0,.75);color:#fff;padding:2px 8px;border-radius:10px;font-size:13px";
+document.body.appendChild(sizeLbl);
+view.addEventListener("contextmenu",(e)=>e.preventDefault());
+view.addEventListener("pointerdown",(e)=>{
+  dragging=true; moved=0; sx=e.clientX; sy=e.clientY; stx=tx; sty=ty; sizing=null;
+  if (e.button===0 && !e.shiftKey && pending!=="distractor" && img.naturalWidth){
+    const [nx,ny]=toNatural(e.clientX,e.clientY);
+    if (nx>=0&&ny>=0&&nx<=img.naturalWidth&&ny<=img.naturalHeight) sizing={cx:nx,cy:ny,r:0};
+  }
+  view.setPointerCapture(e.pointerId);
+});
 view.addEventListener("pointermove",(e)=>{
   if(!dragging){
     const [nx,ny]=toNatural(e.clientX,e.clientY);
@@ -383,11 +411,26 @@ view.addEventListener("pointermove",(e)=>{
     return;
   }
   const dx=e.clientX-sx, dy=e.clientY-sy; moved=Math.max(moved, Math.abs(dx)+Math.abs(dy));
+  if (sizing){
+    const dist=Math.hypot(dx,dy);
+    sizing.r = dist>=SIZE_MIN ? dist/z : 0;   // natural (= source) px
+    if (sizing.r>0){ draw(); sizeCircle(sizing.cx,sizing.cy,sizing.r);
+      sizeLbl.textContent=`Ø ${(2*sizing.r).toFixed(1)} px`; sizeLbl.style.left=(e.clientX+14)+"px"; sizeLbl.style.top=(e.clientY+14)+"px"; sizeLbl.style.display="block"; }
+    else { sizeLbl.style.display="none"; draw(); }
+    return;
+  }
   tx=stx+dx; ty=sty+dy; clampPan(); applyTransform();
 });
 view.addEventListener("pointerup",(e)=>{
   dragging=false;
-  if (moved < 6){ // a click, not a pan
+  if (sizing){
+    const sz=sizing; endSizing();
+    const f=frame(); const gx=f.crop_x0+sz.cx, gy=f.crop_y0+sz.cy;
+    const size = sz.r>0 ? {d_px:Math.round(2*sz.r*10)/10, size_source:"human"} : {size_source:"none"};
+    post(pending, gx, gy, size); setPending("ball");
+    return;
+  }
+  if (moved < 6 && e.button===0){ // a click, not a pan (right/middle buttons only pan)
     const [nx,ny]=toNatural(e.clientX,e.clientY);
     if (img.naturalWidth&&nx>=0&&ny>=0&&nx<=img.naturalWidth&&ny<=img.naturalHeight){  // not while an image is still loading
       const f=frame(); const gx=f.crop_x0+nx, gy=f.crop_y0+ny;
@@ -404,9 +447,10 @@ async function sendRow(row){
 }
 // Primary game-ball state (ball / obscured / not_visible / out_of_play). Preserves the
 // frame's decoy marks, then auto-advances.
-async function post(action,x,y){
+async function post(action,x,y,size){
   const f=frame(); const old=labels[f.frame_idx];
   const row={frame_idx:f.frame_idx,action,x:x??null,y:y??null,source:"human"};
+  if (size) Object.assign(row,size);   // d_px + size_source:"human", or size_source:"none" for a plain click
   if (old && old.distractors && old.distractors.length) row.distractors=old.distractors;
   await sendRow(row);
   setTimeout(advanceReview,120);

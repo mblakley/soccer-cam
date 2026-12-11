@@ -1,0 +1,43 @@
+import json
+
+from fastapi.testclient import TestClient
+
+import training.annotation_server as srv
+
+
+def test_human_ball_size_is_stored_and_plain_clicks_are_marked_none(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(srv, "FAR_LABEL_DIR", tmp_path)
+    d = tmp_path / "s"
+    d.mkdir()
+    (d / "manifest.json").write_text(json.dumps({"frames": []}))
+    c = TestClient(srv.app)
+    base = {"action": "ball", "x": 1.0, "y": 2.0}
+    assert (
+        c.post(
+            "/api/far-label/s/result",
+            json={**base, "frame_idx": 1, "d_px": 12.34, "size_source": "human"},
+        ).status_code
+        == 200
+    )
+    c.post(
+        "/api/far-label/s/result", json={**base, "frame_idx": 2, "size_source": "none"}
+    )
+    c.post(
+        "/api/far-label/s/result",
+        json={**base, "frame_idx": 3, "d_px": -5, "size_source": "human"},
+    )
+    c.post("/api/far-label/s/result", json={**base, "frame_idx": 4})
+    rows = (
+        {
+            r["frame_idx"]: r
+            for r in json.loads((d / "labels.json").read_text()).values()
+        }
+        if isinstance(json.loads((d / "labels.json").read_text()), dict)
+        else {r["frame_idx"]: r for r in json.loads((d / "labels.json").read_text())}
+    )
+    assert rows[1]["d_px"] == 12.3 and rows[1]["size_source"] == "human"
+    assert rows[2]["size_source"] == "none" and "d_px" not in rows[2]
+    assert "d_px" not in rows[3] and "size_source" not in rows[3]
+    assert "d_px" not in rows[4] and "size_source" not in rows[4]
