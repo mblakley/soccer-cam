@@ -1,6 +1,30 @@
 # Current Status
 
-*Last updated: 2026-12-10 — clip ladder: tuned track settings fix one of clip 1's losses but lose to the old camera on a new clip (24 vs 28 of 28); path solves no longer abort a run.*
+*Last updated: 2026-12-10 — ball geometry and physics written down (`BALL_GEOMETRY_PHYSICS.md`): flat-homography metres and the 95 × 60 m field superseded; no game's metric scale is certified yet; next is settling the scale on Fairport 05.30.*
+
+## 2026-12-10 — Ball geometry, optics and physics: what is measured, what is superseded, what next
+
+See `BALL_GEOMETRY_PHYSICS.md` (facts with sources, assumptions, superseded items, order of
+work) and DECISIONS 2026-12-10 (g).
+
+- **Camera model** (PR #325, merged). On held-out painted lines of 7 games, the ideal two-half
+  panorama projection with a per-game pose misses by 2.1-4.2 px median. The flat homography the
+  framer uses today misses by 69-112 px. Fitted lens distortion is not adopted.
+- **Scale is not certified on any game.**
+  - Lines fix the shape only up to scale, and the length sits at a bound on 5 of 7 games.
+  - The fitted heights miss Mark's 12-16 ft (1.3-3.2 m on five games, 9.5 m on Chili 06.20,
+    28 m on RNYFC 05.01).
+  - On Fairport 05.30 the 11 confirmed flights fit best at an apparent g of 2.5-6 m/s². A joint
+    fit at 9.81 runs the field to its 80 m width bound.
+- **Ball sizes.** B's training boxes are synthesized from the flat geometry, and its output boxes
+  only reproduce that rule. Measured sizes scatter around it per label and by place (EXP-HYB-07).
+- **Next.**
+  1. Settle the scale on Fairport 05.30: check the flights' time base and the vertical mapping,
+     then refit with flights.
+  2. Certify each game.
+  3. One camera module in place of the homography everywhere, with attribution re-run on it.
+  4. EXP-HYB-07's result.
+  5. A tracker state model on rays, then the planner, then the clip ladder.
 
 ## 2026-12-10 — Clip ladder: clip 1's ball losses, track settings, path solve fallback
 
