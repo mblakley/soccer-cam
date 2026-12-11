@@ -14,6 +14,12 @@ become constraints 15 to 18, R4 and R10 (1), a lens model in the camera model (4
 goalkeeper mode and state (4.4, 4.5), zone-conditioned play-state priors (4.5), two planner
 rows (4.8) and E3a (7.2). Section 11.5 lists the changes.*
 
+> **Geometry update, 2026-12-10.** The measured facts, assumptions and the order of work for
+> camera geometry, field size, ball size and gravity are in `BALL_GEOMETRY_PHYSICS.md`. Where it
+> and this design differ, it wins. In short: the fixed 95 × 60 m field and the flat homography
+> are superseded for anything metric (section 2.2 item 11, section 4.2), and the ideal two-half
+> panorama projection with a per-game pose is the measured base camera model (PR #325).
+
 *Where the cited records live. Entries up to July 2026 are in this branch's DECISIONS and
 EXPERIMENTS. The December 2026 ball-gate entries (the release gate and pass rule in DECISIONS
 2026-12-04 and 2026-12-05; EXP-BALL-75, 79 and 80; EXP-DEV-1 and 5; EXP-MASK-1; EXP-FIELD-1;
@@ -204,6 +210,12 @@ Quotes marked *relayed 2026-12-10* reached it the same way and are recorded in D
     BU15 06.07 (computed here from the two outlines). EXP-MASK-1 saw the same effect at the far
     goal. DECISIONS' current state names ray geometry as the durable fix for a related bug
     class (expected ball size through a curved projection), and that fix is still open.
+    *Refined 2026-12-10 (`BALL_GEOMETRY_PHYSICS.md` G1-G4).* These 42 and 92 px figures were
+    computed under the renderer's single-panorama projection. They are superseded as the
+    measure of the homography's error. Measured on held-out painted lines of 7 games, the flat
+    homography misses by 69-112 px median, and the per-camera-model ray model (PR #325) misses
+    by 2.1-4.2 px. The renderer's projection describes how the renderer draws views. It is not
+    the geometry for metres.
 
 ### 2.3 What already works and stays
 
@@ -413,6 +425,18 @@ panoramic camera. The parts are standard and the combination is this project's o
   step.
 
 ### 4.2 Geometry: one camera model
+
+> **Superseded or refined 2026-12-10; see `BALL_GEOMETRY_PHYSICS.md`.**
+> - **Field size.** Length and width are per-game unknowns with priors (G7, G12), as the
+>   field-size bullet below says since PR #325. The code still sets the scale with a declared
+>   60 m width.
+> - **Scale.** Painted lines fix the field only up to scale. On Fairport 05.30, flights at
+>   g = 9.81 pushed the first N3 pilot past a plausible field, so the scale is not certified
+>   on any game yet (G9-G11).
+> - **"The lenses, not an ideal panorama".** This is refined. The ideal two-half panorama
+>   projection per camera model, with a fitted pose, is within 2.1-4.2 px on held-out lines.
+>   A lens fitted on the other games of the same camera model never beat it (G2, G5), so the
+>   ideal projection is the camera model until a fitted lens wins.
 
 - **Model.** Source pixel → lens correction (below) → view ray by the panorama projection.
   The pose and height are fitted per game on the painted lines (below), starting from the

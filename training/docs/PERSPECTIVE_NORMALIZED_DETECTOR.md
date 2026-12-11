@@ -6,6 +6,17 @@ which stays fully maintained (`train_v3.py`, `training/train.py`, the shared `ma
 This doc was originally drafted calling the strategy "v3"; throughout, "the perspective/warped
 detector" = **v4**, and the older tiled detector = v3/v2. See DECISIONS.md (2026-06-15).
 
+> **Superseded geometry, 2026-12-10; see `BALL_GEOMETRY_PHYSICS.md`.** This design drives its
+> warp and its cross-camera normalization from the per-game flat field homography, with "no
+> per-camera models". Both are now known to be wrong:
+> - The flat homography misses held-out painted lines by 69-112 px median per game (G1).
+> - Each camera model has its own lens geometry, and image-space layers are kept per camera
+>   model (G6; PR #325).
+> - Expected ball sizes derived from the homography are off per label and by place: measured
+>   over synthesized is 1.27 inside the outline and 0.84 above its far edge (D2).
+>
+> Any revival of this design uses the ray camera model with a certified per-game pose.
+
 > ⚠ **`target_width` correction (2026-06-15).** Earlier text here cited "~0.08 MP" warped frames and
 > "fits on G:". That was an artifact of `field_warp`'s `DEFAULT_TARGET_WIDTH=1280` (a 6× horizontal
 > downscale that crushes far balls to ~1.4px). v4 sets
@@ -37,7 +48,7 @@ detector simply never fires on far balls. Three compounding root causes:
 
 Replace native tiling with a **perspective-normalized full-frame detector**:
 
-1. **Anisotropic resample** driven by the per-game field homography (already produced by `field_detect`):
+1. **Anisotropic resample** driven by the per-game field homography *(superseded 2026-12-10: see the note at the top)* (already produced by `field_detect`):
    **keep the far rows at (near-)native resolution; downscale the near rows** where a close ball has redundant
    pixels. Output is a single moderate-size image (target ≈ 3840×~1080) where a ball has **roughly constant pixel
    size regardless of field position**.
@@ -64,7 +75,8 @@ the same place and scale in both — camera-specific resolution / FOV / mounting
   base**. Its limit: lower native resolution caps its far-field value.
 - **Reolink (~23 games, ≈18 substantial)** → the **far-resolution specialization** + production-domain fine-tune.
 - **Future-proofing:** any new camera joins the training pool the moment `field_detect` finds its field — just its
-  homography is needed. No per-camera models.
+  homography is needed. No per-camera models. *(Superseded 2026-12-10: each camera model has its
+  own lens geometry; see the note at the top.)*
 
 Recipe: warp everything → **pretrain on warped Dahua** → **fine-tune on warped Reolink** (+ row 0 + far-ball labels)
 → **camera-balanced sampling** (upweight Reolink + far rows so the production target dominates the gradient despite
@@ -95,7 +107,7 @@ contrast). Optuna sweep (20–30 short trials) before the full run.
 
 Run on the server (`training/experiments/perspective_warp.py`), inputs staged on G: for speed:
 
-1. **Scale gradient.** Derive the far→near apparent-scale curve from the field homography (the detector's bbox sizes
+1. **Scale gradient.** *(Superseded 2026-12-10: a homography-derived scale is not a reliable size; see the note at the top.)* Derive the far→near apparent-scale curve from the field homography (the detector's bbox sizes
    are unreliable — it emits ~fixed-size boxes). This sets the warp curve.
 2. **Build the warp** and render sample warped frames for a Reolink game (05-27) and a Dahua game.
 3. **Validate:** ball scale ~uniform across rows; far-field pixels preserved (no upscaling beyond native); warped

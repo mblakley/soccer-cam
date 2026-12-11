@@ -7,6 +7,13 @@ near field) in order to buy far-ball image quality upstream of the 20 Mbps encod
 Confidence tiers used throughout: **[M]** measured in this session, **[R]** read from repo/code,
 **[D]** derived arithmetically from an [M] or [R] fact, **[I]** inferred (reasoning given).
 
+> **Note, 2026-12-10.** The expected ball diameters quoted here come from
+> `FieldGeometry.expected_ball_diameter_px`, through the flat homography and a fixed 95 × 60 m
+> field. They are flat-geometry estimates, not sizes. See `BALL_GEOMETRY_PHYSICS.md`: the
+> homography misses held-out lines by 69-112 px (G1), and measured over synthesized ball size
+> scatters per label (D2). This assessment's own conclusion, that the homography is what breaks,
+> stands.
+
 ---
 
 ## Verdict (read this first)

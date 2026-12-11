@@ -7,6 +7,56 @@ third-party detector file names use the generic `ball_detector` name. Text-only 
 content or decision changed.*
 
 
+## 2026-12-10 (g): Flat-homography metres, the fixed field and synthesized ball sizes are superseded; geometry is certified per game before anything metric ships
+
+The facts, assumptions and order of work are in `training/docs/BALL_GEOMETRY_PHYSICS.md`. Every
+number there cites its source. This entry records what stops being used. It builds on two other
+entries without repeating them:
+
+- 2026-12-10 (f), "Each camera model gets its own lens model" (PR #325);
+- the box-size and training-overlap entries on branch `exp/b-measured-ball-boxes`
+  (EXP-HYB-07).
+
+Decided:
+
+- **Superseded for anything metric: the flat homography and the fixed 95 × 60 m field.** This
+  covers speed, in or out, expected size, zones and box synthesis. Held-out painted lines on 7
+  games: the flat homography misses by 69-112 px median, and the ideal two-half panorama with a
+  fitted pose by 2.1-4.2 px. Field length and width are per-game unknowns (Mark: "The field is
+  NOT a fixed size").
+- **No game's metric scale is certified yet.** Lines fix the field's shape only up to scale.
+  Run 7 sets the scale with a declared 60 m width, and on 5 of 7 games the length sits at a
+  bound. The fitted heights (1.3-3.2 m on five games, 9.5 m on Chili 06.20, 28 m on RNYFC 05.01)
+  all miss Mark's 3.7-4.9 m. On Fairport 05.30, 11 eye-confirmed flights fit best at an
+  apparent g of 2.5-6 m/s², and a joint fit at 9.81 runs the field to its 80 m width bound.
+  - The first step is to settle the scale on Fairport 05.30: check the flights' time base and
+    the vertical mapping, then refit with flights.
+  - Pass: held-out lines ≤ 5 px; unseen flights fit 9.81 within ±10%; height in the prior; a
+    plausible field.
+  - Nothing metric ships on an uncertified game.
+- **Superseded: synthesized ball sizes, and B's box as a size signal.** B's training boxes are
+  max(8, 1.2 × the flat-homography expected diameter), and B's output boxes reproduce that rule
+  (median 1.22 at 14 px or more, 1.62 under 6 px; never compared row by row with measured size). Image-measured sizes scatter around the rule per
+  label and by place: 1.27 inside the outline and 0.84 above its far edge. Size evidence comes
+  from the image or from the ray model, never from B's box.
+- **Also superseded:**
+  - ground-metre speed costs and linear ground interpolation across airborne gaps (with
+    DECISIONS 2026-12-10 (d));
+  - the hard size router `NEAR_PX = 14`;
+  - any outline filter on candidates (R4);
+  - track costs tuned on Fairport 05.30, which lost 0-4 to the old camera on a fresh clip;
+  - generalization claims from B's rows on its 16 training games;
+  - `PERSPECTIVE_NORMALIZED_DETECTOR.md`'s homography warp and its "no per-camera models".
+- **Order of work:**
+  1. Scale on one game, then certification per game.
+  2. One camera module in place of the homography everywhere, then attribution re-run on it.
+  3. EXP-HYB-07's result, then airborne examples on certified games.
+  4. A tracker state model on rays, then the planner, then the clip ladder.
+  5. No more ground-plane cost sweeps, crop verifiers or fixed field sizes.
+- **Lens distortion stays unfitted.** A lens fitted on the other games of the same camera model
+  never beat the ideal panorama on held-out lines. A lens fitted on the game itself did better
+  on 6 of 7 games by median (by 0.06-1.37 px) but worse at p90 on 4 of 7, and the held-out
+  points were assigned under the ideal model. A per-unit lens is open until a test assigns points independently of either model.
 ## 2026-12-10 (f): Each camera model gets its own lens model; the panorama camera is calibrated on painted lines with grass on both sides
 
 Mark, on the lens calibration: "The dahua camera lens geometry is different than reolink's".
