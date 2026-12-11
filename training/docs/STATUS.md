@@ -7,10 +7,10 @@
 See EXPERIMENTS EXP-RAY-04 and -05 and DECISIONS 2026-12-11 (b).
 
 - **EXP-RAY-04:** the ray model's ground metres alone lose 12 (control) and 9 (B) tracked rows
-  inside the outline; the dome links win some back, and the touchline prior costs one. A tighter
-  dome cut changes no inside row. No variant passes. The ray model reads about 2x the flat
-  model's metres per pixel inside the outline (3-5.6x on the lost rows), against speed constants
-  set on flat metres: a likely cause, not tested.
+  inside the outline. The dome links win a net 8 back, and the touchline prior costs one more. A
+  tighter dome cut keeps the count lost (10 and 4). No variant passes. The ray model reads about
+  2x the flat model's metres per pixel inside the outline (2-4x on the rows ground metres lose),
+  against speed constants set on flat metres: a likely cause, not tested.
 - **EXP-RAY-05:** runners pointing at a far-band candidate pick the ball less often than the
   detector's own score (control 40 against 61, B 47 against 65), with 78-83 % false leads. No
   replay.

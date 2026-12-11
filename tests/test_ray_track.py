@@ -119,3 +119,18 @@ def test_slice_variant_is_the_default_slice():
     a = rt.track("slice", times, rows, GEO, None, TrackConfig())
     b = rt.track_ball_ray(times, rows, GEO, None, TrackConfig())
     assert all(np.array_equal(x, y) for x, y in zip(a, b, strict=True))
+
+
+def test_dome_equals_ground_when_every_candidate_is_on_the_ground():
+    # (b) adds only the off-plane cuts: with every candidate in the field, it is (a)
+    rng = np.random.default_rng(1)
+    times = np.arange(12) * 0.2
+    rows, feet = [], []
+    for k in range(12):
+        world = np.c_[rng.uniform(5, 95, 3), rng.uniform(5, 55, 3), np.zeros(3)]
+        world[0] = [30 + 1.5 * k, 25.0, 0.0]
+        rows.append(np.c_[_px(world), rng.uniform(0.1, 0.9, 3)])
+        feet.append(np.c_[rng.uniform(0, 100, 4), rng.uniform(0, 60, 4)])
+    a = rt.track("ground", times, rows, GEO, feet, TrackConfig())
+    b = rt.track("dome", times, rows, GEO, feet, TrackConfig())
+    assert all(np.array_equal(x, y) for x, y in zip(a, b, strict=True))

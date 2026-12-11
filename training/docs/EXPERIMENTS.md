@@ -43,7 +43,8 @@ The replay would be the unchanged tracker with each far-band ground candidate's 
 0.5 per runner pointing at it (at most 3), at every window frame, under EXP-RAY-02's pass rule.
 Otherwise it stops here.
 
-**Result (2026-12-11): it fails all three conditions; stopped, no replay.** On the 126 far-band
+**Result (2026-12-11): it fails; stopped, no replay.** Control meets coverage only; B meets none of
+the three conditions. On the 126 far-band
 rows (EXP-RAY-03's), with a median of 5 runners per row:
 
 | Seed-0 rows | Covered | False leads | Ball on top: cue / detector | Ball has a cue |
@@ -104,25 +105,36 @@ tracked of 163, set A of 78, set I lost / gained of 128):
 | resized (116, 19) | -35, -11, 35 / 4 | +3, +8, 12 / 7 | +3, +8, 12 / 7 | +4, +9, 10 / 7 |
 
 - **Attribution (the declared one).** Lost set-I rows rise by 21 at step (a) (control 0 -> 12,
-  B 0 -> 9), fall by 8 at step (b) (to 9 and 4) and rise by 1 at step (c) (control 9 -> 10). So the
-  ray ground metres cost the inside rows. The dome links win some back, and the touchline prior
-  costs one row on control.
-- Of the 10 set-I rows the slice loses on control, (a) already loses 6, (b) adds 3 and (c) 1. On B,
-  (a) loses 2 of the 4 and (b) the other 2.
-- (d), the tighter cut and the touchline test along the field's length, leaves the lost set-I rows
-  at 10 (control) and 4 (B), as in (c); resized falls from 12 to 10. Tightening the dome bound does
-  not win the inside rows back.
-- **A likely cause, measured but not tested.** Inside the outline the ray model gives about twice
-  the flat model's metres per pixel (median 2.1 along x and 2.2 along y over set I's truth
-  points). On the rows (a) loses, it gives 3.0 (control) and 4.5-5.6 (B). None of those rows has
-  its truth outside the field or apron on the ray model. The tracker's speed cost (8 m/s per step
-  times the step, plus 1 m) and 40 m/s cap were set on flat metres, so the same image motion costs 2-5 times as
-  many metres on the ray model. Either those constants need ray metres, or the pose's scale
-  (uncertified; 05.30's 119 m length) stretches the far side. Neither is tested here.
+  B 0 -> 9), fall by a net 8 at step (b) (to 9 and 4) and rise by 1 at step (c) (control 9 -> 10).
+  So by the declared rule the ray ground metres are the part that costs the inside rows. The
+  dome step is not only a recovery: it wins back 13 rows (control 6, B 7) and newly loses 5
+  (3 and 2).
+- The set-I rows the slice loses, with the first variant that loses each:
+  - control (10): (a) 19452, 26576, 40424, 53524, 56496, 57904; (b) 31120, 33144, 71044;
+    (c) 15024. Two are flight rows (19452, 31120).
+  - B (4): (a) 19444, 19452; (b) 31120, 44664. All four are flight rows: B's slice loses no human
+    row inside the outline.
+  - So 8 of these 14 rows are first lost at (a) and 6 at the dome or touchline step.
+- (d), the tighter cut and the touchline test along the field's length, keeps the lost set-I
+  count at 10 (control) and 4 (B), but changes rows: control loses 71548 in place of 71044, and B
+  no longer gains 15116. Resized falls from 12 lost to 10. The tighter bound does not win the
+  inside rows back.
+- **A likely cause, measured but not tested.** At each truth pixel, a 10 px step along x and
+  along y is measured in ground metres on both models (`rowdiff.py`). Over set I's 128 truth
+  points, the ray model gives a median 2.1 (x) and 2.2 (y) times the flat model's metres per
+  pixel. Over all the rows (a) loses, it gives 2.0 / 2.6 (control, 12 rows) and 2.8 / 4.2 (B, 9).
+  On the slice-lost rows that (a) loses first it gives 3.0 / 2.9 (control, 6) and 5.6 / 4.5
+  (B, 2). Three of the rows (a) loses (two on control, one on B) have their truth 26-33 m outside
+  the field on the ray model, so the pose places some outline rows far off the field. The
+  tracker's speed cost (8 m/s times the step, plus 1 m) and its 40 m/s cap were set on flat
+  metres, so the same image motion counts 2-4 times the metres on the ray model. Either those
+  constants need ray metres, or the pose's scale (uncertified; 05.30's 119 m length) is off.
+  Neither is tested here.
 - Provenance: rule declared at d72e55f7, run with the same code (`b_arm_score score
   --ray-variant`). Outputs are kept with the run's outputs, not in the repo: score-ground.json
   615133a1..., score-dome.json ae279333..., score-slice.json 3b27c547..., score-field-cut.json
-  60fa59b9.... Inputs: EXP-RAY-02's windows (subset 34f5af85...), seed-0 rows and pose
+  60fa59b9...; the per-row diffs and the metres-per-pixel measure, `rowdiff.py` and rowdiff.json
+  440ecc58.... Inputs: EXP-RAY-02's windows (subset 34f5af85...), seed-0 rows and pose
   (calibration-run7.json 21964ff3...).
 
 ## EXP-RAY-03: where the players run, as a lead to the far ball (declared 2026-12-11, before any run)
