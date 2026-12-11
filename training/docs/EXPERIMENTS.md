@@ -8,6 +8,188 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-RAY-03: where the players run, as a lead to the far ball (declared 2026-12-11, before any run)
+
+Mark: "You may want to try relying more heavily on other signals on the far edge of the field,
+like player movement (generally one or more players runs toward the ball)."
+
+**What exists.**
+- The framer's player cues use positions only: the lonely cost from the nearest feet, and the
+  crowd centre for framing.
+- One development read measured motion: the `converge` cue, the mean cosine between each
+  moving player's 1 s motion and the direction to a point. It scored AUC 0.60 on far rows with
+  far-band person tiles. The AUC of about 0.7 on far rows came from the position cues
+  (nearest player 0.73, nearest five 0.71).
+- No convergence point has been built or tested.
+
+**Diagnostic (CPU).** Fairport 05.30 only, on the 197 windows and stored seed-0 rows of EXP-RAY-02.
+
+- **Person boxes:** those rows' boxes, with far-band tiles (`tiles05`), every 4th frame.
+- **Geometry:** the ray model (run-7 pose), with feet on the ray ground.
+- **Movers:** at the target frame, each player whose feet lie in the field or its 4 m apron is
+  matched to the nearest feet 5 updates earlier (about 1 s), within 5 m. A mover is a matched
+  player moving at least 1 m/s.
+- **Convergence point:** with at least 2 movers, the point that minimises the summed squared
+  distance to the movers' motion lines. It counts only when it lies in the field or apron and
+  at least half the movers are heading toward it. Otherwise the row has no point.
+- **Rows:**
+  - far-band rows: targets whose ray-expected diameter on the ground is under 14 px, or whose
+    ray misses the ground;
+  - lost rows: the 57 targets that none of the three detectors' unchanged tracks hold.
+- **Measures, per set:**
+  - coverage: rows with a point;
+  - hit: a point within 10 m of the true ball's ray ground point;
+  - false lead: a point more than 10 m away;
+  - better: the point is nearer the truth on the ground than each of the top-scoring candidate
+    and the unchanged track's ball (control and B rows);
+  - lead-only: rows with no candidate within the scorer's radius whose point is a hit.
+  - Rows whose truth has no ray ground point count in coverage but not in hit or false lead.
+
+**Rule (fixed before reading).** The lead goes on to the replay arms only if all three hold:
+1. far-band coverage ≥ 50 %;
+2. far-band false leads ≤ 50 % of covered rows;
+3. on the lost rows with a point, it is nearer the truth than the control track's ball on at
+   least half.
+
+The arms would be (a) a prior on far-band candidates and (b) a fallback target where no
+candidate exists. They run under EXP-RAY-02's pass rule, and restarts and the keeper's area
+count as part of the test. Otherwise it stops here.
+
+**Result (2026-12-11): it does not clear; stopped.**
+- Coverage is 67 of 126 far-band rows (53 %), but 57 of the 59 judged points are false leads.
+  On all 197 rows the point's median error is 23 m, with a median of 14 movers.
+- On the 28 judged lost rows, it is nearer the truth than the control track on 10, under half.
+- Where no candidate lies within the scorer's radius, it is a hit on 1 row for control and
+  none for B.
+- So a least-squares meeting point of every mover's line is not a lead. The movers include
+  players holding their shape and runners away from the ball, so "one or more players runs
+  toward the ball" is not tested by this point. A cue that picks the runners first is open.
+- Provenance: rule declared at d47084c4; run with the tracker code of 738cdd51. The diagnostic
+  script `converge.py` is kept with the run's outputs, not in the repo. Inputs: EXP-RAY-02's
+  windows, rows and pose.
+
+## EXP-RAY-02: a ray-geometry tracker state slice, replayed on EXP-HYB-07's seed-0 rows (declared 2026-12-11, before any run)
+
+**Hypothesis.** The tracker loses balls above the far edge and in the air because it reads every
+candidate as a point on the ground through the flat homography. On the ray camera model, a ball
+off the ground plane cannot be linked by ground speed, so it needs its own state.
+
+**Method.** CPU only; no retraining. Fairport 05.30, the 197 windows of EXP-HYB-07's development
+read (163 human-set ball rows and 34 eye-confirmed flight rows). Stored seed-0 rows of three
+detectors: control, resized and B. `b_arm_score` scores each detector twice on the same windows,
+once with the unchanged `track_ball` and once with the slice. Only the tracker's geometry changes.
+Candidates, fixed-response removal, routing, person feet, the emission, miss and restart costs,
+`TrackConfig()`, `ball_series` and the match radius all stay as they are.
+
+- Camera: the ray model with Fairport 05.30's run-7 `pose_ideal` and the ideal panorama. Its
+  metres are in units of the declared 60 m width; the scale is not certified.
+- A candidate is **ground** when its ray meets the ground inside the field or within a 4 m
+  apron. Otherwise it is **off-plane**.
+- Ground to ground: the unchanged Gaussian speed cost and the 40 m/s cap, on ray ground points in
+  place of the homography's.
+- Any link with an off-plane candidate takes a ballistic angular bound. Each off-plane ray is cut
+  to the dome over the field and apron, 0-30 m up. The link's distance is the least 3-D distance
+  between the two candidates' cuts (a ground candidate's cut is its ground point). The same cost
+  and cap apply to that distance.
+- Touchline-restart prior: a restart into a candidate whose ground point lies within 4 m of a
+  touchline, either side, costs half the restart cost (3.0 in place of 6.0).
+- Rows are split by the image outline (Fairport 05.30's polygon):
+  - set I: the 128 rows inside the outline (119 human, 9 flight);
+  - set A: the 78 human rows outside the outline (44) plus all 34 flight rows. The analysis
+    that proposed this test counted 76 (42 human); the 2 rows are not resolved, so set A is
+    taken as computed here.
+
+**Pass rule (fixed before scoring).** Two conditions, and both must hold for the control rows and
+for the B rows:
+
+1. The tracked human rows rise by at least 9 of 163, or set A's tracked rows rise by at least 8.
+2. At most 2 rows of set I that the unchanged tracker tracks are lost.
+
+Otherwise stop and report. A pass does not ship the slice into the framer. Track hit is a proxy:
+the clip ladder's in-frame score decides.
+
+**Result (2026-12-11): it fails; stopped, nothing ships.** The unchanged tracker reproduces the
+seed-0 scores (117 / 116 / 116).
+
+| Seed-0 rows | Human tracked (163) | Set A tracked (78) | Set I: lost / gained (128) | Rule |
+|---|---|---|---|---|
+| control | 117 -> 116 (-1) | 24 -> 28 (+4) | 10 / 9 | fails both conditions |
+| resized | 116 -> 119 (+3) | 19 -> 27 (+8) | 12 / 7 | fails condition 2 |
+| B | 116 -> 125 (+9) | 25 -> 28 (+3) | 4 / 11 | fails condition 2 |
+
+- The slice gains where it was aimed: set A rises by 3-8 rows on every detector, and B's human
+  rows by 9.
+- But it trades rows inside the outline on every detector: 4-12 lost against 7-11 gained.
+- Which part costs the inside rows was not separated, because the rule says stop: the ray
+  ground metres, the dome links, or the cheaper touchline restarts.
+- A likely cause, found in review and not tested: the dome link bound barely constrains. The
+  05.30 camera stands at y = -5.6 m, outside the dome wall at y = -4 m. So every off-plane cut
+  starts within a few metres of the camera, and two balls 8 m up over opposite far corners,
+  about 110 m apart, link at 2.9 m (one step allows 9 m).
+- Two details the declaration's wording does not spell out:
+  - the lonely cost uses person feet on the ray ground, and the horizontal distance from feet
+    to the cut;
+  - `near_touchline` tests y against the touchlines at any x, so an off-plane candidate behind
+    a goal line within 4 m of a touchline also gets the halved restart.
+- Code: `training/world_model/ray_track.py`; `b_arm_score score --ray-calibration`. The pose
+  comes from run 7 (calibration-run7.json sha256 21964ff3...).
+- Rows: the seed-0 rows of EXP-HYB-07 (scoring code 0a0b2205, rows 5b40a50c; models B 0207b0c1,
+  control 7241d592, resized 491501b9, person c97bed9c).
+- Code: 738cdd51 (rule declared at 68369dc2).
+
+## EXP-RAY-01: place, phase and the far/near split re-tagged on the ray model (declared 2026-12-11, before any run)
+
+**Question.** Do the flat-homography tags behind L2, L3 and D2 (BALL_GEOMETRY_PHYSICS) and
+EXP-HYB-07's far/near split put rows in the same cells as the ray camera model?
+
+**Method.**
+- Rows: the 298 step-1 error-attribution rows of Fairport 05.28 and 05.30 (±20 s windows; the
+  source of L1-L3) and their proxy phase tags.
+- Ray model: each game's run-7 `pose_ideal` with the ideal panorama, in metres of the declared
+  60 m width (scale not certified).
+- Each row gets four cells, once flat and once on the ray:
+  - **place:** inside the field; within 4 m outside a line; 4-10 m outside; more than 10 m outside
+    or the ray misses the ground;
+  - **band:** near, middle or far third of the width, or outside;
+  - **far/near:** expected ball diameter under or at least 14 px (ray: a ball resting on the
+    ground at the ray's ground point);
+  - **phase:** the proxy phase rules unchanged (flying, keeper, out of play, possession,
+    rolling), fed ray ground points, ray expected sizes and ray ground feet.
+- A row changes cell when any of its four cells differ. Each dimension's share is reported too.
+
+**Rule (fixed before scoring).** If at least 20 % of the 298 rows change cell (60 or more), the
+same change replaces L2, L3, D2 and EXP-HYB-07's far/near split with their ray versions.
+Otherwise the flat figures stay, with the measured shares noted beside them.
+
+**Result (2026-12-11): 243 of 298 rows (81.5 %) change cell, so the ray versions replace L2, L3
+and D2 (BALL_GEOMETRY_PHYSICS) and EXP-HYB-07's far/near split.**
+
+| Dimension | Rows changing cell | Largest moves |
+|---|---|---|
+| place | 131 (44 %) | within 4 m out -> inside 40; inside -> more than 10 m out or no ground 21; 4-10 m out -> inside 20 |
+| band | 127 (43 %) | outside -> near third 33; far third -> outside 25; outside -> far third 18 |
+| far/near | 107 (36 %) | far -> near 76; near -> far 21; far -> no ground point 10 |
+| phase | 153 (51 %) | out of play -> flying 46; rolling -> flying 27; out of play -> rolling 21 |
+
+- On the ray, misses are 58 % in the far third and 5 % in the near third. Outside the field or
+  without a ground point, they are 69 %.
+- EXP-HYB-07's far/near split on the ray holds 91 far and 69 near human rows, against 127 and
+  36 flat. Tracked far / near: B 56 / 60, control 60 / 57, resized 55 / 61.
+- Caveats:
+  - The poses are run 7's, in metres of a declared 60 m width, and 05.30's length (119 m) is
+    not certified. Places along the length near the goal lines are the least sure.
+  - The phase rules are proxies, unchanged and not checked by eye.
+- D2's ray version (BALL_GEOMETRY_PHYSICS): the 1,320 measured labels among all 3,001 records
+  (train and validation) of EXP-HYB-07's measure (code 48e7d235, the same file as D2's 2,213
+  arm labels, which leave out 05.28 and 05.30), kept to the three games with a run-7 Reolink pose (05.28, 05.30, WNY 05.30;
+  140 labels). Each label's source position (tile origin plus box centre) is placed by the ray
+  model, and its measured diameter is compared to the synthesized one and to the ray-expected
+  one for a ball on the ground. The Dahua games' poses were not used.
+- Provenance: rule declared at 68369dc2, run with the code of 738cdd51; `raytag.py` with
+  phase.py's rules (diagnostic scripts kept with the run's outputs, not in the repo); inputs the ±20 s step-1
+  attribution rows and their flat tags (rows-tagged.json 53be258c...) and calibration-run7.json
+  (21964ff3...).
+
 ## EXP-HYB-07: detector B retrained on ball boxes measured from the image (declared 2026-12-10)
 
 **Question.** B's training boxes are synthesized around ball centres (human-set centres, and
@@ -170,13 +352,14 @@ arms use):
 rule needs at least 9 more.
 - Paired by row, `resized` keeps the ball on 9 rows that `control` loses and loses it on 10 that
   `control` keeps.
-- Far and the flights do not change materially: far is 85 against 86 and the flights 9 against
+- Far (on the flat split) and the flights do not change materially: far is 85 against 86 and the flights 9 against
   10, each one row lower for `resized`. On the flights that is 0 rows gained and 1 lost.
 
 | Scored rows, seed 0 | B (reference) | `control` | `resized` |
 |---|---|---|---|
 | Track hit, all (163) | 116 | 117 | 116 |
-| Track hit, far / near (127 / 36) | 83 / 33 | 86 / 31 | 85 / 31 |
+| Track hit, far / near on the ray model (91 / 69; 3 rows have no ground point) | 56 / 60 | 60 / 57 | 55 / 61 |
+| Track hit, far / near on the flat homography (127 / 36; superseded, EXP-RAY-01) | 83 / 33 | 86 / 31 | 85 / 31 |
 | Track hit, flights (34 extra rows) | 10 | 10 | 9 |
 | B-has-it, all | 150 | 141 | 140 |
 | Best row is the ball, all | 114 | 105 | 114 |

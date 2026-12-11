@@ -1,6 +1,19 @@
 # Current Status
 
-*Last updated: 2026-12-11 — EXP-HYB-07 seed 0: B retrained on measured ball boxes shows no difference from B's synthesized boxes in track hit (116 vs 117 of 163).*
+*Last updated: 2026-12-11 — ray-model cells replace the flat ones (82% of attribution rows moved); the first ray tracker slice and the player meeting point both failed their declared rules.*
+
+## 2026-12-11 — Ray-model cells; the first ray tracker slice and a player-movement lead fail
+
+See EXPERIMENTS EXP-RAY-01, -02 and -03 and DECISIONS 2026-12-11.
+
+- **EXP-RAY-01:** re-tagging 05.28/05.30 on the ray model moves 82% of rows to another cell. L2,
+  L3, D2 and EXP-HYB-07's far/near split now give the ray versions.
+- **EXP-RAY-02:** ground or off-plane states, a dome link bound and touchline restarts gain 3-8
+  rows above the far edge and in the air. They lose 4-12 rows inside the outline, so the slice
+  fails.
+- **EXP-RAY-03:** players' meeting point is more than 10 m off on 57 of 59 far-band rows.
+- **Next:** a tracker state model that keeps inside rows (find which part of the slice costs
+  them). A far-ball test with no 8 px floor, after seed 1.
 
 ## 2026-12-11 — EXP-HYB-07 seed 0: no difference shown
 
@@ -31,7 +44,7 @@ Branch `exp/b-measured-ball-boxes`. See EXPERIMENTS EXP-HYB-07 and DECISIONS 202
 
 ## 2026-12-10 — Field size per game; a camera-height prior; the flights' scale is not B's position
 
-See DECISIONS 2026-12-10 (h) and EXPERIMENTS "Scale and airborne position on Fairport 05.30".
+See DECISIONS 2026-12-10, "Field size per game", #329 and EXPERIMENTS "Scale and airborne position on Fairport 05.30".
 
 - The framer and the camera calibration use each game's recorded field size, else its age
   group's prior. 2026 games stay 95 × 60 m; younger seasons are now 9v9 with a size-4 ball.

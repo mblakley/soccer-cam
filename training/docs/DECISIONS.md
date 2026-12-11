@@ -6,6 +6,25 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-11: Place, phase and far/near cells come from the ray model; the first ray tracker slice and the player meeting point are not used
+
+- **Cells on the ray model.** EXP-RAY-01 re-tagged the 05.28 and 05.30 attribution rows on the ray
+  model. 82 % of them changed place, band, far/near or phase cell, past the 20 % rule declared
+  beforehand. So BALL_GEOMETRY_PHYSICS L2, L3 and D2, and EXP-HYB-07's far/near split, now give
+  the ray versions, with the flat ones kept only for comparison. "Above the outline's far edge"
+  is an image cell. It is no longer read as "off the field".
+- **Ray geometry enters the tracker only with an off-plane state, and the first slice is not
+  enough.** EXP-RAY-02 tried ground and off-plane candidates, dome links and cheaper touchline
+  restarts on the stored seed-0 rows. It gained above the far edge and in the air, but lost 4-12
+  tracked rows inside the outline on every detector. Nothing ships into the framer. Its
+  off-plane link bound was too loose (the camera stands outside the dome), so the next slice
+  starts there.
+- **Player movement.** Mark: "You may want to try relying more heavily on other signals on the far
+  edge of the field, like player movement (generally one or more players runs toward the ball)."
+  The existing player cues use positions only. The first motion cue, the meeting point of all
+  movers' lines (EXP-RAY-03), was no lead: 57 of 59 far-band points more than 10 m off. It stays
+  a standing suggestion (design 4.10). A cue built on the runners toward a candidate is open.
+
 ## 2026-12-10 (h): Field size per game, from a recorded size or the age group's prior; a camera-height prior in every pose fit
 
 Mark: "The field is NOT a fixed size, and varies for different venues, ages, etc", "For U13 and

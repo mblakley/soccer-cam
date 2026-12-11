@@ -131,10 +131,22 @@ def cmd_frames(a) -> None:
     print(f"targets {len(targets)} frames {len(frames)} k {k}")
 
 
-def score_detector(rows_doc: dict, win: dict, subset: set[int]) -> dict:
+def score_detector(
+    rows_doc: dict, win: dict, subset: set[int], ray_calibration=None
+) -> dict:
+    """``ray_calibration``: a camera-calibration report; when given, the track comes from the
+    ray-geometry state slice (``training.world_model.ray_track``, EXP-RAY-02) with the game's
+    ``pose_ideal``, and everything else is unchanged."""
     w, h = rows_doc["width"], rows_doc["height"]
     poly = np.asarray(rows_doc["polygon_px"], np.float32).reshape(-1, 2)
     geo = build_field_geometry(poly)
+    ray = None
+    if ray_calibration:
+        from training.world_model import ray_track  # noqa: PLC0415
+
+        ray = ray_track.RayGround.from_calibration(
+            ray_calibration, rows_doc["game"], w, h
+        )
     at = {int(g): i for i, g in enumerate(rows_doc["frames"])}
     missing = [f for f in win["frames"] if f not in at]
     if missing:
@@ -148,11 +160,14 @@ def score_detector(rows_doc: dict, win: dict, subset: set[int]) -> dict:
         rows = [cf.candidate_rows(rows_doc["balls"][at[f]], w, h) for f in frames]
         rows, _ = cf.remove_fixed(times, rows, h)
         rows, _ = cf.route(rows, None, geo, False)
-        feet = cf.feet_world(
-            [rows_doc["player_boxes"][at[f]] for f in frames], w, h, geo
-        )
+        boxes = [rows_doc["player_boxes"][at[f]] for f in frames]
         cfg = cf.TrackConfig()
-        choice, link = cf.track_ball(times, rows, geo, feet, cfg)
+        if ray is None:
+            feet = cf.feet_world(boxes, w, h, geo)
+            choice, link = cf.track_ball(times, rows, geo, feet, cfg)
+        else:
+            feet = cf.feet_world(boxes, w, h, ray)
+            choice, link = ray_track.track_ball_ray(times, rows, ray, feet, cfg)
         xy, _conf = cf.ball_series(times, rows, choice, link, geo, cfg)
         k0 = frames.index(t["frame"])
         p = np.asarray(t["xy"], float)
@@ -233,6 +248,12 @@ def cmd_score(a) -> None:
         "subset_sha256": hashlib.sha256(Path(a.subset).read_bytes()).hexdigest()
         if a.subset
         else None,
+        "ray_calibration": {
+            "file": Path(a.ray_calibration).name,
+            "sha256": hashlib.sha256(Path(a.ray_calibration).read_bytes()).hexdigest(),
+        }
+        if a.ray_calibration
+        else None,
         "detectors": {},
     }
     shared = None
@@ -254,7 +275,7 @@ def cmd_score(a) -> None:
         elif same != shared:
             differ = sorted(k for k in same if same[k] != shared[k])
             raise SystemExit(f"{name}: {differ} differ from the first detector's")
-        res = score_detector(doc, win, subset)
+        res = score_detector(doc, win, subset, a.ray_calibration)
         res["rows_sha256"] = [hashlib.sha256(r).hexdigest() for r in raws]
         out["detectors"][name] = res
         print(name, json.dumps(res["summary"]))
@@ -285,6 +306,10 @@ def main() -> None:
         help="name=rows.json, or name=a.json+b.json for one detector's row chunks",
     )
     s.add_argument("--subset", help="json list of target frames reported apart")
+    s.add_argument(
+        "--ray-calibration",
+        help="camera-calibration report: track with the ray-geometry state slice (EXP-RAY-02)",
+    )
     s.add_argument("--out", required=True)
     a = p.parse_args()
     {"frames": cmd_frames, "score": cmd_score}[a.cmd](a)
