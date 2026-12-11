@@ -2,9 +2,12 @@ import numpy as np
 import pytest
 
 from video_grouper.inference.camera_model import (
+    CAMERA_MODELS,
     CameraModel,
     Lens,
+    LensSpec,
     Pose,
+    camera_model_for,
     field_lines,
     fit_lens_and_poses,
     fit_pose,
@@ -13,7 +16,8 @@ from video_grouper.inference.camera_model import (
 
 SIZE = (3840, 1080)
 LENS = Lens(
-    hfov_deg=176.0,
+    hfov_deg=(87.0, 89.5),
+    seam=0.505,
     centre=((0.26, 0.52), (0.74, 0.49)),
     k=((0.03, -0.01), (0.025, 0.0)),
     seam_rotvec=(0.0, 0.004, 0.002),
@@ -81,7 +85,71 @@ def test_fit_recovers_pose_and_lens_from_lines():
     pytest.importorskip("scipy")
     truth = CameraModel(LENS, POSE, *SIZE)
     lines = _line_pixels(truth)
-    pose0, _ = fit_pose(Lens(), SIZE, lines)
-    lens, (pose,) = fit_lens_and_poses([{"size": SIZE, "lines": lines, "pose": pose0}])
+    spec = LensSpec(
+        name="test",
+        video_format="test_segments",
+        size=SIZE,
+        seed=Lens(),
+        lo=(
+            80,
+            80,
+            0.45,
+            0.1,
+            0.3,
+            0.6,
+            0.3,
+            -0.2,
+            -0.1,
+            -0.2,
+            -0.1,
+            -0.02,
+            -0.02,
+            -0.02,
+        ),
+        hi=(100, 100, 0.55, 0.4, 0.7, 0.9, 0.7, 0.2, 0.1, 0.2, 0.1, 0.02, 0.02, 0.02),
+        sigma=(
+            5,
+            5,
+            0.01,
+            0.02,
+            0.02,
+            0.02,
+            0.02,
+            0.05,
+            0.05,
+            0.05,
+            0.05,
+            0.01,
+            0.01,
+            0.01,
+        ),
+    )
+    pose0, _ = fit_pose(spec.seed, SIZE, lines)
+    lens, (pose,) = fit_lens_and_poses(
+        [{"size": SIZE, "lines": lines, "pose": pose0}], spec
+    )
     res = np.concatenate(list(line_residuals(lens, pose, SIZE, lines).values()))
     assert np.max(np.abs(res)) < 1.0
+
+
+def test_each_camera_model_has_its_own_lens_spec():
+    reolink = camera_model_for("reolink_segments", 7680, 2160)
+    dahua = camera_model_for("dahua_segments", 4096, 1800)
+    assert reolink.name == "reolink_duo_7680" and dahua.name == "dahua_4096"
+    assert reolink is not dahua and reolink.lo != dahua.lo and reolink.hi != dahua.hi
+    with pytest.raises(ValueError):
+        camera_model_for("dahua_segments", 7680, 2160)  # format and size must agree
+    with pytest.raises(ValueError):
+        camera_model_for("unknown_segments", 7680, 2160)
+    for spec in CAMERA_MODELS.values():
+        v = spec.seed.to_vector()
+        assert len(spec.lo) == len(spec.hi) == len(spec.sigma) == len(v)
+        assert np.all(np.asarray(spec.lo) < v) and np.all(v < np.asarray(spec.hi))
+
+
+def test_shared_lens_fit_refuses_another_models_games():
+    pytest.importorskip("scipy")
+    dahua = CAMERA_MODELS["dahua_4096"]
+    game = {"size": (7680, 2160), "lines": {}, "pose": POSE}
+    with pytest.raises(ValueError):
+        fit_lens_and_poses([game], dahua)

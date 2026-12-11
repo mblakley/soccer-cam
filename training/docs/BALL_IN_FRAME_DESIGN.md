@@ -457,10 +457,15 @@ panoramic camera. The parts are standard and the combination is this project's o
     (declared) of the human outline's edges. It asks Mark for nothing. A customer's run gets
     its pose the same way, with no person. Until the extractor is measured, a customer runs on
     the shared distortion with the outline-only pose.
-  - **Shared where the optics are shared.** Distortion parameters are fitted per camera model
-    across games and the pose per game. One set per model holds if, on every game, the shared
-    set's held-out line residual is within 2 px (declared) of that game's own fit; if it does
-    not, the lens differs per unit and is fitted per unit.
+  - **Shared where the optics are shared, never across camera models.** Mark: "The dahua
+    camera lens geometry is different than reolink's". Each camera model has its own lens
+    model: field of view per lens half, distortion form, lens centres, seam position and stitch,
+    with its own starting values and physical limits. Nothing (parameters, priors or starting
+    values) passes from one model to the other. The model is chosen from the registry's
+    `video_format` and the source resolution, which must agree. Distortion parameters are
+    fitted per camera model across that model's games and the pose per game. One set per model
+    holds if, on every game, the shared set's held-out line residual is within 2 px (declared)
+    of that game's own fit; if it does not, the lens differs per unit and is fitted per unit.
   - **Measured from our own video only.** No lens or stitch parameter comes from any other
     source.
 
@@ -663,6 +668,10 @@ section 4.3's region tag.
 - **Attribution reads by zone and phase.** Every error attribution breaks its failures down
   by zone × phase, so that far-touchline throw-ins, keeper punts and open midfield play are
   seen to fail differently, or the same.
+- **Camera models kept apart.** Zone priors live in ground metres and so describe the game,
+  but every layer measured in the image (detection and miss heatmaps, size bands, image-space
+  attribution maps) is kept per camera model (Reolink, Dahua) and never pooled, because the
+  two lenses put the same ground point at different pixels and sizes (section 4.2).
 
 **Step 4. Smooth.** A smoother per mode over the chosen path gives position, velocity,
 uncertainty and state at every source frame.

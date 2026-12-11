@@ -6,10 +6,12 @@ distortion about its own centre, and the two halves meet at a seam with a small 
 How that distortion lands on the field depends on where the camera stands, so the model splits
 in two:
 
-- :class:`Lens` (one per camera model, shared across games): the field of view, the seam
-  column, per half a distortion centre and two radial terms, and the right half's rotation
-  relative to the left. Pixels are corrected to the ideal equirectangular panorama, then
-  turned into rays.
+- :class:`Lens` (one per camera model, shared across that model's games only): per half the
+  field of view, a distortion centre and two radial terms; the seam column; and the right
+  half's rotation relative to the left. Pixels are corrected to the ideal equirectangular
+  panorama, then turned into rays. Each camera model has its own :class:`LensSpec` (start,
+  physical limits, prior) in :data:`CAMERA_MODELS`, picked by :func:`camera_model_for` from the
+  registry's ``video_format`` and the frame size; the models share nothing.
 - :class:`Pose` (one per game): the camera's rotation and position in field coordinates,
   and the field length.
 
@@ -49,12 +51,14 @@ _BASE = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]])
 class Lens:
     """Distortion of one camera model, as fractions of the frame so it holds at any size.
 
+    ``hfov_deg``: per half, the horizontal field of view that half's pixels span in the ideal
+    panorama (degrees). ``seam``: the stitch column as a fraction of the width.
     ``centre``: per half, the distortion centre ``(u, v)`` as fractions of width and height.
     ``k``: per half, radial terms ``(k1, k2)`` on the radius normalised by half the frame width.
     ``seam_rotvec``: rotation of the right half's rays relative to the left half (radians).
     """
 
-    hfov_deg: float = 180.0
+    hfov_deg: tuple = (90.0, 90.0)
     seam: float = 0.5
     centre: tuple = ((0.25, 0.5), (0.75, 0.5))
     k: tuple = ((0.0, 0.0), (0.0, 0.0))
@@ -62,19 +66,40 @@ class Lens:
 
     def to_vector(self) -> np.ndarray:
         return np.r_[
-            self.hfov_deg, np.ravel(self.centre), np.ravel(self.k), self.seam_rotvec
+            self.hfov_deg,
+            self.seam,
+            np.ravel(self.centre),
+            np.ravel(self.k),
+            self.seam_rotvec,
         ]
 
     @classmethod
-    def from_vector(cls, v, seam: float = 0.5) -> "Lens":
+    def from_vector(cls, v) -> "Lens":
         v = np.asarray(v, dtype=np.float64)
         return cls(
-            hfov_deg=float(v[0]),
-            seam=seam,
-            centre=((v[1], v[2]), (v[3], v[4])),
-            k=((v[5], v[6]), (v[7], v[8])),
-            seam_rotvec=(v[9], v[10], v[11]),
+            hfov_deg=(float(v[0]), float(v[1])),
+            seam=float(v[2]),
+            centre=((v[3], v[4]), (v[5], v[6])),
+            k=((v[7], v[8]), (v[9], v[10])),
+            seam_rotvec=(v[11], v[12], v[13]),
         )
+
+
+N_LENS = 14
+
+
+@dataclass(frozen=True)
+class LensSpec:
+    """One camera model's lens: its start, physical limits and prior width per lens term
+    (order of :meth:`Lens.to_vector`). Each model has its own; nothing is shared between models."""
+
+    name: str
+    video_format: str  # the registry's ``video_format`` for this camera
+    size: tuple  # source frame (width, height)
+    seed: Lens
+    lo: tuple
+    hi: tuple
+    sigma: tuple
 
 
 @dataclass(frozen=True)
@@ -118,9 +143,16 @@ class CameraModel:
     width: int
     height: int
 
+    def _ppr(self, half) -> np.ndarray:
+        """Pixels per radian of each half's ideal panorama."""
+        half = np.asarray(half, dtype=int)
+        span = np.where(half == 1, 1.0 - self.lens.seam, self.lens.seam) * self.width
+        return span / np.deg2rad(np.asarray(self.lens.hfov_deg, dtype=np.float64)[half])
+
     @property
     def px_per_rad(self) -> float:
-        return self.width / np.deg2rad(self.lens.hfov_deg)
+        """Mean of the two halves (for coarse conversions; per-point code uses :meth:`_ppr`)."""
+        return float(np.mean(self._ppr(np.array([0, 1]))))
 
     # ---- lens ---------------------------------------------------------------
     def _half(self, u) -> np.ndarray:
@@ -152,20 +184,19 @@ class CameraModel:
             d = dq / self._scale(d, half)[:, None]
         return c + d * norm
 
-    def _ideal_to_cam(self, q) -> np.ndarray:
-        yaw = (q[:, 0] - self.width / 2.0) / self.px_per_rad
-        pitch = (q[:, 1] - self.height / 2.0) / self.px_per_rad
+    def _ideal_to_cam(self, q, half) -> np.ndarray:
+        ppr = self._ppr(half)
+        yaw = (q[:, 0] - self.lens.seam * self.width) / ppr
+        pitch = (q[:, 1] - self.height / 2.0) / ppr
         cp = np.cos(pitch)
         return np.column_stack([cp * np.sin(yaw), np.sin(pitch), cp * np.cos(yaw)])
 
-    def _cam_to_ideal(self, r) -> np.ndarray:
+    def _cam_to_ideal(self, r, half) -> np.ndarray:
+        ppr = self._ppr(half)
         yaw = np.arctan2(r[:, 0], r[:, 2])
         pitch = np.arctan2(r[:, 1], np.hypot(r[:, 0], r[:, 2]))
         return np.column_stack(
-            [
-                yaw * self.px_per_rad + self.width / 2.0,
-                pitch * self.px_per_rad + self.height / 2.0,
-            ]
+            [yaw * ppr + self.lens.seam * self.width, pitch * ppr + self.height / 2.0]
         )
 
     def _seam(self) -> np.ndarray:
@@ -175,8 +206,9 @@ class CameraModel:
     def rays(self, pts) -> np.ndarray:
         """Source pixels -> unit rays in field coordinates."""
         p = np.asarray(pts, dtype=np.float64).reshape(-1, 2)
-        r = self._ideal_to_cam(self.undistort(p))
-        right = self._half(p[:, 0]) == 1
+        half = self._half(p[:, 0])
+        r = self._ideal_to_cam(self.undistort(p), half)
+        right = half == 1
         if right.any():
             r[right] = r[right] @ self._seam().T
         return r @ self.pose.rotation.T
@@ -188,10 +220,9 @@ class CameraModel:
         if w.shape[1] == 2:
             w = np.c_[w, np.zeros(len(w))]
         cam = (w - np.asarray(self.pose.centre)) @ self.pose.rotation
-        left = self.distort(self._cam_to_ideal(cam), np.zeros(len(cam), int))
-        right = self.distort(
-            self._cam_to_ideal(cam @ self._seam()), np.ones(len(cam), int)
-        )
+        zeros, ones = np.zeros(len(cam), int), np.ones(len(cam), int)
+        left = self.distort(self._cam_to_ideal(cam, zeros), zeros)
+        right = self.distort(self._cam_to_ideal(cam @ self._seam(), ones), ones)
         use_right = right[:, 0] >= self.lens.seam * self.width
         use_left = left[:, 0] < self.lens.seam * self.width
         # where both or neither claim the point (inside the seam's overlap) take the nearer
@@ -216,14 +247,19 @@ class CameraModel:
         c = np.asarray(self.pose.centre)
         n = np.cross(np.r_[a, 0.0] - c, np.r_[b, 0.0] - c)
         n = n / np.linalg.norm(n)
-        return np.arcsin(np.clip(self.rays(pts) @ n, -1, 1)) * self.px_per_rad
+        p = np.asarray(pts, dtype=np.float64).reshape(-1, 2)
+        return np.arcsin(np.clip(self.rays(p) @ n, -1, 1)) * self._ppr(
+            self._half(p[:, 0])
+        )
 
     # ---- ball size --------------------------------------------------------------
     def _size_factor(self, pts) -> np.ndarray:
         """Pixels per radian of a small round object: vertical 1, horizontal 1/cos(pitch); mean."""
-        q = self.undistort(pts)
-        pitch = (q[:, 1] - self.height / 2.0) / self.px_per_rad
-        return self.px_per_rad * (1.0 + 1.0 / np.cos(pitch)) / 2.0
+        p = np.asarray(pts, dtype=np.float64).reshape(-1, 2)
+        q = self.undistort(p)
+        ppr = self._ppr(self._half(p[:, 0]))
+        pitch = (q[:, 1] - self.height / 2.0) / ppr
+        return ppr * (1.0 + 1.0 / np.cos(pitch)) / 2.0
 
     def expected_diameter_px(self, world, diameter_m=BALL_DIAMETER_M) -> np.ndarray:
         """Apparent diameter of a ball centred at field points ``(M, 3)`` (or on the ground)."""
@@ -253,9 +289,160 @@ class CameraModel:
 # so that pixels known to lie on a painted line fall on that line's image: the residual of a pixel
 # is its angular distance from the plane through the camera centre and the world line, in pixels.
 
-_LENS_PRIOR_SIGMA = np.r_[
-    5.0, [0.02] * 4, [0.05] * 4, [0.01] * 3
-]  # hfov deg, centres (frac), k, seam rotvec (rad)
+# Each camera model has its own lens spec: the two cameras' lens geometry differs (Mark,
+# 2026-12-10: "The dahua camera lens geometry is different than reolink's"), so no start, limit
+# or prior is shared between them. Starts are the neutral stitched panorama of that model's own
+# frame (each half spans 90 degrees over its half of the width, no distortion, seam mid-frame);
+# everything else is measured by the line fit on that model's own games. Limits are physical:
+# a distortion centre lies inside its own half near mid height, the radial terms keep the
+# pixel <-> ideal mapping monotonic, the stitch misalignment is a few degrees at most. Nothing
+# here comes from firmware or vendor material.
+#           hfov L, R      seam  cu_L  cv_L  cu_R  cv_R  k1_L  k2_L  k1_R  k2_R  seam rotvec
+CAMERA_MODELS = {
+    "reolink_duo_7680": LensSpec(
+        name="reolink_duo_7680",
+        video_format="reolink_segments",
+        size=(7680, 2160),
+        seed=Lens(),
+        lo=(
+            75.0,
+            75.0,
+            0.45,
+            0.05,
+            0.3,
+            0.55,
+            0.3,
+            -0.5,
+            -0.3,
+            -0.5,
+            -0.3,
+            -0.05,
+            -0.05,
+            -0.05,
+        ),
+        hi=(
+            105.0,
+            105.0,
+            0.55,
+            0.45,
+            0.7,
+            0.95,
+            0.7,
+            0.5,
+            0.3,
+            0.5,
+            0.3,
+            0.05,
+            0.05,
+            0.05,
+        ),
+        sigma=(
+            5.0,
+            5.0,
+            0.01,
+            0.02,
+            0.02,
+            0.02,
+            0.02,
+            0.05,
+            0.05,
+            0.05,
+            0.05,
+            0.01,
+            0.01,
+            0.01,
+        ),
+    ),
+    # A taller frame (4096 x 1800): at 90 degrees a half spans ~79 degrees vertically, so the
+    # field of view is left freer than the Reolink's until its own games pin it.
+    "dahua_4096": LensSpec(
+        name="dahua_4096",
+        video_format="dahua_segments",
+        size=(4096, 1800),
+        seed=Lens(),
+        lo=(
+            65.0,
+            65.0,
+            0.42,
+            0.05,
+            0.25,
+            0.55,
+            0.25,
+            -0.6,
+            -0.4,
+            -0.6,
+            -0.4,
+            -0.08,
+            -0.08,
+            -0.08,
+        ),
+        hi=(
+            125.0,
+            125.0,
+            0.58,
+            0.45,
+            0.75,
+            0.95,
+            0.75,
+            0.6,
+            0.4,
+            0.6,
+            0.4,
+            0.08,
+            0.08,
+            0.08,
+        ),
+        sigma=(
+            8.0,
+            8.0,
+            0.02,
+            0.03,
+            0.03,
+            0.03,
+            0.03,
+            0.08,
+            0.08,
+            0.08,
+            0.08,
+            0.02,
+            0.02,
+            0.02,
+        ),
+    ),
+}
+
+
+def camera_model_for(video_format, width, height) -> LensSpec:
+    """The lens spec of a source: the registry's ``video_format`` and the decoded frame size
+    must name the same camera model."""
+    for spec in CAMERA_MODELS.values():
+        if spec.video_format == video_format:
+            if tuple(spec.size) != (int(width), int(height)):
+                raise ValueError(
+                    f"{video_format} source is {width}x{height}, expected {spec.size}"
+                )
+            return spec
+    raise ValueError(f"No lens spec for video_format {video_format!r}")
+
+
+# A camera stands on or behind the near touchline, above the ground, within the field's length
+# (plus run-off); the field is longer than wide but no more than 2.3 times. Line residuals are
+# angles, so the world's scale is fixed by the declared width (default 60 m).
+_LENGTH_PER_WIDTH = (1.2, 2.3)
+
+
+def _pose_bounds(width_m, fit_length=True):
+    lo = np.r_[[-np.pi] * 3, -0.5 * width_m, -1.0 * width_m, 0.5]
+    hi = np.r_[[np.pi] * 3, 3.0 * width_m, 0.2 * width_m, 0.5 * width_m]
+    if fit_length:
+        lo = np.r_[lo, _LENGTH_PER_WIDTH[0] * width_m]
+        hi = np.r_[hi, _LENGTH_PER_WIDTH[1] * width_m]
+    return lo, hi
+
+
+def _clip_into(x, lo, hi):
+    eps = 1e-9 * np.maximum(1.0, np.abs(hi - lo))
+    return np.clip(x, lo + eps, hi - eps)
 
 
 def _residuals(lens, pose, size, lines_px):
@@ -290,7 +477,9 @@ def fit_pose(
             v = x if fit_length else np.r_[x, length_m]
             return _residuals(lens, Pose.from_vector(v, width_m), size, lines_px)
 
-        r = least_squares(f, x0 if fit_length else x0[:6], loss=loss, f_scale=3.0)
+        lo, hi = _pose_bounds(width_m, fit_length)
+        xs = _clip_into(x0 if fit_length else x0[:6], lo, hi)
+        r = least_squares(f, xs, bounds=(lo, hi), loss=loss, f_scale=3.0)
         if best is None or r.cost < best.cost:
             best = r
     v = best.x if fit_length else np.r_[best.x, length_m]
@@ -298,38 +487,55 @@ def fit_pose(
     return pose, _residuals(lens, pose, size, lines_px)
 
 
-def fit_lens_and_poses(games, lens0=Lens(), fit_length=True, loss="soft_l1"):
-    """Shared lens and one pose per game.
+def fit_lens_and_poses(games, spec: LensSpec, fit_length=True, loss="soft_l1"):
+    """Shared lens of ONE camera model and one pose per game.
 
-    ``games``: list of ``{"size": (w, h), "lines": {name: (N, 2) px}, "pose": Pose}`` with a
-    starting pose each (from :func:`fit_pose`). Returns ``(lens, [pose, ...])``. The lens is held
-    near its start by a weak prior so that a line set that cannot see a term leaves it alone.
+    ``games``: list of ``{"size": (w, h), "lines": {name: (N, 2) px}, "pose": Pose}``, all from
+    sources of ``spec``'s camera model, each with a starting pose (from :func:`fit_pose`).
+    Returns ``(lens, [pose, ...])``. The lens starts at ``spec.seed``, is held near it by a weak
+    prior (``spec.sigma``) so that a line set that cannot see a term leaves it alone, and stays
+    inside ``spec``'s physical limits.
     """
     from scipy.optimize import least_squares  # noqa: PLC0415
 
+    for g in games:
+        if tuple(g["size"]) != tuple(spec.size):
+            raise ValueError(
+                f"{spec.name}: a game of size {g['size']}, expected {spec.size}"
+            )
     n_pose = 7 if fit_length else 6
     width = [g["pose"].width_m for g in games]
     lengths = [g["pose"].length_m for g in games]
-    l0 = lens0.to_vector()
+    l0 = spec.seed.to_vector()
+    sigma = np.asarray(spec.sigma, dtype=np.float64)
     x0 = np.r_[l0, np.concatenate([g["pose"].to_vector()[:n_pose] for g in games])]
 
     def unpack(x):
-        lens = Lens.from_vector(x[:12], lens0.seam)
+        lens = Lens.from_vector(x[:N_LENS])
         poses = []
         for i in range(len(games)):
-            v = x[12 + i * n_pose : 12 + (i + 1) * n_pose]
+            v = x[N_LENS + i * n_pose : N_LENS + (i + 1) * n_pose]
             v = v if fit_length else np.r_[v, lengths[i]]
             poses.append(Pose.from_vector(v, width[i]))
         return lens, poses
 
     def f(x):
         lens, poses = unpack(x)
-        parts = [(x[:12] - l0) / _LENS_PRIOR_SIGMA]
+        parts = [(x[:N_LENS] - l0) / sigma]
         for g, p in zip(games, poses, strict=True):
             parts.append(_residuals(lens, p, g["size"], g["lines"]))
         return np.concatenate(parts)
 
-    r = least_squares(f, x0, loss=loss, f_scale=3.0)
+    lo_parts = [np.asarray(spec.lo, dtype=np.float64)]
+    hi_parts = [np.asarray(spec.hi, dtype=np.float64)]
+    for w in width:
+        plo, phi = _pose_bounds(w, fit_length)
+        lo_parts.append(plo)
+        hi_parts.append(phi)
+    lo, hi = np.concatenate(lo_parts), np.concatenate(hi_parts)
+    r = least_squares(
+        f, _clip_into(x0, lo, hi), bounds=(lo, hi), loss=loss, f_scale=3.0
+    )
     return unpack(r.x)
 
 
