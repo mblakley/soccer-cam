@@ -16,7 +16,7 @@ def setup_test_environment():
     # Set environment variables - simple and direct
     os.environ.update(
         {
-            "USE_MOCK_NTFY": "false",  # Use real NTFY API for sending requests
+            "USE_MOCK_NTFY": "true",  # in-process: never the public ntfy.sh
             "USE_MOCK_TEAMSNAP": "true",
             "USE_MOCK_PLAYMETRICS": "true",
             "USE_MOCK_SERVICES": "true",
@@ -24,7 +24,7 @@ def setup_test_environment():
         }
     )
     print("Test environment configured")
-    print("  - USE_MOCK_NTFY: false (using real NTFY API)")
+    print("  - USE_MOCK_NTFY: true (in-process, never ntfy.sh)")
     print("  - USE_MOCK_TEAMSNAP: true")
     print("  - USE_MOCK_PLAYMETRICS: true")
     print("  - USE_MOCK_SERVICES: true")
