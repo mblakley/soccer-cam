@@ -8,6 +8,65 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-CHOOSER-01: cross-game learned candidate chooser (declared 2026-12-12, before any run)
+
+The hand-tuned routing and raw detector-score ordering leave static sideline/crowd decoys and
+1-frame blips ahead of the true ball on a large fraction of candidate-present frames. Here we
+test whether a CPU gradient-boosted candidate scorer trained purely on local stage-2 rows and
+the field polygon (with no track-history feedback and no flat-homography ball-size rule) improves
+top-1 candidate selection across unseen games.
+
+**Dataset & hygiene (CPU).** The 8 unlocked Reolink HYB-06 games from `all-games-rows-20261210`
+(`manifest.json` + stage-2 `b-*.json` / `near-*.json`, 60/60 chunks complete, 2,351 labelled
+frames, 1,973 non-zero human `ball` frames):
+- 7 B-trained (ceiling) games: `flash__2026.03.21_vs_Cuyahoga_Valley_SA_home`,
+  `flash__2026.05.10_vs_Upper_90_FC_home`, `heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28`,
+  `heat__2026.05.30_vs_Western_NY_Flash_away`, `heat__2026.06.07_vs_BU15_-_Flaitz_away`,
+  `heat__2026.06.07_vs_Lakefront_SC_home`, `heat__2026.06.10_vs_Lakefront_SC_away`.
+- 1 completely unseen Reolink game (neither B nor near trained on it):
+  `heat__2026.05.31_vs_West_Seneca_Sc_away_14.40`.
+- **Camera separation & schema guard:** The 3 Dahua games are excluded (never mixed with Reolink).
+  Fairport `05.28`/`05.30` (`hyb07-20261210`) have `person_tiles=4` (vs `3`) and lack
+  `near-*.json` with `(x, y, score, w, h)` rows, so they are NOT mixed in. No locked game is
+  touched (enforced by a hard guard in `training/cli/candidate_chooser.py`).
+- **Human targets only:** Off-grid `cleanlink` labels are snapped to the nearest stride-4 stage-2
+  frame within `<= 2` frames (`<= 0.1 s`); the human `(x, y)` is snapped to the nearest merged
+  candidate within `r = max(40, 3 * exp_diam)` px (exact attribution radius). No reference-model
+  or selector tracks are used.
+
+**Candidates & features (`training/cli/candidate_chooser.py`).** Near-detector rows (`score >= 0.05`)
+are greedy-NMS'd at 20 px and merged with Detector B rows (`score >= 0.05`) within 25 px.
+- **Banned:** Detector B `size_norm` (flat-homography rule, DECISIONS 2026-12-10 g), hard
+  field-polygon filtering, and track-history self-feedback.
+- **Core features (31):** B score, near score, `raw_score = max(b_score, near_score)`, `has_b`,
+  `has_near`, near `w`, `h`, aspect ratio (`w/h`), frame candidate count, within-frame rank and
+  margins/ratio to best and second-best; static dwell/persistence in `[t-10s, t+10s] \ [t-0.5s, t+0.5s]`
+  and `[t-3s, t+3s] \ [t-0.5s, t+0.5s]` within 20 px; short-horizon motion continuity at
+  `t±4, t±8` (`min_dist`, `implied_vel_4`, `accel_4`, `linear_ratio_4`, `support_pm16`); soft
+  field-polygon signed distance (`cv2.pointPolygonTest`); player box/feet proximity and counts
+  within 100/250/500 px.
+- **Distance/band features (3, Arm 2 only; `depth_frac` also splits Arm 3):** `y_norm`,
+  `|x_norm - 0.5|`, and polygon-normalized `depth_frac` (0 = near sideline, 1 = far sideline).
+
+**Arms (all `HistGradientBoostingClassifier`, `max_iter=200, max_depth=5, lr=0.05, min_samples_leaf=20, l2=1.0`):**
+- `baseline`: raw top-1 `max(b_score, near_score)`.
+- `single` (Arm 1): single model on core features only (no distance/band inputs).
+- `distance-as-input` (Arm 2): single model on core + distance/band features.
+- `band-split` (Arm 3): separate near-band (`depth_frac < 0.5`) and far-band (`depth_frac >= 0.5`)
+  models on core features.
+
+**Evaluation & pass rule (fixed before running).** Leave-one-game-out (LOGO) across all 8 Reolink
+games, reporting macro-game and pooled top-1 ball-hit rate on candidate-present frames, near vs
+far breakdown, and unseen `West Seneca 05.31` separately from the 7 B-trained games.
+- **Pass rule:** Winning arm beats raw top-1 baseline by `>= +5.0 pp` macro-LOGO top-1 accuracy on
+  candidate-present frames, improves on `>= 6/8` games, and does NOT regress on unseen
+  `heat__2026.05.31_vs_West_Seneca_Sc_away_14.40`.
+- **Secondary:** Seeded learning curve at `k = 2, 4, 6, 7` training games (5 seeds per held-out
+  game where combinations allow), held-out LOGO permutation feature importances (top 10), and
+  miss-category breakdown.
+
+---
+
 ## EXP-RAY-05: the runners' cue, per far-band candidate (declared 2026-12-11, before any run)
 
 EXP-RAY-03's one meeting point of every mover's line is not a lead (57 of 59 judged points
