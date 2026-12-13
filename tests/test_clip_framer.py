@@ -283,9 +283,9 @@ def test_play_zone_cost_rejects_empty_corner_decoy_far_from_infield_players():
         np.array([[2700.0, 300.0, 0.35], [6500.0, 900.0, 0.85]], dtype=np.float64)
         for _ in range(8)
     ]
-    # 8 in-field players clustered near yaw ~ -26 deg (x ~ 2700)
+    # 12 in-field players clustered near yaw ~ -26 deg (x ~ 2700)
     pa = [
-        np.array([[-26.0 + i * 0.5, 5.0] for i in range(8)], dtype=np.float64)
+        np.array([[-26.0 + i * 0.4, 5.0] for i in range(12)], dtype=np.float64)
         for _ in range(8)
     ]
     c_no_pz, _ = track_ball(

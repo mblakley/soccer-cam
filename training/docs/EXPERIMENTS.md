@@ -17,6 +17,11 @@ Miss diagnosis of `EXP-TRACK-ANG-01` / `EXP-CHOOSER-03` showed that **39 / 40 mi
 2. On `fresh1` (`Fairport 05.28`): `hybrid-ang-pz` achieves **`ball_any >= 26/28`** (zero regression vs `hybrid-base`).
 3. S7 (`hfov_p50 <= base + 2.0°`), S8 (`max_blank <= 0.05`), and `tilt_pass = True` hold on all clips.
 
+**Result (2026-12-12, code `913d088b`, `chooser-in-tracker-20261212/playzone_results.json`): MIXED — HUGE win on tiled-person `p01`–`p03` (`hybrid-ang-pz` 92.28% pooled `ball_any`, 90.24% `m10`, 92.21% `all_any`; unseen `p02` 95.4% ball / 95.0% all, max loss 7.5 s -> 2.0 s), FAIL on `fresh1` (`24/28` vs `26/28`).**
+- `p01`–`p03` `hybrid-ang-pz`: `p01` `78/92` (`84.8%`, `1.0 rev/m`), `p02` unseen `83/87` (`95.4%`, `113/119 = 95.0%` all, `lost=3.5s`, `max=2.0s`, `3.0 rev/m`), `p03` `66/67` (`98.5%`, `0.5s` lost) -> pooled `227/246` (**92.28%** `ball_any`, **90.24%** `ball_m10`, **92.21%** `all_any`).
+- `p01`–`p03` `chooser-dist-ang-pz`: `p01` `74/92` (`80.4%`), `p02` unseen `81/87` (`93.1%`), `p03` `67/67` (`100.0%`) -> pooled `222/246` (`90.24%`).
+- `fresh1` (`Fairport 05.28`): `hybrid-ang-pz` `24/28` (`85.7%`, `30/35` all) vs `hybrid-base` `26/28` (`92.9%`). Cause: `fresh1`'s older `055` rows lack `--person-tiles` (missing far-side players), so the `>= 6` in-field player guard fired with only near-side players boxed and penalized real far-side balls. Requires tiled person rows (as used in stage-2 / `p01`–`p03`) and a stricter coverage guard (`>= 12` in-field players).
+
 ---
 
 ## EXP-CHOOSER-03: no-short-dwell chooser + `remove_fixed` + angular linking on `p01`–`p03` & `fresh1` (declared 2026-12-12, before any run)

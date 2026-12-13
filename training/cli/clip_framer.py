@@ -216,7 +216,7 @@ def track_ball(
             and len(r)
         ):
             pa = player_angles[k]
-            if len(pa) >= 6:
+            if len(pa) >= 12:
                 dist_deg = np.min(
                     np.linalg.norm(pts[k][:, None, :] - pa[None], axis=2), axis=1
                 )
