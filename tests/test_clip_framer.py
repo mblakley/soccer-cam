@@ -14,7 +14,6 @@ from training.cli.clip_framer import (  # noqa: E402
     TrackConfig,
     _l1_problem,
     ball_series,
-    coast_series,
     l1_path,
     l1_path_chunked,
     route,
@@ -349,9 +348,7 @@ def test_the_ideal_lens_gives_the_same_angles_and_track_as_the_default():
 
     times = np.arange(30) * 0.2
     rows = [
-        np.array(
-            [[2000.0 + 30 * k, 1200.0, 0.6], [6000.0 - 200 * (k % 3), 400.0, 0.5]]
-        )
+        np.array([[2000.0 + 30 * k, 1200.0, 0.6], [6000.0 - 200 * (k % 3), 400.0, 0.5]])
         for k in range(30)
     ]
     base = track_ball(
@@ -377,7 +374,9 @@ def test_a_distorting_lens_moves_edge_angles_and_a_short_lens_vector_is_refused(
     ideal_c = track_angles([[1920.0, 1080.0]], 7680, 2160)
     edge = track_angles([[100.0, 200.0]], 7680, 2160, cfg)
     ideal_e = track_angles([[100.0, 200.0]], 7680, 2160)
-    assert np.allclose(centre, ideal_c, atol=1e-6)  # the distortion centre does not move
+    assert np.allclose(
+        centre, ideal_c, atol=1e-6
+    )  # the distortion centre does not move
     assert np.abs(edge - ideal_e).max() > 0.5
     with pytest.raises(ValueError):
         track_angles([[1.0, 1.0]], 7680, 2160, TrackConfig(angle_lens=(1.0, 2.0)))
@@ -397,92 +396,39 @@ def test_great_circle_distance_shrinks_yaw_steps_away_from_the_horizon():
 def test_the_ground_track_with_player_feet_still_runs_and_keeps_the_lonely_cost():
     """Default (flat) linking with feet: a lonely weak row is avoided, a near-player row kept."""
     times = np.arange(10) * 0.2
-    rows = [np.array([[1000.0 + 20 * k, 500.0, 0.4], [5000.0, 500.0, 0.45]]) for k in range(10)]
+    rows = [
+        np.array([[1000.0 + 20 * k, 500.0, 0.4], [5000.0, 500.0, 0.45]])
+        for k in range(10)
+    ]
     feet = [np.array([[10.0 + 0.2 * k, 5.0]]) for k in range(10)]
     choice, _ = track_ball(times, rows, FlatField(), feet, TrackConfig())
     assert np.all(choice == 0)
 
 
-def test_a_lost_ball_coasts_on_its_last_velocity_for_coast_s_then_stays_lost():
-    times = np.arange(20) * 0.2
-    xy = np.full((20, 2), np.nan)
-    xy[:6] = np.c_[100 + 50 * times[:6], np.full(6, 500.0)]  # 50 px/s to the right
-    conf = np.where(np.isfinite(xy[:, 0]), 1.0, 0.0)
-    cfg = TrackConfig(coast_s=1.0)
-    out, c, mask = coast_series(times, xy, conf, 4000, 1000, cfg)
-    assert mask.tolist() == [False] * 6 + [True] * 5 + [False] * 9
-    assert np.allclose(out[10], [100 + 50 * times[10], 500.0])
-    assert np.all(c[mask] == cfg.coast_conf) and np.isnan(out[11, 0])
-    # off by default: nothing changes
-    same, c0, m0 = coast_series(times, xy, conf, 4000, 1000, TrackConfig())
-    assert not m0.any() and np.array_equal(np.isnan(same), np.isnan(xy))
+def test_ball_series_angular_link_bridges_without_flat_homography():
+    """With angular_link=True, bridged gaps interpolate in panorama pixels even if flat
+    homography returns NaN (airborne ball above horizon)."""
 
+    class _NanGeo:
+        def image_to_world(self, pts):
+            return np.full((len(pts), 2), np.nan)
 
-def test_no_coast_without_enough_tracked_rows_before_the_loss():
-    times = np.arange(10) * 0.2
-    xy = np.full((10, 2), np.nan)
-    xy[3] = [100.0, 100.0]
-    xy[4] = [110.0, 100.0]  # two tracked rows: fewer than coast_min_rows
-    conf = np.where(np.isfinite(xy[:, 0]), 1.0, 0.0)
-    _, _, mask = coast_series(times, xy, conf, 4000, 1000, TrackConfig(coast_s=2.0))
-    assert not mask.any()
+        def world_to_image(self, pts):
+            return np.full((len(pts), 2), np.nan)
 
-
-def test_an_exempt_row_pays_no_play_zone_cost():
-    """The play zone's decoy test, with the far row exempt: it is chosen again."""
-
-    class _Geo:
-        def image_to_world(self, xy):
-            return np.zeros((len(xy), 2))
-
-    times = np.arange(8, dtype=float) * 0.2
-    rows = [np.array([[2700.0, 300.0, 0.35], [6500.0, 900.0, 0.85]]) for _ in range(8)]
-    pa = [np.array([[-26.0 + i * 0.4, 5.0] for i in range(12)]) for _ in range(8)]
-    cfg = TrackConfig(angular_link=True, play_zone_cost=2.5)
-    kw = dict(image_size=(7680, 2160), player_angles=pa)
-    c, _ = track_ball(times, rows, _Geo(), cfg=cfg, **kw)
-    assert np.all(c == 0)
-    exempt = [np.array([False, True]) for _ in range(8)]
-    c, _ = track_ball(times, rows, _Geo(), cfg=cfg, zone_exempt=exempt, **kw)
-    assert np.all(c == 1)
-
-
-def test_play_zone_exemptions_mark_balls_above_the_far_edge_and_near_the_goals():
-    from types import SimpleNamespace
-
-    from training.cli.clip_framer import _top_edge_y, play_zone_exemptions
-
-    # a trapezoid outline: far edge y=500 (x 1000..6000), near edge y=1800 (x 0..7000)
-    poly = np.array([[0, 1800], [7000, 1800], [6000, 500], [1000, 500]], dtype=float)
-    assert np.allclose(_top_edge_y(poly, [3000.0]), [500.0])
-    assert np.isnan(_top_edge_y(poly, [7500.0])[0])
-
-    class _Geo:  # x 0..100 m along the length, y 0..60 m across, flat
-        def image_to_world(self, xy):
-            xy = np.asarray(xy, dtype=float)
-            return np.c_[xy[:, 0] / 70.0, (1800.0 - xy[:, 1]) / 1300.0 * 60.0]
-
-    size = SimpleNamespace(length_m=100.0, width_m=60.0)
+    times = np.array([0.0, 0.2, 0.4])
     rows = [
-        np.array(
-            [
-                [3000.0, 300.0, 0.5],  # above the far edge: in the air
-                [3000.0, 1000.0, 0.5],  # mid-field
-                [700.0, 1150.0, 0.5],  # 10 m from the left goal line, central
-                [7500.0, 300.0, 0.5],  # off the outline's span: not exempt
-            ]
-        )
+        np.array([[2000.0, 100.0, 0.8]]),
+        np.zeros((0, 3)),
+        np.array([[2400.0, 140.0, 0.8]]),
     ]
-    off = play_zone_exemptions(rows, poly, _Geo(), size, TrackConfig())
-    assert off is None
-    air = play_zone_exemptions(
-        rows, poly, _Geo(), size, TrackConfig(play_exempt_above_field=True)
+    choice = np.array([0, -1, 0])
+    is_link = np.array([False, False, True])
+    xy, conf = ball_series(
+        times, rows, choice, is_link, _NanGeo(), TrackConfig(angular_link=True)
     )
-    assert air[0].tolist() == [True, False, False, False]
-    goal = play_zone_exemptions(
-        rows, poly, _Geo(), size, TrackConfig(play_exempt_goal_m=16.5)
-    )
-    assert goal[0].tolist() == [False, False, True, False]
+    assert np.allclose(xy[1], [2200.0, 120.0])
+    assert 0.3 <= conf[1] < 1.0
 
 
 def test_camera_model_ball_size_shrinks_with_distance_and_is_nan_above_the_horizon():
@@ -504,31 +450,3 @@ def test_camera_model_zoom_needs_a_camera_model_and_a_known_source():
         plan_clip(obs, None, 0, 1, path_cfg=PathConfig(zoom_size_source="camera_model"))
     with pytest.raises(ValueError, match="unknown zoom_size_source"):
         plan_clip(obs, None, 0, 1, path_cfg=PathConfig(zoom_size_source="ray"))
-
-
-def test_goal_area_exemption_reads_the_camera_model_when_given():
-    """A far-corner decoy that the flat geometry pulls into the goal band stays out of it
-    under the camera model."""
-    from types import SimpleNamespace
-
-    from training.cli.clip_framer import play_zone_exemptions
-    from video_grouper.inference.camera_model import CameraModel, Lens, Pose
-    from video_grouper.inference.world_geometry import build_field_geometry
-
-    cam = CameraModel(
-        Lens(), Pose(centre=(50.0, -5.0, 4.5), length_m=100.0, width_m=60.0), 7680, 2160
-    )
-    poly = np.r_[
-        cam.project(np.c_[np.linspace(0, 100, 5), np.zeros(5)]),
-        cam.project(np.c_[np.linspace(100, 0, 5), np.full(5, 60.0)]),
-    ]
-    geo = build_field_geometry(
-        poly.astype(np.float32), field_length_m=100.0, field_width_m=60.0
-    )
-    size = SimpleNamespace(length_m=100.0, width_m=60.0)
-    corner = cam.project(np.array([[95.0, 58.0]]))  # far right corner, not central
-    box = cam.project(np.array([[8.0, 30.0]]))  # in front of the left goal
-    rows = [np.c_[np.r_[corner, box], [0.8, 0.5]]]
-    cfg = TrackConfig(play_exempt_goal_m=16.5)
-    by_cam = play_zone_exemptions(rows, poly, geo, size, cfg, camera_model=cam)[0]
-    assert by_cam.tolist() == [False, True]

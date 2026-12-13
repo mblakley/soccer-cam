@@ -64,15 +64,6 @@ class TrackConfig:
         3.0  # confidence decay scale; links already cap gaps at max_link_s
     )
     pad_s: float = 10.0  # track context outside the clip
-    # After the track loses the ball (a gap no link bridges), carry the ball on at its last
-    # image velocity for up to coast_s (0 = off): the slope of the tracked positions over the
-    # last coast_fit_s, from at least coast_min_rows tracked frames. (EXP-COAST-01, declared
-    # on exp/coast-on-velocity.) Source px are linear in the ideal panorama's yaw and pitch,
-    # so this is also a coast on the last angular velocity.
-    coast_s: float = 0.0
-    coast_fit_s: float = 1.0
-    coast_min_rows: int = 3
-    coast_conf: float = 0.3
     angular_link: bool = False
     angular_speed_sigma_deg_s: float = 25.0
     angular_pos_sigma_deg: float = 1.5
@@ -82,23 +73,6 @@ class TrackConfig:
     play_center_deg: float = 30.0
     play_zone_kth: int = 1
     restart_deg_cost: float = 0.0
-    # Exceptions to the play zone (only where play_zone_cost applies). Long clearances, punts
-    # and goal kicks land away from the players, which is where the zone pushes back.
-    # play_exempt_above_field: a row above the field outline's far edge (a ball in the air
-    # over the field) pays no zone cost.
-    play_exempt_above_field: bool = False
-    # Minimum displacement (source px) from nearest row in an adjacent frame required for
-    # play_exempt_above_field to fire (0 = exempt all above-field rows; >0 rejects static
-    # far-sideline decoys/cars/spare balls while still exempting moving airborne balls).
-    play_exempt_above_min_move_px: float = 0.0
-    # play_exempt_goal_m > 0: a row inside the field and within this many metres of either
-    # goal line, and within play_exempt_goal_half_width_m of the field's long axis, pays no
-    # zone cost (keeper holds, punts and goal kicks start there). Membership only: read
-    # through the calibrated camera model when plan_clip has one, otherwise the flat field
-    # geometry, whose far corners can be off by metres (a far-corner decoy can then land
-    # inside the band).
-    play_exempt_goal_m: float = 0.0
-    play_exempt_goal_half_width_m: float = 20.0
     # Angles the tracker links and zones in (only with angular_link). Empty: the ideal
     # equirectangular panorama (pixel_to_yaw_pitch), which is also the adopted camera model
     # (DECISIONS 2026-12-10 (f): fitted distortion is not adopted). Fourteen numbers: a
@@ -278,10 +252,8 @@ def track_ball(
     cfg: TrackConfig = TrackConfig(),
     image_size=None,
     player_angles=None,
-    zone_exempt=None,
 ):
-    """Shortest path over rows. ``zone_exempt``: per frame, a bool per row that pays no
-    play-zone cost (see :func:`play_zone_exemptions`). Returns per frame ``(index or -1)`` and whether the step into
+    """Shortest path over rows. Returns per frame ``(index or -1)`` and whether the step into
     each chosen row was a normal link (True) or a restart (False)."""
     n = len(times)
     step = float(np.median(np.diff(times))) if n > 1 else 0.2
@@ -335,8 +307,6 @@ def track_ball(
                 med_yaw = float(np.median(pa[:, 0]))
                 far_center = np.abs(pts[k][:, 0] - med_yaw) > cfg.play_center_deg
                 out_of_play = (dist_deg > cfg.play_lonely_deg) & far_center
-                if zone_exempt is not None:
-                    out_of_play = out_of_play & ~np.asarray(zone_exempt[k], dtype=bool)
                 e = e + cfg.play_zone_cost * out_of_play
         emit.append(e)
     speed_sigma = cfg.angular_speed_sigma_deg_s if use_angular else cfg.speed_sigma_mps
@@ -466,129 +436,6 @@ def ball_series(
                         / cfg.interp_max_s,
                     )
     return xy, conf
-
-
-def coast_series(times, xy, conf, width, height, cfg: TrackConfig = TrackConfig()):
-    """Carry the ball on at its last velocity into each lost run (``ball_series`` NaN).
-
-    The velocity is the least-squares slope, in source px per second, of the tracked
-    positions (confidence 1) in the ``coast_fit_s`` before the run; fewer than
-    ``coast_min_rows`` of them, no coast. Coasted positions last at most ``coast_s`` after
-    the last tracked frame, stay inside the image, and get ``coast_conf``. Returns new
-    arrays and a mask of the coasted frames."""
-    xy, conf = xy.copy(), conf.copy()
-    n = len(times)
-    coasted = np.zeros(n, dtype=bool)
-    if cfg.coast_s <= 0:
-        return xy, conf, coasted
-    lost = ~np.all(np.isfinite(xy), axis=1)
-    k = 1
-    while k < n:
-        if not (lost[k] and not lost[k - 1]):
-            k += 1
-            continue
-        start = k
-        while k < n and lost[k]:
-            k += 1
-        t0 = times[start - 1]
-        fit = [
-            j
-            for j in range(start - 1, -1, -1)
-            if t0 - times[j] <= cfg.coast_fit_s and conf[j] >= 1.0
-        ]
-        if len(fit) < cfg.coast_min_rows:
-            continue
-        t = times[fit]
-        v = [np.polyfit(t - t0, xy[fit, d], 1)[0] for d in (0, 1)]
-        last = xy[start - 1]
-        for j in range(start, k):
-            dt = times[j] - t0
-            if dt > cfg.coast_s:
-                break
-            xy[j] = [
-                np.clip(last[0] + v[0] * dt, 0.0, width - 1.0),
-                np.clip(last[1] + v[1] * dt, 0.0, height - 1.0),
-            ]
-            conf[j] = cfg.coast_conf
-            coasted[j] = True
-    return xy, conf, coasted
-
-
-def _top_edge_y(polygon_px, x) -> np.ndarray:
-    """Per x, the smallest y where a vertical line meets the outline (NaN off its span)."""
-    poly = np.asarray(polygon_px, dtype=np.float64).reshape(-1, 2)
-    a, b = poly, np.roll(poly, -1, axis=0)
-    x = np.asarray(x, dtype=np.float64).reshape(-1)
-    out = np.full(len(x), np.nan)
-    for (x1, y1), (x2, y2) in zip(a, b, strict=True):
-        if x1 == x2:
-            continue
-        lo, hi = min(x1, x2), max(x1, x2)
-        on = (x >= lo) & (x <= hi)
-        y = y1 + (x[on] - x1) * (y2 - y1) / (x2 - x1)
-        out[on] = np.fmin(out[on], y)
-    return out
-
-
-def play_zone_exemptions(
-    rows, polygon_px, geometry, field_size, cfg, camera_model=None
-) -> list | None:
-    """Per frame, which rows pay no play-zone cost (None when no exception is on). Ground
-    points for the goal areas come from ``camera_model`` when given, else ``geometry``."""
-    to_ground = (
-        camera_model.ground if camera_model is not None else geometry.image_to_world
-    )
-    if not (cfg.play_exempt_above_field or cfg.play_exempt_goal_m > 0.0):
-        return None
-    import cv2  # noqa: PLC0415
-
-    poly = np.asarray(polygon_px, dtype=np.float32).reshape(-1, 1, 2)
-    length = float(field_size.length_m) if field_size is not None else None
-    width = float(field_size.width_m) if field_size is not None else None
-    out = []
-    n_frames = len(rows)
-    rows_arr = [np.asarray(r, dtype=np.float64).reshape(-1, 3) for r in rows]
-    for k, r in enumerate(rows_arr):
-        ex = np.zeros(len(r), dtype=bool)
-        if not len(r):
-            out.append(ex)
-            continue
-        inside = np.array(
-            [
-                cv2.pointPolygonTest(poly, (float(x), float(y)), False) >= 0
-                for x, y in r[:, :2]
-            ]
-        )
-        if cfg.play_exempt_above_field:
-            top = _top_edge_y(polygon_px, r[:, 0])
-            above = ~inside & np.isfinite(top) & (r[:, 1] < top)
-            if above.any() and cfg.play_exempt_above_min_move_px > 0.0:
-                min_mv = cfg.play_exempt_above_min_move_px
-                moving = np.ones(len(r), dtype=bool)
-                for i in np.flatnonzero(above):
-                    # If an adjacent frame has a detection within min_mv px, treat as static decoy
-                    for nb in (k - 1, k + 1):
-                        if 0 <= nb < n_frames and len(rows_arr[nb]):
-                            d_nb = np.hypot(
-                                rows_arr[nb][:, 0] - r[i, 0],
-                                rows_arr[nb][:, 1] - r[i, 1],
-                            )
-                            if float(d_nb.min()) < min_mv:
-                                moving[i] = False
-                                break
-                above = above & moving
-            ex |= above
-        if cfg.play_exempt_goal_m > 0.0 and length and width and inside.any():
-            w = np.full((len(r), 2), np.nan)
-            w[inside] = np.asarray(to_ground(r[inside, :2]), dtype=np.float64).reshape(
-                -1, 2
-            )
-            ok = np.all(np.isfinite(w), axis=1)
-            near_goal = np.minimum(w[:, 0], length - w[:, 0]) <= cfg.play_exempt_goal_m
-            central = np.abs(w[:, 1] - width / 2) <= cfg.play_exempt_goal_half_width_m
-            ex |= ok & near_goal & central
-        out.append(ex)
-    return out
 
 
 def players_center(boxes, width, height, polygon_px=None) -> np.ndarray:
@@ -1041,13 +888,6 @@ def plan_clip(
         if track_cfg.angular_link and track_cfg.play_zone_cost > 0.0
         else None
     )
-    exempt = (
-        play_zone_exemptions(
-            rows, polygon, geometry, field_size, track_cfg, camera_model
-        )
-        if p_angles is not None
-        else None
-    )
     choice, is_link = track_ball(
         times[span],
         rows,
@@ -1056,13 +896,8 @@ def plan_clip(
         track_cfg,
         image_size=(width, height),
         player_angles=p_angles,
-        zone_exempt=exempt,
     )
     ball_xy, conf = ball_series(times[span], rows, choice, is_link, geometry, track_cfg)
-    ball_xy, conf, coasted = coast_series(
-        times[span], ball_xy, conf, width, height, track_cfg
-    )
-    coasted_clip = int(coasted[in_clip].sum())
     sel = span[in_clip]
     f_upd, t_upd = frames[sel], times[sel]
     rows = [r for r, c in zip(rows, in_clip, strict=True) if c]
@@ -1258,11 +1093,9 @@ def plan_clip(
         "tracked_near_rows": int(
             sum(sources[k][choice[k]] == 1 for k in range(len(sel)) if choice[k] >= 0)
         ),
-        "bridged_frames": int(((conf > 0) & (conf < 1)).sum()) - coasted_clip,
-        "coasted_frames": coasted_clip,
+        "bridged_frames": int(((conf > 0) & (conf < 1)).sum()),
         "lost_frames": int((~have).sum()),
         "restarts": int(((choice >= 0) & ~is_link).sum()),
-        "zone_exempt_rows_span": int(sum(e.sum() for e in exempt)) if exempt else 0,
         "fps": fps,
         "seconds": time.monotonic() - started,
         "track_config": asdict(track_cfg),
