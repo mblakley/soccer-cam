@@ -450,3 +450,38 @@ def test_camera_model_zoom_needs_a_camera_model_and_a_known_source():
         plan_clip(obs, None, 0, 1, path_cfg=PathConfig(zoom_size_source="camera_model"))
     with pytest.raises(ValueError, match="unknown zoom_size_source"):
         plan_clip(obs, None, 0, 1, path_cfg=PathConfig(zoom_size_source="ray"))
+
+
+def test_remove_fixed_tight_pass_strips_occluded_static_spot_and_keeps_live_play():
+    from training.cli.clip_framer import remove_fixed
+
+    rng = np.random.default_rng(7)
+    times = np.arange(900) * 0.2  # 180 s
+    rows = []
+    for t in times:
+        # Static decoy at (3163, 322) occluded for 25 s in the middle (t=40..65, 110..135)
+        # so no single contiguous run reaches 60 s under default max_gap_s=10 s.
+        decoy_vis = not ((40.0 <= t < 65.0) or (110.0 <= t < 135.0))
+        frame_rows = []
+        if decoy_vis:
+            frame_rows.append(
+                [3163.0 + rng.normal(0, 0.5), 322.0 + rng.normal(0, 0.5), 0.7]
+            )
+        # Live ball returning to a 24 px region around (2820, 200) twice, 30 s apart
+        if (10.0 <= t < 25.0) or (55.0 <= t < 70.0):
+            frame_rows.append(
+                [2820.0 + rng.uniform(-14, 14), 200.0 + rng.uniform(-10, 10), 0.6]
+            )
+        rows.append(np.asarray(frame_rows, dtype=np.float64).reshape(-1, 3))
+
+    kept_default, rm_default = remove_fixed(times, rows, 2160)
+    assert rm_default == 0
+
+    kept_tight, rm_tight = remove_fixed(
+        times, rows, 2160, tight_radius=0.004, tight_max_gap_s=45.0
+    )
+    assert rm_tight >= 550  # occluded static decoy stripped
+    live_kept = sum(
+        1 for r in kept_tight if len(r) and np.any(np.abs(r[:, 0] - 2820.0) <= 20.0)
+    )
+    assert live_kept >= 140  # live play in the 28 px region preserved

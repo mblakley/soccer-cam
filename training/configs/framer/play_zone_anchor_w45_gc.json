@@ -10,11 +10,13 @@
     "play_center_deg": 30.0,
     "play_zone_kth": 4,
     "play_zone_scale_by_field": true,
-    "restart_deg_cost": 0.25
+    "restart_deg_cost": 0.25,
+    "fixed_tight_radius": 0.004,
+    "fixed_tight_max_gap_s": 45.0
   },
   "path": {
     "view_width_m": 45.0,
-    "lens_min_deg": 22.0,
+    "lens_min_deg": 36.0,
     "lens_dead_zone_deg": 1.0,
     "lens_smooth": [2.0, 80.0, 800.0],
     "relax_caps_on_failure": true

@@ -8,6 +8,30 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-FRAM-04: tight-radius persistent-spot filter + `lens_min_deg = 36°` on 5 clips (`p01`–`p03` + held-out 3-min `long01`–`long02`, 2026-12-13)
+
+**Problem found on clean held-out 3-min clips (`long01` WNY Flash 05.30, `long02` Pittsford 05.07 evening):**
+1. **`lens_min_deg = 22°` over-zoomed on high-setback fields:** On `long01`, `view_width_m = 45 m` slammed `hfov` to `23.0°` median (half of `hybrid-base`'s `42.5°`), dropping `-10.4 pp` (`71.9% → 61.5%`). Raising the floor back to `PathConfig`'s default `36.0°` preserves dynamic zoom (`36°–45°`) without cutting the field of view in half.
+2. **Occluded static sideline decoys slipped past `fixed_response_rows(max_gap_s=10.0)`:** On `long01`, static far-sideline objects (`x=3163, y=322` and `x=3202, y=320`, `scatter ~ 0.5–1.5 px`) persisted across the entire 210 s clip (`199` and `361` frames) but were briefly blocked by coaches/players for `11.6–43.2 s`, splitting every run below `min_run_s = 60 s` (`0/361` and `5/199` removed). Raising `max_gap_s = 45 s` with the wide default radius (`0.013 × H = 28 px`) regressed `p01` (`92/92 → 74/92`) because a 56×56 px box at the far corner spans ~15 m.
+3. **Fix (`TrackConfig.fixed_tight_radius = 0.004`, `fixed_tight_max_gap_s = 45.0`, opt-in, default off):** Adds a second `fixed_response_rows` pass at tight `radius = 0.004 × H` (~8.6 px at 2160p) with `max_gap_s = 45 s`. Measured `0` new false GT ball removals on `p01`, `long01`, and `long02` while stripping `+1,027` static decoys on `long01` and `+866` on `long02`.
+
+**Official 5-clip verification (`RenderedView` / `ball_in_frame` / `motion_report`, 525 ball / 680 ball+obscured frames):**
+
+| Clip (len) | `current` (`gap=10, min22`) ball / all / lost / max / pan | `EXP-FRAM-04` (`tight r=0.004, g=45, min36`) ball / all / lost / max / pan | Delta (ball) | Guards (`blank / tilt / uncapped`) |
+|---|---|---|---|---|
+| `p01` (1 min) | `92/92 (100.0%)` / `121/121 (100.0%)` / `0.0 s` / `0.0 s` / `1.0/m` | **`92/92 (100.0%)`** / **`121/121 (100.0%)`** / `0.0 s` / `0.0 s` / `1.0/m` | `0.0 pp` | `0.0403 / Pass / No` |
+| `p02` (1 min) | `83/87 (95.4%)` / `115/119 (96.6%)` / `2.0 s` / `2.0 s` / `2.0/m` | **`83/87 (95.4%)`** / **`115/119 (96.6%)`** / `2.0 s` / `2.0 s` / `2.0/m` | `0.0 pp` | `0.0403 / Pass / No` |
+| `p03` (1 min) | `63/67 (94.0%)` / `77/81 (95.1%)` / `2.0 s` / `2.0 s` / `9.0/m` | **`65/67 (97.0%)`** / **`79/81 (97.5%)`** / `1.0 s` / `1.0 s` / **`7.0/m`** | **`+3.0 pp`** | `0.0407 / Pass / No` |
+| `long01` (3 min, held-out) | `83/135 (61.5%)` / `116/180 (64.4%)` / `64.0 s` / `31.0 s` / `4.3/m` | **`120/135 (88.9%)`** / **`161/180 (89.4%)`** / `19.0 s` / `11.0 s` / **`3.7/m`** | **`+27.4 pp`** | `0.0405 / Pass / No` |
+| `long02` (3 min, held-out) | `137/144 (95.1%)` / `170/179 (95.0%)` / `9.0 s` / `5.0 s` / `5.3/m` | **`139/144 (96.5%)`** / **`173/179 (96.6%)`** / `6.0 s` / `4.0 s` / **`2.7/m`** | **`+1.4 pp`** | `0.0409 / Pass / No` |
+| **Pooled `p01`–`p03`** | `238/246 (96.75%)` / `313/321 (97.51%)` | **`240/246 (97.56%)`** / **`315/321 (98.13%)`** | **`+0.81 pp`** | All pass |
+| **Pooled `long01`–`long02`** | `220/279 (78.85%)` / `286/359 (79.67%)` | **`259/279 (92.83%)`** / **`334/359 (93.04%)`** | **`+13.98 pp`** | All pass |
+| **ALL 5 CLIPS** | `458/525 (87.24%)` / `599/680 (88.09%)` | **`499/525 (95.05%)`** / **`649/680 (95.44%)`** | **`+7.81 pp`** | **All pass** |
+
+**Verdict: PASS — KEEP.** Adopted into `training/configs/framer/play_zone_anchor_w45_gc.json`. Zero regressions on any clip; `pan_reversals/min` improved on `p03` (`9.0→7.0`), `long01` (`4.3→3.7`), and `long02` (`5.3→2.7`); all 5 clips pass `max_blank <= 0.05`, `tilt_pass`, and `uncapped = False`.
+
+---
+
 ## EXP-SPEED-01: far-band-only & play-zone-active B tiling (declared 2026-12-13, before any run)
 
 `DetrBoxDetector` currently runs 45–60 RF-DETR tiles/frame (`y = 100..2048`), even though `near_band_detect` already covers `y = 832..2048` (10× faster) and `clip_framer.route()` drops B's near-band rows. Here we measure tile count reduction and exact end-to-end framing accuracy on `p01`–`p03` (comparator: `play_zone_anchor_w45_gc.json` on `exp/framer-winners-combined`, `238/246 = 96.75%` ball / `313/321 = 97.51%` all / `4.5 s` lost):

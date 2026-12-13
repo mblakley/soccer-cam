@@ -84,6 +84,11 @@ class TrackConfig:
     # Distances between angles: False, plain difference of (yaw, pitch); True, the angle
     # between the two rays on the sphere (yaw differences shrink by cos(pitch)).
     great_circle: bool = False
+    # Optional second fixed-response pass with a tighter radius (fraction of height, e.g. 0.004)
+    # and longer gap tolerance so sub-pixel static objects (sideline bags/cones/spare balls)
+    # temporarily occluded by players/coaches are still stripped without catching live play.
+    fixed_tight_radius: float = 0.0
+    fixed_tight_max_gap_s: float = 45.0
 
 
 @dataclass(frozen=True)
@@ -239,8 +244,15 @@ def route(b_rows, near_rows, geometry, hybrid: bool):
     return out, src
 
 
-def remove_fixed(times, rows, height):
+def remove_fixed(
+    times, rows, height, *, tight_radius: float = 0.0, tight_max_gap_s: float = 45.0
+):
     marks = fixed_response_rows(times, rows, height)
+    if tight_radius > 0.0:
+        tight = fixed_response_rows(
+            times, rows, height, radius=tight_radius, max_gap_s=tight_max_gap_s
+        )
+        marks = [a | b for a, b in zip(marks, tight, strict=True)]
     kept = [r[~m] for r, m in zip(rows, marks, strict=True)]
     return kept, int(sum(m.sum() for m in marks))
 
@@ -859,7 +871,13 @@ def plan_clip(
     times = np.asarray(obs["times"], dtype=float)
     b_all = [candidate_rows(b, width, height) for b in obs["balls"]]
     # fixed responses are found over the whole half, then the clip is cut
-    b_all, removed = remove_fixed(times, b_all, height)
+    b_all, removed = remove_fixed(
+        times,
+        b_all,
+        height,
+        tight_radius=track_cfg.fixed_tight_radius,
+        tight_max_gap_s=track_cfg.fixed_tight_max_gap_s,
+    )
     inside = (frames >= g_start) & (frames < g_end)
     if not inside.any():
         raise ValueError("No detected frames in the clip")
@@ -890,7 +908,13 @@ def plan_clip(
                 for k in span
             ]
             # the same fixed-response rule as for B, over the span the near rows cover
-            near_rows, near_removed = remove_fixed(times[span], near_rows, height)
+            near_rows, near_removed = remove_fixed(
+                times[span],
+                near_rows,
+                height,
+                tight_radius=track_cfg.fixed_tight_radius,
+                tight_max_gap_s=track_cfg.fixed_tight_max_gap_s,
+            )
         rows, sources = route([b_all[k] for k in span], near_rows, geometry, hybrid)
     span_boxes = [obs["player_boxes"][k] for k in span]
     feet = feet_world(span_boxes, width, height, geometry)
