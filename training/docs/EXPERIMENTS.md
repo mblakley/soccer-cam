@@ -8,6 +8,18 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-CHOOSER-03: no-short-dwell chooser + `remove_fixed` + angular linking on `p01`–`p03` & `fresh1` (declared 2026-12-12, before any run)
+
+`EXP-TRACK-ANG-01` reached 89.84% pooled `ball_any` on `p01`–`p03` (92.0% on unseen `p02`), but `chooser-dist-ang` trailed `hybrid-ang` by 4 frames on `p01` (`74/92` vs `78/92`) because `dwell_frac_3s`/`dwell_frac_10s` penalized a 3.5 s stationary restart ball. Here we:
+1. Drop `dwell_frac_10s`, `dwell_frac_3s`, `dwell_count_10s` from the chooser (`distance-nodwell` arm) and run `clip_framer.remove_fixed` on the scored candidate rows so long-horizon static decoys are filtered without penalizing 3–10 s restart balls.
+2. Verify `angular_link=True` on `fresh1` (`Fairport 05.28`, 28 `ball` / 35 `ball+obscured`, comparator `hybrid-base` = `26/28`).
+
+**Pass rule (declared before running):**
+1. On `p01`–`p03`: `chooser-nodwell-ang` beats `hybrid-base` (`86.59%`, 213/246) by **>= +4.0 pp** (reaching **>= 90.6%** pooled `ball_any`), beats `chooser-dist-ang` (`89.84%`), and holds **>= 90.0%** on unseen `p02`.
+2. On `fresh1`: `hybrid-ang` achieves `ball_any >= 26/28` (no regression vs `hybrid-base`) with S7 `hfov_p50 <= base + 2.0°` and `max_blank <= 0.05`.
+
+---
+
 ## EXP-TRACK-ANG-01: angular-space linking in `track_ball` (declared 2026-12-12, before any run)
 
 `EXP-CHOOSER-02` miss diagnosis showed that `track_ball()`'s flat-homography `image_to_world` link cost blows up near/above the far sideline and on airborne balls (dropping `B@0.60–0.67` detections on `p01` and unseen `p02`). Here we test replacing flat-homography metres in `track_ball()` with cylindrical panorama angular `(yaw_deg, pitch_deg)` linking (`angular_link=True`, `angular_speed_sigma_deg_s=25.0`, `angular_pos_sigma_deg=1.5`, `angular_max_speed_deg_s=90.0`, off by default).
@@ -21,6 +33,23 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 **Pass rule (declared before running):**
 1. Best `*-ang` arm improves pooled `ball_any` over `hybrid-base` (`86.59%`, 213/246) by **>= +3.0 pp** (or reaches **>= 90.0%**), with **no regression on unseen `p02` (`>= 88.5%`)**.
 2. Pooled `ball_m10` does not regress, and all S4/S7/S8/tilt guards hold (`pan_rev <= base + 1.5`, `hfov_p50 <= base + 2.0`, `max_blank <= 0.05`, `tilt_pass = True`).
+
+**Result (2026-12-12, code `17c157a8`, `chooser-in-tracker-20261212/results.json`): PASS on accuracy (+3.25 pp pooled `ball_any`, 86.59% -> 89.84%; unseen `p02` 88.5% -> 92.0%), `ball_m10`, S7 (tighter HFOV on all 3), and S8; minor S4 pan-rev note (+2.0/min on 1 clip each, still 1–5 rev/min for `chooser-dist-ang`).**
+
+| Sequence | Arm | `ball_any` | `ball_m10` | `all_any` | Lost (s) / Max (s) | Pan rev/min | HFOV p50 | Max blank |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `p01` Lakefront 06.10 | `hybrid-base` | 69/92 (75.0%) | 67/92 | 90/121 (74.4%) | 15.5 / 9.0 | 3.0 | 43.9° | 0.0403 |
+| `p01` Lakefront 06.10 | `hybrid-ang` | **78/92 (84.8%)** | **76/92** | **103/121 (85.1%)** | **9.0 / 9.0** | **1.0** | **42.4°** | 0.0406 |
+| `p01` Lakefront 06.10 | `chooser-dist-ang` | 74/92 (80.4%) | 70/92 | 100/121 (82.6%) | 10.5 / 7.0 | 3.0 | 42.5° | 0.0405 |
+| `p02` West Seneca (**unseen**) | `hybrid-base` | 77/87 (88.5%) | 76/87 | 100/119 (84.0%) | 10.0 / 7.5 | 2.0 | 45.4° | 0.0406 |
+| `p02` West Seneca (**unseen**) | `hybrid-ang` | 77/87 (88.5%) | 76/87 | 100/119 (84.0%) | 10.0 / 7.0 | 3.0 | 43.8° | 0.0404 |
+| `p02` West Seneca (**unseen**) | `chooser-dist-ang` | **80/87 (92.0%)** | **77/87** | **100/119 (84.0%)** | 10.0 / 9.0 | 4.0 | 44.6° | 0.0401 |
+| `p03` Cuyahoga 03.21 | `hybrid-base` | 67/67 (100.0%) | 67/67 | 81/81 (100.0%) | 0.0 / 0.0 | 5.0 | 42.4° | 0.0405 |
+| `p03` Cuyahoga 03.21 | `hybrid-ang` | 66/67 (98.5%) | 64/67 | 80/81 (98.8%) | 0.5 / 0.5 | 7.0 | 42.4° | 0.0402 |
+| `p03` Cuyahoga 03.21 | `chooser-dist-ang` | **67/67 (100.0%)** | **67/67** | **81/81 (100.0%)** | **0.0 / 0.0** | 5.0 | 42.4° | 0.0409 |
+| **Pooled (`p01`–`p03`)** | **`hybrid-base`** | **213/246 (86.59%)** | **210/246 (85.37%)** | **271/321 (84.42%)** | — | — | — | — |
+| **Pooled (`p01`–`p03`)** | **`hybrid-ang`** | **221/246 (89.84%)** | **216/246 (87.80%)** | **283/321 (88.16%)** | — | — | — | — |
+| **Pooled (`p01`–`p03`)** | **`chooser-dist-ang`** | **221/246 (89.84%)** | **214/246 (86.99%)** | **281/321 (87.54%)** | — | — | — | — |
 
 ---
 

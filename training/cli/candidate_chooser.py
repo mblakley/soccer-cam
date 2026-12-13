@@ -658,6 +658,20 @@ def fit_and_score_arm(
         preds = [clf.predict_proba(r.features[:, all_idx])[:, 1] for r in test_records]
         return preds, clf
 
+    if arm == "distance-nodwell":
+        nodwell_idx = [
+            i
+            for i, name in enumerate(ALL_FEATURES)
+            if name not in ("dwell_frac_10s", "dwell_frac_3s", "dwell_count_10s")
+        ]
+        x_tr, y_tr = _stack_records(train_records, nodwell_idx)
+        clf = _make_hgb(seed)
+        clf.fit(x_tr, y_tr)
+        preds = [
+            clf.predict_proba(r.features[:, nodwell_idx])[:, 1] for r in test_records
+        ]
+        return preds, clf
+
     if arm == "band-split":
         x_tr, y_tr = _stack_records(train_records, core_idx)
         d_tr = np.concatenate([r.cand_depth_frac for r in train_records])
@@ -733,6 +747,14 @@ def score_sequence_rows(
                 scores = model.predict_proba(feats[:, core_idx])[:, 1]
             elif arm == "distance-as-input":
                 scores = model.predict_proba(feats[:, all_idx])[:, 1]
+            elif arm == "distance-nodwell":
+                nodwell_idx = [
+                    i
+                    for i, name in enumerate(ALL_FEATURES)
+                    if name
+                    not in ("dwell_frac_10s", "dwell_frac_3s", "dwell_count_10s")
+                ]
+                scores = model.predict_proba(feats[:, nodwell_idx])[:, 1]
             elif arm == "band-split":
                 scores = np.zeros(len(cands), dtype=np.float64)
                 nm = depths < BAND_SPLIT_DEPTH
