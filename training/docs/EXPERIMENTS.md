@@ -8,6 +8,24 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-PLAYZONE-CAM-01: `exp/play-zone-plus-camera-model` arm evaluation on `p01`–`p03` (2026-12-13, code `4235b52b`)
+
+Measured Claude's 7-commit bundle on `exp/play-zone-plus-camera-model` (plus review fixes in `4235b52b`: angular `ball_series` interpolation, motion-gated `play_exempt_above_min_move_px = 15.0`, and tighter 6-yard goal area in `arms/a5_fixes_combined.json`) against the protocol and pass rules in `training/docs/PLAY_ZONE_PLUS_CAMERA_MODEL.md`. Results saved to `play-zone-plus-camera-model-20261213/results.json`.
+
+- **Lock check (Step 5a):** `play_zone_anchor_optics.json` reproduced `EXP-OPTICS-01` **exact to the frame** (`92/92`, `82/87`, `63/67`; pooled `237/246 = 96.34%`, `311/321 = 96.88%` all, `6.0 s` lost).
+- **Arms NOT runnable on `p01`–`p03` (Step 5f):** `a4_camera_zoom` and calibrated `a3_zone_exceptions` (no camera calibration report for `p01`–`p03`'s games yet).
+- **Held-out clip status (Step 5b):** `p04`–`p08` all have `0` labels, so formal pass still awaits a labelled held-out clip.
+
+| Arm | `p01` ball / all | `p02` ball / all | `p03` ball / all | Pooled ball / all | Lost (s) | Max blank | Tilt / Uncap | HFOV p50 (p01/02/03) | Pan rev/m (p01/02/03) | Rule Verdict (`p01`–`p03`) | Keep? |
+|---|---|---|---|---|---:|---:|---|---|---|---|---|
+| `locked` (`play_zone_anchor_optics`) | 92/92 / 121/121 | 82/87 / 113/119 | 63/67 / 77/81 | 237/246 (96.34%) / 311/321 (96.88%) | 6.0 | 0.0404 | Pass / No | 26.5 / 27.8 / 26.5 | 1.0 / 4.0 / 7.0 | **LOCK PASS** | Comparator |
+| `a1_great_circle` | 92/92 / 121/121 | 82/87 / **114/119** | 63/67 / 77/81 | 237/246 (96.34%) / **312/321 (97.20%)** | **5.5** | 0.0404 | Pass / No | 26.5 / 27.8 / 26.5 | 1.0 / 4.0 / 7.0 | **PASS** *(pending held-out)* | **KEEP** |
+| `a2_coast` (`coast_s=1.0`) | 92/92 / 121/121 | 82/87 / 113/119 | 63/67 / 77/81 | 237/246 (96.34%) / 311/321 (96.88%) | 6.0 | 0.0404 | Pass / No | 26.5 / 27.8 / 26.5 | 1.0 / 4.0 / 7.0 | **FAIL** (`coast=0`, 0% lost reduction) | **DROP** |
+| `a3_zone_exceptions` (flat, uncalibrated) | **78/92** / **101/121** | 82/87 / **110/119** | 63/67 / 77/81 | **223/246 (90.65%)** / **288/321 (89.72%)** | **17.5** | 0.0404 | Pass / No | 26.4 / 28.0 / 26.5 | **3.0** / 4.0 / 7.0 | **FAIL** (-14 on `p01`, 10 s max loss; let spare ball back in) | **DROP** (uncalibrated) |
+| `a5_fixes_combined` (`a1` + motion-gated above + 6 yd goal) | 92/92 / 121/121 | 82/87 / **114/119** | 63/67 / 77/81 | 237/246 (96.34%) / **312/321 (97.20%)** | **5.5** | 0.0404 | Pass / No | 26.5 / 27.8 / 26.5 | 1.0 / 4.0 / 7.0 | **NEUTRAL vs `a1`** (fixed all `a3` regressions; 0 gain over `a1`) | Keep `a1` + angular `ball_series`; hold exemptions until calibrated held-out |
+
+---
+
 ## EXP-OPTICS-01: physics-based per-game depth zoom (`view_width_m`) (declared 2026-12-12, before any run)
 
 `PathConfig`'s hardcoded 4-point zoom table `(6,10,14,22) px -> (40,44,50,56) deg` with `lens_min_deg=36` failed to zoom into far-corner play on `p01` and did not adapt per game to camera setback/field size. Here we replace the lookup table (when `view_width_m > 0`, off by default) with the optical formula `hfov = clip(diam_px / width * SRC_HFOV * (view_width_m / ball_diameter_m), lens_min_deg, lens_max_deg)`, targeting a constant physical pitch width `view_width_m = 30.0 m` around the ball (`lens_min_deg = 24.0`, `relax_caps_on_failure = True`), using each game's own field outline (`polygon_px`) and `field_size`.
