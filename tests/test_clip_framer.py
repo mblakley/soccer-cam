@@ -426,3 +426,60 @@ def test_no_coast_without_enough_tracked_rows_before_the_loss():
     conf = np.where(np.isfinite(xy[:, 0]), 1.0, 0.0)
     _, _, mask = coast_series(times, xy, conf, 4000, 1000, TrackConfig(coast_s=2.0))
     assert not mask.any()
+
+
+def test_an_exempt_row_pays_no_play_zone_cost():
+    """The play zone's decoy test, with the far row exempt: it is chosen again."""
+
+    class _Geo:
+        def image_to_world(self, xy):
+            return np.zeros((len(xy), 2))
+
+    times = np.arange(8, dtype=float) * 0.2
+    rows = [np.array([[2700.0, 300.0, 0.35], [6500.0, 900.0, 0.85]]) for _ in range(8)]
+    pa = [np.array([[-26.0 + i * 0.4, 5.0] for i in range(12)]) for _ in range(8)]
+    cfg = TrackConfig(angular_link=True, play_zone_cost=2.5)
+    kw = dict(image_size=(7680, 2160), player_angles=pa)
+    c, _ = track_ball(times, rows, _Geo(), cfg=cfg, **kw)
+    assert np.all(c == 0)
+    exempt = [np.array([False, True]) for _ in range(8)]
+    c, _ = track_ball(times, rows, _Geo(), cfg=cfg, zone_exempt=exempt, **kw)
+    assert np.all(c == 1)
+
+
+def test_play_zone_exemptions_mark_balls_above_the_far_edge_and_near_the_goals():
+    from types import SimpleNamespace
+
+    from training.cli.clip_framer import _top_edge_y, play_zone_exemptions
+
+    # a trapezoid outline: far edge y=500 (x 1000..6000), near edge y=1800 (x 0..7000)
+    poly = np.array([[0, 1800], [7000, 1800], [6000, 500], [1000, 500]], dtype=float)
+    assert np.allclose(_top_edge_y(poly, [3000.0]), [500.0])
+    assert np.isnan(_top_edge_y(poly, [7500.0])[0])
+
+    class _Geo:  # x 0..100 m along the length, y 0..60 m across, flat
+        def image_to_world(self, xy):
+            xy = np.asarray(xy, dtype=float)
+            return np.c_[xy[:, 0] / 70.0, (1800.0 - xy[:, 1]) / 1300.0 * 60.0]
+
+    size = SimpleNamespace(length_m=100.0, width_m=60.0)
+    rows = [
+        np.array(
+            [
+                [3000.0, 300.0, 0.5],  # above the far edge: in the air
+                [3000.0, 1000.0, 0.5],  # mid-field
+                [700.0, 1150.0, 0.5],  # 10 m from the left goal line, central
+                [7500.0, 300.0, 0.5],  # off the outline's span: not exempt
+            ]
+        )
+    ]
+    off = play_zone_exemptions(rows, poly, _Geo(), size, TrackConfig())
+    assert off is None
+    air = play_zone_exemptions(
+        rows, poly, _Geo(), size, TrackConfig(play_exempt_above_field=True)
+    )
+    assert air[0].tolist() == [True, False, False, False]
+    goal = play_zone_exemptions(
+        rows, poly, _Geo(), size, TrackConfig(play_exempt_goal_m=16.5)
+    )
+    assert goal[0].tolist() == [False, False, True, False]

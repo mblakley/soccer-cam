@@ -82,6 +82,17 @@ class TrackConfig:
     play_center_deg: float = 30.0
     play_zone_kth: int = 1
     restart_deg_cost: float = 0.0
+    # Exceptions to the play zone (only where play_zone_cost applies). Long clearances, punts
+    # and goal kicks land away from the players, which is where the zone pushes back.
+    # play_exempt_above_field: a row above the field outline's far edge (a ball in the air
+    # over the field) pays no zone cost.
+    play_exempt_above_field: bool = False
+    # play_exempt_goal_m > 0: a row inside the field and within this many metres of either
+    # goal line, and within play_exempt_goal_half_width_m of the field's long axis, pays no
+    # zone cost (keeper holds, punts and goal kicks start there). Membership only, read
+    # through the flat field geometry; nothing metric is tracked with it.
+    play_exempt_goal_m: float = 0.0
+    play_exempt_goal_half_width_m: float = 20.0
     # Angles the tracker links and zones in (only with angular_link). Empty: the ideal
     # equirectangular panorama (pixel_to_yaw_pitch), which is also the adopted camera model
     # (DECISIONS 2026-12-10 (f): fitted distortion is not adopted). Fourteen numbers: a
@@ -240,8 +251,10 @@ def track_ball(
     cfg: TrackConfig = TrackConfig(),
     image_size=None,
     player_angles=None,
+    zone_exempt=None,
 ):
-    """Shortest path over rows. Returns per frame ``(index or -1)`` and whether the step into
+    """Shortest path over rows. ``zone_exempt``: per frame, a bool per row that pays no
+    play-zone cost (see :func:`play_zone_exemptions`). Returns per frame ``(index or -1)`` and whether the step into
     each chosen row was a normal link (True) or a restart (False)."""
     n = len(times)
     step = float(np.median(np.diff(times))) if n > 1 else 0.2
@@ -295,6 +308,8 @@ def track_ball(
                 med_yaw = float(np.median(pa[:, 0]))
                 far_center = np.abs(pts[k][:, 0] - med_yaw) > cfg.play_center_deg
                 out_of_play = (dist_deg > cfg.play_lonely_deg) & far_center
+                if zone_exempt is not None:
+                    out_of_play = out_of_play & ~np.asarray(zone_exempt[k], dtype=bool)
                 e = e + cfg.play_zone_cost * out_of_play
         emit.append(e)
     speed_sigma = cfg.angular_speed_sigma_deg_s if use_angular else cfg.speed_sigma_mps
@@ -458,6 +473,57 @@ def coast_series(times, xy, conf, width, height, cfg: TrackConfig = TrackConfig(
             conf[j] = cfg.coast_conf
             coasted[j] = True
     return xy, conf, coasted
+
+
+def _top_edge_y(polygon_px, x) -> np.ndarray:
+    """Per x, the smallest y where a vertical line meets the outline (NaN off its span)."""
+    poly = np.asarray(polygon_px, dtype=np.float64).reshape(-1, 2)
+    a, b = poly, np.roll(poly, -1, axis=0)
+    x = np.asarray(x, dtype=np.float64).reshape(-1)
+    out = np.full(len(x), np.nan)
+    for (x1, y1), (x2, y2) in zip(a, b, strict=True):
+        if x1 == x2:
+            continue
+        lo, hi = min(x1, x2), max(x1, x2)
+        on = (x >= lo) & (x <= hi)
+        y = y1 + (x[on] - x1) * (y2 - y1) / (x2 - x1)
+        out[on] = np.fmin(out[on], y)
+    return out
+
+
+def play_zone_exemptions(rows, polygon_px, geometry, field_size, cfg) -> list | None:
+    """Per frame, which rows pay no play-zone cost (None when no exception is on)."""
+    if not (cfg.play_exempt_above_field or cfg.play_exempt_goal_m > 0.0):
+        return None
+    import cv2  # noqa: PLC0415
+
+    poly = np.asarray(polygon_px, dtype=np.float32).reshape(-1, 1, 2)
+    length = float(field_size.length_m) if field_size is not None else None
+    width = float(field_size.width_m) if field_size is not None else None
+    out = []
+    for r in rows:
+        r = np.asarray(r, dtype=np.float64).reshape(-1, 3)
+        ex = np.zeros(len(r), dtype=bool)
+        if not len(r):
+            out.append(ex)
+            continue
+        inside = np.array(
+            [cv2.pointPolygonTest(poly, (float(x), float(y)), False) >= 0 for x, y in r[:, :2]]
+        )
+        if cfg.play_exempt_above_field:
+            top = _top_edge_y(polygon_px, r[:, 0])
+            ex |= ~inside & np.isfinite(top) & (r[:, 1] < top)
+        if cfg.play_exempt_goal_m > 0.0 and length and width and inside.any():
+            w = np.full((len(r), 2), np.nan)
+            w[inside] = np.asarray(
+                geometry.image_to_world(r[inside, :2]), dtype=np.float64
+            ).reshape(-1, 2)
+            ok = np.all(np.isfinite(w), axis=1)
+            near_goal = np.minimum(w[:, 0], length - w[:, 0]) <= cfg.play_exempt_goal_m
+            central = np.abs(w[:, 1] - width / 2) <= cfg.play_exempt_goal_half_width_m
+            ex |= ok & near_goal & central
+        out.append(ex)
+    return out
 
 
 def players_center(boxes, width, height, polygon_px=None) -> np.ndarray:
@@ -903,6 +969,11 @@ def plan_clip(
         if track_cfg.angular_link and track_cfg.play_zone_cost > 0.0
         else None
     )
+    exempt = (
+        play_zone_exemptions(rows, polygon, geometry, field_size, track_cfg)
+        if p_angles is not None
+        else None
+    )
     choice, is_link = track_ball(
         times[span],
         rows,
@@ -911,6 +982,7 @@ def plan_clip(
         track_cfg,
         image_size=(width, height),
         player_angles=p_angles,
+        zone_exempt=exempt,
     )
     ball_xy, conf = ball_series(times[span], rows, choice, is_link, geometry, track_cfg)
     ball_xy, conf, coasted = coast_series(
@@ -1111,6 +1183,7 @@ def plan_clip(
         "coasted_frames": coasted_clip,
         "lost_frames": int((~have).sum()),
         "restarts": int(((choice >= 0) & ~is_link).sum()),
+        "zone_exempt_rows_span": int(sum(e.sum() for e in exempt)) if exempt else 0,
         "fps": fps,
         "seconds": time.monotonic() - started,
         "track_config": asdict(track_cfg),
