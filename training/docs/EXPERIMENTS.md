@@ -8,6 +8,29 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-CHOOSER-02: learned candidate chooser inside `clip_framer.py` on dense60s sequences (declared 2026-12-12, before any run)
+
+`EXP-CHOOSER-01` showed +9.69 pp macro-LOGO top-1 candidate selection across 8 Reolink games (+24.24 pp on unseen West Seneca 05.31). Here we test whether replacing `clip_framer.py`'s superseded `NEAR_PX = 14` hard router + raw detector scores with the trained LOGO chooser's per-candidate probabilities improves **end-to-end ball-in-frame** without degrading camera smoothness.
+
+**Evaluation set (dense consecutive 60 s human labels, 0.5 s apart, never in the scored game's training fold):**
+- `p01`: `heat__2026.06.10_vs_Lakefront_SC_away__dense60s_p01_20261211` (`[71450..72650]`)
+- `p02`: `heat__2026.05.31_vs_West_Seneca_Sc_away_14.40__dense60s_p02_20261211` (`[48153..49353]` — **unseen game**, neither B, near, nor chooser trained on it)
+- `p03`: `flash__2026.03.21_vs_Cuyahoga_Valley_SA_home__dense60s_p03_20261211` (`[22372..23572]`)
+
+Stage-2 rows (`±15 s` padding, stride 4, B `0207b0c1` + person `c97bed9c` tiles + near `2d90aef8` `[x,y,score,w,h]`) from `dense60s-rows-20261212`.
+
+**Arms (strict leave-one-game-out: each scored game is excluded from the 7-game chooser training fold):**
+1. `hybrid-base`: current `clip_framer.py` (`route` with B + near `[:, :3]`, `remove_fixed`, `track_ball`, `l1_path`, default `TrackConfig` / `PathConfig`).
+2. `chooser-dist`: `distance-as-input` probabilities fed via `override_rows` directly into `track_ball` + `l1_path`.
+3. `chooser-band`: `band-split` near/far probabilities fed via `override_rows` directly into `track_ball` + `l1_path`.
+
+**Pass rule (declared before running):**
+1. Pooled `ball_any` in-frame across `p01`–`p03` improves over `hybrid-base` by **>= +3.0 pp** (or reaches **>= 90.0%** if baseline >= 87%), with **zero regression on unseen `p02` (West Seneca 05.31)** (`ball_any` >= `hybrid-base`).
+2. Pooled `ball_m10` (margin >= 0.10) does not regress vs `hybrid-base`.
+3. Motion & blank guards hold on every sequence: S4 `pan_rev_per_min <= base + 1.5`, S7 `median_hfov <= base + 2.0 deg`, S8 `max_blank <= 0.05`, `tilt_pass = True`.
+
+---
+
 ## EXP-CHOOSER-01: cross-game learned candidate chooser (declared 2026-12-12, before any run)
 
 The hand-tuned routing and raw detector-score ordering leave static sideline/crowd decoys and

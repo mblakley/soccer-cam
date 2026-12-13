@@ -601,6 +601,7 @@ def plan_clip(
     track_cfg=TrackConfig(),
     path_cfg=PathConfig(),
     field_size=None,
+    override_rows=None,
 ):
     """Plan a camera path for global frames ``[g_start, g_end)``.
 
@@ -643,20 +644,26 @@ def plan_clip(
     in_clip = inside[span]
     near_rows = None
     near_removed = 0
-    if hybrid:
-        missing = [int(f) for f in frames[span] if str(int(f)) not in near]
-        if missing:
-            raise ValueError(
-                f"Near rows missing for {len(missing)} detected frames of the padded span "
-                f"{int(frames[span[0]])}..{int(frames[span[-1]])}, first {missing[0]}"
-            )
-        near_rows = [
-            np.asarray(near[str(int(frames[k]))], dtype=np.float64).reshape(-1, 3)
-            for k in span
+    if override_rows is not None:
+        rows = [
+            np.asarray(override_rows[k], dtype=np.float64).reshape(-1, 3) for k in span
         ]
-        # the same fixed-response rule as for B, over the span the near rows cover
-        near_rows, near_removed = remove_fixed(times[span], near_rows, height)
-    rows, sources = route([b_all[k] for k in span], near_rows, geometry, hybrid)
+        sources = [np.zeros(len(r), int) for r in rows]
+    else:
+        if hybrid:
+            missing = [int(f) for f in frames[span] if str(int(f)) not in near]
+            if missing:
+                raise ValueError(
+                    f"Near rows missing for {len(missing)} detected frames of the padded span "
+                    f"{int(frames[span[0]])}..{int(frames[span[-1]])}, first {missing[0]}"
+                )
+            near_rows = [
+                np.asarray(near[str(int(frames[k]))], dtype=np.float64).reshape(-1, 3)
+                for k in span
+            ]
+            # the same fixed-response rule as for B, over the span the near rows cover
+            near_rows, near_removed = remove_fixed(times[span], near_rows, height)
+        rows, sources = route([b_all[k] for k in span], near_rows, geometry, hybrid)
     feet = feet_world([obs["player_boxes"][k] for k in span], width, height, geometry)
     choice, is_link = track_ball(times[span], rows, geometry, feet, track_cfg)
     ball_xy, conf = ball_series(times[span], rows, choice, is_link, geometry, track_cfg)

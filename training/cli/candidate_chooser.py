@@ -684,6 +684,73 @@ def fit_and_score_arm(
     raise ValueError(f"Unknown arm: {arm}")
 
 
+def score_sequence_rows(
+    arm: str,
+    model: object,
+    b_by_frame: dict[int, list],
+    near_by_frame: dict[int, list],
+    pboxes_by_frame: dict[int, list],
+    polygon_px: np.ndarray,
+    width: int,
+    height: int,
+) -> dict[int, np.ndarray]:
+    """Score every frame of a stage-2 window and return ``{frame: (N, 3) [x, y, prob]}``."""
+    core_idx = list(range(len(CORE_FEATURES)))
+    all_idx = list(range(len(ALL_FEATURES)))
+
+    merged_by_frame: dict[int, list[dict]] = {}
+    frame_xy_map: dict[int, np.ndarray] = {}
+    for fi, b_raw in b_by_frame.items():
+        n_raw = near_by_frame.get(fi, [])
+        cands = merge_b_and_near(b_raw, n_raw, width, height)
+        merged_by_frame[fi] = cands
+        if cands:
+            frame_xy_map[fi] = np.array(
+                [[c["x"], c["y"]] for c in cands], dtype=np.float64
+            )
+        else:
+            frame_xy_map[fi] = np.zeros((0, 2), dtype=np.float64)
+
+    out: dict[int, np.ndarray] = {}
+    for fi, cands in merged_by_frame.items():
+        if not cands:
+            out[fi] = np.zeros((0, 3), dtype=np.float64)
+            continue
+        xy = frame_xy_map[fi]
+        if arm == "baseline":
+            scores = np.array([c["raw_score"] for c in cands], dtype=np.float64)
+        else:
+            feats, depths = compute_frame_features(
+                s2_frame=fi,
+                cands=cands,
+                frame_xy_map=frame_xy_map,
+                player_boxes_norm=pboxes_by_frame.get(fi, []),
+                polygon_px=polygon_px,
+                width=width,
+                height=height,
+            )
+            if arm == "single":
+                scores = model.predict_proba(feats[:, core_idx])[:, 1]
+            elif arm == "distance-as-input":
+                scores = model.predict_proba(feats[:, all_idx])[:, 1]
+            elif arm == "band-split":
+                scores = np.zeros(len(cands), dtype=np.float64)
+                nm = depths < BAND_SPLIT_DEPTH
+                fm = ~nm
+                if nm.any():
+                    scores[nm] = model["near"].predict_proba(feats[nm][:, core_idx])[
+                        :, 1
+                    ]
+                if fm.any():
+                    scores[fm] = model["far"].predict_proba(feats[fm][:, core_idx])[
+                        :, 1
+                    ]
+            else:
+                raise ValueError(f"Unknown arm: {arm}")
+        out[fi] = np.column_stack([xy[:, 0], xy[:, 1], scores])
+    return out
+
+
 def eval_predictions(records: list[FrameRecord], preds: list[np.ndarray]) -> dict:
     """Compute top-1 ball-hit metrics overall, near-band, and far-band."""
     hits = near_hits = far_hits = 0
