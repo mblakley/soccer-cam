@@ -77,7 +77,9 @@ class TrackConfig:
 
 @dataclass(frozen=True)
 class PathConfig:
-    # lens (degrees of the 180-degree panorama), by expected ball diameter in source px
+    # lens (degrees of the panorama): either hardcoded table (view_width_m == 0)
+    # or physics-based constant field width in metres at the ball's depth (view_width_m > 0).
+    view_width_m: float = 0.0
     lens_diam_px: tuple = (6.0, 10.0, 14.0, 22.0)
     lens_deg: tuple = (40.0, 44.0, 50.0, 56.0)
     lens_uncertain_deg_per_s: float = 4.0
@@ -364,11 +366,12 @@ def players_center(boxes, width, height, polygon_px=None) -> np.ndarray:
             if poly is not None:
                 import cv2  # noqa: PLC0415
 
+                margin_px = -0.037 * height
                 keep = [
                     i
                     for i in range(len(b))
                     if cv2.pointPolygonTest(poly, (float(fx[i]), float(fy[i])), True)
-                    > -80.0
+                    > margin_px
                 ]
                 if len(keep) >= 4:
                     fx, fy = fx[keep], fy[keep]
@@ -381,6 +384,7 @@ def infield_player_angles(boxes, width, height, polygon_px) -> list:
     import cv2  # noqa: PLC0415
 
     poly = np.asarray(polygon_px, dtype=np.float32).reshape(-1, 1, 2)
+    margin_px = -0.037 * height
     out = []
     for b in boxes:
         b = np.asarray(b, dtype=np.float64).reshape(-1, 4)
@@ -388,7 +392,7 @@ def infield_player_angles(boxes, width, height, polygon_px) -> list:
         for row in b:
             fx = float((row[0] + row[2]) * 0.5 * width)
             fy = float(row[3] * height)
-            if cv2.pointPolygonTest(poly, (fx, fy), True) > -80.0:
+            if cv2.pointPolygonTest(poly, (fx, fy), True) > margin_px:
                 pts.append(pixel_to_yaw_pitch(fx, fy, width, height, SRC_HFOV))
         out.append(
             np.asarray(pts, dtype=np.float64).reshape(-1, 2)
@@ -808,11 +812,21 @@ def plan_clip(
     diam = np.full(len(sel), np.nan)
     have = np.all(np.isfinite(ball_xy), axis=1)
     diam[have] = expected_diameter(geometry, ball_xy[have])
-    lens = np.interp(
-        np.nan_to_num(diam, nan=path_cfg.lens_diam_px[1]),
-        path_cfg.lens_diam_px,
-        path_cfg.lens_deg,
-    )
+    if path_cfg.view_width_m > 0.0:
+        ball_d_m = max(float(field_size.ball_diameter_m), 0.05)
+        diam_fill = np.nan_to_num(
+            diam, nan=float(np.nanmedian(diam)) if np.isfinite(diam).any() else 10.0
+        )
+        lens = (
+            (diam_fill / float(width)) * SRC_HFOV * (path_cfg.view_width_m / ball_d_m)
+        )
+        lens = np.clip(lens, path_cfg.lens_min_deg, path_cfg.lens_max_deg)
+    else:
+        lens = np.interp(
+            np.nan_to_num(diam, nan=path_cfg.lens_diam_px[1]),
+            path_cfg.lens_diam_px,
+            path_cfg.lens_deg,
+        )
     # widen while the ball position is bridged, wide while lost
     since = np.zeros(len(sel))
     last = -np.inf

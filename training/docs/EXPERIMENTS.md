@@ -8,6 +8,16 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-OPTICS-01: physics-based per-game depth zoom (`view_width_m`) (declared 2026-12-12, before any run)
+
+`PathConfig`'s hardcoded 4-point zoom table `(6,10,14,22) px -> (40,44,50,56) deg` with `lens_min_deg=36` failed to zoom into far-corner play on `p01` and did not adapt per game to camera setback/field size. Here we replace the lookup table (when `view_width_m > 0`, off by default) with the optical formula `hfov = clip(diam_px / width * SRC_HFOV * (view_width_m / ball_diameter_m), lens_min_deg, lens_max_deg)`, targeting a constant physical pitch width `view_width_m = 30.0 m` around the ball (`lens_min_deg = 24.0`, `relax_caps_on_failure = True`), using each game's own field outline (`polygon_px`) and `field_size`.
+
+**Pass rule (declared before running):**
+1. On `p01`–`p03` with `hybrid-ang-pz2`: pooled `ball_any >= 95.0%` (maintaining near-100% on `p01` and `>= 93%` on unseen `p02`), while `hfov_p50` tightens by `>= 5°` on far-side play (`p01` far corner zooms into `~24–32°`).
+2. `max_blank <= 0.05` and `tilt_pass = True` on all clips, zero `path_solve_fallbacks` cap drops to uncapped.
+
+---
+
 ## EXP-PLAYZONE-02: 4th-nearest player mass + anti-teleport restart cost (declared 2026-12-12, before any run)
 
 Visual inspection of `p01` and `p02` showed both clips were distracted by a spare ball rolling near a single lone person/kid on the opposite side of the field (`x ~ 6500`) while 20+ players remained on the left (`x ~ 2700–3100`). `EXP-PLAYZONE-01` failed to block `p01`'s 9 s swing because (a) `play_zone_kth=1` was satisfied by the lone goalie/sub at `x=6850`, and (b) flat `restart_cost=6.0` allowed a 93° teleport in 0.2 s. Here we set `play_zone_kth=4` (4th-nearest in-field player) and `restart_deg_cost=0.25` nats/deg for impossible jump distance exceeding `angular_max_speed_deg_s * dt`.
