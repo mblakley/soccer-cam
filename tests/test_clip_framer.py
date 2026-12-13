@@ -243,3 +243,28 @@ def test_config_overrides_set_fields_and_refuse_unknown_names():
         except ValueError:
             continue
         raise AssertionError(f"accepted {bad}")
+
+
+def test_angular_link_tracks_above_horizon_without_homography_nan():
+    """angular_link=True links smooth panorama trajectories even where flat homography fails."""
+
+    class _BadGeo:
+        def image_to_world(self, xy):
+            return np.full((len(xy), 2), np.nan, dtype=np.float64)
+
+    times = np.arange(10, dtype=float) * 0.2
+    rows = [
+        np.array([[3000.0 + k * 40.0, 150.0, 0.7]], dtype=np.float64) for k in range(10)
+    ]
+    c_flat, _ = track_ball(times, rows, _BadGeo(), cfg=TrackConfig(angular_link=False))
+    assert np.all(c_flat == -1)
+
+    c_ang, linked = track_ball(
+        times,
+        rows,
+        _BadGeo(),
+        cfg=TrackConfig(angular_link=True),
+        image_size=(7680, 2160),
+    )
+    assert np.all(c_ang == 0)
+    assert np.all(linked[1:])

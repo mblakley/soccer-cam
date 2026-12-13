@@ -18,6 +18,10 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 1. On `p01`–`p03`: `chooser-nodwell-ang` beats `hybrid-base` (`86.59%`, 213/246) by **>= +4.0 pp** (reaching **>= 90.6%** pooled `ball_any`), beats `chooser-dist-ang` (`89.84%`), and holds **>= 90.0%** on unseen `p02`.
 2. On `fresh1`: `hybrid-ang` achieves `ball_any >= 26/28` (no regression vs `hybrid-base`) with S7 `hfov_p50 <= base + 2.0°` and `max_blank <= 0.05`.
 
+**Result (2026-12-12, code `773f45f0`, `chooser-in-tracker-20261212/exp3_results.json`): FAIL on both gates — plateau at 89.84% on `p01`–`p03`, `-1` frame on `fresh1` without chooser.**
+- `p01`–`p03` `chooser-nodwell-ang`: `p01` `74/92` (`80.4%`), `p02` unseen `80/87` (`92.0%`), `p03` `67/67` (`100.0%`) -> pooled `221/246` (`89.84%`, `ball_m10` `215/246 = 87.40%`, `all_any` `281/321 = 87.54%`; `remove_fixed` removed 0 rows over the 90 s windows). Identical `ball_any` to `chooser-dist-ang`.
+- `fresh1` (`Fairport 05.28`): `hybrid-base` `26/28` (`92.9%`, `33/35` all, `pan=3.7/m`, `hfov=44.1°`) vs `hybrid-ang` `25/28` (`89.3%`, `32/35` all, `pan=5.0/m`, `hfov=42.8°`) — raw `angular_link` without chooser/lonely-check regressed by 1 frame.
+
 ---
 
 ## EXP-TRACK-ANG-01: angular-space linking in `track_ball` (declared 2026-12-12, before any run)
