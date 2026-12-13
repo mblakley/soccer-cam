@@ -68,6 +68,9 @@ class TrackConfig:
     angular_speed_sigma_deg_s: float = 25.0
     angular_pos_sigma_deg: float = 1.5
     angular_max_speed_deg_s: float = 90.0
+    play_zone_cost: float = 0.0
+    play_lonely_deg: float = 12.0
+    play_center_deg: float = 30.0
 
 
 @dataclass(frozen=True)
@@ -162,6 +165,7 @@ def track_ball(
     feet_world=None,
     cfg: TrackConfig = TrackConfig(),
     image_size=None,
+    player_angles=None,
 ):
     """Shortest path over rows. Returns per frame ``(index or -1)`` and whether the step into
     each chosen row was a normal link (True) or a restart (False)."""
@@ -205,6 +209,21 @@ def track_ball(
                 )
                 lonely = (dist > cfg.lonely_m) & (r[:, 2] < 0.5)
                 e = e + cfg.lonely_cost * lonely
+        elif (
+            use_angular
+            and cfg.play_zone_cost > 0.0
+            and player_angles is not None
+            and len(r)
+        ):
+            pa = player_angles[k]
+            if len(pa) >= 6:
+                dist_deg = np.min(
+                    np.linalg.norm(pts[k][:, None, :] - pa[None], axis=2), axis=1
+                )
+                med_yaw = float(np.median(pa[:, 0]))
+                far_center = np.abs(pts[k][:, 0] - med_yaw) > cfg.play_center_deg
+                out_of_play = (dist_deg > cfg.play_lonely_deg) & far_center
+                e = e + cfg.play_zone_cost * out_of_play
         emit.append(e)
     speed_sigma = cfg.angular_speed_sigma_deg_s if use_angular else cfg.speed_sigma_mps
     pos_sigma = cfg.angular_pos_sigma_deg if use_angular else cfg.position_sigma_m
@@ -302,16 +321,57 @@ def ball_series(
     return xy, conf
 
 
-def players_center(boxes, width, height) -> np.ndarray:
-    """Median feet x and y of the detected players per detected frame (NaN if none)."""
+def players_center(boxes, width, height, polygon_px=None) -> np.ndarray:
+    """Median feet x and y of the detected players per detected frame (NaN if none).
+
+    When ``polygon_px`` is given, prefers players whose feet lie within 80 px of the
+    field outline (falling back to all boxes if fewer than 4 are in-field).
+    """
+    poly = (
+        np.asarray(polygon_px, dtype=np.float32).reshape(-1, 1, 2)
+        if polygon_px is not None
+        else None
+    )
     out = np.full((len(boxes), 2), np.nan)
     for k, b in enumerate(boxes):
         b = np.asarray(b, dtype=np.float64).reshape(-1, 4)
         if len(b):
-            out[k] = [
-                np.median((b[:, 0] + b[:, 2]) / 2) * width,
-                np.median(b[:, 3]) * height,
-            ]
+            fx = (b[:, 0] + b[:, 2]) / 2 * width
+            fy = b[:, 3] * height
+            if poly is not None:
+                import cv2  # noqa: PLC0415
+
+                keep = [
+                    i
+                    for i in range(len(b))
+                    if cv2.pointPolygonTest(poly, (float(fx[i]), float(fy[i])), True)
+                    > -80.0
+                ]
+                if len(keep) >= 4:
+                    fx, fy = fx[keep], fy[keep]
+            out[k] = [np.median(fx), np.median(fy)]
+    return out
+
+
+def infield_player_angles(boxes, width, height, polygon_px) -> list:
+    """Per frame: (M, 2) panorama (yaw_deg, pitch_deg) of player feet within 80 px of polygon."""
+    import cv2  # noqa: PLC0415
+
+    poly = np.asarray(polygon_px, dtype=np.float32).reshape(-1, 1, 2)
+    out = []
+    for b in boxes:
+        b = np.asarray(b, dtype=np.float64).reshape(-1, 4)
+        pts = []
+        for row in b:
+            fx = float((row[0] + row[2]) * 0.5 * width)
+            fy = float(row[3] * height)
+            if cv2.pointPolygonTest(poly, (fx, fy), True) > -80.0:
+                pts.append(pixel_to_yaw_pitch(fx, fy, width, height, SRC_HFOV))
+        out.append(
+            np.asarray(pts, dtype=np.float64).reshape(-1, 2)
+            if pts
+            else np.zeros((0, 2), dtype=np.float64)
+        )
     return out
 
 
@@ -690,9 +750,21 @@ def plan_clip(
             # the same fixed-response rule as for B, over the span the near rows cover
             near_rows, near_removed = remove_fixed(times[span], near_rows, height)
         rows, sources = route([b_all[k] for k in span], near_rows, geometry, hybrid)
-    feet = feet_world([obs["player_boxes"][k] for k in span], width, height, geometry)
+    span_boxes = [obs["player_boxes"][k] for k in span]
+    feet = feet_world(span_boxes, width, height, geometry)
+    p_angles = (
+        infield_player_angles(span_boxes, width, height, polygon)
+        if track_cfg.angular_link and track_cfg.play_zone_cost > 0.0
+        else None
+    )
     choice, is_link = track_ball(
-        times[span], rows, geometry, feet, track_cfg, image_size=(width, height)
+        times[span],
+        rows,
+        geometry,
+        feet,
+        track_cfg,
+        image_size=(width, height),
+        player_angles=p_angles,
     )
     ball_xy, conf = ball_series(times[span], rows, choice, is_link, geometry, track_cfg)
     sel = span[in_clip]
@@ -702,7 +774,12 @@ def plan_clip(
     choice, is_link = choice[in_clip], is_link[in_clip]
     ball_xy, conf = ball_xy[in_clip], conf[in_clip]
     boxes = [obs["player_boxes"][k] for k in sel]
-    crowd = players_center(boxes, width, height)
+    crowd = players_center(
+        boxes,
+        width,
+        height,
+        polygon_px=polygon if track_cfg.play_zone_cost > 0.0 else None,
+    )
 
     # --- per update targets, then onto every frame
     diam = np.full(len(sel), np.nan)

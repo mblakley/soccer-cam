@@ -8,6 +8,17 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-PLAYZONE-01: in-field player play-zone anchor & crowd fallback (declared 2026-12-12, before any run)
+
+Miss diagnosis of `EXP-TRACK-ANG-01` / `EXP-CHOOSER-03` showed that **39 / 40 missed frames** on `p01` and unseen `p02` occurred because the camera jumped +3,700–4,100 px (~85° yaw) into an empty corner decoy while all 19–30 in-field players were clustered within 34–840 px of the true ball. Because in-field player distribution is geometry-, venue-, and lighting-invariant, we add an off-by-default play-zone penalty (`play_zone_cost=2.5` nats when `>= 6` in-field players exist, nearest in-field player `> play_lonely_deg=12°`, and yaw from median in-field player `> play_center_deg=30°`) plus polygon-filtered in-field `players_center` for the lost-ball fallback.
+
+**Pass rule (declared before running):**
+1. On dense60s `p01`–`p03` (strict LOGO): `chooser-dist-ang-pz` achieves **`>= 94.0%` pooled `ball_any`** (beating `hybrid-base` `86.59%` by `>= +7.4 pp` and `chooser-dist-ang` `89.84%` by `>= +4.0 pp`), **`>= 93.0%` on unseen `p02` (West Seneca)**, and **`>= 92.0%` pooled `all_any`** (recovering obscured player clusters).
+2. On `fresh1` (`Fairport 05.28`): `hybrid-ang-pz` achieves **`ball_any >= 26/28`** (zero regression vs `hybrid-base`).
+3. S7 (`hfov_p50 <= base + 2.0°`), S8 (`max_blank <= 0.05`), and `tilt_pass = True` hold on all clips.
+
+---
+
 ## EXP-CHOOSER-03: no-short-dwell chooser + `remove_fixed` + angular linking on `p01`–`p03` & `fresh1` (declared 2026-12-12, before any run)
 
 `EXP-TRACK-ANG-01` reached 89.84% pooled `ball_any` on `p01`–`p03` (92.0% on unseen `p02`), but `chooser-dist-ang` trailed `hybrid-ang` by 4 frames on `p01` (`74/92` vs `78/92`) because `dwell_frac_3s`/`dwell_frac_10s` penalized a 3.5 s stationary restart ball. Here we:

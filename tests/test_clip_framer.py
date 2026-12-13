@@ -268,3 +268,42 @@ def test_angular_link_tracks_above_horizon_without_homography_nan():
     )
     assert np.all(c_ang == 0)
     assert np.all(linked[1:])
+
+
+def test_play_zone_cost_rejects_empty_corner_decoy_far_from_infield_players():
+    """Play-zone penalty suppresses a strong decoy far from all in-field players."""
+
+    class _DummyGeo:
+        def image_to_world(self, xy):
+            return np.zeros((len(xy), 2), dtype=np.float64)
+
+    times = np.arange(8, dtype=float) * 0.2
+    # Candidate 0 = real ball near players (x=2700); Candidate 1 = stronger decoy in empty right corner (x=6500)
+    rows = [
+        np.array([[2700.0, 300.0, 0.35], [6500.0, 900.0, 0.85]], dtype=np.float64)
+        for _ in range(8)
+    ]
+    # 8 in-field players clustered near yaw ~ -26 deg (x ~ 2700)
+    pa = [
+        np.array([[-26.0 + i * 0.5, 5.0] for i in range(8)], dtype=np.float64)
+        for _ in range(8)
+    ]
+    c_no_pz, _ = track_ball(
+        times,
+        rows,
+        _DummyGeo(),
+        cfg=TrackConfig(angular_link=True, play_zone_cost=0.0),
+        image_size=(7680, 2160),
+        player_angles=pa,
+    )
+    assert np.all(c_no_pz == 1)
+
+    c_pz, _ = track_ball(
+        times,
+        rows,
+        _DummyGeo(),
+        cfg=TrackConfig(angular_link=True, play_zone_cost=2.5),
+        image_size=(7680, 2160),
+        player_angles=pa,
+    )
+    assert np.all(c_pz == 0)
