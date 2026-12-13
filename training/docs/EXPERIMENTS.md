@@ -65,6 +65,44 @@ far breakdown, and unseen `West Seneca 05.31` separately from the 7 B-trained ga
   game where combinations allow), held-out LOGO permutation feature importances (top 10), and
   miss-category breakdown.
 
+**Result (2026-12-12): PASS.** All three learned arms decisively beat the raw top-1 baseline on
+1,546 candidate-present frames across the 8 Reolink games. `distance-as-input` wins on macro-LOGO
+accuracy (`90.34%`, `+9.69 pp` vs `80.65%` baseline), improving on `7/8` games (tying `93.85%` on
+Upper 90 FC) and jumping `+24.24 pp` on completely unseen `West Seneca 05.31` (`75.76% -> 100.00%`,
+`33/33`). `band-split` is virtually tied on macro-LOGO (`90.21%`) and leads on pooled accuracy
+(`87.39%` vs `86.74%`) and far-band accuracy (`84.05%` vs `82.43%` pooled), while `distance-as-input`
+leads on near-band (`96.37%` vs `94.52%` macro) and unseen `West Seneca` (`33/33` vs `32/33`).
+
+| Arm | Macro LOGO | Pooled | Near Macro / Pooled | Far Macro / Pooled | 7 B-trained Macro | Unseen West Seneca |
+|---|---|---|---|---|---|---|
+| `baseline` | 80.65% | 78.33% (1211/1546) | 85.78% / 90.38% | 77.11% / 72.59% | 81.35% | 75.76% (25/33) |
+| `single` | 89.11% | 86.29% (1334/1546) | 96.28% / 95.79% | 84.83% / 81.76% | 87.55% | 100.00% (33/33) |
+| `distance-as-input` | 90.34% | 86.74% (1341/1546) | 96.37% / 95.79% | 86.91% / 82.43% | 88.96% | 100.00% (33/33) |
+| `band-split` | 90.21% | 87.39% (1351/1546) | 94.52% / 94.39% | 87.65% / 84.05% | 89.25% | 96.97% (32/33) |
+
+- **Learning curve (`distance-as-input`, macro LOGO mean ± std / pooled / unseen West Seneca):**
+  - `k = 2` (5 seeds): `88.69% ± 0.62%` / `85.78%` / `96.97%`
+  - `k = 4` (5 seeds): `90.04% ± 0.35%` / `86.61%` / `97.58%`
+  - `k = 6` (5 seeds): `90.00% ± 0.28%` / `86.43%` / `99.39%`
+  - `k = 7` (1 fold): `90.18%` / `86.68%` / `100.00%`
+  - Most of the cross-game gain is already captured by `k = 4`, while unseen-game generalization
+    continues climbing steadily from `k = 2` (`96.97%`) to `k = 7` (`100.00%`).
+- **Top 5 held-out LOGO permutation features (`distance-as-input`, macro acc drop):**
+  1. `score_ratio_to_best` (`+4.07 pp`), 2. `poly_signed_dist_px` (`+3.02 pp`),
+  3. `dwell_frac_10s` (`+1.08 pp`), 4. `margin_to_best` (`+1.05 pp`),
+  5. `margin_to_second` (`+0.94 pp`), followed by `min_dist_adj` (`+0.90 pp`), `x_center_dist`
+  (`+0.73 pp`), `near_h` (`+0.57 pp`), `b_score` (`+0.54 pp`), `depth_frac` (`+0.51 pp`).
+- **Remaining misses (`distance-as-input`, 205/1546):** `184/205` (90%) are in the far band
+  (`21/205` near band); `130/205` pick a candidate outside the field polygon (soft distance
+  alone still allows high-score far background decoys), `47/205` pick a static decoy with
+  `dwell_frac_10s >= 0.3`, only `9/205` pick a 1-frame blip; on `116/205` misses the true ball is
+  already ranked #2 by the chooser (and `178/205` had lower-or-equal raw score than the chosen
+  decoy).
+- **Provenance:** Declared and code committed at `69cb7abd` before any run; executed with the same
+  code. Outputs saved to `_handoff/artifacts/framer/learned-chooser-20261212/` (`results.json`,
+  `learning_curve.json`, `summary.md`). Manifest sha256 `47ccf874...`. No locked games touched;
+  Dahua and Fairport `05.28`/`05.30` excluded.
+
 ---
 
 ## EXP-RAY-05: the runners' cue, per far-band candidate (declared 2026-12-11, before any run)
