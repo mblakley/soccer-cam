@@ -72,6 +72,7 @@ class TrackConfig:
     play_lonely_deg: float = 12.0
     play_center_deg: float = 30.0
     play_zone_kth: int = 1
+    play_zone_scale_by_field: bool = False
     restart_deg_cost: float = 0.0
     # Angles the tracker links and zones in (only with angular_link). Empty: the ideal
     # equirectangular panorama (pixel_to_yaw_pitch), which is also the adopted camera model
@@ -106,6 +107,8 @@ class PathConfig:
     # pan / tilt: dead zone as a fraction of the half view, then the frame edge
     pan_dead_zone: float = 0.45
     pan_edge: float = 0.9
+    lead_s: float = 0.0
+    lead_max_frac: float = 0.20
     tilt_dead_zone: float = 0.35
     tilt_edge: float = 0.85
     pan_speed_deg_s: float = 30.0
@@ -252,6 +255,7 @@ def track_ball(
     cfg: TrackConfig = TrackConfig(),
     image_size=None,
     player_angles=None,
+    field_yaw_span_deg=None,
 ):
     """Shortest path over rows. Returns per frame ``(index or -1)`` and whether the step into
     each chosen row was a normal link (True) or a restart (False)."""
@@ -301,12 +305,21 @@ def track_ball(
         ):
             pa = player_angles[k]
             if len(pa) >= 12:
+                scale = 1.0
+                if (
+                    cfg.play_zone_scale_by_field
+                    and field_yaw_span_deg is not None
+                    and field_yaw_span_deg > 10.0
+                ):
+                    scale = float(np.clip(field_yaw_span_deg / 135.0, 0.5, 1.5))
                 d_mat = pair_dist(pts[k], pa)
                 kth = min(max(1, cfg.play_zone_kth), len(pa)) - 1
                 dist_deg = np.partition(d_mat, kth, axis=1)[:, kth]
                 med_yaw = float(np.median(pa[:, 0]))
-                far_center = np.abs(pts[k][:, 0] - med_yaw) > cfg.play_center_deg
-                out_of_play = (dist_deg > cfg.play_lonely_deg) & far_center
+                far_center = np.abs(pts[k][:, 0] - med_yaw) > (
+                    cfg.play_center_deg * scale
+                )
+                out_of_play = (dist_deg > (cfg.play_lonely_deg * scale)) & far_center
                 e = e + cfg.play_zone_cost * out_of_play
         emit.append(e)
     speed_sigma = cfg.angular_speed_sigma_deg_s if use_angular else cfg.speed_sigma_mps
@@ -888,6 +901,14 @@ def plan_clip(
         if track_cfg.angular_link and track_cfg.play_zone_cost > 0.0
         else None
     )
+    f_yaw_span = None
+    if track_cfg.play_zone_scale_by_field:
+        from video_grouper.inference.field_geometry import (  # noqa: PLC0415
+            field_lateral_yaw_extent,
+        )
+
+        lo_y, hi_y = field_lateral_yaw_extent(polygon, width, SRC_HFOV)
+        f_yaw_span = float(hi_y - lo_y)
     choice, is_link = track_ball(
         times[span],
         rows,
@@ -896,6 +917,7 @@ def plan_clip(
         track_cfg,
         image_size=(width, height),
         player_angles=p_angles,
+        field_yaw_span_deg=f_yaw_span,
     )
     ball_xy, conf = ball_series(times[span], rows, choice, is_link, geometry, track_cfg)
     sel = span[in_clip]
@@ -1006,10 +1028,27 @@ def plan_clip(
     )
     half_h = lens_path / 2
     half_v = half_h * 9 / 16
+    pan_target = ball_yaw
+    if path_cfg.lead_s > 0.0 and n > 2:
+        win = max(1, int(round(0.5 * fps)))
+        vel = np.zeros(n)
+        ok_b = np.isfinite(ball_yaw)
+        for i in range(n):
+            if not ok_b[i]:
+                continue
+            j0 = max(0, i - win)
+            if ok_b[j0] and i > j0:
+                vel[i] = (ball_yaw[i] - ball_yaw[j0]) * fps / (i - j0)
+        shift = np.clip(
+            vel * path_cfg.lead_s,
+            -path_cfg.lead_max_frac * half_h,
+            path_cfg.lead_max_frac * half_h,
+        )
+        pan_target = np.where(ok_b, ball_yaw + shift, ball_yaw)
     pan = l1_path_chunked(
         [
-            (ball_yaw, path_cfg.pan_dead_zone * half_h, w_ball, 0),
-            (ball_yaw, path_cfg.pan_edge * half_h, path_cfg.edge_weight * w_ball, 0),
+            (pan_target, path_cfg.pan_dead_zone * half_h, w_ball, 0),
+            (pan_target, path_cfg.pan_edge * half_h, path_cfg.edge_weight * w_ball, 0),
             (crowd_yaw, path_cfg.pan_dead_zone * half_h, w_lost, 0),
             # keep the view's sides inside the panorama (soft, like the blank range)
             (

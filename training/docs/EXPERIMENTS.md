@@ -8,6 +8,16 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-FRAM-01..03: field-span play-zone scaling, broadcast lead room, and chooser/raw score blend (declared 2026-12-13, before any run)
+
+Comparator: `w45_great_circle` (`play_zone_anchor_w45_gc.json` on `p01`–`p03`: `238/246 = 96.75%` ball, `233/246 = 94.72%` m10, `313/321 = 97.51%` all, `4.5 s` lost). Guards on every arm/clip: `max_blank <= 0.05`, `tilt_pass`, `uncapped = False`, `hfov_p50 <= comp + 2.0°`, `pan_rev <= comp + 2.0/m`.
+
+1. **EXP-FRAM-01 (`play_zone_scale_by_field = True`):** Scales `play_lonely_deg` and `play_center_deg` by `clip(field_yaw_span_deg / 135.0, 0.5, 1.5)` so play-zone radii adapt automatically per game/setback. **Pass rule:** `ball_any >= 238/246` (neutral or better), `p02 >= 83/87`, all guards pass.
+2. **EXP-FRAM-02 (`lead_s = 0.25`, `lead_max_frac = 0.20`):** Shifts pan target slightly ahead of tracked ball velocity (`BALL_IN_FRAME_DESIGN.md` §4.8 #1). **Pass rule:** `ball_m10` improves by `>= +2` frames pooled (`>= 235/246`), `ball_any >= 238/246`, all guards pass.
+3. **EXP-FRAM-03 (blended LOGO chooser + raw score, `score = sqrt(raw_score * chooser_prob)`):** Combines raw B/near confidence with the strictly-LOGO `distance-nodwell` chooser (`EXP-CHOOSER-01`) to reject keeper-shoe decoys on `p02` without losing `p01`'s restart ball. **Pass rule:** `ball_any >= 241/246` (`>= 98.0%`), `p01 >= 90/92`, `p02 >= 85/87`, `p03 >= 66/67`, all guards pass.
+
+---
+
 ## EXP-PLAYZONE-CAM-01: `exp/play-zone-plus-camera-model` arm evaluation on `p01`–`p03` (2026-12-13, code `4235b52b`)
 
 Measured Claude's 7-commit bundle on `exp/play-zone-plus-camera-model` (plus review fixes in `4235b52b`: angular `ball_series` interpolation, motion-gated `play_exempt_above_min_move_px = 15.0`, and tighter 6-yard goal area in `arms/a5_fixes_combined.json`) against the protocol and pass rules in `training/docs/PLAY_ZONE_PLUS_CAMERA_MODEL.md`. Results saved to `play-zone-plus-camera-model-20261213/results.json`.
