@@ -110,6 +110,11 @@ class PathConfig:
     # lens (degrees of the panorama): either hardcoded table (view_width_m == 0)
     # or physics-based constant field width in metres at the ball's depth (view_width_m > 0).
     view_width_m: float = 0.0
+    # Where the ball's expected size (and so the zoom) comes from: "flat", the flat field
+    # geometry's expected_ball_diameter_px (DECISIONS 2026-12-10 (g) retired it for metric
+    # work); "camera_model", the calibrated camera model's apparent diameter of a ball on the
+    # ground at the row's ray (plan_clip's camera_model, from a calibration report's pose).
+    zoom_size_source: str = "flat"
     lens_diam_px: tuple = (6.0, 10.0, 14.0, 22.0)
     lens_deg: tuple = (40.0, 44.0, 50.0, 56.0)
     lens_uncertain_deg_per_s: float = 4.0
@@ -210,6 +215,20 @@ def expected_diameter(geometry, xy) -> np.ndarray:
     if not len(xy):
         return np.zeros(0)
     return np.asarray(geometry.expected_ball_diameter_px(xy), dtype=np.float64)
+
+
+def camera_model_diameter(model, xy, ball_diameter_m) -> np.ndarray:
+    """Apparent diameter (source px) of a ball resting at each pixel's ground point under a
+    calibrated camera model; NaN where the ray does not meet the ground."""
+    xy = np.asarray(xy, dtype=np.float64).reshape(-1, 2)
+    out = np.full(len(xy), np.nan)
+    if not len(xy):
+        return out
+    g = model.ground(xy)
+    ok = np.all(np.isfinite(g), axis=1)
+    if ok.any():
+        out[ok] = model.expected_diameter_px(g[ok], diameter_m=float(ball_diameter_m))
+    return out
 
 
 def candidate_rows(balls, width, height) -> np.ndarray:
@@ -900,6 +919,7 @@ def plan_clip(
     path_cfg=PathConfig(),
     field_size=None,
     override_rows=None,
+    camera_model=None,
 ):
     """Plan a camera path for global frames ``[g_start, g_end)``.
 
@@ -908,7 +928,13 @@ def plan_clip(
     ``near``: ``{frame: [[x_px, y_px, score], ...]}`` near-band rows (hybrid only).
     ``field_size``: the game's :class:`~video_grouper.inference.field_size.FieldSize`; by default
     resolved from ``obs["game"]`` (:func:`training.world_model.geometry.game_field_size`). All
-    metres, and so the speed limits in metres per second, are in this size's units."""
+    metres, and so the speed limits in metres per second, are in this size's units.
+    ``camera_model``: a :class:`~video_grouper.inference.camera_model.CameraModel` with the
+    game's pose, needed when ``path_cfg.zoom_size_source == "camera_model"``."""
+    if path_cfg.zoom_size_source not in ("flat", "camera_model"):
+        raise ValueError(f"unknown zoom_size_source {path_cfg.zoom_size_source!r}")
+    if path_cfg.zoom_size_source == "camera_model" and camera_model is None:
+        raise ValueError('zoom_size_source "camera_model" needs a camera_model')
     started = time.monotonic()
     width, height = obs["width"], obs["height"]
     polygon = np.asarray(obs["field"], dtype=np.float32).reshape(-1, 2) * [
@@ -1006,7 +1032,12 @@ def plan_clip(
     # --- per update targets, then onto every frame
     diam = np.full(len(sel), np.nan)
     have = np.all(np.isfinite(ball_xy), axis=1)
-    diam[have] = expected_diameter(geometry, ball_xy[have])
+    if path_cfg.zoom_size_source == "camera_model":
+        diam[have] = camera_model_diameter(
+            camera_model, ball_xy[have], field_size.ball_diameter_m
+        )
+    else:
+        diam[have] = expected_diameter(geometry, ball_xy[have])
     if path_cfg.view_width_m > 0.0:
         ball_d_m = max(float(field_size.ball_diameter_m), 0.05)
         diam_fill = np.nan_to_num(
@@ -1314,6 +1345,12 @@ def main():
     p.add_argument("--arm", choices=("hybrid", "b"), default="hybrid")
     p.add_argument("--output", type=Path, required=True)
     p.add_argument(
+        "--camera-calibration",
+        type=Path,
+        help="camera-calibration report json (its pose_ideal for --game-id): the camera "
+        'model for path zoom_size_source "camera_model"',
+    )
+    p.add_argument(
         "--config",
         type=Path,
         help='json {"track": {...}, "path": {...}}: TrackConfig / PathConfig field overrides',
@@ -1333,6 +1370,13 @@ def main():
     if args.arm == "hybrid":
         near = json.loads(args.near.read_bytes())["rows"]
     record = json.loads(args.game_json.read_bytes()) if args.game_json else None
+    camera_model = None
+    if args.camera_calibration:
+        from training.world_model.ray_track import RayGround  # noqa: PLC0415
+
+        camera_model = RayGround.from_calibration(
+            args.camera_calibration, obs.get("game", ""), obs["width"], obs["height"]
+        ).model
     commands, diag, track = plan_clip(
         obs,
         near,
@@ -1342,6 +1386,7 @@ def main():
         track_cfg=track_cfg,
         path_cfg=path_cfg,
         field_size=game_field_size(obs.get("game", ""), record),
+        camera_model=camera_model,
     )
     diag["config"] = {"track": asdict(track_cfg), "path": asdict(path_cfg)}
     args.output.mkdir(parents=True, exist_ok=True)

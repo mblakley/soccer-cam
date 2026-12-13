@@ -483,3 +483,24 @@ def test_play_zone_exemptions_mark_balls_above_the_far_edge_and_near_the_goals()
         rows, poly, _Geo(), size, TrackConfig(play_exempt_goal_m=16.5)
     )
     assert goal[0].tolist() == [False, False, True, False]
+
+
+def test_camera_model_ball_size_shrinks_with_distance_and_is_nan_above_the_horizon():
+    from training.cli.clip_framer import camera_model_diameter
+    from video_grouper.inference.camera_model import CameraModel, Lens, Pose
+
+    cam = CameraModel(Lens(), Pose(centre=(47.5, -5.0, 4.5)), 7680, 2160)
+    near = cam.project(np.array([[47.5, 5.0]]))
+    far = cam.project(np.array([[47.5, 55.0]]))
+    d = camera_model_diameter(cam, np.r_[near, far, [[3840.0, 100.0]]], 0.22)
+    assert d[0] > 3 * d[1] > 0 and np.isnan(d[2])
+
+
+def test_camera_model_zoom_needs_a_camera_model_and_a_known_source():
+    from training.cli.clip_framer import PathConfig, plan_clip
+
+    obs = {"width": 10, "height": 10, "field": [0] * 20}
+    with pytest.raises(ValueError, match="needs a camera_model"):
+        plan_clip(obs, None, 0, 1, path_cfg=PathConfig(zoom_size_source="camera_model"))
+    with pytest.raises(ValueError, match="unknown zoom_size_source"):
+        plan_clip(obs, None, 0, 1, path_cfg=PathConfig(zoom_size_source="ray"))
