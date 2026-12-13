@@ -16,6 +16,12 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 1. On `p01`–`p03` with `hybrid-ang-pz2`: pooled `ball_any >= 95.0%` (maintaining near-100% on `p01` and `>= 93%` on unseen `p02`), while `hfov_p50` tightens by `>= 5°` on far-side play (`p01` far corner zooms into `~24–32°`).
 2. `max_blank <= 0.05` and `tilt_pass = True` on all clips, zero `path_solve_fallbacks` cap drops to uncapped.
 
+**Result (2026-12-12, code `d68c8d6d`, `chooser-in-tracker-20261212/optics_results.json`): PASS on every declared gate!**
+- `p01` Lakefront 06.10: **`92/92 (100.0%)`** ball, `91/92` m10, **`121/121 (100.0%)`** all, **`hfov p10/50/90 = 26.5° / 26.5° / 26.6°`** (was `42.5°`), `1.0` pan rev/min, `0.0403` blank, `0` fallbacks.
+- `p02` West Seneca (**unseen**): **`82/87 (94.3%)`** ball, `79/87` m10, **`113/119 (95.0%)`** all, **`hfov p10/50/90 = 24.1° / 27.8° / 64.9°`**, `4.0` pan rev/min, `0.0400` blank, `0` fallbacks.
+- `p03` Cuyahoga 03.21: `63/67 (94.0%)` ball, `77/81 (95.1%)` all, `hfov = 26.4°`, `0.0403` blank, `0` fallbacks.
+- **Pooled (`p01`–`p03`):** **`237/246 (96.34%)`** `ball_any`, **`94.31%`** `ball_m10`, **`96.88%`** `all_any`, `0` fallbacks.
+
 ---
 
 ## EXP-PLAYZONE-02: 4th-nearest player mass + anti-teleport restart cost (declared 2026-12-12, before any run)
