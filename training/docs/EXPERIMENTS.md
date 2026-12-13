@@ -16,6 +16,16 @@ Comparator: `w45_great_circle` (`play_zone_anchor_w45_gc.json` on `p01`–`p03`:
 2. **EXP-FRAM-02 (`lead_s = 0.25`, `lead_max_frac = 0.20`):** Shifts pan target slightly ahead of tracked ball velocity (`BALL_IN_FRAME_DESIGN.md` §4.8 #1). **Pass rule:** `ball_m10` improves by `>= +2` frames pooled (`>= 235/246`), `ball_any >= 238/246`, all guards pass.
 3. **EXP-FRAM-03 (blended LOGO chooser + raw score, `score = sqrt(raw_score * chooser_prob)`):** Combines raw B/near confidence with the strictly-LOGO `distance-nodwell` chooser (`EXP-CHOOSER-01`) to reject keeper-shoe decoys on `p02` without losing `p01`'s restart ball. **Pass rule:** `ball_any >= 241/246` (`>= 98.0%`), `p01 >= 90/92`, `p02 >= 85/87`, `p03 >= 66/67`, all guards pass.
 
+**Results (2026-12-13, code `7d8fd1dc`, `play-zone-plus-camera-model-20261213/exp_fram_results.json`):**
+
+| Arm | `p01` ball / all | `p02` ball / all | `p03` ball / all | Pooled ball / m10 / all | Lost (s) | Pan rev/m (p01/02/03) | Verdict | Keep? |
+|---|---|---|---|---|---:|---|---|---|
+| `comparator` (`w45_great_circle`) | 92/92 / 121/121 | 83/87 / 115/119 | 63/67 / 77/81 | 238/246 (96.75%) / 233 / 313/321 (97.51%) | 4.5 | 1.0 / 2.0 / 9.0 | Comparator | Base |
+| **`EXP-FRAM-01`** (`play_zone_scale_by_field`) | 92/92 / 121/121 | 83/87 / 115/119 | 63/67 / 77/81 | **238/246 (96.75%) / 233 / 313/321 (97.51%)** | **4.5** | 1.0 / 2.0 / 9.0 | **PASS** (auto-scales per game, 0 regressions, all guards pass) | **KEEP** |
+| `EXP-FRAM-02` (`lead_s=0.25`) | 92/92 / 121/121 | 83/87 / 115/119 | 62/67 / 76/81 | 237/246 (96.34%) / 233 / 312/321 (97.20%) | 5.0 | 1.0 / 3.0 / 9.0 | **FAIL** (0 gain on `m10`, `-1` on `p03`) | **DROP** (keep off) |
+| `EXP-FRAM-03` (`chooser_blend`) | **76/92** / 101/121 | **86/87** / **116/119** | **64/67** / **78/81** | 226/246 (91.87%) / 219 / 295/321 (91.90%) | 13.5 | **6.0** / 3.0 / 9.0 | **FAIL** (`p02` +3 & `p03` +1, but `p01` -16) | **DROP** |
+| `combined` (`01+02+03`) | 74/92 / 99/121 | **87/87 (100%)** / 116/119 | 63/67 / 77/81 | 224/246 (91.06%) / 216 / 292/321 (90.97%) | 14.5 | 8.0 / 6.0 / 9.0 | **FAIL** (`p02` 100%, `p01` -18) | **DROP** |
+
 ---
 
 ## EXP-PLAYZONE-CAM-01: `exp/play-zone-plus-camera-model` arm evaluation on `p01`–`p03` (2026-12-13, code `4235b52b`)

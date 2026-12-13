@@ -9,6 +9,7 @@
     "play_lonely_deg": 12.0,
     "play_center_deg": 30.0,
     "play_zone_kth": 4,
+    "play_zone_scale_by_field": true,
     "restart_deg_cost": 0.25
   },
   "path": {
