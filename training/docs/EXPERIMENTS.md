@@ -8,6 +8,22 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-TRACK-ANG-01: angular-space linking in `track_ball` (declared 2026-12-12, before any run)
+
+`EXP-CHOOSER-02` miss diagnosis showed that `track_ball()`'s flat-homography `image_to_world` link cost blows up near/above the far sideline and on airborne balls (dropping `B@0.60–0.67` detections on `p01` and unseen `p02`). Here we test replacing flat-homography metres in `track_ball()` with cylindrical panorama angular `(yaw_deg, pitch_deg)` linking (`angular_link=True`, `angular_speed_sigma_deg_s=25.0`, `angular_pos_sigma_deg=1.5`, `angular_max_speed_deg_s=90.0`, off by default).
+
+**Arms on dense60s `p01`–`p03` (same strict LOGO chooser models as `EXP-CHOOSER-02`):**
+- `hybrid-base` (flat homography, comparator)
+- `hybrid-ang` (`hybrid-base` + `angular_link=True`)
+- `chooser-dist-ang` (`chooser-dist` + `angular_link=True`)
+- `chooser-band-ang` (`chooser-band` + `angular_link=True`)
+
+**Pass rule (declared before running):**
+1. Best `*-ang` arm improves pooled `ball_any` over `hybrid-base` (`86.59%`, 213/246) by **>= +3.0 pp** (or reaches **>= 90.0%**), with **no regression on unseen `p02` (`>= 88.5%`)**.
+2. Pooled `ball_m10` does not regress, and all S4/S7/S8/tilt guards hold (`pan_rev <= base + 1.5`, `hfov_p50 <= base + 2.0`, `max_blank <= 0.05`, `tilt_pass = True`).
+
+---
+
 ## EXP-CHOOSER-02: learned candidate chooser inside `clip_framer.py` on dense60s sequences (declared 2026-12-12, before any run)
 
 `EXP-CHOOSER-01` showed +9.69 pp macro-LOGO top-1 candidate selection across 8 Reolink games (+24.24 pp on unseen West Seneca 05.31). Here we test whether replacing `clip_framer.py`'s superseded `NEAR_PX = 14` hard router + raw detector scores with the trained LOGO chooser's per-candidate probabilities improves **end-to-end ball-in-frame** without degrading camera smoothness.
@@ -28,6 +44,27 @@ Stage-2 rows (`±15 s` padding, stride 4, B `0207b0c1` + person `c97bed9c` tiles
 1. Pooled `ball_any` in-frame across `p01`–`p03` improves over `hybrid-base` by **>= +3.0 pp** (or reaches **>= 90.0%** if baseline >= 87%), with **zero regression on unseen `p02` (West Seneca 05.31)** (`ball_any` >= `hybrid-base`).
 2. Pooled `ball_m10` (margin >= 0.10) does not regress vs `hybrid-base`.
 3. Motion & blank guards hold on every sequence: S4 `pan_rev_per_min <= base + 1.5`, S7 `median_hfov <= base + 2.0 deg`, S8 `max_blank <= 0.05`, `tilt_pass = True`.
+
+**Result (2026-12-12, code `f7fd40bf`, `chooser-in-tracker-20261212/results.json`): FAIL on +3.0 pp gate (+1.21 pp pooled `ball_any`, +1.56 pp `all_any`), PASS on unseen `p02` & all motion/blank guards (lower pan reversals on all 3 clips).**
+
+| Sequence | Arm | `ball_any` | `ball_m10` | `all_any` | Lost (s) / Max (s) | Pan rev/min | HFOV p50 | Max blank |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `p01` Lakefront 06.10 | `hybrid-base` | 69/92 (75.0%) | 67/92 | 90/121 (74.4%) | 15.5 / 9.0 | 3.0 | 43.9° | 0.0403 |
+| `p01` Lakefront 06.10 | `chooser-dist` | 72/92 (78.3%) | 69/92 | 98/121 (81.0%) | 11.5 / 8.0 | 2.0 | 45.1° | 0.0405 |
+| `p01` Lakefront 06.10 | `chooser-band` | 71/92 (77.2%) | 69/92 | 97/121 (80.2%) | 12.0 / 8.5 | 2.0 | 45.2° | 0.0408 |
+| `p02` West Seneca (**unseen**) | `hybrid-base` | 77/87 (88.5%) | 76/87 | 100/119 (84.0%) | 10.0 / 7.5 | 2.0 | 45.4° | 0.0406 |
+| `p02` West Seneca (**unseen**) | `chooser-dist` | 77/87 (88.5%) | 76/87 | 97/119 (81.5%) | 11.5 / 9.0 | 1.0 | 46.9° | 0.0404 |
+| `p02` West Seneca (**unseen**) | `chooser-band` | 78/87 (89.7%) | 76/87 | 98/119 (82.3%) | 11.0 / 8.5 | 1.0 | 46.7° | 0.0403 |
+| `p03` Cuyahoga 03.21 | `hybrid-base` | 67/67 (100.0%) | 67/67 | 81/81 (100.0%) | 0.0 / 0.0 | 5.0 | 42.4° | 0.0405 |
+| `p03` Cuyahoga 03.21 | `chooser-dist` | 67/67 (100.0%) | 67/67 | 81/81 (100.0%) | 0.0 / 0.0 | 3.0 | 42.5° | 0.0407 |
+| `p03` Cuyahoga 03.21 | `chooser-band` | 67/67 (100.0%) | 67/67 | 81/81 (100.0%) | 0.0 / 0.0 | 3.0 | 42.5° | 0.0406 |
+| **Pooled (`p01`–`p03`)** | **`hybrid-base`** | **213/246 (86.59%)** | **210/246 (85.37%)** | **271/321 (84.42%)** | — | — | — | — |
+| **Pooled (`p01`–`p03`)** | **`chooser-dist`** | **216/246 (87.80%)** | **212/246 (86.18%)** | **276/321 (85.98%)** | — | — | — | — |
+| **Pooled (`p01`–`p03`)** | **`chooser-band`** | **216/246 (87.80%)** | **212/246 (86.18%)** | **276/321 (85.98%)** | — | — | — | — |
+
+**Miss diagnosis (what sits between 87.8% and 99%):**
+- On `p01`, **23/23 (100%)** missed frames had Detector B directly on the ball (`0.1–55 px`, scores `0.25–0.62`): (a) `f=72150..72300` (8 s along far sideline `y~200–230`), and (b) `f=72590..72650` (3.5 s stationary restart ball at `(1780, 452)` with `B@0.50–0.57`, penalized by `dwell_frac_10s` as a static decoy).
+- On `p02` (unseen), `48473..48503` (4 ball frames) is an airborne kick above the far sideline (`y=207→108`, `B@0.60–0.67`) rejected by `poly_signed_dist_px` and flat-homography `image_to_world` speed explosion; `49183..49353` (18 frames, mostly obscured) is a slow/obscured far-sideline cluster at `(2716, 272)` where B has no detection for 15/18 frames (`min_det = 60–326 px`).
 
 ---
 

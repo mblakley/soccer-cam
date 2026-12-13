@@ -64,6 +64,10 @@ class TrackConfig:
         3.0  # confidence decay scale; links already cap gaps at max_link_s
     )
     pad_s: float = 10.0  # track context outside the clip
+    angular_link: bool = False
+    angular_speed_sigma_deg_s: float = 25.0
+    angular_pos_sigma_deg: float = 1.5
+    angular_max_speed_deg_s: float = 90.0
 
 
 @dataclass(frozen=True)
@@ -152,27 +156,48 @@ def remove_fixed(times, rows, height):
 
 
 def track_ball(
-    times, rows, geometry, feet_world=None, cfg: TrackConfig = TrackConfig()
+    times,
+    rows,
+    geometry,
+    feet_world=None,
+    cfg: TrackConfig = TrackConfig(),
+    image_size=None,
 ):
     """Shortest path over rows. Returns per frame ``(index or -1)`` and whether the step into
     each chosen row was a normal link (True) or a restart (False)."""
     n = len(times)
     step = float(np.median(np.diff(times))) if n > 1 else 0.2
     K = max(1, int(round(cfg.max_link_s / step)))
+    use_angular = bool(cfg.angular_link and image_size is not None)
     pts = []
     for r in rows:
-        w = (
-            geometry.image_to_world(np.asarray(r[:, :2], dtype=np.float64))
-            if len(r)
-            else np.zeros((0, 2))
-        )
-        pts.append(np.asarray(w, dtype=np.float64).reshape(-1, 2))
+        if use_angular:
+            w_px, h_px = image_size
+            if len(r):
+                arr = np.asarray(r[:, :2], dtype=np.float64)
+                yp = np.array(
+                    [
+                        pixel_to_yaw_pitch(float(x), float(y), w_px, h_px, SRC_HFOV)
+                        for x, y in arr
+                    ],
+                    dtype=np.float64,
+                )
+            else:
+                yp = np.zeros((0, 2))
+            pts.append(yp.reshape(-1, 2))
+        else:
+            w = (
+                geometry.image_to_world(np.asarray(r[:, :2], dtype=np.float64))
+                if len(r)
+                else np.zeros((0, 2))
+            )
+            pts.append(np.asarray(w, dtype=np.float64).reshape(-1, 2))
     emit = []
     for k, r in enumerate(rows):
         e = -np.log(np.clip(r[:, 2], 1e-3, 1.0)) if len(r) else np.zeros(0)
         bad = ~np.all(np.isfinite(pts[k]), axis=1)
         e = np.where(bad, np.inf, e)
-        if feet_world is not None and len(r):
+        if not use_angular and feet_world is not None and len(r):
             feet = feet_world[k]
             if len(feet):
                 dist = np.min(
@@ -181,6 +206,9 @@ def track_ball(
                 lonely = (dist > cfg.lonely_m) & (r[:, 2] < 0.5)
                 e = e + cfg.lonely_cost * lonely
         emit.append(e)
+    speed_sigma = cfg.angular_speed_sigma_deg_s if use_angular else cfg.speed_sigma_mps
+    pos_sigma = cfg.angular_pos_sigma_deg if use_angular else cfg.position_sigma_m
+    max_speed = cfg.angular_max_speed_deg_s if use_angular else cfg.max_speed_mps
     cost = [np.full(len(r), np.inf) for r in rows]
     back = [np.full((len(r), 2), -1, dtype=np.int64) for r in rows]
     linked = [np.zeros(len(r), dtype=bool) for r in rows]
@@ -208,11 +236,9 @@ def track_ball(
                     continue
                 dt = times[k] - times[kp]
                 d = np.linalg.norm(pts[k][:, None, :] - pts[kp][None, :, :], axis=2)
-                sigma = cfg.speed_sigma_mps * dt + cfg.position_sigma_m
+                sigma = speed_sigma * dt + pos_sigma
                 tr = 0.5 * (d / sigma) ** 2
-                tr = np.where(
-                    d > cfg.max_speed_mps * dt + cfg.position_sigma_m, np.inf, tr
-                )
+                tr = np.where(d > max_speed * dt + pos_sigma, np.inf, tr)
                 total = cost[kp][None, :] + cfg.miss_cost * (k - kp - 1) + tr
                 j = np.argmin(total, axis=1)
                 v = total[np.arange(m), j] + emit[k]
@@ -665,7 +691,9 @@ def plan_clip(
             near_rows, near_removed = remove_fixed(times[span], near_rows, height)
         rows, sources = route([b_all[k] for k in span], near_rows, geometry, hybrid)
     feet = feet_world([obs["player_boxes"][k] for k in span], width, height, geometry)
-    choice, is_link = track_ball(times[span], rows, geometry, feet, track_cfg)
+    choice, is_link = track_ball(
+        times[span], rows, geometry, feet, track_cfg, image_size=(width, height)
+    )
     ball_xy, conf = ball_series(times[span], rows, choice, is_link, geometry, track_cfg)
     sel = span[in_clip]
     f_upd, t_upd = frames[sel], times[sel]
