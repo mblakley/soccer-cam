@@ -16,6 +16,15 @@ Visual inspection of `p01` and `p02` showed both clips were distracted by a spar
 1. On `p01`–`p03`: `hybrid-ang-pz2` or `chooser-dist-ang-pz2` eliminates `p01`'s 9 s right-side swing (`p01` `ball_any >= 90%`, `max_loss_s <= 4.0 s`), keeps unseen `p02` `>= 94%` (`max_loss_s <= 2.5 s`), and reaches **`>= 95.0%` pooled `ball_any`** across `p01`–`p03`.
 2. All S7 (`hfov_p50 <= base + 2.0°`), S8 (`max_blank <= 0.05`), and `tilt_pass` guards hold.
 
+**Result (2026-12-12, code `89546200`, `chooser-in-tracker-20261212/playzone2_results.json`): PASS on every declared gate!**
+- **`hybrid-ang-pz2`:**
+  - `p01` Lakefront 06.10: **`92/92 (100.0%)`** ball, `90/92` m10, **`121/121 (100.0%)`** all, **`0.0 s` lost / `0.0 s` max**, `1.0` pan rev/min, `42.5°` HFOV, `0.0404` blank.
+  - `p02` West Seneca (**unseen**): **`83/87 (95.4%)`** ball, `82/87` m10, **`115/119 (96.6%)`** all, **`2.5 s` lost / `2.0 s` max**, `3.0` pan rev/min, `42.5°` HFOV, `0.0401` blank.
+  - `p03` Cuyahoga 03.21: `66/67 (98.5%)` ball, `80/81 (98.8%)` all, `0.5 s` lost, `7.0` pan rev/min, `42.4°` HFOV.
+  - **Pooled `p01`–`p03`:** **`241/246 (97.97%, +11.38 pp over hybrid-base)`**, `ball_m10 = 236/246 (95.93%)`, **`all_any = 316/321 (98.44%)`**.
+- **`chooser-dist-ang-pz2`:** `p01` `79/92 (85.9%)`, `p02` unseen **`86/87 (98.9% ball, 99.2% all, 1.0 s lost / 0.5 s max)`**, `p03` `67/67 (100.0%)` -> pooled `232/246 (94.31%)`.
+- **`fresh1` (`Fairport 05.28`, old non-tiled person rows):** `25/28 (89.3%)`, `32/35 (91.4% all)`, `4.3` pan rev/min, `42.6°` HFOV (recovered `+1` vs `EXP-PLAYZONE-01`'s `24/28` thanks to the `>= 12` guard).
+
 ---
 
 ## EXP-PLAYZONE-01: in-field player play-zone anchor & crowd fallback (declared 2026-12-12, before any run)
