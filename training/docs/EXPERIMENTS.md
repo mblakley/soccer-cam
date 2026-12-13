@@ -8,6 +8,247 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-OPTICS-01: physics-based per-game depth zoom (`view_width_m`) (declared 2026-12-12, before any run)
+
+`PathConfig`'s hardcoded 4-point zoom table `(6,10,14,22) px -> (40,44,50,56) deg` with `lens_min_deg=36` failed to zoom into far-corner play on `p01` and did not adapt per game to camera setback/field size. Here we replace the lookup table (when `view_width_m > 0`, off by default) with the optical formula `hfov = clip(diam_px / width * SRC_HFOV * (view_width_m / ball_diameter_m), lens_min_deg, lens_max_deg)`, targeting a constant physical pitch width `view_width_m = 30.0 m` around the ball (`lens_min_deg = 24.0`, `relax_caps_on_failure = True`), using each game's own field outline (`polygon_px`) and `field_size`.
+
+**Pass rule (declared before running):**
+1. On `p01`–`p03` with `hybrid-ang-pz2`: pooled `ball_any >= 95.0%` (maintaining near-100% on `p01` and `>= 93%` on unseen `p02`), while `hfov_p50` tightens by `>= 5°` on far-side play (`p01` far corner zooms into `~24–32°`).
+2. `max_blank <= 0.05` and `tilt_pass = True` on all clips, zero `path_solve_fallbacks` cap drops to uncapped.
+
+**Result (2026-12-12, code `d68c8d6d`, `chooser-in-tracker-20261212/optics_results.json`): PASS on every declared gate!**
+- `p01` Lakefront 06.10: **`92/92 (100.0%)`** ball, `91/92` m10, **`121/121 (100.0%)`** all, **`hfov p10/50/90 = 26.5° / 26.5° / 26.6°`** (was `42.5°`), `1.0` pan rev/min, `0.0403` blank, `0` fallbacks.
+- `p02` West Seneca (**unseen**): **`82/87 (94.3%)`** ball, `79/87` m10, **`113/119 (95.0%)`** all, **`hfov p10/50/90 = 24.1° / 27.8° / 64.9°`**, `4.0` pan rev/min, `0.0400` blank, `0` fallbacks.
+- `p03` Cuyahoga 03.21: `63/67 (94.0%)` ball, `77/81 (95.1%)` all, `hfov = 26.4°`, `0.0403` blank, `0` fallbacks.
+- **Pooled (`p01`–`p03`):** **`237/246 (96.34%)`** `ball_any`, **`94.31%`** `ball_m10`, **`96.88%`** `all_any`, `0` fallbacks.
+
+---
+
+## EXP-PLAYZONE-02: 4th-nearest player mass + anti-teleport restart cost (declared 2026-12-12, before any run)
+
+Visual inspection of `p01` and `p02` showed both clips were distracted by a spare ball rolling near a single lone person/kid on the opposite side of the field (`x ~ 6500`) while 20+ players remained on the left (`x ~ 2700–3100`). `EXP-PLAYZONE-01` failed to block `p01`'s 9 s swing because (a) `play_zone_kth=1` was satisfied by the lone goalie/sub at `x=6850`, and (b) flat `restart_cost=6.0` allowed a 93° teleport in 0.2 s. Here we set `play_zone_kth=4` (4th-nearest in-field player) and `restart_deg_cost=0.25` nats/deg for impossible jump distance exceeding `angular_max_speed_deg_s * dt`.
+
+**Pass rule (declared before running):**
+1. On `p01`–`p03`: `hybrid-ang-pz2` or `chooser-dist-ang-pz2` eliminates `p01`'s 9 s right-side swing (`p01` `ball_any >= 90%`, `max_loss_s <= 4.0 s`), keeps unseen `p02` `>= 94%` (`max_loss_s <= 2.5 s`), and reaches **`>= 95.0%` pooled `ball_any`** across `p01`–`p03`.
+2. All S7 (`hfov_p50 <= base + 2.0°`), S8 (`max_blank <= 0.05`), and `tilt_pass` guards hold.
+
+**Result (2026-12-12, code `89546200`, `chooser-in-tracker-20261212/playzone2_results.json`): PASS on every declared gate!**
+- **`hybrid-ang-pz2`:**
+  - `p01` Lakefront 06.10: **`92/92 (100.0%)`** ball, `90/92` m10, **`121/121 (100.0%)`** all, **`0.0 s` lost / `0.0 s` max**, `1.0` pan rev/min, `42.5°` HFOV, `0.0404` blank.
+  - `p02` West Seneca (**unseen**): **`83/87 (95.4%)`** ball, `82/87` m10, **`115/119 (96.6%)`** all, **`2.5 s` lost / `2.0 s` max**, `3.0` pan rev/min, `42.5°` HFOV, `0.0401` blank.
+  - `p03` Cuyahoga 03.21: `66/67 (98.5%)` ball, `80/81 (98.8%)` all, `0.5 s` lost, `7.0` pan rev/min, `42.4°` HFOV.
+  - **Pooled `p01`–`p03`:** **`241/246 (97.97%, +11.38 pp over hybrid-base)`**, `ball_m10 = 236/246 (95.93%)`, **`all_any = 316/321 (98.44%)`**.
+- **`chooser-dist-ang-pz2`:** `p01` `79/92 (85.9%)`, `p02` unseen **`86/87 (98.9% ball, 99.2% all, 1.0 s lost / 0.5 s max)`**, `p03` `67/67 (100.0%)` -> pooled `232/246 (94.31%)`.
+- **`fresh1` (`Fairport 05.28`, old non-tiled person rows):** `25/28 (89.3%)`, `32/35 (91.4% all)`, `4.3` pan rev/min, `42.6°` HFOV (recovered `+1` vs `EXP-PLAYZONE-01`'s `24/28` thanks to the `>= 12` guard).
+
+---
+
+## EXP-PLAYZONE-01: in-field player play-zone anchor & crowd fallback (declared 2026-12-12, before any run)
+
+Miss diagnosis of `EXP-TRACK-ANG-01` / `EXP-CHOOSER-03` showed that **39 / 40 missed frames** on `p01` and unseen `p02` occurred because the camera jumped +3,700–4,100 px (~85° yaw) into an empty corner decoy while all 19–30 in-field players were clustered within 34–840 px of the true ball. Because in-field player distribution is geometry-, venue-, and lighting-invariant, we add an off-by-default play-zone penalty (`play_zone_cost=2.5` nats when `>= 6` in-field players exist, nearest in-field player `> play_lonely_deg=12°`, and yaw from median in-field player `> play_center_deg=30°`) plus polygon-filtered in-field `players_center` for the lost-ball fallback.
+
+**Pass rule (declared before running):**
+1. On dense60s `p01`–`p03` (strict LOGO): `chooser-dist-ang-pz` achieves **`>= 94.0%` pooled `ball_any`** (beating `hybrid-base` `86.59%` by `>= +7.4 pp` and `chooser-dist-ang` `89.84%` by `>= +4.0 pp`), **`>= 93.0%` on unseen `p02` (West Seneca)**, and **`>= 92.0%` pooled `all_any`** (recovering obscured player clusters).
+2. On `fresh1` (`Fairport 05.28`): `hybrid-ang-pz` achieves **`ball_any >= 26/28`** (zero regression vs `hybrid-base`).
+3. S7 (`hfov_p50 <= base + 2.0°`), S8 (`max_blank <= 0.05`), and `tilt_pass = True` hold on all clips.
+
+**Result (2026-12-12, code `913d088b`, `chooser-in-tracker-20261212/playzone_results.json`): MIXED — HUGE win on tiled-person `p01`–`p03` (`hybrid-ang-pz` 92.28% pooled `ball_any`, 90.24% `m10`, 92.21% `all_any`; unseen `p02` 95.4% ball / 95.0% all, max loss 7.5 s -> 2.0 s), FAIL on `fresh1` (`24/28` vs `26/28`).**
+- `p01`–`p03` `hybrid-ang-pz`: `p01` `78/92` (`84.8%`, `1.0 rev/m`), `p02` unseen `83/87` (`95.4%`, `113/119 = 95.0%` all, `lost=3.5s`, `max=2.0s`, `3.0 rev/m`), `p03` `66/67` (`98.5%`, `0.5s` lost) -> pooled `227/246` (**92.28%** `ball_any`, **90.24%** `ball_m10`, **92.21%** `all_any`).
+- `p01`–`p03` `chooser-dist-ang-pz`: `p01` `74/92` (`80.4%`), `p02` unseen `81/87` (`93.1%`), `p03` `67/67` (`100.0%`) -> pooled `222/246` (`90.24%`).
+- `fresh1` (`Fairport 05.28`): `hybrid-ang-pz` `24/28` (`85.7%`, `30/35` all) vs `hybrid-base` `26/28` (`92.9%`). Cause: `fresh1`'s older `055` rows lack `--person-tiles` (missing far-side players), so the `>= 6` in-field player guard fired with only near-side players boxed and penalized real far-side balls. Requires tiled person rows (as used in stage-2 / `p01`–`p03`) and a stricter coverage guard (`>= 12` in-field players).
+
+---
+
+## EXP-CHOOSER-03: no-short-dwell chooser + `remove_fixed` + angular linking on `p01`–`p03` & `fresh1` (declared 2026-12-12, before any run)
+
+`EXP-TRACK-ANG-01` reached 89.84% pooled `ball_any` on `p01`–`p03` (92.0% on unseen `p02`), but `chooser-dist-ang` trailed `hybrid-ang` by 4 frames on `p01` (`74/92` vs `78/92`) because `dwell_frac_3s`/`dwell_frac_10s` penalized a 3.5 s stationary restart ball. Here we:
+1. Drop `dwell_frac_10s`, `dwell_frac_3s`, `dwell_count_10s` from the chooser (`distance-nodwell` arm) and run `clip_framer.remove_fixed` on the scored candidate rows so long-horizon static decoys are filtered without penalizing 3–10 s restart balls.
+2. Verify `angular_link=True` on `fresh1` (`Fairport 05.28`, 28 `ball` / 35 `ball+obscured`, comparator `hybrid-base` = `26/28`).
+
+**Pass rule (declared before running):**
+1. On `p01`–`p03`: `chooser-nodwell-ang` beats `hybrid-base` (`86.59%`, 213/246) by **>= +4.0 pp** (reaching **>= 90.6%** pooled `ball_any`), beats `chooser-dist-ang` (`89.84%`), and holds **>= 90.0%** on unseen `p02`.
+2. On `fresh1`: `hybrid-ang` achieves `ball_any >= 26/28` (no regression vs `hybrid-base`) with S7 `hfov_p50 <= base + 2.0°` and `max_blank <= 0.05`.
+
+**Result (2026-12-12, code `773f45f0`, `chooser-in-tracker-20261212/exp3_results.json`): FAIL on both gates — plateau at 89.84% on `p01`–`p03`, `-1` frame on `fresh1` without chooser.**
+- `p01`–`p03` `chooser-nodwell-ang`: `p01` `74/92` (`80.4%`), `p02` unseen `80/87` (`92.0%`), `p03` `67/67` (`100.0%`) -> pooled `221/246` (`89.84%`, `ball_m10` `215/246 = 87.40%`, `all_any` `281/321 = 87.54%`; `remove_fixed` removed 0 rows over the 90 s windows). Identical `ball_any` to `chooser-dist-ang`.
+- `fresh1` (`Fairport 05.28`): `hybrid-base` `26/28` (`92.9%`, `33/35` all, `pan=3.7/m`, `hfov=44.1°`) vs `hybrid-ang` `25/28` (`89.3%`, `32/35` all, `pan=5.0/m`, `hfov=42.8°`) — raw `angular_link` without chooser/lonely-check regressed by 1 frame.
+
+---
+
+## EXP-TRACK-ANG-01: angular-space linking in `track_ball` (declared 2026-12-12, before any run)
+
+`EXP-CHOOSER-02` miss diagnosis showed that `track_ball()`'s flat-homography `image_to_world` link cost blows up near/above the far sideline and on airborne balls (dropping `B@0.60–0.67` detections on `p01` and unseen `p02`). Here we test replacing flat-homography metres in `track_ball()` with cylindrical panorama angular `(yaw_deg, pitch_deg)` linking (`angular_link=True`, `angular_speed_sigma_deg_s=25.0`, `angular_pos_sigma_deg=1.5`, `angular_max_speed_deg_s=90.0`, off by default).
+
+**Arms on dense60s `p01`–`p03` (same strict LOGO chooser models as `EXP-CHOOSER-02`):**
+- `hybrid-base` (flat homography, comparator)
+- `hybrid-ang` (`hybrid-base` + `angular_link=True`)
+- `chooser-dist-ang` (`chooser-dist` + `angular_link=True`)
+- `chooser-band-ang` (`chooser-band` + `angular_link=True`)
+
+**Pass rule (declared before running):**
+1. Best `*-ang` arm improves pooled `ball_any` over `hybrid-base` (`86.59%`, 213/246) by **>= +3.0 pp** (or reaches **>= 90.0%**), with **no regression on unseen `p02` (`>= 88.5%`)**.
+2. Pooled `ball_m10` does not regress, and all S4/S7/S8/tilt guards hold (`pan_rev <= base + 1.5`, `hfov_p50 <= base + 2.0`, `max_blank <= 0.05`, `tilt_pass = True`).
+
+**Result (2026-12-12, code `17c157a8`, `chooser-in-tracker-20261212/results.json`): PASS on accuracy (+3.25 pp pooled `ball_any`, 86.59% -> 89.84%; unseen `p02` 88.5% -> 92.0%), `ball_m10`, S7 (tighter HFOV on all 3), and S8; minor S4 pan-rev note (+2.0/min on 1 clip each, still 1–5 rev/min for `chooser-dist-ang`).**
+
+| Sequence | Arm | `ball_any` | `ball_m10` | `all_any` | Lost (s) / Max (s) | Pan rev/min | HFOV p50 | Max blank |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `p01` Lakefront 06.10 | `hybrid-base` | 69/92 (75.0%) | 67/92 | 90/121 (74.4%) | 15.5 / 9.0 | 3.0 | 43.9° | 0.0403 |
+| `p01` Lakefront 06.10 | `hybrid-ang` | **78/92 (84.8%)** | **76/92** | **103/121 (85.1%)** | **9.0 / 9.0** | **1.0** | **42.4°** | 0.0406 |
+| `p01` Lakefront 06.10 | `chooser-dist-ang` | 74/92 (80.4%) | 70/92 | 100/121 (82.6%) | 10.5 / 7.0 | 3.0 | 42.5° | 0.0405 |
+| `p02` West Seneca (**unseen**) | `hybrid-base` | 77/87 (88.5%) | 76/87 | 100/119 (84.0%) | 10.0 / 7.5 | 2.0 | 45.4° | 0.0406 |
+| `p02` West Seneca (**unseen**) | `hybrid-ang` | 77/87 (88.5%) | 76/87 | 100/119 (84.0%) | 10.0 / 7.0 | 3.0 | 43.8° | 0.0404 |
+| `p02` West Seneca (**unseen**) | `chooser-dist-ang` | **80/87 (92.0%)** | **77/87** | **100/119 (84.0%)** | 10.0 / 9.0 | 4.0 | 44.6° | 0.0401 |
+| `p03` Cuyahoga 03.21 | `hybrid-base` | 67/67 (100.0%) | 67/67 | 81/81 (100.0%) | 0.0 / 0.0 | 5.0 | 42.4° | 0.0405 |
+| `p03` Cuyahoga 03.21 | `hybrid-ang` | 66/67 (98.5%) | 64/67 | 80/81 (98.8%) | 0.5 / 0.5 | 7.0 | 42.4° | 0.0402 |
+| `p03` Cuyahoga 03.21 | `chooser-dist-ang` | **67/67 (100.0%)** | **67/67** | **81/81 (100.0%)** | **0.0 / 0.0** | 5.0 | 42.4° | 0.0409 |
+| **Pooled (`p01`–`p03`)** | **`hybrid-base`** | **213/246 (86.59%)** | **210/246 (85.37%)** | **271/321 (84.42%)** | — | — | — | — |
+| **Pooled (`p01`–`p03`)** | **`hybrid-ang`** | **221/246 (89.84%)** | **216/246 (87.80%)** | **283/321 (88.16%)** | — | — | — | — |
+| **Pooled (`p01`–`p03`)** | **`chooser-dist-ang`** | **221/246 (89.84%)** | **214/246 (86.99%)** | **281/321 (87.54%)** | — | — | — | — |
+
+---
+
+## EXP-CHOOSER-02: learned candidate chooser inside `clip_framer.py` on dense60s sequences (declared 2026-12-12, before any run)
+
+`EXP-CHOOSER-01` showed +9.69 pp macro-LOGO top-1 candidate selection across 8 Reolink games (+24.24 pp on unseen West Seneca 05.31). Here we test whether replacing `clip_framer.py`'s superseded `NEAR_PX = 14` hard router + raw detector scores with the trained LOGO chooser's per-candidate probabilities improves **end-to-end ball-in-frame** without degrading camera smoothness.
+
+**Evaluation set (dense consecutive 60 s human labels, 0.5 s apart, never in the scored game's training fold):**
+- `p01`: `heat__2026.06.10_vs_Lakefront_SC_away__dense60s_p01_20261211` (`[71450..72650]`)
+- `p02`: `heat__2026.05.31_vs_West_Seneca_Sc_away_14.40__dense60s_p02_20261211` (`[48153..49353]` — **unseen game**, neither B, near, nor chooser trained on it)
+- `p03`: `flash__2026.03.21_vs_Cuyahoga_Valley_SA_home__dense60s_p03_20261211` (`[22372..23572]`)
+
+Stage-2 rows (`±15 s` padding, stride 4, B `0207b0c1` + person `c97bed9c` tiles + near `2d90aef8` `[x,y,score,w,h]`) from `dense60s-rows-20261212`.
+
+**Arms (strict leave-one-game-out: each scored game is excluded from the 7-game chooser training fold):**
+1. `hybrid-base`: current `clip_framer.py` (`route` with B + near `[:, :3]`, `remove_fixed`, `track_ball`, `l1_path`, default `TrackConfig` / `PathConfig`).
+2. `chooser-dist`: `distance-as-input` probabilities fed via `override_rows` directly into `track_ball` + `l1_path`.
+3. `chooser-band`: `band-split` near/far probabilities fed via `override_rows` directly into `track_ball` + `l1_path`.
+
+**Pass rule (declared before running):**
+1. Pooled `ball_any` in-frame across `p01`–`p03` improves over `hybrid-base` by **>= +3.0 pp** (or reaches **>= 90.0%** if baseline >= 87%), with **zero regression on unseen `p02` (West Seneca 05.31)** (`ball_any` >= `hybrid-base`).
+2. Pooled `ball_m10` (margin >= 0.10) does not regress vs `hybrid-base`.
+3. Motion & blank guards hold on every sequence: S4 `pan_rev_per_min <= base + 1.5`, S7 `median_hfov <= base + 2.0 deg`, S8 `max_blank <= 0.05`, `tilt_pass = True`.
+
+**Result (2026-12-12, code `f7fd40bf`, `chooser-in-tracker-20261212/results.json`): FAIL on +3.0 pp gate (+1.21 pp pooled `ball_any`, +1.56 pp `all_any`), PASS on unseen `p02` & all motion/blank guards (lower pan reversals on all 3 clips).**
+
+| Sequence | Arm | `ball_any` | `ball_m10` | `all_any` | Lost (s) / Max (s) | Pan rev/min | HFOV p50 | Max blank |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `p01` Lakefront 06.10 | `hybrid-base` | 69/92 (75.0%) | 67/92 | 90/121 (74.4%) | 15.5 / 9.0 | 3.0 | 43.9° | 0.0403 |
+| `p01` Lakefront 06.10 | `chooser-dist` | 72/92 (78.3%) | 69/92 | 98/121 (81.0%) | 11.5 / 8.0 | 2.0 | 45.1° | 0.0405 |
+| `p01` Lakefront 06.10 | `chooser-band` | 71/92 (77.2%) | 69/92 | 97/121 (80.2%) | 12.0 / 8.5 | 2.0 | 45.2° | 0.0408 |
+| `p02` West Seneca (**unseen**) | `hybrid-base` | 77/87 (88.5%) | 76/87 | 100/119 (84.0%) | 10.0 / 7.5 | 2.0 | 45.4° | 0.0406 |
+| `p02` West Seneca (**unseen**) | `chooser-dist` | 77/87 (88.5%) | 76/87 | 97/119 (81.5%) | 11.5 / 9.0 | 1.0 | 46.9° | 0.0404 |
+| `p02` West Seneca (**unseen**) | `chooser-band` | 78/87 (89.7%) | 76/87 | 98/119 (82.3%) | 11.0 / 8.5 | 1.0 | 46.7° | 0.0403 |
+| `p03` Cuyahoga 03.21 | `hybrid-base` | 67/67 (100.0%) | 67/67 | 81/81 (100.0%) | 0.0 / 0.0 | 5.0 | 42.4° | 0.0405 |
+| `p03` Cuyahoga 03.21 | `chooser-dist` | 67/67 (100.0%) | 67/67 | 81/81 (100.0%) | 0.0 / 0.0 | 3.0 | 42.5° | 0.0407 |
+| `p03` Cuyahoga 03.21 | `chooser-band` | 67/67 (100.0%) | 67/67 | 81/81 (100.0%) | 0.0 / 0.0 | 3.0 | 42.5° | 0.0406 |
+| **Pooled (`p01`–`p03`)** | **`hybrid-base`** | **213/246 (86.59%)** | **210/246 (85.37%)** | **271/321 (84.42%)** | — | — | — | — |
+| **Pooled (`p01`–`p03`)** | **`chooser-dist`** | **216/246 (87.80%)** | **212/246 (86.18%)** | **276/321 (85.98%)** | — | — | — | — |
+| **Pooled (`p01`–`p03`)** | **`chooser-band`** | **216/246 (87.80%)** | **212/246 (86.18%)** | **276/321 (85.98%)** | — | — | — | — |
+
+**Miss diagnosis (what sits between 87.8% and 99%):**
+- On `p01`, **23/23 (100%)** missed frames had Detector B directly on the ball (`0.1–55 px`, scores `0.25–0.62`): (a) `f=72150..72300` (8 s along far sideline `y~200–230`), and (b) `f=72590..72650` (3.5 s stationary restart ball at `(1780, 452)` with `B@0.50–0.57`, penalized by `dwell_frac_10s` as a static decoy).
+- On `p02` (unseen), `48473..48503` (4 ball frames) is an airborne kick above the far sideline (`y=207→108`, `B@0.60–0.67`) rejected by `poly_signed_dist_px` and flat-homography `image_to_world` speed explosion; `49183..49353` (18 frames, mostly obscured) is a slow/obscured far-sideline cluster at `(2716, 272)` where B has no detection for 15/18 frames (`min_det = 60–326 px`).
+
+---
+
+## EXP-CHOOSER-01: cross-game learned candidate chooser (declared 2026-12-12, before any run)
+
+The hand-tuned routing and raw detector-score ordering leave static sideline/crowd decoys and
+1-frame blips ahead of the true ball on a large fraction of candidate-present frames. Here we
+test whether a CPU gradient-boosted candidate scorer trained purely on local stage-2 rows and
+the field polygon (with no track-history feedback and no flat-homography ball-size rule) improves
+top-1 candidate selection across unseen games.
+
+**Dataset & hygiene (CPU).** The 8 unlocked Reolink HYB-06 games from `all-games-rows-20261210`
+(`manifest.json` + stage-2 `b-*.json` / `near-*.json`, 60/60 chunks complete, 2,351 labelled
+frames, 1,973 non-zero human `ball` frames):
+- 7 B-trained (ceiling) games: `flash__2026.03.21_vs_Cuyahoga_Valley_SA_home`,
+  `flash__2026.05.10_vs_Upper_90_FC_home`, `heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28`,
+  `heat__2026.05.30_vs_Western_NY_Flash_away`, `heat__2026.06.07_vs_BU15_-_Flaitz_away`,
+  `heat__2026.06.07_vs_Lakefront_SC_home`, `heat__2026.06.10_vs_Lakefront_SC_away`.
+- 1 completely unseen Reolink game (neither B nor near trained on it):
+  `heat__2026.05.31_vs_West_Seneca_Sc_away_14.40`.
+- **Camera separation & schema guard:** The 3 Dahua games are excluded (never mixed with Reolink).
+  Fairport `05.28`/`05.30` (`hyb07-20261210`) have `person_tiles=4` (vs `3`) and lack
+  `near-*.json` with `(x, y, score, w, h)` rows, so they are NOT mixed in. No locked game is
+  touched (enforced by a hard guard in `training/cli/candidate_chooser.py`).
+- **Human targets only:** Off-grid `cleanlink` labels are snapped to the nearest stride-4 stage-2
+  frame within `<= 2` frames (`<= 0.1 s`); the human `(x, y)` is snapped to the nearest merged
+  candidate within `r = max(40, 3 * exp_diam)` px (exact attribution radius). No reference-model
+  or selector tracks are used.
+
+**Candidates & features (`training/cli/candidate_chooser.py`).** Near-detector rows (`score >= 0.05`)
+are greedy-NMS'd at 20 px and merged with Detector B rows (`score >= 0.05`) within 25 px.
+- **Banned:** Detector B `size_norm` (flat-homography rule, DECISIONS 2026-12-10 g), hard
+  field-polygon filtering, and track-history self-feedback.
+- **Core features (31):** B score, near score, `raw_score = max(b_score, near_score)`, `has_b`,
+  `has_near`, near `w`, `h`, aspect ratio (`w/h`), frame candidate count, within-frame rank and
+  margins/ratio to best and second-best; static dwell/persistence in `[t-10s, t+10s] \ [t-0.5s, t+0.5s]`
+  and `[t-3s, t+3s] \ [t-0.5s, t+0.5s]` within 20 px; short-horizon motion continuity at
+  `t±4, t±8` (`min_dist`, `implied_vel_4`, `accel_4`, `linear_ratio_4`, `support_pm16`); soft
+  field-polygon signed distance (`cv2.pointPolygonTest`); player box/feet proximity and counts
+  within 100/250/500 px.
+- **Distance/band features (3, Arm 2 only; `depth_frac` also splits Arm 3):** `y_norm`,
+  `|x_norm - 0.5|`, and polygon-normalized `depth_frac` (0 = near sideline, 1 = far sideline).
+
+**Arms (all `HistGradientBoostingClassifier`, `max_iter=200, max_depth=5, lr=0.05, min_samples_leaf=20, l2=1.0`):**
+- `baseline`: raw top-1 `max(b_score, near_score)`.
+- `single` (Arm 1): single model on core features only (no distance/band inputs).
+- `distance-as-input` (Arm 2): single model on core + distance/band features.
+- `band-split` (Arm 3): separate near-band (`depth_frac < 0.5`) and far-band (`depth_frac >= 0.5`)
+  models on core features.
+
+**Evaluation & pass rule (fixed before running).** Leave-one-game-out (LOGO) across all 8 Reolink
+games, reporting macro-game and pooled top-1 ball-hit rate on candidate-present frames, near vs
+far breakdown, and unseen `West Seneca 05.31` separately from the 7 B-trained games.
+- **Pass rule:** Winning arm beats raw top-1 baseline by `>= +5.0 pp` macro-LOGO top-1 accuracy on
+  candidate-present frames, improves on `>= 6/8` games, and does NOT regress on unseen
+  `heat__2026.05.31_vs_West_Seneca_Sc_away_14.40`.
+- **Secondary:** Seeded learning curve at `k = 2, 4, 6, 7` training games (5 seeds per held-out
+  game where combinations allow), held-out LOGO permutation feature importances (top 10), and
+  miss-category breakdown.
+
+**Result (2026-12-12): PASS.** All three learned arms decisively beat the raw top-1 baseline on
+1,546 candidate-present frames across the 8 Reolink games. `distance-as-input` wins on macro-LOGO
+accuracy (`90.34%`, `+9.69 pp` vs `80.65%` baseline), improving on `7/8` games (tying `93.85%` on
+Upper 90 FC) and jumping `+24.24 pp` on completely unseen `West Seneca 05.31` (`75.76% -> 100.00%`,
+`33/33`). `band-split` is virtually tied on macro-LOGO (`90.21%`) and leads on pooled accuracy
+(`87.39%` vs `86.74%`) and far-band accuracy (`84.05%` vs `82.43%` pooled), while `distance-as-input`
+leads on near-band (`96.37%` vs `94.52%` macro) and unseen `West Seneca` (`33/33` vs `32/33`).
+
+| Arm | Macro LOGO | Pooled | Near Macro / Pooled | Far Macro / Pooled | 7 B-trained Macro | Unseen West Seneca |
+|---|---|---|---|---|---|---|
+| `baseline` | 80.65% | 78.33% (1211/1546) | 85.78% / 90.38% | 77.11% / 72.59% | 81.35% | 75.76% (25/33) |
+| `single` | 89.11% | 86.29% (1334/1546) | 96.28% / 95.79% | 84.83% / 81.76% | 87.55% | 100.00% (33/33) |
+| `distance-as-input` | 90.34% | 86.74% (1341/1546) | 96.37% / 95.79% | 86.91% / 82.43% | 88.96% | 100.00% (33/33) |
+| `band-split` | 90.21% | 87.39% (1351/1546) | 94.52% / 94.39% | 87.65% / 84.05% | 89.25% | 96.97% (32/33) |
+
+- **Learning curve (`distance-as-input`, macro LOGO mean ± std / pooled / unseen West Seneca):**
+  - `k = 2` (5 seeds): `88.69% ± 0.62%` / `85.78%` / `96.97%`
+  - `k = 4` (5 seeds): `90.04% ± 0.35%` / `86.61%` / `97.58%`
+  - `k = 6` (5 seeds): `90.00% ± 0.28%` / `86.43%` / `99.39%`
+  - `k = 7` (1 fold): `90.18%` / `86.68%` / `100.00%`
+  - Most of the cross-game gain is already captured by `k = 4`, while unseen-game generalization
+    continues climbing steadily from `k = 2` (`96.97%`) to `k = 7` (`100.00%`).
+- **Top 5 held-out LOGO permutation features (`distance-as-input`, macro acc drop):**
+  1. `score_ratio_to_best` (`+4.07 pp`), 2. `poly_signed_dist_px` (`+3.02 pp`),
+  3. `dwell_frac_10s` (`+1.08 pp`), 4. `margin_to_best` (`+1.05 pp`),
+  5. `margin_to_second` (`+0.94 pp`), followed by `min_dist_adj` (`+0.90 pp`), `x_center_dist`
+  (`+0.73 pp`), `near_h` (`+0.57 pp`), `b_score` (`+0.54 pp`), `depth_frac` (`+0.51 pp`).
+- **Remaining misses (`distance-as-input`, 205/1546):** `184/205` (90%) are in the far band
+  (`21/205` near band); `130/205` pick a candidate outside the field polygon (soft distance
+  alone still allows high-score far background decoys), `47/205` pick a static decoy with
+  `dwell_frac_10s >= 0.3`, only `9/205` pick a 1-frame blip; on `116/205` misses the true ball is
+  already ranked #2 by the chooser (and `178/205` had lower-or-equal raw score than the chosen
+  decoy).
+- **Provenance:** Declared and code committed at `69cb7abd` before any run; executed with the same
+  code. Outputs saved to `_handoff/artifacts/framer/learned-chooser-20261212/` (`results.json`,
+  `learning_curve.json`, `summary.md`). Manifest sha256 `47ccf874...`. No locked games touched;
+  Dahua and Fairport `05.28`/`05.30` excluded.
+
+---
+
 ## EXP-RAY-05: the runners' cue, per far-band candidate (declared 2026-12-11, before any run)
 
 EXP-RAY-03's one meeting point of every mover's line is not a lead (57 of 59 judged points

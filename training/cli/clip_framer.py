@@ -64,11 +64,22 @@ class TrackConfig:
         3.0  # confidence decay scale; links already cap gaps at max_link_s
     )
     pad_s: float = 10.0  # track context outside the clip
+    angular_link: bool = False
+    angular_speed_sigma_deg_s: float = 25.0
+    angular_pos_sigma_deg: float = 1.5
+    angular_max_speed_deg_s: float = 90.0
+    play_zone_cost: float = 0.0
+    play_lonely_deg: float = 12.0
+    play_center_deg: float = 30.0
+    play_zone_kth: int = 1
+    restart_deg_cost: float = 0.0
 
 
 @dataclass(frozen=True)
 class PathConfig:
-    # lens (degrees of the 180-degree panorama), by expected ball diameter in source px
+    # lens (degrees of the panorama): either hardcoded table (view_width_m == 0)
+    # or physics-based constant field width in metres at the ball's depth (view_width_m > 0).
+    view_width_m: float = 0.0
     lens_diam_px: tuple = (6.0, 10.0, 14.0, 22.0)
     lens_deg: tuple = (40.0, 44.0, 50.0, 56.0)
     lens_uncertain_deg_per_s: float = 4.0
@@ -152,27 +163,49 @@ def remove_fixed(times, rows, height):
 
 
 def track_ball(
-    times, rows, geometry, feet_world=None, cfg: TrackConfig = TrackConfig()
+    times,
+    rows,
+    geometry,
+    feet_world=None,
+    cfg: TrackConfig = TrackConfig(),
+    image_size=None,
+    player_angles=None,
 ):
     """Shortest path over rows. Returns per frame ``(index or -1)`` and whether the step into
     each chosen row was a normal link (True) or a restart (False)."""
     n = len(times)
     step = float(np.median(np.diff(times))) if n > 1 else 0.2
     K = max(1, int(round(cfg.max_link_s / step)))
+    use_angular = bool(cfg.angular_link and image_size is not None)
     pts = []
     for r in rows:
-        w = (
-            geometry.image_to_world(np.asarray(r[:, :2], dtype=np.float64))
-            if len(r)
-            else np.zeros((0, 2))
-        )
-        pts.append(np.asarray(w, dtype=np.float64).reshape(-1, 2))
+        if use_angular:
+            w_px, h_px = image_size
+            if len(r):
+                arr = np.asarray(r[:, :2], dtype=np.float64)
+                yp = np.array(
+                    [
+                        pixel_to_yaw_pitch(float(x), float(y), w_px, h_px, SRC_HFOV)
+                        for x, y in arr
+                    ],
+                    dtype=np.float64,
+                )
+            else:
+                yp = np.zeros((0, 2))
+            pts.append(yp.reshape(-1, 2))
+        else:
+            w = (
+                geometry.image_to_world(np.asarray(r[:, :2], dtype=np.float64))
+                if len(r)
+                else np.zeros((0, 2))
+            )
+            pts.append(np.asarray(w, dtype=np.float64).reshape(-1, 2))
     emit = []
     for k, r in enumerate(rows):
         e = -np.log(np.clip(r[:, 2], 1e-3, 1.0)) if len(r) else np.zeros(0)
         bad = ~np.all(np.isfinite(pts[k]), axis=1)
         e = np.where(bad, np.inf, e)
-        if feet_world is not None and len(r):
+        if not use_angular and feet_world is not None and len(r):
             feet = feet_world[k]
             if len(feet):
                 dist = np.min(
@@ -180,7 +213,25 @@ def track_ball(
                 )
                 lonely = (dist > cfg.lonely_m) & (r[:, 2] < 0.5)
                 e = e + cfg.lonely_cost * lonely
+        elif (
+            use_angular
+            and cfg.play_zone_cost > 0.0
+            and player_angles is not None
+            and len(r)
+        ):
+            pa = player_angles[k]
+            if len(pa) >= 12:
+                d_mat = np.linalg.norm(pts[k][:, None, :] - pa[None], axis=2)
+                kth = min(max(1, cfg.play_zone_kth), len(pa)) - 1
+                dist_deg = np.partition(d_mat, kth, axis=1)[:, kth]
+                med_yaw = float(np.median(pa[:, 0]))
+                far_center = np.abs(pts[k][:, 0] - med_yaw) > cfg.play_center_deg
+                out_of_play = (dist_deg > cfg.play_lonely_deg) & far_center
+                e = e + cfg.play_zone_cost * out_of_play
         emit.append(e)
+    speed_sigma = cfg.angular_speed_sigma_deg_s if use_angular else cfg.speed_sigma_mps
+    pos_sigma = cfg.angular_pos_sigma_deg if use_angular else cfg.position_sigma_m
+    max_speed = cfg.angular_max_speed_deg_s if use_angular else cfg.max_speed_mps
     cost = [np.full(len(r), np.inf) for r in rows]
     back = [np.full((len(r), 2), -1, dtype=np.int64) for r in rows]
     linked = [np.zeros(len(r), dtype=bool) for r in rows]
@@ -200,19 +251,38 @@ def track_ball(
         base = min(start_cost, restart)
         base_from = -1 if start_cost <= restart else run_arg
         if m:
-            c = base + emit[k]
-            bk = np.tile([base_from, -1], (m, 1))
+            if (
+                use_angular
+                and cfg.restart_deg_cost > 0.0
+                and run_arg >= 0
+                and best_arg[run_arg] >= 0
+                and restart < start_cost
+            ):
+                prev_pt = pts[run_arg][best_arg[run_arg]]
+                dt_r = max(float(times[k] - times[run_arg]), 0.0)
+                d_r = np.linalg.norm(pts[k] - prev_pt[None, :], axis=1)
+                excess = np.maximum(0.0, d_r - max_speed * dt_r)
+                r_vec = restart + cfg.restart_deg_cost * excess
+                use_r = r_vec < start_cost
+                c = np.where(use_r, r_vec, start_cost) + emit[k]
+                bk = np.column_stack(
+                    [
+                        np.where(use_r, run_arg, -1).astype(np.int64),
+                        np.full(m, -1, dtype=np.int64),
+                    ]
+                )
+            else:
+                c = base + emit[k]
+                bk = np.tile([base_from, -1], (m, 1))
             lk = np.zeros(m, dtype=bool)
             for kp in range(max(0, k - K), k):
                 if not len(rows[kp]):
                     continue
                 dt = times[k] - times[kp]
                 d = np.linalg.norm(pts[k][:, None, :] - pts[kp][None, :, :], axis=2)
-                sigma = cfg.speed_sigma_mps * dt + cfg.position_sigma_m
+                sigma = speed_sigma * dt + pos_sigma
                 tr = 0.5 * (d / sigma) ** 2
-                tr = np.where(
-                    d > cfg.max_speed_mps * dt + cfg.position_sigma_m, np.inf, tr
-                )
+                tr = np.where(d > max_speed * dt + pos_sigma, np.inf, tr)
                 total = cost[kp][None, :] + cfg.miss_cost * (k - kp - 1) + tr
                 j = np.argmin(total, axis=1)
                 v = total[np.arange(m), j] + emit[k]
@@ -276,16 +346,59 @@ def ball_series(
     return xy, conf
 
 
-def players_center(boxes, width, height) -> np.ndarray:
-    """Median feet x and y of the detected players per detected frame (NaN if none)."""
+def players_center(boxes, width, height, polygon_px=None) -> np.ndarray:
+    """Median feet x and y of the detected players per detected frame (NaN if none).
+
+    When ``polygon_px`` is given, prefers players whose feet lie within 80 px of the
+    field outline (falling back to all boxes if fewer than 4 are in-field).
+    """
+    poly = (
+        np.asarray(polygon_px, dtype=np.float32).reshape(-1, 1, 2)
+        if polygon_px is not None
+        else None
+    )
     out = np.full((len(boxes), 2), np.nan)
     for k, b in enumerate(boxes):
         b = np.asarray(b, dtype=np.float64).reshape(-1, 4)
         if len(b):
-            out[k] = [
-                np.median((b[:, 0] + b[:, 2]) / 2) * width,
-                np.median(b[:, 3]) * height,
-            ]
+            fx = (b[:, 0] + b[:, 2]) / 2 * width
+            fy = b[:, 3] * height
+            if poly is not None:
+                import cv2  # noqa: PLC0415
+
+                margin_px = -0.037 * height
+                keep = [
+                    i
+                    for i in range(len(b))
+                    if cv2.pointPolygonTest(poly, (float(fx[i]), float(fy[i])), True)
+                    > margin_px
+                ]
+                if len(keep) >= 4:
+                    fx, fy = fx[keep], fy[keep]
+            out[k] = [np.median(fx), np.median(fy)]
+    return out
+
+
+def infield_player_angles(boxes, width, height, polygon_px) -> list:
+    """Per frame: (M, 2) panorama (yaw_deg, pitch_deg) of player feet within 80 px of polygon."""
+    import cv2  # noqa: PLC0415
+
+    poly = np.asarray(polygon_px, dtype=np.float32).reshape(-1, 1, 2)
+    margin_px = -0.037 * height
+    out = []
+    for b in boxes:
+        b = np.asarray(b, dtype=np.float64).reshape(-1, 4)
+        pts = []
+        for row in b:
+            fx = float((row[0] + row[2]) * 0.5 * width)
+            fy = float(row[3] * height)
+            if cv2.pointPolygonTest(poly, (fx, fy), True) > margin_px:
+                pts.append(pixel_to_yaw_pitch(fx, fy, width, height, SRC_HFOV))
+        out.append(
+            np.asarray(pts, dtype=np.float64).reshape(-1, 2)
+            if pts
+            else np.zeros((0, 2), dtype=np.float64)
+        )
     return out
 
 
@@ -601,6 +714,7 @@ def plan_clip(
     track_cfg=TrackConfig(),
     path_cfg=PathConfig(),
     field_size=None,
+    override_rows=None,
 ):
     """Plan a camera path for global frames ``[g_start, g_end)``.
 
@@ -643,22 +757,42 @@ def plan_clip(
     in_clip = inside[span]
     near_rows = None
     near_removed = 0
-    if hybrid:
-        missing = [int(f) for f in frames[span] if str(int(f)) not in near]
-        if missing:
-            raise ValueError(
-                f"Near rows missing for {len(missing)} detected frames of the padded span "
-                f"{int(frames[span[0]])}..{int(frames[span[-1]])}, first {missing[0]}"
-            )
-        near_rows = [
-            np.asarray(near[str(int(frames[k]))], dtype=np.float64).reshape(-1, 3)
-            for k in span
+    if override_rows is not None:
+        rows = [
+            np.asarray(override_rows[k], dtype=np.float64).reshape(-1, 3) for k in span
         ]
-        # the same fixed-response rule as for B, over the span the near rows cover
-        near_rows, near_removed = remove_fixed(times[span], near_rows, height)
-    rows, sources = route([b_all[k] for k in span], near_rows, geometry, hybrid)
-    feet = feet_world([obs["player_boxes"][k] for k in span], width, height, geometry)
-    choice, is_link = track_ball(times[span], rows, geometry, feet, track_cfg)
+        sources = [np.zeros(len(r), int) for r in rows]
+    else:
+        if hybrid:
+            missing = [int(f) for f in frames[span] if str(int(f)) not in near]
+            if missing:
+                raise ValueError(
+                    f"Near rows missing for {len(missing)} detected frames of the padded span "
+                    f"{int(frames[span[0]])}..{int(frames[span[-1]])}, first {missing[0]}"
+                )
+            near_rows = [
+                np.asarray(near[str(int(frames[k]))], dtype=np.float64).reshape(-1, 3)
+                for k in span
+            ]
+            # the same fixed-response rule as for B, over the span the near rows cover
+            near_rows, near_removed = remove_fixed(times[span], near_rows, height)
+        rows, sources = route([b_all[k] for k in span], near_rows, geometry, hybrid)
+    span_boxes = [obs["player_boxes"][k] for k in span]
+    feet = feet_world(span_boxes, width, height, geometry)
+    p_angles = (
+        infield_player_angles(span_boxes, width, height, polygon)
+        if track_cfg.angular_link and track_cfg.play_zone_cost > 0.0
+        else None
+    )
+    choice, is_link = track_ball(
+        times[span],
+        rows,
+        geometry,
+        feet,
+        track_cfg,
+        image_size=(width, height),
+        player_angles=p_angles,
+    )
     ball_xy, conf = ball_series(times[span], rows, choice, is_link, geometry, track_cfg)
     sel = span[in_clip]
     f_upd, t_upd = frames[sel], times[sel]
@@ -667,17 +801,32 @@ def plan_clip(
     choice, is_link = choice[in_clip], is_link[in_clip]
     ball_xy, conf = ball_xy[in_clip], conf[in_clip]
     boxes = [obs["player_boxes"][k] for k in sel]
-    crowd = players_center(boxes, width, height)
+    crowd = players_center(
+        boxes,
+        width,
+        height,
+        polygon_px=polygon if track_cfg.play_zone_cost > 0.0 else None,
+    )
 
     # --- per update targets, then onto every frame
     diam = np.full(len(sel), np.nan)
     have = np.all(np.isfinite(ball_xy), axis=1)
     diam[have] = expected_diameter(geometry, ball_xy[have])
-    lens = np.interp(
-        np.nan_to_num(diam, nan=path_cfg.lens_diam_px[1]),
-        path_cfg.lens_diam_px,
-        path_cfg.lens_deg,
-    )
+    if path_cfg.view_width_m > 0.0:
+        ball_d_m = max(float(field_size.ball_diameter_m), 0.05)
+        diam_fill = np.nan_to_num(
+            diam, nan=float(np.nanmedian(diam)) if np.isfinite(diam).any() else 10.0
+        )
+        lens = (
+            (diam_fill / float(width)) * SRC_HFOV * (path_cfg.view_width_m / ball_d_m)
+        )
+        lens = np.clip(lens, path_cfg.lens_min_deg, path_cfg.lens_max_deg)
+    else:
+        lens = np.interp(
+            np.nan_to_num(diam, nan=path_cfg.lens_diam_px[1]),
+            path_cfg.lens_diam_px,
+            path_cfg.lens_deg,
+        )
     # widen while the ball position is bridged, wide while lost
     since = np.zeros(len(sel))
     last = -np.inf
