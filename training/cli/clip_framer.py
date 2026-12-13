@@ -89,8 +89,10 @@ class TrackConfig:
     play_exempt_above_field: bool = False
     # play_exempt_goal_m > 0: a row inside the field and within this many metres of either
     # goal line, and within play_exempt_goal_half_width_m of the field's long axis, pays no
-    # zone cost (keeper holds, punts and goal kicks start there). Membership only, read
-    # through the flat field geometry; nothing metric is tracked with it.
+    # zone cost (keeper holds, punts and goal kicks start there). Membership only: read
+    # through the calibrated camera model when plan_clip has one, otherwise the flat field
+    # geometry, whose far corners can be off by metres (a far-corner decoy can then land
+    # inside the band).
     play_exempt_goal_m: float = 0.0
     play_exempt_goal_half_width_m: float = 20.0
     # Angles the tracker links and zones in (only with angular_link). Empty: the ideal
@@ -510,8 +512,14 @@ def _top_edge_y(polygon_px, x) -> np.ndarray:
     return out
 
 
-def play_zone_exemptions(rows, polygon_px, geometry, field_size, cfg) -> list | None:
-    """Per frame, which rows pay no play-zone cost (None when no exception is on)."""
+def play_zone_exemptions(
+    rows, polygon_px, geometry, field_size, cfg, camera_model=None
+) -> list | None:
+    """Per frame, which rows pay no play-zone cost (None when no exception is on). Ground
+    points for the goal areas come from ``camera_model`` when given, else ``geometry``."""
+    to_ground = (
+        camera_model.ground if camera_model is not None else geometry.image_to_world
+    )
     if not (cfg.play_exempt_above_field or cfg.play_exempt_goal_m > 0.0):
         return None
     import cv2  # noqa: PLC0415
@@ -534,9 +542,9 @@ def play_zone_exemptions(rows, polygon_px, geometry, field_size, cfg) -> list | 
             ex |= ~inside & np.isfinite(top) & (r[:, 1] < top)
         if cfg.play_exempt_goal_m > 0.0 and length and width and inside.any():
             w = np.full((len(r), 2), np.nan)
-            w[inside] = np.asarray(
-                geometry.image_to_world(r[inside, :2]), dtype=np.float64
-            ).reshape(-1, 2)
+            w[inside] = np.asarray(to_ground(r[inside, :2]), dtype=np.float64).reshape(
+                -1, 2
+            )
             ok = np.all(np.isfinite(w), axis=1)
             near_goal = np.minimum(w[:, 0], length - w[:, 0]) <= cfg.play_exempt_goal_m
             central = np.abs(w[:, 1] - width / 2) <= cfg.play_exempt_goal_half_width_m
@@ -996,7 +1004,9 @@ def plan_clip(
         else None
     )
     exempt = (
-        play_zone_exemptions(rows, polygon, geometry, field_size, track_cfg)
+        play_zone_exemptions(
+            rows, polygon, geometry, field_size, track_cfg, camera_model
+        )
         if p_angles is not None
         else None
     )

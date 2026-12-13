@@ -504,3 +504,31 @@ def test_camera_model_zoom_needs_a_camera_model_and_a_known_source():
         plan_clip(obs, None, 0, 1, path_cfg=PathConfig(zoom_size_source="camera_model"))
     with pytest.raises(ValueError, match="unknown zoom_size_source"):
         plan_clip(obs, None, 0, 1, path_cfg=PathConfig(zoom_size_source="ray"))
+
+
+def test_goal_area_exemption_reads_the_camera_model_when_given():
+    """A far-corner decoy that the flat geometry pulls into the goal band stays out of it
+    under the camera model."""
+    from types import SimpleNamespace
+
+    from training.cli.clip_framer import play_zone_exemptions
+    from video_grouper.inference.camera_model import CameraModel, Lens, Pose
+    from video_grouper.inference.world_geometry import build_field_geometry
+
+    cam = CameraModel(
+        Lens(), Pose(centre=(50.0, -5.0, 4.5), length_m=100.0, width_m=60.0), 7680, 2160
+    )
+    poly = np.r_[
+        cam.project(np.c_[np.linspace(0, 100, 5), np.zeros(5)]),
+        cam.project(np.c_[np.linspace(100, 0, 5), np.full(5, 60.0)]),
+    ]
+    geo = build_field_geometry(
+        poly.astype(np.float32), field_length_m=100.0, field_width_m=60.0
+    )
+    size = SimpleNamespace(length_m=100.0, width_m=60.0)
+    corner = cam.project(np.array([[95.0, 58.0]]))  # far right corner, not central
+    box = cam.project(np.array([[8.0, 30.0]]))  # in front of the left goal
+    rows = [np.c_[np.r_[corner, box], [0.8, 0.5]]]
+    cfg = TrackConfig(play_exempt_goal_m=16.5)
+    by_cam = play_zone_exemptions(rows, poly, geo, size, cfg, camera_model=cam)[0]
+    assert by_cam.tolist() == [False, True]
