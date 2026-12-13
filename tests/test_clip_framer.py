@@ -307,3 +307,23 @@ def test_play_zone_cost_rejects_empty_corner_decoy_far_from_infield_players():
         player_angles=pa,
     )
     assert np.all(c_pz == 0)
+
+
+def test_named_framer_configs_load_and_name_only_known_settings():
+    import json
+
+    from training.cli.clip_framer import PathConfig, config_from_overrides
+
+    root = Path(__file__).resolve().parents[1] / "training" / "configs" / "framer"
+    pz2_t, pz2_p = config_from_overrides(
+        json.loads((root / "play_zone_anchor_pz2.json").read_bytes())
+    )
+    assert pz2_t.angular_link and pz2_t.play_zone_kth == 4
+    assert pz2_t.play_zone_cost == 2.5 and pz2_t.restart_deg_cost == 0.25
+    assert pz2_p == PathConfig()
+    opt_t, opt_p = config_from_overrides(
+        json.loads((root / "play_zone_anchor_optics.json").read_bytes())
+    )
+    assert opt_t == pz2_t
+    assert opt_p.view_width_m == 30.0 and opt_p.lens_min_deg == 24.0
+    assert opt_p.relax_caps_on_failure
