@@ -197,18 +197,23 @@ class DetrBoxDetector:
         self.origins = tile_origins(
             field_band_rect(config.polygon, config.src_w, config.src_h)
         )
+        self.far_origins = far_band_tile_origins(
+            config.polygon, config.src_w, config.src_h
+        )
         logger.info(
-            "detect: family=box-query input=%dx%d tiles=%d floor=%.2f top_k=%d",
+            "detect: family=box-query input=%dx%d tiles=%d far_tiles=%d floor=%.2f top_k=%d",
             w,
             h,
             len(self.origins),
+            len(self.far_origins),
             SCORE_FLOOR,
             TOP_K,
         )
 
-    def _blob(self, rgb_tile: np.ndarray) -> np.ndarray:
+    def _blob(self, bgr_tile: np.ndarray) -> np.ndarray:
         h, w = self.input_hw
-        x = cv2.resize(rgb_tile, (w, h), interpolation=cv2.INTER_LINEAR)
+        rgb = cv2.cvtColor(bgr_tile, cv2.COLOR_BGR2RGB)
+        x = cv2.resize(rgb, (w, h), interpolation=cv2.INTER_LINEAR)
         x = (x.astype(np.float32) / 255.0 - self.mean) / self.std
         return np.ascontiguousarray(x.transpose(2, 0, 1)[None])
 
@@ -216,15 +221,21 @@ class DetrBoxDetector:
         """Each sampled frame is detected on its own; no history is kept."""
         return self.cfg.sampled(index)
 
-    def detect(self, frame: DetectorFrame) -> list[CandidateRow]:
+    def detect(
+        self,
+        frame: DetectorFrame,
+        *,
+        origins: list[tuple[int, int]] | None = None,
+    ) -> list[CandidateRow]:
         if not self.cfg.sampled(frame.index):
             return []
         if frame.bgr is None:
             raise RuntimeError(f"detect: frame {frame.index} needs its pixels")
-        rgb = cv2.cvtColor(frame.bgr, cv2.COLOR_BGR2RGB)
+        bgr = frame.bgr
+        use_origins = self.origins if origins is None else origins
         rows: list[CandidateRow] = []
-        for x, y in self.origins:
-            tile = rgb[y : y + TILE, x : x + TILE]
+        for x, y in use_origins:
+            tile = bgr[y : y + TILE, x : x + TILE]
             th, tw = tile.shape[:2]
             if th < TILE or tw < TILE:
                 tile = cv2.copyMakeBorder(
@@ -237,6 +248,23 @@ class DetrBoxDetector:
                 if cx < tw and cy < th:
                     rows.append((x + cx, y + cy, s, d))
         return merge(rows, MERGE_RADIUS, TOP_K)
+
+    def detect_active(
+        self,
+        frame: DetectorFrame,
+        infield_player_xs: np.ndarray,
+        *,
+        full_sweep: bool = False,
+        pad_px: float = 400.0,
+    ) -> tuple[list[CandidateRow], int]:
+        """Run B only on far-band active tiles (or full far band when ``full_sweep=True``).
+        Returns ``(candidates, tiles_run)``."""
+        use_origins = (
+            self.far_origins
+            if full_sweep
+            else active_far_tiles(self.far_origins, infield_player_xs, pad_px=pad_px)
+        )
+        return self.detect(frame, origins=use_origins), len(use_origins)
 
     def close(self) -> None:
         """Tiles are processed synchronously; nothing to release."""

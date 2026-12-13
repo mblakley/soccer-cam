@@ -82,6 +82,11 @@ def main() -> None:
     p.add_argument("--end", type=int, required=True)
     p.add_argument("--stride", type=int, default=4)
     p.add_argument("--provider", default="CUDAExecutionProvider")
+    p.add_argument(
+        "--active-tiling",
+        action="store_true",
+        help="EXP-SPEED-01: run B only on far-band active player tiles (4/5 updates) + full far-band sweep (1/5 updates)",
+    )
     p.add_argument("--output", type=Path, required=True)
     args = p.parse_args()
     if args.start % args.stride or args.end <= args.start:
@@ -106,6 +111,8 @@ def main() -> None:
     width = height = 0
     frames, balls, players, counts = [], [], [], []
     totals = {"decode": 0.0, "ball": 0.0, "person": 0.0}
+    tiles_total = 0
+    poly_cv = polygon.reshape(-1, 1, 2)
     t = time.monotonic()
     for g, bgr in iter_frames_from_segments(
         args.segments_dir, game["segments"], wanted, vrot, hwaccel=False
@@ -120,12 +127,35 @@ def main() -> None:
             raise SystemExit(
                 f"frame {g} is {bgr.shape[:2]}, expected {(height, width)}"
             )
-        t = time.monotonic()
-        rows = detector.detect(DetectorFrame(bgr, g, 0.0))
-        totals["ball"] += time.monotonic() - t
-        t = time.monotonic()
-        boxes = persons(bgr, person_session)
-        totals["person"] += time.monotonic() - t
+        if args.active_tiling:
+            t = time.monotonic()
+            boxes = persons(bgr, person_session)
+            totals["person"] += time.monotonic() - t
+            margin_px = -0.037 * height
+            in_xs = [
+                (float(b[0]) + float(b[2])) * 0.5
+                for b in boxes
+                if cv2.pointPolygonTest(
+                    poly_cv, ((float(b[0]) + float(b[2])) * 0.5, float(b[3])), True
+                )
+                > margin_px
+            ]
+            t = time.monotonic()
+            rows, n_tiles = detector.detect_active(
+                DetectorFrame(bgr, g, 0.0),
+                np.asarray(in_xs, dtype=np.float64),
+                full_sweep=(len(frames) % 5 == 0),
+            )
+            totals["ball"] += time.monotonic() - t
+            tiles_total += n_tiles
+        else:
+            t = time.monotonic()
+            rows = detector.detect(DetectorFrame(bgr, g, 0.0))
+            totals["ball"] += time.monotonic() - t
+            tiles_total += len(detector.origins)
+            t = time.monotonic()
+            boxes = persons(bgr, person_session)
+            totals["person"] += time.monotonic() - t
         frames.append(g)
         balls.append(encode_candidates(rows, polygon, width, height).tolist())
         players.append(
