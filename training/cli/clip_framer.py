@@ -87,6 +87,10 @@ class TrackConfig:
     # play_exempt_above_field: a row above the field outline's far edge (a ball in the air
     # over the field) pays no zone cost.
     play_exempt_above_field: bool = False
+    # Minimum displacement (source px) from nearest row in an adjacent frame required for
+    # play_exempt_above_field to fire (0 = exempt all above-field rows; >0 rejects static
+    # far-sideline decoys/cars/spare balls while still exempting moving airborne balls).
+    play_exempt_above_min_move_px: float = 0.0
     # play_exempt_goal_m > 0: a row inside the field and within this many metres of either
     # goal line, and within play_exempt_goal_half_width_m of the field's long axis, pays no
     # zone cost (keeper holds, punts and goal kicks start there). Membership only: read
@@ -206,7 +210,9 @@ def angle_distance(a, b, great_circle: bool = False) -> np.ndarray:
 
     def unit(v):
         y, p = np.radians(v[:, 0]), np.radians(v[:, 1])
-        return np.column_stack([np.cos(p) * np.sin(y), np.sin(p), np.cos(p) * np.cos(y)])
+        return np.column_stack(
+            [np.cos(p) * np.sin(y), np.sin(p), np.cos(p) * np.cos(y)]
+        )
 
     dot = np.clip(unit(a) @ unit(b).T, -1.0, 1.0)
     return np.degrees(np.arccos(dot))
@@ -436,17 +442,29 @@ def ball_series(
     for a, b in zip(have[:-1], have[1:], strict=True):
         gap = times[b] - times[a]
         if b - a > 1 and is_link[b] and gap <= cfg.interp_max_s:
-            wa = geometry.image_to_world(xy[a][None])[0]
-            wb = geometry.image_to_world(xy[b][None])[0]
-            for k in range(a + 1, b):
-                f = (times[k] - times[a]) / gap
-                w = wa + f * (wb - wa)
-                xy[k] = geometry.world_to_image(w[None])[0]
-                conf[k] = max(
-                    0.3,
-                    1.0
-                    - min(times[k] - times[a], times[b] - times[k]) / cfg.interp_max_s,
-                )
+            if cfg.angular_link:
+                for k in range(a + 1, b):
+                    f = (times[k] - times[a]) / gap
+                    xy[k] = xy[a] + f * (xy[b] - xy[a])
+                    conf[k] = max(
+                        0.3,
+                        1.0
+                        - min(times[k] - times[a], times[b] - times[k])
+                        / cfg.interp_max_s,
+                    )
+            else:
+                wa = geometry.image_to_world(xy[a][None])[0]
+                wb = geometry.image_to_world(xy[b][None])[0]
+                for k in range(a + 1, b):
+                    f = (times[k] - times[a]) / gap
+                    w = wa + f * (wb - wa)
+                    xy[k] = geometry.world_to_image(w[None])[0]
+                    conf[k] = max(
+                        0.3,
+                        1.0
+                        - min(times[k] - times[a], times[b] - times[k])
+                        / cfg.interp_max_s,
+                    )
     return xy, conf
 
 
@@ -528,18 +546,38 @@ def play_zone_exemptions(
     length = float(field_size.length_m) if field_size is not None else None
     width = float(field_size.width_m) if field_size is not None else None
     out = []
-    for r in rows:
-        r = np.asarray(r, dtype=np.float64).reshape(-1, 3)
+    n_frames = len(rows)
+    rows_arr = [np.asarray(r, dtype=np.float64).reshape(-1, 3) for r in rows]
+    for k, r in enumerate(rows_arr):
         ex = np.zeros(len(r), dtype=bool)
         if not len(r):
             out.append(ex)
             continue
         inside = np.array(
-            [cv2.pointPolygonTest(poly, (float(x), float(y)), False) >= 0 for x, y in r[:, :2]]
+            [
+                cv2.pointPolygonTest(poly, (float(x), float(y)), False) >= 0
+                for x, y in r[:, :2]
+            ]
         )
         if cfg.play_exempt_above_field:
             top = _top_edge_y(polygon_px, r[:, 0])
-            ex |= ~inside & np.isfinite(top) & (r[:, 1] < top)
+            above = ~inside & np.isfinite(top) & (r[:, 1] < top)
+            if above.any() and cfg.play_exempt_above_min_move_px > 0.0:
+                min_mv = cfg.play_exempt_above_min_move_px
+                moving = np.ones(len(r), dtype=bool)
+                for i in np.flatnonzero(above):
+                    # If an adjacent frame has a detection within min_mv px, treat as static decoy
+                    for nb in (k - 1, k + 1):
+                        if 0 <= nb < n_frames and len(rows_arr[nb]):
+                            d_nb = np.hypot(
+                                rows_arr[nb][:, 0] - r[i, 0],
+                                rows_arr[nb][:, 1] - r[i, 1],
+                            )
+                            if float(d_nb.min()) < min_mv:
+                                moving[i] = False
+                                break
+                above = above & moving
+            ex |= above
         if cfg.play_exempt_goal_m > 0.0 and length and width and inside.any():
             w = np.full((len(r), 2), np.nan)
             w[inside] = np.asarray(to_ground(r[inside, :2]), dtype=np.float64).reshape(
