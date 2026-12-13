@@ -23,6 +23,7 @@ Measured Claude's 7-commit bundle on `exp/play-zone-plus-camera-model` (plus rev
 | `a2_coast` (`coast_s=1.0`) | 92/92 / 121/121 | 82/87 / 113/119 | 63/67 / 77/81 | 237/246 (96.34%) / 311/321 (96.88%) | 6.0 | 0.0404 | Pass / No | 26.5 / 27.8 / 26.5 | 1.0 / 4.0 / 7.0 | **FAIL** (`coast=0`, 0% lost reduction) | **DROP** |
 | `a3_zone_exceptions` (flat, uncalibrated) | **78/92** / **101/121** | 82/87 / **110/119** | 63/67 / 77/81 | **223/246 (90.65%)** / **288/321 (89.72%)** | **17.5** | 0.0404 | Pass / No | 26.4 / 28.0 / 26.5 | **3.0** / 4.0 / 7.0 | **FAIL** (-14 on `p01`, 10 s max loss; let spare ball back in) | **DROP** (uncalibrated) |
 | `a5_fixes_combined` (`a1` + motion-gated above + 6 yd goal) | 92/92 / 121/121 | 82/87 / **114/119** | 63/67 / 77/81 | 237/246 (96.34%) / **312/321 (97.20%)** | **5.5** | 0.0404 | Pass / No | 26.5 / 27.8 / 26.5 | 1.0 / 4.0 / 7.0 | **NEUTRAL vs `a1`** (fixed all `a3` regressions; 0 gain over `a1`) | Keep `a1` + angular `ball_series`; hold exemptions until calibrated held-out |
+| `w45_great_circle` (`play_zone_anchor_w45_gc`, post-cleanup `c74c9357`) | **92/92** / **121/121** | **83/87** / **115/119** | 63/67 / 77/81 | **238/246 (96.75%)** / **313/321 (97.51%)** | **4.5** | 0.0407 | Pass / No | 31.5 / 39.8 / 25.4 | 1.0 / **2.0** / 9.0 | **BEST OVERALL** (zero per-game calibration; dynamic zoom `23°–43°` on `p01`) | **KEEP** |
 
 ---
 
