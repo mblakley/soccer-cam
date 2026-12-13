@@ -71,6 +71,8 @@ class TrackConfig:
     play_zone_cost: float = 0.0
     play_lonely_deg: float = 12.0
     play_center_deg: float = 30.0
+    play_zone_kth: int = 1
+    restart_deg_cost: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -217,9 +219,9 @@ def track_ball(
         ):
             pa = player_angles[k]
             if len(pa) >= 12:
-                dist_deg = np.min(
-                    np.linalg.norm(pts[k][:, None, :] - pa[None], axis=2), axis=1
-                )
+                d_mat = np.linalg.norm(pts[k][:, None, :] - pa[None], axis=2)
+                kth = min(max(1, cfg.play_zone_kth), len(pa)) - 1
+                dist_deg = np.partition(d_mat, kth, axis=1)[:, kth]
                 med_yaw = float(np.median(pa[:, 0]))
                 far_center = np.abs(pts[k][:, 0] - med_yaw) > cfg.play_center_deg
                 out_of_play = (dist_deg > cfg.play_lonely_deg) & far_center
@@ -247,8 +249,29 @@ def track_ball(
         base = min(start_cost, restart)
         base_from = -1 if start_cost <= restart else run_arg
         if m:
-            c = base + emit[k]
-            bk = np.tile([base_from, -1], (m, 1))
+            if (
+                use_angular
+                and cfg.restart_deg_cost > 0.0
+                and run_arg >= 0
+                and best_arg[run_arg] >= 0
+                and restart < start_cost
+            ):
+                prev_pt = pts[run_arg][best_arg[run_arg]]
+                dt_r = max(float(times[k] - times[run_arg]), 0.0)
+                d_r = np.linalg.norm(pts[k] - prev_pt[None, :], axis=1)
+                excess = np.maximum(0.0, d_r - max_speed * dt_r)
+                r_vec = restart + cfg.restart_deg_cost * excess
+                use_r = r_vec < start_cost
+                c = np.where(use_r, r_vec, start_cost) + emit[k]
+                bk = np.column_stack(
+                    [
+                        np.where(use_r, run_arg, -1).astype(np.int64),
+                        np.full(m, -1, dtype=np.int64),
+                    ]
+                )
+            else:
+                c = base + emit[k]
+                bk = np.tile([base_from, -1], (m, 1))
             lk = np.zeros(m, dtype=bool)
             for kp in range(max(0, k - K), k):
                 if not len(rows[kp]):

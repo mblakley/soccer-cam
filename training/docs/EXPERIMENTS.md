@@ -8,6 +8,16 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-PLAYZONE-02: 4th-nearest player mass + anti-teleport restart cost (declared 2026-12-12, before any run)
+
+Visual inspection of `p01` and `p02` showed both clips were distracted by a spare ball rolling near a single lone person/kid on the opposite side of the field (`x ~ 6500`) while 20+ players remained on the left (`x ~ 2700–3100`). `EXP-PLAYZONE-01` failed to block `p01`'s 9 s swing because (a) `play_zone_kth=1` was satisfied by the lone goalie/sub at `x=6850`, and (b) flat `restart_cost=6.0` allowed a 93° teleport in 0.2 s. Here we set `play_zone_kth=4` (4th-nearest in-field player) and `restart_deg_cost=0.25` nats/deg for impossible jump distance exceeding `angular_max_speed_deg_s * dt`.
+
+**Pass rule (declared before running):**
+1. On `p01`–`p03`: `hybrid-ang-pz2` or `chooser-dist-ang-pz2` eliminates `p01`'s 9 s right-side swing (`p01` `ball_any >= 90%`, `max_loss_s <= 4.0 s`), keeps unseen `p02` `>= 94%` (`max_loss_s <= 2.5 s`), and reaches **`>= 95.0%` pooled `ball_any`** across `p01`–`p03`.
+2. All S7 (`hfov_p50 <= base + 2.0°`), S8 (`max_blank <= 0.05`), and `tilt_pass` guards hold.
+
+---
+
 ## EXP-PLAYZONE-01: in-field player play-zone anchor & crowd fallback (declared 2026-12-12, before any run)
 
 Miss diagnosis of `EXP-TRACK-ANG-01` / `EXP-CHOOSER-03` showed that **39 / 40 missed frames** on `p01` and unseen `p02` occurred because the camera jumped +3,700–4,100 px (~85° yaw) into an empty corner decoy while all 19–30 in-field players were clustered within 34–840 px of the true ball. Because in-field player distribution is geometry-, venue-, and lighting-invariant, we add an off-by-default play-zone penalty (`play_zone_cost=2.5` nats when `>= 6` in-field players exist, nearest in-field player `> play_lonely_deg=12°`, and yaw from median in-field player `> play_center_deg=30°`) plus polygon-filtered in-field `players_center` for the lost-ball fallback.
