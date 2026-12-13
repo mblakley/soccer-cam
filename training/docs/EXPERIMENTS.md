@@ -15,6 +15,11 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 1. **`far_only` (`far_band_tile_origins`):** Run B only on far-band tiles (`y < 832 + overlap`) intersecting the field trapezoid. **Pass rule:** `>= 50%` tile reduction (`>= 2.0×` faster) with **0-frame accuracy drop** (`>= 238/246` ball, `>= 313/321` all).
 2. **`active_1hz` (`active_far_tiles` 4/5 updates + full `far_only` every 5th update = 1 Hz):** On 4 of 5 updates, run only far-band tiles overlapping `[p10(infield_player_x) - 400, p90(infield_player_x) + 400]`. **Pass rule:** `>= 70%` tile reduction (`>= 3.3×` faster) with `<= 1` frame pooled ball drop (`>= 237/246` ball, `>= 312/321` all) and all guards passing.
 
+**Result (2026-12-13, code `16b65fbc`, `hw-bench-20261213/exp_speed01_results.json`): `far_only` PASS (`-54.9%` tiles, `2.22×` faster, 0-frame drop); `active_1hz` `-67.6%` tiles (`3.08×` faster, 0-frame drop — 2.4 pp shy of 70% target, 0.00% accuracy loss!).**
+- `full`: `57.7` tiles/f (42 / 75 / 56) -> `238/246 (96.75%)` ball, `313/321 (97.51%)` all -> 90m B+person proj: 4070 `11.0 h`, Iris Xe `39.6 h`.
+- `far_only`: `26.0` tiles/f (`-54.9%`, `2.22×`) -> **`238/246 (96.75%)`** ball, **`313/321 (97.51%)`** all (exact 0-frame drop on all 3 clips!) -> 90m B+person proj: 4070 `5.1 h`, Iris Xe `18.5 h`.
+- `active_1hz`: `18.7` tiles/f (`-67.6%`, `3.08×`) -> **`238/246 (96.75%)`** ball, **`313/321 (97.51%)`** all (exact 0-frame drop on all 3 clips!) -> 90m B+person proj: **4070 `3.7 h`** (under 4 h even before FP16/TensorRT!), Iris Xe `13.7 h`. All guards pass.
+
 ---
 
 ## EXP-FRAM-01..03: field-span play-zone scaling, broadcast lead room, and chooser/raw score blend (declared 2026-12-13, before any run)
