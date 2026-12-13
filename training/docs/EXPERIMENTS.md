@@ -8,6 +8,15 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-SPEED-01: far-band-only & play-zone-active B tiling (declared 2026-12-13, before any run)
+
+`DetrBoxDetector` currently runs 45–60 RF-DETR tiles/frame (`y = 100..2048`), even though `near_band_detect` already covers `y = 832..2048` (10× faster) and `clip_framer.route()` drops B's near-band rows. Here we measure tile count reduction and exact end-to-end framing accuracy on `p01`–`p03` (comparator: `play_zone_anchor_w45_gc.json` on `exp/framer-winners-combined`, `238/246 = 96.75%` ball / `313/321 = 97.51%` all / `4.5 s` lost):
+
+1. **`far_only` (`far_band_tile_origins`):** Run B only on far-band tiles (`y < 832 + overlap`) intersecting the field trapezoid. **Pass rule:** `>= 50%` tile reduction (`>= 2.0×` faster) with **0-frame accuracy drop** (`>= 238/246` ball, `>= 313/321` all).
+2. **`active_1hz` (`active_far_tiles` 4/5 updates + full `far_only` every 5th update = 1 Hz):** On 4 of 5 updates, run only far-band tiles overlapping `[p10(infield_player_x) - 400, p90(infield_player_x) + 400]`. **Pass rule:** `>= 70%` tile reduction (`>= 3.3×` faster) with `<= 1` frame pooled ball drop (`>= 237/246` ball, `>= 312/321` all) and all guards passing.
+
+---
+
 ## EXP-FRAM-01..03: field-span play-zone scaling, broadcast lead room, and chooser/raw score blend (declared 2026-12-13, before any run)
 
 Comparator: `w45_great_circle` (`play_zone_anchor_w45_gc.json` on `p01`–`p03`: `238/246 = 96.75%` ball, `233/246 = 94.72%` m10, `313/321 = 97.51%` all, `4.5 s` lost). Guards on every arm/clip: `max_blank <= 0.05`, `tilt_pass`, `uncapped = False`, `hfov_p50 <= comp + 2.0°`, `pan_rev <= comp + 2.0/m`.

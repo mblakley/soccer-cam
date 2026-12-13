@@ -58,6 +58,60 @@ def tile_origins(
     return [(x, y) for y in ys for x in xs]
 
 
+def far_band_tile_origins(
+    polygon,
+    w: int,
+    h: int,
+    *,
+    near_band_y: int = 832,
+    tile: int = TILE,
+    overlap: int = TILE_OVERLAP,
+) -> list[tuple[int, int]]:
+    """Tile origins restricted to the far band (above ``near_band_y``) intersecting the field
+    trapezoid (expanded upward by ``BAND_ABOVE`` for airborne balls). Skips redundant near-band
+    tiles already covered by ``near_band_detect`` and empty non-field corners."""
+    x0, y0, x1, y1 = field_band_rect(polygon, w, h)
+    # Keep tiles whose top sits above near_band_y (small overlap into near band is fine)
+    far_y1 = min(y1, max(y0 + tile, near_band_y + overlap))
+    origins = tile_origins((x0, y0, x1, far_y1), tile=tile, overlap=overlap)
+    poly = np.asarray(polygon, dtype=np.float32).reshape(-1, 2)
+    poly_cv = poly.reshape(-1, 1, 2)
+    kept: list[tuple[int, int]] = []
+    for ox, oy in origins:
+        # Keep tile if any corner/center is within BAND_ABOVE+BAND_SIDE of the field polygon
+        # or if it sits vertically above the field's x-span (airborne dome)
+        pts = [
+            (ox, oy),
+            (ox + tile, oy),
+            (ox, oy + tile),
+            (ox + tile, oy + tile),
+            (ox + tile * 0.5, oy + tile * 0.5),
+        ]
+        near_poly = any(
+            cv2.pointPolygonTest(poly_cv, (float(px), float(py)), True) >= -BAND_ABOVE
+            for px, py in pts
+        )
+        if near_poly:
+            kept.append((ox, oy))
+    return kept or origins
+
+
+def active_far_tiles(
+    far_origins: list[tuple[int, int]],
+    infield_player_xs: np.ndarray,
+    *,
+    pad_px: float = 400.0,
+    tile: int = TILE,
+) -> list[tuple[int, int]]:
+    """Subset of ``far_origins`` overlapping the active in-field player x-span [p10-pad, p90+pad]."""
+    if len(infield_player_xs) < 6:
+        return far_origins
+    lo = float(np.percentile(infield_player_xs, 10)) - pad_px
+    hi = float(np.percentile(infield_player_xs, 90)) + pad_px
+    sel = [o for o in far_origins if (o[0] + tile >= lo) and (o[0] <= hi)]
+    return sel or far_origins
+
+
 def merge(cands: list[CandidateRow], radius: float, top_k: int) -> list[CandidateRow]:
     """Greedy distance NMS across overlapping tiles, highest confidence first."""
     keep: list[CandidateRow] = []
