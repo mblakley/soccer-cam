@@ -107,8 +107,6 @@ class PathConfig:
     # pan / tilt: dead zone as a fraction of the half view, then the frame edge
     pan_dead_zone: float = 0.45
     pan_edge: float = 0.9
-    lead_s: float = 0.0
-    lead_max_frac: float = 0.20
     tilt_dead_zone: float = 0.35
     tilt_edge: float = 0.85
     pan_speed_deg_s: float = 30.0
@@ -1028,27 +1026,10 @@ def plan_clip(
     )
     half_h = lens_path / 2
     half_v = half_h * 9 / 16
-    pan_target = ball_yaw
-    if path_cfg.lead_s > 0.0 and n > 2:
-        win = max(1, int(round(0.5 * fps)))
-        vel = np.zeros(n)
-        ok_b = np.isfinite(ball_yaw)
-        for i in range(n):
-            if not ok_b[i]:
-                continue
-            j0 = max(0, i - win)
-            if ok_b[j0] and i > j0:
-                vel[i] = (ball_yaw[i] - ball_yaw[j0]) * fps / (i - j0)
-        shift = np.clip(
-            vel * path_cfg.lead_s,
-            -path_cfg.lead_max_frac * half_h,
-            path_cfg.lead_max_frac * half_h,
-        )
-        pan_target = np.where(ok_b, ball_yaw + shift, ball_yaw)
     pan = l1_path_chunked(
         [
-            (pan_target, path_cfg.pan_dead_zone * half_h, w_ball, 0),
-            (pan_target, path_cfg.pan_edge * half_h, path_cfg.edge_weight * w_ball, 0),
+            (ball_yaw, path_cfg.pan_dead_zone * half_h, w_ball, 0),
+            (ball_yaw, path_cfg.pan_edge * half_h, path_cfg.edge_weight * w_ball, 0),
             (crowd_yaw, path_cfg.pan_dead_zone * half_h, w_lost, 0),
             # keep the view's sides inside the panorama (soft, like the blank range)
             (
