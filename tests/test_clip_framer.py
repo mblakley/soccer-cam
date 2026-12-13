@@ -327,3 +327,76 @@ def test_named_framer_configs_load_and_name_only_known_settings():
     assert opt_t == pz2_t
     assert opt_p.view_width_m == 30.0 and opt_p.lens_min_deg == 24.0
     assert opt_p.relax_caps_on_failure
+
+
+def test_the_ideal_lens_gives_the_same_angles_and_track_as_the_default():
+    """With the adopted (ideal) lens, angle_lens changes nothing: same angles, same track."""
+    from training.cli.clip_framer import track_angles
+    from video_grouper.inference.camera_model import Lens
+    from video_grouper.inference.cylindrical_view import pixel_to_yaw_pitch
+
+    ideal = tuple(float(v) for v in Lens().to_vector())
+    rng = np.random.default_rng(3)
+    xy = np.c_[rng.uniform(0, 7680, 50), rng.uniform(0, 2160, 50)]
+    want = np.array([pixel_to_yaw_pitch(x, y, 7680, 2160, 180.0) for x, y in xy])
+    got = track_angles(xy, 7680, 2160, TrackConfig(angle_lens=ideal))
+    assert np.allclose(got, want, atol=1e-9)
+
+    class _Geo:
+        def image_to_world(self, xy):
+            return np.zeros((len(xy), 2))
+
+    times = np.arange(30) * 0.2
+    rows = [
+        np.array(
+            [[2000.0 + 30 * k, 1200.0, 0.6], [6000.0 - 200 * (k % 3), 400.0, 0.5]]
+        )
+        for k in range(30)
+    ]
+    base = track_ball(
+        times, rows, _Geo(), cfg=TrackConfig(angular_link=True), image_size=(7680, 2160)
+    )
+    lens = track_ball(
+        times,
+        rows,
+        _Geo(),
+        cfg=TrackConfig(angular_link=True, angle_lens=ideal),
+        image_size=(7680, 2160),
+    )
+    assert np.array_equal(base[0], lens[0]) and np.array_equal(base[1], lens[1])
+
+
+def test_a_distorting_lens_moves_edge_angles_and_a_short_lens_vector_is_refused():
+    from training.cli.clip_framer import track_angles
+    from video_grouper.inference.camera_model import Lens
+
+    bent = Lens(k=((0.05, 0.0), (0.05, 0.0)))
+    cfg = TrackConfig(angle_lens=tuple(float(v) for v in bent.to_vector()))
+    centre = track_angles([[1920.0, 1080.0]], 7680, 2160, cfg)
+    ideal_c = track_angles([[1920.0, 1080.0]], 7680, 2160)
+    edge = track_angles([[100.0, 200.0]], 7680, 2160, cfg)
+    ideal_e = track_angles([[100.0, 200.0]], 7680, 2160)
+    assert np.allclose(centre, ideal_c, atol=1e-6)  # the distortion centre does not move
+    assert np.abs(edge - ideal_e).max() > 0.5
+    with pytest.raises(ValueError):
+        track_angles([[1.0, 1.0]], 7680, 2160, TrackConfig(angle_lens=(1.0, 2.0)))
+
+
+def test_great_circle_distance_shrinks_yaw_steps_away_from_the_horizon():
+    from training.cli.clip_framer import angle_distance
+
+    a = np.array([[0.0, 0.0], [0.0, 40.0]])
+    b = np.array([[10.0, 0.0], [10.0, 40.0]])
+    flat = np.diag(angle_distance(a, b))
+    sphere = np.diag(angle_distance(a, b, great_circle=True))
+    assert np.allclose(flat, [10.0, 10.0])
+    assert np.isclose(sphere[0], 10.0) and sphere[1] < 8.0
+
+
+def test_the_ground_track_with_player_feet_still_runs_and_keeps_the_lonely_cost():
+    """Default (flat) linking with feet: a lonely weak row is avoided, a near-player row kept."""
+    times = np.arange(10) * 0.2
+    rows = [np.array([[1000.0 + 20 * k, 500.0, 0.4], [5000.0, 500.0, 0.45]]) for k in range(10)]
+    feet = [np.array([[10.0 + 0.2 * k, 5.0]]) for k in range(10)]
+    choice, _ = track_ball(times, rows, FlatField(), feet, TrackConfig())
+    assert np.all(choice == 0)

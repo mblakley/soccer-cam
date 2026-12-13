@@ -73,6 +73,16 @@ class TrackConfig:
     play_center_deg: float = 30.0
     play_zone_kth: int = 1
     restart_deg_cost: float = 0.0
+    # Angles the tracker links and zones in (only with angular_link). Empty: the ideal
+    # equirectangular panorama (pixel_to_yaw_pitch), which is also the adopted camera model
+    # (DECISIONS 2026-12-10 (f): fitted distortion is not adopted). Fourteen numbers: a
+    # camera_model.Lens vector (Lens.to_vector order) for one camera model; each row's ray in
+    # that lens, as yaw and pitch in the camera frame. The camera path keeps the renderer's
+    # ideal angles either way, so only linking, the restart cost and the play zone change.
+    angle_lens: tuple = ()
+    # Distances between angles: False, plain difference of (yaw, pitch); True, the angle
+    # between the two rays on the sphere (yaw differences shrink by cos(pitch)).
+    great_circle: bool = False
 
 
 @dataclass(frozen=True)
@@ -122,6 +132,57 @@ class Rows:
     times: np.ndarray
     rows: list
     source: list = field(default_factory=list)
+
+
+def track_angles(xy, width, height, cfg: TrackConfig = TrackConfig()) -> np.ndarray:
+    """Source pixels ``(M, 2)`` -> ``(M, 2)`` (yaw_deg, pitch_deg) the tracker works in.
+
+    Ideal panorama by default; with ``cfg.angle_lens`` the ray of each pixel in that lens
+    (per-half field of view, distortion and seam rotation), in the camera frame, so no pose
+    or scale is needed. NaN where the lens has no ray (past its fold)."""
+    xy = np.asarray(xy, dtype=np.float64).reshape(-1, 2)
+    if not len(xy):
+        return np.zeros((0, 2))
+    if not cfg.angle_lens:
+        return np.array(
+            [
+                pixel_to_yaw_pitch(float(x), float(y), width, height, SRC_HFOV)
+                for x, y in xy
+            ],
+            dtype=np.float64,
+        ).reshape(-1, 2)
+    from video_grouper.inference.camera_model import (  # noqa: PLC0415
+        CameraModel,
+        Lens,
+        Pose,
+    )
+
+    if len(cfg.angle_lens) != 14:
+        raise ValueError(f"angle_lens needs 14 numbers, got {len(cfg.angle_lens)}")
+    cam = CameraModel(Lens.from_vector(cfg.angle_lens), Pose(), int(width), int(height))
+    half = cam._half(xy[:, 0])
+    r = cam._ideal_to_cam(cam.undistort(xy), half)
+    right = half == 1
+    if right.any():
+        r[right] = r[right] @ cam._seam().T
+    yaw = np.degrees(np.arctan2(r[:, 0], r[:, 2]))
+    pitch = np.degrees(np.arctan2(r[:, 1], np.hypot(r[:, 0], r[:, 2])))
+    return np.column_stack([yaw, pitch])
+
+
+def angle_distance(a, b, great_circle: bool = False) -> np.ndarray:
+    """Pairwise distance in degrees between angle rows ``a (M, 2)`` and ``b (N, 2)``."""
+    a = np.asarray(a, dtype=np.float64).reshape(-1, 2)
+    b = np.asarray(b, dtype=np.float64).reshape(-1, 2)
+    if not great_circle:
+        return np.linalg.norm(a[:, None, :] - b[None, :, :], axis=2)
+
+    def unit(v):
+        y, p = np.radians(v[:, 0]), np.radians(v[:, 1])
+        return np.column_stack([np.cos(p) * np.sin(y), np.sin(p), np.cos(p) * np.cos(y)])
+
+    dot = np.clip(unit(a) @ unit(b).T, -1.0, 1.0)
+    return np.degrees(np.arccos(dot))
 
 
 def expected_diameter(geometry, xy) -> np.ndarray:
@@ -178,21 +239,19 @@ def track_ball(
     K = max(1, int(round(cfg.max_link_s / step)))
     use_angular = bool(cfg.angular_link and image_size is not None)
     pts = []
+    gc = bool(use_angular and cfg.great_circle)
+
+    def pair_dist(a, b):
+        if use_angular:
+            return angle_distance(a, b, gc)
+        return np.linalg.norm(
+            np.asarray(a)[:, None, :] - np.asarray(b)[None, :, :], axis=2
+        )
+
     for r in rows:
         if use_angular:
             w_px, h_px = image_size
-            if len(r):
-                arr = np.asarray(r[:, :2], dtype=np.float64)
-                yp = np.array(
-                    [
-                        pixel_to_yaw_pitch(float(x), float(y), w_px, h_px, SRC_HFOV)
-                        for x, y in arr
-                    ],
-                    dtype=np.float64,
-                )
-            else:
-                yp = np.zeros((0, 2))
-            pts.append(yp.reshape(-1, 2))
+            pts.append(track_angles(r[:, :2] if len(r) else [], w_px, h_px, cfg))
         else:
             w = (
                 geometry.image_to_world(np.asarray(r[:, :2], dtype=np.float64))
@@ -221,7 +280,7 @@ def track_ball(
         ):
             pa = player_angles[k]
             if len(pa) >= 12:
-                d_mat = np.linalg.norm(pts[k][:, None, :] - pa[None], axis=2)
+                d_mat = pair_dist(pts[k], pa)
                 kth = min(max(1, cfg.play_zone_kth), len(pa)) - 1
                 dist_deg = np.partition(d_mat, kth, axis=1)[:, kth]
                 med_yaw = float(np.median(pa[:, 0]))
@@ -260,7 +319,7 @@ def track_ball(
             ):
                 prev_pt = pts[run_arg][best_arg[run_arg]]
                 dt_r = max(float(times[k] - times[run_arg]), 0.0)
-                d_r = np.linalg.norm(pts[k] - prev_pt[None, :], axis=1)
+                d_r = pair_dist(pts[k], prev_pt[None, :])[:, 0]
                 excess = np.maximum(0.0, d_r - max_speed * dt_r)
                 r_vec = restart + cfg.restart_deg_cost * excess
                 use_r = r_vec < start_cost
@@ -279,7 +338,7 @@ def track_ball(
                 if not len(rows[kp]):
                     continue
                 dt = times[k] - times[kp]
-                d = np.linalg.norm(pts[k][:, None, :] - pts[kp][None, :, :], axis=2)
+                d = pair_dist(pts[k], pts[kp])
                 sigma = speed_sigma * dt + pos_sigma
                 tr = 0.5 * (d / sigma) ** 2
                 tr = np.where(d > max_speed * dt + pos_sigma, np.inf, tr)
@@ -379,8 +438,9 @@ def players_center(boxes, width, height, polygon_px=None) -> np.ndarray:
     return out
 
 
-def infield_player_angles(boxes, width, height, polygon_px) -> list:
-    """Per frame: (M, 2) panorama (yaw_deg, pitch_deg) of player feet within 80 px of polygon."""
+def infield_player_angles(boxes, width, height, polygon_px, cfg=None) -> list:
+    """Per frame: (M, 2) panorama (yaw_deg, pitch_deg) of player feet within 80 px of polygon
+    (in ``cfg.angle_lens`` angles when given, as :func:`track_angles`)."""
     import cv2  # noqa: PLC0415
 
     poly = np.asarray(polygon_px, dtype=np.float32).reshape(-1, 1, 2)
@@ -393,12 +453,16 @@ def infield_player_angles(boxes, width, height, polygon_px) -> list:
             fx = float((row[0] + row[2]) * 0.5 * width)
             fy = float(row[3] * height)
             if cv2.pointPolygonTest(poly, (fx, fy), True) > margin_px:
-                pts.append(pixel_to_yaw_pitch(fx, fy, width, height, SRC_HFOV))
-        out.append(
-            np.asarray(pts, dtype=np.float64).reshape(-1, 2)
-            if pts
-            else np.zeros((0, 2), dtype=np.float64)
-        )
+                pts.append((fx, fy))
+        if cfg is not None and cfg.angle_lens:
+            ang = track_angles(pts, width, height, cfg)
+            ang = ang[np.all(np.isfinite(ang), axis=1)]
+        else:
+            ang = np.asarray(
+                [pixel_to_yaw_pitch(x, y, width, height, SRC_HFOV) for x, y in pts],
+                dtype=np.float64,
+            ).reshape(-1, 2)
+        out.append(ang)
     return out
 
 
@@ -780,7 +844,7 @@ def plan_clip(
     span_boxes = [obs["player_boxes"][k] for k in span]
     feet = feet_world(span_boxes, width, height, geometry)
     p_angles = (
-        infield_player_angles(span_boxes, width, height, polygon)
+        infield_player_angles(span_boxes, width, height, polygon, track_cfg)
         if track_cfg.angular_link and track_cfg.play_zone_cost > 0.0
         else None
     )
