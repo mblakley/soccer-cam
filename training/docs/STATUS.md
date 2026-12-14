@@ -1,6 +1,14 @@
 # Current Status
 
-*Last updated: 2026-12-13 — gap recovery removes both long02 swings.*
+*Last updated: 2026-12-13 — subpixel pan candidate for review.*
+
+## 2026-12-13 — Fractional camera movement in the cylindrical renderer
+
+- EXP-FRAM-07 keeps fractional framing angles and crop boundaries through projection.
+  On the frozen `long02` path, the applied pan moves on every transition from 2:47
+  to the end. Ball coverage is unchanged on both frozen three-minute clips.
+- Visual review uses the same source frames, stabilization setting, and camera commands
+  in both arms.
 
 ## 2026-12-13 — Tight recurrence and evidence from skipped frames prevent both long02 swings
 

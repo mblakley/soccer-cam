@@ -320,10 +320,10 @@ def _solve_framing(
             geom.src_hfov_deg,
             out_w,
             out_h,
-            round(hfov, 1),
+            hfov,
             -1.0,
             -1.0,
-            round(pitch_s, 1),
+            pitch_s,
             mt,
             0.0,
             0.0,
@@ -334,16 +334,16 @@ def _solve_framing(
             geom.src_hfov_deg,
             out_w,
             out_h,
-            round(hfov, 1),
+            hfov,
             -1.0,
             -1.0,
-            round(pitch_s, 1),
+            pitch_s,
             mt,
             10.0,
             0.0,
         )
-        c0 = center_column_rows(p0, round(yaw_s, 1))
-        c1 = center_column_rows(p1, round(yaw_s, 1))
+        c0 = center_column_rows(p0, yaw_s)
+        c1 = center_column_rows(p1, yaw_s)
 
         def solve(idx, target, c0=c0, c1=c1):
             slope = (c1[idx] - c0[idx]) / 10.0
@@ -455,15 +455,15 @@ def _frame_view(
         src_hfov_deg=geom.src_hfov_deg,
         out_w=out_w,
         out_h=out_h,
-        view_hfov_deg=round(view_hfov * cfg.render_zoom_scale, 1),
+        view_hfov_deg=view_hfov * cfg.render_zoom_scale,
         src_vfov_deg=-1.0,
         view_vfov_deg=-1.0,
-        view_pitch_deg=round(pitch, 1),
+        view_pitch_deg=pitch,
         mount_tilt_deg=geom.mount_tilt_deg,
-        view_pitch_offset_deg=round(view_pitch_offset, 2),
-        view_roll_deg=round(view_roll, 2),
+        view_pitch_offset_deg=view_pitch_offset,
+        view_roll_deg=view_roll,
     )
-    return params, round(yaw, 1)
+    return params, yaw
 
 
 def _load_commands(camera_path_file: str) -> tuple[list, int]:

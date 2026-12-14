@@ -124,18 +124,15 @@ class RenderedView:
         return True, float(min(u, v, 1 - u, 1 - v))
 
 
-def _round(command) -> tuple[float, float, float]:
-    """camera_path/1 rounding, so cached measurements match what the renderer reads."""
-    return (
-        round(float(command[0]), 1),
-        round(float(command[1]), 1),
-        round(float(command[2]), 2),
-    )
+def clip_command(command) -> tuple[float, float, float]:
+    """Keep review renders and measurements at the same command precision."""
+    cx, cy, hfov = command
+    return round(float(cx), 2), round(float(cy), 2), round(float(hfov), 2)
 
 
 def motion_report(view: RenderedView, commands, fps: float) -> dict:
     """Applied motion of a per-frame command list (one command per presented frame)."""
-    measured = [view.measure(_round(c)) for c in commands]
+    measured = [view.measure(clip_command(c)) for c in commands]
     angles = np.asarray([m.applied for m in measured])
     delta = np.diff(angles, axis=0)
     peak = np.max(np.abs(delta), axis=0) * fps if len(delta) else np.zeros(3)
@@ -188,7 +185,7 @@ def ball_in_frame(view: RenderedView, commands, g_start: int, rows) -> dict:
     for row in rows:
         j = row["frame"] - g_start
         if 0 <= j < len(commands):
-            inside, margin = view.contains(_round(commands[j]), row["xy"])
+            inside, margin = view.contains(clip_command(commands[j]), row["xy"])
         else:
             inside, margin = False, -1.0
         out.append({**row, "in_frame": inside, "edge_margin": margin})
@@ -265,7 +262,7 @@ def loss_report(
         }
     frames = np.asarray([f for f, _ in refs], dtype=np.float64)
     inside = np.asarray(
-        [view.contains(_round(commands[f - g_start]), xy)[0] for f, xy in refs]
+        [view.contains(clip_command(commands[f - g_start]), xy)[0] for f, xy in refs]
     )
     half = max_gap_s / 2 * fps
     gaps = np.diff(frames)

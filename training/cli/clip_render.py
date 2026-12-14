@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from training.cli.framer_measure import RenderedView
+from training.cli.framer_measure import RenderedView, clip_command
 from video_grouper.pipeline.steps.render import _frame_view, _warp_frame
 
 
@@ -104,7 +104,7 @@ def main():
             t = time.monotonic()
             panels = []
             for (cmds, g0), label in zip(paths, args.label, strict=True):
-                command = tuple(round(float(v), 2) for v in cmds[g - g0])
+                command = clip_command(cmds[g - g0])
                 params, yaw = _frame_view(
                     command,
                     view.geometry,

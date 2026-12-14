@@ -8,6 +8,34 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-FRAM-07: fractional pan through the renderer (2026-12-13)
+
+The `long02` camera requests about 1.21 source pixels of movement per frame from
+2:47 to the end. The renderer rounds the solved angles and then rounds the leveled
+panorama crop to integer endpoints. At 1080p, the horizontal projection of a stationary
+center point holds to within 0.02 px on 180 of 260 transitions. The median moving
+transition jumps 4.88 px.
+
+Replay the fixed `long01` and `long02` camera commands from the `01746203` review.
+Keep fractional angles in the framing solve and view, and sample a floating crop
+using the same half-pixel transform in OpenCV and OpenCL. Keep shift-to-fit at the
+panorama boundaries. Measure the same projection used for the clip renders.
+
+On the `long02` late-pan window, all 260 transitions move the applied source center
+by more than 0.001 degrees with the candidate, compared with 104 of 260 for the
+original renderer. On `long01` at 2:02.95–2:06.95, the corresponding counts are 80
+of 80 and 28 of 80. The two original swing windows and both slow-pan windows stay
+under the 5% blank and 15 degrees/s tilt limits. The human label results stay at
+130/135 visible and 172/180 positioned on `long01`, and 144/144 visible and 179/179
+positioned on `long02`. The exact misses and counts inside the 10% edge margin agree
+within each pair. OpenCV and OpenCL outputs agree within one intensity level per
+channel on synthetic gradient crops at four interior and boundary positions.
+
+The motion measurements support an A/B on the same source frames and same
+stabilization setting. The visual outcome is pending.
+
+---
+
 ## EXP-FRAM-06: brief false tracks during weak detections (2026-12-13)
 
 Use the EXP-FRAM-05 recovery preset at `59acff60` as the comparator. At 2:00–2:02 of

@@ -537,8 +537,10 @@ def _optical_axis_world(p: CylindricalViewParams, view_yaw_deg: float, r_cw):
     )
 
 
-def crop_box(pano: LeveledPano, p: CylindricalViewParams, view_yaw_deg: float):
-    """The view's window in the leveled panorama as integer ``(x0, y0, w, h)`` pano pixels.
+def crop_box(
+    pano: LeveledPano, p: CylindricalViewParams, view_yaw_deg: float
+) -> tuple[float, float, float, float]:
+    """The view window as fractional ``(x0, y0, w, h)`` panorama pixels.
 
     Centres on the optical axis and spans the view's hfov/vfov (cylindrical zoom = linear
     crop). A window that would cross the pano boundary is SHIFTED to fit, never
@@ -566,9 +568,10 @@ def crop_box(pano: LeveledPano, p: CylindricalViewParams, view_yaw_deg: float):
 
     x0, y0 = to_px(caz - half_az, cel - half_el)
     x1, y1 = to_px(caz + half_az, cel + half_el)
-    x0i, x1i = max(int(round(min(x0, x1))), 0), min(int(round(max(x0, x1))), pw)
-    y0i, y1i = max(int(round(min(y0, y1))), 0), min(int(round(max(y0, y1))), ph)
-    return x0i, y0i, x1i - x0i, y1i - y0i
+    # Guard the edges against floating-point error after shifting to fit.
+    x0, x1 = max(x0, 0.0), min(x1, float(pw))
+    y0, y1 = max(y0, 0.0), min(y1, float(ph))
+    return x0, y0, x1 - x0, y1 - y0
 
 
 def warp_crop_maps(pano: LeveledPano, p: CylindricalViewParams, view_yaw_deg: float):
@@ -579,11 +582,17 @@ def warp_crop_maps(pano: LeveledPano, p: CylindricalViewParams, view_yaw_deg: fl
 
     x0, y0, w, h = crop_box(pano, p, view_yaw_deg)
     dst = (p.out_w, p.out_h)
+    sx, sy = w / p.out_w, h / p.out_h
+    # Use the same half-pixel sampling convention as resize and the OpenCL warp.
+    transform = np.array(
+        [[sx, 0.0, x0 + (sx - 1.0) / 2], [0.0, sy, y0 + (sy - 1.0) / 2]]
+    )
+    flags = cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP
     return (
-        cv2.resize(
-            pano.map_x[y0 : y0 + h, x0 : x0 + w], dst, interpolation=cv2.INTER_LINEAR
+        cv2.warpAffine(
+            pano.map_x, transform, dst, flags=flags, borderMode=cv2.BORDER_REPLICATE
         ),
-        cv2.resize(
-            pano.map_y[y0 : y0 + h, x0 : x0 + w], dst, interpolation=cv2.INTER_LINEAR
+        cv2.warpAffine(
+            pano.map_y, transform, dst, flags=flags, borderMode=cv2.BORDER_REPLICATE
         ),
     )
