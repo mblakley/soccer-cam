@@ -21,6 +21,7 @@ from training.cli.clip_framer import (  # noqa: E402
     route,
     track_ball,
 )
+from training.cli.near_band_detect import NearCanvas, band_canvas, collect  # noqa: E402
 
 
 class FlatField:
@@ -34,6 +35,53 @@ class FlatField:
 
     def expected_ball_diameter_px(self, pts):
         return np.where(np.asarray(pts)[:, 1] > 1000, 20.0, 8.0)
+
+
+def test_near_canvas_uses_display_pixel_outline_and_rejects_padding():
+    outline = np.array(
+        [
+            [196, 954],
+            [1206, 1002],
+            [2049, 1002],
+            [2786, 974],
+            [3867, 892],
+            [2744, 289],
+            [2404, 223],
+            [2014, 205],
+            [1745, 236],
+            [1295, 306],
+        ]
+    )
+    canvas = NearCanvas.for_game((4096, 1800), outline)
+    assert canvas.band_rows == (85, 1122)
+    assert canvas.content_size == (3840, 972)
+    assert canvas.size == (3840, 992)
+    assert canvas.routing_diameter == pytest.approx(7.47, abs=0.01)
+    image = np.full((1800, 4096, 3), 110, dtype=np.uint8)
+    image[:85] = 20
+    image[1122:] = 70
+    prepared = band_canvas(image, canvas)
+    assert prepared.shape == (992, 3840, 3)
+    assert np.all(prepared[:972] == 110)
+    assert np.all(prepared[972:] == 114)
+    xy = [2049.0, 1002.0]
+    inner = (np.array(xy) - [0, 85]) * canvas.scale
+    raw = np.array([[*inner, 8, 8, 0.8, 0.5], [300, 975, 8, 8, 1, 1]])
+    assert np.asarray(collect(raw, canvas)) == pytest.approx(np.array([[*xy, 0.4]]))
+    # A different placement on the same camera must change the crop.
+    moved = NearCanvas.for_game((4096, 1800), outline + [0, 120])
+    assert moved.band_rows == (205, 1242)
+
+
+def test_calibrated_route_keeps_b_outside_the_crop_and_as_overlap_backup():
+    canvas = NearCanvas((4096, 1800), (250, 1150), (3840, 844))
+    b = [[500, 200, 0.7], [1000, 600, 0.7], [2000, 600, 0.7], [3100, 600, 0.2]]
+    near = [[1002, 602, 0.6]]
+    rows, sources = route([b], [near], FlatField(), True, canvas)
+    assert rows[0] == pytest.approx(
+        np.array([[500, 200, 0.7], [2000, 600, 0.49], [1002, 602, 0.6]])
+    )
+    assert sources[0].tolist() == [0, 0, 1]
 
 
 def test_the_track_follows_the_moving_ball_not_a_stronger_jumping_decoy():

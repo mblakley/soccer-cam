@@ -3,9 +3,9 @@
 The whole clip is known before the camera moves, so the camera is planned as a whole:
 
 1. **Rows.** Ball rows come from detector B (native tiles) and, in the hybrid, from the
-   near-band detector. Each detector is trusted only in its own size band, judged from the
-   field geometry at the row: a near-band row is kept where the expected ball diameter is at
-   least ``NEAR_PX`` source pixels, a B row where it is smaller. Responses that sit at one
+   near-band detector. The field geometry estimates the apparent size at each row. With a
+   calibrated canvas the crossover is measured in model input pixels and B also covers
+   outside the Near canvas and backs up Near around the crossover. Responses that sit at one
    spot longer than a ball rests are removed first (``fixed_response_rows``).
 2. **Track.** One ball position per detected frame, or none, chosen by a shortest path over
    all rows: a row costs ``-log(score)``, a frame with no row costs ``MISS_COST``, a step
@@ -25,6 +25,7 @@ Output: a camera_path/1 artifact (one ``[cx_px, cy_px, hfov_deg]`` per source fr
 """
 
 import argparse
+import hashlib
 import json
 import time
 from dataclasses import asdict, dataclass, field, fields, replace
@@ -34,6 +35,7 @@ import numpy as np
 import scipy.sparse as sp
 from scipy.optimize import linprog
 
+from training.cli.near_band_detect import NATIVE, NearCanvas
 from training.world_model.geometry import game_field_size
 from video_grouper.inference.camera_planner import save_camera_path
 from video_grouper.inference.cylindrical_view import (
@@ -231,17 +233,34 @@ def candidate_rows(balls, width, height) -> np.ndarray:
     return np.c_[arr[:, 0] * width, arr[:, 1] * height, arr[:, 2]]
 
 
-def route(b_rows, near_rows, geometry, hybrid: bool):
-    """Keep each detector's rows only in its own size band (B everywhere without hybrid)."""
+def route(b_rows, near_rows, geometry, hybrid: bool, canvas: NearCanvas | None = None):
+    """Route by apparent size, with overlap and coverage fallback for a calibrated canvas."""
     out, src = [], []
+    diameter_px = canvas.routing_diameter if canvas else NEAR_PX
     for b, n in zip(b_rows, near_rows if hybrid else [None] * len(b_rows), strict=True):
         b = np.asarray(b, dtype=np.float64).reshape(-1, 3)
         if hybrid:
             d = expected_diameter(geometry, b[:, :2])
-            b = b[~(d >= NEAR_PX)]  # unknown size stays with B
             n = np.asarray(n, dtype=np.float64).reshape(-1, 3)
             n = n[n[:, 2] >= FLOOR]
-            n = n[expected_diameter(geometry, n[:, :2]) >= NEAR_PX]
+            n = n[expected_diameter(geometry, n[:, :2]) >= diameter_px]
+            in_near_band = d >= diameter_px  # unknown size stays with B
+            if canvas is not None:
+                top, bottom = canvas.band_rows
+                in_near_band &= (b[:, 1] >= top) & (b[:, 1] < bottom)
+                backup = np.flatnonzero(
+                    in_near_band & (d <= 1.5 * diameter_px) & (b[:, 2] >= 0.30)
+                )
+                reliable_near = n[n[:, 2] >= 0.30, :2]
+                distance = np.linalg.norm(
+                    b[backup, None, :2] - reliable_near[None, :, :], axis=2
+                )
+                backup = backup[~np.any(distance <= 2 * diameter_px, axis=1)]
+                if len(backup):
+                    b = b.copy()
+                    b[backup, 2] *= 0.70
+                    in_near_band[backup] = False
+            b = b[~in_near_band]
         else:
             n = np.zeros((0, 3))
         out.append(np.r_[b, n])
@@ -249,7 +268,7 @@ def route(b_rows, near_rows, geometry, hybrid: bool):
     return out, src
 
 
-def corroborated_near_rows(b_rows, rows, sources, geometry):
+def corroborated_near_rows(b_rows, rows, sources, geometry, diameter_px=NEAR_PX):
     """Mark strong routed near detections that agree with a B detection in the same frame."""
     supported = []
     for b, candidates, source in zip(b_rows, rows, sources, strict=True):
@@ -261,7 +280,7 @@ def corroborated_near_rows(b_rows, rows, sources, geometry):
             distance = np.linalg.norm(xy[:, None, :] - strong_b[None, :, :], axis=2)
             diameter = expected_diameter(geometry, xy)
             # The field projection can extrapolate to very large sizes off the field.
-            radius = np.minimum(diameter, 2 * NEAR_PX)
+            radius = np.minimum(diameter, 2 * diameter_px)
             mask[near] = np.isfinite(diameter) & np.any(
                 distance <= radius[:, None], axis=1
             )
@@ -302,6 +321,7 @@ def track_ball(
     player_angles=None,
     field_yaw_span_deg=None,
     play_zone_support=None,
+    gap_diameter_px=NEAR_PX,
 ):
     """Shortest path over rows. Return the index (or -1) and link flag per frame.
 
@@ -339,7 +359,9 @@ def track_ball(
         # Bound the size prior, and retain the original allowance when size is unavailable.
         angular_scales = [
             np.clip(
-                np.nan_to_num(expected_diameter(geometry, r[:, :2]) / NEAR_PX, nan=1.0),
+                np.nan_to_num(
+                    expected_diameter(geometry, r[:, :2]) / gap_diameter_px, nan=1.0
+                ),
                 0.30,
                 1.0,
             )
@@ -912,12 +934,14 @@ def plan_clip(
     field_size=None,
     override_rows=None,
     camera_model=None,
+    near_canvas: NearCanvas | None = None,
 ):
     """Plan a camera path for global frames ``[g_start, g_end)``.
 
     ``obs``: observation window (``frames``, ``times``, ``balls``, ``player_boxes``,
     ``field``, ``width``, ``height``), the stored B and person rows of a whole half.
     ``near``: ``{frame: [[x_px, y_px, score], ...]}`` near-band rows (hybrid only).
+    ``near_canvas``: calibrated Near crop and scale, if recorded by the detector.
     ``field_size``: the game's :class:`~video_grouper.inference.field_size.FieldSize`; by default
     resolved from ``obs["game"]`` (:func:`training.world_model.geometry.game_field_size`). All
     metres, and so the speed limits in metres per second, are in this size's units.
@@ -929,6 +953,10 @@ def plan_clip(
         raise ValueError('zoom_size_source "camera_model" needs a camera_model')
     started = time.monotonic()
     width, height = obs["width"], obs["height"]
+    if near_canvas is not None and (
+        not hybrid or near_canvas.source_size != (width, height)
+    ):
+        raise ValueError("Near detector calibration does not match the hybrid source")
     polygon = np.asarray(obs["field"], dtype=np.float32).reshape(-1, 2) * [
         width,
         height,
@@ -940,6 +968,7 @@ def plan_clip(
         field_length_m=field_size.length_m,
         field_width_m=field_size.width_m,
         ball_diameter_m=field_size.ball_diameter_m,
+        image_size=(width, height) if near_canvas else None,
     )
     if not geometry.valid:
         raise ValueError("Invalid field geometry")
@@ -995,13 +1024,16 @@ def plan_clip(
                 wide_pass=track_cfg.fixed_wide_pass,
             )
         b_span = [b_all[k] for k in span]
-        rows, sources = route(b_span, near_rows, geometry, hybrid)
+        rows, sources = route(b_span, near_rows, geometry, hybrid, near_canvas)
         if (
             hybrid
             and track_cfg.play_zone_detector_agreement
             and track_cfg.play_zone_cost > 0.0
         ):
-            play_zone_support = corroborated_near_rows(b_span, rows, sources, geometry)
+            diameter_px = near_canvas.routing_diameter if near_canvas else NEAR_PX
+            play_zone_support = corroborated_near_rows(
+                b_span, rows, sources, geometry, diameter_px
+            )
     span_boxes = [obs["player_boxes"][k] for k in span]
     feet = feet_world(span_boxes, width, height, geometry)
     p_angles = (
@@ -1027,6 +1059,7 @@ def plan_clip(
         player_angles=p_angles,
         field_yaw_span_deg=f_yaw_span,
         play_zone_support=play_zone_support,
+        gap_diameter_px=NEAR_PX * width / NATIVE[0] if near_canvas else NEAR_PX,
     )
     ball_xy, conf = ball_series(times[span], rows, choice, is_link, geometry, track_cfg)
     sel = span[in_clip]
@@ -1378,10 +1411,24 @@ def main():
         if args.dense_half
         else load_observations(args.observations)
     )
-    near = None
+    near = near_canvas = None
+    game_bytes = args.game_json.read_bytes() if args.game_json else None
     if args.arm == "hybrid":
-        near = json.loads(args.near.read_bytes())["rows"]
-    record = json.loads(args.game_json.read_bytes()) if args.game_json else None
+        if args.near is None:
+            p.error("--arm hybrid needs --near")
+        artifact = json.loads(args.near.read_bytes())
+        near = artifact["rows"]
+        near_canvas = NearCanvas.from_artifact(artifact, (obs["width"], obs["height"]))
+        if near_canvas is not None and (
+            (obs.get("game") and artifact["game"] != obs["game"])
+            or (
+                game_bytes is not None
+                and artifact["game_json_sha256"]
+                != hashlib.sha256(game_bytes).hexdigest()
+            )
+        ):
+            p.error("calibrated Near detections come from a different game record")
+    record = json.loads(game_bytes) if game_bytes is not None else None
     camera_model = None
     if args.camera_calibration:
         from training.world_model.ray_track import RayGround  # noqa: PLC0415
@@ -1399,8 +1446,11 @@ def main():
         path_cfg=path_cfg,
         field_size=game_field_size(obs.get("game", ""), record),
         camera_model=camera_model,
+        near_canvas=near_canvas,
     )
     diag["config"] = {"track": asdict(track_cfg), "path": asdict(path_cfg)}
+    if near_canvas is not None:
+        diag["near_canvas"] = artifact["canvas"]
     args.output.mkdir(parents=True, exist_ok=True)
     save_camera_path(
         args.output / "camera_path.json",
