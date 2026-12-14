@@ -1,6 +1,17 @@
 # Current Status
 
-*Last updated: 2026-12-11 — the ray slice's inside-row cost is the ray ground metres, not the dome links; the runners' cue fails its rule.*
+*Last updated: 2026-12-13 — detector agreement recovers the long01 cross.*
+
+## 2026-12-13 — Detector agreement corrects a false track during the long01 cross
+
+- EXP-FRAM-05 adds the opt-in `play_zone_anchor_w45_gc_recovery.json` preset. It waives the
+  play-zone penalty when both detectors agree on a strong near detection.
+- On the five frozen clips, visible ball coverage rose from 499/525 to 509/525 and the
+  longest loss fell from 11 s to 4 s. The four other clips retained their reported scores
+  and all five passed the same framing guards.
+- `long02` still swings away when the original static filter drops a good B detection at
+  2:01 and when a false track takes over during weak detections around 2:53. Use these
+  windows for the next recovery experiment and score a fresh labelled clip.
 
 ## 2026-12-11 — The ray slice taken apart; the runners' cue
 

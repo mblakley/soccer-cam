@@ -14,6 +14,7 @@ from training.cli.clip_framer import (  # noqa: E402
     TrackConfig,
     _l1_problem,
     ball_series,
+    corroborated_near_rows,
     l1_path,
     l1_path_chunked,
     route,
@@ -81,6 +82,58 @@ def test_route_keeps_each_detector_in_its_own_size_band():
     assert src[0].tolist() == [0, 1]
     rows, _ = route(b, near, FlatField(), hybrid=False)
     assert rows[0][:, :2].tolist() == [[100, 500], [100, 1500]]
+
+
+def test_only_strong_near_rows_with_a_close_b_detection_are_corroborated():
+    b = [
+        np.array([[90, 500, 0.6], [90, 1500, 0.5], [300, 1500, 0.2], [500, 1500, 0.6]])
+    ]
+    near = [
+        np.array(
+            [[100, 1500, 0.8], [300, 1500, 0.8], [500, 1500, 0.4], [700, 1500, 0.8]]
+        )
+    ]
+    rows, sources = route(b, near, FlatField(), hybrid=True)
+
+    support = corroborated_near_rows(b, rows, sources, FlatField())
+
+    assert rows[0][:, 0].tolist() == [90, 100, 300, 500, 700]
+    assert support[0].tolist() == [False, True, False, False, False]
+
+
+def test_detector_agreement_rejects_distant_matches_with_extrapolated_size():
+    class ExtrapolatedSize(FlatField):
+        def expected_ball_diameter_px(self, pts):
+            return np.full(len(pts), 1000.0)
+
+    b = [np.array([[80, 1500, 0.8]])]
+    near = [np.array([[100, 1500, 0.8], [190, 1500, 0.8]])]
+    support = corroborated_near_rows(
+        b, near, [np.ones(2, dtype=int)], ExtrapolatedSize()
+    )
+
+    assert support[0].tolist() == [True, False]
+
+
+def test_detector_agreement_can_recover_a_ball_away_from_the_player_cluster():
+    times = np.arange(8) * 0.2
+    rows = [np.array([[2000, 1000, 0.4], [6000, 1000, 0.7]]) for _ in times]
+    players = [np.tile([-45.0, 0.0], (12, 1)) for _ in times]
+    cfg = TrackConfig(angular_link=True, play_zone_cost=2.5, play_zone_kth=4)
+    kwargs = {"image_size": (8000, 2000), "player_angles": players}
+
+    baseline, _ = track_ball(times, rows, FlatField(), cfg=cfg, **kwargs)
+    supported, _ = track_ball(
+        times,
+        rows,
+        FlatField(),
+        cfg=cfg,
+        play_zone_support=[np.array([False, True]) for _ in times],
+        **kwargs,
+    )
+
+    assert np.all(baseline == 0)
+    assert np.all(supported == 1)
 
 
 def test_a_wobbling_ball_inside_the_dead_zone_leaves_the_camera_still():

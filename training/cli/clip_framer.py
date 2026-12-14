@@ -73,6 +73,8 @@ class TrackConfig:
     play_center_deg: float = 30.0
     play_zone_kth: int = 1
     play_zone_scale_by_field: bool = False
+    # Waive the player prior on strong near rows independently confirmed by detector B.
+    play_zone_detector_agreement: bool = False
     restart_deg_cost: float = 0.0
     # Angles the tracker links and zones in (only with angular_link). Empty: the ideal
     # equirectangular panorama (pixel_to_yaw_pitch), which is also the adopted camera model
@@ -244,6 +246,26 @@ def route(b_rows, near_rows, geometry, hybrid: bool):
     return out, src
 
 
+def corroborated_near_rows(b_rows, rows, sources, geometry):
+    """Mark strong routed near detections that agree with a B detection in the same frame."""
+    supported = []
+    for b, candidates, source in zip(b_rows, rows, sources, strict=True):
+        strong_b = b[b[:, 2] >= 0.30, :2]
+        near = np.flatnonzero((source == 1) & (candidates[:, 2] >= 0.50))
+        mask = np.zeros(len(candidates), dtype=bool)
+        if len(strong_b) and len(near):
+            xy = candidates[near, :2]
+            distance = np.linalg.norm(xy[:, None, :] - strong_b[None, :, :], axis=2)
+            diameter = expected_diameter(geometry, xy)
+            # The field projection can extrapolate to very large sizes off the field.
+            radius = np.minimum(diameter, 2 * NEAR_PX)
+            mask[near] = np.isfinite(diameter) & np.any(
+                distance <= radius[:, None], axis=1
+            )
+        supported.append(mask)
+    return supported
+
+
 def remove_fixed(
     times, rows, height, *, tight_radius: float = 0.0, tight_max_gap_s: float = 45.0
 ):
@@ -266,9 +288,12 @@ def track_ball(
     image_size=None,
     player_angles=None,
     field_yaw_span_deg=None,
+    play_zone_support=None,
 ):
-    """Shortest path over rows. Returns per frame ``(index or -1)`` and whether the step into
-    each chosen row was a normal link (True) or a restart (False)."""
+    """Shortest path over rows. Return the index (or -1) and link flag per frame.
+
+    ``play_zone_support`` marks candidates whose detector agreement waives the player prior.
+    """
     n = len(times)
     step = float(np.median(np.diff(times))) if n > 1 else 0.2
     K = max(1, int(round(cfg.max_link_s / step)))
@@ -330,6 +355,8 @@ def track_ball(
                     cfg.play_center_deg * scale
                 )
                 out_of_play = (dist_deg > (cfg.play_lonely_deg * scale)) & far_center
+                if play_zone_support is not None:
+                    out_of_play &= ~play_zone_support[k]
                 e = e + cfg.play_zone_cost * out_of_play
         emit.append(e)
     speed_sigma = cfg.angular_speed_sigma_deg_s if use_angular else cfg.speed_sigma_mps
@@ -890,6 +917,7 @@ def plan_clip(
     in_clip = inside[span]
     near_rows = None
     near_removed = 0
+    play_zone_support = None
     if override_rows is not None:
         rows = [
             np.asarray(override_rows[k], dtype=np.float64).reshape(-1, 3) for k in span
@@ -915,7 +943,14 @@ def plan_clip(
                 tight_radius=track_cfg.fixed_tight_radius,
                 tight_max_gap_s=track_cfg.fixed_tight_max_gap_s,
             )
-        rows, sources = route([b_all[k] for k in span], near_rows, geometry, hybrid)
+        b_span = [b_all[k] for k in span]
+        rows, sources = route(b_span, near_rows, geometry, hybrid)
+        if (
+            hybrid
+            and track_cfg.play_zone_detector_agreement
+            and track_cfg.play_zone_cost > 0.0
+        ):
+            play_zone_support = corroborated_near_rows(b_span, rows, sources, geometry)
     span_boxes = [obs["player_boxes"][k] for k in span]
     feet = feet_world(span_boxes, width, height, geometry)
     p_angles = (
@@ -940,6 +975,7 @@ def plan_clip(
         image_size=(width, height),
         player_angles=p_angles,
         field_yaw_span_deg=f_yaw_span,
+        play_zone_support=play_zone_support,
     )
     ball_xy, conf = ball_series(times[span], rows, choice, is_link, geometry, track_cfg)
     sel = span[in_clip]

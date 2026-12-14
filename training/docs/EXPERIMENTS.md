@@ -8,6 +8,76 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-FRAM-05: recover the ball after a fast crossing (2026-12-13)
+
+The comparator is `d3c62435` with `play_zone_anchor_w45_gc.json`, on the frozen
+`p01`–`p03`, `long01` and `long02` inputs from EXP-FRAM-04. At 2:31–2:41 of
+`long01` the track switches to a false B trajectory even when a near candidate
+survives routing. In the same window the near size gate sometimes drops the best B
+row without a nearby replacement. Test these two failure modes separately.
+
+- **Fast links:** With angular linking, replace the quadratic penalty above 1.5
+  normalised step distances with its tangent line. Keep the existing speed ceiling
+  and restart policy. This tests whether the quadratic tail overprices plausible
+  fast movement relative to smooth distractors.
+- **B fallback:** When a near-band B candidate scores at least 0.30 and there is no
+  routed near detection within twice its expected ball diameter, offer it to the
+  tracker at 70% of its raw score. Leave the existing far-band and near rows intact.
+
+Replay the same detections, labels and output camera config in all arms. Report visible
+and all labelled positions in frame, total and longest loss, horizontal FOV distribution,
+blank, tilt, pan reversals, solver cap fallbacks and wall-clock planning time. Keep an arm
+only if `long01` reaches 90% visible coverage (122/135) with a longest loss under 11 s,
+the other four clips match or beat baseline visible and all-label counts with no longer
+loss, and every clip retains the blank, tilt and cap guards. Compare HFOV median and pan
+reversals against the earlier EXP-FRAM-01 limits (+2° and +2/min).
+
+**Follow-up arm, before camera scoring.** Tracing the original track found it was linking
+normally to false rows as the ball crossed the field. At 2:33, the correct near row scored
+0.71 but received the full 2.5-nat play-zone penalty. B independently detected the real ball
+at the same location, but its row could not contribute evidence after the size split.
+Test waiving the player prior for a routed near row scoring at least 0.50 when a B row
+scoring at least 0.30 is within the expected ball diameter. Both inputs must survive
+static-response removal. B corroborates the near row without entering the track as a
+second candidate. Use the same five clips and gates.
+
+**Result.** Keep the agreement arm as the opt-in
+`play_zone_anchor_w45_gc_recovery.json` preset. The fast-link arm reproduced the baseline
+coverage and motion results. The B fallback supplied 56 additional rows on `long01` and
+left its frame counts and loss times unchanged. The agreement radius is capped at 28 px
+for extrapolated sizes. All eligible near rows in the five test inputs had an expected
+diameter below 24 px, so the cap preserves the measured agreement decisions.
+
+| Clip | Visible in frame, base → recovery | Visible and obscured, base → recovery | Loss seconds, total / longest, base → recovery | Pan rev/min |
+|---|---|---|---|---:|
+| p01 | 92/92 → 92/92 | 121/121 → 121/121 | 0 / 0 → 0 / 0 | 1.0 |
+| p02 | 83/87 → 83/87 | 115/119 → 115/119 | 2 / 2 → 2 / 2 | 2.0 |
+| p03 | 65/67 → 65/67 | 79/81 → 79/81 | 1 / 1 → 1 / 1 | 7.0 |
+| long01 | 120/135 → 130/135 | 161/180 → 172/180 | 19 / 11 → 8 / 4 | 3.7 |
+| long02 | 139/144 → 139/144 | 173/179 → 173/179 | 6 / 4 → 6 / 4 | 2.7 |
+| **Pooled** | **499/525 → 509/525** | **649/680 → 660/680** | **28 / 11 → 17 / 4** | |
+
+All 11 positions from 2:31–2:41 on `long01` returned to frame, including one obscured
+position. The preset also retained every previously in-frame label. Its largest remaining miss
+is 2:45–2:48. Median HFOV, blank, tilt, pan reversals and solver-cap results match the
+baseline on all five, with blank at most 0.0409. The named preset reproduced all 10,805
+scored camera commands exactly. Summed planning wall times were 189 s for baseline and
+147 s for agreement with cached detector rows and differing concurrent CPU loads.
+
+The long02 camera commands match baseline exactly. At 2:01 the original fixed-response
+pass drops a B detection 4.4 px from the marked ball (score 0.51). The track follows a row
+30° to the right of the ball. At 2:53–2:55 the correctly placed response is weak or absent
+and a false track takes over. A B row 24.4 px from the ball at 2:56 (score 0.68) survives
+routing, but the selected trajectory remains on the right and reaches the ball again at
+about 2:58. These windows test static-response collisions and reacquisition after a false
+track takes over.
+
+`long01` informed the arm and is a development clip for this run. A new scoring clip is
+required for a generalisation claim. The next 181-frame set (`long03`) had zero human
+labels when checked.
+
+---
+
 ## EXP-FRAM-04: tight-radius persistent-spot filter + `lens_min_deg = 36°` on 5 clips (`p01`–`p03` + held-out 3-min `long01`–`long02`, 2026-12-13)
 
 **Problem found on clean held-out 3-min clips (`long01` WNY Flash 05.30, `long02` Pittsford 05.07 evening):**
