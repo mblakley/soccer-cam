@@ -252,11 +252,14 @@ def route(b_rows, near_rows, geometry, hybrid: bool, canvas: NearCanvas | None =
                     in_near_band & (d <= 1.5 * diameter_px) & (b[:, 2] >= 0.30)
                 )
                 reliable_near = n[n[:, 2] >= 0.30, :2]
-                distance = np.linalg.norm(
-                    b[backup, None, :2] - reliable_near[None, :, :], axis=2
-                )
-                backup = backup[~np.any(distance <= 2 * diameter_px, axis=1)]
-                if len(backup):
+                if not len(reliable_near):
+                    # An empty or weak Near frame gives no evidence for suppressing B.
+                    in_near_band[:] = False
+                elif len(backup):
+                    distance = np.linalg.norm(
+                        b[backup, None, :2] - reliable_near[None, :, :], axis=2
+                    )
+                    backup = backup[~np.any(distance <= 2 * diameter_px, axis=1)]
                     b = b.copy()
                     b[backup, 2] *= 0.70
                     in_near_band[backup] = False

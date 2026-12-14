@@ -84,6 +84,15 @@ def test_calibrated_route_keeps_b_outside_the_crop_and_as_overlap_backup():
     assert sources[0].tolist() == [0, 0, 1]
 
 
+def test_calibrated_route_preserves_b_when_near_has_no_reliable_candidate():
+    canvas = NearCanvas((4096, 1800), (250, 1150), (3840, 844))
+    b = [[500, 200, 0.7], [2000, 1060, 0.45]]
+    weak_near = [[2001, 1060, 0.14]]
+    rows, sources = route([b], [weak_near], FlatField(), True, canvas)
+    assert rows[0] == pytest.approx(np.array([*b, *weak_near]))
+    assert sources[0].tolist() == [0, 0, 1]
+
+
 def test_the_track_follows_the_moving_ball_not_a_stronger_jumping_decoy():
     times = np.arange(50) * 0.2
     rows = []
