@@ -8,6 +8,66 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-FRAM-06: brief false tracks during weak detections (2026-12-13)
+
+Use the EXP-FRAM-05 recovery preset at `59acff60` as the comparator. At 2:00–2:02 of
+`long02`, the wide fixed-response pass removes a good detection of the ball. At
+2:53–2:56, the tracker leaves a briefly weak track for a distant response, and returns
+after a usable ball detection reappears. Diagnose recurrence filtering and track
+association separately. In both cases, frame numbers are for scoring only.
+
+- **Tight static filtering:** Use the existing tight recurrence pass alone. At the first
+  swing the broad pass classifies several successive positions along a moving track as
+  the same spot. The tight pass already removes the known persistent sideline responses.
+- **Apparent size and motion:** Scale the angular speed and hard travel allowance across
+  skipped samples by the larger expected diameter of the two endpoints divided by the
+  14 px near threshold, bounded to 0.30–1.0. Apply that same scale to the angular excess
+  on a restart. Preserve normal adjacent links, pixel uncertainty, and the original
+  allowance for unknown sizes. Compare to a soft variant that changes only the motion
+  cost on links, including adjacent links.
+
+The first combined arm resolves both swings but loses one `long01` label at 143 s. The
+tracker starts the same false transition earlier, skipping visible ball detections to
+give the jump more travel time. Test blocking a link away from its origin when two
+skipped frames still support a nearby continuation. Count an update as support at
+score ≥0.30 within twice the existing angular position uncertainty.
+
+Replay the five frozen inputs. A recovery needs to put the six missed labeled positions
+from those windows back in frame and remove the rightward detours from the planned camera.
+Retain the baseline visible and all-label counts and longest-loss times on the other four
+clips. Reuse maximum blank ≤0.05, tilt pass, capped solve, median HFOV at most 2° wider
+and pan reversals at most 2/min higher. Check any additional pre-existing human-labeled
+windows with compatible cached rows separately for generalization.
+
+**Result.** Keep the tight pass, size-aware angular gap limit and observed-continuation
+guard together in `play_zone_anchor_w45_gc_gap_recovery.json`. Tight-only recovered the
+first swing. Applying a soft size adjustment to all links recovered both swings, but
+reduced `long01` to 126/135 visible. The initial sparse-link limit with the tight pass
+also recovered both swings, with 129/135 on `long01`. Adding the continuation guard
+restored the baseline result on `long01` and retained the full gain on `long02`.
+
+| Clip | Visible, baseline → candidate | Visible or obscured, baseline → candidate | Loss seconds, total / longest, baseline → candidate | Candidate HFOV p50 / pan rev/min / max blank |
+|---|---|---|---|---|
+| p01 | 92/92 → 92/92 | 121/121 → 121/121 | 0 / 0 → 0 / 0 | 36.9° / 1.0 / 0.0405 |
+| p02 | 83/87 → 83/87 | 115/119 → 115/119 | 2 / 2 → 2 / 2 | 40.1° / 2.0 / 0.0404 |
+| p03 | 65/67 → 67/67 | 79/81 → 81/81 | 1 / 1 → 0 / 0 | 37.0° / 5.0 / 0.0406 |
+| long01 | 130/135 → 130/135 | 172/180 → 172/180 | 8 / 4 → 8 / 4 | 36.6° / 3.7 / 0.0405 |
+| long02 | 139/144 → 144/144 | 173/179 → 179/179 | 6 / 4 → 0 / 0 | 36.9° / 2.0 / 0.0408 |
+| **Pooled** | **509/525 → 516/525** | **660/680 → 668/680** | **17 / 4 → 10 / 4** | |
+
+All five clips pass the framing guards. The two `long02` rightward excursions within
+1:59–2:04 and 2:51–2:59 drop from 16.82° and 30.00° to 0.00° each, measured from the
+applied renderer angles. Summed planning time was 127 s with the frozen detector rows.
+
+The two supplemental replays used existing human labels. Upper 90 FC (`long03`) retained
+10/10 visible and 1/1 obscured labels. Fairport (`fresh1`) retained 25/28 visible labels and
+improved from 6/7 to 7/7 obscured. Both arms on both windows had zero solver fallbacks.
+Fairport used a spatial index for the static scan, checked against the original masks on
+the frozen `long02` B rows. These sparse cross-game checks use recordings with detector
+training exposure. The new dense `long03` label set remains unlabelled.
+
+---
+
 ## EXP-FRAM-05: recover the ball after a fast crossing (2026-12-13)
 
 The comparator is `d3c62435` with `play_zone_anchor_w45_gc.json`, on the frozen

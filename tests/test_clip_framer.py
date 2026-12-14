@@ -17,6 +17,7 @@ from training.cli.clip_framer import (  # noqa: E402
     corroborated_near_rows,
     l1_path,
     l1_path_chunked,
+    remove_fixed,
     route,
     track_ball,
 )
@@ -72,6 +73,88 @@ def test_a_far_jump_is_a_restart_and_is_not_bridged():
     assert not is_link[11]
     _, conf = ball_series(times, rows, choice, is_link, FlatField())
     assert conf[10] == 0
+
+
+@pytest.mark.parametrize(("destination_diameter", "chosen_row"), [(4.0, 0), (20.0, 1)])
+def test_skipped_angular_link_respects_ball_size_at_both_ends(
+    destination_diameter, chosen_row
+):
+    class BallSize(FlatField):
+        def expected_ball_diameter_px(self, pts):
+            return np.where(pts[:, 0] < 3000, 4.0, destination_diameter)
+
+    times = np.arange(10) * 0.2
+    rows = (
+        [np.array([[2000.0, 400.0, 0.94]]) for _ in range(3)]
+        + [np.empty((0, 3)) for _ in range(2)]
+        + [
+            np.array([[2000.0 + k, 400.0, 0.37], [3330.0 + k, 400.0, 0.91]])
+            for k in range(5)
+        ]
+    )
+    settings = {"angular_link": True, "great_circle": True, "restart_deg_cost": 0.25}
+    baseline, _ = track_ball(
+        times, rows, BallSize(), cfg=TrackConfig(**settings), image_size=(7680, 2160)
+    )
+    choice, links = track_ball(
+        times,
+        rows,
+        BallSize(),
+        cfg=TrackConfig(**settings, angular_scale_gaps_by_size=True),
+        image_size=(7680, 2160),
+    )
+
+    assert np.all(baseline[5:] == 1)
+    assert choice.tolist() == [0, 0, 0, -1, -1] + [chosen_row] * 5
+    assert links[5]
+
+
+def test_tracker_keeps_observed_continuation_until_a_distant_restart():
+    class FarField(FlatField):
+        def expected_ball_diameter_px(self, pts):
+            return np.full(len(pts), 4.0)
+
+    rows = (
+        [np.array([[2000.0, 400.0, 0.9]]) for _ in range(4)]
+        + [np.array([[2000.0, 400.0, 0.5]]) for _ in range(3)]
+        + [np.empty((0, 3)) for _ in range(2)]
+        + [np.array([[3330.0, 405.0, 0.92]]) for _ in range(7)]
+    )
+    times = np.arange(len(rows)) * 0.2
+    field = FarField()
+    cfg = TrackConfig(
+        angular_link=True,
+        great_circle=True,
+        restart_deg_cost=0.25,
+        angular_scale_gaps_by_size=True,
+    )
+    choice, links = track_ball(times, rows, field, cfg=cfg, image_size=(7680, 2160))
+    xy, _ = ball_series(times, rows, choice, links, field, cfg)
+
+    assert choice.tolist() == [0] * 7 + [-1, -1] + [0] * 7
+    assert not links[9]
+    assert np.isnan(xy[7:9]).all()
+
+
+@pytest.mark.parametrize("height", [1080, 2160, 4320])
+def test_tight_filter_keeps_a_ball_crossing_between_fixed_responses(height):
+    times = np.arange(400) * 0.2
+    scale = height / 2160
+    rows = []
+    for t in times:
+        detections = [[300, 500, 0.6], [300, 520, 0.7]]
+        if 39 < t < 41:
+            detections.append([300 + 12 * (t - 40), 510, 0.9])
+        rows.append(np.array(detections) * [scale, scale, 1])
+
+    config = {"tight_radius": 0.004, "tight_max_gap_s": 45.0}
+    baseline, _ = remove_fixed(times, rows, height, **config)
+    tight, _ = remove_fixed(times, rows, height, wide_pass=False, **config)
+
+    expected_ball = sum(np.sum(rows_at_t[:, 2] == 0.9) for rows_at_t in rows)
+    assert sum(len(rows_at_t) for rows_at_t in baseline) < expected_ball
+    assert sum(len(rows_at_t) for rows_at_t in tight) == expected_ball
+    assert all(np.all(rows_at_t[:, 2] == 0.9) for rows_at_t in tight)
 
 
 def test_route_keeps_each_detector_in_its_own_size_band():

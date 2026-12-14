@@ -68,6 +68,8 @@ class TrackConfig:
     angular_speed_sigma_deg_s: float = 25.0
     angular_pos_sigma_deg: float = 1.5
     angular_max_speed_deg_s: float = 90.0
+    # Limit unobserved angular travel by the ball's apparent size at the link endpoints.
+    angular_scale_gaps_by_size: bool = False
     play_zone_cost: float = 0.0
     play_lonely_deg: float = 12.0
     play_center_deg: float = 30.0
@@ -91,6 +93,7 @@ class TrackConfig:
     # temporarily occluded by players/coaches are still stripped without catching live play.
     fixed_tight_radius: float = 0.0
     fixed_tight_max_gap_s: float = 45.0
+    fixed_wide_pass: bool = True
 
 
 @dataclass(frozen=True)
@@ -267,9 +270,19 @@ def corroborated_near_rows(b_rows, rows, sources, geometry):
 
 
 def remove_fixed(
-    times, rows, height, *, tight_radius: float = 0.0, tight_max_gap_s: float = 45.0
+    times,
+    rows,
+    height,
+    *,
+    tight_radius: float = 0.0,
+    tight_max_gap_s: float = 45.0,
+    wide_pass: bool = True,
 ):
-    marks = fixed_response_rows(times, rows, height)
+    marks = (
+        fixed_response_rows(times, rows, height)
+        if wide_pass
+        else [np.zeros(len(r), dtype=bool) for r in rows]
+    )
     if tight_radius > 0.0:
         tight = fixed_response_rows(
             times, rows, height, radius=tight_radius, max_gap_s=tight_max_gap_s
@@ -319,6 +332,20 @@ def track_ball(
                 else np.zeros((0, 2))
             )
             pts.append(np.asarray(w, dtype=np.float64).reshape(-1, 2))
+    angular_scales = None
+    gap_support = None
+    if use_angular and cfg.angular_scale_gaps_by_size:
+        # At comparable physical speeds, a small, distant ball subtends less angular travel.
+        # Bound the size prior, and retain the original allowance when size is unavailable.
+        angular_scales = [
+            np.clip(
+                np.nan_to_num(expected_diameter(geometry, r[:, :2]) / NEAR_PX, nan=1.0),
+                0.30,
+                1.0,
+            )
+            for r in rows
+        ]
+        gap_support = [np.zeros(len(r), dtype=int) for r in rows]
     emit = []
     for k, r in enumerate(rows):
         e = -np.log(np.clip(r[:, 2], 1e-3, 1.0)) if len(r) else np.zeros(0)
@@ -391,7 +418,12 @@ def track_ball(
                 prev_pt = pts[run_arg][best_arg[run_arg]]
                 dt_r = max(float(times[k] - times[run_arg]), 0.0)
                 d_r = pair_dist(pts[k], prev_pt[None, :])[:, 0]
-                excess = np.maximum(0.0, d_r - max_speed * dt_r)
+                restart_speed = max_speed
+                if angular_scales is not None:
+                    restart_speed = max_speed * np.maximum(
+                        angular_scales[k], angular_scales[run_arg][best_arg[run_arg]]
+                    )
+                excess = np.maximum(0.0, d_r - restart_speed * dt_r)
                 r_vec = restart + cfg.restart_deg_cost * excess
                 use_r = r_vec < start_cost
                 c = np.where(use_r, r_vec, start_cost) + emit[k]
@@ -410,9 +442,26 @@ def track_ball(
                     continue
                 dt = times[k] - times[kp]
                 d = pair_dist(pts[k], pts[kp])
-                sigma = speed_sigma * dt + pos_sigma
+                scale = 1.0
+                if angular_scales is not None and k - kp > 1:
+                    scale = np.maximum(
+                        angular_scales[k][:, None], angular_scales[kp][None, :]
+                    )
+                travel_time = dt * scale
+                sigma = speed_sigma * travel_time + pos_sigma
                 tr = 0.5 * (d / sigma) ** 2
-                tr = np.where(d > max_speed * dt + pos_sigma, np.inf, tr)
+                tr = np.where(d > max_speed * travel_time + pos_sigma, np.inf, tr)
+                if gap_support is not None:
+                    nearby = d <= 2 * pos_sigma
+                    if k - kp > 1:
+                        # A long link cannot skip two detections that support staying
+                        # near its source, then use those frames to justify a jump away.
+                        tr = np.where(
+                            ~nearby & (gap_support[kp][None, :] >= 2), np.inf, tr
+                        )
+                    gap_support[kp] += np.any(
+                        nearby & (rows[k][:, 2][:, None] >= 0.30), axis=0
+                    )
                 total = cost[kp][None, :] + cfg.miss_cost * (k - kp - 1) + tr
                 j = np.argmin(total, axis=1)
                 v = total[np.arange(m), j] + emit[k]
@@ -904,6 +953,7 @@ def plan_clip(
         height,
         tight_radius=track_cfg.fixed_tight_radius,
         tight_max_gap_s=track_cfg.fixed_tight_max_gap_s,
+        wide_pass=track_cfg.fixed_wide_pass,
     )
     inside = (frames >= g_start) & (frames < g_end)
     if not inside.any():
@@ -942,6 +992,7 @@ def plan_clip(
                 height,
                 tight_radius=track_cfg.fixed_tight_radius,
                 tight_max_gap_s=track_cfg.fixed_tight_max_gap_s,
+                wide_pass=track_cfg.fixed_wide_pass,
             )
         b_span = [b_all[k] for k in span]
         rows, sources = route(b_span, near_rows, geometry, hybrid)

@@ -1,6 +1,16 @@
 # Current Status
 
-*Last updated: 2026-12-13 — detector agreement recovers the long01 cross.*
+*Last updated: 2026-12-13 — gap recovery removes both long02 swings.*
+
+## 2026-12-13 — Tight recurrence and evidence from skipped frames prevent both long02 swings
+
+- EXP-FRAM-06 adds the opt-in `play_zone_anchor_w45_gc_gap_recovery.json` preset.
+  It keeps detections from moving tracks that cross the old broad static mask and prices
+  unobserved jumps by apparent ball size. It rejects jumps past two skipped detections
+  that still support the original track.
+- Both `long02` runs of missed positions are recovered, bringing it to 144/144 visible and
+  179/179 overall. Across the five frozen clips, seven visible labels are recovered and the
+  framing guards pass. Two supplemental windows retain their visible hits.
 
 ## 2026-12-13 — Detector agreement corrects a false track during the long01 cross
 
@@ -9,9 +19,9 @@
 - On the five frozen clips, visible ball coverage rose from 499/525 to 509/525 and the
   longest loss fell from 11 s to 4 s. The four other clips retained their reported scores
   and all five passed the same framing guards.
-- `long02` still swings away when the original static filter drops a good B detection at
-  2:01 and when a false track takes over during weak detections around 2:53. Use these
-  windows for the next recovery experiment and score a fresh labelled clip.
+- At this stage `long02` still swung away when the original static filter dropped a good B
+  detection at 2:01 and when a false track took over around 2:53. EXP-FRAM-06 evaluates
+  both windows.
 
 ## 2026-12-11 — The ray slice taken apart; the runners' cue
 
