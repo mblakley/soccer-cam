@@ -73,13 +73,13 @@ def test_near_canvas_uses_display_pixel_outline_and_rejects_padding():
     assert moved.band_rows == (205, 1242)
 
 
-def test_calibrated_route_keeps_b_outside_the_crop_and_as_overlap_backup():
+def test_calibrated_route_keeps_b_outside_the_crop_and_without_local_near_support():
     canvas = NearCanvas((4096, 1800), (250, 1150), (3840, 844))
-    b = [[500, 200, 0.7], [1000, 600, 0.7], [2000, 600, 0.7], [3100, 600, 0.2]]
+    b = [[500, 200, 0.7], [1000, 600, 0.7], [2000, 1060, 0.7], [3100, 600, 0.2]]
     near = [[1002, 602, 0.6]]
     rows, sources = route([b], [near], FlatField(), True, canvas)
     assert rows[0] == pytest.approx(
-        np.array([[500, 200, 0.7], [2000, 600, 0.49], [1002, 602, 0.6]])
+        np.array([[500, 200, 0.7], [2000, 1060, 0.49], [1002, 602, 0.6]])
     )
     assert sources[0].tolist() == [0, 0, 1]
 

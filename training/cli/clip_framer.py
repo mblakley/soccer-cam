@@ -5,8 +5,8 @@ The whole clip is known before the camera moves, so the camera is planned as a w
 1. **Rows.** Ball rows come from detector B (native tiles) and, in the hybrid, from the
    near-band detector. The field geometry estimates the apparent size at each row. With a
    calibrated canvas the crossover is measured in model input pixels and B also covers
-   outside the Near canvas and backs up Near around the crossover. Responses that sit at one
-   spot longer than a ball rests are removed first (``fixed_response_rows``).
+   outside the Near canvas and backs up Near where local evidence is missing. Responses that
+   sit at one spot longer than a ball rests are removed first (``fixed_response_rows``).
 2. **Track.** One ball position per detected frame, or none, chosen by a shortest path over
    all rows: a row costs ``-log(score)``, a frame with no row costs ``MISS_COST``, a step
    between rows costs by its speed on the field (a ball cannot teleport), and a jump costs
@@ -234,7 +234,7 @@ def candidate_rows(balls, width, height) -> np.ndarray:
 
 
 def route(b_rows, near_rows, geometry, hybrid: bool, canvas: NearCanvas | None = None):
-    """Route by apparent size, with overlap and coverage fallback for a calibrated canvas."""
+    """Route by apparent size and retain strong B rows without nearby Near evidence."""
     out, src = [], []
     diameter_px = canvas.routing_diameter if canvas else NEAR_PX
     for b, n in zip(b_rows, near_rows if hybrid else [None] * len(b_rows), strict=True):
@@ -248,9 +248,7 @@ def route(b_rows, near_rows, geometry, hybrid: bool, canvas: NearCanvas | None =
             if canvas is not None:
                 top, bottom = canvas.band_rows
                 in_near_band &= (b[:, 1] >= top) & (b[:, 1] < bottom)
-                backup = np.flatnonzero(
-                    in_near_band & (d <= 1.5 * diameter_px) & (b[:, 2] >= 0.30)
-                )
+                backup = np.flatnonzero(in_near_band & (b[:, 2] >= 0.30))
                 reliable_near = n[n[:, 2] >= 0.30, :2]
                 if not len(reliable_near):
                     # An empty or weak Near frame gives no evidence for suppressing B.
