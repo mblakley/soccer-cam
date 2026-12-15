@@ -31,7 +31,7 @@ class NearSession:
         ]
 
     def get_outputs(self):
-        return [SimpleNamespace(name="rows", shape=[1, "n", 6])]
+        return [SimpleNamespace(name="rows", shape=[1, "n", "decoded_columns"])]
 
     def run(self, outputs, inputs):
         assert outputs == ["rows"]

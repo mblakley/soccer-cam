@@ -187,7 +187,9 @@ class NearBallDetector:
         ):
             raise ValueError("Near detector input does not fit the calibrated canvas")
         output_shape = outputs[0].shape
-        if len(output_shape) != 3 or output_shape[-1] != 6:
+        if len(output_shape) != 3 or (
+            isinstance(output_shape[-1], int) and output_shape[-1] != 6
+        ):
             raise ValueError(
                 "Near detector output must contain six decoded values per row"
             )
