@@ -26,6 +26,7 @@ from video_grouper.pipeline.steps.render import (
     _project_maps,
     _resolve_geometry,
 )
+from video_grouper.pipeline.steps.render_motion import source_coordinates
 
 MAX_BLANK_FRACTION = 0.05
 MAX_TILT_DEG_S = 15.0
@@ -50,10 +51,11 @@ class MeasuredView(NamedTuple):
 class RenderedView:
     """The renderer's view of one source frame size and field polygon."""
 
-    def __init__(self, polygon_px, width: int, height: int) -> None:
+    def __init__(self, polygon_px, width: int, height: int, *, motion=None) -> None:
         self.width = width
         self.height = height
         self.cfg = RenderStepConfig()
+        self.motion = motion
         polygon = np.asarray(polygon_px, dtype=np.float32).reshape(-1, 2)
         self.polygon = polygon
         self.geometry = _resolve_geometry(width, height, self.cfg, polygon)
@@ -63,7 +65,7 @@ class RenderedView:
         self.yaw_max = min(high + self.cfg.render_yaw_padding_deg, half)
         self.measure = lru_cache(maxsize=16384)(self._measure)
 
-    def maps(self, command):
+    def maps(self, command, frame=None):
         """``command`` = a camera_path/1 row ``(cx_px, cy_px, hfov_deg)``."""
         params, yaw = _frame_view(
             tuple(float(v) for v in command),
@@ -77,6 +79,12 @@ class RenderedView:
             self.cfg.render_output_height,
         )
         map_x, map_y = _project_maps(self.geometry, self.cfg, params, yaw)
+        if self.motion is not None:
+            if frame is None:
+                raise ValueError("A stabilized view requires the global source frame")
+            map_x, map_y = source_coordinates(
+                map_x, map_y, self.motion.safe_inset, self.motion.sampling_for(frame)
+            )
         return params, yaw, map_x, map_y
 
     def blank_fraction(self, map_x, map_y) -> float:
@@ -84,8 +92,8 @@ class RenderedView:
         valid &= (map_y >= 0) & (map_y <= self.height - 1)
         return float(np.count_nonzero(~valid) / valid.size)
 
-    def _measure(self, command) -> MeasuredView:
-        params, yaw, map_x, map_y = self.maps(command)
+    def _measure(self, command, frame=None) -> MeasuredView:
+        params, yaw, map_x, map_y = self.maps(command, frame)
         hfov = params.view_hfov_deg
         pano = self.geometry.leveled_pano
         if self.cfg.render_projection == "cylindrical" and pano is not None:
@@ -104,10 +112,10 @@ class RenderedView:
             self.blank_fraction(map_x, map_y),
         )
 
-    def contains(self, command, point_px) -> tuple[bool, float]:
+    def contains(self, command, point_px, frame=None) -> tuple[bool, float]:
         """Is a source point inside the rendered frame; and its nearest-edge margin as a
         fraction of the output size (negative outside)."""
-        _, _, map_x, map_y = self.maps(command)
+        _, _, map_x, map_y = self.maps(command, frame)
         border = output_border(map_x, map_y).reshape(-1, 1, 2)
         inside = cv2.pointPolygonTest(
             border, (float(point_px[0]), float(point_px[1])), False
@@ -130,9 +138,14 @@ def clip_command(command) -> tuple[float, float, float]:
     return round(float(cx), 2), round(float(cy), 2), round(float(hfov), 2)
 
 
-def motion_report(view: RenderedView, commands, fps: float) -> dict:
+def motion_report(view: RenderedView, commands, fps: float, *, g_start=None) -> dict:
     """Applied motion of a per-frame command list (one command per presented frame)."""
-    measured = [view.measure(clip_command(c)) for c in commands]
+    if g_start is None:
+        measured = [view.measure(clip_command(c)) for c in commands]
+    else:
+        measured = [
+            view.measure(clip_command(c), g) for g, c in enumerate(commands, g_start)
+        ]
     angles = np.asarray([m.applied for m in measured])
     delta = np.diff(angles, axis=0)
     peak = np.max(np.abs(delta), axis=0) * fps if len(delta) else np.zeros(3)
@@ -176,7 +189,9 @@ def motion_report(view: RenderedView, commands, fps: float) -> dict:
     }
 
 
-def ball_in_frame(view: RenderedView, commands, g_start: int, rows) -> dict:
+def ball_in_frame(
+    view: RenderedView, commands, g_start: int, rows, *, stabilized=False
+) -> dict:
     """Score human-set positions against a per-frame command list starting at ``g_start``.
 
     ``rows``: dicts with ``frame`` (global), ``action`` (``ball`` | ``obscured``) and
@@ -185,7 +200,11 @@ def ball_in_frame(view: RenderedView, commands, g_start: int, rows) -> dict:
     for row in rows:
         j = row["frame"] - g_start
         if 0 <= j < len(commands):
-            inside, margin = view.contains(clip_command(commands[j]), row["xy"])
+            command = clip_command(commands[j])
+            if stabilized:
+                inside, margin = view.contains(command, row["xy"], row["frame"])
+            else:
+                inside, margin = view.contains(command, row["xy"])
         else:
             inside, margin = False, -1.0
         out.append({**row, "in_frame": inside, "edge_margin": margin})
@@ -242,7 +261,14 @@ def reference_positions(
 
 
 def loss_report(
-    view: RenderedView, commands, g_start: int, refs, fps: float, *, max_gap_s=2.0
+    view: RenderedView,
+    commands,
+    g_start: int,
+    refs,
+    fps: float,
+    *,
+    max_gap_s=2.0,
+    stabilized=False,
 ):
     """Dense ball-in-frame: losses of view between trusted per-frame ball positions.
 
@@ -261,9 +287,20 @@ def loss_report(
             "losses": [],
         }
     frames = np.asarray([f for f, _ in refs], dtype=np.float64)
-    inside = np.asarray(
-        [view.contains(clip_command(commands[f - g_start]), xy)[0] for f, xy in refs]
-    )
+    if stabilized:
+        inside = np.asarray(
+            [
+                view.contains(clip_command(commands[f - g_start]), xy, f)[0]
+                for f, xy in refs
+            ]
+        )
+    else:
+        inside = np.asarray(
+            [
+                view.contains(clip_command(commands[f - g_start]), xy)[0]
+                for f, xy in refs
+            ]
+        )
     half = max_gap_s / 2 * fps
     gaps = np.diff(frames)
     left = np.r_[half, np.minimum(gaps / 2, half)]

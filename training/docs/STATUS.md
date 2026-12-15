@@ -1,6 +1,21 @@
 # Current Status
 
-*Last updated: 2026-12-13 — subpixel pan candidate for review.*
+*Last updated: 2026-12-14 — full-game render upgrade trial.*
+
+## 2026-12-14 — Full-game render upgrade trial
+
+- The offline planner can opt into continuity recovery after ball association. It
+  uses the verified field outline and observed approaches to guard camera moves
+  between competing tracks. If a rejected ball persists beyond the hold, the
+  camera can frame the players until fresh observations establish the return.
+- The segment renderer can apply a reviewed, source-bound Reolink stitch profile
+  before virtual-camera projection. It records an abstention when a source
+  lacks a reviewed map and reports unsupported camera layouts. A reviewed local
+  map applies only to its measured source-frame window.
+- Standard stabilization measures each original segment on its presentation
+  clock and binds the sampling transforms to source hashes. The offline scorer
+  can measure coverage and applied motion using those frame-specific transforms.
+  Both the renderer and scorer retain fractional camera commands.
 
 ## 2026-12-13 — Fractional camera movement in the cylindrical renderer
 

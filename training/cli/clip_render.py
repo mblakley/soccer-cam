@@ -12,10 +12,13 @@ import argparse
 import json
 import time
 from fractions import Fraction
+from hashlib import sha256
 from pathlib import Path
 
 import numpy as np
 
+from training.cli.clip_render_motion import load_motion
+from training.cli.clip_render_stitch import load_stitch
 from training.cli.framer_measure import RenderedView, clip_command
 from video_grouper.pipeline.steps.render import _frame_view, _warp_frame
 
@@ -67,11 +70,37 @@ def main():
     p.add_argument("--fps", type=float, required=True)
     p.add_argument("--bitrate", default="10M")
     p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--motion", type=Path, help="Stabilization prepared for this clip")
+    p.add_argument(
+        "--stitch-profile", type=Path, help="Reviewed native seam correction"
+    )
     args = p.parse_args()
     if len(args.path) != len(args.label):
         raise SystemExit("one label per path")
     cv2.setNumThreads(4)
-    game = json.loads(args.game_json.read_bytes())
+    game_bytes = args.game_json.read_bytes()
+    game = json.loads(game_bytes)
+    game_sha256 = sha256(game_bytes).hexdigest()
+    motion = (
+        load_motion(
+            args.motion,
+            game=game,
+            game_sha256=game_sha256,
+            start=args.start,
+            end=args.end,
+            segments_dir=args.segments_dir,
+        )
+        if args.motion is not None
+        else None
+    )
+    stitch = load_stitch(
+        args.stitch_profile,
+        game=game,
+        game_sha256=game_sha256,
+        start=args.start,
+        end=args.end,
+    )
+    inset = motion.safe_inset if motion is not None else (0, 0)
     vrot = int(game.get("video_rotation") or 0)
     width = int(game["segments"][0]["w"])
     height = int(game["segments"][0]["h"])
@@ -102,6 +131,8 @@ def main():
                 raise SystemExit(f"decode skipped from {expected} to {g}")
             expected += 1
             t = time.monotonic()
+            stitch.apply_in_place(image, g)
+            sampling = motion.sampling_for(g) if motion is not None else None
             panels = []
             for (cmds, g0), label in zip(paths, args.label, strict=True):
                 command = clip_command(cmds[g - g0])
@@ -117,7 +148,14 @@ def main():
                     out_h,
                 )
                 rendered = _warp_frame(
-                    image, view.geometry, view.cfg, params, yaw, None
+                    image,
+                    view.geometry,
+                    view.cfg,
+                    params,
+                    yaw,
+                    None,
+                    sampling=sampling,
+                    inset=inset,
                 )
                 panel = cv2.resize(rendered, (pw, ph), interpolation=cv2.INTER_AREA)
                 panels.append(caption(panel, label))
@@ -145,6 +183,19 @@ def main():
         "labels": args.label,
         "seconds": time.monotonic() - started,
         "warp_seconds": warp_s,
+        "stabilization": (
+            {
+                "strength": motion.strength,
+                "sha256": sha256(args.motion.read_bytes()).hexdigest(),
+                "start": motion.start,
+                "end": motion.end,
+                "source_segments": len(motion.segments),
+                "safe_inset": motion.safe_inset,
+            }
+            if motion is not None
+            else None
+        ),
+        "stitch": stitch.receipt(),
     }
     args.output.with_suffix(".json").write_text(
         json.dumps(receipt, indent=1), encoding="utf-8"

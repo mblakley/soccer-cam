@@ -936,6 +936,7 @@ def plan_clip(
     override_rows=None,
     camera_model=None,
     near_canvas: NearCanvas | None = None,
+    recover_camera_track: bool = False,
 ):
     """Plan a camera path for global frames ``[g_start, g_end)``.
 
@@ -943,6 +944,7 @@ def plan_clip(
     ``field``, ``width``, ``height``), the stored B and person rows of a whole half.
     ``near``: ``{frame: [[x_px, y_px, score], ...]}`` near-band rows (hybrid only).
     ``near_canvas``: calibrated Near crop and scale, if recorded by the detector.
+    ``recover_camera_track``: guard unsupported transfers before camera planning.
     ``field_size``: the game's :class:`~video_grouper.inference.field_size.FieldSize`; by default
     resolved from ``obs["game"]`` (:func:`training.world_model.geometry.game_field_size`). All
     metres, and so the speed limits in metres per second, are in this size's units.
@@ -975,11 +977,11 @@ def plan_clip(
         raise ValueError("Invalid field geometry")
     frames = np.asarray(obs["frames"])
     times = np.asarray(obs["times"], dtype=float)
-    b_all = [candidate_rows(b, width, height) for b in obs["balls"]]
+    b_candidates = [candidate_rows(b, width, height) for b in obs["balls"]]
     # fixed responses are found over the whole half, then the clip is cut
     b_all, removed = remove_fixed(
         times,
-        b_all,
+        b_candidates,
         height,
         tight_radius=track_cfg.fixed_tight_radius,
         tight_max_gap_s=track_cfg.fixed_tight_max_gap_s,
@@ -995,6 +997,8 @@ def plan_clip(
     first, last = np.flatnonzero(inside)[[0, -1]]
     span = np.arange(max(0, first - pad), min(len(frames), last + pad + 1))
     in_clip = inside[span]
+    b_span = [b_all[k] for k in span]
+    near_candidates = None
     near_rows = None
     near_removed = 0
     play_zone_support = None
@@ -1011,20 +1015,19 @@ def plan_clip(
                     f"Near rows missing for {len(missing)} detected frames of the padded span "
                     f"{int(frames[span[0]])}..{int(frames[span[-1]])}, first {missing[0]}"
                 )
-            near_rows = [
+            near_candidates = [
                 np.asarray(near[str(int(frames[k]))], dtype=np.float64).reshape(-1, 3)
                 for k in span
             ]
             # the same fixed-response rule as for B, over the span the near rows cover
             near_rows, near_removed = remove_fixed(
                 times[span],
-                near_rows,
+                near_candidates,
                 height,
                 tight_radius=track_cfg.fixed_tight_radius,
                 tight_max_gap_s=track_cfg.fixed_tight_max_gap_s,
                 wide_pass=track_cfg.fixed_wide_pass,
             )
-        b_span = [b_all[k] for k in span]
         rows, sources = route(b_span, near_rows, geometry, hybrid, near_canvas)
         if (
             hybrid
@@ -1063,6 +1066,29 @@ def plan_clip(
         gap_diameter_px=NEAR_PX * width / NATIVE[0] if near_canvas else NEAR_PX,
     )
     ball_xy, conf = ball_series(times[span], rows, choice, is_link, geometry, track_cfg)
+    recovery = None
+    if recover_camera_track:
+        from training.cli.continuity_recovery import recover_track  # noqa: PLC0415
+
+        recovery_b = (
+            rows if override_rows is not None else [b_candidates[k] for k in span]
+        )
+        ball_xy, conf, recovery = recover_track(
+            frames[span],
+            times[span],
+            in_clip,
+            ball_xy,
+            conf,
+            raw_b=recovery_b,
+            raw_near=near_candidates,
+            filtered_b=rows if override_rows is not None else b_span,
+            filtered_near=near_rows,
+            track_cfg=track_cfg,
+            path_cfg=path_cfg,
+            image_size=(width, height),
+            polygon=polygon,
+            geometry=geometry,
+        )
     sel = span[in_clip]
     f_upd, t_upd = frames[sel], times[sel]
     rows = [r for r, c in zip(rows, in_clip, strict=True) if c]
@@ -1267,6 +1293,8 @@ def plan_clip(
         "path_config": asdict(path_cfg),
         "path_solve_fallbacks": solve_log,
     }
+    if recovery is not None:
+        diag["camera_track_recovery"] = recovery
     track = {
         "frames": f_upd.tolist(),
         "ball_xy": [
@@ -1389,6 +1417,7 @@ def main():
     p.add_argument("--start", type=int, required=True)
     p.add_argument("--end", type=int, required=True)
     p.add_argument("--arm", choices=("hybrid", "b"), default="hybrid")
+    p.add_argument("--recover-camera-track", action="store_true")
     p.add_argument("--output", type=Path, required=True)
     p.add_argument(
         "--camera-calibration",
@@ -1448,6 +1477,7 @@ def main():
         field_size=game_field_size(obs.get("game", ""), record),
         camera_model=camera_model,
         near_canvas=near_canvas,
+        recover_camera_track=args.recover_camera_track,
     )
     diag["config"] = {"track": asdict(track_cfg), "path": asdict(path_cfg)}
     if near_canvas is not None:
