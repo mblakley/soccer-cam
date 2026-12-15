@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from hashlib import sha256
 from itertools import pairwise
 from pathlib import Path
 from typing import Literal
@@ -13,6 +14,7 @@ from pydantic import BaseModel, Field
 from video_grouper.inference.camera_planner import save_camera_path
 from video_grouper.inference.field_size import FORMATS, FieldSize
 from video_grouper.inference.near_detector import NearCanvas
+from video_grouper.inference.world_geometry import polygon_sha256
 from video_grouper.utils.atomic_json import write_json
 
 PLANNED_CLIP_KEY = "clip_framer_camera_path"
@@ -27,6 +29,8 @@ class ClipFramerSettings(BaseModel):
     select_framer_observation_end: int | None = Field(default=None, gt=0)
     select_framer_start: int = Field(default=0, ge=0)
     select_framer_end: int | None = Field(default=None, gt=0)
+    select_framer_context_path: str | None = None
+    select_framer_context_sha256: str | None = None
 
 
 def field_size_for_clip(field: dict, field_format: str) -> FieldSize:
@@ -120,6 +124,56 @@ def _observations(art: dict, field: dict, settings: ClipFramerSettings):
     return obs, near, start, end, n_frames, fps
 
 
+def _read_context(art: dict, field: dict, settings: ClipFramerSettings, obs: dict):
+    """Load a pinned detector cache that covers play outside the edited clip."""
+    path = settings.select_framer_context_path
+    if path is None:
+        raise ValueError("clip framer: expected a context cache path")
+    raw = Path(path).read_bytes()
+    digest = sha256(raw).hexdigest()
+    if digest != (settings.select_framer_context_sha256 or "").lower():
+        raise ValueError(
+            "clip framer: cached wider observations do not match their digest"
+        )
+    context = json.loads(raw)
+    header = {
+        "schema": "clip-framer-context/1",
+        "source_sha256": art["input_binding"]["video_sha256"],
+        "field_sha256": polygon_sha256(np.asarray(field["polygon"], dtype=float)),
+        "observation_profile": art.get("observation_profile"),
+        "ball_model_sha256": art["model"]["sha256"],
+        "person_model_sha256": art["model"]["evidence_sha256"]["person"],
+        "near_checkpoint_sha256": art.get("near_checkpoint_sha256"),
+    }
+    if any(context.get(key) != value for key, value in header.items()):
+        raise ValueError(
+            "clip framer: wider observations belong to another source or model"
+        )
+    cached = context["observations"]
+    if (cached["width"], cached["height"]) != (obs["width"], obs["height"]):
+        raise ValueError(
+            "clip framer: wider observations use different source dimensions"
+        )
+    frames = np.asarray(cached["frames"])
+    times = np.asarray(cached["times"], dtype=float)
+    if (
+        not np.issubdtype(frames.dtype, np.integer)
+        or frames.ndim != 1
+        or times.shape != frames.shape
+        or not len(frames)
+        or np.any(np.diff(frames) <= 0)
+        or np.any(np.diff(times) <= 0)
+        or not np.isfinite(times).all()
+        or len(cached["balls"]) != len(frames)
+        or len(cached["player_boxes"]) != len(frames)
+        or not np.isin(obs["frames"], frames).all()
+    ):
+        raise ValueError(
+            "clip framer: invalid frame grid or incomplete clip observation context"
+        )
+    return cached | {"frames": frames, "times": times}, context["near"], digest
+
+
 def solve_clip_framer(
     art: dict, field_path: str, trajectory_path: Path, settings: ClipFramerSettings
 ) -> Path:
@@ -130,6 +184,9 @@ def solve_clip_framer(
 
     field = json.loads(Path(field_path).read_bytes())
     obs, near, start, end, n_frames, fps = _observations(art, field, settings)
+    context_sha256 = None
+    if settings.select_framer_context_path:
+        obs, near, context_sha256 = _read_context(art, field, settings, obs)
     track_cfg, path_cfg = config_from_overrides(
         {
             "track": {
@@ -175,6 +232,8 @@ def solve_clip_framer(
         raise ValueError(
             "clip framer: solver did not cover the requested camera window"
         )
+    if context_sha256:
+        diagnostics["observation_context_sha256"] = context_sha256
     # Retain every actual source frame. Observational pre-roll and tail exist
     # so the tracker can see across the rendered interval's cut points.
     full_path = [commands[0]] * start + commands + [commands[-1]] * (n_frames - end)

@@ -409,6 +409,10 @@ class BallSelectStep(PipelineStep[BallSelectStepConfig]):
 
         art = await asyncio.to_thread(_read_candidates, detections_path)
         if motion_path := manifest.get("render_motion_path"):
+            if self.config.select_framer_context_path:
+                raise ValueError(
+                    "select: cached wider observations use the original, unstabilized source coordinates"
+                )
             art = await asyncio.to_thread(
                 _reference_candidates, art, polygon_path, motion_path, str(in_path)
             )

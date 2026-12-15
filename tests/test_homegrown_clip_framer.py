@@ -1,10 +1,14 @@
 import json
+from hashlib import sha256
 
 import numpy as np
+import pytest
 
 from video_grouper.inference import experiment_framer
+from video_grouper.inference.world_geometry import polygon_sha256
 from video_grouper.pipeline.steps.clip_framer import (
     ClipFramerSettings,
+    _read_context,
     solve_clip_framer,
 )
 from video_grouper.pipeline.steps.render import RenderStepConfig, config_for_camera_path
@@ -58,3 +62,46 @@ def test_frozen_clip_uses_original_grid_sources_and_projection(tmp_path, monkeyp
     assert path["frames"][7] == [2769.22, 754.08, 56.46]
     assert json.loads(trajectory.read_bytes())[8] == [1822, 438]
     assert config_for_camera_path(RenderStepConfig(), path).render_experiment_projection
+
+
+def test_wider_observation_cache_checks_source_and_keeps_full_history(tmp_path):
+    field = {"polygon": [[20, 20]] * 10}
+    art = {
+        "input_binding": {"video_sha256": "source"},
+        "observation_profile": "legacy_reference",
+        "model": {"sha256": "B", "evidence_sha256": {"person": "person"}},
+        "near_checkpoint_sha256": "near",
+    }
+    obs = {"width": 7680, "height": 2160, "frames": np.asarray([8, 12])}
+    context = {
+        "schema": "clip-framer-context/1",
+        "source_sha256": "source",
+        "field_sha256": polygon_sha256(np.asarray(field["polygon"], dtype=float)),
+        "observation_profile": "legacy_reference",
+        "ball_model_sha256": "B",
+        "person_model_sha256": "person",
+        "near_checkpoint_sha256": "near",
+        "observations": {
+            "width": 7680,
+            "height": 2160,
+            "frames": [0, 4, 8, 12, 16],
+            "times": [0, 0.2, 0.4, 0.6, 0.8],
+            "balls": [[]] * 5,
+            "player_boxes": [[]] * 5,
+        },
+        "near": {"8": [], "12": []},
+    }
+    cache = tmp_path / "context.json"
+    data = json.dumps(context).encode()
+    cache.write_bytes(data)
+    settings = ClipFramerSettings(
+        select_framer_context_path=str(cache),
+        select_framer_context_sha256=sha256(data).hexdigest(),
+    )
+    cached, near, _ = _read_context(art, field, settings, obs)
+    assert cached["frames"].tolist() == [0, 4, 8, 12, 16]
+    assert near == {"8": [], "12": []}
+    with pytest.raises(ValueError, match="different|another"):
+        _read_context(
+            art | {"input_binding": {"video_sha256": "other"}}, field, settings, obs
+        )
