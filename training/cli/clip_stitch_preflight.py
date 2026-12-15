@@ -337,8 +337,11 @@ def select_crossings(candidates, rows, start, end, max_windows):
 
 def samples_for(crossings, start):
     samples = []
-    for review, background, off_seam in crossings:
+    # Reserve every third crossing as in the original native preflight. This
+    # spreads validation across match phases before looking at any matches.
+    for ordinal, (review, background, off_seam) in enumerate(crossings):
         window_id = f"crossing-{review.frame}"
+        role = "check" if ordinal % 3 == 2 else "fit"
         fps = float(review.segment["fps"])
         track, off_background, off_x = off_seam
         frames = sampled_boxes(
@@ -365,6 +368,7 @@ def samples_for(crossings, start):
                     "frame": int(g),
                     "time_s": (g - start) / fps,
                     "kind": kind,
+                    "role": role if kind == "seam" else None,
                     "control_of": None if kind == "seam" else window_id,
                     "seam_x": seam,
                     "origin_xy": [x0, y0],
