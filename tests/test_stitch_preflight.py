@@ -1,13 +1,17 @@
 """Guard independent stitch validation and clock-exact native sampling."""
 
 import json
+from contextlib import nullcontext
 from fractions import Fraction
+from hashlib import sha256
+from types import SimpleNamespace
 
 import av
 import numpy as np
 import pytest
 
 from video_grouper.inference import stitch_fit
+from video_grouper.inference.world_geometry import polygon_sha256
 from video_grouper.pipeline.base import StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
 from video_grouper.pipeline.steps import stitch_preflight
@@ -161,3 +165,97 @@ async def test_missing_evidence_records_an_abstention_and_unbinds_stale_map(
     assert manifest.get("render_stitch_path") is None
     receipt = json.loads((tmp_path / "stitch-preflight-report.json").read_bytes())
     assert receipt == {"status": "abstained", "reason": reason}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("scenario", "reason"),
+    [
+        ("reviewed", "insufficient_independent_crossing_evidence"),
+        ("incorrect_digest", "reviewed_play_source_sha256_mismatch"),
+        ("wrong_source", "person_observation_source_sha256_mismatch"),
+        ("outside_clip", "invalid_reviewed_play_range"),
+        ("outside_group", "reviewed_play_path_outside_group"),
+        ("unvalidated_phases", "no_validated_active_play"),
+    ],
+)
+async def test_reviewed_excerpt_supplies_source_bound_play_range(
+    tmp_path, monkeypatch, scenario, reason
+):
+    group = tmp_path / "group"
+    group.mkdir()
+    source = group / "input.mp4"
+    source.write_bytes(b"verified native source")
+    digest = sha256(source.read_bytes()).hexdigest()
+    if scenario == "wrong_source":
+        source.write_bytes(b"different native source")
+    width, height = stitch_preflight.NATIVE_SIZE
+    tick = Fraction(1, 150_000)
+    movie = SimpleNamespace(
+        metadata={"camera_type": "reolink"},
+        streams=SimpleNamespace(
+            video=[
+                SimpleNamespace(
+                    width=width, height=height, time_base=tick, start_time=0
+                )
+            ]
+        ),
+    )
+    monkeypatch.setattr(av, "open", lambda _: nullcontext(movie))
+    polygon = np.zeros((10, 2), dtype=np.float32)
+    field = group / "field_polygon.json"
+    field.write_text(json.dumps({"polygon": polygon.tolist()}), encoding="utf-8")
+    detections = group / "detections.json"
+    detections.write_text(
+        json.dumps(
+            {
+                "schema": "candidates/2",
+                "src_w": width,
+                "src_h": height,
+                "stride": 4,
+                "n_frames": 100,
+                "input_binding": {
+                    "video_sha256": digest,
+                    "polygon_sha256": polygon_sha256(polygon),
+                },
+                "people": {g: [] for g in range(0, 100, 4)},
+                "people_pts": {g: 7500 * g for g in range(0, 100, 4)},
+                "time_base": [tick.numerator, tick.denominator],
+            }
+        ),
+        encoding="utf-8",
+    )
+    excerpt = (tmp_path if scenario == "outside_group" else group) / "play.json"
+    excerpt.write_text(
+        json.dumps(
+            {
+                "schema": "reviewed-stitch-play/1",
+                "input_sha256": "0" * 64 if scenario == "incorrect_digest" else digest,
+                "range": [5, 101 if scenario == "outside_clip" else 90],
+            }
+        ),
+        encoding="utf-8",
+    )
+    manifest = PipelineManifest.load_or_init(
+        group, str(source), str(group / "render.mp4")
+    )
+    manifest.put("field_polygon_path", str(field))
+    manifest.put("detections_path", str(detections))
+    config = StitchPreflightConfig(enabled=True, reviewed_play_path=str(excerpt))
+    if scenario == "unvalidated_phases":
+        phases = group / "phases.json"
+        phases.write_text('{"ok": false}', encoding="utf-8")
+        manifest.put("phases_path", str(phases))
+        config = StitchPreflightConfig(enabled=True)
+    ctx = StepContext(group_dir=group, team_name=None, storage_path=tmp_path)
+    assert await StitchPreflightStep(config).run(manifest, ctx)
+    report = json.loads((group / "stitch-preflight-report.json").read_bytes())
+    assert report["status"] == "abstained" and report["reason"] == reason
+    assert manifest.get("render_stitch_path") is None
+    if scenario == "reviewed":
+        assert report["reviewed_play"] == {
+            "sha256": sha256(excerpt.read_bytes()).hexdigest(),
+            "input_sha256": digest,
+            "range": [5, 90],
+        }
+        assert report["halves"] == [{"range": [5, 90], "selected_windows": 0}]

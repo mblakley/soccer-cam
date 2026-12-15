@@ -118,6 +118,41 @@ def _active_ranges(phases, observed_pts, time_base, stream_start):
     return ranges
 
 
+def _reviewed_play(path: Path, group_dir: Path, input_sha256: str, frame_count: int):
+    """Read the reviewed half-open native frame range of an active-play excerpt."""
+    path = (group_dir / path).resolve()
+    if not path.is_relative_to(group_dir.resolve()):
+        raise _NoEvidence("reviewed_play_path_outside_group")
+    raw = path.read_bytes()
+    evidence = json.loads(raw)
+    if (
+        not isinstance(evidence, dict)
+        or evidence.get("schema") != "reviewed-stitch-play/1"
+    ):
+        raise _NoEvidence("invalid_reviewed_play_schema")
+    if evidence.get("input_sha256") != input_sha256:
+        raise _NoEvidence("reviewed_play_source_sha256_mismatch")
+    bounds = evidence.get("range")
+    if (
+        not isinstance(bounds, list)
+        or len(bounds) != 2
+        or any(type(frame) is not int for frame in bounds)
+        or not 0 <= bounds[0] < bounds[1] <= frame_count
+    ):
+        raise _NoEvidence("invalid_reviewed_play_range")
+    return {
+        "sha256": sha256(raw).hexdigest(),
+        "input_sha256": input_sha256,
+        "range": bounds,
+    }
+
+
+def _verify_observation_source(source: Path, digest: str) -> None:
+    with source.open("rb") as media:
+        if file_digest(media, "sha256").hexdigest() != digest:
+            raise _NoEvidence("person_observation_source_sha256_mismatch")
+
+
 def _request_clusters(requested):
     """Coalesce nearby native requests and leave distant requests as seeks."""
     cluster = []
@@ -192,8 +227,9 @@ def _analyze(
     source: Path,
     detections_path: Path,
     field_path: Path,
-    phase_path: Path,
+    phase_path: Path | None,
     group_dir: Path,
+    reviewed_play_path: Path | None = None,
 ):
     import av
 
@@ -225,15 +261,23 @@ def _analyze(
         digest, people, clocks = _read_observations(
             detections, polygon, video.time_base
         )
-        ranges = _active_ranges(
-            json.loads(phase_path.read_bytes()),
-            clocks,
-            video.time_base,
-            video.start_time or 0,
-        )
+        reviewed_play = None
+        if reviewed_play_path is not None:
+            reviewed_play = _reviewed_play(
+                reviewed_play_path, group_dir, digest, detections["n_frames"]
+            )
+            _verify_observation_source(source, digest)
+            ranges = [tuple(reviewed_play["range"])]
+        else:
+            phases = (
+                json.loads(phase_path.read_bytes()) if phase_path is not None else None
+            )
+            ranges = _active_ranges(
+                phases, clocks, video.time_base, video.start_time or 0
+            )
         windows = []
         halves = []
-        source_verified = False
+        source_verified = reviewed_play is not None
         for start, end in ranges:
             candidates = find_crossings(people, polygon, start, end, seam_x=SEAM_X)
             selected = select_crossings(
@@ -247,10 +291,8 @@ def _analyze(
                 )
                 continue
             if not source_verified:
-                with source.open("rb") as media:
-                    source_verified = file_digest(media, "sha256").hexdigest() == digest
-                if not source_verified:
-                    raise _NoEvidence("person_observation_source_sha256_mismatch")
+                _verify_observation_source(source, digest)
+                source_verified = True
             samples = samples_for(selected, SEAM_X)
             crops, pts = _extract_samples(movie, video, samples, clocks, source)
             result = assess_windows(samples, crops, start=start, end=end, seam_x=SEAM_X)
@@ -278,6 +320,8 @@ def _analyze(
             "detections_sha256": sha256(raw).hexdigest(),
             "halves": halves,
         }
+        if reviewed_play is not None:
+            report["reviewed_play"] = reviewed_play
         if not windows:
             return report, None
         profile = NativeStitchProfile.model_validate(
@@ -302,6 +346,7 @@ def _analyze(
 
 class StitchPreflightConfig(BaseModel):
     enabled: bool = False
+    reviewed_play_path: str | None = None
 
 
 class StitchPreflightStep(PipelineStep[StitchPreflightConfig]):
@@ -323,6 +368,7 @@ class StitchPreflightStep(PipelineStep[StitchPreflightConfig]):
         detections = manifest.get("detections_path")
         polygon = manifest.get("field_polygon_path")
         phases = manifest.get("phases_path")
+        reviewed_play = self.config.reviewed_play_path
         profile = None
         if not self.config.enabled:
             report = {"status": "abstained", "reason": "automatic_preflight_disabled"}
@@ -336,7 +382,7 @@ class StitchPreflightStep(PipelineStep[StitchPreflightConfig]):
                 "status": "abstained",
                 "reason": "verified_profile_supplied_to_renderer",
             }
-        elif not detections or not polygon or not phases:
+        elif not detections or not polygon or not (phases or reviewed_play):
             report = {"status": "abstained", "reason": "missing_preflight_artifacts"}
         else:
             try:
@@ -345,8 +391,9 @@ class StitchPreflightStep(PipelineStep[StitchPreflightConfig]):
                     source,
                     Path(detections),
                     Path(polygon),
-                    Path(phases),
+                    Path(phases) if phases else None,
                     ctx.group_dir,
+                    Path(reviewed_play) if reviewed_play else None,
                 )
             except _NoEvidence as error:
                 report = {"status": "abstained", "reason": str(error)}
