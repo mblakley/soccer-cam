@@ -6,6 +6,22 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-15: Stitch preflight can use a reviewed native play interval
+
+An excerpt can show continuous active play even when the full-game phase
+detector has insufficient footage to establish kickoff and halftime. For an
+excerpt with a reviewed active-play interval, `stitch_preflight` can read a
+`reviewed-stitch-play/1` receipt from the recording's directory. The receipt
+specifies the source SHA-256 and the half-open native frame range. Preflight
+checks the range against the observation frame count and verifies that the
+receipt, person observations, and actual source identify the same video.
+
+The reviewed interval limits the search for crossing evidence. A correction
+still requires independently checked native crossings and background and
+off-seam controls. Output windows remain bound to the decoded source clock.
+Ordinary recordings use the full-game phase detector, and invalid reviewed
+evidence is recorded as an abstention.
+
 ## 2026-12-11 (b): The ray slice's inside-row cost is its ground metres; the runners' cue is not used
 
 - EXP-RAY-04 took EXP-RAY-02's slice apart on the same seed-0 rows. The ray model's ground metres
