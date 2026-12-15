@@ -28,6 +28,8 @@ from video_grouper.inference.camera_planner import (
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
+from video_grouper.pipeline.steps.clip_framer import PLANNED_CLIP_KEY
+from video_grouper.utils.atomic_json import write_json
 
 logger = logging.getLogger(__name__)
 
@@ -130,6 +132,21 @@ class PlanCameraStep(PipelineStep[PlanCameraStepConfig]):
             vs = probe.streams.video[0]
             src_w, src_h = vs.codec_context.width, vs.codec_context.height
             fps = float(vs.average_rate) if vs.average_rate else 20.0
+
+        if prepared := manifest.get(PLANNED_CLIP_KEY):
+            path = json.loads(Path(prepared).read_bytes())
+            if (
+                path.get("schema") != "camera_path/1"
+                or (path.get("src_w"), path.get("src_h")) != (src_w, src_h)
+                or path.get("g_start") != 0
+                or not path.get("frames")
+            ):
+                raise ValueError(
+                    "plan_camera: clip framer path does not match the source"
+                )
+            await asyncio.to_thread(write_json, str(out_path), path)
+            manifest.put("camera_path_path", str(out_path))
+            return True
 
         n = await asyncio.to_thread(
             _plan,

@@ -10,6 +10,29 @@ Standard stabilization shares the native decode on fresh detection. The normal `
 
 Use the Homegrown service with the pinned candidate models for release comparisons. The training cohort scores document its experimental camera-planning path. Full-game service scoring is the release validation gate.
 
+The Lakefront p01 service trial on revision `2583e029` scored 84/92 visible
+marks against 92/92 in the experiment. The B detector retained the late
+ball observations. The in-field fallback selector rejected every nearby
+observation above its confidence floor because it lay just beyond the
+detected outline.
+
+Homegrown and the training CLI now share the clip framer's angular
+association, fixed-response filtering, player-context costs, recovery and
+HiGHS camera planning. With the archived p01 observations, the shared
+solver uses the original sampled clock and reproduces all 1,201 commands
+and the published score. The reference acquisition and projection settings
+preserve the old benchmark's native detector canvas and camera rounding.
+The calibrated full-game profile uses the field-based Near canvas and
+fractional projection. A source-sized reviewed outline can be provided
+through `field_calibration_path` with its digest; other recordings use
+field detection. The Windows service bundles the same HiGHS version used
+in the frozen experiment.
+
+Fresh service measurements must use the matching source window, reviewed
+geometry and detector settings before comparison with the archived
+counts. The hardware rerun and held-out full-game service scores remain
+release gates.
+
 *Last updated: 2026-12-11 — the ray slice's inside-row cost is the ray ground metres, not the dome links; the runners' cue fails its rule.*
 
 ## 2026-12-11 — The ray slice taken apart; the runners' cue

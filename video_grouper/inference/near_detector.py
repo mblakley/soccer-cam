@@ -1,4 +1,4 @@
-"""Field-calibrated Near ball detection for native Homegrown frames.
+"""Near ball detection for native Homegrown frames.
 
 The ONNX export carries the original YOLOX weights and decodes its rows in the
 graph. Geometry and candidate collection share the calibrated experiment rules.
@@ -96,6 +96,12 @@ class NearCanvas:
     ) -> "NearCanvas | None":
         canvas = artifact.get("canvas", {})
         if canvas.get("mode", "legacy") == "legacy":
+            if "source_size" in canvas and (
+                tuple(canvas["source_size"]) != source_size or source_size != NATIVE
+            ):
+                raise ValueError(
+                    "Near detection canvas does not match the observation source"
+                )
             return None
         if canvas["mode"] != "field_v1" or tuple(canvas["source_size"]) != source_size:
             raise ValueError(
@@ -152,13 +158,15 @@ def collect(raw: np.ndarray, canvas: NearCanvas = LEGACY_CANVAS) -> list[list[fl
 
 
 class NearBallDetector:
-    """Run the pinned Near export on a canvas calibrated to this field outline."""
+    """Run the pinned Near export on the selected native-frame canvas."""
 
     def __init__(
         self,
         session: ort.InferenceSession,
         source_size: tuple[int, int],
         polygon: np.ndarray,
+        *,
+        legacy_reference: bool = False,
     ):
         meta = session.get_modelmeta().custom_metadata_map or {}
         if meta.get("soccer_cam_near_contract") != NEAR_MODEL_CONTRACT:
@@ -168,7 +176,11 @@ class NearBallDetector:
             raise ValueError(
                 "Near detector export is missing the original checkpoint SHA-256"
             )
-        self.canvas = NearCanvas.for_game(source_size, polygon)
+        self.canvas = (
+            LEGACY_CANVAS
+            if legacy_reference and source_size == NATIVE
+            else NearCanvas.for_game(source_size, polygon)
+        )
         self.session = session
         inputs, outputs = session.get_inputs(), session.get_outputs()
         if len(inputs) != 1 or len(outputs) != 1:
@@ -185,7 +197,7 @@ class NearBallDetector:
             )
             or inputs[0].type != "tensor(float)"
         ):
-            raise ValueError("Near detector input does not fit the calibrated canvas")
+            raise ValueError("Near detector input does not fit the selected canvas")
         output_shape = outputs[0].shape
         if len(output_shape) != 3 or (
             isinstance(output_shape[-1], int) and output_shape[-1] != 6

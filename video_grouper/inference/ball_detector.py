@@ -504,9 +504,10 @@ class DetectorConfig:
     stabilize: bool = False
     box_format: BoxFormat | None = None
     ball_class: int | None = None
+    sample_phase: int = 0
 
     def sampled(self, index: int) -> bool:
-        return index % self.stride == 0
+        return index % self.stride == self.sample_phase
 
 
 class BallDetector(Protocol):
@@ -565,7 +566,10 @@ class HeatmapDetector:
         """A sampled frame stacks itself and the two frames before it. The wind
         stabilizer follows the band through every frame, so with it on every
         frame is read."""
-        return self.stabilizer is not None or (-index) % self.cfg.stride < 3
+        return (
+            self.stabilizer is not None
+            or (self.cfg.sample_phase - index) % self.cfg.stride < 3
+        )
 
     def detect(self, frame: DetectorFrame) -> list[CandidateRow]:
         if frame.bgr is None and self.reads_pixels(frame.index):
@@ -650,6 +654,8 @@ def create_detector(
     inputs, outputs = session.get_inputs(), session.get_outputs()
     if config.stride < 1:
         raise ValueError("Detector stride must be positive")
+    if not 0 <= config.sample_phase < config.stride:
+        raise ValueError("Detector sample phase must be within its stride")
     if len(inputs) == len(outputs) == 1:
         image = _frame_shape(inputs[0], batched=True)
         out = outputs[0]
@@ -988,6 +994,7 @@ def detect_video_candidates(
     polygon: np.ndarray,
     *,
     stride: int = 8,
+    sample_phase: int = 0,
     top_k: int = TOP_K,
     threshold: float = SCORE_FLOOR,
     min_distance: int = PEAK_MIN_DISTANCE,
@@ -1027,6 +1034,8 @@ def detect_video_candidates(
     """
     import av  # noqa: PLC0415
 
+    from video_grouper.inference.detr_detector import DetrBoxDetector  # noqa: PLC0415
+
     if decode_threads < 0:
         raise ValueError("decode_threads must be 0 (automatic) or more")
     t0 = time.monotonic()
@@ -1058,6 +1067,7 @@ def detect_video_candidates(
             src_w,
             src_h,
             stride=stride,
+            sample_phase=sample_phase,
             top_k=top_k,
             threshold=threshold,
             min_distance=min_distance,
@@ -1138,6 +1148,9 @@ def detect_video_candidates(
         "detect DONE: %d/%d frames sampled in %.0fs", len(cands), n_frames, elapsed
     )
     return cands, {
+        "detector_family": "box_query"
+        if isinstance(detector, DetrBoxDetector)
+        else None,
         "src_w": src_w,
         "src_h": src_h,
         "fps": fps,

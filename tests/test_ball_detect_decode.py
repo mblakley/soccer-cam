@@ -124,6 +124,27 @@ def test_decode_matches_serial_loop(
 
 
 @DECODE_MODES
+def test_nonzero_sample_phase_keeps_native_frames_on_the_reference_grid(
+    moving_ball_video, decode_threads
+):
+    options = {"stride": 4, "sample_phase": 1, "target_width": 480}
+    expected = _reference_candidates(
+        moving_ball_video, TemporalSession(), FIELD, **options
+    )
+    sampled = []
+    rows, _ = ball_detector.detect_video_candidates(
+        moving_ball_video,
+        TemporalSession(),
+        FIELD,
+        decode_threads=decode_threads,
+        on_sampled_frame=lambda frame: sampled.append(frame.index),
+        **options,
+    )
+    assert list(rows) == sampled == [1, 5, 9, 13]
+    assert rows == expected
+
+
+@DECODE_MODES
 def test_only_frames_the_detector_reads_are_converted(
     moving_ball_video, monkeypatch, decode_threads
 ):

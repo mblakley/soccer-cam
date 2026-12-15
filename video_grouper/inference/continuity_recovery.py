@@ -91,7 +91,18 @@ def backward_origin(index, destination, times, observations, distance, lookback)
     return origin, seen, ray
 
 
-def guard_transfers(times, rows, positions, confidence, image_size, frames, polygon):
+def guard_transfers(
+    times,
+    rows,
+    positions,
+    confidence,
+    image_size,
+    frames,
+    polygon,
+    *,
+    track_cfg=None,
+    path_cfg=None,
+):
     """Hold the last supported area when a deep transfer lacks a visible path.
 
     A held position is a camera hint with reduced confidence. It carries no
@@ -101,16 +112,31 @@ def guard_transfers(times, rows, positions, confidence, image_size, frames, poly
     if len(observed) < 2:
         return positions.copy(), confidence.copy(), []
     width, height = image_size
-    projected = [
-        _angles(row[row[:, 2] >= MIN_SCORE, :2], width, height) for row in rows
-    ]
-    chosen = _angles(positions[observed], width, height)
-    deep = DEEP_DEG
-    local = SOURCE_RADIUS_DEG
+    if track_cfg is None:
+        angles = partial(_angles, width=width, height=height)
+        distance = _distance
+        deep, local = DEEP_DEG, SOURCE_RADIUS_DEG
+        max_link_s, interpolation_s, angular_sigma = 2.0, 3.0, 1.5
+        max_gap_s = 12.0
+    else:
+        from video_grouper.inference.experiment_framer import (
+            angle_distance,
+            track_angles,
+        )
+
+        if path_cfg is None:
+            raise ValueError("Cohort continuity requires the camera path configuration")
+        angles = partial(track_angles, width=width, height=height, cfg=track_cfg)
+        distance = partial(angle_distance, great_circle=track_cfg.great_circle)
+        deep, local = 0.75 * path_cfg.lens_lost_deg, 0.5 * path_cfg.lens_min_deg
+        max_link_s = track_cfg.max_link_s
+        interpolation_s = track_cfg.interp_max_s
+        angular_sigma = track_cfg.angular_pos_sigma_deg
+        max_gap_s = float("inf")
+    projected = [angles(row[row[:, 2] >= MIN_SCORE, :2]) for row in rows]
+    chosen = angles(positions[observed])
     field_margin = -0.035 * height
     uncertain_xy, uncertain_conf = positions.copy(), confidence.copy()
-
-    distance = _distance
 
     events = []
     held_until = -1
@@ -118,14 +144,14 @@ def guard_transfers(times, rows, positions, confidence, image_size, frames, poly
     for j in range(1, len(observed)):
         a, b = int(observed[j - 1]), int(observed[j])
         gap = times[b] - times[a]
-        if a < held_until or not 1.0 <= gap <= 12.0:
+        if a < held_until or not 0.5 * max_link_s <= gap <= max_gap_s:
             continue
         before, destination = chosen[j - 1 : j], chosen[j : j + 1]
         jump = float(distance(before, destination)[0, 0])
         if jump < deep:
             continue
         origin, seen, origin_ray = backward_origin(
-            b, destination, times, projected, distance, 2 * 2.0
+            b, destination, times, projected, distance, 2 * max_link_s
         )
         separate = (
             origin <= a and seen >= 2 and distance(origin_ray, before)[0, 0] > deep
@@ -136,10 +162,16 @@ def guard_transfers(times, rows, positions, confidence, image_size, frames, poly
             continue
 
         # A lone spectator detection cannot be the camera's continuity reference.
-        first = np.searchsorted(observed_times, times[a] - 3.0)
-        recent_positions = observed[first:j][
-            distance(before, chosen[first:j])[0] <= local
-        ]
+        if track_cfg is None:
+            first = np.searchsorted(observed_times, times[a] - interpolation_s)
+            recent_positions = observed[first:j][
+                distance(before, chosen[first:j])[0] <= local
+            ]
+        else:
+            recent_positions = observed[:j][
+                (times[a] - times[observed[:j]] <= interpolation_s)
+                & (distance(before, chosen[:j])[0] <= local)
+            ]
         credible = [
             positions[k]
             for k in recent_positions
@@ -150,7 +182,7 @@ def guard_transfers(times, rows, positions, confidence, image_size, frames, poly
         if 2 * len(credible) <= len(recent_positions):
             # A weak departure can yield when several local observations
             # support play inside the field or moving along its edge.
-            stop = np.searchsorted(observed_times, times[b] + 2.0, side="right")
+            stop = np.searchsorted(observed_times, times[b] + max_link_s, side="right")
             separation = distance(destination, chosen[j:stop])[0]
             destination_support = [
                 (cv2.pointPolygonTest(polygon, tuple(positions[k]), True), delta)
@@ -159,22 +191,22 @@ def guard_transfers(times, rows, positions, confidence, image_size, frames, poly
             ]
             in_field = sum(signed >= 0 for signed, _ in destination_support)
             has_moved = sum(
-                signed >= field_margin and delta >= 1.5
+                signed >= field_margin and delta >= angular_sigma
                 for signed, delta in destination_support
             )
             if in_field >= 3 or has_moved >= 2:
                 continue
         anchor = np.median(credible, axis=0)
-        anchor_ray = _angles(anchor[None, :], width, height)
+        anchor_ray = angles(anchor[None, :])
         # Give recent evidence near the old track a chance to keep the camera
         # there even when the new detector response is locally confident.
-        expiry = times[a] + 3.0
-        deadline = times[a] + 4 * 3.0
+        expiry = times[a] + interpolation_s
+        deadline = times[a] + 4 * interpolation_s
         recent = []
         end = min(len(times), b + 1)
         for k in range(a + 1, len(times)):
             if confidence[k] >= 1.0 and k >= b:
-                next_ray = _angles(positions[k : k + 1], width, height)
+                next_ray = angles(positions[k : k + 1])
                 if distance(anchor_ray, next_ray)[0, 0] <= local:
                     end = k
                     break
@@ -183,7 +215,7 @@ def guard_transfers(times, rows, positions, confidence, image_size, frames, poly
                 recent.append(times[k])
             recent = [t for t in recent if times[k] - t <= 1.0]
             if len(recent) >= 3:
-                expiry = times[k] + 3.0
+                expiry = times[k] + interpolation_s
             if k >= b and times[k] >= min(expiry, deadline):
                 end = k
                 break
@@ -212,12 +244,26 @@ def guard_transfers(times, rows, positions, confidence, image_size, frames, poly
 class FlightEvidence:
     """Match actual, time-ordered movement between two viewing directions."""
 
-    def __init__(self, frames, times, rows, image_size):
+    def __init__(self, frames, times, rows, image_size, *, track_cfg=None):
         self.frames = frames
         self.times = times
         self.rows = [row[row[:, 2] >= MIN_SCORE] for row in rows]
         self.image_size = image_size
-        self.angles = partial(_angles, width=image_size[0], height=image_size[1])
+        width, height = image_size
+        self.cohort = track_cfg is not None
+        if track_cfg is None:
+            self.angles = partial(_angles, width=width, height=height)
+            self.distance = _distance
+        else:
+            from video_grouper.inference.experiment_framer import (
+                angle_distance,
+                track_angles,
+            )
+
+            self.angles = partial(
+                track_angles, width=width, height=height, cfg=track_cfg
+            )
+            self.distance = partial(angle_distance, great_circle=True)
         self.rays = [self.angles(row[:, :2]) for row in self.rows]
         self.static_radius = 0.004 * image_size[1]
 
@@ -236,7 +282,7 @@ class FlightEvidence:
 
     def witnesses(self, start, end, left, right):
         src, dst = self.angles([left, right])
-        length = _distance(src[None, :], dst[None, :]).item()
+        length = self.distance(src[None, :], dst[None, :]).item()
         if length <= 0 or end <= start:
             return []
         first, after = np.searchsorted(self.frames, [start, end], side="right")
@@ -245,7 +291,7 @@ class FlightEvidence:
             t = (self.frames[i] - start) / (end - start)
             if t >= 1 or not len(self.rays[i]):
                 continue
-            left_d, right_d = _distance(np.array([src, dst]), self.rays[i])
+            left_d, right_d = self.distance(np.array([src, dst]), self.rays[i])
             progress = (left_d - right_d + length) / (2 * length)
             on_track = (
                 (progress >= 0.12)
@@ -291,17 +337,17 @@ class FlightEvidence:
             return []
         start = np.searchsorted(self.times, self.times[index] - 0.65)
         src, dst = self.angles([source, destination])
-        base = _distance(src[None, :], dst[None, :]).item()
+        base = self.distance(src[None, :], dst[None, :]).item()
         ray = dst[None, :]
         trace = []
         for i in range(index - 1, start - 1, -1):
             if not len(self.rays[i]):
                 continue
-            d = _distance(ray, self.rays[i])[0]
+            d = self.distance(ray, self.rays[i])[0]
             j = int(np.argmin(d))
             if d[j] <= 3.0:
                 ray = self.rays[i][j : j + 1]
-                beyond = _distance(src[None, :], ray).item() - base
+                beyond = self.distance(src[None, :], ray).item() - base
                 trace.append(
                     [int(self.frames[i]), *self.rows[i][j, :3].tolist(), beyond]
                 )
@@ -315,12 +361,14 @@ class FlightEvidence:
 
 
 def transfer_chains(frames, times, observed, rays, evidence, xy):
+    distance_between = evidence.distance
+    max_gap_s = float("inf") if evidence.cohort else 12.0
     legs = []
     for a, b in zip(observed[:-1], observed[1:], strict=True):
         frame_time = times[b] - times[a]
-        if not 0.60 <= frame_time <= 12.0:
+        if not 0.60 <= frame_time <= max_gap_s:
             continue
-        distance = _distance(rays[a : a + 1], rays[b : b + 1]).item()
+        distance = distance_between(rays[a : a + 1], rays[b : b + 1]).item()
         if distance >= MIN_LEG_DEG:
             witnesses = evidence.witnesses(frames[a], frames[b], xy[a], xy[b])
             legs.append((int(a), int(b), distance, witnesses))
@@ -330,7 +378,7 @@ def transfer_chains(frames, times, observed, rays, evidence, xy):
             previous = groups[-1][-1][1]
             if (
                 times[leg[0]] - times[previous] <= 0.60
-                and _distance(
+                and distance_between(
                     rays[previous : previous + 1], rays[leg[0] : leg[0] + 1]
                 ).item()
                 <= 3.0
@@ -340,7 +388,7 @@ def transfer_chains(frames, times, observed, rays, evidence, xy):
         groups.append([leg])
     for group in groups:
         a, b = group[0][0], group[-1][1]
-        distance = _distance(rays[a : a + 1], rays[b : b + 1]).item()
+        distance = distance_between(rays[a : a + 1], rays[b : b + 1]).item()
         if distance < DEEP_DEG:
             continue
         witnesses = evidence.witnesses(frames[a], frames[b], xy[a], xy[b])
@@ -350,6 +398,7 @@ def transfer_chains(frames, times, observed, rays, evidence, xy):
 def guard_chained_transfers(
     frames, xy, confidence, evidence, polygon, geometry, prior_xy, prior_conf
 ):
+    distance_between = evidence.distance
     times = evidence.times
     observed = np.flatnonzero(confidence >= 1.0)
     rays = evidence.angles(xy)
@@ -382,7 +431,7 @@ def guard_chained_transfers(
         incoming = []
         if len(legs) >= 2 and not all(leg[3] for leg in legs):
             future = observed[(observed >= b) & (times[observed] <= times[b] + 2.0)]
-            stalls = _distance(rays[b : b + 1], rays[future])[0] <= 0.5
+            stalls = distance_between(rays[b : b + 1], rays[future])[0] <= 0.5
             if len(stalls) < 4 or np.mean(stalls) < 0.75:
                 continue
             decision["reason"] = "weak chained transfer into a stationary response"
@@ -390,7 +439,10 @@ def guard_chained_transfers(
             if geometry is None or not geometry.valid:
                 continue
             previous_d, proposed_d = geometry.expected_ball_diameter_px(xy[[a, b]])
-            if not 0 < previous_d <= proposed_d / 2 or not np.isfinite(proposed_d):
+            if evidence.cohort:
+                if proposed_d < 2 * previous_d:
+                    continue
+            elif not 0 < previous_d <= proposed_d / 2 or not np.isfinite(proposed_d):
                 continue
             incoming = evidence.independent_incoming(b, xy[a], xy[b])
             if not incoming:
@@ -402,7 +454,7 @@ def guard_chained_transfers(
         else:
             continue
         recent = observed[(observed <= a) & (times[observed] >= times[a] - 3.0)]
-        within = _distance(rays[a : a + 1], rays[recent])[0] <= SOURCE_RADIUS_DEG
+        within = distance_between(rays[a : a + 1], rays[recent])[0] <= SOURCE_RADIUS_DEG
         credible = [
             xy[i]
             for i in recent[within]
@@ -421,7 +473,7 @@ def guard_chained_transfers(
         for i in range(a + 1, next_primary_guard):
             time = times[i]
             if len(evidence.rays[i]) and np.any(
-                _distance(anchor_ray, evidence.rays[i])[0] <= SOURCE_RADIUS_DEG
+                distance_between(anchor_ray, evidence.rays[i])[0] <= SOURCE_RADIUS_DEG
             ):
                 evidence_times.append(time)
             while evidence_times and evidence_times[0] < time - 1.0:
@@ -429,7 +481,10 @@ def guard_chained_transfers(
             if len(evidence_times) >= 3:
                 expiry = time + 3.0
             if i >= b and confidence[i] >= 1.0:
-                if _distance(anchor_ray, rays[i : i + 1]).item() <= SOURCE_RADIUS_DEG:
+                if (
+                    distance_between(anchor_ray, rays[i : i + 1]).item()
+                    <= SOURCE_RADIUS_DEG
+                ):
                     reacquired += 1
                 else:
                     reacquired = 0
@@ -451,7 +506,10 @@ def guard_chained_transfers(
             )
             release = limit
             for i in observed[(observed >= end) & (observed < limit)]:
-                if _distance(anchor_ray, rays[i : i + 1]).item() <= SOURCE_RADIUS_DEG:
+                if (
+                    distance_between(anchor_ray, rays[i : i + 1]).item()
+                    <= SOURCE_RADIUS_DEG
+                ):
                     reacquired += 1
                     if reacquired >= 2:
                         release = int(i)
@@ -464,6 +522,72 @@ def guard_chained_transfers(
                 previous_end = release
                 decision["crowd_fallback_through"] = int(frames[release - 1])
     return held_xy, held_conf, decisions
+
+
+def recover_track(
+    frames,
+    times,
+    active,
+    positions,
+    confidence,
+    *,
+    raw_b,
+    raw_near,
+    filtered_b,
+    filtered_near,
+    track_cfg,
+    path_cfg,
+    image_size,
+    polygon,
+    geometry,
+):
+    """Recover the camera target using padded context and original active detections."""
+    polygon = np.asarray(polygon, dtype=np.float32)
+    observations = (
+        filtered_b
+        if filtered_near is None
+        else [np.vstack((b, n)) for b, n in zip(filtered_b, filtered_near, strict=True)]
+    )
+    guarded_xy, guarded_conf, events = guard_transfers(
+        times,
+        observations,
+        positions,
+        confidence,
+        image_size,
+        frames,
+        polygon,
+        track_cfg=track_cfg,
+        path_cfg=path_cfg,
+    )
+    tagged = []
+    for index in np.flatnonzero(active):
+        ball = raw_b[index]
+        rows = np.column_stack((ball, np.zeros(len(ball))))
+        if raw_near is not None:
+            near = raw_near[index]
+            rows = np.vstack((rows, np.column_stack((near, np.ones(len(near))))))
+        tagged.append(rows)
+    evidence = FlightEvidence(
+        frames[active], times[active], tagged, image_size, track_cfg=track_cfg
+    )
+    guarded_xy[active], guarded_conf[active], chains = guard_chained_transfers(
+        frames[active],
+        positions[active],
+        confidence[active],
+        evidence,
+        polygon,
+        geometry,
+        guarded_xy[active],
+        guarded_conf[active],
+    )
+    return (
+        guarded_xy,
+        guarded_conf,
+        {
+            "held_transfers": events,
+            "chained_transfers": chains,
+        },
+    )
 
 
 def attested_raw_frames(art: dict) -> dict | None:

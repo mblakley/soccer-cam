@@ -30,6 +30,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from hashlib import file_digest, sha256
+from math import isfinite
 from pathlib import Path
 from typing import Any, cast
 
@@ -48,6 +50,7 @@ from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
 from video_grouper.pipeline.steps.licensed_model import build_secure_loader_session
+from video_grouper.utils.atomic_json import write_json
 from video_grouper.utils.video_rotation import refuse_rotated
 
 logger = logging.getLogger(__name__)
@@ -61,6 +64,9 @@ PUBLIC_MODEL_SHA256 = "88953b77a54261c8e0b9ace8eaf35a48f67467d19a91b5489e058fbb1
 
 
 class FieldDetectStepConfig(BaseModel):
+    # A reviewed outline in native source pixels takes precedence when configured.
+    field_calibration_path: str | None = None
+    field_calibration_sha256: str | None = None
     # First match wins: model_path, then model_key, then the public model.
     #   model_path: load a plaintext .onnx from disk (community / bring-your-own)
     #   model_key:  ask TTT for a licence + encrypted artifact (requires sign-in)
@@ -92,6 +98,54 @@ class FieldDetectStepConfig(BaseModel):
         # An explicit None is stored as "" so it survives a config save (which
         # drops None values) instead of reverting to the built-in default.
         return "" if value is None else value
+
+
+def _load_calibration(
+    video_path: Path, calibration_path: Path, expected_sha256: str | None
+) -> dict:
+    import av
+
+    data = calibration_path.read_bytes()
+    observed_sha256 = sha256(data).hexdigest()
+    if expected_sha256 and observed_sha256 != expected_sha256.lower():
+        raise ValueError("field_detect: reviewed calibration has changed")
+    doc = json.loads(data)
+    with av.open(str(video_path)) as container:
+        stream = container.streams.video[0]
+        size = [stream.width, stream.height]
+    if doc.get("source_size") != size:
+        raise ValueError(
+            "field_detect: calibration does not match the native video size"
+        )
+    if input_sha256 := doc.get("input_sha256"):
+        with video_path.open("rb") as source:
+            if file_digest(source, "sha256").hexdigest() != input_sha256.lower():
+                raise ValueError(
+                    "field_detect: calibration belongs to a different recording"
+                )
+    polygon = doc.get("polygon")
+    if (
+        not isinstance(polygon, list)
+        or len(polygon) != 10
+        or any(
+            not isinstance(point, list)
+            or len(point) != 2
+            or any(type(v) not in (int, float) or not isfinite(v) for v in point)
+            for point in polygon
+        )
+    ):
+        raise ValueError(
+            "field_detect: calibration must contain ten finite source-pixel points"
+        )
+    payload = {
+        "polygon": polygon,
+        "source": "reviewed",
+        "calibration_sha256": observed_sha256,
+        "source_size": size,
+    }
+    if field_size_m := doc.get("field_size_m"):
+        payload["field_size_m"] = field_size_m
+    return payload
 
 
 def _sample_times(duration: float, n: int) -> list[float]:
@@ -194,6 +248,17 @@ class FieldDetectStep(PipelineStep[FieldDetectStepConfig]):
     async def run(self, manifest: PipelineManifest, ctx: StepContext) -> bool:
         cfg = self.config
         in_path = Path(cast(str, manifest.get("input_path")))
+        polygon_path = in_path.with_name("field_polygon.json")
+        if cfg.field_calibration_path:
+            payload = await asyncio.to_thread(
+                _load_calibration,
+                in_path,
+                Path(cfg.field_calibration_path),
+                cfg.field_calibration_sha256,
+            )
+            await asyncio.to_thread(write_json, str(polygon_path), payload)
+            manifest.put("field_polygon_path", str(polygon_path))
+            return True
 
         use_gpu = cfg.device.startswith(("cuda", "gpu"))
         if cfg.model_path:
@@ -233,7 +298,6 @@ class FieldDetectStep(PipelineStep[FieldDetectStepConfig]):
             )
         polygon, mean_score = result
 
-        polygon_path = in_path.with_name("field_polygon.json")
         payload = {
             "polygon": polygon,
             "source": source,

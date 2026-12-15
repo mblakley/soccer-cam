@@ -92,6 +92,8 @@ class RenderStepConfig(BaseModel):
     # lines, ~4x costlier). Both level the field via the same polygon world-up;
     # cylindrical needs that world-up (else falls back to pinhole for the frame).
     render_projection: str = "cylindrical"
+    # Use the archived projection for paths and videos compared against that benchmark.
+    render_experiment_projection: bool = False
     # Warp backend. "cv2" (default): CPU remap -- universally portable, no extra deps.
     # "opencl": zero-copy pyopencl kernel (constant leveling map + crop box, computed on the
     # GPU) -- faster on integrated GPUs and frees the CPU for the (bottleneck) decode; needs
@@ -227,7 +229,12 @@ def _project_maps(geom: _ViewGeom, cfg: RenderStepConfig, params, view_yaw):
     panorama (cylindrical) or the full per-frame pinhole reprojection. Falls back to pinhole
     when the leveled pano is unavailable (no polygon world-up)."""
     if cfg.render_projection == "cylindrical" and geom.leveled_pano is not None:
-        return warp_crop_maps(geom.leveled_pano, params, view_yaw)
+        return warp_crop_maps(
+            geom.leveled_pano,
+            params,
+            view_yaw,
+            round_pixels=cfg.render_experiment_projection,
+        )
     return cylindrical_remap(params, view_yaw_deg=view_yaw)
 
 
@@ -237,6 +244,7 @@ def _make_warper(geom: _ViewGeom, cfg: RenderStepConfig, src_w, src_h, out_w, ou
     if (
         cfg.render_backend != "opencl"
         or cfg.render_projection != "cylindrical"
+        or cfg.render_experiment_projection
         or geom.leveled_pano is None
     ):
         return None
@@ -318,18 +326,21 @@ def _solve_framing(
     top_target = -cap_rows if cap_rows > 0 else m
     bi = int(cfg.render_target_ball_frac * out_h)
     hfov = base_hfov
+    sample_yaw = round(yaw_s, 1) if cfg.render_experiment_projection else yaw_s
+    sample_pitch = round(pitch_s, 1) if cfg.render_experiment_projection else pitch_s
     lo = hi = 0.0
     for _ in range(6):
+        sample_hfov = round(hfov, 1) if cfg.render_experiment_projection else hfov
         p0 = CylindricalViewParams(
             src_w,
             src_h,
             geom.src_hfov_deg,
             out_w,
             out_h,
-            hfov,
+            sample_hfov,
             -1.0,
             -1.0,
-            pitch_s,
+            sample_pitch,
             mt,
             0.0,
             0.0,
@@ -340,16 +351,16 @@ def _solve_framing(
             geom.src_hfov_deg,
             out_w,
             out_h,
-            hfov,
+            sample_hfov,
             -1.0,
             -1.0,
-            pitch_s,
+            sample_pitch,
             mt,
             10.0,
             0.0,
         )
-        c0 = center_column_rows(p0, yaw_s)
-        c1 = center_column_rows(p1, yaw_s)
+        c0 = center_column_rows(p0, sample_yaw)
+        c1 = center_column_rows(p1, sample_yaw)
 
         def solve(idx, target, c0=c0, c1=c1):
             slope = (c1[idx] - c0[idx]) / 10.0
@@ -455,13 +466,17 @@ def _frame_view(
     else:
         view_pitch_offset = cfg.render_view_pitch_offset_deg
         view_roll = cfg.render_view_roll_deg
+    final_hfov = view_hfov * cfg.render_zoom_scale
+    if cfg.render_experiment_projection:
+        final_hfov, yaw, pitch = round(final_hfov, 1), round(yaw, 1), round(pitch, 1)
+        view_pitch_offset, view_roll = round(view_pitch_offset, 2), round(view_roll, 2)
     params = CylindricalViewParams(
         src_w=src_w,
         src_h=src_h,
         src_hfov_deg=geom.src_hfov_deg,
         out_w=out_w,
         out_h=out_h,
-        view_hfov_deg=view_hfov * cfg.render_zoom_scale,
+        view_hfov_deg=final_hfov,
         src_vfov_deg=-1.0,
         view_vfov_deg=-1.0,
         view_pitch_deg=pitch,
@@ -480,6 +495,17 @@ def _load_commands(camera_path_file: str) -> tuple[list, int]:
     if not commands:
         raise RuntimeError(f"render: camera path {camera_path_file} has no commands")
     return commands, int(art.get("g_start", 0))
+
+
+def config_for_camera_path(
+    config: RenderStepConfig, camera_path: dict
+) -> RenderStepConfig:
+    reference = camera_path.get("experiment_projection")
+    if reference is None:
+        return config
+    if type(reference) is not bool:
+        raise ValueError("render: the camera path has an invalid projection setting")
+    return config.model_copy(update={"render_experiment_projection": reference})
 
 
 def _command_for(commands: list, g0: int, frame_idx: int) -> tuple[float, float, float]:
@@ -842,6 +868,8 @@ class RenderStep(PipelineStep[RenderStepConfig]):
                 f"render: no camera_path/1 artifact under manifest key "
                 f"{self.config.render_camera_path_key!r} — run plan_camera first."
             )
+        camera_path = await asyncio.to_thread(Path(camera_path_file).read_bytes)
+        config = config_for_camera_path(self.config, json.loads(camera_path))
 
         motion_path = manifest.get("render_motion_path")
         installed_stitch = manifest.get("stitched_path")
@@ -866,7 +894,7 @@ class RenderStep(PipelineStep[RenderStepConfig]):
                 str(out_path),
                 cast(str, camera_path_file),
                 field_polygon_path,
-                self.config,
+                config,
             )
             stitch_receipt = None
         else:
@@ -878,6 +906,7 @@ class RenderStep(PipelineStep[RenderStepConfig]):
                 field_polygon_path,
                 motion_path,
                 stitch_path,
+                config=config,
             )
         if stitch_receipt is None:
             applicable = not already_stitched and size == NATIVE_SIZE
@@ -915,6 +944,8 @@ class RenderStep(PipelineStep[RenderStepConfig]):
         field_polygon_path: str | None,
         motion_path: str | None,
         stitch_path: Path | None = None,
+        *,
+        config: RenderStepConfig | None = None,
     ) -> tuple[tuple[int, int], dict | None]:
         motion = RenderMotion.load(motion_path, str(in_path)) if motion_path else None
         stitch = (
@@ -929,7 +960,7 @@ class RenderStep(PipelineStep[RenderStepConfig]):
                 str(staged),
                 camera_path_file,
                 field_polygon_path,
-                self.config,
+                config or self.config,
                 motion,
                 stitch,
             )

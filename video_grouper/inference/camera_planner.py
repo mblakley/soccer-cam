@@ -210,6 +210,7 @@ def save_camera_path(
     src_w: int,
     src_h: int,
     fps: float,
+    center_precision: int = 1,
 ) -> None:
     payload = {
         "schema": "camera_path/1",
@@ -217,6 +218,9 @@ def save_camera_path(
         "src_w": int(src_w),
         "src_h": int(src_h),
         "fps": float(fps),
-        "frames": [[round(cx, 1), round(cy, 1), round(h, 2)] for cx, cy, h in plan],
+        "frames": [
+            [round(cx, center_precision), round(cy, center_precision), round(h, 2)]
+            for cx, cy, h in plan
+        ],
     }
     Path(path).write_text(json.dumps(payload))

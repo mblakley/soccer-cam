@@ -33,7 +33,7 @@ import threading
 from collections.abc import Callable
 from hashlib import file_digest, sha256
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import numpy as np
 from pydantic import BaseModel, Field
@@ -45,6 +45,7 @@ from video_grouper.inference import execution_report
 # try/except simply omits the step — which is the intended behaviour.
 from video_grouper.inference.ball_detector import (
     BoxFormat,
+    CandidateRow,
     DetectorFrame,
     NativeFrameObserver,
     create_session,
@@ -56,8 +57,9 @@ from video_grouper.inference.ball_detector import (
 )
 from video_grouper.inference.detr_detector import is_box_query_model
 from video_grouper.inference.hybrid_ball_routing import route_hybrid_rows
-from video_grouper.inference.near_detector import NearBallDetector
+from video_grouper.inference.near_detector import LEGACY_CANVAS, NearBallDetector
 from video_grouper.inference.person_tiles import TiledPersonDetector
+from video_grouper.inference.phase_detector import persons
 from video_grouper.inference.world_geometry import build_field_geometry, polygon_sha256
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
@@ -90,6 +92,9 @@ class BallDetectStepConfig(BaseModel):
     model_path: str | None = None
     person_model_path: str | None = None
     near_model_path: str | None = None
+    # Some archived acquisitions used only the full-frame person pass.
+    person_tiles: bool = True
+    observation_profile: Literal["production", "legacy_reference"] = "production"
     box_format: BoxFormat | None = None
     ball_class: int | None = None
     detect_channel: str | None = None  # canary / beta / stable
@@ -108,6 +113,9 @@ class BallDetectStepConfig(BaseModel):
     # ~2x detection cost, but detection is offline post-processing and the tracker
     # features are stride-invariant (meters-per-frame). Mark 2026-07-11.
     detect_frame_interval: int = 4
+    # Local index modulo the stride. Original recordings start on phase zero.
+    # An extracted clip can choose the phase that preserves its source grid.
+    detect_frame_phase: int = Field(default=0, ge=0)
     detect_top_k: int = 24
     detect_min_distance: int = 3
     detect_tile_w: int = 2560
@@ -165,6 +173,12 @@ def _detector_sha256(cfg: BallDetectStepConfig) -> str:
     for option in ("person_model_path", "near_model_path"):
         if settings[option] is None:
             del settings[option]
+    if cfg.observation_profile == "production":
+        del settings["observation_profile"]
+    if cfg.detect_frame_phase == 0:
+        del settings["detect_frame_phase"]
+    if cfg.person_tiles or not cfg.person_model_path:
+        del settings["person_tiles"]
     return sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
 
 
@@ -259,8 +273,18 @@ def _evidence_digests(models: dict[str, Path]) -> dict[str, str]:
 class _SampledEvidence:
     """Optional Near ball and tiled person observations from the same decoded frames."""
 
-    def __init__(self, polygon: np.ndarray, models: dict[str, Path], use_gpu: bool):
+    def __init__(
+        self,
+        polygon: np.ndarray,
+        models: dict[str, Path],
+        use_gpu: bool,
+        *,
+        legacy_reference: bool = False,
+        person_tiles: bool = True,
+    ):
         self.polygon = polygon
+        self.legacy_reference = legacy_reference
+        self.person_tiles = person_tiles
         self.sessions = {
             role: create_session(path, use_gpu) for role, path in models.items()
         }
@@ -277,24 +301,34 @@ class _SampledEvidence:
             raise RuntimeError("detect: a sampled evidence frame has no pixels")
         height, width = image.shape[:2]
         if "person" in self.sessions:
-            if self.person is None:
-                self.person = TiledPersonDetector(
-                    self.sessions["person"], self.polygon, width, height
-                )
+            if not self.people:
                 self.time_base = frame.time_base
-            self.people[frame.index] = self.person.detect(image)
+            session = self.sessions["person"]
+            if self.person_tiles:
+                if self.person is None:
+                    self.person = TiledPersonDetector(
+                        session, self.polygon, width, height
+                    )
+                boxes = self.person.detect(image)
+            else:
+                boxes = [list(map(float, box)) for box in persons(image, session)]
+            self.people[frame.index] = boxes
             if frame.pts is not None and frame.time_base == self.time_base:
                 self.people_pts[frame.index] = frame.pts
         if "near" in self.sessions:
             if self.near is None:
                 self.near = NearBallDetector(
-                    self.sessions["near"], (width, height), self.polygon
+                    self.sessions["near"],
+                    (width, height),
+                    self.polygon,
+                    legacy_reference=self.legacy_reference,
                 )
             self.near_rows[frame.index] = self.near.detect(image)
 
     def add_to_artifact(self, artifact: dict, model_info: dict) -> None:
         if self.people:
             artifact["people"] = self.people
+            artifact["person_tiles"] = self.person_tiles
             if self.time_base and self.people_pts.keys() == self.people.keys():
                 artifact["time_base"] = self.time_base
                 artifact["people_pts"] = self.people_pts
@@ -308,6 +342,13 @@ class _SampledEvidence:
                     model_info["evidence_sha256"]["near"],
                 ]
             canvas = self.near.canvas
+            artifact["canvas"] = {
+                "mode": "legacy" if canvas is LEGACY_CANVAS else "field_v1",
+                "source_size": canvas.source_size,
+                "band_rows": canvas.band_rows,
+                "content_size": canvas.content_size,
+                "size": canvas.size,
+            }
             geometry = build_field_geometry(self.polygon, image_size=canvas.source_size)
             # The B collector used for the calibrated hybrid retains its first
             # twelve scores. Keep those original scores for independent votes.
@@ -323,6 +364,18 @@ class _SampledEvidence:
                 )
                 for frame, rows in b_frames.items()
             }
+
+
+def _reference_b_rows(
+    rows: list[CandidateRow], width: int, height: int
+) -> list[CandidateRow]:
+    """Round-trip the archived top-12 normalized float32 B rows to source pixels."""
+    best = sorted(rows, key=lambda row: -row[2])[:12]
+    size = np.asarray([width, height, 1.0, height])
+    stored = (np.asarray(best, dtype=np.float64).reshape(-1, 4) / size).astype(
+        np.float32
+    )
+    return [(x, y, score, box) for x, y, score, box in (stored * size).tolist()]
 
 
 def _run_detection_with_session(
@@ -351,6 +404,10 @@ def _run_detection_with_session(
     """
     placement: dict | None = None
     reported: bool | None = None  # gpu_fallback as last sent to on_status
+    legacy_reference = cfg.observation_profile == "legacy_reference"
+    if legacy_reference and not is_box_query_model(session):
+        raise ValueError("detect: legacy reference requires a box-query primary model")
+    detector_polygon = np.asarray(polygon, np.float32) if legacy_reference else polygon
     evidence_models = _evidence_models(cfg)
     evidence = None
     if evidence_models:
@@ -361,7 +418,13 @@ def _run_detection_with_session(
             raise RuntimeError(
                 "detect: configured evidence models changed before inference"
             )
-        evidence = _SampledEvidence(polygon, evidence_models, use_gpu)
+        evidence = _SampledEvidence(
+            detector_polygon,
+            evidence_models,
+            use_gpu,
+            legacy_reference=legacy_reference,
+            person_tiles=cfg.person_tiles,
+        )
     motion_cfg = MotionAnalysisConfig(
         stabilization_strength=cfg.shared_motion_strength or "standard",
         request_key=cfg.reprocess_key,
@@ -404,8 +467,9 @@ def _run_detection_with_session(
         cands, info = detect_video_candidates(
             Path(video_path),
             session,
-            polygon,
+            detector_polygon,
             stride=cfg.detect_frame_interval,
+            sample_phase=cfg.detect_frame_phase,
             box_format=cfg.box_format,
             ball_class=cfg.ball_class,
             top_k=cfg.detect_top_k,
@@ -424,6 +488,11 @@ def _run_detection_with_session(
         )
     finally:
         node_placement(session)  # ends profiling + deletes its trace if not read
+    if legacy_reference:
+        cands = {
+            frame: _reference_b_rows(rows, info["src_w"], info["src_h"])
+            for frame, rows in cands.items()
+        }
     artifact = {
         # candidates/2: rows are (x, y, score, size_px) — size feeds the
         # tracker's size-continuity term + selector size features. ball_select
@@ -438,7 +507,17 @@ def _run_detection_with_session(
         "timing": info["timing"],
         "frames": {str(g): rows for g, rows in sorted(cands.items())},
     }
+    if legacy_reference or "near" in evidence_models:
+        artifact["observation_profile"] = cfg.observation_profile
+    if legacy_reference or cfg.detect_frame_phase:
+        artifact["sample_phase"] = cfg.detect_frame_phase
+    if family := info.get("detector_family"):
+        artifact["detector_family"] = family
     if binding := info.get("input_binding"):
+        if legacy_reference:
+            # The acquisition uses the archive's float32 geometry. Bind the
+            # result to the reviewed coordinates supplied by the field step.
+            binding = binding | {"polygon_sha256": polygon_sha256(polygon)}
         artifact["input_binding"] = binding | {"detector_sha256": _detector_sha256(cfg)}
     if evidence is not None:
         assert model_info is not None

@@ -9,9 +9,9 @@ compressed).  This spec runs one Analysis per entry point, MERGEs
 the shared bits, and emits a single COLLECT — so dist/SoccerCam/
 contains both .exes plus one shared _internal/.
 
-Excludes drop the training-only ML stack (torch / ultralytics / scipy
-/ matplotlib / sympy / networkx). Inference modules need numpy +
-onnxruntime + cv2 only — those stay bundled.
+Excludes drop the training-only ML stack (torch / ultralytics /
+matplotlib / sympy / networkx). The service bundles SciPy and HiGHS
+for the shared clip framer.
 
 Build:
     uv run pyinstaller --noconfirm \
@@ -120,7 +120,6 @@ TRAINING_EXCLUDES = [
     "ultralytics",
     "ultralytics_thop",
     # torch's transitive bloat
-    "scipy",
     "matplotlib",
     "sympy",
     "networkx",
@@ -144,6 +143,7 @@ TRAY_EXCLUDES = TRAINING_EXCLUDES + [
     "onnxruntime",
     "cv2",
     "av",
+    "scipy",
 ]
 
 # Bundle the base YOLO person model the phase_detect step's player-on-field

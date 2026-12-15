@@ -540,7 +540,11 @@ def _optical_axis_world(p: CylindricalViewParams, view_yaw_deg: float, r_cw):
 
 
 def crop_box(
-    pano: LeveledPano, p: CylindricalViewParams, view_yaw_deg: float
+    pano: LeveledPano,
+    p: CylindricalViewParams,
+    view_yaw_deg: float,
+    *,
+    round_pixels: bool = False,
 ) -> tuple[float, float, float, float]:
     """The view window as fractional ``(x0, y0, w, h)`` panorama pixels.
 
@@ -570,20 +574,37 @@ def crop_box(
 
     x0, y0 = to_px(caz - half_az, cel - half_el)
     x1, y1 = to_px(caz + half_az, cel + half_el)
+    if round_pixels:
+        left, right = max(round(min(x0, x1)), 0), min(round(max(x0, x1)), pw)
+        top, bottom = max(round(min(y0, y1)), 0), min(round(max(y0, y1)), ph)
+        return left, top, right - left, bottom - top
     # Guard the edges against floating-point error after shifting to fit.
     x0, x1 = max(x0, 0.0), min(x1, float(pw))
     y0, y1 = max(y0, 0.0), min(y1, float(ph))
     return x0, y0, x1 - x0, y1 - y0
 
 
-def warp_crop_maps(pano: LeveledPano, p: CylindricalViewParams, view_yaw_deg: float):
+def warp_crop_maps(
+    pano: LeveledPano,
+    p: CylindricalViewParams,
+    view_yaw_deg: float,
+    *,
+    round_pixels: bool = False,
+):
     """Per-frame ``(map_x, map_y)`` for ``cv2.remap`` via a crop+zoom of the constant
     leveled panorama -- no per-frame projection trig. The window centres on the view's
     optical axis and spans its hfov/vfov (cylindrical zoom is a linear crop)."""
     import cv2  # local: keep cv2 out of the import path for non-render callers
 
-    x0, y0, w, h = crop_box(pano, p, view_yaw_deg)
+    x0, y0, w, h = crop_box(pano, p, view_yaw_deg, round_pixels=round_pixels)
     dst = (p.out_w, p.out_h)
+    if round_pixels:
+        left, top, width, height = int(x0), int(y0), int(w), int(h)
+        roi = np.s_[top : top + height, left : left + width]
+        return (
+            cv2.resize(pano.map_x[roi], dst, interpolation=cv2.INTER_LINEAR),
+            cv2.resize(pano.map_y[roi], dst, interpolation=cv2.INTER_LINEAR),
+        )
     sx, sy = w / p.out_w, h / p.out_h
     # Use the same half-pixel sampling convention as resize and the OpenCL warp.
     transform = np.array(

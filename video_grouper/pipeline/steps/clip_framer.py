@@ -1,0 +1,212 @@
+"""Bind the shared clip framer to Homegrown's recording artifacts."""
+
+from __future__ import annotations
+
+import json
+from itertools import pairwise
+from pathlib import Path
+from typing import Literal
+
+import numpy as np
+from pydantic import BaseModel, Field
+
+from video_grouper.inference.camera_planner import save_camera_path
+from video_grouper.inference.field_size import FORMATS, FieldSize
+from video_grouper.inference.near_detector import NearCanvas
+from video_grouper.utils.atomic_json import write_json
+
+PLANNED_CLIP_KEY = "clip_framer_camera_path"
+
+
+class ClipFramerSettings(BaseModel):
+    select_clip_framer: bool | None = None
+    select_framer_field_format: Literal["11v11", "9v9", "7v7"] = "11v11"
+    select_framer_fps: float | None = Field(default=None, gt=0)
+    select_framer_global_offset: int = Field(default=0, ge=0)
+    select_framer_observation_start: int = Field(default=0, ge=0)
+    select_framer_observation_end: int | None = Field(default=None, gt=0)
+    select_framer_start: int = Field(default=0, ge=0)
+    select_framer_end: int | None = Field(default=None, gt=0)
+
+
+def field_size_for_clip(field: dict, field_format: str) -> FieldSize:
+    prior = FORMATS[field_format]
+    measured = field.get("field_size_m")
+    if measured:
+        size = FieldSize(
+            float(measured["length"]),
+            float(measured["width"]),
+            str(measured.get("source") or "measured"),
+            ball_diameter_m=float(measured.get("ball_diameter", prior.ball_m)),
+        )
+        if (
+            not np.isfinite([size.length_m, size.width_m, size.ball_diameter_m]).all()
+            or min(size.length_m, size.width_m, size.ball_diameter_m) <= 0
+        ):
+            raise ValueError(
+                "clip framer: field size and ball diameter must be positive and finite"
+            )
+        return size
+    return FieldSize(
+        *prior.nominal, f"prior:{field_format}", prior.length, prior.width, prior.ball_m
+    )
+
+
+def _normalized_box(box: list[float], width: int, height: int) -> list[float]:
+    x1, y1, x2, y2 = box[:4]
+    return [x1 / width, y1 / height, x2 / width, y2 / height]
+
+
+def _normalized_ball(row: list[float], width: int, height: int) -> list[float]:
+    x, y, score = row[:3]
+    size = row[3] if len(row) > 3 and row[3] is not None else 0.0
+    # Both published B collectors saved normalized float32 top-12 evidence.
+    return np.asarray([x / width, y / height, score, size, 0.0], np.float32).tolist()
+
+
+def _observations(art: dict, field: dict, settings: ClipFramerSettings):
+    width, height = int(art["src_w"]), int(art["src_h"])
+    n_frames = int(art["n_frames"])
+    fps = settings.select_framer_fps or float(art["fps"])
+    if min(width, height, n_frames, fps) <= 0 or not np.isfinite(fps):
+        raise ValueError(
+            "clip framer: invalid source dimensions, frame count or frame rate"
+        )
+    start = settings.select_framer_start
+    end = settings.select_framer_end or n_frames
+    obs_start = settings.select_framer_observation_start
+    obs_end = settings.select_framer_observation_end or n_frames
+    if not 0 <= obs_start <= start < end <= obs_end <= n_frames:
+        raise ValueError("clip framer: invalid camera window or observation context")
+    people = art.get("people")
+    if not people:
+        raise ValueError("clip framer: matching tiled person observations are required")
+    tagged = art.get("raw_candidate_frames")
+    if tagged is not None and art.get("candidate_sources") != ["B", "Near"]:
+        raise ValueError("clip framer: B and Near observations have no source identity")
+    source_rows = tagged if tagged is not None else art["frames"]
+    if source_rows.keys() != people.keys():
+        raise ValueError(
+            "clip framer: ball and player observations do not share a frame grid"
+        )
+    local = [
+        int(g) for g in sorted(source_rows, key=int) if obs_start <= int(g) < obs_end
+    ]
+    if len(local) < 2 or min(np.diff(local)) <= 0:
+        raise ValueError("clip framer: expected at least two distinct sampled frames")
+    offset = settings.select_framer_global_offset
+    frames = np.asarray(local) + offset
+    balls, boxes, near = [], [], {}
+    for i in local:
+        key = str(i)
+        rows = source_rows[key]
+        b = rows if tagged is None else [row for row in rows if row[4] == 0]
+        balls.append([_normalized_ball(row, width, height) for row in b[:12]])
+        boxes.append([_normalized_box(box, width, height) for box in people[key]])
+        if tagged is not None:
+            near[str(i + offset)] = [row[:3] for row in rows if row[4] == 1]
+    polygon = field.get("normalized_polygon")
+    if polygon is None:
+        polygon = np.asarray(field["polygon"], dtype=float) / [width, height]
+    obs = {
+        "width": width,
+        "height": height,
+        "frames": frames,
+        "times": frames / fps,
+        "field": polygon,
+        "balls": balls,
+        "player_boxes": boxes,
+    }
+    return obs, near, start, end, n_frames, fps
+
+
+def solve_clip_framer(
+    art: dict, field_path: str, trajectory_path: Path, settings: ClipFramerSettings
+) -> Path:
+    from video_grouper.inference.experiment_framer import (
+        config_from_overrides,
+        plan_clip,
+    )
+
+    field = json.loads(Path(field_path).read_bytes())
+    obs, near, start, end, n_frames, fps = _observations(art, field, settings)
+    track_cfg, path_cfg = config_from_overrides(
+        {
+            "track": {
+                "angular_link": True,
+                "great_circle": True,
+                "angular_scale_gaps_by_size": True,
+                "play_zone_cost": 2.5,
+                "play_lonely_deg": 12.0,
+                "play_center_deg": 30.0,
+                "play_zone_kth": 4,
+                "play_zone_scale_by_field": True,
+                "play_zone_detector_agreement": True,
+                "restart_deg_cost": 0.25,
+                "fixed_tight_radius": 0.004,
+                "fixed_tight_max_gap_s": 45.0,
+                "fixed_wide_pass": False,
+            },
+            "path": {
+                "view_width_m": 45.0,
+                "lens_min_deg": 36.0,
+                "lens_dead_zone_deg": 1.0,
+                "lens_smooth": [2.0, 80.0, 800.0],
+                "relax_caps_on_failure": True,
+            },
+        }
+    )
+    offset = settings.select_framer_global_offset
+    reference = art.get("observation_profile") == "legacy_reference"
+    commands, diagnostics, track = plan_clip(
+        obs,
+        near,
+        start + offset,
+        end + offset,
+        hybrid=bool(near),
+        track_cfg=track_cfg,
+        path_cfg=path_cfg,
+        field_size=field_size_for_clip(field, settings.select_framer_field_format),
+        near_canvas=NearCanvas.from_artifact(art, (obs["width"], obs["height"])),
+        recover_camera_track=not reference,
+        reference_projection=reference,
+    )
+    if len(commands) != end - start:
+        raise ValueError(
+            "clip framer: solver did not cover the requested camera window"
+        )
+    # Retain every actual source frame. Observational pre-roll and tail exist
+    # so the tracker can see across the rendered interval's cut points.
+    full_path = [commands[0]] * start + commands + [commands[-1]] * (n_frames - end)
+    source_track = np.full((n_frames, 2), np.nan)
+    indices = np.asarray(track["frames"]) - offset
+    for i, xy in zip(indices, track["ball_xy"], strict=True):
+        if xy is not None:
+            source_track[i] = xy
+    for a, b in pairwise(indices):
+        if np.isfinite(source_track[[a, b]]).all():
+            source_track[a:b] = np.linspace(
+                source_track[a], source_track[b], num=b - a, endpoint=False
+            )
+    trajectory = [
+        row.tolist() if np.isfinite(row).all() else None for row in source_track
+    ]
+    write_json(str(trajectory_path), trajectory)
+    write_json(
+        str(trajectory_path.with_name("clip-framer-diagnostics.json")), diagnostics
+    )
+    write_json(str(trajectory_path.with_name("clip-framer-track.json")), track)
+    proposed = trajectory_path.with_name("clip-framer-camera-path.json")
+    save_camera_path(
+        proposed,
+        full_path,
+        g_start=0,
+        src_w=obs["width"],
+        src_h=obs["height"],
+        fps=fps,
+        center_precision=2 if reference else 1,
+    )
+    payload = json.loads(proposed.read_bytes())
+    payload["experiment_projection"] = reference
+    write_json(str(proposed), payload)
+    return proposed

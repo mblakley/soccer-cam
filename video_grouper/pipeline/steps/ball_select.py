@@ -26,7 +26,6 @@ from pathlib import Path
 from typing import Any, BinaryIO, cast
 
 import numpy as np
-from pydantic import BaseModel
 
 from video_grouper.inference.ball_selector import (
     build_features,
@@ -46,6 +45,11 @@ from video_grouper.inference.world_geometry import build_field_geometry, polygon
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
+from video_grouper.pipeline.steps.clip_framer import (
+    PLANNED_CLIP_KEY,
+    ClipFramerSettings,
+    solve_clip_framer,
+)
 from video_grouper.pipeline.steps.licensed_model import (
     acquire_licensed_model,
     embedded_selector,
@@ -57,7 +61,7 @@ from video_grouper.pipeline.steps.render_motion import RenderMotion
 logger = logging.getLogger(__name__)
 
 
-class BallSelectStepConfig(BaseModel):
+class BallSelectStepConfig(ClipFramerSettings):
     # The exported listwise selector (selector_net_npz/1). The learned emission is
     # part of the champion stack. When this is unset, the selector shipped inside
     # the detector model that produced the candidates is used (see
@@ -148,6 +152,8 @@ def _reference_candidates(
         raw = attested_raw_frames(art)
     frames: dict[str, list] = {}
     raw_frames: dict[str, list] = {}
+    people = art.get("people")
+    moved_people: dict[str, list] = {}
     for index, rows in art["frames"].items():
         g = int(index)
         if not 0 <= g < len(motion.frames):
@@ -161,7 +167,10 @@ def _reference_candidates(
             moved_raw: list = []
             raw_frames[index] = moved_raw
             groups.append((raw[index], moved_raw))
-        if not any(candidates for candidates, _ in groups):
+        boxes = people.get(index, []) if people is not None else []
+        if people is not None:
+            moved_people[index] = []
+        if not boxes and not any(candidates for candidates, _ in groups):
             continue
         mapping = np.asarray(motion.frames[g].sampling_affine)
         inverse = np.linalg.inv(mapping[:, :2])
@@ -175,9 +184,15 @@ def _reference_candidates(
                 if len(tail) >= 2 and tail[1] is not None:
                     tail[1] *= size_scale
                 output.append([float(x), float(y), *tail])
+        for x1, y1, x2, y2 in boxes:
+            corners = np.asarray([[x1, y1], [x1, y2], [x2, y1], [x2, y2]])
+            mapped = (corners - mapping[:, 2]) @ inverse.T + motion.safe_inset
+            moved_people[index].append([*mapped.min(axis=0), *mapped.max(axis=0)])
     referenced = art | {"frames": frames}
     if "raw_candidate_frames" in art:
         referenced["raw_candidate_frames"] = raw_frames if raw is not None else None
+    if people is not None:
+        referenced["people"] = moved_people
     return referenced
 
 
@@ -397,6 +412,39 @@ class BallSelectStep(PipelineStep[BallSelectStepConfig]):
             art = await asyncio.to_thread(
                 _reference_candidates, art, polygon_path, motion_path, str(in_path)
             )
+        use_clip_framer = self.config.select_clip_framer
+        if use_clip_framer is None:
+            use_clip_framer = (
+                self.config.select_model_path is None
+                and bool(art.get("people"))
+                and (
+                    art.get("detector_family") == "box_query"
+                    or art.get("candidate_sources") == ["B", "Near"]
+                )
+            )
+        if use_clip_framer:
+            prepared = await asyncio.to_thread(
+                solve_clip_framer,
+                art,
+                cast(str, polygon_path),
+                trajectory_path,
+                self.config,
+            )
+            manifest.put("trajectory_path", str(trajectory_path))
+            manifest.put(PLANNED_CLIP_KEY, str(prepared))
+            manifest.put(
+                "clip_framer_diagnostics_path",
+                str(prepared.with_name("clip-framer-diagnostics.json")),
+            )
+            manifest.put(
+                "clip_framer_track_path",
+                str(prepared.with_name("clip-framer-track.json")),
+            )
+            manifest.artifacts.pop("camera_recovery_path", None)
+            return True
+        manifest.artifacts.pop(PLANNED_CLIP_KEY, None)
+        manifest.artifacts.pop("clip_framer_diagnostics_path", None)
+        manifest.artifacts.pop("clip_framer_track_path", None)
         populated = await asyncio.to_thread(
             _run_selection,
             art,
