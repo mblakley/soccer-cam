@@ -38,8 +38,8 @@ _ROOT = Path(__file__).resolve().parent.parent
 _PACKAGE = _ROOT / "video_grouper"
 SPEC = _PACKAGE / "installer" / "SoccerCam.spec"
 
-_INFERENCE_STACK = ("onnxruntime", "cv2", "av")
-_HEAVY_ML_LIBS = ("torch", "torchvision", "ultralytics", "scipy")
+_INFERENCE_STACK = ("onnxruntime", "cv2", "av", "scipy")
+_HEAVY_ML_LIBS = ("torch", "torchvision", "ultralytics")
 
 # Every place the runtime discovers modules by scanning a package. Adding one
 # means the spec must collect what it finds: extend ``test_*_collected`` below
