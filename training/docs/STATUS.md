@@ -2,6 +2,17 @@
 
 *Last updated: 2026-12-14 — full-game render upgrade trial.*
 
+## 2026-12-14 — Stitch preflight for archived Reolink recordings
+
+- The offline half-game workflow derives a native stitch profile before rendering.
+  Tiled person detections locate likely crossings inside verified active play.
+  The existing two-axis matcher measures native echoes, separates fit and check
+  crossings, and checks quiet background and moving off-seam controls.
+- Validated map windows enter the existing renderer before stabilization. The
+  preflight saves the evidence and the renderer receipt records the number of
+  applied frames. Weak evidence produces a recorded abstention. The verified
+  row band and time windows bound each correction.
+
 ## 2026-12-14 — Full-game render upgrade trial
 
 - The offline planner can opt into continuity recovery after ball association. It
