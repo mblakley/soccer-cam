@@ -237,12 +237,16 @@ def test_homegrown_stabilization_inserts_analysis_after_raw_detection(strength):
     steps, preseed = apply_overrides(specs, request)
     detector = next(i for i, step in enumerate(steps) if step.type == "ball_detect")
     assert preseed == []
-    assert [step.type for step in steps[detector : detector + 3]] == [
+    assert [step.type for step in steps[detector : detector + 4]] == [
         "ball_detect",
         "motion_analysis",
+        "stitch_preflight",
         "ball_select",
     ]
     assert steps[detector].config["reuse_raw_detections"] is True
+    assert steps[detector].config.get("shared_motion_strength") == (
+        "standard" if strength == "standard" else None
+    )
     motion = create_step("motion_analysis", steps[detector + 1].config)
     assert motion.config.model_dump() == {
         "stabilization_strength": strength,

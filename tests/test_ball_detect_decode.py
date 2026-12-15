@@ -563,12 +563,12 @@ def _spy_on_decode(monkeypatch):
     seen = {}
     real_inline = inline_frames
 
-    def inline(container, reads_pixels, fps):
+    def inline(container, reads_pixels, fps, on_native_frame=None):
         stream = container.streams.video[0]
         on_decode_thread = threading.current_thread().name == "ball-detect-decode"
         key = "threaded" if on_decode_thread else "inline"
         seen[key] = (str(stream.thread_type), stream.thread_count)
-        yield from real_inline(container, reads_pixels, fps)
+        yield from real_inline(container, reads_pixels, fps, on_native_frame)
 
     monkeypatch.setattr(ball_detector, "inline_frames", inline)
     return seen

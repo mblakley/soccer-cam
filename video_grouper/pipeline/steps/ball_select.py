@@ -84,6 +84,8 @@ class BallSelectStepConfig(BaseModel):
     # feeding real sizes measurably lowered ball containment on the labelled
     # games. Turn on only with a selector validated on sized candidates.
     select_use_blob_size: bool = False
+    # Emit evidence-gated camera hints from pre-smoothing ball observations.
+    select_continuity_recovery: bool = False
 
 
 # ball_detect writes candidates/2; candidates/1 artifacts from older runs
@@ -139,26 +141,44 @@ def _reference_candidates(
             "select: motion and raw detections disagree on source dimensions or frame count"
         )
 
+    raw = None
+    if "raw_candidate_frames" in art:
+        from video_grouper.inference.continuity_recovery import attested_raw_frames
+
+        raw = attested_raw_frames(art)
     frames: dict[str, list] = {}
+    raw_frames: dict[str, list] = {}
     for index, rows in art["frames"].items():
         g = int(index)
         if not 0 <= g < len(motion.frames):
             raise ValueError(
                 f"select: raw detections refer to invalid source frame {g}"
             )
-        frames[index] = moved = []
-        if not rows:
+        moved: list = []
+        frames[index] = moved
+        groups = [(rows, moved)]
+        if raw is not None:
+            moved_raw: list = []
+            raw_frames[index] = moved_raw
+            groups.append((raw[index], moved_raw))
+        if not any(candidates for candidates, _ in groups):
             continue
         mapping = np.asarray(motion.frames[g].sampling_affine)
         inverse = np.linalg.inv(mapping[:, :2])
         size_scale = float(np.sqrt(np.linalg.det(inverse)))
-        for row in rows:
-            x, y = inverse @ (np.asarray(row[:2]) - mapping[:, 2]) + motion.safe_inset
-            tail = list(row[2:])
-            if len(tail) >= 2 and tail[1] is not None:
-                tail[1] *= size_scale
-            moved.append([float(x), float(y), *tail])
-    return art | {"frames": frames}
+        for candidates, output in groups:
+            for row in candidates:
+                x, y = (
+                    inverse @ (np.asarray(row[:2]) - mapping[:, 2]) + motion.safe_inset
+                )
+                tail = list(row[2:])
+                if len(tail) >= 2 and tail[1] is not None:
+                    tail[1] *= size_scale
+                output.append([float(x), float(y), *tail])
+    referenced = art | {"frames": frames}
+    if "raw_candidate_frames" in art:
+        referenced["raw_candidate_frames"] = raw_frames if raw is not None else None
+    return referenced
 
 
 def _run_selection(
@@ -179,10 +199,19 @@ def _run_selection(
     frames = [_rows_to_candidates(by_g[g], cfg.select_use_blob_size) for g in ef]
     selector = selector if selector is not None else cfg.select_model_path
     n_frames = int(art.get("n_frames", ef[-1] + 1))
+    selected: dict[int, tuple[float, float]] | None = (
+        {} if cfg.select_continuity_recovery else None
+    )
     if selector is None:
         logger.info("select: using in-field score heuristic")
         traj = _heuristic_trajectory(
-            frames, ef, polygon, art["src_w"], cfg.select_max_gap_frames, n_frames
+            frames,
+            ef,
+            polygon,
+            art["src_w"],
+            cfg.select_max_gap_frames,
+            n_frames,
+            selected=selected,
         )
     else:
         logger.info("select: using learned selector")
@@ -197,9 +226,24 @@ def _run_selection(
             selector,
             n_frames,
             image_size=(int(src_w), int(src_h)) if src_w and src_h else None,
+            selected=selected,
         )
     with open(output_json_path, "w", encoding="utf-8") as f:
         json.dump(traj, f)
+    if selected is not None:
+        from video_grouper.inference.continuity_recovery import write_recovery
+
+        write_recovery(
+            Path(output_json_path).with_name("camera-recovery.json"),
+            art=art,
+            frames=ef,
+            by_frame=by_g,
+            selected=selected,
+            polygon=polygon,
+            trajectory_path=output_json_path,
+            polygon_path=polygon_path,
+            n_frames=n_frames,
+        )
     return sum(1 for p in traj if p is not None)
 
 
@@ -210,6 +254,8 @@ def _heuristic_trajectory(
     src_w: int,
     max_gap: int,
     n_frames: int,
+    *,
+    selected: dict[int, tuple[float, float]] | None = None,
 ) -> list[tuple[float, float] | None]:
     """Rank in-field scores >= 0.20. Add 0.08 within 3% of the source width of
     the last pick. Interpolate only consecutive picks within max_gap frames.
@@ -221,7 +267,7 @@ def _heuristic_trajectory(
     traj: list[tuple[float, float] | None] = [None] * n_frames
     previous: Candidate | None = None
     prev_index = 0
-    for g, rows in zip(ef, frames, strict=True):
+    for index, (g, rows) in enumerate(zip(ef, frames, strict=True)):
         gap = g - prev_index
         if gap > max_gap:
             previous = None
@@ -244,6 +290,8 @@ def _heuristic_trajectory(
                 best, pick = score, candidate
         if pick is not None:
             traj[g] = (pick.x, pick.y)
+            if selected is not None:
+                selected[index] = (pick.x, pick.y)
             if previous is not None:
                 for i in range(prev_index + 1, g):
                     t = (i - prev_index) / gap
@@ -263,6 +311,8 @@ def _learned_trajectory(
     selector: str | BinaryIO,
     n_frames: int,
     image_size: tuple[int, int] | None = None,
+    *,
+    selected: dict[int, tuple[float, float]] | None = None,
 ) -> list[tuple[float, float] | None]:
     geom = build_field_geometry(polygon, image_size=image_size)
     if not geom.valid:
@@ -312,6 +362,8 @@ def _learned_trajectory(
         miss_costs=miss_costs,
         config=rr_cfg,
     )
+    if selected is not None:
+        selected.update(sel)
     sel = bridge_aerial_gaps(sel, geom, frame_gaps=gaps, config=rr_cfg)
     track = kalman_smooth(sel, geom)
 
@@ -361,6 +413,12 @@ class BallSelectStep(PipelineStep[BallSelectStepConfig]):
             trajectory_path,
         )
         manifest.put("trajectory_path", str(trajectory_path))
+        if self.config.select_continuity_recovery:
+            manifest.put(
+                "camera_recovery_path", str(in_path.with_name("camera-recovery.json"))
+            )
+        else:
+            manifest.artifacts.pop("camera_recovery_path", None)
         return True
 
     def _resolve_selector(self, model: dict, ctx: StepContext) -> str | BinaryIO | None:

@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -62,6 +63,11 @@ from video_grouper.pipeline.steps.render_motion import (
     RenderMotion,
     source_coordinates,
 )
+from video_grouper.pipeline.steps.render_stitch import (
+    NATIVE_SIZE,
+    NativeStitchCorrection,
+)
+from video_grouper.utils.atomic_json import write_json
 from video_grouper.utils.video_rotation import refuse_rotated
 
 logger = logging.getLogger(__name__)
@@ -320,10 +326,10 @@ def _solve_framing(
             geom.src_hfov_deg,
             out_w,
             out_h,
-            round(hfov, 1),
+            hfov,
             -1.0,
             -1.0,
-            round(pitch_s, 1),
+            pitch_s,
             mt,
             0.0,
             0.0,
@@ -334,16 +340,16 @@ def _solve_framing(
             geom.src_hfov_deg,
             out_w,
             out_h,
-            round(hfov, 1),
+            hfov,
             -1.0,
             -1.0,
-            round(pitch_s, 1),
+            pitch_s,
             mt,
             10.0,
             0.0,
         )
-        c0 = center_column_rows(p0, round(yaw_s, 1))
-        c1 = center_column_rows(p1, round(yaw_s, 1))
+        c0 = center_column_rows(p0, yaw_s)
+        c1 = center_column_rows(p1, yaw_s)
 
         def solve(idx, target, c0=c0, c1=c1):
             slope = (c1[idx] - c0[idx]) / 10.0
@@ -455,15 +461,15 @@ def _frame_view(
         src_hfov_deg=geom.src_hfov_deg,
         out_w=out_w,
         out_h=out_h,
-        view_hfov_deg=round(view_hfov * cfg.render_zoom_scale, 1),
+        view_hfov_deg=view_hfov * cfg.render_zoom_scale,
         src_vfov_deg=-1.0,
         view_vfov_deg=-1.0,
-        view_pitch_deg=round(pitch, 1),
+        view_pitch_deg=pitch,
         mount_tilt_deg=geom.mount_tilt_deg,
-        view_pitch_offset_deg=round(view_pitch_offset, 2),
-        view_roll_deg=round(view_roll, 2),
+        view_pitch_offset_deg=view_pitch_offset,
+        view_roll_deg=view_roll,
     )
-    return params, round(yaw, 1)
+    return params, yaw
 
 
 def _load_commands(camera_path_file: str) -> tuple[list, int]:
@@ -496,7 +502,8 @@ def _render_video(
     field_polygon_path: str | None,
     cfg: RenderStepConfig,
     motion: RenderMotion | None = None,
-) -> None:
+    stitch: NativeStitchCorrection | None = None,
+) -> tuple[int, int]:
     """Sync helper: execute the planner's per-frame commands over the cylindrical
     projection (feasibility clamps only) and encode the broadcast output."""
     import av
@@ -508,12 +515,14 @@ def _render_video(
     commands, cmd_g0 = _load_commands(camera_path_file)
     polygon = _load_field(field_polygon_path)
 
-    with av.open(input_path) as in_container:
+    with av.open(input_path) as in_container, ExitStack() as cleanup:
         in_video = in_container.streams.video[0]
         src_w = in_video.width
         src_h = in_video.height
         if motion is not None and motion.source_size != (src_w, src_h):
             raise ValueError("render motion: source dimensions mismatch")
+        if stitch is not None:
+            stitch.validate_stream(src_w, src_h, in_video.time_base)
         inset = motion.safe_inset if motion is not None else (0, 0)
 
         polygon = _polygon_or_full_frame(polygon, src_w, src_h)
@@ -548,6 +557,8 @@ def _render_video(
             if motion is None
             else None
         )
+        if warper is not None:
+            cleanup.callback(warper.close)
 
         with av.open(output_path, mode="w") as out_container:
             out_stream = out_container.add_stream("h264", rate=in_video.average_rate)
@@ -627,6 +638,10 @@ def _render_video(
                         )
 
                         rgb = frame.to_ndarray(format="rgb24")
+                        if stitch is not None:
+                            stitch.apply_in_place(
+                                rgb, frame_idx, frame.pts, frame.time_base
+                            )
                         rendered = _warp_frame(
                             rgb, geom, cfg, params, view_yaw, warper, sampling, inset
                         )
@@ -651,13 +666,14 @@ def _render_video(
 
             if motion is not None and frame_idx != len(motion.frames):
                 raise ValueError("render motion: corrections outlast the decoded input")
+            if stitch is not None:
+                stitch.finish()
             for v_packet in out_stream.encode():
                 out_container.mux(v_packet)
             if in_audio is not None and not audio_passthrough and out_audio is not None:
                 for a_packet in out_audio.encode():
                     out_container.mux(a_packet)
-        if warper is not None:
-            warper.close()
+    return src_w, src_h
 
 
 # ---------------------------------------------------------------------------
@@ -807,7 +823,7 @@ class RenderStep(PipelineStep[RenderStepConfig]):
     name = "render"
     config_model = RenderStepConfig
     consumes = ("input_path", "camera_path_path")
-    produces = ("output_path",)
+    produces = ("output_path", "render_stitch_receipt_path")
     runtime = "service"
     requires = ("av", "cv2")
     resources = ("ram_heavy",)
@@ -828,8 +844,23 @@ class RenderStep(PipelineStep[RenderStepConfig]):
             )
 
         motion_path = manifest.get("render_motion_path")
-        if motion_path is None:
-            await asyncio.to_thread(
+        installed_stitch = manifest.get("stitched_path")
+        already_stitched = installed_stitch is not None and in_path == Path(
+            installed_stitch
+        )
+        stitch_path = None
+        if not already_stitched:
+            # A manually reviewed group profile takes precedence over the
+            # candidate profile emitted by the optional stitch preflight step.
+            reviewed = ctx.group_dir / "reviewed-native-stitch.json"
+            preflight_path = manifest.get("render_stitch_path")
+            stitch_path = (
+                reviewed
+                if reviewed.is_file()
+                else (Path(preflight_path) if preflight_path else None)
+            )
+        if motion_path is None and stitch_path is None:
+            size = await asyncio.to_thread(
                 _render_video,
                 str(in_path),
                 str(out_path),
@@ -837,15 +868,35 @@ class RenderStep(PipelineStep[RenderStepConfig]):
                 field_polygon_path,
                 self.config,
             )
+            stitch_receipt = None
         else:
-            await asyncio.to_thread(
+            size, stitch_receipt = await asyncio.to_thread(
                 self._render_with_motion,
                 in_path,
                 out_path,
                 cast(str, camera_path_file),
                 field_polygon_path,
                 motion_path,
+                stitch_path,
             )
+        if stitch_receipt is None:
+            applicable = not already_stitched and size == NATIVE_SIZE
+            if already_stitched:
+                reason = "install_profile_already_applied"
+            else:
+                reason = (
+                    "missing_validated_profile"
+                    if applicable
+                    else "unsupported_geometry"
+                )
+            stitch_receipt = {
+                "status": "abstained" if applicable else "not_applicable",
+                "reason": reason,
+                "applied_frames": 0,
+            }
+        receipt_path = ctx.group_dir / "render-stitch-receipt.json"
+        write_json(str(receipt_path), stitch_receipt)
+        manifest.put("render_stitch_receipt_path", str(receipt_path))
         # This renderer preserves the trimmed source's presentation timestamps.
         from video_grouper.utils.recording_timeline import (
             read_media_spans,
@@ -862,22 +913,28 @@ class RenderStep(PipelineStep[RenderStepConfig]):
         out_path: Path,
         camera_path_file: str,
         field_polygon_path: str | None,
-        motion_path: str,
-    ) -> None:
-        motion = RenderMotion.load(motion_path, str(in_path))
+        motion_path: str | None,
+        stitch_path: Path | None = None,
+    ) -> tuple[tuple[int, int], dict | None]:
+        motion = RenderMotion.load(motion_path, str(in_path)) if motion_path else None
+        stitch = (
+            NativeStitchCorrection.load(stitch_path, in_path) if stitch_path else None
+        )
         # A clock or frame-count mismatch can surface at the end of decode.
         # Publish the staged encode only after the entire track has validated.
         with TemporaryDirectory(prefix="render-motion-", dir=out_path.parent) as tmp:
             staged = Path(tmp) / out_path.name
-            _render_video(
+            size = _render_video(
                 str(in_path),
                 str(staged),
                 camera_path_file,
                 field_polygon_path,
                 self.config,
                 motion,
+                stitch,
             )
             staged.replace(out_path)
+        return size, stitch.receipt() if stitch is not None else None
 
 
 register_step(RenderStep.name, RenderStep, RenderStepConfig)

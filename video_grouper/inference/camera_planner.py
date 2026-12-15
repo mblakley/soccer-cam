@@ -25,6 +25,7 @@ benchmark as the track BEFORE any pixel is rendered.
 from __future__ import annotations
 
 import json
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -72,6 +73,7 @@ def plan_camera(
     src_w: int,
     src_h: int,
     depth01: list[float | None] | None = None,
+    held_frames: Collection[int] | None = None,
     config: PlannerConfig | None = None,
 ) -> list[tuple[float, float, float]]:
     """Per-frame camera commands ``[(cx, cy, hfov_deg), ...]`` for ``trajectory``
@@ -79,7 +81,9 @@ def plan_camera(
 
     ``depth01`` optionally gives the ball's field depth per frame (0 = far
     touchline, 1 = near) for the calibrated depth-zoom term; ``None`` entries
-    (or the whole argument) fall back to mid-depth.
+    (or the whole argument) fall back to mid-depth. Held frames mark continuity
+    anchors. Ease toward them in a wider view and reset the velocity lead until
+    observations resume.
     """
     cfg = config or PlannerConfig()
     n = len(trajectory)
@@ -103,13 +107,16 @@ def plan_camera(
         p = trajectory[t]
         if p is not None:
             x, y = float(p[0]), float(p[1])
-            if prev is not None:
+            held = held_frames is not None and t in held_frames
+            if held:
+                vx = vy = 0.0
+            elif prev is not None:
                 vx = cfg.velocity_ema * (x - prev[0]) + (1 - cfg.velocity_ema) * vx
                 vy = cfg.velocity_ema * (y - prev[1]) + (1 - cfg.velocity_ema) * vy
-            prev = (x, y)
+            prev = None if held else (x, y)
             speed = float(np.hypot(vx, vy))
             slow = speed / (src_w / 180.0) < cfg.deadball_speed_degf
-            slow_run = slow_run + 1 if slow else 0
+            slow_run = slow_run + 1 if slow and not held else 0
 
             # ---- zoom target: calibrated curve, then dead-ball override ----
             d = 0.5
@@ -127,7 +134,9 @@ def plan_camera(
                 np.clip(target_hfov, cfg.zoom_min_deg, cfg.zoom_max_deg)
             )
             target_hfov *= cfg.zoom_scale
-            if slow_run >= cfg.deadball_frames:
+            if held:
+                target_hfov = cfg.missing_hfov_deg
+            elif slow_run >= cfg.deadball_frames:
                 target_hfov = max(target_hfov, cfg.deadball_hfov_deg)
 
             # ---- pan target: ball + capped velocity lead room ----

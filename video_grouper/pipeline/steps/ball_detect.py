@@ -45,6 +45,8 @@ from video_grouper.inference import execution_report
 # try/except simply omits the step — which is the intended behaviour.
 from video_grouper.inference.ball_detector import (
     BoxFormat,
+    DetectorFrame,
+    NativeFrameObserver,
     create_session,
     detect_video_candidates,
     discard_placement_trace,
@@ -52,7 +54,11 @@ from video_grouper.inference.ball_detector import (
     node_placement,
     placement_session_options,
 )
-from video_grouper.inference.world_geometry import polygon_sha256
+from video_grouper.inference.detr_detector import is_box_query_model
+from video_grouper.inference.hybrid_ball_routing import route_hybrid_rows
+from video_grouper.inference.near_detector import NearBallDetector
+from video_grouper.inference.person_tiles import TiledPersonDetector
+from video_grouper.inference.world_geometry import build_field_geometry, polygon_sha256
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
@@ -61,6 +67,13 @@ from video_grouper.pipeline.steps.licensed_model import (
     embedded_selector,
     payload_key,
     selector_digest,
+)
+from video_grouper.pipeline.steps.motion_analysis import (
+    SHARED_MOTION_KEY,
+    MotionAnalysisConfig,
+    MotionEstimator,
+    SharedMotion,
+    StabilizationStrength,
 )
 
 logger = logging.getLogger(__name__)
@@ -75,6 +88,8 @@ class BallDetectStepConfig(BaseModel):
     #   model_path: load a plaintext .onnx from disk (community / bring-your-own)
     model_key: str | None = None
     model_path: str | None = None
+    person_model_path: str | None = None
+    near_model_path: str | None = None
     box_format: BoxFormat | None = None
     ball_class: int | None = None
     detect_channel: str | None = None  # canary / beta / stable
@@ -114,6 +129,7 @@ class BallDetectStepConfig(BaseModel):
     # The runner uses this to distinguish a new requested detector pass from a resume.
     reprocess_key: str | None = None
     reuse_raw_detections: bool = False
+    shared_motion_strength: StabilizationStrength | None = None
 
 
 def _load_polygon(path: str | None) -> np.ndarray | None:
@@ -133,13 +149,22 @@ def _load_polygon(path: str | None) -> np.ndarray | None:
 
 #: Settings that change where or how fast detection runs, not what it finds.
 _RUN_ONLY_SETTINGS = frozenset(
-    {"reprocess_key", "reuse_raw_detections", "decode_threads", "device"}
+    {
+        "reprocess_key",
+        "reuse_raw_detections",
+        "shared_motion_strength",
+        "decode_threads",
+        "device",
+    }
 )
 
 
 def _detector_sha256(cfg: BallDetectStepConfig) -> str:
     """Fingerprint the detection settings a cached result was made with."""
     settings = cfg.model_dump(mode="json", exclude=set(_RUN_ONLY_SETTINGS))
+    for option in ("person_model_path", "near_model_path"):
+        if settings[option] is None:
+            del settings[option]
     return sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
 
 
@@ -149,10 +174,18 @@ def _model_identity(info: Any) -> dict | None:
     if not isinstance(info, dict):
         return None
     if info.get("source") == "licensed" and info.get("key") and info.get("version"):
-        return {"source": "licensed", "key": info["key"], "version": info["version"]}
-    if info.get("source") == "path" and info.get("sha256"):
-        return {"source": "path", "sha256": info["sha256"]}
-    return None
+        identity = {
+            "source": "licensed",
+            "key": info["key"],
+            "version": info["version"],
+        }
+    elif info.get("source") == "path" and info.get("sha256"):
+        identity = {"source": "path", "sha256": info["sha256"]}
+    else:
+        return None
+    if evidence := info.get("evidence_sha256"):
+        identity["evidence_sha256"] = evidence
+    return identity
 
 
 def _matches_cached_input(
@@ -200,6 +233,98 @@ def _file_sha256(path: Path) -> str | None:
         return None  # unknown: its candidates are never reused
 
 
+def _evidence_models(cfg: BallDetectStepConfig) -> dict[str, Path]:
+    return {
+        role: Path(path).resolve()
+        for role, path in (
+            ("person", cfg.person_model_path),
+            ("near", cfg.near_model_path),
+        )
+        if path
+    }
+
+
+def _evidence_digests(models: dict[str, Path]) -> dict[str, str]:
+    digests = {}
+    for role, path in models.items():
+        digest = _file_sha256(path)
+        if digest is None:
+            raise RuntimeError(
+                f"detect: cannot read the configured {role} model {path}"
+            )
+        digests[role] = digest
+    return digests
+
+
+class _SampledEvidence:
+    """Optional Near ball and tiled person observations from the same decoded frames."""
+
+    def __init__(self, polygon: np.ndarray, models: dict[str, Path], use_gpu: bool):
+        self.polygon = polygon
+        self.sessions = {
+            role: create_session(path, use_gpu) for role, path in models.items()
+        }
+        self.person: TiledPersonDetector | None = None
+        self.near: NearBallDetector | None = None
+        self.people: dict[int, list[list[float]]] = {}
+        self.people_pts: dict[int, int] = {}
+        self.time_base: tuple[int, int] | None = None
+        self.near_rows: dict[int, list[list[float]]] = {}
+
+    def observe(self, frame: DetectorFrame) -> None:
+        image = frame.bgr
+        if image is None:
+            raise RuntimeError("detect: a sampled evidence frame has no pixels")
+        height, width = image.shape[:2]
+        if "person" in self.sessions:
+            if self.person is None:
+                self.person = TiledPersonDetector(
+                    self.sessions["person"], self.polygon, width, height
+                )
+                self.time_base = frame.time_base
+            self.people[frame.index] = self.person.detect(image)
+            if frame.pts is not None and frame.time_base == self.time_base:
+                self.people_pts[frame.index] = frame.pts
+        if "near" in self.sessions:
+            if self.near is None:
+                self.near = NearBallDetector(
+                    self.sessions["near"], (width, height), self.polygon
+                )
+            self.near_rows[frame.index] = self.near.detect(image)
+
+    def add_to_artifact(self, artifact: dict, model_info: dict) -> None:
+        if self.people:
+            artifact["people"] = self.people
+            if self.time_base and self.people_pts.keys() == self.people.keys():
+                artifact["time_base"] = self.time_base
+                artifact["people_pts"] = self.people_pts
+        if self.near_rows:
+            assert self.near is not None
+            artifact["near_checkpoint_sha256"] = self.near.checkpoint_sha256
+            artifact["candidate_sources"] = ["B", "Near"]
+            if model_info.get("sha256"):
+                artifact["candidate_source_sha256"] = [
+                    model_info["sha256"],
+                    model_info["evidence_sha256"]["near"],
+                ]
+            canvas = self.near.canvas
+            geometry = build_field_geometry(self.polygon, image_size=canvas.source_size)
+            # The B collector used for the calibrated hybrid retains its first
+            # twelve scores. Keep those original scores for independent votes.
+            b_frames = {frame: rows[:12] for frame, rows in artifact["frames"].items()}
+            artifact["raw_candidate_frames"] = {
+                frame: [(*row, 0) for row in rows]
+                + [(*row, None, 1) for row in self.near_rows[int(frame)]]
+                for frame, rows in b_frames.items()
+            }
+            artifact["frames"] = {
+                frame: route_hybrid_rows(
+                    rows, self.near_rows[int(frame)], geometry, canvas
+                )
+                for frame, rows in b_frames.items()
+            }
+
+
 def _run_detection_with_session(
     video_path: str,
     output_json_path: str,
@@ -209,6 +334,8 @@ def _run_detection_with_session(
     model_info: dict | None = None,
     use_gpu: bool = True,
     on_status: Callable[[dict], None] | None = None,
+    *,
+    shared_motion_path: Path | None = None,
 ) -> int:
     """Sync helper: detect against a pre-built session, write the candidates/2 artifact.
 
@@ -224,6 +351,40 @@ def _run_detection_with_session(
     """
     placement: dict | None = None
     reported: bool | None = None  # gpu_fallback as last sent to on_status
+    evidence_models = _evidence_models(cfg)
+    evidence = None
+    if evidence_models:
+        if "near" in evidence_models and not is_box_query_model(session):
+            raise ValueError("detect: Near evidence requires a box-query primary model")
+        digests = _evidence_digests(evidence_models)
+        if model_info is None or model_info.get("evidence_sha256") != digests:
+            raise RuntimeError(
+                "detect: configured evidence models changed before inference"
+            )
+        evidence = _SampledEvidence(polygon, evidence_models, use_gpu)
+    motion_cfg = MotionAnalysisConfig(
+        stabilization_strength=cfg.shared_motion_strength or "standard",
+        request_key=cfg.reprocess_key,
+    )
+    motion_polygon = np.asarray(polygon, dtype=np.float32)
+    estimator = None
+    if shared_motion_path is not None:
+        try:
+            estimator = MotionEstimator(motion_polygon, motion_cfg, video_path)
+        except ValueError as exc:
+            logger.info("motion analysis: cannot share detection frames: %s", exc)
+
+    def observe(frame, index: int) -> None:
+        nonlocal estimator
+        if estimator is None:
+            return
+        try:
+            estimator.consume(frame, index)
+        except ValueError as exc:
+            # The detector supports estimated timestamps in damaged inputs.
+            # Leave strict clock handling to the request's motion-analysis step.
+            logger.info("motion analysis: cannot use shared source clock: %s", exc)
+            estimator = None
 
     def progress(n_sampled: int, seconds: float) -> None:
         nonlocal placement, reported
@@ -238,6 +399,7 @@ def _run_detection_with_session(
         if on_status is not None:
             on_status(status)
 
+    observer: NativeFrameObserver | None = observe if estimator is not None else None
     try:
         cands, info = detect_video_candidates(
             Path(video_path),
@@ -257,6 +419,8 @@ def _run_detection_with_session(
             decode_threads=cfg.decode_threads,
             bind_input=True,
             on_progress=progress,
+            on_native_frame=observer,
+            on_sampled_frame=evidence.observe if evidence is not None else None,
         )
     finally:
         node_placement(session)  # ends profiling + deletes its trace if not read
@@ -276,6 +440,9 @@ def _run_detection_with_session(
     }
     if binding := info.get("input_binding"):
         artifact["input_binding"] = binding | {"detector_sha256": _detector_sha256(cfg)}
+    if evidence is not None:
+        assert model_info is not None
+        evidence.add_to_artifact(artifact, model_info)
     status = execution_status(session, use_gpu, placement)
     status["seconds_per_detected_frame"] = info.get("seconds_per_detected_frame")
     _log_status(status)
@@ -288,6 +455,21 @@ def _run_detection_with_session(
         artifact["model"] = model_info
     with open(output_json_path, "w", encoding="utf-8") as f:
         json.dump(artifact, f)
+    if (
+        estimator is not None
+        and shared_motion_path is not None
+        and (binding := info.get("input_binding"))
+    ):
+        motion = estimator.finish(binding["video_sha256"])
+        if len(motion.frames) != info["n_frames"]:
+            raise ValueError(
+                "motion analysis: detector frame count differs from shared track"
+            )
+        SharedMotion(
+            config=motion_cfg,
+            polygon_sha256=polygon_sha256(motion_polygon),
+            motion=motion,
+        ).write(shared_motion_path)
     return len(cands)
 
 
@@ -343,6 +525,10 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
             # is known only once it is opened, and only candidates from that same
             # version may be reused.
             session, model_info = await self._open_model(ctx, opts)
+            if evidence_models := _evidence_models(cfg):
+                model_info["evidence_sha256"] = await asyncio.to_thread(
+                    _evidence_digests, evidence_models
+                )
             if cfg.reuse_raw_detections:
                 detections = in_path.with_name("detections.json")
                 if await asyncio.to_thread(
@@ -380,6 +566,11 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
     ) -> bool:
         cfg = self.config
         detections_path = in_path.with_name("detections.json")
+        motion_path = (
+            ctx.group_dir / "render-motion-detection.json"
+            if cfg.shared_motion_strength is not None
+            else None
+        )
 
         loop = asyncio.get_running_loop()
         recording = ctx.group_dir.name
@@ -408,9 +599,12 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
             model_info,
             use_gpu,
             on_status,
+            **({"shared_motion_path": motion_path} if motion_path else {}),
         )
         logger.info("detect: wrote %d candidate frames to %s", count, detections_path)
         manifest.put("detections_path", str(detections_path))
+        if motion_path is not None and motion_path.is_file():
+            manifest.put(SHARED_MOTION_KEY, str(motion_path))
         return True
 
     async def _open_model(self, ctx: StepContext, opts: Any = None) -> tuple[Any, dict]:
