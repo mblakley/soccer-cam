@@ -66,9 +66,10 @@ def test_training_helper_reads_team_and_date_from_the_game_id():
         game_field_size("unknown")
 
 
-def test_the_framer_uses_a_recorded_size_and_refuses_an_unnamed_game():
+def test_the_framer_uses_a_recorded_size_and_refuses_an_unnamed_game(monkeypatch):
     pytest.importorskip("scipy")
     from training.cli import clip_framer as cf
+    from video_grouper.inference import experiment_framer
 
     rec = {"field_size_m": {"length": 104.0, "width": 66.0, "source": "map"}}
     seen = {}
@@ -80,17 +81,13 @@ def test_the_framer_uses_a_recorded_size_and_refuses_an_unnamed_game():
     obs = {"width": 7680, "height": 2160, "game": "", "field": [[0.1, 0.5]] * 10}
     with pytest.raises(ValueError):  # no game id, no recorded size: no silent default
         cf.plan_clip(obs, None, 0, 10)
-    mp = pytest.MonkeyPatch()
-    mp.setattr(cf, "build_field_geometry", fake_geometry)
-    try:
-        with pytest.raises(RuntimeError):
-            cf.plan_clip(
-                dict(obs, game="heat__2026.05.30_vs_Fairport_away"),
-                None,
-                0,
-                10,
-                field_size=cf.game_field_size("heat__2026.05.30_vs_Fairport_away", rec),
-            )
-    finally:
-        mp.undo()
+    monkeypatch.setattr(experiment_framer, "build_field_geometry", fake_geometry)
+    with pytest.raises(RuntimeError, match="stop"):
+        cf.plan_clip(
+            dict(obs, game="heat__2026.05.30_vs_Fairport_away"),
+            None,
+            0,
+            10,
+            field_size=cf.game_field_size("heat__2026.05.30_vs_Fairport_away", rec),
+        )
     assert (seen["field_length_m"], seen["field_width_m"]) == (104.0, 66.0)

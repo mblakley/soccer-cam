@@ -276,15 +276,17 @@ def _with_homegrown_motion(
         if step.type != "ball_detect":
             steps.append(step)
             continue
+        detector_config = step.config | {
+            "reuse_raw_detections": request.skip_detect,
+            "reprocess_key": request_key,
+        }
+        if request.stabilization_strength == "standard":
+            detector_config["shared_motion_strength"] = "standard"
         steps.append(
             StepSpec(
                 step.step_id,
                 step.type,
-                step.config
-                | {
-                    "reuse_raw_detections": request.skip_detect,
-                    "reprocess_key": request_key,
-                },
+                detector_config,
             )
         )
         steps.append(

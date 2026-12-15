@@ -304,3 +304,121 @@ def test_the_analyzed_track_reduces_shake_in_the_render(tmp_path):
     )
     # Measured about 9.2 px without the track and 2.2 px with it.
     assert _jitter(steady) < 0.5 * _jitter(shaky)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("threads", [0, 2])
+async def test_shared_detection_decode_preserves_source_motion(
+    tmp_path, monkeypatch, threads
+):
+    from tests.test_detector_seam import TemporalSession
+    from video_grouper.pipeline.base import StepContext
+    from video_grouper.pipeline.manifest import PipelineManifest
+    from video_grouper.pipeline.steps import ball_detect, motion_analysis
+
+    clip = tmp_path / "in.mp4"
+    pts = _clip(clip)
+    field = _field(tmp_path / "field.json")
+    polygon = np.asarray(json.loads(field.read_text())["polygon"], dtype=float)
+    request = MotionAnalysisConfig(
+        stabilization_strength="standard", request_key="test"
+    )
+    expected = analyze_motion(clip, field, request)
+    assert any(frame.sampling_affine[0][2] for frame in expected.frames)
+
+    async def open_model(self, ctx, opts=None):
+        return TemporalSession(), {"source": "path", "sha256": "local-test-detector"}
+
+    monkeypatch.setattr(ball_detect.BallDetectStep, "_open_model", open_model)
+    baseline_cfg = ball_detect.BallDetectStepConfig(
+        device="cpu",
+        model_path="unused-test-model",
+        decode_threads=threads,
+        detect_frame_interval=4,
+        detect_target_width=480,
+    )
+    baseline = tmp_path / "baseline.json"
+    ball_detect._run_detection_with_session(
+        str(clip),
+        str(baseline),
+        TemporalSession(),
+        polygon,
+        baseline_cfg,
+        {"source": "path", "sha256": "local-test-detector"},
+        use_gpu=False,
+    )
+    ctx = StepContext(tmp_path, None, tmp_path)
+    manifest = PipelineManifest.load_or_init(tmp_path, str(clip), "out.mp4")
+    manifest.put("field_polygon_path", str(field))
+    shared_cfg = baseline_cfg.model_copy(
+        update={"shared_motion_strength": "standard", "reprocess_key": "test"}
+    )
+    assert await ball_detect.BallDetectStep(shared_cfg).run(manifest, ctx)
+    shared_path = Path(manifest.get(motion_analysis.SHARED_MOTION_KEY))
+    shared = motion_analysis.SharedMotion.model_validate_json(shared_path.read_bytes())
+    assert [frame.pts for frame in shared.motion.frames] == pts
+    assert shared.motion == expected
+    actual = json.loads((tmp_path / "detections.json").read_text())
+    original = json.loads(baseline.read_text())
+    assert actual["frames"] == original["frames"]
+    assert actual["input_binding"] == original["input_binding"]
+
+    def fail_on_second_decode(*args):
+        pytest.fail("request redecoded frames despite a matching shared motion track")
+
+    monkeypatch.setattr(motion_analysis, "analyze_motion", fail_on_second_decode)
+    assert await motion_analysis.MotionAnalysisStep(request).run(manifest, ctx)
+    saved = RenderMotion.load(manifest.get("render_motion_path"), str(clip))
+    assert saved == expected
+
+
+@pytest.mark.asyncio
+async def test_motion_step_analyzes_when_the_detector_reuses_candidates(
+    tmp_path, monkeypatch
+):
+    from tests.test_detector_seam import TemporalSession
+    from video_grouper.pipeline.base import StepContext
+    from video_grouper.pipeline.manifest import PipelineManifest
+    from video_grouper.pipeline.steps import ball_detect, motion_analysis
+
+    clip = tmp_path / "in.mp4"
+    _clip(clip)
+    field = _field(tmp_path / "field.json")
+    polygon = np.asarray(json.loads(field.read_text())["polygon"], dtype=float)
+    model = {"source": "path", "sha256": "local-test-detector"}
+    cfg = ball_detect.BallDetectStepConfig(device="cpu", model_path="unused-test-model")
+    ball_detect._run_detection_with_session(
+        str(clip),
+        str(tmp_path / "detections.json"),
+        TemporalSession(),
+        polygon,
+        cfg,
+        model,
+        use_gpu=False,
+    )
+
+    async def open_model(self, ctx, opts=None):
+        return TemporalSession(), model
+
+    def fail_on_detection(*args, **kwargs):
+        pytest.fail("a valid raw detector cache was ignored")
+
+    monkeypatch.setattr(ball_detect.BallDetectStep, "_open_model", open_model)
+    monkeypatch.setattr(ball_detect, "_run_detection_with_session", fail_on_detection)
+    ctx = StepContext(tmp_path, None, tmp_path)
+    manifest = PipelineManifest.load_or_init(tmp_path, str(clip), "out.mp4")
+    manifest.put("field_polygon_path", str(field))
+    reprocess_cfg = cfg.model_copy(
+        update={
+            "shared_motion_strength": "standard",
+            "reuse_raw_detections": True,
+            "reprocess_key": "test",
+        }
+    )
+    assert await ball_detect.BallDetectStep(reprocess_cfg).run(manifest, ctx)
+    assert manifest.get(motion_analysis.SHARED_MOTION_KEY) is None
+    request = MotionAnalysisConfig(request_key="test")
+    assert await motion_analysis.MotionAnalysisStep(request).run(manifest, ctx)
+    assert RenderMotion.load(
+        manifest.get("render_motion_path"), str(clip)
+    ) == analyze_motion(clip, field, request)

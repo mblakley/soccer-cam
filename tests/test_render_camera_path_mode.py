@@ -52,15 +52,17 @@ def _geom(cfg: RenderStepConfig, *, with_pano: bool = False):
     return _resolve_geometry(_SRC_W, _SRC_H, cfg, _POLY)
 
 
-def test_command_drives_view_yaw():
+def test_command_preserves_fractional_view_angles():
     cfg = RenderStepConfig(render_zoom_scale=1.0)
     geom = _geom(cfg)
-    cx, cy, hfov = 5000.0, 1200.0, 50.0
-    _params, view_yaw = _frame_view(
+    cx, cy, hfov = 5000.2, 1200.7, 50.04
+    params, view_yaw = _frame_view(
         (cx, cy, hfov), geom, cfg, -90.0, 90.0, _SRC_W, _SRC_H, 1920, 1080
     )
-    want_yaw, _ = pixel_to_yaw_pitch(cx, cy, _SRC_W, _SRC_H, geom.src_hfov_deg)
-    assert view_yaw == pytest.approx(want_yaw, abs=0.11)
+    want_yaw, want_pitch = pixel_to_yaw_pitch(cx, cy, _SRC_W, _SRC_H, geom.src_hfov_deg)
+    assert view_yaw == pytest.approx(want_yaw)
+    assert params.view_pitch_deg == pytest.approx(want_pitch)
+    assert params.view_hfov_deg == pytest.approx(hfov)
 
 
 def test_command_yaw_clamped_to_feasible_range():

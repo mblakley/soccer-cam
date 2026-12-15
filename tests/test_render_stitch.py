@@ -1,0 +1,188 @@
+"""Exercise reviewed native stitch windows through the normal render step."""
+
+import json
+from hashlib import sha256
+from pathlib import Path
+
+import av
+import numpy as np
+import pytest
+
+from video_grouper.pipeline.base import StepContext
+from video_grouper.pipeline.manifest import PipelineManifest
+from video_grouper.pipeline.steps import render, render_stitch
+from video_grouper.pipeline.steps.render import RenderStep, RenderStepConfig
+
+W, H, N = 640, 360, 8
+
+
+@pytest.fixture(autouse=True)
+def mock_file_system():  # noqa: PT004
+    yield None
+
+
+@pytest.fixture(autouse=True)
+def mock_ffmpeg():  # noqa: PT004
+    yield None
+
+
+@pytest.fixture
+def render_case(tmp_path, monkeypatch):
+    # Keep the encoded test clip small. The production size check remains active
+    # and exercises the same rejoin and projection code on every source frame.
+    monkeypatch.setattr(render_stitch, "NATIVE_SIZE", (W, H))
+    source = tmp_path / "native.mp4"
+    rng = np.random.default_rng(63)
+    scene = rng.integers(16, 235, (H, W, 3), dtype=np.uint8)
+    scene = np.repeat(np.repeat(scene[::5, ::5], 5, axis=0), 5, axis=1)
+    with av.open(str(source), mode="w") as out:
+        stream = out.add_stream("libx264", rate=20)
+        stream.width, stream.height, stream.pix_fmt = W, H, "yuv420p"
+        audio = out.add_stream("aac", rate=48000)
+        audio.layout = "mono"
+        for i in range(N):
+            frame = av.VideoFrame.from_ndarray(scene, format="rgb24")
+            frame.pts = i
+            for packet in stream.encode(frame):
+                out.mux(packet)
+            sound = av.AudioFrame.from_ndarray(
+                np.zeros((1, 2400), dtype=np.float32), format="fltp", layout="mono"
+            )
+            sound.sample_rate, sound.pts = 48000, i * 2400
+            for packet in audio.encode(sound):
+                out.mux(packet)
+        for encoder in (stream, audio):
+            for packet in encoder.encode():
+                out.mux(packet)
+    with av.open(str(source)) as media:
+        video = media.streams.video[0]
+        pts = [frame.pts for frame in media.decode(video)]
+        tb = video.time_base
+    camera = tmp_path / "camera_path.json"
+    camera.write_text(
+        json.dumps({"g_start": 0, "frames": [[W / 2, H / 2, 60.0]] * N}),
+        encoding="utf-8",
+    )
+    profile = {
+        "format": "render_stitch/1",
+        "input_sha256": sha256(source.read_bytes()).hexdigest(),
+        "camera": "reolink",
+        "source_size": [W, H],
+        "time_base": [tb.numerator, tb.denominator],
+        "decision": "applied",
+        "evidence": {"summary": "Synthetic crossing", "sha256": "a" * 64},
+        "windows": [
+            {
+                "start_frame": 2,
+                "pts": pts[2:6],
+                "ramp_frames": 1,
+                "map": {
+                    "seam_x": 320,
+                    "half_width": 55,
+                    "join_width": 3,
+                    "rows": [105, 255],
+                    "edge_taper": [12, 12],
+                    "right_minus_left_px": [[105, 11, -6], [254, 13, -4]],
+                },
+            }
+        ],
+    }
+    ctx = StepContext(group_dir=tmp_path, team_name=None, storage_path=tmp_path)
+    return source, ctx, camera, profile
+
+
+async def _render(case, name, profile=None, *, installed=False):
+    source, ctx, camera, _ = case
+    out = ctx.group_dir / name
+    manifest = PipelineManifest.load_or_init(ctx.group_dir, str(source), str(out))
+    manifest.put("camera_path_path", str(camera))
+    if profile is not None:
+        path = ctx.group_dir / "profile.json"
+        path.write_text(json.dumps(profile), encoding="utf-8")
+        manifest.put("render_stitch_path", str(path))
+    if installed:
+        manifest.put("stitched_path", str(source))
+    cfg = RenderStepConfig(render_output_width=320, render_output_height=180)
+    assert await RenderStep(cfg).run(manifest, ctx)
+    receipt = Path(manifest.get("render_stitch_receipt_path"))
+    return out, json.loads(receipt.read_text(encoding="utf-8"))
+
+
+def _frames(path):
+    with av.open(str(path)) as media:
+        frames = list(media.decode(video=0))
+        clocks = [frame.pts * frame.time_base for frame in frames]
+        return clocks, [frame.to_ndarray(format="rgb24") for frame in frames]
+
+
+def _audio(path):
+    with av.open(str(path)) as media:
+        return [
+            (packet.pts * packet.time_base, bytes(packet))
+            for packet in media.demux(audio=0)
+            if packet.pts is not None
+        ]
+
+
+@pytest.mark.asyncio
+async def test_reviewed_windows_apply_before_crop_and_preserve_media_clock(
+    render_case, monkeypatch
+):
+    source, _, _, profile = render_case
+    before_encode = []
+    warp = render._warp_frame
+
+    def capture(*args):
+        pixels = warp(*args)
+        before_encode.append(pixels.copy())
+        return pixels
+
+    monkeypatch.setattr(render, "_warp_frame", capture)
+    plain, _ = await _render(render_case, "plain.mp4")
+    stitched, receipt = await _render(render_case, "stitched.mp4", profile)
+    assert receipt["status"] == "applied"
+    assert receipt["applied_frames"] == 3
+    assert receipt["input_sha256"] == profile["input_sha256"]
+    assert _audio(stitched) == _audio(source)
+    pts, before = _frames(plain)
+    after_pts, after = _frames(stitched)
+    assert pts == after_pts == _frames(source)[0]
+    difference = [
+        float(np.mean(np.abs(a.astype(np.int16) - b)))
+        for a, b in zip(before, after, strict=True)
+    ]
+    assert min(difference[3:6]) > 2
+    # The encoder predicts across frames, so compare unaffected frames exactly
+    # before encoding, where compression drift cannot hide window bleed.
+    for i in (0, 1, 2, 6, 7):
+        np.testing.assert_array_equal(before_encode[i], before_encode[N + i])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["clock mismatch", "SHA-256 mismatch", "outlast"])
+async def test_untrusted_window_keeps_the_previous_render(render_case, reason):
+    _, ctx, _, profile = render_case
+    if reason == "clock mismatch":
+        profile["windows"][0]["pts"][-1] += 1
+    elif reason == "SHA-256 mismatch":
+        profile["input_sha256"] = "a" * 64
+    else:
+        profile["windows"][0]["start_frame"] = N
+    output = ctx.group_dir / "existing.mp4"
+    output.write_bytes(b"previous usable output")
+    with pytest.raises(ValueError, match=reason):
+        await _render(render_case, output.name, profile)
+    assert output.read_bytes() == b"previous usable output"
+    assert not (ctx.group_dir / "render-stitch-receipt.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_the_install_profile_takes_precedence(render_case):
+    _, _, _, profile = render_case
+    profile["input_sha256"] = "a" * 64
+    _, receipt = await _render(render_case, "untouched.mp4", profile, installed=True)
+    assert receipt == {
+        "status": "not_applicable",
+        "reason": "install_profile_already_applied",
+        "applied_frames": 0,
+    }

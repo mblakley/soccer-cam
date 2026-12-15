@@ -92,6 +92,7 @@ def test_homegrown_preset_has_expected_steps_in_order():
         "field_detect",
         "phase_detect",
         "ball_detect",
+        "stitch_preflight",
         "ball_select",
         "plan_camera",
         "render",
@@ -101,10 +102,12 @@ def test_homegrown_preset_has_expected_steps_in_order():
         "field_detect",
         "phase_detect",
         "ball_detect",
+        "stitch_preflight",
         "ball_select",
         "plan_camera",
         "render",
     ]
+    assert pc.step_specs["stitch_preflight"].config == {"enabled": False}
 
 
 @pytest.mark.parametrize("step_id", ["ball_detect", "field_detect"])

@@ -1,6 +1,6 @@
-"""Frame-by-frame ball detection for the heatmap and YOLO box ONNX exports.
+"""Frame-by-frame ball detection for heatmap, YOLO box and box-query ONNX exports.
 
-Both adapters return candidates/2 rows in source pixels. The video pipeline
+Detector adapters return candidates/2 rows in source pixels. The video pipeline
 owns decoding and artifact serialization. Each adapter owns its inference
 geometry and any state that must survive between consecutive frames.
 """
@@ -22,7 +22,7 @@ from collections.abc import Callable, Generator, Iterator
 from dataclasses import dataclass
 from hashlib import file_digest
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 import numpy as np
 import onnxruntime as ort
@@ -40,6 +40,11 @@ from video_grouper.inference.ort_cuda import create_ort_session
 from video_grouper.inference.ort_privacy import disable_ort_telemetry
 from video_grouper.inference.world_geometry import polygon_sha256
 from video_grouper.utils.video_rotation import RotatedVideoError, refuse_rotated
+
+if TYPE_CHECKING:
+    from av.video.frame import VideoFrame
+
+type NativeFrameObserver = Callable[["VideoFrame", int], None]
 
 disable_ort_telemetry(ort)
 
@@ -478,6 +483,8 @@ class DetectorFrame:
     # True when the frame had no presentation time and ``timestamp`` is its
     # index over the stream's frame rate (a damaged camera file).
     estimated_time: bool = False
+    pts: int | None = None
+    time_base: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -497,9 +504,10 @@ class DetectorConfig:
     stabilize: bool = False
     box_format: BoxFormat | None = None
     ball_class: int | None = None
+    sample_phase: int = 0
 
     def sampled(self, index: int) -> bool:
-        return index % self.stride == 0
+        return index % self.stride == self.sample_phase
 
 
 class BallDetector(Protocol):
@@ -558,7 +566,10 @@ class HeatmapDetector:
         """A sampled frame stacks itself and the two frames before it. The wind
         stabilizer follows the band through every frame, so with it on every
         frame is read."""
-        return self.stabilizer is not None or (-index) % self.cfg.stride < 3
+        return (
+            self.stabilizer is not None
+            or (self.cfg.sample_phase - index) % self.cfg.stride < 3
+        )
 
     def detect(self, frame: DetectorFrame) -> list[CandidateRow]:
         if frame.bgr is None and self.reads_pixels(frame.index):
@@ -634,11 +645,17 @@ def create_detector(
     session: ort.InferenceSession, config: DetectorConfig
 ) -> BallDetector:
     """Dispatch on float tensor shapes from the loaded model, independent of its source."""
+    from video_grouper.inference.detr_detector import (
+        DetrBoxDetector,
+        is_box_query_model,
+    )
     from video_grouper.inference.yolo_detector import YoloBoxDetector
 
     inputs, outputs = session.get_inputs(), session.get_outputs()
     if config.stride < 1:
         raise ValueError("Detector stride must be positive")
+    if not 0 <= config.sample_phase < config.stride:
+        raise ValueError("Detector sample phase must be within its stride")
     if len(inputs) == len(outputs) == 1:
         image = _frame_shape(inputs[0], batched=True)
         out = outputs[0]
@@ -655,9 +672,14 @@ def create_detector(
                     return HeatmapDetector(session, config)
             case (3, _, _), (_, 6):
                 return YoloBoxDetector(session, config)
+    if is_box_query_model(session) and all(
+        _frame_shape(arg, batched=True) for arg in (*inputs, *outputs)
+    ):
+        return DetrBoxDetector(session, config)
     raise ValueError(
         "Unsupported ball detector: expected a heatmap (3/4 planes, dynamic H/W, "
-        "1 ball plane or a ball/person heatmap) or YOLO boxes (RGB, [N,6] or [1,N,6]). "
+        "1 ball plane or a ball/person heatmap), YOLO boxes (RGB, [N,6] or [1,N,6]), "
+        "or box queries (RGB, [1,Q,4] boxes and [1,Q,C] logits). "
         f"Got inputs {[(v.type, v.shape) for v in inputs]} and outputs {[(v.type, v.shape) for v in outputs]}"
     )
 
@@ -714,7 +736,10 @@ _DECODE_END = object()
 
 
 def inline_frames(
-    container, reads_pixels: Callable[[int], bool], fps: float
+    container,
+    reads_pixels: Callable[[int], bool],
+    fps: float,
+    on_native_frame: NativeFrameObserver | None = None,
 ) -> Generator[DetectorFrame]:
     """Every frame of ``container``'s first video stream, decoded as it is asked
     for. A frame is converted to BGR only when ``reads_pixels(index)``; other
@@ -735,9 +760,14 @@ def inline_frames(
             # PyAV ignores the display-rotation tag: refuse rather than detect in the
             # wrong frame (the tag is per stream, so the first frame decides).
             refuse_rotated(frame, "the video")
+        if on_native_frame is not None:
+            on_native_frame(frame, idx)
         bgr = frame.to_ndarray(format="bgr24") if reads_pixels(idx) else None
+        pts = getattr(frame, "pts", None)
+        tick = getattr(frame, "time_base", None)
         del frame
-        yield DetectorFrame(bgr, idx, timestamp, estimated)
+        time_base = (tick.numerator, tick.denominator) if tick is not None else None
+        yield DetectorFrame(bgr, idx, timestamp, estimated, pts, time_base)
 
 
 def _decode_ahead(
@@ -748,6 +778,7 @@ def _decode_ahead(
     out: queue.Queue,
     stop: threading.Event,
     failure: list[BaseException],
+    on_native_frame: NativeFrameObserver | None = None,
 ) -> None:
     """The decode thread: opens its own container, queues its frames, and closes
     the container itself, before it queues the end or the error. Nothing else
@@ -797,7 +828,7 @@ def _decode_ahead(
                 stream = container.streams.video[0]  # type: ignore[attr-defined]
                 stream.thread_type = "AUTO"
                 stream.thread_count = thread_count
-            frames = inline_frames(container, reads_pixels, fps)
+            frames = inline_frames(container, reads_pixels, fps, on_native_frame)
             try:
                 # Check for a stop before each read, so closing never starts one.
                 while not stop.is_set():
@@ -853,6 +884,7 @@ class DecodeAhead(Iterator[DetectorFrame]):
         *,
         thread_count: int = 0,
         queue_frames: int = DECODE_QUEUE_FRAMES,
+        on_native_frame: NativeFrameObserver | None = None,
     ) -> None:
         if queue_frames < 1:
             raise ValueError("queue_frames must be at least 1")
@@ -872,6 +904,7 @@ class DecodeAhead(Iterator[DetectorFrame]):
                 self._queue,
                 self._stop,
                 self._failure,
+                on_native_frame,
             ),
             name="ball-detect-decode",
             daemon=True,
@@ -942,6 +975,7 @@ def decoded_frames(
     *,
     thread_count: int = 0,
     queue_frames: int = DECODE_QUEUE_FRAMES,
+    on_native_frame: NativeFrameObserver | None = None,
 ) -> DecodeAhead:
     """A :class:`DecodeAhead` over the video ``open_video()`` opens."""
     return DecodeAhead(
@@ -950,6 +984,7 @@ def decoded_frames(
         fps,
         thread_count=thread_count,
         queue_frames=queue_frames,
+        on_native_frame=on_native_frame,
     )
 
 
@@ -959,6 +994,7 @@ def detect_video_candidates(
     polygon: np.ndarray,
     *,
     stride: int = 8,
+    sample_phase: int = 0,
     top_k: int = TOP_K,
     threshold: float = SCORE_FLOOR,
     min_distance: int = PEAK_MIN_DISTANCE,
@@ -973,6 +1009,8 @@ def detect_video_candidates(
     decode_threads: int = 0,
     bind_input: bool = False,
     on_progress: Callable[[int, float], None] | None = None,
+    on_native_frame: NativeFrameObserver | None = None,
+    on_sampled_frame: Callable[[DetectorFrame], None] | None = None,
 ) -> tuple[dict[int, list[CandidateRow]], dict]:
     """Decode the video and collect the detector's rows at sampled indices.
 
@@ -991,8 +1029,12 @@ def detect_video_candidates(
     runs without waiting for the whole video. The returned info carries
     ``seconds_per_detected_frame`` (whole run, decode included).
     ``bind_input`` records a source-byte and field-coordinate identity for later reuse.
+    The optional native-frame observer runs on the decoder's thread before
+    the detector's pixel-read decision and must not retain or change the frame.
     """
     import av  # noqa: PLC0415
+
+    from video_grouper.inference.detr_detector import DetrBoxDetector  # noqa: PLC0415
 
     if decode_threads < 0:
         raise ValueError("decode_threads must be 0 (automatic) or more")
@@ -1025,6 +1067,7 @@ def detect_video_candidates(
             src_w,
             src_h,
             stride=stride,
+            sample_phase=sample_phase,
             top_k=top_k,
             threshold=threshold,
             min_distance=min_distance,
@@ -1054,9 +1097,12 @@ def detect_video_candidates(
                 detector.reads_pixels,
                 fps,
                 thread_count=decode_threads or decode_thread_count(),
+                on_native_frame=on_native_frame,
             )
         else:
-            frame_source = inline_frames(container, detector.reads_pixels, fps)
+            frame_source = inline_frames(
+                container, detector.reads_pixels, fps, on_native_frame
+            )
         # The decode thread is told to stop when this block exits; the detector
         # closes after it.
         try:
@@ -1069,6 +1115,8 @@ def detect_video_candidates(
                     n_frames = idx + 1
                     if config.sampled(idx):
                         cands[idx] = rows
+                        if on_sampled_frame is not None:
+                            on_sampled_frame(frame)
                         if on_progress is not None and len(cands) == 1:
                             on_progress(1, time.monotonic() - t_frame)
                         if len(cands) % 100 == 0:
@@ -1100,6 +1148,9 @@ def detect_video_candidates(
         "detect DONE: %d/%d frames sampled in %.0fs", len(cands), n_frames, elapsed
     )
     return cands, {
+        "detector_family": "box_query"
+        if isinstance(detector, DetrBoxDetector)
+        else None,
         "src_w": src_w,
         "src_h": src_h,
         "fps": fps,

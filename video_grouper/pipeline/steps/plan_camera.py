@@ -28,6 +28,8 @@ from video_grouper.inference.camera_planner import (
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
+from video_grouper.pipeline.steps.clip_framer import PLANNED_CLIP_KEY
+from video_grouper.utils.atomic_json import write_json
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +67,8 @@ def _plan(
     src_h: int,
     fps: float,
     cfg: PlanCameraStepConfig,
+    *,
+    recovery_path: str | None = None,
 ) -> int:
     with open(trajectory_path, encoding="utf-8") as f:
         trajectory = json.load(f)
@@ -78,11 +82,24 @@ def _plan(
         except (FileNotFoundError, json.JSONDecodeError) as e:
             logger.warning("plan_camera: polygon %s unusable (%s)", polygon_path, e)
     traj = [tuple(p) if p is not None else None for p in trajectory]
+    held_frames = None
+    if recovery_path is not None:
+        from video_grouper.inference.continuity_recovery import apply_recovery
+
+        held_frames = apply_recovery(
+            recovery_path,
+            traj,
+            trajectory_path=trajectory_path,
+            polygon_path=polygon_path,
+            image_size=(src_w, src_h),
+            fps=fps,
+        )
     plan = plan_camera(
         traj,
         src_w=src_w,
         src_h=src_h,
         depth01=_depth01(traj, polygon),
+        held_frames=held_frames,
         config=PlannerConfig(
             zoom_scale=cfg.plan_zoom_scale,
             lead_frames=cfg.plan_lead_frames,
@@ -116,6 +133,21 @@ class PlanCameraStep(PipelineStep[PlanCameraStepConfig]):
             src_w, src_h = vs.codec_context.width, vs.codec_context.height
             fps = float(vs.average_rate) if vs.average_rate else 20.0
 
+        if prepared := manifest.get(PLANNED_CLIP_KEY):
+            path = json.loads(Path(prepared).read_bytes())
+            if (
+                path.get("schema") != "camera_path/1"
+                or (path.get("src_w"), path.get("src_h")) != (src_w, src_h)
+                or path.get("g_start") != 0
+                or not path.get("frames")
+            ):
+                raise ValueError(
+                    "plan_camera: clip framer path does not match the source"
+                )
+            await asyncio.to_thread(write_json, str(out_path), path)
+            manifest.put("camera_path_path", str(out_path))
+            return True
+
         n = await asyncio.to_thread(
             _plan,
             trajectory_path,
@@ -125,6 +157,7 @@ class PlanCameraStep(PipelineStep[PlanCameraStepConfig]):
             src_h,
             fps,
             self.config,
+            recovery_path=manifest.get("camera_recovery_path"),
         )
         logger.info("plan_camera: %d commands -> %s", n, out_path)
         manifest.put("camera_path_path", str(out_path))

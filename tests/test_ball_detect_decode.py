@@ -124,6 +124,27 @@ def test_decode_matches_serial_loop(
 
 
 @DECODE_MODES
+def test_nonzero_sample_phase_keeps_native_frames_on_the_reference_grid(
+    moving_ball_video, decode_threads
+):
+    options = {"stride": 4, "sample_phase": 1, "target_width": 480}
+    expected = _reference_candidates(
+        moving_ball_video, TemporalSession(), FIELD, **options
+    )
+    sampled = []
+    rows, _ = ball_detector.detect_video_candidates(
+        moving_ball_video,
+        TemporalSession(),
+        FIELD,
+        decode_threads=decode_threads,
+        on_sampled_frame=lambda frame: sampled.append(frame.index),
+        **options,
+    )
+    assert list(rows) == sampled == [1, 5, 9, 13]
+    assert rows == expected
+
+
+@DECODE_MODES
 def test_only_frames_the_detector_reads_are_converted(
     moving_ball_video, monkeypatch, decode_threads
 ):
@@ -563,12 +584,12 @@ def _spy_on_decode(monkeypatch):
     seen = {}
     real_inline = inline_frames
 
-    def inline(container, reads_pixels, fps):
+    def inline(container, reads_pixels, fps, on_native_frame=None):
         stream = container.streams.video[0]
         on_decode_thread = threading.current_thread().name == "ball-detect-decode"
         key = "threaded" if on_decode_thread else "inline"
         seen[key] = (str(stream.thread_type), stream.thread_count)
-        yield from real_inline(container, reads_pixels, fps)
+        yield from real_inline(container, reads_pixels, fps, on_native_frame)
 
     monkeypatch.setattr(ball_detector, "inline_frames", inline)
     return seen

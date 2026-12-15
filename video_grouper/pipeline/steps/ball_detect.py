@@ -33,7 +33,7 @@ import threading
 from collections.abc import Callable
 from hashlib import file_digest, sha256
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import numpy as np
 from pydantic import BaseModel, Field
@@ -45,6 +45,9 @@ from video_grouper.inference import execution_report
 # try/except simply omits the step — which is the intended behaviour.
 from video_grouper.inference.ball_detector import (
     BoxFormat,
+    CandidateRow,
+    DetectorFrame,
+    NativeFrameObserver,
     create_session,
     detect_video_candidates,
     discard_placement_trace,
@@ -52,7 +55,12 @@ from video_grouper.inference.ball_detector import (
     node_placement,
     placement_session_options,
 )
-from video_grouper.inference.world_geometry import polygon_sha256
+from video_grouper.inference.detr_detector import is_box_query_model
+from video_grouper.inference.hybrid_ball_routing import route_hybrid_rows
+from video_grouper.inference.near_detector import LEGACY_CANVAS, NearBallDetector
+from video_grouper.inference.person_tiles import TiledPersonDetector
+from video_grouper.inference.phase_detector import persons
+from video_grouper.inference.world_geometry import build_field_geometry, polygon_sha256
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
@@ -61,6 +69,13 @@ from video_grouper.pipeline.steps.licensed_model import (
     embedded_selector,
     payload_key,
     selector_digest,
+)
+from video_grouper.pipeline.steps.motion_analysis import (
+    SHARED_MOTION_KEY,
+    MotionAnalysisConfig,
+    MotionEstimator,
+    SharedMotion,
+    StabilizationStrength,
 )
 
 logger = logging.getLogger(__name__)
@@ -75,6 +90,11 @@ class BallDetectStepConfig(BaseModel):
     #   model_path: load a plaintext .onnx from disk (community / bring-your-own)
     model_key: str | None = None
     model_path: str | None = None
+    person_model_path: str | None = None
+    near_model_path: str | None = None
+    # Some archived acquisitions used only the full-frame person pass.
+    person_tiles: bool = True
+    observation_profile: Literal["production", "legacy_reference"] = "production"
     box_format: BoxFormat | None = None
     ball_class: int | None = None
     detect_channel: str | None = None  # canary / beta / stable
@@ -93,6 +113,9 @@ class BallDetectStepConfig(BaseModel):
     # ~2x detection cost, but detection is offline post-processing and the tracker
     # features are stride-invariant (meters-per-frame). Mark 2026-07-11.
     detect_frame_interval: int = 4
+    # Local index modulo the stride. Original recordings start on phase zero.
+    # An extracted clip can choose the phase that preserves its source grid.
+    detect_frame_phase: int = Field(default=0, ge=0)
     detect_top_k: int = 24
     detect_min_distance: int = 3
     detect_tile_w: int = 2560
@@ -114,6 +137,7 @@ class BallDetectStepConfig(BaseModel):
     # The runner uses this to distinguish a new requested detector pass from a resume.
     reprocess_key: str | None = None
     reuse_raw_detections: bool = False
+    shared_motion_strength: StabilizationStrength | None = None
 
 
 def _load_polygon(path: str | None) -> np.ndarray | None:
@@ -133,13 +157,28 @@ def _load_polygon(path: str | None) -> np.ndarray | None:
 
 #: Settings that change where or how fast detection runs, not what it finds.
 _RUN_ONLY_SETTINGS = frozenset(
-    {"reprocess_key", "reuse_raw_detections", "decode_threads", "device"}
+    {
+        "reprocess_key",
+        "reuse_raw_detections",
+        "shared_motion_strength",
+        "decode_threads",
+        "device",
+    }
 )
 
 
 def _detector_sha256(cfg: BallDetectStepConfig) -> str:
     """Fingerprint the detection settings a cached result was made with."""
     settings = cfg.model_dump(mode="json", exclude=set(_RUN_ONLY_SETTINGS))
+    for option in ("person_model_path", "near_model_path"):
+        if settings[option] is None:
+            del settings[option]
+    if cfg.observation_profile == "production":
+        del settings["observation_profile"]
+    if cfg.detect_frame_phase == 0:
+        del settings["detect_frame_phase"]
+    if cfg.person_tiles or not cfg.person_model_path:
+        del settings["person_tiles"]
     return sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
 
 
@@ -149,10 +188,18 @@ def _model_identity(info: Any) -> dict | None:
     if not isinstance(info, dict):
         return None
     if info.get("source") == "licensed" and info.get("key") and info.get("version"):
-        return {"source": "licensed", "key": info["key"], "version": info["version"]}
-    if info.get("source") == "path" and info.get("sha256"):
-        return {"source": "path", "sha256": info["sha256"]}
-    return None
+        identity = {
+            "source": "licensed",
+            "key": info["key"],
+            "version": info["version"],
+        }
+    elif info.get("source") == "path" and info.get("sha256"):
+        identity = {"source": "path", "sha256": info["sha256"]}
+    else:
+        return None
+    if evidence := info.get("evidence_sha256"):
+        identity["evidence_sha256"] = evidence
+    return identity
 
 
 def _matches_cached_input(
@@ -200,6 +247,137 @@ def _file_sha256(path: Path) -> str | None:
         return None  # unknown: its candidates are never reused
 
 
+def _evidence_models(cfg: BallDetectStepConfig) -> dict[str, Path]:
+    return {
+        role: Path(path).resolve()
+        for role, path in (
+            ("person", cfg.person_model_path),
+            ("near", cfg.near_model_path),
+        )
+        if path
+    }
+
+
+def _evidence_digests(models: dict[str, Path]) -> dict[str, str]:
+    digests = {}
+    for role, path in models.items():
+        digest = _file_sha256(path)
+        if digest is None:
+            raise RuntimeError(
+                f"detect: cannot read the configured {role} model {path}"
+            )
+        digests[role] = digest
+    return digests
+
+
+class _SampledEvidence:
+    """Optional Near ball and tiled person observations from the same decoded frames."""
+
+    def __init__(
+        self,
+        polygon: np.ndarray,
+        models: dict[str, Path],
+        use_gpu: bool,
+        *,
+        legacy_reference: bool = False,
+        person_tiles: bool = True,
+    ):
+        self.polygon = polygon
+        self.legacy_reference = legacy_reference
+        self.person_tiles = person_tiles
+        self.sessions = {
+            role: create_session(path, use_gpu) for role, path in models.items()
+        }
+        self.person: TiledPersonDetector | None = None
+        self.near: NearBallDetector | None = None
+        self.people: dict[int, list[list[float]]] = {}
+        self.people_pts: dict[int, int] = {}
+        self.time_base: tuple[int, int] | None = None
+        self.near_rows: dict[int, list[list[float]]] = {}
+
+    def observe(self, frame: DetectorFrame) -> None:
+        image = frame.bgr
+        if image is None:
+            raise RuntimeError("detect: a sampled evidence frame has no pixels")
+        height, width = image.shape[:2]
+        if "person" in self.sessions:
+            if not self.people:
+                self.time_base = frame.time_base
+            session = self.sessions["person"]
+            if self.person_tiles:
+                if self.person is None:
+                    self.person = TiledPersonDetector(
+                        session, self.polygon, width, height
+                    )
+                boxes = self.person.detect(image)
+            else:
+                boxes = [list(map(float, box)) for box in persons(image, session)]
+            self.people[frame.index] = boxes
+            if frame.pts is not None and frame.time_base == self.time_base:
+                self.people_pts[frame.index] = frame.pts
+        if "near" in self.sessions:
+            if self.near is None:
+                self.near = NearBallDetector(
+                    self.sessions["near"],
+                    (width, height),
+                    self.polygon,
+                    legacy_reference=self.legacy_reference,
+                )
+            self.near_rows[frame.index] = self.near.detect(image)
+
+    def add_to_artifact(self, artifact: dict, model_info: dict) -> None:
+        if self.people:
+            artifact["people"] = self.people
+            artifact["person_tiles"] = self.person_tiles
+            if self.time_base and self.people_pts.keys() == self.people.keys():
+                artifact["time_base"] = self.time_base
+                artifact["people_pts"] = self.people_pts
+        if self.near_rows:
+            assert self.near is not None
+            artifact["near_checkpoint_sha256"] = self.near.checkpoint_sha256
+            artifact["candidate_sources"] = ["B", "Near"]
+            if model_info.get("sha256"):
+                artifact["candidate_source_sha256"] = [
+                    model_info["sha256"],
+                    model_info["evidence_sha256"]["near"],
+                ]
+            canvas = self.near.canvas
+            artifact["canvas"] = {
+                "mode": "legacy" if canvas is LEGACY_CANVAS else "field_v1",
+                "source_size": canvas.source_size,
+                "band_rows": canvas.band_rows,
+                "content_size": canvas.content_size,
+                "size": canvas.size,
+            }
+            geometry = build_field_geometry(self.polygon, image_size=canvas.source_size)
+            # The B collector used for the calibrated hybrid retains its first
+            # twelve scores. Keep those original scores for independent votes.
+            b_frames = {frame: rows[:12] for frame, rows in artifact["frames"].items()}
+            artifact["raw_candidate_frames"] = {
+                frame: [(*row, 0) for row in rows]
+                + [(*row, None, 1) for row in self.near_rows[int(frame)]]
+                for frame, rows in b_frames.items()
+            }
+            artifact["frames"] = {
+                frame: route_hybrid_rows(
+                    rows, self.near_rows[int(frame)], geometry, canvas
+                )
+                for frame, rows in b_frames.items()
+            }
+
+
+def _reference_b_rows(
+    rows: list[CandidateRow], width: int, height: int
+) -> list[CandidateRow]:
+    """Round-trip the archived top-12 normalized float32 B rows to source pixels."""
+    best = sorted(rows, key=lambda row: -row[2])[:12]
+    size = np.asarray([width, height, 1.0, height])
+    stored = (np.asarray(best, dtype=np.float64).reshape(-1, 4) / size).astype(
+        np.float32
+    )
+    return [(x, y, score, box) for x, y, score, box in (stored * size).tolist()]
+
+
 def _run_detection_with_session(
     video_path: str,
     output_json_path: str,
@@ -209,6 +387,8 @@ def _run_detection_with_session(
     model_info: dict | None = None,
     use_gpu: bool = True,
     on_status: Callable[[dict], None] | None = None,
+    *,
+    shared_motion_path: Path | None = None,
 ) -> int:
     """Sync helper: detect against a pre-built session, write the candidates/2 artifact.
 
@@ -224,6 +404,50 @@ def _run_detection_with_session(
     """
     placement: dict | None = None
     reported: bool | None = None  # gpu_fallback as last sent to on_status
+    legacy_reference = cfg.observation_profile == "legacy_reference"
+    if legacy_reference and not is_box_query_model(session):
+        raise ValueError("detect: legacy reference requires a box-query primary model")
+    detector_polygon = np.asarray(polygon, np.float32) if legacy_reference else polygon
+    evidence_models = _evidence_models(cfg)
+    evidence = None
+    if evidence_models:
+        if "near" in evidence_models and not is_box_query_model(session):
+            raise ValueError("detect: Near evidence requires a box-query primary model")
+        digests = _evidence_digests(evidence_models)
+        if model_info is None or model_info.get("evidence_sha256") != digests:
+            raise RuntimeError(
+                "detect: configured evidence models changed before inference"
+            )
+        evidence = _SampledEvidence(
+            detector_polygon,
+            evidence_models,
+            use_gpu,
+            legacy_reference=legacy_reference,
+            person_tiles=cfg.person_tiles,
+        )
+    motion_cfg = MotionAnalysisConfig(
+        stabilization_strength=cfg.shared_motion_strength or "standard",
+        request_key=cfg.reprocess_key,
+    )
+    motion_polygon = np.asarray(polygon, dtype=np.float32)
+    estimator = None
+    if shared_motion_path is not None:
+        try:
+            estimator = MotionEstimator(motion_polygon, motion_cfg, video_path)
+        except ValueError as exc:
+            logger.info("motion analysis: cannot share detection frames: %s", exc)
+
+    def observe(frame, index: int) -> None:
+        nonlocal estimator
+        if estimator is None:
+            return
+        try:
+            estimator.consume(frame, index)
+        except ValueError as exc:
+            # The detector supports estimated timestamps in damaged inputs.
+            # Leave strict clock handling to the request's motion-analysis step.
+            logger.info("motion analysis: cannot use shared source clock: %s", exc)
+            estimator = None
 
     def progress(n_sampled: int, seconds: float) -> None:
         nonlocal placement, reported
@@ -238,12 +462,14 @@ def _run_detection_with_session(
         if on_status is not None:
             on_status(status)
 
+    observer: NativeFrameObserver | None = observe if estimator is not None else None
     try:
         cands, info = detect_video_candidates(
             Path(video_path),
             session,
-            polygon,
+            detector_polygon,
             stride=cfg.detect_frame_interval,
+            sample_phase=cfg.detect_frame_phase,
             box_format=cfg.box_format,
             ball_class=cfg.ball_class,
             top_k=cfg.detect_top_k,
@@ -257,9 +483,16 @@ def _run_detection_with_session(
             decode_threads=cfg.decode_threads,
             bind_input=True,
             on_progress=progress,
+            on_native_frame=observer,
+            on_sampled_frame=evidence.observe if evidence is not None else None,
         )
     finally:
         node_placement(session)  # ends profiling + deletes its trace if not read
+    if legacy_reference:
+        cands = {
+            frame: _reference_b_rows(rows, info["src_w"], info["src_h"])
+            for frame, rows in cands.items()
+        }
     artifact = {
         # candidates/2: rows are (x, y, score, size_px) — size feeds the
         # tracker's size-continuity term + selector size features. ball_select
@@ -274,8 +507,21 @@ def _run_detection_with_session(
         "timing": info["timing"],
         "frames": {str(g): rows for g, rows in sorted(cands.items())},
     }
+    if legacy_reference or "near" in evidence_models:
+        artifact["observation_profile"] = cfg.observation_profile
+    if legacy_reference or cfg.detect_frame_phase:
+        artifact["sample_phase"] = cfg.detect_frame_phase
+    if family := info.get("detector_family"):
+        artifact["detector_family"] = family
     if binding := info.get("input_binding"):
+        if legacy_reference:
+            # The acquisition uses the archive's float32 geometry. Bind the
+            # result to the reviewed coordinates supplied by the field step.
+            binding = binding | {"polygon_sha256": polygon_sha256(polygon)}
         artifact["input_binding"] = binding | {"detector_sha256": _detector_sha256(cfg)}
+    if evidence is not None:
+        assert model_info is not None
+        evidence.add_to_artifact(artifact, model_info)
     status = execution_status(session, use_gpu, placement)
     status["seconds_per_detected_frame"] = info.get("seconds_per_detected_frame")
     _log_status(status)
@@ -288,6 +534,21 @@ def _run_detection_with_session(
         artifact["model"] = model_info
     with open(output_json_path, "w", encoding="utf-8") as f:
         json.dump(artifact, f)
+    if (
+        estimator is not None
+        and shared_motion_path is not None
+        and (binding := info.get("input_binding"))
+    ):
+        motion = estimator.finish(binding["video_sha256"])
+        if len(motion.frames) != info["n_frames"]:
+            raise ValueError(
+                "motion analysis: detector frame count differs from shared track"
+            )
+        SharedMotion(
+            config=motion_cfg,
+            polygon_sha256=polygon_sha256(motion_polygon),
+            motion=motion,
+        ).write(shared_motion_path)
     return len(cands)
 
 
@@ -343,6 +604,10 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
             # is known only once it is opened, and only candidates from that same
             # version may be reused.
             session, model_info = await self._open_model(ctx, opts)
+            if evidence_models := _evidence_models(cfg):
+                model_info["evidence_sha256"] = await asyncio.to_thread(
+                    _evidence_digests, evidence_models
+                )
             if cfg.reuse_raw_detections:
                 detections = in_path.with_name("detections.json")
                 if await asyncio.to_thread(
@@ -380,6 +645,11 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
     ) -> bool:
         cfg = self.config
         detections_path = in_path.with_name("detections.json")
+        motion_path = (
+            ctx.group_dir / "render-motion-detection.json"
+            if cfg.shared_motion_strength is not None
+            else None
+        )
 
         loop = asyncio.get_running_loop()
         recording = ctx.group_dir.name
@@ -408,9 +678,12 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
             model_info,
             use_gpu,
             on_status,
+            **({"shared_motion_path": motion_path} if motion_path else {}),
         )
         logger.info("detect: wrote %d candidate frames to %s", count, detections_path)
         manifest.put("detections_path", str(detections_path))
+        if motion_path is not None and motion_path.is_file():
+            manifest.put(SHARED_MOTION_KEY, str(motion_path))
         return True
 
     async def _open_model(self, ctx: StepContext, opts: Any = None) -> tuple[Any, dict]:

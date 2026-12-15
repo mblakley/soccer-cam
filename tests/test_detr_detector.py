@@ -7,7 +7,11 @@ import numpy as np
 import pytest
 
 from video_grouper.inference import detr_detector as dd
-from video_grouper.inference.ball_detector import DetectorConfig, DetectorFrame
+from video_grouper.inference.ball_detector import (
+    DetectorConfig,
+    DetectorFrame,
+    create_detector,
+)
 
 POLY = np.asarray(
     [[300, 1900], [2000, 2000], [3840, 2040], [5680, 2000], [7380, 1900],
@@ -25,12 +29,16 @@ class FakeSession:
         self.calls = []
 
     def get_inputs(self):
-        return [SimpleNamespace(name="input", shape=[1, 3, 512, 512])]
+        return [
+            SimpleNamespace(name="input", shape=[1, 3, 512, 512], type="tensor(float)")
+        ]
 
     def get_outputs(self):
         return [
-            SimpleNamespace(name="dets", shape=[1, self.q, 4]),
-            SimpleNamespace(name="labels", shape=[1, self.q, self.c]),
+            SimpleNamespace(name="dets", shape=[1, self.q, 4], type="tensor(float)"),
+            SimpleNamespace(
+                name="labels", shape=[1, self.q, self.c], type="tensor(float)"
+            ),
         ]
 
     def get_modelmeta(self):
@@ -93,7 +101,8 @@ def test_detect_finds_the_ball_at_native_resolution():
     ball = (4100.0, 1200.0)
     sess = FakeSession(ball)
     cfg = DetectorConfig(POLY, 7680, 2160, stride=1)
-    det = dd.DetrBoxDetector(sess, cfg)
+    det = create_detector(sess, cfg)
+    assert isinstance(det, dd.DetrBoxDetector)
     sess.origins = det.origins
     rows = det.detect(DetectorFrame(np.zeros((2160, 7680, 3), np.uint8), 0, 0.0))
     assert len(sess.calls) == len(det.origins)

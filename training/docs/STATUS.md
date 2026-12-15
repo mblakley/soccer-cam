@@ -1,5 +1,38 @@
 # Current Status
 
+## 2026-12-15 — Homegrown service integration of full-game experiments
+
+The service detector accepts box-query ONNX exports through its existing `model_path` setting. Optional `person_model_path` and `near_model_path` settings collect companion observations during the same decoded pass. Homegrown records model digests, raw and routed candidates, and the person observation clock. Use `training.cli.export_near_detector` to export a pinned Near checkpoint and verify its output against PyTorch. The ONNX export records the original checkpoint digest.
+
+`select_continuity_recovery` on `ball_select` enables camera holds and recovery for unsupported transfers. The published ball trajectory keeps the native selector contract. `stitch_preflight` follows detection in the Homegrown preset and defaults off. It verifies supported native Reolink windows before handing a source-bound map to the renderer. Saved installation stitch profiles retain precedence. Fractional projection runs in the Homegrown renderer, which preserves source timing and audio.
+
+Standard stabilization shares the native decode on fresh detection. The normal `motion_analysis` step verifies the track before ball selection. Requests that reuse detections can still run standalone motion analysis.
+
+Use the Homegrown service with the pinned candidate models for release comparisons. The training cohort scores document its experimental camera-planning path. Full-game service scoring is the release validation gate.
+
+The Lakefront p01 service trial on revision `2583e029` scored 84/92 visible
+marks against 92/92 in the experiment. The B detector retained the late
+ball observations. The in-field fallback selector rejected every nearby
+observation above its confidence floor because it lay just beyond the
+detected outline.
+
+Homegrown and the training CLI now share the clip framer's angular
+association, fixed-response filtering, player-context costs, recovery and
+HiGHS camera planning. With the archived p01 observations, the shared
+solver uses the original sampled clock and reproduces all 1,201 commands
+and the published score. The reference acquisition and projection settings
+preserve the old benchmark's native detector canvas and camera rounding.
+The calibrated full-game profile uses the field-based Near canvas and
+fractional projection. A source-sized reviewed outline can be provided
+through `field_calibration_path` with its digest; other recordings use
+field detection. The Windows service bundles the same HiGHS version used
+in the frozen experiment.
+
+Fresh service measurements must use the matching source window, reviewed
+geometry and detector settings before comparison with the archived
+counts. The hardware rerun and held-out full-game service scores remain
+release gates.
+
 *Last updated: 2026-12-11 — the ray slice's inside-row cost is the ray ground metres, not the dome links; the runners' cue fails its rule.*
 
 ## 2026-12-11 — The ray slice taken apart; the runners' cue
