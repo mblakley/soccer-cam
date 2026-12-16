@@ -152,6 +152,7 @@ def test_finished_service_clock_keeps_all_200_marks_across_two_originals(tmp_pat
         }
         for g in marked
     ]
+    marks[0] = {**marks[0], "action": "out_of_play", "x": None, "y": None}
     marks[-1] = {**marks[-1], "action": "not_visible", "x": None, "y": None}
     sample_sha, labels_sha = _save(sample, sample_doc), _save(labels, marks)
 
@@ -175,6 +176,7 @@ def test_finished_service_clock_keeps_all_200_marks_across_two_originals(tmp_pat
     assert report["output_origin_offset"] == [0, 1]
     assert report["halves"] == {"h1": [4, 106], "h2": [110, 212]}
     assert [label["g"] for label in report["labels"]] == marked
+    assert report["labels"][0] == {"g": 5, "state": "out_of_play"}
     assert report["labels"][-1] == {"g": 210, "state": "not_visible"}
 
     for first, after in ((5, 212), (4, 211)):

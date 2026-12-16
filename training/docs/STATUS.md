@@ -13,7 +13,8 @@ missing combined files before trim and preserves the status of trimmed groups.
 `training.cli.service_score_clock` binds independent labels to a completed
 service video. It verifies original segment packet identity and presentation
 times, then requires both active-play halves and all 200 independent labels.
-The bound clock is input to viewport scoring.
+The bound clock is input to viewport scoring and preserves coordinate-free
+out-of-play verdicts from the human review tool.
 
 ## 2026-12-15 — Homegrown integration review
 
