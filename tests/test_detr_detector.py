@@ -1,13 +1,20 @@
 """Box-query (DETR-family) ball detector: geometry, decoding, detection."""
 
+import hashlib
 import json
+import threading
 from types import SimpleNamespace
 
+import cv2
 import numpy as np
 import pytest
 
 from video_grouper.inference import detr_detector as dd
-from video_grouper.inference.ball_detector import DetectorConfig, DetectorFrame
+from video_grouper.inference.ball_detector import (
+    DetectorConfig,
+    DetectorFrame,
+    create_detector,
+)
 
 POLY = np.asarray(
     [[300, 1900], [2000, 2000], [3840, 2040], [5680, 2000], [7380, 1900],
@@ -25,12 +32,16 @@ class FakeSession:
         self.calls = []
 
     def get_inputs(self):
-        return [SimpleNamespace(name="input", shape=[1, 3, 512, 512])]
+        return [
+            SimpleNamespace(name="input", shape=[1, 3, 512, 512], type="tensor(float)")
+        ]
 
     def get_outputs(self):
         return [
-            SimpleNamespace(name="dets", shape=[1, self.q, 4]),
-            SimpleNamespace(name="labels", shape=[1, self.q, self.c]),
+            SimpleNamespace(name="dets", shape=[1, self.q, 4], type="tensor(float)"),
+            SimpleNamespace(
+                name="labels", shape=[1, self.q, self.c], type="tensor(float)"
+            ),
         ]
 
     def get_modelmeta(self):
@@ -93,7 +104,8 @@ def test_detect_finds_the_ball_at_native_resolution():
     ball = (4100.0, 1200.0)
     sess = FakeSession(ball)
     cfg = DetectorConfig(POLY, 7680, 2160, stride=1)
-    det = dd.DetrBoxDetector(sess, cfg)
+    det = create_detector(sess, cfg)
+    assert isinstance(det, dd.DetrBoxDetector)
     sess.origins = det.origins
     rows = det.detect(DetectorFrame(np.zeros((2160, 7680, 3), np.uint8), 0, 0.0))
     assert len(sess.calls) == len(det.origins)
@@ -171,3 +183,118 @@ def test_stored_rows_are_normalised_best_first_and_padded():
     many = [(4000.0 + i, 1200.0, i / 100, 10.0) for i in range(20)]
     kept = encode_candidates(many, poly, 7680, 2160)
     assert kept[0, 2] == np.float32(0.19) and np.all(kept[:, 2] > 0)
+
+
+class ContentSession(FakeSession):
+    """Return a candidate from the brightest model pixel and record every input."""
+
+    def __init__(self, providers=("CPUExecutionProvider",)):
+        super().__init__(q=2)
+        self.providers = providers
+        self.digests = []
+        self.fail_at = None
+
+    def get_providers(self):
+        return self.providers
+
+    def run(self, names, feeds):
+        if len(self.digests) == self.fail_at:
+            raise RuntimeError("inference failed")
+        blob = feeds["input"]
+        self.digests.append(hashlib.sha256(blob).digest())
+        brightness = blob[0].mean(axis=0)
+        y, x = np.unravel_index(np.argmax(brightness), brightness.shape)
+        boxes = np.array([[[x / 512, y / 512, 0.02, 0.02], [0, 0, 0, 0]]], np.float32)
+        logits = np.array([[[brightness[y, x], -10], [-10, -10]]], np.float32)
+        return [boxes, logits]
+
+
+def _serial_reference(detector, bgr):
+    """Detect as before overlap, converting the whole frame before tiling."""
+    rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    rows = []
+    for x, y in detector.origins:
+        tile = rgb[y : y + dd.TILE, x : x + dd.TILE]
+        th, tw = tile.shape[:2]
+        if th < dd.TILE or tw < dd.TILE:
+            tile = cv2.copyMakeBorder(
+                tile, 0, dd.TILE - th, 0, dd.TILE - tw, cv2.BORDER_CONSTANT
+            )
+        boxes, logits = detector.session.run(
+            [detector.box_out, detector.logit_out],
+            {detector.input_name: detector._blob(tile)},
+        )
+        for cx, cy, score, size in dd.decode(boxes, logits, dd.TILE, dd.SCORE_FLOOR):
+            if cx < tw and cy < th:
+                rows.append((x + cx, y + cy, score, size))
+    return dd.merge(rows, dd.MERGE_RADIUS, dd.TOP_K)
+
+
+CUDA = ("CUDAExecutionProvider", "CPUExecutionProvider")
+CPU = ("CPUExecutionProvider",)
+FIELD = POLY / 4 + (0, 150)
+PADDED = POLY / 100 + (1850, 900)
+
+
+@pytest.mark.parametrize("polygon", [FIELD, PADDED], ids=["field", "edge_padding"])
+@pytest.mark.parametrize("providers", [CUDA, CPU], ids=["cuda", "cpu"])
+def test_ordered_tile_inputs_and_rows_match_serial(polygon, providers):
+    frame = np.random.default_rng(5).integers(0, 256, (1000, 2000, 3), dtype=np.uint8)
+    cfg = DetectorConfig(polygon, 2000, 1000, stride=1)
+    serial = ContentSession()
+    expected = _serial_reference(dd.DetrBoxDetector(serial, cfg), frame)
+    session = ContentSession(providers)
+    detector = dd.DetrBoxDetector(session, cfg)
+    try:
+        assert expected
+        assert detector.detect(DetectorFrame(frame, 0, 0.0)) == expected
+        assert session.digests == serial.digests
+    finally:
+        detector.close()
+
+
+@pytest.mark.parametrize("gpu", [CUDA, ("DmlExecutionProvider", *CPU)])
+def test_tile_prep_returns_to_serial_if_gpu_provider_falls_back(gpu, monkeypatch):
+    seen = set()
+    prep = dd.DetrBoxDetector._tile
+
+    def observe(self, rgb, origin):
+        seen.add(threading.current_thread().name.startswith("detr-tile-prep"))
+        return prep(self, rgb, origin)
+
+    monkeypatch.setattr(dd.DetrBoxDetector, "_tile", observe)
+    session = ContentSession(gpu)
+    frame = np.zeros((1000, 2000, 3), np.uint8)
+    detector = dd.DetrBoxDetector(session, DetectorConfig(FIELD, 2000, 1000, stride=1))
+    try:
+        detector.detect(DetectorFrame(frame, 0, 0.0))
+        assert seen == {True}
+        seen.clear()
+        session.providers = CPU
+        detector.detect(DetectorFrame(frame, 1, 0.05))
+        assert seen == {False}
+        assert detector._pool is None
+    finally:
+        detector.close()
+
+
+def test_failed_inference_allows_retry_and_close_joins_workers():
+    session = ContentSession(CUDA)
+    session.fail_at = 1
+    frame = np.zeros((1000, 2000, 3), np.uint8)
+    cfg = DetectorConfig(FIELD, 2000, 1000)
+    baseline_session = ContentSession()
+    baseline = dd.DetrBoxDetector(baseline_session, cfg)
+    detector = dd.DetrBoxDetector(session, cfg)
+    try:
+        with pytest.raises(RuntimeError, match="inference failed"):
+            detector.detect(DetectorFrame(frame, 0, 0.0))
+        session.fail_at = None
+        assert detector.detect(DetectorFrame(frame, 4, 0.2)) == _serial_reference(
+            baseline, frame
+        )
+        assert session.digests[1:] == baseline_session.digests
+    finally:
+        detector.close()
+    detector.close()
+    assert not any(t.name.startswith("detr-tile-prep") for t in threading.enumerate())

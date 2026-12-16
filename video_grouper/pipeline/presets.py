@@ -88,6 +88,11 @@ PRESETS: dict[str, list[_PresetStep]] = {
             },
         ),
         (
+            "stitch_preflight",
+            "stitch_preflight",
+            {"enabled": False},
+        ),
+        (
             "ball_select",
             "ball_select",
             # The learned game-ball selector + physics Viterbi + RTS smoother.

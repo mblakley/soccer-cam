@@ -8,7 +8,7 @@ re-allocate + copy + convert a buffer every call. This backend instead:
 * uploads ``L`` (the leveling map) to the GPU ONCE,
 * uses ``ALLOC_HOST_PTR`` zero-copy buffers so the integrated GPU reads host memory
   directly (no real "upload" on a shared-memory iGPU -- just a memcpy into a mapped buffer),
-* computes the whole warp in one kernel from the constant ``L`` + the 4-int crop box (no
+* computes the whole warp in one kernel from the constant ``L`` + the fractional crop box (no
   per-frame map generation or map upload).
 
 Measured ~273 fps kernel-only / ~80 fps with realistic copy-in+read-out on an Intel Iris
@@ -46,16 +46,18 @@ except (
 # crop box (cx,cy,cw,ch) changes per frame. Channel-agnostic (BGR or RGB).
 _KERNEL = """
 inline float bilL(__global const float* L, int pw, int ph, float px, float py) {
-  int x0 = (int)floor(px), y0 = (int)floor(py);
+  // Replicate the panorama edge when a half-pixel sample falls outside it.
+  px = clamp(px, 0.0f, (float)(pw - 1));
+  py = clamp(py, 0.0f, (float)(ph - 1));
+  int x0 = min((int)floor(px), pw - 2), y0 = min((int)floor(py), ph - 2);
   float ax = px - x0, ay = py - y0;
-  x0 = clamp(x0, 0, pw - 2); y0 = clamp(y0, 0, ph - 2);
   float a = L[y0*pw + x0],     b = L[y0*pw + x0+1];
   float c = L[(y0+1)*pw + x0], d = L[(y0+1)*pw + x0+1];
   return (a*(1-ax) + b*ax)*(1-ay) + (c*(1-ax) + d*ax)*ay;
 }
 __kernel void warp(__global const uchar* src, const int sw, const int sh,
                    __global const float* Lx, __global const float* Ly, const int pw, const int ph,
-                   const int cx, const int cy, const int cw, const int ch,
+                   const float cx, const float cy, const float cw, const float ch,
                    __global uchar* dst, const int ow, const int oh) {
   int x = get_global_id(0), y = get_global_id(1);
   if (x >= ow || y >= oh) return;
@@ -129,7 +131,9 @@ class OpenCLWarper:
         except Exception:  # pragma: no cover - driver/enumeration failure
             return False
 
-    def warp(self, frame: np.ndarray, box: tuple[int, int, int, int]) -> np.ndarray:
+    def warp(
+        self, frame: np.ndarray, box: tuple[float, float, float, float]
+    ) -> np.ndarray:
         """Warp ``frame`` (src_h x src_w x 3 uint8) through the crop ``box`` -> out_h x out_w x 3."""
         cx, cy, cw, ch = box
         self._src_map[:] = np.ascontiguousarray(frame).reshape(
@@ -146,10 +150,10 @@ class OpenCLWarper:
             self._ly,
             np.int32(self.pw),
             np.int32(self.ph),
-            np.int32(cx),
-            np.int32(cy),
-            np.int32(cw),
-            np.int32(ch),
+            np.float32(cx),
+            np.float32(cy),
+            np.float32(cw),
+            np.float32(ch),
             self._dst,
             np.int32(self.ow),
             np.int32(self.oh),

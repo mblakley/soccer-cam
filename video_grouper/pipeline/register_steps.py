@@ -52,6 +52,13 @@ except Exception as e:  # noqa: BLE001
     )
 
 try:
+    from video_grouper.pipeline.steps import stitch_preflight  # noqa: F401
+except Exception as e:  # noqa: BLE001 — see module docstring
+    logger.debug(
+        "pipeline: step stitch_preflight unavailable (%s: %s)", type(e).__name__, e
+    )
+
+try:
     from video_grouper.pipeline.steps import ball_select  # noqa: F401
 except Exception as e:  # noqa: BLE001
     logger.debug("pipeline: step ball_select unavailable (%s: %s)", type(e).__name__, e)

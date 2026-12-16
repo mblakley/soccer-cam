@@ -7,8 +7,11 @@ import pytest
 
 from video_grouper.inference.cylindrical_view import (
     CylindricalViewParams,
+    LeveledPano,
+    crop_box,
     cylindrical_remap,
     pixel_to_yaw_pitch,
+    warp_crop_maps,
     yaw_pitch_to_pixel,
 )
 
@@ -59,6 +62,7 @@ class TestRemapBaseGrid:
     def test_zero_yaw_center_pixel_samples_source_center(self):
         params = _params()
         map_x, map_y = cylindrical_remap(params, view_yaw_deg=0.0)
+        assert map_x.dtype == map_y.dtype == np.float32
         cx, cy = params.out_w // 2, params.out_h // 2
         assert map_x[cy, cx] == pytest.approx(SRC_W / 2.0, abs=0.5)
         assert map_y[cy, cx] == pytest.approx(SRC_H / 2.0, abs=0.5)
@@ -127,3 +131,17 @@ class TestSquarePixelDefaults:
 
         # 180 * 1800 / 4096 ≈ 79.1°
         assert _resolved_src_vfov(params) == pytest.approx(180.0 * 1800 / 4096)
+
+
+def test_levelled_crop_samples_fractional_pan_with_half_pixel_centers():
+    # The pano maps directly to source coordinates so interpolation is observable.
+    map_y, map_x = np.indices((12, 12), dtype=np.float32)
+    pano = LeveledPano(map_x, map_y, -6.0, 6.0, -6.0, 6.0, np.eye(3), 12.0)
+    params = _params(view_hfov=4.0, out_w=8, out_h=8)
+
+    assert crop_box(pano, params, 0.25) == pytest.approx((4.25, 4.0, 4.0, 4.0))
+    before_x, before_y = warp_crop_maps(pano, params, 0.0)
+    after_x, after_y = warp_crop_maps(pano, params, 0.25)
+    np.testing.assert_allclose(before_x[0], np.arange(8) * 0.5 + 3.75)
+    np.testing.assert_allclose(after_x - before_x, 0.25)
+    np.testing.assert_array_equal(after_y, before_y)

@@ -12,16 +12,19 @@ import argparse
 import json
 import time
 from fractions import Fraction
+from hashlib import sha256
 from pathlib import Path
 
 import numpy as np
 
-from training.cli.framer_measure import RenderedView
+from training.cli.clip_render_motion import load_motion
+from training.cli.clip_render_stitch import load_stitch
+from training.cli.cohort_measure import RenderedView, clip_command
 from video_grouper.pipeline.steps.render import _frame_view, _warp_frame
 
 
-def load_path(path: Path):
-    art = json.loads(path.read_bytes())
+def load_path(path: Path | bytes):
+    art = json.loads(path if isinstance(path, bytes) else path.read_bytes())
     return np.asarray(art["frames"], dtype=float), int(art.get("g_start", 0))
 
 
@@ -67,22 +70,58 @@ def main():
     p.add_argument("--fps", type=float, required=True)
     p.add_argument("--bitrate", default="10M")
     p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--motion", type=Path, help="Stabilization prepared for this clip")
+    p.add_argument(
+        "--stitch-profile", type=Path, help="Reviewed native seam correction"
+    )
     args = p.parse_args()
     if len(args.path) != len(args.label):
         raise SystemExit("one label per path")
     cv2.setNumThreads(4)
-    game = json.loads(args.game_json.read_bytes())
+    game_bytes = args.game_json.read_bytes()
+    game = json.loads(game_bytes)
+    game_sha256 = sha256(game_bytes).hexdigest()
+    motion_bytes = args.motion.read_bytes() if args.motion is not None else None
+    motion = (
+        load_motion(
+            motion_bytes,
+            game=game,
+            game_sha256=game_sha256,
+            start=args.start,
+            end=args.end,
+            segments_dir=args.segments_dir,
+        )
+        if motion_bytes is not None
+        else None
+    )
+    stitch = load_stitch(
+        args.stitch_profile,
+        game=game,
+        game_sha256=game_sha256,
+        start=args.start,
+        end=args.end,
+        segments_dir=args.segments_dir,
+        verified_source_sha256=(
+            {segment.name: segment.motion.input_sha256 for segment in motion.segments}
+            if motion is not None
+            else None
+        ),
+    )
+    inset = motion.safe_inset if motion is not None else (0, 0)
     vrot = int(game.get("video_rotation") or 0)
     width = int(game["segments"][0]["w"])
     height = int(game["segments"][0]["h"])
     polygon = np.asarray(game["field_polygon"], dtype=np.float32).reshape(-1, 2)
     view = RenderedView(polygon, width, height)
+    if view.cfg.render_experiment_projection:
+        raise ValueError("Full-game release renders require fractional projection")
     out_w, out_h = view.cfg.render_output_width, view.cfg.render_output_height
     pw, ph = (int(v) for v in args.panel.split("x"))
-    paths = [load_path(p) for p in args.path]
+    path_bytes = [p.read_bytes() for p in args.path]
+    paths = [load_path(data) for data in path_bytes]
     for (cmds, g0), p in zip(paths, args.path, strict=True):
         if g0 > args.start or g0 + len(cmds) < args.end:
-            raise SystemExit(f"{p} does not cover [{args.start}, {args.end})")
+            raise SystemExit(f"{p.name} does not cover [{args.start}, {args.end})")
     wanted = list(range(args.start, args.end))
     rate = Fraction(round(args.fps * 1000), 1000)
     started = time.monotonic()
@@ -102,9 +141,11 @@ def main():
                 raise SystemExit(f"decode skipped from {expected} to {g}")
             expected += 1
             t = time.monotonic()
+            stitch.apply_in_place(image, g)
+            sampling = motion.sampling_for(g) if motion is not None else None
             panels = []
             for (cmds, g0), label in zip(paths, args.label, strict=True):
-                command = tuple(round(float(v), 2) for v in cmds[g - g0])
+                command = clip_command(cmds[g - g0])
                 params, yaw = _frame_view(
                     command,
                     view.geometry,
@@ -117,7 +158,14 @@ def main():
                     out_h,
                 )
                 rendered = _warp_frame(
-                    image, view.geometry, view.cfg, params, yaw, None
+                    image,
+                    view.geometry,
+                    view.cfg,
+                    params,
+                    yaw,
+                    None,
+                    sampling=sampling,
+                    inset=inset,
                 )
                 panel = cv2.resize(rendered, (pw, ph), interpolation=cv2.INTER_AREA)
                 panels.append(caption(panel, label))
@@ -141,10 +189,25 @@ def main():
     receipt = {
         "output": args.output.name,
         "frames": count,
-        "paths": [str(p) for p in args.path],
+        "paths": [p.name for p in args.path],
+        "path_sha256": [sha256(data).hexdigest() for data in path_bytes],
         "labels": args.label,
         "seconds": time.monotonic() - started,
         "warp_seconds": warp_s,
+        "experiment_projection": view.cfg.render_experiment_projection,
+        "stabilization": (
+            {
+                "strength": motion.strength,
+                "sha256": sha256(motion_bytes).hexdigest(),
+                "start": motion.start,
+                "end": motion.end,
+                "source_segments": len(motion.segments),
+                "safe_inset": motion.safe_inset,
+            }
+            if motion is not None and motion_bytes is not None
+            else None
+        ),
+        "stitch": stitch.receipt(),
     }
     args.output.with_suffix(".json").write_text(
         json.dumps(receipt, indent=1), encoding="utf-8"

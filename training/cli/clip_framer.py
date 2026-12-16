@@ -1,594 +1,79 @@
-"""Offline ball framer for a clip: one ball track, then one smooth camera path.
-
-The whole clip is known before the camera moves, so the camera is planned as a whole:
-
-1. **Rows.** Ball rows come from detector B (native tiles) and, in the hybrid, from the
-   near-band detector. Each detector is trusted only in its own size band, judged from the
-   field geometry at the row: a near-band row is kept where the expected ball diameter is at
-   least ``NEAR_PX`` source pixels, a B row where it is smaller. Responses that sit at one
-   spot longer than a ball rests are removed first (``fixed_response_rows``).
-2. **Track.** One ball position per detected frame, or none, chosen by a shortest path over
-   all rows: a row costs ``-log(score)``, a frame with no row costs ``MISS_COST``, a step
-   between rows costs by its speed on the field (a ball cannot teleport), and a jump costs
-   ``RESTART_COST``. Gaps up to ``INTERP_MAX_S`` between two linked rows are bridged in
-   field coordinates; longer gaps are "lost".
-3. **Path.** Pan, tilt and lens are each solved as one L1-regularised fit (scipy HiGHS):
-   the ball must sit inside a dead zone in the middle of the view (a penalty grows with the
-   distance outside it, ten times faster past the frame edge), and the sum of absolute
-   first, second and third differences is minimised, with hard caps on speed and
-   acceleration. The result holds still, moves at steady speeds and eases in and out,
-   instead of following every wobble. While the ball is lost the camera is only weakly drawn
-   toward the players, with a wide lens.
-
-Output: a camera_path/1 artifact (one ``[cx_px, cy_px, hfov_deg]`` per source frame) that
-``video_grouper.pipeline.steps.render`` executes.
-"""
+"""Plan a broadcast camera from recorded ball and player observations."""
 
 import argparse
+import hashlib
 import json
-import time
-from dataclasses import asdict, dataclass, field, fields, replace
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
-import scipy.sparse as sp
-from scipy.optimize import linprog
 
 from training.world_model.geometry import game_field_size
 from video_grouper.inference.camera_planner import save_camera_path
-from video_grouper.inference.cylindrical_view import (
-    pixel_to_yaw_pitch,
-    yaw_pitch_to_pixel,
+from video_grouper.inference.experiment_framer import (
+    FLOOR,
+    NEAR_PX,
+    SRC_HFOV,
+    PathConfig,
+    Rows,
+    TrackConfig,
+    _diff,
+    _l1_problem,
+    angle_distance,
+    ball_series,
+    blank_bounds,
+    camera_model_diameter,
+    candidate_rows,
+    config_from_overrides,
+    corroborated_near_rows,
+    expected_diameter,
+    feet_world,
+    infield_player_angles,
+    l1_path,
+    l1_path_chunked,
+    players_center,
+    remove_fixed,
+    route,
+    to_frames,
+    track_angles,
+    track_ball,
 )
-from video_grouper.inference.fixed_responses import fixed_response_rows
-from video_grouper.inference.world_geometry import build_field_geometry
-
-NEAR_PX = 14.0
-FLOOR = 0.05
-SRC_HFOV = 180.0
-
-
-@dataclass(frozen=True)
-class TrackConfig:
-    miss_cost: float = (
-        2.1  # -log(0.12): a row scoring under ~0.12 is worth less than a miss
-    )
-    restart_cost: float = 6.0
-    max_link_s: float = 2.0  # a step between rows may skip at most this long
-    speed_sigma_mps: float = 8.0
-    position_sigma_m: float = 1.0
-    max_speed_mps: float = 40.0
-    lonely_m: float = 10.0  # no player feet this close ...
-    lonely_cost: float = 0.7  # ... costs this much, unless the row scores at least 0.5
-    interp_max_s: float = (
-        3.0  # confidence decay scale; links already cap gaps at max_link_s
-    )
-    pad_s: float = 10.0  # track context outside the clip
-
-
-@dataclass(frozen=True)
-class PathConfig:
-    # lens (degrees of the 180-degree panorama), by expected ball diameter in source px
-    lens_diam_px: tuple = (6.0, 10.0, 14.0, 22.0)
-    lens_deg: tuple = (40.0, 44.0, 50.0, 56.0)
-    lens_uncertain_deg_per_s: float = 4.0
-    lens_lost_deg: float = 60.0
-    lens_min_deg: float = 36.0
-    lens_max_deg: float = 66.0
-    lens_rate_deg_s: float = 6.0
-    lens_accel_deg_s2: float = 12.0
-    # pan / tilt: dead zone as a fraction of the half view, then the frame edge
-    pan_dead_zone: float = 0.45
-    pan_edge: float = 0.9
-    tilt_dead_zone: float = 0.35
-    tilt_edge: float = 0.85
-    pan_speed_deg_s: float = 30.0
-    pan_accel_deg_s2: float = 40.0
-    tilt_speed_deg_s: float = 8.0
-    tilt_accel_deg_s2: float = 20.0
-    # L1 weights on first, second, third differences (per frame units)
-    smooth: tuple = (2.0, 60.0, 600.0)
-    lens_smooth: tuple = (4.0, 200.0, 2000.0)
-    lens_dead_zone_deg: float = 2.5
-    max_blank: float = 0.04  # planning margin under the 0.05 limit
-    blank_weight: float = 100.0
-    side_margin_deg: float = 0.5
-    edge_weight: float = 10.0
-    lost_weight: float = 0.05
-    chunk_frames: int = 3000
-    chunk_overlap: int = 600
-    # A camera axis no HiGHS algorithm can solve within the speed / acceleration caps fails
-    # the plan unless this is set; then the caps are relaxed step by step (x2, x4, uncapped)
-    # and each relaxation is listed in diagnostics.json "path_solve_fallbacks".
-    relax_caps_on_failure: bool = False
-
-
-@dataclass
-class Rows:
-    """Per detected frame: source-px rows ``(x, y, score)``, and which detector made each."""
-
-    frames: np.ndarray
-    times: np.ndarray
-    rows: list
-    source: list = field(default_factory=list)
-
-
-def expected_diameter(geometry, xy) -> np.ndarray:
-    xy = np.asarray(xy, dtype=np.float64).reshape(-1, 2)
-    if not len(xy):
-        return np.zeros(0)
-    return np.asarray(geometry.expected_ball_diameter_px(xy), dtype=np.float64)
-
-
-def candidate_rows(balls, width, height) -> np.ndarray:
-    """Stored normalised ball rows ``[x, y, score, diameter, flag]`` to source px rows."""
-    arr = np.asarray(balls, dtype=np.float64).reshape(-1, 5)
-    arr = arr[arr[:, 2] >= FLOOR]
-    return np.c_[arr[:, 0] * width, arr[:, 1] * height, arr[:, 2]]
-
-
-def route(b_rows, near_rows, geometry, hybrid: bool):
-    """Keep each detector's rows only in its own size band (B everywhere without hybrid)."""
-    out, src = [], []
-    for b, n in zip(b_rows, near_rows if hybrid else [None] * len(b_rows), strict=True):
-        b = np.asarray(b, dtype=np.float64).reshape(-1, 3)
-        if hybrid:
-            d = expected_diameter(geometry, b[:, :2])
-            b = b[~(d >= NEAR_PX)]  # unknown size stays with B
-            n = np.asarray(n, dtype=np.float64).reshape(-1, 3)
-            n = n[n[:, 2] >= FLOOR]
-            n = n[expected_diameter(geometry, n[:, :2]) >= NEAR_PX]
-        else:
-            n = np.zeros((0, 3))
-        out.append(np.r_[b, n])
-        src.append(np.r_[np.zeros(len(b), int), np.ones(len(n), int)])
-    return out, src
-
-
-def remove_fixed(times, rows, height):
-    marks = fixed_response_rows(times, rows, height)
-    kept = [r[~m] for r, m in zip(rows, marks, strict=True)]
-    return kept, int(sum(m.sum() for m in marks))
-
-
-def track_ball(
-    times, rows, geometry, feet_world=None, cfg: TrackConfig = TrackConfig()
-):
-    """Shortest path over rows. Returns per frame ``(index or -1)`` and whether the step into
-    each chosen row was a normal link (True) or a restart (False)."""
-    n = len(times)
-    step = float(np.median(np.diff(times))) if n > 1 else 0.2
-    K = max(1, int(round(cfg.max_link_s / step)))
-    pts = []
-    for r in rows:
-        w = (
-            geometry.image_to_world(np.asarray(r[:, :2], dtype=np.float64))
-            if len(r)
-            else np.zeros((0, 2))
-        )
-        pts.append(np.asarray(w, dtype=np.float64).reshape(-1, 2))
-    emit = []
-    for k, r in enumerate(rows):
-        e = -np.log(np.clip(r[:, 2], 1e-3, 1.0)) if len(r) else np.zeros(0)
-        bad = ~np.all(np.isfinite(pts[k]), axis=1)
-        e = np.where(bad, np.inf, e)
-        if feet_world is not None and len(r):
-            feet = feet_world[k]
-            if len(feet):
-                dist = np.min(
-                    np.linalg.norm(pts[k][:, None, :] - feet[None], axis=2), axis=1
-                )
-                lonely = (dist > cfg.lonely_m) & (r[:, 2] < 0.5)
-                e = e + cfg.lonely_cost * lonely
-        emit.append(e)
-    cost = [np.full(len(r), np.inf) for r in rows]
-    back = [np.full((len(r), 2), -1, dtype=np.int64) for r in rows]
-    linked = [np.zeros(len(r), dtype=bool) for r in rows]
-    best = np.full(n, np.inf)  # best path cost ending at a row of frame k
-    best_arg = np.full(n, -1, dtype=np.int64)
-    # A row is entered fresh (every earlier frame missed), by a restart after the best path
-    # ending at any earlier frame k' (run_min = min of best[k'] - miss * k'), or by a link.
-    run_min, run_arg = np.inf, -1
-    for k in range(n):
-        m = len(rows[k])
-        start_cost = cfg.miss_cost * k
-        restart = (
-            run_min + cfg.miss_cost * (k - 1) + cfg.restart_cost
-            if run_arg >= 0
-            else np.inf
-        )
-        base = min(start_cost, restart)
-        base_from = -1 if start_cost <= restart else run_arg
-        if m:
-            c = base + emit[k]
-            bk = np.tile([base_from, -1], (m, 1))
-            lk = np.zeros(m, dtype=bool)
-            for kp in range(max(0, k - K), k):
-                if not len(rows[kp]):
-                    continue
-                dt = times[k] - times[kp]
-                d = np.linalg.norm(pts[k][:, None, :] - pts[kp][None, :, :], axis=2)
-                sigma = cfg.speed_sigma_mps * dt + cfg.position_sigma_m
-                tr = 0.5 * (d / sigma) ** 2
-                tr = np.where(
-                    d > cfg.max_speed_mps * dt + cfg.position_sigma_m, np.inf, tr
-                )
-                total = cost[kp][None, :] + cfg.miss_cost * (k - kp - 1) + tr
-                j = np.argmin(total, axis=1)
-                v = total[np.arange(m), j] + emit[k]
-                better = v < c
-                c = np.where(better, v, c)
-                bk[better] = np.c_[np.full(better.sum(), kp), j[better]]
-                lk = np.where(better, True, lk)
-            cost[k], back[k], linked[k] = c, bk, lk
-            if np.isfinite(c).any():
-                best[k] = c.min()
-                best_arg[k] = int(c.argmin())
-        # update the restart source with this frame's best end
-        if np.isfinite(best[k]):
-            val = best[k] - cfg.miss_cost * k
-            if val < run_min:
-                run_min, run_arg = val, k
-    # end: best row end plus misses to the clip end, or all misses
-    finish = best + cfg.miss_cost * (n - 1 - np.arange(n))
-    choice = np.full(n, -1, dtype=np.int64)
-    is_link = np.zeros(n, dtype=bool)
-    if n and np.isfinite(finish).any() and finish.min() < cfg.miss_cost * n:
-        k = int(np.argmin(finish))
-        i = int(best_arg[k])
-        while k >= 0 and i >= 0:
-            choice[k] = i
-            is_link[k] = linked[k][i]
-            kp, j = back[k][i]
-            if kp >= 0 and j < 0:  # restart from the best end of frame kp
-                k, i = int(kp), int(best_arg[kp])
-            else:
-                k, i = int(kp), int(j)
-    return choice, is_link
-
-
-def ball_series(
-    times, rows, choice, is_link, geometry, cfg: TrackConfig = TrackConfig()
-):
-    """Per detected frame: ball source px (NaN if lost) and confidence in [0, 1]."""
-    n = len(times)
-    xy = np.full((n, 2), np.nan)
-    conf = np.zeros(n)
-    for k in range(n):
-        if choice[k] >= 0:
-            xy[k] = rows[k][choice[k], :2]
-            conf[k] = 1.0
-    have = np.flatnonzero(choice >= 0)
-    for a, b in zip(have[:-1], have[1:], strict=True):
-        gap = times[b] - times[a]
-        if b - a > 1 and is_link[b] and gap <= cfg.interp_max_s:
-            wa = geometry.image_to_world(xy[a][None])[0]
-            wb = geometry.image_to_world(xy[b][None])[0]
-            for k in range(a + 1, b):
-                f = (times[k] - times[a]) / gap
-                w = wa + f * (wb - wa)
-                xy[k] = geometry.world_to_image(w[None])[0]
-                conf[k] = max(
-                    0.3,
-                    1.0
-                    - min(times[k] - times[a], times[b] - times[k]) / cfg.interp_max_s,
-                )
-    return xy, conf
-
-
-def players_center(boxes, width, height) -> np.ndarray:
-    """Median feet x and y of the detected players per detected frame (NaN if none)."""
-    out = np.full((len(boxes), 2), np.nan)
-    for k, b in enumerate(boxes):
-        b = np.asarray(b, dtype=np.float64).reshape(-1, 4)
-        if len(b):
-            out[k] = [
-                np.median((b[:, 0] + b[:, 2]) / 2) * width,
-                np.median(b[:, 3]) * height,
-            ]
-    return out
-
-
-def feet_world(boxes, width, height, geometry):
-    out = []
-    for b in boxes:
-        b = np.asarray(b, dtype=np.float64).reshape(-1, 4)
-        feet = (
-            np.c_[(b[:, 0] + b[:, 2]) / 2 * width, b[:, 3] * height]
-            if len(b)
-            else np.zeros((0, 2))
-        )
-        w = geometry.image_to_world(feet) if len(feet) else np.zeros((0, 2))
-        w = np.asarray(w).reshape(-1, 2)
-        out.append(w[np.all(np.isfinite(w), axis=1)])
-    return out
-
-
-def _diff(n, order):
-    d = sp.eye(n, format="csr")
-    for _ in range(order):
-        d = d[1:] - d[:-1]
-    return d
-
-
-# Tried in order when a solve fails: ``(method, options, cap_scale, relaxes_caps)``. The first
-# three re-solve the same problem with another HiGHS algorithm (the default dual simplex can
-# stop with a numerical "Solve error" on a feasible problem), so their answer is the exact
-# optimum. The rest relax the hard speed and acceleration caps and are tried only when the
-# caller allows it (``PathConfig.relax_caps_on_failure``). The last leaves only the box bounds
-# and the chunk head; the head holds values the previous chunk solved inside the same bounds,
-# so it always has a solution, and the head is never freed (that would jump at the seam).
-SOLVE_LADDER = (
-    ("highs", {}, 1.0, False),
-    ("highs-ipm", {}, 1.0, False),
-    ("highs-ds", {"presolve": False}, 1.0, False),
-    ("highs-ipm", {}, 2.0, True),
-    ("highs-ipm", {}, 4.0, True),
-    ("highs-ipm", {}, None, True),
+from video_grouper.inference.experiment_framer import (
+    plan_clip as _plan_clip,
 )
+from video_grouper.inference.near_detector import NearCanvas
 
-
-def l1_path(
-    tiers,
-    lo,
-    hi,
-    smooth,
-    speed,
-    accel,
-    fixed_head=None,
-    log=None,
-    label="",
-    relax_caps=False,
-):
-    """Solve one axis.
-
-    ``tiers``: list of ``(target, half_width, weight, side)`` arrays/scalars; each adds a
-    slack ``s >= 0`` with ``target - half - s <= y <= target + half + s`` (``side`` +1 keeps
-    only the lower bound ``y >= target - half - s``, -1 only the upper) at cost
-    ``weight * s``. ``smooth``: weights on |D1|, |D2|, |D3|. ``speed``/``accel``: caps per
-    frame. ``fixed_head``: values for the first few frames (chunk continuity).
-
-    A failed solve is retried down ``SOLVE_LADDER``: other algorithms first, then (only with
-    ``relax_caps``) looser caps. A solve that needed a retry is appended to ``log`` (a list)
-    as ``{"axis": label, "failed": [...], "solved_with": {...}}``. Without ``relax_caps`` a
-    problem no algorithm solves raises, so caps are never broken unasked."""
-    failures = []
-    for method, options, cap_scale, relaxes in SOLVE_LADDER:
-        if relaxes and not relax_caps:
-            break
-        c, a, b, var_bounds, n = _l1_problem(
-            tiers,
-            lo,
-            hi,
-            smooth,
-            None if cap_scale is None else speed * cap_scale,
-            None if cap_scale is None else accel * cap_scale,
-            fixed_head,
-        )
-        res = linprog(
-            c, A_ub=a, b_ub=b, bounds=var_bounds, method=method, options=options
-        )
-        step = {
-            "method": method,
-            "presolve": options.get("presolve", True),
-            "cap_scale": cap_scale,
-        }
-        if res.status == 0:
-            if failures and log is not None:
-                log.append({"axis": label, "failed": failures, "solved_with": step})
-            return res.x[:n]
-        failures.append(
-            {**step, "status": int(res.status), "message": str(res.message)}
-        )
-    hint = (
-        "" if relax_caps else " (PathConfig.relax_caps_on_failure allows looser caps)"
-    )
-    raise RuntimeError(f"camera path solve failed ({label}){hint}: {failures}")
-
-
-def _l1_problem(tiers, lo, hi, smooth, speed, accel, fixed_head):
-    """The linear program of ``l1_path``: ``(c, A_ub, b_ub, bounds, n)``. A cap of None
-    leaves that difference order uncapped."""
-    n = len(lo)
-    blocks_c, rows_a, rows_b = [], [], []
-    nvar = n
-    var_bounds = [(lo[i], hi[i]) for i in range(n)]
-    if fixed_head is not None:
-        for i, v in enumerate(fixed_head):
-            var_bounds[i] = (v, v)
-    cols = []  # (offset, size)
-    for target, half, weight, side in tiers:
-        target = np.broadcast_to(np.asarray(target, dtype=float), (n,))
-        half = np.broadcast_to(np.asarray(half, dtype=float), (n,))
-        weight = np.broadcast_to(np.asarray(weight, dtype=float), (n,))
-        use = np.flatnonzero((weight > 0) & np.isfinite(target))
-        if not len(use):
-            continue
-        m = len(use)
-        off = nvar
-        nvar += m
-        cols.append((off, m))
-        blocks_c.append(weight[use])
-        var_bounds += [(0, None)] * m
-        sel = sp.csr_matrix((np.ones(m), (np.arange(m), use)), shape=(m, n))
-        slack = sp.identity(m, format="csr")
-        if side >= 0:  # y >= target - half - s  ->  -y - s <= -(target - half)
-            rows_a.append(("y", -sel, off, -slack))
-            rows_b.append(-(target[use] - half[use]))
-        if side <= 0:  # y <= target + half + s
-            rows_a.append(("y", sel, off, -slack))
-            rows_b.append(target[use] + half[use])
-    caps = (speed, accel, None)
-    for order, (w, cap) in enumerate(zip(smooth, caps, strict=True), start=1):
-        if n <= order:
-            continue
-        d = _diff(n, order)
-        m = d.shape[0]
-        off = nvar
-        nvar += m
-        blocks_c.append(np.full(m, w))
-        var_bounds += [(0, cap)] * m
-        rows_a.append(("y", d, off, -sp.identity(m, format="csr")))
-        rows_b.append(np.zeros(m))
-        rows_a.append(("y", -d, off, -sp.identity(m, format="csr")))
-        rows_b.append(np.zeros(m))
-    mats = []
-    for _, ymat, off, aux in rows_a:
-        m = ymat.shape[0]
-        left = sp.csr_matrix((m, off - n)) if off > n else None
-        right = (
-            sp.csr_matrix((m, nvar - off - aux.shape[1]))
-            if nvar - off - aux.shape[1]
-            else None
-        )
-        parts = (
-            [ymat]
-            + ([left] if left is not None else [])
-            + [aux]
-            + ([right] if right is not None else [])
-        )
-        mats.append(sp.hstack(parts, format="csr"))
-    a = sp.vstack(mats, format="csr")
-    b = np.concatenate(rows_b)
-    c = np.concatenate([np.zeros(n)] + blocks_c)
-    return c, a, b, var_bounds, n
-
-
-def l1_path_chunked(
-    tiers,
-    lo,
-    hi,
-    smooth,
-    speed,
-    accel,
-    chunk,
-    overlap,
-    log=None,
-    label="",
-    relax_caps=False,
-):
-    if not 0 <= overlap < chunk - 3:
-        raise ValueError(f"chunk overlap {overlap} must be below chunk {chunk} - 3")
-    n = len(lo)
-    if n <= chunk:
-        return l1_path(
-            tiers,
-            lo,
-            hi,
-            smooth,
-            speed,
-            accel,
-            log=log,
-            label=label,
-            relax_caps=relax_caps,
-        )
-    out = np.zeros(n)
-    start, head = 0, None
-    while start < n:
-        end = min(n, start + chunk)
-        sl = slice(start, end)
-        sub = [
-            tuple(
-                np.broadcast_to(np.asarray(v, dtype=float), (n,))[sl] if i < 3 else v
-                for i, v in enumerate(t)
-            )
-            for t in tiers
-        ]
-        y = l1_path(
-            sub,
-            lo[sl],
-            hi[sl],
-            smooth,
-            speed,
-            accel,
-            fixed_head=head,
-            log=log,
-            label=f"{label} updates {start}-{end}",
-            relax_caps=relax_caps,
-        )
-        keep = end if end == n else end - overlap
-        out[start:keep] = y[: keep - start]
-        if keep == n:
-            break
-        head = out[keep - 3 : keep].copy()
-        start = keep - 3
-    return out
-
-
-def blank_bounds(polygon, width, height, pan, lens, lo, hi, max_blank, step=4):
-    """Per frame, the pitch range whose rendered view samples at most ``max_blank`` outside
-    the source, for the solved pan and lens. Measured on every ``step``-th frame with the
-    renderer's own view at low output resolution; a frame takes the tighter bound of its
-    two measured neighbours. Aiming higher than the low bound shows sky past the top cap."""
-    from training.cli.framer_measure import RenderedView  # noqa: PLC0415
-
-    view = RenderedView(polygon, width, height)
-    view.cfg.render_output_width, view.cfg.render_output_height = 384, 216
-    n = len(pan)
-    idx = np.unique(np.r_[np.arange(0, n, step), n - 1])
-
-    def blank(i, pitch):
-        x, y = yaw_pitch_to_pixel(float(pan[i]), float(pitch), width, height, SRC_HFOV)
-        return view._measure(
-            (round(x, 1), round(y, 1), round(float(lens[i]), 2))
-        ).blank_fraction
-
-    low = np.empty(len(idx))
-    high = np.empty(len(idx))
-    for j, i in enumerate(idx):
-        mid = 0.0 if blank(i, 0.0) <= max_blank else None
-        if mid is None:  # find any feasible pitch on a coarse scan
-            grid = np.linspace(lo, hi, 25)
-            ok = [p for p in grid if blank(i, p) <= max_blank]
-            mid = float(np.median(ok)) if ok else 0.0
-        a, b = lo, mid  # lowest feasible pitch: blank(a) > max, blank(b) <= max
-        if blank(i, a) <= max_blank:
-            low[j] = a
-        else:
-            for _ in range(10):
-                m = (a + b) / 2
-                a, b = (a, m) if blank(i, m) <= max_blank else (m, b)
-            low[j] = b
-        a, b = mid, hi
-        if blank(i, b) <= max_blank:
-            high[j] = b
-        else:
-            for _ in range(10):
-                m = (a + b) / 2
-                a, b = (m, b) if blank(i, m) <= max_blank else (a, m)
-            high[j] = a
-    low_f = np.full(n, lo)
-    high_f = np.full(n, hi)
-    for j in range(len(idx)):
-        a = idx[j]
-        b = idx[j + 1] if j + 1 < len(idx) else n
-        nxt = min(j + 1, len(idx) - 1)
-        low_f[a:b] = max(low[j], low[nxt])
-        high_f[a:b] = min(high[j], high[nxt])
-    high_f = np.maximum(high_f, low_f)
-    return low_f, high_f
-
-
-def to_frames(update_frames, values, frames):
-    """Linear interpolation of per-update values onto every source frame (NaN-aware)."""
-    values = np.asarray(values, dtype=float)
-    out = np.full((len(frames),) + values.shape[1:], np.nan)
-    for c in range(values.shape[1] if values.ndim > 1 else 1):
-        v = values[:, c] if values.ndim > 1 else values
-        ok = np.isfinite(v)
-        if ok.sum() < 2:
-            continue
-        col = np.interp(frames, update_frames[ok], v[ok])
-        # NaN where the nearest update on either side is NaN
-        idx = np.searchsorted(update_frames, frames, side="right") - 1
-        idx = np.clip(idx, 0, len(v) - 1)
-        nxt = np.clip(idx + 1, 0, len(v) - 1)
-        col[~(ok[idx] & ok[nxt])] = np.nan
-        if values.ndim > 1:
-            out[:, c] = col
-        else:
-            out[:] = col
-    return out
+__all__ = [
+    "FLOOR",
+    "NEAR_PX",
+    "SRC_HFOV",
+    "PathConfig",
+    "Rows",
+    "TrackConfig",
+    "_diff",
+    "_l1_problem",
+    "angle_distance",
+    "ball_series",
+    "blank_bounds",
+    "camera_model_diameter",
+    "candidate_rows",
+    "config_from_overrides",
+    "corroborated_near_rows",
+    "expected_diameter",
+    "feet_world",
+    "infield_player_angles",
+    "l1_path",
+    "l1_path_chunked",
+    "players_center",
+    "remove_fixed",
+    "route",
+    "to_frames",
+    "track_angles",
+    "track_ball",
+    "load_dense_half",
+    "load_observations",
+    "plan_clip",
+]
 
 
 def plan_clip(
@@ -601,258 +86,30 @@ def plan_clip(
     track_cfg=TrackConfig(),
     path_cfg=PathConfig(),
     field_size=None,
+    override_rows=None,
+    camera_model=None,
+    near_canvas=None,
+    recover_camera_track=False,
+    reference_projection=False,
 ):
-    """Plan a camera path for global frames ``[g_start, g_end)``.
-
-    ``obs``: observation window (``frames``, ``times``, ``balls``, ``player_boxes``,
-    ``field``, ``width``, ``height``), the stored B and person rows of a whole half.
-    ``near``: ``{frame: [[x_px, y_px, score], ...]}`` near-band rows (hybrid only).
-    ``field_size``: the game's :class:`~video_grouper.inference.field_size.FieldSize`; by default
-    resolved from ``obs["game"]`` (:func:`training.world_model.geometry.game_field_size`). All
-    metres, and so the speed limits in metres per second, are in this size's units."""
-    started = time.monotonic()
-    width, height = obs["width"], obs["height"]
-    polygon = np.asarray(obs["field"], dtype=np.float32).reshape(-1, 2) * [
-        width,
-        height,
-    ]
-    if field_size is None:
-        field_size = game_field_size(obs.get("game", ""))
-    geometry = build_field_geometry(
-        polygon.astype(np.float32),
-        field_length_m=field_size.length_m,
-        field_width_m=field_size.width_m,
-        ball_diameter_m=field_size.ball_diameter_m,
+    """Resolve historical game metadata, then invoke the shared service engine."""
+    return _plan_clip(
+        obs,
+        near,
+        g_start,
+        g_end,
+        hybrid=hybrid,
+        track_cfg=track_cfg,
+        path_cfg=path_cfg,
+        field_size=field_size
+        if field_size is not None
+        else game_field_size(obs.get("game", "")),
+        override_rows=override_rows,
+        camera_model=camera_model,
+        near_canvas=near_canvas,
+        recover_camera_track=recover_camera_track,
+        reference_projection=reference_projection,
     )
-    if not geometry.valid:
-        raise ValueError("Invalid field geometry")
-    frames = np.asarray(obs["frames"])
-    times = np.asarray(obs["times"], dtype=float)
-    b_all = [candidate_rows(b, width, height) for b in obs["balls"]]
-    # fixed responses are found over the whole half, then the clip is cut
-    b_all, removed = remove_fixed(times, b_all, height)
-    inside = (frames >= g_start) & (frames < g_end)
-    if not inside.any():
-        raise ValueError("No detected frames in the clip")
-    # The track is found over the clip plus a margin on each side, so its ends have the
-    # same context as the middle. Both arms see the same rows in the margin: the hybrid arm
-    # needs near rows for every detected frame of the padded span.
-    pad = int(round(track_cfg.pad_s / max(float(np.median(np.diff(times))), 1e-6)))
-    first, last = np.flatnonzero(inside)[[0, -1]]
-    span = np.arange(max(0, first - pad), min(len(frames), last + pad + 1))
-    in_clip = inside[span]
-    near_rows = None
-    near_removed = 0
-    if hybrid:
-        missing = [int(f) for f in frames[span] if str(int(f)) not in near]
-        if missing:
-            raise ValueError(
-                f"Near rows missing for {len(missing)} detected frames of the padded span "
-                f"{int(frames[span[0]])}..{int(frames[span[-1]])}, first {missing[0]}"
-            )
-        near_rows = [
-            np.asarray(near[str(int(frames[k]))], dtype=np.float64).reshape(-1, 3)
-            for k in span
-        ]
-        # the same fixed-response rule as for B, over the span the near rows cover
-        near_rows, near_removed = remove_fixed(times[span], near_rows, height)
-    rows, sources = route([b_all[k] for k in span], near_rows, geometry, hybrid)
-    feet = feet_world([obs["player_boxes"][k] for k in span], width, height, geometry)
-    choice, is_link = track_ball(times[span], rows, geometry, feet, track_cfg)
-    ball_xy, conf = ball_series(times[span], rows, choice, is_link, geometry, track_cfg)
-    sel = span[in_clip]
-    f_upd, t_upd = frames[sel], times[sel]
-    rows = [r for r, c in zip(rows, in_clip, strict=True) if c]
-    sources = [s for s, c in zip(sources, in_clip, strict=True) if c]
-    choice, is_link = choice[in_clip], is_link[in_clip]
-    ball_xy, conf = ball_xy[in_clip], conf[in_clip]
-    boxes = [obs["player_boxes"][k] for k in sel]
-    crowd = players_center(boxes, width, height)
-
-    # --- per update targets, then onto every frame
-    diam = np.full(len(sel), np.nan)
-    have = np.all(np.isfinite(ball_xy), axis=1)
-    diam[have] = expected_diameter(geometry, ball_xy[have])
-    lens = np.interp(
-        np.nan_to_num(diam, nan=path_cfg.lens_diam_px[1]),
-        path_cfg.lens_diam_px,
-        path_cfg.lens_deg,
-    )
-    # widen while the ball position is bridged, wide while lost
-    since = np.zeros(len(sel))
-    last = -np.inf
-    for k in range(len(sel)):
-        if conf[k] >= 1.0:
-            last = t_upd[k]
-        since[k] = t_upd[k] - last
-    lens = np.where(
-        conf >= 1.0,
-        lens,
-        lens + path_cfg.lens_uncertain_deg_per_s * np.minimum(since, 3.0),
-    )
-    lens = np.where(have, lens, path_cfg.lens_lost_deg)
-    all_frames = np.arange(g_start, g_end)
-    fps = (
-        (f_upd[-1] - f_upd[0]) / max(t_upd[-1] - t_upd[0], 1e-9)
-        if len(f_upd) > 1
-        else 20.0
-    )
-    bf = to_frames(f_upd, ball_xy, all_frames)
-    cf = np.nan_to_num(to_frames(f_upd, conf, all_frames), nan=0.0)
-    lf = to_frames(f_upd, lens, all_frames)
-    lf = np.where(np.isfinite(lf), lf, path_cfg.lens_lost_deg)
-    pf = to_frames(f_upd, crowd, all_frames)
-    n = len(all_frames)
-
-    def angles(xy):
-        yaw = np.full(len(xy), np.nan)
-        pitch = np.full(len(xy), np.nan)
-        ok = np.all(np.isfinite(xy), axis=1)
-        for i in np.flatnonzero(ok):
-            yaw[i], pitch[i] = pixel_to_yaw_pitch(
-                float(xy[i, 0]), float(xy[i, 1]), width, height, SRC_HFOV
-            )
-        return yaw, pitch
-
-    ball_yaw, ball_pitch = angles(bf)
-    crowd_yaw, crowd_pitch = angles(pf)
-    # fill any crowd gaps by holding the nearest value
-    for arr in (crowd_yaw, crowd_pitch):
-        ok = np.isfinite(arr)
-        if ok.any():
-            arr[~ok] = np.interp(np.flatnonzero(~ok), np.flatnonzero(ok), arr[ok])
-        else:
-            arr[:] = 0.0
-    ball_ok = np.isfinite(ball_yaw)
-    w_ball = np.where(ball_ok, cf, 0.0)
-    w_lost = np.where(ball_ok, 0.0, path_cfg.lost_weight)
-
-    # --- lens: never narrower than asked (strongly), and as narrow as asked (weakly)
-    per_s = 1.0 / fps
-    solve_log = []  # solves that needed another algorithm or relaxed caps
-    lens_path = l1_path_chunked(
-        [
-            (lf, path_cfg.lens_dead_zone_deg, 1.0, 0),
-            (lf, path_cfg.lens_dead_zone_deg, 10.0, +1),
-        ],
-        np.full(n, path_cfg.lens_min_deg),
-        np.full(n, path_cfg.lens_max_deg),
-        path_cfg.lens_smooth,
-        path_cfg.lens_rate_deg_s * per_s,
-        path_cfg.lens_accel_deg_s2 * per_s * per_s,
-        path_cfg.chunk_frames,
-        path_cfg.chunk_overlap,
-        log=solve_log,
-        label="lens",
-        relax_caps=path_cfg.relax_caps_on_failure,
-    )
-    half_h = lens_path / 2
-    half_v = half_h * 9 / 16
-    pan = l1_path_chunked(
-        [
-            (ball_yaw, path_cfg.pan_dead_zone * half_h, w_ball, 0),
-            (ball_yaw, path_cfg.pan_edge * half_h, path_cfg.edge_weight * w_ball, 0),
-            (crowd_yaw, path_cfg.pan_dead_zone * half_h, w_lost, 0),
-            # keep the view's sides inside the panorama (soft, like the blank range)
-            (
-                SRC_HFOV / 2 - half_h - path_cfg.side_margin_deg,
-                0.0,
-                path_cfg.blank_weight,
-                -1,
-            ),
-            (
-                -SRC_HFOV / 2 + half_h + path_cfg.side_margin_deg,
-                0.0,
-                path_cfg.blank_weight,
-                +1,
-            ),
-        ],
-        np.full(n, -SRC_HFOV / 2),
-        np.full(n, SRC_HFOV / 2),
-        path_cfg.smooth,
-        path_cfg.pan_speed_deg_s * per_s,
-        path_cfg.pan_accel_deg_s2 * per_s * per_s,
-        path_cfg.chunk_frames,
-        path_cfg.chunk_overlap,
-        log=solve_log,
-        label="pan",
-        relax_caps=path_cfg.relax_caps_on_failure,
-    )
-    pitch_lim = SRC_HFOV * height / width / 2
-    tilt_lo, tilt_hi = blank_bounds(
-        polygon,
-        width,
-        height,
-        pan,
-        lens_path,
-        -pitch_lim,
-        pitch_lim,
-        path_cfg.max_blank,
-    )
-    tilt = l1_path_chunked(
-        [
-            (ball_pitch, path_cfg.tilt_dead_zone * half_v, w_ball, 0),
-            (ball_pitch, path_cfg.tilt_edge * half_v, path_cfg.edge_weight * w_ball, 0),
-            (crowd_pitch, path_cfg.tilt_dead_zone * half_v, w_lost, 0),
-            # the blank-share range is soft: hard bounds that move faster than the
-            # tilt caps would make the fit infeasible
-            (tilt_lo, 0.0, path_cfg.blank_weight, +1),
-            (tilt_hi, 0.0, path_cfg.blank_weight, -1),
-        ],
-        np.full(n, -pitch_lim),
-        np.full(n, pitch_lim),
-        path_cfg.smooth,
-        path_cfg.tilt_speed_deg_s * per_s,
-        path_cfg.tilt_accel_deg_s2 * per_s * per_s,
-        path_cfg.chunk_frames,
-        path_cfg.chunk_overlap,
-        log=solve_log,
-        label="tilt",
-        relax_caps=path_cfg.relax_caps_on_failure,
-    )
-    commands = []
-    for i in range(n):
-        x, y = yaw_pitch_to_pixel(
-            float(pan[i]), float(tilt[i]), width, height, SRC_HFOV
-        )
-        commands.append([float(x), float(y), float(lens_path[i])])
-    diag = {
-        "hybrid": hybrid,
-        "field_size_m": {
-            "length": field_size.length_m,
-            "width": field_size.width_m,
-            "source": field_size.source,
-            "ball_diameter": field_size.ball_diameter_m,
-        },
-        "detected_frames": int(len(sel)),
-        "fixed_rows_removed_whole_half": removed,
-        "fixed_near_rows_removed_span": near_removed,
-        "rows_by_detector": {
-            "b": int(sum((s == 0).sum() for s in sources)),
-            "near": int(sum((s == 1).sum() for s in sources)),
-        },
-        "tracked_frames": int((choice >= 0).sum()),
-        "tracked_near_rows": int(
-            sum(sources[k][choice[k]] == 1 for k in range(len(sel)) if choice[k] >= 0)
-        ),
-        "bridged_frames": int(((conf > 0) & (conf < 1)).sum()),
-        "lost_frames": int((~have).sum()),
-        "restarts": int(((choice >= 0) & ~is_link).sum()),
-        "fps": fps,
-        "seconds": time.monotonic() - started,
-        "track_config": asdict(track_cfg),
-        "path_config": asdict(path_cfg),
-        "path_solve_fallbacks": solve_log,
-    }
-    track = {
-        "frames": f_upd.tolist(),
-        "ball_xy": [
-            None if not np.all(np.isfinite(p)) else [float(p[0]), float(p[1])]
-            for p in ball_xy
-        ],
-        "confidence": conf.tolist(),
-    }
-    return commands, diag, track
 
 
 def load_dense_half(half_dir, game_id):
@@ -928,24 +185,6 @@ def load_observations(path):
     }
 
 
-def config_from_overrides(overrides):
-    """``TrackConfig`` and ``PathConfig`` with the given field overrides
-    (``{"track": {...}, "path": {...}}``). An unknown section or field is an error, so a
-    misspelt setting cannot silently fall back to its default."""
-    unknown = set(overrides) - {"track", "path"}
-    if unknown:
-        raise ValueError(f"unknown config sections: {sorted(unknown)}")
-    out = []
-    for name, cls in (("track", TrackConfig), ("path", PathConfig)):
-        given = dict(overrides.get(name, {}))
-        bad = set(given) - {f.name for f in fields(cls)}
-        if bad:
-            raise ValueError(f"unknown {name} settings: {sorted(bad)}")
-        given = {k: tuple(v) if isinstance(v, list) else v for k, v in given.items()}
-        out.append(replace(cls(), **given))
-    return tuple(out)
-
-
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     src = p.add_mutually_exclusive_group(required=True)
@@ -966,7 +205,15 @@ def main():
     p.add_argument("--start", type=int, required=True)
     p.add_argument("--end", type=int, required=True)
     p.add_argument("--arm", choices=("hybrid", "b"), default="hybrid")
+    p.add_argument("--recover-camera-track", action="store_true")
+    p.add_argument("--reference-projection", action="store_true")
     p.add_argument("--output", type=Path, required=True)
+    p.add_argument(
+        "--camera-calibration",
+        type=Path,
+        help="camera-calibration report json (its pose_ideal for --game-id): the camera "
+        'model for path zoom_size_source "camera_model"',
+    )
     p.add_argument(
         "--config",
         type=Path,
@@ -983,10 +230,31 @@ def main():
         if args.dense_half
         else load_observations(args.observations)
     )
-    near = None
+    near = near_canvas = None
+    game_bytes = args.game_json.read_bytes() if args.game_json else None
     if args.arm == "hybrid":
-        near = json.loads(args.near.read_bytes())["rows"]
-    record = json.loads(args.game_json.read_bytes()) if args.game_json else None
+        if args.near is None:
+            p.error("--arm hybrid needs --near")
+        artifact = json.loads(args.near.read_bytes())
+        near = artifact["rows"]
+        near_canvas = NearCanvas.from_artifact(artifact, (obs["width"], obs["height"]))
+        if near_canvas is not None and (
+            (obs.get("game") and artifact["game"] != obs["game"])
+            or (
+                game_bytes is not None
+                and artifact["game_json_sha256"]
+                != hashlib.sha256(game_bytes).hexdigest()
+            )
+        ):
+            p.error("calibrated Near detections come from a different game record")
+    record = json.loads(game_bytes) if game_bytes is not None else None
+    camera_model = None
+    if args.camera_calibration:
+        from training.world_model.ray_track import RayGround  # noqa: PLC0415
+
+        camera_model = RayGround.from_calibration(
+            args.camera_calibration, obs.get("game", ""), obs["width"], obs["height"]
+        ).model
     commands, diag, track = plan_clip(
         obs,
         near,
@@ -996,8 +264,14 @@ def main():
         track_cfg=track_cfg,
         path_cfg=path_cfg,
         field_size=game_field_size(obs.get("game", ""), record),
+        camera_model=camera_model,
+        near_canvas=near_canvas,
+        recover_camera_track=args.recover_camera_track,
+        reference_projection=args.reference_projection,
     )
     diag["config"] = {"track": asdict(track_cfg), "path": asdict(path_cfg)}
+    if near_canvas is not None:
+        diag["near_canvas"] = artifact["canvas"]
     args.output.mkdir(parents=True, exist_ok=True)
     save_camera_path(
         args.output / "camera_path.json",
