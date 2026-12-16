@@ -443,12 +443,22 @@ async def test_automatic_stitch_is_whole_source_or_abstains(
     assert window["map"]["rows"] == [188, 424]
 
 
-@pytest.mark.parametrize("enabled", [True, False])
-def test_only_enabled_stitch_preflight_invalidates_crossing_only_cache(enabled):
-    config = {"enabled": enabled}
+@pytest.mark.parametrize(
+    ("config", "enabled"),
+    [
+        ({"enabled": True}, True),
+        ({"enabled": False}, False),
+        ({"enabled": "True"}, True),
+        ({"enabled": "False"}, False),
+        ({"enabled": "off"}, False),
+        ({"enabled": "invalid"}, False),
+        ({}, False),
+    ],
+)
+def test_only_enabled_stitch_preflight_invalidates_crossing_only_cache(config, enabled):
     spec = StepSpec("stitch_preflight", "stitch_preflight", config)
-    before = json.dumps(
-        {"type": spec.type, "config": config}, sort_keys=True, separators=(",", ":")
-    )
-    old_fingerprint = "sha256:" + sha256(before.encode()).hexdigest()
-    assert (fingerprint(spec) != old_fingerprint) is enabled
+    expected = {"type": spec.type, "config": config}
+    if enabled:
+        expected["revision"] = "whole_source"
+    serialized = json.dumps(expected, sort_keys=True, separators=(",", ":"))
+    assert fingerprint(spec) == "sha256:" + sha256(serialized.encode()).hexdigest()

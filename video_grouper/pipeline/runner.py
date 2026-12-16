@@ -31,6 +31,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from pydantic import TypeAdapter, ValidationError
+
 from video_grouper.integrations.recordings import StepReport
 from video_grouper.pipeline import create_step, get_step_meta
 from video_grouper.pipeline.base import StepContext, StepSpec
@@ -101,9 +103,17 @@ def _nonempty_file(path: str | None) -> bool:
 def fingerprint(spec: StepSpec) -> str:
     """Stable fingerprint of a step's type + config (drives resume invalidation)."""
     inputs = {"type": spec.type, "config": spec.config}
-    if spec.type == "stitch_preflight" and spec.config.get("enabled"):
-        # Crossing-only automatic profiles cannot resume as whole-source maps.
-        inputs["revision"] = "whole_source"
+    if spec.type == "stitch_preflight":
+        try:
+            enabled = TypeAdapter(bool).validate_python(
+                spec.config.get("enabled", False)
+            )
+        except ValidationError:
+            # Step construction reports invalid config through the normal runner path.
+            enabled = False
+        if enabled:
+            # Crossing-only automatic profiles cannot resume as whole-source maps.
+            inputs["revision"] = "whole_source"
     payload = json.dumps(
         inputs,
         sort_keys=True,
