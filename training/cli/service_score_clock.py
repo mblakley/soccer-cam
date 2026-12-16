@@ -383,9 +383,7 @@ def bind_service_clock(
     h1, h2 = _reviewed_halves(game)
     sample, sample_sha = _read_json(sample_path, sample_sha256)
     human, marks_sha = _read_json(human_path, human_sha256)
-    trimmed = _packet_clock(
-        input_path, original=render_motion is not None, expected_sha256=input_sha256
-    )
+    trimmed = _packet_clock(input_path, expected_sha256=input_sha256)
     output = _packet_clock(output_path, expected_sha256=output_sha256)
     originals, sources = _source_frames(game, segments_dir, trimmed.size)
     decoded_pts = motion_sha = None
