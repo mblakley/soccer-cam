@@ -243,3 +243,45 @@ def test_config_overrides_set_fields_and_refuse_unknown_names():
         except ValueError:
             continue
         raise AssertionError(f"accepted {bad}")
+
+
+def test_angular_link_tracks_when_the_ground_projection_is_undefined():
+    class NoGroundProjection:
+        def image_to_world(self, points):
+            return np.full((len(points), 2), np.nan)
+
+    times = np.arange(10) * 0.2
+    rows = [np.array([[3000.0 + frame * 40.0, 150.0, 0.7]]) for frame in range(10)]
+    flat, _ = track_ball(times, rows, NoGroundProjection())
+    angular, linked = track_ball(
+        times,
+        rows,
+        NoGroundProjection(),
+        cfg=TrackConfig(angular_link=True, great_circle=True),
+        image_size=(7680, 2160),
+    )
+
+    assert (flat == -1).all()
+    assert (angular == 0).all()
+    assert linked[1:].all()
+
+
+@pytest.mark.parametrize("player_count, expected_choice", [(11, 1), (12, 0)])
+def test_play_zone_requires_infield_player_coverage(player_count, expected_choice):
+    times = np.arange(8) * 0.2
+    rows = [np.array([[2700.0, 300.0, 0.35], [6500.0, 900.0, 0.85]]) for _ in times]
+    players = np.column_stack(
+        ((-26.0 + np.arange(player_count) * 0.4), np.full(player_count, 5.0))
+    )
+    choice, _ = track_ball(
+        times,
+        rows,
+        FlatField(),
+        cfg=TrackConfig(
+            angular_link=True, great_circle=True, play_zone_cost=2.5, play_zone_kth=4
+        ),
+        image_size=(7680, 2160),
+        player_angles=[players] * len(times),
+    )
+
+    assert (choice == expected_choice).all()

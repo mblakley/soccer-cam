@@ -8,6 +8,29 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## Candidate chooser, play-zone and optics experiments — integration review, 2026-12-15
+
+`training.cli.candidate_chooser` preserves the Reolink leave-one-game-out candidate-ranking
+experiment. On eight games and candidate-present frames, the learned chooser increased mean
+top-1 selection from 80.65% to 90.34%. That measures ranking when a detector already observed
+the ball. To reproduce the research, run
+`uv run --with scikit-learn python -m training.cli.candidate_chooser --help`. Its sequence
+scorer can supply explicit row overrides to the training clip framer.
+
+The three-clip play-zone follow-up compared the learned score override with the same angular,
+fourth-nearest-player, and restart-cost settings on detector scores. The learned arm scored
+232/246 visible marks in frame (94.31%), and the detector-score arm scored 241/246 (97.97%).
+The shared Homegrown framer retains the detector-score path. The learned chooser remains an
+opt-in experiment. The earlier play-zone trial with a six-player threshold regressed from 26/28
+to 24/28 on the older untiled Fairport sample. The shared tracker requires at least 12 in-field
+players for the penalty.
+
+EXP-OPTICS-01 reached 237/246 visible marks in frame (96.34%) with a 30 m target view width on
+those clips. The current Homegrown reference profile uses its separately tested 45 m view width.
+The short-clip and candidate-present results are separate from the full-game release evaluation.
+
+---
+
 ## EXP-RAY-05: the runners' cue, per far-band candidate (declared 2026-12-11, before any run)
 
 EXP-RAY-03's one meeting point of every mover's line is not a lead (57 of 59 judged points
