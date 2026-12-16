@@ -31,7 +31,6 @@ def mock_ffmpeg():  # noqa: PT004
 def render_case(tmp_path, monkeypatch):
     # Keep the encoded test clip small. The production size check remains active
     # and exercises the same rejoin and projection code on every source frame.
-    monkeypatch.setattr(render_stitch, "NATIVE_SIZE", (W, H))
     source = tmp_path / "native.mp4"
     rng = np.random.default_rng(63)
     scene = rng.integers(16, 235, (H, W, 3), dtype=np.uint8)

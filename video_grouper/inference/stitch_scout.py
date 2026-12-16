@@ -1,11 +1,9 @@
-"""Select native seam crossings and moving/quiet controls (5f54a02e)."""
+"""Select seam crossings and moving/quiet controls at the working scale (5f54a02e)."""
 
 from dataclasses import dataclass
 
 import cv2
 import numpy as np
-
-from video_grouper.pipeline.steps.render_stitch import NATIVE_SIZE
 
 SEARCH_FRAMES = 72
 SAMPLE_OFFSETS = (-6, -4, -2, 0, 2, 4, 6)
@@ -38,12 +36,12 @@ def isolated(box, others):
     return np.count_nonzero(overlap) == 1
 
 
-def follow(start, initial, rows, direction, lower, upper):
+def follow(start, initial, rows, direction, lower, upper, stride):
     selected = []
     last_frame = start
     last = initial
     velocity = np.zeros(2)
-    for distance in range(4, SEARCH_FRAMES + 1, 4):
+    for distance in range(stride, SEARCH_FRAMES + 1, stride):
         frame = start + direction * distance
         if not lower <= frame < upper or abs(frame - last_frame) > 12:
             break
@@ -51,6 +49,7 @@ def follow(start, initial, rows, direction, lower, upper):
         if not len(boxes):
             continue
         last_size = last[2:] - last[:2]
+        # Speeds and their limits are in pixels for each four frames.
         step = (frame - last_frame) / 4
         locations = (boxes[:, :2] + boxes[:, 2:]) / 2
         size = (boxes[:, 2:] - boxes[:, :2]) / last_size
@@ -78,7 +77,7 @@ def follow(start, initial, rows, direction, lower, upper):
     return selected
 
 
-def find_crossings(rows, polygon, start, end, *, seam_x):
+def find_crossings(rows, polygon, start, end, *, seam_x, stride=4):
     """Rank unambiguous detector tracks that actually move between both shoulders."""
     candidates = []
     lower, upper = start, end
@@ -97,8 +96,8 @@ def find_crossings(rows, polygon, start, end, *, seam_x):
                 and isolated(box, boxes)
             ):
                 continue
-            before = follow(frame, box, rows, -1, lower, upper)
-            after = follow(frame, box, rows, 1, lower, upper)
+            before = follow(frame, box, rows, -1, lower, upper, stride)
+            after = follow(frame, box, rows, 1, lower, upper, stride)
             if (
                 not before
                 or not after
@@ -130,8 +129,9 @@ def find_crossings(rows, polygon, start, end, *, seam_x):
     return sorted(candidates, key=lambda crossing: (-crossing.quality, crossing.frame))
 
 
-def background_control(frame, seam, box, rows, lower, upper):
-    for offset in range(12, SEARCH_FRAMES + 1, 4):
+def background_control(frame, seam, box, rows, lower, upper, stride):
+    first = stride * -(-12 // stride)
+    for offset in range(first, SEARCH_FRAMES + 1, stride):
         for g in (frame - offset, frame + offset):
             if not lower <= g < upper:
                 continue
@@ -153,15 +153,15 @@ def outside_blend(box, seam_x):
     )
 
 
-def control_track(frame, person, rows, lower, upper, seam_x):
-    before = follow(frame, person, rows, -1, lower, upper)
-    after = follow(frame, person, rows, 1, lower, upper)
+def control_track(frame, person, rows, lower, upper, seam_x, stride):
+    before = follow(frame, person, rows, -1, lower, upper, stride)
+    after = follow(frame, person, rows, 1, lower, upper, stride)
     if (
         not before
-        or before[0][0] != frame - 4
+        or before[0][0] != frame - stride
         or not outside_blend(before[0][1], seam_x)
         or not after
-        or after[0][0] != frame + 4
+        or after[0][0] != frame + stride
         or not outside_blend(after[0][1], seam_x)
         or np.linalg.norm(center(before[0][1]) - center(after[0][1])) < 4
     ):
@@ -169,7 +169,7 @@ def control_track(frame, person, rows, lower, upper, seam_x):
     return (before[0], (frame, person), after[0])
 
 
-def off_seam_control(crossing, rows, lower, upper, seam_x):
+def off_seam_control(crossing, rows, lower, upper, seam_x, stride):
     selected = sorted(
         crossing.observations, key=lambda item: (abs(item[0] - crossing.frame), item[0])
     )
@@ -197,17 +197,17 @@ def off_seam_control(crossing, rows, lower, upper, seam_x):
                 )
                 matches.append((score, g, person))
     for _, g, person in sorted(matches, key=lambda item: item[:2]):
-        track = control_track(g, person, rows, lower, upper, seam_x)
+        track = control_track(g, person, rows, lower, upper, seam_x, stride)
         if track is None:
             continue
         control_x = float(center(person)[0])
-        quiet = background_control(g, control_x, person, rows, lower, upper)
+        quiet = background_control(g, control_x, person, rows, lower, upper, stride)
         if quiet is not None:
             return track, quiet, control_x
     return None
 
 
-def select_crossings(candidates, rows, start, end, max_windows, *, seam_x):
+def select_crossings(candidates, rows, start, end, max_windows, *, seam_x, stride=4):
     """Spread measurements through the recording and cap source seeks."""
     chosen = []
     tested = set()
@@ -228,9 +228,9 @@ def select_crossings(candidates, rows, start, end, max_windows, *, seam_x):
                 continue
             lower, upper = start, end
             background = background_control(
-                review.frame, seam_x, review.box, rows, lower, upper
+                review.frame, seam_x, review.box, rows, lower, upper, stride
             )
-            off_seam = off_seam_control(review, rows, lower, upper, seam_x)
+            off_seam = off_seam_control(review, rows, lower, upper, seam_x, stride)
             if background is None or off_seam is None:
                 continue
             chosen.append((review, background, off_seam))
@@ -238,7 +238,7 @@ def select_crossings(candidates, rows, start, end, max_windows, *, seam_x):
     return sorted(chosen, key=lambda item: item[0].frame)
 
 
-def samples_for(crossings, seam_x):
+def samples_for(crossings, seam_x, size):
     samples = []
     # Reserve every third crossing as in the original native preflight. This
     # spreads validation across the recording before looking at any matches.
@@ -258,9 +258,9 @@ def samples_for(crossings, seam_x):
         ]
         for i, (kind, g, seam, box) in enumerate(frames):
             x0 = max(0, int(seam) - 114)
-            x1 = min(NATIVE_SIZE[0], int(seam) + 115)
+            x1 = min(size[0], int(seam) + 115)
             y0 = max(0, int(box[1]) - 24)
-            y1 = min(NATIVE_SIZE[1], int(box[3]) + 24)
+            y1 = min(size[1], int(box[3]) + 24)
             samples.append(
                 {
                     "id": f"{window_id}-{kind}-{g}-{i}",

@@ -13,7 +13,7 @@ from itertools import pairwise
 import numpy as np
 
 from video_grouper.inference.stitch_match import propose, windows_matching
-from video_grouper.pipeline.steps.render_stitch import NATIVE_SIZE, StitchMap, _Rejoin
+from video_grouper.pipeline.steps.render_stitch import StitchMap, _Rejoin
 
 # The fitted displacement must be this many times more common in held-out seam
 # crossings than in the same players' windows away from the seam.
@@ -109,7 +109,7 @@ def _merge_row_groups(train):
         yield group
 
 
-def fit_matches(train, held_out, *, seam_x=3840.0):
+def fit_matches(train, held_out, *, seam_x=3840.0, size=(7680, 2160)):
     """Fit one map to every supported native row and check it on held-out crossings.
 
     Rows carry ``window``, ``y``, ``dx`` and ``dy``. The two partitions must
@@ -199,7 +199,7 @@ def fit_matches(train, held_out, *, seam_x=3840.0):
     try:
         # Run the same bounds and fold checks used by the renderer
         # before publishing a profile that would fail during rendering.
-        _Rejoin(StitchMap.model_validate(row_map), *NATIVE_SIZE)
+        _Rejoin(StitchMap.model_validate(row_map), *size)
     except ValueError:
         result["status"] = "invalid_sampling_geometry"
     else:
@@ -264,7 +264,7 @@ def _measure(samples, frames, seam_x, background):
     ]
 
 
-def _bind_samples(samples, frames, start, end):
+def _bind_samples(samples, frames, start, end, size):
     kinds = {"seam": [], "off_seam": [], "background": []}
     seen = set()
     digest = hashlib.sha256()
@@ -286,8 +286,8 @@ def _bind_samples(samples, frames, start, end):
         if (
             x < 0
             or y < 0
-            or x + sample["width"] > NATIVE_SIZE[0]
-            or y + sample["height"] > NATIVE_SIZE[1]
+            or x + sample["width"] > size[0]
+            or y + sample["height"] > size[1]
         ):
             raise ValueError("Stitch crop is outside its native panorama")
         kind = sample.get("kind", "seam")
@@ -334,13 +334,13 @@ def _control_rates(row_map, check, controls, frames, seam_x, background):
     return rates
 
 
-def assess_recording(samples, frames, *, start, end, seam_x):
+def assess_recording(samples, frames, *, start, end, seam_x, size):
     """Fit one map from all crossings in a recording.
 
     Returns the accepted map or ``None``, the reason it was refused or
     ``None``, and the evidence for either.
     """
-    kinds, sample_digest = _bind_samples(samples, frames, start, end)
+    kinds, sample_digest = _bind_samples(samples, frames, start, end, size)
     train, check, spans = _partition(kinds["seam"])
     controls = [
         row
@@ -363,7 +363,7 @@ def assess_recording(samples, frames, *, start, end, seam_x):
     background = [(row, frames[row["id"]]) for row in quiet]
     fit_rows = _measure(train, frames, seam_x, background) if train else []
     check_rows = _measure(check, frames, seam_x, background) if check else []
-    fit = fit_matches(fit_rows, check_rows, seam_x=seam_x)
+    fit = fit_matches(fit_rows, check_rows, seam_x=seam_x, size=size)
     report.update(fit_matches=len(fit_rows), check_matches=len(check_rows), fit=fit)
     if fit["status"] != "supported":
         return None, _FIT_REASONS[fit["status"]], report
