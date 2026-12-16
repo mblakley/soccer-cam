@@ -4,6 +4,7 @@ import json
 import shutil
 from fractions import Fraction
 from hashlib import sha256
+from types import SimpleNamespace
 
 import av
 import numpy as np
@@ -65,7 +66,8 @@ def _remux_trim(files, path, first=4, after=212):
                     output.mux(packet)
 
 
-def test_finished_service_clock_keeps_all_200_marks_across_two_originals(tmp_path):
+@pytest.fixture
+def completed_service(tmp_path):
     segments = tmp_path / "originals"
     segments.mkdir()
     paths = [segments / f"segment-{i}.mp4" for i in range(2)]
@@ -156,7 +158,7 @@ def test_finished_service_clock_keeps_all_200_marks_across_two_originals(tmp_pat
     marks[-1] = {**marks[-1], "action": "not_visible", "x": None, "y": None}
     sample_sha, labels_sha = _save(sample, sample_doc), _save(labels, marks)
 
-    def bind(sha):
+    def bind(sha=sample_sha, **media):
         return bind_service_clock(
             tmp_path,
             metadata,
@@ -166,34 +168,121 @@ def test_finished_service_clock_keeps_all_200_marks_across_two_originals(tmp_pat
             game_sha256=game_sha,
             sample_sha256=sha,
             human_sha256=labels_sha,
+            **media,
         )
 
-    report = bind(sample_sha)
+    return SimpleNamespace(
+        paths=paths,
+        trimmed=trimmed,
+        rendered=rendered,
+        sample=sample,
+        sample_doc=sample_doc,
+        sample_rows=sample_rows,
+        sample_sha=sample_sha,
+        marked=marked,
+        bind=bind,
+    )
+
+
+def test_finished_service_clock_keeps_all_200_marks_across_two_originals(
+    completed_service,
+):
+    case = completed_service
+    report = case.bind()
     assert [frame["g"] for frame in report["frames"]] == list(range(4, 212))
-    assert report["frames"][104]["source_segment"] == paths[1].stem
+    assert report["frames"][104]["source_segment"] == case.paths[1].stem
     assert report["frames"][104]["source_frame"] == 0
     assert report["time_base"] == report["output_time_base"]
     assert report["output_origin_offset"] == [0, 1]
     assert report["halves"] == {"h1": [4, 106], "h2": [110, 212]}
-    assert [label["g"] for label in report["labels"]] == marked
+    assert [label["g"] for label in report["labels"]] == case.marked
     assert report["labels"][0] == {"g": 5, "state": "out_of_play"}
     assert report["labels"][-1] == {"g": 210, "state": "not_visible"}
 
     for first, after in ((5, 212), (4, 211)):
-        assert all(first <= g < after for g in marked)
-        _remux_trim(paths, trimmed, first, after)
-        shutil.copyfile(trimmed, rendered)
+        assert all(first <= g < after for g in case.marked)
+        _remux_trim(case.paths, case.trimmed, first, after)
+        shutil.copyfile(case.trimmed, case.rendered)
         with pytest.raises(ValueError, match="canonical reviewed active-play ranges"):
-            bind(sample_sha)
+            case.bind()
 
-    _remux_trim(paths, trimmed)
-    shutil.copyfile(trimmed, rendered)
-    sample_rows[24]["f"] += 1
-    wrong_sha = _save(sample, sample_doc)
+    _remux_trim(case.paths, case.trimmed)
+    shutil.copyfile(case.trimmed, case.rendered)
+    case.sample_rows[24]["f"] += 1
+    wrong_sha = _save(case.sample, case.sample_doc)
     with pytest.raises(ValueError, match="digest mismatch"):
-        bind(sample_sha)
+        case.bind()
     with pytest.raises(ValueError, match="unmapped independent label"):
-        bind(wrong_sha)
+        case.bind(wrong_sha)
+
+
+def test_portable_media_keeps_original_service_manifest_and_state(
+    completed_service, tmp_path
+):
+    case = completed_service
+    # Distinguish the rendered container digest from the input while retaining PTS.
+    with case.rendered.open("ab") as file:
+        file.write(b"\x00\x00\x00\x08free")
+    expected = case.bind()
+    manifest_path = tmp_path / "pipeline_state.json"
+    state_path = tmp_path / "state.json"
+    manifest, state = manifest_path.read_bytes(), state_path.read_bytes()
+
+    offline = tmp_path / "offline"
+    offline.mkdir()
+    input_copy = case.trimmed.rename(offline / "local-input.mp4")
+    output_copy = case.rendered.rename(offline / "local-output.mp4")
+    assert not case.trimmed.exists() and not case.rendered.exists()
+    pins = {
+        "input_video": input_copy,
+        "output_video": output_copy,
+        "input_sha256": expected["input_sha256"],
+        "output_sha256": expected["output_sha256"],
+    }
+    assert case.bind(**pins) == expected
+    assert manifest_path.read_bytes() == manifest
+    assert state_path.read_bytes() == state
+
+    for missing in pins:
+        with pytest.raises(ValueError, match="together"):
+            case.bind(**{key: value for key, value in pins.items() if key != missing})
+    with pytest.raises(ValueError, match="64 hexadecimal digits"):
+        case.bind(**(pins | {"input_sha256": "bogus"}))
+
+    for path in (input_copy, output_copy):
+        original = path.read_bytes()
+        with path.open("ab") as file:
+            file.write(b"\x00\x00\x00\x08free")
+        with pytest.raises(
+            ValueError, match="Media SHA-256 differs from the render receipt"
+        ):
+            case.bind(**pins)
+        path.write_bytes(original)
+
+    alias = offline / "same-input-file.mp4"
+    alias.hardlink_to(input_copy)
+    with pytest.raises(ValueError, match="distinct media files"):
+        case.bind(**(pins | {"output_video": alias}))
+
+    invalid = json.loads(manifest)
+    invalid["artifacts"]["input_path"] = str(tmp_path / "rewritten.mp4")
+    _save(manifest_path, invalid)
+    with pytest.raises(ValueError, match="rewritten video input"):
+        case.bind(**pins)
+
+    invalid = json.loads(manifest)
+    parent_alias = str(tmp_path / "unused" / ".." / case.trimmed.name)
+    invalid["output_path"] = parent_alias
+    invalid["artifacts"]["output_path"] = parent_alias
+    _save(manifest_path, invalid)
+    with pytest.raises(ValueError, match="requires normalized paths"):
+        case.bind(**pins)
+
+    invalid = json.loads(manifest)
+    invalid["artifacts"]["output_path"] = str(tmp_path / "wrong-output.mp4")
+    _save(manifest_path, invalid)
+    with pytest.raises(ValueError, match="output identity is invalid"):
+        case.bind(**pins)
 
 
 def _clock(pts, contents):
