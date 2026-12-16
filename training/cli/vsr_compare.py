@@ -284,12 +284,19 @@ def cmd_encode(a) -> None:
 
 
 class Vfx:
-    """One nvidia-vfx VideoSuperRes instance at scale 1 for frames of ``width`` x ``height``,
-    optionally run in ``tile`` x ``tile`` pieces (with ``pad`` px of overlap) when the frame is
-    larger than the filter accepts. ``__call__`` takes and returns uint8 BGR."""
+    """One nvidia-vfx VideoSuperRes instance for frames of ``width`` x ``height``: at scale 1
+    (clean-up modes), optionally in ``tile`` x ``tile`` pieces (with ``pad`` px of overlap) when the
+    frame is larger than the filter accepts, or upscaling to ``out_size`` (the VSR modes, whole
+    frame). ``__call__`` takes and returns uint8 BGR."""
 
     def __init__(
-        self, mode: str, width: int, height: int, tile: int = 0, pad: int = 32
+        self,
+        mode: str,
+        width: int,
+        height: int,
+        tile: int = 0,
+        pad: int = 32,
+        out_size: tuple[int, int] | None = None,
     ):
         import nvvfx  # noqa: PLC0415
         import torch  # noqa: PLC0415
@@ -298,12 +305,15 @@ class Vfx:
         self.mode = mode
         self.width, self.height = width, height
         self.tile, self.pad = tile, pad
+        self.out_size = out_size
+        if out_size and tile:
+            raise ValueError("tiling is for scale-1 modes only")
         self.quality = getattr(nvvfx.effects.QualityLevel, mode)
         self.effects = {}
         for tw, th in self._tile_sizes():
             sr = nvvfx.VideoSuperRes(quality=self.quality, device=0)
             sr.__enter__()
-            sr.output_width, sr.output_height = tw, th
+            sr.output_width, sr.output_height = out_size or (tw, th)
             sr.load()
             self.effects[(tw, th)] = sr
         self.stream_ptr = torch.cuda.current_stream().cuda_stream
@@ -311,6 +321,8 @@ class Vfx:
         self.frames = 0
 
     def _rects(self):
+        if self.out_size:
+            return []
         if not self.tile:
             return [(0, 0, self.width, self.height, 0, 0, self.width, self.height)]
         rects = []
@@ -329,15 +341,21 @@ class Vfx:
         return rects
 
     def _tile_sizes(self):
+        if self.out_size:
+            return [(self.width, self.height)]
         return sorted({(r[2] - r[0], r[3] - r[1]) for r in self._rects()})
 
     def __call__(self, bgr: np.ndarray) -> np.ndarray:
         torch = self.torch
         rgb = torch.from_numpy(np.ascontiguousarray(bgr[:, :, ::-1])).cuda()
         rgb = rgb.permute(2, 0, 1).float().div_(255.0)
-        out = torch.empty_like(rgb)
         torch.cuda.synchronize()
         t = time.monotonic()
+        if self.out_size:
+            sr = next(iter(self.effects.values()))
+            out = torch.from_dlpack(sr.run(rgb, stream_ptr=self.stream_ptr).image)
+        else:
+            out = torch.empty_like(rgb)
         for px0, py0, px1, py1, x0, y0, x1, y1 in self._rects():
             piece = rgb[:, py0:py1, px0:px1].contiguous()
             sr = self.effects[(px1 - px0, py1 - py0)]
@@ -361,7 +379,8 @@ class Vfx:
         return {
             "mode": self.mode,
             "tile": self.tile,
-            "tiles_per_frame": len(self._rects()),
+            "tiles_per_frame": len(self._rects()) or 1,
+            "out_size": self.out_size,
             "frames": self.frames,
             "model_seconds": round(self.model_s, 3),
             "model_fps": round(self.frames / self.model_s, 2) if self.model_s else None,
@@ -392,8 +411,10 @@ def cmd_vfx(a) -> None:
     started = time.monotonic()
     for bgr in frames:
         if vfx is None:
-            vfx = Vfx(a.mode, bgr.shape[1], bgr.shape[0], tile=a.tile)
-            wr = Writer(a.output, bgr.shape[1], bgr.shape[0], rate)
+            size = tuple(int(v) for v in a.size.split("x")) if a.size else None
+            vfx = Vfx(a.mode, bgr.shape[1], bgr.shape[0], tile=a.tile, out_size=size)
+            ow, oh = size or (bgr.shape[1], bgr.shape[0])
+            wr = Writer(a.output, ow, oh, rate)
         wr.write(vfx(bgr))
     assert wr is not None and vfx is not None
     wr.close()
@@ -715,6 +736,50 @@ def cmd_crops(a) -> None:
     print(json.dumps(metrics), flush=True)
 
 
+def cmd_align(a) -> None:
+    """For each frame of ``--test``, the index of the best-matching ``--ref`` frame (both shrunk
+    to 160 px wide grey) within +-``window`` frames: shows dropped or reordered frames."""
+    import cv2  # noqa: PLC0415
+
+    def small(path):
+        _, frames = read_video(path)
+        out = []
+        for bgr in frames:
+            g = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY).astype(np.float32)
+            out.append(
+                cv2.resize(
+                    g,
+                    (160, round(160 * g.shape[0] / g.shape[1])),
+                    interpolation=cv2.INTER_AREA,
+                )
+            )
+        return out
+
+    ref, test = small(a.ref), small(a.test)
+    best = []
+    for i, t in enumerate(test):
+        lo, hi = max(0, i - a.window), min(len(ref), i + a.window + 1)
+        errs = [float(np.mean((ref[j] - t) ** 2)) for j in range(lo, hi)]
+        best.append(lo + int(np.argmin(errs)))
+    offsets = [b - i for i, b in enumerate(best)]
+    out = {
+        "ref": str(a.ref),
+        "test": str(a.test),
+        "ref_frames": len(ref),
+        "test_frames": len(test),
+        "aligned_same_index": sum(o == 0 for o in offsets),
+        "offset_counts": {str(k): offsets.count(k) for k in sorted(set(offsets))},
+        "first_20_best_ref_index": best[:20],
+        "last_5_best_ref_index": best[-5:],
+        "non_monotonic_steps": sum(
+            b <= p for p, b in zip(best, best[1:], strict=False)
+        ),
+    }
+    print(json.dumps(out), flush=True)
+    if a.output:
+        a.output.write_text(json.dumps(out, indent=1), "utf-8")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -739,6 +804,9 @@ def main() -> None:
     v.add_argument("--input", type=Path, required=True)
     v.add_argument("--mode", required=True, help="e.g. DENOISE_HIGH, DEBLUR_HIGH")
     v.add_argument("--tile", type=int, default=0)
+    v.add_argument(
+        "--size", help="WxH: upscale (VSR modes LOW..ULTRA) instead of scale 1"
+    )
     v.add_argument("--output", type=Path, required=True)
 
     bc = sub.add_parser("b-clean")
@@ -777,6 +845,12 @@ def main() -> None:
     c.add_argument("--name", required=True)
     c.add_argument("--out-dir", type=Path, required=True)
 
+    al = sub.add_parser("align")
+    al.add_argument("--ref", type=Path, required=True)
+    al.add_argument("--test", type=Path, required=True)
+    al.add_argument("--window", type=int, default=4)
+    al.add_argument("--output", type=Path)
+
     a = p.parse_args()
     {
         "extract": cmd_extract,
@@ -786,6 +860,7 @@ def main() -> None:
         "b-detect": cmd_b_detect,
         "stack": cmd_stack,
         "crops": cmd_crops,
+        "align": cmd_align,
     }[a.cmd](a)
 
 
