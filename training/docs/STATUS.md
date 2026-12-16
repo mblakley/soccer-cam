@@ -1,5 +1,12 @@
 # Current Status
 
+## 2026-12-16 — Local replay between reviewed ball clicks
+
+The [ball-track replay CLI](BALL_TRACK_REPLAY.md) reruns a short interval of
+cached Homegrown detections between exact human clicks. It preserves the source
+frame clock, keeps unsupported samples unresolved, and scores separately
+supplied held-out clicks. Match-state review stays separate from localization.
+
 ## 2026-12-16 — Optional box-query detection checkpoints
 
 - Source installations with a local Homegrown box-query model can retain raw
