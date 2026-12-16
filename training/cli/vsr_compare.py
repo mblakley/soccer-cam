@@ -11,9 +11,13 @@ Subcommands (each prints one JSON line per result and writes a ``.json`` receipt
 ``vfx``       run an nvidia-vfx ``VideoSuperRes`` clean-up mode (DENOISE_* / DEBLUR_*) at scale 1 over an
               intermediate and write a near-lossless intermediate (needs the filter's own environment).
 ``b-clean``   for experiment B: decode wanted panorama frames from the raw segments, run the clean-up
-              modes over them in order (with warm-up frames), and write one lossless-ish 4:4:4 video
-              per variant (raw included) plus a frame index.
-``b-detect``  run detector B over each variant video and score it against human-set ball rows.
+              modes over them (one effect per mode; the filter is stateless) and write one lossless
+              PNG per frame and variant (raw included) plus a frame index.
+``b-detect``  run detector B over each variant's PNGs and score it against human-set ball rows.
+
+``b-clean`` and ``b-detect`` share GPU boxes with production jobs: both hold one frame at a time, check
+their own memory every frame, stop non-zero past ``--max-ram-gb`` or below ``--min-free-vram-gb``,
+and record peak RAM and GPU memory.
 ``stack``     stack several same-size videos top to bottom (first on top) with captions.
 ``crops``     zoomed PNG crops of the same regions and frames from several videos, plus sharpness
               (Laplacian variance) and 8x8 blockiness per video.
@@ -436,60 +440,161 @@ def cmd_vfx(a) -> None:
 # ---------------------------------------------------------------- experiment B
 
 
+class MemoryGuard:
+    """Per-frame resource check for runs on a shared GPU box. ``check()`` raises ``SystemExit`` (non-zero)
+    when this process's private memory exceeds ``max_ram_gb`` or the device's free memory drops below
+    ``min_free_vram_gb``; ``stats()`` reports the peaks."""
+
+    def __init__(self, max_ram_gb: float, min_free_vram_gb: float):
+        self.max_ram_gb, self.min_free_vram_gb = max_ram_gb, min_free_vram_gb
+        self.peak_ram_gb = 0.0
+        self.free_vram_start_gb = self._free_vram_gb()
+        self.min_free_seen_gb = self.free_vram_start_gb
+
+    @staticmethod
+    def _ram_gb() -> float:
+        import os  # noqa: PLC0415
+
+        if os.name == "nt":
+            import ctypes  # noqa: PLC0415
+            from ctypes import wintypes  # noqa: PLC0415
+
+            class Counters(ctypes.Structure):
+                _fields_ = [
+                    ("cb", wintypes.DWORD),
+                    ("PageFaultCount", wintypes.DWORD),
+                    *[
+                        (n, ctypes.c_size_t)
+                        for n in (
+                            "PeakWorkingSetSize",
+                            "WorkingSetSize",
+                            "QuotaPeakPagedPoolUsage",
+                            "QuotaPagedPoolUsage",
+                            "QuotaPeakNonPagedPoolUsage",
+                            "QuotaNonPagedPoolUsage",
+                            "PagefileUsage",
+                            "PeakPagefileUsage",
+                            "PrivateUsage",
+                        )
+                    ],
+                ]
+
+            c = Counters()
+            c.cb = ctypes.sizeof(c)
+            k32, psapi = ctypes.windll.kernel32, ctypes.windll.psapi
+            k32.GetCurrentProcess.restype = wintypes.HANDLE
+            psapi.GetProcessMemoryInfo.argtypes = [
+                wintypes.HANDLE,
+                ctypes.c_void_p,
+                wintypes.DWORD,
+            ]
+            if not psapi.GetProcessMemoryInfo(
+                k32.GetCurrentProcess(), ctypes.byref(c), c.cb
+            ):
+                raise SystemExit("GetProcessMemoryInfo failed")
+            return c.PrivateUsage / 2**30
+        import psutil  # noqa: PLC0415
+
+        return psutil.Process().memory_info().rss / 2**30
+
+    @staticmethod
+    def _free_vram_gb() -> float:
+        import torch  # noqa: PLC0415
+
+        return torch.cuda.mem_get_info()[0] / 2**30
+
+    def check(self, where: str) -> None:
+        ram, free = self._ram_gb(), self._free_vram_gb()
+        self.peak_ram_gb = max(self.peak_ram_gb, ram)
+        self.min_free_seen_gb = min(self.min_free_seen_gb, free)
+        if ram > self.max_ram_gb:
+            raise SystemExit(
+                f"memory guard at {where}: private memory {ram:.2f} GB > {self.max_ram_gb} GB"
+            )
+        if free < self.min_free_vram_gb:
+            raise SystemExit(
+                f"memory guard at {where}: free GPU memory {free:.2f} GB < {self.min_free_vram_gb} GB"
+            )
+
+    def stats(self) -> dict:
+        return {
+            "peak_private_ram_gb": round(self.peak_ram_gb, 3),
+            "free_vram_start_gb": round(self.free_vram_start_gb, 3),
+            "min_free_vram_gb": round(self.min_free_seen_gb, 3),
+            "peak_device_vram_drop_gb": round(
+                self.free_vram_start_gb - self.min_free_seen_gb, 3
+            ),
+            "max_ram_gb": self.max_ram_gb,
+            "min_free_vram_guard_gb": self.min_free_vram_gb,
+        }
+
+
+def _write_png(path: Path, bgr: np.ndarray) -> None:
+    import cv2  # noqa: PLC0415
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not cv2.imwrite(str(path), bgr, [cv2.IMWRITE_PNG_COMPRESSION, 3]):
+        raise SystemExit(f"could not write {path}")
+
+
 def cmd_b_clean(a) -> None:
     from training.data_prep.segment_decode import (  # noqa: PLC0415
         iter_frames_from_segments,
     )
 
+    guard = MemoryGuard(a.max_ram_gb, a.min_free_vram_gb)
+    guard.check("start")
     game = json.loads(a.game_json.read_bytes())
     vrot = int(game.get("video_rotation") or 0)
     targets = sorted({int(v) for v in a.frames.split(",")})
-    wanted = sorted({g for t in targets for g in range(t - a.warmup, t + 1)})
     a.out_dir.mkdir(parents=True, exist_ok=True)
     modes = a.modes.split(",")
-    writers, cleaners = {}, {}
-    rate = _rate(game["segments"][0]["fps"])
+    cleaners = {}
     written = []
     started = time.monotonic()
+    # One effect per mode for the whole run: the filter is stateless (a frame's output is
+    # bit-identical fresh or after other frames), and rebuilding an effect at full panorama
+    # size leaks about 0.5 GB of GPU memory per rebuild.
     for g, bgr in iter_frames_from_segments(
-        a.segments_dir, game["segments"], wanted, vrot, hwaccel=False
+        a.segments_dir, game["segments"], targets, vrot, hwaccel=False
     ):
         h, w = bgr.shape[:2]
-        if not writers:
-            writers["raw"] = Writer(
-                a.out_dir / "raw.mp4", w, h, rate, pix_fmt="yuv444p"
-            )
+        if not cleaners:
             for m in modes:
                 cleaners[m] = Vfx(m, w, h, tile=a.tile)
-                writers[m] = Writer(
-                    a.out_dir / f"{m}.mp4", w, h, rate, pix_fmt="yuv444p"
-                )
-        # One effect per mode for the whole run: the filter is stateless (a frame's output
-        # is bit-identical fresh or after other frames), and rebuilding an effect at full
-        # panorama size leaks about 0.5 GB of GPU memory per rebuild.
-        cleaned = {m: cleaners[m](bgr) for m in modes}
-        if g in targets:
-            writers["raw"].write(bgr)
-            for m in modes:
-                writers[m].write(cleaned[m])
-            written.append(g)
-            print(
-                json.dumps({"frame": g, "done": len(written), "of": len(targets)}),
-                flush=True,
-            )
+            guard.check("effects loaded")
+        _write_png(a.out_dir / "raw" / f"{g}.png", bgr)
+        for m in modes:
+            _write_png(a.out_dir / m / f"{g}.png", cleaners[m](bgr))
+        del bgr
+        written.append(g)
+        guard.check(f"frame {g}")
+        print(
+            json.dumps(
+                {
+                    "frame": g,
+                    "done": len(written),
+                    "of": len(targets),
+                    "ram_gb": round(guard.peak_ram_gb, 2),
+                    "min_free_vram_gb": round(guard.min_free_seen_gb, 2),
+                }
+            ),
+            flush=True,
+        )
     if written != targets:
         raise SystemExit(f"wrote {len(written)} of {len(targets)} target frames")
     stats = {m: cleaners[m].stats() for m in modes}
-    for wr in writers.values():
-        wr.close()
+    for c in cleaners.values():
+        c.close()
     index = {
         "game_id": game["game_id"],
         "game_json_sha256": _sha256(a.game_json),
         "video_rotation": vrot,
         "frames": written,
-        "warmup": a.warmup,
         "modes": modes,
-        "vfx_last_instance": stats,
+        "layout": "<variant>/<global frame>.png, variant in raw + modes",
+        "vfx": stats,
+        "memory": guard.stats(),
         "wall_seconds": round(time.monotonic() - started, 2),
         "versions": vfx_versions(),
     }
@@ -524,11 +629,17 @@ def cmd_b_detect(a) -> None:
     if session.get_providers()[0] != "CUDAExecutionProvider":
         raise SystemExit(f"B did not open on CUDA: {session.get_providers()}")
     result = {"frames": index["frames"], "labels": {}, "variants": {}}
+    import cv2  # noqa: PLC0415
+
+    guard = MemoryGuard(a.max_ram_gb, a.min_free_vram_gb)
+    guard.check("session open")
     for variant in ["raw", *index["modes"]]:
-        _, frames = read_video(a.in_dir / f"{variant}.mp4")
         det = None
         rows_out, t0 = [], time.monotonic()
-        for g, bgr in zip(index["frames"], frames, strict=True):
+        for g in index["frames"]:
+            bgr = cv2.imread(str(a.in_dir / variant / f"{g}.png"), cv2.IMREAD_COLOR)
+            if bgr is None:
+                raise SystemExit(f"missing {variant}/{g}.png")
             if det is None:
                 det = DetrBoxDetector(
                     session,
@@ -538,6 +649,8 @@ def cmd_b_detect(a) -> None:
             rows_out.append(
                 [[float(v) if v is not None else None for v in r] for r in rows]
             )
+            del bgr
+            guard.check(f"{variant} frame {g}")
         result["variants"][variant] = {
             "rows": rows_out,
             "seconds": round(time.monotonic() - t0, 2),
@@ -593,6 +706,7 @@ def cmd_b_detect(a) -> None:
         "radius_px": a.radius,
         "index": index,
         "summary": summary,
+        "memory": guard.stats(),
         "raw_rows": result,
     }
     a.output.write_text(json.dumps(out, indent=1), "utf-8")
@@ -811,10 +925,11 @@ def main() -> None:
     bc.add_argument("--game-json", type=Path, required=True)
     bc.add_argument("--segments-dir", type=Path, required=True)
     bc.add_argument("--frames", required=True, help="comma-separated global frames")
-    bc.add_argument("--warmup", type=int, default=4)
     bc.add_argument("--modes", default="DENOISE_HIGH,DEBLUR_HIGH")
     bc.add_argument("--tile", type=int, default=0)
     bc.add_argument("--out-dir", type=Path, required=True)
+    bc.add_argument("--max-ram-gb", type=float, default=3.0)
+    bc.add_argument("--min-free-vram-gb", type=float, default=1.5)
 
     bd = sub.add_parser("b-detect")
     bd.add_argument("--in-dir", type=Path, required=True)
@@ -824,6 +939,8 @@ def main() -> None:
     bd.add_argument("--b-sha256", required=True)
     bd.add_argument("--radius", type=float, default=40.0)
     bd.add_argument("--output", type=Path, required=True)
+    bd.add_argument("--max-ram-gb", type=float, default=3.0)
+    bd.add_argument("--min-free-vram-gb", type=float, default=1.5)
 
     s = sub.add_parser("stack")
     s.add_argument(
