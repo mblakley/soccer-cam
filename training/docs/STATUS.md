@@ -1,5 +1,13 @@
 # Current Status
 
+## 2026-12-16 — Indexed fixed-response filtering
+
+- Homegrown selection now searches local candidate neighborhoods when filtering
+  persistent detector responses. The filter keeps the existing distance, scatter,
+  score, and run-length rules.
+- The stock solver reproduced the camera path, sampled track, and native-frame
+  trajectory byte for byte on a 2,338-frame stabilized observation replay.
+
 ## 2026-12-16 — Optional box-query detection checkpoints
 
 - Source installations with a local Homegrown box-query model can retain raw
