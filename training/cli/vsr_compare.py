@@ -303,7 +303,6 @@ class Vfx:
         for tw, th in self._tile_sizes():
             sr = nvvfx.VideoSuperRes(quality=self.quality, device=0)
             sr.__enter__()
-            sr.input_width, sr.input_height = tw, th
             sr.output_width, sr.output_height = tw, th
             sr.load()
             self.effects[(tw, th)] = sr
