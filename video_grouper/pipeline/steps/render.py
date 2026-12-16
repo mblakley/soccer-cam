@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
@@ -544,6 +545,9 @@ def _render_video(
         in_video = in_container.streams.video[0]
         if in_video.codec_context.name in {"h264", "hevc"}:
             in_video.thread_type = "AUTO"
+            # A frame thread retains decoded panorama buffers. Use the same
+            # per-process budget as detection when workers run concurrent jobs.
+            in_video.thread_count = min(8, os.cpu_count() or 1)
         src_w = in_video.width
         src_h = in_video.height
         if motion is not None and motion.source_size != (src_w, src_h):
@@ -947,6 +951,7 @@ class RenderStep(PipelineStep[RenderStepConfig]):
         *,
         config: RenderStepConfig | None = None,
     ) -> tuple[tuple[int, int], dict | None]:
+        source_stamp = in_path.stat() if motion_path and stitch_path else None
         motion = RenderMotion.load(motion_path, str(in_path)) if motion_path else None
         stitch = (
             NativeStitchCorrection.load(
@@ -971,6 +976,13 @@ class RenderStep(PipelineStep[RenderStepConfig]):
                 motion,
                 stitch,
             )
+            if source_stamp is not None:
+                current = in_path.stat()
+                if not os.path.samestat(source_stamp, current) or (
+                    source_stamp.st_size,
+                    source_stamp.st_mtime_ns,
+                ) != (current.st_size, current.st_mtime_ns):
+                    raise RuntimeError("render: source changed during corrected render")
             staged.replace(out_path)
         return size, stitch.receipt() if stitch is not None else None
 
