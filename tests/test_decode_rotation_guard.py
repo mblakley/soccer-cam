@@ -49,6 +49,7 @@ DECODE_PATHS: dict[str, str] = {
     "training/cli/inject_set_candidates.py": "handles",
     "training/cli/render_camera_path.py": "handles",
     "training/cli/clip_render.py": "handles",
+    "training/cli/vsr_compare.py": "handles",
     "training/cli/generate_field_outline_labels.py": "handles",
     "training/field_edit_v2.py": "handles",
     # refuses
