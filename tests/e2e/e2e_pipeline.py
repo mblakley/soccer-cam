@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from hashlib import file_digest
 from pathlib import Path
 
-from video_grouper.pipeline.presets import get_preset
+from video_grouper.pipeline.presets import apply_optimized_homegrown, get_preset
 
 BALL_MODEL_ENV = "E2E_BALL_MODEL_PATH"
 DEVICE_ENV = "E2E_DEVICE"
@@ -84,9 +84,8 @@ def plan_from_env(env: dict[str, str] | None = None) -> PipelinePlan:
                         f"{variable} differs from the pinned model SHA-256"
                     )
             models[key] = str(model)
-        steps = list(HOMEGROWN_STEPS)
-        steps.insert(steps.index("ball_detect") + 1, "motion_analysis")
-        return PipelinePlan(steps, models["model_path"], pinned_models=models)
+        pipeline = apply_optimized_homegrown(**models)
+        return PipelinePlan(pipeline.steps, models["model_path"], pinned_models=models)
     if profile:
         raise ValueError(f"{PROFILE_ENV} must be unset or pinned")
     path = Path(env.get(BALL_MODEL_ENV, "").strip()).resolve()
@@ -108,23 +107,23 @@ def write_pipeline(
     parser.read(config_path, encoding="utf-8")
     parser["PIPELINE"]["steps"] = ", ".join(plan.steps)
     if plan.pinned_models is not None:
-        detector = parser["PIPELINE.ball_detect"]
-        detector.update(plan.pinned_models)
-        detector["person_tiles"] = "true"
-        detector["observation_profile"] = "production"
-        detector["shared_motion_strength"] = "standard"
-        parser["PIPELINE.motion_analysis"] = {
-            "type": "motion_analysis",
-            "stabilization_strength": "standard",
-        }
-        parser["PIPELINE.stitch_preflight"]["enabled"] = "true"
-        parser["PIPELINE.ball_select"]["select_clip_framer"] = "true"
-        parser["PIPELINE.render"]["render_experiment_projection"] = "false"
+        pipeline = apply_optimized_homegrown(
+            **plan.pinned_models, device=device or "cuda:0"
+        )
+        parser["PIPELINE"]["enabled"] = str(pipeline.enabled)
+        for spec in pipeline.step_specs.values():
+            section = f"PIPELINE.{spec.step_id}"
+            if section not in parser:
+                parser.add_section(section)
+            parser[section]["type"] = spec.type
+            parser[section].update(
+                {key: str(value) for key, value in spec.config.items()}
+            )
     else:
         parser["PIPELINE.ball_detect"]["model_path"] = plan.ball_model
-    if device:
-        for step in ("field_detect", "ball_detect"):
-            parser[f"PIPELINE.{step}"]["device"] = device
+        if device:
+            for step in ("field_detect", "ball_detect"):
+                parser[f"PIPELINE.{step}"]["device"] = device
     with open(config_path, "w", encoding="utf-8") as f:
         parser.write(f)
 

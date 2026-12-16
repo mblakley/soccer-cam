@@ -43,6 +43,13 @@ logger = logging.getLogger(__name__)
 # its completion watermark: a file this auditor will never re-queue must not
 # be one the watermark waits on forever.
 _DOWNLOAD_DONE_STATUSES = SETTLED_GROUP_STATUSES
+# A group awaiting trim can still recover a missing combined file. After
+# trim, combining again can overwrite the group status during a render.
+_NO_RECOMBINE_STATUSES = (_DOWNLOAD_DONE_STATUSES - {"combined"}) | {
+    "pipeline_cancelled",
+    "pipeline_failed",
+    "pipeline_queued_reprocess",
+}
 
 
 class StateAuditor(PollingProcessor):
@@ -270,7 +277,10 @@ class StateAuditor(PollingProcessor):
                             await self.download_processor.add_work(recording_file)
 
             # Check if ready for combining
-            if dir_state.is_ready_for_combining():
+            if (
+                dir_state.status not in _NO_RECOMBINE_STATUSES
+                and dir_state.is_ready_for_combining()
+            ):
                 combined_path = get_combined_video_path(group_dir, self.storage_path)
                 logger.debug(
                     f"STATE_AUDITOR: Resolved combined_path for group_dir={group_dir}, storage_path={self.storage_path}: {combined_path}"

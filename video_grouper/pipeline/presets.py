@@ -187,3 +187,43 @@ def apply_preset(name: str, *, enabled: bool = False) -> PipelineConfig:
         for step_id, step_type, cfg in rows
     }
     return PipelineConfig(enabled=enabled, steps=steps, step_specs=step_specs)
+
+
+def apply_optimized_homegrown(
+    *,
+    model_path: str,
+    person_model_path: str,
+    near_model_path: str | None = None,
+    device: str = "cuda:0",
+) -> PipelineConfig:
+    """Build the enabled Homegrown profile for local detector model files.
+
+    The normal detection pass shares its native frames with Standard motion
+    analysis. This profile can process fresh recordings without a reprocess
+    request. An omitted Near model selects B-only ball observations.
+    """
+    pipeline = apply_preset("homegrown", enabled=True)
+    specs = pipeline.step_specs
+    specs["field_detect"].config["device"] = device
+    specs["phase_detect"].config["model_path"] = person_model_path
+    detector = specs["ball_detect"].config
+    detector.update(
+        device=device,
+        model_path=model_path,
+        person_model_path=person_model_path,
+        person_tiles=True,
+        observation_profile="production",
+        shared_motion_strength="standard",
+    )
+    if near_model_path is not None:
+        detector["near_model_path"] = near_model_path
+
+    motion = "motion_analysis"
+    pipeline.steps.insert(pipeline.steps.index("ball_detect") + 1, motion)
+    specs[motion] = PipelineStepSpec(
+        step_id=motion, type=motion, config={"stabilization_strength": "standard"}
+    )
+    specs["stitch_preflight"].config["enabled"] = True
+    specs["ball_select"].config["select_clip_framer"] = True
+    specs["render"].config["render_experiment_projection"] = False
+    return pipeline

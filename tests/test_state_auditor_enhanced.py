@@ -867,6 +867,65 @@ class TestStateAuditorTerminalGroupDownloads:
         download_processor.add_work.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    ("status", "should_combine"),
+    [
+        ("pending", True),
+        ("combined", True),
+        ("trimmed", False),
+        ("pipeline_queued_reprocess", False),
+        ("pipeline_cancelled", False),
+        ("pipeline_failed", False),
+        ("pipeline_complete", False),
+    ],
+)
+@pytest.mark.asyncio
+async def test_combining_recovery_stops_after_trim(
+    tmp_path, mock_file_system, status, should_combine
+):
+    from datetime import datetime
+    from pathlib import Path
+
+    from video_grouper.models import DirectoryState, RecordingFile
+    from video_grouper.pipeline.presets import apply_preset
+    from video_grouper.task_processors.tasks.video import CombineTask
+
+    mock_file_system["exists"].side_effect = lambda path: Path(path).exists()
+    mock_file_system["getsize"].side_effect = lambda path: Path(path).stat().st_size
+    config = Config(storage=StorageConfig(path=str(tmp_path)))
+    config.pipeline = apply_preset("homegrown", enabled=True)
+    group = tmp_path / "2026.07.01-10.00.00"
+    group.mkdir()
+    segment = group / "original.mp4"
+    segment.write_bytes(b"recording")
+    state = DirectoryState(str(group), str(tmp_path))
+    start = datetime(2026, 7, 1, 10)
+    await state.add_file(
+        str(segment),
+        RecordingFile(
+            start,
+            datetime(2026, 7, 1, 10, 10),
+            str(segment),
+            status="downloaded",
+            metadata={"size": segment.stat().st_size},
+        ),
+    )
+    await state.update_group_status(status)
+    if status == "trimmed":
+        (group / "game-raw.mp4").write_bytes(b"trimmed recording")
+    video_processor = AsyncMock()
+    auditor = StateAuditor(str(tmp_path), config, None, video_processor)
+
+    await auditor._audit_directory(str(group))
+
+    if should_combine:
+        video_processor.add_work.assert_awaited_once()
+        assert isinstance(video_processor.add_work.await_args.args[0], CombineTask)
+    else:
+        video_processor.add_work.assert_not_awaited()
+    assert DirectoryState(str(group), str(tmp_path)).status == status
+
+
 class TestSkippedDownloadsAreNotRequeued:
     """The auditor re-queues every ``download_failed`` file on each pass --
     that is what keeps a corrupt recording failing forever. A file a person

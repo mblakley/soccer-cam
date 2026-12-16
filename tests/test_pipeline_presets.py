@@ -13,6 +13,7 @@ from video_grouper.pipeline import create_step, list_steps
 from video_grouper.pipeline.config import PipelineConfig
 from video_grouper.pipeline.presets import (
     PRESETS,
+    apply_optimized_homegrown,
     apply_preset,
     get_preset,
     list_presets,
@@ -108,6 +109,54 @@ def test_homegrown_preset_has_expected_steps_in_order():
         "render",
     ]
     assert pc.step_specs["stitch_preflight"].config == {"enabled": False}
+
+
+@pytest.mark.parametrize("near_model_path", [None, "/models/near.onnx"])
+def test_optimized_homegrown_round_trips_as_a_normal_pipeline(
+    tmp_path, near_model_path
+):
+    path = tmp_path / "config.ini"
+    path.write_text(_REQUIRED_SECTIONS, encoding="utf-8")
+    config = load_config(path)
+    config.pipeline = apply_optimized_homegrown(
+        model_path="/models/b.onnx",
+        person_model_path="/models/person.onnx",
+        near_model_path=near_model_path,
+        device="cpu",
+    )
+    save_config(config, path)
+
+    profile = load_config(path).pipeline
+    stock = apply_preset("homegrown")
+    detect_index = stock.steps.index("ball_detect") + 1
+    assert profile.is_active() and profile.steps == [
+        *stock.steps[:detect_index],
+        "motion_analysis",
+        *stock.steps[detect_index:],
+    ]
+    steps = {
+        spec.step_id: create_step(spec.type, spec.config).config
+        for spec in profile.ordered_steps()
+    }
+    detect = steps["ball_detect"]
+    assert detect.model_path == "/models/b.onnx"
+    assert (
+        detect.person_model_path
+        == steps["phase_detect"].model_path
+        == "/models/person.onnx"
+    )
+    assert detect.near_model_path == near_model_path
+    assert detect.device == steps["field_detect"].device == "cpu"
+    assert detect.person_tiles and detect.observation_profile == "production"
+    assert (
+        detect.shared_motion_strength
+        == steps["motion_analysis"].stabilization_strength
+        == "standard"
+    )
+    assert steps["stitch_preflight"].enabled and steps["ball_select"].select_clip_framer
+    assert not steps["render"].render_experiment_projection
+    assert stock.step_specs["stitch_preflight"].config == {"enabled": False}
+    assert "person_model_path" not in stock.step_specs["ball_detect"].config
 
 
 @pytest.mark.parametrize("step_id", ["ball_detect", "field_detect"])

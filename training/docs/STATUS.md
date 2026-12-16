@@ -1,5 +1,20 @@
 # Current Status
 
+## 2026-12-15 — Optimized Homegrown worker configuration
+
+Use the shared `apply_optimized_homegrown` preset constructor to write an
+enabled Homegrown configuration for the standard SoccerCam service and for
+pinned end-to-end runs. Supply the local B and person model files and add the
+Near export for a hybrid cohort. The configuration enables the shared Standard
+motion pass, stitch preflight, and fractional camera framing. The service
+discovers trimmed games from its configured storage. Its recovery scan repairs
+missing combined files before trim and preserves the status of trimmed groups.
+
+`training.cli.service_score_clock` binds independent labels to a completed
+service video. It verifies original segment packet identity and presentation
+times, then requires both active-play halves and all 200 independent labels.
+The bound clock is input to viewport scoring.
+
 ## 2026-12-15 — Homegrown integration review
 
 Standard stabilization compares independent image regions on three workers in
