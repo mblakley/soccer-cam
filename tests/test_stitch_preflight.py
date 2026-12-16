@@ -11,6 +11,7 @@ from hashlib import sha256
 from types import SimpleNamespace
 
 import av
+import cv2
 import numpy as np
 import pytest
 
@@ -150,6 +151,72 @@ def test_map_needs_independent_holdout_and_its_own_displacement_at_the_seam(
     assert report["displacement_controls"]["off_seam"]["matching_windows"] == []
 
 
+@pytest.mark.parametrize(
+    ("at_seam", "off_seam", "reason"),
+    [
+        (4, 1, None),
+        (4, 2, "displacement_also_found_away_from_seam"),
+        (2, 0, None),
+        (1, 0, "displacement_not_repeated_at_the_seam"),
+        (0, 0, "displacement_not_repeated_at_the_seam"),
+    ],
+)
+def test_displacement_must_be_three_times_as_common_at_the_seam(
+    monkeypatch, at_seam, off_seam, reason
+):
+    samples, images = _trial()
+    rates = {
+        "check": {"matching_windows": ["w"] * at_seam, "windows": 6},
+        "off_seam": {"matching_windows": ["w"] * off_seam, "windows": 6},
+    }
+    row_map = {"rows": [270, 351]}
+    monkeypatch.setattr(stitch_fit, "_measure", lambda *_: [])
+    monkeypatch.setattr(
+        stitch_fit,
+        "fit_matches",
+        lambda *_, **__: {"status": "supported", "map": row_map},
+    )
+    monkeypatch.setattr(stitch_fit, "_control_rates", lambda *_: rates)
+    found, refused, _ = stitch_fit.assess_recording(
+        samples, images, start=0, end=600, seam_x=3840
+    )
+    assert refused == reason and (found is None) == (reason is not None)
+
+
+@pytest.mark.parametrize("doubled_off_seam", [False, True])
+def test_real_matcher_tells_a_seam_echo_from_one_that_is_everywhere(doubled_off_seam):
+    """Paint one textured moving figure per sample and double it at (10, -6)."""
+    samples, images = _trial()
+    rng = np.random.default_rng(7)
+    for row in samples:
+        image = rng.integers(88, 92, (170, 290, 3), dtype=np.uint8)
+        seam = row["seam_x"] = 3840 if row["kind"] != "off_seam" else 4160
+        row["origin_xy"] = [seam - 130, 240]
+        row["foreground_box"] = [seam - 60, 250, seam + 60, 400]
+        if row["kind"] != "background":
+            # Each crossing shows different clothes; frames of one share them.
+            key = int(row["window_id"].split("-")[1]) + (row["kind"] == "off_seam")
+            coarse = np.random.default_rng(key).integers(
+                0, 255, (25, 5, 3), dtype=np.uint8
+            )
+            figure = cv2.resize(coarse, (20, 100), interpolation=cv2.INTER_CUBIC)
+            x, y = 114, 30
+            image[y : y + 100, x : x + 20] = figure
+            if row["kind"] == "seam" or doubled_off_seam:
+                image[y - 6 : y + 94, x + 20 : x + 30] = figure[:, 10:]
+        images[row["id"]] = image
+    row_map, reason, report = stitch_fit.assess_recording(
+        samples, images, start=0, end=600, seam_x=3840
+    )
+    if doubled_off_seam:
+        assert row_map is None
+        assert reason == "displacement_also_found_away_from_seam"
+        return
+    assert reason is None, report
+    for _, dx, dy in row_map["right_minus_left_px"]:
+        assert (dx, dy) == pytest.approx((10, -6), abs=0.5)
+
+
 def _band(prefix, count, rows, delta):
     return [
         {"window": f"{prefix}{i}", "y": y, "dx": delta[0], "dy": delta[1]}
@@ -169,6 +236,13 @@ def test_separate_row_bands_share_one_map():
     # A stray match in unsupported rows cannot stretch the map.
     stray = [{"window": "stray", "y": 1400, "dx": 30, "dy": 9}]
     assert stitch_fit.fit_matches(train + stray, check)["map"] == fit["map"]
+
+    # Contradicting evidence between the bands refuses the map, whether it is
+    # held out or too sparse to count as a band of its own.
+    middle = _band("cm", 4, (430, 440), (28, 9))
+    assert stitch_fit.fit_matches(train, check + middle)["status"] == "holdout_failed"
+    middle = _band("m", 9, (430, 440), (28, 9))
+    assert stitch_fit.fit_matches(train + middle, check)["status"] == "holdout_failed"
 
     # Bands that cannot share one map refuse it instead of yielding two.
     other = _band("cn", 2, near, (24, 4))
@@ -237,19 +311,28 @@ def test_seek_uses_decoded_anchors_with_variable_frame_timing(
     ("enabled", "status", "reason"),
     [
         (False, "not_applicable", "automatic_preflight_disabled"),
-        (True, "abstained", "missing_preflight_artifacts"),
+        ("reolink", "abstained", "missing_preflight_artifacts"),
+        ("dahua", "not_applicable", "unsupported_camera_or_geometry"),
     ],
 )
 async def test_missing_evidence_records_a_reason_and_unbinds_stale_map(
-    tmp_path, enabled, status, reason
+    tmp_path, monkeypatch, enabled, status, reason
 ):
+    width, height = stitch_preflight.NATIVE_SIZE
+    movie = SimpleNamespace(
+        metadata={"camera_type": enabled},
+        streams=SimpleNamespace(
+            video=[SimpleNamespace(width=width, height=height, time_base=Fraction(1))]
+        ),
+    )
+    monkeypatch.setattr(av, "open", lambda _: nullcontext(movie))
     source = tmp_path / "input.mp4"
     manifest = PipelineManifest.load_or_init(
         tmp_path, str(source), str(tmp_path / "render.mp4")
     )
     manifest.put("render_stitch_path", str(tmp_path / "stale-stitch-profile.json"))
     ctx = StepContext(group_dir=tmp_path, team_name=None, storage_path=tmp_path)
-    assert await StitchPreflightStep(StitchPreflightConfig(enabled=enabled)).run(
+    assert await StitchPreflightStep(StitchPreflightConfig(enabled=bool(enabled))).run(
         manifest, ctx
     )
     assert manifest.get("render_stitch_path") is None

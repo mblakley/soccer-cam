@@ -259,8 +259,8 @@ def _full_source_clock(
 
 def _analyze(
     source: Path,
-    detections_path: Path,
-    field_path: Path,
+    detections_path: Path | None,
+    field_path: Path | None,
     group_dir: Path,
     motion_path: Path | None = None,
 ):
@@ -282,6 +282,9 @@ def _analyze(
                 "status": "not_applicable",
                 "reason": "unsupported_camera_or_geometry",
             }, None
+        # Only a supported recording can be missing its calibration evidence.
+        if detections_path is None or field_path is None:
+            raise _NoEvidence("missing_preflight_artifacts")
         if video.time_base is None:
             raise _NoEvidence("missing_native_video_clock")
         raw = detections_path.read_bytes()
@@ -412,15 +415,13 @@ class StitchPreflightStep(PipelineStep[StitchPreflightConfig]):
                 "status": "not_applicable",
                 "reason": "verified_profile_supplied_to_renderer",
             }
-        elif not detections or not polygon:
-            report = {"status": "abstained", "reason": "missing_preflight_artifacts"}
         else:
             try:
                 report, profile = await asyncio.to_thread(
                     _analyze,
                     source,
-                    Path(detections),
-                    Path(polygon),
+                    Path(detections) if detections else None,
+                    Path(polygon) if polygon else None,
                     ctx.group_dir,
                     Path(motion) if motion else None,
                 )

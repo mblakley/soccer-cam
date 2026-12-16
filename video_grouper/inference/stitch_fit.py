@@ -18,6 +18,7 @@ from video_grouper.pipeline.steps.render_stitch import NATIVE_SIZE, StitchMap, _
 # The fitted displacement must be this many times more common in held-out seam
 # crossings than in the same players' windows away from the seam.
 SEAM_TO_CONTROL_RATE = 3.0
+MIN_MATCHING_CHECK_WINDOWS = 2
 
 
 def _array(rows):
@@ -75,7 +76,7 @@ def _error(rows, base_y, fit):
 
 def _choose_model(train, base_y, row_span, groups):
     # An optional per-row slope must win on fit-only crossing folds. The
-    # independent check windows never select a model or set its row limits.
+    # independent check windows never select a model.
     linear = False
     if row_span >= 90:
         errors = []
@@ -114,7 +115,8 @@ def fit_matches(train, held_out, *, seam_x=3840.0):
     Rows carry ``window``, ``y``, ``dx`` and ``dy``. The two partitions must
     describe separate crossing episodes, even when they share a player. Row
     groups with too little independent evidence of their own neither shape the
-    map nor extend it. Every remaining group must agree with the single map.
+    map nor extend it. Everything inside the map's rows that did not shape it,
+    including such bands, must agree with it.
     """
     train_windows, check_windows = _by_window(train), _by_window(held_out)
     if train_windows.keys() & check_windows.keys():
@@ -122,7 +124,7 @@ def fit_matches(train, held_out, *, seam_x=3840.0):
             "Fit and holdout must contain different native crossing windows"
         )
     groups = []
-    fit_rows, check_rows = [], []
+    fit_rows, unused_rows, check_rows = [], [], []
     for group in _merge_row_groups(train):
         data = _array(group)
         top, bottom = math.floor(data[:, 0].min()), math.ceil(data[:, 0].max()) + 1
@@ -145,12 +147,14 @@ def fit_matches(train, held_out, *, seam_x=3840.0):
         if supported:
             fit_rows.extend(group)
             check_rows.append(checks)
+        else:
+            unused_rows.extend(group)
     result = {"status": "insufficient_independent_evidence", "row_groups": groups}
     if not fit_rows:
         return result
     supported_rows = [g["native_rows"] for g in groups if g["supported"]]
     top, bottom = supported_rows[0][0], supported_rows[-1][1]
-    pooled = [row for checks in check_rows for row in checks]
+    pooled = [r for r in held_out + unused_rows if top <= r["y"] <= bottom - 1]
     origin = float(np.median(_array(fit_rows)[:, 0]))
     fit, linear = _choose_model(fit_rows, origin, bottom - top, _by_window(fit_rows))
     baseline = _error(pooled, origin, np.zeros((1, 2)))["rmse_px"]
@@ -160,7 +164,7 @@ def fit_matches(train, held_out, *, seam_x=3840.0):
         fit=_error(fit_rows, origin, fit),
         held_out=_error(pooled, origin, fit),
         held_out_uncorrected_rmse_px=baseline,
-        excluded_check_matches=len(held_out) - len(pooled),
+        excluded_check_matches=sum(not top <= r["y"] <= bottom - 1 for r in held_out),
         model="row_linear" if linear else "translation",
     )
     endpoints = _design(np.asarray([top, bottom - 1]), origin, linear) @ fit
@@ -373,6 +377,8 @@ def assess_recording(samples, frames, *, start, end, seam_x):
         len(rates[name]["matching_windows"]) / rates[name]["windows"]
         for name in ("check", "off_seam")
     )
+    if len(rates["check"]["matching_windows"]) < MIN_MATCHING_CHECK_WINDOWS:
+        return None, "displacement_not_repeated_at_the_seam", report
     if seam_rate <= SEAM_TO_CONTROL_RATE * control_rate:
         return None, "displacement_also_found_away_from_seam", report
     return fit["map"], None, report

@@ -98,15 +98,6 @@ order. CPU inference keeps serial preparation. The headless end-to-end harness
 can check the configured Homegrown model files, shared Standard motion, stitch
 report, and experimental camera planning together. See `tests/e2e/README.md`.
 
-## 2026-12-15 — Stitch preflight on reviewed active-play excerpts
-
-Homegrown stitch preflight accepts a reviewed native frame interval through
-`reviewed_play_path`. This lets an excerpt that starts during play use stitch
-preflight without requiring the original game's kickoff and halftime to be
-visible. The report records the reviewed range and receipt digest. Source and
-observation binding, independent crossing checks, and seam control checks still
-govern whether the renderer receives a correction.
-
 ## 2026-12-15 — Homegrown service integration of full-game experiments
 
 The service detector accepts box-query ONNX exports through its existing `model_path` setting. Optional `person_model_path` and `near_model_path` settings collect companion observations during the same decoded pass. Homegrown records model digests, raw and routed candidates, and the person observation clock. Use `training.cli.export_near_detector` to export a pinned Near checkpoint and verify its output against PyTorch. The ONNX export records the original checkpoint digest.

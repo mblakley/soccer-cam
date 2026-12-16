@@ -22,13 +22,16 @@ a play range, so they are removed. `clip_render_stitch` still replays archived p
 
 **Row bands.** Two supported row bands used to yield two maps and an abstention. They now share one
 displacement model, constant or linear in the row, that has to pass the held-out check overall and in
-each band. Bands without independent evidence of their own neither shape nor extend the map.
+each band. Bands without independent evidence of their own neither shape nor extend the map, but every
+match inside the map's rows has to agree with it, so contradicting evidence between two bands refuses
+the map.
 
 **The off-seam control changed, on measured evidence.** Any corroborated match away from the seam used
 to veto the recording. EXP-STITCH-03 looked at those matches: they are ordinary kit and bodies (a
 badge beside a sponsor mark, two boots, a shirt number beside a sleeve) at displacements unrelated to
 the seam's. The control now asks whether the fitted displacement itself appears away from the seam. It
-must be more than three times as common in held-out seam crossings as in off-seam windows.
+must repeat in at least two held-out seam crossings and be more than three times as common there as in
+off-seam windows.
 
 **Budget.** 48 crossings for the recording, replacing 12 for each half. Twelve pooled crossings left
 Spencerport without held-out matches.
