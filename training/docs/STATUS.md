@@ -1,5 +1,13 @@
 # Current Status
 
+## 2026-12-16 — Verified decoded score clock
+
+- The service score-clock tool can use a hash-pinned native motion artifact
+  to reconcile decoded pictures with original encoded packets. Each source
+  packet is matched by content. Both input clock endpoints must remain in the
+  output. The report records any internal omissions outside the reviewed match
+  and still checks exact output timestamps.
+
 ## 2026-12-16 — Indexed fixed-response filtering
 
 - Homegrown selection now searches local candidate neighborhoods when filtering

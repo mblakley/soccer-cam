@@ -7,6 +7,8 @@ The active-play ranges come from the human-reviewed game manifest pinned by the
 cohort, including frames with no sampled label near the start or end of play.
 For an archived run, provide both local video paths and their SHA-256 pins
 from the render receipt. The original service manifests remain unchanged.
+A pinned render motion artifact can reconcile internal decode gaps outside
+the reviewed match when the output retains both input clock endpoints.
 """
 
 import argparse
@@ -20,6 +22,7 @@ from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from tempfile import TemporaryDirectory
 
 from training.data_prep.game_sidecars import active_play_ranges
+from video_grouper.pipeline.steps.render_motion import RenderMotion
 from video_grouper.utils.ffmpeg_utils import av_open_read
 from video_grouper.utils.video_rotation import normalize_rotation
 
@@ -164,7 +167,14 @@ def _source_frames(game, segments_dir: Path, size):
     return frames, sources
 
 
-def _bind_frames(originals, trimmed: PacketClock, output: PacketClock):
+def _bind_frames(
+    originals,
+    trimmed: PacketClock,
+    output: PacketClock,
+    *,
+    decoded_pts: list[int] | None = None,
+    reviewed_span: tuple[int, int] | None = None,
+):
     index = defaultdict(list)
     for g, source in originals.items():
         index[source[-1]].append(g)
@@ -188,20 +198,26 @@ def _bind_frames(originals, trimmed: PacketClock, output: PacketClock):
         raise ValueError(
             "Trimmed service input does not match a contiguous original packet span"
         )
-    if len(output.packets) != len(wanted):
+    packet_pts = [pts for pts, _ in trimmed.packets]
+    if decoded_pts is None:
+        decoded_pts = packet_pts
+    selected = set(decoded_pts)
+    if decoded_pts != [pts for pts in packet_pts if pts in selected]:
+        raise ValueError("Render motion does not match the native input packet clock")
+    if not decoded_pts or (decoded_pts[0], decoded_pts[-1]) != (
+        packet_pts[0],
+        packet_pts[-1],
+    ):
+        raise ValueError("The decoded clock must retain both input clock endpoints")
+    if len(output.packets) != len(decoded_pts):
         raise ValueError("Service output changed the native video frame count")
 
     origin = (
-        output.packets[0][0] * output.time_base
-        - trimmed.packets[0][0] * trimmed.time_base
+        output.packets[0][0] * output.time_base - decoded_pts[0] * trimmed.time_base
     )
-    frames = []
+    frames, omitted = [], []
     previous_segment = None
-    for i, ((pts, _), (out_pts, _)) in enumerate(
-        zip(trimmed.packets, output.packets, strict=True)
-    ):
-        if out_pts * output.time_base - pts * trimmed.time_base != origin:
-            raise ValueError(f"Service output changed presentation timing at frame {i}")
+    for i, (pts, _) in enumerate(trimmed.packets):
         g = start + i
         segment, local, source_pts, source_tick, content = originals[g]
         difference = pts * trimmed.time_base - source_pts * source_tick
@@ -212,19 +228,27 @@ def _bind_frames(originals, trimmed: PacketClock, output: PacketClock):
             raise ValueError(
                 f"Trimmed input changed camera cadence at original frame {g}"
             )
-        frames.append(
-            {
-                "g": g,
-                "pts": pts,
-                "source_segment": segment,
-                "source_frame": local,
-                "source_pts": source_pts,
-                "source_time_base": _ticks(source_tick),
-                "packet_sha256": content,
-                "output_pts": out_pts,
-            }
-        )
-    return frames, origin
+        frame = {
+            "g": g,
+            "pts": pts,
+            "source_segment": segment,
+            "source_frame": local,
+            "source_pts": source_pts,
+            "source_time_base": _ticks(source_tick),
+            "packet_sha256": content,
+        }
+        if pts not in selected:
+            if reviewed_span is None or reviewed_span[0] <= g < reviewed_span[1]:
+                raise ValueError(
+                    f"Render motion omits a packet within the reviewed match at frame {g}"
+                )
+            omitted.append(frame)
+            continue
+        out_pts, _ = output.packets[len(frames)]
+        if out_pts * output.time_base - pts * trimmed.time_base != origin:
+            raise ValueError(f"Service output changed presentation timing at frame {i}")
+        frames.append(frame | {"output_pts": out_pts})
+    return frames, origin, omitted
 
 
 def _bind_labels(game, sample, human, frames, size, h1, h2):
@@ -305,6 +329,8 @@ def bind_service_clock(
     output_video: Path | None = None,
     input_sha256: str | None = None,
     output_sha256: str | None = None,
+    render_motion: Path | None = None,
+    render_motion_sha256: str | None = None,
 ):
     """Validate and bind an isolated completed service render, never infer scores."""
     media = (input_video, output_video, input_sha256, output_sha256)
@@ -313,10 +339,12 @@ def bind_service_clock(
         raise ValueError(
             "Provide --input-video, --output-video, --input-sha256, and --output-sha256 together"
         )
-    for digest in (input_sha256, output_sha256):
+    if (render_motion is None) != (render_motion_sha256 is None):
+        raise ValueError("Provide --render-motion and --render-motion-sha256 together")
+    for digest in (input_sha256, output_sha256, render_motion_sha256):
         if digest is not None and not re.fullmatch(r"[a-fA-F0-9]{64}", digest):
             raise ValueError(
-                "A portable media SHA-256 pin must be 64 hexadecimal digits"
+                "A media or motion SHA-256 pin must be 64 hexadecimal digits"
             )
 
     state, state_sha = _read_json(group / "state.json")
@@ -355,12 +383,47 @@ def bind_service_clock(
     h1, h2 = _reviewed_halves(game)
     sample, sample_sha = _read_json(sample_path, sample_sha256)
     human, marks_sha = _read_json(human_path, human_sha256)
-    trimmed = _packet_clock(input_path, expected_sha256=input_sha256)
+    trimmed = _packet_clock(
+        input_path, original=render_motion is not None, expected_sha256=input_sha256
+    )
     output = _packet_clock(output_path, expected_sha256=output_sha256)
     originals, sources = _source_frames(game, segments_dir, trimmed.size)
-    frames, origin = _bind_frames(originals, trimmed, output)
+    decoded_pts = motion_sha = None
+    if render_motion is not None:
+        recorded_motion = artifacts.get("render_motion_path")
+        if not recorded_motion or not any(
+            step["step_id"] == "motion_analysis" and step["status"] == "complete"
+            for step in manifest["steps"]
+        ):
+            raise ValueError(
+                "The service render has no completed native motion artifact"
+            )
+        motion_path = _manifest_path(recorded_motion, portable=portable)
+        if portable:
+            if render_motion.name != motion_path.name:
+                raise ValueError(
+                    "Motion artifact name differs from the service manifest"
+                )
+        elif render_motion.resolve(strict=True) != motion_path:
+            raise ValueError("Motion artifact path differs from the service manifest")
+        motion_doc, motion_sha = _read_json(render_motion, render_motion_sha256)
+        motion = RenderMotion.model_validate(motion_doc)
+        if (
+            motion.input_sha256 != trimmed.digest
+            or motion.source_size != trimmed.size
+            or Fraction(*motion.time_base) != trimmed.time_base
+        ):
+            raise ValueError("Render motion differs from the verified native input")
+        decoded_pts = [frame.pts for frame in motion.frames]
+    frames, origin, omitted = _bind_frames(
+        originals,
+        trimmed,
+        output,
+        decoded_pts=decoded_pts,
+        reviewed_span=(h1[0], h2[1]),
+    )
     labels = _bind_labels(game, sample, human, frames, trimmed.size, h1, h2)
-    return {
+    report = {
         "schema": SCHEMA,
         "game_id": game["game_id"],
         "input_sha256": trimmed.digest,
@@ -381,6 +444,12 @@ def bind_service_clock(
         "frames": frames,
         "labels": labels,
     }
+    if motion_sha is not None:
+        report["decoded_clock"] = {
+            "render_motion_sha256": motion_sha,
+            "omitted_nonplay_packets": omitted,
+        }
+    return report
 
 
 def main():
@@ -411,6 +480,12 @@ def main():
     parser.add_argument(
         "--output-sha256", help="Service output SHA-256 from the render receipt"
     )
+    parser.add_argument(
+        "--render-motion", type=Path, help="Motion artifact from the completed render"
+    )
+    parser.add_argument(
+        "--render-motion-sha256", help="Motion artifact SHA-256 from the render receipt"
+    )
     args = parser.parse_args()
     if args.output.suffix.lower() != ".json":
         parser.error("the clock report output must be a JSON file")
@@ -431,6 +506,8 @@ def main():
         output_video=args.output_video,
         input_sha256=args.input_sha256,
         output_sha256=args.output_sha256,
+        render_motion=args.render_motion,
+        render_motion_sha256=args.render_motion_sha256,
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=args.output.parent) as scratch:
