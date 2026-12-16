@@ -542,6 +542,8 @@ def _render_video(
 
     with av.open(input_path) as in_container, ExitStack() as cleanup:
         in_video = in_container.streams.video[0]
+        if in_video.codec_context.name in {"h264", "hevc"}:
+            in_video.thread_type = "AUTO"
         src_w = in_video.width
         src_h = in_video.height
         if motion is not None and motion.source_size != (src_w, src_h):
