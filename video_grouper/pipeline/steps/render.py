@@ -951,7 +951,14 @@ class RenderStep(PipelineStep[RenderStepConfig]):
     ) -> tuple[tuple[int, int], dict | None]:
         motion = RenderMotion.load(motion_path, str(in_path)) if motion_path else None
         stitch = (
-            NativeStitchCorrection.load(stitch_path, in_path) if stitch_path else None
+            NativeStitchCorrection.load(
+                stitch_path,
+                in_path,
+                # RenderMotion.load just verified this exact native input.
+                verified_input_sha256=motion.input_sha256 if motion else None,
+            )
+            if stitch_path
+            else None
         )
         # A clock or frame-count mismatch can surface at the end of decode.
         # Publish the staged encode only after the entire track has validated.
