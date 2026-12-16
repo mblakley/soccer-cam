@@ -195,6 +195,7 @@ def apply_optimized_homegrown(
     person_model_path: str,
     near_model_path: str | None = None,
     device: str = "cuda:0",
+    cuda_graph: bool = False,
 ) -> PipelineConfig:
     """Build the enabled Homegrown profile for local detector model files.
 
@@ -217,6 +218,8 @@ def apply_optimized_homegrown(
     )
     if near_model_path is not None:
         detector["near_model_path"] = near_model_path
+    if cuda_graph:
+        detector["cuda_graph"] = True
 
     motion = "motion_analysis"
     pipeline.steps.insert(pipeline.steps.index("ball_detect") + 1, motion)

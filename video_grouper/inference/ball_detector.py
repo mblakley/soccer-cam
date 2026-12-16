@@ -97,6 +97,7 @@ def create_session(
     use_gpu: bool = True,
     *,
     sess_options: ort.SessionOptions | None = None,
+    cuda_graph: bool = False,
 ) -> ort.InferenceSession:
     """Create an ONNX inference session.
 
@@ -115,7 +116,13 @@ def create_session(
     providers.append("CPUExecutionProvider")
 
     extra = {"sess_options": sess_options} if sess_options is not None else {}
-    sess = create_ort_session(ort, str(model_path), providers=providers, **extra)
+    sess = None
+    if cuda_graph and "CUDAExecutionProvider" in providers:
+        from video_grouper.inference.detr_detector import try_cuda_graph_session
+
+        sess = try_cuda_graph_session(model_path, providers, sess_options)
+    if sess is None:
+        sess = create_ort_session(ort, str(model_path), providers=providers, **extra)
     logger.info("ONNX session using: %s", sess.get_providers())
     status = execution_status(sess, use_gpu)
     if status["gpu_fallback"]:
@@ -1157,6 +1164,8 @@ def detect_video_candidates(
         "n_frames": n_frames,
         "input_binding": input_binding,
         "seconds_per_detected_frame": round(elapsed / len(cands), 3) if cands else None,
+        "cuda_graph_active": isinstance(detector, DetrBoxDetector)
+        and detector.cuda_graph_active,
         # Damaged camera files are processed, not refused (DECISIONS 2026-12-05);
         # how much timing was estimated is recorded so a consumer can refuse it.
         "timing": {

@@ -13,6 +13,7 @@ from collections.abc import Generator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing
 from itertools import islice
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -24,6 +25,7 @@ from video_grouper.inference.ball_detector import (
     DetectorConfig,
     DetectorFrame,
 )
+from video_grouper.inference.ort_cuda import create_ort_session
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +41,7 @@ IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
 PREP_THREADS = 2
 PREP_AHEAD = 4
+CUDA_PROVIDER = "CUDAExecutionProvider"
 
 
 def field_band_rect(polygon, w: int, h: int) -> tuple[int, int, int, int]:
@@ -134,6 +137,71 @@ def is_box_query_model(session: ort.InferenceSession) -> bool:
     return len(a) == 3 and len(b) == 3 and 4 in (a[-1], b[-1]) and a[1] == b[1]
 
 
+def _cuda_graph_device(session: ort.InferenceSession) -> int | None:
+    options = getattr(session, "get_provider_options", None)
+    if options is None:
+        return None
+    providers = session.get_providers()
+    if not providers or providers[0] != CUDA_PROVIDER:
+        return None
+    cuda = options().get(CUDA_PROVIDER, {})
+    return (
+        int(cuda.get("device_id", "0"))
+        if cuda.get("enable_cuda_graph") == "1"
+        else None
+    )
+
+
+def try_cuda_graph_session(
+    model_path: Path,
+    providers: list[str],
+    options: ort.SessionOptions | None,
+) -> ort.InferenceSession | None:
+    """Open a graph session only for the fixed float inputs and outputs we bind."""
+    requested: list[str | tuple[str, dict[str, str]]] = [
+        (name, {"enable_cuda_graph": "1"}) if name == CUDA_PROVIDER else name
+        for name in providers
+    ]
+    try:
+        session = create_ort_session(
+            ort, str(model_path), providers=requested, sess_options=options
+        )
+        if _cuda_graph_device(session) is not None and is_box_query_model(session):
+            tensors = (*session.get_inputs(), *session.get_outputs())
+            if all(
+                tensor.type == "tensor(float)"
+                and all(isinstance(d, int) and d > 0 for d in tensor.shape)
+                for tensor in tensors
+            ):
+                return session
+    except Exception as exc:  # noqa: BLE001 - retry with the ordinary provider options.
+        logger.info("detect: CUDA graph session unavailable (%s)", exc)
+    return None
+
+
+class _CudaGraphTiles:
+    """Reuse the same device buffers for every tile on one inference thread."""
+
+    def __init__(self, session: ort.InferenceSession, blob: np.ndarray, device_id: int):
+        self.input = ort.OrtValue.ortvalue_from_numpy(blob, "cuda", device_id)
+        self.binding = session.io_binding()
+        self.binding.bind_ortvalue_input(session.get_inputs()[0].name, self.input)
+        self.outputs = {}
+        for output in session.get_outputs():
+            buffer = ort.OrtValue.ortvalue_from_shape_and_type(
+                output.shape, np.float32, "cuda", device_id
+            )
+            self.binding.bind_ortvalue_output(output.name, buffer)
+            self.outputs[output.name] = buffer
+
+    def run(
+        self, session: ort.InferenceSession, names: list[str], blob: np.ndarray
+    ) -> list[np.ndarray]:
+        self.input.update_inplace(blob)
+        session.run_with_iobinding(self.binding)
+        return [self.outputs[name].numpy() for name in names]
+
+
 class DetrBoxDetector:
     def __init__(self, session: ort.InferenceSession, config: DetectorConfig):
         self.session = session
@@ -158,6 +226,9 @@ class DetrBoxDetector:
             max(y for _, y in self.origins) + TILE,
         )
         self._pool: ThreadPoolExecutor | None = None
+        self._graph_device = _cuda_graph_device(session)
+        self._graph: _CudaGraphTiles | None = None
+        self._ordinary_run: ort.RunOptions | None = None
         logger.info(
             "detect: family=box-query input=%dx%d tiles=%d floor=%.2f top_k=%d",
             w,
@@ -176,6 +247,10 @@ class DetrBoxDetector:
     def reads_pixels(self, index: int) -> bool:
         """Each sampled frame is detected on its own; no history is kept."""
         return self.cfg.sampled(index)
+
+    @property
+    def cuda_graph_active(self) -> bool:
+        return self._graph is not None
 
     def _tile(
         self, rgb: np.ndarray, origin: tuple[int, int]
@@ -219,6 +294,27 @@ class DetrBoxDetector:
             for pending in ahead:
                 pending.cancel()
 
+    def _run_tile(self, blob: np.ndarray) -> list[np.ndarray]:
+        outputs = [self.box_out, self.logit_out]
+        inputs = {self.input_name: blob}
+        if (device_id := self._graph_device) is not None:
+            try:
+                if self._graph is None:
+                    self._graph = _CudaGraphTiles(self.session, blob, device_id)
+                    result = self._graph.run(self.session, outputs, blob)
+                    logger.info("detect: box-query CUDA graph active")
+                    return result
+                return self._graph.run(self.session, outputs, blob)
+            except Exception as exc:  # noqa: BLE001 - retry the same tile without replay.
+                logger.info("detect: box-query CUDA graph disabled (%s)", exc)
+                self._graph_device = None
+                self._graph = None
+                self._ordinary_run = ort.RunOptions()
+                self._ordinary_run.add_run_config_entry("gpu_graph_id", "-1")
+        if self._ordinary_run is not None:
+            return self.session.run(outputs, inputs, self._ordinary_run)
+        return self.session.run(outputs, inputs)
+
     def detect(self, frame: DetectorFrame) -> list[CandidateRow]:
         if not self.cfg.sampled(frame.index):
             return []
@@ -230,9 +326,7 @@ class DetrBoxDetector:
         # Close immediately on failed inference so queued tiles are cancelled.
         with closing(self._tiles(rgb)) as tiles:
             for (x, y), (blob, th, tw) in zip(self.origins, tiles, strict=True):
-                out = self.session.run(
-                    [self.box_out, self.logit_out], {self.input_name: blob}
-                )
+                out = self._run_tile(blob)
                 for cx, cy, s, d in decode(out[0], out[1], TILE, SCORE_FLOOR):
                     if cx < tw and cy < th:
                         rows.append((x + cx, y + cy, s, d))

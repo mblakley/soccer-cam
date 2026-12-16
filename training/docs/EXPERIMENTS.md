@@ -8,6 +8,19 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## Detector B CUDA graph replay, 2026-12-16
+
+A short test on an RTX 4070 Laptop GPU compared ordinary inference, device-buffer
+binding, and CUDA graph replay on twelve native tiles from three Reolink frames.
+All three used the same Detector B model, float inputs, and ONNX Runtime 1.24.4.
+Across three interleaved rounds, the median tile times were 39.9 ms, 32.7 ms, and
+21.0 ms respectively, including input and output transfers. Every box and logit
+was identical. The same model on a GTX 1060 produced identical boxes and logits
+on twelve Dahua tiles. CUDA node placement was recorded, and median time moved
+from 90.6 ms with ordinary inference to 88.0 ms with replay. These measurements
+cover the primary model's tile call. Total production throughput also depends
+on the rest of the pipeline.
+
 ## Candidate chooser, play-zone and optics experiments — integration review, 2026-12-15
 
 `training.cli.candidate_chooser` preserves the Reolink leave-one-game-out candidate-ranking

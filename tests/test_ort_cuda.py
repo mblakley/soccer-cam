@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import pytest
 
 from training.tools import gpu_stage_bench
-from video_grouper.inference import ball_detector, ort_cuda
+from video_grouper.inference import ball_detector, detr_detector, ort_cuda
 
 CUDA = "CUDAExecutionProvider"
 DML = "DmlExecutionProvider"
@@ -40,6 +40,49 @@ def test_ball_session_preloads_windows_cuda_before_opening_the_model(monkeypatch
         ("first.onnx", [CUDA, DML, CPU], options),
         ("second.onnx", [CUDA, DML, CPU], options),
     ]
+
+
+@pytest.mark.parametrize("eligible", [False, True])
+def test_ball_session_uses_cuda_graph_only_for_static_box_models(monkeypatch, eligible):
+    model = Path("test.onnx")
+    stock = SimpleNamespace(get_providers=lambda: [CUDA, CPU])
+    floating = "tensor(float)"
+    graph = SimpleNamespace(
+        get_providers=lambda: [CUDA, CPU],
+        get_provider_options=lambda: {
+            CUDA: {"enable_cuda_graph": "1", "device_id": "0"}
+        },
+        get_inputs=lambda: [SimpleNamespace(shape=[1, 3, 512, 512], type=floating)],
+        get_outputs=lambda: [
+            SimpleNamespace(shape=[1, 300, 4], type=floating),
+            SimpleNamespace(
+                shape=[1, 300, 1 if eligible else "classes"], type=floating
+            ),
+        ],
+    )
+    graph_open = Mock(return_value=graph)
+    stock_open = Mock(return_value=stock)
+    monkeypatch.setattr(
+        ball_detector.ort, "get_available_providers", lambda: [CUDA, CPU]
+    )
+    monkeypatch.setattr(detr_detector, "create_ort_session", graph_open)
+    monkeypatch.setattr(ball_detector, "create_ort_session", stock_open)
+
+    assert ball_detector.create_session(model, cuda_graph=True) is (
+        graph if eligible else stock
+    )
+    graph_open.assert_called_once_with(
+        ball_detector.ort,
+        str(model),
+        providers=[(CUDA, {"enable_cuda_graph": "1"}), CPU],
+        sess_options=None,
+    )
+    if eligible:
+        stock_open.assert_not_called()
+    else:
+        stock_open.assert_called_once_with(
+            ball_detector.ort, str(model), providers=[CUDA, CPU]
+        )
 
 
 @pytest.mark.parametrize(

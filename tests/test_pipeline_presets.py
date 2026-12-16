@@ -112,8 +112,9 @@ def test_homegrown_preset_has_expected_steps_in_order():
 
 
 @pytest.mark.parametrize("near_model_path", [None, "/models/near.onnx"])
+@pytest.mark.parametrize("cuda_graph", [False, True])
 def test_optimized_homegrown_round_trips_as_a_normal_pipeline(
-    tmp_path, near_model_path
+    tmp_path, near_model_path, cuda_graph
 ):
     path = tmp_path / "config.ini"
     path.write_text(_REQUIRED_SECTIONS, encoding="utf-8")
@@ -123,6 +124,7 @@ def test_optimized_homegrown_round_trips_as_a_normal_pipeline(
         person_model_path="/models/person.onnx",
         near_model_path=near_model_path,
         device="cpu",
+        cuda_graph=cuda_graph,
     )
     save_config(config, path)
 
@@ -147,6 +149,7 @@ def test_optimized_homegrown_round_trips_as_a_normal_pipeline(
     )
     assert detect.near_model_path == near_model_path
     assert detect.device == steps["field_detect"].device == "cpu"
+    assert detect.cuda_graph is cuda_graph
     assert detect.person_tiles and detect.observation_profile == "production"
     assert (
         detect.shared_motion_strength
