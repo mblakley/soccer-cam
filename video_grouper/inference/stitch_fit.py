@@ -1,4 +1,8 @@
-"""Fit reviewed native stitch windows using the independent checks from 5f54a02e."""
+"""Fit one native stitch map for a recording from independent seam crossings.
+
+The misalignment belongs to the camera's optics for that recording, so every
+crossing is evidence for the same map whenever it happened.
+"""
 
 import hashlib
 import json
@@ -8,8 +12,12 @@ from itertools import pairwise
 
 import numpy as np
 
-from video_grouper.inference.stitch_match import propose
+from video_grouper.inference.stitch_match import propose, windows_matching
 from video_grouper.pipeline.steps.render_stitch import NATIVE_SIZE, StitchMap, _Rejoin
+
+# The fitted displacement must be this many times more common in held-out seam
+# crossings than in the same players' windows away from the seam.
+SEAM_TO_CONTROL_RATE = 3.0
 
 
 def _array(rows):
@@ -101,82 +109,98 @@ def _merge_row_groups(train):
 
 
 def fit_matches(train, held_out, *, seam_x=3840.0):
-    """Evaluate matched native points on crossing groups specified before fitting.
+    """Fit one map to every supported native row and check it on held-out crossings.
 
     Rows carry ``window``, ``y``, ``dx`` and ``dy``. The two partitions must
-    describe separate crossing episodes, even when they share a player.
+    describe separate crossing episodes, even when they share a player. Row
+    groups with too little independent evidence of their own neither shape the
+    map nor extend it. Every remaining group must agree with the single map.
     """
     train_windows, check_windows = _by_window(train), _by_window(held_out)
     if train_windows.keys() & check_windows.keys():
         raise ValueError(
             "Fit and holdout must contain different native crossing windows"
         )
-    outcomes = []
+    groups = []
+    fit_rows, check_rows = [], []
     for group in _merge_row_groups(train):
         data = _array(group)
-        origin = float(np.median(data[:, 0]))
         top, bottom = math.floor(data[:, 0].min()), math.ceil(data[:, 0].max()) + 1
         checks = [r for r in held_out if top <= r["y"] <= bottom - 1]
         windows, check_groups = _by_window(group), _by_window(checks)
-        result = {
-            "status": "insufficient_independent_evidence",
-            "native_rows": [top, bottom],
-            "fit_windows": sorted(windows),
-            "check_windows": sorted(check_groups),
-            "excluded_check_matches_outside_rows": len(held_out) - len(checks),
-        }
-        outcomes.append(result)
-        if (
-            len(windows) < 3
-            or len(check_groups) < 2
-            or len(checks) < 3
-            or bottom - top < 16
-        ):
-            continue
-        fit, linear = _choose_model(group, origin, bottom - top, windows)
-        check_error = _error(checks, origin, fit)
-        baseline = _error(checks, origin, np.zeros((1, 2)))["rmse_px"]
-        result.update(
-            status="holdout_failed",
-            fit=_error(group, origin, fit),
-            held_out=check_error,
-            held_out_uncorrected_rmse_px=baseline,
-            model="row_linear" if linear else "translation",
+        supported = (
+            len(windows) >= 3
+            and len(check_groups) >= 2
+            and len(checks) >= 3
+            and bottom - top >= 16
         )
-        endpoints = _design(np.asarray([top, bottom - 1]), origin, linear) @ fit
-        if (
-            not np.isfinite(endpoints).all()
-            or np.any(endpoints[:, 0] < 3)
-            or np.any(endpoints[:, 0] > 42)
-            or np.any(np.abs(endpoints[:, 1]) > 18)
-        ):
-            result["status"] = "out_of_bounds"
-            continue
-        if (
-            check_error["rmse_px"] <= 2.25
-            and check_error["p90_px"] <= 3.5
-            and check_error["rmse_px"] < 0.5 * baseline
-        ):
-            row_map = {
-                "seam_x": seam_x - 1.5,
-                "half_width": 78,
-                "join_width": 3,
-                "rows": [top, bottom],
-                "edge_taper": [min(16, (bottom - top) // 3)] * 2,
-                "right_minus_left_px": [
-                    [y, round(float(dx), 4), round(float(dy), 4)]
-                    for y, (dx, dy) in zip((top, bottom - 1), endpoints, strict=True)
-                ],
+        groups.append(
+            {
+                "native_rows": [top, bottom],
+                "fit_windows": sorted(windows),
+                "check_windows": sorted(check_groups),
+                "supported": supported,
             }
-            try:
-                # Run the same bounds and fold checks used by the renderer
-                # before publishing a profile that would fail during rendering.
-                _Rejoin(StitchMap.model_validate(row_map), *NATIVE_SIZE)
-            except ValueError:
-                result["status"] = "invalid_sampling_geometry"
-            else:
-                result.update(status="supported_local_proposal", map=row_map)
-    return outcomes
+        )
+        if supported:
+            fit_rows.extend(group)
+            check_rows.append(checks)
+    result = {"status": "insufficient_independent_evidence", "row_groups": groups}
+    if not fit_rows:
+        return result
+    supported_rows = [g["native_rows"] for g in groups if g["supported"]]
+    top, bottom = supported_rows[0][0], supported_rows[-1][1]
+    pooled = [row for checks in check_rows for row in checks]
+    origin = float(np.median(_array(fit_rows)[:, 0]))
+    fit, linear = _choose_model(fit_rows, origin, bottom - top, _by_window(fit_rows))
+    baseline = _error(pooled, origin, np.zeros((1, 2)))["rmse_px"]
+    result.update(
+        status="holdout_failed",
+        native_rows=[top, bottom],
+        fit=_error(fit_rows, origin, fit),
+        held_out=_error(pooled, origin, fit),
+        held_out_uncorrected_rmse_px=baseline,
+        excluded_check_matches=len(held_out) - len(pooled),
+        model="row_linear" if linear else "translation",
+    )
+    endpoints = _design(np.asarray([top, bottom - 1]), origin, linear) @ fit
+    if (
+        not np.isfinite(endpoints).all()
+        or np.any(endpoints[:, 0] < 3)
+        or np.any(endpoints[:, 0] > 42)
+        or np.any(np.abs(endpoints[:, 1]) > 18)
+    ):
+        result["status"] = "out_of_bounds"
+        return result
+    for checks in [pooled, *check_rows]:
+        error = _error(checks, origin, fit)
+        uncorrected = _error(checks, origin, np.zeros((1, 2)))["rmse_px"]
+        if (
+            error["rmse_px"] > 2.25
+            or error["p90_px"] > 3.5
+            or error["rmse_px"] >= 0.5 * uncorrected
+        ):
+            return result
+    row_map = {
+        "seam_x": seam_x - 1.5,
+        "half_width": 78,
+        "join_width": 3,
+        "rows": [top, bottom],
+        "edge_taper": [min(16, (bottom - top) // 3)] * 2,
+        "right_minus_left_px": [
+            [y, round(float(dx), 4), round(float(dy), 4)]
+            for y, (dx, dy) in zip((top, bottom - 1), endpoints, strict=True)
+        ],
+    }
+    try:
+        # Run the same bounds and fold checks used by the renderer
+        # before publishing a profile that would fail during rendering.
+        _Rejoin(StitchMap.model_validate(row_map), *NATIVE_SIZE)
+    except ValueError:
+        result["status"] = "invalid_sampling_geometry"
+    else:
+        result.update(status="supported", map=row_map)
+    return result
 
 
 def _partition(seam_samples):
@@ -252,9 +276,7 @@ def _bind_samples(samples, frames, start, end):
             or image.dtype != np.uint8
             or not math.isfinite(sample["time_s"])
         ):
-            raise ValueError(
-                "Expected unique, active-play, source-clock BGR stitch samples"
-            )
+            raise ValueError("Expected unique, source-clock BGR stitch samples")
         sample["height"], sample["width"] = image.shape[:2]
         x, y = sample["origin_xy"]
         if (
@@ -276,14 +298,45 @@ def _bind_samples(samples, frames, start, end):
     return kinds, digest.hexdigest()
 
 
-def assess_windows(samples, frames, *, start, end, seam_x):
-    """Assess independent crossings and controls inside one active-play half."""
+_FIT_REASONS = {
+    "insufficient_independent_evidence": "insufficient_independent_crossing_evidence",
+    "holdout_failed": "crossings_disagree_on_one_map",
+    "out_of_bounds": "stitch_displacement_out_of_range",
+    "invalid_sampling_geometry": "stitch_displacement_out_of_range",
+}
+
+
+def _control_rates(row_map, check, controls, frames, seam_x, background):
+    """Ask seam and off-seam windows the same question about the fitted map."""
+    rows, dxs, dys = zip(*row_map["right_minus_left_px"], strict=True)
+
+    def displacement_at(y):
+        return float(np.interp(y, rows, dxs)), float(np.interp(y, rows, dys))
+
+    rates = {}
+    for name, samples in (("check", check), ("off_seam", controls)):
+        matching = windows_matching(
+            samples,
+            [frames[row["id"]] for row in samples],
+            seam_x,
+            displacement_at,
+            row_map["rows"],
+            background=background,
+        )
+        rates[name] = {
+            "matching_windows": sorted(matching),
+            "windows": len({row["window_id"] for row in samples}),
+        }
+    return rates
+
+
+def assess_recording(samples, frames, *, start, end, seam_x):
+    """Fit one map from all crossings in a recording.
+
+    Returns the accepted map or ``None``, the reason it was refused or
+    ``None``, and the evidence for either.
+    """
     kinds, sample_digest = _bind_samples(samples, frames, start, end)
-    result = {
-        "decision": "abstained",
-        "evidence": {"samples_sha256": sample_digest},
-        "windows": [],
-    }
     train, check, spans = _partition(kinds["seam"])
     controls = [
         row
@@ -291,58 +344,35 @@ def assess_windows(samples, frames, *, start, end, seam_x):
         if abs(row["seam_x"] - seam_x) >= 120 and row.get("control_of") in spans
     ]
     quiet = [row for row in kinds["background"] if row.get("control_of") in spans]
-    background = [(row, frames[row["id"]]) for row in quiet]
-    control_matches = _measure(controls, frames, seam_x, background) if controls else []
-    # Treat corroborated non-seam echoes as a failed control. Static checks are
-    # references to reject texture, not extra foreground fit/check votes.
     control_groups = len({row["control_of"] for row in controls})
     quiet_groups = len({row["control_of"] for row in quiet})
     report = {
+        "samples_sha256": sample_digest,
         "fit_windows": sorted({row["window_id"] for row in train}),
         "check_windows": sorted({row["window_id"] for row in check}),
         "off_seam_control_windows": control_groups,
         "background_control_windows": quiet_groups,
-        "off_seam_matches": len(control_matches),
     }
-    result["evidence"]["fit_report"] = report
-    if control_groups < 2 or quiet_groups < 2 or control_matches:
-        result["evidence"]["summary"] = (
-            "Foreground echoes appeared outside the seam."
-            if control_matches
-            else "Insufficient independent off-seam or quiet controls."
-        )
-        return result
+    if control_groups < 2 or quiet_groups < 2:
+        return None, "insufficient_seam_controls", report
 
+    background = [(row, frames[row["id"]]) for row in quiet]
     fit_rows = _measure(train, frames, seam_x, background) if train else []
     check_rows = _measure(check, frames, seam_x, background) if check else []
-    results = fit_matches(fit_rows, check_rows, seam_x=seam_x)
-    report.update(
-        fit_matches=len(fit_rows), check_matches=len(check_rows), row_groups=results
+    fit = fit_matches(fit_rows, check_rows, seam_x=seam_x)
+    report.update(fit_matches=len(fit_rows), check_matches=len(check_rows), fit=fit)
+    if fit["status"] != "supported":
+        return None, _FIT_REASONS[fit["status"]], report
+
+    # Ordinary kit repeats inside one player: a badge beside a sponsor mark, or
+    # two boots. Such matches away from the seam only count against the map
+    # when they repeat its displacement, because then the seam did not cause it.
+    rates = _control_rates(fit["map"], check, controls, frames, seam_x, background)
+    report["displacement_controls"] = rates
+    seam_rate, control_rate = (
+        len(rates[name]["matching_windows"]) / rates[name]["windows"]
+        for name in ("check", "off_seam")
     )
-    by_window = {}
-    for group in sorted(
-        results, key=lambda row: row.get("held_out", {}).get("rmse_px", math.inf)
-    ):
-        if group["status"] == "supported_local_proposal":
-            for key in group["fit_windows"] + group["check_windows"]:
-                by_window.setdefault(key, group["map"])
-    for key, row_map in sorted(by_window.items(), key=lambda item: spans[item[0]]):
-        lo, hi = spans[key]
-        result["windows"].append(
-            {
-                "start": lo,
-                "end": hi,
-                "ramp_frames": min(3, (hi - lo) // 2),
-                "map": row_map,
-            }
-        )
-    if result["windows"]:
-        result["decision"] = "applied"
-        result["evidence"]["summary"] = (
-            "Moving foreground echoes passed independent crossing and control checks."
-        )
-    else:
-        result["evidence"]["summary"] = (
-            "No native row group passed independent crossing checks."
-        )
-    return result
+    if seam_rate <= SEAM_TO_CONTROL_RATE * control_rate:
+        return None, "displacement_also_found_away_from_seam", report
+    return fit["map"], None, report

@@ -1,5 +1,12 @@
 # Current Status
 
+## 2026-12-16 — One stitch map per recording
+
+Automatic stitch preflight fits one map from crossings anywhere in the recording and ignores match
+phases and halves (DECISIONS 2026-12-16 (b), EXP-STITCH-03). The report says `validated`, `abstained`
+or `not_applicable`, with a stable reason code. Next: the user notification for `abstained`, and
+support for dual-lens cameras other than the 7680x2160 Reolink.
+
 ## 2026-12-16 — Whole-recording native stitch correction
 
 Automatic Reolink preflight uses independent player crossings to verify one
