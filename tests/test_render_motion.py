@@ -451,6 +451,128 @@ async def test_shared_detection_decode_preserves_source_motion(
 
 
 @pytest.mark.asyncio
+async def test_interrupted_box_query_preserves_detection_evidence_and_shared_motion(
+    tmp_path, monkeypatch
+):
+    from tests.test_detr_detector import ContentSession
+    from video_grouper.inference import (
+        ball_detector,
+        box_query_checkpoint,
+        detr_detector,
+    )
+    from video_grouper.inference.near_detector import NearCanvas
+    from video_grouper.pipeline.base import StepContext
+    from video_grouper.pipeline.manifest import PipelineManifest
+    from video_grouper.pipeline.steps import ball_detect, motion_analysis
+
+    monkeypatch.setattr(box_query_checkpoint, "BLOCK_SAMPLES", 2)
+    monkeypatch.setattr(ball_detector.ort, "__version__", "fixture", raising=False)
+    clip = tmp_path / "native.mp4"
+    pts = _clip(clip)
+    field = _field(tmp_path / "field.json")
+    polygon = np.asarray(json.loads(field.read_text())["polygon"], dtype=float)
+    people_model = tmp_path / "person.onnx"
+    near_model = tmp_path / "near.onnx"
+    people_model.write_bytes(b"person fixture")
+    near_model.write_bytes(b"near fixture")
+
+    class Session(ContentSession):
+        def get_provider_options(self):
+            return {}
+
+    class People:
+        def __init__(self, *_):
+            pass
+
+        def detect(self, image):
+            return [[60.0, 180.0, 86.0, 215.0 + float(image[180, 68, 0]) / 30]]
+
+    class Near:
+        checkpoint_sha256 = "a" * 64
+
+        def __init__(self, _, size, outline, **__):
+            self.canvas = NearCanvas.for_game(size, outline)
+
+        def detect(self, image):
+            return [[220.0 + float(image[260, 220, 0]) / 40, 260.0, 0.8]]
+
+    monkeypatch.setattr(ball_detect, "create_session", lambda path, _: path)
+    monkeypatch.setattr(ball_detect, "TiledPersonDetector", People)
+    monkeypatch.setattr(ball_detect, "NearBallDetector", Near)
+    cfg = ball_detect.BallDetectStepConfig(
+        device="cpu",
+        model_path="local-model.onnx",
+        person_model_path=str(people_model),
+        near_model_path=str(near_model),
+        detect_frame_interval=2,
+        detect_frame_phase=1,
+        shared_motion_strength="standard",
+        decode_threads=2,
+    )
+    model = {
+        "source": "path",
+        "sha256": "b" * 64,
+        "evidence_sha256": {
+            "near": _digest(near_model),
+            "person": _digest(people_model),
+        },
+    }
+
+    async def open_model(self, ctx, opts=None):
+        return session, model.copy()
+
+    monkeypatch.setattr(ball_detect.BallDetectStep, "_open_model", open_model)
+    ctx = StepContext(tmp_path, None, tmp_path)
+    manifest = PipelineManifest.load_or_init(tmp_path, str(clip), "out.mp4")
+    manifest.put("field_polygon_path", str(field))
+    session = Session()
+    assert await ball_detect.BallDetectStep(cfg).run(manifest, ctx)
+    baseline_calls = len(session.digests)
+    path = tmp_path / "detections.json"
+    baseline = json.loads(path.read_bytes())
+    shared_path = Path(manifest.get(motion_analysis.SHARED_MOTION_KEY))
+    baseline_motion = shared_path.read_bytes()
+    path.unlink()
+    shared_path.unlink()
+
+    resumed_cfg = cfg.model_copy(update={"resume_box_query": True})
+    session = Session()
+    tiles = len(
+        detr_detector.tile_origins(detr_detector.field_band_rect(polygon, W, H))
+    )
+    session.fail_at = tiles * 3
+    with pytest.raises(RuntimeError, match="inference failed"):
+        await ball_detect.BallDetectStep(resumed_cfg).run(manifest, ctx)
+    assert not path.exists()
+    assert not shared_path.exists()
+    assert len(list(tmp_path.glob(".box-query-checkpoints/*/*.json"))) == 1
+
+    session = Session()
+    assert await ball_detect.BallDetectStep(resumed_cfg).run(manifest, ctx)
+    assert len(session.digests) == baseline_calls - tiles
+    actual = json.loads(path.read_bytes())
+    baseline["model"].pop("execution")
+    telemetry = actual["model"].pop("execution")
+    assert telemetry["box_query_replayed_samples"] == 1
+    assert telemetry["box_query_inferred_samples"] == 5
+    assert actual == baseline
+    assert shared_path.read_bytes() == baseline_motion
+    shared = motion_analysis.SharedMotion.model_validate_json(shared_path.read_bytes())
+    assert [frame.pts for frame in shared.motion.frames] == pts
+
+    session = Session()
+    new_request = resumed_cfg.model_copy(update={"reprocess_key": "fresh-request"})
+    assert await ball_detect.BallDetectStep(new_request).run(manifest, ctx)
+    assert len(session.digests) == baseline_calls
+    assert (
+        json.loads(path.read_bytes())["model"]["execution"][
+            "box_query_replayed_samples"
+        ]
+        == 0
+    )
+
+
+@pytest.mark.asyncio
 async def test_motion_step_analyzes_when_the_detector_reuses_candidates(
     tmp_path, monkeypatch
 ):

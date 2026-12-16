@@ -102,6 +102,14 @@ it is added beside the full-field one, and the recording completes.
 If Status says no full-field video (a `-raw.mp4` file) was found, or that it
 could not be read, restart the recording from **Trim** to rebuild it.
 
+For Homegrown source installations using a self-contained box-query ONNX file, set
+`resume_box_query = True` under `[PIPELINE.ball_detect]` to retain completed
+blocks of raw ball detections. A retry on the same host can reuse those
+blocks while decoding the original video and rebuilding person observations,
+Near detections and stabilization. A fresh stabilization reprocess request,
+a changed source or model, or an incompatible runtime gets a fresh checkpoint.
+CUDA checkpointing requires a single identifiable NVIDIA GPU.
+
 ## Video Processing Seems Slow
 
 Video processing involves two main steps, both of which are generally fast:

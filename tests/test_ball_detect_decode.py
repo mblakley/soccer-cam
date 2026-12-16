@@ -29,6 +29,7 @@ from video_grouper.inference.ball_detector import (
     decoded_frames,
     inline_frames,
 )
+from video_grouper.inference.box_query_checkpoint import BoxQueryCheckpointRequest
 from video_grouper.inference.yolo_detector import YoloBoxDetector
 
 
@@ -333,6 +334,42 @@ def test_box_detector_through_the_video_loop_matches_serial(
     assert json.dumps(rows) == json.dumps(expected)
     assert sorted(rows) == list(range(0, 17, stride))
     assert any(rows.values())
+
+
+def test_checkpoint_pins_the_threaded_decoder_to_the_hashed_source(
+    moving_ball_video, tmp_path, monkeypatch
+):
+    from tests.test_detr_detector import ContentSession
+
+    source = tmp_path / "native.mkv"
+    data = moving_ball_video.read_bytes()
+    source.write_bytes(data)
+    original = ball_detector.create_detector
+
+    class Session(ContentSession):
+        def get_provider_options(self):
+            return {}
+
+    def replace_before_decode(*args):
+        detector = original(*args)
+        with source.open("ab") as file:
+            file.write(b"changed after source hash")
+        return detector
+
+    checkpoint_dir = tmp_path / "checkpoint"
+    request = BoxQueryCheckpointRequest(checkpoint_dir, "settings", "model", dict)
+    monkeypatch.setattr(ball_detector.ort, "__version__", "fixture", raising=False)
+    monkeypatch.setattr(ball_detector, "create_detector", replace_before_decode)
+    with pytest.raises(RuntimeError, match="source changed before decode"):
+        ball_detector.detect_video_candidates(
+            source,
+            Session(),
+            FIELD,
+            bind_input=True,
+            decode_threads=2,
+            box_query_checkpoint=request,
+        )
+    assert not checkpoint_dir.exists()
 
 
 # --- decoded_frames edge cases, against a stand-in container -----------------
