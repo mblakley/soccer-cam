@@ -1,5 +1,14 @@
 # Current Status
 
+## 2026-12-16 — Native Homegrown render decoding
+
+- The renderer uses up to eight frame and slice decoding threads for H.264 and
+  HEVC. Stabilization and native stitch correction share one verified source hash
+  when both apply. Changes to the source file detected during a combined render
+  leave the previous output in place.
+- A 60-frame native Reolink comparison reproduced every pre-encode projected RGB
+  byte, all video timestamps, 49 original audio packets, and 12 corrected frames.
+
 ## 2026-12-16 — Indexed fixed-response filtering
 
 - Homegrown selection now searches local candidate neighborhoods when filtering

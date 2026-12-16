@@ -194,10 +194,26 @@ async def test_motion_and_stitch_verify_the_same_input_once(render_case, monkeyp
     assert hashed == [source]
 
     original = output.read_bytes()
+    source_digest = profile["input_sha256"]
     profile["input_sha256"] = "a" * 64
     with pytest.raises(ValueError, match="render stitch: source SHA-256 mismatch"):
         await _render(render_case, output.name, profile, motion=track)
     assert hashed == [source, source]
+    assert output.read_bytes() == original
+
+    profile["input_sha256"] = source_digest
+    real_render = render._render_video
+
+    def change_source_during_render(*args):
+        size = real_render(*args)
+        with source.open("ab") as stream:
+            stream.write(b"changed")
+        return size
+
+    monkeypatch.setattr(render, "_render_video", change_source_during_render)
+    with pytest.raises(RuntimeError, match="source changed"):
+        await _render(render_case, output.name, profile, motion=track)
+    assert hashed == [source, source, source]
     assert output.read_bytes() == original
 
 
