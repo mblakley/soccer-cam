@@ -125,7 +125,7 @@ def test_pinned_config_drives_the_shared_homegrown_steps(tmp_path, pinned_env):
     config_path = tmp_path / "config.ini"
     shutil.copy2(CHECKED_IN, config_path)
     plan = plan_from_env(pinned_env)
-    write_pipeline(config_path, plan, device="cuda:0")
+    write_pipeline(config_path, plan, device="cpu")
     config = load_config(config_path)
     specs = config.pipeline.ordered_steps()
     index = HOMEGROWN_STEPS.index("ball_detect") + 1
@@ -138,6 +138,8 @@ def test_pinned_config_drives_the_shared_homegrown_steps(tmp_path, pinned_env):
     detect = steps["ball_detect"]
     for key, (variable, _) in e2e_pipeline.PINNED_MODELS.items():
         assert getattr(detect, key) == str(Path(pinned_env[variable]).resolve())
+    assert detect.device == steps["field_detect"].device == "cpu"
+    assert steps["phase_detect"].model_path == detect.person_model_path
     assert detect.person_tiles and detect.observation_profile == "production"
     assert detect.shared_motion_strength == "standard"
     assert steps["motion_analysis"].stabilization_strength == "standard"

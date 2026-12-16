@@ -22,6 +22,7 @@ from pydantic import BaseModel
 import video_grouper.pipeline.register_steps  # noqa: F401
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepSpec
+from video_grouper.pipeline.presets import apply_optimized_homegrown, get_preset
 from video_grouper.pipeline.reprocess import (
     ReprocessRequest,
     apply_overrides,
@@ -228,7 +229,6 @@ def test_skip_detect_without_detect_in_specs_is_noop():
 @pytest.mark.parametrize("strength", ["light", "standard", "heavy", "extreme"])
 def test_homegrown_stabilization_inserts_analysis_after_raw_detection(strength):
     from video_grouper.pipeline import create_step
-    from video_grouper.pipeline.presets import get_preset
 
     specs = [StepSpec(*row) for row in get_preset("homegrown")]
     request = ReprocessRequest(
@@ -256,6 +256,98 @@ def test_homegrown_stabilization_inserts_analysis_after_raw_detection(strength):
         specs, request.model_copy(update={"request_id": "paid-2"})
     )
     assert next_steps[detector + 1].config["request_key"] == "paid-2"
+
+
+@pytest.mark.parametrize(
+    "strength, request_id, requested_at, expected_key",
+    [
+        ("standard", "req-1", None, "req-1"),
+        ("heavy", None, "2026-12-16T12:00:00Z", "2026-12-16T12:00:00Z"),
+    ],
+)
+@pytest.mark.parametrize("preset", [None, "homegrown"])
+def test_optimized_homegrown_reprocess_replaces_canonical_motion(
+    strength, request_id, requested_at, expected_key, preset
+):
+    specs = apply_optimized_homegrown(
+        model_path="ball.onnx",
+        person_model_path="people.onnx",
+        near_model_path="near.onnx",
+    ).ordered_steps()
+    detector = next(i for i, spec in enumerate(specs) if spec.step_id == "ball_detect")
+    existing_motion = specs[detector + 1]
+    existing_motion.config.update(request_key="prior", extra_setting=42)
+    request = ReprocessRequest(
+        stabilization_strength=strength,
+        config_preset=preset,
+        request_id=request_id,
+        requested_at=requested_at,
+    )
+
+    steps, preseed = apply_overrides(specs, request)
+
+    assert not preseed
+    assert [s.step_id for s in steps] == [s.step_id for s in specs]
+    detector_config = steps[detector].config
+    for name in ("model_path", "person_model_path", "near_model_path"):
+        assert detector_config[name] == specs[detector].config[name]
+    assert detector_config["reprocess_key"] == expected_key
+    assert detector_config.get("shared_motion_strength") == (
+        "standard" if strength == "standard" else None
+    )
+    assert steps[detector + 1].config == {
+        "request_key": expected_key,
+        "stabilization_strength": strength,
+        "extra_setting": 42,
+    }
+    assert steps[detector + 2].config["enabled"] is True
+    assert existing_motion.config["request_key"] == "prior"
+    assert specs[detector].config["shared_motion_strength"] == "standard"
+
+
+def test_reselecting_configured_homegrown_without_strength_keeps_the_profile():
+    specs = apply_optimized_homegrown(
+        model_path="ball.onnx", person_model_path="people.onnx"
+    ).ordered_steps()
+
+    steps, preseed = apply_overrides(specs, ReprocessRequest(config_preset="homegrown"))
+
+    assert steps == specs
+    assert not preseed
+
+
+@pytest.mark.parametrize(
+    "relative_index, motion_steps",
+    [
+        (0, [("motion_analysis", "motion_analysis")] * 2),
+        (-1, [("motion_analysis", "motion_analysis")]),
+        (1, [("motion_analysis", "motion_analysis")]),
+        (0, [("alternate_motion", "motion_analysis")]),
+        (0, [("motion_analysis", "custom_step")]),
+    ],
+)
+def test_homegrown_reprocess_rejects_conflicting_motion_steps(
+    relative_index, motion_steps
+):
+    specs = [StepSpec(*row) for row in get_preset("homegrown")]
+    detector = next(i for i, spec in enumerate(specs) if spec.step_id == "ball_detect")
+    insertion = detector + 1 + relative_index
+    specs[insertion:insertion] = [
+        StepSpec(step_id, step_type, {}) for step_id, step_type in motion_steps
+    ]
+
+    with pytest.raises(ValueError, match="Homegrown motion analysis"):
+        apply_overrides(specs, ReprocessRequest(stabilization_strength="standard"))
+
+
+def test_homegrown_reprocess_rejects_an_additional_legacy_stabilizer():
+    specs = apply_optimized_homegrown(
+        model_path="ball.onnx", person_model_path="people.onnx"
+    ).ordered_steps()
+    specs.insert(0, StepSpec("stabilize", "stabilize", {}))
+
+    with pytest.raises(ValueError, match="Homegrown motion cannot share"):
+        apply_overrides(specs, ReprocessRequest(stabilization_strength="standard"))
 
 
 @pytest.mark.asyncio

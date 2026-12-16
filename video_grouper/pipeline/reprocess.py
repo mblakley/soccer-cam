@@ -142,10 +142,9 @@ class ReprocessRequest(BaseModel):
     # Reuse candidates when the detector can prove their source and geometry.
     skip_detect: bool = False
 
-    # Config swap (e.g. autocam -> homegrown): when set, this run's processing
-    # pipeline is REBUILT from the named preset instead of the pipeline's global
-    # config. Lets a camera manager reprocess a video under a different provider
-    # from the status page. None = keep the global config.
+    # Provider switch (e.g. autocam -> homegrown) uses the named preset. A
+    # Homegrown re-selection on the same configured layout keeps local settings.
+    # None keeps the global config.
     config_preset: str | None = None
 
     # Provenance: ISO 8601 timestamp + who asked. Surfaced in logs only.
@@ -202,10 +201,8 @@ def apply_overrides(
     step_defaults: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[list[StepSpec], list[str]]:
     """Return the request's step list and any legacy artifacts to preseed."""
-    # A config-preset swap replaces the whole processing pipeline for this run
-    # (autocam <-> homegrown): the preset defines the new ordered step list and
-    # nothing is preseeded (a fresh run under the new provider). The manifest was
-    # already invalidated by the restart handler, so the new steps run clean.
+    # A provider change rebuilds the step list and starts with fresh inputs.
+    # Reselecting the configured Homegrown profile retains its local models.
     if request.config_preset:
         from video_grouper.pipeline.presets import get_preset
 
@@ -218,26 +215,30 @@ def apply_overrides(
                 e,
             )
         else:
-            # A preset leaves install-specific settings blank (AutoCam's path and
-            # licence); fill them from the install's own ([AUTOCAM]), as
-            # load_config does for a configured AutoCam step.
-            defaults = step_defaults or {}
-            swapped = []
-            for sid, stype, cfg in rows:
-                merged = dict(cfg)
-                for key, value in (defaults.get(stype) or {}).items():
-                    if value and not merged.get(key):
-                        merged[key] = value
-                swapped.append(StepSpec(step_id=sid, type=stype, config=merged))
+            if request.config_preset == "homegrown" and _matches_homegrown_layout(
+                specs, [(sid, stype) for sid, stype, _ in rows]
+            ):
+                swapped = specs
+            else:
+                # Supply install-level settings such as AutoCam's path and licence.
+                defaults = step_defaults or {}
+                swapped = []
+                for sid, stype, cfg in rows:
+                    merged = dict(cfg)
+                    for key, value in (defaults.get(stype) or {}).items():
+                        if value and not merged.get(key):
+                            merged[key] = value
+                    swapped.append(StepSpec(step_id=sid, type=stype, config=merged))
             if request.stabilization_strength is None:
                 return swapped, []
             specs = swapped
             request = request.model_copy(update={"skip_detect": False})
 
-    if request.stabilization_strength is not None and not any(
-        spec.type == "stabilize" for spec in specs
-    ):
-        return _with_homegrown_motion(specs, request), []
+    if request.stabilization_strength is not None:
+        if not any(spec.type == "stabilize" for spec in specs):
+            return _with_homegrown_motion(specs, request), []
+        if any("motion_analysis" in (spec.step_id, spec.type) for spec in specs):
+            raise ValueError("Homegrown motion cannot share a pipeline with stabilize")
 
     new_specs: list[StepSpec] = []
     preseed: list[str] = []
@@ -260,46 +261,75 @@ def apply_overrides(
     return new_specs, preseed
 
 
+def _matches_homegrown_layout(
+    specs: list[StepSpec], preset: list[tuple[str, str]]
+) -> bool:
+    configured = [(spec.step_id, spec.type) for spec in specs]
+    after_detector = preset.index(("ball_detect", "ball_detect")) + 1
+    optimized = [
+        *preset[:after_detector],
+        ("motion_analysis", "motion_analysis"),
+        *preset[after_detector:],
+    ]
+    return configured in (preset, optimized)
+
+
 def _with_homegrown_motion(
     specs: list[StepSpec], request: ReprocessRequest
 ) -> list[StepSpec]:
     required = ["field_detect", "ball_detect", "ball_select", "plan_camera", "render"]
     if [step.type for step in specs if step.type in required] != required or any(
-        step.type in {"autocam", "motion_analysis", "fanout"}
-        or step.step_id == "motion_analysis"
-        for step in specs
+        step.type in {"autocam", "fanout"} for step in specs
     ):
         raise ValueError("Stabilization is available on the Homegrown camera pipeline")
-    steps = []
+
+    detector_index = next(
+        i for i, step in enumerate(specs) if step.type == "ball_detect"
+    )
+    motion_index = detector_index + 1
+    motion_slots = [
+        i
+        for i, step in enumerate(specs)
+        if "motion_analysis" in (step.step_id, step.type)
+    ]
+    motion_config = {}
+    remaining = motion_index
+    if motion_slots:
+        existing = specs[motion_slots[0]]
+        if motion_slots != [motion_index] or (existing.step_id, existing.type) != (
+            "motion_analysis",
+            "motion_analysis",
+        ):
+            raise ValueError(
+                "Homegrown motion analysis must follow ball detection once"
+            )
+        motion_config = existing.config
+        remaining += 1
+
     request_key = request.request_id or request.requested_at
-    for step in specs:
-        if step.type != "ball_detect":
-            steps.append(step)
-            continue
-        detector_config = step.config | {
-            "reuse_raw_detections": request.skip_detect,
-            "reprocess_key": request_key,
-        }
-        if request.stabilization_strength == "standard":
-            detector_config["shared_motion_strength"] = "standard"
-        steps.append(
-            StepSpec(
-                step.step_id,
-                step.type,
-                detector_config,
-            )
-        )
-        steps.append(
-            StepSpec(
-                "motion_analysis",
-                "motion_analysis",
-                {
-                    "stabilization_strength": request.stabilization_strength,
-                    "request_key": request_key,
-                },
-            )
-        )
-    return steps
+    detector = specs[detector_index]
+    detector_config = detector.config | {
+        "reuse_raw_detections": request.skip_detect,
+        "reprocess_key": request_key,
+    }
+    if request.stabilization_strength == "standard":
+        detector_config["shared_motion_strength"] = "standard"
+    else:
+        detector_config.pop("shared_motion_strength", None)
+    return [
+        *specs[:detector_index],
+        StepSpec(detector.step_id, detector.type, detector_config),
+        StepSpec(
+            "motion_analysis",
+            "motion_analysis",
+            motion_config
+            | {
+                "stabilization_strength": request.stabilization_strength,
+                "request_key": request_key,
+            },
+        ),
+        *specs[remaining:],
+    ]
 
 
 # ---------------------------------------------------------------------------

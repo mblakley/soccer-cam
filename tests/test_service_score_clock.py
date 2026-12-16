@@ -1,0 +1,232 @@
+"""Independent truth must survive the product's native packet clock."""
+
+import json
+import shutil
+from fractions import Fraction
+from hashlib import sha256
+
+import av
+import numpy as np
+import pytest
+
+from training.cli.service_score_clock import (
+    PacketClock,
+    _bind_frames,
+    bind_service_clock,
+)
+
+
+@pytest.fixture(autouse=True)
+def mock_file_system():  # noqa: PT004
+    yield None
+
+
+@pytest.fixture(autouse=True)
+def mock_ffmpeg():  # noqa: PT004
+    yield None
+
+
+def _save(path, value):
+    data = json.dumps(value).encode()
+    path.write_bytes(data)
+    return sha256(data).hexdigest()
+
+
+def _original(path, seed):
+    random = np.random.default_rng(seed)
+    with av.open(str(path), "w") as media:
+        stream = media.add_stream("libx264", rate=20)
+        stream.width, stream.height, stream.pix_fmt = 64, 48, "yuv420p"
+        stream.options = {"g": "1", "preset": "ultrafast"}
+        for i in range(108):
+            pixels = random.integers(0, 256, (48, 64, 3), dtype=np.uint8)
+            frame = av.VideoFrame.from_ndarray(pixels, format="rgb24")
+            frame.pts = i
+            media.mux(stream.encode(frame))
+        media.mux(stream.encode())
+
+
+def _remux_trim(files, path, first=4, after=212):
+    with av.open(str(path), "w") as output:
+        for n, raw in enumerate(files):
+            with av.open(str(raw)) as source:
+                video = source.streams.video[0]
+                if n == 0:
+                    stream = output.add_stream_from_template(video)
+                tick = int(Fraction(1, 20) / video.time_base)
+                for i, packet in enumerate(source.demux(video)):
+                    g = n * 108 + i
+                    if packet.pts is None or not first <= g < after:
+                        continue
+                    offset = (n * 108 - first) * tick
+                    packet.pts += offset
+                    packet.dts += offset
+                    packet.stream = stream
+                    output.mux(packet)
+
+
+def test_finished_service_clock_keeps_all_200_marks_across_two_originals(tmp_path):
+    segments = tmp_path / "originals"
+    segments.mkdir()
+    paths = [segments / f"segment-{i}.mp4" for i in range(2)]
+    for i, path in enumerate(paths):
+        _original(path, i)
+    trimmed, rendered = tmp_path / "trimmed.mp4", tmp_path / "tracked.mp4"
+    _remux_trim(paths, trimmed)
+    shutil.copyfile(trimmed, rendered)
+
+    subject = "heat__2026.05.28_vs_Test_away"
+    metadata, sample, labels = (
+        tmp_path / name for name in ("game.json", "sample.json", "labels.json")
+    )
+    game_sha = _save(
+        metadata,
+        {
+            "game_id": subject,
+            "video_rotation": 0,
+            "game_state": [
+                {
+                    "phase": "first_half",
+                    "source": "human",
+                    "start": [paths[0].stem, 4],
+                    "end": [paths[0].stem, 106],
+                },
+                {
+                    "phase": "second_half",
+                    "source": "human",
+                    "start": [paths[1].stem, 2],
+                    "end": [paths[1].stem, 104],
+                },
+            ],
+            "segments": [
+                {
+                    "seg": path.stem,
+                    "global_offset": i * 108,
+                    "frames": 108,
+                    "w": 64,
+                    "h": 48,
+                }
+                for i, path in enumerate(paths)
+            ],
+        },
+    )
+    input_and_output = {"input_path": str(trimmed), "output_path": str(rendered)}
+    _save(tmp_path / "state.json", {"status": "pipeline_complete"})
+    _save(
+        tmp_path / "pipeline_state.json",
+        {
+            **input_and_output,
+            "artifacts": input_and_output,
+            "steps": [{"step_id": "render", "status": "complete"}],
+        },
+    )
+    # Neither opening nor closing play has a mark at its canonical endpoint.
+    marked = [*range(5, 105), *range(111, 211)]
+    sample_rows = [
+        {
+            "frame_idx": g,
+            "seg": paths[g // 108].stem,
+            "f": g % 108,
+            "seeded": False,
+            "reason": "uniform",
+        }
+        for g in marked
+    ]
+    sample_doc = {
+        "game_id": subject,
+        "set": f"{subject}__render_gate_truth",
+        "hint_source": "none",
+        "full_frame": True,
+        "src_w": 64,
+        "src_h": 48,
+        "n_frames": 200,
+        "frames": sample_rows,
+    }
+    marks = [
+        {
+            "frame_idx": g,
+            "source": "human",
+            "action": "ball",
+            "x": 11,
+            "y": 10,
+        }
+        for g in marked
+    ]
+    marks[-1] = {**marks[-1], "action": "not_visible", "x": None, "y": None}
+    sample_sha, labels_sha = _save(sample, sample_doc), _save(labels, marks)
+
+    def bind(sha):
+        return bind_service_clock(
+            tmp_path,
+            metadata,
+            segments,
+            sample,
+            labels,
+            game_sha256=game_sha,
+            sample_sha256=sha,
+            human_sha256=labels_sha,
+        )
+
+    report = bind(sample_sha)
+    assert [frame["g"] for frame in report["frames"]] == list(range(4, 212))
+    assert report["frames"][104]["source_segment"] == paths[1].stem
+    assert report["frames"][104]["source_frame"] == 0
+    assert report["time_base"] == report["output_time_base"]
+    assert report["output_origin_offset"] == [0, 1]
+    assert report["halves"] == {"h1": [4, 106], "h2": [110, 212]}
+    assert [label["g"] for label in report["labels"]] == marked
+    assert report["labels"][-1] == {"g": 210, "state": "not_visible"}
+
+    for first, after in ((5, 212), (4, 211)):
+        assert all(first <= g < after for g in marked)
+        _remux_trim(paths, trimmed, first, after)
+        shutil.copyfile(trimmed, rendered)
+        with pytest.raises(ValueError, match="canonical reviewed active-play ranges"):
+            bind(sample_sha)
+
+    _remux_trim(paths, trimmed)
+    shutil.copyfile(trimmed, rendered)
+    sample_rows[24]["f"] += 1
+    wrong_sha = _save(sample, sample_doc)
+    with pytest.raises(ValueError, match="digest mismatch"):
+        bind(sample_sha)
+    with pytest.raises(ValueError, match="unmapped independent label"):
+        bind(wrong_sha)
+
+
+def _clock(pts, contents):
+    return PacketClock(
+        "digest", (64, 48), Fraction(1, 1000), list(zip(pts, contents, strict=True))
+    )
+
+
+def test_output_must_keep_a_constant_rational_pts_offset():
+    originals = {
+        g: ("raw", g, g * 50, Fraction(1, 1000), f"packet-{g}") for g in range(3)
+    }
+    content = [f"packet-{g}" for g in range(3)]
+    trimmed = _clock([0, 50, 100], content)
+    output = _clock([20, 70, 120], content)
+    frames, origin = _bind_frames(originals, trimmed, output)
+    assert origin == Fraction(1, 50)
+    assert [frame["output_pts"] for frame in frames] == [20, 70, 120]
+    with pytest.raises(ValueError, match="changed presentation timing"):
+        _bind_frames(originals, trimmed, _clock([20, 69, 120], content))
+    with pytest.raises(ValueError, match="changed camera cadence"):
+        _bind_frames(
+            originals, _clock([0, 45, 100], content), _clock([20, 65, 120], content)
+        )
+
+
+def test_packet_identity_refuses_a_drop_or_two_possible_sources():
+    originals = {
+        g: ("raw", g, g * 50, Fraction(1, 1000), c) for g, c in enumerate("abcabc")
+    }
+    ambiguous = _clock([0, 50, 100], "abc")
+    with pytest.raises(ValueError, match="ambiguous original packet identity"):
+        _bind_frames(originals, ambiguous, ambiguous)
+    lost = _clock([0, 100], "ac")
+    with pytest.raises(
+        ValueError, match="does not match a contiguous original packet span"
+    ):
+        _bind_frames(originals, lost, lost)
