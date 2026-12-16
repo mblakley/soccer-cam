@@ -5,7 +5,9 @@ import json
 import numpy as np
 import pytest
 
+from video_grouper.inference import continuity_recovery, experiment_framer
 from video_grouper.inference.continuity_recovery import FlightEvidence, _tagged_rows
+from video_grouper.inference.field_size import FieldSize
 from video_grouper.pipeline.steps.ball_select import (
     BallSelectStepConfig,
     _run_selection,
@@ -132,6 +134,98 @@ def test_ordered_flight_witnesses_allow_transfer(tmp_path, inputs):
     assert _camera(trajectory, polygon, camera, recovery=recovery) == _camera(
         trajectory, polygon, camera
     )
+
+
+@pytest.mark.parametrize(
+    "scenario", ["sideline", "ordered_flight", "in_play_restart", "stale_reacquisition"]
+)
+def test_player_context_changes_only_camera_targets_for_an_unwitnessed_transfer(
+    monkeypatch, inputs, scenario
+):
+    polygon_file, art = inputs
+    width, height = art["src_w"], art["src_h"]
+    field = np.array(json.loads(polygon_file.read_text())["polygon"]) / [width, height]
+    stale = scenario == "stale_reacquisition"
+    end = 164 if stale else 116
+    frames = np.arange(0, end, 4)
+    destination_y = 560.0 if scenario == "in_play_restart" else 240.0
+
+    def in_flight(x):
+        return 560.0 + (destination_y - 560.0) * (x - 460.0) / (1200.0 - 460.0)
+
+    balls = []
+    track_xy = np.full((len(frames), 2), np.nan)
+    confidence = np.zeros(len(frames))
+    for i, frame in enumerate(frames):
+        rows = []
+        returning = frame in {100, 156, 160} if stale else frame >= 100
+        if frame <= 12 or returning:
+            track_xy[i] = [460.0, 560.0]
+        elif 44 <= frame < 100:
+            movement = (frame - 44) / 2 if scenario == "in_play_restart" else 0.0
+            track_xy[i] = [1200.0 + movement, destination_y]
+        if np.isfinite(track_xy[i]).all():
+            confidence[i] = 1.0
+            rows.append([*track_xy[i], 0.8])
+        if 8 <= frame < 44:
+            rows.append([1200.0, destination_y, 0.08])
+        if frame == 16:
+            rows.append([650.0, in_flight(650.0), 0.16])
+        if frame == 24:
+            rows.append([960.0, in_flight(960.0), 0.16])
+        if scenario == "ordered_flight" and frame == 36:
+            rows.append([1060.0, in_flight(1060.0), 0.16])
+        balls.append([[x / width, y / height, p, 4.0, 0.0] for x, y, p in rows])
+
+    obs = {
+        "width": width,
+        "height": height,
+        "field": field,
+        "frames": frames,
+        "times": frames / 20.0,
+        "balls": balls,
+        "player_boxes": [[] for _ in frames],
+    }
+    monkeypatch.setattr(
+        experiment_framer,
+        "ball_series",
+        lambda *_args: (track_xy.copy(), confidence.copy()),
+    )
+    cfg = experiment_framer.TrackConfig(angular_link=True, great_circle=True)
+
+    def plan():
+        return experiment_framer.plan_clip(
+            obs,
+            {},
+            0,
+            end,
+            field_size=FieldSize(95.0, 60.0, "prior:11v11"),
+            hybrid=False,
+            track_cfg=cfg,
+            recover_camera_track=True,
+        )
+
+    camera, diag, tracked = plan()
+    actual_recover = continuity_recovery.recover_track
+
+    def stock_context(*args, **kwargs):
+        xy, conf, details = actual_recover(*args, **kwargs)
+        return xy, conf, {**details, "camera_context_holds": []}
+
+    monkeypatch.setattr(continuity_recovery, "recover_track", stock_context)
+    control, _, control_track = plan()
+    assert tracked == control_track
+    holds = diag["camera_track_recovery"]["camera_context_holds"]
+    if scenario in {"ordered_flight", "in_play_restart"}:
+        assert not holds
+        assert camera == control
+    else:
+        (hold,) = holds
+        assert hold["departure_frame"] == 12
+        assert hold["destination_frame"] == 44
+        assert hold["origin_frame"] <= 12
+        assert hold["end_exclusive"] == (160 if stale else 104)
+        assert camera[65][0] < control[65][0] - 200
 
 
 def test_two_short_unsupported_legs_into_stationary_response_are_guarded(

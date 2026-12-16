@@ -616,6 +616,31 @@ def infield_player_angles(boxes, width, height, polygon_px, cfg=None) -> list:
     return out
 
 
+def _departure_player_centers(boxes, width, height, polygon_px, anchor, cfg):
+    import cv2  # noqa: PLC0415
+
+    from video_grouper.inference.continuity_recovery import SOURCE_RADIUS_DEG
+
+    polygon = polygon_px.astype(np.float32)
+    anchor_ray = track_angles([anchor], width, height, cfg)
+    centers = []
+    for boxes_at_frame in boxes:
+        rows = np.asarray(boxes_at_frame, dtype=float).reshape(-1, 4)
+        feet = np.c_[(rows[:, 0] + rows[:, 2]) * 0.5 * width, rows[:, 3] * height]
+        feet = np.asarray(
+            [p for p in feet if cv2.pointPolygonTest(polygon, tuple(p), False) >= 0]
+        ).reshape(-1, 2)
+        if len(feet):
+            rays = track_angles(feet, width, height, cfg)
+            within = (
+                angle_distance(anchor_ray, rays, great_circle=True)[0]
+                <= SOURCE_RADIUS_DEG
+            )
+            feet = feet[within]
+        centers.append(np.median(feet, axis=0) if len(feet) >= 4 else anchor)
+    return centers
+
+
 def feet_world(boxes, width, height, geometry):
     out = []
     for b in boxes:
@@ -1184,6 +1209,28 @@ def plan_clip(
     lf = np.where(np.isfinite(lf), lf, path_cfg.lens_lost_deg)
     pf = to_frames(f_upd, crowd, all_frames)
     n = len(all_frames)
+
+    # An independently observed distractor only changes the viewport objectives.
+    # The selected trajectory and its confidence remain available to callers.
+    for hold in (recovery or {}).get("camera_context_holds", ()):
+        start, stop = hold["departure_frame"], hold["end_exclusive"]
+        affected = (all_frames > start) & (all_frames < stop)
+        bf[affected] = np.nan
+        cf[affected] = 0.0
+        lf[affected] = np.maximum(lf[affected], path_cfg.lens_lost_deg)
+        pf[affected] = hold["anchor_xy"]
+        samples = np.flatnonzero((f_upd > start) & (f_upd < stop))
+        if len(samples) >= 2:
+            context = _departure_player_centers(
+                [boxes[k] for k in samples],
+                width,
+                height,
+                polygon,
+                hold["anchor_xy"],
+                track_cfg,
+            )
+            follow = affected & (all_frames >= start + fps * track_cfg.interp_max_s)
+            pf[follow] = to_frames(f_upd[samples], context, all_frames[follow])
 
     def angles(xy):
         yaw = np.full(len(xy), np.nan)
