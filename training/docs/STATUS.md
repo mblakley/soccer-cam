@@ -4,8 +4,9 @@
 
 - The filter sharpens 1080p upscales visibly but adds no detail, and its HIGH mode alters object
   outlines. Raising the encode bitrate from 8 to 16 or 24 Mbit/s changes nothing visible. The
-  1080p clean-up modes make very small differences.
-- The panorama clean-up comparison with detector B is queued. No pipeline step is planned.
+  1080p clean-up modes make very small differences. The filter runs only on RTX GPUs.
+- The panorama clean-up comparison with detector B is queued, waiting for a GPU slot. No pipeline
+  step is planned.
 
 ## 2026-12-16 — Indexed fixed-response filtering
 

@@ -54,22 +54,20 @@ Two production GPU jobs ran beside it, so throughput figures are lower bounds.
 - *A2 is close to neutral.* DEBLUR is slightly crisper and DENOISE slightly softer (it smooths
   grass texture). Both differences are very small.
 
-**Throughput.** All figures are on the shared 4070 Laptop GPU.
+**Throughput.** Model time only, on the shared 4070 Laptop GPU, so these are lower bounds.
 
-- *Upscale to 1080p, model only.*
+| operation | input | output | HIGH or DENOISE | ULTRA or DEBLUR |
+|---|---|---|---|---|
+| upscale | 960x540 | 1920x1080 | 220 fps | 207 fps |
+| upscale | 1280x720 | 1920x1080 | 180 fps | 118 fps |
+| upscale | 1600x900 | 1920x1080 | 90 fps (with warm-up) | 69 fps |
+| clean-up, scale 1 | 1920x1080 | 1920x1080 | 35-37 fps | 33-35 fps |
+| clean-up, scale 1 | 7680x2160 panorama | 7680x2160 | about 6 fps | not measured |
 
-  | input | HIGH | ULTRA |
-  |---|---|---|
-  | 960x540 | 220 fps | 207 fps |
-  | 1280x720 | 180 fps | 118 fps |
-  | 1600x900 | 90 fps (with warm-up) | 69 fps |
-
-- *Encode cost.* The render-equivalent CPU H.264 encode runs at about 22 fps, so a serial filter
-  step costs about 10-25% more wall time.
-- *1080p clean-up, model only.* DENOISE 35-37 fps, DEBLUR 33-35 fps.
-- *Full panorama clean-up, model only.* About 6 fps at 7680x2160.
-- *Full-game estimate (about 108k frames).* A 1080p clean-up pass takes about 50 min of model
-  time on this GPU.
+- *Encode cost.* The render-equivalent CPU H.264 encode runs at about 22 fps, so a serial upscale
+  step adds about 10-25% to wall time.
+- *Full game (about 108k frames).* A 1080p clean-up pass takes about 50 min of model time on this
+  GPU. A panorama clean-up pass would take about 5 h.
 
 **Implementation notes.**
 
@@ -80,10 +78,17 @@ Two production GPU jobs ran beside it, so throughput figures are lower bounds.
 - Rebuilding a full-panorama effect leaks about 0.5 GB of GPU memory per rebuild. The panorama
   run therefore keeps one effect per mode.
 
-**Result, B.** Pending (queued).
+**Result, B.** Pending. The panorama clean-up runs are queued and waiting for a GPU slot free of
+production jobs.
+
+**Hardware caveat.** The filter runs only on NVIDIA RTX GPUs. Machines without one, including our
+GTX 1060 worker, cannot run it at all. Any use would therefore be an optional step on RTX
+machines, never a default.
 
 **Conclusion so far.** More encode bits buy nothing visible. The filter sharpens edges without
-adding detail, and its HIGH mode alters shapes. A pipeline step is not justified on these results.
+adding detail, and its HIGH mode alters shapes, so ULTRA is the only faithful upscale mode. The
+1080p clean-up modes make very small differences. With the RTX-only limit, a pipeline step is not
+justified on these results.
 
 ## Detector B CUDA graph replay, 2026-12-16
 
