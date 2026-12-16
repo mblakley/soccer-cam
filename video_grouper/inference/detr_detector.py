@@ -8,12 +8,18 @@ panorama would halve the ball's size. Overlapping tiles are merged by a greedy d
 
 import json
 import logging
+from collections import deque
+from collections.abc import Generator
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import closing
+from itertools import islice
 
 import cv2
 import numpy as np
 import onnxruntime as ort
 
 from video_grouper.inference.ball_detector import (
+    GPU_PROVIDERS,
     CandidateRow,
     DetectorConfig,
     DetectorFrame,
@@ -31,6 +37,8 @@ SCORE_FLOOR = 0.05
 TOP_K = 20
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
+PREP_THREADS = 2
+PREP_AHEAD = 4
 
 
 def field_band_rect(polygon, w: int, h: int) -> tuple[int, int, int, int]:
@@ -143,6 +151,13 @@ class DetrBoxDetector:
         self.origins = tile_origins(
             field_band_rect(config.polygon, config.src_w, config.src_h)
         )
+        self._read_rect = (
+            min(x for x, _ in self.origins),
+            min(y for _, y in self.origins),
+            max(x for x, _ in self.origins) + TILE,
+            max(y for _, y in self.origins) + TILE,
+        )
+        self._pool: ThreadPoolExecutor | None = None
         logger.info(
             "detect: family=box-query input=%dx%d tiles=%d floor=%.2f top_k=%d",
             w,
@@ -162,27 +177,69 @@ class DetrBoxDetector:
         """Each sampled frame is detected on its own; no history is kept."""
         return self.cfg.sampled(index)
 
+    def _tile(
+        self, rgb: np.ndarray, origin: tuple[int, int]
+    ) -> tuple[np.ndarray, int, int]:
+        x0, y0 = self._read_rect[:2]
+        x, y = origin[0] - x0, origin[1] - y0
+        tile = rgb[y : y + TILE, x : x + TILE]
+        th, tw = tile.shape[:2]
+        if th < TILE or tw < TILE:
+            tile = cv2.copyMakeBorder(
+                tile, 0, TILE - th, 0, TILE - tw, cv2.BORDER_CONSTANT
+            )
+        return self._blob(tile), th, tw
+
+    def _tiles(self, rgb: np.ndarray) -> Generator[tuple[np.ndarray, int, int]]:
+        get_providers = getattr(self.session, "get_providers", None)
+        providers = get_providers() if get_providers is not None else ()
+        if not providers or providers[0] not in GPU_PROVIDERS:
+            # ORT can fall back to CPU after the session was created.
+            self.close()
+            for origin in self.origins:
+                yield self._tile(rgb, origin)
+            return
+        if self._pool is None:
+            self._pool = ThreadPoolExecutor(
+                PREP_THREADS, thread_name_prefix="detr-tile-prep"
+            )
+        pool = self._pool
+        todo = iter(self.origins)
+        ahead: deque[Future[tuple[np.ndarray, int, int]]] = deque()
+        try:
+            for origin in islice(todo, PREP_AHEAD):
+                ahead.append(pool.submit(self._tile, rgb, origin))
+            while ahead:
+                prepared = ahead.popleft().result()
+                next_origin = next(todo, None)
+                if next_origin is not None:
+                    ahead.append(pool.submit(self._tile, rgb, next_origin))
+                yield prepared
+        finally:
+            for pending in ahead:
+                pending.cancel()
+
     def detect(self, frame: DetectorFrame) -> list[CandidateRow]:
         if not self.cfg.sampled(frame.index):
             return []
         if frame.bgr is None:
             raise RuntimeError(f"detect: frame {frame.index} needs its pixels")
-        rgb = cv2.cvtColor(frame.bgr, cv2.COLOR_BGR2RGB)
+        x0, y0, x1, y1 = self._read_rect
+        rgb = cv2.cvtColor(frame.bgr[y0:y1, x0:x1], cv2.COLOR_BGR2RGB)
         rows: list[CandidateRow] = []
-        for x, y in self.origins:
-            tile = rgb[y : y + TILE, x : x + TILE]
-            th, tw = tile.shape[:2]
-            if th < TILE or tw < TILE:
-                tile = cv2.copyMakeBorder(
-                    tile, 0, TILE - th, 0, TILE - tw, cv2.BORDER_CONSTANT
+        # Close immediately on failed inference so queued tiles are cancelled.
+        with closing(self._tiles(rgb)) as tiles:
+            for (x, y), (blob, th, tw) in zip(self.origins, tiles, strict=True):
+                out = self.session.run(
+                    [self.box_out, self.logit_out], {self.input_name: blob}
                 )
-            out = self.session.run(
-                [self.box_out, self.logit_out], {self.input_name: self._blob(tile)}
-            )
-            for cx, cy, s, d in decode(out[0], out[1], TILE, SCORE_FLOOR):
-                if cx < tw and cy < th:
-                    rows.append((x + cx, y + cy, s, d))
+                for cx, cy, s, d in decode(out[0], out[1], TILE, SCORE_FLOOR):
+                    if cx < tw and cy < th:
+                        rows.append((x + cx, y + cy, s, d))
         return merge(rows, MERGE_RADIUS, TOP_K)
 
     def close(self) -> None:
-        """Tiles are processed synchronously; nothing to release."""
+        """Stops the tile-preparation threads, if any."""
+        if self._pool is not None:
+            self._pool.shutdown(wait=True, cancel_futures=True)
+            self._pool = None

@@ -3,6 +3,8 @@
 import asyncio
 import logging
 import math
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from fractions import Fraction
 from hashlib import file_digest
 from pathlib import Path
@@ -25,6 +27,7 @@ logger = logging.getLogger(__name__)
 
 type StabilizationStrength = Literal["light", "standard", "heavy", "extreme"]
 SHARED_MOTION_KEY = "shared_render_motion_path"
+MOTION_WORKERS = 3
 
 # Translation at 7680-wide source, rotation in degrees, log-scale, and smoothing seconds.
 _PRESETS = {
@@ -91,7 +94,12 @@ class MotionEstimator:
     """The native-frame estimator shared by standalone and detector decodes."""
 
     def __init__(
-        self, polygon: np.ndarray | None, cfg: MotionAnalysisConfig, source_name: str
+        self,
+        polygon: np.ndarray | None,
+        cfg: MotionAnalysisConfig,
+        source_name: str,
+        *,
+        phase_workers: int = 1,
     ) -> None:
         if (
             polygon is None
@@ -108,6 +116,15 @@ class MotionEstimator:
         self.previous: list[np.ndarray] = []
         self.size = (0, 0)
         self.time_base: Fraction | None = None
+        self._phase_pool = (
+            ThreadPoolExecutor(max_workers=phase_workers, thread_name_prefix="motion")
+            if phase_workers > 1
+            else None
+        )
+
+    def close(self) -> None:
+        if self._phase_pool is not None:
+            self._phase_pool.shutdown(cancel_futures=True)
 
     def _set_geometry(
         self, width: int, height: int, time_base: Fraction | None
@@ -165,8 +182,16 @@ class MotionEstimator:
 
         if self.previous:
             vectors, valid = [], []
-            for old, new in zip(self.previous, current, strict=True):
-                shift, response = cv2.phaseCorrelate(old, new)
+            # At most one frame pair is queued. Preserve region order for the fit.
+            correlations = (
+                self._phase_pool.map(cv2.phaseCorrelate, self.previous, current)
+                if self._phase_pool is not None
+                else (
+                    cv2.phaseCorrelate(old, new)
+                    for old, new in zip(self.previous, current, strict=True)
+                )
+            )
+            for shift, response in correlations:
                 vectors.append((shift[0] / self.scale, shift[1] / self.scale))
                 valid.append(response >= 0.05 and bool(np.isfinite(shift).all()))
             if sum(valid) >= 3:
@@ -219,20 +244,36 @@ class MotionEstimator:
 
 
 def analyze_motion(
-    input_path: Path, field_path: Path, cfg: MotionAnalysisConfig
+    input_path: Path,
+    field_path: Path,
+    cfg: MotionAnalysisConfig,
+    *,
+    workers: int = MOTION_WORKERS,
 ) -> RenderMotion:
     """Decode every frame once, recording the measured clock with each correction."""
     import av
 
     from video_grouper.pipeline.steps.render import _load_field
 
-    estimator = MotionEstimator(_load_field(str(field_path)), cfg, str(input_path))
     # The decoder reads the very bytes named by the digest, even after a path replacement.
-    with input_path.open("rb") as source:
+    with (
+        closing(
+            MotionEstimator(
+                _load_field(str(field_path)),
+                cfg,
+                str(input_path),
+                phase_workers=workers,
+            )
+        ) as estimator,
+        input_path.open("rb") as source,
+    ):
         digest = file_digest(source, "sha256").hexdigest()
         source.seek(0)
         with av.open(source, mode="r") as media:
             stream = media.streams.video[0]
+            if workers > 1:
+                stream.thread_type = "AUTO"
+                stream.thread_count = workers
             estimator._set_geometry(stream.width, stream.height, stream.time_base)
             for index, frame in enumerate(media.decode(stream)):
                 estimator.consume(frame, index)

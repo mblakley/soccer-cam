@@ -71,6 +71,7 @@ from video_grouper.pipeline.steps.licensed_model import (
     selector_digest,
 )
 from video_grouper.pipeline.steps.motion_analysis import (
+    MOTION_WORKERS,
     SHARED_MOTION_KEY,
     MotionAnalysisConfig,
     MotionEstimator,
@@ -433,7 +434,9 @@ def _run_detection_with_session(
     estimator = None
     if shared_motion_path is not None:
         try:
-            estimator = MotionEstimator(motion_polygon, motion_cfg, video_path)
+            estimator = MotionEstimator(
+                motion_polygon, motion_cfg, video_path, phase_workers=MOTION_WORKERS
+            )
         except ValueError as exc:
             logger.info("motion analysis: cannot share detection frames: %s", exc)
 
@@ -462,6 +465,8 @@ def _run_detection_with_session(
         if on_status is not None:
             on_status(status)
 
+    # Keep the original owner if invalid source timing disables observation.
+    motion_estimator = estimator
     observer: NativeFrameObserver | None = observe if estimator is not None else None
     try:
         cands, info = detect_video_candidates(
@@ -487,6 +492,8 @@ def _run_detection_with_session(
             on_sampled_frame=evidence.observe if evidence is not None else None,
         )
     finally:
+        if motion_estimator is not None:
+            motion_estimator.close()
         node_placement(session)  # ends profiling + deletes its trace if not read
     if legacy_reference:
         cands = {

@@ -15,6 +15,7 @@ import av
 import numpy as np
 import pytest
 
+from training.cli import clip_render_motion
 from video_grouper.pipeline.steps.motion_analysis import (
     MotionAnalysisConfig,
     analyze_motion,
@@ -82,6 +83,73 @@ def _digest(path: Path) -> str:
     return sha256(path.read_bytes()).hexdigest()
 
 
+def test_overlapping_clip_ranges_reuse_the_complete_native_motion_track(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "native.mp4"
+    pts = _clip(source)
+    field = _field(tmp_path / "field.json")
+    game = tmp_path / "game.json"
+    game.write_text(
+        json.dumps(
+            {
+                "field_polygon": json.loads(field.read_bytes())["polygon"],
+                "segments": [
+                    {
+                        "seg": "native",
+                        "global_offset": 0,
+                        "frames": FRAMES,
+                        "w": W,
+                        "h": H,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    staged = tmp_path / "staged-media.json"
+    staged.write_text(json.dumps([{"name": source.name, "sha256": _digest(source)}]))
+    cache = tmp_path / "motion-cache"
+    calls = []
+
+    def record_analysis(*args):
+        track = analyze_motion(*args)
+        calls.append(track)
+        return track
+
+    monkeypatch.setattr(clip_render_motion, "analyze_motion", record_analysis)
+
+    def prepare(name, start, end):
+        return clip_render_motion.prepare_motion(
+            game,
+            tmp_path,
+            start,
+            end,
+            tmp_path / f"{name}.json",
+            MotionAnalysisConfig(request_key=name),
+            staged,
+            cache,
+        )
+
+    first = prepare("first", 1, 7)
+    second = prepare("second", 5, FRAMES)
+    assert len(calls) == 1
+    assert [row.pts for row in calls[0].frames] == pts
+    assert first.segments[0].motion.frames == calls[0].frames[1:7]
+    assert second.segments[0].motion.frames == calls[0].frames[5:]
+
+    (cached,) = cache.glob("*.json")
+    cached.write_text("{interrupted", encoding="utf-8")
+    assert prepare("retry", 5, FRAMES) == second
+    assert len(calls) == 2
+
+    with source.open("ab") as file:
+        file.write(b"unexpected source change")
+    with pytest.raises(ValueError, match="staging SHA-256 mismatch"):
+        prepare("changed-source", 5, FRAMES)
+    assert len(calls) == 2
+
+
 # ---------------------------------------------------------------------------
 # The motion track
 # ---------------------------------------------------------------------------
@@ -111,6 +179,16 @@ def test_analysis_binds_every_source_frame_and_stays_in_budget(tmp_path, strengt
     saved = tmp_path / "motion.json"
     saved.write_text(track.model_dump_json(), encoding="utf-8")
     assert RenderMotion.load(str(saved), str(clip)) == track
+
+
+def test_parallel_analysis_matches_serial_track(tmp_path):
+    clip = tmp_path / "in.mp4"
+    _clip(clip)
+    field = _field(tmp_path / "field.json")
+    request = MotionAnalysisConfig()
+    serial = analyze_motion(clip, field, request, workers=1)
+    parallel = analyze_motion(clip, field, request)
+    assert parallel.model_dump_json() == serial.model_dump_json()
 
 
 def test_a_steady_clip_needs_no_correction(tmp_path):
@@ -323,7 +401,7 @@ async def test_shared_detection_decode_preserves_source_motion(
     request = MotionAnalysisConfig(
         stabilization_strength="standard", request_key="test"
     )
-    expected = analyze_motion(clip, field, request)
+    expected = analyze_motion(clip, field, request, workers=1)
     assert any(frame.sampling_affine[0][2] for frame in expected.frames)
 
     async def open_model(self, ctx, opts=None):
