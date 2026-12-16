@@ -1,5 +1,12 @@
 # Current Status
 
+## 2026-12-16 — Windows worker heartbeat sharing
+
+A worker keeps its current job running when a reader briefly holds the heartbeat
+file open. The next heartbeat refreshes the status. Other write failures still
+surface. The regression test holds the status file open through a real Windows
+sharing violation and verifies the next update after releasing it.
+
 ## 2026-12-16 — Optional CUDA graph replay for box-query detection
 
 The local Homegrown ball detector can opt into `cuda_graph` for a fixed-shape
