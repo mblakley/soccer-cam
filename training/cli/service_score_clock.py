@@ -239,7 +239,7 @@ def _bind_labels(game, sample, human, frames, size, h1, h2):
             or row["seeded"] is not False
             or row["reason"] != "uniform"
             or verdict["source"] != "human"
-            or action not in {"ball", "obscured", "not_visible"}
+            or action not in {"ball", "obscured", "not_visible", "out_of_play"}
             or mapped is None
             or (row["seg"], row["f"])
             != (mapped["source_segment"], mapped["source_frame"])
@@ -249,7 +249,7 @@ def _bind_labels(game, sample, human, frames, size, h1, h2):
                 f"Invalid or unmapped independent label at original frame {g}"
             )
         label = {"g": g, "state": action}
-        if action != "not_visible":
+        if action in {"ball", "obscured"}:
             x, y = verdict["x"], verdict["y"]
             if (
                 type(x) not in (int, float)
