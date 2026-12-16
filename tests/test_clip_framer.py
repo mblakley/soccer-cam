@@ -67,10 +67,75 @@ def test_a_far_jump_is_a_restart_and_is_not_bridged():
     ]
     rows[10] = np.zeros((0, 3))
     choice, is_link = track_ball(times, rows, FlatField(), None, TrackConfig())
+    explicit_choice, explicit_links = track_ball(
+        times, rows, FlatField(), link_endpoints=False
+    )
+    np.testing.assert_array_equal(choice, explicit_choice)
+    np.testing.assert_array_equal(is_link, explicit_links)
     assert (choice == np.r_[np.zeros(10), -1, np.zeros(9)]).all()
     assert not is_link[11]
     _, conf = ball_series(times, rows, choice, is_link, FlatField())
     assert conf[10] == 0
+
+
+def test_linked_endpoints_require_both_rows_over_a_stronger_decoy():
+    rows = [
+        np.array([[1000.0, 500.0, 0.001]]),
+        np.array([[6000.0, 500.0, 0.99], [1200.0, 500.0, 0.8]]),
+        np.array([[1400.0, 500.0, 0.001]]),
+    ]
+
+    choice, is_link = track_ball(
+        np.array([0.0, 0.2, 0.4]), rows, FlatField(), link_endpoints=True
+    )
+
+    assert choice.tolist() == [0, 1, 0]
+    assert is_link.tolist() == [False, True, True]
+
+
+@pytest.mark.parametrize(
+    "end_time, expected_choice, final_link",
+    [(0.2, [0, -1, -1, 0], True), (0.201, [-1, -1, -1, -1], False)],
+)
+def test_linked_endpoints_bound_links_by_elapsed_time_on_an_irregular_grid(
+    end_time, expected_choice, final_link
+):
+    times = np.array([0.0, 0.001, 0.091, end_time])
+    rows = [
+        np.array([[1000.0, 500.0, 0.9]]),
+        np.empty((0, 3)),
+        np.empty((0, 3)),
+        np.array([[1200.0, 500.0, 0.9]]),
+    ]
+
+    choice, is_link = track_ball(
+        times, rows, FlatField(), cfg=TrackConfig(max_link_s=0.2), link_endpoints=True
+    )
+
+    assert choice.tolist() == expected_choice
+    assert is_link.tolist() == [False, False, False, final_link]
+
+
+def test_linked_endpoints_do_not_return_a_disconnected_partial_track():
+    times = np.arange(6) * 0.2
+    rows = [np.array([[x, 500.0, 0.9]]) for x in [1000, 1100, 1200, 6000, 6100, 6200]]
+
+    choice, is_link = track_ball(times, rows, FlatField(), link_endpoints=True)
+
+    assert (choice == -1).all()
+    assert not is_link.any()
+    xy, confidence = ball_series(times, rows, choice, is_link, FlatField())
+    assert np.isnan(xy).all()
+    assert (confidence == 0).all()
+
+
+@pytest.mark.parametrize("endpoint", [0, 1])
+def test_linked_endpoints_require_one_candidate_at_each_end(endpoint):
+    rows = [np.array([[1000.0, 500.0, 0.9]]), np.array([[1200.0, 500.0, 0.9]])]
+    rows[endpoint] = np.empty((0, 3))
+
+    with pytest.raises(ValueError, match="one candidate at each end"):
+        track_ball(np.array([0.0, 0.2]), rows, FlatField(), link_endpoints=True)
 
 
 def test_route_keeps_each_detector_in_its_own_size_band():
