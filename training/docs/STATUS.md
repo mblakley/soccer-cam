@@ -1,5 +1,13 @@
 # Current Status
 
+## 2026-12-16 — Optional CUDA graph replay for box-query detection
+
+The local Homegrown ball detector can opt into `cuda_graph` for a fixed-shape
+float box-query model on a CUDA provider. Each tile uses the same device buffers.
+The detector preserves the existing input tiles and candidate ordering and retries
+a failed replay with ordinary inference. The default profile continues to use
+ordinary inference unless this acceleration is requested.
+
 ## 2026-12-15 — Optimized Homegrown worker configuration
 
 Use the shared `apply_optimized_homegrown` preset constructor to write an

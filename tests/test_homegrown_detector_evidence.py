@@ -167,11 +167,15 @@ def test_default_candidate_cache_binding_survives_optional_evidence():
             "reuse_raw_detections",
             "decode_threads",
             "device",
+            "cuda_graph",
         },
     )
     assert (
         ball_detect._detector_sha256(config)
         == sha256(json.dumps(legacy, sort_keys=True).encode()).hexdigest()
+    )
+    assert ball_detect._detector_sha256(config) == ball_detect._detector_sha256(
+        config.model_copy(update={"cuda_graph": True})
     )
     actual = {
         "source": "path",

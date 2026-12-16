@@ -101,6 +101,7 @@ class BallDetectStepConfig(BaseModel):
     detect_channel: str | None = None  # canary / beta / stable
     detect_pipeline_version: str | None = None
     device: str = "cuda:0"
+    cuda_graph: bool = False  # Opt in for a local, fixed-shape box-query model.
     # SAVE FLOOR, not the working threshold: detection is the expensive step, so it
     # writes the raw top-K peaks above this low floor; selection re-weighs them
     # downstream where re-tuning is cheap.
@@ -164,6 +165,7 @@ _RUN_ONLY_SETTINGS = frozenset(
         "shared_motion_strength",
         "decode_threads",
         "device",
+        "cuda_graph",
     }
 )
 
@@ -531,6 +533,8 @@ def _run_detection_with_session(
         evidence.add_to_artifact(artifact, model_info)
     status = execution_status(session, use_gpu, placement)
     status["seconds_per_detected_frame"] = info.get("seconds_per_detected_frame")
+    if cfg.cuda_graph:
+        status["cuda_graph_active"] = info.get("cuda_graph_active", False)
     _log_status(status)
     if status["providers"] is not None:
         if model_info is not None:
@@ -703,7 +707,11 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
             use_gpu = cfg.device.startswith(("cuda", "gpu"))
             path = Path(cfg.model_path).resolve()
             session = await asyncio.to_thread(
-                create_session, path, use_gpu, sess_options=opts
+                create_session,
+                path,
+                use_gpu,
+                sess_options=opts,
+                **({"cuda_graph": True} if cfg.cuda_graph else {}),
             )
             selector = embedded_selector(session)
             digest = selector_digest(selector) if selector is not None else None

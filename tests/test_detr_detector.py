@@ -236,6 +236,90 @@ FIELD = POLY / 4 + (0, 150)
 PADDED = POLY / 100 + (1850, 900)
 
 
+@pytest.mark.parametrize("replay_fails", [False, True])
+def test_cuda_graph_preserves_rows_and_falls_back_on_replay_error(
+    monkeypatch, replay_fails
+):
+    frame = np.random.default_rng(8).integers(0, 256, (1000, 2000, 3), dtype=np.uint8)
+    cfg = DetectorConfig(FIELD, 2000, 1000)
+    baseline = ContentSession()
+    session = ContentSession(CUDA)
+    fallback_calls = []
+    allocations = []
+    replays = []
+    ordinary_run = session.run
+
+    def graph_options():
+        return {CUDA[0]: {"enable_cuda_graph": "1", "device_id": "0"}}
+
+    def ordinary_only(names, feeds, options):
+        fallback_calls.append(options.get_run_config_entry("gpu_graph_id"))
+        return ordinary_run(names, feeds)
+
+    class Buffer:
+        def __init__(self, data):
+            self.data = data.copy()
+
+        def update_inplace(self, data):
+            self.data[:] = data
+
+        def numpy(self):
+            return self.data.copy()
+
+    class Binding:
+        def __init__(self):
+            self.outputs = {}
+            allocations.append(self)
+
+        def bind_ortvalue_input(self, name, buffer):
+            assert name == "input"
+            self.input = buffer
+
+        def bind_ortvalue_output(self, name, buffer):
+            self.outputs[name] = buffer
+
+    class RunOptions(dict):
+        add_run_config_entry = dict.__setitem__
+        get_run_config_entry = dict.__getitem__
+
+    def replay(binding):
+        replays.append(binding)
+        if replay_fails and len(replays) == 2:
+            raise RuntimeError("CUDA graph replay failed")
+        result = ordinary_run(list(binding.outputs), {"input": binding.input.data})
+        for buffer, data in zip(binding.outputs.values(), result, strict=True):
+            buffer.data[:] = data
+
+    monkeypatch.setattr(
+        dd.ort,
+        "OrtValue",
+        SimpleNamespace(
+            ortvalue_from_numpy=lambda data, *_: Buffer(data),
+            ortvalue_from_shape_and_type=lambda shape, dtype, *_: Buffer(
+                np.zeros(shape, dtype)
+            ),
+        ),
+    )
+    monkeypatch.setattr(dd.ort, "RunOptions", RunOptions)
+    session.get_provider_options = graph_options
+    session.io_binding = Binding
+    session.run_with_iobinding = replay
+    session.run = ordinary_only
+    detector = dd.DetrBoxDetector(session, cfg)
+    try:
+        expected = _serial_reference(dd.DetrBoxDetector(baseline, cfg), frame)
+        assert detector.detect(DetectorFrame(frame, 0, 0.0)) == expected
+        assert session.digests == baseline.digests
+        assert detector.cuda_graph_active is not replay_fails
+        assert len(allocations) == 1
+        assert all(binding is allocations[0] for binding in replays)
+        assert fallback_calls == (
+            ["-1"] * (len(baseline.digests) - 1) if replay_fails else []
+        )
+    finally:
+        detector.close()
+
+
 @pytest.mark.parametrize("polygon", [FIELD, PADDED], ids=["field", "edge_padding"])
 @pytest.mark.parametrize("providers", [CUDA, CPU], ids=["cuda", "cpu"])
 def test_ordered_tile_inputs_and_rows_match_serial(polygon, providers):
