@@ -159,6 +159,7 @@ async def test_reviewed_windows_apply_before_crop_and_preserve_media_clock(
         np.testing.assert_array_equal(before_encode[i], before_encode[N + i])
 
 
+@pytest.mark.integration
 @pytest.mark.asyncio
 @pytest.mark.parametrize("truncate_clock", [False, True])
 async def test_whole_source_profile_covers_first_and_last_decoded_frames(
@@ -188,6 +189,7 @@ async def test_whole_source_profile_covers_first_and_last_decoded_frames(
         assert np.mean(np.abs(before[i].astype(np.int16) - after[i])) > 2
 
 
+@pytest.mark.integration
 def test_whole_source_profile_rejects_skipped_frame(render_case):
     _, _, _, profile = render_case
     profile["coverage"] = "whole_source"
