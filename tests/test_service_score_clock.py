@@ -300,7 +300,7 @@ def test_verified_decode_gaps_may_only_omit_packets_outside_the_match(
 
     original = _packet_clock(case.trimmed, original=True)
 
-    def write_motion(omissions):
+    def write_motion(omissions, **changes):
         return _save(
             motion_path,
             {
@@ -317,6 +317,7 @@ def test_verified_decode_gaps_may_only_omit_packets_outside_the_match(
                     for g, (pts, _) in enumerate(original.packets)
                     if g not in omissions
                 ],
+                **changes,
             },
         )
 
@@ -338,8 +339,42 @@ def test_verified_decode_gaps_may_only_omit_packets_outside_the_match(
     assert provenance["render_motion_sha256"] == motion_sha
     assert [row["g"] for row in provenance["omitted_nonplay_packets"]] == [1, 2]
 
-    # Frame 4 opens the reviewed half without a mark. Frame 108 is halftime.
-    for frame in (4, 108):
+    with pytest.raises(ValueError, match="together"):
+        case.bind(render_motion=motion_path)
+    # An archived render keeps its media and motion away from their recorded paths.
+    pins = {
+        "input_video": case.trimmed.rename(copied_motion.parent / "input.mp4"),
+        "output_video": case.rendered.rename(copied_motion.parent / "output.mp4"),
+        "input_sha256": report["input_sha256"],
+        "output_sha256": report["output_sha256"],
+        "render_motion_sha256": motion_sha,
+    }
+    assert case.bind(render_motion=copied_motion, **pins) == report
+    renamed = shutil.copyfile(copied_motion, copied_motion.with_name("other.json"))
+    with pytest.raises(ValueError, match="Motion artifact name differs"):
+        case.bind(render_motion=renamed, **pins)
+    pins["input_video"].rename(case.trimmed)
+    pins["output_video"].rename(case.rendered)
+
+    for changes in (
+        {"input_sha256": "b" * 64},
+        {"source_size": [66, 48]},
+        {"time_base": [1, 7]},
+    ):
+        motion_sha = write_motion((1, 2), **changes)
+        with pytest.raises(ValueError, match="differs from the verified native input"):
+            case.bind(render_motion=motion_path, render_motion_sha256=motion_sha)
+    # Replace a frame with a time no packet has, leaving the count unchanged.
+    write_motion((1, 2))
+    motion = json.loads(motion_path.read_bytes())
+    motion["frames"][1]["pts"] -= 1
+    with pytest.raises(ValueError, match="does not match the native input packet"):
+        case.bind(
+            render_motion=motion_path, render_motion_sha256=_save(motion_path, motion)
+        )
+
+    # 4, 110 and 211 are unmarked frames at the edges of play. 108 is halftime.
+    for frame in (4, 108, 110, 211):
         _remux_trim(case.paths, case.rendered, first=0, after=216, omit=(1, frame))
         motion_sha = write_motion((1, frame))
         with pytest.raises(
@@ -354,6 +389,12 @@ def test_verified_decode_gaps_may_only_omit_packets_outside_the_match(
             case.bind(
                 render_motion=motion_path, render_motion_sha256=write_motion((frame,))
             )
+
+    motion_sha = write_motion((1, 2))
+    manifest["steps"][0]["status"] = "failed"
+    _save(manifest_path, manifest)
+    with pytest.raises(ValueError, match="no completed native motion artifact"):
+        case.bind(render_motion=motion_path, render_motion_sha256=motion_sha)
 
 
 def _clock(pts, contents):
