@@ -188,12 +188,19 @@ class NativeStitchCorrection:
         self._applied_frames = 0
 
     @classmethod
-    def load(cls, profile_path: Path, source_path: Path) -> Self:
+    def load(
+        cls,
+        profile_path: Path,
+        source_path: Path,
+        *,
+        verified_input_sha256: str | None = None,
+    ) -> Self:
         raw = profile_path.read_bytes()
         profile = NativeStitchProfile.model_validate_json(raw)
-        with source_path.open("rb") as source:
-            digest = file_digest(source, "sha256").hexdigest()
-        if profile.input_sha256 != digest:
+        if verified_input_sha256 is None:
+            with source_path.open("rb") as source:
+                verified_input_sha256 = file_digest(source, "sha256").hexdigest()
+        if profile.input_sha256 != verified_input_sha256:
             raise ValueError("render stitch: source SHA-256 mismatch")
         return cls(profile, sha256(raw).hexdigest())
 
