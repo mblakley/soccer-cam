@@ -8,6 +8,83 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-VSR-01: a GPU video super-resolution and clean-up filter on game video, 2026-12-16
+
+**Question.** Does a GPU VSR filter visibly improve our video? This is a feasibility check with no
+pipeline integration. (A) Does upscaling a native-resolution crop to 1080p beat the render's
+current resize? Does more encode bitrate beat it? Does the filter's scale-1 clean-up mode improve
+a finished 1080p render? (B) Does the clean-up mode on the panorama help detector B?
+
+**Method.** `training/cli/vsr_compare.py` on an RTX 4070 Laptop GPU. The filter needs an RTX card.
+Two production GPU jobs ran beside it, so throughput figures are lower bounds.
+
+- *A1.* Four 10-12 s native-resolution crops were upscaled to 1920x1080. Three are Reolink crops
+  from Fairport 05.30: a 1600x900 near crop, a 1280x720 mid crop and a 960x540 far crop, each
+  centred on a human-set ball row. The fourth is a 1280x720 Dahua crop from Buffalo Empire 06.15.
+- *A1 arms.* The current resize is `cv2.INTER_LINEAR`, encoded like `render.py` (H.264,
+  maxrate = bitrate, bufsize = 2x, default preset) at 8, 16 and 24 Mbit/s. The filter's HIGH and
+  ULTRA upscales were encoded at 8 and 16 Mbit/s.
+- *A2.* Two published 1080p renders (Lakefront 06.10 and Fairport 05.28, 200 frames each) were
+  run through the DENOISE_HIGH and DEBLUR_HIGH clean-up modes at scale 1, then re-encoded at 8 Mbit/s.
+- *Evidence.* Vertical-stack videos with the current output on top, zoomed PNG crops (ball, shirt
+  numbers, far touchline, faces), Laplacian variance and 8x8 blockiness.
+- *Alignment.* Every variant's frames were checked against the baseline. Mean PSNR over offsets
+  -3..+3 is best at offset 0 for every clip and mode, 14-18 dB above ±1. Phase-correlation shift
+  is at most 0.05 px.
+- *Archive.* Clips, receipts with source and output sha256 values, stacks, crops and metrics are
+  in `F:\archive\rtxvsr_eval\` with a provenance README.
+
+**Result, A.**
+
+- *Bitrate does nothing visible.* 16 or 24 Mbit/s cannot be told apart from 8 Mbit/s at 1080p in
+  any crop, and the measures barely move. Blockiness at 8 Mbit/s is already 1.02-1.07.
+- *Laplacian variance, current 8M / HIGH / ULTRA at 8M.*
+
+  | crop | current 8M | HIGH | ULTRA |
+  |---|---|---|---|
+  | far | 101 | 395 | 342 |
+  | mid | 256 | 481 | 479 |
+  | near | 630 | 1273 | 1219 |
+  | Dahua | 152 | 337 | 306 |
+
+- *VSR sharpens edges visibly but adds no detail.* Shirt numbers that are unreadable stay
+  unreadable, and the ball looks the same.
+- *HIGH redraws outlines.* At 3x zoom a head's pose, an arm edge and the ball's rim change.
+  ULTRA keeps the baseline's shapes, so ULTRA is the faithful mode.
+- *A2 is close to neutral.* DEBLUR is slightly crisper and DENOISE slightly softer (it smooths
+  grass texture). Both differences are very small.
+
+**Throughput.** All figures are on the shared 4070 Laptop GPU.
+
+- *Upscale to 1080p, model only.*
+
+  | input | HIGH | ULTRA |
+  |---|---|---|
+  | 960x540 | 220 fps | 207 fps |
+  | 1280x720 | 180 fps | 118 fps |
+  | 1600x900 | 90 fps (with warm-up) | 69 fps |
+
+- *Encode cost.* The render-equivalent CPU H.264 encode runs at about 22 fps, so a serial filter
+  step costs about 10-25% more wall time.
+- *1080p clean-up, model only.* DENOISE 35-37 fps, DEBLUR 33-35 fps.
+- *Full panorama clean-up, model only.* About 6 fps at 7680x2160.
+- *Full-game estimate (about 108k frames).* A 1080p clean-up pass takes about 50 min of model
+  time on this GPU.
+
+**Implementation notes.**
+
+- The standalone upscaler's output files drop the first two frames. It muxes a B-frame stream with
+  generated timestamps. The comparisons therefore call the filter library directly, and
+  `align` records the dropped frames.
+- The filter is stateless: a frame's output is bit-identical when run fresh or after other frames.
+- Rebuilding a full-panorama effect leaks about 0.5 GB of GPU memory per rebuild. The panorama
+  run therefore keeps one effect per mode.
+
+**Result, B.** Pending (queued).
+
+**Conclusion so far.** More encode bits buy nothing visible. The filter sharpens edges without
+adding detail, and its HIGH mode alters shapes. A pipeline step is not justified on these results.
+
 ## Detector B CUDA graph replay, 2026-12-16
 
 A short test on an RTX 4070 Laptop GPU compared ordinary inference, device-buffer

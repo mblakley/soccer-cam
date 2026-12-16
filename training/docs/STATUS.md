@@ -1,5 +1,12 @@
 # Current Status
 
+## 2026-12-16 — GPU VSR filter feasibility (EXP-VSR-01)
+
+- The filter sharpens 1080p upscales visibly but adds no detail, and its HIGH mode alters object
+  outlines. Raising the encode bitrate from 8 to 16 or 24 Mbit/s changes nothing visible. The
+  1080p clean-up modes make very small differences.
+- The panorama clean-up comparison with detector B is queued. No pipeline step is planned.
+
 ## 2026-12-16 — Indexed fixed-response filtering
 
 - Homegrown selection now searches local candidate neighborhoods when filtering
