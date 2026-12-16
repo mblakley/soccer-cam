@@ -392,19 +392,6 @@ class Vfx:
         self.effects.clear()
 
 
-def _release_cuda() -> None:
-    """Free a closed effect's buffers before the next one loads; log free VRAM."""
-    import gc  # noqa: PLC0415
-
-    import torch  # noqa: PLC0415
-
-    gc.collect()
-    torch.cuda.synchronize()
-    torch.cuda.empty_cache()
-    free, total = torch.cuda.mem_get_info()
-    print(json.dumps({"vram_free_gb": round(free / 2**30, 2)}), flush=True)
-
-
 def vfx_versions() -> dict:
     from importlib.metadata import version  # noqa: PLC0415
 
@@ -462,7 +449,7 @@ def cmd_b_clean(a) -> None:
     modes = a.modes.split(",")
     writers, cleaners = {}, {}
     rate = _rate(game["segments"][0]["fps"])
-    written, last = [], None
+    written = []
     started = time.monotonic()
     for g, bgr in iter_frames_from_segments(
         a.segments_dir, game["segments"], wanted, vrot, hwaccel=False
@@ -477,15 +464,9 @@ def cmd_b_clean(a) -> None:
                 writers[m] = Writer(
                     a.out_dir / f"{m}.mp4", w, h, rate, pix_fmt="yuv444p"
                 )
-        if last is not None and g != last + 1:
-            # a gap: the filter must not carry one window's state into the next
-            for m in modes:
-                cleaners[m].close()
-            cleaners.clear()
-            _release_cuda()
-            for m in modes:
-                cleaners[m] = Vfx(m, w, h, tile=a.tile)
-        last = g
+        # One effect per mode for the whole run: the filter is stateless (a frame's output
+        # is bit-identical fresh or after other frames), and rebuilding an effect at full
+        # panorama size leaks about 0.5 GB of GPU memory per rebuild.
         cleaned = {m: cleaners[m](bgr) for m in modes}
         if g in targets:
             writers["raw"].write(bgr)
