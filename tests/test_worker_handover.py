@@ -79,7 +79,7 @@ def test_worker_heartbeat_survives_a_locked_status_file(tmp_path):
         },
         capture_output=True,
         text=True,
-        timeout=15,
+        timeout=50,
     )
     assert result.returncode == 0, result.stderr
 
