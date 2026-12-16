@@ -348,7 +348,7 @@ class Vfx:
     def __call__(self, bgr: np.ndarray) -> np.ndarray:
         torch = self.torch
         rgb = torch.from_numpy(np.ascontiguousarray(bgr[:, :, ::-1])).cuda()
-        rgb = rgb.permute(2, 0, 1).float().div_(255.0)
+        rgb = rgb.permute(2, 0, 1).float().div_(255.0).contiguous()
         torch.cuda.synchronize()
         t = time.monotonic()
         if self.out_size:
