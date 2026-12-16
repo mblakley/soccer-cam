@@ -85,7 +85,7 @@ def index_track(track, size):
 
 def validate_point(point, size):
     if (
-        not isinstance(point, (list, tuple))
+        not isinstance(point, list | tuple)
         or len(point) != 2
         or not all(
             type(value) in (int, float) and 0 <= value < limit
