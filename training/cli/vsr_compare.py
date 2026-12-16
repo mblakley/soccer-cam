@@ -79,7 +79,9 @@ class Writer:
         else:
             opts = dict(NEAR_LOSSLESS)
             if pix_fmt == "yuv444p":
-                opts["profile"] = "high444"
+                # 8K 4:4:4 frames are ~50 MB: no lookahead or B-frame buffers, or three
+                # writers hold gigabytes on a 16 GB worker that is running other jobs
+                opts.update(profile="high444", preset="veryfast", tune="zerolatency")
             st.options = opts
         self.stream = st
         self.count = 0
