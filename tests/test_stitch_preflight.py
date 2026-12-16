@@ -101,7 +101,10 @@ def test_preflight_requires_independent_holdout_and_controls(monkeypatch, scenar
             assert report["row_groups"][0]["status"] == "holdout_failed"
 
 
-def test_seek_uses_decoded_anchors_with_variable_frame_timing(tmp_path, monkeypatch):
+@pytest.mark.parametrize("phase", [0, 2])
+def test_seek_uses_decoded_anchors_with_variable_frame_timing(
+    tmp_path, monkeypatch, phase
+):
     monkeypatch.setattr(stitch_preflight, "NATIVE_SIZE", (64, 48))
     movie_path = tmp_path / "clock.mp4"
     with av.open(str(movie_path), "w") as movie:
@@ -120,6 +123,8 @@ def test_seek_uses_decoded_anchors_with_variable_frame_timing(tmp_path, monkeypa
             movie.mux(packet)
     with av.open(str(movie_path)) as movie:
         pts = [frame.pts for frame in movie.decode(video=0)]
+        tick = movie.streams.video[0].time_base
+    first, last = phase + 2, phase + 6
     samples = [
         {
             "frame": index,
@@ -128,16 +133,19 @@ def test_seek_uses_decoded_anchors_with_variable_frame_timing(tmp_path, monkeypa
             "window_id": "one",
             "bounds": [2, 5, 11, 26],
         }
-        for index in (2, 6)
+        for index in (first, last)
     ]
-    anchors = {i: pts[i] for i in (0, 4, 8)}
+    anchors = {i: pts[i] for i in range(phase, 12, 4)}
     with av.open(str(movie_path)) as movie:
         video = movie.streams.video[0]
         crops, clock = _extract_samples(movie, video, samples, anchors, movie_path)
-    assert clock == dict(enumerate(pts[2:7], start=2))
+    assert clock == dict(enumerate(pts[first : last + 1], start=first))
+    assert [sample["time_s"] for sample in samples] == [
+        float((pts[index] - pts[phase]) * tick) for index in (first, last)
+    ]
     assert all(img.shape == (21, 9, 3) for img in crops.values())
-    assert crops["seam-6"].mean() - crops["seam-2"].mean() > 38
-    anchors[4] += 1
+    assert crops[f"seam-{last}"].mean() - crops[f"seam-{first}"].mean() > 38
+    anchors[phase + 4] += 1
     with (
         av.open(str(movie_path)) as movie,
         pytest.raises(ValueError, match="clock_mismatch"),
@@ -172,6 +180,12 @@ async def test_missing_evidence_records_an_abstention_and_unbinds_stale_map(
     ("scenario", "reason"),
     [
         ("reviewed", "insufficient_independent_crossing_evidence"),
+        ("off_grid", "insufficient_independent_crossing_evidence"),
+        ("wrong_phase", "incomplete_person_observation_clock"),
+        ("invalid_phase", "incomplete_person_observation_clock"),
+        ("boolean_phase", "incomplete_person_observation_clock"),
+        ("missing_anchor", "incomplete_person_observation_clock"),
+        ("rounded_polygon", "missing_source_bound_person_observations"),
         ("incorrect_digest", "reviewed_play_source_sha256_mismatch"),
         ("wrong_source", "person_observation_source_sha256_mismatch"),
         ("outside_clip", "invalid_reviewed_play_range"),
@@ -202,9 +216,22 @@ async def test_reviewed_excerpt_supplies_source_bound_play_range(
         ),
     )
     monkeypatch.setattr(av, "open", lambda _: nullcontext(movie))
-    polygon = np.zeros((10, 2), dtype=np.float32)
+    polygon = np.tile([123.456789, 987.654321], (10, 1))
     field = group / "field_polygon.json"
     field.write_text(json.dumps({"polygon": polygon.tolist()}), encoding="utf-8")
+    bound_polygon = (
+        polygon.astype(np.float32) if scenario == "rounded_polygon" else polygon
+    )
+    phase = {
+        "off_grid": 2,
+        "wrong_phase": 3,
+        "invalid_phase": 4,
+        "boolean_phase": True,
+        "missing_anchor": 2,
+    }.get(scenario)
+    anchors = list(range(2 if phase is not None else 0, 100, 4))
+    if scenario == "missing_anchor":
+        anchors.pop()
     detections = group / "detections.json"
     detections.write_text(
         json.dumps(
@@ -216,12 +243,13 @@ async def test_reviewed_excerpt_supplies_source_bound_play_range(
                 "n_frames": 100,
                 "input_binding": {
                     "video_sha256": digest,
-                    "polygon_sha256": polygon_sha256(polygon),
+                    "polygon_sha256": polygon_sha256(bound_polygon),
                 },
-                "people": {g: [] for g in range(0, 100, 4)},
-                "people_pts": {g: 7500 * g for g in range(0, 100, 4)},
+                "people": {g: [] for g in anchors},
+                "people_pts": {g: 7500 * g for g in anchors},
                 "time_base": [tick.numerator, tick.denominator],
             }
+            | ({"sample_phase": phase} if phase is not None else {})
         ),
         encoding="utf-8",
     )
@@ -252,7 +280,7 @@ async def test_reviewed_excerpt_supplies_source_bound_play_range(
     report = json.loads((group / "stitch-preflight-report.json").read_bytes())
     assert report["status"] == "abstained" and report["reason"] == reason
     assert manifest.get("render_stitch_path") is None
-    if scenario == "reviewed":
+    if scenario in {"reviewed", "off_grid"}:
         assert report["reviewed_play"] == {
             "sha256": sha256(excerpt.read_bytes()).hexdigest(),
             "input_sha256": digest,

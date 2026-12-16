@@ -38,6 +38,7 @@ if str(project_root) not in sys.path:
     sys.path.insert(0, str(project_root))
 from tests.e2e.e2e_pipeline import (  # noqa: E402
     DEVICE_ENV,
+    MissingBallModel,
     games,
     plan_from_env,
     write_pipeline,
@@ -95,7 +96,7 @@ class E2ETestRunner:
         shutil.copy2(source, self.config_path)
         self.project_root = Path(__file__).parent.parent.parent
 
-        # The built-in pipeline; how far it goes depends on the ball model
+        # Point the service at a complete built-in pipeline and the local model.
         write_pipeline(self.config_path, self.pipeline_plan, os.environ.get(DEVICE_ENV))
 
         # Load configuration
@@ -1052,7 +1053,10 @@ class TestE2EPipeline:
             # the camera lists no files and the pipeline never starts.
             pytest.skip(f"no camera simulator clips in {CLIPS_DIR}")
         checked_in = CHECKED_IN_CONFIG.read_bytes()
-        runner = E2ETestRunner()
+        try:
+            runner = E2ETestRunner()
+        except MissingBallModel as exc:
+            pytest.skip(str(exc))
         success = await runner.run_e2e_test()
         assert CHECKED_IN_CONFIG.read_bytes() == checked_in, (
             "the e2e run changed the checked-in e2e_test_config.ini"
@@ -1062,7 +1066,11 @@ class TestE2EPipeline:
 
 async def main():
     """Main function to run the E2E test."""
-    runner = E2ETestRunner()
+    try:
+        runner = E2ETestRunner()
+    except MissingBallModel as exc:
+        logger.error(str(exc))
+        return 1
 
     def signal_handler(signum, frame):
         logger.info("Received interrupt signal, cleaning up...")

@@ -18,11 +18,11 @@ The E2E test suite simulates the complete video processing workflow:
 ### Processing: how far the run goes
 
 The ball detector is licensed. Set `E2E_BALL_MODEL_PATH` to a local plaintext
-`.onnx` (local test use only) and the run takes all built-in steps.
-Without it the run stops after `phase_detect` (stitch_correct, field_detect,
-phase_detect) and logs that it did. The field model is the public one, which
-field_detect downloads itself. `E2E_DEVICE` (for example `cpu`) overrides the
-inference device, `cuda:0` by default.
+`.onnx` (local test use only) to run all built-in steps and produce the
+broadcast MP4. When the model is unavailable, pytest skips the full pipeline
+test and the standalone command reports the missing configuration. Field
+detection downloads its public model. `E2E_DEVICE` (for example `cpu`)
+overrides the inference device, `cuda:0` by default.
 
 Progress and success are read from each game's own `state.json` and
 `pipeline_state.json`: every planned step `complete` (or `skipped`) and the

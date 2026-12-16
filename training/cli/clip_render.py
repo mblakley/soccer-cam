@@ -23,8 +23,8 @@ from training.cli.cohort_measure import RenderedView, clip_command
 from video_grouper.pipeline.steps.render import _frame_view, _warp_frame
 
 
-def load_path(path: Path):
-    art = json.loads(path.read_bytes())
+def load_path(path: Path | bytes):
+    art = json.loads(path if isinstance(path, bytes) else path.read_bytes())
     return np.asarray(art["frames"], dtype=float), int(art.get("g_start", 0))
 
 
@@ -117,10 +117,11 @@ def main():
         raise ValueError("Full-game release renders require fractional projection")
     out_w, out_h = view.cfg.render_output_width, view.cfg.render_output_height
     pw, ph = (int(v) for v in args.panel.split("x"))
-    paths = [load_path(p) for p in args.path]
+    path_bytes = [p.read_bytes() for p in args.path]
+    paths = [load_path(data) for data in path_bytes]
     for (cmds, g0), p in zip(paths, args.path, strict=True):
         if g0 > args.start or g0 + len(cmds) < args.end:
-            raise SystemExit(f"{p} does not cover [{args.start}, {args.end})")
+            raise SystemExit(f"{p.name} does not cover [{args.start}, {args.end})")
     wanted = list(range(args.start, args.end))
     rate = Fraction(round(args.fps * 1000), 1000)
     started = time.monotonic()
@@ -188,7 +189,8 @@ def main():
     receipt = {
         "output": args.output.name,
         "frames": count,
-        "paths": [str(p) for p in args.path],
+        "paths": [p.name for p in args.path],
+        "path_sha256": [sha256(data).hexdigest() for data in path_bytes],
         "labels": args.label,
         "seconds": time.monotonic() - started,
         "warp_seconds": warp_s,

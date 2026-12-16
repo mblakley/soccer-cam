@@ -19,7 +19,7 @@ from tests.e2e.e2e_pipeline import (
     BALL_MODEL_ENV,
     HOMEGROWN_STEPS,
     PROFILE_ENV,
-    WITHOUT_BALL_MODEL,
+    MissingBallModel,
     game_progress,
     games,
     plan_from_env,
@@ -57,11 +57,23 @@ def test_the_e2e_config_runs_the_built_in_pipeline_without_autocam():
     assert not any(s.startswith("AUTOCAM") for s in parser.sections())
 
 
-def test_without_a_ball_model_the_run_stops_after_phase_detect(tmp_path):
-    assert plan_from_env({}).steps == WITHOUT_BALL_MODEL
-    assert WITHOUT_BALL_MODEL[-1] == "phase_detect"
-    missing = {BALL_MODEL_ENV: str(tmp_path / "absent.onnx")}
-    assert plan_from_env(missing).ball_model is None
+def test_without_a_ball_model_a_full_pipeline_plan_is_unavailable(tmp_path):
+    for env in ({}, {BALL_MODEL_ENV: str(tmp_path / "absent.onnx")}):
+        with pytest.raises(MissingBallModel, match=BALL_MODEL_ENV):
+            plan_from_env(env)
+
+
+def test_no_model_skips_pytest_before_starting_the_service(tmp_path, monkeypatch):
+    from tests.e2e import test_runner
+
+    (tmp_path / "fixture.mp4").touch()
+    monkeypatch.setattr(test_runner, "CLIPS_DIR", tmp_path)
+    monkeypatch.delenv(BALL_MODEL_ENV, raising=False)
+    monkeypatch.delenv(PROFILE_ENV, raising=False)
+
+    with pytest.raises(pytest.skip.Exception, match=BALL_MODEL_ENV):
+        asyncio.run(test_runner.TestE2EPipeline().test_complete_pipeline())
+    assert asyncio.run(test_runner.main()) == 1
 
 
 def test_with_a_ball_model_the_run_takes_every_step(tmp_path):
@@ -73,16 +85,12 @@ def test_with_a_ball_model_the_run_takes_every_step(tmp_path):
     assert plan.steps == HOMEGROWN_STEPS and plan.ball_model == str(model)
 
 
-@pytest.mark.parametrize("with_model", [False, True])
-def test_the_run_s_config_loads_with_the_planned_steps_and_no_tray(
-    tmp_path, with_model
-):
+def test_the_run_s_config_loads_with_the_planned_steps_and_no_tray(tmp_path):
     config_path = tmp_path / "config.ini"
     shutil.copy2(CHECKED_IN, config_path)
     model = tmp_path / "ball.onnx"
     model.write_bytes(b"")
-    env = {BALL_MODEL_ENV: str(model)} if with_model else {}
-    plan = plan_from_env(env)
+    plan = plan_from_env({BALL_MODEL_ENV: str(model)})
 
     write_pipeline(config_path, plan, device="cpu")
     config = load_config(config_path)
@@ -90,12 +98,11 @@ def test_the_run_s_config_loads_with_the_planned_steps_and_no_tray(
     assert config.pipeline.steps == plan.steps
     specs = {s.step_id: s for s in config.pipeline.ordered_steps(None)}
     assert specs["field_detect"].config["device"] == "cpu"
-    if with_model:
-        assert specs["ball_detect"].config["model_path"] == str(model)
-        assert "shared_motion_strength" not in specs["ball_detect"].config
-        assert not create_step(
-            "stitch_preflight", specs["stitch_preflight"].config
-        ).config.enabled
+    assert specs["ball_detect"].config["model_path"] == str(model)
+    assert "shared_motion_strength" not in specs["ball_detect"].config
+    assert not create_step(
+        "stitch_preflight", specs["stitch_preflight"].config
+    ).config.enabled
     # Nothing here needs the tray: the service runs every step.
     assert tray_runs_pipeline(config) is False
 
@@ -161,7 +168,7 @@ def _game(root: Path, name: str, status: str, steps: dict[str, str]) -> Path:
 
 
 def test_a_game_s_progress_comes_from_its_own_files(tmp_path):
-    done = dict.fromkeys(WITHOUT_BALL_MODEL, "complete") | {"stitch_correct": "skipped"}
+    done = dict.fromkeys(HOMEGROWN_STEPS, "complete") | {"stitch_correct": "skipped"}
     _game(tmp_path, "2026.01.01-10.00.00", "pipeline_complete", done)
     _game(
         tmp_path,
@@ -173,8 +180,8 @@ def test_a_game_s_progress_comes_from_its_own_files(tmp_path):
 
     first, second = games(tmp_path)
 
-    assert first.finished(WITHOUT_BALL_MODEL) and not first.failed()
-    assert not second.finished(WITHOUT_BALL_MODEL) and second.failed()
+    assert first.finished(HOMEGROWN_STEPS) and not first.failed()
+    assert not second.finished(HOMEGROWN_STEPS) and second.failed()
     running = game_progress(tmp_path / "2026.01.01-12.00.00")
     assert running.steps["field_detect"] == "failed"
 

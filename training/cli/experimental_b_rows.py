@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import platform
 import time
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -61,17 +60,16 @@ def main() -> None:
     parser.add_argument("--provider", default="CUDAExecutionProvider")
     args = parser.parse_args()
     wanted, frame_digest = _requested_frames(args, parser)
-    for path, expected in (
-        (args.b_model, args.b_sha256),
-        (args.person_model, args.person_sha256),
+    for model, path, expected in (
+        ("B", args.b_model, args.b_sha256),
+        ("Person", args.person_model, args.person_sha256),
     ):
         if _sha256(path) != expected.lower():
-            raise ValueError(f"{path} digest differs from {expected}")
+            raise ValueError(f"{model} model does not match its pinned SHA-256")
 
     started = time.monotonic()
     run = {
         "code": {"commit": args.revision, "dirty": None, "source": "supplied"},
-        "machine": platform.node(),
         "utc": datetime.now(UTC).isoformat(timespec="seconds"),
     }
     if frame_digest is not None:

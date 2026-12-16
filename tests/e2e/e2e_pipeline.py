@@ -3,8 +3,8 @@
 No AutoCam and no tray: every built-in step runs in the service. The ball
 detector is licensed, so the run uses one only when ``E2E_BALL_MODEL_PATH``
 names a local plaintext .onnx (for local test use only: never copied or
-published). Without one the run stops after phase_detect and says so; the
-field model is the public one the step fetches itself.
+published). The full pipeline requires a broadcast output, so a run with no
+ball model is unavailable. Field detection fetches its public model itself.
 
 Progress is read from each game's own files, not from log lines:
 ``pipeline_state.json`` (one record per step) and ``state.json`` (the group's
@@ -49,14 +49,16 @@ PINNED_ARTIFACTS = (
 )
 
 HOMEGROWN_STEPS = [step_id for step_id, _type, _cfg in get_preset("homegrown")]
-#: The steps that need no licensed model.
-WITHOUT_BALL_MODEL = HOMEGROWN_STEPS[: HOMEGROWN_STEPS.index("phase_detect") + 1]
+
+
+class MissingBallModel(ValueError):
+    """The full E2E pipeline cannot run without a local ball model."""
 
 
 @dataclass(frozen=True)
 class PipelinePlan:
     steps: list[str]
-    ball_model: str | None
+    ball_model: str
     pinned_models: dict[str, str] | None = None
 
     def describe(self) -> str:
@@ -64,13 +66,7 @@ class PipelinePlan:
             return (
                 "pinned Homegrown models, Standard stabilization and stitch preflight"
             )
-        if self.ball_model:
-            return f"all {len(self.steps)} built-in steps, ball model from {BALL_MODEL_ENV}"
-        return (
-            f"{', '.join(self.steps)} only: {BALL_MODEL_ENV} is not set to a model "
-            "file, so the run stops after phase_detect (ball_detect needs a "
-            "licensed or local model)"
-        )
+        return f"all {len(self.steps)} built-in steps, ball model from {BALL_MODEL_ENV}"
 
 
 def plan_from_env(env: dict[str, str] | None = None) -> PipelinePlan:
@@ -93,10 +89,10 @@ def plan_from_env(env: dict[str, str] | None = None) -> PipelinePlan:
         return PipelinePlan(steps, models["model_path"], pinned_models=models)
     if profile:
         raise ValueError(f"{PROFILE_ENV} must be unset or pinned")
-    path = env.get(BALL_MODEL_ENV, "").strip()
-    if path and Path(path).is_file():
-        return PipelinePlan(steps=list(HOMEGROWN_STEPS), ball_model=path)
-    return PipelinePlan(steps=list(WITHOUT_BALL_MODEL), ball_model=None)
+    path = Path(env.get(BALL_MODEL_ENV, "").strip()).resolve()
+    if not path.is_file():
+        raise MissingBallModel(f"Set {BALL_MODEL_ENV} to a local ball model file")
+    return PipelinePlan(steps=list(HOMEGROWN_STEPS), ball_model=str(path))
 
 
 def write_pipeline(
@@ -124,7 +120,7 @@ def write_pipeline(
         parser["PIPELINE.stitch_preflight"]["enabled"] = "true"
         parser["PIPELINE.ball_select"]["select_clip_framer"] = "true"
         parser["PIPELINE.render"]["render_experiment_projection"] = "false"
-    elif plan.ball_model:
+    else:
         parser["PIPELINE.ball_detect"]["model_path"] = plan.ball_model
     if device:
         for step in ("field_detect", "ball_detect"):

@@ -78,7 +78,10 @@ def _read_observations(detections, polygon, time_base):
         raise _NoEvidence("missing_source_bound_person_observations")
     if type(detections.get("n_frames")) is not int:
         raise _NoEvidence("missing_source_bound_person_observations")
-    expected = range(0, detections["n_frames"], 4)
+    phase = detections.get("sample_phase", 0)
+    if type(phase) is not int or not 0 <= phase < 4:
+        raise _NoEvidence("incomplete_person_observation_clock")
+    expected = range(phase, detections["n_frames"], 4)
     if len(rows) != len(expected) or any(str(i) not in rows for i in expected):
         raise _NoEvidence("incomplete_person_observation_clock")
     clocks = {i: timestamps[str(i)] for i in expected}
@@ -214,7 +217,9 @@ def _extract_samples(movie, video, samples, anchors, source):
                 for sample in requests[index]:
                     x0, y0, x1, y1 = sample["bounds"]
                     crops[sample["id"]] = bgr[y0:y1, x0:x1].copy()
-                    sample["time_s"] = float((pts - anchors[0]) * video.time_base)
+                    sample["time_s"] = float(
+                        (pts - anchors[anchor_frames[0]]) * video.time_base
+                    )
             if index == hi:
                 break
             index += 1
@@ -254,9 +259,10 @@ def _analyze(
         raw = detections_path.read_bytes()
         detections = json.loads(raw)
         polygon = np.asarray(
-            json.loads(field_path.read_bytes())["polygon"], dtype=np.float32
+            json.loads(field_path.read_bytes())["polygon"], dtype=np.float64
         )
-        if polygon.shape != (10, 2) or not np.isfinite(polygon).all():
+        native_polygon = polygon.astype(np.float32)
+        if polygon.shape != (10, 2) or not np.isfinite(native_polygon).all():
             raise _NoEvidence("invalid_native_field_outline")
         digest, people, clocks = _read_observations(
             detections, polygon, video.time_base
@@ -279,7 +285,9 @@ def _analyze(
         halves = []
         source_verified = reviewed_play is not None
         for start, end in ranges:
-            candidates = find_crossings(people, polygon, start, end, seam_x=SEAM_X)
+            candidates = find_crossings(
+                people, native_polygon, start, end, seam_x=SEAM_X
+            )
             selected = select_crossings(
                 candidates, people, start, end, MAX_WINDOWS, seam_x=SEAM_X
             )
