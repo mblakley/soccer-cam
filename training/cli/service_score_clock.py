@@ -5,15 +5,18 @@ video or runs a second renderer. A score consumer can read the resulting JSON as
 both the native frame map and its verified label input.
 The active-play ranges come from the human-reviewed game manifest pinned by the
 cohort, including frames with no sampled label near the start or end of play.
+For an archived run, provide both local video paths and their SHA-256 pins
+from the render receipt. The original service manifests remain unchanged.
 """
 
 import argparse
 import json
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 from fractions import Fraction
 from hashlib import file_digest, sha256
-from pathlib import Path
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from tempfile import TemporaryDirectory
 
 from training.data_prep.game_sidecars import active_play_ranges
@@ -36,10 +39,14 @@ def _stat(path: Path) -> tuple[int, int, int, int]:
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
 
 
-def _packet_clock(path: Path, *, original: bool = False) -> PacketClock:
+def _packet_clock(
+    path: Path, *, original: bool = False, expected_sha256: str | None = None
+) -> PacketClock:
     stamp = _stat(path)
     with path.open("rb") as source:
         digest = file_digest(source, "sha256").hexdigest()
+    if expected_sha256 is not None and digest != expected_sha256.lower():
+        raise ValueError(f"Media SHA-256 differs from the render receipt: {path.name}")
     # Original annotations index every original packet with a PTS, including
     # packets the MP4 edit list marks discard. A service video excludes those.
     with av_open_read(str(path)) as container:
@@ -69,6 +76,24 @@ def _read_json(path: Path, expected: str | None = None):
     if expected is not None and digest != expected.lower():
         raise ValueError(f"Manifest or marks digest mismatch: {path.name}")
     return json.loads(raw), digest
+
+
+def _manifest_path(value: str, *, portable: bool) -> PurePath:
+    if not portable:
+        return Path(value).resolve()
+    # The original drive or UNC path may be unavailable on the scoring host.
+    # Verify its recorded identity without touching that filesystem.
+    windows = PureWindowsPath(value)
+    path = windows if windows.is_absolute() else PurePosixPath(value)
+    if not path.is_absolute():
+        raise ValueError(
+            "Portable media requires absolute paths in the service manifest"
+        )
+    if ".." in path.parts:
+        raise ValueError(
+            "Portable media requires normalized paths in the service manifest"
+        )
+    return path
 
 
 def _ticks(value: Fraction) -> list[int]:
@@ -276,8 +301,24 @@ def bind_service_clock(
     game_sha256: str,
     sample_sha256: str,
     human_sha256: str,
+    input_video: Path | None = None,
+    output_video: Path | None = None,
+    input_sha256: str | None = None,
+    output_sha256: str | None = None,
 ):
     """Validate and bind an isolated completed service render, never infer scores."""
+    media = (input_video, output_video, input_sha256, output_sha256)
+    portable = any(value is not None for value in media)
+    if portable and any(value is None for value in media):
+        raise ValueError(
+            "Provide --input-video, --output-video, --input-sha256, and --output-sha256 together"
+        )
+    for digest in (input_sha256, output_sha256):
+        if digest is not None and not re.fullmatch(r"[a-fA-F0-9]{64}", digest):
+            raise ValueError(
+                "A portable media SHA-256 pin must be 64 hexadecimal digits"
+            )
+
     state, state_sha = _read_json(group / "state.json")
     manifest, manifest_sha = _read_json(group / "pipeline_state.json")
     if state["status"] != "pipeline_complete" or not any(
@@ -286,24 +327,36 @@ def bind_service_clock(
     ):
         raise ValueError("Homegrown service render has not completed")
     artifacts = manifest["artifacts"]
-    input_path, output_path = (
-        Path(artifacts[key]).resolve() for key in ("input_path", "output_path")
+    recorded_input, recorded_output = (
+        _manifest_path(artifacts[key], portable=portable)
+        for key in ("input_path", "output_path")
     )
-    if input_path != Path(manifest["input_path"]).resolve():
+    if recorded_input != _manifest_path(manifest["input_path"], portable=portable):
         raise ValueError(
             "A rewritten video input requires an original-label spatial mapping"
         )
     if (
-        output_path != Path(manifest["output_path"]).resolve()
-        or input_path == output_path
+        recorded_output != _manifest_path(manifest["output_path"], portable=portable)
+        or recorded_input == recorded_output
     ):
         raise ValueError("Service render output identity is invalid")
+
+    if input_video is not None and output_video is not None:
+        input_path, output_path = (
+            input_video.resolve(strict=True),
+            output_video.resolve(strict=True),
+        )
+        if input_path.samefile(output_path):
+            raise ValueError("Portable input and output must be distinct media files")
+    else:
+        input_path, output_path = Path(recorded_input), Path(recorded_output)
 
     game, game_sha = _read_json(game_path, game_sha256)
     h1, h2 = _reviewed_halves(game)
     sample, sample_sha = _read_json(sample_path, sample_sha256)
     human, marks_sha = _read_json(human_path, human_sha256)
-    trimmed, output = _packet_clock(input_path), _packet_clock(output_path)
+    trimmed = _packet_clock(input_path, expected_sha256=input_sha256)
+    output = _packet_clock(output_path, expected_sha256=output_sha256)
     originals, sources = _source_frames(game, segments_dir, trimmed.size)
     frames, origin = _bind_frames(originals, trimmed, output)
     labels = _bind_labels(game, sample, human, frames, trimmed.size, h1, h2)
@@ -346,6 +399,18 @@ def main():
     )
     parser.add_argument("--sample-sha256", required=True)
     parser.add_argument("--human-sha256", required=True)
+    parser.add_argument(
+        "--input-video", type=Path, help="Local copy of the original service input"
+    )
+    parser.add_argument(
+        "--output-video", type=Path, help="Local copy of the completed service output"
+    )
+    parser.add_argument(
+        "--input-sha256", help="Service input SHA-256 from the render receipt"
+    )
+    parser.add_argument(
+        "--output-sha256", help="Service output SHA-256 from the render receipt"
+    )
     args = parser.parse_args()
     if args.output.suffix.lower() != ".json":
         parser.error("the clock report output must be a JSON file")
@@ -362,6 +427,10 @@ def main():
         game_sha256=args.game_sha256,
         sample_sha256=args.sample_sha256,
         human_sha256=args.human_sha256,
+        input_video=args.input_video,
+        output_video=args.output_video,
+        input_sha256=args.input_sha256,
+        output_sha256=args.output_sha256,
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=args.output.parent) as scratch:
