@@ -389,6 +389,20 @@ class Vfx:
     def close(self):
         for sr in self.effects.values():
             sr.__exit__(None, None, None)
+        self.effects.clear()
+
+
+def _release_cuda() -> None:
+    """Free a closed effect's buffers before the next one loads; log free VRAM."""
+    import gc  # noqa: PLC0415
+
+    import torch  # noqa: PLC0415
+
+    gc.collect()
+    torch.cuda.synchronize()
+    torch.cuda.empty_cache()
+    free, total = torch.cuda.mem_get_info()
+    print(json.dumps({"vram_free_gb": round(free / 2**30, 2)}), flush=True)
 
 
 def vfx_versions() -> dict:
@@ -467,6 +481,9 @@ def cmd_b_clean(a) -> None:
             # a gap: the filter must not carry one window's state into the next
             for m in modes:
                 cleaners[m].close()
+            cleaners.clear()
+            _release_cuda()
+            for m in modes:
                 cleaners[m] = Vfx(m, w, h, tile=a.tile)
         last = g
         cleaned = {m: cleaners[m](bgr) for m in modes}
