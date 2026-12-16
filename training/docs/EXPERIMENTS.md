@@ -8,6 +8,24 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## Player-context camera recovery, 2026-12-16
+
+Tested a wider camera view when weak cached detections trace a proposed
+cross-field switch to an independent origin and the strict flight check has no
+connecting evidence. Early play support at the destination allows a credible
+restart to proceed. On a disputed switch, the camera first favors the last
+supported area, then centers on its nearby in-field player group. A witnessed
+flight, timely reacquisition, or the time limit ends the hold. The selected ball
+positions and confidence feed the same tracking outputs in both replay arms.
+
+The native Spencerport window recovered all three independently marked visible
+balls and kept the two obscured positions in view. The historical Fairport
+transfer around the 42:50 restart was already covered by the existing recovery
+when replayed through the current planner, and the new hold stayed inactive.
+The Dahua first-half control had no transfers that met the new hold criteria.
+These results cover local camera replays. Full-game evaluation and a qualifying
+Dahua transfer remain open.
+
 ## Detector B CUDA graph replay, 2026-12-16
 
 A short test on an RTX 4070 Laptop GPU compared ordinary inference, device-buffer

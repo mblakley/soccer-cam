@@ -24,6 +24,8 @@ MIN_SCORE = 0.12
 MIN_LEG_DEG = 18.0
 DEEP_DEG = 45.0
 SOURCE_RADIUS_DEG = 18.0
+CONTEXT_LIMIT_S = 36.0
+CONTEXT_SEARCH_MIN_SCORE = 0.05
 
 
 def _angles(xy, width, height):
@@ -89,6 +91,22 @@ def backward_origin(index, destination, times, observations, distance, lookback)
             ray = candidates[best : best + 1]
             seen += 1
     return origin, seen, ray
+
+
+def _destination_has_play_support(
+    destination, positions, rays, polygon, distance, field_margin, local, angular_sigma
+):
+    separation = distance(destination, rays)[0]
+    support = [
+        (cv2.pointPolygonTest(polygon, tuple(xy), True), delta)
+        for xy, delta in zip(positions, separation, strict=True)
+        if delta <= local
+    ]
+    in_field = sum(signed >= 0 for signed, _ in support)
+    moving = sum(
+        signed >= field_margin and delta >= angular_sigma for signed, delta in support
+    )
+    return in_field >= 3 or moving >= 2
 
 
 def guard_transfers(
@@ -183,18 +201,16 @@ def guard_transfers(
             # A weak departure can yield when several local observations
             # support play inside the field or moving along its edge.
             stop = np.searchsorted(observed_times, times[b] + max_link_s, side="right")
-            separation = distance(destination, chosen[j:stop])[0]
-            destination_support = [
-                (cv2.pointPolygonTest(polygon, tuple(positions[k]), True), delta)
-                for k, delta in zip(observed[j:stop], separation, strict=True)
-                if delta <= local
-            ]
-            in_field = sum(signed >= 0 for signed, _ in destination_support)
-            has_moved = sum(
-                signed >= field_margin and delta >= angular_sigma
-                for signed, delta in destination_support
-            )
-            if in_field >= 3 or has_moved >= 2:
+            if _destination_has_play_support(
+                destination,
+                positions[observed[j:stop]],
+                chosen[j:stop],
+                polygon,
+                distance,
+                field_margin,
+                local,
+                angular_sigma,
+            ):
                 continue
         anchor = np.median(credible, axis=0)
         anchor_ray = angles(anchor[None, :])
@@ -580,14 +596,135 @@ def recover_track(
         guarded_xy[active],
         guarded_conf[active],
     )
+    context = camera_context_holds(
+        evidence,
+        positions[active],
+        confidence[active],
+        guarded_conf[active],
+        [observations[i] for i in np.flatnonzero(active)],
+        chains,
+        polygon,
+        track_cfg,
+    )
     return (
         guarded_xy,
         guarded_conf,
         {
             "held_transfers": events,
             "chained_transfers": chains,
+            "camera_context_holds": context,
         },
     )
+
+
+def camera_context_holds(
+    evidence, positions, confidence, guarded_conf, observations, chains, polygon, cfg
+):
+    """Find camera-only holds for unsupported branches with an independent origin."""
+    if not chains:
+        return []
+
+    frames, times = evidence.frames, evidence.times
+    rays = evidence.angles(positions)
+    observed = np.flatnonzero(confidence >= 1.0)
+    existing = np.flatnonzero(guarded_conf != confidence)
+    witnessed = [item["start"] for item in chains if item["flight_witnesses"]]
+    margin = -0.035 * evidence.image_size[1]
+    holds = []
+
+    def on_field(index):
+        return cv2.pointPolygonTest(polygon, tuple(positions[index]), True) >= margin
+
+    def independent_origin(departure, destination, floor):
+        lookback = 2 * cfg.max_link_s
+        first = int(np.searchsorted(times, times[destination] - lookback))
+        rows = observations[first : destination + 1]
+        projected = [evidence.angles(row[row[:, 2] >= floor, :2]) for row in rows]
+        origin, count, ray = backward_origin(
+            destination - first,
+            rays[destination : destination + 1],
+            times[first : destination + 1],
+            projected,
+            evidence.distance,
+            lookback,
+        )
+        if (
+            first + origin <= departure
+            and count >= 2
+            and evidence.distance(ray, rays[departure : departure + 1]).item()
+            > DEEP_DEG
+        ):
+            return first + origin, count
+        return None
+
+    for event in chains:
+        if len(event["legs"]) != 1 or event["flight_witnesses"]:
+            continue
+        a, b = np.searchsorted(frames, [event["start"], event["destination"]])
+        if holds and frames[a] < holds[-1]["end_exclusive"]:
+            continue
+        next_guard = np.searchsorted(existing, a + 1)
+        guarded_at = existing[next_guard] if next_guard < len(existing) else len(frames)
+        if guarded_at <= b:
+            continue
+        # A restart can establish plausible play immediately at the destination
+        # even if the original flight was occluded.
+        early = observed[
+            (observed >= b) & (times[observed] <= times[b] + cfg.max_link_s)
+        ]
+        if _destination_has_play_support(
+            rays[b : b + 1],
+            positions[early],
+            rays[early],
+            polygon,
+            evidence.distance,
+            margin,
+            SOURCE_RADIUS_DEG,
+            cfg.angular_pos_sigma_deg,
+        ):
+            continue
+        # The weak trace only corroborates a conflict the primary search could not see.
+        weak = independent_origin(a, b, CONTEXT_SEARCH_MIN_SCORE)
+        if weak is None or independent_origin(a, b, MIN_SCORE) is not None:
+            continue
+        origin, count = weak
+        nearby = observed[(observed <= a) & (times[observed] >= times[a] - 3.0)]
+        local = evidence.distance(rays[a : a + 1], rays[nearby])[0]
+        nearby = nearby[local <= SOURCE_RADIUS_DEG]
+        anchors = [positions[i] for i in nearby if on_field(i)]
+        if len(anchors) < 3 or 2 * len(anchors) <= len(nearby):
+            continue
+        anchor = np.median(anchors, axis=0)
+        origin_ray = evidence.angles(anchor[None, :])
+        stop = min(np.searchsorted(times, times[a] + CONTEXT_LIMIT_S), guarded_at)
+        next_flight = next((g for g in witnessed if g > frames[b]), None)
+        if next_flight is not None:
+            stop = min(stop, np.searchsorted(frames, next_flight))
+        last_reassociated = -np.inf
+        for i in observed[(observed >= b) & (observed < stop)]:
+            distance = evidence.distance(origin_ray, rays[i : i + 1]).item()
+            if distance <= SOURCE_RADIUS_DEG and on_field(i):
+                if times[i] - last_reassociated <= cfg.max_link_s:
+                    stop = i
+                    break
+                last_reassociated = times[i]
+            else:
+                last_reassociated = -np.inf
+        if stop <= a + 1:
+            continue
+        holds.append(
+            {
+                "departure_frame": int(frames[a]),
+                "destination_frame": int(frames[b]),
+                "origin_frame": int(frames[origin]),
+                "origin_witnesses": count,
+                "anchor_xy": anchor.tolist(),
+                "end_exclusive": int(frames[stop])
+                if stop < len(frames)
+                else int(frames[-1] + 1),
+            }
+        )
+    return holds
 
 
 def attested_raw_frames(art: dict) -> dict | None:
