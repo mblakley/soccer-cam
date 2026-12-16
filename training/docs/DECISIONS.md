@@ -6,6 +6,22 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-16: Apply one verified automatic stitch map throughout the recording
+
+Preflight samples moving foreground to calibrate a spatial registration. All
+frames of the same fused Reolink recording use the accepted row band and
+horizontal and vertical offsets. Crossing times remain evidence in the
+report. An independently accepted map in either half can support correction.
+Distinct accepted maps cause preflight to abstain until a single map can be
+verified. Reviewed render profiles retain their recorded coverage and still
+have precedence.
+
+The automatic profile binds the complete decoded clock to the source SHA-256.
+Standard motion provides that clock when configured. The optional preflight
+can read the native clock directly when Standard motion is absent. An
+unavailable or mismatched clock causes abstention. A whole-recording render
+rejects any mismatch, including an extra decoded frame after the final PTS.
+
 ## 2026-12-15: Stitch preflight can use a reviewed native play interval
 
 An excerpt can show continuous active play even when the full-game phase

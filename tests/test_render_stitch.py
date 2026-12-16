@@ -1,6 +1,7 @@
 """Exercise reviewed native stitch windows through the normal render step."""
 
 import json
+from fractions import Fraction
 from hashlib import sha256
 from pathlib import Path
 
@@ -156,6 +157,49 @@ async def test_reviewed_windows_apply_before_crop_and_preserve_media_clock(
     # before encoding, where compression drift cannot hide window bleed.
     for i in (0, 1, 2, 6, 7):
         np.testing.assert_array_equal(before_encode[i], before_encode[N + i])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("truncate_clock", [False, True])
+async def test_whole_source_profile_covers_first_and_last_decoded_frames(
+    render_case, truncate_clock
+):
+    source, _, _, profile = render_case
+    with av.open(str(source)) as media:
+        pts = [frame.pts for frame in media.decode(video=0)]
+    profile["coverage"] = "whole_source"
+    profile["windows"][0].update(
+        start_frame=0, pts=pts[:-1] if truncate_clock else pts, ramp_frames=0
+    )
+    if truncate_clock:
+        with pytest.raises(ValueError, match="extra decoded frames"):
+            await _render(render_case, "short-clock.mp4", profile)
+        assert not source.with_name("short-clock.mp4").exists()
+        return
+
+    plain, _ = await _render(render_case, "plain.mp4")
+    stitched, receipt = await _render(render_case, "whole-source.mp4", profile)
+    assert receipt["status"] == "applied" and receipt["applied_frames"] == N
+    before_clock, before = _frames(plain)
+    after_clock, after = _frames(stitched)
+    assert before_clock == after_clock == _frames(source)[0]
+    assert _audio(stitched) == _audio(source)
+    for i in (0, N - 1):
+        assert np.mean(np.abs(before[i].astype(np.int16) - after[i])) > 2
+
+
+def test_whole_source_profile_rejects_skipped_frame(render_case):
+    _, _, _, profile = render_case
+    profile["coverage"] = "whole_source"
+    profile["windows"][0].update(start_frame=0, pts=[10, 20, 30], ramp_frames=0)
+    stitch = render_stitch.NativeStitchCorrection(
+        render_stitch.NativeStitchProfile.model_validate(profile), "a" * 64
+    )
+    image = np.zeros((H, W, 3), dtype=np.uint8)
+    time_base = Fraction(*profile["time_base"])
+    stitch.apply_in_place(image, 0, 10, time_base)
+    with pytest.raises(ValueError, match="frames must arrive in order"):
+        stitch.apply_in_place(image, 2, 30, time_base)
 
 
 @pytest.mark.asyncio

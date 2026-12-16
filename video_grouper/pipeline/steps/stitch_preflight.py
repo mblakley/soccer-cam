@@ -1,4 +1,4 @@
-"""Find and verify recording-local native stitch windows before Homegrown render."""
+"""Fit a recording-local native stitch map before Homegrown render."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from pydantic import BaseModel
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
+from video_grouper.pipeline.steps.render_motion import RenderMotion
 from video_grouper.pipeline.steps.render_stitch import NATIVE_SIZE, NativeStitchProfile
 from video_grouper.utils.atomic_json import write_json
 from video_grouper.utils.video_rotation import refuse_rotated
@@ -228,6 +229,67 @@ def _extract_samples(movie, video, samples, anchors, source):
     return crops, scanned
 
 
+def _decode_source_pts(
+    source: Path, time_base: Fraction, frame_count: int
+) -> list[int]:
+    """Read the presentation clock without materializing pixel arrays."""
+    import av
+
+    with av.open(str(source)) as movie:
+        video = movie.streams.video[0]
+        if (video.width, video.height) != NATIVE_SIZE or video.time_base != time_base:
+            raise _NoEvidence("full_source_clock_mismatch")
+        pts: list[int] = []
+        for frame in movie.decode(video):
+            refuse_rotated(frame, str(source))
+            if (
+                frame.pts is None
+                or frame.time_base != time_base
+                or len(pts) == frame_count
+            ):
+                raise _NoEvidence("full_source_clock_mismatch")
+            pts.append(frame.pts)
+    return pts
+
+
+def _full_source_clock(
+    source: Path,
+    motion_path: Path | None,
+    digest: str,
+    time_base: Fraction,
+    frame_count: int,
+    witnesses: dict[int, int],
+) -> tuple[list[int], str]:
+    import av
+
+    try:
+        if motion_path is None:
+            pts = _decode_source_pts(source, time_base, frame_count)
+            origin = "native_decode"
+        else:
+            motion = RenderMotion.model_validate_json(motion_path.read_bytes())
+            if (
+                motion.input_sha256 != digest
+                or motion.source_size != NATIVE_SIZE
+                or Fraction(*motion.time_base) != time_base
+            ):
+                raise _NoEvidence("full_source_clock_mismatch")
+            pts = [row.pts for row in motion.frames]
+            origin = "render_motion"
+    except _NoEvidence:
+        raise
+    except (OSError, ValueError, av.FFmpegError) as error:
+        raise _NoEvidence("full_source_clock_unavailable") from error
+    if (
+        not pts
+        or len(pts) != frame_count
+        or any(a >= b for a, b in pairwise(pts))
+        or any(pts[index] != clock for index, clock in witnesses.items())
+    ):
+        raise _NoEvidence("full_source_clock_mismatch")
+    return pts, origin
+
+
 def _analyze(
     source: Path,
     detections_path: Path,
@@ -235,6 +297,7 @@ def _analyze(
     phase_path: Path | None,
     group_dir: Path,
     reviewed_play_path: Path | None = None,
+    motion_path: Path | None = None,
 ):
     import av
 
@@ -257,7 +320,9 @@ def _analyze(
         if video.time_base is None:
             raise _NoEvidence("missing_native_video_clock")
         raw = detections_path.read_bytes()
+        detections_sha256 = sha256(raw).hexdigest()
         detections = json.loads(raw)
+        del raw
         polygon = np.asarray(
             json.loads(field_path.read_bytes())["polygon"], dtype=np.float64
         )
@@ -267,10 +332,12 @@ def _analyze(
         digest, people, clocks = _read_observations(
             detections, polygon, video.time_base
         )
+        frame_count = detections["n_frames"]
+        del detections
         reviewed_play = None
         if reviewed_play_path is not None:
             reviewed_play = _reviewed_play(
-                reviewed_play_path, group_dir, digest, detections["n_frames"]
+                reviewed_play_path, group_dir, digest, frame_count
             )
             _verify_observation_source(source, digest)
             ranges = [tuple(reviewed_play["range"])]
@@ -281,8 +348,9 @@ def _analyze(
             ranges = _active_ranges(
                 phases, clocks, video.time_base, video.start_time or 0
             )
-        windows = []
+        maps = []
         halves = []
+        witnesses = dict(clocks)
         source_verified = reviewed_play is not None
         for start, end in ranges:
             candidates = find_crossings(
@@ -304,34 +372,61 @@ def _analyze(
             samples = samples_for(selected, SEAM_X)
             crops, pts = _extract_samples(movie, video, samples, clocks, source)
             result = assess_windows(samples, crops, start=start, end=end, seam_x=SEAM_X)
-            for window in result["windows"]:
-                lo, hi = window["start"], window["end"]
-                windows.append(
-                    {
-                        "start_frame": lo,
-                        "pts": [pts[index] for index in range(lo, hi)],
-                        "ramp_frames": window["ramp_frames"],
-                        "map": window["map"],
-                    }
-                )
+            for fit in result["evidence"]["fit_report"].get("row_groups", []):
+                if (
+                    fit["status"] == "supported_local_proposal"
+                    and fit["map"] not in maps
+                ):
+                    maps.append(fit["map"])
+            witnesses.update(pts)
             halves.append(
                 {
                     "range": [start, end],
                     "selected_windows": len(selected),
                     "crossing_centers": [crossing.frame for crossing, _, _ in selected],
+                    "validated_crossing_ranges": [
+                        [window["start"], window["end"]] for window in result["windows"]
+                    ],
                     **result["evidence"],
                 }
             )
-        report = {
-            "status": "validated" if windows else "abstained",
-            "reason": None if windows else "insufficient_independent_crossing_evidence",
-            "detections_sha256": sha256(raw).hexdigest(),
+        report: dict[str, object] = {
+            "status": "abstained",
+            "reason": "insufficient_independent_crossing_evidence",
+            "detections_sha256": detections_sha256,
             "halves": halves,
         }
         if reviewed_play is not None:
             report["reviewed_play"] = reviewed_play
-        if not windows:
+        if not maps:
             return report, None
+        if len(maps) > 1:
+            report["reason"] = "distinct_validated_stitch_maps"
+            return report, None
+        try:
+            pts, clock_source = _full_source_clock(
+                source,
+                motion_path,
+                digest,
+                video.time_base,
+                frame_count,
+                witnesses,
+            )
+        except _NoEvidence as error:
+            report["reason"] = str(error)
+            return report, None
+        report.update(
+            status="validated",
+            reason=None,
+            application={
+                "scope": "whole_source",
+                "clock_source": clock_source,
+                "start_frame": 0,
+                "end_frame_exclusive": len(pts),
+                "first_pts": pts[0],
+                "last_pts": pts[-1],
+            },
+        )
         profile = NativeStitchProfile.model_validate(
             {
                 "format": "render_stitch/1",
@@ -340,13 +435,14 @@ def _analyze(
                 "source_size": NATIVE_SIZE,
                 "time_base": [video.time_base.numerator, video.time_base.denominator],
                 "decision": "applied",
+                "coverage": "whole_source",
                 "evidence": {
                     "summary": "Native foreground passed independent crossing and control checks.",
                     "sha256": sha256(
                         json.dumps(report, sort_keys=True).encode()
                     ).hexdigest(),
                 },
-                "windows": windows,
+                "windows": [{"start_frame": 0, "pts": pts, "map": maps[0]}],
             }
         )
     return report, profile
@@ -376,6 +472,7 @@ class StitchPreflightStep(PipelineStep[StitchPreflightConfig]):
         detections = manifest.get("detections_path")
         polygon = manifest.get("field_polygon_path")
         phases = manifest.get("phases_path")
+        motion = manifest.get("render_motion_path")
         reviewed_play = self.config.reviewed_play_path
         profile = None
         if not self.config.enabled:
@@ -402,6 +499,7 @@ class StitchPreflightStep(PipelineStep[StitchPreflightConfig]):
                     Path(phases) if phases else None,
                     ctx.group_dir,
                     Path(reviewed_play) if reviewed_play else None,
+                    Path(motion) if motion else None,
                 )
             except _NoEvidence as error:
                 report = {"status": "abstained", "reason": str(error)}

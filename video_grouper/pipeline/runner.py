@@ -100,8 +100,12 @@ def _nonempty_file(path: str | None) -> bool:
 
 def fingerprint(spec: StepSpec) -> str:
     """Stable fingerprint of a step's type + config (drives resume invalidation)."""
+    inputs = {"type": spec.type, "config": spec.config}
+    if spec.type == "stitch_preflight" and spec.config.get("enabled"):
+        # Crossing-only automatic profiles cannot resume as whole-source maps.
+        inputs["revision"] = "whole_source"
     payload = json.dumps(
-        {"type": spec.type, "config": spec.config},
+        inputs,
         sort_keys=True,
         separators=(",", ":"),
         default=str,

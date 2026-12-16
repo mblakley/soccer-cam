@@ -12,8 +12,9 @@ import pytest
 
 from video_grouper.inference import stitch_fit
 from video_grouper.inference.world_geometry import polygon_sha256
-from video_grouper.pipeline.base import StepContext
+from video_grouper.pipeline.base import StepContext, StepSpec
 from video_grouper.pipeline.manifest import PipelineManifest
+from video_grouper.pipeline.runner import fingerprint
 from video_grouper.pipeline.steps import stitch_preflight
 from video_grouper.pipeline.steps.stitch_preflight import (
     StitchPreflightConfig,
@@ -124,6 +125,10 @@ def test_seek_uses_decoded_anchors_with_variable_frame_timing(
     with av.open(str(movie_path)) as movie:
         pts = [frame.pts for frame in movie.decode(video=0)]
         tick = movie.streams.video[0].time_base
+    clocks = {i: pts[i] for i in range(phase, len(pts), 4)}
+    assert stitch_preflight._full_source_clock(
+        movie_path, None, "unused", tick, len(pts), clocks
+    ) == (pts, "native_decode")
     first, last = phase + 2, phase + 6
     samples = [
         {
@@ -287,3 +292,163 @@ async def test_reviewed_excerpt_supplies_source_bound_play_range(
             "range": [5, 90],
         }
         assert report["halves"] == [{"range": [5, 90], "selected_windows": 0}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("scenario", "reason"),
+    [
+        ("common", None),
+        ("second_half_failed_controls", None),
+        ("conflict", "distinct_validated_stitch_maps"),
+        ("no_clock", "full_source_clock_unavailable"),
+        ("incomplete_clock", "full_source_clock_mismatch"),
+        ("wrong_clock_source", "full_source_clock_mismatch"),
+        ("wrong_crossing_pts", "full_source_clock_mismatch"),
+    ],
+)
+async def test_automatic_stitch_is_whole_source_or_abstains(
+    tmp_path, monkeypatch, scenario, reason
+):
+    from video_grouper.inference import stitch_scout
+
+    source = tmp_path / "native.mp4"
+    source.write_bytes(b"Reolink native source")
+    digest = sha256(source.read_bytes()).hexdigest()
+    width, height = stitch_preflight.NATIVE_SIZE
+    tick = Fraction(1, 90000)
+    source_pts = [135 + i * 4500 + i % 3 for i in range(48)]
+    clock_pts = source_pts.copy()
+    if scenario == "incomplete_clock":
+        clock_pts.pop()
+    if scenario == "wrong_crossing_pts":
+        clock_pts[9] += 1
+    video = SimpleNamespace(width=width, height=height, time_base=tick, start_time=135)
+    movie = SimpleNamespace(
+        streams=SimpleNamespace(video=[video]), metadata={"camera_type": "reolink"}
+    )
+    monkeypatch.setattr(av, "open", lambda _: nullcontext(movie))
+    monkeypatch.setattr(
+        stitch_preflight,
+        "_read_observations",
+        lambda *_: (digest, {}, {i: source_pts[i] for i in range(0, 48, 4)}),
+    )
+    monkeypatch.setattr(
+        stitch_preflight, "_active_ranges", lambda *_: [(4, 18), (25, 44)]
+    )
+    monkeypatch.setattr(stitch_scout, "find_crossings", lambda *_, **__: [])
+    monkeypatch.setattr(
+        stitch_scout,
+        "select_crossings",
+        lambda *_args, **_kwargs: [
+            (SimpleNamespace(frame=i), None, None) for i in range(6)
+        ],
+    )
+    monkeypatch.setattr(stitch_scout, "samples_for", lambda *_: [])
+    monkeypatch.setattr(
+        stitch_preflight,
+        "_extract_samples",
+        lambda *_: ({}, {9: source_pts[9], 31: source_pts[31]}),
+    )
+
+    def assess(_samples, _crops, *, start, **_):
+        if start == 25 and scenario == "second_half_failed_controls":
+            return {"evidence": {"fit_report": {"off_seam_matches": 4}}, "windows": []}
+        dx = 12 if start == 25 and scenario == "conflict" else 9.8125
+        row_map = {
+            "seam_x": 3837,
+            "half_width": 78,
+            "join_width": 3,
+            "rows": [188, 424],
+            "edge_taper": [16, 16],
+            "right_minus_left_px": [[188, dx, -5.7115], [423, dx, -5.7115]],
+        }
+        fit = {"status": "supported_local_proposal", "map": row_map}
+        return {
+            "evidence": {"fit_report": {"row_groups": [fit], "off_seam_matches": 0}},
+            "windows": [{"start": start + 3, "end": start + 8, "map": row_map}],
+        }
+
+    def missing_clock(*_):
+        raise OSError("Cannot read the native clock")
+
+    monkeypatch.setattr(stitch_fit, "assess_windows", assess)
+    monkeypatch.setattr(stitch_preflight, "_decode_source_pts", missing_clock)
+    manifest = PipelineManifest.load_or_init(tmp_path, str(source), "render.mp4")
+    for key, value in (
+        ("detections_path", {"n_frames": len(source_pts)}),
+        ("field_polygon_path", {"polygon": [[123, 456]] * 10}),
+        ("phases_path", {}),
+    ):
+        path = tmp_path / f"{key}.json"
+        path.write_text(json.dumps(value), encoding="utf-8")
+        manifest.put(key, str(path))
+    if scenario != "no_clock":
+        path = tmp_path / "render-motion.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "format": "render_motion/1",
+                    "input_sha256": "0" * 64
+                    if scenario == "wrong_clock_source"
+                    else digest,
+                    "source_size": [width, height],
+                    "time_base": [tick.numerator, tick.denominator],
+                    "safe_inset": [0, 0],
+                    "frames": [
+                        {"pts": pts, "sampling_affine": [[1, 0, 0], [0, 1, 0]]}
+                        for pts in clock_pts
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        manifest.put("render_motion_path", str(path))
+    ctx = StepContext(group_dir=tmp_path, team_name=None, storage_path=tmp_path)
+    assert await StitchPreflightStep(StitchPreflightConfig(enabled=True)).run(
+        manifest, ctx
+    )
+    report = json.loads((tmp_path / "stitch-preflight-report.json").read_bytes())
+    assert report["halves"][0]["validated_crossing_ranges"] == [[7, 12]]
+    if scenario == "second_half_failed_controls":
+        assert report["halves"][1]["fit_report"]["off_seam_matches"] == 4
+        assert report["halves"][1]["validated_crossing_ranges"] == []
+    if reason is not None:
+        assert report["status"] == "abstained" and report["reason"] == reason
+        assert manifest.get("render_stitch_path") is None
+        assert not (tmp_path / "stitch-preflight-profile.json").exists()
+        return
+
+    assert report["status"] == "validated" and report["reason"] is None
+    assert report["application"] == {
+        "scope": "whole_source",
+        "clock_source": "render_motion",
+        "start_frame": 0,
+        "end_frame_exclusive": len(source_pts),
+        "first_pts": source_pts[0],
+        "last_pts": source_pts[-1],
+    }
+    assert manifest.get("render_stitch_path") == str(
+        tmp_path / "stitch-preflight-profile.json"
+    )
+    profile = json.loads((tmp_path / "stitch-preflight-profile.json").read_bytes())
+    assert profile["coverage"] == "whole_source"
+    assert profile["input_sha256"] == digest
+    (window,) = profile["windows"]
+    assert (window["start_frame"], window["ramp_frames"], window["pts"]) == (
+        0,
+        0,
+        source_pts,
+    )
+    assert window["map"]["rows"] == [188, 424]
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_only_enabled_stitch_preflight_invalidates_crossing_only_cache(enabled):
+    config = {"enabled": enabled}
+    spec = StepSpec("stitch_preflight", "stitch_preflight", config)
+    before = json.dumps(
+        {"type": spec.type, "config": config}, sort_keys=True, separators=(",", ":")
+    )
+    old_fingerprint = "sha256:" + sha256(before.encode()).hexdigest()
+    assert (fingerprint(spec) != old_fingerprint) is enabled

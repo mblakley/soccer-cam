@@ -1,5 +1,13 @@
 # Current Status
 
+## 2026-12-16 — Whole-recording native stitch correction
+
+Automatic Reolink preflight uses independent player crossings to verify one
+recording-local spatial map. The renderer applies that map at full strength
+from the first decoded frame through the last, within the validated native row
+band. The report retains crossing evidence and records the full application
+range or the reason it abstained.
+
 ## 2026-12-16 — Indexed fixed-response filtering
 
 - Homegrown selection now searches local candidate neighborhoods when filtering

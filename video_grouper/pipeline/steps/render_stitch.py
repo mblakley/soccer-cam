@@ -54,6 +54,7 @@ class NativeStitchProfile(BaseModel):
     decision: Literal["applied", "abstained"]
     evidence: StitchEvidence
     windows: list[StitchWindow]
+    coverage: Literal["whole_source"] | None = None
 
     @model_validator(mode="after")
     def _validate_windows(self) -> Self:
@@ -61,6 +62,12 @@ class NativeStitchProfile(BaseModel):
             raise ValueError("render stitch: unsupported native geometry or time base")
         if bool(self.windows) != (self.decision == "applied"):
             raise ValueError("render stitch: decision and reviewed windows disagree")
+        if self.coverage == "whole_source" and (
+            len(self.windows) != 1
+            or self.windows[0].start_frame != 0
+            or self.windows[0].ramp_frames
+        ):
+            raise ValueError("render stitch: invalid whole-source profile")
         previous_end = 0
         previous_pts = None
         for window in self.windows:
@@ -205,7 +212,14 @@ class NativeStitchCorrection:
         pts: int | None,
         time_base: Fraction | None,
     ) -> None:
+        if (
+            self.profile.coverage == "whole_source"
+            and frame_index != self._applied_frames
+        ):
+            raise ValueError("render stitch: whole-source frames must arrive in order")
         if self._next_window == len(self._windows):
+            if self.profile.coverage == "whole_source":
+                raise ValueError("render stitch: input contains extra decoded frames")
             return
         window, rejoin = self._windows[self._next_window]
         index = frame_index - window.start_frame
