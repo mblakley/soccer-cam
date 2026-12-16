@@ -1,4 +1,16 @@
-"""Fit a recording-local native stitch map before Homegrown render."""
+"""Fit one native stitch map per recording before Homegrown render.
+
+The misalignment belongs to the camera's optics for that recording. Match
+phases play no part: a crossing in warm-up, at halftime or after the final
+whistle is as good as one during play.
+
+The report's ``status`` is one of:
+
+- ``validated``: the renderer receives the map for the whole recording.
+- ``abstained``: this recording should have been calibrated and was not; the
+  render stays uncorrected and ``reason`` is a stable code for why.
+- ``not_applicable``: automatic calibration had nothing to do here.
+"""
 
 from __future__ import annotations
 
@@ -9,7 +21,6 @@ from bisect import bisect_left, bisect_right
 from fractions import Fraction
 from hashlib import file_digest, sha256
 from itertools import pairwise
-from math import isfinite
 from pathlib import Path
 from typing import cast
 
@@ -28,7 +39,11 @@ logger = logging.getLogger(__name__)
 
 # The validated fused-panorama geometry is the native unrotated Reolink mode.
 SEAM_X = 3838.5
-MAX_WINDOWS = 12
+# One budget for the whole recording. Twelve pooled crossings can leave the
+# held-out check without a match; 48 support a full game (EXP-STITCH-03).
+MAX_WINDOWS = 48
+# At least three fit and two check crossings under the interleaved split.
+MIN_WINDOWS = 6
 
 
 class _NoEvidence(ValueError):
@@ -101,54 +116,6 @@ def _read_observations(detections, polygon, time_base):
             raise _NoEvidence("invalid_native_person_boxes")
         boxes[i] = entries
     return binding["video_sha256"], boxes, clocks
-
-
-def _active_ranges(phases, observed_pts, time_base, stream_start):
-    if not phases or not phases.get("ok"):
-        raise _NoEvidence("no_validated_active_play")
-    times = phases.get("times") or {}
-    ordered = [times.get(key) for key in ("kickoff", "halftime", "second_half", "end")]
-    if not all(type(t) in (float, int) and isfinite(t) and t >= 0 for t in ordered):
-        raise _NoEvidence("no_validated_active_play")
-    if not ordered[0] < ordered[1] <= ordered[2] < ordered[3]:
-        raise _NoEvidence("no_validated_active_play")
-    frames, pts = tuple(observed_pts), tuple(observed_pts.values())
-    ranges = []
-    for start, end in ((ordered[0], ordered[1]), (ordered[2], ordered[3])):
-        first = bisect_left(pts, stream_start + Fraction(str(start)) / time_base)
-        last = bisect_right(pts, stream_start + Fraction(str(end)) / time_base) - 1
-        if first < last:
-            ranges.append((frames[first], frames[last]))
-    return ranges
-
-
-def _reviewed_play(path: Path, group_dir: Path, input_sha256: str, frame_count: int):
-    """Read the reviewed half-open native frame range of an active-play excerpt."""
-    path = (group_dir / path).resolve()
-    if not path.is_relative_to(group_dir.resolve()):
-        raise _NoEvidence("reviewed_play_path_outside_group")
-    raw = path.read_bytes()
-    evidence = json.loads(raw)
-    if (
-        not isinstance(evidence, dict)
-        or evidence.get("schema") != "reviewed-stitch-play/1"
-    ):
-        raise _NoEvidence("invalid_reviewed_play_schema")
-    if evidence.get("input_sha256") != input_sha256:
-        raise _NoEvidence("reviewed_play_source_sha256_mismatch")
-    bounds = evidence.get("range")
-    if (
-        not isinstance(bounds, list)
-        or len(bounds) != 2
-        or any(type(frame) is not int for frame in bounds)
-        or not 0 <= bounds[0] < bounds[1] <= frame_count
-    ):
-        raise _NoEvidence("invalid_reviewed_play_range")
-    return {
-        "sha256": sha256(raw).hexdigest(),
-        "input_sha256": input_sha256,
-        "range": bounds,
-    }
 
 
 def _verify_observation_source(source: Path, digest: str) -> None:
@@ -292,16 +259,14 @@ def _full_source_clock(
 
 def _analyze(
     source: Path,
-    detections_path: Path,
-    field_path: Path,
-    phase_path: Path | None,
+    detections_path: Path | None,
+    field_path: Path | None,
     group_dir: Path,
-    reviewed_play_path: Path | None = None,
     motion_path: Path | None = None,
 ):
     import av
 
-    from video_grouper.inference.stitch_fit import assess_windows
+    from video_grouper.inference.stitch_fit import assess_recording
     from video_grouper.inference.stitch_scout import (
         find_crossings,
         samples_for,
@@ -317,6 +282,9 @@ def _analyze(
                 "status": "not_applicable",
                 "reason": "unsupported_camera_or_geometry",
             }, None
+        # Only a supported recording can be missing its calibration evidence.
+        if detections_path is None or field_path is None:
+            raise _NoEvidence("missing_preflight_artifacts")
         if video.time_base is None:
             raise _NoEvidence("missing_native_video_clock")
         raw = detections_path.read_bytes()
@@ -334,74 +302,34 @@ def _analyze(
         )
         frame_count = detections["n_frames"]
         del detections
-        reviewed_play = None
-        if reviewed_play_path is not None:
-            reviewed_play = _reviewed_play(
-                reviewed_play_path, group_dir, digest, frame_count
-            )
-            _verify_observation_source(source, digest)
-            ranges = [tuple(reviewed_play["range"])]
-        else:
-            phases = (
-                json.loads(phase_path.read_bytes()) if phase_path is not None else None
-            )
-            ranges = _active_ranges(
-                phases, clocks, video.time_base, video.start_time or 0
-            )
-        maps = []
-        halves = []
-        witnesses = dict(clocks)
-        source_verified = reviewed_play is not None
-        for start, end in ranges:
-            candidates = find_crossings(
-                people, native_polygon, start, end, seam_x=SEAM_X
-            )
-            selected = select_crossings(
-                candidates, people, start, end, MAX_WINDOWS, seam_x=SEAM_X
-            )
-            # The fit requires at least three independent fit windows and two
-            # validation windows under the interleaved predeclared split.
-            if len(selected) < 6:
-                halves.append(
-                    {"range": [start, end], "selected_windows": len(selected)}
-                )
-                continue
-            if not source_verified:
-                _verify_observation_source(source, digest)
-                source_verified = True
-            samples = samples_for(selected, SEAM_X)
-            crops, pts = _extract_samples(movie, video, samples, clocks, source)
-            result = assess_windows(samples, crops, start=start, end=end, seam_x=SEAM_X)
-            for fit in result["evidence"]["fit_report"].get("row_groups", []):
-                if (
-                    fit["status"] == "supported_local_proposal"
-                    and fit["map"] not in maps
-                ):
-                    maps.append(fit["map"])
-            witnesses.update(pts)
-            halves.append(
-                {
-                    "range": [start, end],
-                    "selected_windows": len(selected),
-                    "crossing_centers": [crossing.frame for crossing, _, _ in selected],
-                    "validated_crossing_ranges": [
-                        [window["start"], window["end"]] for window in result["windows"]
-                    ],
-                    **result["evidence"],
-                }
-            )
+        # Crossings need a decoded person clock on both sides, so the recording
+        # runs from its first to its last person observation.
+        start, end = min(clocks), max(clocks) + 1
+        selected = select_crossings(
+            find_crossings(people, native_polygon, start, end, seam_x=SEAM_X),
+            people,
+            start,
+            end,
+            MAX_WINDOWS,
+            seam_x=SEAM_X,
+        )
         report: dict[str, object] = {
             "status": "abstained",
-            "reason": "insufficient_independent_crossing_evidence",
+            "reason": "too_few_usable_crossings",
             "detections_sha256": detections_sha256,
-            "halves": halves,
+            "range": [start, end],
+            "crossing_centers": [crossing.frame for crossing, _, _ in selected],
         }
-        if reviewed_play is not None:
-            report["reviewed_play"] = reviewed_play
-        if not maps:
+        if len(selected) < MIN_WINDOWS:
             return report, None
-        if len(maps) > 1:
-            report["reason"] = "distinct_validated_stitch_maps"
+        _verify_observation_source(source, digest)
+        samples = samples_for(selected, SEAM_X)
+        crops, sampled_pts = _extract_samples(movie, video, samples, clocks, source)
+        row_map, reason, report["evidence"] = assess_recording(
+            samples, crops, start=start, end=end, seam_x=SEAM_X
+        )
+        if row_map is None:
+            report["reason"] = reason
             return report, None
         try:
             pts, clock_source = _full_source_clock(
@@ -410,7 +338,7 @@ def _analyze(
                 digest,
                 video.time_base,
                 frame_count,
-                witnesses,
+                clocks | sampled_pts,
             )
         except _NoEvidence as error:
             report["reason"] = str(error)
@@ -442,7 +370,7 @@ def _analyze(
                         json.dumps(report, sort_keys=True).encode()
                     ).hexdigest(),
                 },
-                "windows": [{"start_frame": 0, "pts": pts, "map": maps[0]}],
+                "windows": [{"start_frame": 0, "pts": pts, "map": row_map}],
             }
         )
     return report, profile
@@ -450,7 +378,6 @@ def _analyze(
 
 class StitchPreflightConfig(BaseModel):
     enabled: bool = False
-    reviewed_play_path: str | None = None
 
 
 class StitchPreflightStep(PipelineStep[StitchPreflightConfig]):
@@ -471,12 +398,13 @@ class StitchPreflightStep(PipelineStep[StitchPreflightConfig]):
         reviewed = ctx.group_dir / "reviewed-native-stitch.json"
         detections = manifest.get("detections_path")
         polygon = manifest.get("field_polygon_path")
-        phases = manifest.get("phases_path")
         motion = manifest.get("render_motion_path")
-        reviewed_play = self.config.reviewed_play_path
         profile = None
         if not self.config.enabled:
-            report = {"status": "abstained", "reason": "automatic_preflight_disabled"}
+            report = {
+                "status": "not_applicable",
+                "reason": "automatic_preflight_disabled",
+            }
         elif installed is not None and Path(installed) == source:
             report = {
                 "status": "not_applicable",
@@ -484,21 +412,17 @@ class StitchPreflightStep(PipelineStep[StitchPreflightConfig]):
             }
         elif reviewed.is_file():
             report = {
-                "status": "abstained",
+                "status": "not_applicable",
                 "reason": "verified_profile_supplied_to_renderer",
             }
-        elif not detections or not polygon or not (phases or reviewed_play):
-            report = {"status": "abstained", "reason": "missing_preflight_artifacts"}
         else:
             try:
                 report, profile = await asyncio.to_thread(
                     _analyze,
                     source,
-                    Path(detections),
-                    Path(polygon),
-                    Path(phases) if phases else None,
+                    Path(detections) if detections else None,
+                    Path(polygon) if polygon else None,
                     ctx.group_dir,
-                    Path(reviewed_play) if reviewed_play else None,
                     Path(motion) if motion else None,
                 )
             except _NoEvidence as error:

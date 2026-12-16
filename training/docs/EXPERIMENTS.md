@@ -8,6 +8,46 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-STITCH-03: one pooled stitch map, and what the off-seam matches are, 2026-12-16
+
+**Question:** with every crossing in a recording pooled into one fit, is there one map, and does a
+single match away from the seam still deserve a veto?
+
+**Method:** two full 7680x2160 recordings from the same camera model, with their archived person
+observations. 48 crossings each, spread over the whole recording, every third held out. Each crossing
+brings an off-seam control window of a moving player. Matched crops were inspected by eye.
+
+| | Spencerport 2026.05.31 | Chili Vortex 2026.07.06 |
+|---|---|---|
+| map (dx, dy), rows | 8.67, -5.87 px, 181-534 | 10.07, -5.49 px, 187-900 |
+| fit matches / windows | 105 / 25 | 301 / 28 |
+| held-out RMSE (uncorrected) | 1.38 (10.92) px | 1.53 (11.32) px |
+| held-out matches / windows | 66 / 11 | 100 / 12 |
+| fitted displacement: held-out seam windows | 10/16 | 12/16 |
+| fitted displacement: off-seam windows | 0/48 | 1/48 |
+| off-seam matches under the old veto | 8 in 4 windows | 18 in 4 windows |
+
+**The off-seam matches are not echoes.** They sit at (19.2, 1.7) px on Spencerport and (9.9, 0.1) px on
+Chili, and the crops show ordinary kit and bodies: a badge and a sponsor mark on a chest, a left and a
+right boot, a number and a sleeve edge, the two digits of "22" and of "11", hair and an ear. Chili's
+share the seam's horizontal offset by coincidence (shirt digits are about 10 px apart) but not its
+vertical one.
+
+**Stability:** refitting on the first half of the crossings, the second half, alternate crossings and
+thirds accepted a map every time on both recordings: dx 8.3-10.1 px on Spencerport and 9.6-11.4 px on
+Chili, dy within 0.6 px. One Chili third chose a row slope (dx 8.1-12.3). The spread follows which rows
+a subset covers, not the match phase.
+
+**Budget:** 12 pooled crossings left Spencerport with no held-out matches, so the map the per-half
+version had found would have been lost.
+
+**Change from the earlier Spencerport map** (first half only: 9.81, -5.71 px, rows 188-424): 1.1 px less
+horizontal shift from about three times the matches, and 110 more rows.
+
+**Looked at:** before and after crops at 8 Spencerport and 12 Chili crossings, warm-up to post-game.
+Doubled heads, numbers and legs close into one figure. The exception is a far player whose head is
+above the supported rows (y 137-245 against a map that starts at 187), who stays doubled.
+
 ## Detector B CUDA graph replay, 2026-12-16
 
 A short test on an RTX 4070 Laptop GPU compared ordinary inference, device-buffer

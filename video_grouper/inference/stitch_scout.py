@@ -208,7 +208,7 @@ def off_seam_control(crossing, rows, lower, upper, seam_x):
 
 
 def select_crossings(candidates, rows, start, end, max_windows, *, seam_x):
-    """Spread measurements through the active range and cap source seeks."""
+    """Spread measurements through the recording and cap source seeks."""
     chosen = []
     tested = set()
     ranges = np.linspace(start, end, min(6, max_windows) + 1)
@@ -241,7 +241,7 @@ def select_crossings(candidates, rows, start, end, max_windows, *, seam_x):
 def samples_for(crossings, seam_x):
     samples = []
     # Reserve every third crossing as in the original native preflight. This
-    # spreads validation across match phases before looking at any matches.
+    # spreads validation across the recording before looking at any matches.
     for ordinal, (review, background, off_seam) in enumerate(crossings):
         window_id = f"crossing-{review.frame}"
         role = "check" if ordinal % 3 == 2 else "fit"

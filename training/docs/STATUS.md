@@ -1,5 +1,12 @@
 # Current Status
 
+## 2026-12-16 — One stitch map per recording
+
+Automatic stitch preflight fits one map from crossings anywhere in the recording and ignores match
+phases and halves (DECISIONS 2026-12-16 (b), EXP-STITCH-03). The report says `validated`, `abstained`
+or `not_applicable`, with a stable reason code. Next: the user notification for `abstained`, and
+support for dual-lens cameras other than the 7680x2160 Reolink.
+
 ## 2026-12-16 — Whole-recording native stitch correction
 
 Automatic Reolink preflight uses independent player crossings to verify one
@@ -90,15 +97,6 @@ Detector B can prepare CUDA and DirectML tiles while inference consumes them in
 order. CPU inference keeps serial preparation. The headless end-to-end harness
 can check the configured Homegrown model files, shared Standard motion, stitch
 report, and experimental camera planning together. See `tests/e2e/README.md`.
-
-## 2026-12-15 — Stitch preflight on reviewed active-play excerpts
-
-Homegrown stitch preflight accepts a reviewed native frame interval through
-`reviewed_play_path`. This lets an excerpt that starts during play use stitch
-preflight without requiring the original game's kickoff and halftime to be
-visible. The report records the reviewed range and receipt digest. Source and
-observation binding, independent crossing checks, and seam control checks still
-govern whether the renderer receives a correction.
 
 ## 2026-12-15 — Homegrown service integration of full-game experiments
 

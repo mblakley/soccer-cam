@@ -112,8 +112,9 @@ def fingerprint(spec: StepSpec) -> str:
             # Step construction reports invalid config through the normal runner path.
             enabled = False
         if enabled:
-            # Crossing-only automatic profiles cannot resume as whole-source maps.
-            inputs["revision"] = "whole_source"
+            # Results fitted separately for each half cannot resume as the
+            # recording's single map.
+            inputs["revision"] = "recording_map"
     payload = json.dumps(
         inputs,
         sort_keys=True,

@@ -397,6 +397,49 @@ def _supported(candidates, window_count):
     return accepted
 
 
+def _candidates(samples, frames, seam_x, background):
+    """Measure every echo candidate in native ROIs, checking each sample once."""
+    if len(samples) != len(frames):
+        raise ValueError("Provide one native ROI for each sample")
+    seen = set()
+    for sample, frame in zip(samples, frames, strict=True):
+        expected = (int(sample["height"]), int(sample["width"]), 3)
+        if frame.shape != expected or frame.dtype != np.uint8:
+            raise ValueError(f"Unexpected decoded BGR geometry for {sample['id']}")
+        if sample["id"] in seen:
+            raise ValueError(f"Repeated sample ID {sample['id']}")
+        seen.add(sample["id"])
+    references = _reference_windows(samples, frames)
+    if background:
+        static_samples, static_frames = zip(*background, strict=True)
+        references.extend(_reference_windows(static_samples, static_frames))
+    return [
+        candidate
+        for sample, frame in zip(samples, frames, strict=True)
+        for candidate in _measure_frame(
+            sample, frame, sample.get("seam_x", seam_x), references
+        )
+    ]
+
+
+def windows_matching(samples, frames, seam_x, displacement_at, rows, *, background=()):
+    """Name the crossing windows whose moving echoes repeat one displacement.
+
+    ``displacement_at`` gives the expected (dx, dy) at a native row inside the
+    half-open ``rows``. Run on seam samples and on off-seam controls, this asks
+    both populations the same question.
+    """
+    top, bottom = rows
+    matches = [
+        match
+        for match in _candidates(samples, frames, seam_x, background)
+        if match.changing
+        and top <= match.xy[1] < bottom
+        and _within(match.delta, displacement_at(match.xy[1]))
+    ]
+    return set(_well_supported_windows(matches))
+
+
 def propose(samples, frames, seam_x, *, background=()):
     """Return repeatable, source-coordinate proposals from fused native ROIs.
 
@@ -404,29 +447,9 @@ def propose(samples, frames, seam_x, *, background=()):
     independently certify the contributing sensor for each candidate. The caller
     owns timing, fit/holdout selection and whether a proposal may alter pixels.
     """
-    if len(samples) != len(frames):
-        raise ValueError("Provide one native ROI for each sample")
-    source_order = {}
-    windows = set()
-    for index, (sample, frame) in enumerate(zip(samples, frames, strict=True)):
-        expected = (int(sample["height"]), int(sample["width"]), 3)
-        if frame.shape != expected or frame.dtype != np.uint8:
-            raise ValueError(f"Unexpected decoded BGR geometry for {sample['id']}")
-        if sample["id"] in source_order:
-            raise ValueError(f"Repeated sample ID {sample['id']}")
-        source_order[sample["id"]] = index
-        windows.add(sample.get("window_id", sample["id"]))
-    references = _reference_windows(samples, frames)
-    if background:
-        static_samples, static_frames = zip(*background, strict=True)
-        references.extend(_reference_windows(static_samples, static_frames))
-    candidates = [
-        candidate
-        for sample, frame in zip(samples, frames, strict=True)
-        for candidate in _measure_frame(
-            sample, frame, sample.get("seam_x", seam_x), references
-        )
-    ]
+    candidates = _candidates(samples, frames, seam_x, background)
+    source_order = {sample["id"]: index for index, sample in enumerate(samples)}
+    windows = {sample.get("window_id", sample["id"]) for sample in samples}
     found = _supported(candidates, len(windows))
     found.sort(
         key=lambda item: (

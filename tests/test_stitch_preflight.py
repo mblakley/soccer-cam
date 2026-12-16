@@ -1,4 +1,8 @@
-"""Guard independent stitch validation and clock-exact native sampling."""
+"""Guard one stitch map per recording and clock-exact native sampling.
+
+A recording has a single stitch map. Match phases and halves play no part in
+finding it: every seam crossing in the recording is evidence for the same map.
+"""
 
 import json
 from contextlib import nullcontext
@@ -7,10 +11,11 @@ from hashlib import sha256
 from types import SimpleNamespace
 
 import av
+import cv2
 import numpy as np
 import pytest
 
-from video_grouper.inference import stitch_fit
+from video_grouper.inference import stitch_fit, stitch_match, stitch_scout
 from video_grouper.inference.world_geometry import polygon_sha256
 from video_grouper.pipeline.base import StepContext, StepSpec
 from video_grouper.pipeline.manifest import PipelineManifest
@@ -65,9 +70,49 @@ def _trial():
     return windows, images
 
 
-@pytest.mark.parametrize("scenario", ["accept", "holdout_failed", "off_seam_echo"])
-def test_preflight_requires_independent_holdout_and_controls(monkeypatch, scenario):
+def _echoes(rows, delta_for):
+    """Two spread-out moving features per sample, at the given displacement."""
+    return [
+        stitch_match._Match(
+            row["id"],
+            row["window_id"],
+            (x, y),
+            delta_for(row),
+            0.9,
+            np.zeros(1),
+            True,
+        )
+        for row in rows
+        for x, y in ((3830, 280), (3840, 340))
+    ]
+
+
+@pytest.mark.parametrize(
+    ("scenario", "reason"),
+    [
+        ("quiet_controls", None),
+        # A badge beside a sponsor mark repeats inside one shirt. It says
+        # nothing about the seam because it is a different displacement.
+        ("kit_repeats_at_another_displacement", None),
+        ("same_displacement_off_seam", "displacement_also_found_away_from_seam"),
+        ("holdout_failed", "crossings_disagree_on_one_map"),
+        ("one_control", "insufficient_seam_controls"),
+    ],
+)
+def test_map_needs_independent_holdout_and_its_own_displacement_at_the_seam(
+    monkeypatch, scenario, reason
+):
     samples, images = _trial()
+    if scenario == "one_control":
+        samples = [
+            row
+            for row in samples
+            if row["kind"] != "off_seam" or row["control_of"] == "crossing-100"
+        ]
+    off_seam = {
+        "kit_repeats_at_another_displacement": (19, 2),
+        "same_displacement_off_seam": (10, -6),
+    }.get(scenario, (30, 12))
 
     def measure(rows, *_):
         return [
@@ -75,31 +120,134 @@ def test_preflight_requires_independent_holdout_and_controls(monkeypatch, scenar
                 "window": row["window_id"],
                 "y": 270 if row["id"].endswith("-0") else 350,
                 "dx": 21
-                if row.get("role") == "check" and scenario == "holdout_failed"
+                if row["role"] == "check" and scenario == "holdout_failed"
                 else 10,
                 "dy": -6,
             }
             for row in rows
-            if row["kind"] == "seam" or scenario == "off_seam_echo"
         ]
 
     monkeypatch.setattr(stitch_fit, "_measure", measure)
-    result = stitch_fit.assess_windows(samples, images, start=0, end=600, seam_x=3840)
-    report = result["evidence"]["fit_report"]
+    monkeypatch.setattr(
+        stitch_match,
+        "_candidates",
+        lambda rows, *_: _echoes(
+            rows, lambda row: off_seam if row["kind"] == "off_seam" else (10, -6)
+        ),
+    )
+    row_map, refused, report = stitch_fit.assess_recording(
+        samples, images, start=0, end=600, seam_x=3840
+    )
+    assert refused == reason
     assert set(report["fit_windows"]).isdisjoint(report["check_windows"])
     assert len(report["fit_windows"]) == 4 and len(report["check_windows"]) == 2
-    if scenario == "accept":
-        assert result["decision"] == "applied" and len(result["windows"]) == 6
-        assert [w["start"] for w in result["windows"]] == [100, 180, 260, 340, 420, 500]
-        assert all(w["end"] - w["start"] == 5 for w in result["windows"])
-        assert all(w["map"]["rows"] == [270, 351] for w in result["windows"])
-        assert report["row_groups"][0]["held_out"]["rmse_px"] < 1e-6
-    else:
-        assert result["decision"] == "abstained" and result["windows"] == []
-        if scenario == "off_seam_echo":
-            assert report["off_seam_matches"] > 0
-        else:
-            assert report["row_groups"][0]["status"] == "holdout_failed"
+    if reason is not None:
+        assert row_map is None
+        return
+    assert row_map["rows"] == [270, 351]
+    assert [anchor[1:] for anchor in row_map["right_minus_left_px"]] == [[10, -6]] * 2
+    assert report["fit"]["held_out"]["rmse_px"] < 1e-6
+    assert len(report["displacement_controls"]["check"]["matching_windows"]) == 2
+    assert report["displacement_controls"]["off_seam"]["matching_windows"] == []
+
+
+@pytest.mark.parametrize(
+    ("at_seam", "off_seam", "reason"),
+    [
+        (4, 1, None),
+        (4, 2, "displacement_also_found_away_from_seam"),
+        (2, 0, None),
+        (1, 0, "displacement_not_repeated_at_the_seam"),
+        (0, 0, "displacement_not_repeated_at_the_seam"),
+    ],
+)
+def test_displacement_must_be_three_times_as_common_at_the_seam(
+    monkeypatch, at_seam, off_seam, reason
+):
+    samples, images = _trial()
+    rates = {
+        "check": {"matching_windows": ["w"] * at_seam, "windows": 6},
+        "off_seam": {"matching_windows": ["w"] * off_seam, "windows": 6},
+    }
+    row_map = {"rows": [270, 351]}
+    monkeypatch.setattr(stitch_fit, "_measure", lambda *_: [])
+    monkeypatch.setattr(
+        stitch_fit,
+        "fit_matches",
+        lambda *_, **__: {"status": "supported", "map": row_map},
+    )
+    monkeypatch.setattr(stitch_fit, "_control_rates", lambda *_: rates)
+    found, refused, _ = stitch_fit.assess_recording(
+        samples, images, start=0, end=600, seam_x=3840
+    )
+    assert refused == reason and (found is None) == (reason is not None)
+
+
+@pytest.mark.parametrize("doubled_off_seam", [False, True])
+def test_real_matcher_tells_a_seam_echo_from_one_that_is_everywhere(doubled_off_seam):
+    """Paint one textured moving figure per sample and double it at (10, -6)."""
+    samples, images = _trial()
+    rng = np.random.default_rng(7)
+    for row in samples:
+        image = rng.integers(88, 92, (170, 290, 3), dtype=np.uint8)
+        seam = row["seam_x"] = 3840 if row["kind"] != "off_seam" else 4160
+        row["origin_xy"] = [seam - 130, 240]
+        row["foreground_box"] = [seam - 60, 250, seam + 60, 400]
+        if row["kind"] != "background":
+            # Each crossing shows different clothes; frames of one share them.
+            key = int(row["window_id"].split("-")[1]) + (row["kind"] == "off_seam")
+            coarse = np.random.default_rng(key).integers(
+                0, 255, (25, 5, 3), dtype=np.uint8
+            )
+            figure = cv2.resize(coarse, (20, 100), interpolation=cv2.INTER_CUBIC)
+            x, y = 114, 30
+            image[y : y + 100, x : x + 20] = figure
+            if row["kind"] == "seam" or doubled_off_seam:
+                image[y - 6 : y + 94, x + 20 : x + 30] = figure[:, 10:]
+        images[row["id"]] = image
+    row_map, reason, report = stitch_fit.assess_recording(
+        samples, images, start=0, end=600, seam_x=3840
+    )
+    if doubled_off_seam:
+        assert row_map is None
+        assert reason == "displacement_also_found_away_from_seam"
+        return
+    assert reason is None, report
+    for _, dx, dy in row_map["right_minus_left_px"]:
+        assert (dx, dy) == pytest.approx((10, -6), abs=0.5)
+
+
+def _band(prefix, count, rows, delta):
+    return [
+        {"window": f"{prefix}{i}", "y": y, "dx": delta[0], "dy": delta[1]}
+        for i in range(count)
+        for y in rows
+    ]
+
+
+def test_separate_row_bands_share_one_map():
+    far, near = (200, 240, 280), (600, 650, 700)
+    train = _band("f", 4, far, (10, -6)) + _band("n", 4, near, (10.5, -6))
+    check = _band("cf", 2, far, (10, -6)) + _band("cn", 2, near, (10.5, -6))
+    fit = stitch_fit.fit_matches(train, check)
+    assert fit["status"] == "supported" and fit["map"]["rows"] == [200, 701]
+    assert len(fit["row_groups"]) == 2
+
+    # A stray match in unsupported rows cannot stretch the map.
+    stray = [{"window": "stray", "y": 1400, "dx": 30, "dy": 9}]
+    assert stitch_fit.fit_matches(train + stray, check)["map"] == fit["map"]
+
+    # Contradicting evidence between the bands refuses the map, whether it is
+    # held out or too sparse to count as a band of its own.
+    middle = _band("cm", 4, (430, 440), (28, 9))
+    assert stitch_fit.fit_matches(train, check + middle)["status"] == "holdout_failed"
+    middle = _band("m", 9, (430, 440), (28, 9))
+    assert stitch_fit.fit_matches(train + middle, check)["status"] == "holdout_failed"
+
+    # Bands that cannot share one map refuse it instead of yielding two.
+    other = _band("cn", 2, near, (24, 4))
+    refused = stitch_fit.fit_matches(train, _band("cf", 2, far, (10, -6)) + other)
+    assert refused["status"] == "holdout_failed" and "map" not in refused
 
 
 @pytest.mark.parametrize("phase", [0, 2])
@@ -160,45 +308,53 @@ def test_seek_uses_decoded_anchors_with_variable_frame_timing(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("enabled", "reason"),
-    [(False, "automatic_preflight_disabled"), (True, "missing_preflight_artifacts")],
+    ("enabled", "status", "reason"),
+    [
+        (False, "not_applicable", "automatic_preflight_disabled"),
+        ("reolink", "abstained", "missing_preflight_artifacts"),
+        ("dahua", "not_applicable", "unsupported_camera_or_geometry"),
+    ],
 )
-async def test_missing_evidence_records_an_abstention_and_unbinds_stale_map(
-    tmp_path, enabled, reason
+async def test_missing_evidence_records_a_reason_and_unbinds_stale_map(
+    tmp_path, monkeypatch, enabled, status, reason
 ):
+    width, height = stitch_preflight.NATIVE_SIZE
+    movie = SimpleNamespace(
+        metadata={"camera_type": enabled},
+        streams=SimpleNamespace(
+            video=[SimpleNamespace(width=width, height=height, time_base=Fraction(1))]
+        ),
+    )
+    monkeypatch.setattr(av, "open", lambda _: nullcontext(movie))
     source = tmp_path / "input.mp4"
     manifest = PipelineManifest.load_or_init(
         tmp_path, str(source), str(tmp_path / "render.mp4")
     )
     manifest.put("render_stitch_path", str(tmp_path / "stale-stitch-profile.json"))
     ctx = StepContext(group_dir=tmp_path, team_name=None, storage_path=tmp_path)
-    assert await StitchPreflightStep(StitchPreflightConfig(enabled=enabled)).run(
+    assert await StitchPreflightStep(StitchPreflightConfig(enabled=bool(enabled))).run(
         manifest, ctx
     )
     assert manifest.get("render_stitch_path") is None
     receipt = json.loads((tmp_path / "stitch-preflight-report.json").read_bytes())
-    assert receipt == {"status": "abstained", "reason": reason}
+    assert receipt == {"status": status, "reason": reason}
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("scenario", "reason"),
     [
-        ("reviewed", "insufficient_independent_crossing_evidence"),
-        ("off_grid", "insufficient_independent_crossing_evidence"),
+        ("sampled", "too_few_usable_crossings"),
+        ("off_grid", "too_few_usable_crossings"),
         ("wrong_phase", "incomplete_person_observation_clock"),
         ("invalid_phase", "incomplete_person_observation_clock"),
         ("boolean_phase", "incomplete_person_observation_clock"),
         ("missing_anchor", "incomplete_person_observation_clock"),
         ("rounded_polygon", "missing_source_bound_person_observations"),
-        ("incorrect_digest", "reviewed_play_source_sha256_mismatch"),
         ("wrong_source", "person_observation_source_sha256_mismatch"),
-        ("outside_clip", "invalid_reviewed_play_range"),
-        ("outside_group", "reviewed_play_path_outside_group"),
-        ("unvalidated_phases", "no_validated_active_play"),
     ],
 )
-async def test_reviewed_excerpt_supplies_source_bound_play_range(
+async def test_person_observations_are_bound_to_the_whole_recording(
     tmp_path, monkeypatch, scenario, reason
 ):
     group = tmp_path / "group"
@@ -258,60 +414,47 @@ async def test_reviewed_excerpt_supplies_source_bound_play_range(
         ),
         encoding="utf-8",
     )
-    excerpt = (tmp_path if scenario == "outside_group" else group) / "play.json"
-    excerpt.write_text(
-        json.dumps(
-            {
-                "schema": "reviewed-stitch-play/1",
-                "input_sha256": "0" * 64 if scenario == "incorrect_digest" else digest,
-                "range": [5, 101 if scenario == "outside_clip" else 90],
-            }
-        ),
-        encoding="utf-8",
-    )
+    if scenario == "wrong_source":
+        monkeypatch.setattr(
+            stitch_scout,
+            "select_crossings",
+            lambda *_args, **_kwargs: [
+                (SimpleNamespace(frame=i), None, None) for i in range(6)
+            ],
+        )
     manifest = PipelineManifest.load_or_init(
         group, str(source), str(group / "render.mp4")
     )
     manifest.put("field_polygon_path", str(field))
     manifest.put("detections_path", str(detections))
-    config = StitchPreflightConfig(enabled=True, reviewed_play_path=str(excerpt))
-    if scenario == "unvalidated_phases":
-        phases = group / "phases.json"
-        phases.write_text('{"ok": false}', encoding="utf-8")
-        manifest.put("phases_path", str(phases))
-        config = StitchPreflightConfig(enabled=True)
+    config = StitchPreflightConfig(enabled=True)
     ctx = StepContext(group_dir=group, team_name=None, storage_path=tmp_path)
     assert await StitchPreflightStep(config).run(manifest, ctx)
     report = json.loads((group / "stitch-preflight-report.json").read_bytes())
     assert report["status"] == "abstained" and report["reason"] == reason
     assert manifest.get("render_stitch_path") is None
-    if scenario in {"reviewed", "off_grid"}:
-        assert report["reviewed_play"] == {
-            "sha256": sha256(excerpt.read_bytes()).hexdigest(),
-            "input_sha256": digest,
-            "range": [5, 90],
-        }
-        assert report["halves"] == [{"range": [5, 90], "selected_windows": 0}]
+    if reason == "too_few_usable_crossings":
+        assert report["range"] == [anchors[0], anchors[-1] + 1]
+        assert report["crossing_centers"] == []
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("scenario", "reason"),
     [
-        ("common", None),
-        ("second_half_failed_controls", None),
-        ("conflict", "distinct_validated_stitch_maps"),
+        ("no_phases", None),
+        ("rejected_phases", None),
+        ("validated_phases", None),
+        ("no_supported_map", "crossings_disagree_on_one_map"),
         ("no_clock", "full_source_clock_unavailable"),
         ("incomplete_clock", "full_source_clock_mismatch"),
         ("wrong_clock_source", "full_source_clock_mismatch"),
         ("wrong_crossing_pts", "full_source_clock_mismatch"),
     ],
 )
-async def test_automatic_stitch_is_whole_source_or_abstains(
+async def test_one_map_is_fitted_to_every_crossing_in_the_recording(
     tmp_path, monkeypatch, scenario, reason
 ):
-    from video_grouper.inference import stitch_scout
-
     source = tmp_path / "native.mp4"
     source.write_bytes(b"Reolink native source")
     digest = sha256(source.read_bytes()).hexdigest()
@@ -333,15 +476,20 @@ async def test_automatic_stitch_is_whole_source_or_abstains(
         "_read_observations",
         lambda *_: (digest, {}, {i: source_pts[i] for i in range(0, 48, 4)}),
     )
-    monkeypatch.setattr(
-        stitch_preflight, "_active_ranges", lambda *_: [(4, 18), (25, 44)]
-    )
-    monkeypatch.setattr(stitch_scout, "find_crossings", lambda *_, **__: [])
+    searched = []
+
+    def find(_rows, _polygon, start, end, **_):
+        searched.append((start, end))
+        return []
+
+    # Crossings before kickoff, at halftime and after the end all count.
+    centers = [1, 9, 20, 23, 31, 46]
+    monkeypatch.setattr(stitch_scout, "find_crossings", find)
     monkeypatch.setattr(
         stitch_scout,
         "select_crossings",
         lambda *_args, **_kwargs: [
-            (SimpleNamespace(frame=i), None, None) for i in range(6)
+            (SimpleNamespace(frame=i), None, None) for i in centers
         ],
     )
     monkeypatch.setattr(stitch_scout, "samples_for", lambda *_: [])
@@ -351,34 +499,37 @@ async def test_automatic_stitch_is_whole_source_or_abstains(
         lambda *_: ({}, {9: source_pts[9], 31: source_pts[31]}),
     )
 
-    def assess(_samples, _crops, *, start, **_):
-        if start == 25 and scenario == "second_half_failed_controls":
-            return {"evidence": {"fit_report": {"off_seam_matches": 4}}, "windows": []}
-        dx = 12 if start == 25 and scenario == "conflict" else 9.8125
-        row_map = {
-            "seam_x": 3837,
-            "half_width": 78,
-            "join_width": 3,
-            "rows": [188, 424],
-            "edge_taper": [16, 16],
-            "right_minus_left_px": [[188, dx, -5.7115], [423, dx, -5.7115]],
-        }
-        fit = {"status": "supported_local_proposal", "map": row_map}
-        return {
-            "evidence": {"fit_report": {"row_groups": [fit], "off_seam_matches": 0}},
-            "windows": [{"start": start + 3, "end": start + 8, "map": row_map}],
-        }
+    row_map = {
+        "seam_x": 3837,
+        "half_width": 78,
+        "join_width": 3,
+        "rows": [188, 424],
+        "edge_taper": [16, 16],
+        "right_minus_left_px": [[188, 9.8125, -5.7115], [423, 9.8125, -5.7115]],
+    }
+    assessed = []
+
+    def assess(_samples, _crops, *, start, end, seam_x):
+        assessed.append((start, end))
+        if scenario == "no_supported_map":
+            return None, reason, {"fit": {"status": "holdout_failed"}}
+        return row_map, None, {"fit": {"status": "supported", "map": row_map}}
 
     def missing_clock(*_):
         raise OSError("Cannot read the native clock")
 
-    monkeypatch.setattr(stitch_fit, "assess_windows", assess)
+    monkeypatch.setattr(stitch_fit, "assess_recording", assess)
     monkeypatch.setattr(stitch_preflight, "_decode_source_pts", missing_clock)
     manifest = PipelineManifest.load_or_init(tmp_path, str(source), "render.mp4")
+    times = {"kickoff": 0.5, "halftime": 0.9, "second_half": 1.2, "end": 2.0}
     for key, value in (
         ("detections_path", {"n_frames": len(source_pts)}),
         ("field_polygon_path", {"polygon": [[123, 456]] * 10}),
-        ("phases_path", {}),
+        *(
+            [("phases_path", {"ok": scenario == "validated_phases", "times": times})]
+            if scenario != "no_phases"
+            else []
+        ),
     ):
         path = tmp_path / f"{key}.json"
         path.write_text(json.dumps(value), encoding="utf-8")
@@ -409,10 +560,8 @@ async def test_automatic_stitch_is_whole_source_or_abstains(
         manifest, ctx
     )
     report = json.loads((tmp_path / "stitch-preflight-report.json").read_bytes())
-    assert report["halves"][0]["validated_crossing_ranges"] == [[7, 12]]
-    if scenario == "second_half_failed_controls":
-        assert report["halves"][1]["fit_report"]["off_seam_matches"] == 4
-        assert report["halves"][1]["validated_crossing_ranges"] == []
+    assert searched == assessed == [(0, 45)]
+    assert report["crossing_centers"] == centers
     if reason is not None:
         assert report["status"] == "abstained" and report["reason"] == reason
         assert manifest.get("render_stitch_path") is None
@@ -455,10 +604,10 @@ async def test_automatic_stitch_is_whole_source_or_abstains(
         ({}, False),
     ],
 )
-def test_only_enabled_stitch_preflight_invalidates_crossing_only_cache(config, enabled):
+def test_only_enabled_stitch_preflight_invalidates_per_half_results(config, enabled):
     spec = StepSpec("stitch_preflight", "stitch_preflight", config)
     expected = {"type": spec.type, "config": config}
     if enabled:
-        expected["revision"] = "whole_source"
+        expected["revision"] = "recording_map"
     serialized = json.dumps(expected, sort_keys=True, separators=(",", ":"))
     assert fingerprint(spec) == "sha256:" + sha256(serialized.encode()).hexdigest()

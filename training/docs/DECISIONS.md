@@ -6,6 +6,48 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-16 (b): One stitch map per recording; match phases play no part
+
+**Decision (Mark):** "there is a SINGLE map per recording, it doesn't matter what half it is." The
+misalignment is a property of the camera's optics for that recording. `stitch_preflight` pools every
+usable seam crossing from the first to the last person observation and runs one fit, one held-out
+check and one set of controls. Warm-up, halftime and post-game crossings are equal evidence. The step
+no longer reads `phases_path`.
+
+Supersedes, from the two entries below it: "An independently accepted map in either half can support
+correction" and "Distinct accepted maps cause preflight to abstain"; and the whole 2026-12-15
+reviewed play interval. `reviewed_play_path`, its `reviewed-stitch-play/1` receipt and
+`training/cli/clip_stitch_preflight.py` (which required a verified active half) existed only to supply
+a play range, so they are removed. `clip_render_stitch` still replays archived profiles.
+
+**Row bands.** Two supported row bands used to yield two maps and an abstention. They now share one
+displacement model, constant or linear in the row, that has to pass the held-out check overall and in
+each band. Bands without independent evidence of their own neither shape nor extend the map, but every
+match inside the map's rows has to agree with it, so contradicting evidence between two bands refuses
+the map.
+
+**The off-seam control changed, on measured evidence.** Any corroborated match away from the seam used
+to veto the recording. EXP-STITCH-03 looked at those matches: they are ordinary kit and bodies (a
+badge beside a sponsor mark, two boots, a shirt number beside a sleeve) at displacements unrelated to
+the seam's. The control now asks whether the fitted displacement itself appears away from the seam. It
+must repeat in at least two held-out seam crossings and be more than three times as common there as in
+off-seam windows.
+
+**Budget.** 48 crossings for the recording, replacing 12 for each half. Twelve pooled crossings left
+Spencerport without held-out matches.
+
+**When there is no usable map (Mark):** render uncorrected and tell the user through soccer-cam, and
+through TTT when they are signed in. The notification is a separate change. The report it will read is
+`status` = `validated`, `abstained` (should have been calibrated and was not) or `not_applicable`
+(nothing to calibrate: disabled, another correction already supplied, unsupported camera), with a
+stable `reason` code. Disabled and already-corrected recordings moved from `abstained` to
+`not_applicable`.
+
+**Games already rendered or running (Mark)** keep counting and are re-rendered later.
+
+**Generic dual-lens support (Mark):** "the implementation should be generic to ANY dual lens camera!"
+That is the next change. This one adds no new camera assumption.
+
 ## 2026-12-16: Apply one verified automatic stitch map throughout the recording
 
 Preflight samples moving foreground to calibrate a spatial registration. All
