@@ -1,5 +1,7 @@
 """Find detector responses that stay at one source position longer than a ball rests."""
 
+from collections import defaultdict
+
 import numpy as np
 
 
@@ -43,26 +45,51 @@ def fixed_response_rows(
     # One count per frame and cell, so several rows in one frame count once.
     pairs = np.unique(np.stack([keys, owner], axis=1), axis=0)
     cell_keys, cell_frames = np.unique(pairs[:, 0], return_counts=True)
-    spots = []
+    by_cell = np.argsort(keys, kind="stable")
+    sorted_keys = keys[by_cell]
+    by_x = np.argsort(points[:, 0], kind="stable")
+    sorted_x = points[by_x, 0]
+    spots = defaultdict(list)
+
+    def x_band(x, half_width):
+        # Round outward for the index lookup. Exact tests below decide membership.
+        width = np.nextafter(half_width, np.inf)
+        first = np.searchsorted(sorted_x, np.nextafter(x - width, -np.inf))
+        stop = np.searchsorted(sorted_x, np.nextafter(x + width, np.inf), side="right")
+        return by_x[first:stop]
+
+    def within_reach(center):
+        band = x_band(center[0], reach)
+        return band[np.linalg.norm(points[band] - center, axis=1) < reach]
+
     for key in cell_keys[np.argsort(-cell_frames)]:
-        seed = points[keys == key]
+        first = np.searchsorted(sorted_keys, key)
+        stop = np.searchsorted(sorted_keys, key, side="right")
+        seed = points[by_cell[first:stop]]
         center = np.median(seed, axis=0)
         for _ in range(2):
-            near = points[np.linalg.norm(points - center, axis=1) < reach]
+            near = points[within_reach(center)]
             center = np.median(near, axis=0)
-        if any(np.linalg.norm(center - other) < reach for other in spots):
+        if not len(near):
             continue
-        if (
-            len(np.unique(owner[np.linalg.norm(points - center, axis=1) < reach]))
-            < need
-        ):
+        cell_x, cell_y = np.floor(center / reach).astype(int)
+        adjacent_spots = (
+            other
+            for x in range(cell_x - 2, cell_x + 3)
+            for y in range(cell_y - 2, cell_y + 3)
+            for other in spots.get((x, y), ())
+        )
+        if any(np.linalg.norm(center - other) < reach for other in adjacent_spots):
+            continue
+        if len(np.unique(owner[within_reach(center)])) < need:
             # A spot split over neighbouring cells is counted here, around its centre.
             continue
-        spots.append(center)
+        spots[cell_x, cell_y].append(center)
         scatter = 1.4826 * np.median(np.abs(near - center), axis=0)
         tolerance = np.clip(3 * scatter + 2, 4, reach)
-        member = np.all(np.abs(points - center) <= tolerance, axis=1)
-        occupied = np.unique(owner[member])
+        band = x_band(center[0], tolerance[0])
+        members = band[np.all(np.abs(points[band] - center) <= tolerance, axis=1)]
+        occupied = np.unique(owner[members])
         if len(occupied) < need:
             continue
         breaks = np.flatnonzero(np.diff(times[occupied]) > max_gap_s) + 1
@@ -71,7 +98,8 @@ def fixed_response_rows(
             if times[last] - times[first] >= min_run_s and len(run) >= min_share * (
                 last - first + 1
             ):
-                inside = member & (owner >= first) & (owner <= last)
+                member_frames = owner[members]
+                inside = members[(member_frames >= first) & (member_frames <= last)]
                 for frame, index in zip(owner[inside], row[inside], strict=True):
                     marks[frame][index] = True
     return marks

@@ -70,6 +70,30 @@ def test_short_sequences_change_nothing():
     assert not any(m.any() for m in fixed_response_rows(times, frames, HEIGHT))
 
 
+def test_a_fixed_response_split_across_cell_edges_keeps_its_original_row_mask():
+    times = np.arange(81, dtype=float)
+    frames = []
+    for index in range(len(times)):
+        offset = 0.25 if index % 2 else -0.25
+        frames.append(
+            [
+                [offset, 100 + offset, 0.7],
+                [-offset, 100 - offset, 0.049],
+                [35 + index, 100, 0.6],
+            ]
+        )
+    marks = fixed_response_rows(times, frames, height=250, radius=0.04)
+    assert all(mark.tolist() == [True, False, False] for mark in marks)
+
+
+def test_the_index_keeps_points_that_round_to_the_inclusive_tolerance():
+    times = np.arange(81, dtype=float)
+    frames = [[[4.0, 100.0, 0.7]] for _ in times]
+    frames[40].extend([[-1e-16, 100.0, 0.7], [-1e-14, 100.0, 0.7]])
+    marks = fixed_response_rows(times, frames, height=250, radius=0.04)
+    assert marks[40].tolist() == [True, True, False]
+
+
 def test_a_ball_that_arrives_rests_and_leaves_beside_a_fixed_response_is_kept():
     times = np.arange(1500) * 0.2
     frames = []
