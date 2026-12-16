@@ -66,6 +66,7 @@ class Writer:
         import av  # noqa: PLC0415
 
         self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         self.tmp = self.path.with_suffix(".partial.mp4")
         self.rate = rate
         self.out = av.open(str(self.tmp), mode="w")
