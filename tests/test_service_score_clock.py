@@ -34,12 +34,12 @@ def _save(path, value):
     return sha256(data).hexdigest()
 
 
-def _original(path, seed):
+def _original(path, seed, gop=1):
     random = np.random.default_rng(seed)
     with av.open(str(path), "w") as media:
         stream = media.add_stream("libx264", rate=20)
         stream.width, stream.height, stream.pix_fmt = 64, 48, "yuv420p"
-        stream.options = {"g": "1", "preset": "ultrafast"}
+        stream.options = {"g": str(gop), "preset": "ultrafast"}
         for i in range(108):
             pixels = random.integers(0, 256, (48, 64, 3), dtype=np.uint8)
             frame = av.VideoFrame.from_ndarray(pixels, format="rgb24")
@@ -48,8 +48,11 @@ def _original(path, seed):
         media.mux(stream.encode())
 
 
-def _remux_trim(files, path, first=4, after=212, *, omit=()):
-    with av.open(str(path), "w") as output:
+def _remux_trim(files, path, first=4, after=212, *, omit=(), hidden=0):
+    """Copy a packet range. `hidden` packets get a time before zero."""
+    first += hidden
+    options = {"avoid_negative_ts": "disabled"} if hidden else {}
+    with av.open(str(path), "w", options=options) as output:
         for n, raw in enumerate(files):
             with av.open(str(raw)) as source:
                 video = source.streams.video[0]
@@ -58,7 +61,9 @@ def _remux_trim(files, path, first=4, after=212, *, omit=()):
                 tick = int(Fraction(1, 20) / video.time_base)
                 for i, packet in enumerate(source.demux(video)):
                     g = n * 108 + i
-                    if packet.pts is None or not first <= g < after or g in omit:
+                    if packet.pts is None or g in omit:
+                        continue
+                    if not first - hidden <= g < after:
                         continue
                     offset = (n * 108 - first) * tick
                     packet.pts += offset
@@ -395,6 +400,50 @@ def test_verified_decode_gaps_may_only_omit_packets_outside_the_match(
     _save(manifest_path, manifest)
     with pytest.raises(ValueError, match="no completed native motion artifact"):
         case.bind(render_motion=motion_path, render_motion_sha256=motion_sha)
+
+
+def test_hidden_leading_packets_are_not_part_of_the_decoded_clock(
+    completed_service, tmp_path
+):
+    """A lossless trim can keep packets before zero that a player never shows."""
+    case = completed_service
+    # Later pictures in the group need the hidden ones, so a demuxer returns them.
+    for i, path in enumerate(case.paths):
+        _original(path, i, gop=4)
+    _remux_trim(case.paths, case.trimmed, first=0, after=216, hidden=2)
+    _remux_trim(case.paths, case.rendered, first=2, after=216)
+    with av.open(str(case.trimmed)) as media:
+        tick = media.streams.video[0].time_base
+        decoded = [frame.pts for frame in media.decode(video=0)]
+    assert len(_packet_clock(case.trimmed, original=True).packets) == 216
+    assert len(decoded) == 214
+
+    expected = case.bind()
+    motion_path = tmp_path / "render-motion.json"
+    motion_sha = _save(
+        motion_path,
+        {
+            "format": "render_motion/1",
+            "input_sha256": expected["input_sha256"],
+            "source_size": [64, 48],
+            "time_base": [tick.numerator, tick.denominator],
+            "safe_inset": [0, 0],
+            "frames": [
+                {"pts": pts, "sampling_affine": [[1, 0, 0], [0, 1, 0]]}
+                for pts in decoded
+            ],
+        },
+    )
+    manifest_path = tmp_path / "pipeline_state.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    manifest["artifacts"]["render_motion_path"] = str(motion_path)
+    manifest["steps"].insert(0, {"step_id": "motion_analysis", "status": "complete"})
+    _save(manifest_path, manifest)
+    report = case.bind(render_motion=motion_path, render_motion_sha256=motion_sha)
+    assert [row["g"] for row in report["frames"]] == list(range(2, 216))
+    assert report["decoded_clock"]["omitted_nonplay_packets"] == []
+    assert report["frames"] == expected["frames"]
+    assert report["labels"] == expected["labels"]
 
 
 def _clock(pts, contents):

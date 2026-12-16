@@ -15,6 +15,8 @@ range or the reason it abstained.
   packet is matched by content. Both input clock endpoints must remain in the
   output. The report records any internal omissions outside the reviewed match
   and still checks exact output timestamps.
+- Packets that a trimmed input's container marks as hidden are left out, as
+  they are without a motion artifact. One clock can therefore serve every game.
 
 ## 2026-12-16 — Indexed fixed-response filtering
 
