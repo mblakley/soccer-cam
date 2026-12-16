@@ -571,6 +571,31 @@ async def test_interrupted_box_query_preserves_detection_evidence_and_shared_mot
         == 0
     )
 
+    class ChangingProvider(Session):
+        runtime_checks = 0
+
+        def get_provider_options(self):
+            self.runtime_checks += 1
+            return {"changed": True} if self.runtime_checks >= 4 else {}
+
+    changed = ChangingProvider()
+    restarted = Session()
+    sessions = iter([changed, restarted])
+
+    async def open_retry_model(self, ctx, opts=None):
+        return next(sessions), model.copy()
+
+    monkeypatch.setattr(ball_detect.BallDetectStep, "_open_model", open_retry_model)
+    assert await ball_detect.BallDetectStep(resumed_cfg).run(manifest, ctx)
+    assert len(changed.digests) == tiles
+    assert len(restarted.digests) == baseline_calls
+    restarted_artifact = json.loads(path.read_bytes())
+    assert "box_query_replayed_samples" not in restarted_artifact["model"].pop(
+        "execution"
+    )
+    assert restarted_artifact == baseline
+    assert shared_path.read_bytes() == baseline_motion
+
 
 @pytest.mark.asyncio
 async def test_motion_step_analyzes_when_the_detector_reuses_candidates(

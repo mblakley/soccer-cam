@@ -109,6 +109,8 @@ blocks while decoding the original video and rebuilding person observations,
 Near detections and stabilization. A fresh stabilization reprocess request,
 a changed source or model, or an incompatible runtime gets a fresh checkpoint.
 CUDA checkpointing requires a single identifiable NVIDIA GPU.
+If the provider or decoded clock changes after replay starts, SoccerCam
+retries the pass with fresh inference.
 
 ## Video Processing Seems Slow
 

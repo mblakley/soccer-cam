@@ -20,6 +20,10 @@ logger = logging.getLogger(__name__)
 BLOCK_SAMPLES = 32
 
 
+class BoxQueryReplayInvalidated(RuntimeError):
+    """A replayed prefix cannot share an output with the changed decode."""
+
+
 @dataclass(frozen=True)
 class BoxQueryCheckpointRequest:
     directory: Path
@@ -166,13 +170,18 @@ class BoxQueryCheckpoint:
         self._cached.clear()
         self._pending.clear()
 
+    def _invalidate(self, reason: str) -> None:
+        self._disable(reason)
+        if self.replayed:
+            raise BoxQueryReplayInvalidated(reason)
+
     def detect(
         self, frame: DetectorFrame, infer: Callable[[DetectorFrame], list[CandidateRow]]
     ) -> list[CandidateRow]:
         if not self._enabled:
             return infer(frame)
         if frame.estimated_time or frame.pts is None or frame.time_base is None:
-            self._disable("sample has no native clock")
+            self._invalidate("sample has no native clock")
             return infer(frame)
         if self._initial_runtime is None:
             rows = infer(frame)
@@ -191,18 +200,18 @@ class BoxQueryCheckpoint:
                     )
             return rows
         if self._runtime() != self._initial_runtime:
-            self._disable("inference provider changed")
+            self._invalidate("inference provider changed")
             return infer(frame)
         cached = self._cached.pop(frame.index, None)
         if cached is not None:
             if (cached.pts, cached.time_base) == (frame.pts, frame.time_base):
                 self.replayed += 1
                 return cached.rows
-            self._disable("decoded clock differs from checkpoint")
+            self._invalidate("decoded clock differs from checkpoint")
             return infer(frame)
         rows = infer(frame)
         if self._runtime() != self._initial_runtime:
-            self._disable("inference provider changed")
+            self._invalidate("inference provider changed")
         else:
             self._pending.append(_Sample(frame.index, frame.pts, frame.time_base, rows))
             if len(self._pending) == BLOCK_SAMPLES:

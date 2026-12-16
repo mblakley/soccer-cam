@@ -57,7 +57,10 @@ from video_grouper.inference.ball_detector import (
     node_placement,
     placement_session_options,
 )
-from video_grouper.inference.box_query_checkpoint import BoxQueryCheckpointRequest
+from video_grouper.inference.box_query_checkpoint import (
+    BoxQueryCheckpointRequest,
+    BoxQueryReplayInvalidated,
+)
 from video_grouper.inference.detr_detector import is_box_query_model
 from video_grouper.inference.hybrid_ball_routing import route_hybrid_rows
 from video_grouper.inference.near_detector import LEGACY_CANVAS, NearBallDetector
@@ -724,8 +727,17 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
             return await self._detect(
                 manifest, ctx, in_path, polygon, use_gpu, session, model_info
             )
+        except BoxQueryReplayInvalidated as exc:
+            logger.info(
+                "detect: restarting the full pass without checkpoint replay: %s", exc
+            )
         finally:
             discard_placement_trace(opts)
+        del session
+        fresh = cfg.model_copy(
+            update={"resume_box_query": False, "reuse_raw_detections": False}
+        )
+        return await BallDetectStep(fresh).run(manifest, ctx)
 
     async def _detect(
         self,
