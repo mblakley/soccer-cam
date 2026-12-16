@@ -1,6 +1,7 @@
 """Windows queue cutover and process-ownership regressions without a GPU."""
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -39,6 +40,48 @@ def stop_process(process):
     if process.poll() is None:
         process.terminate()
         process.wait(timeout=10)
+
+
+def test_worker_heartbeat_survives_a_locked_status_file(tmp_path):
+    status = tmp_path / "runner.status"
+    status.write_text("last heartbeat\n", encoding="ascii")
+    result = subprocess.run(
+        (
+            *POWERSHELL,
+            "-Command",
+            """
+            $ErrorActionPreference = 'Stop'
+            $rstatus = $env:SC_TEST_HEARTBEAT_STATUS
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile(
+                $env:SC_TEST_HEARTBEAT_RUNNER, [ref]$null, [ref]$null
+            )
+            $function = $ast.Find({
+                param($node)
+                $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Beat'
+            }, $true)
+            . ([scriptblock]::Create($function.Extent.Text))
+            $reader = [IO.File]::Open($rstatus, 'Open', 'Read', 'Read')
+            try { Beat 'running during read' }
+            finally { $reader.Dispose() }
+            if ((Get-Content -LiteralPath $rstatus) -ne 'last heartbeat') { throw 'Locked heartbeat changed' }
+            Beat 'running after read'
+            if ((Get-Content -LiteralPath $rstatus) -notmatch 'running after read$') { throw 'Next heartbeat is missing' }
+            $rstatus = Join-Path (Split-Path -Parent $rstatus) 'missing-parent\runner.status'
+            $failed = $false
+            try { Beat 'missing parent' } catch { $failed = $true }
+            if (!$failed) { throw 'Non-lock write error was suppressed' }
+            """,
+        ),
+        env={
+            **os.environ,
+            "SC_TEST_HEARTBEAT_STATUS": str(status),
+            "SC_TEST_HEARTBEAT_RUNNER": str(WORKER / "queue_runner.ps1"),
+        },
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize(

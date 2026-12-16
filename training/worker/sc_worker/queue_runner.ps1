@@ -90,7 +90,15 @@ $rlog = Join-Path $q 'runner.log'
 $rstatus = Join-Path $q 'runner.status'
 function Note([string]$m) { "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $m" | Add-Content $rlog }
 function Log([string]$m) { Note $m }   # game_detect.ps1 logs through this
-function Beat([string]$m) { "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $m" | Set-Content $rstatus }
+function Beat([string]$m) {
+  try {
+    "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $m" | Set-Content -LiteralPath $rstatus
+  } catch {
+    # A reader holding runner.status must not interrupt the job. Try again on the next beat.
+    $cause = $_.Exception.GetBaseException()
+    if ($cause -isnot [IO.IOException] -or $cause.HResult -notin 0x80070020,0x80070021) { throw }
+  }
+}
 
 # --- optional run window -------------------------------------------------------------------------
 $W = $null
