@@ -4880,3 +4880,12 @@ can't be ruled out, only narrowed to these windows, each documented and none sil
 **Rejected.** Failing on the first lapse (a sleeping laptop is common; it resumes when it wakes);
 a server-side timer (no cron: TTT lapses a reel the next time anyone reads it); deleting a
 lapsed reel's earlier uploads (never auto-deleted).
+
+## 2026-12-16 — Checkpoint raw box-query rows against the native frame clock
+
+Persist completed 32-sample blocks under the recording's work directory.
+Bind each generation to the source bytes, field, detector and model,
+reprocessing request, implementation, host, and measured execution.
+A retry decodes from frame zero because stabilization depends on the
+preceding input frames. It reuses only the verified raw ball rows and
+rebuilds observations derived from the decoder or the other models.

@@ -29,6 +29,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import shutil
+import subprocess
 import threading
 from collections.abc import Callable
 from hashlib import file_digest, sha256
@@ -54,6 +56,10 @@ from video_grouper.inference.ball_detector import (
     execution_status,
     node_placement,
     placement_session_options,
+)
+from video_grouper.inference.box_query_checkpoint import (
+    BoxQueryCheckpointRequest,
+    BoxQueryReplayInvalidated,
 )
 from video_grouper.inference.detr_detector import is_box_query_model
 from video_grouper.inference.hybrid_ball_routing import route_hybrid_rows
@@ -102,6 +108,7 @@ class BallDetectStepConfig(BaseModel):
     detect_pipeline_version: str | None = None
     device: str = "cuda:0"
     cuda_graph: bool = False  # Opt in for a local, fixed-shape box-query model.
+    resume_box_query: bool = False  # Reuse raw B rows after an interrupted pass.
     # SAVE FLOOR, not the working threshold: detection is the expensive step, so it
     # writes the raw top-K peaks above this low floor; selection re-weighs them
     # downstream where re-tuning is cheap.
@@ -166,6 +173,7 @@ _RUN_ONLY_SETTINGS = frozenset(
         "decode_threads",
         "device",
         "cuda_graph",
+        "resume_box_query",
     }
 )
 
@@ -406,6 +414,7 @@ def _run_detection_with_session(
     ``seconds_per_detected_frame``.
     """
     placement: dict | None = None
+    placement_checked = False
     reported: bool | None = None  # gpu_fallback as last sent to on_status
     legacy_reference = cfg.observation_profile == "legacy_reference"
     if legacy_reference and not is_box_query_model(session):
@@ -454,10 +463,60 @@ def _run_detection_with_session(
             logger.info("motion analysis: cannot use shared source clock: %s", exc)
             estimator = None
 
-    def progress(n_sampled: int, seconds: float) -> None:
-        nonlocal placement, reported
-        if n_sampled == 1:
+    def measure_placement() -> dict | None:
+        nonlocal placement, placement_checked
+        if not placement_checked:
             placement = node_placement(session)
+            placement_checked = True
+        return placement
+
+    def checkpoint_execution() -> dict | None:
+        if not use_gpu:
+            return {"device": "cpu"}
+        measured = measure_placement()
+        if (
+            not measured
+            or "CUDAExecutionProvider" not in measured["nodes"]
+            or execution_status(session, use_gpu, measured)["gpu_fallback"]
+        ):
+            return None
+        executable = shutil.which("nvidia-smi")
+        if executable is None:
+            return None
+        try:
+            gpu = subprocess.run(
+                [
+                    executable,
+                    "--query-gpu=uuid,driver_version",
+                    "--format=csv,noheader",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=True,
+                timeout=5,
+            ).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return None
+        identity = [field.strip() for field in gpu.split(",")]
+        if (
+            len(gpu.splitlines()) != 1
+            or len(identity) != 2
+            or not identity[0].startswith("GPU-")
+            or not identity[1][:1].isdigit()
+        ):
+            return None
+        return {
+            "device_and_driver": identity,
+            "nodes": measured["nodes"],
+            "cpu_compute_nodes": measured["cpu_compute_nodes"],
+        }
+
+    def progress(n_sampled: int, seconds: float) -> None:
+        nonlocal reported
+        if n_sampled == 1:
+            measure_placement()
         status = execution_status(session, use_gpu, placement)
         if status["providers"] is None or status["gpu_fallback"] == reported:
             return
@@ -470,6 +529,24 @@ def _run_detection_with_session(
     # Keep the original owner if invalid source timing disables observation.
     motion_estimator = estimator
     observer: NativeFrameObserver | None = observe if estimator is not None else None
+    checkpoint = None
+    if (
+        cfg.resume_box_query
+        and not legacy_reference
+        and model_info is not None
+        and model_info.get("source") == "path"
+        and model_info.get("sha256")
+    ):
+        checkpoint = BoxQueryCheckpointRequest(
+            Path(output_json_path).with_name(".box-query-checkpoints"),
+            sha256(
+                json.dumps([_detector_sha256(cfg), cfg.reprocess_key]).encode()
+            ).hexdigest(),
+            sha256(
+                json.dumps(_model_identity(model_info), sort_keys=True).encode()
+            ).hexdigest(),
+            checkpoint_execution,
+        )
     try:
         cands, info = detect_video_candidates(
             Path(video_path),
@@ -492,6 +569,7 @@ def _run_detection_with_session(
             on_progress=progress,
             on_native_frame=observer,
             on_sampled_frame=evidence.observe if evidence is not None else None,
+            box_query_checkpoint=checkpoint,
         )
     finally:
         if motion_estimator is not None:
@@ -535,6 +613,14 @@ def _run_detection_with_session(
     status["seconds_per_detected_frame"] = info.get("seconds_per_detected_frame")
     if cfg.cuda_graph:
         status["cuda_graph_active"] = info.get("cuda_graph_active", False)
+    if "box_query_replayed_samples" in info:
+        status["box_query_replayed_samples"] = info["box_query_replayed_samples"]
+        status["box_query_inferred_samples"] = (
+            len(cands) - info["box_query_replayed_samples"]
+        )
+        status["seconds_per_sample_with_replay"] = info[
+            "seconds_per_sample_with_replay"
+        ]
     _log_status(status)
     if status["providers"] is not None:
         if model_info is not None:
@@ -641,8 +727,17 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
             return await self._detect(
                 manifest, ctx, in_path, polygon, use_gpu, session, model_info
             )
+        except BoxQueryReplayInvalidated as exc:
+            logger.info(
+                "detect: restarting the full pass without checkpoint replay: %s", exc
+            )
         finally:
             discard_placement_trace(opts)
+        del session
+        fresh = cfg.model_copy(
+            update={"resume_box_query": False, "reuse_raw_detections": False}
+        )
+        return await BallDetectStep(fresh).run(manifest, ctx)
 
     async def _detect(
         self,
@@ -706,22 +801,33 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
         if cfg.model_path:
             use_gpu = cfg.device.startswith(("cuda", "gpu"))
             path = Path(cfg.model_path).resolve()
+            # Bind the checkpoint to the same self-contained bytes ORT opens.
+            model = (
+                await asyncio.to_thread(path.read_bytes)
+                if cfg.resume_box_query
+                else path
+            )
             session = await asyncio.to_thread(
                 create_session,
-                path,
+                model,
                 use_gpu,
                 sess_options=opts,
                 **({"cuda_graph": True} if cfg.cuda_graph else {}),
             )
             selector = embedded_selector(session)
             digest = selector_digest(selector) if selector is not None else None
+            model_sha = (
+                sha256(model).hexdigest()
+                if isinstance(model, bytes)
+                else await asyncio.to_thread(_file_sha256, path)
+            )
             if selector is not None:
                 ctx.model_payloads[f"sha256:{digest}"] = selector
             return session, {
                 "source": "path",
                 "path": str(path),
                 # The model file's version: candidates are reused only from it.
-                "sha256": await asyncio.to_thread(_file_sha256, path),
+                "sha256": model_sha,
                 "selector_sha256": digest,
             }
 

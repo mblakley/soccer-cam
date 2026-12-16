@@ -153,7 +153,7 @@ def _cuda_graph_device(session: ort.InferenceSession) -> int | None:
 
 
 def try_cuda_graph_session(
-    model_path: Path,
+    model_path: Path | bytes,
     providers: list[str],
     options: ort.SessionOptions | None,
 ) -> ort.InferenceSession | None:
@@ -163,8 +163,9 @@ def try_cuda_graph_session(
         for name in providers
     ]
     try:
+        model = model_path if isinstance(model_path, bytes) else str(model_path)
         session = create_ort_session(
-            ort, str(model_path), providers=requested, sess_options=options
+            ort, model, providers=requested, sess_options=options
         )
         if _cuda_graph_device(session) is not None and is_box_query_model(session):
             tensors = (*session.get_inputs(), *session.get_outputs())

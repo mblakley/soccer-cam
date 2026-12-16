@@ -9,24 +9,31 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import inspect
 import json
 import logging
 import os
 import queue
 import shutil
+import socket
 import tempfile
 import threading
 import time
 import weakref
 from collections.abc import Callable, Generator, Iterator
 from dataclasses import dataclass
-from hashlib import file_digest
+from hashlib import file_digest, sha256
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Protocol
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 import numpy as np
 import onnxruntime as ort
 
+from video_grouper.inference.box_query_checkpoint import (
+    BoxQueryCheckpoint,
+    BoxQueryCheckpointRequest,
+)
 from video_grouper.inference.iso_warp import (
     BandStabilizer,
     CropIsoWarp,
@@ -93,7 +100,7 @@ def discard_placement_trace(opts: ort.SessionOptions | None) -> None:
 
 
 def create_session(
-    model_path: Path,
+    model_path: Path | bytes,
     use_gpu: bool = True,
     *,
     sess_options: ort.SessionOptions | None = None,
@@ -122,7 +129,8 @@ def create_session(
 
         sess = try_cuda_graph_session(model_path, providers, sess_options)
     if sess is None:
-        sess = create_ort_session(ort, str(model_path), providers=providers, **extra)
+        model = model_path if isinstance(model_path, bytes) else str(model_path)
+        sess = create_ort_session(ort, model, providers=providers, **extra)
     logger.info("ONNX session using: %s", sess.get_providers())
     status = execution_status(sess, use_gpu)
     if status["gpu_fallback"]:
@@ -1018,6 +1026,7 @@ def detect_video_candidates(
     on_progress: Callable[[int, float], None] | None = None,
     on_native_frame: NativeFrameObserver | None = None,
     on_sampled_frame: Callable[[DetectorFrame], None] | None = None,
+    box_query_checkpoint: BoxQueryCheckpointRequest | None = None,
 ) -> tuple[dict[int, list[CandidateRow]], dict]:
     """Decode the video and collect the detector's rows at sampled indices.
 
@@ -1038,6 +1047,8 @@ def detect_video_candidates(
     ``bind_input`` records a source-byte and field-coordinate identity for later reuse.
     The optional native-frame observer runs on the decoder's thread before
     the detector's pixel-read decision and must not retain or change the frame.
+    The box-query checkpoint reuses raw ball rows on the same host. The decoder
+    and both observers still run on the complete source clock.
     """
     import av  # noqa: PLC0415
 
@@ -1055,10 +1066,44 @@ def detect_video_candidates(
                 "video_sha256": file_digest(source, "sha256").hexdigest(),
                 "polygon_sha256": polygon_sha256(polygon),
             }
+
+    def file_stamp(info: os.stat_result) -> tuple[int, int, int, int]:
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+    def validate_source() -> None:
+        if source_stamp is not None and file_stamp(video_path.stat()) != file_stamp(
+            source_stamp
+        ):
+            raise RuntimeError("detect: source changed during ball detection")
+
+    def open_verified_input() -> SimpleNamespace:
+        with contextlib.ExitStack() as stack:
+            file = stack.enter_context(video_path.open("rb"))
+            if source_stamp is None or file_stamp(
+                os.fstat(file.fileno())
+            ) != file_stamp(source_stamp):
+                raise RuntimeError("detect: source changed before decode")
+            # Bind the actual handle passed to FFmpeg, including on the decode thread.
+            container = stack.enter_context(av.open(file, mode="r"))
+            return SimpleNamespace(
+                streams=container.streams,
+                decode=container.decode,
+                close=stack.pop_all().close,
+            )
+
+    pin_handles = box_query_checkpoint is not None and source_stamp is not None
+    open_video: Callable[[], Any] = functools.partial(av.open, str(video_path))
+    if pin_handles:
+        open_video = open_verified_input
+
+    def open_header() -> Any:
+        container = open_video()
+        return contextlib.closing(container) if pin_handles else container
+
     cands: dict[int, list[CandidateRow]] = {}
     n_frames = 0
     estimated_times = 0
-    with av.open(str(video_path)) as container:
+    with open_header() as container:
         vs = container.streams.video[0]
         src_w = vs.codec_context.width
         src_h = vs.codec_context.height
@@ -1088,6 +1133,57 @@ def detect_video_candidates(
             ball_class=ball_class,
         )
         detector = create_detector(sess, config)
+        checkpoint = None
+        if (
+            box_query_checkpoint is not None
+            and input_binding is not None
+            and isinstance(detector, DetrBoxDetector)
+        ):
+            import cv2  # noqa: PLC0415
+
+            box_detector = detector
+
+            def runtime() -> dict:
+                return {
+                    "providers": sess.get_providers(),
+                    "options": sess.get_provider_options(),
+                    "cuda_graph": box_detector.cuda_graph_active,
+                }
+
+            try:
+                implementation = {
+                    name: sha256(Path(path).read_bytes()).hexdigest()
+                    for name, path in (
+                        ("detector", inspect.getfile(DetrBoxDetector)),
+                        ("decode", __file__),
+                    )
+                }
+            except (OSError, TypeError) as exc:
+                logger.info(
+                    "detect: cannot bind box-query checkpoint implementation: %s", exc
+                )
+            else:
+                checkpoint = BoxQueryCheckpoint(
+                    box_query_checkpoint.directory,
+                    {
+                        "input": input_binding,
+                        "detector": box_query_checkpoint.detector_sha256,
+                        "model": box_query_checkpoint.model_sha256,
+                        "implementation": implementation,
+                        "host": socket.gethostname(),
+                        "runtime_versions": [
+                            ort.__version__,
+                            av.__version__,
+                            cv2.__version__,
+                            np.__version__,
+                        ],
+                    },
+                    stride,
+                    sample_phase,
+                    runtime,
+                    validate_source,
+                    box_query_checkpoint.execution_identity,
+                )
         # Decode ahead on a thread with frame threads when inference runs on a
         # GPU or the step asks for it; otherwise decode serially, as it is read.
         # Chosen once, from the session's providers. A GPU session that falls
@@ -1100,7 +1196,7 @@ def detect_video_candidates(
         frame_source: Iterator[DetectorFrame]
         if threaded:
             frame_source = decoded_frames(
-                functools.partial(av.open, str(video_path)),
+                open_video,
                 detector.reads_pixels,
                 fps,
                 thread_count=decode_threads or decode_thread_count(),
@@ -1118,9 +1214,13 @@ def detect_video_candidates(
                     idx = frame.index
                     estimated_times += frame.estimated_time
                     t_frame = time.monotonic()
-                    rows = detector.detect(frame)
+                    sampled = config.sampled(idx)
+                    if checkpoint is not None and sampled:
+                        rows = checkpoint.detect(frame, detector.detect)
+                    else:
+                        rows = detector.detect(frame)
                     n_frames = idx + 1
-                    if config.sampled(idx):
+                    if sampled:
                         cands[idx] = rows
                         if on_sampled_frame is not None:
                             on_sampled_frame(frame)
@@ -1128,11 +1228,19 @@ def detect_video_candidates(
                             on_progress(1, time.monotonic() - t_frame)
                         if len(cands) % 100 == 0:
                             elapsed = time.monotonic() - t0
-                            logger.info(
-                                "detect: %d frames sampled (%.1f inferred/s)",
-                                len(cands),
-                                len(cands) / elapsed,
-                            )
+                            if checkpoint is not None and checkpoint.replayed:
+                                logger.info(
+                                    "detect: checkpoint run: %d sampled, %d replayed, %d inferred",
+                                    len(cands),
+                                    checkpoint.replayed,
+                                    len(cands) - checkpoint.replayed,
+                                )
+                            else:
+                                logger.info(
+                                    "detect: %d frames sampled (%.1f inferred/s)",
+                                    len(cands),
+                                    len(cands) / elapsed,
+                                )
                             if on_progress is not None:
                                 on_progress(len(cands), elapsed / len(cands))
         except RotatedVideoError as e:
@@ -1142,19 +1250,22 @@ def detect_video_candidates(
 
     if n_frames == 0:
         raise RuntimeError(f"detect: {video_path} has no video frames")
-    if source_stamp is not None:
-        end_stamp = video_path.stat()
-        if (end_stamp.st_ino, end_stamp.st_size, end_stamp.st_mtime_ns) != (
-            source_stamp.st_ino,
-            source_stamp.st_size,
-            source_stamp.st_mtime_ns,
-        ):
-            raise RuntimeError("detect: source changed during ball detection")
+    validate_source()
     elapsed = time.monotonic() - t0
     logger.info(
         "detect DONE: %d/%d frames sampled in %.0fs", len(cands), n_frames, elapsed
     )
     return cands, {
+        **(
+            {
+                "box_query_replayed_samples": checkpoint.replayed,
+                "seconds_per_sample_with_replay": round(elapsed / len(cands), 3)
+                if checkpoint.replayed
+                else None,
+            }
+            if checkpoint is not None
+            else {}
+        ),
         "detector_family": "box_query"
         if isinstance(detector, DetrBoxDetector)
         else None,
@@ -1163,7 +1274,9 @@ def detect_video_candidates(
         "fps": fps,
         "n_frames": n_frames,
         "input_binding": input_binding,
-        "seconds_per_detected_frame": round(elapsed / len(cands), 3) if cands else None,
+        "seconds_per_detected_frame": round(elapsed / len(cands), 3)
+        if cands and (checkpoint is None or not checkpoint.replayed)
+        else None,
         "cuda_graph_active": isinstance(detector, DetrBoxDetector)
         and detector.cuda_graph_active,
         # Damaged camera files are processed, not refused (DECISIONS 2026-12-05);

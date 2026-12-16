@@ -168,6 +168,7 @@ def test_default_candidate_cache_binding_survives_optional_evidence():
             "decode_threads",
             "device",
             "cuda_graph",
+            "resume_box_query",
         },
     )
     assert (
@@ -175,7 +176,7 @@ def test_default_candidate_cache_binding_survives_optional_evidence():
         == sha256(json.dumps(legacy, sort_keys=True).encode()).hexdigest()
     )
     assert ball_detect._detector_sha256(config) == ball_detect._detector_sha256(
-        config.model_copy(update={"cuda_graph": True})
+        config.model_copy(update={"cuda_graph": True, "resume_box_query": True})
     )
     actual = {
         "source": "path",

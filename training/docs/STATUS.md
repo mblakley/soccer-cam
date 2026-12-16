@@ -1,5 +1,16 @@
 # Current Status
 
+## 2026-12-16 — Optional box-query detection checkpoints
+
+- Source installations with a local Homegrown box-query model can retain raw
+  candidate blocks for an interrupted run. A retry warms the detector,
+  validates the source and provider, and replays an exact contiguous prefix
+  on the same host. Person and Near evidence plus Standard motion use the
+  complete native decode.
+- A synthetic interrupted service-step run produced the same canonical
+  candidates, ancillary evidence and motion track as an uninterrupted run
+  with fewer box-query inference calls. The setting defaults to off.
+
 ## 2026-12-16 — Windows worker heartbeat sharing
 
 A worker keeps its current job running when a reader briefly holds the heartbeat
