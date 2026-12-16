@@ -1,5 +1,28 @@
 # Current Status
 
+## 2026-12-15 — Homegrown integration review
+
+Standard stabilization compares independent image regions on three workers in
+the existing motion estimator. Standalone motion analysis also uses three
+decoder threads. Fresh Homegrown detection feeds native frames to the same
+estimator before subsampling. The serial and parallel tracks match exactly on
+the regression fixture.
+
+The full-game experiment's detector, stitch, render, and measurement commands
+are in `training/cli/`. Pass the same `--cache-dir` to `clip_render_motion` for
+both halves to reuse full-source motion on a segment that spans halftime. Cache
+entries bind the source checksum, field polygon, estimator and settings. The
+reader checks the original frame count, dimensions, and presentation timestamps
+before slicing a track into the requested interval. New experimental stitch
+profiles record the source segment checksums. The renderer verifies them and
+records the digest of the exact motion track it applied. Archived profiles
+remain readable for replay.
+
+Detector B can prepare CUDA and DirectML tiles while inference consumes them in
+order. CPU inference keeps serial preparation. The headless end-to-end harness
+can check the configured Homegrown model files, shared Standard motion, stitch
+report, and experimental camera planning together. See `tests/e2e/README.md`.
+
 ## 2026-12-15 — Stitch preflight on reviewed active-play excerpts
 
 Homegrown stitch preflight accepts a reviewed native frame interval through
