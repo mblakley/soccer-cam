@@ -279,7 +279,7 @@ def cmd_rows(a) -> None:
 
     det = near = person = None
     T = defaultdict(list)
-    rows_b, rows_n, people = {}, {}, {}
+    rows_b, rows_n, people, decoded = {}, {}, {}, []
     last_people = []
     t = time.perf_counter()
     for i, (g, bgr) in enumerate(
@@ -319,9 +319,11 @@ def cmd_rows(a) -> None:
                     )
             if a.person == "tiles":
                 person = TiledPersonDetector(sessions["person"], polygon, W, H)
-        t = time.perf_counter()
-        rows_b[g] = [list(r) for r in det.detect(DetectorFrame(bgr, 0, 0.0))]
-        T["B"].append(time.perf_counter() - t)
+        decoded.append(g)
+        if not a.skip_b:
+            t = time.perf_counter()
+            rows_b[g] = [list(r) for r in det.detect(DetectorFrame(bgr, 0, 0.0))]
+            T["B"].append(time.perf_counter() - t)
         if near is not None:
             t = time.perf_counter()
             rows_n[g] = near.detect(bgr)
@@ -336,6 +338,8 @@ def cmd_rows(a) -> None:
                         list(map(float, b)) for b in persons(bgr, sessions["person"])
                     ]
                 T["person"].append(time.perf_counter() - t)
+            else:
+                T["person"].append(0.0)  # reused: counts as a free sample
             people[g] = last_people
         if (i + 1) % 50 == 0:
             print(
@@ -349,8 +353,8 @@ def cmd_rows(a) -> None:
                 flush=True,
             )
         t = time.perf_counter()
-    if sorted(rows_b) != frames:
-        raise SystemExit(f"decoded {len(rows_b)} of {len(frames)} wanted frames")
+    if decoded != frames:
+        raise SystemExit(f"decoded {len(decoded)} of {len(frames)} wanted frames")
     canvas = near.canvas if near is not None else None
     res = {
         "schema": "speed_rows/1",
@@ -462,9 +466,21 @@ def cmd_score(a) -> None:
     parity = defaultdict(lambda: {"frames": 0, "miss": 0, "extra": 0, "top_diff": 0})
     timing = defaultdict(list)
     prov = None
+    filled: set[str] = set()
     for tag, g0, g1 in DEV:
         f = next(rows_dir.glob(f"*{tag}*.json"))
         r = json.loads(f.read_bytes())
+        if a.fill:
+            # Parts this run skipped come from the fill run (same frames, same code).
+            base = json.loads(next(Path(a.fill).glob(f"*{tag}*.json")).read_bytes())
+            assert base["frames"] == r["frames"], tag
+            for part, key in (("b", "B"), ("near", "near"), ("people", "person")):
+                if not r[part]:
+                    r[part] = base[part]
+                    r["timing_raw_ms"][key] = base["timing_raw_ms"][key]
+                    if part == "near":
+                        r["near_canvas"] = base["near_canvas"]
+                    filled.add(part)
         prov = prov or r["provenance"]
         W, H = r["width"], r["height"]
         poly = np.asarray(r["polygon_px"], float)
@@ -552,6 +568,8 @@ def cmd_score(a) -> None:
         "per_clip": per,
         "ms_per_sample": {k: round(float(np.mean(v)), 1) for k, v in timing.items()},
         "parity_vs": a.reference,
+        "filled_from": a.fill,
+        "filled_parts": sorted(filled),
         "parity": dict(parity),
         "rows_provenance": prov,
         "scorer_provenance": provenance({}),
@@ -599,6 +617,7 @@ def main() -> None:
     q.add_argument("--near-width", type=int, default=0)
     q.add_argument("--near-top", type=int)
     q.add_argument("--hwaccel", action="store_true")
+    q.add_argument("--skip-b", action="store_true", help="score fills B from --fill")
     q.add_argument("--max-samples", type=int, default=0)
     q.add_argument("--variant", required=True)
     q.add_argument("--output", type=Path, required=True)
@@ -606,6 +625,7 @@ def main() -> None:
     q = sub.add_parser("score")
     q.add_argument("--rows-dir", type=Path, required=True)
     q.add_argument("--reference", type=Path)
+    q.add_argument("--fill", type=Path, help="rows dir supplying parts a run skipped")
     q.add_argument("--output", type=Path, required=True)
     q.set_defaults(func=cmd_score)
     a = p.parse_args()
