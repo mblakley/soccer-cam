@@ -1,0 +1,95 @@
+"""Track one clip from its crops file and write ``tracks.json`` with a summary."""
+
+import argparse
+import json
+from dataclasses import asdict
+from pathlib import Path
+
+import numpy as np
+
+from training.player_tracks.appearance import find_kits, kit_of
+from training.player_tracks.shape import ExpectedHeight, whole_players
+from training.player_tracks.tracking import Settings, track_clip
+
+
+def load_samples(path, fps):
+    """``(samples, header, index)``; ``index[frame]`` gives each box's crop row."""
+    data = np.load(path)
+    header = json.loads(str(data["header"]))
+    rows, colours = data["rows"], data["colours"]
+    known = ~np.isnan(colours[:, 0])
+    clear = known & (rows[:, 5] >= 0.5)
+    centres = find_kits(colours[clear])
+    teams = [
+        kit_of(c, centres) if k else None for c, k in zip(colours, known, strict=True)
+    ]
+    height = ExpectedHeight(rows[rows[:, 5] >= 0.5, 1:], tuple(header["size"]))
+    ratio = height.ratio(rows[:, 1:])
+    samples, index = [], {}
+    for frame in range(header["start"], header["end"], header["stride"]):
+        pick = np.flatnonzero(rows[:, 0] == frame)
+        pick = pick[whole_players(rows[pick, 1:], ratio[pick])]
+        index[frame] = pick
+        samples.append(
+            (
+                frame,
+                (frame - header["start"]) / fps,
+                rows[pick, 1:],
+                [teams[i] for i in pick],
+                [np.sqrt(colours[i]) if known[i] else None for i in pick],
+            )
+        )
+    return samples, header, index
+
+
+def summary(pieces, joins):
+    length = np.array([p.times[-1] - p.times[0] for p in pieces])
+    size = np.array([len(p.frames) for p in pieces])
+    return {
+        "tracks": len(pieces),
+        "joins": len(joins),
+        "over_10s": int((length >= 10).sum()),
+        "over_30s": int((length >= 30).sum()),
+        "share_in_10s_tracks": round(
+            float(size[length >= 10].sum() / max(size.sum(), 1)), 3
+        ),
+    }
+
+
+def as_json(pieces, joins, header, cfg):
+    return {
+        "schema": "player_tracks/1",
+        "clip": header["clip"],
+        "model_sha256": header["model_sha256"],
+        "settings": asdict(cfg),
+        "summary": summary(pieces, joins),
+        "joins": joins,
+        "tracks": [
+            {
+                "id": i,
+                "team": p.team(),
+                "frames": [int(f) for f in p.frames],
+                "boxes": [[round(float(v), 1) for v in b[:4]] for b in p.boxes],
+            }
+            for i, p in enumerate(sorted(pieces, key=lambda p: p.frames[0]), 1)
+        ],
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--crops", type=Path, required=True)
+    parser.add_argument("--fps", type=float, required=True)
+    parser.add_argument("--no-join", action="store_true")
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    cfg = Settings()
+    samples, header, _ = load_samples(args.crops, args.fps)
+    pieces, joins = track_clip(samples, header["polygon"], cfg, join=not args.no_join)
+    result = as_json(pieces, joins, header, cfg)
+    args.output.write_text(json.dumps(result), encoding="utf-8")
+    print(json.dumps(result["summary"]))
+
+
+if __name__ == "__main__":
+    main()

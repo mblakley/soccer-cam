@@ -21,8 +21,9 @@ class Settings:
     gate_per_second: float = 2.0  # extra allowance per second since last seen
     max_gate: float = 1.2
     size_change: float = 0.35  # allowed |log height ratio|
-    lost_seconds: float = 0.6
-    ambiguous: float = 0.15  # a rival this close makes a match unsafe
+    lost_seconds: float = 1.5
+    colour_weight: float = 0.25
+    colour_limit: float = 0.75  # shirts this different are different people
     edge_margin: float = 0.35  # body heights outside the field still kept
     join_seconds: float = 6.0
     join_gate: float = 0.8
@@ -39,6 +40,7 @@ class Piece:
     boxes: list = field(default_factory=list)
     teams: list = field(default_factory=list)
     inside: list = field(default_factory=list)
+    colours: list = field(default_factory=list)
     velocity: np.ndarray = field(default_factory=lambda: np.zeros(2))
 
     @property
@@ -53,7 +55,14 @@ class Piece:
         best = int(np.argmax(counts))
         return str(names[best]) if counts[best] >= 0.7 * len(votes) else None
 
-    def add(self, frame, time, box, team, inside):
+    def colour(self, last=None):
+        """Typical shirt colour, over the whole piece or its last few boxes."""
+        seen = [
+            c for c in (self.colours[-last:] if last else self.colours) if c is not None
+        ]
+        return np.mean(seen, axis=0) if len(seen) >= 3 else None
+
+    def add(self, frame, time, box, team, inside, colour=None):
         if self.boxes:
             step = max(time - self.times[-1], 1e-6)
             # Head and foot shift separately when a box is cut or shared.
@@ -70,6 +79,7 @@ class Piece:
         self.boxes.append(np.asarray(box, dtype=float))
         self.teams.append(team)
         self.inside.append(inside)
+        self.colours.append(colour)
 
 
 def ends(box):
@@ -96,10 +106,20 @@ def field_distance(polygon, box):
     return cv2.pointPolygonTest(contour, foot, True) / max(box[3] - box[1], 1.0)
 
 
+def colour_gap(one, other):
+    """0 for the same shirt, about 1.4 for nothing in common; None if unknown."""
+    if one is None or other is None:
+        return None
+    return float(np.linalg.norm(one - other))
+
+
 def short_tracks(samples, polygon, cfg):
-    """``samples``: ``(frame, time, boxes[n,5], teams[n])`` in time order."""
+    """``samples``: ``(frame, time, boxes[n,5], teams[n], colours[n])`` in time order.
+
+    Colours are square roots of :func:`appearance.shirt_colour`, or None.
+    """
     active, finished = [], []
-    for frame, time, boxes, teams in samples:
+    for frame, time, boxes, teams, colours in samples:
         edge = [field_distance(polygon, b) for b in boxes]
         keep = [i for i, e in enumerate(edge) if e >= -cfg.edge_margin]
         finished += [p for p in active if time - p.times[-1] > cfg.lost_seconds]
@@ -117,6 +137,7 @@ def short_tracks(samples, polygon, cfg):
                 age = time - piece.times[-1]
                 last, height, team = piece.boxes[-1], piece.height, piece.team()
                 gate = min(cfg.max_gate, cfg.gate + cfg.gate_per_second * age)
+                shirt = piece.colour(last=30)
                 for c, i in enumerate(group):
                     box = boxes[i]
                     size = abs(np.log((box[3] - box[1]) / height))
@@ -126,21 +147,25 @@ def short_tracks(samples, polygon, cfg):
                         continue
                     miss = box_gap(last, box, piece.velocity * age) / height
                     if miss <= gate:
-                        cost[r, c] = miss + 0.5 * size
+                        tint = colour_gap(shirt, colours[i]) or 0.0
+                        if tint <= cfg.colour_limit:
+                            cost[r, c] = miss + 0.5 * size + cfg.colour_weight * tint
             rows, cols = linear_sum_assignment(cost)
             matched = set()
             for r, c in zip(rows, cols, strict=True):
                 if cost[r, c] >= BLOCKED:
                     continue
                 i = group[c]
-                active[waiting[r]].add(frame, time, boxes[i], teams[i], edge[i] >= 0)
+                active[waiting[r]].add(
+                    frame, time, boxes[i], teams[i], edge[i] >= 0, colours[i]
+                )
                 matched.add(waiting[r])
                 free.discard(i)
             waiting = [a for a in waiting if a not in matched]
         for i in sorted(free):
             if boxes[i][4] >= cfg.strong:
                 piece = Piece()
-                piece.add(frame, time, boxes[i], teams[i], edge[i] >= 0)
+                piece.add(frame, time, boxes[i], teams[i], edge[i] >= 0, colours[i])
                 active.append(piece)
     return finished + active
 
@@ -165,6 +190,9 @@ def join_cost(a, b, cfg):
     team_a, team_b = a.team(), b.team()
     if team_a and team_b and team_a != team_b:
         return BLOCKED
+    tint = colour_gap(a.colour(), b.colour()) or 0.0
+    if tint > 0.6 * cfg.colour_limit:
+        return BLOCKED
     size = abs(np.log(b.height / a.height))
     if size > cfg.size_change + 0.1 * gap:
         return BLOCKED
@@ -177,7 +205,7 @@ def join_cost(a, b, cfg):
     gate = min(cfg.join_max, cfg.join_gate + cfg.join_per_second * gap)
     if miss > gate:
         return BLOCKED
-    return miss / gate + 0.5 * size + 0.08 * gap
+    return miss / gate + 0.5 * size + 0.08 * gap + cfg.colour_weight * tint
 
 
 def join_pieces(pieces, cfg):
@@ -215,7 +243,7 @@ def join_pieces(pieces, cfg):
                     "cost": round(value, 3),
                 }
             )
-            for name in ("frames", "times", "boxes", "teams", "inside"):
+            for name in ("frames", "times", "boxes", "teams", "inside", "colours"):
                 getattr(a, name).extend(getattr(b, name))
             alive[j] = False
             cost[j, :] = cost[:, j] = BLOCKED

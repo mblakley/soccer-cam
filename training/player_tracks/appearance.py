@@ -14,7 +14,7 @@ import numpy as np
 from training.player_tracks.detect import load_boxes
 from training.player_tracks.tracking import field_distance
 
-CROP = (64, 128)
+CROP = (96, 192)
 HUES = 12
 
 
@@ -88,6 +88,7 @@ def main():
     rows, colours, crops = [], [], []
     wanted = {g - offset: g for g in frames}
     for g, image in iter_frames_from_clip(args.clip, wanted, header["rotation"]):
+        header["size"] = [image.shape[1], image.shape[0]]
         for box in frames[g]:
             if field_distance(polygon, box) < -0.5:
                 continue

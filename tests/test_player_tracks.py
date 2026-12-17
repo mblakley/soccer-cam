@@ -22,7 +22,7 @@ def clip(paths, seconds=6.0):
         t = i * STEP
         seen = [(team, at) for team, path in paths if (at := path(t)) is not None]
         boxes = np.array([box(x, y, score=s) for _, (x, y, s) in seen]).reshape(-1, 5)
-        samples.append((i, t, boxes, [team for team, _ in seen]))
+        samples.append((i, t, boxes, [team for team, _ in seen], [None] * len(seen)))
     return samples
 
 
