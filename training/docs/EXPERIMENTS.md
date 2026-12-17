@@ -136,6 +136,34 @@ other's began was cut at its closest pass with a teammate between them. Flash go
 The cut pieces carry no number, so joining them back fell to motion and looks, which made the new
 wrong joins. Reverted; r19 stays the best run.
 
+### 2026-12-17: why r20 failed, and naming a piece by one read only when it is safe (r21)
+
+Each r20 cut was checked against the reviewed labels. None of its 9 cuts on Flash fell on a real
+identity change: 7 had the same labelled player on both sides or no labels, and the one cut near a real
+change landed at 23112 against the change at 23160. Six of the nine came from the misreads "9" (an
+upside-down 6) and "19", which had entered the team's number list. The windows between one piece's last
+read and the other's first spanned up to 17 s, so "closest teammate pass" picked the wrong pass.
+
+The clashes r20 reacted to were mostly made by r19 itself. Lasting identity changes inside tracks happen at
+joins (Flash 5, Spencerport 1), not inside pieces: the 26 within-piece changes on Flash are 1 to 3 sample
+flickers onto the player in front. Three of the Flash join changes were same-number joins named by one
+sure read, e.g. a "17" read on a white 5 piece, most likely a teammate's shirt showing in a crowded crop.
+So the idea (a number belongs to one player at a time) was right, but it was applied at the wrong stage.
+
+r21 applies it where a piece is named: (a) a lone read counts only from a box no other player overlaps;
+(b) a lone read cannot name a piece while a piece wearing that number by vote is on the field.
+
+| run | Flash IDF1 | Flash tracks/player | Flash wrong joins | Spencerport IDF1 | Sp. tracks/player | Sp. wrong joins |
+|---|---|---|---|---|---|---|
+| r19 | 0.866 | 1.72 | 1 | 0.908 | 1.79 | 1 |
+| r21a (clear crop) | 0.867 | 1.72 | 0 | 0.908 | 1.79 | 1 |
+| r21b (one wearer) | 0.872 | 1.67 | 0 | 0.908 | 1.79 | 1 |
+| r21ab (both, kept) | 0.874 | 1.67 | 0 | 0.908 | 1.79 | 1 |
+
+Spencerport's remaining wrong join (black 17 to black 11 at 14894) is a look/motion join (cost 0.65), not a
+number join, so neither rule touches it. Caveat: the labels were made on older runs, so boxes these runs put
+in new places can be unlabelled and go unscored.
+
 ### Ball stats and "most involved" on the Flash tracks (first pass)
 
 **Inputs.**

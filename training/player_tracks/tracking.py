@@ -47,6 +47,12 @@ class Settings:
         0.85  # one read this sure names a piece if the team has that number
     )
     shirt_overlap: float = 0.25  # seconds two same-number pieces may overlap at a cut
+    lone_clear: bool = (
+        True  # a lone read counts only from a box no other player overlaps
+    )
+    lone_exclusive: bool = (
+        True  # ...and only while no well-read piece wears that number
+    )
 
 
 def weak(team):
@@ -102,19 +108,32 @@ class Piece:
     def number(self, support=2.4):
         return vote(self.reads, support=support)
 
-    def shirt(self, roster, sure=0.85):
+    def shirt(self, roster, sure=0.85, clear=True, owners=None, overlap=0.25):
         """The voted number, else one sure read of a number this team is known to wear.
 
         A number is worn all game, so one clear sighting names the piece. Partial reads
-        ("1" from a sideways "17") are common, hence the roster check.
+        ("1" from a sideways "17") are common, hence the roster check. With ``clear``,
+        only reads from a box no other player overlapped count: a teammate's shirt shows
+        in a crowded crop. ``owners[(team, number)]`` lists the time spans of pieces that
+        carry the number by vote; a lone read cannot name a piece on the field with them.
         """
         voted = self.number()
         if voted or not sure:
             return voted
         team = self.team() or self.team_hint()
-        seen = {r[0] for r in self.reads if r is not None and r[1] >= sure}
+        seen = {
+            r[0]
+            for r in self.reads
+            if r is not None and r[1] >= sure and not (clear and len(r) > 2 and r[2])
+        }
         seen &= roster.get(team, set())
-        return seen.pop() if len(seen) == 1 else None
+        if len(seen) != 1:
+            return None
+        number = seen.pop()
+        for lo, hi in (owners or {}).get((team, number), []):
+            if min(hi, self.times[-1]) - max(lo, self.times[0]) > overlap:
+                return None
+        return number
 
     def part(self, lo, hi):
         """The same piece limited to boxes ``lo:hi``."""
@@ -179,6 +198,21 @@ def colour_gap(one, other):
     return float(np.linalg.norm(one - other))
 
 
+def crowded_reads(boxes, reads):
+    """Mark each read whose box another box in the frame overlaps: ``(number, weight, crowded)``."""
+    out = []
+    for i, read in enumerate(reads):
+        if read is None:
+            out.append(None)
+            continue
+        crowded = any(
+            j != i and box_iou(np.asarray(boxes[i][:4]), np.asarray(boxes[j][:4])) > 0.0
+            for j in range(len(boxes))
+        )
+        out.append((read[0], read[1], crowded))
+    return out
+
+
 def short_tracks(samples, polygon, cfg):
     """``samples``: ``(frame, time, boxes[n,5], teams[n], colours[n], reads[n])`` in time order.
 
@@ -186,6 +220,7 @@ def short_tracks(samples, polygon, cfg):
     """
     active, finished = [], []
     for frame, time, boxes, teams, colours, reads in samples:
+        reads = crowded_reads(boxes, reads)
         edge = [field_distance(polygon, b) for b in boxes]
         keep = [i for i, e in enumerate(edge) if e >= -cfg.edge_margin]
         finished += [p for p in active if time - p.times[-1] > cfg.lost_seconds]
@@ -406,8 +441,17 @@ def join_pieces(pieces, cfg, looks=None):
     for p in pieces:
         if p.number() and p.team():
             roster[p.team()].add(p.number())
+    owners = defaultdict(list)
+    if cfg.lone_exclusive:
+        for p in pieces:
+            if p.number() and p.team():
+                owners[p.team(), p.number()].append((p.times[0], p.times[-1]))
+
+    def named(p):
+        return p.shirt(roster, cfg.lone_read, cfg.lone_clear, owners, cfg.shirt_overlap)
+
     for p in pieces:
-        p.known = p.shirt(roster, cfg.lone_read)
+        p.known = named(p)
     joins = []
     n = len(pieces)
     alive = np.ones(n, dtype=bool)
@@ -465,7 +509,7 @@ def join_pieces(pieces, cfg, looks=None):
             for name in LISTS:
                 del getattr(a, name)[keep:]
                 getattr(a, name).extend(getattr(b, name))
-            a.known = a.shirt(roster, cfg.lone_read)
+            a.known = named(a)
             alive[j] = False
             cost[j, :] = cost[:, j] = BLOCKED
             # Only the joined piece changed, so only its row and column do.

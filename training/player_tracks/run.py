@@ -2,7 +2,7 @@
 
 import argparse
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import numpy as np
@@ -80,6 +80,20 @@ def as_json(pieces, joins, header, cfg):
     }
 
 
+def settings_from(pairs):
+    """Settings with ``NAME=VALUE`` overrides, each parsed to the field's type."""
+    cfg = Settings()
+    changes = {}
+    for pair in pairs:
+        name, _, text = pair.partition("=")
+        current = getattr(cfg, name)
+        if isinstance(current, bool):
+            changes[name] = text.lower() in ("1", "true", "yes")
+        else:
+            changes[name] = type(current)(text)
+    return replace(cfg, **changes)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--crops", type=Path, required=True)
@@ -92,8 +106,15 @@ def main():
         help="Tell teammates apart by look (needs torch)",
     )
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--set",
+        action="append",
+        default=[],
+        metavar="NAME=VALUE",
+        help="Override one tracking setting, e.g. --set lone_clear=false",
+    )
     args = parser.parse_args()
-    cfg = Settings()
+    cfg = settings_from(args.set)
     samples, header, _ = load_samples(args.crops, args.fps, args.numbers)
     looks = None
     if args.looks:
