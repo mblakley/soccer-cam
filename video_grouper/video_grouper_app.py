@@ -90,8 +90,12 @@ class SoccerCamApp:
         except ImportError:
             pass  # Mock services not available, continue with real services
 
-        # Before any model loads: no ONNX Runtime platform telemetry.
+        # Before anything imports ONNX Runtime: choose its build (CUDA or
+        # DirectML), then turn off its platform telemetry.
         from video_grouper.inference.ort_privacy import disable_ort_telemetry
+        from video_grouper.inference.runtime_select import select_onnx_runtime
+
+        select_onnx_runtime()
 
         disable_ort_telemetry()
         self.config = config

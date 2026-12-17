@@ -177,7 +177,7 @@ async def test_detect_step_local_path(tmp_path, monkeypatch):
         }
 
     monkeypatch.setattr(
-        "video_grouper.pipeline.steps.ball_detect.create_session", fake_create_session
+        "video_grouper.pipeline.steps.ball_detect.open_model", fake_create_session
     )
     monkeypatch.setattr(
         "video_grouper.pipeline.steps.ball_detect.detect_video_candidates",
@@ -421,7 +421,7 @@ async def test_detect_local_model_path_wins_over_sign_in(tmp_path, monkeypatch):
 
     _fake_detect(monkeypatch)
     monkeypatch.setattr(
-        "video_grouper.pipeline.steps.ball_detect.create_session",
+        "video_grouper.pipeline.steps.ball_detect.open_model",
         lambda path, use_gpu, **kwargs: _Session(),
     )
     ent = FakeEntitlements(licensee="u1")

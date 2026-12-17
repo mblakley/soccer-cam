@@ -45,7 +45,12 @@ def create_field_session(
     """Create an ONNX inference session for the field keypoint model."""
     providers: list[str] = []
     if use_gpu:
-        providers.append("CUDAExecutionProvider")
+        available = set(ort.get_available_providers())
+        providers += [
+            p
+            for p in ("CUDAExecutionProvider", "DmlExecutionProvider")
+            if p in available
+        ]
     providers.append("CPUExecutionProvider")
     return create_ort_session(ort, str(model_path), providers=providers)
 

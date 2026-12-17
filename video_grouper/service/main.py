@@ -173,6 +173,11 @@ class SoccerCamService(win32serviceutil.ServiceFramework):
 
 
 def main():
+    if sys.argv[1:2] in (["--probe-cuda-runtime"], ["--runtime-report"]):
+        # Child-process and diagnostic modes, before any service handling.
+        from video_grouper.inference import runtime_select
+
+        sys.exit(runtime_select.command(sys.argv[1:]))
     if len(sys.argv) == 1:
         servicemanager.Initialize()
         servicemanager.PrepareToHostSingle(SoccerCamService)

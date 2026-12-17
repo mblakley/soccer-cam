@@ -29,8 +29,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import shutil
-import subprocess
 import threading
 from collections.abc import Callable
 from hashlib import file_digest, sha256
@@ -50,12 +48,7 @@ from video_grouper.inference.ball_detector import (
     CandidateRow,
     DetectorFrame,
     NativeFrameObserver,
-    create_session,
     detect_video_candidates,
-    discard_placement_trace,
-    execution_status,
-    node_placement,
-    placement_session_options,
 )
 from video_grouper.inference.box_query_checkpoint import (
     BoxQueryCheckpointRequest,
@@ -63,6 +56,14 @@ from video_grouper.inference.box_query_checkpoint import (
 )
 from video_grouper.inference.detr_detector import is_box_query_model
 from video_grouper.inference.hybrid_ball_routing import route_hybrid_rows
+from video_grouper.inference.model_runtime import (
+    device_identity,
+    discard_placement,
+    execution,
+    measure_placement,
+    open_model,
+    placement_options,
+)
 from video_grouper.inference.near_detector import LEGACY_CANVAS, NearBallDetector
 from video_grouper.inference.person_tiles import TiledPersonDetector
 from video_grouper.inference.phase_detector import persons
@@ -297,7 +298,7 @@ class _SampledEvidence:
         self.legacy_reference = legacy_reference
         self.person_tiles = person_tiles
         self.sessions = {
-            role: create_session(path, use_gpu) for role, path in models.items()
+            role: open_model(path, use_gpu) for role, path in models.items()
         }
         self.person: TiledPersonDetector | None = None
         self.near: NearBallDetector | None = None
@@ -405,7 +406,7 @@ def _run_detection_with_session(
 
     Where the model runs is checked during the run, not only at the end. After
     the first inferred frame the session's profiling trace gives the provider of
-    every node (:func:`node_placement`), so a GPU that was dropped, or that runs
+    every node (``model_runtime.measure_placement``), so a GPU that was dropped, or that runs
     nothing, is reported minutes into a run that may take a day. Every 100th
     inferred frame and after the run the providers are checked again: a GPU
     provider that fails during the run is replaced by CPU. The first result and
@@ -463,61 +464,23 @@ def _run_detection_with_session(
             logger.info("motion analysis: cannot use shared source clock: %s", exc)
             estimator = None
 
-    def measure_placement() -> dict | None:
+    def placement_once() -> dict | None:
         nonlocal placement, placement_checked
         if not placement_checked:
-            placement = node_placement(session)
+            placement = measure_placement(session)
             placement_checked = True
         return placement
 
     def checkpoint_execution() -> dict | None:
         if not use_gpu:
             return {"device": "cpu"}
-        measured = measure_placement()
-        if (
-            not measured
-            or "CUDAExecutionProvider" not in measured["nodes"]
-            or execution_status(session, use_gpu, measured)["gpu_fallback"]
-        ):
-            return None
-        executable = shutil.which("nvidia-smi")
-        if executable is None:
-            return None
-        try:
-            gpu = subprocess.run(
-                [
-                    executable,
-                    "--query-gpu=uuid,driver_version",
-                    "--format=csv,noheader",
-                ],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                check=True,
-                timeout=5,
-            ).stdout.strip()
-        except (OSError, subprocess.SubprocessError):
-            return None
-        identity = [field.strip() for field in gpu.split(",")]
-        if (
-            len(gpu.splitlines()) != 1
-            or len(identity) != 2
-            or not identity[0].startswith("GPU-")
-            or not identity[1][:1].isdigit()
-        ):
-            return None
-        return {
-            "device_and_driver": identity,
-            "nodes": measured["nodes"],
-            "cpu_compute_nodes": measured["cpu_compute_nodes"],
-        }
+        return device_identity(session, placement_once())
 
     def progress(n_sampled: int, seconds: float) -> None:
         nonlocal reported
         if n_sampled == 1:
-            measure_placement()
-        status = execution_status(session, use_gpu, placement)
+            placement_once()
+        status = execution(session, use_gpu, placement)
         if status["providers"] is None or status["gpu_fallback"] == reported:
             return
         reported = status["gpu_fallback"]
@@ -574,7 +537,7 @@ def _run_detection_with_session(
     finally:
         if motion_estimator is not None:
             motion_estimator.close()
-        node_placement(session)  # ends profiling + deletes its trace if not read
+        measure_placement(session)  # ends profiling + deletes its trace if not read
     if legacy_reference:
         cands = {
             frame: _reference_b_rows(rows, info["src_w"], info["src_h"])
@@ -609,7 +572,7 @@ def _run_detection_with_session(
     if evidence is not None:
         assert model_info is not None
         evidence.add_to_artifact(artifact, model_info)
-    status = execution_status(session, use_gpu, placement)
+    status = execution(session, use_gpu, placement)
     status["seconds_per_detected_frame"] = info.get("seconds_per_detected_frame")
     if cfg.cuda_graph:
         status["cuda_graph_active"] = info.get("cuda_graph_active", False)
@@ -695,7 +658,7 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
         # The licensed loader always asks for an available GPU provider; where the
         # nodes run is only worth checking when a GPU was asked for.
         use_gpu = bool(not cfg.model_path or cfg.device.startswith(("cuda", "gpu")))
-        opts = placement_session_options() if use_gpu else None
+        opts = placement_options() if use_gpu else None
         try:
             # Opened first even to reuse candidates: which model version runs now
             # is known only once it is opened, and only candidates from that same
@@ -732,7 +695,7 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
                 "detect: restarting the full pass without checkpoint replay: %s", exc
             )
         finally:
-            discard_placement_trace(opts)
+            discard_placement(opts)
         del session
         fresh = cfg.model_copy(
             update={"resume_box_query": False, "reuse_raw_detections": False}
@@ -795,7 +758,7 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
     async def _open_model(self, ctx: StepContext, opts: Any = None) -> tuple[Any, dict]:
         """Pick the model source and open it -> (session, artifact ``model`` info).
 
-        ``opts`` are the session options (``None`` = onnxruntime's defaults).
+        ``opts`` come from ``placement_options`` (``None`` = the runtime's defaults).
         """
         cfg = self.config
         if cfg.model_path:
@@ -808,11 +771,11 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
                 else path
             )
             session = await asyncio.to_thread(
-                create_session,
+                open_model,
                 model,
                 use_gpu,
-                sess_options=opts,
-                **({"cuda_graph": True} if cfg.cuda_graph else {}),
+                options=opts,
+                **({"graph_replay": True} if cfg.cuda_graph else {}),
             )
             selector = embedded_selector(session)
             digest = selector_digest(selector) if selector is not None else None

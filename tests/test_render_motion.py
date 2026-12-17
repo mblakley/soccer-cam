@@ -496,7 +496,7 @@ async def test_interrupted_box_query_preserves_detection_evidence_and_shared_mot
         def detect(self, image):
             return [[220.0 + float(image[260, 220, 0]) / 40, 260.0, 0.8]]
 
-    monkeypatch.setattr(ball_detect, "create_session", lambda path, _: path)
+    monkeypatch.setattr(ball_detect, "open_model", lambda path, _: path)
     monkeypatch.setattr(ball_detect, "TiledPersonDetector", People)
     monkeypatch.setattr(ball_detect, "NearBallDetector", Near)
     cfg = ball_detect.BallDetectStepConfig(

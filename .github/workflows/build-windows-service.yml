@@ -114,6 +114,13 @@ jobs:
         uv run python build_ttt_config.py
         if ($LASTEXITCODE -ne 0) { throw "TTT configuration could not be generated" }
 
+    # The DirectML build of ONNX Runtime ships beside the CUDA one, for
+    # computers without a working NVIDIA card (pinned wheel, SHA-256 checked).
+    - name: Fetch the DirectML runtime
+      run: |
+        uv run python scripts/fetch_directml_runtime.py
+        if ($LASTEXITCODE -ne 0) { throw "could not fetch the DirectML runtime" }
+
     # Multi-target spec builds service + tray sharing one _internal/.
     # See video_grouper/installer/SoccerCam.spec for the analysis,
     # MERGE, and COLLECT setup, plus the rationale for each module exclude.
@@ -122,6 +129,32 @@ jobs:
         uv run pyinstaller --noconfirm `
           --distpath=video_grouper/dist --workpath=video_grouper/build `
           video_grouper/installer/SoccerCam.spec
+
+    # The built service picks its ONNX Runtime build the way it does at startup
+    # and runs a test model. The runner has no NVIDIA card, so it must choose the
+    # bundled DirectML build; the model may run on DirectML or, without a
+    # DirectX 12 adapter, on the CPU.
+    - name: Check the built service chooses and runs the DirectML runtime
+      shell: pwsh
+      run: |
+        # The service is a windowed program: wait for it and read its file.
+        $exe = Join-Path $PWD "video_grouper\dist\SoccerCam\SoccerCamService.exe"
+        $file = Join-Path $env:RUNNER_TEMP "runtime-report.json"
+        $proc = Start-Process -FilePath $exe -ArgumentList "--runtime-report", "`"$file`"" -PassThru
+        $null = $proc.Handle  # keeps the exit code readable after exit
+        if (-not $proc.WaitForExit(300000)) {
+          Stop-Process -Id $proc.Id -Force
+          throw "the runtime report did not finish in 5 minutes"
+        }
+        $code = $proc.ExitCode
+        if (-not (Test-Path $file)) { throw "no runtime report (exit code $code)" }
+        $text = Get-Content $file -Raw
+        Write-Host $text
+        if ($code -ne 0) { throw "the runtime report failed with exit code $code" }
+        $report = $text | ConvertFrom-Json
+        if ($report.selection.build -ne "directml") { throw "chose $($report.selection.build), not directml" }
+        if ($report.execution.runtime.build -ne "directml") { throw "the DirectML build was not the one imported" }
+        if ($report.available_providers -notcontains "DmlExecutionProvider") { throw "the imported build has no DirectML provider" }
 
     - name: Check the native model loader is in the bundle
       shell: pwsh

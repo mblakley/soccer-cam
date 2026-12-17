@@ -6,6 +6,32 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-17 (b): Bundle the DirectML build of ONNX Runtime; choose the build at startup
+
+The Windows install shipped only `onnxruntime-gpu`, whose CUDA provider needs an
+NVIDIA card, so Intel and AMD computers ran detection on the CPU. An earlier
+measurement on an i7-1270P gave about 650 ms per tile on the CPU against about
+135 ms with DirectML on its Iris Xe; with the laptop fully loaded by another job,
+DirectML measured 391-470 ms (EXP-DEV-11). Both builds are imported as
+`onnxruntime`, so one process can use only one. The install now carries the pinned
+`onnxruntime-directml` 1.24.4 wheel's package (MIT, SHA-256 checked, conversion
+tools left out) in `runtimes/directml`, and `runtime_select` chooses before
+anything imports ONNX Runtime:
+
+- no NVIDIA device reported by the driver: the DirectML build;
+- an NVIDIA device: a child process runs a one-convolution model on CUDA; on
+  success, or if the test only runs out of time, the CUDA build is used exactly
+  as before; if CUDA fails, the DirectML build;
+- DirectML runs on the hardware adapter with the most dedicated video memory,
+  which on a laptop with two graphics chips is the stronger one;
+- either build still falls back to the CPU on its own.
+
+The choice, build, version, device and reason go into each detection report and
+the dashboard record. Because two DirectML sessions failed when run at once on
+two threads, every DirectML run in a process takes one lock. Pipeline steps open
+models only through `model_runtime` (available + open; the session gives inputs,
+outputs, metadata and run), so another platform can register its own runtime.
+
 ## 2026-12-17: Render on the decoder's planes; graphics-chip video stays optional
 
 The renderer warps limited-range 4:2:0 pictures on their Y, U and V planes and
@@ -339,6 +365,7 @@ Decided:
   never beat the ideal panorama on held-out lines. A lens fitted on the game itself did better
   on 6 of 7 games by median (by 0.06-1.37 px) but worse at p90 on 4 of 7, and the held-out
   points were assigned under the ideal model. A per-unit lens is open until a test assigns points independently of either model.
+
 ## 2026-12-10 (f): Each camera model gets its own lens model; the panorama camera is calibrated on painted lines with grass on both sides
 
 Mark, on the lens calibration: "The dahua camera lens geometry is different than reolink's".
@@ -3989,6 +4016,7 @@ upload and leaves nothing to read.
 be read -- treated as long) and the channel isn't verified. Clips and reels upload normally. Long
 uploads park and re-probe as before and resume once the owner verifies at youtube.com/verify. The
 setup wizard still requires verification, because full games need it.
+
 ## Decision: soccer-cam reaches TTT only through ports; TTT stays optional (2026-11-27)
 
 **Context.** `TTTApiClient` had grown to 79 public methods over ~69 TTT operations, used directly by

@@ -96,6 +96,11 @@ Write-Host "Compiling the native model loader..."
 uv run python build_native_loader.py build_ext --inplace
 if ($LASTEXITCODE -ne 0) { throw "native loader build failed" }
 
+# The DirectML build of ONNX Runtime, for computers without a working NVIDIA card.
+Write-Host "Fetching the DirectML runtime..."
+uv run python scripts/fetch_directml_runtime.py
+if ($LASTEXITCODE -ne 0) { throw "could not fetch the DirectML runtime" }
+
 $MERGED_SPEC = Join-Path $SCRIPT_DIR "video_grouper\installer\SoccerCam.spec"
 Write-Host "Building service + tray executables (merged spec)..."
 uv run pyinstaller --noconfirm --distpath=$DIST_DIR --workpath=$BUILD_DIR $MERGED_SPEC

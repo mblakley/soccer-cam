@@ -1,5 +1,18 @@
 # Current Status
 
+## 2026-12-17 — DirectML ships in the Windows install
+
+- The installed service carried only the CUDA build of ONNX Runtime, so
+  computers without an NVIDIA card detected on the CPU. The DirectML build now
+  ships beside it and is chosen at startup when there is no NVIDIA card, or
+  when a short test in a child process shows CUDA cannot run a model. NVIDIA
+  computers keep the CUDA path unchanged (DECISIONS 2026-12-17 (b)).
+- Each detection report records the build, version, device and why that build
+  was chosen. DirectML runs never overlap within a process.
+- Pipeline steps open models through one small runtime interface
+  (`video_grouper/inference/model_runtime.py`), so another platform can add
+  its own runtime. DirectML tuning stopped with no gain (EXP-DEV-11).
+
 ## 2026-12-17 — Pipelined Homegrown render
 
 - Decoding, warping and encoding run on separate threads. Limited-range 4:2:0
@@ -567,6 +580,7 @@ update locally without getting into a loop".
 - Side effect: a dev build now reports `X.Y.Z` (the release it leads up to) instead of `0.0.0`
   where the plain version is used: device health (`__version__`) and the model licence
   request's `pipeline_version`.
+
 ## 2026-12-06 — A camera that is turned off can be turned back on from the dashboard
 
 A camera set to `enabled = False` in `config.ini` was invisible in the dashboard: the service

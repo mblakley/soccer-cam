@@ -23,7 +23,7 @@ import json
 import logging
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, BinaryIO, cast
+from typing import BinaryIO, cast
 
 import numpy as np
 
@@ -532,14 +532,9 @@ class BallSelectStep(PipelineStep[BallSelectStepConfig]):
 
 def _selector_from_model_file(path: str) -> bytes | None:
     """Read the selector embedded in a local (plaintext) detector model."""
-    import onnxruntime as ort
+    from video_grouper.inference.model_runtime import open_model
 
-    from video_grouper.inference.ort_privacy import disable_ort_telemetry
-
-    disable_ort_telemetry(ort)
-
-    session: Any = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
-    return embedded_selector(session)
+    return embedded_selector(open_model(Path(path), use_gpu=False))
 
 
 register_step(BallSelectStep.name, BallSelectStep, BallSelectStepConfig)

@@ -124,10 +124,10 @@ def test_windows_preload_failure_keeps_optional_fallback(
     if preload_api:
         ort.preload_dlls = Mock(side_effect=OSError("DLL load failed"))
 
-    assert (
-        ort_cuda.create_ort_session(ort, b"model", providers=[CUDA, DML, CPU])
-        is session
-    )
+    opened = ort_cuda.create_ort_session(ort, b"model", providers=[CUDA, DML, CPU])
+    # DirectML sessions come back wrapped so their runs never overlap.
+    assert isinstance(opened, ort_cuda.OneAtATime)
+    assert opened._session is session
     if preload_api:
         ort.preload_dlls.assert_called_once_with()
         assert "DLL load failed" in caplog.text
