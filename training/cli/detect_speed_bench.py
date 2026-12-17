@@ -652,6 +652,93 @@ def cmd_score(a) -> None:
     )
 
 
+def cmd_motion(a) -> None:
+    """Motion estimator cost and output on a clip: the shipped consume against cheaper inputs.
+
+    Variants: ``prod`` (whole-frame rgb24, then gray crops), ``yplane`` (the decoder's luma plane,
+    cropped in place, no whole-frame conversion), ``light`` (the shipped 0.5x strength). Each
+    variant decodes the clip once; the report gives ms per frame and the largest difference of
+    every frame's sampling_affine from ``prod``.
+    """
+    import av  # noqa: PLC0415
+    import cv2  # noqa: PLC0415
+
+    from video_grouper.pipeline.steps import motion_analysis as M  # noqa: PLC0415
+
+    polygon = np.asarray(
+        json.loads(Path(a.polygon).read_bytes())["polygon"], np.float32
+    ).reshape(-1, 2)
+
+    def yplane_consume(self, frame, index):
+        M.refuse_rotated(frame, self.source_name)
+        if self.time_base is None:
+            self._set_geometry(frame.width, frame.height, frame.time_base)
+        self.points.append(frame.pts)
+        plane = frame.planes[0]
+        y = np.frombuffer(plane, np.uint8).reshape(plane.height, plane.line_size)
+        current = [
+            y[ry : ry + h, rx : rx + w].astype(np.float32)
+            for ry, rx, h, w in self.regions
+        ]
+        if self.scale < 1.0:
+            current = [
+                cv2.resize(
+                    p, None, fx=self.scale, fy=self.scale, interpolation=cv2.INTER_AREA
+                )
+                for p in current
+            ]
+        self.deltas.append(self._delta(current))
+        self.previous = current
+
+    results, affines = {}, {}
+    for name in a.variants.split(","):
+        strength = "light" if name.startswith("light") else "standard"
+        est = M.MotionEstimator(
+            polygon,
+            M.MotionAnalysisConfig(stabilization_strength=strength),
+            a.video,
+            phase_workers=a.phase_workers,
+        )
+        consume = (
+            (lambda f, i, e=est: yplane_consume(e, f, i))
+            if "yplane" in name
+            else est.consume
+        )
+        times = []
+        with av.open(a.video) as c:
+            st = c.streams.video[0]
+            st.thread_type = "AUTO"
+            st.thread_count = a.decode_threads
+            for i, frame in enumerate(c.decode(st)):
+                t = time.perf_counter()
+                consume(frame, i)
+                times.append(time.perf_counter() - t)
+        motion = est.finish("bench")
+        est.close()
+        aff = np.asarray([f.sampling_affine for f in motion.frames], float)
+        affines[name] = aff
+        results[name] = {"consume": summary(times)}
+    ref = affines.get("prod")
+    for name, aff in affines.items():
+        if ref is not None and len(aff) == len(ref):
+            d = np.abs(aff - ref)
+            results[name]["max_abs_diff_vs_prod"] = {
+                "tx_px": float(d[:, 0, 2].max()),
+                "ty_px": float(d[:, 1, 2].max()),
+                "linear": float(d[:, :, :2].max()),
+            }
+    out = {
+        "video": a.video,
+        "frames": len(ref) if ref is not None else None,
+        "phase_workers": a.phase_workers,
+        "variants": results,
+        "provenance": provenance({}),
+    }
+    Path(a.output).parent.mkdir(parents=True, exist_ok=True)
+    Path(a.output).write_text(json.dumps(out, indent=1))
+    print(json.dumps(results))
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(required=True)
@@ -705,6 +792,14 @@ def main() -> None:
     q.add_argument("--variant", required=True)
     q.add_argument("--output", type=Path, required=True)
     q.set_defaults(func=cmd_rows)
+    q = sub.add_parser("motion")
+    q.add_argument("--video", required=True)
+    q.add_argument("--polygon", required=True)
+    q.add_argument("--variants", default="prod,yplane,light")
+    q.add_argument("--phase-workers", type=int, default=3)
+    q.add_argument("--decode-threads", type=int, default=8)
+    q.add_argument("--output", required=True)
+    q.set_defaults(func=cmd_motion)
     q = sub.add_parser("score")
     q.add_argument("--rows-dir", type=Path, required=True)
     q.add_argument("--reference", type=Path)
