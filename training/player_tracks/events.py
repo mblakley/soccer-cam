@@ -530,3 +530,83 @@ def summarize(frames, teams, proposals, releases, tracked, max_gap):
             }
         )
     return output
+
+
+def involvement(frames, teams, proposals, releases, dimensions, max_gap, reach=3.0):
+    """Who is involved with the ball, per track, from measured ball samples only.
+
+    A spell is a run of samples in which a player is the closest of their team to a
+    measured ball and within ``reach`` metres. It needs no touch decision, so it holds up
+    where touches are unclear. A touch proposal or pass reception outside any spell
+    adds a spell of its own. Ranks are by spells per observed minute; raw totals are
+    kept beside them so a briefly seen player cannot top the list unnoticed.
+    """
+    scale = np.asarray(dimensions, dtype=float)
+    near, closest, spells = Counter(), Counter(), defaultdict(list)
+    observed, measured = Counter(), 0.0
+    open_spell = set()
+    for i, frame in enumerate(frames):
+        step = 0.0
+        if i + 1 < len(frames) and contiguous(frame, frames[i + 1], max_gap):
+            step = frames[i + 1]["time"] - frame["time"]
+        for player in frame["players"]:
+            observed[player.track] += step
+        best = {}
+        if frame["pitch"] is not None:
+            measured += step
+            ball = np.asarray(frame["pitch"]) * scale
+            for player in frame["players"]:
+                gap = float(np.linalg.norm(np.asarray(player.pitch) * scale - ball))
+                if gap <= reach:
+                    near[player.track] += step
+                    team = teams.get(player.track)
+                    if team and (team not in best or gap < best[team][0]):
+                        best[team] = (gap, player.track)
+        if frame["pitch"] is None:
+            continue  # an unmeasured sample neither starts nor ends a spell
+        now = {track for _, track in best.values()}
+        for track in now:
+            closest[track] += step
+            if track not in open_spell:
+                spells[track].append([frame["time"], frame["time"]])
+            spells[track][-1][1] = frame["time"]
+        open_spell = set(now)
+    extra = Counter()
+    moments = [(p["seconds"], p["track"]) for p in proposals]
+    moments += [
+        (e["seconds"], e["recipient"])
+        for e in releases
+        if e.get("recipient") not in (None, "") and e.get("outcome") == "completed"
+    ]
+    for when, track in moments:
+        if not any(
+            a - max_gap <= when <= b + max_gap for a, b in spells.get(track, [])
+        ):
+            extra[track] += 1
+    touches = Counter(p["track"] for p in proposals)
+    rows = []
+    for track, team in teams.items():
+        if not team or observed[track] <= 0:
+            continue
+        count = len(spells.get(track, [])) + extra[track]
+        rows.append(
+            {
+                "track": track,
+                "team": team,
+                "observed_seconds": round(observed[track], 2),
+                "involvements": count,
+                "per_minute": round(60 * count / observed[track], 2),
+                "touch_candidates": touches[track],
+                "closest_to_ball_seconds": round(closest[track], 2),
+                "within_reach_seconds": round(near[track], 2),
+            }
+        )
+    rows.sort(key=lambda r: (r["team"], -r["involvements"], -r["per_minute"]))
+    for rank, row in enumerate(rows):
+        row["team_rank"] = 1 + sum(
+            1
+            for other in rows[:rank]
+            if other["team"] == row["team"]
+            and other["involvements"] > row["involvements"]
+        )
+    return rows, round(measured, 2)

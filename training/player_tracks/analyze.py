@@ -17,6 +17,7 @@ from training.player_tracks.events import (
     assign_pass_flight,
     estimate_control,
     estimate_events,
+    involvement,
     possession_time,
     propose_touches,
     summarize,
@@ -156,6 +157,17 @@ def arguments():
         help="Optional CSV of verified start_s,end_s stoppages relative to the clip",
     )
     parser.add_argument(
+        "--tracks",
+        type=Path,
+        help="player_tracks/1 JSON; use its players and IDs instead of tracking here",
+    )
+    parser.add_argument(
+        "--track-teams",
+        nargs=2,
+        metavar=("A=KIT", "B=KIT"),
+        help="Kit name for each team letter in --tracks, e.g. A=white B=navy",
+    )
+    parser.add_argument(
         "--output",
         type=Path,
         required=True,
@@ -178,6 +190,8 @@ def arguments():
         )
     if args.appearance and args.kits and set(args.kits) != {"white", "navy"}:
         parser.error("the Flash appearance cache only supports the white and navy pair")
+    if args.tracks and not args.track_teams:
+        parser.error("--tracks needs --track-teams")
     if args.ball_track and (args.near or args.framer_config):
         parser.error(
             "--near and --framer-config apply only when rebuilding the ball track"
@@ -476,28 +490,57 @@ def assign(tracks, players, time):
     return {int(j): ids[i] for i, j in zip(rows, cols, strict=True) if cost[i, j] < 2}
 
 
+def tracked_players(args, geometry, dimensions):
+    """``({frame: [Player]}, {track: team})`` from a player_tracks/1 file."""
+    data = read_json(args.tracks)
+    kit = dict(pair.split("=", 1) for pair in args.track_teams)
+    players, teams = defaultdict(list), {}
+    for track in data["tracks"]:
+        team = kit.get(track["team"]) if track["team"] else None
+        teams[track["id"]] = team
+        boxes = np.asarray(track["boxes"], dtype=float)
+        foot = np.column_stack(((boxes[:, 0] + boxes[:, 2]) * 0.5, boxes[:, 3]))
+        pitch = geometry.image_to_world(foot) / dimensions
+        for g, box, f, p in zip(track["frames"], boxes, foot, pitch, strict=True):
+            players[g].append(Player(box, f, p, team, track["id"]))
+    return players, teams
+
+
+def track_here(boxes, labels, geometry, dimensions, time, active, all_tracks):
+    """The original short-gap tracker; ``active`` and ``all_tracks`` update in place."""
+    players = players_on_pitch(boxes, labels, geometry, dimensions)
+    for key in [k for k, state in active.items() if time - state.time > 0.56]:
+        del active[key]
+    matches = assign(active, players, time)
+    for index, player in enumerate(players):
+        if index in matches:
+            player.track = matches[index]
+            active[player.track].update(player, time)
+        else:
+            player.track = len(all_tracks) + 1
+            state = Track(player, time)
+            if player.evidence:
+                state.team_votes[player.evidence] = 1
+            active[player.track] = all_tracks[player.track] = state
+    return players
+
+
 def build_frames(rows, indices, args, game, geometry, dimensions, ball, clock):
     frames, active, all_tracks = [], {}, {}
+    given, given_teams = (
+        tracked_players(args, geometry, dimensions) if args.tracks else (None, None)
+    )
     previous_time = -np.inf
     for g, time, boxes, labels in raw_rows(rows, indices, args, game, clock):
         if time <= previous_time:
             raise ValueError(f"nonincreasing frame time at {g}")
         previous_time = time
-        players = players_on_pitch(boxes, labels, geometry, dimensions)
-        active = {
-            key: state for key, state in active.items() if time - state.time <= 0.56
-        }
-        matches = assign(active, players, time)
-        for index, player in enumerate(players):
-            if index in matches:
-                player.track = matches[index]
-                active[player.track].update(player, time)
-            else:
-                player.track = len(all_tracks) + 1
-                state = Track(player, time)
-                if player.evidence:
-                    state.team_votes[player.evidence] = 1
-                active[player.track] = all_tracks[player.track] = state
+        if given is not None:
+            players = given.get(g, [])
+        else:
+            players = track_here(
+                boxes, labels, geometry, dimensions, time, active, all_tracks
+            )
         point, certainty = ball.get(g, (None, 0))
         measured = (
             np.asarray(point, dtype=float)
@@ -522,6 +565,8 @@ def build_frames(rows, indices, args, game, geometry, dimensions, ball, clock):
                 "pitch": ball_pitch,
             }
         )
+    if given_teams is not None:
+        return frames, given_teams
     return frames, {track: state.team for track, state in all_tracks.items()}
 
 
@@ -831,6 +876,13 @@ def main():
         possession,
         duration,
     )
+    ranked, measured = involvement(
+        frames, teams, proposals, public_events, dimensions, max_gap
+    )
+    write_csv(
+        args.output / "involvement.csv", ranked, tuple(ranked[0]) if ranked else ()
+    )
+    manifest["involvement"] = {"measured_ball_seconds": measured, "reach_m": 3.0}
     print(json.dumps(manifest, indent=2))
 
 

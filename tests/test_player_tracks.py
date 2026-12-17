@@ -199,3 +199,30 @@ def test_track_that_changes_number_is_split():
     ]
     assert joins == []
     assert sum(len(p.frames) for p in split_numbers(tracks)) == len(samples)
+
+
+def test_involvement_credits_the_closest_player_on_each_team():
+    from training.player_tracks.analyze import Player
+    from training.player_tracks.events import involvement
+
+    def frame(time, ball, spots):
+        players = [
+            Player(np.zeros(4), np.zeros(2), np.asarray(p, float), None, track)
+            for track, p in spots
+        ]
+        pitch = None if ball is None else np.asarray(ball, float)
+        return {"time": time, "players": players, "pitch": pitch}
+
+    # Pitch units are fractions of a 100 x 50 m field; 0.01 = 1 m along its length.
+    near, far, rival = (1, (0.51, 0.5)), (2, (0.52, 0.5)), (3, (0.6, 0.5))
+    frames = [frame(0.2 * i, (0.5, 0.5), [near, far, rival]) for i in range(5)]
+    frames += [frame(1.0 + 0.2 * i, None, [near, far, rival]) for i in range(3)]
+    frames += [frame(1.6 + 0.2 * i, (0.5, 0.5), [near, far, rival]) for i in range(3)]
+    teams = {1: "white", 2: "white", 3: "navy"}
+    rows, measured = involvement(frames, teams, [], [], (100, 50), max_gap=0.31)
+    got = {r["track"]: r for r in rows}
+    # Unmeasured samples neither end nor start a spell; the rival is 10 m away.
+    assert got[1]["involvements"] == 1 and got[1]["team_rank"] == 1
+    assert got[2]["involvements"] == 0 and got[2]["within_reach_seconds"] > 0
+    assert got[3]["involvements"] == 0
+    assert measured > 0
