@@ -8,6 +8,77 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-TRACKS-01: one consistent track per player on a 60 s clip, 2026-12-16 to 12-17
+
+**Goal.** Before any per-player stat, each player should stay one track through a short clip.
+Targets were fixed before tuning: identity agreement (IDF1 over named boxes) at least 0.85,
+at most 1.5 tracks per player, at most 2 wrong joins per minute. They are met only when the
+held-out clip passes.
+
+**Clips.** Development: Flash indoor, frames 22372-23560 (60 s), and Spencerport 2026-05-31,
+frames 14016-15184. Held out, untouched: Niagara 2026-07-12, frames 18228-19404.
+
+**Method.** Code is in `training/player_tracks/`. The stages are:
+
+1. **Person boxes:** tiles at three sizes, with the smaller tiles on the far row only.
+2. **Bad boxes dropped:** half bodies and two-player boxes, judged against an expected-height
+   model.
+3. **Team kits:** found from the clip itself.
+4. **Short-range tracking:** works in body heights. Weak boxes may continue a track but never
+   start one.
+5. **Cuts:**
+   - where a read shirt number changes;
+   - where teammates' boxes overlap.
+6. **Whole-clip joining:** greedy. It refuses close calls, a player's own later pieces never
+   count as rivals, and an optional look embedding settles calls between teammates.
+
+**Scoring.** The reference labels name the player on each 0.5 s crop of 78 tracks. An AI
+reviewer made them from crop strips. They are not human-checked. An audit against confident
+kit calls found 2% of labelled boxes contradicted and one confident error, which was corrected.
+A wrong join is an identity change held for 1 s or longer: a change of team, or a change
+between two named players. Tracks per player is the fewest tracks that together hold 90% of a
+player's named boxes. The older count let one stray labelled box add a track.
+
+Labels sha256 `e277a6b59a018237…`; boxes `68b6ae658c48ba4b…`.
+
+| Flash run | Change | Identity | Tracks/player | Wrong joins |
+|---|---|---|---|---|
+| r01 | earlier kit step, no numbers | 0.790 | 1.94 | 3 |
+| r03 | kits from shirt brightness | 0.796 | 1.94 | 5 |
+| r02 | + shirt numbers | 0.794 | — | 5 |
+| r05/r06 | weak kit leans block matches (lean 0.4 / 0.75) | 0.699 / 0.770 | — | 4 / 3 |
+| r07 | later own pieces are not rivals | 0.831 | — | 5 |
+| r10 | team hints block joins; join compares end with next start (bug fix) | 0.839 | 1.89 | 3 |
+| r11 | blips and off-field pieces dropped before joining | 0.858 | 1.78 | 3 |
+| r12 | cut where any boxes overlap (IoU 0.3 / 0.5) | 0.813 / 0.847 | 2.22 / 1.78 | 1 / 3 |
+| r13 | cut only same-team overlaps (IoU 0.3) | 0.837 | 2.00 | 2 |
+| r14 | refuse on different numbers only when both are well read | 0.839 | 1.94 | 2 |
+| r15 | + looks at joins | 0.841 | 1.94 | 1 |
+| **r16** | join size over 15 end boxes | **0.855** | **1.83** | **1** |
+| r17 | same-team cuts at IoU 0.2 (reverted) | 0.795 | 2.17 | 4 |
+
+A dash marks a run scored before the 90% count existed.
+
+**Findings.**
+
+- **Shirt numbers.** They are read reliably only in bursts, when a player faces the camera
+  (navy 15). Elsewhere the reads are sparse and noisy, and misreads such as 19 recur. Numbers
+  settle a join when both pieces carry the same number. Refusing a join on different numbers
+  needs about five good reads on each side.
+- **Looks.** One-second windows were embedded with an open general image model. For same-team
+  pairs within 3 s of each other, these embeddings separate different players with AUC 0.85,
+  against 0.66 for the shirt-colour histogram. Across the whole clip the AUC is 0.63, so looks
+  only help at joins. They cost about 0.2 s a crop on CPU, so only a few boxes at each piece end
+  are embedded, and the results are cached.
+- **More cuts are not better.** Every cut is another join decision. Cutting at lower overlap
+  produced wrong rejoins across the navy 15/29 crossing.
+
+**Status.** Flash meets the identity and wrong-join targets. It does not yet meet tracks per
+player (1.83 against 1.5). Spencerport is being scored next, with the same settings, before
+any more tuning on Flash.
+
+---
+
 ## EXP-STITCH-04: can a sharp join be shown to need no correction? 2026-12-16
 
 **Protocol, written before any held-out game was measured.** The limits are frozen at commit 32dd48af.
