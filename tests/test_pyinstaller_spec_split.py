@@ -63,6 +63,8 @@ def _module_names(package_dir: Path) -> set[str]:
 
 def _record_build():
     """Run SoccerCam.spec against a recording PyInstaller; return what it asked for."""
+    # The DirectML runtime is fetched only for real builds.
+    os.environ.setdefault("SOCCERCAM_ALLOW_NO_DIRECTML", "1")
     analyses: list[SimpleNamespace] = []
     calls: dict[str, list] = {"EXE": [], "COLLECT": []}
 

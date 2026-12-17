@@ -74,9 +74,14 @@ def selection() -> Selection | None:
     return _selection
 
 
+def _windows() -> bool:
+    return sys.platform == "win32"
+
+
 def directml_folder() -> Path | None:
-    """The bundled DirectML build's folder (the one holding ``onnxruntime/``)."""
-    if sys.platform != "win32":
+    """The bundled DirectML build's folder (the one holding ``onnxruntime/``).
+    Windows only: the build is a Windows binary."""
+    if not _windows():
         return None
     configured = os.environ.get(ENV_DIRECTML)
     if configured:

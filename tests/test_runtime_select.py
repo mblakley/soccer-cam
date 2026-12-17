@@ -26,6 +26,7 @@ def mock_ffmpeg():  # noqa: PT004
 def fresh(monkeypatch):
     """A clean choice, with the meta path restored afterwards."""
     monkeypatch.setattr(runtime_select, "_selection", None)
+    monkeypatch.setattr(runtime_select, "_windows", lambda: True)
     saved = list(sys.meta_path)
     yield
     sys.meta_path[:] = saved
@@ -54,6 +55,7 @@ def test_without_nvidia_the_directml_build_is_imported(tmp_path):
         """
         import json, sys
         from video_grouper.inference import runtime_select as rs
+        rs._windows = lambda: True
         rs.nvidia_device_count = lambda: 0
         rs.cuda_runs = lambda: (_ for _ in ()).throw(AssertionError("no test"))
         chosen = rs.select_onnx_runtime()
@@ -368,6 +370,7 @@ def test_a_broken_bundle_never_falls_back_to_the_other_build(tmp_path):
         import sys
         from pathlib import Path
         from video_grouper.inference import runtime_select as rs
+        rs._windows = lambda: True
         rs._use_directml(Path({str(folder)!r}))
         try:
             import onnxruntime
