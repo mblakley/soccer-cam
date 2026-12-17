@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Player labeler</title>
+<link rel="stylesheet" href="/shared/soccer-cam.css">
+<style>
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--color-bg-primary); color:var(--color-text-primary); font:14px/1.4 system-ui,Segoe UI,Roboto,sans-serif; }
+  header { display:flex; align-items:center; gap:14px; padding:8px 14px; background:var(--color-bg-card); position:sticky; top:0; z-index:5; flex-wrap:wrap; }
+  header b { font-size:15px; }
+  .prog { flex:1; min-width:120px; height:10px; background:var(--color-bg-primary); border-radius:6px; overflow:hidden; }
+  .prog > i { display:block; height:100%; background:var(--color-success); width:0; transition:width .15s; }
+  .pill { padding:2px 8px; border-radius:10px; background:var(--color-bg-primary); color:var(--color-text-secondary); }
+  .pill.done { color:var(--color-bg-primary); background:var(--color-success); font-weight:600; }
+  main { max-width:1500px; margin:0 auto; padding:10px 14px; }
+  .ask { font-size:18px; font-weight:600; margin:4px 0 2px; }
+  .rule { color:var(--color-text-secondary); margin:0 0 10px; max-width:1000px; }
+  img { display:block; max-width:100%; border-radius:6px; background:#000; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:flex-start; }
+  .cap { color:var(--color-text-secondary); font-size:12px; margin:2px 0 4px; }
+  #now { position:relative; display:inline-block; cursor:pointer; }
+  #now .hit { position:absolute; border:2px solid transparent; border-radius:3px; }
+  #now .hit:hover { border-color:var(--color-success); }
+  #now .hit.picked { border-color:var(--color-warning); background:rgba(255,200,0,.15); }
+  .side img { width:440px; }
+  .bar { display:flex; flex-wrap:wrap; gap:8px; padding:10px 0; }
+  button { background:var(--color-bg-hover); color:var(--color-text-primary); border:1px solid var(--color-border); border-radius:8px; padding:9px 14px; font-size:14px; cursor:pointer; }
+  button.on { background:var(--color-warning); color:var(--color-bg-primary); font-weight:700; }
+  button.ghost { background:var(--color-bg-card); }
+  kbd { background:var(--color-bg-primary); border:1px solid var(--color-border); border-radius:4px; padding:0 5px; font-size:11px; color:var(--color-text-secondary); }
+  #index { max-width:900px; margin:18px auto; padding:0 14px; }
+  #index a { color:var(--color-success); }
+</style>
+</head>
+<body>
+<header>
+  <b id="title">Player labeler</b>
+  <span class="pill" id="pos"></span>
+  <div class="prog"><i id="bar"></i></div>
+  <span class="pill" id="count"></span>
+  <button class="ghost" id="nextOpen" title="Next unanswered (N)">Next unanswered <kbd>N</kbd></button>
+</header>
+<div id="index" hidden></div>
+<main id="main" hidden>
+  <div class="ask" id="ask"></div>
+  <p class="rule" id="rule"></p>
+  <div class="bar" id="answers"></div>
+  <div id="body"></div>
+  <div class="bar">
+    <button class="ghost" id="prev">&larr; Back <kbd>&larr;</kbd></button>
+    <button class="ghost" id="skip">Skip &rarr; <kbd>&rarr;</kbd></button>
+    <button class="ghost" id="clear">Clear answer <kbd>Backspace</kbd></button>
+  </div>
+</main>
+<script>
+const params = new URLSearchParams(location.search);
+const setId = params.get("set");
+let data, items, labels, at = 0;
+
+const RULES = {
+  pair: ["Same player?",
+    "A is a player just before their track ends. B is where a track starts afterwards. "
+    + "Are A and B the same person? Use shirt colour, number, hair, socks, boots and where they are. "
+    + "Answer Can't tell rather than guess."],
+  ball: ["Who has the ball in the middle frame?",
+    "The ring marks where the ball detections put the ball. Pick the numbered player who is touching it "
+    + "or has it under control at their feet. Loose: travelling between players or nobody controls it. "
+    + "Can't see: the ball is hidden, or the ring is not on the ball. Out of play: the ball is dead."],
+};
+const PAIR_KEYS = [["same", "Same", "S"], ["different", "Different", "D"], ["unsure", "Can't tell", "U"]];
+const BALL_KEYS = [["loose", "Loose", "L"], ["cant_see", "Can't see", "X"], ["out_of_play", "Out of play", "O"]];
+
+async function start() {
+  if (!setId) return showIndex();
+  data = await (await fetch(`/api/player-label/${setId}`)).json();
+  items = data.items;
+  labels = data.labels || {};
+  document.getElementById("title").textContent = data.title;
+  document.getElementById("main").hidden = false;
+  const open = items.findIndex(i => !labels[i.id]);
+  at = open < 0 ? 0 : open;
+  show();
+}
+
+async function showIndex() {
+  const sets = await (await fetch("/api/player-label")).json();
+  const box = document.getElementById("index");
+  box.hidden = false;
+  box.innerHTML = "<h2>Player labelling sets</h2>" + (sets.length ? sets.map(s =>
+    `<p><a href="?set=${encodeURIComponent(s.set)}">${s.title}</a> — ${s.labeled} of ${s.items} answered</p>`
+  ).join("") : "<p>No sets yet.</p>");
+}
+
+function img(name) { return `/api/player-label/${setId}/image/${name}`; }
+
+function show() {
+  const item = items[at];
+  const done = Object.keys(labels).length;
+  document.getElementById("pos").textContent = `${at + 1} / ${items.length}`;
+  document.getElementById("count").textContent = `${done} answered`;
+  document.getElementById("count").className = "pill" + (done === items.length ? " done" : "");
+  document.getElementById("bar").style.width = `${100 * done / items.length}%`;
+  const [ask, rule] = RULES[item.kind];
+  document.getElementById("ask").textContent = ask;
+  document.getElementById("rule").textContent = rule;
+  const body = document.getElementById("body");
+  const answer = labels[item.id];
+  if (item.kind === "pair") {
+    body.innerHTML = `<div class="cap">Close-ups: A's last moments, then B's first moments (${item.gap_s} s apart)</div>
+      <img src="${img(item.images[0])}">
+      <div class="cap">Where each is on the field</div>
+      <img src="${img(item.images[1])}">`;
+  } else {
+    body.innerHTML = `<div class="row">
+        <div><div class="cap">Middle frame, ${item.seconds} s — click a player or press their number</div>
+          <div id="now"><img src="${img(item.images[1])}" id="nowImg"></div></div>
+        <div class="side"><div class="cap">${item.step_s} s before</div><img src="${img(item.images[0])}">
+          <div class="cap">${item.step_s} s after</div><img src="${img(item.images[2])}"></div>
+      </div>`;
+    const pic = document.getElementById("nowImg");
+    pic.onload = () => placeHits(item, pic);
+  }
+  const bar = document.getElementById("answers");
+  const keys = item.kind === "pair" ? PAIR_KEYS : BALL_KEYS;
+  bar.innerHTML = "";
+  if (item.kind === "ball") {
+    for (const letter of Object.keys(item.letters)) {
+      bar.appendChild(button(`Player ${letter}`, letter,
+        answer && answer.answer === "player" && answer.letter === letter,
+        () => save({answer: "player", letter})));
+    }
+  }
+  for (const [value, text, key] of keys) {
+    bar.appendChild(button(text, key, answer && answer.answer === value, () => save({answer: value})));
+  }
+}
+
+function placeHits(item, pic) {
+  const holder = document.getElementById("now");
+  const scale = pic.clientWidth / pic.naturalWidth;
+  const answer = labels[item.id];
+  for (const [letter, r] of Object.entries(item.rects || {})) {
+    const hit = document.createElement("div");
+    hit.className = "hit" + (answer && answer.letter === letter ? " picked" : "");
+    Object.assign(hit.style, {left: `${r[0] * scale}px`, top: `${r[1] * scale}px`,
+      width: `${(r[2] - r[0]) * scale}px`, height: `${(r[3] - r[1]) * scale}px`});
+    hit.title = `Player ${letter}`;
+    hit.onclick = () => save({answer: "player", letter});
+    holder.appendChild(hit);
+  }
+}
+
+function button(text, key, on, act) {
+  const b = document.createElement("button");
+  b.innerHTML = `${text} <kbd>${key}</kbd>`;
+  if (on) b.className = "on";
+  b.onclick = act;
+  return b;
+}
+
+async function save(answer) {
+  const item = items[at];
+  const res = await fetch(`/api/player-label/${setId}/result`, {method: "POST",
+    headers: {"Content-Type": "application/json"}, body: JSON.stringify({item: item.id, ...answer})});
+  if (!res.ok) { alert(await res.text()); return; }
+  if (answer.answer) labels[item.id] = {item: item.id, ...answer}; else delete labels[item.id];
+  if (answer.answer) { if (at < items.length - 1) at++; }
+  show();
+}
+
+function nextOpen() {
+  for (let k = 1; k <= items.length; k++) {
+    const i = (at + k) % items.length;
+    if (!labels[items[i].id]) { at = i; return show(); }
+  }
+}
+
+document.getElementById("prev").onclick = () => { if (at > 0) { at--; show(); } };
+document.getElementById("skip").onclick = () => { if (at < items.length - 1) { at++; show(); } };
+document.getElementById("clear").onclick = () => save({answer: ""});
+document.getElementById("nextOpen").onclick = nextOpen;
+document.addEventListener("keydown", e => {
+  if (!items || e.ctrlKey || e.metaKey || e.altKey) return;
+  const item = items[at], k = e.key.toUpperCase();
+  if (e.key === "ArrowLeft") return document.getElementById("prev").click();
+  if (e.key === "ArrowRight") return document.getElementById("skip").click();
+  if (e.key === "Backspace") return save({answer: ""});
+  if (k === "N") return nextOpen();
+  const keys = item.kind === "pair" ? PAIR_KEYS : BALL_KEYS;
+  const hit = keys.find(([, , key]) => key === k);
+  if (hit) return save({answer: hit[0]});
+  if (item.kind === "ball" && item.letters[e.key]) return save({answer: "player", letter: e.key});
+});
+start();
+</script>
+</body>
+</html>

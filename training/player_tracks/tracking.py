@@ -445,22 +445,26 @@ def players_only(pieces, cfg):
     ]
 
 
+def join_candidates(samples, polygon, cfg):
+    """The pieces whole-clip joining starts from."""
+    pieces = split_numbers(short_tracks(samples, polygon, cfg))
+    if cfg.crossing_overlap:
+        pieces = split_crossings(pieces, cfg.crossing_overlap)
+    # Off-field people and blips would only stand as false rivals.
+    return [
+        p
+        for p in pieces
+        if p.times[-1] - p.times[0] >= cfg.blip_seconds and np.mean(p.inside) >= 0.3
+    ]
+
+
 def track_clip(samples, polygon, cfg=None, join=True, looks=None):
     """``looks(piece, at_end)`` optionally tells teammates apart when joining."""
     cfg = cfg or Settings()
-    pieces = short_tracks(samples, polygon, cfg)
-    joins = []
-    if join:
-        pieces = split_numbers(pieces)
-        if cfg.crossing_overlap:
-            pieces = split_crossings(pieces, cfg.crossing_overlap)
-        # Off-field people and blips would only stand as false rivals.
-        pieces = [
-            p
-            for p in pieces
-            if p.times[-1] - p.times[0] >= cfg.blip_seconds and np.mean(p.inside) >= 0.3
-        ]
-        if looks is not None and hasattr(looks, "prepare"):
-            looks.prepare(pieces)
-        pieces, joins = join_pieces(pieces, cfg, looks)
+    if not join:
+        return players_only(short_tracks(samples, polygon, cfg), cfg), []
+    pieces = join_candidates(samples, polygon, cfg)
+    if looks is not None and hasattr(looks, "prepare"):
+        looks.prepare(pieces)
+    pieces, joins = join_pieces(pieces, cfg, looks)
     return players_only(pieces, cfg), joins

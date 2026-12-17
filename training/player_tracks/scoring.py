@@ -1,6 +1,6 @@
 """Score tracks against reviewed identities at sampled frames."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
@@ -212,3 +212,122 @@ def score_labelled(
         ),
         "wrong_joins": switches,
     }
+
+
+def track_of_boxes(tracks):
+    """``{(frame, x1, y1): track id}`` for a player_tracks/1 run."""
+    return {
+        (int(f), round(float(b[0]), 1), round(float(b[1]), 1)): t["id"]
+        for t in tracks
+        for f, b in zip(t["frames"], t["boxes"], strict=True)
+    }
+
+
+def score_human(tracks, manifest, labels):
+    """Score one run against a person's answers to a player-label set.
+
+    Pairs: a "same" pair split across tracks is a break, a "different" pair in one
+    track is a wrong join. Pairs whose boxes the run does not keep are not scored.
+    Ball: each "player" answer is credited to the run's track holding that box.
+    """
+    owner = track_of_boxes(tracks)
+    items = {i["id"]: i for i in manifest["items"]}
+    pairs = Counter()
+    wrong, broken = [], []
+    on_ball, ball = Counter(), Counter()
+    for row in labels.values() if isinstance(labels, dict) else labels:
+        item = items.get(row["item"])
+        if item is None:
+            continue
+        if item["kind"] == "pair":
+            if row["answer"] == "unsure":
+                pairs["unsure"] += 1
+                continue
+            one, other = owner.get(tuple(item["a"])), owner.get(tuple(item["b"]))
+            if one is None or other is None:
+                pairs["not kept"] += 1
+                continue
+            together = one == other
+            if row["answer"] == "same":
+                pairs["same, joined" if together else "same, broken"] += 1
+                if not together:
+                    broken.append(item["id"])
+            else:
+                pairs["different, joined" if together else "different, apart"] += 1
+                if together:
+                    wrong.append(item["id"])
+        else:
+            ball[row["answer"]] += 1
+            if row["answer"] == "player":
+                track = owner.get(tuple(row["box"]))
+                on_ball[track if track is not None else "untracked"] += 1
+    return {
+        "pairs": dict(pairs),
+        "wrong_joins": wrong,
+        "breaks": broken,
+        "ball_answers": dict(ball),
+        "on_ball": dict(on_ball),
+    }
+
+
+def top_agreement(on_ball, ranked, teams, top=3):
+    """Per team: how many of the person's top ``top`` on-ball tracks the ranking also
+    puts in its top ``top``. ``ranked`` rows carry track, team and involvements."""
+    out = {}
+    for team in teams:
+        ours = [
+            int(r["track"])
+            for r in sorted(
+                (r for r in ranked if r["team"] == team),
+                key=lambda r: -int(r["involvements"]),
+            )
+        ][:top]
+        team_tracks = {int(r["track"]) for r in ranked if r["team"] == team}
+        theirs = [
+            t
+            for t, _ in sorted(on_ball.items(), key=lambda kv: -kv[1])
+            if t in team_tracks
+        ][:top]
+        out[team] = {
+            "person": theirs,
+            "ranking": ours,
+            "agree": len(set(ours) & set(theirs)),
+        }
+    return out
+
+
+def main():
+    import argparse
+    import csv
+    import json
+    from pathlib import Path
+
+    parser = argparse.ArgumentParser(description="Score a run against human answers")
+    parser.add_argument("--run", type=Path, required=True, help="player_tracks/1 JSON")
+    parser.add_argument(
+        "--set", type=Path, required=True, help="player-label set folder"
+    )
+    parser.add_argument("--involvement", type=Path, help="involvement.csv of the run")
+    args = parser.parse_args()
+    tracks = json.loads(args.run.read_text(encoding="utf-8"))["tracks"]
+    manifest = json.loads((args.set / "manifest.json").read_text(encoding="utf-8"))
+    labels_path = args.set / "labels.json"
+    labels = (
+        json.loads(labels_path.read_text(encoding="utf-8"))
+        if labels_path.exists()
+        else []
+    )
+    result = score_human(tracks, manifest, labels)
+    if args.involvement:
+        ranked = list(csv.DictReader(args.involvement.open(encoding="utf-8")))
+        teams = sorted({r["team"] for r in ranked})
+        result["top3"] = top_agreement(
+            {k: v for k, v in result["on_ball"].items() if k != "untracked"},
+            ranked,
+            teams,
+        )
+    print(json.dumps(result, indent=1))
+
+
+if __name__ == "__main__":
+    main()
