@@ -23,10 +23,12 @@ from video_grouper.inference.stitch_match import (
 from video_grouper.inference.stitch_scout import background_control, isolated
 
 SCAN_FRAMES = 160
+PEOPLE_PER_FRAME = 8
 COLUMN_STEP = 16
 MIN_PEOPLE = 5
-# Bonferroni over the columns and displacements tried, at about one in a hundred.
-MAX_CHANCE = 0.01
+# After correcting for the columns and displacements tried. It is strict because
+# team-mates share a kit, so their repeats are not fully independent.
+MAX_CHANCE = 1e-4
 
 
 def scan_samples(rows, start, end, size, stride):
@@ -37,7 +39,13 @@ def scan_samples(rows, start, end, size, stride):
     picks = np.linspace(0, len(frames) - 1, min(SCAN_FRAMES, len(frames)), dtype=int)
     samples = []
     for g in (frames[i] for i in sorted(set(picks.tolist()))):
-        for ordinal, box in enumerate(rows[g]):
+        taken = 0
+        # A different part of a crowded frame each time, and a cap on memory.
+        order = np.random.default_rng(g).permutation(len(rows[g]))
+        for ordinal in order.tolist():
+            if taken == PEOPLE_PER_FRAME:
+                break
+            box = rows[g][ordinal]
             width, height = box[2:] - box[:2]
             x = float((box[0] + box[2]) / 2)
             if not (21 <= width <= 280 and 42 <= height <= 540) or not isolated(
@@ -47,6 +55,7 @@ def scan_samples(rows, start, end, size, stride):
             quiet = background_control(g, x, box, rows, start, end, stride)
             if quiet is None:
                 continue
+            taken += 1
             x0, x1 = max(0, int(box[0]) - 40), min(size[0], int(box[2]) + 41)
             y0, y1 = max(0, int(box[1]) - 24), min(size[1], int(box[3]) + 24)
             for kind, frame in (("person", g), ("background", quiet[0])):

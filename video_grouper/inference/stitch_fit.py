@@ -255,6 +255,7 @@ def _measure(samples, frames, seam_x, background):
     return [
         {
             "window": sample_to_window[row["sample_id"]],
+            "x": (row["left_xy"][0] + row["right_xy"][0]) / 2,
             "y": row["left_xy"][1],
             "dx": row["right_xy"][0] - row["left_xy"][0],
             "dy": row["right_xy"][1] - row["left_xy"][1],
@@ -364,6 +365,9 @@ def assess_recording(samples, frames, *, start, end, seam_x, size):
     fit_rows = _measure(train, frames, seam_x, background) if train else []
     check_rows = _measure(check, frames, seam_x, background) if check else []
     fit = fit_matches(fit_rows, check_rows, seam_x=seam_x, size=size)
+    if fit_rows:
+        # The two copies of a detail straddle the real join.
+        report["echo_column"] = float(np.median([row["x"] for row in fit_rows]))
     report.update(fit_matches=len(fit_rows), check_matches=len(check_rows), fit=fit)
     if fit["status"] != "supported":
         return None, _FIT_REASONS[fit["status"]], report

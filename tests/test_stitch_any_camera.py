@@ -10,7 +10,12 @@ import cv2
 import numpy as np
 import pytest
 
-from video_grouper.inference import stitch_aligned, stitch_scan, stitch_scout
+from video_grouper.inference import (
+    stitch_aligned,
+    stitch_join,
+    stitch_scan,
+    stitch_scout,
+)
 from video_grouper.inference.stitch_geometry import StitchGeometry
 from video_grouper.pipeline.steps import stitch_preflight
 from video_grouper.pipeline.steps.render_stitch import StitchMap, _Rejoin
@@ -29,7 +34,7 @@ def mock_ffmpeg():  # noqa: PT004
 def test_every_size_is_measured_at_one_width_and_mapped_back():
     reolink, dahua = StitchGeometry(7680, 2160), StitchGeometry(4096, 1800)
     assert (reolink.size, reolink.expected_seam) == ((7680, 2160), 3838.5)
-    assert (dahua.size, dahua.expected_seam) == ((7680, 3375), 3840)
+    assert (dahua.size, dahua.expected_seam) == ((7680, 3375), 3839.5)
 
     row_map = {
         "seam_x": 3838.5,
@@ -41,10 +46,11 @@ def test_every_size_is_measured_at_one_width_and_mapped_back():
     }
     assert reolink.source_map(row_map) is row_map
     native = dahua.source_map(row_map)
-    k = 7680 / 4096
-    assert native["seam_x"] == pytest.approx(3838.5 / k)
+    assert dahua.to_working(native["seam_x"]) == pytest.approx(3838.5)
     assert native["rows"] == [320, 800]
-    assert native["right_minus_left_px"] == [[320, 8, -3.2], [799, 4.0039, -1.6016]]
+    top, bottom = native["right_minus_left_px"]
+    assert top == pytest.approx([320, 8, -3.2], abs=0.01)
+    assert bottom == pytest.approx([799, 4, -1.6], abs=0.01)
     _Rejoin(StitchMap.model_validate(native), 4096, 1800)
 
 
@@ -101,11 +107,13 @@ def test_the_person_clock_uses_the_stride_the_detector_recorded(
 
 
 class _FakeRecording:
-    geometry = StitchGeometry(4096, 1800)
+    def __init__(self, fits, *, size=(7680, 2160), join=None, scan=None, verdict=None):
+        self.geometry = StitchGeometry(*size)
+        self.fits, self.sharp, self.elsewhere = fits, join, scan
+        self.verdict = verdict
 
-    def __init__(self, fits, elsewhere=None, aligned=False):
-        self.fits, self.elsewhere, self.aligned = fits, elsewhere, aligned
-        self.asked_alignment = False
+    def join(self):
+        return self.sharp, {}
 
     def crossings(self, column):
         return [column]
@@ -118,76 +126,137 @@ class _FakeRecording:
         return self.elsewhere, {"people": 100}
 
     def alignment(self, column, crossings):
-        self.asked_alignment = True
-        return self.aligned, {"jump_windows": [20, 20]}
+        assert crossings == [column]
+        return self.verdict, {"people": [20, 20]}
 
 
 _ENOUGH, _FEW = list(range(6)), [1, 2]
 _NOTHING = (_ENOUGH, None, "insufficient_independent_crossing_evidence", {})
+_REFUSED = (_ENOUGH, None, "crossings_disagree_on_one_map", {})
+_DAHUA = (4096, 1800)
+
+
+def _mapped(name, echo_column=None):
+    return _ENOUGH, {"map": name}, None, {"echo_column": echo_column}
 
 
 @pytest.mark.parametrize(
-    ("recording", "found", "status", "reason"),
+    ("recording", "row_map", "status", "reason"),
     [
-        (_FakeRecording({3840: (_ENOUGH, {"map": 1}, None, {})}), True, None, None),
+        (_FakeRecording({3838.5: _mapped("known")}), "known", "abstained", None),
         (
-            _FakeRecording(
-                {3840: _NOTHING, 2500: (_ENOUGH, {"map": 2}, None, {})}, 2500
-            ),
-            True,
-            None,
+            _FakeRecording({3838.5: _NOTHING, 2500: _mapped("scan")}, scan=2500),
+            "scan",
+            "abstained",
             None,
         ),
         (
-            _FakeRecording({3840: _NOTHING}, aligned=True),
-            False,
+            _FakeRecording({3838.5: _NOTHING}, verdict="aligned"),
+            None,
             "not_applicable",
             "no_stitch_misalignment_found",
         ),
+        (
+            _FakeRecording({3838.5: _NOTHING}, verdict="too_small_to_see"),
+            None,
+            "not_applicable",
+            "stitch_misalignment_too_small_to_see",
+        ),
         # Unclear evidence is never reported as aligned.
         (
-            _FakeRecording({3840: _NOTHING}),
-            False,
+            _FakeRecording({3838.5: _NOTHING}),
+            None,
             "abstained",
             "insufficient_independent_crossing_evidence",
         ),
         (
             _FakeRecording(
-                {3840: (_FEW, None, "too_few_usable_crossings", None)}, aligned=True
+                {3838.5: (_FEW, None, "too_few_usable_crossings", None)},
+                verdict="aligned",
             ),
-            False,
+            None,
             "abstained",
             "too_few_usable_crossings",
         ),
         (
             _FakeRecording(
-                {
-                    3840: _NOTHING,
-                    2500: (_ENOUGH, None, "crossings_disagree_on_one_map", {}),
-                },
-                2500,
-                aligned=True,
+                {3838.5: _NOTHING, 2500: _REFUSED}, scan=2500, verdict="aligned"
             ),
-            False,
+            None,
             "abstained",
             "crossings_disagree_on_one_map",
+        ),
+        # A blended join found near a guess is fitted again where it really is.
+        (
+            _FakeRecording(
+                {3839.5: _mapped("guess", 3825.0), 3825.0: _mapped("real")},
+                size=_DAHUA,
+            ),
+            "real",
+            "abstained",
+            None,
+        ),
+        # Nothing is called aligned at a join that was not located.
+        (
+            _FakeRecording({3839.5: _NOTHING}, size=_DAHUA, verdict="aligned"),
+            None,
+            "abstained",
+            "stitch_join_not_found",
+        ),
+        # A sharp join is measured where it is and never fitted.
+        (
+            _FakeRecording({}, size=_DAHUA, join=2038.5),
+            None,
+            "abstained",
+            "sharp_join_not_shown_to_be_aligned",
+        ),
+        (
+            _FakeRecording({}, size=_DAHUA, join=2038.5, verdict="too_small_to_see"),
+            None,
+            "not_applicable",
+            "stitch_misalignment_too_small_to_see",
         ),
     ],
 )
 def test_only_positive_evidence_reports_nothing_to_correct(
-    recording, found, status, reason
+    recording, row_map, status, reason
 ):
     report = {"status": "abstained"}
-    row_map = stitch_preflight._find_map(recording, report)
-    assert (row_map is not None) == found
-    if not found:
-        assert (report["status"], report["reason"]) == (status, reason)
+    found = stitch_preflight._find_map(recording, report)
+    assert (found and found["map"]) == row_map
+    assert (report["status"], report["reason"]) == (status, reason)
+    if recording.sharp:
+        assert report["seam_x"] == pytest.approx(2039 * 1.875 - 0.5)
 
 
-def _walkers(count, kind, *, shift=(0, 0), blend=1, column=200):
+@pytest.mark.parametrize("kind", ["cut", "blend", "single_lens"])
+def test_a_sharp_join_is_told_from_posts_and_codec_blocks(kind):
+    columns = np.arange(800)
+    share = {
+        "cut": (columns > 383).astype(float),
+        "blend": np.clip((columns - 343) / 80, 0, 1),
+        "single_lens": np.zeros(800),
+    }[kind]
+    contrasts = []
+    for frame in range(12):
+        noise = np.random.default_rng(frame).integers(60, 190, (2, 400, 800))
+        left, right = (
+            cv2.GaussianBlur(half.astype(np.float32), (0, 0), 1.5) for half in noise
+        )
+        image = left * (1 - share) + right * share
+        image += 2.0 * (columns // 8 % 2)  # block edges
+        image[60:200, 600:606] = 235  # a post
+        contrasts.append(stitch_join.column_contrast(image.clip(0, 255)))
+    column, evidence = stitch_join.find_join(contrasts)
+    assert column == (383.5 if kind == "cut" else None), evidence
+
+
+def _walkers(count, kind, *, shift=(0, 0), blend=1, column=200, shift_at=None):
     """People in different clothes walking across a join with a known offset."""
     samples, frames = [], {}
     for person in range(count):
+        if shift_at is not None:
+            shift = shift_at(person)
         rng = np.random.default_rng(1000 * (kind == "elsewhere") + person)
         cloth = cv2.resize(
             rng.integers(0, 255, (34, 16, 3), dtype=np.uint8),
@@ -213,6 +282,7 @@ def _walkers(count, kind, *, shift=(0, 0), blend=1, column=200):
                     "kind": kind,
                     "frame": ordinal,
                     "column": column,
+                    "bounds": [0, person * 40, 401, person * 40 + 240],
                     "box": [x, 35, x + 80, 205],
                 }
             )
@@ -221,26 +291,43 @@ def _walkers(count, kind, *, shift=(0, 0), blend=1, column=200):
 
 
 @pytest.mark.parametrize(
-    ("people", "shift", "blend", "aligned"),
+    ("people", "shift", "blend", "verdict"),
     [
-        (14, (0, 0), 1, True),
-        (14, (3, -2), 1, False),
-        (14, (3, -2), 40, False),
-        (14, (7, -5), 1, False),
-        (14, (7, -5), 40, False),
+        (27, (0, 0), 1, "aligned"),
+        (27, (3, -2), 1, None),
+        (27, (3, -2), 40, None),
+        (27, (7, -5), 1, None),
+        (27, (7, -5), 40, None),
         # Too few people passing is unclear, however well they line up.
-        (8, (0, 0), 1, False),
+        (8, (0, 0), 1, None),
+        (20, (0, 0), 1, None),
+        (27, (0, 0.9), 1, "too_small_to_see"),
+        # Under the limit as read, but the reading may be low.
+        (27, (0, 1.6), 1, None),
     ],
 )
 def test_alignment_needs_enough_people_and_neither_a_jump_nor_lost_detail(
-    people, shift, blend, aligned
+    people, shift, blend, verdict
 ):
     seam, seam_frames = _walkers(people, "passing", shift=shift, blend=blend)
     away, away_frames = _walkers(14, "elsewhere")
     result, report = stitch_aligned.assess_alignment(
         seam + away, seam_frames | away_frames
     )
-    assert result == aligned, report
+    assert result == verdict, report
+
+
+def test_an_offset_visible_at_some_rows_is_never_too_small_to_see():
+    """Most rows are under the limit, and so is the typical person."""
+    seam, seam_frames = _walkers(
+        27, "passing", shift_at=lambda person: (0, 0.9 if person < 18 else 1.4)
+    )
+    away, away_frames = _walkers(14, "elsewhere")
+    result, report = stitch_aligned.assess_alignment(
+        seam + away, seam_frames | away_frames
+    )
+    assert result is None, report
+    assert [row["unseen"] for row in report["by_rows"]] == [True, True, False]
 
 
 @pytest.mark.parametrize("seam", [2300, None])

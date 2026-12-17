@@ -11,8 +11,13 @@ The report's ``status`` is one of:
   render stays uncorrected and ``reason`` is a stable code for why.
 - ``not_applicable``: automatic calibration had nothing to do here. That needs
   evidence: ``no_stitch_misalignment_found`` is only reported when enough people
-  pass the seam and it measures the same as places without one. Too few people,
-  or unclear evidence, is ``abstained``.
+  pass a join whose column is known and it measures the same as places without
+  one. ``stitch_misalignment_too_small_to_see`` is an offset that clearly stays
+  under what a viewer can see at every measured row. Too few people, a join that
+  was not located, or unclear evidence, is ``abstained``.
+
+A join that cuts sharply from one half to the other doubles nothing, so there is
+no echo to fit a map to. It is measured but not corrected.
 
 Nothing here depends on the camera's brand or frame size.
 """
@@ -314,6 +319,24 @@ class _Recording:
         )
         return centers, row_map, reason, evidence
 
+    def join(self):
+        """Locate a sharp join in source pixels from frames over the recording."""
+        from video_grouper.inference.stitch_join import (
+            JOIN_FRAMES,
+            column_contrast,
+            find_join,
+        )
+
+        frames = tuple(self.clocks)
+        picks = np.linspace(0, len(frames) - 1, JOIN_FRAMES + 2, dtype=int)[1:-1]
+        contrasts = []
+        for pick in sorted(set(picks.tolist())):
+            self.movie.seek(self.clocks[frames[pick]], stream=self.video, backward=True)
+            frame = next(self.movie.decode(self.video))
+            refuse_rotated(frame, str(self.source))
+            contrasts.append(column_contrast(frame.to_ndarray(format="gray")))
+        return find_join(contrasts)
+
     def scan(self):
         """Name a column away from the expected seam that looks misaligned."""
         from video_grouper.inference.stitch_scan import propose_column, scan_samples
@@ -342,35 +365,62 @@ class _Recording:
         return aligned.assess_alignment(samples, self.extract(samples))
 
 
+def _fit_at(recording, column, report):
+    centers, row_map, reason, evidence = recording.fit(
+        column, recording.crossings(column)
+    )
+    report.update(
+        seam_x=column, crossing_centers=centers, evidence=evidence, reason=reason
+    )
+    return row_map
+
+
+_ALIGNMENT_REASONS = {
+    "aligned": "no_stitch_misalignment_found",
+    "too_small_to_see": "stitch_misalignment_too_small_to_see",
+}
+
+
+def _check_alignment(recording, column, crossings, report):
+    verdict, report["alignment"] = recording.alignment(column, crossings)
+    if verdict is not None:
+        report.update(status="not_applicable", reason=_ALIGNMENT_REASONS[verdict])
+
+
 def _find_map(recording, report):
     """Fill in the report and return an accepted map at the working scale."""
-    column = recording.geometry.expected_seam
+    geometry = recording.geometry
+    if not geometry.seam_is_known:
+        join, report["join"] = recording.join()
+        if join is not None:
+            column = geometry.to_working(join)
+            report.update(seam_x=column, reason="sharp_join_not_shown_to_be_aligned")
+            _check_alignment(recording, column, recording.crossings(column), report)
+            return None
+    column = geometry.expected_seam
     crossings = recording.crossings(column)
     centers, row_map, reason, evidence = recording.fit(column, crossings)
     report.update(seam_x=column, crossing_centers=centers, reason=reason)
     if evidence is not None:
         report["evidence"] = evidence
-    if row_map is not None:
+    if row_map is not None and geometry.seam_is_known:
         return row_map
+    if row_map is not None:
+        # The matcher reaches some way past the column it is given, but the
+        # correction joins the halves exactly there. Fit again at the real join.
+        return _fit_at(recording, evidence["echo_column"], report)
     # Nothing to correct at the expected column. Another camera may join its
     # halves elsewhere, so look there before drawing any conclusion.
     elsewhere, report["scan"] = recording.scan()
     if elsewhere is not None:
-        found = recording.fit(elsewhere, recording.crossings(elsewhere))
-        centers, row_map, reason, evidence = found
-        report.update(
-            seam_x=elsewhere,
-            crossing_centers=centers,
-            evidence=evidence,
-            reason=reason,
-        )
         # A column that stands out but fails its checks is unclear evidence.
-        return row_map
+        return _fit_at(recording, elsewhere, report)
     if len(centers) < MIN_WINDOWS:
         return None
-    is_aligned, report["alignment"] = recording.alignment(column, crossings)
-    if is_aligned:
-        report.update(status="not_applicable", reason="no_stitch_misalignment_found")
+    if geometry.seam_is_known:
+        _check_alignment(recording, column, crossings, report)
+    else:
+        report["reason"] = "stitch_join_not_found"
     return None
 
 

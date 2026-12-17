@@ -12,8 +12,8 @@ import numpy as np
 
 WORKING_WIDTH = 7680
 
-# Where the two halves meet, for the frame sizes where it is not the exact
-# centre. Any other recording starts from its centre column.
+# Where the two halves meet, for the frame sizes where it has been measured. Any
+# other recording starts from its centre column, which is only a guess.
 _KNOWN_SEAMS = {(7680, 2160): 3838.5}
 
 
@@ -34,8 +34,16 @@ class StitchGeometry:
     @property
     def expected_seam(self) -> float:
         """The first column to test, in working pixels."""
-        native = _KNOWN_SEAMS.get((self.width, self.height), self.width / 2)
-        return native * self.scale
+        known = _KNOWN_SEAMS.get((self.width, self.height))
+        return (WORKING_WIDTH - 1) / 2 if known is None else known * self.scale
+
+    @property
+    def seam_is_known(self) -> bool:
+        return (self.width, self.height) in _KNOWN_SEAMS
+
+    def to_working(self, column: float) -> float:
+        """Express a source column at the working scale. Both count pixel centres."""
+        return (column + 0.5) * self.scale - 0.5
 
     def crop(self, image, bounds) -> np.ndarray:
         """Cut working-pixel ``bounds`` out of a decoded source frame."""
@@ -66,11 +74,16 @@ class StitchGeometry:
         if self.scale == 1:
             return row_map
         k = self.scale
-        top = int(np.ceil(row_map["rows"][0] / k))
-        bottom = int(np.floor((row_map["rows"][1] - 1) / k)) + 1
+
+        def to_source(position):
+            # Pixel centres, as in ``crop``.
+            return (position + 0.5) / k - 0.5
+
+        top = int(np.ceil(to_source(row_map["rows"][0])))
+        bottom = int(np.floor(to_source(row_map["rows"][1] - 1))) + 1
         y, dx, dy = np.asarray(row_map["right_minus_left_px"], dtype=float).T
         return {
-            "seam_x": row_map["seam_x"] / k,
+            "seam_x": to_source(row_map["seam_x"]),
             "half_width": row_map["half_width"] / k,
             "join_width": row_map["join_width"] / k,
             "rows": [top, bottom],
@@ -78,8 +91,8 @@ class StitchGeometry:
             "right_minus_left_px": [
                 [
                     row,
-                    round(float(np.interp(row * k, y, dx)) / k, 4),
-                    round(float(np.interp(row * k, y, dy)) / k, 4),
+                    round(float(np.interp((row + 0.5) * k - 0.5, y, dx)) / k, 4),
+                    round(float(np.interp((row + 0.5) * k - 0.5, y, dy)) / k, 4),
                 ]
                 for row in (top, bottom - 1)
             ],

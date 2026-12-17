@@ -12,7 +12,17 @@ each compared with the same measurement where the picture has no seam:
   it, where the jump is spread too thinly to see.
 
 Either one alone misses misalignments that the other finds. Too few people
-passing, or a wide spread, is unclear evidence and never counts as aligned.
+passing, or a wide spread, is unclear evidence and never counts as aligned. Nor
+does a seam where a share of the people disagree with the rest, because the
+halves can line up at some rows and not at others.
+
+Both measurements only see a join close to the column they are made at, so the
+caller has to know where the join is.
+
+Either way the offset has to be too small to see in the rendered video, shown by
+enough people at the top, middle and bottom rows of the join, each group on its
+own. When there is clearly some offset under that limit, the join is not called
+aligned.
 """
 
 from collections import defaultdict
@@ -20,18 +30,37 @@ from collections import defaultdict
 import cv2
 import numpy as np
 
+from video_grouper.inference.camera_planner import PlannerConfig
+from video_grouper.inference.stitch_geometry import WORKING_WIDTH
 from video_grouper.inference.stitch_scout import sampled_boxes
+from video_grouper.inference.world_geometry import PANORAMA_SRC_HFOV_DEG
 
 OFFSETS = range(-24, 25, 2)
 HALF_VIEW = 200
-MAX_WINDOWS = 40
+MAX_WINDOWS = 80
 CONTROL_COLUMNS = (-900, -500, 500, 900)
 CONTROL_WINDOWS = 10
 MIN_MEASURED = 12
-# Working pixels: the most the seam may differ from the controls.
-MAX_JUMP = 1.25
 # The least detail a patch may keep at the seam, relative to the controls.
 MIN_DETAIL = 0.9
+# One person counts as disagreeing past these. Where there is no join, about one
+# in fifteen does.
+PERSON_JUMP = 2.0
+PERSON_DETAIL = 0.8
+MAX_DISAGREEING = 0.15
+# An offset is too small to see when it stays under two pixels of a 1920-wide
+# output at the planner's normal zoom. In working pixels that is about 1.9.
+_NORMAL_VIEW_DEG = PlannerConfig.zoom_base_deg * PlannerConfig.zoom_scale
+MAX_UNSEEN_JUMP = (
+    2 * (_NORMAL_VIEW_DEG / 1920) * (WORKING_WIDTH / PANORAMA_SRC_HFOV_DEG)
+)
+# The jump reads low: trackers hold on to the part of a patch that has not passed
+# yet. Known cuts added to real people read back at 0.6 to 0.9 of their size.
+JUMP_RECOVERED = 0.6
+# Readings closer to zero than this are not told from no offset.
+NO_JUMP = 0.25
+ROW_GROUPS = 3
+MIN_IN_ROW_GROUP = 8
 
 _TRACKER = {
     "winSize": (13, 13),
@@ -112,15 +141,20 @@ def _tracks(images, boxes):
 
 
 def _jump(tracks, column):
-    """How much further a detail moves than its neighbours by passing the column."""
+    """How much further a detail moves than its neighbours by passing the column.
+
+    Returns that displacement and the row it was measured at.
+    """
     x = tracks[:, :, 0] - column
     count = tracks.shape[1]
-    extra = []
+    extra, heights = [], []
     for i in range(count):
         for j in range(i + 1, min(count, i + 9)):
             # A detail within three pixels is not clearly on either side.
             usable = (np.abs(x[:, i]) > 3) & (np.abs(x[:, j]) > 3)
             turn = np.sign(x[:, j]) - np.sign(x[:, i])
+            if not np.any(usable & (turn != 0)):
+                continue
             moved = tracks[:, j] - tracks[:, i]
             middle = (tracks[:, i] + tracks[:, j]) / 2
             stay = np.flatnonzero(usable & (turn == 0))
@@ -141,11 +175,13 @@ def _jump(tracks, column):
                 )
                 body = (motion[0] * b + motion[1] * a) / (a + b)
                 extra.append((moved[f] - body) * np.sign(turn[f]))
-    return np.median(extra, axis=0) if len(extra) >= 4 else None
+                heights.append(middle[f, 1])
+    if len(extra) < 4:
+        return None
+    return np.median(extra, axis=0), float(np.median(heights))
 
 
-def _detail_kept(images, tracks, column):
-    """Log ratio of a patch's fine detail at the column to that further out."""
+def _detail_energy(images):
     energy = []
     for image in images:
         pixels = image.astype(np.float32)
@@ -153,7 +189,12 @@ def _detail_kept(images, tracks, column):
             pixels, (0, 0), 2.4
         )
         energy.append(cv2.boxFilter(detail * detail, -1, (11, 11)))
-    height, width = images[0].shape
+    return energy
+
+
+def _detail_kept(energy, tracks, column):
+    """Log ratio of a patch's fine detail at the column to that further out."""
+    height, width = energy[0].shape
     ratios = []
     for track in tracks:
         at, out = [], []
@@ -182,38 +223,68 @@ def _difference(seam, control):
     return np.percentile(draws, [2.5, 97.5], axis=0)
 
 
+def _unseen(jumps, heights, away_jumps):
+    """Whether the offset is clearly too small to see at every measured row."""
+    report = []
+    for group in np.array_split(np.argsort(heights, kind="stable"), ROW_GROUPS):
+        if len(group) < MIN_IN_ROW_GROUP:
+            return False, report
+        interval = _difference(jumps[group], away_jumps)
+        report.append(
+            {
+                "rows": np.round(heights[group][[0, -1]]).astype(int).tolist(),
+                "people": len(group),
+                "jump_px_ci95": np.round(interval.T, 3).tolist(),
+                "unseen": bool(
+                    np.abs(interval).max() < MAX_UNSEEN_JUMP * JUMP_RECOVERED
+                ),
+            }
+        )
+    return all(row["unseen"] for row in report), report
+
+
 def assess_alignment(samples, frames):
-    """Return whether the seam is shown to be aligned, with the measurements."""
+    """Return ``"aligned"``, ``"too_small_to_see"`` or ``None``, with the evidence."""
     windows = defaultdict(list)
     for sample in samples:
         windows[sample["kind"], sample["window_id"]].append(sample)
-    jumps, details = defaultdict(list), defaultdict(list)
+    jumps, details, heights = defaultdict(list), defaultdict(list), []
     for (kind, _), rows in windows.items():
         rows.sort(key=lambda row: row["frame"])
         images = [frames[row["id"]] for row in rows]
-        column = rows[0]["column"]
         tracks = _tracks(images, np.array([row["box"] for row in rows]))
-        if (jump := _jump(tracks, column)) is not None:
-            jumps[kind].append(jump)
-        if (kept := _detail_kept(images, tracks, column)) is not None:
+        column = rows[0]["column"]
+        if (found := _jump(tracks, column)) is not None:
+            jumps[kind].append(found[0])
+            if kind == "passing":
+                heights.append(found[1] + rows[0]["bounds"][1])
+        kept = _detail_kept(_detail_energy(images), tracks, column)
+        if kept is not None:
             details[kind].append(kept)
-    report: dict[str, object] = {
-        "jump_windows": [len(jumps["passing"]), len(jumps["elsewhere"])],
-        "detail_windows": [len(details["passing"]), len(details["elsewhere"])],
-    }
-    if any(
-        len(measured[kind]) < MIN_MEASURED
-        for measured in (jumps, details)
-        for kind in ("passing", "elsewhere")
-    ):
-        return False, report
-    jump = _difference(np.array(jumps["passing"]), np.array(jumps["elsewhere"]))
-    kept = np.exp(
-        _difference(np.array(details["passing"]), np.array(details["elsewhere"]))
+    people, elsewhere = (
+        [len(jumps[kind]), len(details[kind])] for kind in ("passing", "elsewhere")
     )
+    report: dict[str, object] = {"people": people, "people_elsewhere": elsewhere}
+    if min(people + elsewhere) < MIN_MEASURED:
+        return None, report
+    here, away = np.array(jumps["passing"]), np.array(jumps["elsewhere"])
+    sharp, sharp_away = np.array(details["passing"]), np.array(details["elsewhere"])
+    jump = _difference(here, away)
+    kept = np.exp(_difference(sharp, sharp_away))
+    disagree = [
+        np.mean(np.abs(here - np.median(away, axis=0)).max(axis=1) > PERSON_JUMP),
+        np.mean(np.exp(sharp - np.median(sharp_away)) < PERSON_DETAIL),
+    ]
     report |= {
         "jump_px_ci95": np.round(jump.T, 3).tolist(),
         "detail_kept_ci95": np.round(kept, 3).tolist(),
+        "people_disagreeing": np.round(disagree, 3).tolist(),
     }
-    aligned = np.abs(jump).max() <= MAX_JUMP and kept[0] >= MIN_DETAIL
-    return bool(aligned), report
+    if kept[0] < MIN_DETAIL or max(disagree) > MAX_DISAGREEING:
+        return None, report
+    report["limit_px"] = round(MAX_UNSEEN_JUMP * JUMP_RECOVERED, 3)
+    unseen, report["by_rows"] = _unseen(here, np.array(heights), away)
+    if not unseen:
+        return None, report
+    offset = np.any((jump[0] > NO_JUMP) | (jump[1] < -NO_JUMP))
+    return ("too_small_to_see" if offset else "aligned"), report

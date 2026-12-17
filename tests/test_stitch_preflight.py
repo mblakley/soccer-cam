@@ -121,6 +121,7 @@ def test_map_needs_independent_holdout_and_its_own_displacement_at_the_seam(
         return [
             {
                 "window": row["window_id"],
+                "x": 3840,
                 "y": 270 if row["id"].endswith("-0") else 350,
                 "dx": 21
                 if row["role"] == "check" and scenario == "holdout_failed"
