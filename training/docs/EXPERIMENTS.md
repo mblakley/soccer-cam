@@ -109,6 +109,25 @@ the wrong-join target (at most 2). Neither meets tracks per player (1.72 and 1.9
 **Decision (Mark, 2026-12-17).** Accept about 1.8 tracks per player for now and start ball
 stats on these tracks. The held-out run waits.
 
+### 2026-12-17: one sure read names a piece (r19)
+
+A shirt number is worn all game, so one sure read (confidence >= 0.85) now names a piece when the team is
+already known to wear that number. Two joins by the same number no longer count as rivals, and pieces with
+the same number may overlap by up to 0.25 s where a cut left them. Measured against the AI-reviewer labels:
+
+| clip | run | IDF1 | tracks per player | wrong joins |
+|---|---|---|---|---|
+| Flash | r18 | 0.864 | 1.72 | 0 |
+| Flash | r19 | 0.866 | 1.72 | 1 (navy 29 to navy 77 at 23036) |
+| Spencerport | r18 | 0.866 | 1.93 | 1 |
+| Spencerport | r19 | 0.908 | 1.79 | 1 |
+
+Of 20 leftover pieces before the change, 11 held at least one sure, correct read of the player's number,
+buried under partial reads ("1", "2", "7" from a sideways number). The change now names most of them, but
+the named pairs still do not join because they run at the same time: two tracks claim the same number for
+long stretches. One player cannot be in two places, so each such track has taken on a second player at a
+crossing that was not cut. Undetected swaps, not lost sight of players, are the main cause of extra tracks.
+
 ### Ball stats and "most involved" on the Flash tracks (first pass)
 
 **Inputs.**

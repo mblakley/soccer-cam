@@ -5,6 +5,7 @@ players. A wrong join is treated as worse than a gap: where two continuations lo
 about equally good, the track is left broken.
 """
 
+from collections import defaultdict
 from dataclasses import dataclass, field
 
 import cv2
@@ -42,6 +43,10 @@ class Settings:
     look_free: float = 0.12
     look_limit: float = 0.45
     crossing_overlap: float = 0.3
+    lone_read: float = (
+        0.85  # one read this sure names a piece if the team has that number
+    )
+    shirt_overlap: float = 0.25  # seconds two same-number pieces may overlap at a cut
 
 
 def weak(team):
@@ -96,6 +101,20 @@ class Piece:
 
     def number(self, support=2.4):
         return vote(self.reads, support=support)
+
+    def shirt(self, roster, sure=0.85):
+        """The voted number, else one sure read of a number this team is known to wear.
+
+        A number is worn all game, so one clear sighting names the piece. Partial reads
+        ("1" from a sideways "17") are common, hence the roster check.
+        """
+        voted = self.number()
+        if voted or not sure:
+            return voted
+        team = self.team() or self.team_hint()
+        seen = {r[0] for r in self.reads if r is not None and r[1] >= sure}
+        seen &= roster.get(team, set())
+        return seen.pop() if len(seen) == 1 else None
 
     def part(self, lo, hi):
         """The same piece limited to boxes ``lo:hi``."""
@@ -234,9 +253,9 @@ def end_velocity(piece, at_end, seconds=0.6):
 
 def join_cost(a, b, cfg, looks=None):
     gap = b.times[0] - a.times[-1]
-    if gap <= 0:
+    if gap <= -cfg.shirt_overlap or b.times[0] <= a.times[0]:
         return BLOCKED
-    one, other = a.number(), b.number()
+    one, other = getattr(a, "known", a.number()), getattr(b, "known", b.number())
     # Refusing a join takes more reads than making one: misreads such as "19" recur.
     sure_one, sure_other = a.number(cfg.block_support), b.number(cfg.block_support)
     if sure_one and sure_other and sure_one != sure_other:
@@ -244,6 +263,8 @@ def join_cost(a, b, cfg, looks=None):
     if one and other and one != other:
         one = other = None
     same_shirt = one is not None and one == other
+    if gap <= 0 and not same_shirt:
+        return BLOCKED
     if gap > cfg.join_seconds and not same_shirt:
         return BLOCKED
     team_a, team_b = a.team(), b.team()
@@ -257,7 +278,7 @@ def join_cost(a, b, cfg, looks=None):
         # The number settles who it is; only check that a player could get there.
         far = box_gap(a.boxes[-1], b.boxes[0], 0.0) / min(a.end_height, b.start_height)
         # Negative, so only another piece with the same number can rival it.
-        return -1.0 + 0.001 * gap if far <= 2 + 5 * gap else BLOCKED
+        return -1.0 + 0.001 * max(gap, 0) if far <= 2 + 5 * max(gap, 0) else BLOCKED
     size = abs(np.log(b.start_height / a.end_height))
     if size > cfg.size_change + 0.1 * gap:
         return BLOCKED
@@ -373,9 +394,20 @@ def chained(first, second):
     return second.times[0] > first.times[-1]
 
 
+def same_player(value, rival):
+    """Two joins by the same number are no rivals: either way it is one player."""
+    return value < 0 and rival < 0
+
+
 def join_pieces(pieces, cfg, looks=None):
     """Join pieces end to start, easiest first, refusing close calls."""
     pieces = sorted(pieces, key=lambda p: p.times[0])
+    roster = defaultdict(set)
+    for p in pieces:
+        if p.number() and p.team():
+            roster[p.team()].add(p.number())
+    for p in pieces:
+        p.known = p.shirt(roster, cfg.lone_read)
     joins = []
     n = len(pieces)
     alive = np.ones(n, dtype=bool)
@@ -397,7 +429,9 @@ def join_pieces(pieces, cfg, looks=None):
                     (
                         cost[i, k]
                         for k in np.flatnonzero(cost[i] < BLOCKED)
-                        if k != j and not chained(pieces[j], pieces[k])
+                        if k != j
+                        and not chained(pieces[j], pieces[k])
+                        and not same_player(value, cost[i, k])
                     ),
                     default=BLOCKED,
                 )
@@ -406,7 +440,9 @@ def join_pieces(pieces, cfg, looks=None):
                     + [
                         cost[k, j]
                         for k in np.flatnonzero(cost[:, j] < BLOCKED)
-                        if k != i and not chained(pieces[k], pieces[i])
+                        if k != i
+                        and not chained(pieces[k], pieces[i])
+                        and not same_player(value, cost[k, j])
                     ]
                 )
                 if rival - value >= cfg.join_margin and (
@@ -424,8 +460,12 @@ def join_pieces(pieces, cfg, looks=None):
                     "cost": round(value, 3),
                 }
             )
+            # Pieces cut at a crossing may overlap by a sample or two.
+            keep = int(np.searchsorted(a.times, b.times[0]))
             for name in LISTS:
+                del getattr(a, name)[keep:]
                 getattr(a, name).extend(getattr(b, name))
+            a.known = a.shirt(roster, cfg.lone_read)
             alive[j] = False
             cost[j, :] = cost[:, j] = BLOCKED
             # Only the joined piece changed, so only its row and column do.

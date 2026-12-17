@@ -71,7 +71,7 @@ def as_json(pieces, joins, header, cfg):
             {
                 "id": i,
                 "team": p.team(),
-                "number": p.number(),
+                "number": getattr(p, "known", None) or p.number(),
                 "frames": [int(f) for f in p.frames],
                 "boxes": [[round(float(v), 1) for v in b[:4]] for b in p.boxes],
             }
