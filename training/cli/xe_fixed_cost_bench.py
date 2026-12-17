@@ -150,7 +150,7 @@ def cmd_decode(a) -> None:
         acc = (
             av.codec.hwaccel.HWAccel(hw, allow_software_fallback=False) if hw else None
         )
-        lumas, times, conv, fmt = [], [], [], None
+        times, conv, fmt = [], [], None
         with av.open(a.video, hwaccel=acc) if acc else av.open(a.video) as c:
             st = c.streams.video[0]
             if acc is None:
@@ -165,9 +165,39 @@ def cmd_decode(a) -> None:
                     t1 = time.perf_counter()
                     f.to_ndarray(format="bgr24")
                     conv.append(time.perf_counter() - t1)
-                lumas.append(_luma(f).copy() if a.compare else None)
                 t = time.perf_counter()
-        return lumas, times, conv, fmt
+        return None, times, conv, fmt
+
+    def compare():
+        # Both decodes in lockstep, one frame pair in memory at a time (8K frames are 16 MB each).
+        acc = av.codec.hwaccel.HWAccel(a.hwaccel, allow_software_fallback=False)
+        same, worst, mean_abs, worst_mse, n_sw, n_hw = 0, 0, [], 0.0, 0, 0
+        with av.open(a.video) as cs, av.open(a.video, hwaccel=acc) as ch:
+            ss, sh = cs.streams.video[0], ch.streams.video[0]
+            ss.thread_type, ss.thread_count = "AUTO", a.decode_threads
+            gs, gh = cs.decode(ss), ch.decode(sh)
+            while True:
+                fs, fh = next(gs, None), next(gh, None)
+                n_sw += fs is not None
+                n_hw += fh is not None
+                if fs is None or fh is None:
+                    break
+                d = np.abs(_luma(fs).astype(np.int16) - _luma(fh).astype(np.int16))
+                m = int(d.max())
+                same += m == 0
+                worst = max(worst, m)
+                mean_abs.append(float(d.mean()))
+                worst_mse = max(worst_mse, float((d.astype(np.float32) ** 2).mean()))
+        return {
+            "frames_software": n_sw,
+            "frames_hardware": n_hw,
+            "frames_identical": same,
+            "max_abs": worst,
+            "mean_abs": round(float(np.mean(mean_abs)), 4),
+            "psnr_db_min": None
+            if worst_mse == 0
+            else round(float(10 * np.log10(255**2 / worst_mse)), 2),
+        }
 
     sw = run(None)
     hw = run(a.hwaccel)
@@ -191,22 +221,8 @@ def cmd_decode(a) -> None:
             "bgr24_per_sample": stats(hw[2], 10),
         },
     }
-    if a.compare and len(sw[0]) == len(hw[0]):
-        diffs = [
-            np.abs(x.astype(np.int16) - y.astype(np.int16))
-            for x, y in zip(sw[0], hw[0], strict=False)
-        ]
-        mse = np.asarray([float((d.astype(np.float64) ** 2).mean()) for d in diffs])
-        res["luma_compare"] = {
-            "frames_identical": int(sum(int(d.max()) == 0 for d in diffs)),
-            "max_abs": int(max(int(d.max()) for d in diffs)),
-            "mean_abs": round(float(np.mean([d.mean() for d in diffs])), 4),
-            "psnr_db_min": None
-            if mse.max() == 0
-            else round(float(10 * np.log10(255**2 / mse.max())), 2),
-        }
-    elif a.compare:
-        res["luma_compare"] = {"error": "frame counts differ"}
+    if a.compare:
+        res["luma_compare"] = compare()
     res["provenance"] = provenance({})
     write(a.output, res)
 
@@ -251,20 +267,27 @@ def cmd_models(a) -> None:
     )
 
     polygon = load_polygon(a.polygon)
-    frames = []
+
+    def sampled(limit):
+        # Decode on the fly: one 8K BGR sample (50 MB) in memory at a time.
+        with av.open(a.video) as c:
+            st = c.streams.video[0]
+            st.thread_type = "AUTO"
+            k = 0
+            for i, f in enumerate(c.decode(st)):
+                if i == 0:
+                    refuse_rotated(f, a.video)
+                if i % 4 == 0:
+                    if k >= limit:
+                        return
+                    k += 1
+                    yield f.to_ndarray(format="bgr24")
+
     with av.open(a.video) as c:
-        st = c.streams.video[0]
-        st.thread_type = "AUTO"
-        for i, f in enumerate(c.decode(st)):
-            if i == 0:
-                refuse_rotated(f, a.video)
-            if i % 4 == 0:
-                frames.append(f.to_ndarray(format="bgr24"))
-    H, W = frames[0].shape[:2]
+        W, H = c.streams.video[0].width, c.streams.video[0].height
     res = {
         "video": a.video,
         "video_sha256": sha256(a.video),
-        "samples": len(frames),
         "parts": {},
     }
     pairs = [p.split("=") for p in a.pairs.split(",")]
@@ -286,15 +309,15 @@ def cmd_models(a) -> None:
                 dets[tag] = lambda bgr, d=d: [
                     list(map(float, b)) for b in d.detect(bgr)
                 ]
-        n = min(len(frames), a.max_samples.get(kind, len(frames)))
+        n = a.max_samples.get(kind, 10**9)
         times = {"fp32": [], "fp16": []}
         parity = {"frames": 0, "miss": 0, "extra": 0, "top_diff": 0}
         worst = 0.0
-        for i in range(n):
+        for i, frame in enumerate(sampled(n)):
             out = {}
             for tag in ("fp32", "fp16") if i % 2 == 0 else ("fp16", "fp32"):
                 t = time.perf_counter()
-                out[tag] = dets[tag](frames[i])
+                out[tag] = dets[tag](frame)
                 times[tag].append(time.perf_counter() - t)
             parity["frames"] += 1
             if kind == "person":
