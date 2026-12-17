@@ -1428,17 +1428,51 @@ def test_a_chip_that_cannot_open_the_video_falls_back_to_the_cpu(
 
 
 def test_the_probe_refuses_a_rotated_source(moving_ball_video, monkeypatch):
-    """The chip's copy drops the rotation tag, so the CPU-decoded first picture
-    is checked before the chip is used."""
+    """The chip's copy drops the rotation tag, so the rotation check runs on a
+    CPU-decoded first picture, before the chip opens the video. (PyAV cannot
+    write a rotation tag, so the check reports one here.)"""
     from video_grouper.utils.video_rotation import RotatedVideoError
 
+    events = []
+
     def refuse(frame, where):
+        events.append(("checked", frame.format.name))
         raise RotatedVideoError(f"{where} is rotated")
 
+    def open_video(**kw):
+        events.append(("chip" if kw.get("hwaccel") else "cpu", None))
+        return av.open(str(moving_ball_video), **kw)
+
     monkeypatch.setattr(ball_detector, "refuse_rotated", refuse)
-    path = str(moving_ball_video)
     with pytest.raises(RotatedVideoError):
-        ball_detector.hardware_bgr_for(lambda **kw: av.open(path, **kw))
+        ball_detector.hardware_bgr_for(open_video)
+    expected = "bgr0" if "ffv1" in moving_ball_video.name else "yuv420p"
+    assert events == [("cpu", None), ("checked", expected)]
+
+
+def test_the_probe_keeps_odd_sizes_on_the_cpu(tmp_path):
+    """NV12 cannot carry the last chroma column or row of an odd-sized picture
+    the way the CPU's 4:2:0 does, so those sources are not decoded on the chip."""
+    path = tmp_path / "odd.mkv"
+    with av.open(str(path), "w") as out:
+        stream = out.add_stream("ffv1", rate=20)
+        stream.width, stream.height, stream.pix_fmt = 65, 37, "yuv420p"
+        for _ in range(2):
+            frame = av.VideoFrame.from_ndarray(
+                np.full((37, 65, 3), 90, np.uint8), format="bgr24"
+            )
+            for packet in stream.encode(frame.reformat(format="yuv420p")):
+                out.mux(packet)
+        for packet in stream.encode():
+            out.mux(packet)
+    opened = []
+
+    def open_video(**kw):
+        opened.append(kw)
+        return av.open(str(path), **kw)
+
+    assert ball_detector.hardware_bgr_for(open_video) is None
+    assert opened == [{}]
 
 
 def _chip_or_skip(path):

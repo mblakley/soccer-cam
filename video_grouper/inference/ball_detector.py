@@ -813,7 +813,9 @@ HARDWARE_DECODER = "d3d11va"
 
 
 def hardware_decode_available() -> bool:
-    """True on Windows when PyAV can open a :data:`HARDWARE_DECODER` device."""
+    """True on Windows when PyAV is built with :data:`HARDWARE_DECODER` support.
+    Whether a device exists is only known when :func:`hardware_bgr_for` opens the
+    video on it."""
     if sys.platform != "win32":
         return False
     from av.codec.hwaccel import hwdevices_available  # noqa: PLC0415
@@ -889,9 +891,10 @@ class HardwareBgr:
 def hardware_bgr_for(open_video: Callable[..., Any]) -> HardwareBgr | None:
     """A :class:`HardwareBgr` for the video, or None when the chip should not
     decode it: it cannot open the file, or the pictures cannot be reproduced
-    from its copy (only 8-bit 4:2:0 can). The first picture is also decoded on
-    the CPU, because the hardware copy drops the rotation tag: a rotated source
-    is refused here, as on the CPU path."""
+    from its copy (only 8-bit 4:2:0 at an even size can). The first picture is
+    also decoded on the CPU, because the hardware copy drops the rotation tag: a
+    rotated source is refused here, as on the CPU path. Only this probe falls
+    back: a chip that fails later in the run fails the step."""
     import av  # noqa: PLC0415
     from av.codec.hwaccel import HWAccel  # noqa: PLC0415
 
@@ -903,7 +906,7 @@ def hardware_bgr_for(open_video: Callable[..., Any]) -> HardwareBgr | None:
     if frame is None:
         return None
     refuse_rotated(frame, "the video")
-    if frame.format.name != "yuv420p":
+    if frame.format.name != "yuv420p" or frame.width % 2 or frame.height % 2:
         return None
     try:
         container = open_video(
@@ -917,6 +920,8 @@ def hardware_bgr_for(open_video: Callable[..., Any]) -> HardwareBgr | None:
         logger.info("detect: the graphics chip cannot decode this video (%s)", exc)
         return None
     if chip is None or chip.format.name != "nv12":
+        return None
+    if (chip.width, chip.height) != (frame.width, frame.height):
         return None
     return HardwareBgr(frame.width, frame.height, frame.colorspace, frame.color_range)
 

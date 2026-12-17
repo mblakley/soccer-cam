@@ -14,8 +14,8 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 D3D11 video decoding) make the ball-detect step faster, and can the detector
 input stay bit-identical to the CPU decode?
 
-**Setup.** Reolink 7680x2160 HEVC and the Dahua H.264 dev clips, every 4th
-frame sampled. i7-1270P with Iris Xe, and an RTX 4070 laptop. Compared:
+**Setup.** Reolink 7680x2160 HEVC dev clips and a short H.264 test clip,
+every 4th frame sampled. i7-1270P with Iris Xe, and an RTX 4070 laptop. Compared:
 CPU decode with swscale conversion to BGR (main); chip decode with the
 picture converted by OpenCV's NV12 converter; chip decode with the chroma
 planes copied into a 4:2:0 picture carrying the stream's colour tags, then
@@ -23,8 +23,8 @@ the same swscale conversion as main.
 
 **Results.**
 
-- The chip's decoded planes are identical to the CPU decode for HEVC (luma
-  and chroma).
+- For intact streams the chip's decoded planes are identical to the CPU
+  decode, for HEVC and H.264 (luma and chroma).
 - OpenCV's NV12 converter is not bit-identical (largest difference 20, 1.5%
   of pixels off by more than 2) and changed detections (47 missing and 45
   extra over 20 frames), so it is not used.
@@ -35,9 +35,10 @@ the same swscale conversion as main.
   115 ms but is not shipped here.
 
 **Decision.** Ship the chip decode with the bit-identical conversion, on by
-default on Windows (`hardware_decode`). It falls back to the CPU decode when no
-chip can open the video, and the conversion handles a picture the decoder
-returns on the CPU.
+default on Windows (`hardware_decode`). The video stays on the CPU when no chip
+can open it, or when it is not 8-bit 4:2:0 at an even size (full-range sources
+included). The conversion handles a picture the decoder returns on the CPU. A
+chip that fails after that check fails the step.
 
 ## EXP-DEV-13: blank-edge checks on threads (2026-12-17)
 

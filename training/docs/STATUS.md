@@ -4,7 +4,7 @@
 
 - On Windows the ball-detect step now decodes the video on the graphics chip
   (D3D11) and converts the sampled frames to the exact BGR pixels of the CPU
-  decode, so candidates are unchanged. 1.16-1.19x faster per sampled frame on Iris
+  decode of an intact stream, so candidates are unchanged. 1.16-1.19x faster per sampled frame on Iris
   Xe, 1.57x on an RTX 4070 laptop (EXP-DEV-14). Without a usable chip it
   decodes on the CPU as before; `hardware_decode = false` turns it off.
 
