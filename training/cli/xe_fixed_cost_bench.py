@@ -310,6 +310,161 @@ def cmd_decode(a) -> None:
     write(a.output, res)
 
 
+def _yuv_bgr(frame, buf=None) -> np.ndarray:
+    """BGR from a yuv420p or nv12 frame with cv2 on the plane arrays (no PyAV reformat)."""
+    import cv2  # noqa: PLC0415
+
+    w, h = frame.width, frame.height
+    if buf is None or buf.shape != (h * 3 // 2, w):
+        buf = np.empty((h * 3 // 2, w), np.uint8)
+    p = frame.planes
+    buf[:h] = np.frombuffer(p[0], np.uint8).reshape(p[0].height, p[0].line_size)[:, :w]
+    if frame.format.name == "nv12":
+        uv = np.frombuffer(p[1], np.uint8).reshape(p[1].height, p[1].line_size)
+        buf[h:] = uv[:, :w]
+        return cv2.cvtColor(buf, cv2.COLOR_YUV2BGR_NV12)
+    # yuv420p: U then V, each w/2 x h/2, packed row-major after Y (I420 layout).
+    flat = buf[h:].reshape(-1)
+    q = (w // 2) * (h // 2)
+    for k, plane in enumerate((p[1], p[2])):
+        a = np.frombuffer(plane, np.uint8).reshape(plane.height, plane.line_size)
+        flat[k * q : (k + 1) * q] = a[:, : w // 2].reshape(-1)
+    return cv2.cvtColor(buf, cv2.COLOR_YUV2BGR_I420)
+
+
+def cmd_frontend(a) -> None:
+    """Decode + half_skip2 motion + BGR on sampled frames, end to end, per path:
+    ``sw`` software decode, PyAV bgr24 (today's path); ``sw_cv2`` software decode, cv2 I420->BGR
+    on the planes; ``hw_nv12`` --hwaccel decode to NV12, Y plane straight to motion, cv2
+    NV12->BGR on the planes. Per sample = stride x (decode + motion per frame) + one BGR.
+    ``--parity`` decodes sw and hw_nv12 in lockstep and compares the BGR detector inputs on
+    every 4th frame (max/mean abs) and B candidates on the first ``--b-samples`` of them."""
+    import av  # noqa: PLC0415
+
+    from video_grouper.pipeline.steps import motion_analysis as M  # noqa: PLC0415
+
+    polygon = load_polygon(a.polygon)
+
+    def run(path):
+        hw = path.startswith("hw")
+        acc = (
+            av.codec.hwaccel.HWAccel(a.hwaccel, allow_software_fallback=False)
+            if hw
+            else None
+        )
+        est = M.MotionEstimator(
+            polygon, M.MotionAnalysisConfig(), a.video, phase_workers=a.phase_workers
+        )
+        est.scale = 0.5
+        dec, mot, conv, fmt, pending, buf = [], [], [], None, 0, None
+        with av.open(a.video, hwaccel=acc) if acc else av.open(a.video) as c:
+            st = c.streams.video[0]
+            if not hw:
+                st.thread_type, st.thread_count = "AUTO", a.decode_threads
+            t = time.perf_counter()
+            for i, f in enumerate(c.decode(st)):
+                dec.append(time.perf_counter() - t)
+                if i == 0:
+                    refuse_rotated(f, a.video)
+                fmt = f.format.name
+                t = time.perf_counter()
+                if i % 2 == 0:
+                    est.consume(f, i)
+                    if pending:
+                        d = np.asarray(est.deltas[-1]) / (pending + 1)
+                        for k in range(pending + 1):
+                            est.deltas[-1 - k] = tuple(float(v) for v in d)
+                    pending = 0
+                else:
+                    est.points.append(f.pts)
+                    est.deltas.append((0.0, 0.0, 0.0, 0.0))
+                    pending += 1
+                mot.append(time.perf_counter() - t)
+                if i % 4 == 0:
+                    t = time.perf_counter()
+                    if path == "sw":
+                        f.to_ndarray(format="bgr24")
+                    else:
+                        if buf is None:
+                            buf = np.empty((f.height * 3 // 2, f.width), np.uint8)
+                        _yuv_bgr(f, buf)
+                    conv.append(time.perf_counter() - t)
+                t = time.perf_counter()
+        est.finish("bench")
+        est.close()
+        d_ms = 1000 * float(np.sum(dec)) / len(dec)
+        m_ms = 1000 * float(np.sum(mot)) / len(mot)
+        c_ms = 1000 * float(np.sum(conv[3:])) / max(1, len(conv) - 3)
+        return {
+            "format": fmt,
+            "frames": len(dec),
+            "decode_ms_per_frame": round(d_ms, 2),
+            "motion_ms_per_frame": round(m_ms, 2),
+            "bgr_ms_per_conversion": round(c_ms, 2),
+            "bgr_per_conversion": stats(conv, 3),
+            "per_sample_ms": {
+                str(s): round(s * (d_ms + m_ms) + c_ms, 1) for s in (4, 8)
+            },
+        }
+
+    def parity():
+        from video_grouper.inference import detr_detector as D  # noqa: PLC0415
+        from video_grouper.inference.ball_detector import (  # noqa: PLC0415
+            DetectorConfig,
+            DetectorFrame,
+        )
+
+        acc = av.codec.hwaccel.HWAccel(a.hwaccel, allow_software_fallback=False)
+        det = None
+        out = {"samples": 0, "max_abs": 0, "mean_abs": [], "px_over_2": 0}
+        b = {"frames": 0, "miss": 0, "extra": 0, "top_diff": 0}
+        with av.open(a.video) as cs, av.open(a.video, hwaccel=acc) as ch:
+            ss, sh = cs.streams.video[0], ch.streams.video[0]
+            ss.thread_type, ss.thread_count = "AUTO", a.decode_threads
+            if a.b_model:
+                det = D.DetrBoxDetector(
+                    open_session(Path(a.b_model), a.provider),
+                    DetectorConfig(polygon, ss.width, ss.height, stride=1),
+                )
+            for i, (fs, fh) in enumerate(
+                zip(cs.decode(ss), ch.decode(sh), strict=True)
+            ):
+                if i % 4:
+                    continue
+                ref = fs.to_ndarray(format="bgr24")
+                new = _yuv_bgr(fh)
+                d = np.abs(ref.astype(np.int16) - new.astype(np.int16))
+                out["samples"] += 1
+                out["max_abs"] = max(out["max_abs"], int(d.max()))
+                out["mean_abs"].append(float(d.mean()))
+                out["px_over_2"] += int((d.max(axis=2) > 2).sum())
+                if det is not None and b["frames"] < a.b_samples:
+                    r = [list(x) for x in det.detect(DetectorFrame(ref, 0, 0.0))]
+                    n = [list(x) for x in det.detect(DetectorFrame(new, 0, 0.0))]
+                    m, e, ok = match(r, n, dsize=2.0)
+                    b["frames"] += 1
+                    b["miss"] += m
+                    b["extra"] += e
+                    b["top_diff"] += not ok
+        out["mean_abs"] = round(float(np.mean(out["mean_abs"])), 4)
+        out["px_over_2_share"] = out["px_over_2"] / (
+            out["samples"] * ss.width * ss.height
+        )
+        if det is not None:
+            out["b_candidates"] = b | {
+                "passes": b["miss"] == 0 and b["extra"] == 0 and b["top_diff"] == 0,
+                "model_sha256": sha256(a.b_model),
+            }
+        return out
+
+    res = {"video": a.video, "video_sha256": sha256(a.video), "hwaccel": a.hwaccel}
+    res["paths"] = {p: run(p) for p in a.paths.split(",")}
+    if a.parity:
+        res["parity_sw_bgr24_vs_hw_nv12_cv2"] = parity()
+    res["provenance"] = provenance({})
+    write(a.output, res)
+
+
 # --------------------------------------------------------------------------- models
 
 
@@ -497,6 +652,19 @@ def main() -> None:
     q.add_argument("--warmup", type=int, default=10)
     q.add_argument("--output", required=True)
     q.set_defaults(func=cmd_decode)
+    q = sub.add_parser("frontend")
+    q.add_argument("--video", required=True)
+    q.add_argument("--polygon", required=True)
+    q.add_argument("--hwaccel", default="d3d11va")
+    q.add_argument("--paths", default="sw,sw_cv2,hw_nv12")
+    q.add_argument("--decode-threads", type=int, default=8)
+    q.add_argument("--phase-workers", type=int, default=3)
+    q.add_argument("--parity", action="store_true")
+    q.add_argument("--b-model")
+    q.add_argument("--b-samples", type=int, default=20)
+    q.add_argument("--provider", choices=("cuda", "dml", "cpu"), default="dml")
+    q.add_argument("--output", required=True)
+    q.set_defaults(func=cmd_frontend)
     q = sub.add_parser("models")
     q.add_argument("--video", required=True)
     q.add_argument("--polygon", required=True)
