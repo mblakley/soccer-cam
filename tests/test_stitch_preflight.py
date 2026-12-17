@@ -478,6 +478,10 @@ async def test_person_observations_are_bound_to_the_whole_recording(
         ("incomplete_clock", "full_source_clock_mismatch"),
         ("wrong_clock_source", "full_source_clock_mismatch"),
         ("wrong_crossing_pts", "full_source_clock_mismatch"),
+        # The map corrects at most 11.35 px, so a 12 px floor leaves it unused.
+        ("below_floor", "within_alignment_floor"),
+        # A map exactly at the floor is not applied either.
+        ("at_floor", "within_alignment_floor"),
     ],
 )
 async def test_one_map_is_fitted_to_every_crossing_in_the_recording(
@@ -587,11 +591,17 @@ async def test_one_map_is_fitted_to_every_crossing_in_the_recording(
         )
         manifest.put("render_motion_path", str(path))
     ctx = StepContext(group_dir=tmp_path, team_name=None, storage_path=tmp_path)
-    assert await StitchPreflightStep(StitchPreflightConfig(enabled=True)).run(
-        manifest, ctx
-    )
+    largest = float(np.hypot(9.8125, 5.7115))
+    floor = {"below_floor": 12.0, "at_floor": largest}.get(scenario, 1.5)
+    config = StitchPreflightConfig(enabled=True, alignment_floor_px=floor)
+    assert await StitchPreflightStep(config).run(manifest, ctx)
     report = json.loads((tmp_path / "stitch-preflight-report.json").read_bytes())
     assert assessed == [(0, 45)] and set(searched) == {(0, 45)}
+    if scenario in ("below_floor", "at_floor"):
+        assert report["alignment_floor"] == {
+            "largest_offset_px": round(largest, 4),
+            "floor_px": floor,
+        }
     assert report["crossing_centers"] == centers
     if reason is not None:
         assert report["status"] == "abstained" and report["reason"] == reason
@@ -639,6 +649,43 @@ def test_only_enabled_stitch_preflight_invalidates_older_results(config, enabled
     spec = StepSpec("stitch_preflight", "stitch_preflight", config)
     expected = {"type": spec.type, "config": config}
     if enabled:
-        expected["revision"] = "recording_map_any_camera"
+        expected["revision"] = "recording_map_alignment_floor"
     serialized = json.dumps(expected, sort_keys=True, separators=(",", ":"))
     assert fingerprint(spec) == "sha256:" + sha256(serialized.encode()).hexdigest()
+
+
+def _map(anchors, rows=(100, 500), seam=3838.5):
+    return {"seam_x": seam, "rows": list(rows), "right_minus_left_px": anchors}
+
+
+@pytest.mark.parametrize(
+    ("anchors", "polygon", "largest"),
+    [
+        # One offset everywhere.
+        ([[100, 1.2, 0.9], [499, 1.2, 0.9]], None, 1.5),
+        # The worst row counts, not the typical one.
+        ([[100, 0.1, 0.0], [499, 0.1, 3.0]], None, float(np.hypot(0.1, 3.0))),
+        # Only field rows at the join count: here 200 to 300.
+        (
+            [[100, 0.0, 0.0], [499, 0.0, 4.0]],
+            [[3000, 200], [4600, 200], [4600, 300], [3000, 300]],
+            4.0 * 200 / 399,
+        ),
+        # A field outline that misses the join leaves the map's own rows.
+        (
+            [[100, 0.0, 0.0], [499, 0.0, 4.0]],
+            [[0, 200], [100, 200], [100, 300], [0, 300]],
+            4.0,
+        ),
+    ],
+)
+def test_largest_offset_is_the_worst_field_row_at_the_join(anchors, polygon, largest):
+    outline = np.asarray(polygon or [[0, 0], [10, 0], [10, 10], [0, 10]], float)
+    found = stitch_preflight.largest_offset(_map(anchors), outline)
+    assert found == pytest.approx(largest, abs=1e-6)
+
+
+def test_the_floor_defaults_to_one_and_a_half_pixels_and_is_never_negative():
+    assert StitchPreflightConfig().alignment_floor_px == 1.5
+    with pytest.raises(ValueError):
+        StitchPreflightConfig(alignment_floor_px=-1)

@@ -150,6 +150,29 @@ and detail.
 **Decision.** Plane warp and the pipeline are the default; hardware decode and
 encode stay optional and off (DECISIONS 2026-12-17).
 
+## EXP-STITCH-05: the offset at a sharp join, from static edges and from people, 2026-12-17
+
+**Question:** can the offset at the 4096x1800 recordings' sharp join be read well enough to
+correct it?
+
+- **Static edges:** median still pictures, with wind shake removed, of the 49 such games.
+  Continuing edges from both sides to a column gave about 2 px median error at columns with no
+  join. The pitch rows have too few lines. Failed.
+- **People:** follow a head or small torso patch while it is wholly on each side of the cut. Equal
+  spells either side predict where it should reappear. Unlike EXP-STITCH-04's tracker, which read
+  60-90% because its windows straddled the cut, this reads cuts added at columns with no join at
+  their full size. On NY Rush 2025.05.17, 6 px read as 5.4, 12x8 as 12.1x7.4 and 20x-10 as
+  20.2x-10.5. One person is about 4 px out, mostly from the speed changes within a stride.
+- **Why it was not used:** zero references at different columns without a join disagree by
+  0.6-0.8 px. On Buffalo Empire 2024.06.15, held out, the reading gave -5.1 px across the join.
+  Rendering that correction doubled the halfway line, which runs along the join. A sweep from
+  -5 to +5 px looked best at about 0. A check that used the same reading to score the result had
+  reported an improvement, so a reading can't be validated by itself. Chili 2024.06.20 and
+  Spencerport 2025.06.24 had too few people crossing in one segment to say anything.
+
+**Outcome:** sharp joins stay uncorrected (DECISIONS 2026-12-17 (c)). The code is kept on the
+branch `feat/stitch-sharp-join-correction`.
+
 ## EXP-STITCH-04: can a sharp join be shown to need no correction? 2026-12-16
 
 **Protocol, written before any held-out game was measured.** The limits are frozen at commit 32dd48af.

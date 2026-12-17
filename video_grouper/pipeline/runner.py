@@ -112,9 +112,9 @@ def fingerprint(spec: StepSpec) -> str:
             # Step construction reports invalid config through the normal runner path.
             enabled = False
         if enabled:
-            # Results fitted for each half, or refused for their camera, must not
-            # resume as this recording's answer.
-            inputs["revision"] = "recording_map_any_camera"
+            # Results fitted for each half, refused for their camera, or applied
+            # below the alignment floor must not resume as this recording's answer.
+            inputs["revision"] = "recording_map_alignment_floor"
     payload = json.dumps(
         inputs,
         sort_keys=True,

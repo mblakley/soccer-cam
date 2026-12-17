@@ -1,5 +1,11 @@
 # Current Status
 
+## 2026-12-17 — Stitch alignment floor
+
+- A fitted stitch map whose largest offset on the field is at most 1.5 source pixels is no
+  longer applied (`within_alignment_floor`, DECISIONS 2026-12-17 (c)). Sharp joins stay
+  uncorrected.
+
 ## 2026-12-17 — Blank-edge checks on threads; OpenVINO not shipped
 
 - The clip framer's blank-edge checks run on threads with identical bounds
