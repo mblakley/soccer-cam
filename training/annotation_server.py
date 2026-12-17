@@ -11,6 +11,7 @@ Usage:
 import asyncio
 import json
 import logging
+import os
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1986,6 +1987,113 @@ def _v4_store_by_game(game_id: str) -> Path | None:
         if mp.exists() and json.loads(mp.read_text()).get("game_id") == game_id:
             return d
     return None
+
+
+# ------------------------------------------------------------------
+# Player labelling: score player tracks and ball involvement against a person
+# ------------------------------------------------------------------
+# Sets are built by ``python -m training.player_tracks.label_set``: manifest.json
+# + images/ + labels.json, one row per item. Two kinds of item: "pair" (are A
+# and B the same player?) and "ball" (who has the ball?). Answers are tied to
+# detection boxes, so every later tracking run is scored on the same answers.
+
+PLAYER_LABEL_DIR = Path(
+    os.environ.get("PLAYER_LABEL_DIR", "D:/training_data/player_label")
+)
+PAIR_ANSWERS = {"same", "different", "unsure"}
+BALL_ANSWERS = {"player", "loose", "cant_see", "out_of_play"}
+
+
+def _player_set_dir(set_id: str) -> Path:
+    d = PLAYER_LABEL_DIR / set_id
+    if "/" in set_id or "\\" in set_id or not (d / "manifest.json").exists():
+        raise HTTPException(404, f"Player-label set not found: {set_id}")
+    return d
+
+
+def _load_player_labels(set_id: str) -> dict[str, dict]:
+    p = PLAYER_LABEL_DIR / set_id / "labels.json"
+    if not p.exists():
+        return {}
+    return {r["item"]: r for r in json.loads(p.read_text(encoding="utf-8"))}
+
+
+@app.get("/api/player-label")
+async def list_player_sets():
+    """Player-label sets with progress."""
+    out = []
+    if not PLAYER_LABEL_DIR.exists():
+        return out
+    for d in sorted(PLAYER_LABEL_DIR.iterdir()):
+        if not (d / "manifest.json").exists():
+            continue
+        m = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
+        out.append(
+            {
+                "set": d.name,
+                "title": m.get("title", d.name),
+                "items": len(m["items"]),
+                "labeled": len(_load_player_labels(d.name)),
+            }
+        )
+    return out
+
+
+@app.get("/api/player-label/{set_id}")
+async def get_player_set(set_id: str):
+    """Manifest plus the answers so far."""
+    m = json.loads((_player_set_dir(set_id) / "manifest.json").read_text("utf-8"))
+    return {**m, "labels": _load_player_labels(set_id)}
+
+
+@app.get("/api/player-label/{set_id}/image/{name}")
+async def get_player_image(set_id: str, name: str):
+    path = _player_set_dir(set_id) / "images" / name
+    if "/" in name or "\\" in name or not path.exists():
+        raise HTTPException(404, f"Image not found: {name}")
+    return FileResponse(path, media_type="image/jpeg")
+
+
+@app.post("/api/player-label/{set_id}/result")
+async def submit_player_label(set_id: str, result: dict):
+    """Store one answer.
+
+    Pair: {"item": "p001", "answer": "same"|"different"|"unsure"}.
+    Ball: {"item": "b001", "answer": "player", "letter": "A"} or an answer of
+    "loose", "cant_see" or "out_of_play". An empty answer clears the item.
+    """
+    d = _player_set_dir(set_id)
+    items = {
+        i["id"]: i
+        for i in json.loads((d / "manifest.json").read_text("utf-8"))["items"]
+    }
+    item = items.get(str(result.get("item")))
+    if item is None:
+        raise HTTPException(400, "unknown item")
+    labels = _load_player_labels(set_id)
+    answer = result.get("answer")
+    if not answer:
+        labels.pop(item["id"], None)
+    else:
+        allowed = PAIR_ANSWERS if item["kind"] == "pair" else BALL_ANSWERS
+        if answer not in allowed:
+            raise HTTPException(400, f"answer must be one of {sorted(allowed)}")
+        row = {
+            "item": item["id"],
+            "answer": answer,
+            "submitted_at": datetime.now(UTC).isoformat(),
+        }
+        if answer == "player":
+            letter = result.get("letter")
+            if letter not in item["letters"]:
+                raise HTTPException(400, "pick one of the lettered players")
+            row["letter"] = letter
+            row["box"] = item["letters"][letter]
+        labels[item["id"]] = row
+    (d / "labels.json").write_text(
+        json.dumps([labels[k] for k in sorted(labels)], indent=1), encoding="utf-8"
+    )
+    return {"accepted": True, "labeled": len(labels)}
 
 
 # The shared design system, served from its canonical home in video_grouper
