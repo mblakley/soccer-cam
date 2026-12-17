@@ -15,6 +15,7 @@ from training.player_tracks.looks import look_gap
 from training.player_tracks.numbers import vote
 
 BLOCKED = 1e6
+JOIN_BOXES = 15  # boxes at a piece end used to judge its size when joining
 LISTS = ("frames", "times", "boxes", "teams", "inside", "colours", "reads")
 
 
@@ -65,7 +66,12 @@ class Piece:
 
     @property
     def start_height(self):
-        return float(np.median([b[3] - b[1] for b in self.boxes[:5]]))
+        return float(np.median([b[3] - b[1] for b in self.boxes[:JOIN_BOXES]]))
+
+    @property
+    def end_height(self):
+        """Steadier than :attr:`height`: a piece often ends on a clipped box."""
+        return float(np.median([b[3] - b[1] for b in self.boxes[-JOIN_BOXES:]]))
 
     def team(self):
         votes = [t for t in self.teams if t and not weak(t)]
@@ -249,12 +255,12 @@ def join_cost(a, b, cfg, looks=None):
         return BLOCKED
     if same_shirt and team_a and team_a == team_b:
         # The number settles who it is; only check that a player could get there.
-        far = box_gap(a.boxes[-1], b.boxes[0], 0.0) / min(a.height, b.start_height)
+        far = box_gap(a.boxes[-1], b.boxes[0], 0.0) / min(a.end_height, b.start_height)
         return 0.05 + 0.001 * gap if far <= 2 + 5 * gap else BLOCKED
-    size = abs(np.log(b.start_height / a.height))
+    size = abs(np.log(b.start_height / a.end_height))
     if size > cfg.size_change + 0.1 * gap:
         return BLOCKED
-    height = (a.height + b.start_height) / 2
+    height = (a.end_height + b.start_height) / 2
     # Speed fades: a player rarely keeps one course for seconds.
     reach = 0.7 * (1 - np.exp(-gap / 0.7))
     forward = box_gap(a.boxes[-1], b.boxes[0], end_velocity(a, True) * reach) / height
