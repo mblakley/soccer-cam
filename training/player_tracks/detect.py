@@ -92,11 +92,18 @@ def sha256(path):
 
 
 def main():
+    import onnxruntime as ort
+
     from training.data_prep.segment_decode import iter_frames_from_clip
-    from video_grouper.inference.phase_detector import sess
+    from video_grouper.inference.ort_cuda import create_ort_session
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--clip", type=Path, required=True)
+    parser.add_argument(
+        "--require-cuda",
+        action="store_true",
+        help="stop if the detector cannot run on CUDA, rather than fall back to CPU",
+    )
     parser.add_argument(
         "--offset",
         type=int,
@@ -151,7 +158,20 @@ def main():
         args.output.write_text(json.dumps(header) + "\n", encoding="utf-8")
 
     wanted = [g for g in range(args.start, args.end, args.stride) if g not in done]
-    session = sess(str(args.model))
+    # CUDA first: phase_detector's own session asks only for DirectML, which
+    # onnxruntime-gpu lacks, so on NVIDIA boxes it silently ran on the CPU.
+    session = create_ort_session(
+        ort,
+        str(args.model),
+        providers=[
+            "CUDAExecutionProvider",
+            "DmlExecutionProvider",
+            "CPUExecutionProvider",
+        ],
+    )
+    print(f"providers: {session.get_providers()}", flush=True)
+    if args.require_cuda and "CUDAExecutionProvider" not in session.get_providers():
+        raise SystemExit("CUDA was required but the session runs on the CPU")
     began, count = time.time(), 0
     with args.output.open("a", encoding="utf-8") as stream:
         frames = iter_frames_from_clip(
