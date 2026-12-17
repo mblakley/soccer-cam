@@ -267,9 +267,17 @@ def cmd_rows(a) -> None:
     from video_grouper.inference.phase_detector import persons  # noqa: PLC0415
 
     cached = json.loads(Path(a.cached_b).read_bytes())
-    game = json.loads((Path(a.segments_dir) / "game.json").read_bytes())
-    polygon = np.asarray(game["field_polygon"], float).reshape(-1, 2)
-    frames = [int(f) for f in cached["frames"]]
+    game = json.loads(
+        Path(a.game_json or Path(a.segments_dir) / "game.json").read_bytes()
+    )
+    polygon = np.asarray(
+        json.loads(Path(a.polygon).read_bytes())["polygon"]
+        if a.polygon
+        else game["field_polygon"],
+        float,
+    ).reshape(-1, 2)
+    # A dev-clip b-*.json lists its frames; a production detections.json keys them.
+    frames = sorted(int(f) for f in cached["frames"])
     if a.max_samples:
         frames = frames[: a.max_samples]
     out = Path(a.output)
@@ -619,7 +627,11 @@ def main() -> None:
         "--cached-b",
         type=Path,
         required=True,
-        help="dev-clip b-*.json: its sampled frame list",
+        help="dev-clip b-*.json or detections.json: the sampled frames",
+    )
+    q.add_argument("--game-json", type=Path, help="default: <segments-dir>/game.json")
+    q.add_argument(
+        "--polygon", type=Path, help="field_polygon.json; default: game.json"
     )
     q.add_argument("--b-model", type=Path, required=True)
     q.add_argument("--near-model", type=Path)
