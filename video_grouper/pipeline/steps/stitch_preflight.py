@@ -14,7 +14,8 @@ The report's ``status`` is one of:
   because nothing here can yet show that a join needs no correction.
 
 A join that cuts sharply from one half to the other doubles nothing, so there is
-no echo to fit a map to. It is located and reported, but not corrected.
+no echo to fit. Its offset is read instead from people walking across it,
+against the same reading at columns without a join (``stitch_cut``).
 
 Nothing here depends on the camera's brand. The frame size only says where to
 look first, and a fit whose echoes sit elsewhere is refused or moved there.
@@ -54,6 +55,12 @@ logger = logging.getLogger(__name__)
 MAX_WINDOWS = 48
 # At least three fit and two check crossings under the interleaved split.
 MIN_WINDOWS = 6
+# Readings at a sharp join and at its reference columns: each needs this many
+# people, and the offset is used only when its standard error, in source pixels,
+# is within the limit on both axes.
+MIN_CUT_PEOPLE = 25
+MAX_CUT_ERROR = 0.45
+CUT_BATCH = 12
 # Working pixels. A fit is at its join once its echoes sit this close to it.
 SETTLED = 2.0
 MAX_REFITS = 10
@@ -171,11 +178,23 @@ def _extract_samples(movie, video, samples, anchors, source, geometry):
             if index in requested:
                 scanned[index] = pts
             if index in requests:
-                bgr = frame.to_ndarray(format="bgr24")
-                if bgr.shape != (geometry.height, geometry.width, 3):
-                    raise _NoEvidence("native_sample_geometry_mismatch")
+                bgr = gray = None
                 for sample in requests[index]:
-                    crops[sample["id"]] = geometry.crop(bgr, sample["bounds"])
+                    if sample.get("native"):
+                        # Read in source pixels, where a sharp join is one column.
+                        if gray is None:
+                            gray = frame.to_ndarray(format="gray")
+                            if gray.shape != (geometry.height, geometry.width):
+                                raise _NoEvidence("native_sample_geometry_mismatch")
+                        x0, y0, x1, y1 = sample["bounds"]
+                        crops[sample["id"]] = gray[y0:y1, x0:x1].copy()
+                    else:
+                        if bgr is None:
+                            bgr = frame.to_ndarray(format="bgr24")
+                            if bgr.shape != (geometry.height, geometry.width, 3):
+                                raise _NoEvidence("native_sample_geometry_mismatch")
+                        crops[sample["id"]] = geometry.crop(bgr, sample["bounds"])
+                for sample in requests[index]:
                     sample["time_s"] = float(
                         (pts - anchors[anchor_frames[0]]) * video.time_base
                     )
@@ -337,6 +356,82 @@ class _Recording:
             contrasts.append(column_contrast(frame.to_ndarray(format="gray")))
         return find_join(contrasts)
 
+    def cut(self, join):
+        """Offset at a sharp join in source pixels, its standard error and counts."""
+        from video_grouper.inference import stitch_cut
+
+        people = {
+            frame: boxes / self.geometry.scale for frame, boxes in self.people.items()
+        }
+        size = (self.geometry.width, self.geometry.height)
+        spacing = round(stitch_cut.REFERENCE_SPACING * self.geometry.width)
+        found, rows = {}, []
+        for role, columns in (
+            ("join", (join,)),
+            ("reference", (join - spacing, join + spacing)),
+        ):
+            walks = [
+                (walk, bounds)
+                for column in columns
+                for walk in stitch_cut.passes(people, column, self.stride)
+                if (bounds := stitch_cut.crop_bounds(walk, size)) is not None
+            ]
+            if role == "join":
+                rows = [walk["boxes"][:, [1, 3]] for walk, _ in walks]
+            readings = []
+            # A few walks at a time: every frame of a walk is decoded.
+            for first in range(0, len(walks), CUT_BATCH):
+                batch = walks[first : first + CUT_BATCH]
+                samples = [
+                    {
+                        "id": f"cut-{role}-{first + n}-{frame}",
+                        "frame": frame,
+                        "kind": "cut",
+                        "native": True,
+                        "bounds": list(bounds),
+                    }
+                    for n, (walk, bounds) in enumerate(batch)
+                    for frame in range(
+                        int(walk["frames"][0]), int(walk["frames"][-1]) + 1
+                    )
+                ]
+                crops = self.extract(samples)
+                for n, (walk, bounds) in enumerate(batch):
+                    prefix = f"cut-{role}-{first + n}-"
+                    reading = stitch_cut.read_pass(
+                        walk,
+                        {
+                            int(key[len(prefix) :]): crop
+                            for key, crop in crops.items()
+                            if key.startswith(prefix)
+                        },
+                        bounds,
+                    )
+                    if reading is not None:
+                        readings.append(reading)
+            found[role] = readings
+        evidence = {
+            "join_people": len(found["join"]),
+            "reference_people": len(found["reference"]),
+            "reference_columns": [join - spacing, join + spacing],
+        }
+        if min(evidence["join_people"], evidence["reference_people"]) < MIN_CUT_PEOPLE:
+            return None, "too_few_people_cross_the_sharp_join", evidence
+        at_join, join_error = stitch_cut.pooled(found["join"])
+        zero, zero_error = stitch_cut.pooled(found["reference"])
+        offset = at_join - zero
+        error = np.hypot(join_error, zero_error)
+        span = np.concatenate(rows)
+        evidence.update(
+            offset_px=[round(float(v), 3) for v in offset],
+            standard_error_px=[round(float(v), 3) for v in error],
+            zero_reference_px=[round(float(v), 3) for v in zero],
+            people_rows=[float(np.percentile(span, 5)), float(np.percentile(span, 95))],
+        )
+        if np.any(error > MAX_CUT_ERROR):
+            return None, "sharp_join_offset_uncertain", evidence
+        return offset, None, evidence
+
     def scan(self):
         """Name a column away from the expected seam that looks misaligned."""
         from video_grouper.inference.stitch_scan import propose_column, scan_samples
@@ -375,17 +470,34 @@ def _settle(recording, row_map, report):
     return None
 
 
+def _cut_map(seam, offset, evidence, geometry):
+    """One offset for the rows people crossed, at the working scale."""
+    top, bottom = (v * geometry.scale for v in evidence["people_rows"])
+    top = max(0, int(top))
+    bottom = min(geometry.size[1], int(np.ceil(bottom)) + 1)
+    dx, dy = (round(float(v), 4) for v in offset)
+    return {
+        "seam_x": seam,
+        "half_width": 78,
+        "join_width": 3,
+        "rows": [top, bottom],
+        "edge_taper": [min(16, (bottom - top) // 3)] * 2,
+        "right_minus_left_px": [[top, dx, dy], [bottom - 1, dx, dy]],
+    }
+
+
 def _find_map(recording, report):
     """Fill in the report and return an accepted map at the working scale."""
     geometry = recording.geometry
     if not geometry.seam_is_known:
         join, report["join"] = recording.join()
         if join is not None:
-            report.update(
-                seam_x=geometry.to_working(join),
-                reason="sharp_stitch_join_not_supported",
-            )
-            return None
+            seam = geometry.to_working(join)
+            offset, reason, report["cut"] = recording.cut(join)
+            report.update(seam_x=seam, reason=reason)
+            if offset is None:
+                return None
+            return _cut_map(seam, offset * geometry.scale, report["cut"], geometry)
     column = geometry.expected_seam
     row_map = _fit_at(recording, column, report)
     if geometry.seam_is_known:

@@ -289,6 +289,16 @@ def test_seek_uses_decoded_anchors_with_variable_frame_timing(tmp_path, phase):
             "bounds": [2, 5, 11, 26],
         }
         for index in (first, last)
+    ] + [
+        # Sharp-join readings take source-pixel gray crops of every frame.
+        {
+            "frame": index,
+            "id": f"cut-{index}",
+            "kind": "cut",
+            "native": True,
+            "bounds": [2, 5, 11, 26],
+        }
+        for index in range(first, last + 1)
     ]
     anchors = {i: pts[i] for i in range(phase, 12, 4)}
     with av.open(str(movie_path)) as movie:
@@ -302,10 +312,12 @@ def test_seek_uses_decoded_anchors_with_variable_frame_timing(tmp_path, phase):
             movie, video, samples, anchors, movie_path, geometry
         )
     assert clock == dict(enumerate(pts[first : last + 1], start=first))
-    assert [sample["time_s"] for sample in samples] == [
+    assert [sample["time_s"] for sample in samples[:2]] == [
         float((pts[index] - pts[phase]) * tick) for index in (first, last)
     ]
-    assert all(img.shape == (21, 9, 3) for img in crops.values())
+    assert all(crops[f"seam-{i}"].shape == (21, 9, 3) for i in (first, last))
+    assert all(crops[f"cut-{i}"].shape == (21, 9) for i in range(first, last + 1))
+    assert crops[f"cut-{last}"].mean() - crops[f"cut-{first}"].mean() > 30
     assert crops[f"seam-{last}"].mean() - crops[f"seam-{first}"].mean() > 38
     anchors[phase + 4] += 1
     with (

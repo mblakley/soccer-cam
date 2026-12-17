@@ -106,9 +106,14 @@ def test_the_person_clock_uses_the_stride_the_detector_recorded(
 
 
 class _FakeRecording:
-    def __init__(self, fits, *, size=(7680, 2160), join=None, scan=None):
+    def __init__(self, fits, *, size=(7680, 2160), join=None, scan=None, cut=None):
         self.geometry = StitchGeometry(*size)
         self.fits, self.sharp, self.elsewhere = fits, join, scan
+        self.measured = cut or (None, "too_few_people_cross_the_sharp_join", {})
+
+    def cut(self, join):
+        assert join == self.sharp
+        return self.measured
 
     def join(self):
         return self.sharp, {}
@@ -217,11 +222,11 @@ def _mapped(name, echo_column):
             None,
             "stitch_join_not_found",
         ),
-        # A sharp join is reported where it is and never fitted.
+        # A sharp join is never fitted: people walking across it are read.
         (
             _FakeRecording({}, size=_DAHUA, join=2038.5),
             None,
-            "sharp_stitch_join_not_supported",
+            "too_few_people_cross_the_sharp_join",
         ),
     ],
 )
@@ -234,6 +239,29 @@ def test_a_map_is_fitted_at_the_real_join_or_the_recording_abstains(
     assert (report["status"], report["reason"]) == ("abstained", reason)
     if recording.sharp:
         assert report["seam_x"] == pytest.approx(2039 * 1.875 - 0.5)
+
+
+def test_a_sharp_join_gets_one_offset_over_the_rows_people_crossed():
+    offset = np.array([-1.0, 1.6])
+    measured = {"people_rows": [500.0, 900.0], "offset_px": [-1.0, 1.6]}
+    recording = _FakeRecording(
+        {}, size=_DAHUA, join=2038.5, cut=(offset, None, measured)
+    )
+    report = {"status": "abstained"}
+    row_map = stitch_preflight._find_map(recording, report)
+    assert report["reason"] is None and report["cut"] is measured
+    assert row_map["seam_x"] == pytest.approx(2039 * 1.875 - 0.5)
+    assert row_map["rows"] == [937, 1689]
+    assert row_map["right_minus_left_px"] == [
+        [937, -1.875, 3.0],
+        [1688, -1.875, 3.0],
+    ]
+    # Back in source pixels it is the measured offset at the join, and the
+    # renderer accepts it.
+    source = recording.geometry.source_map(row_map)
+    assert source["seam_x"] == pytest.approx(2038.5)
+    assert source["right_minus_left_px"][0][1:] == pytest.approx([-1.0, 1.6])
+    _Rejoin(StitchMap.model_validate(source), 4096, 1800)
 
 
 @pytest.mark.parametrize("kind", ["cut", "blend", "single_lens"])
