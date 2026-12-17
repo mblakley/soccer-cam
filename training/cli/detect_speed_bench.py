@@ -242,6 +242,7 @@ def cmd_rows(a) -> None:
         iter_frames_from_segments,  # noqa: PLC0415
     )
     from video_grouper.inference import detr_detector as D  # noqa: PLC0415
+    from video_grouper.inference import near_detector as N  # noqa: PLC0415
     from video_grouper.inference.ball_detector import (  # noqa: PLC0415
         DetectorConfig,
         DetectorFrame,
@@ -312,6 +313,8 @@ def cmd_rows(a) -> None:
                     if a.near_top is not None:
                         top = a.near_top
                     rw = min(W, a.near_width)
+                    # The shipped canvas caps the width at 3840; the experiment lifts the cap.
+                    N.CANVAS = (max(rw, N.CANVAS[0]), N.CANVAS[1])
                     near.canvas = NearCanvas(
                         (W, H),
                         (top, bottom),
@@ -442,6 +445,7 @@ def cmd_score(a) -> None:
 
     from training.cli.b_person_rows import encode_candidates  # noqa: PLC0415
     from training.cli.framer_measure import RenderedView, ball_in_frame  # noqa: PLC0415
+    from video_grouper.inference import near_detector as N  # noqa: PLC0415
     from video_grouper.inference.experiment_framer import (  # noqa: PLC0415
         config_from_overrides,
         plan_clip,
@@ -502,6 +506,8 @@ def cmd_score(a) -> None:
         ]
         near = {str(g): [x[:3] for x in r["near"].get(str(g), [])] for g in fr}
         nc = r.get("near_canvas")
+        if nc:
+            N.CANVAS = (max(nc["content_size"][0], N.CANVAS[0]), N.CANVAS[1])
         canvas = (
             NearCanvas((W, H), tuple(nc["band_rows"]), tuple(nc["content_size"]))
             if nc
