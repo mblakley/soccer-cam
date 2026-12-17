@@ -313,3 +313,50 @@ def test_field_motion_carries_a_runner_across_a_short_gap():
     assert len(tracks[0].spots) == len(tracks[0].boxes)
     # The field state follows the runner: about 300 px/s in fallback metres.
     assert abs(tracks[0].state[2] / 0.018 - 300) < 30
+
+
+def test_pipelined_tiles_find_the_same_boxes_as_tile_by_tile():
+    from training.player_tracks.detect import TilePipeline, detect_tiles
+
+    class Model:
+        """Stand-in detector: boxes depend on the tile's pixels; one is another class,
+        one too weak, one touches the tile edge."""
+
+        def get_inputs(self):
+            return [type("Input", (), {"name": "images"})()]
+
+        def run(self, _, feed):
+            blob = feed["images"]
+            shade = float(blob[0, 0, 600:700, 600:700].mean())
+            rows = [
+                [500 + 300 * shade, 600, 560 + 300 * shade, 700, 0.2 + shade, 0],
+                [100, 100, 150, 200, 0.9, 1],
+                [300, 300, 340, 380, 0.05, 0],
+                [0, 640, 40, 720, 0.8, 0],
+            ]
+            return [np.array([rows], dtype=np.float32)]
+
+    rng = np.random.default_rng(1)
+    polygon = np.array(FIELD, float) * [3.8, 1.6] + [100, 300]
+    images = [rng.integers(0, 255, (2160, 7680, 3), dtype=np.uint8) for _ in range(2)]
+    tiles = [2560, 1920, 1280]
+    model = Model()
+    expected = []
+    for image in images:
+        h, w = image.shape[:2]
+        expected.append(
+            {
+                str(t): detect_tiles(image, model, tile_origins(polygon, w, h, t), t)
+                for t in tiles
+            }
+        )
+    got = [
+        found
+        for _, _, found in TilePipeline(model, polygon, tiles, workers=3).frames(
+            enumerate(images)
+        )
+    ]
+    assert len(got) == 2
+    for want, have in zip(expected, got, strict=True):
+        for t in want:
+            assert np.allclose(np.array(want[t]), np.array(have[t]))

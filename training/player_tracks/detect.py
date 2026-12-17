@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cv2
@@ -34,6 +35,102 @@ def tile_origins(polygon, width, height, tile):
         for y in range(top, max(top + 1, bottom - tile // 4), step)
         for x in range(0, width - tile // 4, step)
     ]
+
+
+def letterbox(crop, size=1280):
+    """The detector's input for one tile, as ``phase_detector.persons`` builds it:
+    ``(blob, scale, top, left)``."""
+    h, w = crop.shape[:2]
+    r = min(size / h, size / w)
+    nh, nw = int(round(h * r)), int(round(w * r))
+    canvas = np.full((size, size, 3), 114, np.uint8)
+    top, left = (size - nh) // 2, (size - nw) // 2
+    canvas[top : top + nh, left : left + nw] = cv2.resize(crop, (nw, nh))
+    blob = canvas[:, :, ::-1].transpose(2, 0, 1)[None].astype(np.float32) / 255.0
+    return blob, r, top, left
+
+
+def tile_boxes(out, r, top, left, x, y, shape, width, height, first_row):
+    """Person boxes of one tile in frame pixels, dropping any cut by an inner tile edge."""
+    ch, cw = shape[:2]
+    boxes = []
+    for row in out:
+        x1, y1, x2, y2, conf, cls = row[:6]
+        if conf < SCORE_FLOOR or int(round(cls)) != 0:
+            continue
+        x1, y1, x2, y2 = (
+            (x1 - left) / r,
+            (y1 - top) / r,
+            (x2 - left) / r,
+            (y2 - top) / r,
+        )
+        cut = (
+            (x1 < EDGE_PX and x > 0)
+            or (x2 > cw - EDGE_PX and x + cw < width)
+            or (y1 < EDGE_PX and y > first_row)
+            or (y2 > ch - EDGE_PX and y + ch < height)
+        )
+        if not cut:
+            boxes.append([x1 + x, y1 + y, x2 + x, y2 + y, conf])
+    return boxes
+
+
+class TilePipeline:
+    """Detects a frame's tiles while worker threads prepare the next frame's.
+
+    Preparing a tile (resize, letterbox, float conversion) is CPU work the model
+    would otherwise wait for; here it runs on ``workers`` threads, and the
+    following frame is queued before the current one is run, so the model is
+    seldom idle. Boxes are the same as from :func:`detect_tiles`.
+    """
+
+    def __init__(self, session, polygon, tiles, workers=4):
+        self.session, self.polygon, self.tiles = session, polygon, tiles
+        self.name = session.get_inputs()[0].name
+        self.pool = ThreadPoolExecutor(workers)
+
+    def queue(self, image):
+        height, width = image.shape[:2]
+        jobs = []
+        for tile in self.tiles:
+            origins = tile_origins(self.polygon, width, height, tile)
+            first_row = min(y for _, y in origins)
+            for x, y in origins:
+                crop = image[y : y + tile, x : x + tile]
+                jobs.append(
+                    (
+                        tile,
+                        x,
+                        y,
+                        crop.shape,
+                        first_row,
+                        self.pool.submit(letterbox, crop),
+                    )
+                )
+        return (width, height), jobs
+
+    def run(self, queued):
+        (width, height), jobs = queued
+        found = {str(t): [] for t in self.tiles}
+        for tile, x, y, shape, first_row, job in jobs:
+            blob, r, top, left = job.result()
+            out = self.session.run(None, {self.name: blob})[0][0]
+            found[str(tile)] += tile_boxes(
+                out, r, top, left, x, y, shape, width, height, first_row
+            )
+        return found
+
+    def frames(self, frames):
+        """``(frame number, image size, {tile: boxes})`` for each ``(frame, image)``."""
+        ahead = None
+        for g, image in frames:
+            queued = (g, self.queue(image))
+            if ahead is not None:
+                yield ahead[0], ahead[1][0], self.run(ahead[1])
+            ahead = queued
+        if ahead is not None:
+            yield ahead[0], ahead[1][0], self.run(ahead[1])
+        self.pool.shutdown()
 
 
 def detect_tiles(frame, session, origins, tile):
@@ -99,6 +196,12 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--clip", type=Path, required=True)
+    parser.add_argument(
+        "--prepare-threads",
+        type=int,
+        default=4,
+        help="threads preparing tiles ahead of the detector",
+    )
     parser.add_argument(
         "--threads",
         type=int,
@@ -189,15 +292,12 @@ def main():
         frames = iter_frames_from_clip(
             args.clip, {g - args.offset: g for g in wanted}, args.rotation
         )
-        for g, image in frames:
-            height, width = image.shape[:2]
+        pipeline = TilePipeline(session, polygon, args.tiles, args.prepare_threads)
+        for g, (width, height), found in pipeline.frames(frames):
             row = {"frame": g, "size": [width, height], "tiles": {}}
             for tile in args.tiles:
-                boxes = detect_tiles(
-                    image, session, tile_origins(polygon, width, height, tile), tile
-                )
                 row["tiles"][str(tile)] = [
-                    [round(float(v), 3) for v in b] for b in boxes
+                    [round(float(v), 3) for v in b] for b in found[str(tile)]
                 ]
             stream.write(json.dumps(row) + "\n")
             stream.flush()
