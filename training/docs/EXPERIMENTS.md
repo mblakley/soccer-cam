@@ -38,7 +38,8 @@ the same swscale conversion as main.
 default on Windows (`hardware_decode`). The video stays on the CPU when no chip
 can open it, or when it is not 8-bit 4:2:0 at an even size (full-range sources
 included). The conversion handles a picture the decoder returns on the CPU. A
-chip that fails after that check fails the step.
+chip that fails after that check fails the step. (Since 2026-12-17 it hands the
+rest of the video to the CPU instead.)
 
 ## EXP-DEV-13: blank-edge checks on threads (2026-12-17)
 

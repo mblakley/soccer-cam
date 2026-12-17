@@ -1,5 +1,12 @@
 # Current Status
 
+## 2026-12-17 — A chip that fails partway hands the video to the CPU
+
+- If the graphics chip fails partway through ball detection (a lost device or
+  a driver reset), the step reopens the video on the CPU and carries on after
+  the last frame it read, with the same frame numbers, timestamps and pixels,
+  instead of failing a long run.
+
 ## 2026-12-17 — Ball-detect decodes on the graphics chip
 
 - On Windows the ball-detect step now decodes the video on the graphics chip
