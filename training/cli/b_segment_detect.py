@@ -21,12 +21,27 @@ segment is kept as ``seg_<name>.json`` so a stopped run resumes where it left of
 half is written); ``--max-segments`` (timing) writes under ``<out>/_partial``. Segments are
 copied to a local work directory before decoding and deleted after.
 
-Differences from a production run: no person or Near evidence passes (no ``people`` boxes), no
-motion analysis, and one detector session per half instead of per game.
+With ``--near-model`` and ``--person-model`` (each pinned by sha256) the same pass also runs the
+product's evidence detectors, as a production run configured with ``near_model_path`` and
+``person_model_path`` does (``_SampledEvidence``: ``NearBallDetector`` on ``NearCanvas.for_game``,
+the tiled person detector, and ``route_hybrid_rows``). The half's ``detections.json`` then also
+holds, keyed by the same global frames:
+
+    frames            B's rows (x, y, score, size): the twelve best per sample, the B rows a
+                      production run with Near evidence keeps (``raw_candidate_frames`` source 0)
+    near_frames       Near's rows (x, y, score) in source pixels (source 1)
+    routed_frames     the product's routed rows (x, y, score, size, source)
+    people            person boxes (x1, y1, x2, y2, ...) per sample
+
+``people_pts`` / ``time_base`` are left out: they are each segment's own clock.
+
+Differences from a production run: no motion analysis, and one detector session per half instead
+of per game.
 
     python -m training.cli.b_segment_detect --registry F:/training_data/game_registry.json \\
       --game heat__2026.05.28_vs_Fairport_away --half 1 --model B.onnx --model-sha256 <sha> \\
-      --stride 16 --out G:/.../bhalves --work G:/.../work [--max-segments 1]
+      --stride 16 --out G:/.../bhalves --work G:/.../work [--max-segments 1] \\
+      [--near-model near.onnx --near-sha256 <sha> --person-model person.onnx --person-sha256 <sha>]
 """
 
 import argparse
@@ -96,6 +111,36 @@ def to_global(frames: dict, global_offset: int, lo: int, hi: int) -> dict[str, l
     return out
 
 
+def split_evidence(art: dict, off: int, lo: int, hi: int) -> dict[str, dict]:
+    """One segment's production artifact with Near and person evidence, keyed by global frame
+    inside ``[lo, hi]``: B rows and Near rows from ``raw_candidate_frames`` (source 0 / 1), the
+    product's routed rows, and person boxes. Every sample must carry both sources' rows list and
+    a person list, or the run stops."""
+    raw = art.get("raw_candidate_frames")
+    people = art.get("people")
+    if raw is None or people is None or art.get("candidate_sources") != ["B", "Near"]:
+        raise SystemExit(
+            "evidence requested but the artifact has no Near or person rows"
+        )
+    if set(raw) != set(art["frames"]) or {str(k) for k in people} != set(art["frames"]):
+        raise SystemExit("evidence rows do not cover the same samples as B")
+    b, near = {}, {}
+    for k, rows in raw.items():
+        b[k] = [list(r[:4]) for r in rows if r[-1] == 0]
+        near[k] = [list(r[:3]) for r in rows if r[-1] == 1]
+        if len(b[k]) + len(near[k]) != len(rows):
+            raise SystemExit(f"sample {k}: rows with an unknown source")
+    return {
+        "frames": to_global(b, off, lo, hi),
+        "near_frames": to_global(near, off, lo, hi),
+        "routed_frames": to_global(art["frames"], off, lo, hi),
+        "people": to_global({str(k): v for k, v in people.items()}, off, lo, hi),
+    }
+
+
+EVIDENCE_KEYS = ("near_frames", "routed_frames", "people")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--registry", required=True)
@@ -110,6 +155,12 @@ def main(argv=None) -> int:
     ap.add_argument(
         "--max-segments", type=int, default=0, help="timing runs: stop after N segments"
     )
+    ap.add_argument(
+        "--near-model", help="the product's Near detector (with --person-model)"
+    )
+    ap.add_argument("--near-sha256")
+    ap.add_argument("--person-model", help="the product's person detector")
+    ap.add_argument("--person-sha256")
     a = ap.parse_args(argv)
     for flag in ("out", "work"):
         if str(getattr(a, flag)).upper().startswith("C:"):
@@ -129,6 +180,21 @@ def main(argv=None) -> int:
     model_sha = sha256_file(model)
     if model_sha != a.model_sha256:
         raise SystemExit(f"model sha256 {model_sha} is not the pinned {a.model_sha256}")
+    evidence: dict[str, Path] = {}
+    if a.near_model or a.person_model:
+        if not (a.near_model and a.person_model):
+            raise SystemExit("--near-model and --person-model go together")
+        for role, path, pinned in (
+            ("near", a.near_model, a.near_sha256),
+            ("person", a.person_model, a.person_sha256),
+        ):
+            evidence[role] = Path(path).resolve()
+            got = sha256_file(evidence[role])
+            if got != pinned:
+                raise SystemExit(
+                    f"{role} model sha256 {got} is not the pinned {pinned}"
+                )
+    evidence_sha = {role: sha256_file(p) for role, p in evidence.items()}
     home = game_home(Path(a.registry), a.game)
     gj = home / "game.json"
     meta = json.loads(gj.read_bytes())
@@ -150,16 +216,25 @@ def main(argv=None) -> int:
     work.mkdir(parents=True, exist_ok=True)
     use_gpu = a.device.startswith(("cuda", "gpu"))
     session = open_model(model, use_gpu)
-    model_info = {"source": "path", "path": str(model), "sha256": model_sha}
+    model_info: dict = {"source": "path", "path": str(model), "sha256": model_sha}
+    if evidence:
+        model_info["evidence_sha256"] = evidence_sha
 
     frames: dict[str, list] = {}
+    extra: dict[str, dict] = {k: {} for k in EVIDENCE_KEYS} if evidence else {}
+    evidence_facts: dict = {}
     seg_receipts, fps, size = [], None, None
     started = time.monotonic()
     print(
         f"{a.game} h{a.half}: frames {lo}-{hi}, {len(segs)} segments, stride {a.stride}",
         flush=True,
     )
-    resume_key = {"model_sha256": model_sha, "stride": a.stride, "play": [lo, hi]}
+    resume_key = {
+        "model_sha256": model_sha,
+        "stride": a.stride,
+        "play": [lo, hi],
+        "evidence_sha256": evidence_sha,
+    }
     for s in segs:
         off, n = int(s["global_offset"]), int(s["frames"])
         raw = home / f"{s['seg']}.mp4"
@@ -169,6 +244,9 @@ def main(argv=None) -> int:
             seg = json.loads(done.read_bytes())
             if seg["key"] == resume_key and seg["receipt"]["global_offset"] == off:
                 frames.update(seg["frames"])
+                for key in extra:
+                    extra[key].update(seg[key])
+                evidence_facts = evidence_facts or seg.get("evidence_facts", {})
                 fps = fps or seg["fps"]
                 if size not in (None, tuple(seg["size"])):
                     raise SystemExit(
@@ -189,6 +267,8 @@ def main(argv=None) -> int:
                 device=a.device,
                 detect_frame_interval=a.stride,
                 detect_frame_phase=sample_phase(off, a.stride),
+                near_model_path=str(evidence["near"]) if evidence else None,
+                person_model_path=str(evidence["person"]) if evidence else None,
             )
             out_json = Path(tmp) / "detections.json"
             _run_detection_with_session(
@@ -212,7 +292,29 @@ def main(argv=None) -> int:
             raise SystemExit(f"{s['seg']}: frame size differs from earlier segments")
         size = (art["src_w"], art["src_h"])
         fps = fps or art["fps"]
-        here = to_global(art["frames"], off, lo, hi)
+        if evidence:
+            parts = split_evidence(art, off, lo, hi)
+            here = parts.pop("frames")
+            facts = {
+                k: art[k]
+                for k in (
+                    "canvas",
+                    "near_checkpoint_sha256",
+                    "candidate_sources",
+                    "candidate_source_sha256",
+                    "observation_profile",
+                    "person_tiles",
+                )
+                if k in art
+            }
+            if evidence_facts and facts != evidence_facts:
+                raise SystemExit(
+                    f"{s['seg']}: evidence settings differ between segments"
+                )
+            evidence_facts = facts
+        else:
+            parts = {}
+            here = to_global(art["frames"], off, lo, hi)
         receipt = {"seg": s["seg"], "global_offset": off, "frames": n, "sha256": digest}
         tmp_done = done.with_suffix(".tmp")
         tmp_done.write_text(
@@ -223,11 +325,15 @@ def main(argv=None) -> int:
                     "fps": fps,
                     "size": size,
                     "frames": here,
+                    **parts,
+                    "evidence_facts": evidence_facts,
                 }
             )
         )
         tmp_done.replace(done)
         frames.update(here)
+        for key in extra:
+            extra[key].update(parts[key])
         seg_receipts.append(receipt)
         print(
             f"  {s['seg']}: {len(art['frames'])} samples in {time.monotonic() - t0:.0f} s",
@@ -244,6 +350,9 @@ def main(argv=None) -> int:
         "frames": dict(sorted(frames.items(), key=lambda kv: int(kv[0]))),
         "model": model_info,
     }
+    for key, rows in extra.items():
+        detections[key] = dict(sorted(rows.items(), key=lambda kv: int(kv[0])))
+    detections.update(evidence_facts)
     produced = {
         "game": a.game,
         "game_json_sha256": sha256_file(gj),
@@ -257,7 +366,9 @@ def main(argv=None) -> int:
             "play": [lo, hi],
         },
         "model_sha256": model_sha,
-        "detector_config": "BallDetectStepConfig defaults (production)",
+        "evidence_sha256": evidence_sha,
+        "detector_config": "BallDetectStepConfig defaults (production)"
+        + (", with Near and person evidence" if evidence else ""),
         "device": a.device,
         "seconds": round(time.monotonic() - started, 1),
         "partial": bool(a.max_segments),
