@@ -794,6 +794,22 @@ HARD_FRAME_SHARE_MAX = (
     0.4  # rows carrying a hard negative, at most this share of all rows
 )
 HARD_HEAD_SHARE = 0.25
+AT_PERSON_DROP = "at a person below the head: may be a ball at a foot or in hands"
+
+
+def at_person(x: float, y: float, d, people, head_share: float) -> bool:
+    """A spot inside a person box below its head zone (the top ``head_share``), or within one ball
+    size ``d`` of the box's bottom edge (the feet): where a ball at a foot or in hands sits. Spots
+    in the head zone are not at a person here: heads are a target category of hard negatives."""
+    d = d if d is not None and math.isfinite(d) and d > 0 else 0.0
+    for b in people:
+        x1, y1, x2, y2 = (float(v) for v in b[:4])
+        head = y1 + head_share * (y2 - y1)
+        inside = x1 <= x <= x2 and head < y <= y2
+        feet = x1 - d <= x <= x2 + d and y2 - d <= y <= y2 + d
+        if inside or feet:
+            return True
+    return False
 
 
 def hard_spots(cands, kept, ball_xy, polygon, people, geometry) -> list[dict]:
@@ -820,8 +836,8 @@ def hard_spots(cands, kept, ball_xy, polygon, people, geometry) -> list[dict]:
         if (round(x, 2), round(y, 2)) not in kept_set:
             cat = "static spot"
         elif any(
-            x1 <= x <= x2 and y1 <= y <= y1 + HARD_HEAD_SHARE * (y2 - y1)
-            for x1, y1, x2, y2 in people
+            p[0] <= x <= p[2] and p[1] <= y <= p[1] + HARD_HEAD_SHARE * (p[3] - p[1])
+            for p in people
         ):
             cat = "head"
         elif cv2.pointPolygonTest(poly, (float(x), float(y)), False) < 0:
@@ -836,6 +852,7 @@ def hard_spots(cands, kept, ball_xy, polygon, people, geometry) -> list[dict]:
                 "expected_d": round(d, 2),
                 "category": cat,
                 "source": "b",
+                "at_person": at_person(x, y, d, people, HARD_HEAD_SHARE),
             }
         )
     return out
@@ -954,6 +971,9 @@ def near_hard_negatives(
                     "expected_d": round(d, 2) if math.isfinite(d) else None,
                     "category": group,
                     "source": "near",
+                    "at_person": at_person(
+                        x, y, d, people[str(f)], NEAR_HARD_PERSON_SHARE
+                    ),
                 }
             )
     chosen: set[int] = set()
@@ -1926,6 +1946,10 @@ def build(args) -> None:
             "second_ball": "a frame where any remaining spot has a ball-sized image fit of either "
             f"polarity ({MACHINE_FIT_MIN_RATIO:g}-{MACHINE_FIT_MAX_RATIO:g} x expected) keeps "
             "none of its spots as negatives (hard_negatives_dropped)",
+            "at_person": "a spot inside a person box below its head zone, or within one ball "
+            "size of the box's bottom edge, is dropped (a ball at a foot or in hands); head-zone "
+            "spots stay negatives. Needs person boxes in the half run (machine_labels "
+            "people_boxes); without them it cannot apply",
             "reviewed_not_negative": [
                 {"game": g, "frame": f, "x": x, "y": y, "why": w}
                 for (g, f, x, y), w in sorted(REVIEWED_NOT_NEGATIVE.items())
@@ -2394,6 +2418,11 @@ def cut(
     if any(ball_sized_in_image(h.get("image_measure") or {}, h) for h in kept_hard):
         dropped_hard = [{**h, "dropped": SECOND_BALL_DROP} for h in kept_hard]
         kept_hard = []
+    # A spot at a person below the head (a ball at a foot or in hands) is never a negative.
+    dropped_hard += [
+        {**h, "dropped": AT_PERSON_DROP} for h in kept_hard if h.get("at_person")
+    ]
+    kept_hard = [h for h in kept_hard if not h.get("at_person")]
     for h in list(kept_hard):
         why = REVIEWED_NOT_NEGATIVE.get((gid, int(frame), round(h["x"]), round(h["y"])))
         if why:

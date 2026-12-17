@@ -837,3 +837,40 @@ def test_a_spot_reviewed_as_a_ball_is_never_a_negative(tmp_path, monkeypatch):
         row["hard_negatives_dropped"][0]["dropped"]
         == "reviewed by eye: a ball at a foot"
     )
+
+
+def test_at_person_is_below_the_head_or_at_the_feet():
+    person = [[100.0, 100.0, 140.0, 200.0, 0.9]]  # a score after the box is ignored
+    assert not nm.at_person(
+        120.0, 110.0, 10.0, person, 0.25
+    )  # head zone: a valid negative
+    assert nm.at_person(120.0, 150.0, 10.0, person, 0.25)  # in hands, chest height
+    assert nm.at_person(120.0, 198.0, 10.0, person, 0.25)  # at the feet, inside
+    assert nm.at_person(147.0, 207.0, 10.0, person, 0.25)  # beside the feet, within d
+    assert not nm.at_person(
+        155.0, 207.0, 10.0, person, 0.25
+    )  # more than d from the feet
+    assert not nm.at_person(120.0, 215.0, 10.0, person, 0.25)  # more than d below
+    assert not nm.at_person(300.0, 150.0, 10.0, person, 0.25)  # away from the person
+    assert not nm.at_person(120.0, 150.0, 10.0, [], 0.25)  # no person boxes
+
+
+def test_a_spot_at_a_person_is_never_a_negative(tmp_path):
+    canvas = nm.BandCanvas.for_game(SIZE, POLYGON)
+    y = (canvas.top + canvas.bottom) / 2
+    spots = [
+        {
+            "x": x,
+            "y": y,
+            "category": "other",
+            "source": "near",
+            "expected_d": 14.0,
+            "at_person": at,
+        }  # fmt: skip
+        for x, at in ((2000.0, True), (5000.0, False))
+    ]
+    row, _, _ = _cut(tmp_path, 14, spots)
+    assert [h["x"] for h in row["hard_negatives"]] == [5000.0]
+    assert [(h["x"], h["dropped"]) for h in row["hard_negatives_dropped"]] == [
+        (2000.0, nm.AT_PERSON_DROP)
+    ]
