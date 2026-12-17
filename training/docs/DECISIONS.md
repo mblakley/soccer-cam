@@ -13,16 +13,20 @@ content or decision changed.*
 more. Every recording is measured on one 7680-wide scale and its map is expressed in its own pixels.
 
 - **7680x2160** keeps its measured join at column 3838.5, which is never moved. Its maps are unchanged.
+  Another camera with this frame size and a join elsewhere is `abstained` /
+  `stitch_join_not_at_known_column`.
 - **Any other size** is first checked for a sharp join. If there is none, the fit starts at the centre
-  column, then at any other column the scan names, and is repeated at the column where the doubled
-  details really sit.
+  column, then at any other column the scan names, and is repeated until it sits at the column its
+  doubled details straddle. One fit only gets part of the way there.
 - **A sharp join** doubles nothing, so there is no echo to fit. It is located and reported as
   `abstained` / `sharp_stitch_join_not_supported`. Correcting it is separate work.
-- **No join located** is `abstained` / `stitch_join_not_found`. That includes single-lens cameras.
+- **No join located** is `abstained` / `stitch_join_not_found`, or `too_few_usable_crossings` when too
+  few people were seen. That includes single-lens cameras.
 
 **No recording is reported as aligned.** A measurement that did so was built, and reviews kept finding
 visible offsets that it passed (EXP-STITCH-04). Until one is proven, `not_applicable` only means
-disabled or already corrected, and anything else without a map is `abstained`.
+calibration was not requested or a correction is already in place, and anything else without a map is
+`abstained`.
 
 ## 2026-12-16 (b): One stitch map per recording; match phases play no part
 

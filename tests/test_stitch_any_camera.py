@@ -130,17 +130,25 @@ _REFUSED = (_ENOUGH, None, "crossings_disagree_on_one_map", {})
 _DAHUA = (4096, 1800)
 
 
-def _mapped(name, echo_column=None):
+def _mapped(name, echo_column):
     return _ENOUGH, {"map": name}, None, {"echo_column": echo_column}
 
 
 @pytest.mark.parametrize(
     ("recording", "row_map", "reason"),
     [
-        (_FakeRecording({3838.5: _mapped("known")}), "known", None),
+        (_FakeRecording({3838.5: _mapped("known", 3836.0)}), "known", None),
+        # Same frame size, other camera: its echoes straddle another column.
+        (
+            _FakeRecording({3838.5: _mapped("other camera", 3862.0)}),
+            None,
+            "stitch_join_not_at_known_column",
+        ),
         # A known join is never moved to another column.
         (
-            _FakeRecording({3838.5: _REFUSED, 2500: _mapped("scan")}, scan=2500),
+            _FakeRecording(
+                {3838.5: _REFUSED, 2500: _mapped("scan", 2500.0)}, scan=2500
+            ),
             None,
             "crossings_disagree_on_one_map",
         ),
@@ -151,7 +159,9 @@ def _mapped(name, echo_column=None):
         ),
         (
             _FakeRecording(
-                {3839.5: _NOTHING, 2500: _mapped("scan")}, size=_DAHUA, scan=2500
+                {3839.5: _NOTHING, 2500: _mapped("scan", 2501.0)},
+                size=_DAHUA,
+                scan=2500,
             ),
             "scan",
             None,
@@ -161,14 +171,46 @@ def _mapped(name, echo_column=None):
             None,
             "crossings_disagree_on_one_map",
         ),
-        # A blended join found near a guess is fitted again where it really is.
+        # Each fit only gets part of the way to the join, so it is repeated.
         (
             _FakeRecording(
-                {3839.5: _mapped("guess", 3825.0), 3825.0: _mapped("real")},
+                {
+                    3839.5: _mapped("guess", 3862.0),
+                    3862.0: _mapped("nearer", 3875.0),
+                    3875.0: _mapped("real", 3876.0),
+                },
                 size=_DAHUA,
             ),
             "real",
             None,
+        ),
+        (
+            _FakeRecording(
+                {
+                    3839.5: _NOTHING,
+                    2500: _mapped("scan", 2520.0),
+                    2520.0: _mapped("real", 2520.5),
+                },
+                size=_DAHUA,
+                scan=2500,
+            ),
+            "real",
+            None,
+        ),
+        (
+            _FakeRecording(
+                {3839.5: _mapped("guess", 3862.0), 3862.0: _REFUSED}, size=_DAHUA
+            ),
+            None,
+            "crossings_disagree_on_one_map",
+        ),
+        (
+            _FakeRecording(
+                {3839.5: _mapped("a", 3862.0), 3862.0: _mapped("b", 3839.5)},
+                size=_DAHUA,
+            ),
+            None,
+            "stitch_join_not_settled",
         ),
         (
             _FakeRecording({3839.5: _NOTHING}, size=_DAHUA),

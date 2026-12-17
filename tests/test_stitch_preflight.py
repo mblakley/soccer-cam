@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 
 from video_grouper.inference import stitch_fit, stitch_match, stitch_scout
+from video_grouper.inference.stitch_geometry import StitchGeometry
 from video_grouper.inference.world_geometry import polygon_sha256
 from video_grouper.pipeline.base import StepContext, StepSpec
 from video_grouper.pipeline.manifest import PipelineManifest
@@ -348,6 +349,27 @@ async def test_missing_evidence_records_a_reason_and_unbinds_stale_map(
 
 
 @pytest.mark.asyncio
+async def test_a_crop_outside_the_picture_never_costs_the_render(tmp_path, monkeypatch):
+    def analyze(*_):
+        StitchGeometry(3840, 1080).crop(
+            np.zeros((1080, 3840, 3), np.uint8), (0, 9000, 200, 9200)
+        )
+
+    monkeypatch.setattr(stitch_preflight, "_analyze", analyze)
+    manifest = PipelineManifest.load_or_init(
+        tmp_path, str(tmp_path / "input.mp4"), str(tmp_path / "render.mp4")
+    )
+    ctx = StepContext(group_dir=tmp_path, team_name=None, storage_path=tmp_path)
+    step = StitchPreflightStep(StitchPreflightConfig(enabled=True))
+    assert await step.run(manifest, ctx)
+    receipt = json.loads((tmp_path / "stitch-preflight-report.json").read_bytes())
+    assert receipt == {
+        "status": "abstained",
+        "reason": "unusable_calibration_evidence",
+    }
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("scenario", "reason"),
     [
@@ -521,7 +543,8 @@ async def test_one_map_is_fitted_to_every_crossing_in_the_recording(
         assessed.append((start, end))
         if scenario == "no_supported_map":
             return None, reason, {"fit": {"status": "holdout_failed"}}
-        return row_map, None, {"fit": {"status": "supported", "map": row_map}}
+        fit = {"status": "supported", "map": row_map}
+        return row_map, None, {"echo_column": seam_x - 1.5, "fit": fit}
 
     def missing_clock(*_):
         raise OSError("Cannot read the native clock")

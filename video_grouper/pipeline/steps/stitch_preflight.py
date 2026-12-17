@@ -16,7 +16,8 @@ The report's ``status`` is one of:
 A join that cuts sharply from one half to the other doubles nothing, so there is
 no echo to fit a map to. It is located and reported, but not corrected.
 
-Nothing here depends on the camera's brand or frame size.
+Nothing here depends on the camera's brand. The frame size only says where to
+look first, and a fit whose echoes sit elsewhere is refused or moved there.
 """
 
 from __future__ import annotations
@@ -53,6 +54,11 @@ logger = logging.getLogger(__name__)
 MAX_WINDOWS = 48
 # At least three fit and two check crossings under the interleaved split.
 MIN_WINDOWS = 6
+# Working pixels. A fit is at its join once its echoes sit this close to it.
+SETTLED = 2.0
+MAX_REFITS = 10
+# How far from a known join its echoes may sit. One 46 px away pulls them 23.
+KNOWN_SEAM_REACH = 10.0
 
 
 class _NoEvidence(ValueError):
@@ -345,10 +351,28 @@ def _fit_at(recording, column, report):
     centers, row_map, reason, evidence = recording.fit(
         column, recording.crossings(column)
     )
-    report.update(
-        seam_x=column, crossing_centers=centers, evidence=evidence, reason=reason
-    )
+    report.update(seam_x=column, crossing_centers=centers, reason=reason)
+    if evidence is not None:
+        report["evidence"] = evidence
     return row_map
+
+
+def _settle(recording, row_map, report):
+    """Move an accepted fit to the column its own echoes straddle.
+
+    The matcher reaches some way past the column it is given, but only sees the
+    nearer part of a join further out. Each fit therefore lands closer, and the
+    halves must be joined exactly where the steps stop.
+    """
+    for _ in range(MAX_REFITS):
+        if (
+            row_map is None
+            or abs(report["evidence"]["echo_column"] - report["seam_x"]) <= SETTLED
+        ):
+            return row_map
+        row_map = _fit_at(recording, report["evidence"]["echo_column"], report)
+    report["reason"] = "stitch_join_not_settled"
+    return None
 
 
 def _find_map(recording, report):
@@ -363,24 +387,24 @@ def _find_map(recording, report):
             )
             return None
     column = geometry.expected_seam
-    centers, row_map, reason, evidence = recording.fit(
-        column, recording.crossings(column)
-    )
-    report.update(seam_x=column, crossing_centers=centers, reason=reason)
-    if evidence is not None:
-        report["evidence"] = evidence
+    row_map = _fit_at(recording, column, report)
     if geometry.seam_is_known:
+        if (
+            row_map is not None
+            and abs(report["evidence"]["echo_column"] - column) > KNOWN_SEAM_REACH
+        ):
+            # Another camera with this frame size joins its halves elsewhere.
+            report["reason"] = "stitch_join_not_at_known_column"
+            return None
         return row_map
     if row_map is not None:
-        # The matcher reaches some way past the column it is given, but the
-        # correction joins the halves exactly there. Fit again at the real join.
-        return _fit_at(recording, evidence["echo_column"], report)
+        return _settle(recording, row_map, report)
+    centers = report["crossing_centers"]
     # Nothing to correct at the expected column. Another camera may join its
     # halves elsewhere, so look there before drawing any conclusion.
     elsewhere, report["scan"] = recording.scan()
     if elsewhere is not None:
-        # A column that stands out but fails its checks is unclear evidence.
-        return _fit_at(recording, elsewhere, report)
+        return _settle(recording, _fit_at(recording, elsewhere, report), report)
     if len(centers) >= MIN_WINDOWS:
         report["reason"] = "stitch_join_not_found"
     return None
@@ -499,6 +523,7 @@ class StitchPreflightStep(PipelineStep[StitchPreflightConfig]):
 
     async def run(self, manifest: PipelineManifest, ctx: StepContext) -> bool:
         import av
+        import cv2
 
         manifest.artifacts.pop("render_stitch_path", None)
         source = Path(cast(str, manifest.get("input_path")))
@@ -540,7 +565,14 @@ class StitchPreflightStep(PipelineStep[StitchPreflightConfig]):
                     "status": "abstained",
                     "reason": "rotated_recording_not_supported",
                 }
-            except (OSError, ValueError, TypeError, KeyError, av.FFmpegError) as error:
+            except (
+                OSError,
+                ValueError,
+                TypeError,
+                KeyError,
+                av.FFmpegError,
+                cv2.error,
+            ) as error:
                 logger.warning(
                     "stitch preflight: unusable calibration evidence (%s)", error
                 )
