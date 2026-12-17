@@ -34,6 +34,7 @@ class Settings:
     join_max: float = 4.0
     join_margin: float = 0.35
     min_seconds: float = 1.0
+    blip_seconds: float = 0.5
 
 
 def weak(team):
@@ -378,5 +379,11 @@ def track_clip(samples, polygon, cfg=None, join=True):
     joins = []
     if join:
         pieces = split_numbers(pieces)
+        # Off-field people and blips would only stand as false rivals.
+        pieces = [
+            p
+            for p in pieces
+            if p.times[-1] - p.times[0] >= cfg.blip_seconds and np.mean(p.inside) >= 0.3
+        ]
         pieces, joins = join_pieces(pieces, cfg)
     return players_only(pieces, cfg), joins

@@ -135,8 +135,19 @@ def runs(path, steady):
     return out
 
 
+def tracks_to_cover(counts, share):
+    """Fewest tracks that together hold ``share`` of one person's named boxes."""
+    counts = np.sort(np.asarray(counts))[::-1]
+    return int(np.searchsorted(np.cumsum(counts), share * counts.sum()) + 1)
+
+
 def score_labelled(
-    tracks, reference, ignore=("bench",), certain=("sure", "likely"), steady=10
+    tracks,
+    reference,
+    ignore=("bench",),
+    certain=("sure", "likely"),
+    steady=10,
+    cover=0.9,
 ):
     """Identity scores over labelled boxes.
 
@@ -187,6 +198,9 @@ def score_labelled(
         "idf1_tracked": float(shared[rows, cols].sum() / max(total, 1)),
         "people": len(people),
         "tracks_per_person": float(
+            np.mean([tracks_to_cover(row, cover) for row in shared]) if people else 0.0
+        ),
+        "tracks_per_person_any": float(
             sum(len(v) for v in owners.values()) / max(len(people), 1)
         ),
         "wrong_joins": switches,
