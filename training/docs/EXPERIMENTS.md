@@ -221,6 +221,20 @@ labels.json sha256 starts 2f5be225b04fd785. Answers: pairs 30 same, 34 different
 - The 4 dropped pairs were all tracker candidates whose kit vote failed to tell white from navy, often against
   the yellow wall. Kit assignment is weaker than assumed and is a tracking problem in its own right.
 
+### 2026-12-17: cap the join cost at 0.62 (r23, rejected; commit 7b46eb3c, `--set join_limit=0.62`)
+
+The human answers put the tracker's right joins at cost 0.20 to 0.61 and two of its three wrong ones at 0.63 and
+0.80, so r23 refuses any join costing more than 0.62.
+
+| run | Flash IDF1 | Flash tracks/player | Flash human wrong joins | Flash human same-joined | Sp. IDF1 | Sp. tracks/player | Sp. wrong joins |
+|---|---|---|---|---|---|---|---|
+| r21ab | 0.874 | 1.67 | 3 | 11 | 0.908 | 1.79 | 1 |
+| r23 | 0.821 | 1.94 | 1 | 11 | 0.876 | 1.86 | 0 |
+
+It removes the two expensive wrong joins but also 9 Flash and 18 Spencerport joins, nearly all right, that the
+human set does not cover. The 13 joins with a human answer were too few to place a threshold; costs of right and
+wrong joins overlap across the clip. Runs took 96 s and 85 s with cached looks; peak RAM 1.3 and 2.1 GB.
+
 ### 2026-12-17: who has the ball, against human answers (Flash, r18 stats)
 
 77 ball questions, one every 0.6 s where the ball track is sure. Answers: 44 on a player (38 of them on a
