@@ -23,8 +23,8 @@ all 400 frames (and to the earlier main run). Whole call 13.3-13.8 s on main,
 12.0-12.7 s threaded; about 9.3 s of each is the one-off leveled panorama, so
 the blank checks themselves went from about 4.0-4.5 s to 2.7-3.4 s.
 
-**Decision.** Keep: exact output, about a third less time in this part of the
-plan on a loaded laptop.
+**Decision.** Keep: exact output, about a quarter less time in the blank checks
+on a loaded laptop (about 8% of the whole call).
 
 ## EXP-DEV-12: OpenVINO as an add-on for ball models on Iris Xe (2026-12-17)
 
