@@ -86,11 +86,27 @@ def main():
     parser.add_argument("--fps", type=float, required=True)
     parser.add_argument("--numbers", type=Path, help="Output of the numbers step")
     parser.add_argument("--no-join", action="store_true")
+    parser.add_argument(
+        "--looks",
+        action="store_true",
+        help="Tell teammates apart by look (needs torch)",
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     cfg = Settings()
     samples, header, _ = load_samples(args.crops, args.fps, args.numbers)
-    pieces, joins = track_clip(samples, header["polygon"], cfg, join=not args.no_join)
+    looks = None
+    if args.looks:
+        from training.player_tracks.looks import Looks
+
+        data = np.load(args.crops)
+        looks = Looks(data["rows"], data["crops"])
+        looks.load(args.crops.with_suffix(".looks.npz"))
+    pieces, joins = track_clip(
+        samples, header["polygon"], cfg, join=not args.no_join, looks=looks
+    )
+    if looks is not None:
+        looks.save(args.crops.with_suffix(".looks.npz"))
     result = as_json(pieces, joins, header, cfg)
     args.output.write_text(json.dumps(result), encoding="utf-8")
     print(json.dumps(result["summary"]))

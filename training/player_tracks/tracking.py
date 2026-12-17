@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
+from training.player_tracks.looks import look_gap
 from training.player_tracks.numbers import vote
 
 BLOCKED = 1e6
@@ -36,6 +37,9 @@ class Settings:
     min_seconds: float = 1.0
     blip_seconds: float = 0.5
     block_support: float = 5.0
+    look_weight: float = 3.0
+    look_free: float = 0.12
+    look_limit: float = 0.45
     crossing_overlap: float = 0.3
 
 
@@ -222,7 +226,7 @@ def end_velocity(piece, at_end, seconds=0.6):
     return slope
 
 
-def join_cost(a, b, cfg):
+def join_cost(a, b, cfg, looks=None):
     gap = b.times[0] - a.times[-1]
     if gap <= 0:
         return BLOCKED
@@ -259,7 +263,14 @@ def join_cost(a, b, cfg):
     gate = min(cfg.join_max, cfg.join_gate + cfg.join_per_second * gap)
     if miss > gate:
         return BLOCKED
-    return miss / gate + 0.5 * size + 0.08 * gap + cfg.colour_weight * tint
+    cost = miss / gate + 0.5 * size + 0.08 * gap + cfg.colour_weight * tint
+    if looks is not None:
+        seen = look_gap(looks(a, True), looks(b, False))
+        if seen is not None:
+            if seen > cfg.look_limit:
+                return BLOCKED
+            cost += cfg.look_weight * max(0.0, seen - cfg.look_free)
+    return cost
 
 
 def box_iou(a, b):
@@ -355,7 +366,7 @@ def chained(first, second):
     return second.times[0] > first.times[-1]
 
 
-def join_pieces(pieces, cfg):
+def join_pieces(pieces, cfg, looks=None):
     """Join pieces end to start, easiest first, refusing close calls."""
     pieces = sorted(pieces, key=lambda p: p.times[0])
     joins = []
@@ -363,7 +374,10 @@ def join_pieces(pieces, cfg):
     alive = np.ones(n, dtype=bool)
     cost = np.array(
         [
-            [BLOCKED if i == j else join_cost(a, b, cfg) for j, b in enumerate(pieces)]
+            [
+                BLOCKED if i == j else join_cost(a, b, cfg, looks)
+                for j, b in enumerate(pieces)
+            ]
             for i, a in enumerate(pieces)
         ]
     ).reshape(n, n)
@@ -410,8 +424,8 @@ def join_pieces(pieces, cfg):
             # Only the joined piece changed, so only its row and column do.
             for k in np.flatnonzero(alive):
                 if k != i:
-                    cost[i, k] = join_cost(a, pieces[k], cfg)
-                    cost[k, i] = join_cost(pieces[k], a, cfg)
+                    cost[i, k] = join_cost(a, pieces[k], cfg, looks)
+                    cost[k, i] = join_cost(pieces[k], a, cfg, looks)
     return [p for p, keep in zip(pieces, alive, strict=True) if keep], joins
 
 
@@ -424,7 +438,8 @@ def players_only(pieces, cfg):
     ]
 
 
-def track_clip(samples, polygon, cfg=None, join=True):
+def track_clip(samples, polygon, cfg=None, join=True, looks=None):
+    """``looks(piece, at_end)`` optionally tells teammates apart when joining."""
     cfg = cfg or Settings()
     pieces = short_tracks(samples, polygon, cfg)
     joins = []
@@ -438,5 +453,7 @@ def track_clip(samples, polygon, cfg=None, join=True):
             for p in pieces
             if p.times[-1] - p.times[0] >= cfg.blip_seconds and np.mean(p.inside) >= 0.3
         ]
-        pieces, joins = join_pieces(pieces, cfg)
+        if looks is not None and hasattr(looks, "prepare"):
+            looks.prepare(pieces)
+        pieces, joins = join_pieces(pieces, cfg, looks)
     return players_only(pieces, cfg), joins

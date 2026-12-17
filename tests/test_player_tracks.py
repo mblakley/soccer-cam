@@ -65,6 +65,26 @@ def test_teammates_who_disappear_together_are_left_broken():
     assert joins == []
 
 
+def test_looks_settle_teammates_who_disappear_together():
+    # Both vanish for 2 s side by side; each looks different, so both are rejoined.
+    def path(side):
+        return lambda t: (
+            None if 2 < t < 4 else (600 + side * (15 if t <= 2 else 25), 500, 0.9)
+        )
+
+    def looks(piece, at_end):
+        boxes = piece.boxes[-3:] if at_end else piece.boxes[:3]
+        left = np.mean([b[0] + b[2] for b in boxes]) / 2 < 600
+        return np.array([1.0, 0.0]) if left else np.array([0.0, 1.0])
+
+    samples = clip([("white", path(-1)), ("white", path(1))])
+    tracks, joins = track_clip(samples, FIELD, looks=looks)
+    assert len(joins) == 2 and len(tracks) == 2
+    for track in tracks:
+        sides = {(b[0] + b[2]) / 2 < 600 for b in track.boxes}
+        assert len(sides) == 1
+
+
 def test_one_track_never_has_two_boxes_in_a_frame():
     paths = [("white", lambda t, k=k: (500 + 70 * k, 500, 0.9)) for k in range(4)]
     tracks, _ = track_clip(clip(paths), FIELD)
