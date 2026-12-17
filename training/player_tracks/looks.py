@@ -83,6 +83,28 @@ class Looks:
                 for i, v in zip(pick, both.numpy(), strict=True):
                     self.cache[i] = v / np.linalg.norm(v)
 
+    def whole(self, piece, count=8):
+        """A look from ``count`` crops spread evenly along the piece."""
+        pick = np.unique(
+            np.linspace(0, len(piece.frames) - 1, count).round().astype(int)
+        )
+        found = [
+            self.key.get(
+                (
+                    int(piece.frames[i]),
+                    round(float(piece.boxes[i][0]), 1),
+                    round(float(piece.boxes[i][1]), 1),
+                )
+            )
+            for i in pick
+        ]
+        rows = [i for i in found if i is not None]
+        self.embed([i for i in rows if i not in self.cache])
+        if not rows:
+            return None
+        mean = np.mean([self.cache[i] for i in rows], axis=0)
+        return mean / np.linalg.norm(mean)
+
     def __call__(self, piece, at_end):
         rows = self.end_crops(piece, at_end)
         self.embed([i for i in rows if i not in self.cache])

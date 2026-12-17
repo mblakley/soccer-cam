@@ -255,3 +255,44 @@ def test_human_answers_find_breaks_wrong_joins_and_ball_owners():
     assert got["wrong_joins"] == ["p1"] and got["breaks"] == ["p2"]
     assert got["pairs"]["different, apart"] == 1 and got["pairs"]["not kept"] == 1
     assert got["on_ball"] == {2: 1}
+
+
+def test_unnamed_piece_goes_to_the_numbered_player_it_looks_like():
+    # Two numbered teammates; #24 leaves the field for a while, during which an
+    # unnamed piece with #24's look appears far from where #24 was last seen.
+    def stays(x):
+        return lambda t: (x, 500, 0.9)
+
+    def leaves(t):
+        # Off for 12 s: longer than ordinary joining allows.
+        return None if 2 <= t < 14 else (300 + 10 * t, 500, 0.9)
+
+    def returns(t):
+        return (1000, 500, 0.9) if 8.5 <= t < 10 else None
+
+    samples = clip(
+        [("white", leaves), ("white", stays(900)), ("white", returns)], seconds=16.0
+    )
+    labelled = []
+    for s in samples:
+        reads = []
+        for b in s[2]:
+            x = (b[0] + b[2]) / 2
+            reads.append(
+                clean("24", 0.9) if x < 600 else clean("16", 0.9) if x == 900 else None
+            )
+        labelled.append((*s[:5], reads))
+
+    def looks(piece, at_end):
+        x = np.mean([(b[0] + b[2]) / 2 for b in piece.boxes])
+        return np.array([0.0, 1.0]) if x == 900 else np.array([1.0, 0.0])
+
+    off = Settings(gallery=False)
+    on = Settings(gallery=True)
+    before, _ = track_clip(labelled, FIELD, off, looks=looks)
+    after, joins = track_clip(labelled, FIELD, on, looks=looks)
+    assert len(after) == len(before) - 1
+    assert [j["number"] for j in joins if j.get("by") == "gallery"] == ["24"]
+    # A player is never in two places at once.
+    for track in after:
+        assert len(set(track.frames)) == len(track.frames)

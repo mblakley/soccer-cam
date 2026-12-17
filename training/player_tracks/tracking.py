@@ -53,6 +53,9 @@ class Settings:
     lone_exclusive: bool = (
         True  # ...and only while no well-read piece wears that number
     )
+    gallery: bool = False  # match unnamed pieces to numbered players by look
+    gallery_limit: float = 0.30  # look distance beyond which no player is close enough
+    gallery_margin: float = 0.06  # the best player must beat the next by this much
 
 
 def weak(team):
@@ -520,6 +523,104 @@ def join_pieces(pieces, cfg, looks=None):
     return [p for p, keep in zip(pieces, alive, strict=True) if keep], joins
 
 
+def whole_look(looks, piece):
+    """One look for a whole piece: spread crops if offered, else both ends."""
+    if hasattr(looks, "whole"):
+        return looks.whole(piece)
+    seen = [v for v in (looks(piece, False), looks(piece, True)) if v is not None]
+    if not seen:
+        return None
+    mean = np.mean(seen, axis=0)
+    return mean / np.linalg.norm(mean)
+
+
+def gallery_fit(player, piece, overlap):
+    """Whether ``piece`` fits in a gap of ``player``: never on the field together
+    for more than ``overlap`` seconds, and reachable from the boxes either side."""
+    times = np.asarray(player.times)
+    step = np.median(np.diff(piece.times)) if len(piece.times) > 1 else 0.1
+    near = (
+        np.abs(
+            times[np.searchsorted(times, piece.times).clip(0, len(times) - 1)]
+            - np.asarray(piece.times)
+        )
+        < step / 2
+    )
+    if near.sum() * step > overlap:
+        return False
+    before = np.searchsorted(times, piece.times[0]) - 1
+    after = np.searchsorted(times, piece.times[-1], side="right")
+    checks = []
+    if before >= 0:
+        checks.append(
+            (player.boxes[before], piece.boxes[0], piece.times[0] - times[before])
+        )
+    if after < len(times):
+        checks.append(
+            (piece.boxes[-1], player.boxes[after], times[after] - piece.times[-1])
+        )
+    for one, other, gap in checks:
+        height = min(one[3] - one[1], other[3] - other[1])
+        if box_gap(one, other, 0.0) / height > 2 + 5 * max(gap, 0):
+            return False
+    return True
+
+
+def match_unnamed(pieces, cfg, looks):
+    """Give pieces with no number to the numbered player they look most like.
+
+    A number is worn all game, so each numbered track is a player whose look is
+    known. An unnamed piece joins one only where that player is off the field and
+    could have got there, and only when the best player clearly beats the next.
+    Settled best match first; each join changes where that player is.
+    """
+    named = [p for p in pieces if getattr(p, "known", None)]
+    unnamed = [p for p in pieces if not getattr(p, "known", None)]
+    look = {id(p): whole_look(looks, p) for p in pieces}
+    joins = []
+    while True:
+        best = None
+        for piece in unnamed:
+            mine = look[id(piece)]
+            side = piece.team() or piece.team_hint()
+            if mine is None or side is None:
+                continue
+            gaps = sorted(
+                (look_gap(mine, look[id(p)]), k)
+                for k, p in enumerate(named)
+                if (p.team() or p.team_hint()) == side
+                and look[id(p)] is not None
+                and gallery_fit(p, piece, cfg.shirt_overlap)
+            )
+            if not gaps or gaps[0][0] > cfg.gallery_limit:
+                continue
+            rival = gaps[1][0] if len(gaps) > 1 else 1.0
+            if rival - gaps[0][0] < cfg.gallery_margin:
+                continue
+            if best is None or gaps[0][0] < best[0]:
+                best = (gaps[0][0], piece, gaps[0][1])
+        if best is None:
+            break
+        value, piece, k = best
+        player = named[k]
+        order = np.argsort(list(player.times) + list(piece.times), kind="stable")
+        for name in LISTS:
+            both = getattr(player, name) + getattr(piece, name)
+            setattr(player, name, [both[i] for i in order])
+        unnamed.remove(piece)
+        joins.append(
+            {
+                "from_frame": piece.frames[0],
+                "to_frame": piece.frames[-1],
+                "cost": round(value, 3),
+                "by": "gallery",
+                "number": player.known,
+            }
+        )
+    keep = {id(p) for p in named + unnamed}
+    return [p for p in pieces if id(p) in keep], joins
+
+
 def players_only(pieces, cfg):
     """Drop brief pieces and people who stay off the field."""
     return [
@@ -551,4 +652,7 @@ def track_clip(samples, polygon, cfg=None, join=True, looks=None):
     if looks is not None and hasattr(looks, "prepare"):
         looks.prepare(pieces)
     pieces, joins = join_pieces(pieces, cfg, looks)
+    if cfg.gallery and looks is not None:
+        pieces, matched = match_unnamed(pieces, cfg, looks)
+        joins += matched
     return players_only(pieces, cfg), joins
