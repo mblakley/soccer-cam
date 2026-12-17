@@ -154,10 +154,11 @@ class RenderStepConfig(BaseModel):
     # Pan clamp padding beyond the field's lateral extent.
     render_yaw_padding_deg: float = 8.0
     render_video_bitrate: str = "8M"
-    # Where the source is decoded. "auto" uses the graphics chip through Windows'
-    # D3D11 video interface when it can, and otherwise the CPU. Both give the same
-    # pixels, so this only changes speed. "software" always uses the CPU.
-    render_decoder: Literal["auto", "software"] = "auto"
+    # Where the source is decoded. "hardware" uses the graphics chip through
+    # Windows' D3D11 video interface and falls back to the CPU. Both give the same
+    # pixels. Copying each decoded picture back from the chip made whole renders
+    # slower on an Iris Xe laptop, so the CPU is the default.
+    render_decoder: Literal["software", "hardware"] = "software"
     # "software" is libx264. "hardware" uses Windows Media Foundation, which is
     # faster but looks worse at the same bitrate; it falls back to libx264.
     render_encoder: Literal["software", "hardware"] = "software"
@@ -561,7 +562,7 @@ def _render_video(
     Hardware decoding and encoding are tried first where the configuration allows
     them. If such a render fails for any reason it starts again on the CPU, so a
     driver fault costs time and never the video."""
-    hardware_decode = cfg.render_decoder == "auto" and hardware_decode_available()
+    hardware_decode = cfg.render_decoder == "hardware" and hardware_decode_available()
     hardware_encode = cfg.render_encoder == "hardware" and hardware_encode_available()
     if hardware_decode or hardware_encode:
         try:

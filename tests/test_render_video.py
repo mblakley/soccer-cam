@@ -181,7 +181,7 @@ def _pts(path):
 
 
 def test_a_failing_graphics_chip_renders_on_the_cpu(tmp_path, monkeypatch, caplog):
-    want = _render(tmp_path, "cpu.mp4", render_decoder="software")
+    want = _render(tmp_path, "cpu.mp4")
     opened = []
     real = render.open_render_source
 
@@ -195,7 +195,7 @@ def test_a_failing_graphics_chip_renders_on_the_cpu(tmp_path, monkeypatch, caplo
 
     monkeypatch.setattr(render, "hardware_decode_available", lambda: True)
     monkeypatch.setattr(render, "open_render_source", failing)
-    got = _render(tmp_path, "fallback.mp4")
+    got = _render(tmp_path, "fallback.mp4", render_decoder="hardware")
     assert opened == [True, False]
     assert "starting again on the CPU" in caplog.text
     assert got.read_bytes() == want.read_bytes()
@@ -218,7 +218,7 @@ def test_a_decoder_that_drops_frames_is_not_trusted(tmp_path, monkeypatch, caplo
     monkeypatch.setattr(render, "hardware_decode_available", lambda: True)
     monkeypatch.setattr(render, "open_render_source", opened)
     monkeypatch.setattr(render, "native_frames", frames)
-    out = _render(tmp_path, "out.mp4")
+    out = _render(tmp_path, "out.mp4", render_decoder="hardware")
     assert "decoded 11 frames from 12 video packets" in caplog.text
     assert _pts(out) == _pts(tmp_path / "in.mp4")
 

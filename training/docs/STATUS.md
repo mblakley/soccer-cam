@@ -1,5 +1,18 @@
 # Current Status
 
+## 2026-12-17 — Pipelined Homegrown render
+
+- Decoding, warping and encoding run on separate threads. Limited-range 4:2:0
+  sources are warped on the decoder's own Y, U and V planes instead of through
+  an 8K RGB copy; stitch correction runs on those planes too. Frame count,
+  timestamps, audio packets and every viewport are unchanged (EXP-DEV-10).
+- On an i7-1270P under full load from other jobs, the Reolink clip rendered at
+  215 ms per frame against 504 on main; Dahua at 187 against 302.
+- The graphics chip's decoder (D3D11) and encoder (Media Foundation) are
+  available as settings and fall back to the CPU. Both are off by default: on
+  this laptop hardware decoding made whole renders slower, and the hardware
+  encoder looks worse at the same bitrate (DECISIONS 2026-12-17).
+
 ## 2026-12-16 — Native Homegrown render decoding
 
 - The renderer uses up to eight frame and slice decoding threads for H.264 and
