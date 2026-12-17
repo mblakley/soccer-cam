@@ -316,6 +316,8 @@ def cmd_rows(a) -> None:
     det = near = person = None
     T = defaultdict(list)
     rows_b, rows_n, people, decoded = {}, {}, {}, []
+    rows_x: dict[int, dict] = {}
+    extra: dict = {}
     last_people = []
     t = time.perf_counter()
     for i, (g, bgr) in enumerate(
@@ -358,6 +360,16 @@ def cmd_rows(a) -> None:
                         (top, bottom),
                         (rw, max(1, round((bottom - top) * rw / W))),
                     )
+                extra = {}
+                for w in a.near_extra_widths:
+                    # Same session, another whole-frame canvas width (one decode for both).
+                    rw = min(W, w)
+                    N.CANVAS = (max(rw, N.CANVAS[0]), N.CANVAS[1])
+                    other = NearBallDetector(sessions["near"], (W, H), polygon)
+                    other.canvas = NearCanvas(
+                        (W, H), (0, H), (rw, max(1, round(H * rw / W)))
+                    )
+                    extra[w] = other
             if a.person == "tiles":
                 person = TiledPersonDetector(sessions["person"], polygon, W, H)
         decoded.append(g)
@@ -369,6 +381,10 @@ def cmd_rows(a) -> None:
             t = time.perf_counter()
             rows_n[g] = near_rows(near, bgr, N)
             T["near"].append(time.perf_counter() - t)
+            for w, other in extra.items():
+                t = time.perf_counter()
+                rows_x.setdefault(w, {})[g] = near_rows(other, bgr, N)
+                T[f"near_{w}"].append(time.perf_counter() - t)
         if a.person != "off":
             t = time.perf_counter()
             if i % a.person_every == 0:
@@ -423,6 +439,17 @@ def cmd_rows(a) -> None:
         "frames": frames,
         "b": {str(k): v for k, v in rows_b.items()},
         "near": {str(k): v for k, v in rows_n.items()},
+        "near_extra": {
+            str(w): {
+                "canvas": {
+                    "band_rows": o.canvas.band_rows,
+                    "content_size": o.canvas.content_size,
+                    "size": o.canvas.size,
+                },
+                "rows": {str(k): v for k, v in rows_x.get(w, {}).items()},
+            }
+            for w, o in extra.items()
+        },
         "people": {str(k): v for k, v in people.items()},
         "provenance": provenance(
             {"B": a.b_model, "near": a.near_model, "person": a.person_model}
@@ -666,6 +693,12 @@ def main() -> None:
     q.add_argument("--near-width", type=int, default=0)
     q.add_argument("--near-top", type=int)
     q.add_argument("--near-full", action="store_true", help="Near on the whole frame")
+    q.add_argument(
+        "--near-extra-widths",
+        type=lambda v: [int(x) for x in v.split(",") if x],
+        default=[],
+        help="more whole-frame Near canvas widths, same decode",
+    )
     q.add_argument("--hwaccel", action="store_true")
     q.add_argument("--skip-b", action="store_true", help="score fills B from --fill")
     q.add_argument("--max-samples", type=int, default=0)
