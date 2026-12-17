@@ -241,6 +241,7 @@ def test_human_answers_find_breaks_wrong_joins_and_ball_owners():
             {"id": "p2", "kind": "pair", "a": [20, 5, 5], "b": [30, 9, 9]},
             {"id": "p3", "kind": "pair", "a": [10, 0, 0], "b": [30, 9, 9]},
             {"id": "p4", "kind": "pair", "a": [10, 0, 0], "b": [99, 1, 1]},
+            {"id": "p5", "kind": "pair", "a": [20, 5, 5], "b": [30, 9, 9]},
             {"id": "b1", "kind": "ball", "letters": {"1": [30, 9, 9]}},
         ]
     }
@@ -249,9 +250,11 @@ def test_human_answers_find_breaks_wrong_joins_and_ball_owners():
         {"item": "p2", "answer": "same"},  # two tracks: a break
         {"item": "p3", "answer": "different"},  # two tracks: right
         {"item": "p4", "answer": "same"},  # box not in this run
+        {"item": "p5", "answer": "b_mixed"},  # B shows two people: not a pair answer
         {"item": "b1", "answer": "player", "box": [30, 9, 9]},
     ]
     got = score_human(tracks, manifest, labels)
+    assert got["mixed"] == ["p5 B"] and got["pairs"]["piece mixed"] == 1
     assert got["wrong_joins"] == ["p1"] and got["breaks"] == ["p2"]
     assert got["pairs"]["different, apart"] == 1 and got["pairs"]["not kept"] == 1
     assert got["on_ball"] == {2: 1}

@@ -228,12 +228,14 @@ def score_human(tracks, manifest, labels):
 
     Pairs: a "same" pair split across tracks is a break, a "different" pair in one
     track is a wrong join. Pairs whose boxes the run does not keep are not scored.
+    "a_mixed"/"b_mixed" say that side's piece, as the set showed it, already holds
+    more than one person; they are listed under "mixed" and not scored as a pair.
     Ball: each "player" answer is credited to the run's track holding that box.
     """
     owner = track_of_boxes(tracks)
     items = {i["id"]: i for i in manifest["items"]}
     pairs = Counter()
-    wrong, broken = [], []
+    wrong, broken, mixed = [], [], []
     on_ball, ball = Counter(), Counter()
     for row in labels.values() if isinstance(labels, dict) else labels:
         item = items.get(row["item"])
@@ -242,6 +244,10 @@ def score_human(tracks, manifest, labels):
         if item["kind"] == "pair":
             if row["answer"] == "unsure":
                 pairs["unsure"] += 1
+                continue
+            if row["answer"] in ("a_mixed", "b_mixed"):
+                pairs["piece mixed"] += 1
+                mixed.append(f"{item['id']} {row['answer'][0].upper()}")
                 continue
             one, other = owner.get(tuple(item["a"])), owner.get(tuple(item["b"]))
             if one is None or other is None:
@@ -265,6 +271,7 @@ def score_human(tracks, manifest, labels):
         "pairs": dict(pairs),
         "wrong_joins": wrong,
         "breaks": broken,
+        "mixed": mixed,
         "ball_answers": dict(ball),
         "on_ball": dict(on_ball),
     }
