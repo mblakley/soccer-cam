@@ -238,11 +238,27 @@ TTT_BUILD_CONFIG = (
     else []
 )
 
+# The DirectML build of ONNX Runtime, for computers without a working NVIDIA
+# card (video_grouper/inference/runtime_select.py). Unpacked by
+# scripts/fetch_directml_runtime.py and bundled as plain files: it is imported
+# from runtimes/directml only when chosen, never beside the CUDA build.
+_DIRECTML = os.path.join(PROJECT_ROOT, "build", "runtimes", "directml")
+DIRECTML_DATAS = []
+if os.path.isfile(os.path.join(_DIRECTML, "onnxruntime", "__init__.py")):
+    DIRECTML_DATAS.append((_DIRECTML, os.path.join("runtimes", "directml")))
+    print(f"SoccerCam.spec: bundling the DirectML runtime from {_DIRECTML}")
+else:
+    print(
+        "SoccerCam.spec: WARNING no DirectML runtime at "
+        f"{_DIRECTML}; computers without NVIDIA cards will detect on the CPU. "
+        "Run `uv run python scripts/fetch_directml_runtime.py` first."
+    )
+
 a_service = Analysis(
     [SERVICE_MAIN],
     pathex=[],
     binaries=[],
-    datas=PHASE_MODEL_DATAS + WEB_STATIC_DATAS,
+    datas=PHASE_MODEL_DATAS + WEB_STATIC_DATAS + DIRECTML_DATAS,
     hiddenimports=INTEGRATION_SOURCES
     + SCHEDULE_SOURCES
     + STITCH_MODULES

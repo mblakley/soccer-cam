@@ -243,6 +243,70 @@ def _gpu_name() -> str | None:
     return ", ".join(names) or None
 
 
+def runtime_identity(providers: list[str]) -> dict:
+    """Which ONNX Runtime build ran, its version, the device and why that build
+    was chosen, for the detection report."""
+    from video_grouper.inference import runtime_select
+
+    chosen = runtime_select.selection()
+    first = providers[0] if providers else None
+    if first == "CUDAExecutionProvider":
+        device = _gpu_name()
+    elif first == "DmlExecutionProvider":
+        device = runtime_select.directx_adapter_name(0)
+    else:
+        device = runtime_select.cpu_name()
+    return {
+        "name": "onnxruntime",
+        "build": chosen.build if chosen else "installed",
+        "version": getattr(ort, "__version__", None),
+        "provider": first,
+        "device": device,
+        "selected_because": chosen.reason if chosen else "not chosen at startup",
+    }
+
+
+def cuda_device_identity(session, placement: dict | None) -> dict | None:
+    """The CUDA device and driver a run used, to bind a resumable checkpoint to
+    them. ``None`` when the run is not fully on one CUDA device."""
+    if (
+        not placement
+        or "CUDAExecutionProvider" not in placement["nodes"]
+        or execution_status(session, True, placement)["gpu_fallback"]
+    ):
+        return None
+    executable = shutil.which("nvidia-smi")
+    if executable is None:
+        return None
+    import subprocess  # noqa: PLC0415
+
+    try:
+        gpu = subprocess.run(
+            [executable, "--query-gpu=uuid,driver_version", "--format=csv,noheader"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=True,
+            timeout=5,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    identity = [field.strip() for field in gpu.split(",")]
+    if (
+        len(gpu.splitlines()) != 1
+        or len(identity) != 2
+        or not identity[0].startswith("GPU-")
+        or not identity[1][:1].isdigit()
+    ):
+        return None
+    return {
+        "device_and_driver": identity,
+        "nodes": placement["nodes"],
+        "cpu_compute_nodes": placement["cpu_compute_nodes"],
+    }
+
+
 def execution_status(
     session, use_gpu: bool = True, placement: dict | None = None
 ) -> dict:
@@ -284,6 +348,7 @@ def execution_status(
         "providers": active,
         "requested_gpu": requested,
         "gpu_fallback": dropped or on_cpu,
+        "runtime": runtime_identity(active),
     }
     if placement is not None:
         status["placement"] = placement

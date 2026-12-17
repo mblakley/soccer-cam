@@ -1,4 +1,5 @@
-"""Use ONNX Runtime's Windows CUDA library discovery before opening a session."""
+"""Open ONNX Runtime sessions: CUDA library discovery first, and DirectML
+sessions run one at a time."""
 
 from __future__ import annotations
 
@@ -12,6 +13,11 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 _CUDA_PROVIDER = "CUDAExecutionProvider"
+_DML_PROVIDER = "DmlExecutionProvider"
+# DirectML failed with "DmlFusedNode ... 80004005" when two sessions ran at once
+# on two threads (EXP-DEV-11). Every DirectML run in the process takes this lock,
+# whichever session, step or job it belongs to.
+_dml_lock = threading.Lock()
 _preload_lock = threading.Lock()
 _RUNTIME_HINT = (
     "Check that this Python environment supplies the CUDA and cuDNN versions "
@@ -60,4 +66,26 @@ def create_ort_session(
         logger.warning(
             "ONNX Runtime could not activate Windows CUDA. %s", _RUNTIME_HINT
         )
+    if _DML_PROVIDER in session.get_providers():
+        return OneAtATime(session)
     return session
+
+
+class OneAtATime:
+    """A session whose runs never overlap with another DirectML run.
+
+    Everything other than running is passed through to the wrapped session."""
+
+    def __init__(self, session: Any):
+        self._session = session
+
+    def run(self, *args: Any, **kwargs: Any) -> Any:
+        with _dml_lock:
+            return self._session.run(*args, **kwargs)
+
+    def run_with_iobinding(self, *args: Any, **kwargs: Any) -> Any:
+        with _dml_lock:
+            return self._session.run_with_iobinding(*args, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._session, name)

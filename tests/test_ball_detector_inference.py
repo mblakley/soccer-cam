@@ -480,7 +480,7 @@ def test_detect_records_run_time_fallback_in_artifact(tmp_path, monkeypatch, cap
     from video_grouper.pipeline.steps import ball_detect
 
     bd = _gpu_build(monkeypatch)
-    monkeypatch.setattr(ball_detect, "execution_status", bd.execution_status)
+    monkeypatch.setattr(ball_detect, "execution", bd.execution_status)
     sess = _ProvidersSession(["CUDAExecutionProvider", "CPUExecutionProvider"])
 
     def fake_detect(*a, **k):
@@ -693,7 +693,7 @@ def test_detect_reports_placement_after_the_first_frame(tmp_path, monkeypatch):
     from video_grouper.pipeline.steps import ball_detect
 
     bd = _gpu_build(monkeypatch)
-    monkeypatch.setattr(ball_detect, "execution_status", bd.execution_status)
+    monkeypatch.setattr(ball_detect, "execution", bd.execution_status)
     trace = _trace(tmp_path, [(CPU, "Conv", 100)] * 3)
     sess = _ProfiledSession([CUDA, CPU], trace)
     seen = []
@@ -723,7 +723,7 @@ def test_detect_reports_a_provider_lost_mid_run(tmp_path, monkeypatch):
     from video_grouper.pipeline.steps import ball_detect
 
     bd = _gpu_build(monkeypatch)
-    monkeypatch.setattr(ball_detect, "execution_status", bd.execution_status)
+    monkeypatch.setattr(ball_detect, "execution", bd.execution_status)
     sess = _ProfiledSession([CUDA, CPU], _trace(tmp_path, [(CUDA, "Conv", 9)]))
     seen = []
 

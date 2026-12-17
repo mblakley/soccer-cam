@@ -107,7 +107,7 @@ async def test_checkpoint_model_load_and_provenance_use_the_same_bytes(
         path.write_bytes(b"new model on disk after session opened")
         return session
 
-    monkeypatch.setattr(ball_detect, "create_session", load_model)
+    monkeypatch.setattr(ball_detect, "open_model", load_model)
     monkeypatch.setattr(ball_detect, "embedded_selector", lambda _: None)
     cfg = ball_detect.BallDetectStepConfig(
         device="cpu", model_path=str(path), resume_box_query=True

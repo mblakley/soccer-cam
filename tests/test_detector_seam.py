@@ -310,9 +310,7 @@ async def test_box_session_through_detect_and_select(
             lambda *args: SimpleNamespace(session=session, version="0.1.0"),
         )
     else:
-        monkeypatch.setattr(
-            ball_detect, "create_session", lambda *args, **kwargs: session
-        )
+        monkeypatch.setattr(ball_detect, "open_model", lambda *args, **kwargs: session)
         monkeypatch.setattr(ball_select, "_selector_from_model_file", lambda path: None)
     ctx = StepContext(group_dir=tmp_path, team_name=None, storage_path=tmp_path)
     manifest = PipelineManifest.load_or_init(

@@ -8,6 +8,47 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-DEV-11: DirectML for the primary ball model on Iris Xe, and what tuning gained (2026-12-16)
+
+**Question.** Does DirectML make detection practical on an Intel laptop GPU, and
+do precision, batching or graph changes make it faster?
+
+**Setup.** i7-1270P with Iris Xe (driver 32.0.101.7092), ONNX Runtime 1.24.4
+DirectML build, the primary ball model on native 2560-wide tiles. The laptop was
+fully loaded by another CPU job and a browser on the GPU, so each comparison was
+interleaved and medians are compared only within a run. Precision changes were
+checked against a tolerance fixed before measuring (every reference candidate
+scoring at least 0.07 matched within 2.0 source px, score within 0.02, size within
+2.0 px).
+
+**Results (median ms per tile).**
+
+| Variant | ms |
+|---|---:|
+| fp32, batch 1 (reference) | 391-470 |
+| fp16, batch 1 | 391 |
+| fp16, batch 4 | 385 |
+| fp32, batch 4 | 432 |
+| Metacommands off | 534 (fp32), 764 (fp16) |
+| Fused GELU | 416 |
+| Fused fp16 | 381 |
+| fp16 with fp32 global matrix products | 375 |
+| Window matrix products unrolled to Gemm | 423 |
+| plus fp16 softmax | 455 |
+| Graph capture with input binding | 434 (454 plain) |
+
+The CPU spends about 3 ms of a 330 ms tile, so the GPU is the limit, and almost
+all of it is the backbone. fp16 passed the tolerance on 35 tiles (max 1.15 px,
+score 0.0095) but gained nothing beyond noise; batch-4 parity was not checked.
+Gains measured on single operators did not carry to the whole model. Two
+sessions running at once on two threads failed with a DirectML error
+(80004005). For the supporting models, OpenVINO on the same GPU ran fp16 at
+208 ms against DirectML's 417 in the same run.
+
+**Decision.** Ship DirectML with the unmodified fp32 model and no tuning; keep
+DirectML runs serial within a process. The remaining speed-up on Intel graphics
+is OpenVINO, as an optional add-on.
+
 ## EXP-DEV-10: pipelined render on the decoder's planes, i7-1270P with Iris Xe (2026-12-17)
 
 **Question.** How much faster is the Homegrown render when decoding, warping and
