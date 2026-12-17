@@ -655,7 +655,7 @@ def test_static_and_ball_like_spots_are_ignored_only_where_the_image_shows_a_bal
         "expected_d": 14.0,
     }
     head = {"x": 4500.0, "y": y, "category": "head or player", "source": "near"}
-    draw = [(2000, y, 16, white), (2500, y, 16, white), (5500, y, 16, black)]
+    draw = [(2000, y, 16, white), (2500, y, 16, white), (5500, y, 80, black)]
     row, _, _ = _cut(tmp_path, 7, [static_ball, ball_like, static_bag, head], draw=draw)
     assert sorted(h["x"] for h in row["hard_negatives"]) == [4500.0, 5500.0]
     assert sorted((g["x"], g["why"]) for g in row["ignore"]) == [
@@ -685,7 +685,7 @@ def test_a_ball_in_the_image_is_ignored_whatever_its_category(tmp_path):
         )
     ]
     draw = [(x, y, 16, white) for x in (1500, 2500, 3500, 4500, 5500)]
-    draw.append((6500, y, 16, black))
+    draw.append((6500, y, 80, black))
     row, _, _ = _cut(tmp_path, 10, spots, draw=draw)
     assert [h["x"] for h in row["hard_negatives"]] == [6500.0]
     assert row["hard_negatives"][0]["image_check"] == "not a ball in the image"
@@ -796,3 +796,44 @@ def test_build_readme_carries_provenance():
         "canvas scale",
     ):
         assert want in text
+
+
+def test_a_ball_sized_dark_spot_drops_every_negative_on_its_frame(tmp_path):
+    """A dark ball-sized fit (a shadowed or half-hidden ball the light check misses) may be a
+    second ball: no spot on that frame is a negative; the frame and its box stay."""
+    canvas = nm.BandCanvas.for_game(SIZE, POLYGON)
+    y = (canvas.top + canvas.bottom) / 2
+    ball = nm.Ball("g", 12, 3000.0, y, "machine_b", "", measured_d=16.0)
+    dark = {"x": 5000.0, "y": y, "category": "off field", "source": "b",
+            "expected_d": 14.0}  # fmt: skip
+    bag = {"x": 6500.0, "y": y, "category": "off field", "source": "b",
+           "expected_d": 14.0}  # fmt: skip
+    draw = [(5000, y, 16, (20, 20, 20)), (6500, y, 80, (20, 20, 20))]
+    row, _, _ = _cut(
+        tmp_path, 12, [dark, bag], balls=[ball], kind="positive", origin="x", draw=draw
+    )
+    assert [b["x"] for b in row["boxes"]] == [3000.0]
+    assert row["hard_negatives"] == []
+    assert sorted(h["x"] for h in row["hard_negatives_dropped"]) == [5000.0, 6500.0]
+    assert {h["dropped"] for h in row["hard_negatives_dropped"]} == {
+        nm.SECOND_BALL_DROP
+    }
+
+
+def test_a_spot_reviewed_as_a_ball_is_never_a_negative(tmp_path, monkeypatch):
+    canvas = nm.BandCanvas.for_game(SIZE, POLYGON)
+    y = (canvas.top + canvas.bottom) / 2
+    spots = [
+        {"x": x, "y": y, "category": "other", "source": "near", "expected_d": 14.0}
+        for x in (2000.0, 5000.0)
+    ]
+    monkeypatch.setitem(
+        nm.REVIEWED_NOT_NEGATIVE, ("g", 13, 2000, round(y)), "a ball at a foot"
+    )
+    row, _, _ = _cut(tmp_path, 13, spots)
+    assert [h["x"] for h in row["hard_negatives"]] == [5000.0]
+    assert row["hard_negatives_dropped"][0]["x"] == 2000.0
+    assert (
+        row["hard_negatives_dropped"][0]["dropped"]
+        == "reviewed by eye: a ball at a foot"
+    )

@@ -746,6 +746,50 @@ HELD_FEET_SHARE = (
 # pile): it is an ignore region when the image shows a ball there (``image_looks_like_ball``), a
 # negative otherwise (bags, cones, feet). Ruling 2026-12-17: still balls are never negatives.
 HARD_IGNORE_SOURCES = ("b_hard", "near_hard")
+SECOND_BALL_DROP = (
+    "a spot on the frame has a ball-sized image fit: may be a second ball"
+)
+# Hard-negative spots reviewed by eye on the 2026-12-17 build's contact sheet (a Claude agent,
+# canvas-scale crops; native frames where the crop was unclear) as balls or possible balls: never
+# negatives. Keyed by (game, frame, round(x), round(y)) in source pixels.
+_FAIRPORT_0530 = "heat__2026.05.30_vs_Fairport_away"
+REVIEWED_NOT_NEGATIVE = {
+    (_FAIRPORT_0530, f, x, y): why
+    for f, x, y, why in (
+        (16832, 7162, 1003, "dark spot beside spectators' feet, may be a ball"),
+        (16900, 7162, 1002, "dark spot beside spectators' feet, may be a ball"),
+        (16932, 7192, 989, "dark spot beside spectators' feet, may be a ball"),
+        (16940, 4624, 1173, "a ball at a player's foot"),
+        (19408, 1192, 828, "at a player's feet, may be a ball"),
+        (19472, 1224, 836, "at a player's feet, may be a ball"),
+        (21132, 159, 1205, "at a player's legs, may be a ball"),
+        (29672, 347, 1203, "a ball at a player's foot on the line"),
+        (29680, 368, 1206, "a ball at a player's foot on the line"),
+        (32796, 1329, 851, "at a player's feet, may be a ball"),
+        (32812, 1188, 868, "at a player's feet, may be a ball"),
+        (32828, 1045, 910, "at a player's feet, may be a ball"),
+        (35960, 1522, 828, "at a player's feet, may be a ball"),
+        (53392, 1367, 783, "at a player's feet, may be a ball"),
+        (53608, 7399, 1294, "a ball at the keeper's hands"),
+        (70896, 7201, 1000, "dark spot beside a person, may be a ball"),
+        (74648, 1055, 863, "at players' feet, may be a ball"),
+    )
+}
+
+
+def ball_sized_in_image(image_measure: dict, spot: dict) -> bool:
+    """A spot whose image fit, light or dark, is ``MACHINE_FIT_MIN_RATIO`` to
+    ``MACHINE_FIT_MAX_RATIO`` x its expected diameter: something ball-sized is there."""
+    d, expected = image_measure.get("d"), spot.get("expected_d")
+    return (
+        d is not None
+        and expected is not None
+        and math.isfinite(expected)
+        and expected > 0
+        and MACHINE_FIT_MIN_RATIO <= d / expected <= MACHINE_FIT_MAX_RATIO
+    )
+
+
 HARD_FRAME_SHARE_MAX = (
     0.4  # rows carrying a hard negative, at most this share of all rows
 )
@@ -1740,6 +1784,7 @@ def build(args) -> None:
     per_game = defaultdict(Counter)
     per_camera = defaultdict(Counter)
     hard_counts = Counter()
+    dropped_counts = Counter()
     ignore_counts = Counter()
     for r in rows:
         cam = "{}x{}".format(*meta[r["game"]]["size"])
@@ -1749,6 +1794,8 @@ def build(args) -> None:
             src = {"near": "Near", "b": "B"}[h["source"]]
             hard_counts[f"{src}: {h['category']}"] += 1
             per_game[r["game"]][f"hard negative ({src}): {h['category']}"] += 1
+        for h in r.get("hard_negatives_dropped", []):
+            dropped_counts[h["dropped"].split(":")[0]] += 1
         for g in r["ignore"]:
             ignore_counts[g.get("why") or "known ball, not a target"] += 1
         for b in r["boxes"]:
@@ -1776,6 +1823,14 @@ def build(args) -> None:
         field="ignore",
         keep=lambda g: g.get("source") in HARD_IGNORE_SOURCES,
     )
+    hard_sheet = contact_sheet(
+        rows,
+        out,
+        out / "hard_negative_contact_sheet.png",
+        n=40,
+        field="hard_negatives",
+        keep=lambda h: True,
+    )
     refused_sheet = contact_sheet(
         rows,
         out,
@@ -1785,7 +1840,7 @@ def build(args) -> None:
         keep=lambda g: is_machine(g["source"]) and "why" in g,
     )
     log(
-        f"contact sheets: {as_ignore_sheet} ball-like spots ignored, {refused_sheet} refused machine"
+        f"contact sheets: {as_ignore_sheet} ball-like spots ignored, {hard_sheet} hard negatives (spot-check them), {refused_sheet} refused machine"
     )
     log(
         f"contact sheet: {near_sheet} Near hard negatives in "
@@ -1868,10 +1923,18 @@ def build(args) -> None:
             },
             "ball_in_the_image": "a spot of any group, B's or Near's, is an ignore region where "
             "the image shows a ball (image_looks_like_ball), a negative otherwise",
+            "second_ball": "a frame where any remaining spot has a ball-sized image fit of either "
+            f"polarity ({MACHINE_FIT_MIN_RATIO:g}-{MACHINE_FIT_MAX_RATIO:g} x expected) keeps "
+            "none of its spots as negatives (hard_negatives_dropped)",
+            "reviewed_not_negative": [
+                {"game": g, "frame": f, "x": x, "y": y, "why": w}
+                for (g, f, x, y), w in sorted(REVIEWED_NOT_NEGATIVE.items())
+            ],
             "cap_frames_per_game_group": NEAR_HARD_CAP_PER_GAME_GROUP,
             "max_share_of_rows_with_a_hard_negative": HARD_FRAME_SHARE_MAX,
             "contact_sheets": {
                 "hard_as_ignore_contact_sheet.png": as_ignore_sheet,
+                "hard_negative_contact_sheet.png": hard_sheet,
                 "machine_refused_contact_sheet.png": refused_sheet,
             },
             "plan": dict(near_plan),
@@ -1954,6 +2017,7 @@ def build(args) -> None:
             },
             "per_camera": {k: dict(v) for k, v in per_camera.items()},
             "hard_negatives_by_category": dict(hard_counts),
+            "hard_negatives_dropped": dict(dropped_counts),
             "ignore_regions_by_reason": dict(ignore_counts),
             "boxes_by_size_source": dict(size_sources),
             "image_sized_contact_sheet": {
@@ -2299,6 +2363,7 @@ def cut(
                 as_ignore.add(i)
             else:
                 h["image_check"] = "not a ball in the image"
+                h["image_measure"] = im
     if kind == "positive" and not boxes:
         rejected.append(
             {
@@ -2322,6 +2387,18 @@ def cut(
             for g in ignore
         )
     ]
+    # The image check misses balls that are partly hidden or shadowed (at a foot, in a keeper's
+    # hands). A frame where any spot has a ball-sized fit of either polarity may hold a second
+    # ball: none of its spots is a negative. Spots reviewed by eye as (maybe) balls are dropped too.
+    dropped_hard = []
+    if any(ball_sized_in_image(h.get("image_measure") or {}, h) for h in kept_hard):
+        dropped_hard = [{**h, "dropped": SECOND_BALL_DROP} for h in kept_hard]
+        kept_hard = []
+    for h in list(kept_hard):
+        why = REVIEWED_NOT_NEGATIVE.get((gid, int(frame), round(h["x"]), round(h["y"])))
+        if why:
+            dropped_hard.append({**h, "dropped": f"reviewed by eye: {why}"})
+            kept_hard.remove(h)
     if negative_origin == NEAR_HARD_ORIGIN and not any(
         h.get("source") == "near" for h in kept_hard
     ):
@@ -2355,6 +2432,7 @@ def cut(
         "boxes": boxes,
         "ignore": ignore,
         "hard_negatives": kept_hard,
+        "hard_negatives_dropped": dropped_hard,
     }
 
 
