@@ -450,7 +450,8 @@ def round5_register(row: dict) -> dict | None:
     Round 3 registered some rows against the tile of the next frame (a static scene matches across
     one frame); those are checked the same way, against the row's own frame."""
     reg = row.get("registration")
-    if not reg or not reg.get("reference"):
+    if not reg or not reg.get("reference") or not TILE_NAME.match(reg["reference"]):
+        # no B tile to check against (round 3 matched some rows to its own stored image)
         return None
     game, tile_frame, tx, ty = tile_origin(reg["reference"])
     frame = int(row["frame"])
