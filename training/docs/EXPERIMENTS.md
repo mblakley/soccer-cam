@@ -27,6 +27,34 @@ NY Rush 2025.05.17 was used to choose them, so it does not count.
 - **Stop rule:** if any visible cut passes, the "too small to see" outcome leaves this change and every
   sharp join abstains.
 
+**Outcome: stopped, and the measurement was taken out.** A second cold review found visible offsets
+that pass before the held-out games were judged. Its cases are synthetic people, run through the real
+code at 63404e17 (`video_grouper/inference/stitch_aligned.py`, in this branch's history):
+
+- An offset of any size seen only by the nearest few people (9 of 60, at 20 px) came back "aligned".
+  Parallax at a fixed join does exactly this. Medians hide a minority, the pooled checks tolerate 15-30%
+  disagreeing, and people whose trackers fail are dropped instead of counted.
+- A 4 px offset at the far rows, where people are small and slow, came back "aligned".
+- A 2.5 px vertical offset under a wide blend, on plain clothes, came back "aligned".
+
+Most of these passed as "aligned", so that answer went as well as "too small to see". The protocol
+above would have missed the first two: its uneven joins only displace the nearest third.
+
+**Why the jump reads low.** On NY Rush people at columns without a join, with known sharp cuts added:
+
+| added cut (working px) | 0.9 | 1.9 | 2.8 | 3.8 | 5.6 | 7.5, -5.6 | 11.2, -7.5 |
+|---|---|---|---|---|---|---|---|
+| vertical, as read | 0.63 | 1.36 | 1.96 | 2.59 | 3.71 | collapses | collapses |
+
+Horizontal cuts read back at 0.74 to 0.89. The tracker holds on to the part of a patch that has not
+passed yet, and at larger cuts it never crosses.
+
+**Finding a sharp join does work.** The contrast between two neighbouring columns, over twelve frames
+and most rows, names source column 2038.5 in 37 of 45 unseen 4096x1800 games and 4 of 4 used for tuning.
+The other 8 were not found, and no other column was ever named. It names nothing in 98 halves of those
+pictures, which hold one lens each, or in 28 games from the 7680x2160 camera, whose join is blended. On synthetic
+frames, a thin pole near the centre over smooth grass can be mistaken for a join.
+
 ## EXP-STITCH-03: one pooled stitch map, and what the off-seam matches are, 2026-12-16
 
 **Question:** with every crossing in a recording pooled into one fit, is there one map, and does a

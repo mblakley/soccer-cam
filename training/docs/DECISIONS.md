@@ -6,6 +6,24 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-16 (c): Stitch calibration works for any frame size; sharp joins abstain for now
+
+**Decision (Mark):** "the implementation should be generic to ANY dual lens camera!" Nothing in
+`stitch_preflight`, the fit or the renderer's correction depends on a camera's name or frame size any
+more. Every recording is measured on one 7680-wide scale and its map is expressed in its own pixels.
+
+- **7680x2160** keeps its measured join at column 3838.5, which is never moved. Its maps are unchanged.
+- **Any other size** is first checked for a sharp join. If there is none, the fit starts at the centre
+  column, then at any other column the scan names, and is repeated at the column where the doubled
+  details really sit.
+- **A sharp join** doubles nothing, so there is no echo to fit. It is located and reported as
+  `abstained` / `sharp_stitch_join_not_supported`. Correcting it is separate work.
+- **No join located** is `abstained` / `stitch_join_not_found`. That includes single-lens cameras.
+
+**No recording is reported as aligned.** A measurement that did so was built, and reviews kept finding
+visible offsets that it passed (EXP-STITCH-04). Until one is proven, `not_applicable` only means
+disabled or already corrected, and anything else without a map is `abstained`.
+
 ## 2026-12-16 (b): One stitch map per recording; match phases play no part
 
 **Decision (Mark):** "there is a SINGLE map per recording, it doesn't matter what half it is." The

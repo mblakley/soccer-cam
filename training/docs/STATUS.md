@@ -4,8 +4,10 @@
 
 Automatic stitch preflight fits one map from crossings anywhere in the recording and ignores match
 phases and halves (DECISIONS 2026-12-16 (b), EXP-STITCH-03). The report says `validated`, `abstained`
-or `not_applicable`, with a stable reason code. Next: the user notification for `abstained`, and
-support for dual-lens cameras other than the 7680x2160 Reolink.
+or `not_applicable`, with a stable reason code. Calibration no longer depends on the camera's frame
+size (DECISIONS 2026-12-16 (c)). Cameras that cut sharply between their halves, such as the 4096x1800
+one, are recognised but not corrected. Next: measuring the offset at a sharp join well enough to
+correct it (EXP-STITCH-04 says what failed), and the user notification for `abstained`.
 
 ## 2026-12-16 — Whole-recording native stitch correction
 
