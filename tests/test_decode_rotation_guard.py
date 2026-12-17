@@ -56,7 +56,8 @@ DECODE_PATHS: dict[str, str] = {
     "video_grouper/pipeline/steps/field_detect.py": "refuses",
     "video_grouper/pipeline/steps/fanout.py": "refuses",
     "video_grouper/pipeline/steps/motion_analysis.py": "refuses",
-    "video_grouper/pipeline/steps/render.py": "refuses",
+    "video_grouper/pipeline/steps/render.py": "no-pixels",
+    "video_grouper/pipeline/steps/render_video.py": "refuses",
     "video_grouper/pipeline/steps/stitch_correct.py": "refuses",
     "video_grouper/pipeline/steps/stitch_preflight.py": "refuses",
     "video_grouper/web/stitch_calibration.py": "refuses",
@@ -149,3 +150,12 @@ def test_handles_entries_really_reference_rotation():
         assert any(m in text for m in markers), (
             f"{rel} is marked '{status}' but references no rotation helper"
         )
+
+
+def test_render_decodes_only_through_its_rotation_check():
+    """render.py opens its source through render_video and must decode packets
+    with native_frames, which refuses a rotation tag."""
+    text = (ROOT / "video_grouper/pipeline/steps/render.py").read_text(encoding="utf-8")
+    assert "native_frames(" in text
+    other = [line for line in text.splitlines() if ".decode(" in line]
+    assert all("AudioFrame" in line for line in other), other

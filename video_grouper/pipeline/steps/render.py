@@ -17,19 +17,25 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+from collections.abc import Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 from pydantic import BaseModel
 
 if TYPE_CHECKING:
+    import numpy as np
+
     # Type-only: av is imported lazily inside functions (see NOTE below) so the
     # module stays importable in the tray bundle, which excludes av.
     from av.audio.frame import AudioFrame
     from av.audio.stream import AudioStream
+    from av.packet import Packet
     from av.video.frame import VideoFrame
 
 # NOTE: cylindrical_view is numpy-only and safe to import at module top, but
@@ -66,8 +72,22 @@ from video_grouper.pipeline.steps.render_motion import (
 from video_grouper.pipeline.steps.render_stitch import (
     NativeStitchCorrection,
 )
+from video_grouper.pipeline.steps.render_video import (
+    FRAMES_AHEAD,
+    WARP_THREADS,
+    ReadAhead,
+    YuvPlanes,
+    add_render_stream,
+    hardware_decode_available,
+    hardware_decode_suitable,
+    hardware_encode_available,
+    native_frames,
+    open_render_source,
+    warp_yuv,
+    yuv_planes,
+)
 from video_grouper.utils.atomic_json import write_json
-from video_grouper.utils.video_rotation import refuse_rotated
+from video_grouper.utils.video_rotation import RotatedVideoError
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +98,7 @@ logger = logging.getLogger(__name__)
 # operator can route or silence the per-frame volume without touching the
 # step's normal logging.
 viewport_logger = logging.getLogger(__name__ + ".viewport")
+_VIEWPORT_LINE = '{"xy": [%d, %d], "f": %d, "t": %.2f}'
 
 
 class RenderStepConfig(BaseModel):
@@ -135,6 +156,14 @@ class RenderStepConfig(BaseModel):
     # Pan clamp padding beyond the field's lateral extent.
     render_yaw_padding_deg: float = 8.0
     render_video_bitrate: str = "8M"
+    # Where the source is decoded. "hardware" uses the graphics chip through
+    # Windows' D3D11 video interface and falls back to the CPU. It is used only
+    # for untagged limited-range 4:2:0 sources, where both give the same pixels. Copying each decoded picture back from the chip made whole renders
+    # slower on an Iris Xe laptop, so the CPU is the default.
+    render_decoder: Literal["software", "hardware"] = "software"
+    # "software" is libx264. "hardware" uses Windows Media Foundation, which is
+    # faster but looks worse at the same bitrate; it falls back to libx264.
+    render_encoder: Literal["software", "hardware"] = "software"
 
 
 # ---------------------------------------------------------------------------
@@ -530,7 +559,78 @@ def _render_video(
     stitch: NativeStitchCorrection | None = None,
 ) -> tuple[int, int]:
     """Sync helper: execute the planner's per-frame commands over the cylindrical
-    projection (feasibility clamps only) and encode the broadcast output."""
+    projection (feasibility clamps only) and encode the broadcast output.
+
+    Hardware decoding and encoding are tried first where the configuration allows
+    them. If such a render fails for any reason it starts again on the CPU, so a
+    driver fault costs time and never the video."""
+    hardware_decode = (
+        cfg.render_decoder == "hardware"
+        and hardware_decode_available()
+        and hardware_decode_suitable(input_path)
+    )
+    hardware_encode = cfg.render_encoder == "hardware" and hardware_encode_available()
+    if hardware_decode or hardware_encode:
+        try:
+            return _render_once(
+                input_path,
+                output_path,
+                camera_path_file,
+                field_polygon_path,
+                cfg,
+                motion,
+                stitch,
+                hardware_decode=hardware_decode,
+                hardware_encode=hardware_encode,
+            )
+        except RotatedVideoError:
+            raise
+        except ValueError as exc:
+            if str(exc).startswith(_INPUT_FAULTS):
+                raise  # the same inputs would fail the same way on the CPU
+            logger.warning(
+                "render: hardware video failed (%s); starting again on the CPU", exc
+            )
+            if stitch is not None:
+                stitch.restart()
+        except Exception as exc:  # noqa: BLE001 - a real input fault recurs below
+            logger.warning(
+                "render: hardware video failed (%s); starting again on the CPU", exc
+            )
+            if stitch is not None:
+                stitch.restart()
+    return _render_once(
+        input_path,
+        output_path,
+        camera_path_file,
+        field_polygon_path,
+        cfg,
+        motion,
+        stitch,
+    )
+
+
+# Errors about the inputs themselves: retrying on the CPU cannot help.
+_INPUT_FAULTS = ("render motion", "render stitch")
+
+
+def _render_once(
+    input_path: str,
+    output_path: str,
+    camera_path_file: str,
+    field_polygon_path: str | None,
+    cfg: RenderStepConfig,
+    motion: RenderMotion | None,
+    stitch: NativeStitchCorrection | None,
+    *,
+    hardware_decode: bool = False,
+    hardware_encode: bool = False,
+) -> tuple[int, int]:
+    """One render pass. Decoding, warping and encoding run on their own threads;
+    frames reach the encoder, and packets the file, in source order. A hardware
+    pass holds its viewport lines until it succeeds, so a pass that is retried on
+    the CPU logs each frame once."""
+    held: list[tuple] | None = [] if hardware_decode or hardware_encode else None
     import av
 
     from video_grouper.inference.field_geometry import field_lateral_yaw_extent
@@ -540,7 +640,10 @@ def _render_video(
     commands, cmd_g0 = _load_commands(camera_path_file)
     polygon = _load_field(field_polygon_path)
 
-    with av.open(input_path) as in_container, ExitStack() as cleanup:
+    with ExitStack() as cleanup:
+        in_container = cleanup.enter_context(
+            open_render_source(input_path, hardware_decode)
+        )
         in_video = in_container.streams.video[0]
         src_w = in_video.width
         src_h = in_video.height
@@ -585,119 +688,162 @@ def _render_video(
         if warper is not None:
             cleanup.callback(warper.close)
 
-        with av.open(output_path, mode="w") as out_container:
-            out_stream = out_container.add_stream("h264", rate=in_video.average_rate)
-            out_stream.width = out_w
-            out_stream.height = out_h
-            out_stream.pix_fmt = "yuv420p"
-            # Match source time_base — PyAV's default mis-budgets the bitrate
-            # (output ~13× too large) and corrupts duration metadata. A decoded
-            # video stream always carries a time_base (av types it Optional).
-            assert in_video.time_base is not None
-            out_stream.codec_context.time_base = in_video.time_base
-            out_stream.codec_context.bit_rate = _parse_bitrate(cfg.render_video_bitrate)
-            out_stream.options = {
-                "maxrate": cfg.render_video_bitrate,
-                "bufsize": str(_parse_bitrate(cfg.render_video_bitrate) * 2),
-            }
+        def warp(source, params, view_yaw, sampling, pts) -> VideoFrame:
+            if isinstance(source, YuvPlanes):
+                map_x, map_y = _project_maps(geom, cfg, params, view_yaw)
+                if sampling is not None:
+                    map_x, map_y = source_coordinates(map_x, map_y, inset, sampling)
+                frame = warp_yuv(source, map_x, map_y)
+            else:
+                frame = av.VideoFrame.from_ndarray(
+                    _warp_frame(
+                        source, geom, cfg, params, view_yaw, warper, sampling, inset
+                    ),
+                    format="rgb24",
+                ).reformat(format="yuv420p")
+            frame.pts = pts
+            return frame
 
-            out_audio: AudioStream | None = None
-            audio_passthrough = False
-            if in_audio is not None:
-                try:
-                    out_audio = out_container.add_stream_from_template(in_audio)
-                    audio_passthrough = True
-                except Exception:
-                    out_audio = out_container.add_stream("aac", rate=in_audio.rate)
-                    audio_passthrough = False
+        out_container = cleanup.enter_context(av.open(output_path, mode="w"))
+        # A decoded video stream always carries a time_base (av types it Optional).
+        assert in_video.time_base is not None
+        out_stream = add_render_stream(
+            out_container,
+            in_video.average_rate,
+            in_video.time_base,
+            (out_w, out_h),
+            cfg.render_video_bitrate,
+            _parse_bitrate(cfg.render_video_bitrate),
+            hardware_encode,
+        )
 
+        out_audio: AudioStream | None = None
+        audio_passthrough = False
+        if in_audio is not None:
+            try:
+                out_audio = out_container.add_stream_from_template(in_audio)
+                audio_passthrough = True
+            except Exception:
+                out_audio = out_container.add_stream("aac", rate=in_audio.rate)
+                audio_passthrough = False
+
+        # One warp at a time for the OpenCL warper, which reuses its buffers.
+        workers = 1 if warper is not None else WARP_THREADS
+        pool = ThreadPoolExecutor(workers, thread_name_prefix="render-warp")
+        cleanup.callback(pool.shutdown, cancel_futures=True)
+        use_planes = warper is None
+
+        def prepared() -> Iterator[Future[VideoFrame] | Packet | AudioFrame]:
+            """Source order: a future for each output picture, and the audio."""
             frame_idx = 0
+            video_packets = 0
             demux_streams = (in_video, in_audio) if in_audio else (in_video,)
             for packet in in_container.demux(demux_streams):
                 if packet.dts is None and packet.stream is not in_video:
                     continue
-                if packet.stream is in_video:
-                    # Mixed-stream demux yields generic Packet[Stream], so decode()
-                    # returns the frame-type union; this branch only sees the video
-                    # stream's packets, so the frames are VideoFrames.
-                    for frame in cast("list[VideoFrame]", packet.decode()):
-                        refuse_rotated(frame, input_path)
-                        sampling = (
-                            motion.sampling_for(frame_idx, frame.pts, frame.time_base)
-                            if motion is not None
-                            else None
-                        )
-                        params, view_yaw = _frame_view(
-                            _command_for(commands, cmd_g0, frame_idx),
-                            geom,
-                            cfg,
-                            yaw_min,
-                            yaw_max,
-                            src_w,
-                            src_h,
-                            out_w,
-                            out_h,
-                        )
-                        # Per-frame viewport line: where the
-                        # centre of this output frame points in source pixels.
-                        cx, cy = yaw_pitch_to_pixel(
-                            view_yaw,
-                            params.view_pitch_deg + params.view_pitch_offset_deg,
-                            src_w,
-                            src_h,
-                            params.src_hfov_deg,
-                        )
-                        if sampling is not None:
-                            cx, cy = source_coordinates(cx, cy, inset, sampling)
-                        t = (
-                            float(frame.pts * in_video.time_base)
-                            if frame.pts is not None and in_video.time_base
-                            else frame_idx / fps
-                        )
-                        viewport_logger.info(
-                            '{"xy": [%d, %d], "f": %d, "t": %.2f}',
-                            round(cx),
-                            round(cy),
-                            frame_idx + 1,
-                            t,
-                        )
-
+                if packet.stream is not in_video:
+                    if audio_passthrough:
+                        yield packet
+                    else:
+                        # These packets belong to the audio stream, so they
+                        # decode to AudioFrames.
+                        yield from cast("list[AudioFrame]", packet.decode())
+                    continue
+                video_packets += bool(packet.size) and not packet.is_discard
+                for frame in native_frames(packet, input_path):
+                    sampling = (
+                        motion.sampling_for(frame_idx, frame.pts, frame.time_base)
+                        if motion is not None
+                        else None
+                    )
+                    params, view_yaw = _frame_view(
+                        _command_for(commands, cmd_g0, frame_idx),
+                        geom,
+                        cfg,
+                        yaw_min,
+                        yaw_max,
+                        src_w,
+                        src_h,
+                        out_w,
+                        out_h,
+                    )
+                    # Per-frame viewport line: where the
+                    # centre of this output frame points in source pixels.
+                    cx, cy = yaw_pitch_to_pixel(
+                        view_yaw,
+                        params.view_pitch_deg + params.view_pitch_offset_deg,
+                        src_w,
+                        src_h,
+                        params.src_hfov_deg,
+                    )
+                    if sampling is not None:
+                        cx, cy = source_coordinates(cx, cy, inset, sampling)
+                    t = (
+                        float(frame.pts * in_video.time_base)
+                        if frame.pts is not None and in_video.time_base
+                        else frame_idx / fps
+                    )
+                    line = (round(cx), round(cy), frame_idx + 1, t)
+                    if held is None:
+                        viewport_logger.info(_VIEWPORT_LINE, *line)
+                    else:
+                        held.append(line)
+                    source: YuvPlanes | np.ndarray | None = (
+                        yuv_planes(frame, (out_w, out_h), writable=stitch is not None)
+                        if use_planes
+                        else None
+                    )
+                    if source is None:
                         rgb = frame.to_ndarray(format="rgb24")
                         if stitch is not None:
                             stitch.apply_in_place(
                                 rgb, frame_idx, frame.pts, frame.time_base
                             )
-                        rendered = _warp_frame(
-                            rgb, geom, cfg, params, view_yaw, warper, sampling, inset
+                        source = rgb
+                    elif stitch is not None and isinstance(source, YuvPlanes):
+                        stitch.apply_planes(
+                            source.luma,
+                            source.chroma,
+                            frame_idx,
+                            frame.pts,
+                            frame.time_base,
                         )
-                        new_frame = av.VideoFrame.from_ndarray(rendered, format="rgb24")
-                        new_frame.pts = frame.pts
-                        for v_packet in out_stream.encode(new_frame):
-                            out_container.mux(v_packet)
-                        frame_idx += 1
-                elif in_audio is not None and packet.stream is in_audio:
-                    # out_audio is set whenever in_audio is not None (above), so it
-                    # is non-None here; assert to narrow it for mypy.
-                    assert out_audio is not None
-                    if audio_passthrough:
-                        packet.stream = out_audio
-                        out_container.mux(packet)
-                    else:
-                        # Same mixed-demux union as the video branch; these packets
-                        # belong to the audio stream, so they decode to AudioFrames.
-                        for a_frame in cast("list[AudioFrame]", packet.decode()):
-                            for a_packet in out_audio.encode(a_frame):
-                                out_container.mux(a_packet)
-
+                    yield pool.submit(
+                        warp, source, params, view_yaw, sampling, frame.pts
+                    )
+                    frame_idx += 1
             if motion is not None and frame_idx != len(motion.frames):
                 raise ValueError("render motion: corrections outlast the decoded input")
             if stitch is not None:
                 stitch.finish()
-            for v_packet in out_stream.encode():
-                out_container.mux(v_packet)
-            if in_audio is not None and not audio_passthrough and out_audio is not None:
-                for a_packet in out_audio.encode():
+            if hardware_decode and frame_idx != video_packets:
+                raise RuntimeError(
+                    f"decoded {frame_idx} frames from {video_packets} video packets"
+                )
+
+        items = ReadAhead(prepared(), FRAMES_AHEAD)
+        # Stops and joins the decode thread before the pool and the containers close.
+        cleanup.callback(items.close)
+        for item in items:
+            if isinstance(item, Future):
+                for v_packet in out_stream.encode(item.result()):
+                    out_container.mux(v_packet)
+            elif isinstance(item, av.Packet):
+                assert out_audio is not None
+                item.stream = out_audio
+                out_container.mux(item)
+            else:
+                assert out_audio is not None
+                for a_packet in out_audio.encode(item):
                     out_container.mux(a_packet)
+
+        for v_packet in out_stream.encode():
+            out_container.mux(v_packet)
+        if in_audio is not None and not audio_passthrough and out_audio is not None:
+            for a_packet in out_audio.encode():
+                out_container.mux(a_packet)
+    for line in held or ():
+        viewport_logger.info(_VIEWPORT_LINE, *line)
     return src_w, src_h
 
 
@@ -945,9 +1091,17 @@ class RenderStep(PipelineStep[RenderStepConfig]):
         *,
         config: RenderStepConfig | None = None,
     ) -> tuple[tuple[int, int], dict | None]:
+        source_stamp = in_path.stat() if motion_path and stitch_path else None
         motion = RenderMotion.load(motion_path, str(in_path)) if motion_path else None
         stitch = (
-            NativeStitchCorrection.load(stitch_path, in_path) if stitch_path else None
+            NativeStitchCorrection.load(
+                stitch_path,
+                in_path,
+                # RenderMotion.load just verified this exact native input.
+                verified_input_sha256=motion.input_sha256 if motion else None,
+            )
+            if stitch_path
+            else None
         )
         # A clock or frame-count mismatch can surface at the end of decode.
         # Publish the staged encode only after the entire track has validated.
@@ -962,6 +1116,13 @@ class RenderStep(PipelineStep[RenderStepConfig]):
                 motion,
                 stitch,
             )
+            if source_stamp is not None:
+                current = in_path.stat()
+                if not os.path.samestat(source_stamp, current) or (
+                    source_stamp.st_size,
+                    source_stamp.st_mtime_ns,
+                ) != (current.st_size, current.st_mtime_ns):
+                    raise RuntimeError("render: source changed during corrected render")
             staged.replace(out_path)
         return size, stitch.receipt() if stitch is not None else None
 

@@ -6,6 +6,23 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-17: Render on the decoder's planes; graphics-chip video stays optional
+
+The renderer warps limited-range 4:2:0 pictures on their Y, U and V planes and
+only uses RGB for other pictures. This is now the default because it is faster
+and keeps the source's levels: the old RGB round trip lowered luma by about one
+level on average and clipped highlights (EXP-DEV-10). Viewports, timestamps and
+audio do not change.
+
+Hardware decoding (`render_decoder = hardware`, D3D11 through FFmpeg) and
+hardware encoding (`render_encoder = hardware`, Media Foundation H.264) are
+settings, off by default. A render that fails on either starts again on the CPU.
+On an Iris Xe laptop, copying each decoded 8K picture back to memory made the
+whole Reolink render 19% slower and the Dahua render several times slower than
+eight-thread CPU decoding. The Media Foundation encoder at 8 Mbit/s scored 1.2 dB
+lower luma PSNR than libx264 against the same pictures and cannot use B-frames.
+Revisit both on a machine where decoding, not warping, limits the render.
+
 ## 2026-12-16 (c): Stitch calibration works for any frame size; sharp joins abstain for now
 
 **Decision (Mark):** "the implementation should be generic to ANY dual lens camera!" Nothing in

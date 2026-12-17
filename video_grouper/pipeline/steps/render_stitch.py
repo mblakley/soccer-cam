@@ -90,9 +90,13 @@ def _smoothstep(x):
 
 
 class _Rejoin:
-    """Resample the overlap and join the two shoulders inside a small ROI."""
+    """Resample the overlap and join the two shoulders inside a small ROI.
 
-    def __init__(self, mapping: StitchMap, width: int, height: int):
+    ``subsample`` 2 applies the same map to a half-size (4:2:0) chroma plane.
+    ``width`` and ``height`` are always the full frame's.
+    """
+
+    def __init__(self, mapping: StitchMap, width: int, height: int, subsample: int = 1):
         seam, radius, join_width = (
             mapping.seam_x,
             mapping.half_width,
@@ -125,6 +129,22 @@ class _Rejoin:
             np.arange(left, right, dtype=np.float32),
             np.arange(top, bottom, dtype=np.float32),
         )
+        if subsample != 1:
+            # Plane pixels whose centres fall inside the full-size edit region.
+            columns = np.arange(-(-left // subsample), (right - 1) // subsample + 1)
+            lines = np.arange(-(-top // subsample), (bottom - 1) // subsample + 1)
+            self._crop = np.s_[
+                roi_y // subsample : -(-roi_bottom // subsample),
+                roi_x // subsample : -(-roi_right // subsample),
+            ]
+            self._editable = np.s_[
+                lines[0] : lines[-1] + 1, columns[0] : columns[-1] + 1
+            ]
+            centre = np.float32((subsample - 1) / 2)
+            x, y = np.meshgrid(
+                columns.astype(np.float32) * subsample + centre,
+                lines.astype(np.float32) * subsample + centre,
+            )
         from_seam = x - seam
         bottom_boundary = min(bottom, height - 1)
         support = (
@@ -132,7 +152,18 @@ class _Rejoin:
             * _smoothstep((y - top) / top_fade)
             * _smoothstep((bottom_boundary - y) / bottom_fade)
         )
-        self._x, self._y = x - roi_x, y - roi_y
+        # Full-size position of the cropped plane's first pixel, and of the
+        # last pixel a sample may use.
+        first_x: float = roi_x
+        first_y: float = roi_y
+        last_x: float = roi_right - 1
+        last_y: float = roi_bottom - 1
+        if subsample != 1:
+            first_x = roi_x // subsample * subsample + (subsample - 1) / 2
+            first_y = roi_y // subsample * subsample + (subsample - 1) / 2
+            last_x = (-(-roi_right // subsample) - 1) * subsample + (subsample - 1) / 2
+            last_y = (-(-roi_bottom // subsample) - 1) * subsample + (subsample - 1) / 2
+        self._x, self._y = x - first_x, y - first_y
         self._dx = self._delta(y, anchors[:, 0], anchors[:, 1], support)
         self._dy = self._delta(y, anchors[:, 0], anchors[:, 2], support)
         self._join = _smoothstep(from_seam / join_width)[..., None]
@@ -143,15 +174,19 @@ class _Rejoin:
                 not np.isfinite(sample_x).all()
                 or not np.isfinite(sample_y).all()
                 or sample_x.min() < 0
-                or sample_x.max() > roi_right - roi_x - 1
+                or sample_x.max() > last_x - first_x
                 or sample_y.min() < 0
-                or sample_y.max() > roi_bottom - roi_y - 1
+                or sample_y.max() > last_y - first_y
                 or np.any(np.diff(sample_x, axis=1) <= 0)
                 or np.any(np.diff(sample_y, axis=0) <= 0)
             ):
                 raise ValueError(
                     "render stitch: map folds or samples outside the source"
                 )
+        if subsample != 1:
+            # Full-size pixel offsets to offsets on the smaller plane.
+            for offsets in (self._x, self._y, self._dx, self._dy):
+                offsets /= subsample
 
     @staticmethod
     def _delta(y, sample_rows, offsets, support):
@@ -168,8 +203,9 @@ class _Rejoin:
         dx, dy = self._dx * strength, self._dy * strength
         left = cv2.remap(roi, self._x - dx, self._y - dy, cv2.INTER_LINEAR)
         right = cv2.remap(roi, self._x + dx, self._y + dy, cv2.INTER_LINEAR)
+        join = self._join if roi.ndim == 3 else self._join[..., 0]
         image[self._editable] = np.rint(
-            left + (right.astype(np.float32) - left) * self._join
+            left + (right.astype(np.float32) - left) * join
         ).astype(np.uint8)
 
 
@@ -184,16 +220,28 @@ class NativeStitchCorrection:
             (window, _Rejoin(window.map, *profile.source_size))
             for window in profile.windows
         ]
+        self._chroma: dict[int, _Rejoin] = {}
+        self.restart()
+
+    def restart(self) -> None:
+        """Return to the first frame, for a render that starts again."""
         self._next_window = 0
         self._applied_frames = 0
 
     @classmethod
-    def load(cls, profile_path: Path, source_path: Path) -> Self:
+    def load(
+        cls,
+        profile_path: Path,
+        source_path: Path,
+        *,
+        verified_input_sha256: str | None = None,
+    ) -> Self:
         raw = profile_path.read_bytes()
         profile = NativeStitchProfile.model_validate_json(raw)
-        with source_path.open("rb") as source:
-            digest = file_digest(source, "sha256").hexdigest()
-        if profile.input_sha256 != digest:
+        if verified_input_sha256 is None:
+            with source_path.open("rb") as source:
+                verified_input_sha256 = file_digest(source, "sha256").hexdigest()
+        if profile.input_sha256 != verified_input_sha256:
             raise ValueError("render stitch: source SHA-256 mismatch")
         return cls(profile, sha256(raw).hexdigest())
 
@@ -208,6 +256,27 @@ class NativeStitchCorrection:
     def apply_in_place(
         self,
         image: np.ndarray,
+        frame_index: int,
+        pts: int | None,
+        time_base: Fraction | None,
+    ) -> None:
+        """Correct a native RGB frame."""
+        self._apply((image,), frame_index, pts, time_base)
+
+    def apply_planes(
+        self,
+        luma: np.ndarray,
+        chroma: tuple[np.ndarray, ...],
+        frame_index: int,
+        pts: int | None,
+        time_base: Fraction | None,
+    ) -> None:
+        """Correct a native 4:2:0 frame: its luma and its half-size chroma planes."""
+        self._apply((luma, *chroma), frame_index, pts, time_base)
+
+    def _apply(
+        self,
+        planes: tuple[np.ndarray, ...],
         frame_index: int,
         pts: int | None,
         time_base: Fraction | None,
@@ -241,9 +310,25 @@ class NativeStitchCorrection:
             strength = 1.0
         if strength:
             width, height = self.profile.source_size
-            if image.shape != (height, width, 3) or image.dtype != np.uint8:
-                raise ValueError("render stitch: decoded frame is not native RGB8")
-            rejoin.apply_in_place(image, strength)
+            full, *chroma = planes
+            expected = (height, width) if chroma else (height, width, 3)
+            if (
+                full.shape != expected
+                or any(p.dtype != np.uint8 for p in planes)
+                or any(p.shape != (height // 2, width // 2) for p in chroma)
+            ):
+                raise ValueError(
+                    "render stitch: decoded frame is not the source's native size "
+                    "and 8-bit format"
+                )
+            rejoin.apply_in_place(full, strength)
+            if chroma:
+                half = self._chroma.get(self._next_window)
+                if half is None:
+                    half = _Rejoin(window.map, width, height, subsample=2)
+                    self._chroma[self._next_window] = half
+                for plane in chroma:
+                    half.apply_in_place(plane, strength)
             self._applied_frames += 1
         if index == len(window.pts) - 1:
             self._next_window += 1

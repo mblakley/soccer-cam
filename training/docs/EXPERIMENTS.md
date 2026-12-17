@@ -8,6 +8,47 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-DEV-10: pipelined render on the decoder's planes, i7-1270P with Iris Xe (2026-12-17)
+
+**Question.** How much faster is the Homegrown render when decoding, warping and
+encoding overlap and the warp works on the decoder's planes, and does anything a
+viewer sees change apart from encoder noise?
+
+**Setup.** Clips: 324 frames of 7680x2160 Reolink HEVC with stabilization, 425
+frames of 4096x1800 Dahua H.264, and the 60-frame Reolink stitch excerpt with one
+verified correction window. Main against this branch, same process settings. The
+laptop was fully loaded by another CPU job throughout, so absolute times are high
+and are compared only within a run.
+
+**Results (ms per output frame).**
+
+| Clip | main | branch, CPU decode | branch, D3D11 decode |
+|---|---:|---:|---:|
+| Reolink, stabilized | 504 | 215 | 256 |
+| Dahua | 302 | 187 | 690 |
+| Reolink stitch excerpt | 474 | 369 | 374 |
+
+Decode alone (150 frames): Reolink 94-101 ms on eight CPU threads against 62-64 on
+D3D11; Dahua 12-15 against 40-45. The copy back from the chip costs more than it
+saves once the CPU threads overlap with the warp.
+
+**Parity.** All three clips: same frame count and presentation timestamps, audio
+packets byte-identical (256, 134 and 49), and the per-frame viewport log
+identical. Rendered losslessly (x264 qp 0), the plane path against the RGB path
+scored 33.9 dB luma PSNR on Reolink and 42.8 on Dahua. The difference is the RGB
+round trip itself: converting a source frame to RGB and back with the same
+library shifts luma by -1.1 levels in mid-tones and -3.7 in highlights and scores
+33.8 dB against the original, so the plane path is the one closer to the source.
+Stitch correction on planes matched the RGB result within 3 levels in unit tests
+(the excerpt's viewport does not reach the seam). At 8 Mbit/s with libx264, each
+output against its own lossless render: branch 32.6 dB, main 32.7. The Media
+Foundation encoder (High profile, quality setting 100, NV12 input) scored 31.4
+at the same bitrate. A vertical old/new comparison video showed the same framing
+and detail.
+
+**Decision.** Plane warp and the pipeline are the default; hardware decode and
+encode stay optional and off (DECISIONS 2026-12-17).
+
 ## EXP-STITCH-04: can a sharp join be shown to need no correction? 2026-12-16
 
 **Protocol, written before any held-out game was measured.** The limits are frozen at commit 32dd48af.

@@ -2,7 +2,7 @@
 
 import json
 from fractions import Fraction
-from hashlib import sha256
+from hashlib import file_digest, sha256
 from pathlib import Path
 
 import av
@@ -11,7 +11,7 @@ import pytest
 
 from video_grouper.pipeline.base import StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
-from video_grouper.pipeline.steps import render, render_stitch
+from video_grouper.pipeline.steps import render, render_motion, render_stitch
 from video_grouper.pipeline.steps.render import RenderStep, RenderStepConfig
 
 W, H, N = 640, 360, 8
@@ -90,7 +90,7 @@ def render_case(tmp_path):
     return source, ctx, camera, profile
 
 
-async def _render(case, name, profile=None, *, installed=False):
+async def _render(case, name, profile=None, *, installed=False, motion=None):
     source, ctx, camera, _ = case
     out = ctx.group_dir / name
     manifest = PipelineManifest.load_or_init(ctx.group_dir, str(source), str(out))
@@ -101,6 +101,8 @@ async def _render(case, name, profile=None, *, installed=False):
         manifest.put("render_stitch_path", str(path))
     if installed:
         manifest.put("stitched_path", str(source))
+    if motion is not None:
+        manifest.put("render_motion_path", str(motion))
     cfg = RenderStepConfig(render_output_width=320, render_output_height=180)
     assert await RenderStep(cfg).run(manifest, ctx)
     receipt = Path(manifest.get("render_stitch_receipt_path"))
@@ -129,14 +131,15 @@ async def test_reviewed_windows_apply_before_crop_and_preserve_media_clock(
 ):
     source, _, _, profile = render_case
     before_encode = []
-    warp = render._warp_frame
+    warp = render.warp_yuv
 
     def capture(*args):
         pixels = warp(*args)
-        before_encode.append(pixels.copy())
+        before_encode.append(pixels.to_ndarray())
         return pixels
 
-    monkeypatch.setattr(render, "_warp_frame", capture)
+    monkeypatch.setattr(render, "warp_yuv", capture)
+    monkeypatch.setattr(render, "WARP_THREADS", 1)  # capture in source order
     plain, _ = await _render(render_case, "plain.mp4")
     stitched, receipt = await _render(render_case, "stitched.mp4", profile)
     assert receipt["status"] == "applied"
@@ -200,6 +203,63 @@ def test_whole_source_profile_rejects_skipped_frame(render_case):
     stitch.apply_in_place(image, 0, 10, time_base)
     with pytest.raises(ValueError, match="frames must arrive in order"):
         stitch.apply_in_place(image, 2, 30, time_base)
+
+
+@pytest.mark.asyncio
+async def test_motion_and_stitch_verify_the_same_input_once(render_case, monkeypatch):
+    source, ctx, _, profile = render_case
+    with av.open(str(source)) as media:
+        pts = [frame.pts for frame in media.decode(video=0)]
+    track = ctx.group_dir / "motion.json"
+    track.write_text(
+        json.dumps(
+            {
+                "format": "render_motion/1",
+                "input_sha256": profile["input_sha256"],
+                "source_size": profile["source_size"],
+                "time_base": profile["time_base"],
+                "safe_inset": [0, 0],
+                "frames": [
+                    {"pts": p, "sampling_affine": [[1, 0, 0], [0, 1, 0]]} for p in pts
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    hashed = []
+
+    def capture_hash(stream, name):
+        hashed.append(Path(stream.name))
+        return file_digest(stream, name)
+
+    monkeypatch.setattr(render_motion, "file_digest", capture_hash)
+    monkeypatch.setattr(render_stitch, "file_digest", capture_hash)
+    output, receipt = await _render(render_case, "combined.mp4", profile, motion=track)
+    assert receipt["applied_frames"] == 3
+    assert hashed == [source]
+
+    original = output.read_bytes()
+    source_digest = profile["input_sha256"]
+    profile["input_sha256"] = "a" * 64
+    with pytest.raises(ValueError, match="render stitch: source SHA-256 mismatch"):
+        await _render(render_case, output.name, profile, motion=track)
+    assert hashed == [source, source]
+    assert output.read_bytes() == original
+
+    profile["input_sha256"] = source_digest
+    real_render = render._render_video
+
+    def change_source_during_render(*args):
+        size = real_render(*args)
+        with source.open("ab") as stream:
+            stream.write(b"changed")
+        return size
+
+    monkeypatch.setattr(render, "_render_video", change_source_during_render)
+    with pytest.raises(RuntimeError, match="source changed"):
+        await _render(render_case, output.name, profile, motion=track)
+    assert hashed == [source, source, source]
+    assert output.read_bytes() == original
 
 
 @pytest.mark.asyncio
