@@ -283,8 +283,12 @@ def cmd_rows(a) -> None:
         NearBallDetector,
         NearCanvas,
     )
-    from video_grouper.inference.person_tiles import (
-        TiledPersonDetector,  # noqa: PLC0415
+    from video_grouper.inference.person_tiles import (  # noqa: PLC0415
+        PERSON_TILE,
+        TiledPersonDetector,
+        far_tiles,
+        merge_person_tiles,
+        tile_boxes,
     )
     from video_grouper.inference.phase_detector import persons  # noqa: PLC0415
 
@@ -326,7 +330,9 @@ def cmd_rows(a) -> None:
     rows_b, rows_n, people, decoded = {}, {}, {}, []
     rows_x: dict[int, dict] = {}
     extra: dict = {}
-    last_people = []
+    last_people: list = []
+    last_tiles: list = []
+    far_origins: list = []
     t = time.perf_counter()
     for i, (g, bgr) in enumerate(
         iter_frames_from_segments(
@@ -380,6 +386,7 @@ def cmd_rows(a) -> None:
                     extra[w] = other
             if a.person == "tiles":
                 person = TiledPersonDetector(sessions["person"], polygon, W, H)
+            far_origins = far_tiles(polygon, W, H, PERSON_TILE)
         decoded.append(g)
         if not a.skip_b:
             t = time.perf_counter()
@@ -395,7 +402,18 @@ def cmd_rows(a) -> None:
                 T[f"near_{w}"].append(time.perf_counter() - t)
         if a.person != "off":
             t = time.perf_counter()
-            if i % a.person_every == 0:
+            if a.person == "hybrid":
+                # Whole-frame pass every sample; far tiles every k-th sample, reused between.
+                full = persons(bgr, sessions["person"])
+                if i % a.tiles_every == 0:
+                    last_tiles = tile_boxes(
+                        bgr, sessions["person"], far_origins, PERSON_TILE
+                    )
+                last_people = [
+                    list(map(float, b)) for b in merge_person_tiles(full, last_tiles)
+                ]
+                T["person"].append(time.perf_counter() - t)
+            elif i % a.person_every == 0:
                 if a.person == "tiles":
                     last_people = person.detect(bgr)
                 else:
@@ -851,7 +869,12 @@ def main() -> None:
     q.add_argument("--no-graph", action="store_true")
     q.add_argument("--tile", type=int, default=560)
     q.add_argument("--overlap", type=int, default=64)
-    q.add_argument("--person", choices=("tiles", "full", "off"), default="tiles")
+    q.add_argument(
+        "--person", choices=("tiles", "full", "hybrid", "off"), default="tiles"
+    )
+    q.add_argument(
+        "--tiles-every", type=int, default=1, help="hybrid: far tiles every k-th sample"
+    )
     q.add_argument("--person-every", type=int, default=1)
     q.add_argument("--near-width", type=int, default=0)
     q.add_argument("--near-top", type=int)
