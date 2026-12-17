@@ -40,6 +40,19 @@ code at 63404e17 (`video_grouper/inference/stitch_aligned.py`, in this branch's 
 Most of these passed as "aligned", so that answer went as well as "too small to see". The protocol
 above would have missed the first two: its uneven joins only displace the nearest third.
 
+**Held-out result, two of the five games.** Finished after the decision, on 200 people from each of Chili
+2026.07.06 and Spencerport 2026.05.31, 40 random draws per cut and game. The draws reuse the same people,
+so they are not independent.
+
+| | passed |
+|---|---|
+| visible cuts, 144 game-and-cut combinations | 0 of 5760 draws |
+| no cut | 1 of 80 draws |
+| 1 px cuts, too small to see | 0 of 240 draws |
+
+So the check let nothing visible through here, but hardly ever passed a clean join either. It would have
+been close to useless even without the holes above. The other three games were not measured.
+
 **Why the jump reads low.** On NY Rush people at columns without a join, with known sharp cuts added:
 
 | added cut (working px) | 0.9 | 1.9 | 2.8 | 3.8 | 5.6 | 7.5, -5.6 | 11.2, -7.5 |
