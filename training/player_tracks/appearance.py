@@ -41,8 +41,12 @@ def shirt_colour(image, box):
     return share / len(hsv)
 
 
-def kit_features(crop):
-    """Brightness and colour of the shirt area of a player crop."""
+def kit_features(crop, dark_hues=False):
+    """Brightness and colour of the shirt area of a player crop.
+
+    With ``dark_hues``, the hue of dark but clearly coloured pixels is kept too, so
+    a dark green keeper or black kit is not just "dark" like navy.
+    """
     h, w = crop.shape[:2]
     hsv = cv2.cvtColor(
         crop[int(0.18 * h) : int(0.48 * h), int(0.25 * w) : int(0.75 * w)],
@@ -59,7 +63,12 @@ def kit_features(crop):
         np.median(val),
         np.median(sat),
     ]
-    return np.r_[plain, hues / len(hsv)]
+    if not dark_hues:
+        return np.r_[plain, hues / len(hsv)]
+    shaded = (sat >= 0.3) & (val >= 0.12) & (val < 0.35)
+    dark = np.zeros(6)
+    np.add.at(dark, (hue[shaded] // 60).astype(int) % 6, 1)
+    return np.r_[plain, hues / len(hsv), dark / len(hsv)]
 
 
 class Kits:
