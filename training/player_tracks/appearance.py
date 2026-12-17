@@ -129,28 +129,42 @@ def main():
     if args.clip.name != header["clip"]:
         raise SystemExit("boxes belong to a different clip")
     offset = header["offset"]
-    rows, colours, crops = [], [], []
-    wanted = {g - offset: g for g in frames}
-    for g, image in iter_frames_from_clip(args.clip, wanted, header["rotation"]):
-        header["size"] = [image.shape[1], image.shape[0]]
-        for box in frames[g]:
-            if field_distance(polygon, box) < -0.5:
-                continue
-            x1, y1, x2, y2 = (max(0, int(v)) for v in box[:4])
-            crop = image[y1:y2, x1:x2]
-            if not crop.size:
-                continue
-            colour = shirt_colour(image, box)
-            rows.append([g, *box])
-            colours.append(np.full(HUES + 3, np.nan) if colour is None else colour)
-            crops.append(cv2.resize(crop, CROP, interpolation=cv2.INTER_AREA))
-    np.savez_compressed(
-        args.output,
-        rows=np.array(rows),
-        colours=np.array(colours),
-        crops=np.array(crops, dtype=np.uint8),
-        header=json.dumps(header),
+    # Crops go straight to a file on disk as they are cut: a five-minute clip
+    # holds well over 100,000 of them, too many to keep in memory twice.
+    spill = args.output.with_name(args.output.stem + ".crops.tmp.npy")
+    total = sum(len(boxes) for boxes in frames.values())
+    crops = np.lib.format.open_memmap(
+        spill, mode="w+", dtype=np.uint8, shape=(max(total, 1), CROP[1], CROP[0], 3)
     )
+    rows, colours, count = [], [], 0
+    wanted = {g - offset: g for g in frames}
+    try:
+        for g, image in iter_frames_from_clip(args.clip, wanted, header["rotation"]):
+            header["size"] = [image.shape[1], image.shape[0]]
+            for box in frames[g]:
+                if field_distance(polygon, box) < -0.5:
+                    continue
+                x1, y1, x2, y2 = (max(0, int(v)) for v in box[:4])
+                crop = image[y1:y2, x1:x2]
+                if not crop.size:
+                    continue
+                colour = shirt_colour(image, box)
+                rows.append([g, *box])
+                colours.append(np.full(HUES + 3, np.nan) if colour is None else colour)
+                crops[count] = cv2.resize(crop, CROP, interpolation=cv2.INTER_AREA)
+                count += 1
+        crops.flush()
+        # savez writes a memory-mapped array in chunks, never all at once.
+        np.savez_compressed(
+            args.output,
+            rows=np.array(rows),
+            colours=np.array(colours),
+            crops=crops[:count],
+            header=json.dumps(header),
+        )
+    finally:
+        del crops
+        spill.unlink(missing_ok=True)
     print(f"{len(rows)} boxes in {len(frames)} frames", flush=True)
 
 

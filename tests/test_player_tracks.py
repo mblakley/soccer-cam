@@ -378,3 +378,54 @@ def test_physics_keeps_a_walker_and_a_runner_apart():
     limited, _ = track_clip(clip(paths, 5.0), FIELD, cfg)
     assert len(plain) == 1
     assert len(limited) == 2
+
+
+def test_crops_are_saved_from_disk_and_the_spill_file_is_removed(tmp_path, monkeypatch):
+    import sys
+
+    import cv2
+
+    import training.data_prep.segment_decode as decode
+    from training.player_tracks import appearance
+
+    rng = np.random.default_rng(3)
+    images = {g: rng.integers(0, 255, (400, 800, 3), dtype=np.uint8) for g in (10, 12)}
+    boxes = {
+        10: np.array([[100, 100, 140, 200, 0.9], [300, 150, 330, 240, 0.8]]),
+        12: np.array([[110, 105, 150, 205, 0.9]]),
+    }
+    header = {
+        "clip": "c.mp4",
+        "offset": 0,
+        "rotation": 0,
+        "polygon": [[0, 0], [800, 0], [800, 400], [0, 400]],
+    }
+    monkeypatch.setattr(appearance, "load_boxes", lambda path: (dict(header), boxes))
+    monkeypatch.setattr(
+        decode,
+        "iter_frames_from_clip",
+        lambda clip, wanted, rot: ((g, images[g]) for g in sorted(wanted.values())),
+    )
+    out = tmp_path / "crops.npz"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "appearance",
+            "--clip",
+            str(tmp_path / "c.mp4"),
+            "--boxes",
+            "b.jsonl",
+            "--output",
+            str(out),
+        ],
+    )
+    appearance.main()
+    data = np.load(out)
+    assert data["crops"].shape == (3, 192, 96, 3)
+    want = cv2.resize(
+        images[12][105:205, 110:150], appearance.CROP, interpolation=cv2.INTER_AREA
+    )
+    assert np.array_equal(data["crops"][2], want)
+    assert [int(r[0]) for r in data["rows"]] == [10, 10, 12]
+    assert list(tmp_path.iterdir()) == [out]
