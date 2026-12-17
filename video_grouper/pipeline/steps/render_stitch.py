@@ -131,8 +131,8 @@ class _Rejoin:
         )
         if subsample != 1:
             # Plane pixels whose centres fall inside the full-size edit region.
-            columns = np.arange(-(-left // subsample), right // subsample)
-            lines = np.arange(-(-top // subsample), bottom // subsample)
+            columns = np.arange(-(-left // subsample), (right - 1) // subsample + 1)
+            lines = np.arange(-(-top // subsample), (bottom - 1) // subsample + 1)
             self._crop = np.s_[
                 roi_y // subsample : -(-roi_bottom // subsample),
                 roi_x // subsample : -(-roi_right // subsample),
@@ -152,12 +152,17 @@ class _Rejoin:
             * _smoothstep((y - top) / top_fade)
             * _smoothstep((bottom_boundary - y) / bottom_fade)
         )
-        # Full-size position of the cropped plane's first pixel.
+        # Full-size position of the cropped plane's first pixel, and of the
+        # last pixel a sample may use.
         first_x: float = roi_x
         first_y: float = roi_y
+        last_x: float = roi_right - 1
+        last_y: float = roi_bottom - 1
         if subsample != 1:
             first_x = roi_x // subsample * subsample + (subsample - 1) / 2
             first_y = roi_y // subsample * subsample + (subsample - 1) / 2
+            last_x = (-(-roi_right // subsample) - 1) * subsample + (subsample - 1) / 2
+            last_y = (-(-roi_bottom // subsample) - 1) * subsample + (subsample - 1) / 2
         self._x, self._y = x - first_x, y - first_y
         self._dx = self._delta(y, anchors[:, 0], anchors[:, 1], support)
         self._dy = self._delta(y, anchors[:, 0], anchors[:, 2], support)
@@ -169,9 +174,9 @@ class _Rejoin:
                 not np.isfinite(sample_x).all()
                 or not np.isfinite(sample_y).all()
                 or sample_x.min() < 0
-                or sample_x.max() > roi_right - first_x - 1
+                or sample_x.max() > last_x - first_x
                 or sample_y.min() < 0
-                or sample_y.max() > roi_bottom - first_y - 1
+                or sample_y.max() > last_y - first_y
                 or np.any(np.diff(sample_x, axis=1) <= 0)
                 or np.any(np.diff(sample_y, axis=0) <= 0)
             ):
@@ -307,8 +312,15 @@ class NativeStitchCorrection:
             width, height = self.profile.source_size
             full, *chroma = planes
             expected = (height, width) if chroma else (height, width, 3)
-            if full.shape != expected or any(p.dtype != np.uint8 for p in planes):
-                raise ValueError("render stitch: decoded frame is not native RGB8")
+            if (
+                full.shape != expected
+                or any(p.dtype != np.uint8 for p in planes)
+                or any(p.shape != (height // 2, width // 2) for p in chroma)
+            ):
+                raise ValueError(
+                    "render stitch: decoded frame is not the source's native size "
+                    "and 8-bit format"
+                )
             rejoin.apply_in_place(full, strength)
             if chroma:
                 half = self._chroma.get(self._next_window)

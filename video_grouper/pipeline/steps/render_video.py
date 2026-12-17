@@ -52,6 +52,27 @@ def hardware_encode_available() -> bool:
     return _HARDWARE_ENCODER in av.codecs_available
 
 
+def hardware_decode_suitable(path: str) -> bool:
+    """Whether the hardware decoder's pictures can stand in for the CPU's.
+
+    The copy back from the graphics chip keeps only the timestamp: the rotation
+    tag and the colour range and matrix are lost. So the first picture is read on
+    the CPU, a rotated source is refused, and only untagged limited-range 4:2:0
+    sources are decoded on the chip."""
+    import av
+
+    with av.open(path) as container:
+        video = container.streams.video[0]
+        for packet in container.demux(video):
+            for frame in native_frames(packet, path):
+                return (
+                    frame.format.name in ("yuv420p", "nv12")
+                    and frame.color_range in _LIMITED_RANGE
+                    and frame.colorspace == _UNSPECIFIED_COLORSPACE
+                )
+    return False
+
+
 def open_render_source(path: str, hardware: bool) -> "InputContainer":
     """Open the source, refusing (by raising) when the hardware cannot decode it."""
     import av

@@ -79,6 +79,7 @@ from video_grouper.pipeline.steps.render_video import (
     YuvPlanes,
     add_render_stream,
     hardware_decode_available,
+    hardware_decode_suitable,
     hardware_encode_available,
     native_frames,
     open_render_source,
@@ -97,6 +98,7 @@ logger = logging.getLogger(__name__)
 # operator can route or silence the per-frame volume without touching the
 # step's normal logging.
 viewport_logger = logging.getLogger(__name__ + ".viewport")
+_VIEWPORT_LINE = '{"xy": [%d, %d], "f": %d, "t": %.2f}'
 
 
 class RenderStepConfig(BaseModel):
@@ -155,8 +157,8 @@ class RenderStepConfig(BaseModel):
     render_yaw_padding_deg: float = 8.0
     render_video_bitrate: str = "8M"
     # Where the source is decoded. "hardware" uses the graphics chip through
-    # Windows' D3D11 video interface and falls back to the CPU. Both give the same
-    # pixels. Copying each decoded picture back from the chip made whole renders
+    # Windows' D3D11 video interface and falls back to the CPU. It is used only
+    # for untagged limited-range 4:2:0 sources, where both give the same pixels. Copying each decoded picture back from the chip made whole renders
     # slower on an Iris Xe laptop, so the CPU is the default.
     render_decoder: Literal["software", "hardware"] = "software"
     # "software" is libx264. "hardware" uses Windows Media Foundation, which is
@@ -562,7 +564,11 @@ def _render_video(
     Hardware decoding and encoding are tried first where the configuration allows
     them. If such a render fails for any reason it starts again on the CPU, so a
     driver fault costs time and never the video."""
-    hardware_decode = cfg.render_decoder == "hardware" and hardware_decode_available()
+    hardware_decode = (
+        cfg.render_decoder == "hardware"
+        and hardware_decode_available()
+        and hardware_decode_suitable(input_path)
+    )
     hardware_encode = cfg.render_encoder == "hardware" and hardware_encode_available()
     if hardware_decode or hardware_encode:
         try:
@@ -579,6 +585,14 @@ def _render_video(
             )
         except RotatedVideoError:
             raise
+        except ValueError as exc:
+            if str(exc).startswith(_INPUT_FAULTS):
+                raise  # the same inputs would fail the same way on the CPU
+            logger.warning(
+                "render: hardware video failed (%s); starting again on the CPU", exc
+            )
+            if stitch is not None:
+                stitch.restart()
         except Exception as exc:  # noqa: BLE001 - a real input fault recurs below
             logger.warning(
                 "render: hardware video failed (%s); starting again on the CPU", exc
@@ -596,6 +610,10 @@ def _render_video(
     )
 
 
+# Errors about the inputs themselves: retrying on the CPU cannot help.
+_INPUT_FAULTS = ("render motion", "render stitch")
+
+
 def _render_once(
     input_path: str,
     output_path: str,
@@ -609,7 +627,10 @@ def _render_once(
     hardware_encode: bool = False,
 ) -> tuple[int, int]:
     """One render pass. Decoding, warping and encoding run on their own threads;
-    frames reach the encoder, and packets the file, in source order."""
+    frames reach the encoder, and packets the file, in source order. A hardware
+    pass holds its viewport lines until it succeeds, so a pass that is retried on
+    the CPU logs each frame once."""
+    held: list[tuple] | None = [] if hardware_decode or hardware_encode else None
     import av
 
     from video_grouper.inference.field_geometry import field_lateral_yaw_extent
@@ -762,13 +783,11 @@ def _render_once(
                         if frame.pts is not None and in_video.time_base
                         else frame_idx / fps
                     )
-                    viewport_logger.info(
-                        '{"xy": [%d, %d], "f": %d, "t": %.2f}',
-                        round(cx),
-                        round(cy),
-                        frame_idx + 1,
-                        t,
-                    )
+                    line = (round(cx), round(cy), frame_idx + 1, t)
+                    if held is None:
+                        viewport_logger.info(_VIEWPORT_LINE, *line)
+                    else:
+                        held.append(line)
                     source: YuvPlanes | np.ndarray | None = (
                         yuv_planes(frame, (out_w, out_h), writable=stitch is not None)
                         if use_planes
@@ -823,6 +842,8 @@ def _render_once(
         if in_audio is not None and not audio_passthrough and out_audio is not None:
             for a_packet in out_audio.encode():
                 out_container.mux(a_packet)
+    for line in held or ():
+        viewport_logger.info(_VIEWPORT_LINE, *line)
     return src_w, src_h
 
 

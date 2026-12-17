@@ -1,6 +1,7 @@
 """The render step's decode-ahead thread, plane warp and hardware fallback."""
 
 import json
+import logging
 import threading
 
 import av
@@ -227,3 +228,82 @@ def test_hardware_is_windows_only(monkeypatch):
     monkeypatch.setattr(render_video.sys, "platform", "linux")
     assert not render_video.hardware_decode_available()
     assert not render_video.hardware_encode_available()
+
+
+def test_hardware_decode_refuses_a_rotated_source(tmp_path, monkeypatch):
+    """The first picture is read through the rotation check before the chip is used
+    (PyAV cannot write a rotation tag, so the decoded frame reports one here)."""
+    from types import SimpleNamespace
+
+    from video_grouper.utils.video_rotation import RotatedVideoError, refuse_rotated
+
+    _clip(tmp_path / "in.mp4")
+
+    def tagged(packet, path):
+        for _frame in packet.decode():
+            refuse_rotated(SimpleNamespace(rotation=-180), path)
+            yield _frame
+
+    monkeypatch.setattr(render_video, "native_frames", tagged)
+    with pytest.raises(RotatedVideoError):
+        render_video.hardware_decode_suitable(str(tmp_path / "in.mp4"))
+
+
+def test_tagged_colours_are_not_decoded_on_the_chip(tmp_path):
+    source = tmp_path / "full.mp4"
+    with av.open(str(source), "w") as out:
+        stream = out.add_stream("libx264", rate=20)
+        stream.width, stream.height, stream.pix_fmt = W, H, "yuv420p"
+        stream.codec_context.color_range = 2
+        for _ in range(3):
+            frame = av.VideoFrame.from_ndarray(_scene(), format="rgb24").reformat(
+                format="yuv420p", dst_color_range=2
+            )
+            for packet in stream.encode(frame):
+                out.mux(packet)
+        for packet in stream.encode():
+            out.mux(packet)
+    assert not render_video.hardware_decode_suitable(str(source))
+    _clip(tmp_path / "plain.mp4")
+    assert render_video.hardware_decode_suitable(str(tmp_path / "plain.mp4"))
+
+
+def test_input_faults_are_not_retried_on_the_cpu(tmp_path, monkeypatch):
+    calls = []
+
+    def once(*args, **kwargs):
+        calls.append(kwargs.get("hardware_encode"))
+        raise ValueError("render motion: source dimensions mismatch")
+
+    monkeypatch.setattr(render, "hardware_encode_available", lambda: True)
+    monkeypatch.setattr(render, "_render_once", once)
+    cfg = RenderStepConfig(render_encoder="hardware")
+    with pytest.raises(ValueError, match="render motion"):
+        render._render_video("in.mp4", "out.mp4", "path.json", None, cfg)
+    assert calls == [True]
+
+
+def test_a_retried_pass_logs_each_viewport_once(tmp_path, monkeypatch):
+    lines = []
+    handler = logging.Handler()
+    handler.emit = lambda record: lines.append(record.getMessage())
+    render.viewport_logger.addHandler(handler)
+    render.viewport_logger.setLevel(logging.INFO)
+    real = render.open_render_source
+
+    def failing(path, hardware):
+        container = real(path, False)
+        if hardware:
+            for _ in container.decode(video=0):
+                break
+            raise av.error.ValueError(22, "device lost")
+        return container
+
+    monkeypatch.setattr(render, "hardware_decode_available", lambda: True)
+    monkeypatch.setattr(render, "open_render_source", failing)
+    try:
+        _render(tmp_path, "out.mp4", render_decoder="hardware")
+    finally:
+        render.viewport_logger.removeHandler(handler)
+    frames = [json.loads(line)["f"] for line in lines]
+    assert frames == list(range(1, 13))
