@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Local player tracking report</title>
+<style>
+:root { color-scheme: light dark; font: 16px/1.45 system-ui, sans-serif; }
+body { margin: auto; max-width: 840px; padding: 24px 16px; }
+h1, h2 { line-height: 1.15; }
+h1 { margin-bottom: .3em; }
+select { font: inherit; min-height: 44px; max-width: 100%; }
+canvas { display:block; width:100%; height:auto; aspect-ratio:1.8; margin:12px 0; border-radius:8px; }
+table { width:100%; border-collapse:collapse; text-align:left; }
+td, th { padding:7px 4px; border-bottom:1px solid GrayText; }
+.links { display:flex; flex-wrap:wrap; gap:8px 18px; }
+</style>
+<body>
+<main>
+<h1>Local player tracking report</h1>
+<p id="scope"></p>
+<h2>Team possession</h2>
+<p id="categorized"></p>
+<table><thead><tr><th scope="col">State</th><th scope="col">Seconds</th><th scope="col">Clip %</th><th scope="col">Categorized play %</th></tr></thead>
+<tbody id="possession"></tbody></table>
+<p>Categorized play includes attributed team time, contested time, and observed free-ball time immediately after a contest. A detected ball with ambiguous ownership counts as unresolved. The clip column also includes gaps and supplied stoppages.</p>
+<div class="links"><a href="possession_intervals.csv">Possession intervals</a><a href="player_stats.csv">Player stats</a>
+<a href="state_evidence.csv">Time by evidence reason</a><a href="releases.csv">Pass estimates</a><a href="touch_candidates.csv">Touch candidates</a></div>
+<h2>Player occupancy</h2>
+<label for="player">Automatic track </label><select id="player"></select>
+<p id="track-data" aria-live="polite"></p>
+<canvas id="pitch" width="900" height="500" role="img" aria-label="Estimated player occupancy"></canvas>
+<p>Far touchline at top. Bright areas show more time observed. The same scale is used for all tracks. The field and positions are approximate.</p>
+</main>
+<script type="application/json" id="report">__DATA__</script>
+<script>
+(() => {
+  "use strict";
+  const report = JSON.parse(document.getElementById("report").textContent);
+  const scope = document.getElementById("scope");
+  scope.textContent = report.game + " · " + report.duration.toFixed(1) + " s · automated estimates";
+  const names = {contested:"Active contest", loose:"Loose after observed contest", unknown_team_control:"Unassigned team control",
+    unresolved:"Ambiguous control", unobserved:"Unobserved / unreliable", out_of_play:"Supplied stoppages"};
+  const categorized = report.possession.filter(item => item.percent_of_categorized_play !== null)
+    .reduce((total, item) => total + item.seconds, 0);
+  document.getElementById("categorized").textContent = categorized.toFixed(1) + " of " +
+    report.duration.toFixed(1) + " seconds supported a categorized play state.";
+  const table = document.getElementById("possession");
+  for (const item of report.possession) {
+    const row = table.insertRow();
+    const percent = item.percent_of_categorized_play;
+    for (const label of [names[item.state] || item.state, item.seconds.toFixed(2),
+      item.percent_of_clip.toFixed(1) + "%", percent === null ? "—" : percent.toFixed(1) + "%"]) {
+      row.insertCell().textContent = label;
+    }
+  }
+  const selector = document.getElementById("player");
+  const pitch = document.getElementById("pitch");
+  const ctx = pitch.getContext("2d");
+  const info = document.getElementById("track-data");
+  if (!report.tracks.length) {
+    selector.disabled = true;
+    info.textContent = "No player positions were detected.";
+    return;
+  }
+  for (const player of report.tracks) {
+    selector.append(new Option("Track " + player.track + (player.team ? " · " + player.team : ""), player.track));
+  }
+  const [cols, rows] = report.shape;
+  const tile = document.createElement("canvas");
+  tile.width = cols;
+  tile.height = rows;
+  const tileCtx = tile.getContext("2d");
+  function render() {
+    const track = report.tracks[selector.selectedIndex];
+    info.textContent = track.observed_seconds.toFixed(1) + " s observed · " +
+      track.possession_seconds.toFixed(1) + " s modeled player control";
+    pitch.setAttribute("aria-label", "Estimated field occupancy for track " + track.track + ". Far touchline at top.");
+    const raster = tileCtx.createImageData(cols, rows);
+    for (let y = 0; y < rows; y += 1) {
+      for (let x = 0; x < cols; x += 1) {
+        const value = Math.sqrt(track.heat[y * cols + x] / report.max);
+        const index = 4 * ((rows - 1 - y) * cols + x);
+        raster.data.set([17 + 238 * value, 42 + 181 * value, 48 + 65 * value, 255], index);
+      }
+    }
+    tileCtx.putImageData(raster, 0, 0);
+    ctx.fillStyle = "#102326";
+    ctx.fillRect(0, 0, 900, 500);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(tile, 18, 12, 864, 476);
+    ctx.strokeStyle = "rgba(255,255,255,.75)";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(18, 12, 864, 476);
+    ctx.beginPath();
+    ctx.moveTo(450, 12);
+    ctx.lineTo(450, 488);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(450, 250, 63, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  selector.addEventListener("change", render);
+  render();
+})();
+</script>
+</body>
+</html>
+
