@@ -64,7 +64,7 @@ import numpy as np
 from video_grouper.inference.near_detector import NearCanvas
 from video_grouper.inference.world_geometry import build_field_geometry, polygon_sha256
 
-SCHEMA = "near_mid_dataset/1"
+SCHEMA = "near_mid_dataset/2"  # /2: crops stored at canvas scale (canvas_crop)
 THRESHOLD_PX = 12.0
 ALTERNATE_THRESHOLDS_PX = (10.0, 14.0)
 MIN_DIAMETER_PX = 10.0
@@ -250,6 +250,67 @@ def jittered_canvas(
     image = np.full((canvas.size[1], canvas.size[0], 3), 114, np.uint8)
     image[: content.shape[0], : content.shape[1]] = content
     fx, fy = (ox - ix) * sx, (oy - iy) * sy
+    if fx or fy:
+        m = np.float32([[1, 0, -fx], [0, 1, -fy]])
+        image = cv2.warpAffine(
+            image,
+            m,
+            canvas.size,
+            flags=cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=(114, 114, 114),
+        )
+    return image
+
+
+def canvas_crop(image: np.ndarray, canvas: BandCanvas) -> tuple[np.ndarray, int]:
+    """The stored crop of a frame: the product's ``band_canvas`` content (its first
+    ``content_size`` rows and columns, from the product's own function, so bit for bit), then the
+    native rows below the band, to ``MARGIN_PX`` past it (frame bottom at most), resized at the same
+    scale, so the origin can move down by ``JITTER_CANVAS_PX``. Returns the crop and the native row
+    its last row reaches (exclusive)."""
+    from video_grouper.inference.near_detector import band_canvas  # noqa: PLC0415
+
+    cw, ch = canvas.content_size
+    crop = band_canvas(image, canvas.product())[:ch, :cw]
+    end = min(canvas.source_size[1], canvas.bottom + MARGIN_PX)
+    if end > canvas.bottom:
+        rows = round((end - canvas.bottom) * canvas.scale[1])
+        below = cv2.resize(
+            image[canvas.bottom : end], (cw, rows), interpolation=cv2.INTER_AREA
+        )
+        crop = np.vstack([crop, below])
+    return np.ascontiguousarray(crop), end
+
+
+def canvas_crop_input(
+    crop: np.ndarray,
+    native_end: int,
+    canvas: BandCanvas,
+    dx: float = 0.0,
+    dy: float = 0.0,
+) -> np.ndarray:
+    """The model input from a stored canvas-scale crop (``canvas_crop``) with the origin moved by
+    ``(dx, dy)`` canvas px: the whole-pixel part shifts a window of the crop, the rest is a linear
+    resample, as ``jittered_canvas`` does on native frames. ``dx = dy = 0`` is the stored content,
+    padded as ``band_canvas`` pads. Area outside the frame is grey (114); asking for frame rows the
+    crop does not hold is an error."""
+    cw, ch = canvas.content_size
+    if crop.shape[1] != cw or crop.shape[0] < ch:
+        raise ValueError("crop is not a canvas crop of this canvas")
+    ix, iy = math.floor(dx), math.floor(dy)
+    if iy < 0 and canvas.top > 0:
+        raise ValueError("origin moved above the stored crop")
+    if iy + ch > crop.shape[0] and native_end < canvas.source_size[1]:
+        raise ValueError("origin moved below the stored crop")
+    window = np.full((ch, cw, 3), 114, np.uint8)
+    y0, y1 = max(iy, 0), min(iy + ch, crop.shape[0])
+    x0, x1 = max(ix, 0), min(ix + cw, cw)
+    if x1 > x0 and y1 > y0:
+        window[y0 - iy : y1 - iy, x0 - ix : x1 - ix] = crop[y0:y1, x0:x1]
+    image = np.full((canvas.size[1], canvas.size[0], 3), 114, np.uint8)
+    image[:ch, :cw] = window
+    fx, fy = dx - ix, dy - iy
     if fx or fy:
         m = np.float32([[1, 0, -fx], [0, 1, -fy]])
         image = cv2.warpAffine(
@@ -1912,8 +1973,45 @@ def build(args) -> None:
     (out / "manifest.json").write_text(
         json.dumps(manifest, indent=1, allow_nan=False, default=list)
     )
+    (out / "README.md").write_text(
+        build_readme(manifest, sha256_file(out / "manifest.json"))
+    )
     log(f"done: {manifest['counts']}")
     log(f"manifest sha256 {sha256_file(out / 'manifest.json')}")
+
+
+def build_readme(manifest: dict, manifest_sha256: str) -> str:
+    """The provenance README written beside a build: what it is, what made it, from what."""
+    c = manifest["counts"]
+    inputs = "\n".join(
+        f"- `{k}`: `{v.get('path')}` (sha256 `{v.get('sha256')}`)"
+        for k, v in sorted((manifest.get("inputs") or {}).items())
+        if isinstance(v, dict)
+    )
+    return f"""# Near/mid ball dataset ({manifest["schema"]})
+
+Built {manifest["built"]} in {manifest["minutes"]} min by
+`python -m training.data_prep.near_mid_dataset` at soccer-cam commit `{manifest["code_commit"]}`
+(builder sha256 `{manifest["builder_sha256"]}`).
+
+- `manifest.json` (sha256 `{manifest_sha256}`): rules, per-game canvases and counts, rejections,
+  inputs; `dataset.json` (sha256 `{manifest["dataset_sha256"]}`): one row per frame.
+- `crops/`: one JPEG (quality {JPEG_QUALITY}) per row, stored at the game's canvas scale:
+  the product's `band_canvas` content of the decoded frame (`NearCanvas.for_game`), then the rows
+  below the band at the same scale for origin jitter (`canvas_crop`; read with
+  `canvas_crop_input`). Each row's `crop_sha256` pins its file.
+- Contact sheets (`*_contact_sheet.png`) for visual checks.
+
+{c["frames"]} frames: {c["positive_frames"]} positive, {c["negative_frames"]} negative;
+{c["boxes"]} boxes ({", ".join(f"{k} {v}" for k, v in sorted(c["boxes_by_source"].items()))}).
+Held-out games are never read (see `held_out` in the manifest).
+
+## Inputs
+
+{inputs}
+
+Derived data: regenerable by rerunning the builder at the commit above on the same inputs.
+"""
 
 
 def trim_hard_share(rows: list[dict], out: Path) -> tuple[list[dict], int]:
@@ -2042,12 +2140,15 @@ def contact_sheet(
     tiles = []
     for r, b in chosen:
         crop = cv2.imread(str(root / r["crop"]))
-        x, y = int(round(b["x"])), int(round(b["y"] - r["crop_top"]))
+        c = r["canvas"]
+        sx = c["content_size"][0] / c["source_size"][0]
+        sy = c["content_size"][1] / (c["band_rows"][1] - c["band_rows"][0])
+        x, y = int(round(b["x"] * sx)), int(round((b["y"] - c["band_rows"][0]) * sy))
         pad = cv2.copyMakeBorder(
             crop, half, half, half, half, cv2.BORDER_CONSTANT, value=(0, 0, 0)
         )
         tile = pad[y : y + 2 * half, x : x + 2 * half].copy()
-        s = (b.get("side") or BOX_FACTOR * (b.get("expected_d") or 20.0)) / 2
+        s = sx * (b.get("side") or BOX_FACTOR * (b.get("expected_d") or 20.0)) / 2
         cv2.rectangle(
             tile,
             (int(half - s), int(half - s)),
@@ -2223,14 +2324,11 @@ def cut(
             }
         )
         return None
-    crop_top = max(0, canvas.top - MARGIN_PX)
-    crop_bottom = min(canvas.source_size[1], canvas.bottom + MARGIN_PX)
+    stored, native_end = canvas_crop(image, canvas)
     name = f"{gid}-{frame}.jpg"
     dest = out / "crops" / name
     if dest.exists() or not cv2.imwrite(
-        str(dest),
-        image[crop_top:crop_bottom],
-        [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY],
+        str(dest), stored, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY]
     ):
         raise OSError(dest)
     return {
@@ -2240,8 +2338,8 @@ def cut(
         "negative_from": negative_origin,
         "crop": f"crops/{name}",
         "crop_sha256": sha256_file(dest),
-        "crop_top": crop_top,
-        "crop_bottom": crop_bottom,
+        "crop_scale": "canvas",
+        "crop_native_rows": [canvas.top, native_end],
         "video_rotation": rotation,
         "canvas": canvas.spec(),
         "sample_weight": CAMERA_SAMPLE_WEIGHT[tuple(canvas.source_size)],

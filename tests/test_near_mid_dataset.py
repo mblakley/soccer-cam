@@ -179,6 +179,88 @@ def test_jitter_refuses_rows_the_stored_crop_lacks():
         nm.jittered_canvas(tight, top, canvas, dy=16.0)
 
 
+# ---- canvas-scale crops (near_mid_dataset/2) -------------------------------------------------
+
+
+@pytest.mark.parametrize(("size", "polygon"), [(SIZE, POLYGON), (DAHUA, DAHUA_POLYGON)])
+def test_stored_canvas_crop_at_zero_jitter_is_band_canvas_bit_for_bit(size, polygon):
+    """Condition 1 (coordinator, 2026-12-17): the stored crop, before JPEG, at zero jitter is the
+    product's band_canvas(frame, NearCanvas.for_game(...)) byte for byte."""
+    from video_grouper.inference.near_detector import NearCanvas, band_canvas
+
+    frame = _frame(5, size)
+    canvas = nm.BandCanvas.for_game(size, polygon)
+    crop, end = nm.canvas_crop(frame, canvas)
+    want = band_canvas(frame, NearCanvas.for_game(size, polygon))
+    got = nm.canvas_crop_input(crop, end, canvas)
+    assert got.dtype == want.dtype and got.shape == want.shape
+    np.testing.assert_array_equal(got, want)
+    # the rows below the band hold enough for the largest jitter
+    assert (
+        crop.shape[0] - canvas.content_size[1] >= nm.JITTER_CANVAS_PX or end == size[1]
+    )
+
+
+def test_canvas_crop_whole_pixel_offset_is_a_shifted_window():
+    canvas = nm.BandCanvas.for_game(SIZE, POLYGON)
+    crop, end = nm.canvas_crop(_frame(2), canvas)
+    cw, ch = canvas.content_size
+    got = nm.canvas_crop_input(crop, end, canvas, dx=16.0, dy=8.0)
+    want = np.full((ch, cw, 3), 114, np.uint8)
+    want[:, : cw - 16] = crop[8 : 8 + ch, 16:]
+    np.testing.assert_array_equal(got[:ch, :cw], want)
+    assert (got[ch:] == 114).all()  # the padding stays grey, as band_canvas pads
+
+
+def test_canvas_crop_jitter_matches_native_jitter_at_an_exact_scale():
+    """Where the scale is exactly 0.5 (Reolink's x), whole-pixel jitter of the stored crop is the
+    native jitter. (This polygon's band gives y a scale of 0.4997, so y shifts differ slightly.)"""
+    canvas = nm.BandCanvas.for_game(SIZE, POLYGON)
+    assert canvas.scale[0] == 0.5
+    frame = _frame(4)
+    crop, end = nm.canvas_crop(frame, canvas)
+    native, top = _crop(frame, canvas)
+    for dx, dy in ((0, 0), (16, 0), (31, 0), (3, 0)):
+        np.testing.assert_array_equal(
+            nm.canvas_crop_input(crop, end, canvas, dx, dy),
+            nm.jittered_canvas(native, top, canvas, dx, dy),
+        )
+
+
+def test_canvas_crop_sub_pixel_offset_moves_content_by_that_amount():
+    frame = np.full((SIZE[1], SIZE[0], 3), 40, np.uint8)
+    frame[1000:1040, 4000:4040] = 220
+    canvas = nm.BandCanvas.for_game(SIZE, POLYGON)
+    crop, end = nm.canvas_crop(frame, canvas)
+    base = nm.canvas_crop_input(crop, end, canvas)
+    cx, cy = (int(v) for v in canvas.to_canvas([[4020.0, 1020.0]])[0])
+
+    def centroid(img):
+        g = img[cy - 30 : cy + 30, cx - 30 : cx + 30, 0].astype(float) - 40
+        g[g < 0] = 0
+        ys, xs = np.indices(g.shape)
+        return np.array([(g * xs).sum(), (g * ys).sum()]) / g.sum()
+
+    for dx, dy in ((0.5, 0.5), (0.25, 0.75), (3.4, 1.6)):
+        moved = nm.canvas_crop_input(crop, end, canvas, dx, dy)
+        np.testing.assert_allclose(
+            centroid(base) - centroid(moved), [dx, dy], atol=0.05
+        )
+
+
+def test_canvas_crop_refuses_rows_it_does_not_hold():
+    canvas = nm.BandCanvas.for_game(DAHUA, DAHUA_POLYGON)
+    crop, end = nm.canvas_crop(_frame(0, DAHUA), canvas)
+    assert canvas.top > 0
+    with pytest.raises(ValueError):
+        nm.canvas_crop_input(crop, end, canvas, dy=-1.0)
+    with pytest.raises(ValueError):
+        nm.canvas_crop_input(
+            crop[: canvas.content_size[1]], canvas.bottom, canvas, dy=1.0
+        )
+    nm.canvas_crop_input(crop, end, canvas, dy=nm.JITTER_CANVAS_PX - 0.01)
+
+
 def test_shift_stability_counts_survivors_and_spread():
     frames = [
         {
@@ -640,3 +722,33 @@ def test_hard_share_is_trimmed_from_near_only_rows(tmp_path, monkeypatch):
     hard = sum(1 for r in kept if r["hard_negatives"])
     assert hard <= 0.4 * len(kept) and dropped == 4  # 2 of 6 rows
     assert len(list(tmp_path.glob("c*.jpg"))) == 6
+
+
+def test_build_readme_carries_provenance():
+    manifest = {
+        "schema": nm.SCHEMA,
+        "built": "2026-12-17T14:00:00",
+        "minutes": 10.5,
+        "code_commit": "abc123",
+        "builder_sha256": "b" * 64,
+        "dataset_sha256": "d" * 64,
+        "inputs": {"registry": {"path": "F:/r.json", "sha256": "e" * 64}},
+        "counts": {
+            "frames": 3,
+            "positive_frames": 2,
+            "negative_frames": 1,
+            "boxes": 2,
+            "boxes_by_source": {"machine_b": 2},
+        },
+    }
+    text = nm.build_readme(manifest, "m" * 64)
+    for want in (
+        "abc123",
+        "b" * 64,
+        "d" * 64,
+        "m" * 64,
+        "F:/r.json",
+        "e" * 64,
+        "canvas scale",
+    ):
+        assert want in text

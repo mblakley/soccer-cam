@@ -62,17 +62,21 @@ def make_dataset(tmp_path, *, rows=None, sample_weights=(1.0, 1.0, 0.25), init=b
     ]
     out = []
     for i, (kind, balls, hard) in enumerate(specs):
-        image = frame_with_balls([(b[0], b[1]) for b in balls])
-        name = f"crops/flash__2026.01.01_vs_Test_home-{i}.jpg"
-        cv2.imwrite(str(root / name), image, [cv2.IMWRITE_JPEG_QUALITY, 100])
+        from training.data_prep.near_mid_dataset import canvas_crop
+
+        image, end = canvas_crop(
+            frame_with_balls([(b[0], b[1]) for b in balls]), game_canvas()
+        )
+        name = f"crops/flash__2026.01.01_vs_Test_home-{i}.png"  # lossless: tests compare pixels
+        cv2.imwrite(str(root / name), image)
         row = {
             "game": GAME,
             "frame": i,
             "kind": kind,
             "crop": name,
             "crop_sha256": sha((root / name).read_bytes()),
-            "crop_top": 0,
-            "crop_bottom": SOURCE[1],
+            "crop_scale": "canvas",
+            "crop_native_rows": [game_canvas().top, end],
             "video_rotation": 0,
             "canvas": game_canvas().spec(),
             "boxes": [
@@ -204,7 +208,7 @@ def test_trainer_canvas_is_for_games_output_bit_for_bit(tmp_path):
     assert rows[0]["band_canvas"].product() == product
     _, spec = tn.game_canvases(manifest)
     assert NearCanvas.from_artifact({"canvas": spec["games"][GAME]}, SOURCE) == product
-    frame = cv2.imread(str(rows[0]["path"]))
+    frame = frame_with_balls([(100.0, 96.0)])  # row 0's frame
     want = band_canvas(frame, product)
     got = tn.example(rows[0])["image"]
     assert got.dtype == want.dtype and got.shape == want.shape
@@ -215,18 +219,27 @@ def test_trainer_canvas_is_for_games_output_bit_for_bit(tmp_path):
 
 
 def test_box_stays_on_the_ball_under_jitter(tmp_path):
+    """The ball moves with the box under any jitter. Measured against the zero-jitter centroid: the
+    disc's drawn centre and the centroid differ by a fixed ~0.35 px, the same at every offset."""
     _, rows, _ = tn.read_dataset(make_dataset(tmp_path))
     row = rows[0]
     canvas = row["band_canvas"]
     crop = cv2.imread(str(row["path"]))
-    from training.data_prep.near_mid_dataset import jittered_canvas
+    from training.data_prep.near_mid_dataset import canvas_crop_input
 
-    # the ball sits at canvas (18, 16); offsets keep it whole on the canvas
-    for dx, dy in ((0, 0), (0.5, 0.25), (3.3, 7.9), (17.6, 0.4), (31.9, 11.7)):
-        image = jittered_canvas(crop, row["crop_top"], canvas, dx, dy)
+    def error(dx, dy):
+        image = canvas_crop_input(crop, row["crop_native_rows"][1], canvas, dx, dy)
         box = canvas.to_canvas([[100.0, 96.0]], dx, dy)[0]
-        cx, cy = bright_centroid(image, box)
-        assert abs(cx - box[0]) < 0.4 and abs(cy - box[1]) < 0.4, (dx, dy)
+        return np.array(bright_centroid(image, box)) - box[:2]
+
+    base = error(0, 0)
+    assert np.all(np.abs(base) < 0.4)
+    # the ball sits at canvas (18, 16); offsets keep it whole on the canvas
+    for dx, dy in ((0.5, 0.25), (3.3, 7.9), (17.6, 0.4), (31.9, 11.7)):
+        # 0.15: this thresholded centroid bends under the sub-pixel resample's blur (the native path
+        # reads 0.22 at (0.5, 0.25)); the exact sub-pixel check is
+        # test_canvas_crop_sub_pixel_offset_moves_content_by_that_amount (0.05 px)
+        assert np.all(np.abs(error(dx, dy) - base) < 0.15), (dx, dy)
 
 
 def test_box_stays_on_the_ball_under_training_augmentation(tmp_path):
@@ -252,13 +265,13 @@ def test_box_stays_on_the_ball_under_training_augmentation(tmp_path):
 def test_jitter_draws_cover_sub_pixel_offsets(tmp_path, monkeypatch):
     _, rows, _ = tn.read_dataset(make_dataset(tmp_path))
     seen = []
-    real = tn.jittered_canvas
+    real = tn.canvas_crop_input
 
-    def spy(crop, crop_top, canvas, dx=0.0, dy=0.0):
+    def spy(crop, native_end, canvas, dx=0.0, dy=0.0):
         seen.append((dx, dy))
-        return real(crop, crop_top, canvas, dx, dy)
+        return real(crop, native_end, canvas, dx, dy)
 
-    monkeypatch.setattr(tn, "jittered_canvas", spy)
+    monkeypatch.setattr(tn, "canvas_crop_input", spy)
     rng = np.random.default_rng(1)
     for _ in range(20):
         tn.example(rows[0], rng)

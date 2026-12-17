@@ -1,4 +1,4 @@
-"""Train the near/mid ball detector (YOLOX-Tiny, one class) on a ``near_mid_dataset/1`` dataset.
+"""Train the near/mid ball detector (YOLOX-Tiny, one class) on a ``near_mid_dataset/2`` dataset.
 
 A port of round 5's near-band trainer to the dataset ``training/data_prep/near_mid_dataset.py``
 writes. The recipe is copied, not re-tuned. Its sources (sha256 of the files read for this port):
@@ -26,16 +26,17 @@ writes. The recipe is copied, not re-tuned. Its sources (sha256 of the files rea
 
 Changes from the recipe:
 
-1. **Input.** Rows of ``near_mid_dataset/1`` (a native crop, rows ``crop_top`` to ``crop_bottom``)
-   on the product's own canvas for the game, ``NearCanvas.for_game(source_size, field_polygon)``
-   (recomputed here from the manifest's polygon, never reimplemented), instead of fixed 3840x608
-   band JPEGs. The model input is ``jittered_canvas(crop, crop_top, canvas, dx, dy)``, which at
-   ``dx = dy = 0`` is the product's ``band_canvas`` bit for bit; boxes go native -> canvas with
+1. **Input.** Rows of ``near_mid_dataset/2`` (a crop stored at canvas scale, ``canvas_crop``: the
+   product's ``band_canvas`` content plus rows below the band for jitter) on the product's own
+   canvas for the game, ``NearCanvas.for_game(source_size, field_polygon)`` (recomputed here from
+   the manifest's polygon, never reimplemented), instead of fixed 3840x608 band JPEGs. The model
+   input is ``canvas_crop_input(crop, native_end, canvas, dx, dy)``, which at ``dx = dy = 0`` is the
+   product's ``band_canvas`` of the frame the builder decoded, bit for bit before JPEG; boxes go native -> canvas with
    ``BandCanvas.to_canvas(xy, dx, dy)`` and sides x ``(sx, sy)`` (the recipe's
    ``to_canvas("band")``). Canvas size varies by game (batch 1, as the recipe).
 2. **Origin jitter (new).** Training draws ``dx, dy`` uniform in ``[0, JITTER_CANVAS_PX)`` canvas px
    (real-valued, so sub-pixel offsets occur) per sample; evaluation uses ``0, 0``.
-3. **Augmentation on a padded canvas.** The flip is applied to the native crop before the canvas
+3. **Augmentation on a padded canvas.** The flip is applied to the stored crop before the canvas
    is cut (the recipe flipped its unpadded canvas), so the grey padding stays right and bottom as
    at inference. Colour jitter touches the content region only (padding stays 114). Scale and
    shift are the recipe's, on the whole canvas. Draw order differs, so streams do not match.
@@ -92,8 +93,8 @@ from training.data_prep.near_mid_dataset import (
     SCHEMA,
     BandCanvas,
     assert_no_held_out,
+    canvas_crop_input,
     held_out_reason,
-    jittered_canvas,
 )
 from video_grouper.inference.near_detector import NearCanvas
 from video_grouper.inference.world_geometry import polygon_sha256
@@ -200,10 +201,20 @@ def read_dataset(root: Path, max_rows: int | None = None):
             )
         with Image.open(path) as im:
             width, height = im.size
-        if width != canvas.source_size[0] or height != int(r["crop_bottom"]) - int(
-            r["crop_top"]
+        top, end = (int(v) for v in r["crop_native_rows"])
+        cw, ch = canvas.content_size
+        below = (
+            round((end - canvas.bottom) * canvas.scale[1]) if end > canvas.bottom else 0
+        )
+        if (
+            r.get("crop_scale") != "canvas"
+            or top != canvas.top
+            or (width, height) != (cw, ch + below)
         ):
-            raise SystemExit(f"{where}: crop size differs from its crop rows")
+            raise SystemExit(f"{where}: crop is not this game's canvas crop")
+        if cw != canvas.source_size[0] * canvas.scale[0]:
+            # the flip mirrors the crop's content: it needs the whole width at one scale
+            raise SystemExit(f"{where}: canvas content is not the full frame width")
         key = "{}x{}".format(*canvas.source_size)
         for b in r["boxes"]:
             _positive_finite(b["weight"], f"{where}: box weight")
@@ -364,7 +375,7 @@ def example(row, rng=None) -> dict:
     canvas: BandCanvas = row["band_canvas"]
     crop = cv2.imread(str(row["path"]), cv2.IMREAD_COLOR)
     width, height = canvas.source_size
-    if crop is None or crop.shape[:2] != (row["crop_bottom"] - row["crop_top"], width):
+    if crop is None or crop.shape[1] != canvas.content_size[0]:
         raise ValueError(f"{row['path']}: unreadable or wrong-sized crop")
     # Targets first, then ignore regions; both move with every flip, jitter and augmentation.
     regions = list(row["boxes"]) + list(row.get("ignore") or [])
@@ -384,7 +395,7 @@ def example(row, rng=None) -> dict:
             native[:, 0] = width - native[:, 0]
             hard[:, 0] = width - hard[:, 0]
         dx, dy = (float(v) for v in rng.uniform(0, JITTER_CANVAS_PX, 2))
-    image = jittered_canvas(crop, row["crop_top"], canvas, dx, dy)
+    image = canvas_crop_input(crop, row["crop_native_rows"][1], canvas, dx, dy)
     boxes = np.c_[canvas.to_canvas(native, dx, dy), sides.reshape(-1, 2)]
     points = canvas.to_canvas(hard, dx, dy)
     if rng is not None:
@@ -751,7 +762,7 @@ def main(argv=None) -> None:
     if reconfigure is not None:
         reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser(
-        description="Train the near/mid YOLOX-Tiny ball detector on a near_mid_dataset/1 dataset."
+        description="Train the near/mid YOLOX-Tiny ball detector on a near_mid_dataset/2 dataset."
     )
     parser.add_argument("--dataset", type=Path, required=True)
     parser.add_argument("--init", type=Path, required=True)
