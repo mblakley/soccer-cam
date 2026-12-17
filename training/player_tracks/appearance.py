@@ -69,7 +69,7 @@ class Kits:
     from both; keepers and officials are usually left without one.
     """
 
-    def __init__(self, features, margin=1.0, limit=3.2, rounds=50, seed=0):
+    def __init__(self, features, margin=1.0, limit=3.2, lean=0.75, rounds=50, seed=0):
         features = np.asarray(features, dtype=float)
         self.scale = features.std(axis=0) + 1e-6
         x = features / self.scale
@@ -86,16 +86,25 @@ class Kits:
             if best is None or spread < best[0]:
                 best = (spread, centres)
         self.centres = best[1]
-        self.margin, self.limit = margin, limit
+        self.margin, self.limit, self.lean = margin, limit, lean
 
     def assign(self, features):
+        """``A`` or ``B`` when clear; ``~A`` or ``~B`` when the box only leans that way."""
         x = np.asarray(features, dtype=float) / self.scale
         distance = np.linalg.norm(x[:, None] - self.centres, axis=2)
         nearest = distance.argmin(axis=1)
-        clear = (np.abs(distance[:, 0] - distance[:, 1]) > self.margin) & (
-            distance.min(axis=1) < self.limit
-        )
-        return [("AB"[k] if ok else None) for k, ok in zip(nearest, clear, strict=True)]
+        gap = np.abs(distance[:, 0] - distance[:, 1])
+        near = distance.min(axis=1) < self.limit
+        out = []
+        for k, g, ok in zip(nearest, gap, near, strict=True):
+            out.append(
+                "AB"[k]
+                if ok and g > self.margin
+                else "~" + "AB"[k]
+                if g > self.lean
+                else None
+            )
+        return out
 
 
 def main():

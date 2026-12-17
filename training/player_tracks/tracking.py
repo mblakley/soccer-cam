@@ -36,6 +36,11 @@ class Settings:
     min_seconds: float = 1.0
 
 
+def weak(team):
+    """A team call marked ``~`` only leans that way and never votes."""
+    return team.startswith("~")
+
+
 @dataclass
 class Piece:
     frames: list = field(default_factory=list)
@@ -51,13 +56,30 @@ class Piece:
     def height(self):
         return float(np.median([b[3] - b[1] for b in self.boxes[-5:]]))
 
+    @property
+    def start_height(self):
+        return float(np.median([b[3] - b[1] for b in self.boxes[:5]]))
+
     def team(self):
-        votes = [t for t in self.teams if t is not None]
+        votes = [t for t in self.teams if t and not weak(t)]
         if len(votes) < 3:
             return None
         names, counts = np.unique(votes, return_counts=True)
         best = int(np.argmax(counts))
         return str(names[best]) if counts[best] >= 0.7 * len(votes) else None
+
+    def team_hint(self):
+        """Team from every kit vote, weak leans counting half; for joining only."""
+        weight = {}
+        for t in self.teams:
+            if t:
+                name = t.lstrip("~")
+                weight[name] = weight.get(name, 0.0) + (0.5 if weak(t) else 1.0)
+        if not weight:
+            return None
+        side = max(weight, key=weight.get)
+        total = sum(weight.values())
+        return side if weight[side] >= 1.5 and weight[side] >= 0.7 * total else None
 
     def number(self):
         return vote(self.reads)
@@ -155,7 +177,7 @@ def short_tracks(samples, polygon, cfg):
                     size = abs(np.log((box[3] - box[1]) / height))
                     if size > cfg.size_change:
                         continue
-                    if team and teams[i] and team != teams[i]:
+                    if team and teams[i] and team != teams[i].lstrip("~"):
                         continue
                     miss = box_gap(last, box, piece.velocity * age) / height
                     if miss <= gate:
@@ -208,19 +230,20 @@ def join_cost(a, b, cfg):
     if gap > cfg.join_seconds and not same_shirt:
         return BLOCKED
     team_a, team_b = a.team(), b.team()
-    if team_a and team_b and team_a != team_b:
+    hint_a, hint_b = a.team_hint(), b.team_hint()
+    if hint_a and hint_b and hint_a != hint_b:
         return BLOCKED
     tint = colour_gap(a.colour(), b.colour()) or 0.0
     if tint > 0.6 * cfg.colour_limit:
         return BLOCKED
     if same_shirt and team_a and team_a == team_b:
         # The number settles who it is; only check that a player could get there.
-        far = box_gap(a.boxes[-1], b.boxes[0], 0.0) / min(a.height, b.height)
+        far = box_gap(a.boxes[-1], b.boxes[0], 0.0) / min(a.height, b.start_height)
         return 0.05 + 0.001 * gap if far <= 2 + 5 * gap else BLOCKED
-    size = abs(np.log(b.height / a.height))
+    size = abs(np.log(b.start_height / a.height))
     if size > cfg.size_change + 0.1 * gap:
         return BLOCKED
-    height = (a.height + b.height) / 2
+    height = (a.height + b.start_height) / 2
     # Speed fades: a player rarely keeps one course for seconds.
     reach = 0.7 * (1 - np.exp(-gap / 0.7))
     forward = box_gap(a.boxes[-1], b.boxes[0], end_velocity(a, True) * reach) / height
@@ -275,6 +298,11 @@ def nearest_player(piece, i, others):
     return best / piece.height
 
 
+def chained(first, second):
+    """``second`` starts after ``first`` ends, so both can belong to one player."""
+    return second.times[0] > first.times[-1]
+
+
 def join_pieces(pieces, cfg):
     """Join pieces end to start, easiest first, refusing close calls."""
     pieces = sorted(pieces, key=lambda p: p.times[0])
@@ -292,9 +320,22 @@ def join_pieces(pieces, cfg):
             best = None
             for i, j in zip(*np.nonzero(cost < limit), strict=True):
                 value = cost[i, j]
-                cost[i, j] = BLOCKED
-                rival = min(cost[i].min(), cost[:, j].min())
-                cost[i, j] = value
+                rival = min(
+                    (
+                        cost[i, k]
+                        for k in np.flatnonzero(cost[i] < BLOCKED)
+                        if k != j and not chained(pieces[j], pieces[k])
+                    ),
+                    default=BLOCKED,
+                )
+                rival = min(
+                    [rival]
+                    + [
+                        cost[k, j]
+                        for k in np.flatnonzero(cost[:, j] < BLOCKED)
+                        if k != i and not chained(pieces[k], pieces[i])
+                    ]
+                )
                 if rival - value >= cfg.join_margin and (
                     best is None or value < best[0]
                 ):
