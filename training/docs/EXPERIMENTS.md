@@ -128,6 +128,14 @@ the named pairs still do not join because they run at the same time: two tracks 
 long stretches. One player cannot be in two places, so each such track has taken on a second player at a
 crossing that was not cut. Undetected swaps, not lost sight of players, are the main cause of extra tracks.
 
+### 2026-12-17: cut a piece where its number turns up on a teammate (r20, rejected)
+
+When two same-team pieces claimed one number at once, the piece whose sightings stopped before the
+other's began was cut at its closest pass with a teammate between them. Flash got worse (IDF1 0.866 to
+0.852, tracks per player 1.72 to 1.83, wrong joins 1 to 3); Spencerport was unchanged (0.908, 1.79, 1).
+The cut pieces carry no number, so joining them back fell to motion and looks, which made the new
+wrong joins. Reverted; r19 stays the best run.
+
 ### Ball stats and "most involved" on the Flash tracks (first pass)
 
 **Inputs.**
