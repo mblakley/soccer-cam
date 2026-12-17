@@ -41,35 +41,61 @@ def shirt_colour(image, box):
     return share / len(hsv)
 
 
-def find_kits(colours, rounds=30):
-    """Two kit colours from many shirts: ``(centres[2], radius)``."""
-    x = np.sqrt(np.asarray(colours, dtype=float))
-    far = x[np.argmax(np.linalg.norm(x - np.median(x, axis=0), axis=1))]
-    centres = np.stack([np.median(x, axis=0), far])
-    # Start from the pair of well separated shirts that covers the most people.
-    best = np.inf
-    rng = np.random.default_rng(0)
-    for _ in range(200):
-        pair = x[rng.choice(len(x), 2, replace=False)]
-        spread = np.linalg.norm(x[:, None] - pair, axis=2).min(axis=1)
-        if np.minimum(spread, 0.5).sum() < best:
-            best, centres = np.minimum(spread, 0.5).sum(), pair
-    for _ in range(rounds):
-        distance = np.linalg.norm(x[:, None] - centres, axis=2)
-        owner = distance.argmin(axis=1)
-        near = distance.min(axis=1) < 0.6
-        centres = np.stack([np.median(x[(owner == k) & near], axis=0) for k in (0, 1)])
-    return centres
+def kit_features(crop):
+    """Brightness and colour of the shirt area of a player crop."""
+    h, w = crop.shape[:2]
+    hsv = cv2.cvtColor(
+        crop[int(0.18 * h) : int(0.48 * h), int(0.25 * w) : int(0.75 * w)],
+        cv2.COLOR_BGR2HSV,
+    )
+    hsv = hsv.reshape(-1, 3).astype(float)
+    hue, sat, val = hsv[:, 0] * 2, hsv[:, 1] / 255, hsv[:, 2] / 255
+    coloured = (sat >= 0.3) & (val >= 0.35)
+    hues = np.zeros(6)
+    np.add.at(hues, (hue[coloured] // 60).astype(int) % 6, 1)
+    plain = [
+        np.mean((val > 0.6) & (sat < 0.3)),
+        np.mean(val < 0.35),
+        np.median(val),
+        np.median(sat),
+    ]
+    return np.r_[plain, hues / len(hsv)]
 
 
-def kit_of(colour, centres, limit=0.6, margin=0.15):
-    if colour is None:
-        return None
-    distance = np.linalg.norm(np.sqrt(colour) - centres, axis=1)
-    best = int(distance.argmin())
-    if distance[best] > limit or distance[1 - best] - distance[best] < margin:
-        return None
-    return "AB"[best]
+class Kits:
+    """Two kits found from the clip's own confident boxes.
+
+    A box gets a kit only when it is clearly nearer one kit than the other and not far
+    from both; keepers and officials are usually left without one.
+    """
+
+    def __init__(self, features, margin=1.0, limit=3.2, rounds=50, seed=0):
+        features = np.asarray(features, dtype=float)
+        self.scale = features.std(axis=0) + 1e-6
+        x = features / self.scale
+        rng = np.random.default_rng(seed)
+        best = None
+        for _ in range(5):
+            centres = x[rng.choice(len(x), 2, replace=False)]
+            for _ in range(rounds):
+                owner = np.linalg.norm(x[:, None] - centres, axis=2).argmin(axis=1)
+                if (owner == 0).all() or (owner == 1).all():
+                    break
+                centres = np.stack([np.median(x[owner == k], axis=0) for k in (0, 1)])
+            spread = np.linalg.norm(x[:, None] - centres, axis=2).min(axis=1).sum()
+            if best is None or spread < best[0]:
+                best = (spread, centres)
+        self.centres = best[1]
+        self.margin, self.limit = margin, limit
+
+    def assign(self, features):
+        x = np.asarray(features, dtype=float) / self.scale
+        distance = np.linalg.norm(x[:, None] - self.centres, axis=2)
+        nearest = distance.argmin(axis=1)
+        clear = (np.abs(distance[:, 0] - distance[:, 1]) > self.margin) & (
+            distance.min(axis=1) < self.limit
+        )
+        return [("AB"[k] if ok else None) for k, ok in zip(nearest, clear, strict=True)]
 
 
 def main():

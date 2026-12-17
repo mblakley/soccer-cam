@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from training.player_tracks.appearance import find_kits, kit_of
+from training.player_tracks.appearance import Kits, kit_features
 from training.player_tracks.numbers import clean
 from training.player_tracks.shape import ExpectedHeight, whole_players
 from training.player_tracks.tracking import Settings, track_clip
@@ -19,11 +19,8 @@ def load_samples(path, fps, numbers=None):
     header = json.loads(str(data["header"]))
     rows, colours = data["rows"], data["colours"]
     known = ~np.isnan(colours[:, 0])
-    clear = known & (rows[:, 5] >= 0.5)
-    centres = find_kits(colours[clear])
-    teams = [
-        kit_of(c, centres) if k else None for c, k in zip(colours, known, strict=True)
-    ]
+    features = np.array([kit_features(crop) for crop in data["crops"]])
+    teams = Kits(features[rows[:, 5] >= 0.5]).assign(features)
     height = ExpectedHeight(rows[rows[:, 5] >= 0.5, 1:], tuple(header["size"]))
     ratio = height.ratio(rows[:, 1:])
     reads = {}

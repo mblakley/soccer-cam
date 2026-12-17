@@ -84,3 +84,110 @@ def score_tracks(reference, tracks, limit=0.35):
         "breaks": breaks,
         "missed": missed,
     }
+
+
+def box_labels(tracks, labels):
+    """Labels per box, ``{(frame, x1, y1): person}``, from per-track segments.
+
+    Boxes are keyed by position, so labels made on one run score any later run that
+    uses the same boxes.
+    """
+    out = {}
+    for track in tracks:
+        for start, end, person, confidence in labels.get(str(track["id"]), []):
+            for frame, box in zip(track["frames"], track["boxes"], strict=True):
+                if start <= frame <= end:
+                    out[frame, round(box[0], 1), round(box[1], 1)] = (
+                        person,
+                        confidence,
+                    )
+    return out
+
+
+def specific(person):
+    """True for a label that names one person (a number, keeper or referee)."""
+    words = person.split()
+    return words[0] in {"referee", "keeper"} or words[-1].isdigit()
+
+
+def different_people(one, other):
+    """Two labels surely belong to different people: different teams, or two names."""
+    if one == other:
+        return False
+    return one.split()[0] != other.split()[0] or (specific(one) and specific(other))
+
+
+def runs(path, steady):
+    """``(first_frame, person)`` for each stretch of at least ``steady`` boxes.
+
+    Labels come from crops 0.5 s apart, so a brief flip while two players overlap
+    says more about the label than the track.
+    """
+    out = []
+    for i, (frame, person) in enumerate(path):
+        if i and person == path[i - 1][1]:
+            continue
+        length = 0
+        while i + length < len(path) and path[i + length][1] == person:
+            length += 1
+        if length >= steady and (not out or out[-1][1] != person):
+            out.append((frame, person))
+    return out
+
+
+def score_labelled(
+    tracks, reference, ignore=("bench",), certain=("sure", "likely"), steady=10
+):
+    """Identity scores over labelled boxes.
+
+    Identity agreement and tracks per person use confident labels that name one person.
+    A wrong join is a track that moves to another team at any confidence (shirt colour
+    is never in doubt), or between two confidently named people, each held for
+    ``steady`` boxes.
+    """
+    together, by_track = defaultdict(int), defaultdict(list)
+    for track in tracks:
+        for frame, box in zip(track["frames"], track["boxes"], strict=True):
+            label = reference.get((frame, round(box[0], 1), round(box[1], 1)))
+            if label is None or label[0].split()[0] in ignore:
+                continue
+            person, confidence = label
+            sure = confidence in certain
+            # Unsure labels still say which team.
+            by_track[track["id"]].append((frame, person if sure else person.split()[0]))
+            if sure and specific(person):
+                together[person, track["id"]] += 1
+    people = sorted({p for p, _ in together})
+    ids = sorted({t for _, t in together})
+    shared = np.array([[together[p, t] for t in ids] for p in people]).reshape(
+        len(people), len(ids)
+    )
+    rows, cols = linear_sum_assignment(-shared)
+    total = int(shared.sum())
+    # A track belongs to the person most of its named boxes show.
+    owners = defaultdict(set)
+    for c, track in enumerate(ids):
+        owners[people[int(shared[:, c].argmax())]].add(track)
+    switches = []
+    for track, path in by_track.items():
+        for before, after in zip(
+            runs(path, steady), runs(path, steady)[1:], strict=False
+        ):
+            if different_people(before[1], after[1]):
+                switches.append(
+                    {
+                        "track": track,
+                        "frame": after[0],
+                        "from": before[1],
+                        "to": after[1],
+                    }
+                )
+    return {
+        "named_boxes": total,
+        "idf1_tracked": float(shared[rows, cols].sum() / max(total, 1)),
+        "people": len(people),
+        "tracks_per_person": float(
+            sum(len(v) for v in owners.values()) / max(len(people), 1)
+        ),
+        "wrong_joins": switches,
+    }
