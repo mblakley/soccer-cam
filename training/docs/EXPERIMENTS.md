@@ -199,6 +199,28 @@ re-identify players, not a general image model), and a "none of them" choice for
 number. Separately, long unnamed pieces (white 7 for 50 s, white 2 for 45 s on Flash) are better served by
 finding why their numbers never get a vote.
 
+### 2026-12-17: Flash runs scored on human answers (set flash-0321-a)
+
+The set is 143 questions after 4 pairs with opposite shirt colours were dropped (p027, p059, p065, p069). Its
+labels.json sha256 starts 2f5be225b04fd785. Answers: pairs 30 same, 34 different, 3 unsure; ball 44 on a player,
+26 loose, 7 unseen or out of play. A pair counts only when both of its pieces are kept in the run.
+
+| run | same, joined | same, broken | different, apart | different, joined (wrong) |
+|---|---|---|---|---|
+| r18 | 10 | 18 | 27 | 3 |
+| r19 | 9 | 19 | 26 | 4 |
+| r21ab | 11 | 17 | 27 | 3 |
+| r22 gallery (rejected) | 13 | 17 | 22 | 10 |
+
+- The AI-reviewer labels showed 0 wrong joins for r18 and r21ab; the human answers find 3 (p047, p052, p058).
+  All three are look/motion joins in one crowded stretch, frames 22568 to 22620, with costs 0.80, 0.63 and 0.32.
+- The human answers confirm the r22 rejection: it adds 7 wrong joins for 2 right ones.
+- Joins the tracker made that have a human answer: the 10 right ones cost 0.20 to 0.61; the wrong ones cost
+  0.32 to 0.80. A cutoff near 0.62 would drop 2 wrong and 0 right joins, but 13 joins is too few to set a rule
+  from; it needs testing on both clips.
+- The 4 dropped pairs were all tracker candidates whose kit vote failed to tell white from navy, often against
+  the yellow wall. Kit assignment is weaker than assumed and is a tracking problem in its own right.
+
 ### Ball stats and "most involved" on the Flash tracks (first pass)
 
 **Inputs.**
