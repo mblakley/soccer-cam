@@ -705,6 +705,14 @@ def machine_balls(
         "selected_in_band": int((has & (np.nan_to_num(d) >= threshold)).sum()),
         "selected_linked": int((has & linked).sum()),
         "selected_in_play": int((has & in_play).sum()),
+        "in_band_score_ok_inside": int(
+            (
+                has
+                & (np.nan_to_num(d) >= threshold)
+                & (np.nan_to_num(sel[:, 2]) >= MACHINE_MIN_SCORE)
+                & inside
+            ).sum()
+        ),
         "in_band_and_score_ok": int(
             (
                 has
@@ -722,6 +730,65 @@ def machine_balls(
         "kept_after_cap": len(balls),
     }
     return balls, stats
+
+
+def machine_run(run_dir: Path, pin) -> tuple[str, int, list, dict, dict]:
+    """Read one full-game run of detector B: a production run (``spec.json``, global frames) or a
+    half run (``produced_on.json``, frames counted from the half's ``grid.g_offset``).
+
+    Returns ``(game id, frame offset, active ranges, run facts, detections)``."""
+    det_path = run_dir / "detections.json"
+    poly_path = run_dir / "field_polygon.json"
+    poly_sha = None
+    if poly_path.exists():
+        poly = json.loads(
+            Path(pin(f"run_polygon:{run_dir.name}", poly_path)).read_bytes()
+        )
+        pts = poly.get("polygon", poly) if isinstance(poly, dict) else poly
+        poly_sha = polygon_sha256(np.asarray(pts, dtype=np.float64))
+    if (run_dir / "spec.json").exists():
+        spec = json.loads(
+            Path(pin(f"run_spec:{run_dir.name}", run_dir / "spec.json")).read_bytes()
+        )
+        if spec.get("detector_mode") != "b":
+            raise ValueError(f"B run {run_dir}: detector_mode is not b")
+        gid, offset = spec["game_id"], 0
+        active = [
+            (int(v["start"]), int(v["end"]))
+            for v in (spec.get("halves") or {}).values()
+        ]
+        rotation = int(spec.get("source_video_rotation", 0))
+        det = json.loads(Path(pin(f"detections:{run_dir.name}", det_path)).read_bytes())
+    elif (run_dir / "produced_on.json").exists():
+        info = json.loads(
+            Path(
+                pin(f"run_produced_on:{run_dir.name}", run_dir / "produced_on.json")
+            ).read_bytes()
+        )
+        gid = run_dir.name.rsplit("__h", 1)[0]
+        grid = info["grid"]
+        offset = int(grid["g_offset"])
+        active = [(int(grid["play"][0]), int(grid["play"][1]))]
+        rotation = int(info.get("video_rotation", 0))
+        det = json.loads(Path(pin(f"detections:{run_dir.name}", det_path)).read_bytes())
+        if int(det.get("n_frames", -1)) != int(grid["n_frames"]) or int(
+            det["stride"]
+        ) != int(grid["stride"]):
+            raise ValueError(
+                f"B run {run_dir}: detections disagree with produced_on.json's grid"
+            )
+        name = Path(str((det.get("model") or {}).get("path", ""))).name
+        if name != "B.onnx":
+            raise ValueError(f"B run {run_dir}: model {name!r} is not detector B")
+    else:
+        raise ValueError(f"{run_dir}: neither spec.json nor produced_on.json")
+    model = det.get("model")
+    facts = {
+        "rotation": rotation,
+        "polygon_sha256": poly_sha,
+        "model": model if isinstance(model, str | dict) else None,
+    }
+    return gid, offset, active, facts, det
 
 
 def git_revision(root: Path) -> str:
@@ -822,49 +889,52 @@ def build(args) -> None:
     r5, background = round5_balls(plan, base, mined)
     tiles, tile_counts = tile_balls(measure, moved, unverified)
 
-    # Labels from detector B on production runs of admitted games.
+    # Labels from detector B on full-game runs of admitted games.
+    from training.data_prep.game_sidecars import active_play_ranges  # noqa: PLC0415
+
     machine, machine_stats = [], {}
     for run_dir in args.machine_run or []:
         run_dir = Path(run_dir)
-        spec = json.loads(
-            Path(pin(f"run_spec:{run_dir.name}", run_dir / "spec.json")).read_bytes()
-        )
-        gid = spec["game_id"]
+        gid, offset, active, run, det = machine_run(run_dir, pin)
         assert_no_held_out([gid])
         if gid not in meta:
             raise ValueError(
-                f"production run {run_dir} is for {gid}, not an admitted game with a game.json"
+                f"B run {run_dir} is for {gid}, not an admitted game with a game.json"
             )
-        if (
-            spec.get("detector_mode") != "b"
-            or int(spec.get("source_video_rotation", 0)) != meta[gid]["rotation"]
-        ):
-            raise ValueError(
-                f"production run {run_dir}: not a B-only run in the game's own orientation"
-            )
-        det = json.loads(
-            Path(pin(f"detections:{gid}", run_dir / "detections.json")).read_bytes()
-        )
+        if run["rotation"] != meta[gid]["rotation"]:
+            raise ValueError(f"B run {run_dir}: not in the game's own orientation")
         if (int(det["src_w"]), int(det["src_h"])) != meta[gid]["size"]:
-            raise ValueError(
-                f"production run {run_dir}: frame size differs from the game's"
-            )
-        from training.data_prep.game_sidecars import active_play_ranges  # noqa: PLC0415
-
-        active = active_play_ranges(
+            raise ValueError(f"B run {run_dir}: frame size differs from the game's")
+        if offset:
+            det = {
+                **det,
+                "frames": {str(int(k) + offset): v for k, v in det["frames"].items()},
+            }
+        game_active = active_play_ranges(
             meta[gid]["meta"]["segments"], meta[gid]["meta"].get("game_state")
         )
-        if not active and spec.get("halves"):
-            active = [(int(v["start"]), int(v["end"])) for v in spec["halves"].values()]
         geometry = game_geometry(meta[gid]["polygon"], meta[gid]["size"])
         bs, stats = machine_balls(
-            gid, det, meta[gid]["polygon"], geometry, active, THRESHOLD_PX
+            gid,
+            det,
+            meta[gid]["polygon"],
+            geometry,
+            game_active or active,
+            THRESHOLD_PX,
         )
-        stats["run_polygon_sha256"] = det.get("input_binding", {}).get("polygon_sha256")
-        stats["active_ranges"] = active
-        machine_stats[gid] = stats
+        stats.update(
+            run=str(run_dir),
+            model=run["model"],
+            frame_offset=offset,
+            active_from="game.json" if game_active else "run",
+            game_polygon_sha256=polygon_sha256(
+                np.asarray(meta[gid]["polygon"], dtype=np.float64)
+            ),
+            run_polygon_sha256=run["polygon_sha256"],
+        )
+        machine_stats[f"{gid} | {run_dir.name}"] = stats
         machine += bs
-        log(f"machine labels {gid}: {stats}")
+        log(f"machine labels {gid} ({run_dir.name}): {stats}")
 
     dropped = Counter()
     pool = []
