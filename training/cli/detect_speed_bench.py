@@ -296,6 +296,10 @@ def cmd_rows(a) -> None:
     ).reshape(-1, 2)
     # A dev-clip b-*.json lists its frames; a production detections.json keys them.
     frames = sorted(int(f) for f in cached["frames"])
+    if a.shard:  # k/n: the k-th of n contiguous chunks (parallel runs over one game)
+        k, n = (int(v) for v in a.shard.split("/"))
+        size = -(-len(frames) // n)
+        frames = frames[k * size : (k + 1) * size]
     if a.max_samples:
         frames = frames[: a.max_samples]
     out = Path(a.output)
@@ -780,6 +784,9 @@ def main() -> None:
     q.add_argument("--near-width", type=int, default=0)
     q.add_argument("--near-top", type=int)
     q.add_argument("--near-full", action="store_true", help="Near on the whole frame")
+    q.add_argument(
+        "--shard", help="k/n: run only the k-th of n contiguous frame chunks"
+    )
     q.add_argument(
         "--near-extra-widths",
         type=lambda v: [int(x) for x in v.split(",") if x],
