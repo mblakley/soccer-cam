@@ -66,14 +66,15 @@ const RULES = {
     "A is a player just before their track ends. B is where a track starts afterwards. "
     + "Are A and B the same person? Use shirt colour, number, hair, socks, boots and where they are. "
     + "Answer Can't tell rather than guess. If A's or B's clip or close-ups already show more than one "
-    + "person, answer A is 2+ players or B is 2+ players instead."],
+    + "person, answer A is 2+ players or B is 2+ players instead. If A or B is not playing the game "
+    + "(referee, coach, substitute, spectator), answer Not a player."],
   ball: ["Who has the ball in the middle frame?",
     "The ring marks where the ball detections put the ball. Pick the numbered player who is touching it "
     + "or has it under control at their feet. Loose: travelling between players or nobody controls it. "
     + "Can't see: the ball is hidden, or the ring is not on the ball. Out of play: the ball is dead."],
 };
 const PAIR_KEYS = [["same", "Same", "S"], ["different", "Different", "D"], ["unsure", "Can't tell", "U"],
-  ["a_mixed", "A is 2+ players", "A"], ["b_mixed", "B is 2+ players", "B"]];
+  ["a_mixed", "A is 2+ players", "A"], ["b_mixed", "B is 2+ players", "B"], ["not_player", "Not a player", "P"]];
 const BALL_KEYS = [["loose", "Loose", "L"], ["cant_see", "Can't see", "X"], ["out_of_play", "Out of play", "O"]];
 
 async function start() {
