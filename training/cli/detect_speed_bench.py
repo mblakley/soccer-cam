@@ -660,44 +660,33 @@ def cmd_score(a) -> None:
     )
 
 
+def rgb_consume(est, frame, index: int) -> None:
+    """The earlier consume: whole-frame rgb24, then gray crops (no luma-plane path)."""
+    from video_grouper.pipeline.steps import motion_analysis as M  # noqa: PLC0415
+
+    luma_formats = M._LUMA_FIRST_FORMATS
+    M._LUMA_FIRST_FORMATS = frozenset()
+    try:
+        est.consume(frame, index)
+    finally:
+        M._LUMA_FIRST_FORMATS = luma_formats
+
+
 def cmd_motion(a) -> None:
     """Motion estimator cost and output on a clip: the shipped consume against cheaper inputs.
 
-    Variants: ``prod`` (whole-frame rgb24, then gray crops), ``yplane`` (the decoder's luma plane,
-    cropped in place, no whole-frame conversion), ``light`` (the shipped 0.5x strength). Each
+    Variants: ``prod`` (the earlier whole-frame rgb24, then gray crops), ``yplane`` (the shipped
+    consume: the decoder's luma plane, cropped in place), ``light`` (the 0.5x strength). Each
     variant decodes the clip once; the report gives ms per frame and the largest difference of
     every frame's sampling_affine from ``prod``.
     """
     import av  # noqa: PLC0415
-    import cv2  # noqa: PLC0415
 
     from video_grouper.pipeline.steps import motion_analysis as M  # noqa: PLC0415
 
     polygon = np.asarray(
         json.loads(Path(a.polygon).read_bytes())["polygon"], np.float32
     ).reshape(-1, 2)
-
-    def yplane_consume(self, frame, index):
-        M.refuse_rotated(frame, self.source_name)
-        if self.time_base is None:
-            self._set_geometry(frame.width, frame.height, frame.time_base)
-        self.points.append(frame.pts)
-        plane = frame.planes[0]
-        y = np.frombuffer(plane, np.uint8).reshape(plane.height, plane.line_size)
-        current = [
-            y[ry : ry + h, rx : rx + w].astype(np.float32)
-            for ry, rx, h, w in self.regions
-        ]
-        if self.scale < 1.0:
-            current = [
-                cv2.resize(
-                    p, None, fx=self.scale, fy=self.scale, interpolation=cv2.INTER_AREA
-                )
-                for p in current
-            ]
-        self.deltas.append(self._delta(current))
-        self.previous = current
-
     results, affines = {}, {}
     for name in a.variants.split(","):
         strength = "light" if name.startswith("light") else "standard"
@@ -708,8 +697,8 @@ def cmd_motion(a) -> None:
             phase_workers=a.phase_workers,
         )
         consume = (
-            (lambda f, i, e=est: yplane_consume(e, f, i))
-            if "yplane" in name
+            (lambda f, i, e=est: rgb_consume(e, f, i))
+            if name == "prod"
             else est.consume
         )
         times = []
@@ -745,6 +734,83 @@ def cmd_motion(a) -> None:
     Path(a.output).parent.mkdir(parents=True, exist_ok=True)
     Path(a.output).write_text(json.dumps(out, indent=1))
     print(json.dumps(results))
+
+
+def cmd_motion_game(a) -> None:
+    """A whole game through the shipped estimator, as analyze_motion runs it (decode threads and
+    phase workers 3), with progress lines. The first --compare-frames frames also feed an
+    estimator on the earlier rgb24 path, alternating which runs first, for a same-frame cost
+    comparison. Writes the render-motion track to --output and a summary beside it."""
+    import av  # noqa: PLC0415
+
+    from video_grouper.pipeline.steps import motion_analysis as M  # noqa: PLC0415
+    from video_grouper.pipeline.steps.render import _load_field  # noqa: PLC0415
+
+    polygon = _load_field(str(a.polygon))
+    cfg = M.MotionAnalysisConfig(stabilization_strength=a.strength)
+    t0 = time.perf_counter()
+    digest = sha256(a.video)
+    print(f"sha256 {digest} in {time.perf_counter() - t0:.0f}s", flush=True)
+    est = M.MotionEstimator(polygon, cfg, str(a.video), phase_workers=a.workers)
+    twin = (
+        M.MotionEstimator(polygon, cfg, str(a.video), phase_workers=a.workers)
+        if a.compare_frames
+        else None
+    )
+    shipped, earlier, paired = [], [], []
+    formats = set()
+    t0 = last = time.perf_counter()
+    with av.open(str(a.video)) as media:
+        stream = media.streams.video[0]
+        stream.thread_type, stream.thread_count = "AUTO", a.workers
+        est._set_geometry(stream.width, stream.height, stream.time_base)
+        for index, frame in enumerate(media.decode(stream)):
+            formats.add(frame.format.name)
+            order = ("shipped", "earlier") if index % 2 else ("earlier", "shipped")
+            for path in order if twin is not None else ("shipped",):
+                t = time.perf_counter()
+                if path == "shipped":
+                    est.consume(frame, index)
+                    shipped.append(time.perf_counter() - t)
+                else:
+                    rgb_consume(twin, frame, index)
+                    earlier.append(time.perf_counter() - t)
+            if twin is not None and index + 1 >= a.compare_frames:
+                paired = [np.asarray(est.deltas), np.asarray(twin.deltas)]
+                twin.close()
+                twin = None
+            if index % a.log_every == 0 and index:
+                now = time.perf_counter()
+                print(
+                    f"frame {index} {a.log_every / (now - last):.2f} fps "
+                    f"consume median {1000 * np.median(shipped[-a.log_every :]):.0f} ms "
+                    f"elapsed {(now - t0) / 60:.1f} min",
+                    flush=True,
+                )
+                last = now
+    est.close()
+    motion = est.finish(digest)
+    Path(a.output).parent.mkdir(parents=True, exist_ok=True)
+    Path(a.output).write_text(motion.model_dump_json(), encoding="utf-8")
+    out = {
+        "video": str(a.video),
+        "video_sha256": digest,
+        "frames": len(motion.frames),
+        "pixel_formats": sorted(formats),
+        "strength": a.strength,
+        "workers": a.workers,
+        "wall_min": round((time.perf_counter() - t0) / 60, 1),
+        "consume_shipped_all": summary(shipped),
+        "consume_shipped_compared": summary(shipped[: len(earlier)]),
+        "consume_earlier_rgb_compared": summary(earlier),
+        "compared_delta_max_abs": (
+            np.abs(paired[0] - paired[1]).max(0).tolist() if paired else None
+        ),
+        "output_sha256": sha256(a.output),
+        "provenance": provenance({}),
+    }
+    Path(str(a.output) + ".summary.json").write_text(json.dumps(out, indent=1))
+    print(json.dumps(out), flush=True)
 
 
 def main() -> None:
@@ -811,6 +877,15 @@ def main() -> None:
     q.add_argument("--decode-threads", type=int, default=8)
     q.add_argument("--output", required=True)
     q.set_defaults(func=cmd_motion)
+    q = sub.add_parser("motion-game")
+    q.add_argument("--video", type=Path, required=True)
+    q.add_argument("--polygon", type=Path, required=True)
+    q.add_argument("--strength", default="standard")
+    q.add_argument("--workers", type=int, default=3)
+    q.add_argument("--compare-frames", type=int, default=600)
+    q.add_argument("--log-every", type=int, default=1000)
+    q.add_argument("--output", type=Path, required=True)
+    q.set_defaults(func=cmd_motion_game)
     q = sub.add_parser("score")
     q.add_argument("--rows-dir", type=Path, required=True)
     q.add_argument("--reference", type=Path)
