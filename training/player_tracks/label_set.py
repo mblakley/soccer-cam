@@ -26,10 +26,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from training.player_tracks.run import load_samples
+from training.player_tracks.run import load_samples, settings_from
 from training.player_tracks.tracking import (
     BLOCKED,
-    Settings,
     chained,
     join_candidates,
     join_cost,
@@ -182,8 +181,10 @@ def add_motion(args):
 
     out = args.output
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
-    cfg = Settings()
-    samples, header, _ = load_samples(args.crops, args.fps, args.numbers)
+    cfg = settings_from(args.set)
+    samples, header, _ = load_samples(
+        args.crops, args.fps, args.numbers, args.dark_hues
+    )
     stride = header["stride"]
     pieces = join_candidates(samples, header["polygon"], cfg)
     ends = {tuple(box_key(p.frames[-1], p.boxes[-1])): p for p in pieces}
@@ -383,6 +384,21 @@ def main():
     )
     parser.add_argument("--pairs", type=int, default=70)
     parser.add_argument("--title", default="")
+    parser.add_argument(
+        "--dark-hues",
+        action="store_true",
+        help="as in run: kit colour from dark pixels",
+    )
+    parser.add_argument(
+        "--set",
+        action="append",
+        default=[],
+        metavar="NAME=VALUE",
+        help="tracking setting the candidate pairs are chosen under, as in run",
+    )
+    parser.add_argument(
+        "--motion", action="store_true", help="also build the animated GIFs"
+    )
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
         "--add-motion",
@@ -395,8 +411,10 @@ def main():
     if args.output.exists():
         raise FileExistsError(f"{args.output} exists; sets are never overwritten")
 
-    cfg = Settings()
-    samples, header, _ = load_samples(args.crops, args.fps, args.numbers)
+    cfg = settings_from(args.set)
+    samples, header, _ = load_samples(
+        args.crops, args.fps, args.numbers, args.dark_hues
+    )
     data = np.load(args.crops)
     looks = Looks(data["rows"], data["crops"])
     looks.load(args.crops.with_suffix(".looks.npz"))
@@ -606,6 +624,8 @@ def main():
         "items": items,
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    if args.motion:
+        add_motion(args)
     print(
         json.dumps(
             {
