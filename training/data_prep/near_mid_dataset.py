@@ -520,8 +520,31 @@ def registration(
 
 
 def free_ram() -> int:
-    import psutil  # noqa: PLC0415
+    """Available physical memory in bytes (psutil when present, else the Windows API)."""
+    try:
+        import psutil  # noqa: PLC0415
+    except ImportError:
+        import ctypes  # noqa: PLC0415
 
+        class Status(ctypes.Structure):
+            _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+                (n, ctypes.c_ulonglong)
+                for n in (
+                    "total",
+                    "avail",
+                    "page_total",
+                    "page_avail",
+                    "virt_total",
+                    "virt_avail",
+                    "ext",
+                )
+            ]
+
+        st = Status()
+        st.length = ctypes.sizeof(Status)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):  # type: ignore[attr-defined]
+            raise OSError("GlobalMemoryStatusEx failed") from None
+        return int(st.avail)
     return int(psutil.virtual_memory().available)
 
 
