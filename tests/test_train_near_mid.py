@@ -10,12 +10,32 @@ import pytest
 from training.cli import train_near_mid as tn
 from training.data_prep.near_mid_dataset import JITTER_CANVAS_PX, SCHEMA
 from video_grouper.inference.near_detector import NearCanvas, band_canvas
+from video_grouper.inference.world_geometry import polygon_sha256
 
 SOURCE = (256, 128)
+GAME = "flash__2026.01.01_vs_Test_home"
+# A 10-point field outline: rows 70-110, so for_game's band is 64-116 (15% margin).
+POLYGON = [[10 + 59 * i, 110.0] for i in range(5)] + [
+    [246 - 59 * i, 70.0] for i in range(5)
+]
 TOP = 64
 SCALE = 0.5
 SIZE = [128, 32]
-CAMERA = "256x128"
+
+
+@pytest.fixture(autouse=True)
+def small_product_canvas(monkeypatch):
+    """The product caps the canvas width at 3840; a 128 cap gives these small frames the
+    product's real scale (0.5 for a source twice the cap) through the unmodified for_game."""
+    from video_grouper.inference import near_detector
+
+    monkeypatch.setattr(near_detector, "CANVAS", (128, 608))
+
+
+def game_canvas():
+    from training.data_prep.near_mid_dataset import BandCanvas
+
+    return BandCanvas.for_game(SOURCE, POLYGON)
 
 
 def sha(blob: bytes) -> str:
@@ -46,14 +66,15 @@ def make_dataset(tmp_path, *, rows=None, sample_weights=(1.0, 1.0, 0.25), init=b
         name = f"crops/flash__2026.01.01_vs_Test_home-{i}.jpg"
         cv2.imwrite(str(root / name), image, [cv2.IMWRITE_JPEG_QUALITY, 100])
         row = {
-            "game": "flash__2026.01.01_vs_Test_home",
+            "game": GAME,
             "frame": i,
             "kind": kind,
             "crop": name,
             "crop_sha256": sha((root / name).read_bytes()),
             "crop_top": 0,
+            "crop_bottom": SOURCE[1],
             "video_rotation": 0,
-            "canvas": {"top": TOP, "scale": SCALE, "size": SIZE},
+            "canvas": game_canvas().spec(),
             "boxes": [
                 {
                     "x": b[0],
@@ -77,8 +98,12 @@ def make_dataset(tmp_path, *, rows=None, sample_weights=(1.0, 1.0, 0.25), init=b
     (root / "dataset.json").write_text(json.dumps({"schema": SCHEMA, "rows": out}))
     manifest = {
         "schema": SCHEMA,
-        "cameras": {
-            CAMERA: {"band_rows": [TOP, SOURCE[1]], "scale": SCALE, "size": SIZE}
+        "games": {
+            GAME: {
+                "field_polygon": POLYGON,
+                "polygon_sha256": polygon_sha256(np.asarray(POLYGON, dtype=np.float64)),
+                "canvas": dict(game_canvas().spec(), scale=list(game_canvas().scale)),
+            }
         },
         "init": {"sha256": sha(init)},
         "dataset_sha256": sha((root / "dataset.json").read_bytes()),
@@ -110,7 +135,8 @@ def test_reads_rows_canvas_and_weights(tmp_path):
     assert [r["sample_weight"] for r in rows] == [1.0, 1.0, 0.25]
     canvas = rows[0]["band_canvas"]
     assert canvas.source_size == SOURCE and canvas.top == TOP
-    assert canvas.size == tuple(SIZE) and canvas.content_size == (128, 32)
+    assert canvas.size == tuple(SIZE) and canvas.content_size == (128, 26)
+    assert canvas.band_rows == (TOP, 116) and canvas.scale == (SCALE, SCALE)
     assert (
         tn.read_dataset(make_dataset(tmp_path / "b"), max_rows=2)[1][-1]["frame"] == 1
     )
@@ -144,10 +170,10 @@ def test_refuses_changed_dataset_or_crop(tmp_path):
         tn.read_dataset(root)
 
 
-def test_refuses_row_canvas_unlike_its_camera(tmp_path):
+def test_refuses_row_canvas_unlike_its_game(tmp_path):
     root = make_dataset(tmp_path)
     data = json.loads((root / "dataset.json").read_text())
-    data["rows"][1]["canvas"]["scale"] = 0.25
+    data["rows"][1]["canvas"]["band_rows"] = [60, 116]
     (root / "dataset.json").write_text(json.dumps(data))
     manifest = json.loads((root / "manifest.json").read_text())
     manifest["dataset_sha256"] = sha((root / "dataset.json").read_bytes())
@@ -156,13 +182,33 @@ def test_refuses_row_canvas_unlike_its_camera(tmp_path):
         tn.read_dataset(root)
 
 
-def test_eval_input_is_the_product_canvas(tmp_path):
+def test_refuses_a_manifest_canvas_or_polygon_unlike_for_game(tmp_path):
+    root = make_dataset(tmp_path)
+    manifest = json.loads((root / "manifest.json").read_text())
+    manifest["games"][GAME]["canvas"]["band_rows"] = [60, 116]
+    (root / "manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(SystemExit, match="for_game"):
+        tn.read_dataset(root)
+    manifest["games"][GAME]["canvas"]["band_rows"] = [TOP, 116]
+    manifest["games"][GAME]["field_polygon"][0][1] = 111.0
+    (root / "manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(SystemExit, match="polygon_sha256"):
+        tn.read_dataset(root)
+
+
+def test_trainer_canvas_is_for_games_output_bit_for_bit(tmp_path):
+    """The trainer's model input for a game (no jitter) is the product's band_canvas on
+    NearCanvas.for_game(source_size, polygon), byte for byte."""
     manifest, rows, _ = tn.read_dataset(make_dataset(tmp_path))
-    spec = tn.canvas_spec(manifest)
-    near = NearCanvas.from_artifact({"canvas": spec["cameras"][CAMERA]}, SOURCE)
-    assert near.size == tuple(SIZE)
+    product = NearCanvas.for_game(SOURCE, POLYGON)
+    assert rows[0]["band_canvas"].product() == product
+    _, spec = tn.game_canvases(manifest)
+    assert NearCanvas.from_artifact({"canvas": spec["games"][GAME]}, SOURCE) == product
     frame = cv2.imread(str(rows[0]["path"]))
-    assert np.array_equal(tn.example(rows[0])["image"], band_canvas(frame, near))
+    want = band_canvas(frame, product)
+    got = tn.example(rows[0])["image"]
+    assert got.dtype == want.dtype and got.shape == want.shape
+    assert np.array_equal(got, want)
 
 
 # ---- box mapping ----------------------------------------------------------------------------

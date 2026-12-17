@@ -26,10 +26,13 @@ writes. The recipe is copied, not re-tuned. Its sources (sha256 of the files rea
 
 Changes from the recipe:
 
-1. **Input.** Rows of ``near_mid_dataset/1`` (a native crop from ``crop_top`` to the frame bottom
-   and the camera's ``BandCanvas``) instead of fixed 3840x608 band JPEGs. The model input is
-   ``jittered_canvas(crop, crop_top, canvas, dx, dy)``; boxes go native -> canvas with
-   ``BandCanvas.to_canvas(xy, dx, dy)`` and side x ``scale`` (the recipe's ``to_canvas("band")``).
+1. **Input.** Rows of ``near_mid_dataset/1`` (a native crop, rows ``crop_top`` to ``crop_bottom``)
+   on the product's own canvas for the game, ``NearCanvas.for_game(source_size, field_polygon)``
+   (recomputed here from the manifest's polygon, never reimplemented), instead of fixed 3840x608
+   band JPEGs. The model input is ``jittered_canvas(crop, crop_top, canvas, dx, dy)``, which at
+   ``dx = dy = 0`` is the product's ``band_canvas`` bit for bit; boxes go native -> canvas with
+   ``BandCanvas.to_canvas(xy, dx, dy)`` and sides x ``(sx, sy)`` (the recipe's
+   ``to_canvas("band")``). Canvas size varies by game (batch 1, as the recipe).
 2. **Origin jitter (new).** Training draws ``dx, dy`` uniform in ``[0, JITTER_CANVAS_PX)`` canvas px
    (real-valued, so sub-pixel offsets occur) per sample; evaluation uses ``0, 0``.
 3. **Augmentation on a padded canvas.** The flip is applied to the native crop before the canvas
@@ -61,9 +64,9 @@ Changes from the recipe:
     constant). ``dataset.json`` must match the manifest's ``dataset_sha256``; every crop its
     ``crop_sha256`` (the recipe pinned its dataset and each JPEG).
 12. **Output.** ``epoch-NN.pth`` per epoch (``{"model": state_dict, ...}``, the form
-    ``export_near_detector`` reads), ``history.json``, ``run.json`` and ``canvas_spec.json``: per
-    camera, the ``field_v1`` canvas ``NearCanvas.from_artifact`` takes (``source_size``,
-    ``band_rows``, ``content_size``), checked against ``NearCanvas`` before training.
+    ``export_near_detector`` reads), ``history.json``, ``run.json`` and ``canvas_spec.json``
+    (provenance only: per game, the ``for_game`` result and its polygon's sha256; the product
+    builds the same canvas from the game record).
 
     python -m training.cli.train_near_mid --dataset <dir> --init yolox_tiny.pth --out <dir> \\
         [--epochs 24] [--device cpu|cuda] [--max-rows N]
@@ -90,6 +93,7 @@ from training.data_prep.near_mid_dataset import (
     jittered_canvas,
 )
 from video_grouper.inference.near_detector import NearCanvas
+from video_grouper.inference.world_geometry import polygon_sha256
 
 # The loss hooks read YOLOX 0.3.0's assignment internals; another version could weight the class
 # term wrongly without an error.
@@ -170,11 +174,12 @@ def read_dataset(root: Path, max_rows: int | None = None):
     assert_no_held_out(r["game"] for r in rows)
     if any(held_out_reason(Path(r["crop"]).name.split("-")[0]) for r in rows):
         raise SystemExit(f"{root}: a crop file is named for a held-out game")
-    canvas_spec(manifest)  # a bad camera fails before every crop is hashed
+    canvases, _ = game_canvases(
+        manifest
+    )  # a bad canvas fails before every crop is hashed
     weighted = {"sample_weight" in r for r in rows}
     if len(weighted) != 1:
         raise SystemExit(f"{root}: sample_weight is on some rows and not others")
-    cameras = manifest.get("cameras") or {}
     out = []
     for r in rows:
         where = f"{r.get('game')} frame {r.get('frame')}"
@@ -183,21 +188,20 @@ def read_dataset(root: Path, max_rows: int | None = None):
         path = root / r["crop"]
         if sha256_file(path) != r["crop_sha256"]:
             raise SystemExit(f"{where}: crop differs from its crop_sha256")
+        canvas = canvases.get(r["game"])
+        if canvas is None:
+            raise SystemExit(f"{where}: the manifest has no canvas for its game")
+        if r["canvas"] != canvas.spec():
+            raise SystemExit(
+                f"{where}: row canvas differs from its game's for_game canvas"
+            )
         with Image.open(path) as im:
             width, height = im.size
-        source = (width, int(r["crop_top"]) + height)
-        key = f"{source[0]}x{source[1]}"
-        spec = cameras.get(key)
-        c = r["canvas"]
-        if spec is None:
-            raise SystemExit(f"{where}: camera {key} is not in the manifest")
-        if (
-            list(spec["band_rows"]) != [int(c["top"]), source[1]]
-            or float(spec["scale"]) != float(c["scale"])
-            or list(spec["size"]) != list(c["size"])
+        if width != canvas.source_size[0] or height != int(r["crop_bottom"]) - int(
+            r["crop_top"]
         ):
-            raise SystemExit(f"{where}: row canvas differs from camera {key}'s")
-        canvas = BandCanvas(source, int(c["top"]), float(c["scale"]), tuple(c["size"]))
+            raise SystemExit(f"{where}: crop size differs from its crop rows")
+        key = "{}x{}".format(*canvas.source_size)
         for b in r["boxes"]:
             _positive_finite(b["weight"], f"{where}: box weight")
             _positive_finite(b["side"], f"{where}: box side")
@@ -229,34 +233,37 @@ def check_init(path: Path, manifest: dict) -> bytes:
     return blob
 
 
-def canvas_spec(manifest: dict) -> dict:
-    """Per camera, the ``field_v1`` canvas the product's ``NearCanvas.from_artifact`` takes."""
-    cameras = {}
-    for key, spec in sorted((manifest.get("cameras") or {}).items()):
-        w, h = (int(v) for v in key.split("x"))
-        top, bottom = (int(v) for v in spec["band_rows"])
-        canvas = BandCanvas((w, h), top, float(spec["scale"]), tuple(spec["size"]))
-        try:
-            near = NearCanvas((w, h), (top, bottom), canvas.content_size)
-        except ValueError as e:
+def game_canvases(manifest: dict) -> tuple[dict, dict]:
+    """``({game: BandCanvas}, provenance)``. Each game's canvas is the product's own
+    ``NearCanvas.for_game(source_size, field_polygon)``, recomputed here from the polygon the
+    manifest records (its sha256 checked) and refused unless it equals the canvas the builder wrote.
+    The provenance (written as ``canvas_spec.json``) records the ``for_game`` inputs and result per
+    game; the product builds the same canvas from the game record at inference."""
+    canvases, games = {}, {}
+    for gid, g in sorted((manifest.get("games") or {}).items()):
+        spec = g.get("canvas")
+        if not spec:
+            continue
+        polygon = np.asarray(g["field_polygon"], dtype=np.float64)
+        if polygon_sha256(polygon) != g["polygon_sha256"]:
+            raise SystemExit(f"{gid}: field polygon differs from its polygon_sha256")
+        source = tuple(int(v) for v in spec["source_size"])
+        canvas = BandCanvas.for_game(source, polygon)
+        if canvas.product() != NearCanvas.for_game(source, polygon):
+            raise SystemExit(f"{gid}: training canvas differs from the product's")
+        if canvas.spec() != {k: spec[k] for k in canvas.spec()}:
             raise SystemExit(
-                f"camera {key}: the product canvas refuses it ({e})"
-            ) from e
-        if bottom != h or near.size != canvas.size:
-            raise SystemExit(
-                f"camera {key}: product canvas {near.size} != {canvas.size}"
+                f"{gid}: the manifest's canvas is not NearCanvas.for_game's"
             )
-        cameras[key] = {
-            "mode": "field_v1",
-            "source_size": [w, h],
-            "band_rows": [top, bottom],
-            "content_size": list(canvas.content_size),
-            "scale": canvas.scale,
-            "size": list(canvas.size),
-        }
-    if not cameras:
-        raise SystemExit("the dataset manifest lists no cameras")
-    return {"schema": CANVAS_SCHEMA, "cameras": cameras}
+        canvases[gid] = canvas
+        games[gid] = dict(
+            canvas.spec(),
+            built_by="video_grouper.inference.near_detector.NearCanvas.for_game",
+            polygon_sha256=g["polygon_sha256"],
+        )
+    if not canvases:
+        raise SystemExit("the dataset manifest lists no game canvases")
+    return canvases, {"schema": CANVAS_SCHEMA, "provenance_only": True, "games": games}
 
 
 # ---- examples -------------------------------------------------------------------------------
@@ -353,12 +360,14 @@ def example(row, rng=None) -> dict:
     canvas: BandCanvas = row["band_canvas"]
     crop = cv2.imread(str(row["path"]), cv2.IMREAD_COLOR)
     width, height = canvas.source_size
-    if crop is None or crop.shape[:2] != (height - row["crop_top"], width):
+    if crop is None or crop.shape[:2] != (row["crop_bottom"] - row["crop_top"], width):
         raise ValueError(f"{row['path']}: unreadable or wrong-sized crop")
     native = np.array([[b["x"], b["y"]] for b in row["boxes"]], np.float64).reshape(
         -1, 2
     )
-    sides = np.array([b["side"] for b in row["boxes"]], np.float64) * canvas.scale
+    sides = np.array([b["side"] for b in row["boxes"]], np.float64).reshape(-1, 1) * [
+        canvas.scale
+    ]
     weights = np.array([b["weight"] for b in row["boxes"]], np.float64)
     hard = np.array(
         [[h["x"], h["y"]] for h in row.get("hard_negatives") or []], np.float64
@@ -371,7 +380,7 @@ def example(row, rng=None) -> dict:
             hard[:, 0] = width - hard[:, 0]
         dx, dy = (float(v) for v in rng.uniform(0, JITTER_CANVAS_PX, 2))
     image = jittered_canvas(crop, row["crop_top"], canvas, dx, dy)
-    boxes = np.c_[canvas.to_canvas(native, dx, dy), sides, sides]
+    boxes = np.c_[canvas.to_canvas(native, dx, dy), sides.reshape(-1, 2)]
     points = canvas.to_canvas(hard, dx, dy)
     if rng is not None:
         image, boxes, points = augment(image, boxes, points, rng, canvas.content_size)
@@ -759,7 +768,7 @@ def main(argv=None) -> None:
     started = time.monotonic()
     manifest, rows, data_sha = read_dataset(args.dataset, args.max_rows)
     blob = check_init(args.init, manifest)
-    spec = canvas_spec(manifest)
+    _, spec = game_canvases(manifest)
     log(
         f"dataset {args.dataset}: {len(rows)} rows "
         f"({sum(r['kind'] == 'positive' for r in rows)} positive), "

@@ -85,63 +85,81 @@ def test_band_top_refuses_neutral_geometry():
     assert nm.band_top(geometry, POLYGON, SIZE, 12.0) is None
 
 
-@pytest.mark.parametrize(
-    ("smallest", "scale"), [(12.0, 0.5), (6.0, 1.0), (4.0, 1.0), (9.5, 41 / 64)]
-)
-def test_camera_scale(smallest, scale):
-    assert nm.camera_scale(smallest) == scale
-    assert nm.camera_scale(smallest) * smallest >= min(nm.TARGET_PX, smallest) - 1e-9
-
-
-def test_canvas_is_padded_to_the_stride():
-    canvas = nm.BandCanvas.fitted(SIZE, 701, 0.5)
-    assert canvas.content_size == (3840, 730)
-    assert canvas.size == (3840, 736)
-    np.testing.assert_allclose(canvas.to_canvas([[100.0, 701.0]]), [[50.0, 0.0]])
-    with pytest.raises(ValueError):
-        nm.BandCanvas(SIZE, 701, 0.5, (3840, 700))
-
-
-def _frame(seed=0):
+def _frame(seed=0, size=SIZE):
     rng = np.random.default_rng(seed)
     small = rng.integers(0, 256, (54, 192, 3), dtype=np.uint8)
-    return cv2.resize(small, SIZE, interpolation=cv2.INTER_CUBIC)
+    return cv2.resize(small, size, interpolation=cv2.INTER_CUBIC)
 
 
-def test_zero_offset_reproduces_the_inference_canvas():
-    frame = _frame()
-    canvas = nm.BandCanvas.fitted(SIZE, 701, 0.5)
-    crop_top = canvas.top - nm.MARGIN_PX
-    got = nm.jittered_canvas(frame[crop_top:], crop_top, canvas)
-    want = cv2.resize(frame[701:], canvas.content_size, interpolation=cv2.INTER_AREA)
-    assert got.shape == (canvas.size[1], canvas.size[0], 3)
-    np.testing.assert_array_equal(got[: want.shape[0], : want.shape[1]], want)
-    assert np.all(got[want.shape[0] :] == 114)
+def _crop(frame, canvas, above=nm.MARGIN_PX, below=nm.MARGIN_PX):
+    top = max(0, canvas.top - above)
+    return frame[top : min(frame.shape[0], canvas.bottom + below)], top
 
 
-def test_whole_pixel_offset_is_a_shifted_crop():
-    frame = _frame(1)
-    canvas = nm.BandCanvas.fitted(SIZE, 701, 0.5)
-    crop_top = canvas.top - nm.MARGIN_PX
-    got = nm.jittered_canvas(frame[crop_top:], crop_top, canvas, dx=0.0, dy=-16.0)
-    want = cv2.resize(
-        frame[701 - 32 : 701 - 32 + 1459], (3840, 730), interpolation=cv2.INTER_AREA
+DAHUA = (4096, 1800)
+DAHUA_POLYGON = (np.asarray(POLYGON) * [4096 / 7680, 1800 / 2160]).tolist()
+
+
+@pytest.mark.parametrize(("size", "polygon"), [(SIZE, POLYGON), (DAHUA, DAHUA_POLYGON)])
+def test_trainer_canvas_is_the_products_for_game_bit_for_bit(size, polygon):
+    from video_grouper.inference.near_detector import NearCanvas, band_canvas
+
+    product = NearCanvas.for_game(size, polygon)
+    canvas = nm.BandCanvas.for_game(size, polygon)
+    assert canvas.product() == product
+    assert (canvas.source_size, canvas.band_rows, canvas.content_size, canvas.size) == (
+        product.source_size,
+        product.band_rows,
+        product.content_size,
+        product.size,
     )
-    np.testing.assert_array_equal(got[:730], want)
+    frame = _frame(3, size)
+    crop, crop_top = _crop(frame, canvas)
+    got = nm.jittered_canvas(crop, crop_top, canvas)
+    want = band_canvas(frame, product)
+    assert got.dtype == want.dtype and got.shape == want.shape
+    np.testing.assert_array_equal(got, want)
+
+
+def test_canvas_is_padded_to_the_stride_and_maps_points():
+    canvas = nm.BandCanvas.for_game(SIZE, POLYGON)
+    assert all(s % 32 == 0 for s in canvas.size)
+    assert (
+        canvas.size[0] >= canvas.content_size[0]
+        and canvas.size[1] >= canvas.content_size[1]
+    )
+    sx, sy = canvas.scale
+    np.testing.assert_allclose(
+        canvas.to_canvas([[100.0, canvas.top + 10.0]], dx=2.0, dy=3.0),
+        [[100.0 * sx - 2.0, 10.0 * sy - 3.0]],
+    )
+    spec = canvas.spec()
+    assert spec["mode"] == "field_v1" and spec["band_rows"] == list(canvas.band_rows)
+
+
+def test_whole_pixel_offset_is_a_shifted_window():
+    frame = _frame(1)
+    canvas = nm.BandCanvas.for_game(SIZE, POLYGON)
+    crop, crop_top = _crop(frame, canvas)
+    assert canvas.scale[0] == 0.5
+    got = nm.jittered_canvas(crop, crop_top, canvas, dx=16.0, dy=0.0)
+    window = np.full((canvas.bottom - canvas.top, SIZE[0], 3), 114, np.uint8)
+    window[:, : SIZE[0] - 32] = frame[canvas.top : canvas.bottom, 32:]
+    want = cv2.resize(window, canvas.content_size, interpolation=cv2.INTER_AREA)
+    np.testing.assert_array_equal(got[: want.shape[0], : want.shape[1]], want)
 
 
 def test_sub_pixel_offset_moves_content_by_that_amount():
     frame = np.full((SIZE[1], SIZE[0], 3), 40, np.uint8)
-    frame[1400:1440, 4000:4040] = 220
-    canvas = nm.BandCanvas.fitted(SIZE, 701, 0.5)
-    crop_top = canvas.top - nm.MARGIN_PX
-    base = nm.jittered_canvas(frame[crop_top:], crop_top, canvas)
-    moved = nm.jittered_canvas(frame[crop_top:], crop_top, canvas, dx=0.5, dy=0.5)
+    frame[1000:1040, 4000:4040] = 220
+    canvas = nm.BandCanvas.for_game(SIZE, POLYGON)
+    crop, crop_top = _crop(frame, canvas)
+    base = nm.jittered_canvas(crop, crop_top, canvas)
+    moved = nm.jittered_canvas(crop, crop_top, canvas, dx=0.5, dy=0.5)
+    cx, cy = (int(v) for v in canvas.to_canvas([[4020.0, 1020.0]])[0])
 
     def centroid(img):
-        g = (
-            img[330:390, 1980:2040, 0].astype(float) - 40
-        )  # the blob, away from the padding
+        g = img[cy - 30 : cy + 30, cx - 30 : cx + 30, 0].astype(float) - 40
         g[g < 0] = 0
         ys, xs = np.indices(g.shape)
         return np.array([(g * xs).sum(), (g * ys).sum()]) / g.sum()
@@ -149,12 +167,16 @@ def test_sub_pixel_offset_moves_content_by_that_amount():
     np.testing.assert_allclose(centroid(base) - centroid(moved), [0.5, 0.5], atol=0.05)
 
 
-def test_jitter_refuses_an_origin_above_the_stored_crop():
-    frame = _frame()
-    canvas = nm.BandCanvas.fitted(SIZE, 701, 0.5)
-    crop_top = canvas.top - nm.MARGIN_PX
+def test_jitter_refuses_rows_the_stored_crop_lacks():
+    canvas = nm.BandCanvas.for_game(DAHUA, DAHUA_POLYGON)
+    frame = _frame(0, DAHUA)
+    tight, top = _crop(frame, canvas, above=0, below=0)
+    assert top > 0 and canvas.bottom < DAHUA[1]
+    nm.jittered_canvas(tight, top, canvas)
     with pytest.raises(ValueError):
-        nm.jittered_canvas(frame[crop_top:], crop_top, canvas, dy=-40.0)
+        nm.jittered_canvas(tight, top, canvas, dy=-16.0)
+    with pytest.raises(ValueError):
+        nm.jittered_canvas(tight, top, canvas, dy=16.0)
 
 
 def test_shift_stability_counts_survivors_and_spread():

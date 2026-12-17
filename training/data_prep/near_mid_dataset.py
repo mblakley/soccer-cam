@@ -5,13 +5,14 @@ is routed only where ``world_geometry`` expects a ball of 14 px or more. The nea
 cheap pass for close, big, clear balls; small and far balls stay with B. This builder keeps round
 5's rows and adds the frames it lacked, on a canvas cut from geometry instead of fixed rows:
 
-- **Canvas.** Per camera (source frame size, as ``NearCanvas`` takes one ``band_rows`` at
-  inference), rows ``[band top, frame bottom]`` at full width. A game's band top is the highest
-  field row at which ``build_field_geometry(polygon, image_size=...)`` (the path the router uses)
-  expects a ball of ``THRESHOLD_PX`` or more; the camera's is the highest of its games'. The scale is
-  per camera (source frame size, no
-  camera brand): ``TARGET_PX`` over the smallest expected diameter inside that camera's bands, so the
-  smallest in-band ball is at least ``TARGET_PX`` at the model input. Padded to a multiple of 32.
+- **Canvas.** The product's own: ``NearCanvas.for_game(source_size, field_polygon)`` from
+  ``video_grouper.inference.near_detector``, called, not reimplemented (``BandCanvas`` subclasses it
+  and only adds training helpers), so training and inference cannot drift. Per game: the field
+  polygon's rows with a 15% margin, full width, at most 3840 wide, padded right and bottom to a
+  multiple of 32 with grey 114.
+- **Near/mid band.** A game's band top is the highest field row at which
+  ``build_field_geometry(polygon, image_size=...)`` (the path the router uses) expects a ball of
+  ``THRESHOLD_PX`` or more. It picks the positive frames; it does not cut the canvas.
 - **Positives.** Every known ball position on a frame whose position the builder can trust:
   human-set label rows moved to their judged frame (``frame_fix``) or written under the on-frame rule
   (DECISIONS 2026-12-09 (e), from that date on); round 5's training rows (those round 3/4
@@ -34,8 +35,9 @@ cheap pass for close, big, clear balls; small and far balls stay with B. This bu
 - **Held out.** ``HELD_OUT`` games are dropped before any of their label files is opened, and every
   written row is checked again; any held-out frame in the output stops the build.
 
-Crops are stored at native resolution from ``MARGIN_PX`` above the band top, so training can move the
-crop origin by a fraction of a pixel before resizing (``jittered_canvas``).
+Crops are stored at native resolution, full width, from ``MARGIN_PX`` above the canvas rows to
+``MARGIN_PX`` below them (clipped to the frame), so training can move the canvas origin by up to
+``JITTER_CANVAS_PX`` canvas px either way, sub-pixel included, before resizing (``jittered_canvas``).
 """
 
 import argparse
@@ -56,18 +58,18 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from video_grouper.inference.near_detector import NearCanvas
 from video_grouper.inference.world_geometry import build_field_geometry, polygon_sha256
 
 SCHEMA = "near_mid_dataset/1"
 THRESHOLD_PX = 12.0
 ALTERNATE_THRESHOLDS_PX = (10.0, 14.0)
-TARGET_PX = 6.0
 MIN_DIAMETER_PX = 10.0
 AMBIGUOUS_WEIGHT = 0.5
 AMBIGUOUS_MEASURE = ("touches_window", "spread")
 JITTER_CANVAS_PX = 32
 BOX_FACTOR = 1.2
-MARGIN_PX = 72  # native rows kept above the band top for origin jitter: JITTER_CANVAS_PX / scale (checked)
+MARGIN_PX = 72  # native rows kept above and below the canvas rows for origin jitter (checked per game)
 STRIDE = 32
 GRID_PX = 8
 SAME_BALL_PX = 6.0
@@ -166,57 +168,39 @@ def band_top(
     return max(0, top), float(d[ok].min())
 
 
-def camera_scale(smallest_in_band: float, target: float = TARGET_PX) -> float:
-    """Model-input scale for one camera: the smallest in-band ball reaches ``target`` px, never
-    upsampled. Rounded up to 1/64 so the canvas is reproducible."""
-    if not smallest_in_band > 0:
-        raise ValueError("smallest in-band diameter must be positive")
-    return min(1.0, math.ceil(target / smallest_in_band * 64) / 64)
-
-
-def padded(n: float) -> int:
-    return int(math.ceil(n / STRIDE) * STRIDE)
-
-
 @dataclass(frozen=True)
-class BandCanvas:
-    """Rows ``[top, height)`` of a ``source_size`` frame, full width, at ``scale``; padded to
-    ``size`` (right and bottom) for the model."""
-
-    source_size: tuple[int, int]
-    top: int
-    scale: float
-    size: tuple[int, int]
-
-    def __post_init__(self) -> None:
-        w, h = self.source_size
-        cw, ch = self.content_size
-        if not (0 <= self.top < h and 0 < self.scale <= 1):
-            raise ValueError("invalid band canvas")
-        if cw > self.size[0] or ch > self.size[1] or any(s % STRIDE for s in self.size):
-            raise ValueError(
-                "canvas size must hold the content and be a multiple of 32"
-            )
+class BandCanvas(NearCanvas):
+    """The product's Near canvas (``NearCanvas``; build it with ``BandCanvas.for_game``, the
+    product's own function) with the helpers training needs. Rows ``band_rows`` at full width,
+    resized to ``content_size`` (``scale`` = (sx, sy)) and padded to ``size``."""
 
     @property
-    def content_size(self) -> tuple[int, int]:
-        w, h = self.source_size
-        return round(w * self.scale), round((h - self.top) * self.scale)
+    def top(self) -> int:
+        return self.band_rows[0]
 
-    @classmethod
-    def fitted(cls, source_size, top: int, scale: float) -> "BandCanvas":
-        w, h = source_size
-        return cls(
-            tuple(source_size),
-            top,
-            scale,
-            (padded(round(w * scale)), padded(round((h - top) * scale))),
-        )
+    @property
+    def bottom(self) -> int:
+        return self.band_rows[1]
+
+    def product(self) -> NearCanvas:
+        """The same canvas as the product's class."""
+        return NearCanvas(self.source_size, self.band_rows, self.content_size)
+
+    def spec(self) -> dict:
+        """The ``field_v1`` record ``NearCanvas.from_artifact`` reads, plus the padded size."""
+        return {
+            "mode": "field_v1",
+            "source_size": list(self.source_size),
+            "band_rows": list(self.band_rows),
+            "content_size": list(self.content_size),
+            "size": list(self.size),
+        }
 
     def to_canvas(self, xy, dx: float = 0.0, dy: float = 0.0) -> np.ndarray:
-        """Native points to canvas points, for a crop origin moved by ``(dx, dy)`` canvas px."""
+        """Native points to canvas points, for a canvas origin moved by ``(dx, dy)`` canvas px."""
+        sx, sy = self.scale
         p = np.asarray(xy, dtype=np.float64).reshape(-1, 2)
-        return (p - [0.0, self.top]) * self.scale - [dx, dy]
+        return np.c_[p[:, 0] * sx - dx, (p[:, 1] - self.top) * sy - dy]
 
 
 def jittered_canvas(
@@ -228,31 +212,36 @@ def jittered_canvas(
 ) -> np.ndarray:
     """The model input with its origin moved by ``(dx, dy)`` canvas px (any real values).
 
-    The whole-source-pixel part of the move shifts the native crop; the crop is then resized with
-    ``INTER_AREA`` exactly as at inference; the remaining sub-pixel part is a linear resample on the
-    canvas. ``dx = dy = 0`` gives the inference canvas bit for bit. Uncovered area is grey (114)."""
+    The whole-source-pixel part of the move shifts a native window of the canvas rows' size; the
+    window is resized as the product's ``band_canvas`` resizes; the remaining sub-pixel part is a
+    linear resample on the canvas. ``dx = dy = 0`` gives ``band_canvas(frame, canvas)`` bit for bit.
+    Area outside the frame is grey (114); the crop must hold every frame row the window needs."""
     w, h = canvas.source_size
-    if crop.shape[1] != w or crop_top + crop.shape[0] != h or crop_top > canvas.top:
+    top, bottom = canvas.band_rows
+    sx, sy = canvas.scale
+    crop_bottom = crop_top + crop.shape[0]
+    if crop.shape[1] != w or crop_top > top or crop_bottom < bottom or crop_bottom > h:
         raise ValueError("crop does not hold the canvas rows")
-    ox, oy = dx / canvas.scale, canvas.top + dy / canvas.scale
+    ox, oy = dx / sx, top + dy / sy
     ix, iy = math.floor(ox), math.floor(oy)
-    if iy - crop_top < 0:
-        raise ValueError("origin moved above the stored crop")
-    # A native window of exactly the inference size (full width, rows top..bottom), moved by the
-    # whole-pixel part of the offset and padded grey where it leaves the frame, so every offset is
-    # resized by the same factor.
-    win_w, win_h = w, h - canvas.top
+    win_w, win_h = w, bottom - top
+    y0, y1 = max(iy, 0), min(iy + win_h, h)
+    if (y0 < crop_top and y0 < y1) or y1 > crop_bottom:
+        raise ValueError("origin moved outside the stored crop")
     window = np.full((win_h, win_w, 3), 114, np.uint8)
     x0, x1 = max(ix, 0), min(ix + win_w, w)
-    y0, y1 = iy, min(iy + win_h, h)
     if x1 > x0 and y1 > y0:
         window[y0 - iy : y1 - iy, x0 - ix : x1 - ix] = crop[
             y0 - crop_top : y1 - crop_top, x0:x1
         ]
-    content = cv2.resize(window, canvas.content_size, interpolation=cv2.INTER_AREA)
+    content = (
+        window
+        if window.shape[:2] == canvas.content_size[::-1]
+        else cv2.resize(window, canvas.content_size, interpolation=cv2.INTER_AREA)
+    )
     image = np.full((canvas.size[1], canvas.size[0], 3), 114, np.uint8)
     image[: content.shape[0], : content.shape[1]] = content
-    fx, fy = (ox - ix) * canvas.scale, (oy - iy) * canvas.scale
+    fx, fy = (ox - ix) * sx, (oy - iy) * sy
     if fx or fy:
         m = np.float32([[1, 0, -fx], [0, 1, -fy]])
         image = cv2.warpAffine(
@@ -1138,8 +1127,8 @@ def build(args) -> None:
     assert_no_held_out(b.game for b in balls)
     log(f"{len(balls)} trusted ball positions after dedupe; dropped {dict(dropped)}")
 
-    # Canvas per game and scale per camera.
-    geo, tops = {}, {}
+    # Canvas per game: the product's NearCanvas.for_game. The near/mid band (THRESHOLD_PX) picks frames.
+    geo, tops, canvas = {}, {}, {}
     for gid in sorted({b.game for b in balls} | {g for g, _, _ in background}):
         m = meta[gid]
         geo[gid] = game_geometry(m["polygon"], m["size"])
@@ -1147,40 +1136,23 @@ def build(args) -> None:
             t: band_top(geo[gid], m["polygon"], m["size"], t)
             for t in (THRESHOLD_PX, *ALTERNATE_THRESHOLDS_PX)
         }
-    cameras = defaultdict(list)
-    for gid, t in tops.items():
-        if t[THRESHOLD_PX] is not None:
-            cameras[meta[gid]["size"]].append(gid)
-    camera_spec = {}
-    for size, gids in cameras.items():
-        smallest = min(tops[g][THRESHOLD_PX][1] for g in gids)
-        scale = camera_scale(smallest)
-        # One band per camera, as at inference (NearCanvas takes one band_rows per camera): from the
-        # highest of its games' tops to the bottom of the frame.
-        top = min(tops[g][THRESHOLD_PX][0] for g in gids)
-        height = padded(round((size[1] - top) * scale))
-        camera_spec[size] = {
-            "band_rows": [top, size[1]],
-            "scale": scale,
-            "size": (padded(round(size[0] * scale)), height),
-            "smallest_in_band_px": smallest,
-            "sample_weight": CAMERA_SAMPLE_WEIGHT[size],
-            "games": sorted(gids),
-        }
-    canvas = {}
-    for gid, t in tops.items():
-        if t[THRESHOLD_PX] is None:
+        if tops[gid][THRESHOLD_PX] is None:
             continue
-        spec = camera_spec[meta[gid]["size"]]
-        canvas[gid] = BandCanvas(
-            meta[gid]["size"], spec["band_rows"][0], spec["scale"], tuple(spec["size"])
-        )
-
-    for spec in camera_spec.values():
-        if MARGIN_PX < JITTER_CANVAS_PX / spec["scale"]:
+        canvas[gid] = BandCanvas.for_game(tuple(m["size"]), m["polygon"])
+        if canvas[gid].product() != NearCanvas.for_game(tuple(m["size"]), m["polygon"]):
+            raise ValueError(f"{gid}: training canvas differs from the product's")
+        if MARGIN_PX < JITTER_CANVAS_PX / min(canvas[gid].scale):
             raise ValueError(
-                f"crop margin {MARGIN_PX} px is too small for jitter at scale {spec['scale']}"
+                f"{gid}: crop margin {MARGIN_PX} px is too small for jitter at scale "
+                f"{canvas[gid].scale}"
             )
+    cameras = defaultdict(list)
+    for gid in canvas:
+        cameras[tuple(meta[gid]["size"])].append(gid)
+    camera_spec = {
+        size: {"sample_weight": CAMERA_SAMPLE_WEIGHT[size], "games": sorted(gids)}
+        for size, gids in cameras.items()
+    }
 
     # Expected size of every position and frame selection.
     by_frame = defaultdict(list)
@@ -1196,11 +1168,11 @@ def build(args) -> None:
 
     def in_canvas(b):
         c = canvas.get(b.game)
-        return (
-            c is not None
-            and c.top <= b.y < c.source_size[1]
-            and 0 <= b.x < c.source_size[0]
-        )
+        return c is not None and c.top <= b.y < c.bottom and 0 <= b.x < c.source_size[0]
+
+    def in_band(b):
+        """On the canvas and at or below the game's near/mid band top."""
+        return in_canvas(b) and b.y >= tops[b.game][THRESHOLD_PX][0]
 
     skip = Counter()
     positives = {}
@@ -1211,7 +1183,7 @@ def build(args) -> None:
         good = [
             b
             for b in bs
-            if in_canvas(b)
+            if in_band(b)
             and np.isfinite(expected[id(b)])
             and expected[id(b)] >= MIN_DIAMETER_PX
         ]
@@ -1220,8 +1192,8 @@ def build(args) -> None:
         else:
             for b in bs:
                 skip[
-                    "above the canvas"
-                    if not in_canvas(b)
+                    "outside the near/mid band"
+                    if not in_band(b)
                     else f"expected diameter < {MIN_DIAMETER_PX:g} px"
                 ] += 1
     negatives = {}
@@ -1250,7 +1222,7 @@ def build(args) -> None:
         if cands:
             step = max(1, len(cands) // NEGATIVES_PER_GAME)
             for f in cands[::step][:NEGATIVES_PER_GAME]:
-                negatives[(gid, f)] = "trusted label row above the canvas"
+                negatives[(gid, f)] = "trusted label row off the canvas"
     assert_no_held_out(g for g, _ in list(positives) + list(negatives))
     log(
         f"planned {len(positives)} positive and {len(negatives)} negative frames; skipped {dict(skip)}"
@@ -1511,7 +1483,7 @@ def build(args) -> None:
         "rules": {
             "threshold_px": THRESHOLD_PX,
             "alternates_px": list(ALTERNATE_THRESHOLDS_PX),
-            "target_px": TARGET_PX,
+            "canvas": "video_grouper.inference.near_detector.NearCanvas.for_game (the product's)",
             "min_diameter_px": MIN_DIAMETER_PX,
             "box": f"side {BOX_FACTOR} x d; d = human, else measured (EXP-HYB-07), else expected",
             "margin_px": MARGIN_PX,
@@ -1543,12 +1515,14 @@ def build(args) -> None:
                     str(t): (round(v[1], 2) if v else None)
                     for t, v in tops[gid].items()
                 },
-                "canvas": {
-                    "top": canvas[gid].top,
-                    "scale": canvas[gid].scale,
-                    "content": canvas[gid].content_size,
-                    "padded": canvas[gid].size,
-                }
+                "field_polygon": np.asarray(
+                    meta[gid]["polygon"], dtype=np.float64
+                ).tolist(),
+                "canvas": dict(
+                    canvas[gid].spec(),
+                    built_by="NearCanvas.for_game(source_size, field_polygon)",
+                    scale=list(canvas[gid].scale),
+                )
                 if gid in canvas
                 else None,
                 "label_file_rows": label_counts.get(gid),
@@ -1581,7 +1555,7 @@ def build(args) -> None:
         "inputs": inputs,
         "segments": segments_used,
         "tiles": {
-            b: sha256_file(tiles_dir / b)
+            b: sha256_file(tiles_dir / b) if (tiles_dir / b).exists() else None
             for b in sorted(
                 {x["tile"] for r in rows for x in r["boxes"] if x.get("tile")}
             )
@@ -1704,7 +1678,7 @@ def cut(
     """Write one native crop and its row, or record why it was rejected."""
     boxes = []
     for b in balls:
-        if not (canvas.top - MARGIN_PX <= b.y < canvas.source_size[1]):
+        if not (canvas.top - MARGIN_PX <= b.y < canvas.bottom + MARGIN_PX):
             continue
         tile = None
         if b.register:
@@ -1750,10 +1724,13 @@ def cut(
             }
         )
     crop_top = max(0, canvas.top - MARGIN_PX)
+    crop_bottom = min(canvas.source_size[1], canvas.bottom + MARGIN_PX)
     name = f"{gid}-{frame}.jpg"
     dest = out / "crops" / name
     if dest.exists() or not cv2.imwrite(
-        str(dest), image[crop_top:], [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY]
+        str(dest),
+        image[crop_top:crop_bottom],
+        [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY],
     ):
         raise OSError(dest)
     return {
@@ -1764,14 +1741,15 @@ def cut(
         "crop": f"crops/{name}",
         "crop_sha256": sha256_file(dest),
         "crop_top": crop_top,
+        "crop_bottom": crop_bottom,
         "video_rotation": rotation,
-        "canvas": {"top": canvas.top, "scale": canvas.scale, "size": list(canvas.size)},
+        "canvas": canvas.spec(),
         "sample_weight": CAMERA_SAMPLE_WEIGHT[tuple(canvas.source_size)],
         "boxes": boxes,
         "hard_negatives": [
             h
             for h in hard
-            if canvas.top <= h["y"] < canvas.source_size[1]
+            if canvas.top <= h["y"] < canvas.bottom
             and all(
                 math.hypot(h["x"] - b["x"], h["y"] - b["y"]) >= HARD_AWAY_PX
                 for b in boxes
