@@ -164,6 +164,40 @@ Spencerport's remaining wrong join (black 17 to black 11 at 14894) is a look/mot
 number join, so neither rule touches it. Caveat: the labels were made on older runs, so boxes these runs put
 in new places can be unlabelled and go unscored.
 
+### 2026-12-17: match unnamed pieces to numbered players by look (r22, rejected; commit ce917dca)
+
+**Idea.** A number is worn all game, so each numbered track gives that player's look. A piece that never
+shows a number joins the numbered teammate it looks most like (DINOv2 small, 8 crops spread along each
+piece), only while that player is off the field and could have got there, and only on a clear best match
+(look distance at most 0.30 and 0.06 better than the next candidate).
+
+| run | Flash IDF1 | Flash tracks/player | Flash wrong joins | Spencerport IDF1 | Sp. tracks/player | Sp. wrong joins |
+|---|---|---|---|---|---|---|
+| r21ab | 0.874 | 1.67 | 0 | 0.908 | 1.79 | 1 |
+| r22 gallery | 0.887 | 1.56 | 13 | 0.921 | 1.57 | 9 |
+
+IDF1 and tracks per player improved, but the wrong joins rule it out. Of its matches, 3 of 24 on Flash and
+8 of 22 on Spencerport joined the labelled same player.
+
+**Why it failed.** For every unnamed piece left after r21ab joining, its distance to every numbered
+teammate was compared with the labels (55 Flash pieces, 81 Spencerport pieces):
+
+- *The look cannot tell teammates apart across a minute.* On Flash, 10 pieces belong to a player who
+  has a numbered track; in none of them is that player the closest look. Wrong teammates sit at 0.07 to
+  0.11, the right one at 0.09 to 0.18. The earlier AUC of 0.85 was for windows under 3 s apart, where
+  pose, size and position in the panorama barely change. Spencerport had the right player closest in all
+  4 such cases, too few to rely on.
+- *Most unnamed pieces have no numbered player to match.* On Flash only 10 of the 35 identifiable pieces
+  belong to a player with a numbered track. The rest are players whose number is never read (e.g. labelled
+  no-number players), keepers and officials, so a forced choice among numbered teammates is wrong for them.
+- *The "clear best" check was weak as built.* It compared only candidates off the field at that moment.
+  Often that left one teammate, which passed with no rival at all.
+
+**What would make the idea work.** A look that separates teammates across the clip (a model trained to
+re-identify players, not a general image model), and a "none of them" choice for players with no read
+number. Separately, long unnamed pieces (white 7 for 50 s, white 2 for 45 s on Flash) are better served by
+finding why their numbers never get a vote.
+
 ### Ball stats and "most involved" on the Flash tracks (first pass)
 
 **Inputs.**
