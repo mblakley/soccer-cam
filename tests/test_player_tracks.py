@@ -1,0 +1,134 @@
+"""Player tracking on short clips: short tracks, joining and scoring."""
+
+import numpy as np
+import pytest
+
+from training.player_tracks.detect import merge_boxes, tile_origins
+from training.player_tracks.scoring import score_tracks
+from training.player_tracks.tracking import Settings, track_clip
+
+FIELD = [[0, 0], [2000, 0], [2000, 1000], [0, 1000]]
+STEP = 0.1
+
+
+def box(x, foot, height=100, score=0.9):
+    return [x - 20, foot - height, x + 20, foot, score]
+
+
+def clip(paths, seconds=6.0):
+    """``paths``: ``[(team, function of time -> (x, foot, score) or None)]``."""
+    samples = []
+    for i in range(round(seconds / STEP)):
+        t = i * STEP
+        seen = [(team, at) for team, path in paths if (at := path(t)) is not None]
+        boxes = np.array([box(x, y, score=s) for _, (x, y, s) in seen]).reshape(-1, 5)
+        samples.append((i, t, boxes, [team for team, _ in seen]))
+    return samples
+
+
+def test_crossing_opponents_keep_their_own_tracks():
+    paths = [
+        ("white", lambda t: (300 + 150 * t, 500, 0.9)),
+        ("navy", lambda t: (1200 - 150 * t, 500, 0.9)),
+    ]
+    tracks, _ = track_clip(clip(paths), FIELD)
+    assert len(tracks) == 2
+    assert all(len(set(t.teams)) == 1 for t in tracks)
+
+
+def test_long_occlusion_is_rejoined_once():
+    path = ("white", lambda t: None if 2 < t < 4 else (300 + 60 * t, 500, 0.9))
+    tracks, joins = track_clip(clip([path]), FIELD)
+    assert len(tracks) == 1
+    assert len(joins) == 1
+
+
+def test_teammates_who_disappear_together_are_left_broken():
+    # Both vanish at one spot and reappear side by side: nothing says who is who.
+    def path(side):
+        return lambda t: (
+            None if 2 < t < 3 else (600 + side * (15 if t <= 2 else 25), 500, 0.9)
+        )
+
+    samples = clip([("white", path(-1)), ("white", path(1))])
+    _, joins = track_clip(samples, FIELD)
+    assert joins == []
+
+
+def test_one_track_never_has_two_boxes_in_a_frame():
+    paths = [("white", lambda t, k=k: (500 + 70 * k, 500, 0.9)) for k in range(4)]
+    tracks, _ = track_clip(clip(paths), FIELD)
+    assert len(tracks) == 4
+    assert all(len(t.frames) == len(set(t.frames)) for t in tracks)
+
+
+def test_opposite_teams_are_never_joined():
+    paths = [
+        ("white", lambda t: (500, 500, 0.9) if t <= 2 else None),
+        ("navy", lambda t: (505, 500, 0.9) if t >= 3 else None),
+    ]
+    tracks, joins = track_clip(clip(paths), FIELD)
+    assert len(tracks) == 2 and joins == []
+
+
+def test_weak_boxes_continue_but_never_start_a_track():
+    fading = ("white", lambda t: (500, 500, 0.9 if t < 2 else 0.15))
+    ghost = ("white", lambda t: (1200, 500, 0.15))
+    tracks, _ = track_clip(clip([fading, ghost]), FIELD)
+    assert len(tracks) == 1
+    assert tracks[0].times[-1] == pytest.approx(5.9)
+
+
+def test_people_off_the_field_are_dropped():
+    tracks, _ = track_clip(clip([(None, lambda t: (500, 1020, 0.9))]), FIELD)
+    assert tracks == []
+
+
+def test_settings_can_disable_joining():
+    path = ("white", lambda t: None if 2 < t < 4 else (300, 500, 0.9))
+    tracks, joins = track_clip(clip([path]), FIELD, Settings(), join=False)
+    assert len(tracks) == 2 and joins == []
+
+
+def test_score_counts_breaks_wrong_joins_and_misses():
+    reference = {
+        f: [("a", 100, 500, True), ("b", 900, 500, True), ("c", 1500, 500, False)]
+        for f in range(4)
+    }
+    a, b, c = (np.array(box(x, 500)[:4]) for x in (100, 900, 1500))
+    tracks = {
+        0: [(1, a), (2, b), (9, c)],
+        1: [(1, a), (2, b), (9, c)],
+        2: [(1, b), (3, a)],  # track 1 moves from a to b
+        3: [(1, b)],  # a is missed
+    }
+    score = score_tracks(reference, tracks)
+    assert score["detected"] == pytest.approx(7 / 8)
+    assert [(w["track"], w["from"], w["to"]) for w in score["wrong_joins"]] == [
+        (1, "a", "b")
+    ]
+    assert score["extra_per_frame"] == 0
+    assert score["tracks_per_player"] == 2
+    assert [m[1] for m in score["missed"]] == ["a"]
+    # Best one-to-one pairing agrees on 4 of 8 reviewed and 7 predicted rows.
+    assert score["idf1"] == pytest.approx(2 * 4 / 15)
+
+
+def test_perfect_tracks_score_one():
+    reference = {f: [("a", 100, 500, True)] for f in range(3)}
+    tracks = {f: [(7, np.array(box(100, 500)[:4]))] for f in range(3)}
+    score = score_tracks(reference, tracks)
+    assert score["idf1"] == score["detected"] == score["tracks_per_player"] == 1
+
+
+def test_merge_keeps_the_stronger_duplicate():
+    merged = merge_boxes([box(100, 500, score=0.4), box(102, 500, score=0.8)])
+    assert merged[:, 4].tolist() == [0.8]
+    assert merge_boxes([]).shape == (0, 5)
+
+
+def test_tiles_reach_both_frame_edges():
+    polygon = np.array([[0, 400], [7680, 1600]])
+    origins = tile_origins(polygon, 7680, 2160, 2560)
+    assert min(x for x, _ in origins) == 0
+    assert max(x for x, _ in origins) + 2560 >= 7680

@@ -1,0 +1,113 @@
+"""Player crops and kit colours for the boxes of one clip.
+
+Kits are found from the clip itself: shirt colours are grouped into two teams, and
+people far from both groups (keepers, officials) are left without a team.
+"""
+
+import argparse
+import json
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from training.player_tracks.detect import load_boxes
+from training.player_tracks.tracking import field_distance
+
+CROP = (64, 128)
+HUES = 12
+
+
+def shirt_colour(image, box):
+    """Share of shirt pixels per hue, then white, grey and black."""
+    x1, y1, x2, y2 = box[:4]
+    w, h = x2 - x1, y2 - y1
+    shirt = image[
+        max(0, int(y1 + 0.20 * h)) : max(0, int(y1 + 0.48 * h)),
+        max(0, int(x1 + 0.28 * w)) : max(0, int(x1 + 0.72 * w)),
+    ]
+    if shirt.size < 60:
+        return None
+    hsv = cv2.cvtColor(shirt, cv2.COLOR_BGR2HSV).reshape(-1, 3).astype(float)
+    hue, sat, val = hsv[:, 0] * 2, hsv[:, 1] / 255, hsv[:, 2] / 255
+    dark = val < 0.22
+    plain = ~dark & (sat < 0.28)
+    colour = ~dark & ~plain
+    share = np.zeros(HUES + 3)
+    np.add.at(share, (hue[colour] // (360 / HUES)).astype(int) % HUES, 1)
+    share[HUES] = (plain & (val >= 0.55)).sum()
+    share[HUES + 1] = (plain & (val < 0.55)).sum()
+    share[HUES + 2] = dark.sum()
+    return share / len(hsv)
+
+
+def find_kits(colours, rounds=30):
+    """Two kit colours from many shirts: ``(centres[2], radius)``."""
+    x = np.sqrt(np.asarray(colours, dtype=float))
+    far = x[np.argmax(np.linalg.norm(x - np.median(x, axis=0), axis=1))]
+    centres = np.stack([np.median(x, axis=0), far])
+    # Start from the pair of well separated shirts that covers the most people.
+    best = np.inf
+    rng = np.random.default_rng(0)
+    for _ in range(200):
+        pair = x[rng.choice(len(x), 2, replace=False)]
+        spread = np.linalg.norm(x[:, None] - pair, axis=2).min(axis=1)
+        if np.minimum(spread, 0.5).sum() < best:
+            best, centres = np.minimum(spread, 0.5).sum(), pair
+    for _ in range(rounds):
+        distance = np.linalg.norm(x[:, None] - centres, axis=2)
+        owner = distance.argmin(axis=1)
+        near = distance.min(axis=1) < 0.6
+        centres = np.stack([np.median(x[(owner == k) & near], axis=0) for k in (0, 1)])
+    return centres
+
+
+def kit_of(colour, centres, limit=0.6, margin=0.15):
+    if colour is None:
+        return None
+    distance = np.linalg.norm(np.sqrt(colour) - centres, axis=1)
+    best = int(distance.argmin())
+    if distance[best] > limit or distance[1 - best] - distance[best] < margin:
+        return None
+    return "AB"[best]
+
+
+def main():
+    from training.data_prep.segment_decode import iter_frames_from_clip
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--clip", type=Path, required=True)
+    parser.add_argument("--boxes", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True, help=".npz")
+    args = parser.parse_args()
+    header, frames = load_boxes(args.boxes)
+    polygon = header["polygon"]
+    if args.clip.name != header["clip"]:
+        raise SystemExit("boxes belong to a different clip")
+    offset = header["offset"]
+    rows, colours, crops = [], [], []
+    wanted = {g - offset: g for g in frames}
+    for g, image in iter_frames_from_clip(args.clip, wanted, header["rotation"]):
+        for box in frames[g]:
+            if field_distance(polygon, box) < -0.5:
+                continue
+            x1, y1, x2, y2 = (max(0, int(v)) for v in box[:4])
+            crop = image[y1:y2, x1:x2]
+            if not crop.size:
+                continue
+            colour = shirt_colour(image, box)
+            rows.append([g, *box])
+            colours.append(np.full(HUES + 3, np.nan) if colour is None else colour)
+            crops.append(cv2.resize(crop, CROP, interpolation=cv2.INTER_AREA))
+    np.savez_compressed(
+        args.output,
+        rows=np.array(rows),
+        colours=np.array(colours),
+        crops=np.array(crops, dtype=np.uint8),
+        header=json.dumps(header),
+    )
+    print(f"{len(rows)} boxes in {len(frames)} frames", flush=True)
+
+
+if __name__ == "__main__":
+    main()

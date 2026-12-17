@@ -1,0 +1,235 @@
+"""Short-range tracking, then whole-clip joining of the pieces.
+
+Distances are measured in body heights, so one set of limits works for near and far
+players. A wrong join is treated as worse than a gap: where two continuations look
+about equally good, the track is left broken.
+"""
+
+from dataclasses import dataclass, field
+
+import cv2
+import numpy as np
+from scipy.optimize import linear_sum_assignment
+
+BLOCKED = 1e6
+
+
+@dataclass(frozen=True)
+class Settings:
+    strong: float = 0.30  # score needed to start a track
+    gate: float = 0.35  # allowed miss, body heights, with no time elapsed
+    gate_per_second: float = 2.0  # extra allowance per second since last seen
+    max_gate: float = 1.2
+    size_change: float = 0.35  # allowed |log height ratio|
+    lost_seconds: float = 0.6
+    ambiguous: float = 0.15  # a rival this close makes a match unsafe
+    edge_margin: float = 0.35  # body heights outside the field still kept
+    join_seconds: float = 6.0
+    join_gate: float = 0.8
+    join_per_second: float = 1.6
+    join_max: float = 4.0
+    join_margin: float = 0.35
+    min_seconds: float = 1.0
+
+
+@dataclass
+class Piece:
+    frames: list = field(default_factory=list)
+    times: list = field(default_factory=list)
+    boxes: list = field(default_factory=list)
+    teams: list = field(default_factory=list)
+    inside: list = field(default_factory=list)
+    velocity: np.ndarray = field(default_factory=lambda: np.zeros(2))
+
+    @property
+    def height(self):
+        return float(np.median([b[3] - b[1] for b in self.boxes[-5:]]))
+
+    def team(self):
+        votes = [t for t in self.teams if t is not None]
+        if len(votes) < 3:
+            return None
+        names, counts = np.unique(votes, return_counts=True)
+        best = int(np.argmax(counts))
+        return str(names[best]) if counts[best] >= 0.7 * len(votes) else None
+
+    def add(self, frame, time, box, team, inside):
+        if self.boxes:
+            step = max(time - self.times[-1], 1e-6)
+            # Head and foot shift separately when a box is cut or shared.
+            shift = box_shift(self.boxes[-1], box)
+            speed = shift / step
+            limit = 5.0 * self.height
+            norm = np.linalg.norm(speed)
+            if norm > limit:
+                speed *= limit / norm
+            mix = min(0.5, 0.15 + step)
+            self.velocity = (1 - mix) * self.velocity + mix * speed
+        self.frames.append(frame)
+        self.times.append(time)
+        self.boxes.append(np.asarray(box, dtype=float))
+        self.teams.append(team)
+        self.inside.append(inside)
+
+
+def ends(box):
+    """Foot and head points of a box."""
+    x = (box[0] + box[2]) / 2
+    return np.array([[x, box[3]], [x, box[1]]])
+
+
+def box_shift(before, after):
+    """Movement of the more stable end (foot or head)."""
+    shifts = ends(after) - ends(before)
+    return shifts[int(np.argmin(np.linalg.norm(shifts, axis=1)))]
+
+
+def box_gap(box, other, offset):
+    """Distance between two boxes after moving ``box`` by ``offset``, at the better end."""
+    return float(np.linalg.norm(ends(other) - ends(box) - offset, axis=1).min())
+
+
+def field_distance(polygon, box):
+    """Signed distance of the feet from the field edge in body heights (inside > 0)."""
+    contour = np.asarray(polygon, np.float32).reshape(-1, 1, 2)
+    foot = (float((box[0] + box[2]) / 2), float(box[3]))
+    return cv2.pointPolygonTest(contour, foot, True) / max(box[3] - box[1], 1.0)
+
+
+def short_tracks(samples, polygon, cfg):
+    """``samples``: ``(frame, time, boxes[n,5], teams[n])`` in time order."""
+    active, finished = [], []
+    for frame, time, boxes, teams in samples:
+        edge = [field_distance(polygon, b) for b in boxes]
+        keep = [i for i, e in enumerate(edge) if e >= -cfg.edge_margin]
+        finished += [p for p in active if time - p.times[-1] > cfg.lost_seconds]
+        active = [p for p in active if time - p.times[-1] <= cfg.lost_seconds]
+        free = set(keep)
+        waiting = list(range(len(active)))
+        # Confident boxes choose first; weak boxes can only continue a track.
+        for strong in (True, False):
+            group = [i for i in free if (boxes[i][4] >= cfg.strong) == strong]
+            if not group or not waiting:
+                continue
+            cost = np.full((len(waiting), len(group)), BLOCKED)
+            for r, a in enumerate(waiting):
+                piece = active[a]
+                age = time - piece.times[-1]
+                last, height, team = piece.boxes[-1], piece.height, piece.team()
+                gate = min(cfg.max_gate, cfg.gate + cfg.gate_per_second * age)
+                for c, i in enumerate(group):
+                    box = boxes[i]
+                    size = abs(np.log((box[3] - box[1]) / height))
+                    if size > cfg.size_change:
+                        continue
+                    if team and teams[i] and team != teams[i]:
+                        continue
+                    miss = box_gap(last, box, piece.velocity * age) / height
+                    if miss <= gate:
+                        cost[r, c] = miss + 0.5 * size
+            rows, cols = linear_sum_assignment(cost)
+            matched = set()
+            for r, c in zip(rows, cols, strict=True):
+                if cost[r, c] >= BLOCKED:
+                    continue
+                i = group[c]
+                active[waiting[r]].add(frame, time, boxes[i], teams[i], edge[i] >= 0)
+                matched.add(waiting[r])
+                free.discard(i)
+            waiting = [a for a in waiting if a not in matched]
+        for i in sorted(free):
+            if boxes[i][4] >= cfg.strong:
+                piece = Piece()
+                piece.add(frame, time, boxes[i], teams[i], edge[i] >= 0)
+                active.append(piece)
+    return finished + active
+
+
+def end_velocity(piece, at_end, seconds=0.6):
+    """Robust velocity (px/s) over the last or first part of a piece."""
+    times = np.asarray(piece.times)
+    pick = times >= times[-1] - seconds if at_end else times <= times[0] + seconds
+    if pick.sum() < 3:
+        return np.zeros(2)
+    centre = np.array(
+        [ends(b).mean(axis=0) for b, p in zip(piece.boxes, pick, strict=True) if p]
+    )
+    slope = np.polyfit(times[pick] - times[pick].mean(), centre, 1)[0]
+    return slope
+
+
+def join_cost(a, b, cfg):
+    gap = b.times[0] - a.times[-1]
+    if not 0 < gap <= cfg.join_seconds:
+        return BLOCKED
+    team_a, team_b = a.team(), b.team()
+    if team_a and team_b and team_a != team_b:
+        return BLOCKED
+    size = abs(np.log(b.height / a.height))
+    if size > cfg.size_change + 0.1 * gap:
+        return BLOCKED
+    height = (a.height + b.height) / 2
+    # Speed fades: a player rarely keeps one course for seconds.
+    reach = 0.7 * (1 - np.exp(-gap / 0.7))
+    forward = box_gap(a.boxes[-1], b.boxes[0], end_velocity(a, True) * reach) / height
+    back = box_gap(b.boxes[0], a.boxes[-1], -end_velocity(b, False) * reach) / height
+    miss = (forward + back) / 2
+    gate = min(cfg.join_max, cfg.join_gate + cfg.join_per_second * gap)
+    if miss > gate:
+        return BLOCKED
+    return miss / gate + 0.5 * size + 0.08 * gap
+
+
+def join_pieces(pieces, cfg):
+    """Join pieces end to start, easiest first, refusing close calls."""
+    pieces = sorted(pieces, key=lambda p: p.times[0])
+    joins = []
+    for limit in (0.5, 0.8, 1.1, 1.4):
+        while True:
+            n = len(pieces)
+            cost = np.full((n, n), BLOCKED)
+            for i in range(n):
+                for j in range(n):
+                    if i != j:
+                        cost[i, j] = join_cost(pieces[i], pieces[j], cfg)
+            best = None
+            for i, j in zip(*np.nonzero(cost < limit), strict=True):
+                rivals = np.concatenate(
+                    (np.delete(cost[i], j), np.delete(cost[:, j], i))
+                )
+                margin = rivals.min(initial=BLOCKED) - cost[i, j]
+                if margin >= cfg.join_margin and (best is None or cost[i, j] < best[0]):
+                    best = (float(cost[i, j]), i, j)
+            if best is None:
+                break
+            value, i, j = best
+            a, b = pieces[i], pieces[j]
+            joins.append(
+                {
+                    "from_frame": a.frames[-1],
+                    "to_frame": b.frames[0],
+                    "cost": round(value, 3),
+                }
+            )
+            for name in ("frames", "times", "boxes", "teams", "inside"):
+                getattr(a, name).extend(getattr(b, name))
+            pieces.pop(j)
+    return pieces, joins
+
+
+def players_only(pieces, cfg):
+    """Drop brief pieces and people who stay off the field."""
+    return [
+        p
+        for p in pieces
+        if p.times[-1] - p.times[0] >= cfg.min_seconds and np.mean(p.inside) >= 0.3
+    ]
+
+
+def track_clip(samples, polygon, cfg=None, join=True):
+    cfg = cfg or Settings()
+    pieces = short_tracks(samples, polygon, cfg)
+    joins = []
+    if join:
+        pieces, joins = join_pieces(pieces, cfg)
+    return players_only(pieces, cfg), joins
