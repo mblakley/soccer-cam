@@ -221,6 +221,23 @@ labels.json sha256 starts 2f5be225b04fd785. Answers: pairs 30 same, 34 different
 - The 4 dropped pairs were all tracker candidates whose kit vote failed to tell white from navy, often against
   the yellow wall. Kit assignment is weaker than assumed and is a tracking problem in its own right.
 
+### 2026-12-17: detect prepares tiles on worker threads (adopted; commit c12b9b76)
+
+On the 4070 the detect step ran at 1.10 s/frame with the GPU about a third busy: each frame's 17 tiles were
+resized, letterboxed and converted to float on the main thread, one at a time, with the detector waiting.
+`TilePipeline` prepares tiles on `--prepare-threads` workers (default 4) and queues the next frame before
+running the current one. Same 40 Flash frames (22372-22452, stride 2, tiles 2560/1920/1280), back to back:
+d927323c 1.10 s/frame, c12b9b76 0.62 s/frame, d927323c again 1.10 s/frame (1.77x); the boxes files are
+byte-identical. Further headroom left: batching a frame's tiles in one call, or two processes on interleaved frames.
+
+### 2026-12-17: crops kept outside memory (commits a82e572d, 9ea03349)
+
+A five-minute clip has about 186,000 boxes. Appearance kept every crop in a list and then copied them into one
+array (about 21 GB private memory on Spencerport); numbers and tracking loaded the whole compressed array (about
+9.6 GB) and a 16 GB machine's memory guard stopped numbers. Crops now go straight into `<name>.crops.npy` beside
+the `.npz`, memory-mapped by every reader; `appearance --split` moves an older file's crops out in chunks (Niagara
+first half: 12,652 crops in 19 s, byte-identical).
+
 ### 2026-12-17: cutting pieces where one player hides behind another (r26, rejected; commit 2e1396f7, reverted)
 
 Aimed at the "A/B is 2+ players" answers (one box over two overlapping players). Rule: where a piece goes
