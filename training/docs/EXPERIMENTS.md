@@ -221,6 +221,20 @@ labels.json sha256 starts 2f5be225b04fd785. Answers: pairs 30 same, 34 different
 - The 4 dropped pairs were all tracker candidates whose kit vote failed to tell white from navy, often against
   the yellow wall. Kit assignment is weaker than assumed and is a tracking problem in its own right.
 
+### 2026-12-17: cutting pieces where one player hides behind another (r26, rejected; commit 2e1396f7, reverted)
+
+Aimed at the "A/B is 2+ players" answers (one box over two overlapping players). Rule: where a piece goes
+unseen (its end, start, or a gap it is carried across), if its box lies at least half inside another piece's box
+within 0.6 s, cut that other piece there. Result on human answers: Flash same-joined 12 -> 4, not kept 9 -> 46;
+Spencerport 10 -> 3, not kept 6 -> 29; Niagara same-broken 11 -> 7 only because most pairs dropped out; Flash
+AI-label IDF1 0.91 -> 0.76 with joins 38 -> 169. Why: pieces skip single samples constantly (1353 internal gaps
+across 455 Spencerport pieces), so nearly every missed detection beside a neighbour counted as hiding.
+A stricter test, the player vanishing into and reappearing out of the same box (gap of 3+ samples, 80% inside),
+still fires 106 times in the Spencerport minute and 60 in Flash, catches only 1 of the 6 distinct mixed pieces
+the answers name, and marks boxes in 10 pieces answered "same". Box geometry is the wrong signal. Next: motion in
+field metres (position, speed and turning limits, carrying a hidden player along their path), per the
+answerer's note that players cannot jump or turn instantly.
+
 ### 2026-12-17: r25 against human answers on Spencerport and held-out Niagara (adopted as default)
 
 Two new human-answered pair sets, built under r25 settings: `spencerport-0531-a` (50 pairs) and
