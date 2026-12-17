@@ -724,6 +724,12 @@ EXCLUDED_MACHINE_RUNS = {
         "the rest measured a median 0.53x the expected size; the contact sheet shows the ball "
         "beside the box. Other uses of this run's frame axis should be checked."
     ),
+    "buffaloempire20240615": (
+        "flash__2024.06.15_vs_Buffalo_Empire_home production run (homegrown-service d0939f12): its "
+        "detections cover 103907 frames against game.json's 129964, so its frame axis is the "
+        "combined video's; on 2026-12-17 none of 9 sampled machine labels had a ball at the point "
+        "(grass and line paint only)."
+    ),
     "rnyfc20241004": (
         "flash__2024.10.04_vs_RNYFC_MLS_Next_away production run: its in-band selected balls on "
         "the 2026-12-17 build were held in hands (out of play)."
