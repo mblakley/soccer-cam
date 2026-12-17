@@ -19,7 +19,7 @@ hardware encoding (`render_encoder = hardware`, Media Foundation H.264) are
 settings, off by default. A render that fails on either starts again on the CPU.
 On an Iris Xe laptop, copying each decoded 8K picture back to memory made the
 whole Reolink render 19% slower and the Dahua render several times slower than
-eight-thread CPU decoding. The Media Foundation encoder at 8 Mbit/s scored 2.7 dB
+eight-thread CPU decoding. The Media Foundation encoder at 8 Mbit/s scored 1.2 dB
 lower luma PSNR than libx264 against the same pictures and cannot use B-frames.
 Revisit both on a machine where decoding, not warping, limits the render.
 

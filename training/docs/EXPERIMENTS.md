@@ -40,10 +40,11 @@ round trip itself: converting a source frame to RGB and back with the same
 library shifts luma by -1.1 levels in mid-tones and -3.7 in highlights and scores
 33.8 dB against the original, so the plane path is the one closer to the source.
 Stitch correction on planes matched the RGB result within 3 levels in unit tests
-(the excerpt's viewport does not reach the seam). At 8 Mbit/s with libx264 the
-branch's output scored 32.6 dB and main's 32.7 against the lossless RGB render.
-The Media Foundation encoder (High profile, quality setting 100, NV12 input)
-scored 31.4 at the same bitrate.
+(the excerpt's viewport does not reach the seam). At 8 Mbit/s with libx264, each
+output against its own lossless render: branch 32.6 dB, main 32.7. The Media
+Foundation encoder (High profile, quality setting 100, NV12 input) scored 31.4
+at the same bitrate. A vertical old/new comparison video showed the same framing
+and detail.
 
 **Decision.** Plane warp and the pipeline are the default; hardware decode and
 encode stay optional and off (DECISIONS 2026-12-17).
