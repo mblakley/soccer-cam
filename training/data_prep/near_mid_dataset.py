@@ -300,11 +300,17 @@ def shift_stability(
 
 
 def box_size(
-    human_d: float | None, measured_d: float | None, expected_d: float
+    human_d: float | None,
+    measured_d: float | None,
+    expected_d: float,
+    image_d: float | None = None,
 ) -> tuple[float, str]:
-    """``(box side, size source)``: a size a person drew, else a measured one, else expected."""
+    """``(box side, size source)``: a size a person drew, else one measured on the decoded frame
+    (``image``), else EXP-HYB-07's measure on B's tile (``measured``), else the router's expected
+    diameter."""
     for d, source in (
         (human_d, "human"),
+        (image_d, "image"),
         (measured_d, "measured"),
         (expected_d, "expected"),
     ):
@@ -644,6 +650,22 @@ def hard_spots(cands, kept, ball_xy, polygon, people, geometry) -> list[dict]:
     return out
 
 
+# B runs refused as machine-label sources, with the evidence (kept in the manifest's notes).
+EXCLUDED_MACHINE_RUNS = {
+    "nyrush20250517": (
+        "flash__2025.05.17_vs_NY_Rush_away production run (homegrown-service d0939f12): suspected "
+        "frame-axis offset between this run's frames and game.json's global frames. On the "
+        "2026-12-17 build, 13 of its 64 machine boxes had no ball blob at the labelled point and "
+        "the rest measured a median 0.53x the expected size; the contact sheet shows the ball "
+        "beside the box. Other uses of this run's frame axis should be checked."
+    ),
+    "rnyfc20241004": (
+        "flash__2024.10.04_vs_RNYFC_MLS_Next_away production run: its in-band selected balls on "
+        "the 2026-12-17 build were held in hands (out of play)."
+    ),
+}
+
+
 def machine_runs(good: np.ndarray, min_run: int = MACHINE_MIN_RUN) -> np.ndarray:
     """True where ``good`` is part of a run of at least ``min_run`` consecutive samples."""
     out = np.zeros(len(good), dtype=bool)
@@ -797,6 +819,10 @@ def machine_run(run_dir: Path, pin) -> tuple[str, int, list, dict, dict]:
     half run (``produced_on.json``, frames counted from the half's ``grid.g_offset``).
 
     Returns ``(game id, frame offset, active ranges, run facts, detections)``."""
+    if run_dir.name in EXCLUDED_MACHINE_RUNS:
+        raise ValueError(
+            f"B run {run_dir} is excluded: {EXCLUDED_MACHINE_RUNS[run_dir.name]}"
+        )
     det_path = run_dir / "detections.json"
     poly_path = run_dir / "field_polygon.json"
     poly_sha = None
@@ -1325,6 +1351,13 @@ def build(args) -> None:
             for src in b["source"].split("+"):
                 by_source[src] += 1
     sheet = contact_sheet(rows, out, out / "machine_contact_sheet.png")
+    image_sheet = contact_sheet(
+        rows,
+        out,
+        out / "image_sized_contact_sheet.png",
+        keep=lambda b: b["size_source"] == "image",
+    )
+    size_sources = Counter(b["size_source"] for r in rows for b in r["boxes"])
     log(f"contact sheet: {sheet} machine boxes in {out / 'machine_contact_sheet.png'}")
     dataset = {"schema": SCHEMA, "rows": rows}
     (out / "dataset.json").write_text(json.dumps(dataset, indent=1, allow_nan=False))
@@ -1355,6 +1388,7 @@ def build(args) -> None:
             "spacing_frames": MACHINE_SPACING_FRAMES,
             "per_game": machine_stats,
             "contact_sheet": {"file": "machine_contact_sheet.png", "boxes": sheet},
+            "excluded_runs": EXCLUDED_MACHINE_RUNS,
         },
         "rules": {
             "threshold_px": THRESHOLD_PX,
@@ -1415,6 +1449,11 @@ def build(args) -> None:
             },
             "per_camera": {k: dict(v) for k, v in per_camera.items()},
             "hard_negatives_by_category": dict(hard_counts),
+            "boxes_by_size_source": dict(size_sources),
+            "image_sized_contact_sheet": {
+                "file": "image_sized_contact_sheet.png",
+                "boxes": image_sheet,
+            },
             "b_tile_frames": dict(tile_counts),
             "dropped_before_selection": dict(dropped),
             "skipped_positions": dict(skip),
@@ -1438,12 +1477,29 @@ def build(args) -> None:
     log(f"manifest sha256 {sha256_file(out / 'manifest.json')}")
 
 
-def box_weight(b: "Ball") -> float:
-    """Training weight of one box: ``AMBIGUOUS_WEIGHT`` where EXP-HYB-07 could not measure the
-    ball because it merged with something or its size estimates spread; 1 otherwise."""
+def box_weight(b: "Ball", image_measure: dict | None = None) -> float:
+    """Training weight of one box: ``AMBIGUOUS_WEIGHT`` where the ball could not be measured
+    because it merged with something or its size estimates spread (on the decoded frame, or in
+    EXP-HYB-07 on B's tile when the frame gave no measure); 1 otherwise."""
+    if image_measure is not None and image_measure.get("d") is not None:
+        return 1.0
+    if image_measure is not None and image_measure.get("reason") in AMBIGUOUS_MEASURE:
+        return AMBIGUOUS_WEIGHT
     if b.measured_d is None and b.measure_reason in AMBIGUOUS_MEASURE:
         return AMBIGUOUS_WEIGHT
     return 1.0
+
+
+def measure_on_frame(image: np.ndarray, x: float, y: float, expected_d: float) -> dict:
+    """EXP-HYB-07's ball measure (``training.cli.ball_box_measure.measure_ball``) about ``(x, y)``
+    on the decoded native frame, with the router's expected diameter as its prior size."""
+    from training.cli.ball_box_measure import measure_ball  # noqa: PLC0415
+
+    r = 80
+    h, w = image.shape[:2]
+    x0, y0 = max(0, int(round(x)) - r), max(0, int(round(y)) - r)
+    win = image[y0 : min(h, int(round(y)) + r + 1), x0 : min(w, int(round(x)) + r + 1)]
+    return measure_ball(win, x - x0, y - y0, BOX_FACTOR * expected_d)
 
 
 def is_machine(source: str) -> bool:
@@ -1452,10 +1508,12 @@ def is_machine(source: str) -> bool:
 
 
 def contact_sheet(
-    rows, root: Path, dest: Path, n: int = 50, seed: int = 0, half: int = 48
+    rows, root: Path, dest: Path, n: int = 50, seed: int = 0, half: int = 48, keep=None
 ) -> int:
-    """A grid of ``n`` random machine-label boxes (native crops, ``2 * half`` px, box drawn)."""
-    picks = [(r, b) for r in rows for b in r["boxes"] if is_machine(b["source"])]
+    """A grid of ``n`` random boxes that ``keep`` accepts (default: machine labels), from the
+    native crops, ``2 * half`` px each, box drawn."""
+    keep = keep or (lambda b: is_machine(b["source"]))
+    picks = [(r, b) for r in rows for b in r["boxes"] if keep(b)]
     if not picks:
         return 0
     rng = np.random.default_rng(seed)
@@ -1546,8 +1604,11 @@ def cut(
                     )
                     return None
             tile = b.register["tile"]
-        side, size_source = box_size(b.human_d, b.measured_d, expected[id(b)])
-        weight = box_weight(b)
+        im = measure_on_frame(image, b.x, b.y, expected[id(b)])
+        side, size_source = box_size(
+            b.human_d, b.measured_d, expected[id(b)], im.get("d")
+        )
+        weight = box_weight(b, im)
         boxes.append(
             {
                 "x": round(b.x, 2),
@@ -1555,6 +1616,7 @@ def cut(
                 "side": round(side, 2),
                 "expected_d": round(expected[id(b)], 2),
                 "size_source": size_source,
+                "image_measure": im,
                 "weight": weight,
                 "source": b.source,
                 "detail": b.detail,

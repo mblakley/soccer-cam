@@ -241,6 +241,8 @@ def test_box_size_and_weight():
     assert nm.box_size(None, None, 14.0) == (pytest.approx(16.8), "expected")
     assert nm.box_size(None, 20.0, 14.0) == (pytest.approx(24.0), "measured")
     assert nm.box_size(18.0, 20.0, 14.0) == (pytest.approx(21.6), "human")
+    assert nm.box_size(None, 20.0, 14.0, 25.0) == (pytest.approx(30.0), "image")
+    assert nm.box_size(18.0, 20.0, 14.0, 25.0) == (pytest.approx(21.6), "human")
     ambiguous = nm.Ball("g", 1, 0.0, 0.0, "b_tile", "", measure_reason="touches_window")
     clear = nm.Ball("g", 1, 0.0, 0.0, "b_tile", "", measured_d=14.0)
     assert nm.box_weight(ambiguous) == nm.AMBIGUOUS_WEIGHT
@@ -294,3 +296,23 @@ def test_hard_spots_are_categorised_and_keep_away_from_the_ball():
         (7000.0, "off field"),
         (4400.0, "on field other"),
     }
+
+
+def test_frame_measure_sizes_a_drawn_ball():
+    image = np.full((400, 600, 3), (40, 120, 40), np.uint8)
+    cv2.circle(image, (300, 200), 12, (235, 235, 235), -1)
+    m = nm.measure_on_frame(image, 300.0, 200.0, 13.0)
+    assert m["d"] == pytest.approx(25.0, abs=2.5)
+    ball = nm.Ball("g", 1, 300.0, 200.0, "machine_b", "")
+    assert nm.box_weight(ball, m) == 1.0
+    assert (
+        nm.box_weight(ball, {"d": None, "reason": "touches_window"})
+        == nm.AMBIGUOUS_WEIGHT
+    )
+
+
+def test_excluded_runs_are_refused(tmp_path):
+    run = tmp_path / "nyrush20250517"
+    run.mkdir()
+    with pytest.raises(ValueError, match="excluded"):
+        nm.machine_run(run, lambda name, path: path)
