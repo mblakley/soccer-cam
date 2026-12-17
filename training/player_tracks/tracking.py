@@ -184,22 +184,26 @@ def join_pieces(pieces, cfg):
     """Join pieces end to start, easiest first, refusing close calls."""
     pieces = sorted(pieces, key=lambda p: p.times[0])
     joins = []
+    n = len(pieces)
+    alive = np.ones(n, dtype=bool)
+    cost = np.array(
+        [
+            [BLOCKED if i == j else join_cost(a, b, cfg) for j, b in enumerate(pieces)]
+            for i, a in enumerate(pieces)
+        ]
+    ).reshape(n, n)
     for limit in (0.5, 0.8, 1.1, 1.4):
         while True:
-            n = len(pieces)
-            cost = np.full((n, n), BLOCKED)
-            for i in range(n):
-                for j in range(n):
-                    if i != j:
-                        cost[i, j] = join_cost(pieces[i], pieces[j], cfg)
             best = None
             for i, j in zip(*np.nonzero(cost < limit), strict=True):
-                rivals = np.concatenate(
-                    (np.delete(cost[i], j), np.delete(cost[:, j], i))
-                )
-                margin = rivals.min(initial=BLOCKED) - cost[i, j]
-                if margin >= cfg.join_margin and (best is None or cost[i, j] < best[0]):
-                    best = (float(cost[i, j]), i, j)
+                value = cost[i, j]
+                cost[i, j] = BLOCKED
+                rival = min(cost[i].min(), cost[:, j].min())
+                cost[i, j] = value
+                if rival - value >= cfg.join_margin and (
+                    best is None or value < best[0]
+                ):
+                    best = (float(value), int(i), int(j))
             if best is None:
                 break
             value, i, j = best
@@ -213,8 +217,14 @@ def join_pieces(pieces, cfg):
             )
             for name in ("frames", "times", "boxes", "teams", "inside"):
                 getattr(a, name).extend(getattr(b, name))
-            pieces.pop(j)
-    return pieces, joins
+            alive[j] = False
+            cost[j, :] = cost[:, j] = BLOCKED
+            # Only the joined piece changed, so only its row and column do.
+            for k in np.flatnonzero(alive):
+                if k != i:
+                    cost[i, k] = join_cost(a, pieces[k], cfg)
+                    cost[k, i] = join_cost(pieces[k], a, cfg)
+    return [p for p, keep in zip(pieces, alive, strict=True) if keep], joins
 
 
 def players_only(pieces, cfg):
