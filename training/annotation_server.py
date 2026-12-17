@@ -1992,14 +1992,13 @@ def _v4_store_by_game(game_id: str) -> Path | None:
 # ------------------------------------------------------------------
 # Player labelling: score player tracks and ball involvement against a person
 # ------------------------------------------------------------------
+# Sets live on the SSD (G:) because every answer loads fresh images.
 # Sets are built by ``python -m training.player_tracks.label_set``: manifest.json
 # + images/ + labels.json, one row per item. Two kinds of item: "pair" (are A
 # and B the same player?) and "ball" (who has the ball?). Answers are tied to
 # detection boxes, so every later tracking run is scored on the same answers.
 
-PLAYER_LABEL_DIR = Path(
-    os.environ.get("PLAYER_LABEL_DIR", "D:/training_data/player_label")
-)
+PLAYER_LABEL_DIR = Path(os.environ.get("PLAYER_LABEL_DIR", "G:/player_label"))
 PAIR_ANSWERS = {"same", "different", "unsure"}
 BALL_ANSWERS = {"player", "loose", "cant_see", "out_of_play"}
 
