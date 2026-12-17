@@ -445,16 +445,29 @@ def label_file_balls(
 
 
 def round5_register(row: dict) -> dict | None:
-    """The B tile round 3/4 registered a row against, to check it again on the decoded frame."""
+    """The B tile round 3/4 registered a row against, to check it again on the decoded frame.
+
+    Round 3 registered some rows against the tile of the next frame (a static scene matches across
+    one frame); those are checked the same way, against the row's own frame."""
     reg = row.get("registration")
     if not reg or not reg.get("reference"):
         return None
-    game, frame, tx, ty = tile_origin(reg["reference"])
-    if game != row["game"] or frame != int(row["frame"]) or int(reg["frame"]) != frame:
+    game, tile_frame, tx, ty = tile_origin(reg["reference"])
+    frame = int(row["frame"])
+    if (
+        game != row["game"]
+        or tile_frame != int(reg["frame"])
+        or abs(tile_frame - frame) > 1
+    ):
         raise ValueError(
             f"round-5 row and its registration tile disagree: {row['game']} {row['frame']}"
         )
-    return {"frame": frame, "tile": reg["reference"], "origin": (tx, ty)}
+    return {
+        "frame": frame,
+        "tile": reg["reference"],
+        "origin": (tx, ty),
+        "tile_frame": tile_frame,
+    }
 
 
 def round5_balls(

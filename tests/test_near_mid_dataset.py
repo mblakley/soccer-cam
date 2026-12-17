@@ -360,11 +360,12 @@ def test_round5_rows_carry_their_registration_tile():
         "frame": 15935,
         "tile": row["registration"]["reference"],
         "origin": (3925, 136),
+        "tile_frame": 15935,
     }
     assert nm.round5_register({"game": "g", "frame": 1}) is None
-    bad = {**row, "frame": 15936}
+    assert nm.round5_register({**row, "frame": 15934})["frame"] == 15934
     with pytest.raises(ValueError):
-        nm.round5_register(bad)
+        nm.round5_register({**row, "frame": 15937})
 
 
 def test_production_runs_are_refused(tmp_path):
