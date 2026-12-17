@@ -173,14 +173,21 @@ def pair_frames(a, b, stride, fps):
     return shown
 
 
-def add_motion(args):
+def write_manifest(out, manifest):
+    temp = out / "manifest.json.tmp"
+    temp.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    temp.replace(out / "manifest.json")
+
+
+def add_motion(args, manifest=None):
     """Add an animated GIF to every question of an existing set, keeping its ids
     and answers: pairs play A to its end, the gap, then B; ball questions play a
     second either side with the ball ringed throughout."""
     from training.data_prep.segment_decode import iter_frames_from_clip
 
     out = args.output
-    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    if manifest is None:
+        manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
     cfg = settings_from(args.set)
     samples, header, _ = load_samples(
         args.crops, args.fps, args.numbers, args.dark_hues
@@ -307,6 +314,35 @@ def add_motion(args):
             if f is not None:
                 need.setdefault(f, set()).add(name)
     shots = {}  # (item id, frame) -> JPEG bytes of the drawn window
+    by_id = {item["id"]: item for item in manifest["items"]}
+    # Questions go live one at a time: each GIF is saved, and the manifest
+    # rewritten, as soon as the decode has passed the question's last frame.
+    pending = sorted(
+        plans,
+        key=lambda n: max((f for f, _ in plans[n][1] if f is not None), default=0),
+    )
+
+    def finish(name):
+        item = by_id[name]
+        win, steps = plans[name]
+        frames, last = [], None
+        for f, _ in steps:
+            if f is None:  # a long gap, shortened: hold a dark frame with the time
+                view = np.zeros(
+                    (round(win[3] * MOTION_WIDTH / win[2]), MOTION_WIDTH, 3), np.uint8
+                )
+                caption(view, f"... {item['gap_s']:+.1f} s between A and B ...")
+                frames += [cv2.imencode(".jpg", view)[1].tobytes()] * 5
+                continue
+            last = shots.get((name, f), last)
+            if last is not None:
+                frames.append(last)
+        gif = f"{name}-motion.gif"
+        save_gif(out / "images" / gif, frames, round(1000 * stride / args.fps))
+        item["motion"] = gif
+        ready = [i for i in manifest["items"] if "motion" in i or i["id"] not in plans]
+        write_manifest(out, {**manifest, "items": ready})
+
     decode = {g - args.offset: g for g in sorted(need)}
     for g, image in iter_frames_from_clip(args.clip, decode, args.rotation):
         for name in need.get(g, ()):
@@ -325,28 +361,11 @@ def add_motion(args):
                     shots[name, g] = cv2.imencode(
                         ".jpg", view, [cv2.IMWRITE_JPEG_QUALITY, 85]
                     )[1].tobytes()
-    for item in manifest["items"]:
-        if item["id"] not in plans:
-            continue
-        win, steps = plans[item["id"]]
-        frames, last = [], None
-        for f, _ in steps:
-            if f is None:  # a long gap, shortened: hold a dark frame with the time
-                view = np.zeros(
-                    (round(win[3] * MOTION_WIDTH / win[2]), MOTION_WIDTH, 3), np.uint8
-                )
-                caption(view, f"... {item['gap_s']:+.1f} s between A and B ...")
-                frames += [cv2.imencode(".jpg", view)[1].tobytes()] * 5
-                continue
-            last = shots.get((item["id"], f), last)
-            if last is not None:
-                frames.append(last)
-        name = f"{item['id']}-motion.gif"
-        save_gif(out / "images" / name, frames, round(1000 * stride / args.fps))
-        item["motion"] = name
-    temp = out / "manifest.json.tmp"
-    temp.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
-    temp.replace(out / "manifest.json")
+        while pending and all(f is None or f <= g for f, _ in plans[pending[0]][1]):
+            finish(pending.pop(0))
+    while pending:  # frames past the end of the clip
+        finish(pending.pop(0))
+    write_manifest(out, manifest)
     sizes = [
         (out / "images" / i["motion"]).stat().st_size
         for i in manifest["items"]
@@ -653,11 +672,10 @@ def main():
     }
     if old:
         manifest = {**old, "end": header["end"], "items": old["items"] + items}
-    temp = out / "manifest.json.tmp"
-    temp.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
-    temp.replace(out / "manifest.json")
     if args.motion:
-        add_motion(args)
+        add_motion(args, manifest)
+    else:
+        write_manifest(out, manifest)
     print(
         json.dumps(
             {
