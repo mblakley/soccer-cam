@@ -707,9 +707,123 @@ def hard_spots(cands, kept, ball_xy, polygon, people, geometry) -> list[dict]:
                 "score": round(score, 3),
                 "expected_d": round(d, 2),
                 "category": cat,
+                "source": "b",
             }
         )
     return out
+
+
+# Hard negatives from the product's Near detector on half runs that carry its rows (``near_frames``)
+# and person boxes (``people``): its responses away from every known ball.
+NEAR_HARD_MIN_SCORE = 0.3
+NEAR_HARD_AWAY_PX = 60.0
+NEAR_HARD_NEIGHBOUR_SAMPLES = 2  # known balls and the tracked ball at +-2 samples count
+NEAR_HARD_STATIC_MIN_S = 30.0  # fixed_response_rows: the same place for 30 s or more
+NEAR_HARD_PERSON_SHARE = 1 / 3  # top third of a person box: a head or a player
+NEAR_HARD_CAP_PER_GAME_GROUP = 25  # frames per game and group, spread over the game
+NEAR_HARD_ORIGIN = "production Near response away from every known ball"
+NEAR_HARD_GROUPS = ("static spot", "head or player", "below field", "other")
+
+
+def near_hard_negatives(
+    detections: dict, polygon, geometry, active, known: dict, track: dict
+) -> tuple[dict[int, list[dict]], dict]:
+    """The product's Near responses on a half run that are not the ball, by frame.
+
+    Kept where all hold: score >= ``NEAR_HARD_MIN_SCORE``; inside the active halves; the frame has
+    a tracked ball (it becomes an ignore region, so the real ball is never taught as background);
+    more than ``NEAR_HARD_AWAY_PX`` from every known ball (``known``: frame -> [(x, y)], human-set
+    and reviewed positions) and from the tracked ball (``track``: frame -> (x, y)) on the samples
+    within ``NEAR_HARD_NEIGHBOUR_SAMPLES``. Groups, first that applies: ``static spot`` (a fixed
+    response for ``NEAR_HARD_STATIC_MIN_S`` or more, ``fixed_response_rows``), ``head or player``
+    (top third of a person box), ``below field`` (outside the polygon), ``other``. At most
+    ``NEAR_HARD_CAP_PER_GAME_GROUP`` frames per group, spread evenly over the run."""
+    from video_grouper.inference.fixed_responses import (  # noqa: PLC0415
+        fixed_response_rows,
+    )
+
+    near = detections["near_frames"]
+    people = detections["people"]
+    keys = sorted(int(k) for k in near)
+    if set(keys) != {int(k) for k in people}:
+        raise ValueError("Near rows and person boxes cover different samples")
+    fps = float(detections["fps"])
+    h = int(detections["src_h"])
+    rows = [np.asarray(near[str(k)], dtype=float).reshape(-1, 3) for k in keys]
+    static = fixed_response_rows(
+        np.array(keys, dtype=float) / fps, rows, h, min_run_s=NEAR_HARD_STATIC_MIN_S
+    )
+    poly = np.asarray(polygon, dtype=np.float32).reshape(-1, 1, 2)
+    counts = Counter()
+    by_group = defaultdict(list)
+    for i, f in enumerate(keys):
+        lo_k = keys[max(0, i - NEAR_HARD_NEIGHBOUR_SAMPLES)]
+        hi_k = keys[min(len(keys) - 1, i + NEAR_HARD_NEIGHBOUR_SAMPLES)]
+        near_known = [p for g in range(lo_k, hi_k + 1) for p in known.get(g, [])]
+        near_known += [
+            track[k]
+            for k in keys[
+                max(0, i - NEAR_HARD_NEIGHBOUR_SAMPLES) : i
+                + NEAR_HARD_NEIGHBOUR_SAMPLES
+                + 1
+            ]
+            if k in track
+        ]
+        in_play = not active or any(lo <= f <= hi for lo, hi in active)
+        for j, (x, y, score) in enumerate(rows[i]):
+            if score < NEAR_HARD_MIN_SCORE:
+                continue
+            counts["responses >= min score"] += 1
+            if not in_play:
+                counts["left out: outside active play"] += 1
+                continue
+            if f not in track:
+                counts["left out: no tracked ball on the frame"] += 1
+                continue
+            if any(
+                math.hypot(x - px, y - py) <= NEAR_HARD_AWAY_PX for px, py in near_known
+            ):
+                counts["left out: within reach of a known or tracked ball"] += 1
+                continue
+            d = float(geometry.expected_ball_diameter_px(np.array([[x, y]]))[0])
+            if static[i][j]:
+                group = "static spot"
+            elif any(
+                b[0] <= x <= b[2]
+                and b[1] <= y <= b[1] + NEAR_HARD_PERSON_SHARE * (b[3] - b[1])
+                for b in people[str(f)]
+            ):
+                group = "head or player"
+            elif cv2.pointPolygonTest(poly, (float(x), float(y)), False) < 0:
+                group = "below field"
+            else:
+                group = "other"
+            counts[f"candidate: {group}"] += 1
+            by_group[group].append(
+                {
+                    "frame": f,
+                    "x": round(float(x), 2),
+                    "y": round(float(y), 2),
+                    "score": round(float(score), 3),
+                    "expected_d": round(d, 2) if math.isfinite(d) else None,
+                    "category": group,
+                    "source": "near",
+                }
+            )
+    out: dict[int, list[dict]] = defaultdict(list)
+    for group in NEAR_HARD_GROUPS:
+        items = by_group.get(group, [])
+        frames = sorted({h_["frame"] for h_ in items})
+        if len(frames) > NEAR_HARD_CAP_PER_GAME_GROUP:
+            idx = np.linspace(0, len(frames) - 1, NEAR_HARD_CAP_PER_GAME_GROUP)
+            frames = sorted({frames[int(round(v))] for v in idx})
+        chosen = set(frames)
+        for h_ in items:
+            if h_["frame"] in chosen:
+                out[h_["frame"]].append(h_)
+                counts[f"kept: {group}"] += 1
+        counts[f"frames kept: {group}"] = len(chosen)
+    return dict(out), dict(counts)
 
 
 # B runs refused as machine-label sources, with the evidence (kept in the manifest's notes).
@@ -763,12 +877,14 @@ def spaced(frames: list[int], spacing: int, cap: int) -> list[int]:
 
 def machine_balls(
     game: str, detections: dict, polygon, geometry, active, threshold: float
-) -> tuple[list[Ball], dict, dict]:
+) -> tuple[list[Ball], dict, dict, dict]:
     """Labels from detector B on a production run, kept only where all hold (human labels are
     exempt): B score >= ``MACHINE_MIN_SCORE``; inside the field polygon; expected diameter >=
     ``threshold``; the tracker's selected ball, linked to the previous one under its speed rules,
     in a run of at least ``MACHINE_MIN_RUN`` consecutive samples; not a fixed response; inside the
-    active halves. At most ``MACHINE_CAP_PER_GAME`` frames, ``MACHINE_SPACING_FRAMES`` apart."""
+    active halves. At most ``MACHINE_CAP_PER_GAME`` frames, ``MACHINE_SPACING_FRAMES`` apart.
+
+    Also returns the tracked ball on every sample that has one (``{frame: (x, y)}``)."""
     from video_grouper.inference.experiment_framer import (  # noqa: PLC0415
         remove_fixed,
         track_ball,
@@ -878,7 +994,8 @@ def machine_balls(
         "after_spacing": after_spacing,
         "kept_after_cap": len(balls),
     }
-    return balls, stats, hard
+    track = {keys[k]: (float(sel[k, 0]), float(sel[k, 1])) for k in np.flatnonzero(has)}
+    return balls, stats, hard, track
 
 
 def machine_run(run_dir: Path, pin) -> tuple[str, int, list, dict, dict]:
@@ -1052,6 +1169,12 @@ def build(args) -> None:
 
     machine, machine_stats = [], {}
     hard_by_frame: dict[tuple[str, int], list[dict]] = {}
+    # Human-set and reviewed positions, for keeping Near hard negatives away from known balls.
+    known: dict[str, dict[int, list]] = defaultdict(lambda: defaultdict(list))
+    for b in human + r5 + tiles:
+        known[b.game][b.frame].append((b.x, b.y))
+    near_hard: dict[tuple[str, int], list[dict]] = {}
+    near_track: dict[tuple[str, int], tuple[float, float]] = {}
     for run_dir in args.machine_run or []:
         run_dir = Path(run_dir)
         gid, offset, active, run, det = machine_run(run_dir, pin)
@@ -1067,6 +1190,10 @@ def build(args) -> None:
         total = sum(int(sg["frames"]) for sg in meta[gid]["meta"]["segments"])
         if offset + int(det["n_frames"]) > total:
             raise ValueError(f"B run {run_dir}: runs past the game's {total} frames")
+        if offset and ("near_frames" in det or "people" in det):
+            raise ValueError(
+                f"B run {run_dir}: evidence rows on a run with a frame offset"
+            )
         if offset:
             det = {
                 **det,
@@ -1076,7 +1203,7 @@ def build(args) -> None:
             meta[gid]["meta"]["segments"], meta[gid]["meta"].get("game_state")
         )
         geometry = game_geometry(meta[gid]["polygon"], meta[gid]["size"])
-        bs, stats, hard = machine_balls(
+        bs, stats, hard, track = machine_balls(
             gid,
             det,
             meta[gid]["polygon"],
@@ -1084,6 +1211,18 @@ def build(args) -> None:
             game_active or active,
             THRESHOLD_PX,
         )
+        if "near_frames" in det:
+            nh, stats["near_hard_negatives"] = near_hard_negatives(
+                det,
+                meta[gid]["polygon"],
+                geometry,
+                game_active or active,
+                known[gid],
+                track,
+            )
+            for f, spots in nh.items():
+                near_hard[(gid, f)] = spots
+                near_track[(gid, f)] = track[f]
         stats.update(
             run=str(run_dir),
             model=run["model"],
@@ -1225,6 +1364,30 @@ def build(args) -> None:
                 negatives[(gid, f)] = (
                     f"trusted label row, no ball at {THRESHOLD_PX:g} px or more"
                 )
+    # Near hard negatives: on a positive frame they join its row; any other frame becomes (or stays)
+    # a negative, with the tracked ball as an ignore region.
+    near_plan = Counter()
+    track_ignore: dict[tuple[str, int], list[dict]] = {}
+    for key, spots in sorted(near_hard.items()):
+        gid = key[0]
+        if gid not in canvas:
+            near_plan["left out: game has no band"] += len(spots)
+            continue
+        hard_by_frame[key] = hard_by_frame.get(key, []) + spots
+        if key in positives:
+            near_plan["frames: positive frame"] += 1
+            continue
+        if key not in negatives:
+            negatives[key] = NEAR_HARD_ORIGIN
+            near_plan["frames: new negative frame"] += 1
+        else:
+            near_plan["frames: already a negative frame"] += 1
+        tx, ty = near_track[key]
+        tb = Ball(gid, key[1], tx, ty, "b_track", "the tracked ball (detector B)")
+        d = float(geo[gid].expected_ball_diameter_px(np.array([[tx, ty]]))[0])
+        track_ignore[key] = [ignore_region(tb, d)]
+    if near_hard:
+        log(f"Near hard negatives planned: {dict(near_plan)}")
     assert_no_held_out(g for g, _ in list(positives) + list(negatives))
     log(
         f"planned {len(positives)} positive and {len(negatives)} negative frames; skipped {dict(skip)}"
@@ -1372,6 +1535,7 @@ def build(args) -> None:
                                 m["rotation"],
                                 hard_by_frame.get((gid, pf), []),
                                 targets,
+                                track_ignore.get((gid, pf), []),
                             )
                         )
                 for pf, img in sorted(held_frames.items()):
@@ -1392,6 +1556,7 @@ def build(args) -> None:
                             m["rotation"],
                             hard_by_frame.get((gid, pf), []),
                             targets,
+                            track_ignore.get((gid, pf), []),
                         )
                     )
                 missing = set(here) - seen
@@ -1419,8 +1584,9 @@ def build(args) -> None:
         per_game[r["game"]][r["kind"] + "_frames"] += 1
         per_camera[cam][r["kind"] + "_frames"] += 1
         for h in r.get("hard_negatives", []):
-            hard_counts[h["category"]] += 1
-            per_game[r["game"]][f"hard negative: {h['category']}"] += 1
+            src = {"near": "Near", "b": "B"}[h["source"]]
+            hard_counts[f"{src}: {h['category']}"] += 1
+            per_game[r["game"]][f"hard negative ({src}): {h['category']}"] += 1
         for b in r["boxes"]:
             lo_, hi_ = next(x for x in bins if x[0] <= b["expected_d"] < x[1])
             origin = "machine" if is_machine(b["source"]) else "human or reviewed"
@@ -1430,6 +1596,18 @@ def build(args) -> None:
             for src in b["source"].split("+"):
                 by_source[src] += 1
     sheet = contact_sheet(rows, out, out / "machine_contact_sheet.png")
+    near_sheet = contact_sheet(
+        rows,
+        out,
+        out / "near_hard_negative_contact_sheet.png",
+        n=40,
+        field="hard_negatives",
+        keep=lambda h: h.get("source") == "near",
+    )
+    log(
+        f"contact sheet: {near_sheet} Near hard negatives in "
+        f"{out / 'near_hard_negative_contact_sheet.png'}"
+    )
     image_sheet = contact_sheet(
         rows,
         out,
@@ -1484,6 +1662,28 @@ def build(args) -> None:
             "per_game": machine_stats,
             "contact_sheet": {"file": "machine_contact_sheet.png", "boxes": sheet},
             "excluded_runs": EXCLUDED_MACHINE_RUNS,
+        },
+        "near_hard_negatives": {
+            "source": "the product's Near detector and person detector on B half runs "
+            "(near_frames, people), game.json's frame axis",
+            "min_score": NEAR_HARD_MIN_SCORE,
+            "away_px": NEAR_HARD_AWAY_PX,
+            "away_from": "human-set and reviewed balls, and the tracked ball, within "
+            f"+-{NEAR_HARD_NEIGHBOUR_SAMPLES} samples",
+            "needs_tracked_ball": "yes; it is an ignore region on the frame",
+            "groups": {
+                "static spot": "fixed_response_rows with min_run_s "
+                f"{NEAR_HARD_STATIC_MIN_S:g}",
+                "head or player": "top third of a person box",
+                "below field": "outside the field polygon",
+                "other": "none of the above",
+            },
+            "cap_frames_per_game_group": NEAR_HARD_CAP_PER_GAME_GROUP,
+            "plan": dict(near_plan),
+            "contact_sheet": {
+                "file": "near_hard_negative_contact_sheet.png",
+                "points": near_sheet,
+            },
         },
         "rules": {
             "threshold_px": THRESHOLD_PX,
@@ -1627,12 +1827,20 @@ def is_machine(source: str) -> bool:
 
 
 def contact_sheet(
-    rows, root: Path, dest: Path, n: int = 50, seed: int = 0, half: int = 48, keep=None
+    rows,
+    root: Path,
+    dest: Path,
+    n: int = 50,
+    seed: int = 0,
+    half: int = 48,
+    keep=None,
+    field: str = "boxes",
 ) -> int:
-    """A grid of ``n`` random boxes that ``keep`` accepts (default: machine labels), from the
-    native crops, ``2 * half`` px each, box drawn."""
+    """A grid of ``n`` random items of each row's ``field`` that ``keep`` accepts (default: machine
+    label boxes), from the native crops, ``2 * half`` px each, box drawn. A hard negative has no
+    side: its expected ball box is drawn and its group printed."""
     keep = keep or (lambda b: is_machine(b["source"]))
-    picks = [(r, b) for r in rows for b in r["boxes"] if keep(b)]
+    picks = [(r, b) for r in rows for b in r.get(field) or [] if keep(b)]
     if not picks:
         return 0
     rng = np.random.default_rng(seed)
@@ -1648,7 +1856,7 @@ def contact_sheet(
             crop, half, half, half, half, cv2.BORDER_CONSTANT, value=(0, 0, 0)
         )
         tile = pad[y : y + 2 * half, x : x + 2 * half].copy()
-        s = b["side"] / 2
+        s = (b.get("side") or BOX_FACTOR * (b.get("expected_d") or 20.0)) / 2
         cv2.rectangle(
             tile,
             (int(half - s), int(half - s)),
@@ -1659,7 +1867,8 @@ def contact_sheet(
         tile = cv2.resize(tile, (4 * half, 4 * half), interpolation=cv2.INTER_NEAREST)
         cv2.putText(
             tile,
-            f"{r['game'][:22]} {r['frame']}",
+            f"{r['game'][:22]} {r['frame']}"
+            + (f" {b['category']}" if "category" in b else ""),
             (2, 12),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.35,
@@ -1693,10 +1902,13 @@ def cut(
     rotation,
     hard=(),
     targets=None,
+    extra_ignore=(),
 ):
     """Write one native crop and its row, or record why it was rejected. Balls in ``targets``
-    (ids) are boxes; every other known ball on the stored crop is an ignore region."""
-    boxes, ignore = [], []
+    (ids) are boxes; every other known ball on the stored crop is an ignore region, as is each of
+    ``extra_ignore`` (the tracked ball on a Near hard-negative frame). A frame planned only for
+    Near hard negatives is rejected when none of them is left."""
+    boxes, ignore = [], list(extra_ignore)
     for b in balls:
         if not (canvas.top - MARGIN_PX <= b.y < canvas.bottom + MARGIN_PX):
             continue
@@ -1706,7 +1918,7 @@ def cut(
         tile = None
         if b.register:
             peak, shift, why = registered.get(
-                id(b), (0.0, [99, 99], "tile frame not decoded")
+                id(b), (0.0, [99, 99], "no registration for this ball")
             )
             ok = (
                 why is None
@@ -1721,8 +1933,12 @@ def cut(
                             "game": gid,
                             "frame": frame,
                             "reason": "registration failed",
+                            "why": why or "below the NCC or shift limit",
                             "ncc": round(peak, 3),
                             "shift": shift,
+                            "register_frame": b.register["frame"],
+                            "tile": b.register["tile"],
+                            "source": b.source,
                         }
                     )
                     return None
@@ -1746,6 +1962,30 @@ def cut(
                 "tile": tile,
             }
         )
+    kept_hard = [
+        h
+        for h in hard
+        if canvas.top <= h["y"] < canvas.bottom
+        and all(
+            math.hypot(h["x"] - b["x"], h["y"] - b["y"]) >= HARD_AWAY_PX for b in boxes
+        )
+        and not any(
+            abs(h["x"] - g["x"]) <= g["side"] / 2
+            and abs(h["y"] - g["y"]) <= g["side"] / 2
+            for g in ignore
+        )
+    ]
+    if negative_origin == NEAR_HARD_ORIGIN and not any(
+        h.get("source") == "near" for h in kept_hard
+    ):
+        rejected.append(
+            {
+                "game": gid,
+                "frame": frame,
+                "reason": "Near hard negatives all off the canvas or in an ignore region",
+            }
+        )
+        return None
     crop_top = max(0, canvas.top - MARGIN_PX)
     crop_bottom = min(canvas.source_size[1], canvas.bottom + MARGIN_PX)
     name = f"{gid}-{frame}.jpg"
@@ -1770,20 +2010,7 @@ def cut(
         "sample_weight": CAMERA_SAMPLE_WEIGHT[tuple(canvas.source_size)],
         "boxes": boxes,
         "ignore": ignore,
-        "hard_negatives": [
-            h
-            for h in hard
-            if canvas.top <= h["y"] < canvas.bottom
-            and all(
-                math.hypot(h["x"] - b["x"], h["y"] - b["y"]) >= HARD_AWAY_PX
-                for b in boxes
-            )
-            and not any(
-                abs(h["x"] - g["x"]) <= g["side"] / 2
-                and abs(h["y"] - g["y"]) <= g["side"] / 2
-                for g in ignore
-            )
-        ],
+        "hard_negatives": kept_hard,
     }
 
 

@@ -429,3 +429,85 @@ def test_ignore_region_is_the_ball_box_grown_generously():
     unknown = nm.ignore_region(nm.Ball("g", 1, 0.0, 0.0, "round5", "far"), float("nan"))
     assert unknown["expected_d"] is None
     assert unknown["ball_side"] == nm.BOX_FACTOR * nm.IGNORE_FALLBACK_D_PX
+
+
+def _near_run(n=60, stride=16):
+    """A half run with Near rows and person boxes: a static response every sample, and on sample
+    10 one response of each kind."""
+    keys = [k * stride for k in range(n)]
+    near = {str(k): [[2000.0, 1250.0, 0.6]] for k in keys}
+    people = {str(k): [] for k in keys}
+    f = keys[10]
+    near[str(f)] += [
+        [5000.0, 1200.0, 0.7],  # head or player: top third of a person box
+        [7000.0, 1700.0, 0.7],  # below field
+        [4400.0, 1250.0, 0.7],  # other
+        [3100.0, 1250.0, 0.7],  # beside a human-set ball two samples away
+        [3530.0, 1250.0, 0.7],  # beside the tracked ball on the next sample
+        [4800.0, 1250.0, 0.2],  # too weak
+    ]
+    people[str(f)] = [[4980.0, 1180.0, 5020.0, 1300.0, 0.9]]
+    near[str(keys[20])] += [[4400.0, 1250.0, 0.7]]  # no tracked ball on that frame
+    track = {k: (3700.0, 1300.0) for k in keys if k != keys[20]}
+    track[keys[11]] = (3500.0, 1250.0)
+    known = {keys[12]: [(3120.0, 1260.0)]}
+    det = {"fps": 20.0, "src_h": 2160, "near_frames": near, "people": people}
+    return det, track, known, keys
+
+
+def test_near_hard_negatives_follow_the_rule(monkeypatch):
+    geometry = nm.game_geometry(POLYGON, SIZE)
+    det, track, known, keys = _near_run()
+    monkeypatch.setattr(nm, "NEAR_HARD_CAP_PER_GAME_GROUP", 3)
+    out, counts = nm.near_hard_negatives(det, POLYGON, geometry, [], known, track)
+    f = keys[10]
+    on_f = {(h["x"], h["category"]) for h in out.get(f, [])}
+    assert {
+        (5000.0, "head or player"),
+        (7000.0, "below field"),
+        (4400.0, "other"),
+    } <= on_f
+    assert not {x for x, _ in on_f} & {3100.0, 3530.0, 4800.0}
+    assert all(h["source"] == "near" for hs in out.values() for h in hs)
+    static = sorted(
+        g for g, hs in out.items() for h in hs if h["category"] == "static spot"
+    )
+    assert len(static) == 3  # capped, spread over the run
+    assert static[0] == keys[0] and static[-1] == keys[-1]
+    assert keys[20] not in out
+    assert counts["left out: no tracked ball on the frame"] == 2
+    assert counts["left out: within reach of a known or tracked ball"] == 2
+
+
+def test_near_hard_negatives_outside_active_play_are_left_out():
+    geometry = nm.game_geometry(POLYGON, SIZE)
+    det, track, known, keys = _near_run()
+    out, counts = nm.near_hard_negatives(
+        det, POLYGON, geometry, [(keys[30], keys[-1])], known, track
+    )
+    assert min(out) >= keys[30]
+    assert counts["left out: outside active play"] > 0
+
+
+def test_near_hard_negative_frame_needs_a_point_outside_ignore_regions(tmp_path):
+    canvas = nm.BandCanvas.for_game(SIZE, POLYGON)
+    (tmp_path / "crops").mkdir()
+    image = np.zeros((SIZE[1], SIZE[0], 3), np.uint8)
+    y = (canvas.top + canvas.bottom) / 2
+    track = nm.ignore_region(nm.Ball("g", 5, 3000.0, y, "b_track", ""), 14.0)
+    inside = {"x": 3005.0, "y": y, "category": "other", "source": "near"}
+    outside = {"x": 4500.0, "y": y, "category": "other", "source": "near"}
+
+    def run(hard, frame):
+        rejected = []
+        row = nm.cut(
+            "g", frame, image, [], "negative", nm.NEAR_HARD_ORIGIN, canvas, {}, {},
+            tmp_path, print, rejected, 0, hard, set(), [track],
+        )  # fmt: skip
+        return row, rejected
+
+    row, rejected = run([inside], 5)
+    assert row is None and "ignore region" in rejected[0]["reason"]
+    row, _ = run([inside, outside], 6)
+    assert row["hard_negatives"] == [outside]
+    assert row["ignore"] == [track]
