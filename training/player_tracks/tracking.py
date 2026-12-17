@@ -61,10 +61,16 @@ class Settings:
     gallery_margin: float = 0.06  # the best player must beat the next by this much
     # Motion on the field, in metres (field size assumed 95 x 60 m, so "metres" are
     # nominal). Off by default until it wins on all three clips.
-    metres: bool = False  # predict with a field-metre motion model, not pixels
+    metres: bool = False  # frame-to-frame prediction from a field-metre motion model
+    metres_join: bool = False  # join prediction from field-metre velocity
     foot_noise: float = 0.03  # foot point noise, body heights (measured 0.02-0.025)
-    accel: float = 3.0  # random acceleration allowed, m/s^2 (one sigma)
+    accel: float = 1.5  # random acceleration, m/s^2 (one sigma; fits the innovations)
     top_speed: float = 9.0  # fastest player, m/s (99th percentile 8-10)
+    # Physics limits on top of the field motion model (needs metres / metres_join).
+    physics: bool = False
+    physics_gate: float = 40.0  # most surprising match allowed, squared noise units
+    physics_weight: float = 0.3  # cost of a match as surprising as the gate
+    top_accel: float = 6.0  # fastest change of velocity, m/s^2 (99.9th percentile 5-6)
 
 
 def weak(team):
@@ -262,6 +268,24 @@ def settle(piece, state, cov, spot, noise, top_speed):
     piece.state, piece.cov = state, cov
 
 
+def mahalanobis(state, cov, spot, noise):
+    """Squared distance of a foot spot from the predicted one, in noise units."""
+    miss = spot - state[:2]
+    return float(miss @ np.linalg.solve(cov[:2, :2] + noise, miss))
+
+
+def steadier_spot(ground, piece, box, state, cov, spot, noise, cfg):
+    """The foot spot, or the one implied by the head and the piece's usual height,
+    whichever fits the prediction better: a box cut off at the feet keeps its head."""
+    head = np.array([box[0], box[1], box[2], box[1] + piece.end_height, 1.0])
+    spots, covs = ground.measure(head, cfg.foot_noise)
+    if mahalanobis(state, cov, spots[0], covs[0]) < mahalanobis(
+        state, cov, spot, noise
+    ):
+        return spots[0], covs[0]
+    return spot, noise
+
+
 def start_state(piece, spot, noise, speed=3.0):
     piece.state = np.array([spot[0], spot[1], 0.0, 0.0])
     piece.cov = np.zeros((4, 4))
@@ -322,7 +346,7 @@ def short_tracks(samples, polygon, cfg, size=(7680, 2160)):
     ``cfg.metres`` each piece predicts where it goes from a motion model on the
     field, in metres; otherwise from its velocity in pixels.
     """
-    ground = Ground(polygon, size) if cfg.metres else None
+    ground = Ground(polygon, size) if cfg.metres or cfg.metres_join else None
     active, finished = [], []
     for frame, time, boxes, teams, colours, reads in samples:
         reads = crowded_reads(boxes, reads)
@@ -336,11 +360,14 @@ def short_tracks(samples, polygon, cfg, size=(7680, 2160)):
         free = set(keep)
         waiting = list(range(len(active)))
         offsets = {}
-        if ground is not None and active:
+        if cfg.metres and active:
             ahead = [predicted(p, time - p.times[-1], cfg.accel) for p in active]
-            spots_ahead = ground.pixels([state[:2] for state, _ in ahead])
-            for a, piece in enumerate(active):
-                offsets[a] = spots_ahead[a] - ends(piece.boxes[-1])[0]
+            # Only the motion moves the last box: its own ends stay the anchor, as
+            # with pixel velocity, so foot jitter does not shift the head end too.
+            there = ground.pixels([state[:2] for state, _ in ahead])
+            here = ground.pixels([p.state[:2] for p in active])
+            for a in range(len(active)):
+                offsets[a] = there[a] - here[a]
         # Confident boxes choose first; weak boxes can only continue a track.
         for strong in (True, False):
             group = [i for i in free if (boxes[i][4] >= cfg.strong) == strong]
@@ -362,10 +389,26 @@ def short_tracks(samples, polygon, cfg, size=(7680, 2160)):
                         continue
                     offset = offsets.get(a, piece.velocity * age)
                     miss = box_gap(last, box, offset) / height
-                    if miss <= gate:
-                        tint = colour_gap(shirt, colours[i]) or 0.0
-                        if tint <= cfg.colour_limit:
-                            cost[r, c] = miss + 0.5 * size + cfg.colour_weight * tint
+                    if miss > gate:
+                        continue
+                    tint = colour_gap(shirt, colours[i]) or 0.0
+                    if tint > cfg.colour_limit:
+                        continue
+                    surprise = 0.0
+                    if cfg.physics and cfg.metres:
+                        state, cov = ahead[a]
+                        spot, noise = steadier_spot(
+                            ground, piece, box, state, cov, spots[i], covs[i], cfg
+                        )
+                        surprise = mahalanobis(state, cov, spot, noise)
+                        if surprise > cfg.physics_gate:
+                            continue
+                    cost[r, c] = (
+                        miss
+                        + 0.5 * size
+                        + cfg.colour_weight * tint
+                        + cfg.physics_weight * surprise / cfg.physics_gate
+                    )
             rows, cols = linear_sum_assignment(cost)
             matched = set()
             for r, c in zip(rows, cols, strict=True):
@@ -373,9 +416,12 @@ def short_tracks(samples, polygon, cfg, size=(7680, 2160)):
                     continue
                 i = group[c]
                 piece = active[waiting[r]]
-                if ground is not None:
+                if cfg.metres:
                     state, cov = ahead[waiting[r]]
-                    settle(piece, state, cov, spots[i], covs[i], cfg.top_speed)
+                    spot, noise = steadier_spot(
+                        ground, piece, boxes[i], state, cov, spots[i], covs[i], cfg
+                    )
+                    settle(piece, state, cov, spot, noise, cfg.top_speed)
                 piece.add(
                     frame,
                     time,
@@ -442,6 +488,55 @@ def field_offset(piece, at_end, reach, top_speed, seconds=0.6):
     return piece.ground.pixels(target)[0] - ends(box)[0]
 
 
+def field_fit(piece, at_end, cfg, seconds=0.6):
+    """Field position at a piece end, velocity there, and the variance of that velocity
+    along each axis pair, from a straight-line fit over ``seconds``."""
+    times = np.asarray(piece.times)
+    pick = times >= times[-1] - seconds if at_end else times <= times[0] + seconds
+    spots = np.array([s for s, p in zip(piece.spots, pick, strict=True) if p])
+    edge = times[-1] if at_end else times[0]
+    box = piece.boxes[-1] if at_end else piece.boxes[0]
+    _, noise = piece.ground.measure(np.append(box[:4], 1.0), cfg.foot_noise)
+    if len(spots) < 3:  # velocity unknown: nothing to limit
+        return spots[-1 if at_end else 0], np.zeros(2), noise[0], np.eye(2) * 1e6
+    centre = times[pick].mean()
+    velocity, place = np.polyfit(times[pick] - centre, spots, 1)
+    place = place + velocity * (edge - centre)
+    speed = np.linalg.norm(velocity)
+    if speed > cfg.top_speed:
+        velocity *= cfg.top_speed / speed
+    spread = float(((times[pick] - centre) ** 2).sum())
+    return place, velocity, noise[0], noise[0] / max(spread, 1e-3)
+
+
+def beyond(excess, cov):
+    """How many noise sigmas a shortfall vector ``excess`` is, along its direction."""
+    size = np.linalg.norm(excess)
+    if size == 0:
+        return 0.0
+    way = excess / size
+    return size / np.sqrt(max(way @ cov @ way, 1e-9))
+
+
+def impossible(a, b, gap, cfg, sigmas=3.0):
+    """A join that needs a player faster than ``top_speed`` or a velocity change
+    sharper than ``top_accel`` allows, beyond the noise of the two ends."""
+    place_a, vel_a, noise_a, vnoise_a = field_fit(a, True, cfg)
+    place_b, vel_b, noise_b, vnoise_b = field_fit(b, False, cfg)
+    gap = max(gap, 0.0)
+    move = place_b - place_a
+    reach = cfg.top_speed * gap
+    far = np.linalg.norm(move)
+    if far > reach and beyond(move * (1 - reach / far), noise_a + noise_b) > sigmas:
+        return True
+    turn = vel_b - vel_a
+    allowed = cfg.top_accel * gap
+    size = np.linalg.norm(turn)
+    return size > allowed and (
+        beyond(turn * (1 - allowed / size), vnoise_a + vnoise_b) > sigmas
+    )
+
+
 def on_field(piece):
     """Whether a piece carries field spots to predict with."""
     return piece.ground is not None and all(s is not None for s in piece.spots)
@@ -481,11 +576,13 @@ def join_cost(a, b, cfg, looks=None):
     height = (a.end_height + b.start_height) / 2
     # Speed fades: a player rarely keeps one course for seconds.
     reach = 0.7 * (1 - np.exp(-gap / 0.7))
-    if cfg.metres and on_field(a) and on_field(b):
+    if cfg.metres_join and on_field(a) and on_field(b):
         ahead = field_offset(a, True, reach, cfg.top_speed)
         behind = field_offset(b, False, reach, cfg.top_speed)
     else:
         ahead, behind = end_velocity(a, True) * reach, -end_velocity(b, False) * reach
+    if cfg.physics and on_field(a) and on_field(b) and impossible(a, b, gap, cfg):
+        return BLOCKED
     forward = box_gap(a.boxes[-1], b.boxes[0], ahead) / height
     back = box_gap(b.boxes[0], a.boxes[-1], behind) / height
     miss = (forward + back) / 2

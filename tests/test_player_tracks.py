@@ -307,7 +307,7 @@ def test_unnamed_piece_goes_to_the_numbered_player_it_looks_like():
 def test_field_motion_carries_a_runner_across_a_short_gap():
     # 300 px/s is about 5 m/s; unseen for 1 s, the runner comes back 3 heights on.
     path = ("white", lambda t: None if 2 < t < 3 else (300 + 300 * t, 500, 0.9))
-    cfg = Settings(metres=True)
+    cfg = Settings(metres=True, metres_join=True)
     tracks, joins = track_clip(clip([path]), FIELD, cfg, join=False)
     assert len(tracks) == 1
     assert len(tracks[0].spots) == len(tracks[0].boxes)
@@ -360,3 +360,21 @@ def test_pipelined_tiles_find_the_same_boxes_as_tile_by_tile():
     for want, have in zip(expected, got, strict=True):
         for t in want:
             assert np.allclose(np.array(want[t]), np.array(have[t]))
+
+
+def test_physics_keeps_a_walker_and_a_runner_apart():
+    # A teammate walking right is replaced, at the same spot, by one running left.
+    def walker(t):
+        return (300 + 60 * t, 500, 0.9) if t <= 2.0 else None
+
+    def runner(t):
+        return (440 - 300 * (t - 2.1), 500, 0.9) if 2.05 < t <= 4.5 else None
+
+    paths = [("white", walker), ("white", runner)]
+    plain, _ = track_clip(
+        clip(paths, 5.0), FIELD, Settings(metres=True, metres_join=True)
+    )
+    cfg = Settings(metres=True, metres_join=True, physics=True)
+    limited, _ = track_clip(clip(paths, 5.0), FIELD, cfg)
+    assert len(plain) == 1
+    assert len(limited) == 2
