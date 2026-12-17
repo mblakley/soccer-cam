@@ -73,9 +73,38 @@ A dash marks a run scored before the 90% count existed.
 - **More cuts are not better.** Every cut is another join decision. Cutting at lower overlap
   produced wrong rejoins across the navy 15/29 crossing.
 
-**Status.** Flash meets the identity and wrong-join targets. It does not yet meet tracks per
-player (1.83 against 1.5). Spencerport is being scored next, with the same settings, before
-any more tuning on Flash.
+**Spencerport (second development clip).**
+
+- **Labels.** Two AI reviewers labelled the 108 tracks of run r14. The crops are low
+  resolution, so most labels say "unknown".
+- **Label corrections.** A consistency check found one label on two tracks at the same time,
+  1.4 to 32 body heights apart. There were 14 cases on Spencerport and 4 on Flash.
+  - Officials (up to three on Spencerport) became "official", which is scored for team only.
+  - Where two players carried the same number, both sides became "<team> unknown".
+  - This is conservative and can hide a real swap. For example, Spencerport track 7 changed
+    from white 30 to another white player.
+- **Hashes.** Spencerport labels sha256 `b483fab0f72dbd77…`, Flash labels after correction `46c873dd9325da51…`. Every correction is listed
+  inside each label file.
+
+**Scores after the label corrections.**
+
+| Run | Clip | Identity | Tracks/player | Wrong joins |
+|---|---|---|---|---|
+| r14 (no looks) | Flash | 0.849 | 1.78 | 1 |
+| r16 | Flash | 0.864 | 1.72 | 0 |
+| r14 (no looks) | Spencerport | 0.838 | 2.00 | 0 |
+| r16 | Spencerport | 0.855 | 1.93 | 1 |
+| **r18:** a same-number join beats any rival without that number | Flash | **0.864** | **1.72** | **0** |
+| r18 | Spencerport | **0.866** | **1.93** | **1** |
+
+**Where the breaks are.** Long gaps between one player's pieces are not detection misses. In
+all four gaps longer than 4 s, the player's boxes were present and tracked, inside a piece
+whose number was never read. The breaks are the joins the tracker refused across teammate
+crossings, where motion, colour and looks were too close to call.
+
+**Status (2026-12-17).** Both development clips meet the identity target (at least 0.85) and
+the wrong-join target (at most 2). Neither meets tracks per player (1.72 and 1.93 against
+1.5). The held-out clip has not been run.
 
 ---
 
