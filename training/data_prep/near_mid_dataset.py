@@ -701,6 +701,22 @@ def machine_balls(
         "fixed_rows_removed": n_fixed,
         "selected": int(has.sum()),
         "score_ok": int((has & (np.nan_to_num(sel[:, 2]) >= MACHINE_MIN_SCORE)).sum()),
+        "selected_inside_polygon": int(inside.sum()),
+        "selected_in_band": int((has & (np.nan_to_num(d) >= threshold)).sum()),
+        "selected_linked": int((has & linked).sum()),
+        "selected_in_play": int((has & in_play).sum()),
+        "in_band_and_score_ok": int(
+            (
+                has
+                & (np.nan_to_num(d) >= threshold)
+                & (np.nan_to_num(sel[:, 2]) >= MACHINE_MIN_SCORE)
+            ).sum()
+        ),
+        "selected_d_px_p50_p90_p99": [
+            round(float(v), 2) for v in np.percentile(d[has], [50, 90, 99])
+        ]
+        if has.any()
+        else None,
         "all_filters": int(good.sum()),
         "in_runs": int(run.sum()),
         "kept_after_cap": len(balls),
