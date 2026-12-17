@@ -13,7 +13,10 @@ JOIN_FRAMES = 12
 ROW_BLOCK = 40
 # Contrast at the column relative to the columns beside it.
 MIN_CONTRAST = 1.45
-MIN_LEAD = 0.15
+# How many times the contrast of the next best column it needs.
+MIN_LEAD = 1.1
+# Two like halves meet near the middle. Further out it is a post or a border.
+MAX_OFF_CENTRE = 0.1
 MIN_ROWS = 0.7
 # Rows with less contrast than this, such as a clear sky, say nothing.
 _FLAT = 0.6
@@ -30,6 +33,8 @@ def column_contrast(gray):
 
 def find_join(contrasts):
     """Return the join in source pixels, or ``None``, with the measurements."""
+    if not contrasts:
+        return None, {"usable_columns": 0}
     stack = np.array(contrasts)
     # A block that is flat in most frames is left out, not counted against a join.
     seen = np.isfinite(stack).sum(axis=0) * 2 >= len(stack)
@@ -54,7 +59,8 @@ def find_join(contrasts):
     }
     found = (
         score[best] >= MIN_CONTRAST
-        and score[best] - others.max() >= MIN_LEAD
+        and score[best] >= MIN_LEAD * others.max()
+        and abs((best + 1) / (len(score) + 1) - 0.5) <= MAX_OFF_CENTRE
         and share >= MIN_ROWS
     )
     return (best + 0.5 if found else None), evidence

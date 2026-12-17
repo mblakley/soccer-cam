@@ -145,7 +145,9 @@ def _mapped(name, echo_column=None):
     [
         (_FakeRecording({3838.5: _mapped("known")}), "known", "abstained", None),
         (
-            _FakeRecording({3838.5: _NOTHING, 2500: _mapped("scan")}, scan=2500),
+            _FakeRecording(
+                {3839.5: _NOTHING, 2500: _mapped("scan")}, size=_DAHUA, scan=2500
+            ),
             "scan",
             "abstained",
             None,
@@ -180,8 +182,18 @@ def _mapped(name, echo_column=None):
         ),
         (
             _FakeRecording(
-                {3838.5: _NOTHING, 2500: _REFUSED}, scan=2500, verdict="aligned"
+                {3839.5: _NOTHING, 2500: _REFUSED},
+                size=_DAHUA,
+                scan=2500,
+                verdict="aligned",
             ),
+            None,
+            "abstained",
+            "crossings_disagree_on_one_map",
+        ),
+        # A known join is never moved to another column.
+        (
+            _FakeRecording({3838.5: _REFUSED, 2500: _mapped("scan")}, scan=2500),
             None,
             "abstained",
             "crossings_disagree_on_one_map",
@@ -251,7 +263,9 @@ def test_a_sharp_join_is_told_from_posts_and_codec_blocks(kind):
     assert column == (383.5 if kind == "cut" else None), evidence
 
 
-def _walkers(count, kind, *, shift=(0, 0), blend=1, column=200, shift_at=None):
+def _walkers(
+    count, kind, *, shift=(0, 0), blend=1, column=200, shift_at=None, cells=(34, 16)
+):
     """People in different clothes walking across a join with a known offset."""
     samples, frames = [], {}
     for person in range(count):
@@ -259,7 +273,7 @@ def _walkers(count, kind, *, shift=(0, 0), blend=1, column=200, shift_at=None):
             shift = shift_at(person)
         rng = np.random.default_rng(1000 * (kind == "elsewhere") + person)
         cloth = cv2.resize(
-            rng.integers(0, 255, (34, 16, 3), dtype=np.uint8),
+            rng.integers(0, 255, (*cells, 3), dtype=np.uint8),
             (80, 170),
             interpolation=cv2.INTER_CUBIC,
         )
@@ -312,7 +326,7 @@ def test_alignment_needs_enough_people_and_neither_a_jump_nor_lost_detail(
     seam, seam_frames = _walkers(people, "passing", shift=shift, blend=blend)
     away, away_frames = _walkers(14, "elsewhere")
     result, report = stitch_aligned.assess_alignment(
-        seam + away, seam_frames | away_frames
+        seam + away, seam_frames | away_frames, (0, 1400)
     )
     assert result == verdict, report
 
@@ -324,10 +338,109 @@ def test_an_offset_visible_at_some_rows_is_never_too_small_to_see():
     )
     away, away_frames = _walkers(14, "elsewhere")
     result, report = stitch_aligned.assess_alignment(
-        seam + away, seam_frames | away_frames
+        seam + away, seam_frames | away_frames, (0, 1400)
     )
     assert result is None, report
     assert [row["unseen"] for row in report["by_rows"]] == [True, True, False]
+
+
+@pytest.mark.parametrize("shift", [(16, 0), (28, 0), (20, 10), (0, 40)])
+def test_a_cut_too_large_to_track_is_never_too_small_to_see(shift):
+    """Fine cloth, where every tracker stays behind and reads the same small jump."""
+    cells = (56, 27)
+    seam, seam_frames = _walkers(27, "passing", shift=shift, cells=cells)
+    away, away_frames = _walkers(14, "elsewhere", cells=cells)
+    result, report = stitch_aligned.assess_alignment(
+        seam + away, seam_frames | away_frames, (0, 1400)
+    )
+    assert result is None, report
+
+
+def test_people_on_one_touchline_do_not_speak_for_the_whole_join():
+    seam, seam_frames = _walkers(27, "passing")
+    away, away_frames = _walkers(14, "elsewhere")
+    result, report = stitch_aligned.assess_alignment(
+        seam + away, seam_frames | away_frames, (0, 9000)
+    )
+    assert result is None and report["pitch_rows_covered"] < 0.1, report
+    assert "by_rows" not in report
+
+
+def test_rows_are_judged_by_the_length_of_the_offset_and_never_cancel_out():
+    away, heights = np.zeros((20, 2)), np.arange(27)
+    opposite = np.repeat([[0, 0.6], [0, 0], [0, -0.6]], 9, axis=0)
+    unseen, rows = stitch_aligned._unseen(opposite, heights, away)
+    assert unseen and [row["offset"] for row in rows] == [True, False, True]
+    diagonal = np.full((27, 2), 0.95)
+    assert not stitch_aligned._unseen(diagonal, heights, away)[0]
+
+
+class _FakeMovie:
+    """Frames that are brighter from source column 1016 on."""
+
+    start = 0
+
+    def seek(self, pts, **_):
+        self.start = pts
+
+    def decode(self, video):
+        image = np.random.default_rng(0).integers(0, 60, (540, 2048, 3), np.uint8)
+        image[:, 1016:] += 120
+        for pts in range(self.start, 400):
+            yield SimpleNamespace(
+                pts=pts,
+                time_base=video.time_base,
+                rotation=0,
+                to_ndarray=lambda format: image if format == "bgr24" else image[..., 0],
+            )
+
+
+def test_a_join_is_located_and_its_column_reaches_the_measurement(monkeypatch):
+    """The real recording class, from decoded frames to the samples it measures."""
+    frames = range(0, 400, 4)
+    people = {g: np.array([[700 + 1.6 * g, 200, 716 + 1.6 * g, 260]]) for g in frames}
+    recording = stitch_preflight._Recording(
+        _FakeMovie(),
+        SimpleNamespace(time_base=1),
+        "a.mp4",
+        StitchGeometry(2048, 540),
+        np.array([[0, 100], [2048, 100], [2048, 500], [0, 500]], dtype=float),
+        people,
+        {g: g for g in frames},
+    )
+    assert recording.join()[0] == 1015.5
+    seen = {}
+
+    def assess(samples, crops, pitch):
+        seen.update(samples=samples, crops=crops, pitch=pitch)
+        return None, {}
+
+    monkeypatch.setattr(stitch_aligned, "assess_alignment", assess)
+    column = recording.geometry.to_working(1015.5)
+    recording.alignment(column, recording.crossings(column))
+    assert seen["pitch"] == pytest.approx((375, 1875))
+    assert {row["kind"] for row in seen["samples"]} == {"passing", "elsewhere"}
+    for row in seen["samples"]:
+        x0, y0, x1, y1 = row["bounds"]
+        crop = seen["crops"][row["id"]]
+        assert crop.shape == (y1 - y0, x1 - x0)
+        if row["kind"] == "passing":
+            level = crop.mean(axis=0)
+            halfway = (level[:150].mean() + level[-150:].mean()) / 2
+            step = np.flatnonzero(level > halfway)[0] - 0.5
+            assert step == pytest.approx(row["column"], abs=1)
+
+
+@pytest.mark.parametrize("edges", [(380, 392), (100, 101)])
+def test_a_tall_post_or_a_border_is_not_a_join(edges):
+    contrasts = []
+    for frame in range(12):
+        image = np.random.default_rng(frame).integers(100, 140, (400, 800))
+        image[40:330, edges[0] : edges[1]] = 0
+        image[:, :30] = 0
+        contrasts.append(stitch_join.column_contrast(image))
+    assert stitch_join.find_join(contrasts)[0] is None
+    assert stitch_join.find_join([])[0] is None
 
 
 @pytest.mark.parametrize("seam", [2300, None])

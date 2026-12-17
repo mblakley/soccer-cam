@@ -332,7 +332,9 @@ class _Recording:
         contrasts = []
         for pick in sorted(set(picks.tolist())):
             self.movie.seek(self.clocks[frames[pick]], stream=self.video, backward=True)
-            frame = next(self.movie.decode(self.video))
+            frame = next(self.movie.decode(self.video), None)
+            if frame is None:
+                continue
             refuse_rotated(frame, str(self.source))
             contrasts.append(column_contrast(frame.to_ndarray(format="gray")))
         return find_join(contrasts)
@@ -362,7 +364,8 @@ class _Recording:
                 aligned.CONTROL_WINDOWS,
                 "elsewhere",
             )
-        return aligned.assess_alignment(samples, self.extract(samples))
+        pitch = aligned.pitch_rows(self.polygon, column)
+        return aligned.assess_alignment(samples, self.extract(samples), pitch)
 
 
 def _fit_at(recording, column, report):
@@ -403,7 +406,9 @@ def _find_map(recording, report):
     report.update(seam_x=column, crossing_centers=centers, reason=reason)
     if evidence is not None:
         report["evidence"] = evidence
-    if row_map is not None and geometry.seam_is_known:
+    if geometry.seam_is_known:
+        if row_map is None and len(centers) >= MIN_WINDOWS:
+            _check_alignment(recording, column, crossings, report)
         return row_map
     if row_map is not None:
         # The matcher reaches some way past the column it is given, but the
@@ -415,11 +420,7 @@ def _find_map(recording, report):
     if elsewhere is not None:
         # A column that stands out but fails its checks is unclear evidence.
         return _fit_at(recording, elsewhere, report)
-    if len(centers) < MIN_WINDOWS:
-        return None
-    if geometry.seam_is_known:
-        _check_alignment(recording, column, crossings, report)
-    else:
+    if len(centers) >= MIN_WINDOWS:
         report["reason"] = "stitch_join_not_found"
     return None
 

@@ -1,7 +1,7 @@
 """Positive evidence that a seam has no misalignment worth correcting.
 
 The echo matcher cannot see displacements under about seven working pixels, so
-finding no echo does not show that the halves line up. Two measurements do,
+finding no echo does not show that the halves line up. Three measurements do,
 each compared with the same measurement where the picture has no seam:
 
 - *jump*: a detail on a person who passes the column, against close neighbours
@@ -10,13 +10,15 @@ each compared with the same measurement where the picture has no seam:
 - *detail*: the fine detail left in a tracked patch at the column, against the
   same patch further out. A wide blend of two copies that do not line up blurs
   it, where the jump is spread too thinly to see.
+- *carried*: whether a detail is found beyond the column where the body's motion
+  puts it. Trackers lose a detail at a large cut and then read next to no jump.
 
-Either one alone misses misalignments that the other finds. Too few people
+Each one alone misses misalignments that another finds. Too few people
 passing, or a wide spread, is unclear evidence and never counts as aligned. Nor
 does a seam where a share of the people disagree with the rest, because the
 halves can line up at some rows and not at others.
 
-Both measurements only see a join close to the column they are made at, so the
+They only see a join close to the column they are made at, so the
 caller has to know where the join is.
 
 Either way the offset has to be too small to see in the rendered video, shown by
@@ -59,6 +61,18 @@ MAX_UNSEEN_JUMP = (
 JUMP_RECOVERED = 0.6
 # Readings closer to zero than this are not told from no offset.
 NO_JUMP = 0.25
+# A detail is a patch of this half size. It is looked for this far around where the
+# body's motion puts it, and has to turn up within a few pixels of there.
+PATCH = 7
+SEARCH = 24
+FOUND_WITHIN = 3
+MAX_PATCHES = 40
+# Where there is no join, about five people in six have most details carried over.
+MIN_CARRIED = 0.7
+# The people measured have to be spread over this much of the pitch's rows, not all
+# along one touchline. Perspective crowds most of a pitch into its far rows, so an
+# ordinary spread of players covers only about a fifth.
+MIN_ROWS_COVERED = 0.15
 ROW_GROUPS = 3
 MIN_IN_ROW_GROUP = 8
 
@@ -140,6 +154,21 @@ def _tracks(images, boxes):
     return np.concatenate(found) if found else np.zeros((0, len(images), 2))
 
 
+def _body_motion(moved, where, stay, at):
+    """How the body moves at ``at``, from neighbours that stay on their own side."""
+    apart = where[stay] - at
+    near = (np.abs(apart[:, 1]) < 28) & (np.abs(apart[:, 0]) < 70)
+    ahead, behind = stay[near & (apart[:, 0] > 0)], stay[near & (apart[:, 0] < 0)]
+    # One on each side cancels turning and growing.
+    if not len(ahead) or not len(behind):
+        return None
+    motion = [np.median(moved[side], axis=0) for side in (behind, ahead)]
+    if np.linalg.norm(motion[0] - motion[1]) > 4:
+        return None
+    a, b = (abs(np.median(where[side, 0]) - at[0]) for side in (behind, ahead))
+    return (motion[0] * b + motion[1] * a) / (a + b)
+
+
 def _jump(tracks, column):
     """How much further a detail moves than its neighbours by passing the column.
 
@@ -159,26 +188,60 @@ def _jump(tracks, column):
             middle = (tracks[:, i] + tracks[:, j]) / 2
             stay = np.flatnonzero(usable & (turn == 0))
             for f in np.flatnonzero(usable & (turn != 0)):
-                apart = middle[stay] - middle[f]
-                near = (np.abs(apart[:, 1]) < 28) & (np.abs(apart[:, 0]) < 70)
-                ahead = stay[near & (apart[:, 0] > 0)]
-                behind = stay[near & (apart[:, 0] < 0)]
-                # One on each side cancels turning and growing.
-                if not len(ahead) or not len(behind):
-                    continue
-                motion = [np.median(moved[side], axis=0) for side in (behind, ahead)]
-                if np.linalg.norm(motion[0] - motion[1]) > 4:
-                    continue
-                a, b = (
-                    abs(np.median(middle[side, 0]) - middle[f, 0])
-                    for side in (behind, ahead)
-                )
-                body = (motion[0] * b + motion[1] * a) / (a + b)
-                extra.append((moved[f] - body) * np.sign(turn[f]))
-                heights.append(middle[f, 1])
+                body = _body_motion(moved, middle, stay, middle[f])
+                if body is not None:
+                    extra.append((moved[f] - body) * np.sign(turn[f]))
+                    heights.append(middle[f, 1])
     if len(extra) < 4:
         return None
     return np.median(extra, axis=0), float(np.median(heights))
+
+
+def _carried(images, tracks, column):
+    """Share of details found beyond the column where the body's motion puts them.
+
+    Trackers can stay behind at a large cut, all of them alike, and then read next
+    to no jump. This looks for the detail itself, so any larger cut counts against it.
+    """
+    height, width = images[0].shape
+    x = tracks[:, :, 0] - column
+    count = tracks.shape[1]
+    reach = PATCH + SEARCH
+    edges = (reach, reach, reach, reach)
+    padded = [cv2.copyMakeBorder(im, *edges, cv2.BORDER_REFLECT) for im in images]
+    found = []
+    for i in range(count):
+        for j in range(i + 3, min(count, i + 11)):
+            usable = (np.abs(x[:, i]) > 3) & (np.abs(x[:, j]) > 3)
+            stay = np.flatnonzero(usable & (np.sign(x[:, i]) == np.sign(x[:, j])))
+            moved = tracks[:, j] - tracks[:, i]
+            # Only where the detail starts is used, never where its track went.
+            for f in np.flatnonzero(np.abs(x[:, i]) > PATCH):
+                if len(found) == MAX_PATCHES:
+                    return float(np.mean(found))
+                body = _body_motion(moved, tracks[:, i], stay, tracks[f, i])
+                if body is None:
+                    continue
+                xa, ya = np.rint(tracks[f, i]).astype(int)
+                xb, yb = np.rint(tracks[f, i] + body).astype(int)
+                if abs(xb - column) <= PATCH or (xb > column) == (xa > column):
+                    continue
+                if not (
+                    PATCH <= min(xa, xb)
+                    and max(xa, xb) < width - PATCH
+                    and PATCH <= min(ya, yb)
+                    and max(ya, yb) < height - PATCH
+                ):
+                    continue
+                # The padding moves every position by ``reach``.
+                score = cv2.matchTemplate(
+                    padded[j][yb : yb + 2 * reach + 1, xb : xb + 2 * reach + 1],
+                    images[i][ya - PATCH : ya + PATCH + 1, xa - PATCH : xa + PATCH + 1],
+                    cv2.TM_CCOEFF_NORMED,
+                )
+                best = np.array(cv2.minMaxLoc(score)[3]) - SEARCH
+                found.append(np.abs(best).max() <= FOUND_WITHIN)
+    return float(np.mean(found)) if len(found) >= 4 else None
 
 
 def _detail_energy(images):
@@ -230,25 +293,44 @@ def _unseen(jumps, heights, away_jumps):
         if len(group) < MIN_IN_ROW_GROUP:
             return False, report
         interval = _difference(jumps[group], away_jumps)
+        # The furthest corner, because an offset is seen by its length.
+        furthest = np.hypot(*np.abs(interval).max(axis=0))
         report.append(
             {
                 "rows": np.round(heights[group][[0, -1]]).astype(int).tolist(),
                 "people": len(group),
                 "jump_px_ci95": np.round(interval.T, 3).tolist(),
-                "unseen": bool(
-                    np.abs(interval).max() < MAX_UNSEEN_JUMP * JUMP_RECOVERED
-                ),
+                "unseen": bool(furthest < MAX_UNSEEN_JUMP * JUMP_RECOVERED),
+                "offset": _clearly_offset(interval),
             }
         )
     return all(row["unseen"] for row in report), report
 
 
-def assess_alignment(samples, frames):
-    """Return ``"aligned"``, ``"too_small_to_see"`` or ``None``, with the evidence."""
+def _clearly_offset(interval):
+    """Whether even the reading nearest to zero is more than noise."""
+    return bool(np.any((interval[0] > NO_JUMP) | (interval[1] < -NO_JUMP)))
+
+
+def pitch_rows(polygon, column):
+    """The first and last row of the pitch outline at ``column``."""
+    rows = []
+    for (x0, y0), (x1, y1) in zip(polygon, np.roll(polygon, -1, axis=0), strict=True):
+        if x0 != x1 and min(x0, x1) <= column <= max(x0, x1):
+            rows.append(y0 + (y1 - y0) * (column - x0) / (x1 - x0))
+    return (float(min(rows)), float(max(rows))) if len(rows) > 1 else None
+
+
+def assess_alignment(samples, frames, pitch):
+    """Return ``"aligned"``, ``"too_small_to_see"`` or ``None``, with the evidence.
+
+    ``pitch`` is the pitch's first and last row at the join, or ``None``.
+    """
     windows = defaultdict(list)
     for sample in samples:
         windows[sample["kind"], sample["window_id"]].append(sample)
-    jumps, details, heights = defaultdict(list), defaultdict(list), []
+    jumps, details = defaultdict(list), defaultdict(list)
+    heights, carried = [], []
     for (kind, _), rows in windows.items():
         rows.sort(key=lambda row: row["frame"])
         images = [frames[row["id"]] for row in rows]
@@ -261,11 +343,16 @@ def assess_alignment(samples, frames):
         kept = _detail_kept(_detail_energy(images), tracks, column)
         if kept is not None:
             details[kind].append(kept)
+        if kind == "passing":
+            share = _carried(images, tracks, column)
+            if share is not None:
+                carried.append(share)
     people, elsewhere = (
         [len(jumps[kind]), len(details[kind])] for kind in ("passing", "elsewhere")
     )
     report: dict[str, object] = {"people": people, "people_elsewhere": elsewhere}
-    if min(people + elsewhere) < MIN_MEASURED:
+    report["people_followed"] = len(carried)
+    if min(people + elsewhere + [len(carried)]) < MIN_MEASURED:
         return None, report
     here, away = np.array(jumps["passing"]), np.array(jumps["elsewhere"])
     sharp, sharp_away = np.array(details["passing"]), np.array(details["elsewhere"])
@@ -275,16 +362,26 @@ def assess_alignment(samples, frames):
         np.mean(np.abs(here - np.median(away, axis=0)).max(axis=1) > PERSON_JUMP),
         np.mean(np.exp(sharp - np.median(sharp_away)) < PERSON_DETAIL),
     ]
+    found = float(np.mean(np.array(carried) >= 0.5))
+    low, high = np.percentile(heights, [10, 90])
+    covered = float((high - low) / (pitch[1] - pitch[0])) if pitch else 0.0
     report |= {
         "jump_px_ci95": np.round(jump.T, 3).tolist(),
         "detail_kept_ci95": np.round(kept, 3).tolist(),
         "people_disagreeing": np.round(disagree, 3).tolist(),
+        "people_carried": round(found, 3),
+        "pitch_rows_covered": round(covered, 3),
+        "limit_px": round(MAX_UNSEEN_JUMP * JUMP_RECOVERED, 3),
     }
-    if kept[0] < MIN_DETAIL or max(disagree) > MAX_DISAGREEING:
+    if (
+        kept[0] < MIN_DETAIL
+        or max(disagree) > MAX_DISAGREEING
+        or found < MIN_CARRIED
+        or covered < MIN_ROWS_COVERED
+    ):
         return None, report
-    report["limit_px"] = round(MAX_UNSEEN_JUMP * JUMP_RECOVERED, 3)
     unseen, report["by_rows"] = _unseen(here, np.array(heights), away)
     if not unseen:
         return None, report
-    offset = np.any((jump[0] > NO_JUMP) | (jump[1] < -NO_JUMP))
+    offset = _clearly_offset(jump) or any(row["offset"] for row in report["by_rows"])
     return ("too_small_to_see" if offset else "aligned"), report
