@@ -9,15 +9,12 @@ The report's ``status`` is one of:
 - ``validated``: the renderer receives the map for the whole recording.
 - ``abstained``: this recording should have been calibrated and was not; the
   render stays uncorrected and ``reason`` is a stable code for why.
-- ``not_applicable``: automatic calibration had nothing to do here. That needs
-  evidence: ``no_stitch_misalignment_found`` is only reported when enough people
-  pass a join whose column is known and it measures the same as places without
-  one. ``stitch_misalignment_too_small_to_see`` is an offset that clearly stays
-  under what a viewer can see at every measured row. Too few people, a join that
-  was not located, or unclear evidence, is ``abstained``.
+- ``not_applicable``: automatic calibration was switched off or another
+  correction is already in place. Finding no misalignment is ``abstained``,
+  because nothing here can yet show that a join needs no correction.
 
 A join that cuts sharply from one half to the other doubles nothing, so there is
-no echo to fit a map to. It is measured but not corrected.
+no echo to fit a map to. It is located and reported, but not corrected.
 
 Nothing here depends on the camera's brand or frame size.
 """
@@ -127,8 +124,6 @@ def _request_clusters(requested):
 
 def _extract_samples(movie, video, samples, anchors, source, geometry):
     """Bind intermediate frames by counting between verified decode anchors."""
-    import cv2
-
     requests = {}
     for sample in samples:
         requests.setdefault(sample["frame"], []).append(sample)
@@ -174,10 +169,7 @@ def _extract_samples(movie, video, samples, anchors, source, geometry):
                 if bgr.shape != (geometry.height, geometry.width, 3):
                     raise _NoEvidence("native_sample_geometry_mismatch")
                 for sample in requests[index]:
-                    crop = geometry.crop(bgr, sample["bounds"])
-                    if sample.get("gray"):
-                        crop = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-                    crops[sample["id"]] = crop
+                    crops[sample["id"]] = geometry.crop(bgr, sample["bounds"])
                     sample["time_s"] = float(
                         (pts - anchors[anchor_frames[0]]) * video.time_base
                     )
@@ -348,25 +340,6 @@ class _Recording:
         )
         return propose_column(samples, self.extract(samples))
 
-    def alignment(self, column, crossings):
-        """Look for positive evidence that ``column`` needs no correction."""
-        from video_grouper.inference import stitch_aligned as aligned
-
-        size = self.geometry.size
-        samples = aligned.passing_samples(
-            crossings, column, size, aligned.MAX_WINDOWS, "passing"
-        )
-        for offset in aligned.CONTROL_COLUMNS:
-            samples += aligned.passing_samples(
-                self.crossings(column + offset),
-                column + offset,
-                size,
-                aligned.CONTROL_WINDOWS,
-                "elsewhere",
-            )
-        pitch = aligned.pitch_rows(self.polygon, column)
-        return aligned.assess_alignment(samples, self.extract(samples), pitch)
-
 
 def _fit_at(recording, column, report):
     centers, row_map, reason, evidence = recording.fit(
@@ -378,37 +351,25 @@ def _fit_at(recording, column, report):
     return row_map
 
 
-_ALIGNMENT_REASONS = {
-    "aligned": "no_stitch_misalignment_found",
-    "too_small_to_see": "stitch_misalignment_too_small_to_see",
-}
-
-
-def _check_alignment(recording, column, crossings, report):
-    verdict, report["alignment"] = recording.alignment(column, crossings)
-    if verdict is not None:
-        report.update(status="not_applicable", reason=_ALIGNMENT_REASONS[verdict])
-
-
 def _find_map(recording, report):
     """Fill in the report and return an accepted map at the working scale."""
     geometry = recording.geometry
     if not geometry.seam_is_known:
         join, report["join"] = recording.join()
         if join is not None:
-            column = geometry.to_working(join)
-            report.update(seam_x=column, reason="sharp_join_not_shown_to_be_aligned")
-            _check_alignment(recording, column, recording.crossings(column), report)
+            report.update(
+                seam_x=geometry.to_working(join),
+                reason="sharp_stitch_join_not_supported",
+            )
             return None
     column = geometry.expected_seam
-    crossings = recording.crossings(column)
-    centers, row_map, reason, evidence = recording.fit(column, crossings)
+    centers, row_map, reason, evidence = recording.fit(
+        column, recording.crossings(column)
+    )
     report.update(seam_x=column, crossing_centers=centers, reason=reason)
     if evidence is not None:
         report["evidence"] = evidence
     if geometry.seam_is_known:
-        if row_map is None and len(centers) >= MIN_WINDOWS:
-            _check_alignment(recording, column, crossings, report)
         return row_map
     if row_map is not None:
         # The matcher reaches some way past the column it is given, but the
