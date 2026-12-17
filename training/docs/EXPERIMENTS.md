@@ -235,6 +235,88 @@ the answers name, and marks boxes in 10 pieces answered "same". Box geometry is 
 field metres (position, speed and turning limits, carrying a hidden player along their path), per the
 answerer's note that players cannot jump or turn instantly.
 
+### 2026-12-17: motion in field metres, physics limits, carrying a hidden player (r27, all rejected)
+
+**Idea.** Players cannot teleport, turn or speed up instantly, and they keep moving while hidden. Each piece
+gets a Kalman model of its foot point on the field: position and velocity in metres through
+`build_field_geometry` (valid on all three clips), with foot noise mapped from the image. Field size is
+not in the crops header, so the metres assume a 95 x 60 m field and are nominal. Code: commits b671f911,
+e7755997 and bedfe89f, all behind `Settings` options that stay off.
+
+**Values measured from the data,** on stretches of r25 tracks whose boxes overlap no other box:
+
+| quantity | value |
+|---|---|
+| foot point noise about a local fit | 0.02-0.025 body heights per axis |
+| image depth | one body height up the image is 6-15 m along the line of sight; one across is 1.5-5 m |
+| speed, 99th / 99.9th percentile | 8.0-9.9 / 10.5-15 m/s, so `top_speed` 9 |
+| velocity change over 0.5 s, 99th / 99.9th percentile | 3.1-4.2 / 4.9-6.3 m/s², so `top_accel` 6 |
+| random acceleration | 1.5 m/s² puts the median match surprise at 1.2-1.3 (chi-square expects 1.39), so `accel` 1.5 |
+| width of one player against their own median | 1.45 times at the 99th percentile, so `combined_width` 1.5 |
+
+Human answers are pairs that are the same and joined (SJ), the same and broken (SB), different and apart
+(DA), not kept (NK), or different and joined (wrong). Mixed answers are counted as A joined to B / A and B
+apart / not kept. The AI-reviewer columns are IDF1, tracks per person and wrong joins.
+
+| run (settings) | Flash SJ/SB/DA/NK/wrong | Flash AI | Spencerport SJ/SB/DA/NK/wrong, mixed | Sp. AI | Niagara SJ/SB/DA/NK/wrong, mixed |
+|---|---|---|---|---|---|
+| r25 (default) | 12/14/28/9/0 | 0.910, 1.56, 1 | 10/12/11/6/0, 1/3/4 | 0.928, 1.64, 2 | 10/11/7/2/0, 2/5/2 |
+| first build (`metres`, both parts) | 14/13/20/13/3 | 0.829, 1.83, 0 | 9/13/10/7/0, 0/3/5 | 0.877, 1.93, 4 | 11/8/7/4/0, 2/5/2 |
+| step 1, frame to frame (`metres`) | 13/15/27/8/0 | 0.869, 1.72, 0 | 8/13/10/8/0, 1/2/5 | 0.918, 1.57, 2 | 11/10/7/1/1, 2/5/2 |
+| step 1 + joins (`metres_join`) | 13/15/26/8/1 | 0.869, 1.72, 0 | same as row above | same | same as row above |
+| step 2 (`physics`, all limits) | 9/14/24/16/0 | 0.728, 2.44, 4 | 8/13/8/10/0, 1/2/5 | 0.824, 2.14, 4 | 7/10/5/7/1, 2/7/0 |
+| step 2, join limits only | 12/15/25/10/1 | 0.837, 1.83, 0 | — | — | — |
+| step 2, frame-to-frame gate only | 10/14/23/15/1 | 0.717, 2.33, 4 | — | — | — |
+| step 2, speed limit on joins only | 13/15/26/8/1 | 0.854, 1.78, 0 | — | — | — |
+| step 2, surprise as a soft cost, no gate | 15/12/25/10/1 | 0.869, 1.61, 2 | — | — | — |
+| step 3 (`metres`, `hide_seconds=4`) | 13/15/27/8/0 | 0.869, 1.72, 0 | 9/12/10/8/0, 1/2/5 | 0.898, 1.79, 1 | 11/10/7/1/1, 2/5/2 |
+| step 3 + edges (`combined_width=1.5`) | 10/19/28/6/0 | 0.858, 1.67, 0 | — | — | — |
+
+Notes on the runs:
+
+- Step 2 rows add to `metres` + `metres_join`. Step 3 rows add to `metres` only.
+- The "frame-to-frame gate only" and "soft cost" rows also lifted `top_speed`, which affects the velocity
+  clamp too. They are diagnostics, not candidates.
+- A dash marks a Flash-only diagnostic.
+- Metres on joins alone (`metres_join` without `metres`) left Flash identical to r25: costs moved but no
+  decision changed.
+- Runs took 51-263 s each at a peak of 1.3-2.5 GB.
+
+**Why each step failed.**
+
+- **The first build** anchored the predicted foot at the filtered field position. Box matching compares
+  both ends of the last box, so foot jitter also shifted the head end. Replayed on track boxes, the
+  median miss was 0.044 body heights against 0.031 for pixel velocity. After the fix, prediction moves
+  the last box by the predicted motion only, and the misses match (0.031 against 0.031).
+- **Step 1, frame to frame,** still makes more pieces. On Flash without joining it gives 80 pieces
+  against 73 and IDF1 0.728 against 0.760, with fewer within-piece swaps (AI wrong joins 0 against 2).
+  Of 19 places where the pixel tracker carried a piece on and the metric one broke it, most had the
+  next box within the gate. Another piece took that box in a crowd, so the motion model mostly changes
+  who wins a crowded assignment. Niagara's new wrong join (p029) is one of those: inside a single piece,
+  onto a box r25 never kept.
+- **Step 1 on joins** added Flash p019: a 0.4 s look/motion join at cost 0.91 that pixel prediction
+  refused.
+- **The step 2 frame-to-frame gate** (surprise above 40 squared noise units) breaks tracks. Box noise
+  has heavy tails, from legs, clipped boxes and the head end, so 1.2% of matches between isolated boxes
+  and 2.4% between crowded ones exceed 40. At about 600 samples a track, that is several breaks per track.
+- **The step 2 join limits** refused 10 joins that are made without them (Flash, run without looks). By
+  the AI labels about 6 were right and 3 wrong. The right ones were 0.1-0.2 s rejoins across crossing
+  cuts, with velocity changes of 3-9.5 m/s between piece ends. Those end velocities are fitted on the
+  combined boxes the cut sits in, so the turning limit distrusts exactly the joins it most needs to
+  allow.
+- **Step 3** rarely fires. In the Flash minute only 5 hidden pieces were carried past the 1.5 s
+  `lost_seconds` (gaps of 1.6-1.8 s), and all 5 survived the crossing cuts. Occlusions here are almost all
+  shorter than 1.5 s, which the existing tracker already bridges. A piece holds a combined box because
+  one box over two players has to go to one of them, not because the hidden player was dropped.
+- **Edge reading of wide boxes** mostly fires on one player. Of 301 kept boxes wider than 1.5 times
+  their piece's usual width, 202 overlap no other tracked box (stride, arms, turning sideways). Reading
+  those by one edge moves the foot point sideways, and breaks rose from 15 to 19.
+
+**What this leaves.** Motion is not what is missing: the pixel gate already bounds jumps, and the field
+model only reshuffles crowded assignments. The two-people pieces come from the detector drawing one box.
+Fixing them needs a second box for the hidden player, from the detector or a split of the wide box, not
+more tracking rules.
+
 ### 2026-12-17: r25 against human answers on Spencerport and held-out Niagara (adopted as default)
 
 Two new human-answered pair sets, built under r25 settings: `spencerport-0531-a` (50 pairs) and
