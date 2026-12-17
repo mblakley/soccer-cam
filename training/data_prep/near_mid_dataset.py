@@ -658,7 +658,13 @@ def dedupe(balls: list[Ball]) -> list[Ball]:
 
 MACHINE_MIN_SCORE = 0.6
 MACHINE_MIN_RUN = 3
-MACHINE_SPACING_FRAMES = 25
+MACHINE_SPACING_FRAMES = (
+    8  # every second sample of a stride-4 run (coordinator ruling 2026-12-17)
+)
+
+# Sampling weight per camera (source frame size): Reolink 7680x2160 is the primary camera, Dahua
+# 4096x1800 a down-weighted minority. A camera not listed stops the build.
+CAMERA_SAMPLE_WEIGHT = {(7680, 2160): 1.0, (4096, 1800): 0.25}
 MACHINE_CAP_PER_GAME = 600
 HARD_MIN_SCORE = 0.3
 HARD_AWAY_PX = 64.0
@@ -807,11 +813,9 @@ def machine_balls(
         & in_play
     )
     run = machine_runs(good)
-    frames = spaced(
-        [keys[k] for k in np.flatnonzero(run)],
-        MACHINE_SPACING_FRAMES,
-        MACHINE_CAP_PER_GAME,
-    )
+    run_frames = [keys[k] for k in np.flatnonzero(run)]
+    after_spacing = len(spaced(run_frames, MACHINE_SPACING_FRAMES, len(run_frames) + 1))
+    frames = spaced(run_frames, MACHINE_SPACING_FRAMES, MACHINE_CAP_PER_GAME)
     at = {keys[k]: k for k in range(n)}
     balls = [
         Ball(
@@ -868,6 +872,7 @@ def machine_balls(
         else None,
         "all_filters": int(good.sum()),
         "in_runs": int(run.sum()),
+        "after_spacing": after_spacing,
         "kept_after_cap": len(balls),
     }
     return balls, stats, hard
@@ -1086,6 +1091,27 @@ def build(args) -> None:
             hard_by_frame[(gid, f)] = hard_by_frame.get((gid, f), []) + spots
         log(f"machine labels {gid} ({run_dir.name}): {stats}")
 
+    # The cap holds per game, across its runs (halves).
+    machine_cap = {}
+    by_game = defaultdict(list)
+    for b in machine:
+        by_game[b.game].append(b)
+    machine = []
+    for gid, bs in sorted(by_game.items()):
+        bs.sort(key=lambda b: b.frame)
+        if len(bs) > MACHINE_CAP_PER_GAME:
+            idx = np.linspace(0, len(bs) - 1, MACHINE_CAP_PER_GAME).round().astype(int)
+            bs = [bs[i] for i in sorted(set(idx.tolist()))]
+        machine_cap[gid] = {
+            "before_cap": len(by_game[gid]),
+            "kept": len(bs),
+            "cap": MACHINE_CAP_PER_GAME,
+        }
+        machine += bs
+    keep_frames = {(b.game, b.frame) for b in machine}
+    hard_by_frame = {k: v for k, v in hard_by_frame.items() if k in keep_frames}
+    log(f"machine-label cap per game: {machine_cap}")
+
     dropped = Counter()
     pool = []
     for b in human + r5 + tiles + machine:
@@ -1117,9 +1143,6 @@ def build(args) -> None:
     for size, gids in cameras.items():
         smallest = min(tops[g][THRESHOLD_PX][1] for g in gids)
         scale = camera_scale(smallest)
-        height = max(
-            padded(round((size[1] - tops[g][THRESHOLD_PX][0]) * scale)) for g in gids
-        )
         # One band per camera, as at inference (NearCanvas takes one band_rows per camera): from the
         # highest of its games' tops to the bottom of the frame.
         top = min(tops[g][THRESHOLD_PX][0] for g in gids)
@@ -1129,6 +1152,7 @@ def build(args) -> None:
             "scale": scale,
             "size": (padded(round(size[0] * scale)), height),
             "smallest_in_band_px": smallest,
+            "sample_weight": CAMERA_SAMPLE_WEIGHT[size],
             "games": sorted(gids),
         }
     canvas = {}
@@ -1466,6 +1490,7 @@ def build(args) -> None:
                 "active_halves": True,
             },
             "cap_per_game": MACHINE_CAP_PER_GAME,
+            "cap_by_game": machine_cap,
             "spacing_frames": MACHINE_SPACING_FRAMES,
             "per_game": machine_stats,
             "contact_sheet": {"file": "machine_contact_sheet.png", "boxes": sheet},
@@ -1729,6 +1754,7 @@ def cut(
         "crop_top": crop_top,
         "video_rotation": rotation,
         "canvas": {"top": canvas.top, "scale": canvas.scale, "size": list(canvas.size)},
+        "sample_weight": CAMERA_SAMPLE_WEIGHT[tuple(canvas.source_size)],
         "boxes": boxes,
         "hard_negatives": [
             h
