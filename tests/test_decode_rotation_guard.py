@@ -62,6 +62,7 @@ DECODE_PATHS: dict[str, str] = {
     "video_grouper/pipeline/steps/stitch_preflight.py": "refuses",
     "video_grouper/web/stitch_calibration.py": "refuses",
     "training/cli/detect_speed_bench.py": "refuses",
+    "training/cli/xe_fixed_cost_bench.py": "refuses",
     # refuses-inline: runs against a pinned older product checkout that has no refuse_rotated
     "training/worker/fop/bseg_run.py": "refuses-inline",
     # autodetect
