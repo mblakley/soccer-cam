@@ -152,9 +152,17 @@ def cmd_profile(a) -> None:
         t0 = time.perf_counter()
         n = 0
         conv = []
-        with av.open(str(a.video)) as c:
+        hw = (
+            av.codec.hwaccel.HWAccel(
+                device_type=a.hwaccel, allow_software_fallback=False
+            )
+            if a.hwaccel
+            else None
+        )
+        with av.open(str(a.video), hwaccel=hw) if hw else av.open(str(a.video)) as c:
             s = c.streams.video[0]
-            s.thread_type, s.thread_count = "AUTO", threads
+            if hw is None:
+                s.thread_type, s.thread_count = "AUTO", threads
             for i, f in enumerate(c.decode(s)):
                 if i % 4 == 0:
                     t1 = time.perf_counter()
@@ -168,6 +176,7 @@ def cmd_profile(a) -> None:
             "decode_only": True,
             "frames": n,
             "threads": threads,
+            "hwaccel": a.hwaccel,
             "wall_s": round(wall, 2),
             "ms_per_sample": round(4000 * wall / n, 1),
             "bgr_convert": summary(conv),
@@ -600,6 +609,7 @@ def main() -> None:
     q.add_argument("--motion", action="store_true")
     q.add_argument("--decode-only", action="store_true")
     q.add_argument("--decode-threads", type=int, default=0)
+    q.add_argument("--hwaccel", help="decode-only: d3d11va, cuda, ...")
     q.add_argument("--max-frames", type=int, default=0)
     q.add_argument("--output", type=Path, required=True)
     q.set_defaults(func=cmd_profile)
