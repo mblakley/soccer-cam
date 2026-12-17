@@ -181,8 +181,8 @@ def main():
     args = parser.parse_args()
     if args.split:
         shape = split_crops(args.split)
-        data = np.load(args.split)
-        kept = {k: data[k] for k in data.files if k != "crops"}
+        with np.load(args.split) as data:
+            kept = {k: data[k] for k in data.files if k != "crops"}
         temp = args.split.with_name(args.split.stem + ".tmp.npz")
         np.savez_compressed(temp, **kept)
         temp.replace(args.split)

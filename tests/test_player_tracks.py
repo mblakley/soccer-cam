@@ -447,8 +447,11 @@ def test_crops_are_kept_beside_the_npz_and_older_files_can_be_split(
         header=data["header"],
         crops=whole,
     )
-    appearance.split_crops(old, chunk=2)
+    monkeypatch.setattr(sys, "argv", ["appearance", "--split", str(old)])
+    appearance.main()
     assert np.array_equal(np.load(tmp_path / "old.crops.npy"), whole)
+    with np.load(old) as rewritten:
+        assert "crops" not in rewritten.files
 
 
 def occlusion_clip(seconds=7.0):
