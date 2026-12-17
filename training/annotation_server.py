@@ -1999,7 +1999,8 @@ def _v4_store_by_game(game_id: str) -> Path | None:
 # detection boxes, so every later tracking run is scored on the same answers.
 
 PLAYER_LABEL_DIR = Path(os.environ.get("PLAYER_LABEL_DIR", "G:/player_label"))
-PAIR_ANSWERS = {"same", "different", "unsure"}
+# a_mixed / b_mixed: that side already shows more than one person
+PAIR_ANSWERS = {"same", "different", "unsure", "a_mixed", "b_mixed"}
 BALL_ANSWERS = {"player", "loose", "cant_see", "out_of_play"}
 
 
@@ -2057,7 +2058,7 @@ async def get_player_image(set_id: str, name: str):
 async def submit_player_label(set_id: str, result: dict):
     """Store one answer.
 
-    Pair: {"item": "p001", "answer": "same"|"different"|"unsure"}.
+    Pair: {"item": "p001", "answer": "same"|"different"|"unsure"|"a_mixed"|"b_mixed"}.
     Ball: {"item": "b001", "answer": "player", "letter": "A"} or an answer of
     "loose", "cant_see" or "out_of_play". An empty answer clears the item.
     """

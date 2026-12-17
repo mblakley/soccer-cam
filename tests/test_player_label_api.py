@@ -43,6 +43,14 @@ def test_images_and_sets_cannot_escape_the_label_folder(tmp_path, monkeypatch):
     assert c.get("/api/player-label/..%5Cs").status_code == 404
 
 
+def test_a_side_that_mixes_two_people_can_be_reported(tmp_path, monkeypatch):
+    _, c = _set(tmp_path, monkeypatch)
+    url = "/api/player-label/s/result"
+    assert c.post(url, json={"item": "p001", "answer": "a_mixed"}).status_code == 200
+    assert c.get("/api/player-label/s").json()["labels"]["p001"]["answer"] == "a_mixed"
+    assert c.post(url, json={"item": "b001", "answer": "a_mixed"}).status_code == 400
+
+
 def test_malformed_answers_are_refused_not_crashed(tmp_path, monkeypatch):
     _, c = _set(tmp_path, monkeypatch)
     url = "/api/player-label/s/result"
