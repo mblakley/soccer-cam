@@ -121,6 +121,246 @@ def mark_ball(view, frame, marks, candidates, anchor, origin):
             cv2.ellipse(view, centre, (20, 20), 0, start, start + 20, (0, 255, 255), 3)
 
 
+MOTION_WIDTH = 640  # pixels across a motion GIF
+LEAD = 1.5  # seconds of each piece a pair GIF shows
+HOLD = 6  # extra repeats of the question frame in a ball GIF
+
+
+def fit_window(boxes, image_size, least=(700, 380), most=(1600, 900)):
+    """``(x0, y0, w, h)``: one fixed window holding every box, with room around."""
+    boxes = np.asarray(boxes, dtype=float)
+    height = float(np.median(boxes[:, 3] - boxes[:, 1]))
+    x1, y1 = boxes[:, 0].min() - 1.5 * height, boxes[:, 1].min() - 0.8 * height
+    x2, y2 = boxes[:, 2].max() + 1.5 * height, boxes[:, 3].max() + 0.8 * height
+    w = int(np.clip(x2 - x1, least[0], most[0]))
+    h = int(np.clip(max(y2 - y1, w * 9 / 16), least[1], most[1]))
+    W, H = image_size
+    x0 = int(np.clip((x1 + x2 - w) / 2, 0, W - w))
+    y0 = int(np.clip((y1 + y2 - h) / 2, 0, H - h))
+    return x0, y0, w, h
+
+
+def caption(view, text):
+    cv2.rectangle(view, (0, 0), (view.shape[1], 24), (0, 0, 0), -1)
+    cv2.putText(view, text, (6, 17), 0, 0.55, (255, 255, 255), 1, cv2.LINE_AA)
+
+
+def save_gif(path, frames, step_ms=100):
+    """Frames are JPEG bytes (BGR); kept encoded so a long decode stays small."""
+    from PIL import Image
+
+    pictures = [
+        Image.fromarray(
+            cv2.imdecode(np.frombuffer(f, np.uint8), cv2.IMREAD_COLOR)[..., ::-1]
+        )
+        for f in frames
+    ]
+    pictures = [p.convert("P", palette=Image.Palette.ADAPTIVE) for p in pictures]
+    pictures[0].save(
+        path, save_all=True, append_images=pictures[1:], duration=step_ms, loop=0
+    )
+
+
+def pair_frames(a, b, stride, fps):
+    """``[(frame, text)]`` from A's last moments to B's first; long gaps shortened."""
+    lead = round(LEAD * fps / stride)  # pieces hold one box per detected frame
+    shown = [(int(f), "A") for f in a.frames[-lead:]]
+    lo, hi = int(a.frames[-1]) + stride, int(b.frames[0])
+    middle = list(range(lo, hi, stride))
+    if len(middle) > 2 * lead:
+        middle = middle[: lead // 2 + 1] + [None] + middle[-(lead // 2 + 1) :]
+    shown += [(f, "gap") for f in middle]
+    shown += [(int(f), "B") for f in b.frames[:lead]]
+    return shown
+
+
+def add_motion(args):
+    """Add an animated GIF to every question of an existing set, keeping its ids
+    and answers: pairs play A to its end, the gap, then B; ball questions play a
+    second either side with the ball ringed throughout."""
+    from training.data_prep.segment_decode import iter_frames_from_clip
+
+    out = args.output
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    cfg = Settings()
+    samples, header, _ = load_samples(args.crops, args.fps, args.numbers)
+    stride = header["stride"]
+    pieces = join_candidates(samples, header["polygon"], cfg)
+    ends = {tuple(box_key(p.frames[-1], p.boxes[-1])): p for p in pieces}
+    starts = {tuple(box_key(p.frames[0], p.boxes[0])): p for p in pieces}
+    marks, candidates = {}, {}
+    if args.ball_track:
+        track = json.loads(args.ball_track.read_text(encoding="utf-8"))
+        for f, xy, c in zip(
+            track["frames"], track["ball_xy"], track["confidence"], strict=True
+        ):
+            if c is not None and c >= 0.999 and xy is not None:
+                marks[int(f)] = xy
+    if args.ball_rows:
+        rows = json.loads(args.ball_rows.read_text(encoding="utf-8"))
+        size = np.array([rows["width"], rows["height"]], dtype=float)
+        for f, found in zip(rows["frames"], rows["balls"], strict=True):
+            candidates[int(f)] = [
+                (np.array(c[:2]) * size, c[2]) for c in found if c[2] > 0.05
+            ]
+    image_size = tuple(header["size"])
+    plans = {}  # item id -> (window, [(frame or None, draw function)])
+    missing = []
+    for item in manifest["items"]:
+        if item["kind"] == "pair":
+            a, b = ends.get(tuple(item["a"])), starts.get(tuple(item["b"]))
+            if a is None or b is None:
+                missing.append(item["id"])
+                continue
+            boxes_a = dict(zip(a.frames, a.boxes, strict=True))
+            boxes_b = dict(zip(b.frames, b.boxes, strict=True))
+            shown = pair_frames(a, b, stride, args.fps)
+            drawn = [boxes_a[f] for f, t in shown if t == "A"] + [
+                boxes_b[f] for f, t in shown if t == "B"
+            ]
+            win = fit_window(drawn, image_size)
+            steps = []
+            for f, text in shown:
+
+                def draw(
+                    view,
+                    f=f,
+                    text=text,
+                    x0=win[0],
+                    y0=win[1],
+                    item=item,
+                    boxes_a=boxes_a,
+                    boxes_b=boxes_b,
+                ):
+                    for boxes, colour, letter in (
+                        (boxes_a, (255, 220, 0), "A"),
+                        (boxes_b, (255, 0, 255), "B"),
+                    ):
+                        if f in boxes:
+                            box = boxes[f]
+                            p1 = (int(box[0] - x0), int(box[1] - y0))
+                            p2 = (int(box[2] - x0), int(box[3] - y0))
+                            cv2.rectangle(view, p1, p2, colour, 3)
+                            cv2.putText(
+                                view,
+                                letter,
+                                (p1[0], max(40, p1[1] - 6)),
+                                0,
+                                1.0,
+                                colour,
+                                2,
+                            )
+                    gap = item["gap_s"]
+                    caption(
+                        view,
+                        {
+                            "A": "A: last moments (cyan)",
+                            "gap": f"gap: {gap:+.1f} s between A and B",
+                            "B": "B: first moments (magenta)",
+                        }[text],
+                    )
+
+                steps.append((f, draw))
+            plans[item["id"]] = (win, steps)
+        else:
+            f0 = item["frame"]
+            anchor = item["ball"]
+            x0 = int(
+                np.clip(anchor[0] - BALL_VIEW[0] / 2, 0, image_size[0] - BALL_VIEW[0])
+            )
+            y0 = int(
+                np.clip(anchor[1] - BALL_VIEW[1] / 2, 0, image_size[1] - BALL_VIEW[1])
+            )
+            win = (x0, y0, *BALL_VIEW)
+            steps = []
+            for d in range(-20, 21, stride):
+                f = f0 + d
+
+                def draw(view, f=f, d=d, item=item, origin=(x0, y0)):
+                    mark_ball(view, f, marks, candidates, item["ball"], origin)
+                    if d == 0:
+                        for letter, r in item["rects"].items():
+                            cv2.rectangle(
+                                view, tuple(r[:2]), tuple(r[2:]), (0, 255, 0), 1
+                            )
+                            cv2.putText(
+                                view,
+                                letter,
+                                (r[0], max(40, r[1] - 3)),
+                                0,
+                                0.6,
+                                (0, 255, 0),
+                                2,
+                            )
+                    caption(
+                        view, "question frame" if d == 0 else f"{d / args.fps:+.1f} s"
+                    )
+
+                steps += [(f, draw)] * (1 + HOLD * (d == 0))
+            plans[item["id"]] = (win, steps)
+    need = {}
+    for name, (_, steps) in plans.items():
+        for f, _ in steps:
+            if f is not None:
+                need.setdefault(f, set()).add(name)
+    shots = {}  # (item id, frame) -> JPEG bytes of the drawn window
+    decode = {g - args.offset: g for g in sorted(need)}
+    for g, image in iter_frames_from_clip(args.clip, decode, args.rotation):
+        for name in need.get(g, ()):
+            win, steps = plans[name]
+            x0, y0, w, h = win
+            for f, draw in steps:
+                if f == g and (name, g) not in shots:
+                    view = image[y0 : y0 + h, x0 : x0 + w].copy()
+                    draw(view)
+                    scale = MOTION_WIDTH / w
+                    view = cv2.resize(
+                        view,
+                        (MOTION_WIDTH, round(h * scale)),
+                        interpolation=cv2.INTER_AREA,
+                    )
+                    shots[name, g] = cv2.imencode(
+                        ".jpg", view, [cv2.IMWRITE_JPEG_QUALITY, 85]
+                    )[1].tobytes()
+    for item in manifest["items"]:
+        if item["id"] not in plans:
+            continue
+        win, steps = plans[item["id"]]
+        frames, last = [], None
+        for f, _ in steps:
+            if f is None:  # a long gap, shortened: hold a dark frame with the time
+                view = np.zeros(
+                    (round(win[3] * MOTION_WIDTH / win[2]), MOTION_WIDTH, 3), np.uint8
+                )
+                caption(view, f"... {item['gap_s']:+.1f} s between A and B ...")
+                frames += [cv2.imencode(".jpg", view)[1].tobytes()] * 5
+                continue
+            last = shots.get((item["id"], f), last)
+            if last is not None:
+                frames.append(last)
+        name = f"{item['id']}-motion.gif"
+        save_gif(out / "images" / name, frames, round(1000 * stride / args.fps))
+        item["motion"] = name
+    temp = out / "manifest.json.tmp"
+    temp.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    temp.replace(out / "manifest.json")
+    sizes = [
+        (out / "images" / i["motion"]).stat().st_size
+        for i in manifest["items"]
+        if "motion" in i
+    ]
+    print(
+        json.dumps(
+            {
+                "gifs": len(sizes),
+                "missing": missing,
+                "mb": round(sum(sizes) / 1e6, 1),
+                "largest_mb": round(max(sizes) / 1e6, 2),
+            }
+        )
+    )
+
+
 def main():
     from training.data_prep.segment_decode import iter_frames_from_clip
     from training.player_tracks.looks import Looks
@@ -144,7 +384,14 @@ def main():
     parser.add_argument("--pairs", type=int, default=70)
     parser.add_argument("--title", default="")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--add-motion",
+        action="store_true",
+        help="add animated GIFs to the existing set at --output, keeping its answers",
+    )
     args = parser.parse_args()
+    if args.add_motion:
+        return add_motion(args)
     if args.output.exists():
         raise FileExistsError(f"{args.output} exists; sets are never overwritten")
 
