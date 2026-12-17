@@ -4,8 +4,9 @@ import numpy as np
 import pytest
 
 from training.player_tracks.detect import merge_boxes, tile_origins
+from training.player_tracks.numbers import clean, vote
 from training.player_tracks.scoring import score_tracks
-from training.player_tracks.tracking import Settings, track_clip
+from training.player_tracks.tracking import Settings, split_numbers, track_clip
 
 FIELD = [[0, 0], [2000, 0], [2000, 1000], [0, 1000]]
 STEP = 0.1
@@ -22,7 +23,16 @@ def clip(paths, seconds=6.0):
         t = i * STEP
         seen = [(team, at) for team, path in paths if (at := path(t)) is not None]
         boxes = np.array([box(x, y, score=s) for _, (x, y, s) in seen]).reshape(-1, 5)
-        samples.append((i, t, boxes, [team for team, _ in seen], [None] * len(seen)))
+        samples.append(
+            (
+                i,
+                t,
+                boxes,
+                [team for team, _ in seen],
+                [None] * len(seen),
+                [None] * len(seen),
+            )
+        )
     return samples
 
 
@@ -132,3 +142,40 @@ def test_tiles_reach_both_frame_edges():
     origins = tile_origins(polygon, 7680, 2160, 2560)
     assert min(x for x, _ in origins) == 0
     assert max(x for x, _ in origins) + 2560 >= 7680
+
+
+def test_number_needs_several_agreeing_reads():
+    assert vote([clean("24", 0.9)] * 2) is None
+    assert vote([clean("24", 0.9)] * 4 + [clean("2", 0.9)] * 4) == "24"
+    assert vote([clean("24", 0.9)] * 4 + [clean("15", 0.9)] * 4) is None
+    assert clean("1a", 0.9) is None and clean("24", 0.2) is None
+
+
+def numbered(path, number):
+    samples = clip([("white", path)])
+    return [(*s[:5], [clean(number, 0.9)] * len(s[2])) for s in samples]
+
+
+def test_same_number_joins_across_a_long_gap():
+    samples = numbered(
+        lambda t: None if 1.5 < t < 4.5 else (300 + 250 * t, 500, 0.9), "24"
+    )
+    tracks, joins = track_clip(samples, FIELD)
+    assert len(tracks) == 1 and len(joins) == 1
+    assert tracks[0].number() == "24"
+
+
+def test_track_that_changes_number_is_split():
+    samples = numbered(lambda t: (500, 500, 0.9), "24")
+    half = len(samples) // 2
+    samples = [
+        (*s[:5], [clean("24" if i < half else "16", 0.9)])
+        for i, s in enumerate(samples)
+    ]
+    tracks, joins = track_clip(samples, FIELD)
+    assert [t.number() for t in sorted(tracks, key=lambda t: t.frames[0])] == [
+        "24",
+        "16",
+    ]
+    assert joins == []
+    assert sum(len(p.frames) for p in split_numbers(tracks)) == len(samples)

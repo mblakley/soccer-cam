@@ -11,7 +11,10 @@ import cv2
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
+from training.player_tracks.numbers import vote
+
 BLOCKED = 1e6
+LISTS = ("frames", "times", "boxes", "teams", "inside", "colours", "reads")
 
 
 @dataclass(frozen=True)
@@ -41,6 +44,7 @@ class Piece:
     teams: list = field(default_factory=list)
     inside: list = field(default_factory=list)
     colours: list = field(default_factory=list)
+    reads: list = field(default_factory=list)
     velocity: np.ndarray = field(default_factory=lambda: np.zeros(2))
 
     @property
@@ -55,6 +59,13 @@ class Piece:
         best = int(np.argmax(counts))
         return str(names[best]) if counts[best] >= 0.7 * len(votes) else None
 
+    def number(self):
+        return vote(self.reads)
+
+    def part(self, lo, hi):
+        """The same piece limited to boxes ``lo:hi``."""
+        return Piece(**{name: getattr(self, name)[lo:hi] for name in LISTS})
+
     def colour(self, last=None):
         """Typical shirt colour, over the whole piece or its last few boxes."""
         seen = [
@@ -62,7 +73,7 @@ class Piece:
         ]
         return np.mean(seen, axis=0) if len(seen) >= 3 else None
 
-    def add(self, frame, time, box, team, inside, colour=None):
+    def add(self, frame, time, box, team, inside, colour=None, read=None):
         if self.boxes:
             step = max(time - self.times[-1], 1e-6)
             # Head and foot shift separately when a box is cut or shared.
@@ -80,6 +91,7 @@ class Piece:
         self.teams.append(team)
         self.inside.append(inside)
         self.colours.append(colour)
+        self.reads.append(read)
 
 
 def ends(box):
@@ -114,12 +126,12 @@ def colour_gap(one, other):
 
 
 def short_tracks(samples, polygon, cfg):
-    """``samples``: ``(frame, time, boxes[n,5], teams[n], colours[n])`` in time order.
+    """``samples``: ``(frame, time, boxes[n,5], teams[n], colours[n], reads[n])`` in time order.
 
     Colours are square roots of :func:`appearance.shirt_colour`, or None.
     """
     active, finished = [], []
-    for frame, time, boxes, teams, colours in samples:
+    for frame, time, boxes, teams, colours, reads in samples:
         edge = [field_distance(polygon, b) for b in boxes]
         keep = [i for i, e in enumerate(edge) if e >= -cfg.edge_margin]
         finished += [p for p in active if time - p.times[-1] > cfg.lost_seconds]
@@ -157,7 +169,7 @@ def short_tracks(samples, polygon, cfg):
                     continue
                 i = group[c]
                 active[waiting[r]].add(
-                    frame, time, boxes[i], teams[i], edge[i] >= 0, colours[i]
+                    frame, time, boxes[i], teams[i], edge[i] >= 0, colours[i], reads[i]
                 )
                 matched.add(waiting[r])
                 free.discard(i)
@@ -165,7 +177,9 @@ def short_tracks(samples, polygon, cfg):
         for i in sorted(free):
             if boxes[i][4] >= cfg.strong:
                 piece = Piece()
-                piece.add(frame, time, boxes[i], teams[i], edge[i] >= 0, colours[i])
+                piece.add(
+                    frame, time, boxes[i], teams[i], edge[i] >= 0, colours[i], reads[i]
+                )
                 active.append(piece)
     return finished + active
 
@@ -185,7 +199,13 @@ def end_velocity(piece, at_end, seconds=0.6):
 
 def join_cost(a, b, cfg):
     gap = b.times[0] - a.times[-1]
-    if not 0 < gap <= cfg.join_seconds:
+    if gap <= 0:
+        return BLOCKED
+    one, other = a.number(), b.number()
+    if one and other and one != other:
+        return BLOCKED
+    same_shirt = one is not None and one == other
+    if gap > cfg.join_seconds and not same_shirt:
         return BLOCKED
     team_a, team_b = a.team(), b.team()
     if team_a and team_b and team_a != team_b:
@@ -193,6 +213,10 @@ def join_cost(a, b, cfg):
     tint = colour_gap(a.colour(), b.colour()) or 0.0
     if tint > 0.6 * cfg.colour_limit:
         return BLOCKED
+    if same_shirt and team_a and team_a == team_b:
+        # The number settles who it is; only check that a player could get there.
+        far = box_gap(a.boxes[-1], b.boxes[0], 0.0) / min(a.height, b.height)
+        return 0.05 + 0.001 * gap if far <= 2 + 5 * gap else BLOCKED
     size = abs(np.log(b.height / a.height))
     if size > cfg.size_change + 0.1 * gap:
         return BLOCKED
@@ -206,6 +230,49 @@ def join_cost(a, b, cfg):
     if miss > gate:
         return BLOCKED
     return miss / gate + 0.5 * size + 0.08 * gap + cfg.colour_weight * tint
+
+
+def split_numbers(pieces):
+    """Cut a piece that carries one number early and another later.
+
+    The cut goes where a same-team player came closest between the two numbers, since
+    that is where tracks swap.
+    """
+    done, queue = [], list(pieces)
+    while queue:
+        piece = queue.pop()
+        marks = [i for i, read in enumerate(piece.reads) if read is not None]
+        best = None
+        for before, after in zip(marks, marks[1:], strict=False):
+            first, second = vote(piece.reads[: before + 1]), vote(piece.reads[after:])
+            if first and second and first != second:
+                support = sum(r[1] for r in piece.reads[:after] if r and r[0] == first)
+                support += sum(
+                    r[1] for r in piece.reads[after:] if r and r[0] == second
+                )
+                if best is None or support > best[0]:
+                    best = (support, before, after)
+        if best is None:
+            done.append(piece)
+            continue
+        _, before, after = best
+        others = [p for p in done + queue if p is not piece]
+        cut = min(
+            range(before + 1, after + 1), key=lambda i: nearest_player(piece, i, others)
+        )
+        queue += [piece.part(0, cut), piece.part(cut, None)]
+    return done
+
+
+def nearest_player(piece, i, others):
+    """Distance in body heights to the closest other piece at box ``i``."""
+    frame, best = piece.frames[i], BLOCKED
+    for other in others:
+        if other.frames[0] - 8 <= frame <= other.frames[-1] + 8:
+            k = int(np.argmin(np.abs(np.asarray(other.frames) - frame)))
+            if abs(other.frames[k] - frame) <= 8:
+                best = min(best, box_gap(piece.boxes[i], other.boxes[k], 0.0))
+    return best / piece.height
 
 
 def join_pieces(pieces, cfg):
@@ -243,7 +310,7 @@ def join_pieces(pieces, cfg):
                     "cost": round(value, 3),
                 }
             )
-            for name in ("frames", "times", "boxes", "teams", "inside", "colours"):
+            for name in LISTS:
                 getattr(a, name).extend(getattr(b, name))
             alive[j] = False
             cost[j, :] = cost[:, j] = BLOCKED
@@ -269,5 +336,6 @@ def track_clip(samples, polygon, cfg=None, join=True):
     pieces = short_tracks(samples, polygon, cfg)
     joins = []
     if join:
+        pieces = split_numbers(pieces)
         pieces, joins = join_pieces(pieces, cfg)
     return players_only(pieces, cfg), joins

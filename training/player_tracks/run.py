@@ -8,11 +8,12 @@ from pathlib import Path
 import numpy as np
 
 from training.player_tracks.appearance import find_kits, kit_of
+from training.player_tracks.numbers import clean
 from training.player_tracks.shape import ExpectedHeight, whole_players
 from training.player_tracks.tracking import Settings, track_clip
 
 
-def load_samples(path, fps):
+def load_samples(path, fps, numbers=None):
     """``(samples, header, index)``; ``index[frame]`` gives each box's crop row."""
     data = np.load(path)
     header = json.loads(str(data["header"]))
@@ -25,6 +26,10 @@ def load_samples(path, fps):
     ]
     height = ExpectedHeight(rows[rows[:, 5] >= 0.5, 1:], tuple(header["size"]))
     ratio = height.ratio(rows[:, 1:])
+    reads = {}
+    if numbers:
+        raw = json.loads(Path(numbers).read_text(encoding="utf-8"))
+        reads = {int(i): clean(*read) for i, read in raw.items()}
     samples, index = [], {}
     for frame in range(header["start"], header["end"], header["stride"]):
         pick = np.flatnonzero(rows[:, 0] == frame)
@@ -37,6 +42,7 @@ def load_samples(path, fps):
                 rows[pick, 1:],
                 [teams[i] for i in pick],
                 [np.sqrt(colours[i]) if known[i] else None for i in pick],
+                [reads.get(int(i)) for i in pick],
             )
         )
     return samples, header, index
@@ -68,6 +74,7 @@ def as_json(pieces, joins, header, cfg):
             {
                 "id": i,
                 "team": p.team(),
+                "number": p.number(),
                 "frames": [int(f) for f in p.frames],
                 "boxes": [[round(float(v), 1) for v in b[:4]] for b in p.boxes],
             }
@@ -80,11 +87,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--crops", type=Path, required=True)
     parser.add_argument("--fps", type=float, required=True)
+    parser.add_argument("--numbers", type=Path, help="Output of the numbers step")
     parser.add_argument("--no-join", action="store_true")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     cfg = Settings()
-    samples, header, _ = load_samples(args.crops, args.fps)
+    samples, header, _ = load_samples(args.crops, args.fps, args.numbers)
     pieces, joins = track_clip(samples, header["polygon"], cfg, join=not args.no_join)
     result = as_json(pieces, joins, header, cfg)
     args.output.write_text(json.dumps(result), encoding="utf-8")
