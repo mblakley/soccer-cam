@@ -31,7 +31,9 @@ cheap pass for close, big, clear balls; small and far balls stay with B. This bu
   decoded frame, else EXP-HYB-07's measure on B's tile, else the router's expected diameter (which
   measures about 1.2x too small on the near field). The source is recorded per box.
 - **Hard background.** On machine-label frames, B's other responses at least ``HARD_AWAY_PX`` from
-  every box, by category (static spot, head, off field, on field other).
+  every box, by category (static spot, head, off field, on field other). A spot of any category
+  (B's or Near's) that the image shows as a ball is an ignore region, never a negative: still and
+  spare balls are real balls.
 - **Negatives.** Round 4's background canvases, round 5's far scenes and trusted human label rows
   (at most ``NEGATIVES_PER_GAME`` per game, ``NEGATIVE_GAP_FRAMES`` from any positive): frames with
   no target. Their known balls are ignore regions.
@@ -740,9 +742,10 @@ MACHINE_FIT_MAX_RATIO = 4.0
 HELD_FEET_SHARE = (
     0.25  # a ball inside a person box above its bottom quarter is held or carried
 )
-# Hard-negative categories that may be real balls (spare balls, ball piles): an ignore region when
-# the image shows a ball there (``image_looks_like_ball``), a negative otherwise (bags, cones).
-HARD_AS_IGNORE = ("static spot", "looks like a ball")
+# Any hard-negative spot, whatever its category, may be a real ball (a spare ball, a still ball, a
+# pile): it is an ignore region when the image shows a ball there (``image_looks_like_ball``), a
+# negative otherwise (bags, cones, feet). Ruling 2026-12-17: still balls are never negatives.
+HARD_IGNORE_SOURCES = ("b_hard", "near_hard")
 HARD_FRAME_SHARE_MAX = (
     0.4  # rows carrying a hard negative, at most this share of all rows
 )
@@ -826,8 +829,8 @@ def near_hard_negatives(
     response for ``NEAR_HARD_STATIC_MIN_S`` or more, ``fixed_response_rows``), ``looks like a
     ball`` (B scores ``HARD_MIN_SCORE`` or more within ``max(NEAR_BALL_LIKE_PX, d / 2)``), ``head or
     player`` (top third of a person box), ``below field`` (outside the polygon), ``other``. The first
-    two may be real balls (spare balls, piles): ``cut`` makes them ignore regions where the image
-    shows a ball (``HARD_AS_IGNORE``), negatives where it does not. Frames are picked by the negative groups, at most ``NEAR_HARD_CAP_PER_GAME_GROUP``
+    two are likely real balls (spare balls, piles); ``cut`` makes any spot of any group an ignore
+    region where the image shows a ball, a negative where it does not. Frames are picked by the negative groups, at most ``NEAR_HARD_CAP_PER_GAME_GROUP``
     per group, spread evenly over the run; each picked frame carries all its points."""
     from video_grouper.inference.fixed_responses import (  # noqa: PLC0415
         fixed_response_rows,
@@ -1502,7 +1505,8 @@ def build(args) -> None:
     # At most HARD_FRAME_SHARE_MAX of all frames carry a hard negative: thin the frames added only
     # for Near hard negatives, evenly per game.
     def has_negative(spots):
-        # a static or ball-like spot stays a negative when the image shows no ball: count it
+        # counted before the image check in ``cut``, which may turn spots into ignore regions:
+        # conservative, the cap can only thin more than needed
         return bool(spots)
 
     added = sorted(k for k, o in negatives.items() if o == NEAR_HARD_ORIGIN)
@@ -1770,7 +1774,7 @@ def build(args) -> None:
         out / "hard_as_ignore_contact_sheet.png",
         n=40,
         field="ignore",
-        keep=lambda g: g.get("why") in HARD_AS_IGNORE,
+        keep=lambda g: g.get("source") in HARD_IGNORE_SOURCES,
     )
     refused_sheet = contact_sheet(
         rows,
@@ -1781,7 +1785,7 @@ def build(args) -> None:
         keep=lambda g: is_machine(g["source"]) and "why" in g,
     )
     log(
-        f"contact sheets: {as_ignore_sheet} static or ball-like, {refused_sheet} refused machine"
+        f"contact sheets: {as_ignore_sheet} ball-like spots ignored, {refused_sheet} refused machine"
     )
     log(
         f"contact sheet: {near_sheet} Near hard negatives in "
@@ -1855,13 +1859,15 @@ def build(args) -> None:
             "needs_tracked_ball": "yes; it is an ignore region on the frame",
             "groups": {
                 "static spot": "fixed_response_rows with min_run_s "
-                f"{NEAR_HARD_STATIC_MIN_S:g}; an ignore region (may be spare balls)",
+                f"{NEAR_HARD_STATIC_MIN_S:g} (may be spare balls)",
                 "looks like a ball": f"B >= {HARD_MIN_SCORE} within max({NEAR_BALL_LIKE_PX:g} px, "
-                "d/2); an ignore region",
+                "d/2)",
                 "head or player": "top third of a person box",
                 "below field": "outside the field polygon",
                 "other": "none of the above",
             },
+            "ball_in_the_image": "a spot of any group, B's or Near's, is an ignore region where "
+            "the image shows a ball (image_looks_like_ball), a negative otherwise",
             "cap_frames_per_game_group": NEAR_HARD_CAP_PER_GAME_GROUP,
             "max_share_of_rows_with_a_hard_negative": HARD_FRAME_SHARE_MAX,
             "contact_sheets": {
@@ -2269,11 +2275,14 @@ def cut(
                 "tile": tile,
             }
         )
-    # A static or ball-like spot that the image shows as a ball (spare balls, piles) is an ignore
-    # region; one that is not (a bag, a cone, a shadow) stays a negative.
+    # A spot of any category that the image shows as a ball (a spare or still ball, a pile) is an
+    # ignore region; one that is not (a bag, a cone, a foot, a shadow) stays a negative. A spot within
+    # HARD_AWAY_PX of a box is that ball: it is dropped, never an ignore region over a target.
     as_ignore = set()
     for i, h in enumerate(hard):
-        if h["category"] in HARD_AS_IGNORE and canvas.top <= h["y"] < canvas.bottom:
+        if canvas.top <= h["y"] < canvas.bottom and all(
+            math.hypot(h["x"] - b["x"], h["y"] - b["y"]) >= HARD_AWAY_PX for b in boxes
+        ):
             d = h.get("expected_d") or float("nan")
             im = measure_on_frame(image, h["x"], h["y"], d)
             if image_looks_like_ball(im, d):

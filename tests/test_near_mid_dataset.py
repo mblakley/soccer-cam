@@ -667,6 +667,50 @@ def test_static_and_ball_like_spots_are_ignored_only_where_the_image_shows_a_bal
     assert row is None and rejected
 
 
+def test_a_ball_in_the_image_is_ignored_whatever_its_category(tmp_path):
+    """A still ball is a real ball: off field, on a player or anywhere else, a spot the image shows
+    as a ball is an ignore region, never a negative."""
+    canvas = nm.BandCanvas.for_game(SIZE, POLYGON)
+    y = (canvas.top + canvas.bottom) / 2
+    white, black = (235, 235, 235), (20, 20, 20)
+    spots = [
+        {"x": x, "y": y, "category": cat, "source": src, "expected_d": 14.0}
+        for x, cat, src in (
+            (1500.0, "off field", "b"),
+            (2500.0, "on field other", "b"),
+            (3500.0, "below field", "near"),
+            (4500.0, "head or player", "near"),
+            (5500.0, "other", "near"),
+            (6500.0, "below field", "near"),  # a dark bag: stays a negative
+        )
+    ]
+    draw = [(x, y, 16, white) for x in (1500, 2500, 3500, 4500, 5500)]
+    draw.append((6500, y, 16, black))
+    row, _, _ = _cut(tmp_path, 10, spots, draw=draw)
+    assert [h["x"] for h in row["hard_negatives"]] == [6500.0]
+    assert row["hard_negatives"][0]["image_check"] == "not a ball in the image"
+    assert sorted((g["x"], g["why"], g["source"]) for g in row["ignore"]) == [
+        (1500.0, "off field", "b_hard"),
+        (2500.0, "on field other", "b_hard"),
+        (3500.0, "below field", "near_hard"),
+        (4500.0, "head or player", "near_hard"),
+        (5500.0, "other", "near_hard"),
+    ]
+    assert {g["source"] for g in row["ignore"]} <= set(nm.HARD_IGNORE_SOURCES)
+
+
+def test_a_ball_like_spot_beside_a_box_is_not_an_ignore_region_over_it(tmp_path):
+    canvas = nm.BandCanvas.for_game(SIZE, POLYGON)
+    y = (canvas.top + canvas.bottom) / 2
+    ball = nm.Ball("g", 11, 3000.0, y, "machine_b", "", measured_d=16.0)
+    beside = {"x": 3030.0, "y": y, "category": "on field other", "source": "b",
+              "expected_d": 14.0}  # fmt: skip
+    row, _, _ = _cut(tmp_path, 11, [beside], balls=[ball], kind="positive", origin="x")
+    assert [b["x"] for b in row["boxes"]] == [3000.0]
+    assert not [g for g in row["ignore"] if g["source"] in nm.HARD_IGNORE_SOURCES]
+    assert row["hard_negatives"] == []
+
+
 def test_machine_box_is_sized_from_the_image_or_ignored():
     b = nm.Ball("g", 1, 0.0, 0.0, "machine_b", "")
     assert nm.machine_box_refusal(b, {"d": 14.0}, 14.0) is None
