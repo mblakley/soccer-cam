@@ -775,6 +775,29 @@ REVIEWED_NOT_NEGATIVE = {
         (74648, 1055, 863, "at players' feet, may be a ball"),
     )
 }
+# The same review's spots that are clearly not balls: kept as negatives even from a half run
+# without person boxes (``NO_PEOPLE_DROP``).
+REVIEWED_NEGATIVE = {
+    (_FAIRPORT_0530, f, x, y): what
+    for f, x, y, what in (
+        (15240, 6613, 1337, "a pile of bags and clothing"),
+        (16840, 7234, 1354, "a folding chair's leg joint"),
+        (16856, 7235, 1354, "a folding chair's leg joint"),
+        (16900, 7231, 1357, "a folding chair's leg joint"),
+        (19392, 7234, 1357, "a folding chair's leg joint"),
+        (19400, 7233, 1356, "a folding chair's leg joint"),
+        (21132, 7234, 1354, "a folding chair's leg joint"),
+        (23748, 7238, 1350, "a folding chair's leg joint"),
+        (23764, 7237, 1356, "a folding chair's leg joint"),
+        (23780, 7238, 1351, "a folding chair's leg joint"),
+        (33836, 4317, 1211, "a flat disc marker"),
+        (36468, 255, 1131, "the corner flag's base"),
+        (70880, 4630, 1180, "hands holding a red object"),
+    )
+}
+NO_PEOPLE_DROP = (
+    "the half run has no person boxes and the spot is not on the reviewed keep list"
+)
 
 
 def ball_sized_in_image(image_measure: dict, spot: dict) -> bool:
@@ -812,12 +835,15 @@ def at_person(x: float, y: float, d, people, head_share: float) -> bool:
     return False
 
 
-def hard_spots(cands, kept, ball_xy, polygon, people, geometry) -> list[dict]:
+def hard_spots(
+    cands, kept, ball_xy, polygon, people, geometry, people_known: bool = True
+) -> list[dict]:
     """B's other responses on a frame whose ball is known: score >= ``HARD_MIN_SCORE``, at least
     ``HARD_AWAY_PX`` from the ball, expected diameter >= ``MIN_DIAMETER_PX``. Each gets a category:
     ``static spot`` (a fixed response the tracker removes), ``head`` (top quarter of a person box),
     ``off field`` (outside the polygon: below the near line or beside it, spare balls and benches)
-    or ``on field other``."""
+    or ``on field other``. ``people_known`` is False when the half run has no person boxes: its
+    spots cannot be checked for a ball at a foot (``NO_PEOPLE_DROP``)."""
     poly = np.asarray(polygon, dtype=np.float32).reshape(-1, 1, 2)
     kept_set = {
         (round(float(x), 2), round(float(y), 2))
@@ -853,6 +879,7 @@ def hard_spots(cands, kept, ball_xy, polygon, people, geometry) -> list[dict]:
                 "category": cat,
                 "source": "b",
                 "at_person": at_person(x, y, d, people, HARD_HEAD_SHARE),
+                "people_known": people_known,
             }
         )
     return out
@@ -1134,6 +1161,7 @@ def machine_balls(
             polygon,
             people.get(str(f), []) if people else [],
             geometry,
+            people_known=bool(people),
         )
         for f in frames
     }
@@ -1805,6 +1833,7 @@ def build(args) -> None:
     per_camera = defaultdict(Counter)
     hard_counts = Counter()
     dropped_counts = Counter()
+    refused_no_people = defaultdict(Counter)
     ignore_counts = Counter()
     for r in rows:
         cam = "{}x{}".format(*meta[r["game"]]["size"])
@@ -1815,7 +1844,10 @@ def build(args) -> None:
             hard_counts[f"{src}: {h['category']}"] += 1
             per_game[r["game"]][f"hard negative ({src}): {h['category']}"] += 1
         for h in r.get("hard_negatives_dropped", []):
-            dropped_counts[h["dropped"].split(":")[0]] += 1
+            src = {"near": "Near", "b": "B"}[h["source"]]
+            dropped_counts[f"{src}: {h['dropped'].split(':')[0]}"] += 1
+            if h["dropped"] == NO_PEOPLE_DROP:
+                refused_no_people[src][r["game"]] += 1
         for g in r["ignore"]:
             ignore_counts[g.get("why") or "known ball, not a target"] += 1
         for b in r["boxes"]:
@@ -1949,10 +1981,15 @@ def build(args) -> None:
             "at_person": "a spot inside a person box below its head zone, or within one ball "
             "size of the box's bottom edge, is dropped (a ball at a foot or in hands); head-zone "
             "spots stay negatives. Needs person boxes in the half run (machine_labels "
-            "people_boxes); without them it cannot apply",
+            "people_boxes); a run without them has its spots refused (NO_PEOPLE_DROP) unless "
+            "they are on reviewed_negative",
             "reviewed_not_negative": [
                 {"game": g, "frame": f, "x": x, "y": y, "why": w}
                 for (g, f, x, y), w in sorted(REVIEWED_NOT_NEGATIVE.items())
+            ],
+            "reviewed_negative": [
+                {"game": g, "frame": f, "x": x, "y": y, "what": w}
+                for (g, f, x, y), w in sorted(REVIEWED_NEGATIVE.items())
             ],
             "cap_frames_per_game_group": NEAR_HARD_CAP_PER_GAME_GROUP,
             "max_share_of_rows_with_a_hard_negative": HARD_FRAME_SHARE_MAX,
@@ -2042,6 +2079,10 @@ def build(args) -> None:
             "per_camera": {k: dict(v) for k, v in per_camera.items()},
             "hard_negatives_by_category": dict(hard_counts),
             "hard_negatives_dropped": dict(dropped_counts),
+            "hard_negatives_refused_no_person_boxes": {
+                src: {"total": sum(c.values()), **dict(c)}
+                for src, c in refused_no_people.items()
+            },
             "ignore_regions_by_reason": dict(ignore_counts),
             "boxes_by_size_source": dict(size_sources),
             "image_sized_contact_sheet": {
@@ -2427,6 +2468,15 @@ def cut(
         why = REVIEWED_NOT_NEGATIVE.get((gid, int(frame), round(h["x"]), round(h["y"])))
         if why:
             dropped_hard.append({**h, "dropped": f"reviewed by eye: {why}"})
+            kept_hard.remove(h)
+    # A run without person boxes cannot rule out a ball at a foot: its spots are refused unless
+    # the eye review kept them.
+    for h in list(kept_hard):
+        what = REVIEWED_NEGATIVE.get((gid, int(frame), round(h["x"]), round(h["y"])))
+        if what:
+            h["reviewed_negative"] = what
+        elif h.get("people_known") is False:
+            dropped_hard.append({**h, "dropped": NO_PEOPLE_DROP})
             kept_hard.remove(h)
     if negative_origin == NEAR_HARD_ORIGIN and not any(
         h.get("source") == "near" for h in kept_hard

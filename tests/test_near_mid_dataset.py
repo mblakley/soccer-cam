@@ -874,3 +874,51 @@ def test_a_spot_at_a_person_is_never_a_negative(tmp_path):
     assert [(h["x"], h["dropped"]) for h in row["hard_negatives_dropped"]] == [
         (2000.0, nm.AT_PERSON_DROP)
     ]
+
+
+def test_spots_from_a_run_without_person_boxes_are_refused_unless_reviewed(
+    tmp_path, monkeypatch
+):
+    """A run without person boxes cannot rule out a ball at a foot: its spots are not negatives,
+    except those the eye review kept. The frame and its box stay."""
+    canvas = nm.BandCanvas.for_game(SIZE, POLYGON)
+    y = (canvas.top + canvas.bottom) / 2
+    ball = nm.Ball("g", 15, 3000.0, y, "machine_b", "", measured_d=16.0)
+    spots = [
+        {
+            "x": x,
+            "y": y,
+            "category": "off field",
+            "source": "b",
+            "expected_d": 14.0,
+            "at_person": False,
+            "people_known": False,
+        }  # fmt: skip
+        for x in (5000.0, 6000.0)
+    ]
+    monkeypatch.setitem(nm.REVIEWED_NEGATIVE, ("g", 15, 6000, round(y)), "a chair")
+    row, _, _ = _cut(tmp_path, 15, spots, balls=[ball], kind="positive", origin="x")
+    assert [b["x"] for b in row["boxes"]] == [3000.0]
+    assert [(h["x"], h["reviewed_negative"]) for h in row["hard_negatives"]] == [
+        (6000.0, "a chair")
+    ]
+    assert [(h["x"], h["dropped"]) for h in row["hard_negatives_dropped"]] == [
+        (5000.0, nm.NO_PEOPLE_DROP)
+    ]
+
+
+def test_b_spots_record_whether_the_run_had_person_boxes():
+    geometry = nm.game_geometry(POLYGON, SIZE)
+    canvas = nm.BandCanvas.for_game(SIZE, POLYGON)
+    y = (canvas.top + canvas.bottom) / 2
+    y = canvas.bottom - 20  # near the camera: ball-sized
+    assert (
+        geometry.expected_ball_diameter_px(np.array([[5000.0, y]]))[0]
+        >= nm.MIN_DIAMETER_PX
+    )
+    cands = [[3000.0, y, 0.9], [5000.0, y, 0.6]]
+    for known in (True, False):
+        out = nm.hard_spots(
+            cands, cands, (3000.0, y), POLYGON, [], geometry, people_known=known
+        )
+        assert out and all(h["people_known"] is known for h in out)
