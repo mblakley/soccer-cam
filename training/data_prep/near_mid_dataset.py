@@ -5,22 +5,30 @@ is routed only where ``world_geometry`` expects a ball of 14 px or more. The nea
 cheap pass for close, big, clear balls; small and far balls stay with B. This builder keeps round
 5's rows and adds the frames it lacked, on a canvas cut from geometry instead of fixed rows:
 
-- **Canvas.** Per game, rows ``[band top, frame bottom]`` at full width, where the band top is the
-  highest field row at which ``build_field_geometry(polygon, image_size=...)`` (the path the router
-  uses) expects a ball of ``THRESHOLD_PX`` or more. The scale is per camera (source frame size, no
+- **Canvas.** Per camera (source frame size, as ``NearCanvas`` takes one ``band_rows`` at
+  inference), rows ``[band top, frame bottom]`` at full width. A game's band top is the highest
+  field row at which ``build_field_geometry(polygon, image_size=...)`` (the path the router uses)
+  expects a ball of ``THRESHOLD_PX`` or more; the camera's is the highest of its games'. The scale is
+  per camera (source frame size, no
   camera brand): ``TARGET_PX`` over the smallest expected diameter inside that camera's bands, so the
   smallest in-band ball is at least ``TARGET_PX`` at the model input. Padded to a multiple of 32.
 - **Positives.** Every known ball position on a frame whose position the builder can trust:
   human-set label rows moved to their judged frame (``frame_fix``) or written under the on-frame rule
-  (DECISIONS 2026-12-09 (e), from that date on); round 5's training rows (each matched to its
-  reference image on decoded frames); and detector B's tile labels, each registered against its tile
-  on the decoded frame. A frame is a positive when one of its balls lies inside the canvas with an
+  (DECISIONS 2026-12-09 (e), from that date on); round 5's training rows (those round 3/4
+  registered against a B tile are registered again on the decoded frame); detector B's tile labels,
+  each registered against its tile on the decoded frame; and labels from detector B's half runs
+  (``machine_balls``), filtered and capped. A row whose only sources are B tiles or round 5 is
+  dropped when its registration fails. A frame is a positive when one of its balls lies inside the canvas with an
   expected diameter of at least ``MIN_DIAMETER_PX``. Every other known ball inside the canvas is
   boxed too, so no ball is ever taught as background. A box whose ball EXP-HYB-07 could not measure
-  because it merged with something or its estimates spread (occluded or ambiguous) gets weight
-  ``AMBIGUOUS_WEIGHT``; every other box weight 1.
-- **Box size.** Side ``1.2 x d``: d is a size a person drew, else EXP-HYB-07's measured diameter,
-  else the router's expected diameter.
+  because it merged with something or its estimates spread (occluded or ambiguous), and a machine
+  label the frame measure could not confirm, get weight ``AMBIGUOUS_WEIGHT``; every other box
+  weight 1.
+- **Box size.** Side ``1.2 x d``: d is a size a person drew, else EXP-HYB-07's ball measure on the
+  decoded frame, else EXP-HYB-07's measure on B's tile, else the router's expected diameter (which
+  measures about 1.2x too small on the near field). The source is recorded per box.
+- **Hard background.** On machine-label frames, B's other responses at least ``HARD_AWAY_PX`` from
+  every box, by category (static spot, head, off field, on field other).
 - **Negatives.** Round 4's background canvases, round 5's far scenes and trusted label rows whose
   ball lies above the canvas: frames whose canvas holds no known ball.
 - **Held out.** ``HELD_OUT`` games are dropped before any of their label files is opened, and every
@@ -258,18 +266,29 @@ def jittered_canvas(
     return image
 
 
+SHIFT_OFFSETS = ((0, 0), (0.5, 0.5), (1, 1), (16, 16), (31, 31), (-16, -16), (-31, -31))
+
+
 def shift_stability(
-    detect, frames, offsets, match_px: float, score: float = 0.30
+    detect, frames, offsets=SHIFT_OFFSETS, match_px: float = 6.0, score: float = 0.30
 ) -> dict:
     """Do label-matched detections survive moving the canvas origin?
 
     ``detect(frame, dx, dy)`` returns native ``(x, y, score)`` rows for one frame with the origin
-    moved by ``(dx, dy)`` canvas px. ``frames`` holds ``{"key", "balls": [(x, y), ...]}``. A ball
-    counts when its best matched score is at least ``score`` at offset ``(0, 0)``; it survives when it
-    is at least ``score`` at every offset. Reports the surviving share and the score spread."""
-    counted = survived = 0
+    moved by ``(dx, dy)`` canvas px. ``frames`` holds ``{"key", "balls": [(x, y), ...],
+    "canvas_xy": [(cx, cy), ...], "content": (w, h)}``: each ball's position on the zero-offset
+    canvas and the canvas's content size. The first offset must be ``(0, 0)``.
+
+    A ball counts when it stays inside the content at every offset (a ball pushed off the canvas
+    is not instability) and its best matched score is at least ``score`` at ``(0, 0)``; it
+    survives when it is at least ``score`` at every offset. Balls missed at ``(0, 0)`` but found
+    elsewhere are reported apart (``found_only_shifted``)."""
+    if tuple(offsets[0]) != (0, 0):
+        raise ValueError("the first offset must be (0, 0)")
+    counted = survived = only_shifted = edge = 0
     spreads = []
     for frame in frames:
+        cw, ch = frame["content"]
         per_offset = []
         for dx, dy in offsets:
             rows = np.asarray(detect(frame, dx, dy), dtype=np.float64).reshape(-1, 3)
@@ -279,8 +298,12 @@ def shift_stability(
                 best.append(float(rows[near, 2].max(initial=0.0)))
             per_offset.append(best)
         table = np.asarray(per_offset)  # offsets x balls
-        for j in range(table.shape[1]):
+        for j, (cx, cy) in enumerate(frame["canvas_xy"]):
+            if not all(0 <= cx - dx < cw and 0 <= cy - dy < ch for dx, dy in offsets):
+                edge += 1
+                continue
             if table[0, j] < score:
+                only_shifted += bool((table[1:, j] >= score).any())
                 continue
             counted += 1
             survived += bool((table[:, j] >= score).all())
@@ -293,6 +316,8 @@ def shift_stability(
         "survive_share": survived / counted if counted else None,
         "spread_median": float(np.median(spreads)) if spreads else None,
         "spread_p90": float(np.percentile(spreads, 90)) if spreads else None,
+        "found_only_shifted": only_shifted,
+        "left_out_near_canvas_edge": edge,
     }
 
 
@@ -419,6 +444,19 @@ def label_file_balls(
     return balls, counts, moved
 
 
+def round5_register(row: dict) -> dict | None:
+    """The B tile round 3/4 registered a row against, to check it again on the decoded frame."""
+    reg = row.get("registration")
+    if not reg or not reg.get("reference"):
+        return None
+    game, frame, tx, ty = tile_origin(reg["reference"])
+    if game != row["game"] or frame != int(row["frame"]) or int(reg["frame"]) != frame:
+        raise ValueError(
+            f"round-5 row and its registration tile disagree: {row['game']} {row['frame']}"
+        )
+    return {"frame": frame, "tile": reg["reference"], "origin": (tx, ty)}
+
+
 def round5_balls(
     plan: dict, base: dict, mined: dict
 ) -> tuple[list[Ball], list[tuple[str, int, str]]]:
@@ -446,6 +484,7 @@ def round5_balls(
                 *r["source_box"][:2],
                 "round5",
                 f"base {r['role']}",
+                register=round5_register(r),
             )
         )
         if r["role"] == "far":
@@ -456,7 +495,13 @@ def round5_balls(
             x, y = native(r["box"])
             balls.append(
                 Ball(
-                    r["game"], int(r["frame"]), x, y, "round5", "background canvas ball"
+                    r["game"],
+                    int(r["frame"]),
+                    x,
+                    y,
+                    "round5",
+                    "background canvas ball",
+                    register=round5_register(r),
                 )
             )
             background.append((r["game"], int(r["frame"]), "round-4 background canvas"))
@@ -815,8 +860,9 @@ def machine_balls(
 
 
 def machine_run(run_dir: Path, pin) -> tuple[str, int, list, dict, dict]:
-    """Read one full-game run of detector B: a production run (``spec.json``, global frames) or a
-    half run (``produced_on.json``, frames counted from the half's ``grid.g_offset``).
+    """Read one half run of detector B (``produced_on.json``: the half clip's frames counted from
+    ``grid.g_offset`` on game.json's global axis). Production runs (``spec.json``) are refused:
+    their frame axis is their own combined video's.
 
     Returns ``(game id, frame offset, active ranges, run facts, detections)``."""
     if run_dir.name in EXCLUDED_MACHINE_RUNS:
@@ -833,19 +879,12 @@ def machine_run(run_dir: Path, pin) -> tuple[str, int, list, dict, dict]:
         pts = poly.get("polygon", poly) if isinstance(poly, dict) else poly
         poly_sha = polygon_sha256(np.asarray(pts, dtype=np.float64))
     if (run_dir / "spec.json").exists():
-        spec = json.loads(
-            Path(pin(f"run_spec:{run_dir.name}", run_dir / "spec.json")).read_bytes()
+        # A production run numbers frames on its own combined video; nothing ties that axis to
+        # game.json's global frames (NY Rush 2025.05.17's run was off), so it cannot be used.
+        raise ValueError(
+            f"B run {run_dir}: production runs have no verified tie to game.json's frame axis"
         )
-        if spec.get("detector_mode") != "b":
-            raise ValueError(f"B run {run_dir}: detector_mode is not b")
-        gid, offset = spec["game_id"], 0
-        active = [
-            (int(v["start"]), int(v["end"]))
-            for v in (spec.get("halves") or {}).values()
-        ]
-        rotation = int(spec.get("source_video_rotation", 0))
-        det = json.loads(Path(pin(f"detections:{run_dir.name}", det_path)).read_bytes())
-    elif (run_dir / "produced_on.json").exists():
+    if (run_dir / "produced_on.json").exists():
         info = json.loads(
             Path(
                 pin(f"run_produced_on:{run_dir.name}", run_dir / "produced_on.json")
@@ -878,15 +917,20 @@ def machine_run(run_dir: Path, pin) -> tuple[str, int, list, dict, dict]:
 
 
 def git_revision(root: Path) -> str:
+    """The checked-out commit; refuses a working tree with changes to tracked files."""
+
+    def git(*a):
+        return subprocess.run(
+            ["git", "-C", str(root), *a], capture_output=True, text=True, check=True
+        ).stdout.strip()
+
+    if git("status", "--porcelain", "--untracked-files=no"):
+        raise RuntimeError("the code checkout has uncommitted changes")
+    head = git("rev-parse", "HEAD")
     rev = root / "REVISION"
-    if rev.exists():
-        return rev.read_text().strip()
-    return subprocess.run(
-        ["git", "-C", str(root), "rev-parse", "HEAD"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
+    if rev.exists() and rev.read_text().strip() != head:
+        raise RuntimeError("REVISION disagrees with the checked-out commit")
+    return head
 
 
 def build(args) -> None:
@@ -992,6 +1036,9 @@ def build(args) -> None:
             raise ValueError(f"B run {run_dir}: not in the game's own orientation")
         if (int(det["src_w"]), int(det["src_h"])) != meta[gid]["size"]:
             raise ValueError(f"B run {run_dir}: frame size differs from the game's")
+        total = sum(int(sg["frames"]) for sg in meta[gid]["meta"]["segments"])
+        if offset + int(det["n_frames"]) > total:
+            raise ValueError(f"B run {run_dir}: runs past the game's {total} frames")
         if offset:
             det = {
                 **det,
@@ -1059,7 +1106,12 @@ def build(args) -> None:
         height = max(
             padded(round((size[1] - tops[g][THRESHOLD_PX][0]) * scale)) for g in gids
         )
+        # One band per camera, as at inference (NearCanvas takes one band_rows per camera): from the
+        # highest of its games' tops to the bottom of the frame.
+        top = min(tops[g][THRESHOLD_PX][0] for g in gids)
+        height = padded(round((size[1] - top) * scale))
         camera_spec[size] = {
+            "band_rows": [top, size[1]],
             "scale": scale,
             "size": (padded(round(size[0] * scale)), height),
             "smallest_in_band_px": smallest,
@@ -1071,7 +1123,7 @@ def build(args) -> None:
             continue
         spec = camera_spec[meta[gid]["size"]]
         canvas[gid] = BandCanvas(
-            meta[gid]["size"], t[THRESHOLD_PX][0], spec["scale"], tuple(spec["size"])
+            meta[gid]["size"], spec["band_rows"][0], spec["scale"], tuple(spec["size"])
         )
 
     for spec in camera_spec.values():
@@ -1373,7 +1425,22 @@ def build(args) -> None:
             "sha256": sha256_file(geometry_file),
             "call": "build_field_geometry(polygon, image_size=source_size).expected_ball_diameter_px",
         },
-        "init": {"sha256": args.init_sha256, "choice": args.init_note},
+        "code_modules": {
+            m: sha256_file(repo / m)
+            for m in (
+                "training/data_prep/near_mid_dataset.py",
+                "video_grouper/inference/world_geometry.py",
+                "video_grouper/inference/experiment_framer.py",
+                "training/data_prep/segment_decode.py",
+                "training/data_prep/game_sidecars.py",
+                "training/cli/ball_box_measure.py",
+            )
+        },
+        "init": {
+            "sha256": args.init_sha256,
+            "choice": args.init_note,
+            "checked": "not read by the builder; the trainer must check the file against this hash",
+        },
         "machine_labels": {
             "filter": {
                 "min_score": MACHINE_MIN_SCORE,
@@ -1487,6 +1554,9 @@ def box_weight(b: "Ball", image_measure: dict | None = None) -> float:
         return AMBIGUOUS_WEIGHT
     if b.measured_d is None and b.measure_reason in AMBIGUOUS_MEASURE:
         return AMBIGUOUS_WEIGHT
+    if is_machine(b.source) and b.human_d is None and b.measured_d is None:
+        # a machine label with no measured ball: its size and its presence are both unconfirmed
+        return AMBIGUOUS_WEIGHT
     return 1.0
 
 
@@ -1495,8 +1565,14 @@ def measure_on_frame(image: np.ndarray, x: float, y: float, expected_d: float) -
     on the decoded native frame, with the router's expected diameter as its prior size."""
     from training.cli.ball_box_measure import measure_ball  # noqa: PLC0415
 
-    r = 80
+    if not np.isfinite(expected_d) or expected_d <= 0:
+        return {"d": None, "reason": "no_expected_size"}
     h, w = image.shape[:2]
+    edge = BOX_FACTOR * expected_d
+    if min(x, y, w - 1 - x, h - 1 - y) < edge:
+        # the measure mirrors the frame at its border, which doubles a ball cut by the edge
+        return {"d": None, "reason": "frame_edge"}
+    r = 80
     x0, y0 = max(0, int(round(x)) - r), max(0, int(round(y)) - r)
     win = image[y0 : min(h, int(round(y)) + r + 1), x0 : min(w, int(round(x)) + r + 1)]
     return measure_ball(win, x - x0, y - y0, BOX_FACTOR * expected_d)
@@ -1590,14 +1666,13 @@ def cut(
                 and max(map(abs, shift)) <= REGISTRATION_SHIFT_PX
             )
             if not ok:
-                if (
-                    b.source == "b_tile"
-                ):  # a merged ball keeps the frame its other sources vouch for
+                # a ball another source vouches for (a human label, a machine label) keeps its frame
+                if set(b.source.split("+")) <= {"b_tile", "round5"}:
                     rejected.append(
                         {
                             "game": gid,
                             "frame": frame,
-                            "reason": "tile registration failed",
+                            "reason": "registration failed",
                             "ncc": round(peak, 3),
                             "shift": shift,
                         }
@@ -1642,7 +1717,13 @@ def cut(
         "canvas": {"top": canvas.top, "scale": canvas.scale, "size": list(canvas.size)},
         "boxes": boxes,
         "hard_negatives": [
-            h for h in hard if canvas.top <= h["y"] < canvas.source_size[1]
+            h
+            for h in hard
+            if canvas.top <= h["y"] < canvas.source_size[1]
+            and all(
+                math.hypot(h["x"] - b["x"], h["y"] - b["y"]) >= HARD_AWAY_PX
+                for b in boxes
+            )
         ],
     }
 

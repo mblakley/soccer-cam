@@ -159,20 +159,49 @@ def test_jitter_refuses_an_origin_above_the_stored_crop():
 
 def test_shift_stability_counts_survivors_and_spread():
     frames = [
-        {"key": 1, "balls": [(100.0, 100.0)]},
-        {"key": 2, "balls": [(500.0, 500.0)]},
+        {
+            "key": 1,
+            "balls": [(100.0, 100.0)],
+            "canvas_xy": [(50.0, 50.0)],
+            "content": (400, 300),
+        },
+        {
+            "key": 2,
+            "balls": [(500.0, 500.0)],
+            "canvas_xy": [(250.0, 250.0)],
+            "content": (400, 300),
+        },
+        {
+            "key": 3,
+            "balls": [(20.0, 20.0)],
+            "canvas_xy": [(10.0, 10.0)],
+            "content": (400, 300),
+        },
+        {
+            "key": 4,
+            "balls": [(300.0, 300.0)],
+            "canvas_xy": [(150.0, 150.0)],
+            "content": (400, 300),
+        },
     ]
 
     def detect(frame, dx, dy):
         if frame["key"] == 1:
             return [[101.0, 100.0, 0.9 - 0.1 * (dx > 10)]]
-        return [[500.0, 500.0, 0.5 if dx == 0 else 0.2]]
+        if frame["key"] == 2:
+            return [[500.0, 500.0, 0.5 if dx == 0 else 0.2]]
+        if frame["key"] == 3:
+            return [[20.0, 20.0, 0.9]]
+        return [[300.0, 300.0, 0.1 if dx == 0 else 0.8]]
 
-    report = nm.shift_stability(
-        detect, frames, [(0, 0), (0.5, 0.5), (16, 16)], match_px=6.0
-    )
+    offsets = [(0, 0), (0.5, 0.5), (16, 16)]
+    report = nm.shift_stability(detect, frames, offsets, match_px=6.0)
     assert report["counted"] == 2 and report["survived"] == 1
     assert report["survive_share"] == 0.5
+    assert report["left_out_near_canvas_edge"] == 1
+    assert report["found_only_shifted"] == 1
+    with pytest.raises(ValueError):
+        nm.shift_stability(detect, frames, [(1, 1), (0, 0)])
 
 
 def test_trusted_label_rows():
@@ -316,3 +345,41 @@ def test_excluded_runs_are_refused(tmp_path):
     run.mkdir()
     with pytest.raises(ValueError, match="excluded"):
         nm.machine_run(run, lambda name, path: path)
+
+
+def test_round5_rows_carry_their_registration_tile():
+    row = {
+        "game": "heat__2026.05.30_vs_Fairport_away",
+        "frame": 15935,
+        "registration": {
+            "frame": 15935,
+            "reference": "heat__2026.05.30_vs_Fairport_away_15935_3925_136.jpg",
+        },
+    }
+    assert nm.round5_register(row) == {
+        "frame": 15935,
+        "tile": row["registration"]["reference"],
+        "origin": (3925, 136),
+    }
+    assert nm.round5_register({"game": "g", "frame": 1}) is None
+    bad = {**row, "frame": 15936}
+    with pytest.raises(ValueError):
+        nm.round5_register(bad)
+
+
+def test_production_runs_are_refused(tmp_path):
+    run = tmp_path / "somegame20250101"
+    run.mkdir()
+    (run / "spec.json").write_text("{}")
+    with pytest.raises(ValueError, match="frame axis"):
+        nm.machine_run(run, lambda name, path: path)
+
+
+def test_frame_measure_refuses_balls_at_the_edge():
+    image = np.full((400, 600, 3), (40, 120, 40), np.uint8)
+    cv2.circle(image, (300, 396), 12, (235, 235, 235), -1)
+    assert nm.measure_on_frame(image, 300.0, 396.0, 13.0)["reason"] == "frame_edge"
+    assert (
+        nm.measure_on_frame(image, 300.0, 200.0, float("nan"))["reason"]
+        == "no_expected_size"
+    )
