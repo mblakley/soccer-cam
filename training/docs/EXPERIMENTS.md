@@ -106,6 +106,39 @@ crossings, where motion, colour and looks were too close to call.
 the wrong-join target (at most 2). Neither meets tracks per player (1.72 and 1.93 against
 1.5). The held-out clip has not been run.
 
+**Decision (Mark, 2026-12-17).** Accept about 1.8 tracks per player for now and start ball
+stats on these tracks. The held-out run waits.
+
+### Ball stats and "most involved" on the Flash tracks (first pass)
+
+**Inputs.**
+
+- Tracks: run r18.
+- Ball: the repaired replay track, which is anchored on human ball clicks. It measures the
+  ball for 49.6 s of the 60 s, at 5 Hz.
+- Runner: the existing stats runner, now fed our tracks (`analyze --tracks`). Without that
+  option, its outputs stay byte-identical to the original runner.
+
+**Touches against the reviewed contact sequences.** 10 contacts have a read shirt number.
+
+- A touch proposal appears within 0.45 s for 5 of the 10, and all 5 are on that player's
+  track.
+- The 5 misses have no proposal at all. That is a ball-track and contact-rule limit, not
+  identity.
+- The known false proposal remains: navy 24 at 56.65 s, where the boot misses the ball.
+
+**Involvement.**
+
+- **Definition.** A spell is a run of measured-ball samples in which a player is the team's
+  closest player within 3 m. A touch outside any spell adds one more. The ranking is per
+  observed minute, with totals shown, and is written to `involvement.csv`.
+- **Players merged by label.** White top three: 5, 17, 2. Navy top three: 77, 15, 29.
+- **Against the reviewed sequences.** White matches 2 of 3. Navy matches 1 of 3 (navy 77 is
+  the reviewed "Track 50").
+- **Why this is not yet a pass/fail.** The reviewed sequences were hand-picked, so they are
+  not a full-minute ranking. A full-minute reviewed list of who is on the ball is needed before
+  the top-3 target can be scored.
+
 ---
 
 ## EXP-STITCH-04: can a sharp join be shown to need no correction? 2026-12-16
