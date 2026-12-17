@@ -314,8 +314,9 @@ def cmd_decode(a) -> None:
 
 
 def person_match(ref, new, px=2.0, dc=0.02, band=(0.28, 0.32)):
-    """Person boxes [x1, y1, x2, y2, conf, ...]: every reference box outside the threshold band
-    has a partner with each edge within px and conf within dc; same for boxes only in ``new``."""
+    """Person boxes [x1, y1, x2, y2(, conf)]: every reference box has a partner with each edge
+    within px (and conf within dc when boxes carry one; then boxes inside the threshold band may
+    go unmatched); same for boxes only in ``new``. The shipped tiled detector returns no conf."""
     used, miss = set(), 0
     for r in ref:
         cand = [
@@ -323,14 +324,16 @@ def person_match(ref, new, px=2.0, dc=0.02, band=(0.28, 0.32)):
             for j, s in enumerate(new)
             if j not in used
             and max(abs(r[k] - s[k]) for k in range(4)) <= px
-            and abs(r[4] - s[4]) <= dc
+            and (len(r) < 5 or abs(r[4] - s[4]) <= dc)
         ]
         if cand:
             used.add(cand[0])
-        elif not band[0] <= r[4] <= band[1]:
+        elif len(r) < 5 or not band[0] <= r[4] <= band[1]:
             miss += 1
     extra = sum(
-        1 for j, s in enumerate(new) if j not in used and not band[0] <= s[4] <= band[1]
+        1
+        for j, s in enumerate(new)
+        if j not in used and (len(s) < 5 or not band[0] <= s[4] <= band[1])
     )
     return miss, extra
 
@@ -416,7 +419,8 @@ def cmd_models(a) -> None:
                     (np.hypot(r[0] - s[0], r[1] - s[1]) for s in out["fp16"]),
                     default=np.inf,
                 )
-                if r[2 if kind != "person" else 4] >= 0.07 and np.isfinite(best):
+                strong = kind == "person" or r[2] >= 0.07
+                if strong and np.isfinite(best):
                     worst = max(worst, float(best))
         res["parts"][kind] = {
             "fp32_model": {"path": f32, "sha256": sha256(f32)},
