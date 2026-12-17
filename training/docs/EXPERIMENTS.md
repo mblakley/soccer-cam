@@ -221,6 +221,38 @@ labels.json sha256 starts 2f5be225b04fd785. Answers: pairs 30 same, 34 different
 - The 4 dropped pairs were all tracker candidates whose kit vote failed to tell white from navy, often against
   the yellow wall. Kit assignment is weaker than assumed and is a tracking problem in its own right.
 
+### 2026-12-17: who has the ball, against human answers (Flash, r18 stats)
+
+77 ball questions, one every 0.6 s where the ball track is sure. Answers: 44 on a player (38 of them on a
+tracked box), 26 loose, 7 unseen or out of play.
+
+- **Involvement top 3 against the person's top 3 on-ball tracks:** white 2 of 3, navy 1 of 3 (target 2 of 3).
+- **The runner's possession call, at each question time:** of the 38 tracked "on a player" answers it names
+  the right track 8 times, another track once, and nobody 29 times. When it names someone it is nearly always
+  right (also 4 credits during "loose"). The 29 misses: 14 "visible without control", 4 "no close control",
+  3 "outside pitch projection", 3 missing ball, 5 other.
+- **Example:** navy 6 (track 35) had the ball for six answers in a row, 29.4 to 33.0 s. The runner put the ball
+  outside the pitch projection for half of that and saw it without control for the rest, so navy 6 ranks 8th.
+  This is the ball and control rule, not identity.
+- **Nearest player in one frame is no substitute.** Within 0.25 body heights of the lower body it gives 23 right,
+  7 wrong player, 8 missed, and credits someone at 16 of the 33 non-player answers. Loose balls are often next
+  to a player, so control needs the ball moving with the player over several frames.
+
+Next for ball stats: loosen the control rule using motion over several frames, scored on these 77 answers.
+
+### 2026-12-17: how well kit votes match the labelled team (per box)
+
+| clip | team | own kit | other kit | no kit | note |
+|---|---|---|---|---|---|
+| Flash | navy | 93.9% | 0.7% | 5.4% | |
+| Flash | white | 87.2% | 2.5% | 10.3% | |
+| Flash | keeper | 0% | 98.8% (navy) | 1.2% | dark green keeper takes the navy kit |
+| Spencerport | black | 72.5% | 8.7% | 18.8% | |
+| Spencerport | white | 98.6% | 0.0% | 1.4% | |
+
+"Own kit" counts clear and leaning calls. Two failures matter for joining: Flash's keeper carries the navy kit, so
+team cannot keep keeper pieces off navy players, and Spencerport's black kit is often unassigned or called white.
+
 ### Ball stats and "most involved" on the Flash tracks (first pass)
 
 **Inputs.**
