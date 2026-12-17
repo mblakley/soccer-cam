@@ -332,18 +332,51 @@ def _yuv_bgr(frame, buf=None) -> np.ndarray:
     return cv2.cvtColor(buf, cv2.COLOR_YUV2BGR_I420)
 
 
+class _Sws420:
+    """BGR from an NV12 frame, bit-identical to software decode + PyAV bgr24: the NV12 planes
+    are repacked into one reused yuv420p frame (Y copied, UV de-interleaved) carrying the
+    stream's colorspace and range, then converted by the same swscale yuv420p->bgr24 path."""
+
+    def __init__(self, width, height, colorspace, color_range):
+        import av  # noqa: PLC0415
+
+        self.w = width
+        self.vf = av.VideoFrame(width, height, "yuv420p")
+        self.vf.colorspace, self.vf.color_range = colorspace, color_range
+        self.dst = [
+            np.ndarray((p.height, p.line_size), np.uint8, buffer=p)
+            for p in self.vf.planes
+        ]
+
+    def __call__(self, frame) -> np.ndarray:
+        w, p = self.w, frame.planes
+        y = np.frombuffer(p[0], np.uint8).reshape(p[0].height, p[0].line_size)
+        uv = np.frombuffer(p[1], np.uint8).reshape(p[1].height, p[1].line_size)
+        self.dst[0][:, :w] = y[:, :w]
+        self.dst[1][:, : w // 2] = uv[:, 0:w:2]
+        self.dst[2][:, : w // 2] = uv[:, 1:w:2]
+        return self.vf.to_ndarray(format="bgr24")
+
+
 def cmd_frontend(a) -> None:
     """Decode + half_skip2 motion + BGR on sampled frames, end to end, per path:
     ``sw`` software decode, PyAV bgr24 (today's path); ``sw_cv2`` software decode, cv2 I420->BGR
-    on the planes; ``hw_nv12`` --hwaccel decode to NV12, Y plane straight to motion, cv2
-    NV12->BGR on the planes. Per sample = stride x (decode + motion per frame) + one BGR.
-    ``--parity`` decodes sw and hw_nv12 in lockstep and compares the BGR detector inputs on
-    every 4th frame (max/mean abs) and B candidates on the first ``--b-samples`` of them."""
+    on the planes; ``hw_nv12`` --hwaccel decode to NV12, Y plane straight to motion, NV12
+    repacked to yuv420p and converted by swscale (``_Sws420``); ``hw_nv12_cv2`` the same decode
+    with cv2 NV12->BGR on the planes. Per sample = stride x (decode + motion per frame) + one
+    BGR. A path may repeat (results keyed ``path#n``) to show order effects. ``--parity``
+    decodes sw and hardware in lockstep and compares the BGR detector inputs (``--parity-conv``
+    sws or cv2) on every 4th frame (max/mean abs) and B candidates on the first
+    ``--b-samples`` of them."""
     import av  # noqa: PLC0415
 
     from video_grouper.pipeline.steps import motion_analysis as M  # noqa: PLC0415
 
     polygon = load_polygon(a.polygon)
+    with av.open(a.video) as c:
+        f0 = next(c.decode(video=0))
+        refuse_rotated(f0, a.video)
+        color = (f0.width, f0.height, f0.colorspace, f0.color_range)
 
     def run(path):
         hw = path.startswith("hw")
@@ -357,6 +390,7 @@ def cmd_frontend(a) -> None:
         )
         est.scale = 0.5
         dec, mot, conv, fmt, pending, buf = [], [], [], None, 0, None
+        sws = _Sws420(*color)
         with av.open(a.video, hwaccel=acc) if acc else av.open(a.video) as c:
             st = c.streams.video[0]
             if not hw:
@@ -384,6 +418,8 @@ def cmd_frontend(a) -> None:
                     t = time.perf_counter()
                     if path == "sw":
                         f.to_ndarray(format="bgr24")
+                    elif path == "hw_nv12":
+                        sws(f)
                     else:
                         if buf is None:
                             buf = np.empty((f.height * 3 // 2, f.width), np.uint8)
@@ -416,6 +452,7 @@ def cmd_frontend(a) -> None:
 
         acc = av.codec.hwaccel.HWAccel(a.hwaccel, allow_software_fallback=False)
         det = None
+        conv = _Sws420(*color) if a.parity_conv == "sws" else _yuv_bgr
         out = {"samples": 0, "max_abs": 0, "mean_abs": [], "px_over_2": 0}
         b = {"frames": 0, "miss": 0, "extra": 0, "top_diff": 0}
         with av.open(a.video) as cs, av.open(a.video, hwaccel=acc) as ch:
@@ -432,7 +469,7 @@ def cmd_frontend(a) -> None:
                 if i % 4:
                     continue
                 ref = fs.to_ndarray(format="bgr24")
-                new = _yuv_bgr(fh)
+                new = conv(fh)
                 d = np.abs(ref.astype(np.int16) - new.astype(np.int16))
                 out["samples"] += 1
                 out["max_abs"] = max(out["max_abs"], int(d.max()))
@@ -458,9 +495,11 @@ def cmd_frontend(a) -> None:
         return out
 
     res = {"video": a.video, "video_sha256": sha256(a.video), "hwaccel": a.hwaccel}
-    res["paths"] = {p: run(p) for p in a.paths.split(",")}
+    res["paths"] = {}
+    for n, p in enumerate(a.paths.split(",")):
+        res["paths"][f"{p}#{n}"] = run(p)
     if a.parity:
-        res["parity_sw_bgr24_vs_hw_nv12_cv2"] = parity()
+        res[f"parity_sw_bgr24_vs_hw_{a.parity_conv}"] = parity()
     res["provenance"] = provenance({})
     write(a.output, res)
 
@@ -656,7 +695,8 @@ def main() -> None:
     q.add_argument("--video", required=True)
     q.add_argument("--polygon", required=True)
     q.add_argument("--hwaccel", default="d3d11va")
-    q.add_argument("--paths", default="sw,sw_cv2,hw_nv12")
+    q.add_argument("--paths", default="sw,hw_nv12,sw,hw_nv12,hw_nv12_cv2")
+    q.add_argument("--parity-conv", choices=("sws", "cv2"), default="sws")
     q.add_argument("--decode-threads", type=int, default=8)
     q.add_argument("--phase-workers", type=int, default=3)
     q.add_argument("--parity", action="store_true")
