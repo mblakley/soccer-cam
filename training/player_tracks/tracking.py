@@ -35,6 +35,7 @@ class Settings:
     join_margin: float = 0.35
     min_seconds: float = 1.0
     blip_seconds: float = 0.5
+    crossing_overlap: float = 0.3
 
 
 def weak(team):
@@ -256,6 +257,51 @@ def join_cost(a, b, cfg):
     return miss / gate + 0.5 * size + 0.08 * gap + cfg.colour_weight * tint
 
 
+def box_iou(a, b):
+    w = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    h = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    both = w * h
+    return both / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - both)
+
+
+def split_crossings(pieces, overlap):
+    """Cut pieces where their boxes overlap, since that is where tracks swap.
+
+    Joining then decides who carries on, and leaves a break when it cannot tell.
+    """
+    seen = {}
+    cuts = [set() for _ in pieces]
+    for n, piece in enumerate(pieces):
+        for i, frame in enumerate(piece.frames):
+            seen.setdefault(frame, []).append((n, i))
+    touching = {}
+    for frame in sorted(seen):
+        here = seen[frame]
+        for x in range(len(here)):
+            for y in range(x + 1, len(here)):
+                (m, i), (n, j) = here[x], here[y]
+                if box_iou(pieces[m].boxes[i], pieces[n].boxes[j]) > overlap:
+                    touching.setdefault((m, n), []).append((i, j))
+    for (m, n), hits in touching.items():
+        one, other = pieces[m].team_hint(), pieces[n].team_hint()
+        if one and other and one != other:
+            continue  # the team check already keeps opponents apart
+        runs = [[hits[0]]]
+        for hit in hits[1:]:
+            if hit[0] - runs[-1][-1][0] <= 2:
+                runs[-1].append(hit)
+            else:
+                runs.append([hit])
+        for run in runs:
+            for k, piece in ((0, m), (1, n)):
+                cuts[piece].update({run[0][k], run[-1][k] + 1})
+    out = []
+    for piece, marks in zip(pieces, cuts, strict=True):
+        edges = [0] + sorted(c for c in marks if 0 < c < len(piece.frames)) + [None]
+        out += [piece.part(lo, hi) for lo, hi in zip(edges, edges[1:], strict=False)]
+    return out
+
+
 def split_numbers(pieces):
     """Cut a piece that carries one number early and another later.
 
@@ -379,6 +425,8 @@ def track_clip(samples, polygon, cfg=None, join=True):
     joins = []
     if join:
         pieces = split_numbers(pieces)
+        if cfg.crossing_overlap:
+            pieces = split_crossings(pieces, cfg.crossing_overlap)
         # Off-field people and blips would only stand as false rivals.
         pieces = [
             p
