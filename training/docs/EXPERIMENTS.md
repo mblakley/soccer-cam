@@ -176,8 +176,9 @@ piece), only while that player is off the field and could have got there, and on
 | r21ab | 0.874 | 1.67 | 0 | 0.908 | 1.79 | 1 |
 | r22 gallery | 0.887 | 1.56 | 13 | 0.921 | 1.57 | 9 |
 
-IDF1 and tracks per player improved, but the wrong joins rule it out. Of its matches, 3 of 24 on Flash and
-8 of 22 on Spencerport joined the labelled same player.
+IDF1 and tracks per player improved, but the wrong joins rule it out. None of its 24 Flash matches is a
+confirmed right match (3 join two pieces both labelled only "navy unknown", which cannot be checked); on
+Spencerport 4 of 22 are confirmed right (white 30, white 11 twice, white 21) and 3 cannot be checked.
 
 **Why it failed.** For every unnamed piece left after r21ab joining, its distance to every numbered
 teammate was compared with the labels (55 Flash pieces, 81 Spencerport pieces):
