@@ -85,10 +85,15 @@ from training.data_prep.near_mid_dataset import (
     JITTER_CANVAS_PX,
     SCHEMA,
     BandCanvas,
+    assert_no_held_out,
+    held_out_reason,
     jittered_canvas,
 )
 from video_grouper.inference.near_detector import NearCanvas
 
+# The loss hooks read YOLOX 0.3.0's assignment internals; another version could weight the class
+# term wrongly without an error.
+YOLOX_VERSION = "0.3.0"
 RECIPE_INIT_SHA256 = "9de513de589ac98bb92d3bca53b5af7b9acfa9b0bacb831f7999d0f7afaee8f0"
 EPOCHS = 24
 LR = 0.001
@@ -161,6 +166,11 @@ def read_dataset(root: Path, max_rows: int | None = None):
     rows = dataset["rows"][:max_rows] if max_rows else dataset["rows"]
     if not rows:
         raise SystemExit(f"{root}: no rows")
+    # The held-out list can grow after a dataset is built: check again here, not only in the builder.
+    assert_no_held_out(r["game"] for r in rows)
+    if any(held_out_reason(Path(r["crop"]).name.split("-")[0]) for r in rows):
+        raise SystemExit(f"{root}: a crop file is named for a held-out game")
+    canvas_spec(manifest)  # a bad camera fails before every crop is hashed
     weighted = {"sample_weight" in r for r in rows}
     if len(weighted) != 1:
         raise SystemExit(f"{root}: sample_weight is on some rows and not others")
@@ -522,7 +532,13 @@ def build_model(blob: bytes):
     import io  # noqa: PLC0415
 
     import torch  # noqa: PLC0415
+    import yolox  # noqa: PLC0415
     from yolox.exp import get_exp  # noqa: PLC0415
+
+    if yolox.__version__ != YOLOX_VERSION:
+        raise SystemExit(
+            f"yolox {yolox.__version__}: the loss hooks are for {YOLOX_VERSION}"
+        )
 
     torch.manual_seed(MODEL_SEED)
     exp = get_exp(None, "yolox-tiny")
@@ -737,7 +753,9 @@ def main(argv=None) -> None:
     if args.epochs < 1 or (args.max_rows is not None and args.max_rows < 1):
         raise SystemExit("--epochs and --max-rows must be at least 1")
     if args.out.exists() and any(args.out.iterdir()):
-        raise SystemExit(f"--out {args.out} is not empty")
+        # A run that stopped before training wrote no run.json; its folder may be reused.
+        if (args.out / "run.json").exists():
+            raise SystemExit(f"--out {args.out} holds a run")
     started = time.monotonic()
     manifest, rows, data_sha = read_dataset(args.dataset, args.max_rows)
     blob = check_init(args.init, manifest)
@@ -754,9 +772,9 @@ def main(argv=None) -> None:
         raise SystemExit("--device cuda but no CUDA device")
     cv2.setNumThreads(1)
     torch.set_num_threads(1)
+    model, info = build_model(blob)
     args.out.mkdir(parents=True, exist_ok=True)
     emit(args.out / "canvas_spec.json", spec)
-    model, info = build_model(blob)
     bce = install_loss(model.head, grid_cells(rows[0]["band_canvas"].size))
     model.to(args.device)
 

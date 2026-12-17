@@ -116,6 +116,15 @@ def test_reads_rows_canvas_and_weights(tmp_path):
     )
 
 
+def test_refuses_a_game_held_out_after_the_build(tmp_path, monkeypatch):
+    from training.data_prep import near_mid_dataset as nm
+
+    root = make_dataset(tmp_path)
+    monkeypatch.setitem(nm.HELD_OUT, ("2026.01.01", "Test"), "held out after the build")
+    with pytest.raises(nm.HeldOutGameError):
+        tn.read_dataset(root)
+
+
 def test_missing_sample_weight_is_one(tmp_path):
     _, rows, _ = tn.read_dataset(make_dataset(tmp_path, sample_weights=None))
     assert all(r["sample_weight"] == 1.0 and not r["sample_weight_given"] for r in rows)
