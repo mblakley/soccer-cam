@@ -480,6 +480,8 @@ async def test_person_observations_are_bound_to_the_whole_recording(
         ("wrong_crossing_pts", "full_source_clock_mismatch"),
         # The map corrects at most 11.35 px, so a 12 px floor leaves it unused.
         ("below_floor", "within_alignment_floor"),
+        # A map exactly at the floor is not applied either.
+        ("at_floor", "within_alignment_floor"),
     ],
 )
 async def test_one_map_is_fitted_to_every_crossing_in_the_recording(
@@ -589,15 +591,16 @@ async def test_one_map_is_fitted_to_every_crossing_in_the_recording(
         )
         manifest.put("render_motion_path", str(path))
     ctx = StepContext(group_dir=tmp_path, team_name=None, storage_path=tmp_path)
-    floor = 12.0 if scenario == "below_floor" else 1.5
+    largest = float(np.hypot(9.8125, 5.7115))
+    floor = {"below_floor": 12.0, "at_floor": largest}.get(scenario, 1.5)
     config = StitchPreflightConfig(enabled=True, alignment_floor_px=floor)
     assert await StitchPreflightStep(config).run(manifest, ctx)
     report = json.loads((tmp_path / "stitch-preflight-report.json").read_bytes())
     assert assessed == [(0, 45)] and set(searched) == {(0, 45)}
-    if scenario == "below_floor":
+    if scenario in ("below_floor", "at_floor"):
         assert report["alignment_floor"] == {
-            "largest_offset_px": round(float(np.hypot(9.8125, 5.7115)), 4),
-            "floor_px": 12.0,
+            "largest_offset_px": round(largest, 4),
+            "floor_px": floor,
         }
     assert report["crossing_centers"] == centers
     if reason is not None:

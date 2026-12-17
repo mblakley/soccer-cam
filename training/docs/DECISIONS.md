@@ -21,9 +21,9 @@ content or decision changed.*
 
 The floor uses only a map that already passed the fit's own checks. Nothing judges a join to be
 aligned without a fit (EXP-STITCH-04). The value compared is the largest offset over the field
-rows at the join, not a percentile. The map is a few straight segments between anchor rows, so
-the largest value has no outliers to discard, and a part of the join that is visibly off is never
-averaged away.
+rows at the join (all the map's rows, if the field outline misses the join), not a percentile.
+The fitted map is a straight line between its anchor rows, so the largest value has no outliers to
+discard, and a part of the join that is visibly off is never averaged away.
 
 ## 2026-12-17 (b): Bundle the DirectML build of ONNX Runtime; choose the build at startup
 

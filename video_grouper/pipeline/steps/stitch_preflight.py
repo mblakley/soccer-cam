@@ -422,10 +422,12 @@ def _field_rows(polygon, column):
 def largest_offset(row_map, polygon):
     """The largest right-minus-left offset a source-pixel map corrects on the field.
 
-    Only rows where the field outline crosses the join count. The map is a few
-    straight segments between its anchor rows, so the largest value is exact and
-    no single row can be an outlier: a part of the join that is visibly off is
-    never averaged away.
+    Only rows where the field outline crosses the join count, from its highest
+    to its lowest crossing. If the outline misses the join or the map's rows, all
+    the map's rows count. Either way the answer can only err towards applying the
+    map. The map is straight between its anchor rows, so the largest value is
+    exact and has no outliers: a part of the join that is visibly off is never
+    averaged away.
     """
     top, bottom = row_map["rows"]
     field = _field_rows(polygon, row_map["seam_x"])
