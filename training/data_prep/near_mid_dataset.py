@@ -915,6 +915,10 @@ def machine_run(run_dir: Path, pin) -> tuple[str, int, list, dict, dict]:
                 pin(f"run_produced_on:{run_dir.name}", run_dir / "produced_on.json")
             ).read_bytes()
         )
+        if info.get("partial"):
+            raise ValueError(
+                f"B run {run_dir}: a partial (timing) run, not a whole half"
+            )
         gid = run_dir.name.rsplit("__h", 1)[0]
         grid = info["grid"]
         offset = int(grid["g_offset"])

@@ -376,6 +376,14 @@ def test_production_runs_are_refused(tmp_path):
         nm.machine_run(run, lambda name, path: path)
 
 
+def test_partial_half_runs_are_refused(tmp_path):
+    run = tmp_path / "somegame__h1"
+    run.mkdir()
+    (run / "produced_on.json").write_text('{"partial": true, "grid": {}}')
+    with pytest.raises(ValueError, match="partial"):
+        nm.machine_run(run, lambda name, path: path)
+
+
 def test_frame_measure_refuses_balls_at_the_edge():
     image = np.full((400, 600, 3), (40, 120, 40), np.uint8)
     cv2.circle(image, (300, 396), 12, (235, 235, 235), -1)

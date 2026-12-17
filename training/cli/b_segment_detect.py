@@ -16,7 +16,9 @@ writes the half in the layout ``training.data_prep.near_mid_dataset`` reads as a
 Guards: the model file must match ``--model-sha256``; the game must not be rotated (``game.json``
 ``video_rotation``: the product's decoder refuses a display-rotation tag rather than ignore it, and
 this keeps that rule); every segment must decode to exactly ``game.json``'s frame count, or the run
-stops (the frame axis is the point of this tool); a half already written is refused. Segments are
+stops (the frame axis is the point of this tool); a half already written is refused. Each finished
+segment is kept as ``seg_<name>.json`` so a stopped run resumes where it left off (removed once the
+half is written); ``--max-segments`` (timing) writes under ``<out>/_partial``. Segments are
 copied to a local work directory before decoding and deleted after.
 
 Differences from a production run: no person or Near evidence passes (no ``people`` boxes), no
@@ -59,10 +61,15 @@ def game_home(registry: Path, game_id: str) -> Path:
 
 
 def half_range(meta: dict, half: int) -> tuple[int, int]:
-    ranges = active_play_ranges(meta["segments"], meta.get("game_state"))
-    if len(ranges) < half:
-        raise SystemExit(f"game.json has {len(ranges)} halves, not {half}")
-    return ranges[half - 1]
+    """Global ``(lo, hi)`` (inclusive) of ``first_half`` / ``second_half`` in ``game_state``."""
+    phase = ("first_half", "second_half")[half - 1]
+    states = [p for p in meta.get("game_state") or [] if p.get("phase") == phase]
+    if len(states) != 1:
+        raise SystemExit(f"game.json has {len(states)} {phase} entries, not 1")
+    ranges = active_play_ranges(meta["segments"], states)
+    if len(ranges) != 1:
+        raise SystemExit(f"game.json's {phase} does not resolve to its segments")
+    return ranges[0]
 
 
 def sample_phase(global_offset: int, stride: int) -> int:
@@ -74,7 +81,7 @@ def segments_of(meta: dict, lo: int, hi: int) -> list[dict]:
     return [
         s
         for s in sorted(meta["segments"], key=lambda z: int(z["global_offset"]))
-        if int(s["global_offset"]) < hi
+        if int(s["global_offset"]) <= hi
         and int(s["global_offset"]) + int(s["frames"]) > lo
     ]
 
@@ -134,7 +141,8 @@ def main(argv=None) -> int:
     segs = segments_of(meta, lo, hi)
     if a.max_segments:
         segs = segs[: a.max_segments]
-    dst = Path(a.out) / f"{a.game}__h{a.half}"
+    # A timing run is never left where the dataset builder looks for complete halves.
+    dst = Path(a.out) / ("_partial" if a.max_segments else "") / f"{a.game}__h{a.half}"
     if (dst / "produced_on.json").exists():
         raise SystemExit(f"{dst} already holds a written half")
     dst.mkdir(parents=True, exist_ok=True)
@@ -151,10 +159,25 @@ def main(argv=None) -> int:
         f"{a.game} h{a.half}: frames {lo}-{hi}, {len(segs)} segments, stride {a.stride}",
         flush=True,
     )
+    resume_key = {"model_sha256": model_sha, "stride": a.stride, "play": [lo, hi]}
     for s in segs:
         off, n = int(s["global_offset"]), int(s["frames"])
         raw = home / f"{s['seg']}.mp4"
         t0 = time.monotonic()
+        done = dst / f"seg_{s['seg']}.json"
+        if done.exists():
+            seg = json.loads(done.read_bytes())
+            if seg["key"] == resume_key and seg["receipt"]["global_offset"] == off:
+                frames.update(seg["frames"])
+                fps = fps or seg["fps"]
+                if size not in (None, tuple(seg["size"])):
+                    raise SystemExit(
+                        f"{s['seg']}: frame size differs from earlier segments"
+                    )
+                size = tuple(seg["size"])
+                seg_receipts.append(seg["receipt"])
+                print(f"  {s['seg']}: reused its finished detections", flush=True)
+                continue
         with tempfile.TemporaryDirectory(prefix="bseg-", dir=work) as tmp:
             clip = Path(tmp) / raw.name
             shutil.copy2(raw, clip)
@@ -185,12 +208,27 @@ def main(argv=None) -> int:
         bad = [k for k in art["frames"] if (int(k) + off) % a.stride]
         if bad:
             raise SystemExit(f"{s['seg']}: samples off the global grid, e.g. {bad[:3]}")
-        frames.update(to_global(art["frames"], off, lo, hi))
+        if size not in (None, (art["src_w"], art["src_h"])):
+            raise SystemExit(f"{s['seg']}: frame size differs from earlier segments")
+        size = (art["src_w"], art["src_h"])
         fps = fps or art["fps"]
-        size = size or (art["src_w"], art["src_h"])
-        seg_receipts.append(
-            {"seg": s["seg"], "global_offset": off, "frames": n, "sha256": digest}
+        here = to_global(art["frames"], off, lo, hi)
+        receipt = {"seg": s["seg"], "global_offset": off, "frames": n, "sha256": digest}
+        tmp_done = done.with_suffix(".tmp")
+        tmp_done.write_text(
+            json.dumps(
+                {
+                    "key": resume_key,
+                    "receipt": receipt,
+                    "fps": fps,
+                    "size": size,
+                    "frames": here,
+                }
+            )
         )
+        tmp_done.replace(done)
+        frames.update(here)
+        seg_receipts.append(receipt)
         print(
             f"  {s['seg']}: {len(art['frames'])} samples in {time.monotonic() - t0:.0f} s",
             flush=True,
@@ -232,6 +270,8 @@ def main(argv=None) -> int:
         tmp = dst / (name + ".tmp")
         tmp.write_text(json.dumps(value))
         tmp.replace(dst / name)
+    for s in segs:
+        (dst / f"seg_{s['seg']}.json").unlink(missing_ok=True)
     print(
         f"done: {len(frames)} samples in {produced['seconds']} s -> {dst}", flush=True
     )

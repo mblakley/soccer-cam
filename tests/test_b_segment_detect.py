@@ -83,3 +83,25 @@ def test_model_pin_is_checked(tmp_path):
                 "G:/never-created/w",
             ]
         )
+
+
+def test_half_range_by_phase_name():
+    meta = {
+        "segments": [{"seg": "a", "global_offset": 0, "frames": 1000}],
+        "game_state": [
+            {"phase": "second_half", "start": ["a", 600], "end": ["a", 900]}
+        ],
+    }
+    assert bs.half_range(meta, 2) == (600, 900)
+    with pytest.raises(SystemExit, match="first_half"):
+        bs.half_range(meta, 1)
+
+
+def test_segment_starting_on_the_last_frame_is_kept():
+    meta = {
+        "segments": [
+            {"seg": "a", "global_offset": 0, "frames": 100},
+            {"seg": "b", "global_offset": 100, "frames": 100},
+        ]
+    }
+    assert [s["seg"] for s in bs.segments_of(meta, 50, 100)] == ["a", "b"]
