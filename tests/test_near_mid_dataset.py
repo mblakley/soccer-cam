@@ -228,10 +228,11 @@ def test_tile_labels_follow_the_frame_fix_and_skip_unverified_rows():
             },
         ]
     }
-    moved = {"g": {100: (99, (1010.0, 520.0))}}
+    moved = {"g": {100: (99, (1010.0, 520.0)), 300: (301, None)}}
     unverified = {"g": {200: [(1011.0, 521.0)]}}
     balls, counts = nm.tile_balls(measure, moved, unverified)
-    assert [(b.frame, b.register["frame"]) for b in balls] == [(99, 100), (300, 300)]
+    assert [(b.frame, b.register["frame"]) for b in balls] == [(99, 100)]
+    assert counts["left out: frame fixed to a row with no ball position"] == 1
     assert counts["left out: human row frame not verified"] == 1
     assert balls[0].measured_d == 15.0
 

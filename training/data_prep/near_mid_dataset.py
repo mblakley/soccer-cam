@@ -383,7 +383,10 @@ def label_file_balls(
         g = offsets[r["seg"]] + int(r["f"])
         if "frame_fix" in r and r["frame_fix"].get("from", {}).get("seg") in offsets:
             old = r["frame_fix"]["from"]
-            moved[offsets[old["seg"]] + int(old["f"])] = (g, tuple(r["p"]))
+            moved[offsets[old["seg"]] + int(old["f"])] = (
+                g,
+                tuple(r["p"]) if r.get("p") is not None else None,
+            )
         if r.get("a") != "ball" or r.get("p") is None:
             continue
         if reason is None:
@@ -473,6 +476,9 @@ def tile_balls(
         x, y = tx + float(r["cx"]), ty + float(r["cy"])
         target = frame
         old = moved.get(game, {}).get(frame)
+        if old is not None and old[1] is None:
+            counts["left out: frame fixed to a row with no ball position"] += 1
+            continue
         if old is not None and math.hypot(old[1][0] - x, old[1][1] - y) <= SAME_BALL_PX:
             target = old[0]
             counts["moved to judged frame"] += 1
