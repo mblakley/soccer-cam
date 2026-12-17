@@ -4969,3 +4969,10 @@ reprocessing request, implementation, host, and measured execution.
 A retry decodes from frame zero because stabilization depends on the
 preceding input frames. It reuses only the verified raw ball rows and
 rebuilds observations derived from the decoder or the other models.
+
+## 2026-12-17 — Player tracks: dark-hue kit colour and a 1.0 join-cost cap are the default
+
+Kit colour now also uses the hue of dark but clearly coloured pixels, and no join costing more than 1.0 is
+accepted (was 1.4). Chosen because on human answers it removed every wrong join on the two development clips
+and on the held-out Niagara clip while keeping or adding right joins (EXPERIMENTS.md, 2026-12-17). Neither
+assumes any turf, wall or kit colour. `--no-dark-hues` and `--set join_limit=1.4` restore the old behaviour.

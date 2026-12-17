@@ -13,7 +13,7 @@ from training.player_tracks.shape import ExpectedHeight, whole_players
 from training.player_tracks.tracking import Settings, track_clip
 
 
-def load_samples(path, fps, numbers=None, dark_hues=False):
+def load_samples(path, fps, numbers=None, dark_hues=True):
     """``(samples, header, index)``; ``index[frame]`` gives each box's crop row."""
     data = np.load(path)
     header = json.loads(str(data["header"]))
@@ -108,8 +108,9 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
         "--dark-hues",
-        action="store_true",
-        help="kit colour also from dark coloured pixels (keepers, black kits)",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="kit colour also from dark coloured pixels (keepers, black kits); on by default",
     )
     parser.add_argument(
         "--set",

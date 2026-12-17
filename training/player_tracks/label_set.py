@@ -407,8 +407,9 @@ def main():
     parser.add_argument("--title", default="")
     parser.add_argument(
         "--dark-hues",
-        action="store_true",
-        help="as in run: kit colour from dark pixels",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="as in run: kit colour from dark pixels; on by default",
     )
     parser.add_argument(
         "--set",

@@ -221,6 +221,28 @@ labels.json sha256 starts 2f5be225b04fd785. Answers: pairs 30 same, 34 different
 - The 4 dropped pairs were all tracker candidates whose kit vote failed to tell white from navy, often against
   the yellow wall. Kit assignment is weaker than assumed and is a tracking problem in its own right.
 
+### 2026-12-17: r25 against human answers on Spencerport and held-out Niagara (adopted as default)
+
+Two new human-answered pair sets, built under r25 settings: `spencerport-0531-a` (50 pairs) and
+`niagara-0712-a` (42 pairs, Niagara 2026-07-12 frames 18228-19404, held out until now). Niagara boxes:
+frames below 18816 from a CPU detect run, the rest from the 4070 run at d927323c (the two runs agree on 99.95%
+of boxes at IoU above 0.9 over 377 shared frames). Pair answers now also allow "A is 2+ players", "B is 2+
+players" and "not a player".
+
+| clip | run | same, joined | same, broken | different, apart | wrong joins |
+|---|---|---|---|---|---|
+| Spencerport | r21ab | 8 | 14 | 7 | 0 |
+| Spencerport | r25 | 10 | 12 | 11 | 0 |
+| Niagara (held out) | r21ab | 10 | 10 | 7 | 1 |
+| Niagara (held out) | r25 | 10 | 11 | 7 | 0 |
+
+r25 (kit colour from dark coloured pixels, join cost capped at 1.0) holds on the held-out clip and becomes the
+default. New finding from the extra answers: a piece shown as A or B already holds two people in 8 of 47
+Spencerport pairs and 9 of 42 Niagara pairs. The answerer describes nearly all as occlusion, one player passing
+in front of another so the detector draws one box over both (in one case players of opposite teams); the boxes
+contain no separate box for the hidden player. All three "not a player" answers on Niagara are a referee in a
+third shirt colour, which the two-kit vote assigns to a team.
+
 ### 2026-12-17: local contrast on the frame before person detection (rejected)
 
 CLAHE on the Lab lightness of the whole frame (clip limit 2, 32x9 tiles; generic, no colour assumptions), same

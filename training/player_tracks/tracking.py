@@ -53,7 +53,7 @@ class Settings:
     lone_exclusive: bool = (
         True  # ...and only while no well-read piece wears that number
     )
-    join_limit: float = 1.4  # highest join cost ever accepted
+    join_limit: float = 1.0  # highest join cost ever accepted (1.4 before r25)
     gallery: bool = False  # match unnamed pieces to numbered players by look
     gallery_limit: float = 0.30  # look distance beyond which no player is close enough
     gallery_margin: float = 0.06  # the best player must beat the next by this much
