@@ -221,6 +221,27 @@ labels.json sha256 starts 2f5be225b04fd785. Answers: pairs 30 same, 34 different
 - The 4 dropped pairs were all tracker candidates whose kit vote failed to tell white from navy, often against
   the yellow wall. Kit assignment is weaker than assumed and is a tracking problem in its own right.
 
+### 2026-12-17: kit colour from dark coloured pixels (r24, r25; commit 8ad93cb7)
+
+Kit features took hue only from bright pixels, so a dark green keeper, a black kit and navy were all just "dark".
+`--dark-hues` adds the hue of dark but clearly coloured pixels (saturation at least 0.3, value 0.12 to 0.35). It
+assumes no turf, wall or kit colour. Per box it moves the Flash keeper off the navy kit from 99% to 69%, the
+referee from 14% to 7%, and Spencerport black kits called white from 8.7% to 6.0%, with navy and white unchanged.
+Three other per-crop tricks, all generic, were screened the same way and dropped because they hurt one clip or the
+other: Lab colour (keeper moves to the white kit, navy/black errors double), removing the clip's border colours
+(helps Flash white, hurts navy and Spencerport black), and local contrast (CLAHE; worse on both).
+
+| run | Flash IDF1 | Flash tracks/player | Flash wrong joins (AI labels / human) | Flash human same-joined | Sp. IDF1 | Sp. tracks/player | Sp. wrong joins |
+|---|---|---|---|---|---|---|---|
+| r21ab | 0.874 | 1.67 | 0 / 3 | 11 | 0.908 | 1.79 | 1 |
+| r24 dark hues | 0.921 | 1.50 | 3 / 0 | 13 | 0.928 | 1.64 | 3 |
+| r25 dark hues, join_limit 1.0 | 0.910 | 1.56 | 1 / 0 | 12 | 0.928 | 1.64 | 2 (one swap and back) |
+
+r24's new mix-ups were opposite-team look/motion joins costing 1.06 to 1.20, which dark hues let through because some
+pieces lost a clear team; the cap at 1.0 removes them. Spencerport's remaining one is a same-number join on a "30"
+that a black 17 piece seems to carry. r25 is the candidate default; before it becomes one it must hold on the
+held-out Niagara clip.
+
 ### 2026-12-17: cap the join cost at 0.62 (r23, rejected; commit 7b46eb3c, `--set join_limit=0.62`)
 
 The human answers put the tracker's right joins at cost 0.20 to 0.61 and two of its three wrong ones at 0.63 and
