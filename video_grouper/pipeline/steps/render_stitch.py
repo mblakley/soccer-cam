@@ -19,7 +19,6 @@ from pydantic import (
     model_validator,
 )
 
-NATIVE_SIZE = (7680, 2160)
 type Digest = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
 type Nonempty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
@@ -48,7 +47,8 @@ class StitchWindow(BaseModel):
 class NativeStitchProfile(BaseModel):
     format: Literal["render_stitch/1"]
     input_sha256: Digest
-    camera: Literal["reolink"]
+    # Older profiles name a camera brand. The map is bound to the recording itself.
+    camera: str | None = None
     source_size: tuple[StrictInt, StrictInt]
     time_base: tuple[StrictInt, StrictInt]
     decision: Literal["applied", "abstained"]
@@ -58,8 +58,8 @@ class NativeStitchProfile(BaseModel):
 
     @model_validator(mode="after")
     def _validate_windows(self) -> Self:
-        if self.source_size != NATIVE_SIZE or min(self.time_base) <= 0:
-            raise ValueError("render stitch: unsupported native geometry or time base")
+        if min(*self.source_size, *self.time_base) <= 0:
+            raise ValueError("render stitch: invalid source size or time base")
         if bool(self.windows) != (self.decision == "applied"):
             raise ValueError("render stitch: decision and reviewed windows disagree")
         if self.coverage == "whole_source" and (

@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 
 from video_grouper.inference import stitch_fit, stitch_match, stitch_scout
+from video_grouper.inference.stitch_geometry import StitchGeometry
 from video_grouper.inference.world_geometry import polygon_sha256
 from video_grouper.pipeline.base import StepContext, StepSpec
 from video_grouper.pipeline.manifest import PipelineManifest
@@ -36,6 +37,9 @@ def mock_file_system():  # noqa: PT004
 @pytest.fixture(autouse=True)
 def mock_ffmpeg():  # noqa: PT004
     yield None
+
+
+SIZE = (7680, 2160)
 
 
 def _trial():
@@ -118,6 +122,7 @@ def test_map_needs_independent_holdout_and_its_own_displacement_at_the_seam(
         return [
             {
                 "window": row["window_id"],
+                "x": 3840,
                 "y": 270 if row["id"].endswith("-0") else 350,
                 "dx": 21
                 if row["role"] == "check" and scenario == "holdout_failed"
@@ -136,7 +141,7 @@ def test_map_needs_independent_holdout_and_its_own_displacement_at_the_seam(
         ),
     )
     row_map, refused, report = stitch_fit.assess_recording(
-        samples, images, start=0, end=600, seam_x=3840
+        samples, images, start=0, end=600, seam_x=3840, size=SIZE
     )
     assert refused == reason
     assert set(report["fit_windows"]).isdisjoint(report["check_windows"])
@@ -178,7 +183,7 @@ def test_displacement_must_be_three_times_as_common_at_the_seam(
     )
     monkeypatch.setattr(stitch_fit, "_control_rates", lambda *_: rates)
     found, refused, _ = stitch_fit.assess_recording(
-        samples, images, start=0, end=600, seam_x=3840
+        samples, images, start=0, end=600, seam_x=3840, size=SIZE
     )
     assert refused == reason and (found is None) == (reason is not None)
 
@@ -206,7 +211,7 @@ def test_real_matcher_tells_a_seam_echo_from_one_that_is_everywhere(doubled_off_
                 image[y - 6 : y + 94, x + 20 : x + 30] = figure[:, 10:]
         images[row["id"]] = image
     row_map, reason, report = stitch_fit.assess_recording(
-        samples, images, start=0, end=600, seam_x=3840
+        samples, images, start=0, end=600, seam_x=3840, size=SIZE
     )
     if doubled_off_seam:
         assert row_map is None
@@ -251,10 +256,7 @@ def test_separate_row_bands_share_one_map():
 
 
 @pytest.mark.parametrize("phase", [0, 2])
-def test_seek_uses_decoded_anchors_with_variable_frame_timing(
-    tmp_path, monkeypatch, phase
-):
-    monkeypatch.setattr(stitch_preflight, "NATIVE_SIZE", (64, 48))
+def test_seek_uses_decoded_anchors_with_variable_frame_timing(tmp_path, phase):
     movie_path = tmp_path / "clock.mp4"
     with av.open(str(movie_path), "w") as movie:
         video = movie.add_stream("libx264", rate=20)
@@ -275,7 +277,7 @@ def test_seek_uses_decoded_anchors_with_variable_frame_timing(
         tick = movie.streams.video[0].time_base
     clocks = {i: pts[i] for i in range(phase, len(pts), 4)}
     assert stitch_preflight._full_source_clock(
-        movie_path, None, "unused", tick, len(pts), clocks
+        movie_path, None, "unused", (64, 48), tick, len(pts), clocks
     ) == (pts, "native_decode")
     first, last = phase + 2, phase + 6
     samples = [
@@ -291,7 +293,14 @@ def test_seek_uses_decoded_anchors_with_variable_frame_timing(
     anchors = {i: pts[i] for i in range(phase, 12, 4)}
     with av.open(str(movie_path)) as movie:
         video = movie.streams.video[0]
-        crops, clock = _extract_samples(movie, video, samples, anchors, movie_path)
+        geometry = SimpleNamespace(
+            width=64,
+            height=48,
+            crop=lambda bgr, b: bgr[b[1] : b[3], b[0] : b[2]].copy(),
+        )
+        crops, clock = _extract_samples(
+            movie, video, samples, anchors, movie_path, geometry
+        )
     assert clock == dict(enumerate(pts[first : last + 1], start=first))
     assert [sample["time_s"] for sample in samples] == [
         float((pts[index] - pts[phase]) * tick) for index in (first, last)
@@ -303,7 +312,9 @@ def test_seek_uses_decoded_anchors_with_variable_frame_timing(
         av.open(str(movie_path)) as movie,
         pytest.raises(ValueError, match="clock_mismatch"),
     ):
-        _extract_samples(movie, movie.streams.video[0], samples, anchors, movie_path)
+        _extract_samples(
+            movie, movie.streams.video[0], samples, anchors, movie_path, geometry
+        )
 
 
 @pytest.mark.asyncio
@@ -311,18 +322,15 @@ def test_seek_uses_decoded_anchors_with_variable_frame_timing(
     ("enabled", "status", "reason"),
     [
         (False, "not_applicable", "automatic_preflight_disabled"),
-        ("reolink", "abstained", "missing_preflight_artifacts"),
-        ("dahua", "not_applicable", "unsupported_camera_or_geometry"),
+        (True, "abstained", "missing_preflight_artifacts"),
     ],
 )
 async def test_missing_evidence_records_a_reason_and_unbinds_stale_map(
     tmp_path, monkeypatch, enabled, status, reason
 ):
-    width, height = stitch_preflight.NATIVE_SIZE
     movie = SimpleNamespace(
-        metadata={"camera_type": enabled},
         streams=SimpleNamespace(
-            video=[SimpleNamespace(width=width, height=height, time_base=Fraction(1))]
+            video=[SimpleNamespace(width=4096, height=1800, time_base=Fraction(1))]
         ),
     )
     monkeypatch.setattr(av, "open", lambda _: nullcontext(movie))
@@ -332,12 +340,33 @@ async def test_missing_evidence_records_a_reason_and_unbinds_stale_map(
     )
     manifest.put("render_stitch_path", str(tmp_path / "stale-stitch-profile.json"))
     ctx = StepContext(group_dir=tmp_path, team_name=None, storage_path=tmp_path)
-    assert await StitchPreflightStep(StitchPreflightConfig(enabled=bool(enabled))).run(
+    assert await StitchPreflightStep(StitchPreflightConfig(enabled=enabled)).run(
         manifest, ctx
     )
     assert manifest.get("render_stitch_path") is None
     receipt = json.loads((tmp_path / "stitch-preflight-report.json").read_bytes())
     assert receipt == {"status": status, "reason": reason}
+
+
+@pytest.mark.asyncio
+async def test_a_crop_outside_the_picture_never_costs_the_render(tmp_path, monkeypatch):
+    def analyze(*_):
+        StitchGeometry(3840, 1080).crop(
+            np.zeros((1080, 3840, 3), np.uint8), (0, 9000, 200, 9200)
+        )
+
+    monkeypatch.setattr(stitch_preflight, "_analyze", analyze)
+    manifest = PipelineManifest.load_or_init(
+        tmp_path, str(tmp_path / "input.mp4"), str(tmp_path / "render.mp4")
+    )
+    ctx = StepContext(group_dir=tmp_path, team_name=None, storage_path=tmp_path)
+    step = StitchPreflightStep(StitchPreflightConfig(enabled=True))
+    assert await step.run(manifest, ctx)
+    receipt = json.loads((tmp_path / "stitch-preflight-report.json").read_bytes())
+    assert receipt == {
+        "status": "abstained",
+        "reason": "unusable_calibration_evidence",
+    }
 
 
 @pytest.mark.asyncio
@@ -364,10 +393,9 @@ async def test_person_observations_are_bound_to_the_whole_recording(
     digest = sha256(source.read_bytes()).hexdigest()
     if scenario == "wrong_source":
         source.write_bytes(b"different native source")
-    width, height = stitch_preflight.NATIVE_SIZE
+    width, height = SIZE
     tick = Fraction(1, 150_000)
     movie = SimpleNamespace(
-        metadata={"camera_type": "reolink"},
         streams=SimpleNamespace(
             video=[
                 SimpleNamespace(
@@ -458,7 +486,7 @@ async def test_one_map_is_fitted_to_every_crossing_in_the_recording(
     source = tmp_path / "native.mp4"
     source.write_bytes(b"Reolink native source")
     digest = sha256(source.read_bytes()).hexdigest()
-    width, height = stitch_preflight.NATIVE_SIZE
+    width, height = SIZE
     tick = Fraction(1, 90000)
     source_pts = [135 + i * 4500 + i % 3 for i in range(48)]
     clock_pts = source_pts.copy()
@@ -467,14 +495,16 @@ async def test_one_map_is_fitted_to_every_crossing_in_the_recording(
     if scenario == "wrong_crossing_pts":
         clock_pts[9] += 1
     video = SimpleNamespace(width=width, height=height, time_base=tick, start_time=135)
-    movie = SimpleNamespace(
-        streams=SimpleNamespace(video=[video]), metadata={"camera_type": "reolink"}
-    )
+    movie = SimpleNamespace(streams=SimpleNamespace(video=[video]))
     monkeypatch.setattr(av, "open", lambda _: nullcontext(movie))
     monkeypatch.setattr(
         stitch_preflight,
         "_read_observations",
-        lambda *_: (digest, {}, {i: source_pts[i] for i in range(0, 48, 4)}),
+        lambda *_: (
+            digest,
+            {i: np.zeros((0, 4)) for i in range(0, 48, 4)},
+            {i: source_pts[i] for i in range(0, 48, 4)},
+        ),
     )
     searched = []
 
@@ -509,11 +539,12 @@ async def test_one_map_is_fitted_to_every_crossing_in_the_recording(
     }
     assessed = []
 
-    def assess(_samples, _crops, *, start, end, seam_x):
+    def assess(_samples, _crops, *, start, end, seam_x, size):
         assessed.append((start, end))
         if scenario == "no_supported_map":
             return None, reason, {"fit": {"status": "holdout_failed"}}
-        return row_map, None, {"fit": {"status": "supported", "map": row_map}}
+        fit = {"status": "supported", "map": row_map}
+        return row_map, None, {"echo_column": seam_x - 1.5, "fit": fit}
 
     def missing_clock(*_):
         raise OSError("Cannot read the native clock")
@@ -560,7 +591,7 @@ async def test_one_map_is_fitted_to_every_crossing_in_the_recording(
         manifest, ctx
     )
     report = json.loads((tmp_path / "stitch-preflight-report.json").read_bytes())
-    assert searched == assessed == [(0, 45)]
+    assert assessed == [(0, 45)] and set(searched) == {(0, 45)}
     assert report["crossing_centers"] == centers
     if reason is not None:
         assert report["status"] == "abstained" and report["reason"] == reason
@@ -604,10 +635,10 @@ async def test_one_map_is_fitted_to_every_crossing_in_the_recording(
         ({}, False),
     ],
 )
-def test_only_enabled_stitch_preflight_invalidates_per_half_results(config, enabled):
+def test_only_enabled_stitch_preflight_invalidates_older_results(config, enabled):
     spec = StepSpec("stitch_preflight", "stitch_preflight", config)
     expected = {"type": spec.type, "config": config}
     if enabled:
-        expected["revision"] = "recording_map"
+        expected["revision"] = "recording_map_any_camera"
     serialized = json.dumps(expected, sort_keys=True, separators=(",", ":"))
     assert fingerprint(spec) == "sha256:" + sha256(serialized.encode()).hexdigest()

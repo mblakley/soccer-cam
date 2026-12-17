@@ -8,6 +8,66 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-STITCH-04: can a sharp join be shown to need no correction? 2026-12-16
+
+**Protocol, written before any held-out game was measured.** The limits are frozen at commit 32dd48af.
+NY Rush 2025.05.17 was used to choose them, so it does not count.
+
+- **Games:** Chili 2026.07.06 and Spencerport 2026.05.31 (full recordings), then Chili 2024.06.20,
+  Spencerport 2025.06.24 and Buffalo Empire 2024.06.15 (one segment each, once their person boxes
+  exist).
+- **Cuts:** added to real people at columns that have no join, in source pixels, as sharp as the
+  camera's. Lengths 0, 1, 2, 2.5, 3, 4, 6, 8, 12, 16, 20, 24, 30 and 40 working px; horizontal,
+  vertical and diagonal. Visible means longer than 1.88 working px, the two-output-pixel limit.
+- **Uneven joins:** a visible cut for the nearest third of the people and none for the others.
+- **Verdicts:** the product's own `assess_alignment`, on random draws of 80 passing people and 40 other
+  people as controls. Nobody is in both groups.
+- **Reported:** how often a visible cut is called aligned or too small to see, and how often a clean
+  join passes.
+- **Stop rule:** if any visible cut passes, the "too small to see" outcome leaves this change and every
+  sharp join abstains.
+
+**Outcome: stopped, and the measurement was taken out.** A second cold review found visible offsets
+that pass before the held-out games were judged. Its cases are synthetic people, run through the real
+code at 63404e17 (`video_grouper/inference/stitch_aligned.py`, in this branch's history):
+
+- An offset of any size seen only by the nearest few people (9 of 60, at 20 px) came back "aligned".
+  Parallax at a fixed join does exactly this. Medians hide a minority, the pooled checks tolerate 15-30%
+  disagreeing, and people whose trackers fail are dropped instead of counted.
+- A 4 px offset at the far rows, where people are small and slow, came back "aligned".
+- A 2.5 px vertical offset under a wide blend, on plain clothes, came back "aligned".
+
+Most of these passed as "aligned", so that answer went as well as "too small to see". The protocol
+above would have missed the first two: its uneven joins only displace the nearest third.
+
+**Held-out result, two of the five games.** Finished after the decision, on 200 people from each of Chili
+2026.07.06 and Spencerport 2026.05.31, 40 random draws per cut and game. The draws reuse the same people,
+so they are not independent.
+
+| | passed |
+|---|---|
+| visible cuts, 144 game-and-cut combinations | 0 of 5760 draws |
+| no cut | 1 of 80 draws |
+| 1 px cuts, too small to see | 0 of 240 draws |
+
+So the check let nothing visible through here, but hardly ever passed a clean join either. It would have
+been close to useless even without the holes above. The other three games were not measured.
+
+**Why the jump reads low.** On NY Rush people at columns without a join, with known sharp cuts added:
+
+| added cut (working px) | 0.9 | 1.9 | 2.8 | 3.8 | 5.6 | 7.5, -5.6 | 11.2, -7.5 |
+|---|---|---|---|---|---|---|---|
+| vertical, as read | 0.63 | 1.36 | 1.96 | 2.59 | 3.71 | collapses | collapses |
+
+Horizontal cuts read back at 0.74 to 0.89. The tracker holds on to the part of a patch that has not
+passed yet, and at larger cuts it never crosses.
+
+**Finding a sharp join does work.** The contrast between two neighbouring columns, over twelve frames
+and most rows, names source column 2038.5 in 37 of 45 unseen 4096x1800 games and 4 of 4 used for tuning.
+The other 8 were not found, and no other column was ever named. It names nothing in 98 halves of those
+pictures, which hold one lens each, or in 28 games from the 7680x2160 camera, whose join is blended. On synthetic
+frames, a thin pole near the centre over smooth grass can be mistaken for a join.
+
 ## EXP-STITCH-03: one pooled stitch map, and what the off-seam matches are, 2026-12-16
 
 **Question:** with every crossing in a recording pooled into one fit, is there one map, and does a

@@ -4,8 +4,10 @@
 
 Automatic stitch preflight fits one map from crossings anywhere in the recording and ignores match
 phases and halves (DECISIONS 2026-12-16 (b), EXP-STITCH-03). The report says `validated`, `abstained`
-or `not_applicable`, with a stable reason code. Next: the user notification for `abstained`, and
-support for dual-lens cameras other than the 7680x2160 Reolink.
+or `not_applicable`, with a stable reason code. Calibration no longer depends on the camera's frame
+size (DECISIONS 2026-12-16 (c)). Cameras that cut sharply between their halves, such as the 4096x1800
+one, are recognised but not corrected. Next: measuring the offset at a sharp join well enough to
+correct it (EXP-STITCH-04 says what failed), and the user notification for `abstained`.
 
 ## 2026-12-16 — Whole-recording native stitch correction
 
@@ -102,7 +104,7 @@ report, and experimental camera planning together. See `tests/e2e/README.md`.
 
 The service detector accepts box-query ONNX exports through its existing `model_path` setting. Optional `person_model_path` and `near_model_path` settings collect companion observations during the same decoded pass. Homegrown records model digests, raw and routed candidates, and the person observation clock. Use `training.cli.export_near_detector` to export a pinned Near checkpoint and verify its output against PyTorch. The ONNX export records the original checkpoint digest.
 
-`select_continuity_recovery` on `ball_select` enables camera holds and recovery for unsupported transfers. The published ball trajectory keeps the native selector contract. `stitch_preflight` follows detection in the Homegrown preset and defaults off. It verifies supported native Reolink windows before handing a source-bound map to the renderer. Saved installation stitch profiles retain precedence. Fractional projection runs in the Homegrown renderer, which preserves source timing and audio.
+`select_continuity_recovery` on `ball_select` enables camera holds and recovery for unsupported transfers. The published ball trajectory keeps the native selector contract. `stitch_preflight` follows detection in the Homegrown preset and defaults off. It verifies one whole-recording map before handing a source-bound map to the renderer. Saved installation stitch profiles retain precedence. Fractional projection runs in the Homegrown renderer, which preserves source timing and audio.
 
 Standard stabilization shares the native decode on fresh detection. The normal `motion_analysis` step verifies the track before ball selection. Requests that reuse detections can still run standalone motion analysis.
 

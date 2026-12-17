@@ -16,7 +16,6 @@ import numpy as np
 
 from training.data_prep.game_sidecars import active_play_ranges
 from video_grouper.pipeline.steps.render_stitch import (
-    NATIVE_SIZE,
     StitchMap,
     _Rejoin,
     _smoothstep,
@@ -24,6 +23,8 @@ from video_grouper.pipeline.steps.render_stitch import (
 
 _ARCHIVED_SCHEMA = "camera-stitch-profile/1"
 SOURCE_BOUND_SCHEMA = "camera-stitch-profile/2"
+# The archived profiles this tool replays were reviewed on this camera mode only.
+REOLINK_SIZE = (7680, 2160)
 
 
 def source_sha256(path: Path) -> str:
@@ -141,7 +142,7 @@ def load_stitch(
     applicable = (
         game.get("camera") == "reolink"
         and game.get("video_rotation") == 0
-        and size == NATIVE_SIZE
+        and size == REOLINK_SIZE
     )
     if profile_path is None:
         if applicable:

@@ -64,7 +64,6 @@ from video_grouper.pipeline.steps.render_motion import (
     source_coordinates,
 )
 from video_grouper.pipeline.steps.render_stitch import (
-    NATIVE_SIZE,
     NativeStitchCorrection,
 )
 from video_grouper.utils.atomic_json import write_json
@@ -909,17 +908,16 @@ class RenderStep(PipelineStep[RenderStepConfig]):
                 config=config,
             )
         if stitch_receipt is None:
-            applicable = not already_stitched and size == NATIVE_SIZE
+            preflight = manifest.get("stitch_preflight_report_path")
             if already_stitched:
-                reason = "install_profile_already_applied"
+                status, reason = "not_applicable", "install_profile_already_applied"
+            elif preflight and Path(preflight).is_file():
+                outcome = json.loads(Path(preflight).read_bytes())
+                status, reason = outcome["status"], outcome["reason"]
             else:
-                reason = (
-                    "missing_validated_profile"
-                    if applicable
-                    else "unsupported_geometry"
-                )
+                status, reason = "not_applicable", "no_stitch_profile_supplied"
             stitch_receipt = {
-                "status": "abstained" if applicable else "not_applicable",
+                "status": status,
                 "reason": reason,
                 "applied_frames": 0,
             }

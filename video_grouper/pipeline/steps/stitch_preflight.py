@@ -9,7 +9,15 @@ The report's ``status`` is one of:
 - ``validated``: the renderer receives the map for the whole recording.
 - ``abstained``: this recording should have been calibrated and was not; the
   render stays uncorrected and ``reason`` is a stable code for why.
-- ``not_applicable``: automatic calibration had nothing to do here.
+- ``not_applicable``: automatic calibration was switched off or another
+  correction is already in place. Finding no misalignment is ``abstained``,
+  because nothing here can yet show that a join needs no correction.
+
+A join that cuts sharply from one half to the other doubles nothing, so there is
+no echo to fit a map to. It is located and reported, but not corrected.
+
+Nothing here depends on the camera's brand. The frame size only says where to
+look first, and a fit whose echoes sit elsewhere is refused or moved there.
 """
 
 from __future__ import annotations
@@ -31,60 +39,44 @@ from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
 from video_grouper.pipeline.steps.render_motion import RenderMotion
-from video_grouper.pipeline.steps.render_stitch import NATIVE_SIZE, NativeStitchProfile
+from video_grouper.pipeline.steps.render_stitch import (
+    NativeStitchProfile,
+    StitchMap,
+    _Rejoin,
+)
 from video_grouper.utils.atomic_json import write_json
-from video_grouper.utils.video_rotation import refuse_rotated
+from video_grouper.utils.video_rotation import RotatedVideoError, refuse_rotated
 
 logger = logging.getLogger(__name__)
 
-# The validated fused-panorama geometry is the native unrotated Reolink mode.
-SEAM_X = 3838.5
 # One budget for the whole recording. Twelve pooled crossings can leave the
 # held-out check without a match; 48 support a full game (EXP-STITCH-03).
 MAX_WINDOWS = 48
 # At least three fit and two check crossings under the interleaved split.
 MIN_WINDOWS = 6
+# Working pixels. A fit is at its join once its echoes sit this close to it.
+SETTLED = 2.0
+MAX_REFITS = 10
+# How far from a known join its echoes may sit. One 46 px away pulls them 23.
+KNOWN_SEAM_REACH = 10.0
 
 
 class _NoEvidence(ValueError):
     """Selection or decoded clock cannot support a correction."""
 
 
-def _is_reolink(metadata: dict[str, str], group_camera: str | None) -> bool:
-    camera_type = metadata.get("camera_type")
-    if camera_type:
-        return camera_type.strip().lower() == "reolink"
-    comment = metadata.get("comment", "").strip().lower()
-    if comment.startswith("camera: ") and comment.endswith(")"):
-        return comment.endswith(" (reolink)")
-    return group_camera == "reolink"
-
-
-def _group_camera(group_dir: Path) -> str | None:
-    # The normal trim remux does not copy container tags. The downloaded
-    # segments' state still records the actual source camera for this group.
-    if not (group_dir / "state.json").is_file():
-        return None
-    from video_grouper.models import DirectoryState
-
-    first = DirectoryState(str(group_dir)).get_first_file()
-    if first and first.metadata:
-        value = first.metadata.get("camera_type")
-        if isinstance(value, str):
-            return value.strip().lower()
-    return None
-
-
-def _read_observations(detections, polygon, time_base):
+def _read_observations(detections, polygon, time_base, source_size):
     from video_grouper.inference.world_geometry import polygon_sha256
 
     binding = detections.get("input_binding") or {}
     rows = detections.get("people") or {}
     timestamps = detections.get("people_pts") or {}
+    stride = detections.get("stride")
     if (
         detections.get("schema") != "candidates/2"
-        or (detections.get("src_w"), detections.get("src_h")) != NATIVE_SIZE
-        or detections.get("stride") != 4
+        or (detections.get("src_w"), detections.get("src_h")) != source_size
+        or type(stride) is not int
+        or stride < 1
         or not isinstance(binding.get("video_sha256"), str)
         or binding.get("polygon_sha256") != polygon_sha256(polygon)
         or detections.get("time_base") != [time_base.numerator, time_base.denominator]
@@ -95,9 +87,9 @@ def _read_observations(detections, polygon, time_base):
     if type(detections.get("n_frames")) is not int:
         raise _NoEvidence("missing_source_bound_person_observations")
     phase = detections.get("sample_phase", 0)
-    if type(phase) is not int or not 0 <= phase < 4:
+    if type(phase) is not int or not 0 <= phase < stride:
         raise _NoEvidence("incomplete_person_observation_clock")
-    expected = range(phase, detections["n_frames"], 4)
+    expected = range(phase, detections["n_frames"], stride)
     if len(rows) != len(expected) or any(str(i) not in rows for i in expected):
         raise _NoEvidence("incomplete_person_observation_clock")
     clocks = {i: timestamps[str(i)] for i in expected}
@@ -136,7 +128,7 @@ def _request_clusters(requested):
         yield cluster
 
 
-def _extract_samples(movie, video, samples, anchors, source):
+def _extract_samples(movie, video, samples, anchors, source, geometry):
     """Bind intermediate frames by counting between verified decode anchors."""
     requests = {}
     for sample in samples:
@@ -180,11 +172,10 @@ def _extract_samples(movie, video, samples, anchors, source):
                 scanned[index] = pts
             if index in requests:
                 bgr = frame.to_ndarray(format="bgr24")
-                if bgr.shape != (NATIVE_SIZE[1], NATIVE_SIZE[0], 3):
+                if bgr.shape != (geometry.height, geometry.width, 3):
                     raise _NoEvidence("native_sample_geometry_mismatch")
                 for sample in requests[index]:
-                    x0, y0, x1, y1 = sample["bounds"]
-                    crops[sample["id"]] = bgr[y0:y1, x0:x1].copy()
+                    crops[sample["id"]] = geometry.crop(bgr, sample["bounds"])
                     sample["time_s"] = float(
                         (pts - anchors[anchor_frames[0]]) * video.time_base
                     )
@@ -197,14 +188,14 @@ def _extract_samples(movie, video, samples, anchors, source):
 
 
 def _decode_source_pts(
-    source: Path, time_base: Fraction, frame_count: int
+    source: Path, source_size: tuple[int, int], time_base: Fraction, frame_count: int
 ) -> list[int]:
     """Read the presentation clock without materializing pixel arrays."""
     import av
 
     with av.open(str(source)) as movie:
         video = movie.streams.video[0]
-        if (video.width, video.height) != NATIVE_SIZE or video.time_base != time_base:
+        if (video.width, video.height) != source_size or video.time_base != time_base:
             raise _NoEvidence("full_source_clock_mismatch")
         pts: list[int] = []
         for frame in movie.decode(video):
@@ -223,6 +214,7 @@ def _full_source_clock(
     source: Path,
     motion_path: Path | None,
     digest: str,
+    source_size: tuple[int, int],
     time_base: Fraction,
     frame_count: int,
     witnesses: dict[int, int],
@@ -231,13 +223,13 @@ def _full_source_clock(
 
     try:
         if motion_path is None:
-            pts = _decode_source_pts(source, time_base, frame_count)
+            pts = _decode_source_pts(source, source_size, time_base, frame_count)
             origin = "native_decode"
         else:
             motion = RenderMotion.model_validate_json(motion_path.read_bytes())
             if (
                 motion.input_sha256 != digest
-                or motion.source_size != NATIVE_SIZE
+                or motion.source_size != source_size
                 or Fraction(*motion.time_base) != time_base
             ):
                 raise _NoEvidence("full_source_clock_mismatch")
@@ -257,32 +249,180 @@ def _full_source_clock(
     return pts, origin
 
 
+class _Recording:
+    """One open recording and its people, measured at the shared working scale."""
+
+    def __init__(self, movie, video, source, geometry, polygon, people, clocks):
+        self.movie, self.video, self.source = movie, video, source
+        self.geometry, self.clocks = geometry, clocks
+        self.polygon = (polygon * geometry.scale).astype(np.float32)
+        # The crossing finder needs people no more often than every four frames.
+        stride = next(iter(pairwise(clocks)), (0, 4))
+        stride = stride[1] - stride[0]
+        thin = -(-4 // stride)
+        self.stride = stride * thin
+        self.people = {
+            frame: boxes * geometry.scale
+            for frame, boxes in list(people.items())[::thin]
+        }
+        # Crossings need a decoded person clock on both sides, so the recording
+        # runs from its first to its last person observation.
+        self.start, self.end = min(clocks), max(clocks) + 1
+        self.sampled_pts: dict[int, int] = {}
+
+    def crossings(self, column):
+        from video_grouper.inference.stitch_scout import find_crossings
+
+        return find_crossings(
+            self.people,
+            self.polygon,
+            self.start,
+            self.end,
+            seam_x=column,
+            stride=self.stride,
+        )
+
+    def extract(self, samples):
+        crops, pts = _extract_samples(
+            self.movie, self.video, samples, self.clocks, self.source, self.geometry
+        )
+        self.sampled_pts |= pts
+        return crops
+
+    def fit(self, column, crossings):
+        """Return the selected crossings, the map or ``None``, the reason and evidence."""
+        from video_grouper.inference.stitch_fit import assess_recording
+        from video_grouper.inference.stitch_scout import samples_for, select_crossings
+
+        selected = select_crossings(
+            crossings,
+            self.people,
+            self.start,
+            self.end,
+            MAX_WINDOWS,
+            seam_x=column,
+            stride=self.stride,
+        )
+        centers = [crossing.frame for crossing, _, _ in selected]
+        if len(selected) < MIN_WINDOWS:
+            return centers, None, "too_few_usable_crossings", None
+        samples = samples_for(selected, column, self.geometry.size)
+        row_map, reason, evidence = assess_recording(
+            samples,
+            self.extract(samples),
+            start=self.start,
+            end=self.end,
+            seam_x=column,
+            size=self.geometry.size,
+        )
+        return centers, row_map, reason, evidence
+
+    def join(self):
+        """Locate a sharp join in source pixels from frames over the recording."""
+        from video_grouper.inference.stitch_join import (
+            JOIN_FRAMES,
+            column_contrast,
+            find_join,
+        )
+
+        frames = tuple(self.clocks)
+        picks = np.linspace(0, len(frames) - 1, JOIN_FRAMES + 2, dtype=int)[1:-1]
+        contrasts = []
+        for pick in sorted(set(picks.tolist())):
+            self.movie.seek(self.clocks[frames[pick]], stream=self.video, backward=True)
+            frame = next(self.movie.decode(self.video), None)
+            if frame is None:
+                continue
+            refuse_rotated(frame, str(self.source))
+            contrasts.append(column_contrast(frame.to_ndarray(format="gray")))
+        return find_join(contrasts)
+
+    def scan(self):
+        """Name a column away from the expected seam that looks misaligned."""
+        from video_grouper.inference.stitch_scan import propose_column, scan_samples
+
+        samples = scan_samples(
+            self.people, self.start, self.end, self.geometry.size, self.stride
+        )
+        return propose_column(samples, self.extract(samples))
+
+
+def _fit_at(recording, column, report):
+    centers, row_map, reason, evidence = recording.fit(
+        column, recording.crossings(column)
+    )
+    report.update(seam_x=column, crossing_centers=centers, reason=reason)
+    if evidence is not None:
+        report["evidence"] = evidence
+    return row_map
+
+
+def _settle(recording, row_map, report):
+    """Move an accepted fit to the column its own echoes straddle.
+
+    The matcher reaches some way past the column it is given, but only sees the
+    nearer part of a join further out. Each fit therefore lands closer, and the
+    halves must be joined exactly where the steps stop.
+    """
+    for _ in range(MAX_REFITS):
+        if (
+            row_map is None
+            or abs(report["evidence"]["echo_column"] - report["seam_x"]) <= SETTLED
+        ):
+            return row_map
+        row_map = _fit_at(recording, report["evidence"]["echo_column"], report)
+    report["reason"] = "stitch_join_not_settled"
+    return None
+
+
+def _find_map(recording, report):
+    """Fill in the report and return an accepted map at the working scale."""
+    geometry = recording.geometry
+    if not geometry.seam_is_known:
+        join, report["join"] = recording.join()
+        if join is not None:
+            report.update(
+                seam_x=geometry.to_working(join),
+                reason="sharp_stitch_join_not_supported",
+            )
+            return None
+    column = geometry.expected_seam
+    row_map = _fit_at(recording, column, report)
+    if geometry.seam_is_known:
+        if (
+            row_map is not None
+            and abs(report["evidence"]["echo_column"] - column) > KNOWN_SEAM_REACH
+        ):
+            # Another camera with this frame size joins its halves elsewhere.
+            report["reason"] = "stitch_join_not_at_known_column"
+            return None
+        return row_map
+    if row_map is not None:
+        return _settle(recording, row_map, report)
+    centers = report["crossing_centers"]
+    # Nothing to correct at the expected column. Another camera may join its
+    # halves elsewhere, so look there before drawing any conclusion.
+    elsewhere, report["scan"] = recording.scan()
+    if elsewhere is not None:
+        return _settle(recording, _fit_at(recording, elsewhere, report), report)
+    if len(centers) >= MIN_WINDOWS:
+        report["reason"] = "stitch_join_not_found"
+    return None
+
+
 def _analyze(
     source: Path,
     detections_path: Path | None,
     field_path: Path | None,
-    group_dir: Path,
     motion_path: Path | None = None,
 ):
     import av
 
-    from video_grouper.inference.stitch_fit import assess_recording
-    from video_grouper.inference.stitch_scout import (
-        find_crossings,
-        samples_for,
-        select_crossings,
-    )
+    from video_grouper.inference.stitch_geometry import StitchGeometry
 
     with av.open(str(source)) as movie:
         video = movie.streams.video[0]
-        if (video.width, video.height) != NATIVE_SIZE or not _is_reolink(
-            movie.metadata, _group_camera(group_dir)
-        ):
-            return {
-                "status": "not_applicable",
-                "reason": "unsupported_camera_or_geometry",
-            }, None
-        # Only a supported recording can be missing its calibration evidence.
+        source_size = (video.width, video.height)
         if detections_path is None or field_path is None:
             raise _NoEvidence("missing_preflight_artifacts")
         if video.time_base is None:
@@ -294,51 +434,44 @@ def _analyze(
         polygon = np.asarray(
             json.loads(field_path.read_bytes())["polygon"], dtype=np.float64
         )
-        native_polygon = polygon.astype(np.float32)
-        if polygon.shape != (10, 2) or not np.isfinite(native_polygon).all():
+        if (
+            polygon.shape != (10, 2)
+            or not np.isfinite(polygon.astype(np.float32)).all()
+        ):
             raise _NoEvidence("invalid_native_field_outline")
         digest, people, clocks = _read_observations(
-            detections, polygon, video.time_base
+            detections, polygon, video.time_base, source_size
         )
         frame_count = detections["n_frames"]
         del detections
-        # Crossings need a decoded person clock on both sides, so the recording
-        # runs from its first to its last person observation.
-        start, end = min(clocks), max(clocks) + 1
-        selected = select_crossings(
-            find_crossings(people, native_polygon, start, end, seam_x=SEAM_X),
-            people,
-            start,
-            end,
-            MAX_WINDOWS,
-            seam_x=SEAM_X,
-        )
+        geometry = StitchGeometry(*source_size)
+        recording = _Recording(movie, video, source, geometry, polygon, people, clocks)
         report: dict[str, object] = {
             "status": "abstained",
-            "reason": "too_few_usable_crossings",
             "detections_sha256": detections_sha256,
-            "range": [start, end],
-            "crossing_centers": [crossing.frame for crossing, _, _ in selected],
+            "range": [recording.start, recording.end],
+            "measured_size": list(geometry.size),
         }
-        if len(selected) < MIN_WINDOWS:
-            return report, None
         _verify_observation_source(source, digest)
-        samples = samples_for(selected, SEAM_X)
-        crops, sampled_pts = _extract_samples(movie, video, samples, clocks, source)
-        row_map, reason, report["evidence"] = assess_recording(
-            samples, crops, start=start, end=end, seam_x=SEAM_X
-        )
+        row_map = _find_map(recording, report)
         if row_map is None:
-            report["reason"] = reason
+            return report, None
+        row_map = geometry.source_map(row_map)
+        try:
+            # The renderer's own bounds and fold checks, in source pixels.
+            _Rejoin(StitchMap.model_validate(row_map), *source_size)
+        except ValueError:
+            report["reason"] = "stitch_displacement_out_of_range"
             return report, None
         try:
             pts, clock_source = _full_source_clock(
                 source,
                 motion_path,
                 digest,
+                source_size,
                 video.time_base,
                 frame_count,
-                clocks | sampled_pts,
+                clocks | recording.sampled_pts,
             )
         except _NoEvidence as error:
             report["reason"] = str(error)
@@ -359,8 +492,7 @@ def _analyze(
             {
                 "format": "render_stitch/1",
                 "input_sha256": digest,
-                "camera": "reolink",
-                "source_size": NATIVE_SIZE,
+                "source_size": source_size,
                 "time_base": [video.time_base.numerator, video.time_base.denominator],
                 "decision": "applied",
                 "coverage": "whole_source",
@@ -391,6 +523,7 @@ class StitchPreflightStep(PipelineStep[StitchPreflightConfig]):
 
     async def run(self, manifest: PipelineManifest, ctx: StepContext) -> bool:
         import av
+        import cv2
 
         manifest.artifacts.pop("render_stitch_path", None)
         source = Path(cast(str, manifest.get("input_path")))
@@ -422,12 +555,24 @@ class StitchPreflightStep(PipelineStep[StitchPreflightConfig]):
                     source,
                     Path(detections) if detections else None,
                     Path(polygon) if polygon else None,
-                    ctx.group_dir,
                     Path(motion) if motion else None,
                 )
             except _NoEvidence as error:
                 report = {"status": "abstained", "reason": str(error)}
-            except (OSError, ValueError, TypeError, KeyError, av.FFmpegError) as error:
+            except RotatedVideoError as error:
+                logger.warning("stitch preflight: %s", error)
+                report = {
+                    "status": "abstained",
+                    "reason": "rotated_recording_not_supported",
+                }
+            except (
+                OSError,
+                ValueError,
+                TypeError,
+                KeyError,
+                av.FFmpegError,
+                cv2.error,
+            ) as error:
                 logger.warning(
                     "stitch preflight: unusable calibration evidence (%s)", error
                 )
