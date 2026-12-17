@@ -230,12 +230,13 @@ def score_human(tracks, manifest, labels):
     track is a wrong join. Pairs whose boxes the run does not keep are not scored.
     "a_mixed"/"b_mixed" say that side's piece, as the set showed it, already holds
     more than one person; they are listed under "mixed" and not scored as a pair.
+    "not_player" (A or B is not playing) is listed under "not_player".
     Ball: each "player" answer is credited to the run's track holding that box.
     """
     owner = track_of_boxes(tracks)
     items = {i["id"]: i for i in manifest["items"]}
     pairs = Counter()
-    wrong, broken, mixed = [], [], []
+    wrong, broken, mixed, outsiders = [], [], [], []
     on_ball, ball = Counter(), Counter()
     for row in labels.values() if isinstance(labels, dict) else labels:
         item = items.get(row["item"])
@@ -244,6 +245,10 @@ def score_human(tracks, manifest, labels):
         if item["kind"] == "pair":
             if row["answer"] == "unsure":
                 pairs["unsure"] += 1
+                continue
+            if row["answer"] == "not_player":
+                pairs["not a player"] += 1
+                outsiders.append(item["id"])
                 continue
             if row["answer"] in ("a_mixed", "b_mixed"):
                 pairs["piece mixed"] += 1
@@ -272,6 +277,7 @@ def score_human(tracks, manifest, labels):
         "wrong_joins": wrong,
         "breaks": broken,
         "mixed": mixed,
+        "not_player": outsiders,
         "ball_answers": dict(ball),
         "on_ball": dict(on_ball),
     }
