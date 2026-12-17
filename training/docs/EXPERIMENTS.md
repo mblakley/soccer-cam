@@ -8,6 +8,25 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-STITCH-04: can a sharp join be shown to need no correction? 2026-12-16
+
+**Protocol, written before any held-out game was measured.** The limits are frozen at commit 32dd48af.
+NY Rush 2025.05.17 was used to choose them, so it does not count.
+
+- **Games:** Chili 2026.07.06 and Spencerport 2026.05.31 (full recordings), then Chili 2024.06.20,
+  Spencerport 2025.06.24 and Buffalo Empire 2024.06.15 (one segment each, once their person boxes
+  exist).
+- **Cuts:** added to real people at columns that have no join, in source pixels, as sharp as the
+  camera's. Lengths 0, 1, 2, 2.5, 3, 4, 6, 8, 12, 16, 20, 24, 30 and 40 working px; horizontal,
+  vertical and diagonal. Visible means longer than 1.88 working px, the two-output-pixel limit.
+- **Uneven joins:** a visible cut for the nearest third of the people and none for the others.
+- **Verdicts:** the product's own `assess_alignment`, on random draws of 80 passing people and 40 other
+  people as controls. Nobody is in both groups.
+- **Reported:** how often a visible cut is called aligned or too small to see, and how often a clean
+  join passes.
+- **Stop rule:** if any visible cut passes, the "too small to see" outcome leaves this change and every
+  sharp join abstains.
+
 ## EXP-STITCH-03: one pooled stitch map, and what the off-seam matches are, 2026-12-16
 
 **Question:** with every crossing in a recording pooled into one fit, is there one map, and does a
