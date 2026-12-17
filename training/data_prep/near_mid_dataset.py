@@ -595,6 +595,53 @@ MACHINE_MIN_SCORE = 0.6
 MACHINE_MIN_RUN = 3
 MACHINE_SPACING_FRAMES = 25
 MACHINE_CAP_PER_GAME = 600
+HARD_MIN_SCORE = 0.3
+HARD_AWAY_PX = 64.0
+HARD_HEAD_SHARE = 0.25
+
+
+def hard_spots(cands, kept, ball_xy, polygon, people, geometry) -> list[dict]:
+    """B's other responses on a frame whose ball is known: score >= ``HARD_MIN_SCORE``, at least
+    ``HARD_AWAY_PX`` from the ball, expected diameter >= ``MIN_DIAMETER_PX``. Each gets a category:
+    ``static spot`` (a fixed response the tracker removes), ``head`` (top quarter of a person box),
+    ``off field`` (outside the polygon: below the near line or beside it, spare balls and benches)
+    or ``on field other``."""
+    poly = np.asarray(polygon, dtype=np.float32).reshape(-1, 1, 2)
+    kept_set = {
+        (round(float(x), 2), round(float(y), 2))
+        for x, y, _ in np.asarray(kept).reshape(-1, 3)
+    }
+    out = []
+    for x, y, score in np.asarray(cands, dtype=float).reshape(-1, 3):
+        if (
+            score < HARD_MIN_SCORE
+            or math.hypot(x - ball_xy[0], y - ball_xy[1]) < HARD_AWAY_PX
+        ):
+            continue
+        d = float(geometry.expected_ball_diameter_px(np.array([[x, y]]))[0])
+        if not np.isfinite(d) or d < MIN_DIAMETER_PX:
+            continue
+        if (round(x, 2), round(y, 2)) not in kept_set:
+            cat = "static spot"
+        elif any(
+            x1 <= x <= x2 and y1 <= y <= y1 + HARD_HEAD_SHARE * (y2 - y1)
+            for x1, y1, x2, y2 in people
+        ):
+            cat = "head"
+        elif cv2.pointPolygonTest(poly, (float(x), float(y)), False) < 0:
+            cat = "off field"
+        else:
+            cat = "on field other"
+        out.append(
+            {
+                "x": round(x, 2),
+                "y": round(y, 2),
+                "score": round(score, 3),
+                "expected_d": round(d, 2),
+                "category": cat,
+            }
+        )
+    return out
 
 
 def machine_runs(good: np.ndarray, min_run: int = MACHINE_MIN_RUN) -> np.ndarray:
@@ -626,7 +673,7 @@ def spaced(frames: list[int], spacing: int, cap: int) -> list[int]:
 
 def machine_balls(
     game: str, detections: dict, polygon, geometry, active, threshold: float
-) -> tuple[list[Ball], dict]:
+) -> tuple[list[Ball], dict, dict]:
     """Labels from detector B on a production run, kept only where all hold (human labels are
     exempt): B score >= ``MACHINE_MIN_SCORE``; inside the field polygon; expected diameter >=
     ``threshold``; the tracker's selected ball, linked to the previous one under its speed rules,
@@ -696,7 +743,20 @@ def machine_balls(
         )
         for f in frames
     ]
+    people = detections.get("people") or {}
+    hard = {
+        f: hard_spots(
+            rows[at[f]],
+            kept[at[f]],
+            sel[at[f], :2],
+            polygon,
+            people.get(str(f), []) if people else [],
+            geometry,
+        )
+        for f in frames
+    }
     stats = {
+        "people_boxes": bool(people),
         "detected_frames": n,
         "fixed_rows_removed": n_fixed,
         "selected": int(has.sum()),
@@ -729,7 +789,7 @@ def machine_balls(
         "in_runs": int(run.sum()),
         "kept_after_cap": len(balls),
     }
-    return balls, stats
+    return balls, stats, hard
 
 
 def machine_run(run_dir: Path, pin) -> tuple[str, int, list, dict, dict]:
@@ -893,6 +953,7 @@ def build(args) -> None:
     from training.data_prep.game_sidecars import active_play_ranges  # noqa: PLC0415
 
     machine, machine_stats = [], {}
+    hard_by_frame: dict[tuple[str, int], list[dict]] = {}
     for run_dir in args.machine_run or []:
         run_dir = Path(run_dir)
         gid, offset, active, run, det = machine_run(run_dir, pin)
@@ -914,7 +975,7 @@ def build(args) -> None:
             meta[gid]["meta"]["segments"], meta[gid]["meta"].get("game_state")
         )
         geometry = game_geometry(meta[gid]["polygon"], meta[gid]["size"])
-        bs, stats = machine_balls(
+        bs, stats, hard = machine_balls(
             gid,
             det,
             meta[gid]["polygon"],
@@ -934,6 +995,8 @@ def build(args) -> None:
         )
         machine_stats[f"{gid} | {run_dir.name}"] = stats
         machine += bs
+        for f, spots in hard.items():
+            hard_by_frame[(gid, f)] = hard_by_frame.get((gid, f), []) + spots
         log(f"machine labels {gid} ({run_dir.name}): {stats}")
 
     dropped = Counter()
@@ -1204,6 +1267,7 @@ def build(args) -> None:
                                 log,
                                 rejected,
                                 m["rotation"],
+                                hard_by_frame.get((gid, pf), []),
                             )
                         )
                 for pf, img in sorted(held_frames.items()):
@@ -1222,6 +1286,7 @@ def build(args) -> None:
                             log,
                             rejected,
                             m["rotation"],
+                            hard_by_frame.get((gid, pf), []),
                         )
                     )
                 missing = set(here) - seen
@@ -1243,10 +1308,14 @@ def build(args) -> None:
     by_source = Counter()
     per_game = defaultdict(Counter)
     per_camera = defaultdict(Counter)
+    hard_counts = Counter()
     for r in rows:
         cam = "{}x{}".format(*meta[r["game"]]["size"])
         per_game[r["game"]][r["kind"] + "_frames"] += 1
         per_camera[cam][r["kind"] + "_frames"] += 1
+        for h in r.get("hard_negatives", []):
+            hard_counts[h["category"]] += 1
+            per_game[r["game"]][f"hard negative: {h['category']}"] += 1
         for b in r["boxes"]:
             lo_, hi_ = next(x for x in bins if x[0] <= b["expected_d"] < x[1])
             origin = "machine" if is_machine(b["source"]) else "human or reviewed"
@@ -1345,6 +1414,7 @@ def build(args) -> None:
                 for k, v in size_bins.items()
             },
             "per_camera": {k: dict(v) for k, v in per_camera.items()},
+            "hard_negatives_by_category": dict(hard_counts),
             "b_tile_frames": dict(tile_counts),
             "dropped_before_selection": dict(dropped),
             "skipped_positions": dict(skip),
@@ -1444,6 +1514,7 @@ def cut(
     log,
     rejected,
     rotation,
+    hard=(),
 ):
     """Write one native crop and its row, or record why it was rejected."""
     boxes = []
@@ -1508,6 +1579,9 @@ def cut(
         "video_rotation": rotation,
         "canvas": {"top": canvas.top, "scale": canvas.scale, "size": list(canvas.size)},
         "boxes": boxes,
+        "hard_negatives": [
+            h for h in hard if canvas.top <= h["y"] < canvas.source_size[1]
+        ],
     }
 
 

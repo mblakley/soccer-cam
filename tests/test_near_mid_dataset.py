@@ -270,3 +270,27 @@ def test_dedupe_merges_sources_at_one_position():
     assert len(out) == 2
     assert out[0].source == "human_label+b_tile"
     assert out[0].human_d == 14.0 and out[0].measured_d == 13.0 and out[0].register
+
+
+def test_hard_spots_are_categorised_and_keep_away_from_the_ball():
+    geometry = nm.game_geometry(POLYGON, SIZE)
+    ball = (3700.0, 1300.0)
+    cands = [
+        [3700.0, 1300.0, 0.9],  # the ball itself
+        [3720.0, 1310.0, 0.8],  # too close to the ball
+        [3000.0, 1250.0, 0.2],  # too weak
+        [2000.0, 1200.0, 0.7],  # removed as a fixed response
+        [5000.0, 1200.0, 0.7],  # head: top quarter of a person box
+        [7000.0, 1700.0, 0.7],  # below the near line
+        [4400.0, 1250.0, 0.7],  # on the field
+    ]
+    kept = [c for c in cands if c[0] != 2000.0]
+    people = [[4980.0, 1180.0, 5020.0, 1300.0]]
+    spots = nm.hard_spots(cands, kept, ball, POLYGON, people, geometry)
+    cats = {(s["x"], s["category"]) for s in spots}
+    assert cats == {
+        (2000.0, "static spot"),
+        (5000.0, "head"),
+        (7000.0, "off field"),
+        (4400.0, "on field other"),
+    }
