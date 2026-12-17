@@ -377,7 +377,8 @@ def cmd_models(a) -> None:
         "parts": {},
     }
     pairs = [p.split("=") for p in a.pairs.split(",")]
-    for kind, paths in pairs:
+    for label, paths in pairs:
+        kind = label.split(":")[0]  # "near:keep20" labels a second Near pair
         f32, f16 = paths.split("|")
         dets = {}
         for tag, path in (("fp32", f32), ("fp16", f16)):
@@ -395,7 +396,7 @@ def cmd_models(a) -> None:
                 dets[tag] = lambda bgr, d=d: [
                     list(map(float, b)) for b in d.detect(bgr)
                 ]
-        n = a.max_samples.get(kind, 10**9)
+        n = a.max_samples.get(label, a.max_samples.get(kind, 10**9))
         times = {"fp32": [], "fp16": []}
         parity = {"frames": 0, "miss": 0, "extra": 0, "top_diff": 0}
         worst = 0.0
@@ -422,7 +423,7 @@ def cmd_models(a) -> None:
                 strong = kind == "person" or r[2] >= 0.07
                 if strong and np.isfinite(best):
                     worst = max(worst, float(best))
-        res["parts"][kind] = {
+        res["parts"][label] = {
             "fp32_model": {"path": f32, "sha256": sha256(f32)},
             "fp16_model": {"path": f16, "sha256": sha256(f16)},
             "fp32_per_call": stats(times["fp32"], a.warmup),
@@ -435,7 +436,7 @@ def cmd_models(a) -> None:
                 "worst_nearest_px": round(worst, 3),
             },
         }
-        print(json.dumps({kind: res["parts"][kind]}), flush=True)
+        print(json.dumps({label: res["parts"][label]}), flush=True)
     res["provenance"] = provenance({})
     write(a.output, res)
 
