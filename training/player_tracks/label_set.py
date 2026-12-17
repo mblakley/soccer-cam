@@ -208,6 +208,8 @@ def add_motion(args):
     plans = {}  # item id -> (window, [(frame or None, draw function)])
     missing = []
     for item in manifest["items"]:
+        if args.extend and "motion" in item:
+            continue  # built earlier; extending only adds the new questions
         if item["kind"] == "pair":
             a, b = ends.get(tuple(item["a"])), starts.get(tuple(item["b"]))
             if a is None or b is None:
@@ -405,10 +407,19 @@ def main():
         action="store_true",
         help="add animated GIFs to the existing set at --output, keeping its answers",
     )
+    parser.add_argument(
+        "--extend",
+        action="store_true",
+        help="add --pairs new questions to the existing set at --output (for example "
+        "once more of the clip is detected), keeping its questions and answers",
+    )
     args = parser.parse_args()
     if args.add_motion:
         return add_motion(args)
-    if args.output.exists():
+    old = None
+    if args.extend:
+        old = json.loads((args.output / "manifest.json").read_text(encoding="utf-8"))
+    elif args.output.exists():
         raise FileExistsError(f"{args.output} exists; sets are never overwritten")
 
     cfg = settings_from(args.set)
@@ -420,7 +431,24 @@ def main():
     looks.load(args.crops.with_suffix(".looks.npz"))
     pieces = join_candidates(samples, header["polygon"], cfg)
     looks.prepare(pieces)
-    pairs = candidate_pairs(pieces, cfg, looks, args.pairs)
+    asked = {}
+    if old:
+        asked = {
+            (tuple(i["a"]), tuple(i["b"])) for i in old["items"] if i["kind"] == "pair"
+        }
+        asked |= {tuple(d) for d in old.get("dropped_keys", [])}
+    pairs = candidate_pairs(pieces, cfg, looks, args.pairs + len(asked))
+    pairs = [
+        (h, a, b)
+        for h, a, b in pairs
+        if (
+            tuple(box_key(a.frames[-1], a.boxes[-1])),
+            tuple(box_key(b.frames[0], b.boxes[0])),
+        )
+        not in asked
+    ][: args.pairs]
+    first_pair = 1 + sum(i["kind"] == "pair" for i in old["items"]) if old else 1
+    first_ball = 1 + sum(i["kind"] == "ball" for i in old["items"]) if old else 1
     joined, _ = join_pieces(copy.deepcopy(pieces), cfg, looks)
 
     by_frame = {f: boxes for f, _, boxes, *_ in samples}
@@ -483,7 +511,7 @@ def main():
                 windows["ball", ref, g] = window(image, balls[ref], BALL_VIEW)
 
     out = args.output
-    (out / "images").mkdir(parents=True)
+    (out / "images").mkdir(parents=True, exist_ok=args.extend)
     items = []
     for n, (hard, a, b) in enumerate(pairs):
 
@@ -528,7 +556,7 @@ def main():
                 np.pad(panels[1], ((0, tall - panels[1].shape[0]), (0, 0), (0, 0))),
             ]
         )
-        name = f"p{n + 1:03d}"
+        name = f"p{n + first_pair:03d}"
         cv2.imwrite(
             str(out / "images" / f"{name}-crops.jpg"),
             top,
@@ -557,7 +585,7 @@ def main():
             }
         )
     for n, f in enumerate(sorted(balls)):
-        name = f"b{n + 1:03d}"
+        name = f"b{n + first_ball:03d}"
         letters, pictures = {}, []
         _, origin = windows["ball", f, f]
         nearby = []
@@ -623,7 +651,11 @@ def main():
         "settings": asdict(cfg),
         "items": items,
     }
-    (out / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    if old:
+        manifest = {**old, "end": header["end"], "items": old["items"] + items}
+    temp = out / "manifest.json.tmp"
+    temp.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    temp.replace(out / "manifest.json")
     if args.motion:
         add_motion(args)
     print(
