@@ -28,6 +28,8 @@ logger = logging.getLogger(__name__)
 type StabilizationStrength = Literal["light", "standard", "heavy", "extreme"]
 SHARED_MOTION_KEY = "shared_render_motion_path"
 MOTION_WORKERS = 3
+# 8-bit decoder layouts whose first plane is full-resolution luma.
+_LUMA_FIRST_FORMATS = frozenset({"yuv420p", "yuvj420p", "nv12"})
 
 # Translation at 7680-wide source, rotation in degrees, log-scale, and smoothing seconds.
 _PRESETS = {
@@ -156,13 +158,22 @@ class MotionEstimator:
                 "motion analysis: changing geometry or invalid frame clock"
             )
         self.points.append(frame.pts)
-        rgb = frame.to_ndarray(format="rgb24")
-        current = [
-            cv2.cvtColor(rgb[y : y + h, x : x + w], cv2.COLOR_RGB2GRAY).astype(
-                np.float32
-            )
-            for y, x, h, w in self.regions
-        ]
+        if frame.format.name in _LUMA_FIRST_FORMATS:
+            # Crop the decoder's luma plane in place: no whole-frame RGB conversion.
+            plane = frame.planes[0]
+            luma = np.frombuffer(plane, np.uint8).reshape(plane.height, plane.line_size)
+            current = [
+                luma[y : y + h, x : x + w].astype(np.float32)
+                for y, x, h, w in self.regions
+            ]
+        else:
+            rgb = frame.to_ndarray(format="rgb24")
+            current = [
+                cv2.cvtColor(rgb[y : y + h, x : x + w], cv2.COLOR_RGB2GRAY).astype(
+                    np.float32
+                )
+                for y, x, h, w in self.regions
+            ]
         if self.scale < 1.0:
             current = [
                 cv2.resize(

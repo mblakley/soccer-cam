@@ -191,6 +191,35 @@ def test_parallel_analysis_matches_serial_track(tmp_path):
     assert parallel.model_dump_json() == serial.model_dump_json()
 
 
+@pytest.mark.parametrize("strength", ["light", "standard"])
+def test_luma_plane_crops_match_the_rgb_fallback(tmp_path, strength):
+    from video_grouper.pipeline.steps.motion_analysis import MotionEstimator
+    from video_grouper.pipeline.steps.render import _load_field
+
+    clip = tmp_path / "in.mp4"
+    _clip(clip)
+    polygon = _load_field(str(_field(tmp_path / "field.json")))
+    request = MotionAnalysisConfig(stabilization_strength=strength)
+    deltas = {}
+    for layout in ("yuv420p", "nv12", "rgb24"):
+        estimator = MotionEstimator(polygon, request, str(clip))
+        with av.open(str(clip)) as media:
+            for index, frame in enumerate(media.decode(media.streams.video[0])):
+                if layout != frame.format.name:
+                    converted = frame.reformat(format=layout)
+                    converted.pts, converted.time_base = frame.pts, frame.time_base
+                    frame = converted
+                estimator.consume(frame, index)
+        estimator.close()
+        deltas[layout] = np.asarray(estimator.deltas)
+    assert np.abs(deltas["yuv420p"][:, :2]).max() > 1, "the clip is shaken"
+    # Planar luma and the RGB-gray fallback measure the same shake, to within
+    # a sub-pixel of the analysed scale (light halves it).
+    np.testing.assert_allclose(deltas["nv12"], deltas["yuv420p"], atol=1e-6)
+    tolerance = 0.2 if strength == "standard" else 0.4
+    np.testing.assert_allclose(deltas["rgb24"], deltas["yuv420p"], atol=tolerance)
+
+
 def test_a_steady_clip_needs_no_correction(tmp_path):
     clip = tmp_path / "in.mp4"
     _clip(clip, shake=[(0, 0)] * FRAMES)

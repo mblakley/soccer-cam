@@ -148,6 +148,8 @@ def cmd_profile(a) -> None:
     if a.decode_only:
         import av  # noqa: PLC0415
 
+        from video_grouper.utils.video_rotation import refuse_rotated  # noqa: PLC0415
+
         threads = a.decode_threads or BDT.decode_thread_count()
         t0 = time.perf_counter()
         n = 0
@@ -164,6 +166,8 @@ def cmd_profile(a) -> None:
             if hw is None:
                 s.thread_type, s.thread_count = "AUTO", threads
             for i, f in enumerate(c.decode(s)):
+                if i == 0:
+                    refuse_rotated(f, str(a.video))
                 if i % 4 == 0:
                     t1 = time.perf_counter()
                     f.to_ndarray(format="bgr24")
