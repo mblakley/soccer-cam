@@ -131,14 +131,15 @@ async def test_reviewed_windows_apply_before_crop_and_preserve_media_clock(
 ):
     source, _, _, profile = render_case
     before_encode = []
-    warp = render._warp_frame
+    warp = render.warp_yuv
 
     def capture(*args):
         pixels = warp(*args)
-        before_encode.append(pixels.copy())
+        before_encode.append(pixels.to_ndarray())
         return pixels
 
-    monkeypatch.setattr(render, "_warp_frame", capture)
+    monkeypatch.setattr(render, "warp_yuv", capture)
+    monkeypatch.setattr(render, "WARP_THREADS", 1)  # capture in source order
     plain, _ = await _render(render_case, "plain.mp4")
     stitched, receipt = await _render(render_case, "stitched.mp4", profile)
     assert receipt["status"] == "applied"
