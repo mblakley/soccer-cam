@@ -186,8 +186,8 @@ def cmd_profile(a) -> None:
             "bgr_convert": summary(conv),
             "provenance": provenance({}),
         }
-        out.write_text(json.dumps(res, indent=1))
-        print(json.dumps(res), flush=True)
+        out.write_text(json.dumps(res, indent=1, default=str))
+        print(json.dumps(res, default=str), flush=True)
         return
 
     timer = Timer()
@@ -243,8 +243,8 @@ def cmd_profile(a) -> None:
             {"B": a.b_model, "near": a.near_model, "person": a.person_model}
         ),
     }
-    out.write_text(json.dumps(res, indent=1))
-    print(json.dumps(res), flush=True)
+    out.write_text(json.dumps(res, indent=1, default=str))
+    print(json.dumps(res, default=str), flush=True)
 
 
 # --------------------------------------------------------------------------- rows
@@ -463,7 +463,7 @@ def cmd_rows(a) -> None:
             {"B": a.b_model, "near": a.near_model, "person": a.person_model}
         ),
     }
-    out.write_text(json.dumps(res))
+    out.write_text(json.dumps(res, default=str))
     print(
         json.dumps(
             {
@@ -653,7 +653,7 @@ def cmd_score(a) -> None:
         "rows_provenance": prov,
         "scorer_provenance": provenance({}),
     }
-    Path(a.output).write_text(json.dumps(res, indent=1))
+    Path(a.output).write_text(json.dumps(res, indent=1, default=str))
     print(
         json.dumps({k: res[k] for k in ("ball_in_frame", "ms_per_sample", "parity")}),
         flush=True,
@@ -732,7 +732,7 @@ def cmd_motion(a) -> None:
         "provenance": provenance({}),
     }
     Path(a.output).parent.mkdir(parents=True, exist_ok=True)
-    Path(a.output).write_text(json.dumps(out, indent=1))
+    Path(a.output).write_text(json.dumps(out, indent=1, default=str))
     print(json.dumps(results))
 
 
@@ -809,8 +809,10 @@ def cmd_motion_game(a) -> None:
         "output_sha256": sha256(a.output),
         "provenance": provenance({}),
     }
-    Path(str(a.output) + ".summary.json").write_text(json.dumps(out, indent=1))
-    print(json.dumps(out), flush=True)
+    Path(str(a.output) + ".summary.json").write_text(
+        json.dumps(out, indent=1, default=str)
+    )
+    print(json.dumps(out, default=str), flush=True)
 
 
 def main() -> None:
