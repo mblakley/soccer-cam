@@ -221,6 +221,14 @@ labels.json sha256 starts 2f5be225b04fd785. Answers: pairs 30 same, 34 different
 - The 4 dropped pairs were all tracker candidates whose kit vote failed to tell white from navy, often against
   the yellow wall. Kit assignment is weaker than assumed and is a tracking problem in its own right.
 
+### 2026-12-17: local contrast on the frame before person detection (rejected)
+
+CLAHE on the Lab lightness of the whole frame (clip limit 2, 32x9 tiles; generic, no colour assumptions), same
+detector and tiles (2560, 1920, 1280), 8 frames each from the Flash and Spencerport development minutes, boxes near
+the field. Strong boxes (score at least 0.3): Flash 266 without, 262 with; Spencerport 380 without, 363 with.
+Strong boxes found by only one version (IoU under 0.4 with every box of the other): Flash 0 and 0; Spencerport 0
+without, 1 with. The detector already copes with this footage's contrast; not worth a pipeline step.
+
 ### 2026-12-17: kit colour from dark coloured pixels (r24, r25; commit 8ad93cb7)
 
 Kit features took hue only from bright pixels, so a dark green keeper, a black kit and navy were all just "dark".
