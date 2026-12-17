@@ -24,7 +24,9 @@ Output: a camera_path/1 artifact (one ``[cx_px, cy_px, hfov_deg]`` per source fr
 ``video_grouper.pipeline.steps.render`` executes.
 """
 
+import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, fields, replace
 
 import numpy as np
@@ -842,6 +844,10 @@ def l1_path_chunked(
     return out
 
 
+# Threads for the blank-edge checks in :func:`blank_bounds`.
+BLANK_THREADS = max(1, min(8, os.cpu_count() or 1))
+
+
 def blank_bounds(
     polygon,
     width,
@@ -897,9 +903,7 @@ def blank_bounds(
         valid &= (map_y >= 0) & (map_y <= height - 1)
         return float(np.count_nonzero(~valid) / valid.size)
 
-    low = np.empty(len(idx))
-    high = np.empty(len(idx))
-    for j, i in enumerate(idx):
+    def bounds_at(i) -> tuple[float, float]:
         mid = 0.0 if blank(i, 0.0) <= max_blank else None
         if mid is None:  # find any feasible pitch on a coarse scan
             grid = np.linspace(lo, hi, 25)
@@ -907,20 +911,28 @@ def blank_bounds(
             mid = float(np.median(ok)) if ok else 0.0
         a, b = lo, mid  # lowest feasible pitch: blank(a) > max, blank(b) <= max
         if blank(i, a) <= max_blank:
-            low[j] = a
+            low_i = a
         else:
             for _ in range(10):
                 m = (a + b) / 2
                 a, b = (a, m) if blank(i, m) <= max_blank else (m, b)
-            low[j] = b
+            low_i = b
         a, b = mid, hi
         if blank(i, b) <= max_blank:
-            high[j] = b
+            high_i = b
         else:
             for _ in range(10):
                 m = (a + b) / 2
                 a, b = (m, b) if blank(i, m) <= max_blank else (a, m)
-            high[j] = a
+            high_i = a
+        return low_i, high_i
+
+    # Each measured frame is independent and the warp maps release the GIL, so
+    # frames run on threads; the result is the same as one after another.
+    with ThreadPoolExecutor(BLANK_THREADS, thread_name_prefix="blank-bounds") as pool:
+        bounds = list(pool.map(bounds_at, idx))
+    low = np.array([pair[0] for pair in bounds], dtype=float)
+    high = np.array([pair[1] for pair in bounds], dtype=float)
     low_f = np.full(n, lo)
     high_f = np.full(n, hi)
     for j in range(len(idx)):

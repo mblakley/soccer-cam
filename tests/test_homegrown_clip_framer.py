@@ -105,3 +105,22 @@ def test_wider_observation_cache_checks_source_and_keeps_full_history(tmp_path):
         _read_context(
             art | {"input_binding": {"video_sha256": "other"}}, field, settings, obs
         )
+
+
+def test_blank_edge_bounds_are_the_same_on_threads(monkeypatch):
+    """The blank-edge checks run on threads; the bounds match a serial run."""
+    polygon = [[200, 330], [960, 300], [1720, 330], [1880, 500], [40, 500]]
+    pan = np.linspace(-35.0, 35.0, 41)
+    lens = np.linspace(50.0, 70.0, 41)
+    lim = experiment_framer.SRC_HFOV * 540 / 1920 / 2
+
+    def bounds(threads):
+        monkeypatch.setattr(experiment_framer, "BLANK_THREADS", threads)
+        return experiment_framer.blank_bounds(
+            polygon, 1920, 540, pan, lens, -lim, lim, 0.04
+        )
+
+    serial, threaded = bounds(1), bounds(4)
+    assert np.array_equal(serial[0], threaded[0])
+    assert np.array_equal(serial[1], threaded[1])
+    assert np.all(serial[1] >= serial[0])
