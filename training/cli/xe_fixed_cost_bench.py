@@ -134,6 +134,89 @@ def cmd_motion(a) -> None:
     )
 
 
+def cmd_motion_game(a) -> None:
+    """A whole game through one motion variant, written as render_motion/1 for a replay. The
+    reference track (the production render-motion.json) supplies input_sha256 and is checked
+    for the same source size, time base and frame clock; the summary gives the variant's
+    sampling_affine error against it over the whole game."""
+    import av  # noqa: PLC0415
+
+    from video_grouper.pipeline.steps import motion_analysis as M  # noqa: PLC0415
+    from video_grouper.pipeline.steps.render_motion import RenderMotion  # noqa: PLC0415
+
+    ref = RenderMotion.model_validate_json(Path(a.reference).read_bytes())
+    est = M.MotionEstimator(
+        load_polygon(a.polygon), M.MotionAnalysisConfig(), str(a.video), phase_workers=3
+    )
+    est.scale = 0.5 if a.variant.startswith("half") else 1.0
+    skip = 2 if a.variant.endswith("skip2") else 1
+    pending, times = 0, []
+    t0 = last = time.perf_counter()
+    with av.open(str(a.video)) as media:
+        st = media.streams.video[0]
+        st.thread_type, st.thread_count = "AUTO", 3
+        for i, frame in enumerate(media.decode(st)):
+            t = time.perf_counter()
+            if i % skip == 0:
+                est.consume(frame, i)
+                if pending:
+                    d = np.asarray(est.deltas[-1]) / (pending + 1)
+                    for k in range(pending + 1):
+                        est.deltas[-1 - k] = tuple(float(v) for v in d)
+                pending = 0
+            else:
+                est.points.append(frame.pts)
+                est.deltas.append((0.0, 0.0, 0.0, 0.0))
+                pending += 1
+            times.append(time.perf_counter() - t)
+            if i and i % 5000 == 0:
+                now = time.perf_counter()
+                print(
+                    f"frame {i} {5000 / (now - last):.1f} fps elapsed {(now - t0) / 60:.1f} min",
+                    flush=True,
+                )
+                last = now
+    est.close()
+    motion = est.finish(ref.input_sha256)
+    if (
+        tuple(motion.source_size) != tuple(ref.source_size)
+        or tuple(motion.time_base) != tuple(ref.time_base)
+        or [f.pts for f in motion.frames] != [f.pts for f in ref.frames]
+    ):
+        raise SystemExit(
+            "variant track does not share the reference's size, time base and pts"
+        )
+    Path(a.output).parent.mkdir(parents=True, exist_ok=True)
+    Path(a.output).write_text(motion.model_dump_json(), encoding="utf-8")
+    new = np.asarray([f.sampling_affine for f in motion.frames], float)
+    old = np.asarray([f.sampling_affine for f in ref.frames], float)
+    d = np.abs(new - old)
+    tr = np.hypot(d[:, 0, 2], d[:, 1, 2])
+    out = {
+        "video": str(a.video),
+        "variant": a.variant,
+        "reference": str(a.reference),
+        "input_sha256": ref.input_sha256,
+        "frames": len(motion.frames),
+        "wall_min": round((time.perf_counter() - t0) / 60, 1),
+        "consume_ms_per_frame_total": round(
+            1000 * float(np.sum(times)) / len(times), 2
+        ),
+        "error_vs_reference": {
+            "translation_px_max": round(float(tr.max()), 3),
+            "translation_px_p99": round(float(np.percentile(tr, 99)), 3),
+            "translation_px_median": round(float(np.median(tr)), 3),
+            "linear_max": float(d[:, :, :2].max()),
+        },
+        "output_sha256": sha256(a.output),
+        "provenance": provenance({}),
+    }
+    Path(str(a.output) + ".summary.json").write_text(
+        json.dumps(out, indent=1, default=str)
+    )
+    print(json.dumps(out, default=str), flush=True)
+
+
 # --------------------------------------------------------------------------- decode
 
 
@@ -390,6 +473,13 @@ def main() -> None:
     q.add_argument("--warmup", type=int, default=10)
     q.add_argument("--output", required=True)
     q.set_defaults(func=cmd_motion)
+    q = sub.add_parser("motion-game")
+    q.add_argument("--video", type=Path, required=True)
+    q.add_argument("--polygon", required=True)
+    q.add_argument("--reference", type=Path, required=True)
+    q.add_argument("--variant", default="half_skip2")
+    q.add_argument("--output", type=Path, required=True)
+    q.set_defaults(func=cmd_motion_game)
     q = sub.add_parser("decode")
     q.add_argument("--video", required=True)
     q.add_argument("--hwaccel", default="d3d11va")
