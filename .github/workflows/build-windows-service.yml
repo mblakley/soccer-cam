@@ -140,7 +140,12 @@ jobs:
         # The service is a windowed program: wait for it and read its file.
         $exe = Join-Path $PWD "video_grouper\dist\SoccerCam\SoccerCamService.exe"
         $file = Join-Path $env:RUNNER_TEMP "runtime-report.json"
-        $proc = Start-Process -FilePath $exe -ArgumentList "--runtime-report", "`"$file`"" -Wait -PassThru
+        $proc = Start-Process -FilePath $exe -ArgumentList "--runtime-report", "`"$file`"" -PassThru
+        $null = $proc.Handle  # keeps the exit code readable after exit
+        if (-not $proc.WaitForExit(300000)) {
+          Stop-Process -Id $proc.Id -Force
+          throw "the runtime report did not finish in 5 minutes"
+        }
         $code = $proc.ExitCode
         if (-not (Test-Path $file)) { throw "no runtime report (exit code $code)" }
         $text = Get-Content $file -Raw
@@ -148,7 +153,8 @@ jobs:
         if ($code -ne 0) { throw "the runtime report failed with exit code $code" }
         $report = $text | ConvertFrom-Json
         if ($report.selection.build -ne "directml") { throw "chose $($report.selection.build), not directml" }
-        if ($report.execution.runtime.build -ne "directml") { throw "the report does not name the DirectML build" }
+        if ($report.execution.runtime.build -ne "directml") { throw "the DirectML build was not the one imported" }
+        if ($report.available_providers -notcontains "DmlExecutionProvider") { throw "the imported build has no DirectML provider" }
 
     - name: Check the native model loader is in the bundle
       shell: pwsh

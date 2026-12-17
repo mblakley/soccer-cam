@@ -59,7 +59,9 @@ errors. This catches what unit tests cannot: things PyInstaller left out of the
 bundle. It does not cover the installer, the tray, a real camera, or how the
 service shuts down.
 
-To reproduce locally, build with `uv run pyinstaller --noconfirm
+To reproduce locally, fetch the bundled DirectML runtime with `uv run python
+scripts/fetch_directml_runtime.py` (the spec refuses to build without it), then
+build with `uv run pyinstaller --noconfirm
 --distpath=video_grouper/dist --workpath=video_grouper/build
 video_grouper/installer/SoccerCam.spec`, then run the steps in that workflow
 step from an elevated PowerShell.

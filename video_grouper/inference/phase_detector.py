@@ -30,6 +30,7 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
+from video_grouper.inference.ort_cuda import create_ort_session
 from video_grouper.inference.ort_privacy import disable_ort_telemetry
 
 disable_ort_telemetry(ort)
@@ -135,8 +136,8 @@ def sess(model_path):
     """Cached ONNX session for ``model_path`` (keyed by path — one model per run)."""
     s = _SESS_CACHE.get(model_path)
     if s is None:
-        s = ort.InferenceSession(
-            model_path, providers=["DmlExecutionProvider", "CPUExecutionProvider"]
+        s = create_ort_session(
+            ort, model_path, providers=["DmlExecutionProvider", "CPUExecutionProvider"]
         )
         _SESS_CACHE[model_path] = s
     return s

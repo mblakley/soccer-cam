@@ -250,20 +250,26 @@ def runtime_identity(providers: list[str]) -> dict:
 
     chosen = runtime_select.selection()
     first = providers[0] if providers else None
-    if first == "CUDAExecutionProvider":
-        device = _gpu_name()
-    elif first == "DmlExecutionProvider":
-        device = runtime_select.directx_adapter_name(0)
-    else:
-        device = runtime_select.cpu_name()
     return {
         "name": "onnxruntime",
-        "build": chosen.build if chosen else "installed",
+        "build": runtime_select.loaded_build(ort) if chosen else "installed",
         "version": getattr(ort, "__version__", None),
         "provider": first,
-        "device": device,
+        "device": _device_name(first),
         "selected_because": chosen.reason if chosen else "not chosen at startup",
     }
+
+
+@functools.cache
+def _device_name(provider: str | None) -> str | None:
+    """The device a provider runs on, looked up once per process."""
+    from video_grouper.inference import runtime_select
+
+    if provider == "CUDAExecutionProvider":
+        return _gpu_name()
+    if provider == "DmlExecutionProvider":
+        return runtime_select.directx_adapter_name(runtime_select.directml_device())
+    return runtime_select.cpu_name()
 
 
 def cuda_device_identity(session, placement: dict | None) -> dict | None:

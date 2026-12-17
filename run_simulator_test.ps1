@@ -40,6 +40,9 @@ try {
     & uv sync --extra dev --extra tray --extra service
     if ($LASTEXITCODE -ne 0) { throw "uv sync failed" }
 
+    & uv run python scripts/fetch_directml_runtime.py
+    if ($LASTEXITCODE -ne 0) { throw "could not fetch the DirectML runtime" }
+
     # The same spec CI and build-installer.ps1 build: one dist\SoccerCam\ with
     # both executables and a shared _internal\.
     & uv run pyinstaller --noconfirm --distpath=video_grouper/dist --workpath=video_grouper/build video_grouper/installer/SoccerCam.spec

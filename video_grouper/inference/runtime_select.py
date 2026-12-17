@@ -1,8 +1,8 @@
 """Choose which ONNX Runtime build this process imports, before anything imports it.
 
 The installed service carries two builds of ONNX Runtime. Both are imported as
-``onnxruntime`` and both load a library called ``onnxruntime.dll``, so a process
-can use only one of them:
+``onnxruntime`` (and both ship ``onnxruntime_providers_shared.dll``), so a
+process can use only one of them:
 
 - the CUDA build (the default package), for NVIDIA graphics cards;
 - the DirectML build, in ``runtimes/directml`` beside the bundle, for any
@@ -76,6 +76,8 @@ def selection() -> Selection | None:
 
 def directml_folder() -> Path | None:
     """The bundled DirectML build's folder (the one holding ``onnxruntime/``)."""
+    if sys.platform != "win32":
+        return None
     configured = os.environ.get(ENV_DIRECTML)
     if configured:
         folder = Path(configured)
@@ -87,10 +89,24 @@ def directml_folder() -> Path | None:
     return folder if (folder / PACKAGE / "__init__.py").is_file() else None
 
 
+NVIDIA_COUNT_TIMEOUT_S = 15
+
+
 def nvidia_device_count() -> int:
-    """NVIDIA devices the installed driver reports; 0 without a driver."""
+    """NVIDIA devices the installed driver reports: 0 without a driver, -1 when
+    the driver did not answer in time (a child-process test then decides)."""
     if sys.platform != "win32":
         return 0
+    answer: list[int] = []
+    worker = threading.Thread(
+        target=lambda: answer.append(_count_nvidia()), daemon=True, name="nvidia-count"
+    )
+    worker.start()
+    worker.join(NVIDIA_COUNT_TIMEOUT_S)
+    return answer[0] if answer else -1
+
+
+def _count_nvidia() -> int:
     try:
         cuda = ctypes.WinDLL("nvcuda.dll")
     except OSError:
@@ -187,12 +203,17 @@ class _BuildFinder(importlib.abc.MetaPathFinder):
         if fullname != PACKAGE and not fullname.startswith(PACKAGE + "."):
             return None
         if fullname == PACKAGE:
-            search = [self.folder]
-        else:
-            parent = sys.modules.get(fullname.rpartition(".")[0])
-            search = list(getattr(parent, "__path__", None) or [])
-            if not search:
-                return None
+            spec = importlib.machinery.PathFinder.find_spec(fullname, [self.folder])
+            if spec is None:
+                # Never fall through to the other build: the report would be wrong.
+                raise ImportError(
+                    f"the DirectML build is missing from {self.folder}", name=fullname
+                )
+            return spec
+        parent = sys.modules.get(fullname.rpartition(".")[0])
+        search = list(getattr(parent, "__path__", None) or [])
+        if not search:
+            return None
         return importlib.machinery.PathFinder.find_spec(fullname, search)
 
 
@@ -207,31 +228,47 @@ def select_onnx_runtime() -> Selection:
         if _selection is not None:
             return _selection
         _selection = _choose()
-        logger.info(
+        log = logger.warning if "could not" in _selection.reason else logger.info
+        log(
             "ONNX Runtime: using the %s build (%s)", _selection.build, _selection.reason
         )
         return _selection
 
 
+def loaded_build(module: ModuleType | None = None) -> str:
+    """Which build the imported ``onnxruntime`` really is, from where it loaded."""
+    module = module or sys.modules.get(PACKAGE)
+    where = Path(getattr(module, "__file__", None) or "").resolve().parent.parent
+    folder = directml_folder()
+    if folder is not None and where == folder.resolve():
+        return "directml"
+    chosen = _selection
+    if chosen is not None and chosen.build == "cuda":
+        return "cuda"
+    return "installed"
+
+
 def _choose() -> Selection:
     folder = directml_folder()
+    if folder is None:
+        return Selection("installed", "no bundled DirectML build")
     loaded: ModuleType | None = sys.modules.get(PACKAGE)
     if loaded is not None:
         # Too late to choose: keep what is loaded and say which it is.
         where = str(Path(getattr(loaded, "__file__", None) or "").parent.parent)
-        build = (
-            "directml" if folder is not None and where == str(folder) else "installed"
+        return Selection(
+            loaded_build(loaded), "already imported before the choice", where
         )
-        return Selection(build, "already imported before the choice", where)
-    if folder is None:
-        return Selection("installed", "no bundled DirectML build")
     devices = nvidia_device_count()
     if devices == 0:
         _use_directml(folder)
         return Selection("directml", "no NVIDIA graphics card", str(folder))
     ok, detail = cuda_runs()
     if ok:
-        return Selection("cuda", f"CUDA ran a test model on {devices} NVIDIA device(s)")
+        return Selection("cuda", "CUDA ran a test model on an NVIDIA card")
+    if "did not finish" in detail:
+        # A slow first start is not a broken card: keep today's CUDA path.
+        return Selection("cuda", f"kept CUDA: {detail}")
     _use_directml(folder)
     return Selection(
         "directml", f"CUDA could not run a test model: {detail}", str(folder)
@@ -279,37 +316,94 @@ def _com_call(obj: ctypes.c_void_p, slot: int, *argtypes):
     return prototype(table[slot])
 
 
-def directx_adapter_name(index: int = 0) -> str | None:
-    """Name of the DirectX adapter at ``index``: DirectML's default device is 0."""
-    if sys.platform != "win32":
+_CHECK_INTERFACE_SUPPORT = 9  # IDXGIAdapter
+_IID_IDXGI_DEVICE = "54ec77fa-1377-44e6-8c32-88fd5f44c84c"
+_SOFTWARE_ADAPTER = 2  # DXGI_ADAPTER_FLAG_SOFTWARE
+INTEL_VENDOR = 0x8086
+NVIDIA_VENDOR = 0x10DE
+
+
+def _guid(text: str) -> _GUID:
+    value = _GUID()
+    ctypes.memmove(ctypes.byref(value), uuid.UUID(text).bytes_le, 16)
+    return value
+
+
+def _driver_version(adapter: ctypes.c_void_p) -> str | None:
+    version = ctypes.c_int64()
+    check = _com_call(
+        adapter,
+        _CHECK_INTERFACE_SUPPORT,
+        ctypes.POINTER(_GUID),
+        ctypes.POINTER(ctypes.c_int64),
+    )
+    if check(adapter, ctypes.byref(_guid(_IID_IDXGI_DEVICE)), ctypes.byref(version)):
         return None
+    v = version.value
+    return ".".join(str((v >> shift) & 0xFFFF) for shift in (48, 32, 16, 0))
+
+
+def directx_adapters() -> list[dict]:
+    """The computer's DirectX adapters in DirectX's order: index, name, vendor id,
+    driver version and whether it is a software adapter. Empty when unknown."""
+    if sys.platform != "win32":
+        return []
+    found: list[dict] = []
     try:
-        iid = _GUID()
-        ctypes.memmove(ctypes.byref(iid), uuid.UUID(_IID_IDXGI_FACTORY1).bytes_le, 16)
+        iid = _guid(_IID_IDXGI_FACTORY1)
         factory = ctypes.c_void_p()
         if ctypes.windll.dxgi.CreateDXGIFactory1(
             ctypes.byref(iid), ctypes.byref(factory)
         ):
-            return None
+            return []
         try:
-            adapter = ctypes.c_void_p()
             enum = _com_call(
                 factory, _ENUM_ADAPTERS1, ctypes.c_uint, ctypes.POINTER(ctypes.c_void_p)
             )
-            if enum(factory, index, ctypes.byref(adapter)):
-                return None
-            try:
-                desc = _AdapterDesc1()
-                get = _com_call(adapter, _GET_DESC1, ctypes.POINTER(_AdapterDesc1))
-                if get(adapter, ctypes.byref(desc)):
-                    return None
-                return desc.description or None
-            finally:
-                _com_call(adapter, _RELEASE)(adapter)
+            for index in range(16):
+                adapter = ctypes.c_void_p()
+                if enum(factory, index, ctypes.byref(adapter)):
+                    break
+                try:
+                    desc = _AdapterDesc1()
+                    get = _com_call(adapter, _GET_DESC1, ctypes.POINTER(_AdapterDesc1))
+                    if get(adapter, ctypes.byref(desc)):
+                        continue
+                    found.append(
+                        {
+                            "index": index,
+                            "name": desc.description,
+                            "vendor_id": desc.vendor_id,
+                            "driver_version": _driver_version(adapter),
+                            "software": bool(desc.flags & _SOFTWARE_ADAPTER),
+                            "dedicated_mb": desc.dedicated_video_memory >> 20,
+                        }
+                    )
+                finally:
+                    _com_call(adapter, _RELEASE)(adapter)
         finally:
             _com_call(factory, _RELEASE)(factory)
     except (OSError, AttributeError, ValueError):
-        return None
+        return found
+    return found
+
+
+def directml_device() -> int:
+    """The adapter DirectML should use: the hardware adapter with the most
+    dedicated video memory (on a laptop with two graphics chips, the stronger
+    one). 0 when unknown, which is DirectML's own default."""
+    hardware = [a for a in directx_adapters() if not a["software"]]
+    if not hardware:
+        return 0
+    return max(hardware, key=lambda a: (a["dedicated_mb"], -a["index"]))["index"]
+
+
+def directx_adapter_name(index: int = 0) -> str | None:
+    """Name of the DirectX adapter at ``index``: DirectML's default device is 0."""
+    for adapter in directx_adapters():
+        if adapter["index"] == index:
+            return adapter["name"] or None
+    return None
 
 
 def cpu_name() -> str | None:
@@ -347,6 +441,9 @@ def runtime_report(out: str | None = None) -> int:
         from video_grouper.inference.ball_detector import execution_status
 
         report["execution"] = execution_status(session, True)
+        import onnxruntime
+
+        report["available_providers"] = list(onnxruntime.get_available_providers())
         report["output_ok"] = abs(float(result.max()) - 1.5) < 1e-3
     except Exception as exc:  # noqa: BLE001 -- reported, not raised
         report["error"] = f"{type(exc).__name__}: {exc}"

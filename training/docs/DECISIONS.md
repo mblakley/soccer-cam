@@ -9,17 +9,21 @@ content or decision changed.*
 ## 2026-12-17 (b): Bundle the DirectML build of ONNX Runtime; choose the build at startup
 
 The Windows install shipped only `onnxruntime-gpu`, whose CUDA provider needs an
-NVIDIA card, so Intel and AMD computers ran detection on the CPU (about 650 ms
-per tile on an i7-1270P, against about 135 ms with DirectML on its Iris Xe). Both
-builds are imported as `onnxruntime` and both load `onnxruntime.dll`, so one
-process can use only one. The install now carries the pinned
+NVIDIA card, so Intel and AMD computers ran detection on the CPU. An earlier
+measurement on an i7-1270P gave about 650 ms per tile on the CPU against about
+135 ms with DirectML on its Iris Xe; with the laptop fully loaded by another job,
+DirectML measured 391-470 ms (EXP-DEV-11). Both builds are imported as
+`onnxruntime`, so one process can use only one. The install now carries the pinned
 `onnxruntime-directml` 1.24.4 wheel's package (MIT, SHA-256 checked, conversion
 tools left out) in `runtimes/directml`, and `runtime_select` chooses before
 anything imports ONNX Runtime:
 
 - no NVIDIA device reported by the driver: the DirectML build;
 - an NVIDIA device: a child process runs a one-convolution model on CUDA; on
-  success the CUDA build is used exactly as before, otherwise the DirectML build;
+  success, or if the test only runs out of time, the CUDA build is used exactly
+  as before; if CUDA fails, the DirectML build;
+- DirectML runs on the hardware adapter with the most dedicated video memory,
+  which on a laptop with two graphics chips is the stronger one;
 - either build still falls back to the CPU on its own.
 
 The choice, build, version, device and reason go into each detection report and

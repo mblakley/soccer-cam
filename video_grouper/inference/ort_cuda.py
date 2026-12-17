@@ -61,14 +61,34 @@ def create_ort_session(
             with _preload_lock:
                 _preload_once(preload)
 
+    providers = [_with_directml_device(p) for p in providers]
     session = ort.InferenceSession(model, providers=providers, **kwargs)
     if windows_cuda and _CUDA_PROVIDER not in session.get_providers():
         logger.warning(
             "ONNX Runtime could not activate Windows CUDA. %s", _RUNTIME_HINT
         )
-    if _DML_PROVIDER in session.get_providers():
+    if _DML_PROVIDER in _providers(session):
         return OneAtATime(session)
     return session
+
+
+def _with_directml_device(provider: Any) -> Any:
+    """DirectML on the stronger graphics chip (see ``runtime_select``)."""
+    if provider != _DML_PROVIDER:
+        return provider
+    from video_grouper.inference.runtime_select import directml_device
+
+    device = directml_device()
+    if device == 0:  # DirectML's own default
+        return provider
+    return (_DML_PROVIDER, {"device_id": str(device)})
+
+
+def _providers(session: Any) -> list[str]:
+    try:
+        return list(session.get_providers())
+    except (AttributeError, TypeError):  # a stand-in without a provider list
+        return []
 
 
 class OneAtATime:
@@ -88,4 +108,6 @@ class OneAtATime:
             return self._session.run_with_iobinding(*args, **kwargs)
 
     def __getattr__(self, name: str) -> Any:
+        if name.startswith("__") or name == "_session":
+            raise AttributeError(name)
         return getattr(self._session, name)

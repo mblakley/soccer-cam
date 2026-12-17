@@ -208,6 +208,8 @@ def test_the_report_names_the_build_version_and_device(fresh, monkeypatch):
         runtime_select.Selection("directml", "no NVIDIA graphics card", "x"),
     )
     monkeypatch.setattr(runtime_select, "directx_adapter_name", lambda i: "Some GPU")
+    monkeypatch.setattr(runtime_select, "loaded_build", lambda module: "directml")
+    ball_detector._device_name.cache_clear()
     identity = ball_detector.runtime_identity(["DmlExecutionProvider"])
     assert identity["build"] == "directml"
     assert identity["device"] == "Some GPU"
@@ -275,3 +277,135 @@ def test_a_failing_command_still_exits_with_a_result(tmp_path, monkeypatch):
     out = tmp_path / "r.json"
     assert runtime_select.command([runtime_select.REPORT_ARG, str(out)]) == 2
     assert "boom" in out.read_text(encoding="utf-8")
+
+
+def test_every_session_is_opened_through_create_ort_session():
+    """Sessions opened elsewhere would skip the DirectML lock and device choice."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "video_grouper"
+    offenders = [
+        str(path.relative_to(root))
+        for path in root.rglob("*.py")
+        if path.name != "ort_cuda.py"
+        and "InferenceSession(" in path.read_text(encoding="utf-8", errors="ignore")
+    ]
+    assert not offenders
+
+
+def test_directml_runs_on_the_chosen_adapter(monkeypatch):
+    seen = {}
+
+    class Cpu:
+        def get_providers(self):
+            return ["CPUExecutionProvider"]
+
+    def opened(_model, providers, **_kwargs):
+        seen["providers"] = providers
+        return Cpu()
+
+    class FakeOrt:
+        get_available_providers = staticmethod(lambda: ["DmlExecutionProvider"])
+        InferenceSession = staticmethod(opened)
+
+    monkeypatch.setattr(runtime_select, "directml_device", lambda: 1)
+    ort_cuda.create_ort_session(
+        FakeOrt, b"m", providers=["DmlExecutionProvider", "CPUExecutionProvider"]
+    )
+    assert seen["providers"] == [
+        ("DmlExecutionProvider", {"device_id": "1"}),
+        "CPUExecutionProvider",
+    ]
+
+
+def test_the_stronger_adapter_is_chosen(monkeypatch):
+    adapters = [
+        {"index": 0, "software": False, "dedicated_mb": 128},
+        {"index": 1, "software": False, "dedicated_mb": 6144},
+        {"index": 2, "software": True, "dedicated_mb": 0},
+    ]
+    monkeypatch.setattr(runtime_select, "directx_adapters", lambda: adapters)
+    assert runtime_select.directml_device() == 1
+    monkeypatch.setattr(runtime_select, "directx_adapters", lambda: [])
+    assert runtime_select.directml_device() == 0
+
+
+def test_the_device_is_looked_up_once(monkeypatch):
+    from video_grouper.inference import ball_detector
+
+    calls = []
+    monkeypatch.setattr(ball_detector, "_gpu_name", lambda: calls.append(1) or "GPU")
+    ball_detector._device_name.cache_clear()
+    try:
+        for _ in range(3):
+            ball_detector.runtime_identity(["CUDAExecutionProvider"])
+    finally:
+        ball_detector._device_name.cache_clear()
+    assert calls == [1]
+
+
+def test_a_slow_cuda_test_keeps_cuda(fresh, monkeypatch, tmp_path):
+    folder = _fake_build(tmp_path / "directml")
+    monkeypatch.setenv(runtime_select.ENV_DIRECTML, str(folder))
+    monkeypatch.delitem(sys.modules, "onnxruntime", raising=False)
+    monkeypatch.setattr(runtime_select, "nvidia_device_count", lambda: -1)
+    monkeypatch.setattr(
+        runtime_select,
+        "cuda_runs",
+        lambda: (False, "the CUDA test did not finish in 90s"),
+    )
+    before = len(sys.meta_path)
+    chosen = runtime_select.select_onnx_runtime()
+    assert chosen.build == "cuda"
+    assert len(sys.meta_path) == before
+
+
+def test_a_broken_bundle_never_falls_back_to_the_other_build(tmp_path):
+    folder = tmp_path / "directml"
+    folder.mkdir()
+    script = textwrap.dedent(
+        f"""
+        import sys
+        from pathlib import Path
+        from video_grouper.inference import runtime_select as rs
+        rs._use_directml(Path({str(folder)!r}))
+        try:
+            import onnxruntime
+        except ImportError as exc:
+            print("refused:", exc)
+        else:
+            print("imported", onnxruntime.__file__)
+        """
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, env=_env()
+    )
+    assert "refused: the DirectML build is missing" in done.stdout, done.stdout
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the service is Windows-only")
+def test_the_service_hands_its_flags_to_the_runtime_commands(monkeypatch):
+    pytest.importorskip("servicemanager")
+    from video_grouper.service import main as service_main
+
+    seen = []
+    monkeypatch.setattr(runtime_select, "command", lambda argv: seen.append(argv) or 7)
+    for flag in (runtime_select.PROBE_ARG, runtime_select.REPORT_ARG):
+        monkeypatch.setattr(sys, "argv", ["SoccerCamService.exe", flag, "out.json"])
+        with pytest.raises(SystemExit) as stopped:
+            service_main.main()
+        assert stopped.value.code == 7
+    assert seen == [
+        [runtime_select.PROBE_ARG, "out.json"],
+        [runtime_select.REPORT_ARG, "out.json"],
+    ]
+
+
+def test_the_frozen_service_tests_cuda_with_its_own_executable(monkeypatch):
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", "C:/SoccerCam/SoccerCamService.exe")
+    assert runtime_select._probe_command("r.json") == [
+        "C:/SoccerCam/SoccerCamService.exe",
+        runtime_select.PROBE_ARG,
+        "r.json",
+    ]

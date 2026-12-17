@@ -247,11 +247,14 @@ DIRECTML_DATAS = []
 if os.path.isfile(os.path.join(_DIRECTML, "onnxruntime", "__init__.py")):
     DIRECTML_DATAS.append((_DIRECTML, os.path.join("runtimes", "directml")))
     print(f"SoccerCam.spec: bundling the DirectML runtime from {_DIRECTML}")
+elif os.environ.get("SOCCERCAM_ALLOW_NO_DIRECTML") == "1":
+    print(f"SoccerCam.spec: building without the DirectML runtime ({_DIRECTML} absent)")
 else:
-    print(
-        "SoccerCam.spec: WARNING no DirectML runtime at "
-        f"{_DIRECTML}; computers without NVIDIA cards will detect on the CPU. "
-        "Run `uv run python scripts/fetch_directml_runtime.py` first."
+    raise SystemExit(
+        f"SoccerCam.spec: no DirectML runtime at {_DIRECTML}; computers without "
+        "NVIDIA cards would detect on the CPU. Run "
+        "`uv run python scripts/fetch_directml_runtime.py` first, or set "
+        "SOCCERCAM_ALLOW_NO_DIRECTML=1 for a build that leaves it out."
     )
 
 a_service = Analysis(
