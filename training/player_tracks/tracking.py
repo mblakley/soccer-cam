@@ -256,7 +256,8 @@ def join_cost(a, b, cfg, looks=None):
     if same_shirt and team_a and team_a == team_b:
         # The number settles who it is; only check that a player could get there.
         far = box_gap(a.boxes[-1], b.boxes[0], 0.0) / min(a.end_height, b.start_height)
-        return 0.05 + 0.001 * gap if far <= 2 + 5 * gap else BLOCKED
+        # Negative, so only another piece with the same number can rival it.
+        return -1.0 + 0.001 * gap if far <= 2 + 5 * gap else BLOCKED
     size = abs(np.log(b.start_height / a.end_height))
     if size > cfg.size_change + 0.1 * gap:
         return BLOCKED
