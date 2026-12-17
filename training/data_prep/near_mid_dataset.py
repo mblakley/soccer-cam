@@ -19,9 +19,11 @@ cheap pass for close, big, clear balls; small and far balls stay with B. This bu
   registered against a B tile are registered again on the decoded frame); detector B's tile labels,
   each registered against its tile on the decoded frame; and labels from detector B's half runs
   (``machine_balls``), filtered and capped. A row whose only sources are B tiles or round 5 is
-  dropped when its registration fails. A frame is a positive when one of its balls lies inside the canvas with an
-  expected diameter of at least ``MIN_DIAMETER_PX``. Every other known ball inside the canvas is
-  boxed too, so no ball is ever taught as background. A box whose ball EXP-HYB-07 could not measure
+  dropped when its registration fails. A ball is a target when it lies on the canvas with an
+  expected diameter of at least ``THRESHOLD_PX``; a frame with a target is a positive. Every other
+  known ball on the stored crop (below ``THRESHOLD_PX``, or off the near/mid band) is an ignore
+  region (``ignore_region``: the ball box grown generously), with no positive and no background
+  loss, so no known ball is ever taught as background. A box whose ball EXP-HYB-07 could not measure
   because it merged with something or its estimates spread (occluded or ambiguous), and a machine
   label the frame measure could not confirm, get weight ``AMBIGUOUS_WEIGHT``; every other box
   weight 1.
@@ -30,8 +32,9 @@ cheap pass for close, big, clear balls; small and far balls stay with B. This bu
   measures about 1.2x too small on the near field). The source is recorded per box.
 - **Hard background.** On machine-label frames, B's other responses at least ``HARD_AWAY_PX`` from
   every box, by category (static spot, head, off field, on field other).
-- **Negatives.** Round 4's background canvases, round 5's far scenes and trusted label rows whose
-  ball lies above the canvas: frames whose canvas holds no known ball.
+- **Negatives.** Round 4's background canvases, round 5's far scenes and trusted human label rows
+  (at most ``NEGATIVES_PER_GAME`` per game, ``NEGATIVE_GAP_FRAMES`` from any positive): frames with
+  no target. Their known balls are ignore regions.
 - **Held out.** ``HELD_OUT`` games are dropped before any of their label files is opened, and every
   written row is checked again; any held-out frame in the output stops the build.
 
@@ -66,6 +69,11 @@ THRESHOLD_PX = 12.0
 ALTERNATE_THRESHOLDS_PX = (10.0, 14.0)
 MIN_DIAMETER_PX = 10.0
 AMBIGUOUS_WEIGHT = 0.5
+IGNORE_GROWTH = 2.0  # an ignore region's side over its ball box's
+IGNORE_MIN_MARGIN_PX = (
+    16.0  # native px an ignore region adds at least on each side of the ball box
+)
+IGNORE_FALLBACK_D_PX = 30.0  # diameter for an ignore region when no size is known
 AMBIGUOUS_MEASURE = ("touches_window", "spread")
 JITTER_CANVAS_PX = 32
 BOX_FACTOR = 1.2
@@ -1170,40 +1178,33 @@ def build(args) -> None:
         c = canvas.get(b.game)
         return c is not None and c.top <= b.y < c.bottom and 0 <= b.x < c.source_size[0]
 
-    def in_band(b):
-        """On the canvas and at or below the game's near/mid band top."""
-        return in_canvas(b) and b.y >= tops[b.game][THRESHOLD_PX][0]
+    def is_target(b):
+        """A near/mid ball: on the canvas and expected at ``THRESHOLD_PX`` or more."""
+        d = expected.get(id(b), float("nan"))
+        return in_canvas(b) and math.isfinite(d) and d >= THRESHOLD_PX
 
+    targets = {id(b) for b in balls if is_target(b)}
     skip = Counter()
     positives = {}
     for key, bs in by_frame.items():
         if key[0] not in canvas:
             skip[f"game has no band at {THRESHOLD_PX:g} px"] += len(bs)
             continue
-        good = [
-            b
-            for b in bs
-            if in_band(b)
-            and np.isfinite(expected[id(b)])
-            and expected[id(b)] >= MIN_DIAMETER_PX
-        ]
-        if good:
+        if any(id(b) in targets for b in bs):
             positives[key] = bs
         else:
             for b in bs:
                 skip[
-                    "outside the near/mid band"
-                    if not in_band(b)
-                    else f"expected diameter < {MIN_DIAMETER_PX:g} px"
+                    "off the canvas"
+                    if not in_canvas(b)
+                    else f"on the canvas, expected < {THRESHOLD_PX:g} px (an ignore region)"
                 ] += 1
+    # Negatives: frames with no near/mid ball. A known ball they hold on the canvas becomes an
+    # ignore region (no positive and no background loss), so it is never taught as background.
     negatives = {}
     for gid, frame, origin in background:
         key = (gid, frame)
-        if (
-            gid in canvas
-            and key not in positives
-            and not any(in_canvas(b) for b in by_frame.get(key, []))
-        ):
+        if gid in canvas and key not in positives:
             negatives[key] = origin
     pos_frames = defaultdict(list)
     for g, f in positives:
@@ -1215,14 +1216,15 @@ def build(args) -> None:
             if g == gid
             and (g, f) not in positives
             and (g, f) not in negatives
-            and all(not in_canvas(b) for b in bs)
             and all(b.source.startswith("human_label") for b in bs)
             and all(abs(f - p) >= NEGATIVE_GAP_FRAMES for p in pos_frames[gid])
         )
         if cands:
             step = max(1, len(cands) // NEGATIVES_PER_GAME)
             for f in cands[::step][:NEGATIVES_PER_GAME]:
-                negatives[(gid, f)] = "trusted label row off the canvas"
+                negatives[(gid, f)] = (
+                    f"trusted label row, no ball at {THRESHOLD_PX:g} px or more"
+                )
     assert_no_held_out(g for g, _ in list(positives) + list(negatives))
     log(
         f"planned {len(positives)} positive and {len(negatives)} negative frames; skipped {dict(skip)}"
@@ -1264,7 +1266,7 @@ def build(args) -> None:
     register_frames = defaultdict(set)
     for key, bs in positives.items():
         for b in bs:
-            if b.register:
+            if b.register and id(b) in targets:
                 register_frames[b.game].add(b.register["frame"])
     rows, rejected, segments_used = [], [], {}
     tiles_dir = Path(args.tiles)
@@ -1340,11 +1342,12 @@ def build(args) -> None:
                         held_frames[f] = image
                     # Frames are yielded in order; cut every planned frame once its registrations are known.
                     for pf in sorted(held_frames):
-                        bs = positives.get((gid, pf), [])
+                        bs = by_frame.get((gid, pf), [])
                         pending = [
                             b
                             for b in bs
-                            if b.register
+                            if id(b) in targets
+                            and b.register
                             and id(b) not in registered
                             and lo <= b.register["frame"] < hi
                             and b.register["frame"] > f
@@ -1368,6 +1371,7 @@ def build(args) -> None:
                                 rejected,
                                 m["rotation"],
                                 hard_by_frame.get((gid, pf), []),
+                                targets,
                             )
                         )
                 for pf, img in sorted(held_frames.items()):
@@ -1376,7 +1380,7 @@ def build(args) -> None:
                             gid,
                             pf,
                             img,
-                            positives.get((gid, pf), []),
+                            by_frame.get((gid, pf), []),
                             plan_frames[(gid, pf)],
                             negatives.get((gid, pf)),
                             canvas[gid],
@@ -1387,6 +1391,7 @@ def build(args) -> None:
                             rejected,
                             m["rotation"],
                             hard_by_frame.get((gid, pf), []),
+                            targets,
                         )
                     )
                 missing = set(here) - seen
@@ -1484,7 +1489,13 @@ def build(args) -> None:
             "threshold_px": THRESHOLD_PX,
             "alternates_px": list(ALTERNATE_THRESHOLDS_PX),
             "canvas": "video_grouper.inference.near_detector.NearCanvas.for_game (the product's)",
-            "min_diameter_px": MIN_DIAMETER_PX,
+            "target": f"known ball on the canvas, expected >= {THRESHOLD_PX:g} px",
+            "ignore": {
+                "what": "every other known ball on the stored crop",
+                "growth": IGNORE_GROWTH,
+                "min_margin_px": IGNORE_MIN_MARGIN_PX,
+                "fallback_d_px": IGNORE_FALLBACK_D_PX,
+            },
             "box": f"side {BOX_FACTOR} x d; d = human, else measured (EXP-HYB-07), else expected",
             "margin_px": MARGIN_PX,
             "on_frame_rule_date": ON_FRAME_RULE_DATE,
@@ -1533,6 +1544,13 @@ def build(args) -> None:
             "frames": len(rows),
             "positive_frames": sum(r["kind"] == "positive" for r in rows),
             "negative_frames": sum(r["kind"] == "negative" for r in rows),
+            "negative_frames_by_origin": dict(
+                Counter(r["negative_from"] for r in rows if r["kind"] == "negative")
+            ),
+            "ignore_regions": sum(len(r["ignore"]) for r in rows),
+            "ignore_regions_by_kind": dict(
+                Counter(r["kind"] for r in rows for _ in r["ignore"])
+            ),
             "boxes": sum(len(r["boxes"]) for r in rows),
             "boxes_by_source": dict(by_source),
             "boxes_by_expected_size_px": {
@@ -1674,11 +1692,16 @@ def cut(
     rejected,
     rotation,
     hard=(),
+    targets=None,
 ):
-    """Write one native crop and its row, or record why it was rejected."""
-    boxes = []
+    """Write one native crop and its row, or record why it was rejected. Balls in ``targets``
+    (ids) are boxes; every other known ball on the stored crop is an ignore region."""
+    boxes, ignore = [], []
     for b in balls:
         if not (canvas.top - MARGIN_PX <= b.y < canvas.bottom + MARGIN_PX):
+            continue
+        if targets is not None and id(b) not in targets:
+            ignore.append(ignore_region(b, expected.get(id(b), float("nan"))))
             continue
         tile = None
         if b.register:
@@ -1746,6 +1769,7 @@ def cut(
         "canvas": canvas.spec(),
         "sample_weight": CAMERA_SAMPLE_WEIGHT[tuple(canvas.source_size)],
         "boxes": boxes,
+        "ignore": ignore,
         "hard_negatives": [
             h
             for h in hard
@@ -1754,7 +1778,37 @@ def cut(
                 math.hypot(h["x"] - b["x"], h["y"] - b["y"]) >= HARD_AWAY_PX
                 for b in boxes
             )
+            and not any(
+                abs(h["x"] - g["x"]) <= g["side"] / 2
+                and abs(h["y"] - g["y"]) <= g["side"] / 2
+                for g in ignore
+            )
         ],
+    }
+
+
+def ignore_region(b: "Ball", expected_d: float) -> dict:
+    """A generous square around a known ball that is not a target: the ball box (``BOX_FACTOR`` x
+    the person-drawn, measured or expected diameter; ``IGNORE_FALLBACK_D_PX`` when none is known)
+    grown to ``IGNORE_GROWTH`` x its side, at least ``IGNORE_MIN_MARGIN_PX`` more on each side."""
+    d = next(
+        (
+            v
+            for v in (b.human_d, b.measured_d, expected_d)
+            if v is not None and math.isfinite(v) and v > 0
+        ),
+        IGNORE_FALLBACK_D_PX,
+    )
+    ball = BOX_FACTOR * d
+    side = max(IGNORE_GROWTH * ball, ball + 2 * IGNORE_MIN_MARGIN_PX)
+    return {
+        "x": round(b.x, 2),
+        "y": round(b.y, 2),
+        "side": round(side, 2),
+        "ball_side": round(ball, 2),
+        "expected_d": round(expected_d, 2) if math.isfinite(expected_d) else None,
+        "source": b.source,
+        "detail": b.detail,
     }
 
 

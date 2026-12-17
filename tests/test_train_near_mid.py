@@ -471,3 +471,29 @@ def test_train_loop_writes_epochs_and_uses_sample_weights(tmp_path, monkeypatch)
     saved = torch.load(out / "epoch-02.pth", weights_only=False)
     assert saved["epoch"] == 2 and "conv.weight" in saved["model"]
     assert json.loads((out / "history.json").read_text())[0]["seconds"] >= 0
+
+
+def _with_ignore(root, row, regions):
+    data = json.loads((root / "dataset.json").read_text())
+    data["rows"][row]["ignore"] = regions
+    (root / "dataset.json").write_text(json.dumps(data))
+    manifest = json.loads((root / "manifest.json").read_text())
+    manifest["dataset_sha256"] = sha((root / "dataset.json").read_bytes())
+    (root / "manifest.json").write_text(json.dumps(manifest))
+    return root
+
+
+def test_ignore_regions_get_no_loss_cells_and_move_with_the_image(tmp_path):
+    root = _with_ignore(
+        make_dataset(tmp_path), 2, [{"x": 150.0, "y": 100.0, "side": 40.0}]
+    )
+    _, rows, _ = tn.read_dataset(root)
+    canvas = rows[2]["band_canvas"]
+    ex = tn.example(rows[2])
+    centre = tn.point_cells(canvas.to_canvas([[150.0, 100.0]]), canvas.size)
+    assert len(centre) and set(centre) <= set(ex["ignore"])
+    assert not len(ex["boxes"])
+    rng = np.random.default_rng(1)
+    # jitter of up to 32 px can carry the region off this 128x32 canvas; most draws keep it
+    kept = sum(bool(len(tn.example(rows[2], rng)["ignore"])) for _ in range(40))
+    assert kept >= 20

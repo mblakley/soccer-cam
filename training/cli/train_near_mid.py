@@ -67,6 +67,9 @@ Changes from the recipe:
     ``export_near_detector`` reads), ``history.json``, ``run.json`` and ``canvas_spec.json``
     (provenance only: per game, the ``for_game`` result and its polygon's sha256; the product
     builds the same canvas from the game record).
+13. **Ignore regions (new).** A row's ``ignore`` squares (known balls that are not targets, grown
+    generously by the builder) move with the image; the grid cells whose centres lie inside them
+    get neither a positive nor a background loss.
 
     python -m training.cli.train_near_mid --dataset <dir> --init yolox_tiny.pth --out <dir> \\
         [--epochs 24] [--device cpu|cuda] [--max-rows N]
@@ -355,17 +358,19 @@ def example(row, rng=None) -> dict:
     colour, scale, shift); evaluation is the inference canvas (``dx = dy = 0``).
 
     Returns ``image`` (HxWx3 uint8 BGR), ``boxes`` (n x 4 canvas cx, cy, w, h, the targets),
-    ``weights`` (n), ``ignore`` (cell indices inside boxes whose centre left the canvas), ``must``
-    (cell indices holding a hard negative) and ``cells`` (grid cells of this canvas)."""
+    ``weights`` (n), ``ignore`` (cell indices inside the row's ignore regions and inside boxes whose
+    centre left the canvas: no positive and no background loss there), ``must`` (cell indices
+    holding a hard negative) and ``cells`` (grid cells of this canvas)."""
     canvas: BandCanvas = row["band_canvas"]
     crop = cv2.imread(str(row["path"]), cv2.IMREAD_COLOR)
     width, height = canvas.source_size
     if crop is None or crop.shape[:2] != (row["crop_bottom"] - row["crop_top"], width):
         raise ValueError(f"{row['path']}: unreadable or wrong-sized crop")
-    native = np.array([[b["x"], b["y"]] for b in row["boxes"]], np.float64).reshape(
-        -1, 2
-    )
-    sides = np.array([b["side"] for b in row["boxes"]], np.float64).reshape(-1, 1) * [
+    # Targets first, then ignore regions; both move with every flip, jitter and augmentation.
+    regions = list(row["boxes"]) + list(row.get("ignore") or [])
+    n = len(row["boxes"])
+    native = np.array([[b["x"], b["y"]] for b in regions], np.float64).reshape(-1, 2)
+    sides = np.array([b["side"] for b in regions], np.float64).reshape(-1, 1) * [
         canvas.scale
     ]
     weights = np.array([b["weight"] for b in row["boxes"]], np.float64)
@@ -384,6 +389,7 @@ def example(row, rng=None) -> dict:
     points = canvas.to_canvas(hard, dx, dy)
     if rng is not None:
         image, boxes, points = augment(image, boxes, points, rng, canvas.content_size)
+    boxes, ignored = boxes[:n], boxes[n:]
     w, h = canvas.size
     visible = (
         (boxes[:, 0] >= 0)
@@ -396,7 +402,7 @@ def example(row, rng=None) -> dict:
         "image": image,
         "boxes": boxes[visible],
         "weights": weights[visible],
-        "ignore": box_cells(boxes[~visible], canvas.size),
+        "ignore": box_cells(np.r_[boxes[~visible], ignored], canvas.size),
         "must": point_cells(points, canvas.size),
         "cells": grid_cells(canvas.size),
     }

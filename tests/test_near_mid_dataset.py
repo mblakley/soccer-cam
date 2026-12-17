@@ -414,3 +414,18 @@ def test_frame_measure_refuses_balls_at_the_edge():
         nm.measure_on_frame(image, 300.0, 200.0, float("nan"))["reason"]
         == "no_expected_size"
     )
+
+
+def test_ignore_region_is_the_ball_box_grown_generously():
+    ball = nm.Ball("g", 1, 100.0, 200.0, "human_label", "row", human_d=20.0)
+    region = nm.ignore_region(ball, 9.0)
+    box = nm.BOX_FACTOR * 20.0
+    assert region["ball_side"] == box
+    assert region["side"] == max(
+        nm.IGNORE_GROWTH * box, box + 2 * nm.IGNORE_MIN_MARGIN_PX
+    )
+    small = nm.ignore_region(nm.Ball("g", 1, 0.0, 0.0, "round5", "far"), 5.0)
+    assert small["side"] == 5.0 * nm.BOX_FACTOR + 2 * nm.IGNORE_MIN_MARGIN_PX
+    unknown = nm.ignore_region(nm.Ball("g", 1, 0.0, 0.0, "round5", "far"), float("nan"))
+    assert unknown["expected_d"] is None
+    assert unknown["ball_side"] == nm.BOX_FACTOR * nm.IGNORE_FALLBACK_D_PX
