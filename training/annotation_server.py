@@ -2049,7 +2049,7 @@ async def get_player_set(set_id: str):
 @app.get("/api/player-label/{set_id}/image/{name}")
 async def get_player_image(set_id: str, name: str):
     path = _player_set_dir(set_id) / "images" / name
-    if "/" in name or "\\" in name or not path.exists():
+    if "/" in name or "\\" in name or not path.is_file():
         raise HTTPException(404, f"Image not found: {name}")
     return FileResponse(path, media_type="image/jpeg")
 
@@ -2072,6 +2072,8 @@ async def submit_player_label(set_id: str, result: dict):
         raise HTTPException(400, "unknown item")
     labels = _load_player_labels(set_id)
     answer = result.get("answer")
+    if answer is not None and not isinstance(answer, str):
+        raise HTTPException(400, "answer must be text")
     if not answer:
         labels.pop(item["id"], None)
     else:
@@ -2085,7 +2087,7 @@ async def submit_player_label(set_id: str, result: dict):
         }
         if answer == "player":
             letter = result.get("letter")
-            if letter not in item["letters"]:
+            if not isinstance(letter, str) or letter not in item["letters"]:
                 raise HTTPException(400, "pick one of the lettered players")
             row["letter"] = letter
             row["box"] = item["letters"][letter]

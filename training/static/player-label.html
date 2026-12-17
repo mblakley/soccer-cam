@@ -57,7 +57,7 @@
 <script>
 const params = new URLSearchParams(location.search);
 const setId = params.get("set");
-let data, items, labels, at = 0;
+let data, items, labels, at = 0, saving = false;
 
 const RULES = {
   pair: ["Same player?",
@@ -161,9 +161,16 @@ function button(text, key, on, act) {
 }
 
 async function save(answer) {
+  if (saving) return;
+  saving = true;
   const item = items[at];
-  const res = await fetch(`/api/player-label/${setId}/result`, {method: "POST",
+  let res;
+  try {
+    res = await fetch(`/api/player-label/${setId}/result`, {method: "POST",
     headers: {"Content-Type": "application/json"}, body: JSON.stringify({item: item.id, ...answer})});
+  } finally {
+    saving = false;
+  }
   if (!res.ok) { alert(await res.text()); return; }
   if (answer.answer) labels[item.id] = {item: item.id, ...answer}; else delete labels[item.id];
   if (answer.answer) { if (at < items.length - 1) at++; }
@@ -177,12 +184,12 @@ function nextOpen() {
   }
 }
 
-document.getElementById("prev").onclick = () => { if (at > 0) { at--; show(); } };
-document.getElementById("skip").onclick = () => { if (at < items.length - 1) { at++; show(); } };
+document.getElementById("prev").onclick = () => { if (!saving && at > 0) { at--; show(); } };
+document.getElementById("skip").onclick = () => { if (!saving && at < items.length - 1) { at++; show(); } };
 document.getElementById("clear").onclick = () => save({answer: ""});
 document.getElementById("nextOpen").onclick = nextOpen;
 document.addEventListener("keydown", e => {
-  if (!items || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!items || saving || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   const item = items[at], k = e.key.toUpperCase();
   if (e.key === "ArrowLeft") return document.getElementById("prev").click();
   if (e.key === "ArrowRight") return document.getElementById("skip").click();

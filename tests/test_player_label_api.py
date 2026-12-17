@@ -41,3 +41,11 @@ def test_images_and_sets_cannot_escape_the_label_folder(tmp_path, monkeypatch):
     assert c.get("/api/player-label/s/image/p001-crops.jpg").status_code == 200
     assert c.get("/api/player-label/s/image/..%5Cmanifest.json").status_code == 404
     assert c.get("/api/player-label/..%5Cs").status_code == 404
+
+
+def test_malformed_answers_are_refused_not_crashed(tmp_path, monkeypatch):
+    _, c = _set(tmp_path, monkeypatch)
+    url = "/api/player-label/s/result"
+    assert c.post(url, json={"item": "p001", "answer": ["same"]}).status_code == 400
+    odd = {"item": "b001", "answer": "player", "letter": ["1"]}
+    assert c.post(url, json=odd).status_code == 400
