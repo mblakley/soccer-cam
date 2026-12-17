@@ -441,13 +441,17 @@ def cmd_models(a) -> None:
 
 def cmd_fp16(a) -> None:
     import onnx  # noqa: PLC0415
-    from onnxconverter_common import float16  # noqa: PLC0415
+    from onnxruntime.transformers.float16 import (  # noqa: PLC0415
+        convert_float_to_float16,
+    )
 
     model = onnx.load(str(a.model))
     nodes = [n.name for n in model.graph.node]
     block = nodes[: a.keep_fp32] + nodes[-a.keep_fp32 :] if a.keep_fp32 else []
-    out = float16.convert_float_to_float16(
-        model, keep_io_types=True, node_block_list=block
+    out = convert_float_to_float16(
+        onnx.shape_inference.infer_shapes(model),
+        keep_io_types=True,
+        node_block_list=block or None,
     )
     onnx.save(out, str(a.output))
     print(
