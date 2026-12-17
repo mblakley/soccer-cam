@@ -5,7 +5,6 @@ players. A wrong join is treated as worse than a gap: where two continuations lo
 about equally good, the track is left broken.
 """
 
-from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from dataclasses import dataclass, field
 
@@ -58,11 +57,6 @@ class Settings:
     gallery: bool = False  # match unnamed pieces to numbered players by look
     gallery_limit: float = 0.30  # look distance beyond which no player is close enough
     gallery_margin: float = 0.06  # the best player must beat the next by this much
-    absorb: bool = False  # cut a piece where a hidden player's piece ends in or starts from its box
-    absorb_seconds: float = (
-        0.6  # how soon after (or before) the other piece's end (start)
-    )
-    absorb_inside: float = 0.5  # share of the hidden player's box inside the other box
 
 
 def weak(team):
@@ -391,74 +385,6 @@ def split_crossings(pieces, overlap):
     return out
 
 
-def box_inside(small, big):
-    """Share of ``small``'s area that lies inside ``big``."""
-    w = max(0.0, min(small[2], big[2]) - max(small[0], big[0]))
-    h = max(0.0, min(small[3], big[3]) - max(small[1], big[1]))
-    return w * h / max(1e-9, (small[2] - small[0]) * (small[3] - small[1]))
-
-
-def split_absorbed(pieces, cfg):
-    """Cut a piece where another player disappears behind it or comes out from it.
-
-    When one player passes in front of another the detector often draws a single
-    box over both: the hidden player's piece ends with its last box inside the
-    other's next boxes, and a piece starts out of them when they part. Those
-    stretches show two people, so they are cut off; joining then never starts
-    from a box that holds someone else.
-    """
-    at = {}
-    for n, piece in enumerate(pieces):
-        for i, time in enumerate(piece.times):
-            at.setdefault(time, []).append((n, i))
-    times = sorted(at)
-    first, last = times[0], times[-1]
-    cuts = [set() for _ in pieces]
-
-    def covering(box, window, n):
-        for t in window:
-            for m, j in at[t]:
-                if m != n and box_inside(box, pieces[m].boxes[j]) >= cfg.absorb_inside:
-                    yield m, j
-
-    step = (
-        min(b - a for a, b in zip(times, times[1:], strict=False))
-        if len(times) > 1
-        else 0
-    )
-    for n, piece in enumerate(pieces):
-        # Where the piece goes unseen: its end, its start, and any gap it was
-        # carried across.
-        gone = [
-            i
-            for i in range(len(piece.times) - 1)
-            if piece.times[i + 1] - piece.times[i] > 1.5 * step
-        ]
-        vanish = [(piece.times[i], piece.boxes[i]) for i in gone]
-        appear = [(piece.times[i + 1], piece.boxes[i + 1]) for i in gone]
-        if piece.times[-1] < last:
-            vanish.append((piece.times[-1], piece.boxes[-1]))
-        if piece.times[0] > first:
-            appear.append((piece.times[0], piece.boxes[0]))
-        for end, box in vanish:  # hidden behind someone: cut them where it starts
-            k = bisect_right(times, end)
-            window = [t for t in times[k:] if t - end <= cfg.absorb_seconds]
-            for m, j in covering(box, window, n):
-                cuts[m].add(j)
-                break
-        for start, box in appear:  # out from behind someone: cut them where it ends
-            k = bisect_left(times, start)
-            window = [t for t in reversed(times[:k]) if start - t <= cfg.absorb_seconds]
-            for m, j in covering(box, window, n):
-                cuts[m].add(j + 1)
-                break
-    out = []
-    for piece, marks in zip(pieces, cuts, strict=True):
-        edges = [0] + sorted(c for c in marks if 0 < c < len(piece.frames)) + [None]
-        out += [piece.part(lo, hi) for lo, hi in zip(edges, edges[1:], strict=False)]
-    return out
-
-
 def split_numbers(pieces):
     """Cut a piece that carries one number early and another later.
 
@@ -711,8 +637,6 @@ def join_candidates(samples, polygon, cfg):
     pieces = split_numbers(short_tracks(samples, polygon, cfg))
     if cfg.crossing_overlap:
         pieces = split_crossings(pieces, cfg.crossing_overlap)
-    if cfg.absorb:
-        pieces = split_absorbed(pieces, cfg)
     # Off-field people and blips would only stand as false rivals.
     return [
         p

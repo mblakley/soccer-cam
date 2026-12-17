@@ -302,33 +302,3 @@ def test_unnamed_piece_goes_to_the_numbered_player_it_looks_like():
     # A player is never in two places at once.
     for track in after:
         assert len(set(track.frames)) == len(track.frames)
-
-
-def test_box_over_two_players_is_cut_off_where_one_hides_behind_the_other():
-    # An opponent passes behind a player: for 0.6 s the detector draws one wide
-    # box over both and nothing for the hidden one, then the opponent reappears.
-    from training.player_tracks.tracking import join_candidates
-
-    samples = []
-    for i in range(60):
-        t = i * STEP
-        hidden = 2.0 <= t < 2.6
-        if hidden:
-            boxes, teams = [[470, 400, 560, 500, 0.9]], ["white"]
-        else:
-            boxes, teams = [box(500, 500), box(530, 500)], ["white", "navy"]
-        n = len(boxes)
-        samples.append((i, t, np.array(boxes, float), teams, [None] * n, [None] * n))
-
-    def player_pieces(cfg):
-        pieces = join_candidates(samples, FIELD, cfg)
-        return sorted(
-            (round(p.times[0], 1), round(p.times[-1], 1))
-            for p in pieces
-            if p.boxes[0][0] < 485
-        )
-
-    plain = player_pieces(Settings())
-    cut = player_pieces(Settings(absorb=True))
-    assert plain == [(0.0, 5.9)]  # one piece runs straight through the wide box
-    assert cut == [(0.0, 1.9), (2.0, 2.5), (2.6, 5.9)]
