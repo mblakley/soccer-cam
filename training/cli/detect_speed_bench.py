@@ -246,6 +246,24 @@ def cmd_profile(a) -> None:
 # --------------------------------------------------------------------------- rows
 
 
+def near_rows(near, frame, N) -> list[list[float]]:
+    """NearBallDetector.detect, keeping each row's box size: ``[x, y, score, w, h]`` in source
+    px (the cached near-*.json row format). Rows and order are those of ``collect``."""
+    canvas = near.canvas
+    image = N.band_canvas(frame, canvas)
+    blob = np.ascontiguousarray(image.transpose(2, 0, 1)[None], dtype=np.float32)
+    (raw,) = near.session.run([near.output_name], {near.input_name: blob})
+    raw = raw[0]
+    kept = N.collect(raw, canvas)
+    sx, sy = canvas.scale
+    xy = raw[:, :2] / [sx, sy] + [0, canvas.band_rows[0]]
+    out = []
+    for x, y, score in kept:
+        i = int(np.argmin(np.abs(xy[:, 0] - x) + np.abs(xy[:, 1] - y)))
+        out.append([x, y, score, float(raw[i, 2] / sx), float(raw[i, 3] / sy)])
+    return out
+
+
 def cmd_rows(a) -> None:
     from training.data_prep.segment_decode import (
         iter_frames_from_segments,  # noqa: PLC0415
@@ -324,11 +342,14 @@ def cmd_rows(a) -> None:
             )
             if "near" in sessions:
                 near = NearBallDetector(sessions["near"], (W, H), polygon)
-                if a.near_width:
+                if a.near_width or a.near_full:
                     c = near.canvas
                     top, bottom = c.band_rows
                     if a.near_top is not None:
                         top = a.near_top
+                    if a.near_full:  # the whole frame, downscaled
+                        top, bottom = 0, H
+                    a.near_width = a.near_width or N.CANVAS[0]
                     rw = min(W, a.near_width)
                     # The shipped canvas caps the width at 3840; the experiment lifts the cap.
                     N.CANVAS = (max(rw, N.CANVAS[0]), N.CANVAS[1])
@@ -346,7 +367,7 @@ def cmd_rows(a) -> None:
             T["B"].append(time.perf_counter() - t)
         if near is not None:
             t = time.perf_counter()
-            rows_n[g] = near.detect(bgr)
+            rows_n[g] = near_rows(near, bgr, N)
             T["near"].append(time.perf_counter() - t)
         if a.person != "off":
             t = time.perf_counter()
@@ -644,6 +665,7 @@ def main() -> None:
     q.add_argument("--person-every", type=int, default=1)
     q.add_argument("--near-width", type=int, default=0)
     q.add_argument("--near-top", type=int)
+    q.add_argument("--near-full", action="store_true", help="Near on the whole frame")
     q.add_argument("--hwaccel", action="store_true")
     q.add_argument("--skip-b", action="store_true", help="score fills B from --fill")
     q.add_argument("--max-samples", type=int, default=0)
