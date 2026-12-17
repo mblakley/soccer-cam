@@ -429,3 +429,34 @@ def test_crops_are_saved_from_disk_and_the_spill_file_is_removed(tmp_path, monke
     assert np.array_equal(data["crops"][2], want)
     assert [int(r[0]) for r in data["rows"]] == [10, 10, 12]
     assert list(tmp_path.iterdir()) == [out]
+
+
+def occlusion_clip(seconds=7.0):
+    """A teammate walks right behind one walking left; for 2 s only one box shows both."""
+    samples = []
+    for i in range(round(seconds / STEP)):
+        t = i * STEP
+        back, front = 450 + 50 * t, 750 - 50 * t
+        behind = [back - 20, 400, back + 20, 500, 0.9]
+        ahead = [front - 24, 440, front + 24, 560, 0.9]
+        if abs(back - front) < 100:  # the detector draws one box over both
+            both = [min(behind[0], ahead[0]), 400, max(behind[2], ahead[2]), 560, 0.9]
+            boxes = [both]
+        else:
+            boxes = [behind, ahead]
+        n = len(boxes)
+        samples.append((i, t, np.array(boxes), ["white"] * n, [None] * n, [None] * n))
+    return samples
+
+
+def test_hidden_player_is_carried_along_their_path():
+    plain = Settings(metres=True)
+    carried = Settings(metres=True, hide_seconds=4.0, combined_width=1.5)
+    before, _ = track_clip(occlusion_clip(), FIELD, plain, join=False)
+    after, _ = track_clip(occlusion_clip(), FIELD, carried, join=False)
+    assert len(before) == 3  # the hidden player is lost and starts again
+    assert len(after) == 2
+    # Each track keeps one direction: nobody swaps onto the other player.
+    for track in after:
+        xs = [(b[0] + b[2]) / 2 for b in track.boxes]
+        assert np.sign(xs[4] - xs[0]) == np.sign(xs[-1] - xs[-5]) != 0

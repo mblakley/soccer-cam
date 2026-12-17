@@ -19,6 +19,8 @@ from video_grouper.inference.world_geometry import build_field_geometry
 BLOCKED = 1e6
 JOIN_BOXES = 15  # boxes at a piece end used to judge its size when joining
 LISTS = ("frames", "times", "boxes", "teams", "inside", "colours", "reads", "spots")
+COVER_GRACE = 0.3  # seconds a hidden piece may be out of every box and still kept
+SURPRISE = 40.0  # squared noise units: 99th-99.5th percentile of isolated matches
 PIXEL_METRES = 0.018  # without a usable field outline: a 100 px player is 1.8 m
 
 
@@ -68,9 +70,18 @@ class Settings:
     top_speed: float = 9.0  # fastest player, m/s (99th percentile 8-10)
     # Physics limits on top of the field motion model (needs metres / metres_join).
     physics: bool = False
-    physics_gate: float = 40.0  # most surprising match allowed, squared noise units
-    physics_weight: float = 0.3  # cost of a match as surprising as the gate
+    physics_gate: float = (
+        40.0  # most surprising match allowed, squared noise units (0: none)
+    )
+    physics_weight: float = 0.3  # cost of a match SURPRISE squared noise units off
     top_accel: float = 6.0  # fastest change of velocity, m/s^2 (99.9th percentile 5-6)
+    # A player hidden behind another (needs metres): kept alive along their predicted
+    # path while it stays inside another box, up to this long (0: off).
+    hide_seconds: float = 0.0
+    # A box this many times wider than a piece's usual width is read as covering two
+    # players: only its edge that fits the piece moves it (0: off; one player's
+    # width varies up to 1.45 times at the 99th percentile).
+    combined_width: float = 0.0
 
 
 def weak(team):
@@ -92,6 +103,7 @@ class Piece:
     ground: object = None  # the Ground the spots are measured on
     state: np.ndarray | None = None  # field position and velocity, metres
     cov: np.ndarray | None = None
+    covered: float | None = None  # last time its predicted feet were inside another box
 
     @property
     def height(self):
@@ -100,6 +112,10 @@ class Piece:
     @property
     def start_height(self):
         return float(np.median([b[3] - b[1] for b in self.boxes[:JOIN_BOXES]]))
+
+    @property
+    def end_width(self):
+        return float(np.median([b[2] - b[0] for b in self.boxes[-JOIN_BOXES:]]))
 
     @property
     def end_height(self):
@@ -286,6 +302,31 @@ def steadier_spot(ground, piece, box, state, cov, spot, noise, cfg):
     return spot, noise
 
 
+def own_edge(piece, box, offset, cfg):
+    """For a box much wider than the piece, the piece's own width at whichever edge
+    fits its predicted move better; otherwise the box itself."""
+    width = piece.end_width
+    if not cfg.combined_width or box[2] - box[0] <= cfg.combined_width * width:
+        return box
+    left = np.array([box[0], box[1], box[0] + width, box[3], box[4]])
+    right = np.array([box[2] - width, box[1], box[2], box[3], box[4]])
+    last = piece.boxes[-1]
+    return min((left, right), key=lambda b: box_gap(last, b, offset))
+
+
+def hidden_behind(foot, boxes):
+    """Whether a predicted foot point lies inside a box, below its upper quarter:
+    there the player in front covers the feet of the one behind."""
+    for b in boxes:
+        height = b[3] - b[1]
+        if (
+            b[0] <= foot[0] <= b[2]
+            and b[1] + 0.25 * height <= foot[1] <= b[3] + 0.1 * height
+        ):
+            return True
+    return False
+
+
 def start_state(piece, spot, noise, speed=3.0):
     piece.state = np.array([spot[0], spot[1], 0.0, 0.0])
     piece.cov = np.zeros((4, 4))
@@ -355,8 +396,18 @@ def short_tracks(samples, polygon, cfg, size=(7680, 2160)):
             spots, covs = ground.measure(boxes, cfg.foot_noise)
         edge = [field_distance(polygon, b) for b in boxes]
         keep = [i for i, e in enumerate(edge) if e >= -cfg.edge_margin]
-        finished += [p for p in active if time - p.times[-1] > cfg.lost_seconds]
-        active = [p for p in active if time - p.times[-1] <= cfg.lost_seconds]
+
+        def kept(p):
+            age = time - p.times[-1]
+            return age <= cfg.lost_seconds or (
+                cfg.hide_seconds
+                and age <= cfg.hide_seconds
+                and p.covered is not None
+                and time - p.covered <= COVER_GRACE
+            )
+
+        finished += [p for p in active if not kept(p)]
+        active = [p for p in active if kept(p)]
         free = set(keep)
         waiting = list(range(len(active)))
         offsets = {}
@@ -388,6 +439,7 @@ def short_tracks(samples, polygon, cfg, size=(7680, 2160)):
                     if team and teams[i] and team != teams[i].lstrip("~"):
                         continue
                     offset = offsets.get(a, piece.velocity * age)
+                    box = own_edge(piece, box, offset, cfg)
                     miss = box_gap(last, box, offset) / height
                     if miss > gate:
                         continue
@@ -397,17 +449,22 @@ def short_tracks(samples, polygon, cfg, size=(7680, 2160)):
                     surprise = 0.0
                     if cfg.physics and cfg.metres:
                         state, cov = ahead[a]
+                        seen, seen_noise = spots[i], covs[i]
+                        if box is not boxes[i]:
+                            seen, seen_noise = (
+                                v[0] for v in ground.measure(box, cfg.foot_noise)
+                            )
                         spot, noise = steadier_spot(
-                            ground, piece, box, state, cov, spots[i], covs[i], cfg
+                            ground, piece, box, state, cov, seen, seen_noise, cfg
                         )
                         surprise = mahalanobis(state, cov, spot, noise)
-                        if surprise > cfg.physics_gate:
+                        if cfg.physics_gate and surprise > cfg.physics_gate:
                             continue
                     cost[r, c] = (
                         miss
                         + 0.5 * size
                         + cfg.colour_weight * tint
-                        + cfg.physics_weight * surprise / cfg.physics_gate
+                        + cfg.physics_weight * min(surprise, 2 * SURPRISE) / SURPRISE
                     )
             rows, cols = linear_sum_assignment(cost)
             matched = set()
@@ -418,8 +475,14 @@ def short_tracks(samples, polygon, cfg, size=(7680, 2160)):
                 piece = active[waiting[r]]
                 if cfg.metres:
                     state, cov = ahead[waiting[r]]
+                    read = own_edge(piece, boxes[i], offsets[waiting[r]], cfg)
+                    seen, seen_noise = spots[i], covs[i]
+                    if read is not boxes[i]:
+                        seen, seen_noise = (
+                            v[0] for v in ground.measure(read, cfg.foot_noise)
+                        )
                     spot, noise = steadier_spot(
-                        ground, piece, boxes[i], state, cov, spots[i], covs[i], cfg
+                        ground, piece, read, state, cov, seen, seen_noise, cfg
                     )
                     settle(piece, state, cov, spot, noise, cfg.top_speed)
                 piece.add(
@@ -435,6 +498,12 @@ def short_tracks(samples, polygon, cfg, size=(7680, 2160)):
                 matched.add(waiting[r])
                 free.discard(i)
             waiting = [a for a in waiting if a not in matched]
+        if cfg.hide_seconds and cfg.metres:
+            shown = [boxes[i] for i in keep]
+            for a in waiting:
+                piece = active[a]
+                if hidden_behind(ends(piece.boxes[-1])[0] + offsets[a], shown):
+                    piece.covered = time
         for i in sorted(free):
             if boxes[i][4] >= cfg.strong:
                 piece = Piece(ground=ground)
