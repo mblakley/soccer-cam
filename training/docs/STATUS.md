@@ -1,5 +1,13 @@
 # Current Status
 
+## 2026-12-17 — Ball-detect decodes on the graphics chip
+
+- On Windows the ball-detect step now decodes the video on the graphics chip
+  (D3D11) and converts the sampled frames to the exact BGR pixels of the CPU
+  decode of an intact stream, so candidates are unchanged. 1.16-1.19x faster per sampled frame on Iris
+  Xe, 1.57x on an RTX 4070 laptop (EXP-DEV-14). Without a usable chip it
+  decodes on the CPU as before; `hardware_decode = false` turns it off.
+
 ## 2026-12-17 — Stitch alignment floor
 
 - A fitted stitch map whose largest offset on the field is at most 1.5 source pixels is no

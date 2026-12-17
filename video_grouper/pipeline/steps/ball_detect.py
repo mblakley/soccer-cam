@@ -144,6 +144,10 @@ class BallDetectStepConfig(BaseModel):
     # threads when inference runs on a GPU, serially on the CPU (where decoding
     # ahead slows the PC's other apps). N > 0 decodes ahead with N threads.
     decode_threads: int = Field(default=0, ge=0)
+    # Decode on the graphics chip (d3d11va, Windows) when one is available and the
+    # source is 8-bit 4:2:0. The detector sees the same pixels as a CPU decode;
+    # otherwise frames are decoded on the CPU.
+    hardware_decode: bool = True
     # The runner uses this to distinguish a new requested detector pass from a resume.
     reprocess_key: str | None = None
     reuse_raw_detections: bool = False
@@ -172,6 +176,7 @@ _RUN_ONLY_SETTINGS = frozenset(
         "reuse_raw_detections",
         "shared_motion_strength",
         "decode_threads",
+        "hardware_decode",
         "device",
         "cuda_graph",
         "resume_box_query",
@@ -528,6 +533,7 @@ def _run_detection_with_session(
             boundary_margin=cfg.detect_boundary_margin,
             target_width=cfg.detect_target_width,
             decode_threads=cfg.decode_threads,
+            hardware_decode=cfg.hardware_decode,
             bind_input=True,
             on_progress=progress,
             on_native_frame=observer,

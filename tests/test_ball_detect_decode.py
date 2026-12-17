@@ -621,12 +621,12 @@ def _spy_on_decode(monkeypatch):
     seen = {}
     real_inline = inline_frames
 
-    def inline(container, reads_pixels, fps, on_native_frame=None):
+    def inline(container, reads_pixels, fps, on_native_frame=None, *args):
         stream = container.streams.video[0]
         on_decode_thread = threading.current_thread().name == "ball-detect-decode"
         key = "threaded" if on_decode_thread else "inline"
         seen[key] = (str(stream.thread_type), stream.thread_count)
-        yield from real_inline(container, reads_pixels, fps, on_native_frame)
+        yield from real_inline(container, reads_pixels, fps, on_native_frame, *args)
 
     monkeypatch.setattr(ball_detector, "inline_frames", inline)
     return seen
@@ -1118,7 +1118,10 @@ def test_estimated_timing_is_recorded_in_the_artifact(
 
     monkeypatch.setattr(av, "open", Container)
     out = tmp_path / "detections.json"
-    cfg = BallDetectStepConfig(detect_frame_interval=4, detect_target_width=480)
+    # The stand-in container is a CPU decode.
+    cfg = BallDetectStepConfig(
+        detect_frame_interval=4, detect_target_width=480, hardware_decode=False
+    )
     _run_detection_with_session(
         str(moving_ball_video), str(out), TemporalSession(), FIELD, cfg
     )
@@ -1319,3 +1322,201 @@ def test_real_clip_detections_byte_identical():
     print(result)
     assert result["identical"], result
     assert result["candidates"] > 0, result
+
+
+# --------------------------------------------------------------------------- hardware decode
+
+
+def _cpu_frames(path):
+    with av.open(str(path)) as container:
+        yield from container.decode(video=0)
+
+
+@pytest.mark.parametrize("tags", [None, (1, 2)], ids=["untagged", "bt709-full-range"])
+def test_hardware_bgr_matches_the_cpu_conversion_exactly(moving_ball_video, tags):
+    """The chip's copy is NV12 without colour tags. Repacked with the first
+    picture's tags, it gives the CPU's bgr24 pixels exactly, tags or not."""
+    if "ffv1" in moving_ball_video.name:
+        pytest.skip("the chip path is for 8-bit 4:2:0 sources")
+    convert = None
+    for frame in _cpu_frames(moving_ball_video):
+        if tags is not None:
+            frame.colorspace, frame.color_range = tags
+        if convert is None:
+            convert = ball_detector.HardwareBgr(
+                frame.width, frame.height, frame.colorspace, frame.color_range
+            )
+        expected = frame.to_ndarray(format="bgr24")
+        chip = frame.reformat(format="nv12")
+        chip.colorspace, chip.color_range = 2, 0  # what the hardware copy carries
+        assert np.array_equal(convert(chip), expected)
+
+
+def test_motion_sees_the_cpu_picture_of_a_chip_frame(moving_ball_video):
+    """Motion analysis reads the frames detection decodes. On the chip path it
+    is given the repacked picture: the CPU's pixels, timestamp and time base."""
+    if "ffv1" in moving_ball_video.name:
+        pytest.skip("the chip path is for 8-bit 4:2:0 sources")
+    seen = []
+    convert = None
+    for index, frame in enumerate(_cpu_frames(moving_ball_video)):
+        if convert is None:
+            convert = ball_detector.HardwareBgr(
+                frame.width, frame.height, frame.colorspace, frame.color_range
+            )
+            observe = convert.observer(
+                lambda pic, i: seen.append(
+                    (i, pic.pts, pic.time_base, pic.to_ndarray(format="rgb24"))
+                )
+            )
+        chip = frame.reformat(format="nv12")
+        chip.colorspace, chip.color_range = 2, 0
+        chip.pts, chip.time_base = frame.pts, frame.time_base
+        observe(chip, index)
+        i, pts, time_base, rgb = seen[-1]
+        assert (i, pts, time_base) == (index, frame.pts, frame.time_base)
+        assert np.array_equal(rgb, frame.to_ndarray(format="rgb24"))
+        # The detector's conversion of the same frame reuses the repacked picture.
+        assert np.array_equal(convert(chip), frame.to_ndarray(format="bgr24"))
+
+
+def test_hardware_bgr_converts_a_cpu_fallback_picture_as_it_is(moving_ball_video):
+    if "ffv1" in moving_ball_video.name:
+        pytest.skip("the chip path is for 8-bit 4:2:0 sources")
+    frame = next(_cpu_frames(moving_ball_video))
+    convert = ball_detector.HardwareBgr(frame.width, frame.height, 2, 1)
+    assert np.array_equal(convert(frame), frame.to_ndarray(format="bgr24"))
+    with pytest.raises(RuntimeError, match="unexpected hardware picture format"):
+        convert(frame.reformat(format="rgb24"))
+
+
+def test_no_chip_means_the_cpu_decode_and_the_same_rows(moving_ball_video, monkeypatch):
+    monkeypatch.setattr(ball_detector, "hardware_decode_available", lambda: False)
+    probed = []
+    monkeypatch.setattr(ball_detector, "hardware_bgr_for", probed.append)
+    kw = {"stride": 4, "tile_w": 64, "overlap": 8, "target_width": 480, "top_k": 5}
+    expected = _reference_candidates(moving_ball_video, TemporalSession(), FIELD, **kw)
+    rows, _ = ball_detector.detect_video_candidates(
+        moving_ball_video, TemporalSession(), FIELD, hardware_decode=True, **kw
+    )
+    assert json.dumps(rows) == json.dumps(expected)
+    assert probed == []
+
+
+def test_a_chip_that_cannot_open_the_video_falls_back_to_the_cpu(
+    moving_ball_video, monkeypatch
+):
+    """The probe opens the file on the chip first; if that fails, detection
+    decodes on the CPU with the same rows."""
+    monkeypatch.setattr(ball_detector, "hardware_decode_available", lambda: True)
+    real_open = av.open
+
+    def chip_fails(*args, **kwargs):
+        if kwargs.get("hwaccel") is not None:
+            raise av.FFmpegError(-1, "no device")
+        return real_open(*args, **kwargs)
+
+    monkeypatch.setattr(av, "open", chip_fails)
+    path = str(moving_ball_video)
+    assert ball_detector.hardware_bgr_for(lambda **kw: av.open(path, **kw)) is None
+    kw = {"stride": 4, "tile_w": 64, "overlap": 8, "target_width": 480, "top_k": 5}
+    expected = _reference_candidates(moving_ball_video, TemporalSession(), FIELD, **kw)
+    rows, _ = ball_detector.detect_video_candidates(
+        moving_ball_video, TemporalSession(), FIELD, hardware_decode=True, **kw
+    )
+    assert json.dumps(rows) == json.dumps(expected)
+
+
+def test_the_probe_refuses_a_rotated_source(moving_ball_video, monkeypatch):
+    """The chip's copy drops the rotation tag, so the rotation check runs on a
+    CPU-decoded first picture, before the chip opens the video. (PyAV cannot
+    write a rotation tag, so the check reports one here.)"""
+    from video_grouper.utils.video_rotation import RotatedVideoError
+
+    events = []
+
+    def refuse(frame, where):
+        events.append(("checked", frame.format.name))
+        raise RotatedVideoError(f"{where} is rotated")
+
+    def open_video(**kw):
+        events.append(("chip" if kw.get("hwaccel") else "cpu", None))
+        return av.open(str(moving_ball_video), **kw)
+
+    monkeypatch.setattr(ball_detector, "refuse_rotated", refuse)
+    with pytest.raises(RotatedVideoError):
+        ball_detector.hardware_bgr_for(open_video)
+    expected = "bgr0" if "ffv1" in moving_ball_video.name else "yuv420p"
+    assert events == [("cpu", None), ("checked", expected)]
+
+
+def test_the_probe_keeps_odd_sizes_on_the_cpu(tmp_path):
+    """NV12 cannot carry the last chroma column or row of an odd-sized picture
+    the way the CPU's 4:2:0 does, so those sources are not decoded on the chip."""
+    path = tmp_path / "odd.mkv"
+    with av.open(str(path), "w") as out:
+        stream = out.add_stream("ffv1", rate=20)
+        stream.width, stream.height, stream.pix_fmt = 65, 37, "yuv420p"
+        for _ in range(2):
+            frame = av.VideoFrame.from_ndarray(
+                np.full((37, 65, 3), 90, np.uint8), format="bgr24"
+            )
+            for packet in stream.encode(frame.reformat(format="yuv420p")):
+                out.mux(packet)
+        for packet in stream.encode():
+            out.mux(packet)
+    opened = []
+
+    def open_video(**kw):
+        opened.append(kw)
+        return av.open(str(path), **kw)
+
+    assert ball_detector.hardware_bgr_for(open_video) is None
+    assert opened == [{}]
+
+
+def _chip_or_skip(path):
+    if not ball_detector.hardware_decode_available():
+        pytest.skip(f"no {ball_detector.HARDWARE_DECODER} device")
+    convert = ball_detector.hardware_bgr_for(lambda **kw: av.open(str(path), **kw))
+    if convert is None:
+        pytest.skip(f"{ball_detector.HARDWARE_DECODER} cannot decode the test clip")
+    return convert
+
+
+def test_chip_decoded_detector_input_is_bit_identical_on_a_short_clip(
+    moving_ball_video,
+):
+    """On a PC with a graphics chip: every picture the detector would read,
+    decoded on the chip and converted, equals the CPU decode's bgr24."""
+    if "ffv1" in moving_ball_video.name:
+        pytest.skip("the chip path is for 8-bit 4:2:0 sources")
+    convert = _chip_or_skip(moving_ball_video)
+    from av.codec.hwaccel import HWAccel
+
+    accel = HWAccel(ball_detector.HARDWARE_DECODER, allow_software_fallback=False)
+    with av.open(str(moving_ball_video), hwaccel=accel) as chip:
+        pairs = zip(_cpu_frames(moving_ball_video), chip.decode(video=0), strict=True)
+        for cpu, hw in pairs:
+            assert hw.format.name == "nv12"
+            assert hw.pts == cpu.pts and hw.time == cpu.time
+            assert np.array_equal(convert(hw), cpu.to_ndarray(format="bgr24"))
+
+
+@DECODE_MODES
+def test_chip_decoding_gives_the_same_rows(moving_ball_video, decode_threads):
+    if "ffv1" in moving_ball_video.name:
+        pytest.skip("the chip path is for 8-bit 4:2:0 sources")
+    _chip_or_skip(moving_ball_video)
+    kw = {"stride": 2, "tile_w": 64, "overlap": 8, "target_width": 480, "top_k": 5}
+    expected = _reference_candidates(moving_ball_video, TemporalSession(), FIELD, **kw)
+    rows, info = ball_detector.detect_video_candidates(
+        moving_ball_video,
+        TemporalSession(),
+        FIELD,
+        hardware_decode=True,
+        decode_threads=decode_threads,
+        **kw,
+    )
+    assert json.dumps(rows) == json.dumps(expected)
+    assert info["n_frames"] == 17

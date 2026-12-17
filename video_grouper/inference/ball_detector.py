@@ -16,6 +16,7 @@ import os
 import queue
 import shutil
 import socket
+import sys
 import tempfile
 import threading
 import time
@@ -807,6 +808,128 @@ def runs_on_gpu(session: object) -> bool:
     return bool(providers) and providers[0] in GPU_PROVIDERS
 
 
+#: Vendor-neutral Windows video decoder used for detection when the step asks for it.
+HARDWARE_DECODER = "d3d11va"
+
+
+def hardware_decode_available() -> bool:
+    """True on Windows when PyAV is built with :data:`HARDWARE_DECODER` support.
+    Whether a device exists is only known when :func:`hardware_bgr_for` opens the
+    video on it."""
+    if sys.platform != "win32":
+        return False
+    from av.codec.hwaccel import hwdevices_available  # noqa: PLC0415
+
+    return HARDWARE_DECODER in hwdevices_available()
+
+
+class HardwareBgr:
+    """The detector's BGR from hardware-decoded pictures: the same pixels as a CPU
+    decode converted with ``to_ndarray(format="bgr24")``.
+
+    The decoder's NV12 copy keeps the planes but drops the colour tags, and
+    converting NV12 directly takes a different, slower path. So the planes are
+    repacked into one reused yuv420p picture that carries the tags read from the
+    CPU-decoded first picture, and converted by the same yuv420p path. A picture
+    the decoder fell back to the CPU for arrives as yuv420p with its own tags and
+    is converted as it is."""
+
+    def __init__(self, width: int, height: int, colorspace: int, color_range: int):
+        import av  # noqa: PLC0415
+
+        self.size = width, height
+        self._picture = av.VideoFrame(width, height, "yuv420p")
+        self._picture.colorspace = colorspace
+        self._picture.color_range = color_range
+        self._planes = [
+            np.ndarray((plane.height, plane.line_size), np.uint8, buffer=plane)
+            for plane in self._picture.planes
+        ]
+        self._fallback_seen = False
+        self._source: VideoFrame | None = None
+
+    def picture(self, frame: VideoFrame) -> VideoFrame:
+        """The CPU-equivalent picture of a decoded frame: the same planes, tags
+        and clock. The returned picture is reused for the next frame, so read it
+        before asking for another one."""
+        if frame is self._source:
+            return self._picture
+        name = frame.format.name
+        if (frame.width, frame.height) != self.size:
+            raise RuntimeError("detect: the hardware decoder changed the picture size")
+        if name == "yuv420p":
+            if not self._fallback_seen:
+                self._fallback_seen = True
+                logger.info("detect: the hardware decoder fell back to the CPU")
+            return frame
+        if name != "nv12":
+            raise RuntimeError(f"detect: unexpected hardware picture format {name}")
+        w, h = self.size
+        y, uv = frame.planes[0], frame.planes[1]
+        luma = np.frombuffer(y, np.uint8).reshape(y.height, y.line_size)
+        chroma = np.frombuffer(uv, np.uint8).reshape(uv.height, uv.line_size)
+        self._planes[0][:h, :w] = luma[:h, :w]
+        self._planes[1][: h // 2, : w // 2] = chroma[: h // 2, 0:w:2]
+        self._planes[2][: h // 2, : w // 2] = chroma[: h // 2, 1:w:2]
+        self._picture.pts = frame.pts
+        self._picture.time_base = frame.time_base
+        self._source = frame
+        return self._picture
+
+    def __call__(self, frame: VideoFrame) -> np.ndarray:
+        return self.picture(frame).to_ndarray(format="bgr24")
+
+    def observer(self, observe: NativeFrameObserver) -> NativeFrameObserver:
+        """``observe`` called with the CPU-equivalent picture of each frame."""
+
+        def on_frame(frame: VideoFrame, index: int) -> None:
+            observe(self.picture(frame), index)
+
+        return on_frame
+
+
+def hardware_bgr_for(open_video: Callable[..., Any]) -> HardwareBgr | None:
+    """A :class:`HardwareBgr` for the video, or None when the chip should not
+    decode it: it cannot open the file, or the pictures cannot be reproduced
+    from its copy (only 8-bit 4:2:0 at an even size can). The first picture is
+    also decoded on the CPU, because the hardware copy drops the rotation tag: a
+    rotated source is refused here, as on the CPU path. Only this probe falls
+    back: a chip that fails later in the run fails the step."""
+    import av  # noqa: PLC0415
+    from av.codec.hwaccel import HWAccel  # noqa: PLC0415
+
+    container = open_video()
+    try:
+        frame = next(iter(container.decode(video=0)), None)
+    finally:
+        container.close()
+    if frame is None:
+        return None
+    refuse_rotated(frame, "the video")
+    if frame.format.name != "yuv420p" or frame.width % 2 or frame.height % 2:
+        return None
+    try:
+        container = open_video(
+            hwaccel=HWAccel(HARDWARE_DECODER, allow_software_fallback=False)
+        )
+        try:
+            chip = next(iter(container.decode(video=0)), None)
+        finally:
+            container.close()
+    except (av.FFmpegError, OSError, RuntimeError, ValueError) as exc:
+        logger.info("detect: the graphics chip cannot decode this video (%s)", exc)
+        return None
+    if chip is None or chip.format.name != "nv12":
+        return None
+    if (chip.width, chip.height) != (frame.width, frame.height):
+        return None
+    return HardwareBgr(frame.width, frame.height, frame.colorspace, frame.color_range)
+
+
+def _bgr24(frame: VideoFrame) -> np.ndarray:
+    return frame.to_ndarray(format="bgr24")
+
+
 def decode_thread_count() -> int:
     """Frame threads for a threaded decode: :data:`DECODE_THREADS`, at most one
     per core, at least 1."""
@@ -826,11 +949,12 @@ def inline_frames(
     reads_pixels: Callable[[int], bool],
     fps: float,
     on_native_frame: NativeFrameObserver | None = None,
+    to_bgr: Callable[[VideoFrame], np.ndarray] = _bgr24,
 ) -> Generator[DetectorFrame]:
     """Every frame of ``container``'s first video stream, decoded as it is asked
-    for. A frame is converted to BGR only when ``reads_pixels(index)``; other
-    frames come with ``bgr=None``. A frame with no timestamp gets its index over
-    ``fps`` and ``estimated_time``."""
+    for. A frame is converted to BGR (by ``to_bgr``) only when
+    ``reads_pixels(index)``; other frames come with ``bgr=None``. A frame with no
+    timestamp gets its index over ``fps`` and ``estimated_time``."""
     warned = False
     for idx, frame in enumerate(container.decode(video=0)):
         estimated = frame.time is None
@@ -848,7 +972,7 @@ def inline_frames(
             refuse_rotated(frame, "the video")
         if on_native_frame is not None:
             on_native_frame(frame, idx)
-        bgr = frame.to_ndarray(format="bgr24") if reads_pixels(idx) else None
+        bgr = to_bgr(frame) if reads_pixels(idx) else None
         pts = getattr(frame, "pts", None)
         tick = getattr(frame, "time_base", None)
         del frame
@@ -865,6 +989,7 @@ def _decode_ahead(
     stop: threading.Event,
     failure: list[BaseException],
     on_native_frame: NativeFrameObserver | None = None,
+    to_bgr: Callable[[VideoFrame], np.ndarray] = _bgr24,
 ) -> None:
     """The decode thread: opens its own container, queues its frames, and closes
     the container itself, before it queues the end or the error. Nothing else
@@ -914,7 +1039,9 @@ def _decode_ahead(
                 stream = container.streams.video[0]  # type: ignore[attr-defined]
                 stream.thread_type = "AUTO"
                 stream.thread_count = thread_count
-            frames = inline_frames(container, reads_pixels, fps, on_native_frame)
+            frames = inline_frames(
+                container, reads_pixels, fps, on_native_frame, to_bgr
+            )
             try:
                 # Check for a stop before each read, so closing never starts one.
                 while not stop.is_set():
@@ -971,6 +1098,7 @@ class DecodeAhead(Iterator[DetectorFrame]):
         thread_count: int = 0,
         queue_frames: int = DECODE_QUEUE_FRAMES,
         on_native_frame: NativeFrameObserver | None = None,
+        to_bgr: Callable[[VideoFrame], np.ndarray] = _bgr24,
     ) -> None:
         if queue_frames < 1:
             raise ValueError("queue_frames must be at least 1")
@@ -991,6 +1119,7 @@ class DecodeAhead(Iterator[DetectorFrame]):
                 self._stop,
                 self._failure,
                 on_native_frame,
+                to_bgr,
             ),
             name="ball-detect-decode",
             daemon=True,
@@ -1062,6 +1191,7 @@ def decoded_frames(
     thread_count: int = 0,
     queue_frames: int = DECODE_QUEUE_FRAMES,
     on_native_frame: NativeFrameObserver | None = None,
+    to_bgr: Callable[[VideoFrame], np.ndarray] = _bgr24,
 ) -> DecodeAhead:
     """A :class:`DecodeAhead` over the video ``open_video()`` opens."""
     return DecodeAhead(
@@ -1071,6 +1201,7 @@ def decoded_frames(
         thread_count=thread_count,
         queue_frames=queue_frames,
         on_native_frame=on_native_frame,
+        to_bgr=to_bgr,
     )
 
 
@@ -1093,6 +1224,7 @@ def detect_video_candidates(
     box_format: BoxFormat | None = None,
     ball_class: int | None = None,
     decode_threads: int = 0,
+    hardware_decode: bool = False,
     bind_input: bool = False,
     on_progress: Callable[[int, float], None] | None = None,
     on_native_frame: NativeFrameObserver | None = None,
@@ -1115,6 +1247,10 @@ def detect_video_candidates(
     the mean per sampled frame so far), so a caller can check where the model
     runs without waiting for the whole video. The returned info carries
     ``seconds_per_detected_frame`` (whole run, decode included).
+    ``hardware_decode`` decodes on the graphics chip (:data:`HARDWARE_DECODER`) when
+    one is available and the source is 8-bit 4:2:0, with the same pixels and
+    detections as the CPU (:class:`HardwareBgr`); otherwise, or if the chip cannot
+    take the file, frames are decoded on the CPU as before.
     ``bind_input`` records a source-byte and field-coordinate identity for later reuse.
     The optional native-frame observer runs on the decoder's thread before
     the detector's pixel-read decision and must not retain or change the frame.
@@ -1147,7 +1283,7 @@ def detect_video_candidates(
         ):
             raise RuntimeError("detect: source changed during ball detection")
 
-    def open_verified_input() -> SimpleNamespace:
+    def open_verified_input(**options: Any) -> SimpleNamespace:
         with contextlib.ExitStack() as stack:
             file = stack.enter_context(video_path.open("rb"))
             if source_stamp is None or file_stamp(
@@ -1155,7 +1291,7 @@ def detect_video_candidates(
             ) != file_stamp(source_stamp):
                 raise RuntimeError("detect: source changed before decode")
             # Bind the actual handle passed to FFmpeg, including on the decode thread.
-            container = stack.enter_context(av.open(file, mode="r"))
+            container = stack.enter_context(av.open(file, mode="r", **options))
             return SimpleNamespace(
                 streams=container.streams,
                 decode=container.decode,
@@ -1163,7 +1299,7 @@ def detect_video_candidates(
             )
 
     pin_handles = box_query_checkpoint is not None and source_stamp is not None
-    open_video: Callable[[], Any] = functools.partial(av.open, str(video_path))
+    open_video: Callable[..., Any] = functools.partial(av.open, str(video_path))
     if pin_handles:
         open_video = open_verified_input
 
@@ -1262,16 +1398,41 @@ def detect_video_candidates(
         # the detections are the same, the fallback is already reported to the
         # camera manager, and switching decoders mid-stream would not be.
         threaded = decode_threads > 0 or runs_on_gpu(sess)
+        to_bgr: Callable[[VideoFrame], np.ndarray] = _bgr24
+        open_frames = open_video
+        if hardware_decode and hardware_decode_available():
+            hardware = hardware_bgr_for(open_video)
+            if hardware is not None:
+                from av.codec.hwaccel import HWAccel  # noqa: PLC0415
+
+                to_bgr = hardware
+                if on_native_frame is not None:
+                    # Motion analysis reads the same picture as a CPU decode.
+                    on_native_frame = hardware.observer(on_native_frame)
+                open_frames = functools.partial(
+                    open_video,
+                    hwaccel=HWAccel(HARDWARE_DECODER, allow_software_fallback=True),
+                )
+                logger.info(
+                    "detect: decoding on the graphics chip (%s)", HARDWARE_DECODER
+                )
+        hardware_frames = to_bgr is not _bgr24
         # The decode thread opens the file itself and owns that container; this
-        # function's container then only gives the stream's size and rate.
+        # function's container then only gives the stream's size and rate. Chip
+        # decoding always uses it: it costs the PC's other apps little CPU, and the
+        # thread owns and closes the hardware container.
         frame_source: Iterator[DetectorFrame]
-        if threaded:
+        if threaded or hardware_frames:
             frame_source = decoded_frames(
-                open_video,
+                open_frames,
                 detector.reads_pixels,
                 fps,
-                thread_count=decode_threads or decode_thread_count(),
+                # The chip decodes one picture at a time; frame threads are for the CPU.
+                thread_count=0
+                if hardware_frames
+                else decode_threads or decode_thread_count(),
                 on_native_frame=on_native_frame,
+                to_bgr=to_bgr,
             )
         else:
             frame_source = inline_frames(

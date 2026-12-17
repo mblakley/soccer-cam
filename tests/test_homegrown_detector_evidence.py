@@ -166,6 +166,7 @@ def test_default_candidate_cache_binding_survives_optional_evidence():
             "reprocess_key",
             "reuse_raw_detections",
             "decode_threads",
+            "hardware_decode",
             "device",
             "cuda_graph",
             "resume_box_query",
