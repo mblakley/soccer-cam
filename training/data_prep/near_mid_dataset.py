@@ -982,6 +982,8 @@ def build(args) -> None:
         log_fh.flush()
 
     repo = Path(__file__).resolve().parents[2]
+    # Resolved first: a missing git or a dirty checkout fails the build before any work.
+    code_commit = git_revision(repo)
     inputs = {}
 
     def pin(name, path):
@@ -1466,7 +1468,7 @@ def build(args) -> None:
         "schema": SCHEMA,
         "built": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "minutes": round((time.time() - started) / 60, 1),
-        "code_commit": git_revision(repo),
+        "code_commit": code_commit,
         "builder_sha256": sha256_file(__file__),
         "geometry": {
             "module": "video_grouper/inference/world_geometry.py",
