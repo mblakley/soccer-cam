@@ -6,6 +6,25 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-17 (c): Sharp stitch joins stay uncorrected; a near-aligned map is not applied
+
+**Decision (Mark):**
+
+- **Sharp joins stay uncorrected.** A camera that cuts sharply from one lens to the other, such as the
+  4096x1800 recordings, keeps rendering without a stitch map, with its existing reason code. Reading
+  the offset at the cut from people walking across it reads added cuts at their full size. On a
+  held-out game, though, it gave an offset that made the join visibly worse.
+- **A floor for fitted maps.** When a recording's fitted map corrects no more than
+  `stitch_preflight.alignment_floor_px` (default 1.5 source pixels) anywhere on the field at the
+  join, the map is not applied. The report is `abstained` / `within_alignment_floor` and records the
+  largest offset and the floor.
+
+The floor uses only a map that already passed the fit's own checks. Nothing judges a join to be
+aligned without a fit (EXP-STITCH-04). The value compared is the largest offset over the field
+rows at the join, not a percentile. The map is a few straight segments between anchor rows, so
+the largest value has no outliers to discard, and a part of the join that is visibly off is never
+averaged away.
+
 ## 2026-12-17 (b): Bundle the DirectML build of ONNX Runtime; choose the build at startup
 
 The Windows install shipped only `onnxruntime-gpu`, whose CUDA provider needs an

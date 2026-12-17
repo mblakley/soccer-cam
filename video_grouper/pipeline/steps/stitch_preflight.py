@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import cast
 
 import numpy as np
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
@@ -410,11 +410,42 @@ def _find_map(recording, report):
     return None
 
 
+def _field_rows(polygon, column):
+    """Top and bottom of the field outline where it crosses ``column``, or None."""
+    rows = []
+    for (x0, y0), (x1, y1) in zip(polygon, np.roll(polygon, -1, axis=0), strict=True):
+        if x0 != x1 and (x0 - column) * (x1 - column) <= 0:
+            rows.append(y0 + (column - x0) * (y1 - y0) / (x1 - x0))
+    return (min(rows), max(rows)) if rows else None
+
+
+def largest_offset(row_map, polygon):
+    """The largest right-minus-left offset a source-pixel map corrects on the field.
+
+    Only rows where the field outline crosses the join count. The map is a few
+    straight segments between its anchor rows, so the largest value is exact and
+    no single row can be an outlier: a part of the join that is visibly off is
+    never averaged away.
+    """
+    top, bottom = row_map["rows"]
+    field = _field_rows(polygon, row_map["seam_x"])
+    if field is not None:
+        first, last = max(top, int(np.floor(field[0]))), min(bottom, int(field[1]) + 1)
+        if first < last:
+            top, bottom = first, last
+    rows = np.arange(top, bottom, dtype=np.float64)
+    anchors = np.asarray(row_map["right_minus_left_px"], dtype=np.float64)
+    dx = np.interp(rows, anchors[:, 0], anchors[:, 1])
+    dy = np.interp(rows, anchors[:, 0], anchors[:, 2])
+    return float(np.hypot(dx, dy).max())
+
+
 def _analyze(
     source: Path,
     detections_path: Path | None,
     field_path: Path | None,
     motion_path: Path | None = None,
+    alignment_floor_px: float = 0.0,
 ):
     import av
 
@@ -463,6 +494,17 @@ def _analyze(
         except ValueError:
             report["reason"] = "stitch_displacement_out_of_range"
             return report, None
+        offset = largest_offset(row_map, polygon)
+        if offset <= alignment_floor_px:
+            # Close enough to aligned that resampling the join gains nothing.
+            report.update(
+                reason="within_alignment_floor",
+                alignment_floor={
+                    "largest_offset_px": round(offset, 4),
+                    "floor_px": alignment_floor_px,
+                },
+            )
+            return report, None
         try:
             pts, clock_source = _full_source_clock(
                 source,
@@ -510,6 +552,9 @@ def _analyze(
 
 class StitchPreflightConfig(BaseModel):
     enabled: bool = False
+    # Source pixels. A fitted map whose largest offset on the field is no more
+    # than this is not applied.
+    alignment_floor_px: float = Field(default=1.5, ge=0)
 
 
 class StitchPreflightStep(PipelineStep[StitchPreflightConfig]):
@@ -556,6 +601,7 @@ class StitchPreflightStep(PipelineStep[StitchPreflightConfig]):
                     Path(detections) if detections else None,
                     Path(polygon) if polygon else None,
                     Path(motion) if motion else None,
+                    self.config.alignment_floor_px,
                 )
             except _NoEvidence as error:
                 report = {"status": "abstained", "reason": str(error)}
