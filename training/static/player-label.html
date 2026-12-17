@@ -25,6 +25,8 @@
   #now .hit:hover { border-color:var(--color-success); }
   #now .hit.picked { border-color:var(--color-warning); background:rgba(255,200,0,.15); }
   .side img { width:440px; }
+  img.motion { width:640px; }
+  .side img.motion { width:560px; }
   .bar { display:flex; flex-wrap:wrap; gap:8px; padding:10px 0; }
   button { background:var(--color-bg-hover); color:var(--color-text-primary); border:1px solid var(--color-border); border-radius:8px; padding:9px 14px; font-size:14px; cursor:pointer; }
   button.on { background:var(--color-warning); color:var(--color-bg-primary); font-weight:700; }
@@ -108,16 +110,24 @@ function show() {
   const body = document.getElementById("body");
   const answer = labels[item.id];
   if (item.kind === "pair") {
-    body.innerHTML = `<div class="cap">Close-ups: A's last moments, then B's first moments (${item.gap_s} s apart)</div>
-      <img src="${img(item.images[0])}">
-      <div class="cap">Where each is on the field</div>
+    const motion = item.motion
+      ? `<div class="cap">Moving: A (cyan) until it ends, then B (magenta) — plays on a loop</div>
+      <img class="motion" src="${img(item.motion)}">`
+      : `<div class="cap">Where each is on the field</div>
       <img src="${img(item.images[1])}">`;
+    body.innerHTML = `${motion}
+      <div class="cap">Close-ups: A's last moments, then B's first moments (${item.gap_s} s apart)</div>
+      <img src="${img(item.images[0])}">`;
   } else {
+    const side = item.motion
+      ? `<div class="cap">Moving: about a second either side, ball ringed in yellow</div>
+          <img class="motion" src="${img(item.motion)}">`
+      : `<div class="cap">${item.step_s} s before</div><img src="${img(item.images[0])}">
+          <div class="cap">${item.step_s} s after</div><img src="${img(item.images[2])}">`;
     body.innerHTML = `<div class="row">
         <div><div class="cap">Middle frame, ${item.seconds} s — click a player or press their number</div>
           <div id="now"><img src="${img(item.images[1])}" id="nowImg"></div></div>
-        <div class="side"><div class="cap">${item.step_s} s before</div><img src="${img(item.images[0])}">
-          <div class="cap">${item.step_s} s after</div><img src="${img(item.images[2])}"></div>
+        <div class="side">${side}</div>
       </div>`;
     const pic = document.getElementById("nowImg");
     pic.onload = () => placeHits(item, pic);
