@@ -801,7 +801,11 @@ _MAX_COUNTED_GAP = 1.0
 
 
 def runs_on_gpu(session: object) -> bool:
-    """True when ``session``'s first provider is a GPU provider."""
+    """True when ``session``'s first provider is a GPU provider, or a session
+    from another runtime says it runs on a graphics chip (``on_gpu``)."""
+    on_gpu = getattr(session, "on_gpu", None)
+    if on_gpu is not None:
+        return bool(on_gpu)
     get_providers = getattr(session, "get_providers", None)
     providers = list(get_providers()) if get_providers is not None else []
     return bool(providers) and providers[0] in GPU_PROVIDERS

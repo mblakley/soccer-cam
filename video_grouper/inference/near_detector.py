@@ -207,6 +207,12 @@ class NearBallDetector:
             )
         self.input_name = inputs[0].name
         self.output_name = outputs[0].name
+        if hasattr(session, "parity_decoder"):
+            # A runtime that checks its results compares decoded candidates.
+            canvas = self.canvas
+            session.parity_decoder = lambda out: [
+                (x, y, s, 0.0) for x, y, s in collect(out[0][0], canvas)
+            ]
 
     def detect(self, frame: np.ndarray) -> list[list[float]]:
         image = band_canvas(frame, self.canvas)

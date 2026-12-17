@@ -6,6 +6,45 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-17 (c): OpenVINO as an optional add-on for ball models on Intel graphics
+
+On an i7-1270P with Iris Xe, OpenVINO runs the box-query ball model at fp16 in
+147 ms per tile against DirectML's 231, and its candidates pass the detector
+tolerance fixed on 2026-12-16 (EXP-DEV-12). At fp32 it is no faster than
+DirectML, so the add-on only pays at fp16. The person model at fp16 moves boxes
+near its 0.30 threshold beyond that tolerance, so it stays on the default runtime.
+
+- **Never in the installer.** On the first service start after an install or
+  upgrade, a background thread looks for an Intel graphics adapter (DXGI). If
+  there is one and no NVIDIA card is used first, it downloads the official
+  `openvino` 2026.5.1 wheel from PyPI (pinned URL and SHA-256), unpacks only
+  what runs ONNX models on the graphics chip (no NPU, framework front ends,
+  tools or telemetry) to `ProgramData\SoccerCam\runtimes\openvino-2026.5.1`,
+  writable by administrators only, with a hash for every file.
+- **Qualified before use, per driver.** A child process loads OpenVINO and
+  times it against the default runtime; the result is stored per OpenVINO
+  version, adapter and driver version. A failure is retried at the next service
+  start; "not faster" (less than 1.15×) is not.
+- **Checked during every game.** Ball models open on OpenVINO behind a session
+  that checks the first call and every 500th against the default runtime with
+  the pinned tolerance (`openvino_runtime.outputs_agree`). A failed check, an
+  error or a model that will not load switches that session to the default
+  runtime for the rest of the game and repeats the call there. The qualification
+  images are synthetic (the repository holds no game frames), so these checks
+  are where parity on real frames is proven.
+- **Never during a game.** Download, qualification and switching wait while
+  any recording is in the pipeline (`model_runtime.game_in_progress`); a game
+  that starts mid-download or mid-test stops it. A model is opened once per
+  game, so a game uses one runtime unless a check fails.
+- **Recorded.** The detection report's `runtime` names OpenVINO, its version
+  and device, or the default runtime and the fallback reason.
+- `[APP] openvino_addon = false` turns it off. Pipeline steps never name a
+  runtime; OpenVINO is one more `ModelRuntime`, registered ahead of ONNX Runtime.
+
+Batching 4 tiles per call would reach 99 ms per tile on OpenVINO, but the
+shipped model fixes batch 1 inside its graph, so that needs a re-exported model
+release and is a separate decision.
+
 ## 2026-12-17 (b): Bundle the DirectML build of ONNX Runtime; choose the build at startup
 
 The Windows install shipped only `onnxruntime-gpu`, whose CUDA provider needs an

@@ -152,6 +152,15 @@ class PipelineRunner:
     async def run(
         self, input_path: str, output_path: str, ctx: StepContext
     ) -> PipelineResult:
+        # While a game runs, no model runtime is installed, tested or switched.
+        from video_grouper.inference.model_runtime import game_in_progress
+
+        with game_in_progress():
+            return await self._run(input_path, output_path, ctx)
+
+    async def _run(
+        self, input_path: str, output_path: str, ctx: StepContext
+    ) -> PipelineResult:
         self._group_dir = str(ctx.group_dir)
         manifest = PipelineManifest.load_or_init(ctx.group_dir, input_path, output_path)
         # Rebuild the working artifact map from the immutable source; skipped

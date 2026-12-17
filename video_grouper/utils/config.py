@@ -355,6 +355,9 @@ class AppConfig(BaseModel):
     # update_api_url overrides the GitHub Releases endpoint for E2E testing;
     # the SOCCER_CAM_UPDATE_API_URL env var wins over both.
     auto_update: bool = True
+    # On a computer with Intel graphics, download and test OpenVINO in the
+    # background and use it for detection when it is faster (Windows only).
+    openvino_addon: bool = True
     update_api_url: str | None = None
 
 

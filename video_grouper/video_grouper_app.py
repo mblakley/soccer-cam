@@ -96,6 +96,10 @@ class SoccerCamApp:
         from video_grouper.inference.runtime_select import select_onnx_runtime
 
         select_onnx_runtime()
+        # On Intel graphics, prepare the optional OpenVINO runtime in the background.
+        from video_grouper.inference.openvino_runtime import start as start_openvino
+
+        start_openvino(config.app.openvino_addon)
 
         disable_ort_telemetry()
         self.config = config

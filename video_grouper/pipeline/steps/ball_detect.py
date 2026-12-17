@@ -298,7 +298,7 @@ class _SampledEvidence:
         self.legacy_reference = legacy_reference
         self.person_tiles = person_tiles
         self.sessions = {
-            role: open_model(path, use_gpu) for role, path in models.items()
+            role: open_model(path, use_gpu, role=role) for role, path in models.items()
         }
         self.person: TiledPersonDetector | None = None
         self.near: NearBallDetector | None = None

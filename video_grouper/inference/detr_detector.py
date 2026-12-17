@@ -20,10 +20,10 @@ import numpy as np
 import onnxruntime as ort
 
 from video_grouper.inference.ball_detector import (
-    GPU_PROVIDERS,
     CandidateRow,
     DetectorConfig,
     DetectorFrame,
+    runs_on_gpu,
 )
 from video_grouper.inference.ort_cuda import create_ort_session
 
@@ -217,6 +217,11 @@ class DetrBoxDetector:
         out = [o.name for o in outs]
         self.box_out, self.logit_out = out if _box_output_first(outs) else out[::-1]
         self.mean, self.std = _normalisation(session)
+        if hasattr(session, "parity_decoder"):
+            # A runtime that checks its results compares decoded candidates.
+            session.parity_decoder = lambda out: decode(
+                out[0], out[1], TILE, SCORE_FLOOR
+            )
         self.origins = tile_origins(
             field_band_rect(config.polygon, config.src_w, config.src_h)
         )
@@ -267,9 +272,7 @@ class DetrBoxDetector:
         return self._blob(tile), th, tw
 
     def _tiles(self, rgb: np.ndarray) -> Generator[tuple[np.ndarray, int, int]]:
-        get_providers = getattr(self.session, "get_providers", None)
-        providers = get_providers() if get_providers is not None else ()
-        if not providers or providers[0] not in GPU_PROVIDERS:
+        if not runs_on_gpu(self.session):
             # ORT can fall back to CPU after the session was created.
             self.close()
             for origin in self.origins:

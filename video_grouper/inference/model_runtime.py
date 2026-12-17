@@ -12,7 +12,9 @@ and :func:`device_identity` and never name a runtime, so another platform can
 register its own runtime without changing them.
 """
 
-from collections.abc import Sequence
+import contextlib
+import threading
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
@@ -145,23 +147,59 @@ def open_model(
     return runtime().open(model, use_gpu=use_gpu, options=options, **hints)
 
 
+# Placement and device identity are ONNX Runtime features; sessions from other
+# runtimes report none.
 def placement_options() -> Any:
-    return runtime().placement_options()
+    return OnnxRuntime().placement_options()
 
 
 def discard_placement(options: Any) -> None:
-    runtime().discard_placement(options)
+    OnnxRuntime().discard_placement(options)
+
+
+def _own_report(session: ModelSession) -> bool:
+    """Sessions from other runtimes carry their own ``execution`` report."""
+    return callable(getattr(session, "execution", None))
 
 
 def measure_placement(session: ModelSession) -> dict | None:
-    return runtime().measure_placement(session)
+    if _own_report(session):
+        return None
+    return OnnxRuntime().measure_placement(session)
 
 
 def execution(
     session: ModelSession, use_gpu: bool, placement: dict | None = None
 ) -> dict:
-    return runtime().execution(session, use_gpu, placement)
+    """The report for the runtime that actually opened ``session``."""
+    if _own_report(session):
+        return session.execution(use_gpu)  # type: ignore[attr-defined]
+    return OnnxRuntime().execution(session, use_gpu, placement)
 
 
 def device_identity(session: ModelSession, placement: dict | None) -> dict | None:
-    return runtime().device_identity(session, placement)
+    if _own_report(session):
+        return None
+    return OnnxRuntime().device_identity(session, placement)
+
+
+_games = 0
+_games_lock = threading.Lock()
+
+
+@contextlib.contextmanager
+def game_in_progress() -> Iterator[None]:
+    """Marks a game being processed: runtimes are not installed, tested or
+    switched while any game is."""
+    global _games
+    with _games_lock:
+        _games += 1
+    try:
+        yield
+    finally:
+        with _games_lock:
+            _games -= 1
+
+
+def busy() -> bool:
+    return _games > 0

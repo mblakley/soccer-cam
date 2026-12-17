@@ -112,7 +112,7 @@ def test_reference_collector_applies_top_limit_before_native_bounds():
 
 def test_sampled_evidence_preserves_provenance_and_exact_pts(monkeypatch):
     model_files = {"person": Path("person.onnx"), "near": Path("near.onnx")}
-    monkeypatch.setattr(ball_detect, "open_model", lambda path, use_gpu: path)
+    monkeypatch.setattr(ball_detect, "open_model", lambda path, use_gpu, **_: path)
     monkeypatch.setattr(
         ball_detect,
         "TiledPersonDetector",
@@ -192,7 +192,7 @@ def test_default_candidate_cache_binding_survives_optional_evidence():
 def test_reference_can_use_only_the_whole_frame_person_pass(monkeypatch):
     model = Path("person.onnx")
     image = np.zeros((96, 160, 3), dtype=np.uint8)
-    monkeypatch.setattr(ball_detect, "open_model", lambda path, _: path)
+    monkeypatch.setattr(ball_detect, "open_model", lambda path, _, **__: path)
 
     def persons(frame, session):
         assert frame is image
@@ -252,7 +252,7 @@ def test_reference_acquisition_attests_original_field_profile_and_candidate_rows
         )
 
     monkeypatch.setattr(ball_detect, "is_box_query_model", lambda _: True)
-    monkeypatch.setattr(ball_detect, "open_model", lambda path, gpu: path)
+    monkeypatch.setattr(ball_detect, "open_model", lambda path, gpu, **_: path)
     monkeypatch.setattr(ball_detect, "detect_video_candidates", detect_video)
     monkeypatch.setattr(ball_detect, "NearBallDetector", near_detector)
     config = ball_detect.BallDetectStepConfig(

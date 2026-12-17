@@ -48,6 +48,10 @@ check_interval_seconds = 60
 # IANA zone of the camera clock. For TTT recording reports, a blank or
 # unavailable zone uses the PC local zone on the recording date.
 timezone = America/New_York
+# On Windows with Intel graphics, download OpenVINO (about 90 MB, from PyPI) in
+# the background, test it, and use it for detection when it is faster. Never
+# while a game is processing. false turns it off.
+# openvino_addon = true
 
 [ARCHIVE]
 # What happens to a game's local files once it is safely on YouTube.

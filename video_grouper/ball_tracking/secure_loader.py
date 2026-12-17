@@ -412,12 +412,19 @@ class SecureLoader:
         if not from_cache:
             self._cache_artifact(manifest, artifact_bytes)
 
-        providers = _select_providers()
         try:
-            extra = {"sess_options": session_options} if session_options else {}
-            session = create_ort_session(
-                _onnxruntime(), plaintext, providers=providers, **extra
-            )
+            from video_grouper.inference import model_runtime
+
+            first = model_runtime.runtime()
+            if first.name != "onnxruntime":
+                # An add-on runtime (OpenVINO) that qualified on this computer.
+                session = first.open(plaintext, use_gpu=True, options=session_options)
+            else:
+                providers = _select_providers()
+                extra = {"sess_options": session_options} if session_options else {}
+                session = create_ort_session(
+                    _onnxruntime(), plaintext, providers=providers, **extra
+                )
         except Exception as exc:
             raise SecureLoaderError(f"ONNX Runtime rejected the model: {exc}") from exc
 
