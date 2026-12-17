@@ -1,0 +1,271 @@
+"""Near/mid dataset builder: held-out guard, canvas from geometry, origin jitter, label rules."""
+
+import cv2
+import numpy as np
+import pytest
+
+from training.data_prep import near_mid_dataset as nm
+
+# Fairport 05.30's field polygon (display orientation, 7680 x 2160).
+POLYGON = [
+    [184.6, 1198.8],
+    [2534.0, 1378.3],
+    [3726.2, 1360.4],
+    [5361.6, 1318.7],
+    [7452.4, 1235.1],
+    [5804.9, 453.5],
+    [4427.1, 244.6],
+    [3714.2, 202.9],
+    [3252.9, 226.7],
+    [2318.4, 322.2],
+]
+SIZE = (7680, 2160)
+
+HELD_OUT_IDS = [
+    "heat__2026.06.08_vs_Hilton_Heat_Flaitz_away",
+    "heat__2026.05.31_vs_Spencerport_gold_2_away",
+    "heat__2026.07.12_vs_Niagara_Falls_Soccer_Club_away",
+    "heat__2026.07.06_vs_Chili_Vortex_away",
+    "heat__2026.06.10_vs_Lakefront_SC_away",
+    "heat__2026.05.31_vs_West_Seneca_Sc_away",
+    "heat__2026.05.31_vs_West_Seneca_Sc_away_14.40",
+    "flash__2026.03.21_vs_Cuyahoga_Valley_SA_home",
+    "heat__2026.06.06_vs_Fairport_away",
+    "heat__2026.06.06_vs_Lakefront_SC_Sullivan_away",
+    "flash__2026.05.09_vs_Cleveland_Force_SC_White_home",
+    "heat__2026.06.01_vs_Pittsford_Mustangs_away",
+    "heat__2026.05.07_vs_Pittsford_Mustangs_away",
+    "heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28",
+    "heat__2026.06.07_vs_BU15_-_Flaitz_away",
+    "heat__2026.06.15_vs_Irondequoit_away",
+    "heat__2026.06.07_vs_Lakefront_SC_home",
+    "heat__2026.05.27_vs_Chili_Vortex_away",
+]
+ADMITTED_IDS = [
+    "heat__2026.05.30_vs_Fairport_away",
+    "heat__2026.05.28_vs_Fairport_away",
+    "heat__2026.05.30_vs_Western_NY_Flash_away",
+    "flash__2026.05.10_vs_Upper_90_FC_home",
+    "heat__2026.06.04_vs_Irondequoit_away",
+    "heat__2025.05.13_vs_GUFC_home",
+    "heat__2024.06.20_vs_Chili_away",
+]
+
+
+@pytest.mark.parametrize("game", HELD_OUT_IDS)
+def test_every_held_out_game_is_caught(game):
+    assert nm.held_out_reason(game)
+    with pytest.raises(nm.HeldOutGameError):
+        nm.assert_no_held_out(["heat__2026.05.30_vs_Fairport_away", game])
+
+
+@pytest.mark.parametrize("game", ADMITTED_IDS)
+def test_admitted_games_pass(game):
+    assert nm.held_out_reason(game) is None
+    nm.assert_no_held_out([game])
+
+
+def test_band_top_is_where_the_router_reaches_the_threshold():
+    geometry = nm.game_geometry(POLYGON, SIZE)
+    assert geometry.valid
+    tops = {t: nm.band_top(geometry, POLYGON, SIZE, t) for t in (10.0, 12.0, 14.0)}
+    assert all(v is not None for v in tops.values())
+    assert tops[10.0][0] <= tops[12.0][0] <= tops[14.0][0]
+    top, smallest = tops[12.0]
+    assert 12.0 <= smallest < 13.0
+    pts = nm.field_grid(POLYGON, SIZE)
+    d = geometry.expected_ball_diameter_px(pts)
+    above = pts[:, 1] < top
+    assert not np.any(d[above] >= 12.0)
+    assert np.any(d[(pts[:, 1] >= top) & (pts[:, 1] < top + 2 * nm.GRID_PX)] >= 12.0)
+
+
+def test_band_top_refuses_neutral_geometry():
+    geometry = nm.game_geometry(None, SIZE)
+    assert nm.band_top(geometry, POLYGON, SIZE, 12.0) is None
+
+
+@pytest.mark.parametrize(
+    ("smallest", "scale"), [(12.0, 0.5), (6.0, 1.0), (4.0, 1.0), (9.5, 41 / 64)]
+)
+def test_camera_scale(smallest, scale):
+    assert nm.camera_scale(smallest) == scale
+    assert nm.camera_scale(smallest) * smallest >= min(nm.TARGET_PX, smallest) - 1e-9
+
+
+def test_canvas_is_padded_to_the_stride():
+    canvas = nm.BandCanvas.fitted(SIZE, 701, 0.5)
+    assert canvas.content_size == (3840, 730)
+    assert canvas.size == (3840, 736)
+    np.testing.assert_allclose(canvas.to_canvas([[100.0, 701.0]]), [[50.0, 0.0]])
+    with pytest.raises(ValueError):
+        nm.BandCanvas(SIZE, 701, 0.5, (3840, 700))
+
+
+def _frame(seed=0):
+    rng = np.random.default_rng(seed)
+    small = rng.integers(0, 256, (54, 192, 3), dtype=np.uint8)
+    return cv2.resize(small, SIZE, interpolation=cv2.INTER_CUBIC)
+
+
+def test_zero_offset_reproduces_the_inference_canvas():
+    frame = _frame()
+    canvas = nm.BandCanvas.fitted(SIZE, 701, 0.5)
+    crop_top = canvas.top - nm.MARGIN_PX
+    got = nm.jittered_canvas(frame[crop_top:], crop_top, canvas)
+    want = cv2.resize(frame[701:], canvas.content_size, interpolation=cv2.INTER_AREA)
+    assert got.shape == (canvas.size[1], canvas.size[0], 3)
+    np.testing.assert_array_equal(got[: want.shape[0], : want.shape[1]], want)
+    assert np.all(got[want.shape[0] :] == 114)
+
+
+def test_whole_pixel_offset_is_a_shifted_crop():
+    frame = _frame(1)
+    canvas = nm.BandCanvas.fitted(SIZE, 701, 0.5)
+    crop_top = canvas.top - nm.MARGIN_PX
+    got = nm.jittered_canvas(frame[crop_top:], crop_top, canvas, dx=0.0, dy=-16.0)
+    want = cv2.resize(
+        frame[701 - 32 : 701 - 32 + 1459], (3840, 730), interpolation=cv2.INTER_AREA
+    )
+    np.testing.assert_array_equal(got[:730], want)
+
+
+def test_sub_pixel_offset_moves_content_by_that_amount():
+    frame = np.full((SIZE[1], SIZE[0], 3), 40, np.uint8)
+    frame[1400:1440, 4000:4040] = 220
+    canvas = nm.BandCanvas.fitted(SIZE, 701, 0.5)
+    crop_top = canvas.top - nm.MARGIN_PX
+    base = nm.jittered_canvas(frame[crop_top:], crop_top, canvas)
+    moved = nm.jittered_canvas(frame[crop_top:], crop_top, canvas, dx=0.5, dy=0.5)
+
+    def centroid(img):
+        g = (
+            img[330:390, 1980:2040, 0].astype(float) - 40
+        )  # the blob, away from the padding
+        g[g < 0] = 0
+        ys, xs = np.indices(g.shape)
+        return np.array([(g * xs).sum(), (g * ys).sum()]) / g.sum()
+
+    np.testing.assert_allclose(centroid(base) - centroid(moved), [0.5, 0.5], atol=0.05)
+
+
+def test_jitter_refuses_an_origin_above_the_stored_crop():
+    frame = _frame()
+    canvas = nm.BandCanvas.fitted(SIZE, 701, 0.5)
+    crop_top = canvas.top - nm.MARGIN_PX
+    with pytest.raises(ValueError):
+        nm.jittered_canvas(frame[crop_top:], crop_top, canvas, dy=-40.0)
+
+
+def test_shift_stability_counts_survivors_and_spread():
+    frames = [
+        {"key": 1, "balls": [(100.0, 100.0)]},
+        {"key": 2, "balls": [(500.0, 500.0)]},
+    ]
+
+    def detect(frame, dx, dy):
+        if frame["key"] == 1:
+            return [[101.0, 100.0, 0.9 - 0.1 * (dx > 10)]]
+        return [[500.0, 500.0, 0.5 if dx == 0 else 0.2]]
+
+    report = nm.shift_stability(
+        detect, frames, [(0, 0), (0.5, 0.5), (16, 16)], match_px=6.0
+    )
+    assert report["counted"] == 2 and report["survived"] == 1
+    assert report["survive_share"] == 0.5
+
+
+def test_trusted_label_rows():
+    fixed = {"a": "ball", "p": [1, 2], "src": "human", "frame_fix": {"offset": -1}}
+    new = {"a": "ball", "p": [1, 2], "src": "human", "ts": "2026-12-09T16:27:22+00:00"}
+    old = {"a": "ball", "p": [1, 2], "src": "human", "ts": "2026-07-02T15:21:32+00:00"}
+    machine = {"a": "ball", "p": [1, 2], "src": "autocam", "ts": "2026-12-10T00:00:00"}
+    assert nm.trusted_label_row(fixed)
+    assert nm.trusted_label_row(new)
+    assert nm.trusted_label_row(old) is None
+    assert nm.trusted_label_row(machine) is None
+
+
+def test_tile_labels_follow_the_frame_fix_and_skip_unverified_rows():
+    measure = {
+        "records": [
+            {
+                "split": "train",
+                "file": "g_100_1000_500.jpg",
+                "game": "g",
+                "frame": 100,
+                "cx": 10.0,
+                "cy": 20.0,
+                "d": 15.0,
+            },
+            {
+                "split": "train",
+                "file": "g_200_1000_500.jpg",
+                "game": "g",
+                "frame": 200,
+                "cx": 10.0,
+                "cy": 20.0,
+                "d": None,
+                "reason": "touches_window",
+            },
+            {
+                "split": "train",
+                "file": "g_300_1000_500.jpg",
+                "game": "g",
+                "frame": 300,
+                "cx": 10.0,
+                "cy": 20.0,
+                "d": 12.0,
+            },
+            {
+                "split": "valid",
+                "file": "g_400_1000_500.jpg",
+                "game": "g",
+                "frame": 400,
+                "cx": 10.0,
+                "cy": 20.0,
+                "d": 12.0,
+            },
+        ]
+    }
+    moved = {"g": {100: (99, (1010.0, 520.0))}}
+    unverified = {"g": {200: [(1011.0, 521.0)]}}
+    balls, counts = nm.tile_balls(measure, moved, unverified)
+    assert [(b.frame, b.register["frame"]) for b in balls] == [(99, 100), (300, 300)]
+    assert counts["left out: human row frame not verified"] == 1
+    assert balls[0].measured_d == 15.0
+
+
+def test_box_size_and_weight():
+    assert nm.box_size(None, None, 14.0) == (pytest.approx(16.8), "expected")
+    assert nm.box_size(None, 20.0, 14.0) == (pytest.approx(24.0), "measured")
+    assert nm.box_size(18.0, 20.0, 14.0) == (pytest.approx(21.6), "human")
+    ambiguous = nm.Ball("g", 1, 0.0, 0.0, "b_tile", "", measure_reason="touches_window")
+    clear = nm.Ball("g", 1, 0.0, 0.0, "b_tile", "", measured_d=14.0)
+    assert nm.box_weight(ambiguous) == nm.AMBIGUOUS_WEIGHT
+    assert nm.box_weight(clear) == 1.0
+
+
+def test_machine_runs_need_three_consecutive_samples():
+    good = np.array([1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1], dtype=bool)
+    np.testing.assert_array_equal(
+        nm.machine_runs(good), [0, 0, 0, 1, 1, 1, 0, 1, 1, 1, 1]
+    )
+
+
+def test_spaced_caps_and_spaces_frames():
+    picked = nm.spaced(list(range(0, 1000, 4)), spacing=25, cap=10)
+    assert len(picked) == 10
+    assert all(b - a >= 25 for a, b in zip(picked, picked[1:], strict=False))
+
+
+def test_dedupe_merges_sources_at_one_position():
+    a = nm.Ball("g", 5, 100.0, 100.0, "human_label", "h", human_d=14.0)
+    b = nm.Ball(
+        "g", 5, 102.0, 101.0, "b_tile", "t", measured_d=13.0, register={"frame": 5}
+    )
+    c = nm.Ball("g", 5, 300.0, 100.0, "b_tile", "t")
+    out = nm.dedupe([a, b, c])
+    assert len(out) == 2
+    assert out[0].source == "human_label+b_tile"
+    assert out[0].human_d == 14.0 and out[0].measured_d == 13.0 and out[0].register

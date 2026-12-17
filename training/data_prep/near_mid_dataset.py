@@ -1,0 +1,1450 @@
+"""Dataset for a near/mid ball detector: big, clear balls where the router expects 12 px or more.
+
+The round-5 near detector (EXPERIMENTS EXP-HYB-01) trains on native rows 832-2048 at half scale and
+is routed only where ``world_geometry`` expects a ball of 14 px or more. The near/mid model is a
+cheap pass for close, big, clear balls; small and far balls stay with B. This builder keeps round
+5's rows and adds the frames it lacked, on a canvas cut from geometry instead of fixed rows:
+
+- **Canvas.** Per game, rows ``[band top, frame bottom]`` at full width, where the band top is the
+  highest field row at which ``build_field_geometry(polygon, image_size=...)`` (the path the router
+  uses) expects a ball of ``THRESHOLD_PX`` or more. The scale is per camera (source frame size, no
+  camera brand): ``TARGET_PX`` over the smallest expected diameter inside that camera's bands, so the
+  smallest in-band ball is at least ``TARGET_PX`` at the model input. Padded to a multiple of 32.
+- **Positives.** Every known ball position on a frame whose position the builder can trust:
+  human-set label rows moved to their judged frame (``frame_fix``) or written under the on-frame rule
+  (DECISIONS 2026-12-09 (e), from that date on); round 5's training rows (each matched to its
+  reference image on decoded frames); and detector B's tile labels, each registered against its tile
+  on the decoded frame. A frame is a positive when one of its balls lies inside the canvas with an
+  expected diameter of at least ``MIN_DIAMETER_PX``. Every other known ball inside the canvas is
+  boxed too, so no ball is ever taught as background. A box whose ball EXP-HYB-07 could not measure
+  because it merged with something or its estimates spread (occluded or ambiguous) gets weight
+  ``AMBIGUOUS_WEIGHT``; every other box weight 1.
+- **Box size.** Side ``1.2 x d``: d is a size a person drew, else EXP-HYB-07's measured diameter,
+  else the router's expected diameter.
+- **Negatives.** Round 4's background canvases, round 5's far scenes and trusted label rows whose
+  ball lies above the canvas: frames whose canvas holds no known ball.
+- **Held out.** ``HELD_OUT`` games are dropped before any of their label files is opened, and every
+  written row is checked again; any held-out frame in the output stops the build.
+
+Crops are stored at native resolution from ``MARGIN_PX`` above the band top, so training can move the
+crop origin by a fraction of a pixel before resizing (``jittered_canvas``).
+"""
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from video_grouper.inference.world_geometry import build_field_geometry, polygon_sha256
+
+SCHEMA = "near_mid_dataset/1"
+THRESHOLD_PX = 12.0
+ALTERNATE_THRESHOLDS_PX = (10.0, 14.0)
+TARGET_PX = 6.0
+MIN_DIAMETER_PX = 10.0
+AMBIGUOUS_WEIGHT = 0.5
+AMBIGUOUS_MEASURE = ("touches_window", "spread")
+JITTER_CANVAS_PX = 32
+BOX_FACTOR = 1.2
+MARGIN_PX = 72  # native rows kept above the band top for origin jitter: JITTER_CANVAS_PX / scale (checked)
+STRIDE = 32
+GRID_PX = 8
+SAME_BALL_PX = 6.0
+NEGATIVE_GAP_FRAMES = 10
+NEGATIVES_PER_GAME = 30
+ON_FRAME_RULE_DATE = "2026-12-09"  # DECISIONS 2026-12-09 (e): rows written from then on sit on the judged frame
+REGISTRATION_NCC = 0.70
+REGISTRATION_SHIFT_PX = 2
+MIN_FREE_RAM_BYTES = 4 * 1024**3
+JPEG_QUALITY = 95
+ROUND5_BAND_TOP = 832
+ROUND5_BAND_SCALE = 0.5
+
+# Games never read for training. Each entry is (date, opponent words): a game id matches when it has
+# that date and those words, so variants of one recording (a ``_14.40`` suffix) are caught too.
+HELD_OUT = {
+    ("2026.06.08", "Hilton"): "frozen",
+    ("2026.05.31", "Spencerport"): "gate game",
+    ("2026.07.12", "Niagara"): "gate game",
+    ("2026.07.06", "Chili"): "gate game; tuning",
+    ("2026.06.10", "Lakefront"): "development window",
+    ("2026.05.31", "West_Seneca"): "development window",
+    (
+        "2026.03.21",
+        "Cuyahoga",
+    ): "development window; in the round-5 checkpoint's training rows",
+    ("2026.06.06", "Fairport"): "round-5 transfer game",
+    ("2026.06.06", "Lakefront_SC_Sullivan"): "frozen",
+    ("2026.05.09", "Cleveland"): "near-detector validation; tuning",
+    ("2026.06.01", "Pittsford"): "near-detector validation",
+    ("2026.05.07", "Pittsford"): "held out by the coordinator",
+    ("2026.06.07", "BU15"): "round-5 never-train list",
+    ("2026.06.15", "Irondequoit"): "tuning",
+    ("2026.06.07", "Lakefront"): "tuning",
+    ("2026.05.27", "Chili"): "tuning; spent transfer game",
+}
+
+
+class HeldOutGameError(ValueError):
+    """A held-out game reached the training set."""
+
+
+def held_out_reason(game_id: str) -> str | None:
+    """Why ``game_id`` is held out, or ``None``."""
+    for (date, words), reason in HELD_OUT.items():
+        if f"__{date}" in game_id and f"_vs_{words}" in game_id:
+            return reason
+    return None
+
+
+def assert_no_held_out(game_ids) -> None:
+    """Stop the build if any id is a held-out game."""
+    bad = sorted({g for g in game_ids if held_out_reason(g)})
+    if bad:
+        raise HeldOutGameError(f"held-out games in the training set: {bad}")
+
+
+# ---- canvas ---------------------------------------------------------------------------------
+
+
+def field_grid(polygon, source_size, step: int = GRID_PX) -> np.ndarray:
+    """Pixel centres on a ``step`` grid inside the field polygon."""
+    w, h = source_size
+    poly = np.asarray(polygon, dtype=np.float32).reshape(-1, 1, 2)
+    xs, ys = np.meshgrid(np.arange(step / 2, w, step), np.arange(step / 2, h, step))
+    pts = np.c_[xs.ravel(), ys.ravel()]
+    mask = np.zeros((h, w), np.uint8)
+    cv2.fillPoly(mask, [np.rint(poly).astype(np.int32)], 1)
+    inside = mask[pts[:, 1].astype(int), pts[:, 0].astype(int)] > 0
+    return pts[inside]
+
+
+def game_geometry(polygon, source_size):
+    """The router's geometry for one game (``ball_detect`` builds it the same way)."""
+    return build_field_geometry(
+        np.asarray(polygon, dtype=np.float64), image_size=tuple(source_size)
+    )
+
+
+def band_top(
+    geometry, polygon, source_size, threshold: float
+) -> tuple[int, float] | None:
+    """``(top row, smallest expected diameter in the band)`` for one game, or ``None`` when the
+    geometry is neutral or no field pixel reaches ``threshold``. The band is every field pixel the
+    router would accept (expected diameter >= ``threshold``); its top is the highest such row."""
+    if not geometry.valid:
+        return None
+    pts = field_grid(polygon, source_size)
+    if not len(pts):
+        return None
+    d = geometry.expected_ball_diameter_px(pts)
+    ok = np.isfinite(d) & (d >= threshold)
+    if not ok.any():
+        return None
+    top = int(math.floor(pts[ok, 1].min() - GRID_PX / 2))
+    return max(0, top), float(d[ok].min())
+
+
+def camera_scale(smallest_in_band: float, target: float = TARGET_PX) -> float:
+    """Model-input scale for one camera: the smallest in-band ball reaches ``target`` px, never
+    upsampled. Rounded up to 1/64 so the canvas is reproducible."""
+    if not smallest_in_band > 0:
+        raise ValueError("smallest in-band diameter must be positive")
+    return min(1.0, math.ceil(target / smallest_in_band * 64) / 64)
+
+
+def padded(n: float) -> int:
+    return int(math.ceil(n / STRIDE) * STRIDE)
+
+
+@dataclass(frozen=True)
+class BandCanvas:
+    """Rows ``[top, height)`` of a ``source_size`` frame, full width, at ``scale``; padded to
+    ``size`` (right and bottom) for the model."""
+
+    source_size: tuple[int, int]
+    top: int
+    scale: float
+    size: tuple[int, int]
+
+    def __post_init__(self) -> None:
+        w, h = self.source_size
+        cw, ch = self.content_size
+        if not (0 <= self.top < h and 0 < self.scale <= 1):
+            raise ValueError("invalid band canvas")
+        if cw > self.size[0] or ch > self.size[1] or any(s % STRIDE for s in self.size):
+            raise ValueError(
+                "canvas size must hold the content and be a multiple of 32"
+            )
+
+    @property
+    def content_size(self) -> tuple[int, int]:
+        w, h = self.source_size
+        return round(w * self.scale), round((h - self.top) * self.scale)
+
+    @classmethod
+    def fitted(cls, source_size, top: int, scale: float) -> "BandCanvas":
+        w, h = source_size
+        return cls(
+            tuple(source_size),
+            top,
+            scale,
+            (padded(round(w * scale)), padded(round((h - top) * scale))),
+        )
+
+    def to_canvas(self, xy, dx: float = 0.0, dy: float = 0.0) -> np.ndarray:
+        """Native points to canvas points, for a crop origin moved by ``(dx, dy)`` canvas px."""
+        p = np.asarray(xy, dtype=np.float64).reshape(-1, 2)
+        return (p - [0.0, self.top]) * self.scale - [dx, dy]
+
+
+def jittered_canvas(
+    crop: np.ndarray,
+    crop_top: int,
+    canvas: BandCanvas,
+    dx: float = 0.0,
+    dy: float = 0.0,
+) -> np.ndarray:
+    """The model input with its origin moved by ``(dx, dy)`` canvas px (any real values).
+
+    The whole-source-pixel part of the move shifts the native crop; the crop is then resized with
+    ``INTER_AREA`` exactly as at inference; the remaining sub-pixel part is a linear resample on the
+    canvas. ``dx = dy = 0`` gives the inference canvas bit for bit. Uncovered area is grey (114)."""
+    w, h = canvas.source_size
+    if crop.shape[1] != w or crop_top + crop.shape[0] != h or crop_top > canvas.top:
+        raise ValueError("crop does not hold the canvas rows")
+    ox, oy = dx / canvas.scale, canvas.top + dy / canvas.scale
+    ix, iy = math.floor(ox), math.floor(oy)
+    if iy - crop_top < 0:
+        raise ValueError("origin moved above the stored crop")
+    # A native window of exactly the inference size (full width, rows top..bottom), moved by the
+    # whole-pixel part of the offset and padded grey where it leaves the frame, so every offset is
+    # resized by the same factor.
+    win_w, win_h = w, h - canvas.top
+    window = np.full((win_h, win_w, 3), 114, np.uint8)
+    x0, x1 = max(ix, 0), min(ix + win_w, w)
+    y0, y1 = iy, min(iy + win_h, h)
+    if x1 > x0 and y1 > y0:
+        window[y0 - iy : y1 - iy, x0 - ix : x1 - ix] = crop[
+            y0 - crop_top : y1 - crop_top, x0:x1
+        ]
+    content = cv2.resize(window, canvas.content_size, interpolation=cv2.INTER_AREA)
+    image = np.full((canvas.size[1], canvas.size[0], 3), 114, np.uint8)
+    image[: content.shape[0], : content.shape[1]] = content
+    fx, fy = (ox - ix) * canvas.scale, (oy - iy) * canvas.scale
+    if fx or fy:
+        m = np.float32([[1, 0, -fx], [0, 1, -fy]])
+        image = cv2.warpAffine(
+            image,
+            m,
+            canvas.size,
+            flags=cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=(114, 114, 114),
+        )
+    return image
+
+
+def shift_stability(
+    detect, frames, offsets, match_px: float, score: float = 0.30
+) -> dict:
+    """Do label-matched detections survive moving the canvas origin?
+
+    ``detect(frame, dx, dy)`` returns native ``(x, y, score)`` rows for one frame with the origin
+    moved by ``(dx, dy)`` canvas px. ``frames`` holds ``{"key", "balls": [(x, y), ...]}``. A ball
+    counts when its best matched score is at least ``score`` at offset ``(0, 0)``; it survives when it
+    is at least ``score`` at every offset. Reports the surviving share and the score spread."""
+    counted = survived = 0
+    spreads = []
+    for frame in frames:
+        per_offset = []
+        for dx, dy in offsets:
+            rows = np.asarray(detect(frame, dx, dy), dtype=np.float64).reshape(-1, 3)
+            best = []
+            for bx, by in frame["balls"]:
+                near = np.hypot(rows[:, 0] - bx, rows[:, 1] - by) <= match_px
+                best.append(float(rows[near, 2].max(initial=0.0)))
+            per_offset.append(best)
+        table = np.asarray(per_offset)  # offsets x balls
+        for j in range(table.shape[1]):
+            if table[0, j] < score:
+                continue
+            counted += 1
+            survived += bool((table[:, j] >= score).all())
+            spreads.append(float(table[:, j].max() - table[:, j].min()))
+    return {
+        "offsets": [list(o) for o in offsets],
+        "score": score,
+        "counted": counted,
+        "survived": survived,
+        "survive_share": survived / counted if counted else None,
+        "spread_median": float(np.median(spreads)) if spreads else None,
+        "spread_p90": float(np.percentile(spreads, 90)) if spreads else None,
+    }
+
+
+# ---- label sources --------------------------------------------------------------------------
+
+
+def box_size(
+    human_d: float | None, measured_d: float | None, expected_d: float
+) -> tuple[float, str]:
+    """``(box side, size source)``: a size a person drew, else a measured one, else expected."""
+    for d, source in (
+        (human_d, "human"),
+        (measured_d, "measured"),
+        (expected_d, "expected"),
+    ):
+        if d is not None and np.isfinite(d) and d > 0:
+            return BOX_FACTOR * float(d), source
+    raise ValueError("no ball size")
+
+
+def trusted_label_row(row: dict) -> str | None:
+    """Why a label-file row's frame can be trusted, or ``None``. Human-set ball rows only."""
+    if row.get("a") != "ball" or row.get("p") is None or row.get("src") != "human":
+        return None
+    if "frame_fix" in row:
+        return "moved to its judged frame"
+    if str(row.get("ts", "")) >= ON_FRAME_RULE_DATE:
+        return "written under the on-frame rule"
+    return None
+
+
+TILE_NAME = re.compile(r"^(?P<game>.+)_(?P<frame>\d+)_(?P<x>\d+)_(?P<y>\d+)\.jpg$")
+
+
+def tile_origin(name: str) -> tuple[str, int, int, int]:
+    m = TILE_NAME.match(name)
+    if not m:
+        raise ValueError(f"unexpected tile name {name}")
+    return m["game"], int(m["frame"]), int(m["x"]), int(m["y"])
+
+
+def sha256_file(path) -> str:
+    with open(path, "rb") as fh:
+        return hashlib.file_digest(fh, "sha256").hexdigest()
+
+
+def read_jsonl(path) -> list[dict]:
+    out = []
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                out.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+    return out
+
+
+@dataclass
+class Ball:
+    game: str
+    frame: int
+    x: float
+    y: float
+    source: str  # human_label | round5 | b_tile
+    detail: str
+    human_d: float | None = None
+    measured_d: float | None = None
+    measure_reason: str | None = None
+    register: dict | None = None  # b_tile: frame/tile/origin to register before use
+
+
+def label_file_balls(
+    game: str, rows: list[dict], offsets: dict
+) -> tuple[list[Ball], Counter, dict]:
+    """Trusted human-set balls of one label file; counts by reason; and ``{(seg, f) old: global
+    new}`` for rows moved by the frame fix."""
+    balls, counts, moved = [], Counter(), {}
+    for r in rows:
+        if "_meta" in r or r.get("seg") not in offsets:
+            continue
+        if r.get("a") == "ball" and r.get("p") is not None and r.get("src") != "human":
+            counts["not human-set"] += 1
+            continue
+        reason = trusted_label_row(r)
+        g = offsets[r["seg"]] + int(r["f"])
+        if "frame_fix" in r and r["frame_fix"].get("from", {}).get("seg") in offsets:
+            old = r["frame_fix"]["from"]
+            moved[offsets[old["seg"]] + int(old["f"])] = (g, tuple(r["p"]))
+        if r.get("a") != "ball" or r.get("p") is None:
+            continue
+        if reason is None:
+            counts["frame not verified"] += 1
+            continue
+        counts[reason] += 1
+        kind = "hint a person confirmed" if r.get("hint") else "human-set"
+        hd = (
+            float(r["d_px"])
+            if r.get("size_source") == "human" and r.get("d_px")
+            else None
+        )
+        balls.append(
+            Ball(
+                game,
+                g,
+                float(r["p"][0]),
+                float(r["p"][1]),
+                "human_label",
+                f"{kind}: {r.get('set')}",
+                human_d=hd,
+            )
+        )
+    return balls, counts, moved
+
+
+def round5_balls(
+    plan: dict, base: dict, mined: dict
+) -> tuple[list[Ball], list[tuple[str, int, str]]]:
+    """Round 5's training positions (native) and its background frames (game, frame, origin)."""
+    balls, background = [], []
+
+    def native(box):
+        return box[0] / ROUND5_BAND_SCALE, box[1] / ROUND5_BAND_SCALE + ROUND5_BAND_TOP
+
+    for r in plan["add_train"]:
+        balls.append(
+            Ball(
+                r["game"],
+                int(r["label_frame"]),
+                *r["source_box"][:2],
+                "round5",
+                f"added: {r['label_set']}",
+            )
+        )
+    for r in base["examples"]["train"]:
+        balls.append(
+            Ball(
+                r["game"],
+                int(r["frame"]),
+                *r["source_box"][:2],
+                "round5",
+                f"base {r['role']}",
+            )
+        )
+        if r["role"] == "far":
+            background.append((r["game"], int(r["frame"]), "round-5 far scene"))
+    chosen = {(g, int(f)) for g, f in mined["chosen"]}
+    for r in mined["scored"]:
+        if (r["game"], int(r["frame"])) in chosen:
+            x, y = native(r["box"])
+            balls.append(
+                Ball(
+                    r["game"], int(r["frame"]), x, y, "round5", "background canvas ball"
+                )
+            )
+            background.append((r["game"], int(r["frame"]), "round-4 background canvas"))
+    return balls, background
+
+
+def tile_balls(
+    measure: dict, moved: dict, unverified: dict
+) -> tuple[list[Ball], Counter]:
+    """Detector B's train-tile labels with their measured size, on their judged frame.
+
+    ``moved[game]``: ``{old global: (new global, p)}`` from the frame fix. ``unverified[game]``:
+    ``{global: [p, ...]}`` of human rows whose frame is not verified. A tile label at a moved row
+    goes to the judged frame; one at an unverified human row is left out; any other is a position
+    a person reviewed on the frame the tile was cut from."""
+    out, counts = [], Counter()
+    for r in measure["records"]:
+        if r.get("split") != "train":
+            continue
+        game, frame, tx, ty = tile_origin(r["file"])
+        if game != r["game"] or frame != int(r["frame"]):
+            raise ValueError(f"tile record disagrees with its name: {r['file']}")
+        x, y = tx + float(r["cx"]), ty + float(r["cy"])
+        target = frame
+        old = moved.get(game, {}).get(frame)
+        if old is not None and math.hypot(old[1][0] - x, old[1][1] - y) <= SAME_BALL_PX:
+            target = old[0]
+            counts["moved to judged frame"] += 1
+        elif any(
+            math.hypot(px - x, py - y) <= SAME_BALL_PX
+            for px, py in unverified.get(game, {}).get(frame, [])
+        ):
+            counts["left out: human row frame not verified"] += 1
+            continue
+        else:
+            counts["on its tile frame"] += 1
+        out.append(
+            Ball(
+                game,
+                target,
+                x,
+                y,
+                "b_tile",
+                "B tile label (human-set or a reference-model position a person reviewed)",
+                measured_d=float(r["d"]) if r.get("d") else None,
+                measure_reason=r.get("reason"),
+                register={"frame": frame, "tile": r["file"], "origin": (tx, ty)},
+            )
+        )
+    return out, counts
+
+
+def registration(
+    gray_frame: np.ndarray, tile: np.ndarray, origin
+) -> tuple[float, list[int]]:
+    """NCC peak and shift of a native tile against the decoded frame around its origin (round 3's
+    check, at native scale)."""
+    th, tw = tile.shape[:2]
+    px, py = origin
+    left, top = max(0, px - 4), max(0, py - 4)
+    roi = gray_frame[top : py + th + 5, left : px + tw + 5]
+    if roi.shape[0] < th or roi.shape[1] < tw:
+        return 0.0, [99, 99]
+    result = cv2.matchTemplate(roi, tile, cv2.TM_CCOEFF_NORMED)
+    _, peak, _, (x, y) = cv2.minMaxLoc(result)
+    return float(peak), [int(x + left - px), int(y + top - py)]
+
+
+# ---- build ----------------------------------------------------------------------------------
+
+
+def free_ram() -> int:
+    import psutil  # noqa: PLC0415
+
+    return int(psutil.virtual_memory().available)
+
+
+def wait_for_ram(log) -> None:
+    for _ in range(60):
+        if free_ram() >= MIN_FREE_RAM_BYTES:
+            return
+        log(f"waiting: free RAM {free_ram() / 1024**3:.1f} GB < 4 GB")
+        time.sleep(30)
+    raise MemoryError("free RAM stayed under 4 GB for 30 minutes")
+
+
+def dedupe(balls: list[Ball]) -> list[Ball]:
+    """One ball per position per frame; sources merged, sizes kept (human, then measured)."""
+    out: list[Ball] = []
+    index: dict[tuple[str, int], list[Ball]] = defaultdict(list)
+    for b in balls:
+        same = next(
+            (
+                o
+                for o in index[(b.game, b.frame)]
+                if math.hypot(o.x - b.x, o.y - b.y) <= SAME_BALL_PX
+            ),
+            None,
+        )
+        if same is None:
+            out.append(b)
+            index[(b.game, b.frame)].append(b)
+            continue
+        if b.source not in same.source.split("+"):
+            same.source += "+" + b.source
+            same.detail += "; " + b.detail
+        same.human_d = same.human_d or b.human_d
+        same.measured_d = same.measured_d or b.measured_d
+        same.measure_reason = same.measure_reason or b.measure_reason
+        if b.register and not same.register:
+            same.register = b.register
+    return out
+
+
+MACHINE_MIN_SCORE = 0.6
+MACHINE_MIN_RUN = 3
+MACHINE_SPACING_FRAMES = 25
+MACHINE_CAP_PER_GAME = 600
+
+
+def machine_runs(good: np.ndarray, min_run: int = MACHINE_MIN_RUN) -> np.ndarray:
+    """True where ``good`` is part of a run of at least ``min_run`` consecutive samples."""
+    out = np.zeros(len(good), dtype=bool)
+    start = None
+    for k, g in enumerate(list(good) + [False]):
+        if g and start is None:
+            start = k
+        elif not g and start is not None:
+            if k - start >= min_run:
+                out[start:k] = True
+            start = None
+    return out
+
+
+def spaced(frames: list[int], spacing: int, cap: int) -> list[int]:
+    """At most ``cap`` frames at least ``spacing`` apart, spread evenly over the list."""
+    picked, last = [], None
+    for f in sorted(frames):
+        if last is None or f - last >= spacing:
+            picked.append(f)
+            last = f
+    if len(picked) > cap:
+        idx = np.linspace(0, len(picked) - 1, cap).round().astype(int)
+        picked = [picked[i] for i in idx]
+    return picked
+
+
+def machine_balls(
+    game: str, detections: dict, polygon, geometry, active, threshold: float
+) -> tuple[list[Ball], dict]:
+    """Labels from detector B on a production run, kept only where all hold (human labels are
+    exempt): B score >= ``MACHINE_MIN_SCORE``; inside the field polygon; expected diameter >=
+    ``threshold``; the tracker's selected ball, linked to the previous one under its speed rules,
+    in a run of at least ``MACHINE_MIN_RUN`` consecutive samples; not a fixed response; inside the
+    active halves. At most ``MACHINE_CAP_PER_GAME`` frames, ``MACHINE_SPACING_FRAMES`` apart."""
+    from video_grouper.inference.experiment_framer import (  # noqa: PLC0415
+        remove_fixed,
+        track_ball,
+    )
+
+    keys = sorted(int(k) for k in detections["frames"])
+    fps = float(detections["fps"])
+    w, h = int(detections["src_w"]), int(detections["src_h"])
+    times = np.array(keys, dtype=float) / fps
+    rows = [
+        np.asarray(detections["frames"][str(k)], dtype=float).reshape(-1, 4)[:, :3]
+        for k in keys
+    ]
+    kept, n_fixed = remove_fixed(times, rows, h)
+    choice, is_link = track_ball(times, kept, geometry, image_size=(w, h))
+    poly = np.asarray(polygon, dtype=np.float32).reshape(-1, 1, 2)
+    n = len(keys)
+    sel = np.full((n, 3), np.nan)
+    for k in range(n):
+        if choice[k] >= 0:
+            sel[k] = kept[k][choice[k]]
+    has = np.isfinite(sel[:, 0])
+    d = np.full(n, np.nan)
+    d[has] = geometry.expected_ball_diameter_px(sel[has, :2])
+    inside = np.array(
+        [
+            has[k]
+            and cv2.pointPolygonTest(poly, (float(sel[k, 0]), float(sel[k, 1])), False)
+            >= 0
+            for k in range(n)
+        ]
+    )
+    in_play = (
+        np.array([any(lo <= f <= hi for lo, hi in active) for f in keys])
+        if active
+        else np.ones(n, bool)
+    )
+    linked = np.asarray(is_link, dtype=bool)
+    good = (
+        has
+        & (np.nan_to_num(sel[:, 2]) >= MACHINE_MIN_SCORE)
+        & inside
+        & (np.nan_to_num(d) >= threshold)
+        & linked
+        & in_play
+    )
+    run = machine_runs(good)
+    frames = spaced(
+        [keys[k] for k in np.flatnonzero(run)],
+        MACHINE_SPACING_FRAMES,
+        MACHINE_CAP_PER_GAME,
+    )
+    at = {keys[k]: k for k in range(n)}
+    balls = [
+        Ball(
+            game,
+            f,
+            float(sel[at[f], 0]),
+            float(sel[at[f], 1]),
+            "machine_b",
+            f"label from detector B (score {sel[at[f], 2]:.2f}), tracked and filtered",
+        )
+        for f in frames
+    ]
+    stats = {
+        "detected_frames": n,
+        "fixed_rows_removed": n_fixed,
+        "selected": int(has.sum()),
+        "score_ok": int((has & (np.nan_to_num(sel[:, 2]) >= MACHINE_MIN_SCORE)).sum()),
+        "all_filters": int(good.sum()),
+        "in_runs": int(run.sum()),
+        "kept_after_cap": len(balls),
+    }
+    return balls, stats
+
+
+def git_revision(root: Path) -> str:
+    rev = root / "REVISION"
+    if rev.exists():
+        return rev.read_text().strip()
+    return subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+def build(args) -> None:
+    from training.data_prep.segment_decode import (
+        iter_frames_from_segments,  # noqa: PLC0415
+    )
+
+    cv2.setNumThreads(1)
+    started = time.time()
+    out = Path(args.out)
+    (out / "crops").mkdir(parents=True, exist_ok=False)
+    work = Path(args.work)
+    work.mkdir(parents=True, exist_ok=True)
+    log_fh = open(out / "build.log", "a", encoding="utf-8")
+
+    def log(msg):
+        line = f"{time.strftime('%H:%M:%S')} {msg}"
+        print(line, flush=True)
+        log_fh.write(line + "\n")
+        log_fh.flush()
+
+    repo = Path(__file__).resolve().parents[2]
+    inputs = {}
+
+    def pin(name, path):
+        inputs[name] = {"path": str(path), "sha256": sha256_file(path)}
+        return path
+
+    registry = json.loads(Path(pin("registry", args.registry)).read_bytes())
+    plan = json.loads(Path(pin("round5_plan", args.round5_plan)).read_bytes())
+    base = json.loads(Path(pin("round5_base_rows", args.round5_base)).read_bytes())
+    mined = json.loads(Path(pin("round4_background", args.round5_mined)).read_bytes())
+    measure = json.loads(Path(pin("b_tile_measure", args.measure)).read_bytes())
+    if plan.get("version") != "near-band-r5":
+        raise ValueError("not round 5's plan")
+
+    held = sorted({g["game_id"] for g in registry if held_out_reason(g["game_id"])})
+    games = {
+        g["game_id"]: g
+        for g in registry
+        if g.get("path") and not held_out_reason(g["game_id"]) and not g.get("exclude")
+    }
+    log(f"{len(games)} admitted games; {len(held)} held-out registry entries")
+
+    # Per-game metadata, geometry and trusted labels. Held-out games are never opened.
+    meta, label_counts, moved, unverified, human = {}, {}, {}, {}, []
+    for gid, g in sorted(games.items()):
+        home = Path(g["path"])
+        gj = home / "game.json"
+        if not gj.exists():
+            continue
+        m = json.loads(gj.read_bytes())
+        segs = m.get("segments") or []
+        poly = m.get("field_polygon")
+        if not segs or not poly:
+            continue
+        size = (int(segs[0]["w"]), int(segs[0]["h"]))
+        meta[gid] = {
+            "home": home,
+            "meta": m,
+            "size": size,
+            "polygon": poly,
+            "rotation": int(m.get("video_rotation") or 0),
+        }
+        inputs[f"game.json:{gid}"] = {"path": str(gj), "sha256": sha256_file(gj)}
+        lf = home / "ball_labels.jsonl"
+        if lf.exists():
+            inputs[f"ball_labels:{gid}"] = {"path": str(lf), "sha256": sha256_file(lf)}
+            offsets = {s["seg"]: int(s["global_offset"]) for s in segs}
+            rows = read_jsonl(lf)
+            balls, counts, moved[gid] = label_file_balls(gid, rows, offsets)
+            label_counts[gid] = dict(counts)
+            human += balls
+            unv = defaultdict(list)
+            for r in rows:
+                if (
+                    r.get("seg") in offsets
+                    and r.get("a") == "ball"
+                    and r.get("p") is not None
+                    and r.get("src") == "human"
+                    and trusted_label_row(r) is None
+                ):
+                    unv[offsets[r["seg"]] + int(r["f"])].append(tuple(r["p"]))
+            unverified[gid] = unv
+
+    r5, background = round5_balls(plan, base, mined)
+    tiles, tile_counts = tile_balls(measure, moved, unverified)
+
+    # Labels from detector B on production runs of admitted games.
+    machine, machine_stats = [], {}
+    for run_dir in args.machine_run or []:
+        run_dir = Path(run_dir)
+        spec = json.loads(
+            Path(pin(f"run_spec:{run_dir.name}", run_dir / "spec.json")).read_bytes()
+        )
+        gid = spec["game_id"]
+        assert_no_held_out([gid])
+        if gid not in meta:
+            raise ValueError(
+                f"production run {run_dir} is for {gid}, not an admitted game with a game.json"
+            )
+        if (
+            spec.get("detector_mode") != "b"
+            or int(spec.get("source_video_rotation", 0)) != meta[gid]["rotation"]
+        ):
+            raise ValueError(
+                f"production run {run_dir}: not a B-only run in the game's own orientation"
+            )
+        det = json.loads(
+            Path(pin(f"detections:{gid}", run_dir / "detections.json")).read_bytes()
+        )
+        if (int(det["src_w"]), int(det["src_h"])) != meta[gid]["size"]:
+            raise ValueError(
+                f"production run {run_dir}: frame size differs from the game's"
+            )
+        from training.data_prep.game_sidecars import active_play_ranges  # noqa: PLC0415
+
+        active = active_play_ranges(
+            meta[gid]["meta"]["segments"], meta[gid]["meta"].get("game_state")
+        )
+        if not active and spec.get("halves"):
+            active = [(int(v["start"]), int(v["end"])) for v in spec["halves"].values()]
+        geometry = game_geometry(meta[gid]["polygon"], meta[gid]["size"])
+        bs, stats = machine_balls(
+            gid, det, meta[gid]["polygon"], geometry, active, THRESHOLD_PX
+        )
+        stats["run_polygon_sha256"] = det.get("input_binding", {}).get("polygon_sha256")
+        stats["active_ranges"] = active
+        machine_stats[gid] = stats
+        machine += bs
+        log(f"machine labels {gid}: {stats}")
+
+    dropped = Counter()
+    pool = []
+    for b in human + r5 + tiles + machine:
+        if held_out_reason(b.game):
+            dropped[f"held out ({b.source})"] += 1
+        elif b.game not in meta:
+            dropped[f"no game.json, polygon or segments ({b.source})"] += 1
+        else:
+            pool.append(b)
+    background = [x for x in background if not held_out_reason(x[0]) and x[0] in meta]
+    balls = dedupe(pool)
+    assert_no_held_out(b.game for b in balls)
+    log(f"{len(balls)} trusted ball positions after dedupe; dropped {dict(dropped)}")
+
+    # Canvas per game and scale per camera.
+    geo, tops = {}, {}
+    for gid in sorted({b.game for b in balls} | {g for g, _, _ in background}):
+        m = meta[gid]
+        geo[gid] = game_geometry(m["polygon"], m["size"])
+        tops[gid] = {
+            t: band_top(geo[gid], m["polygon"], m["size"], t)
+            for t in (THRESHOLD_PX, *ALTERNATE_THRESHOLDS_PX)
+        }
+    cameras = defaultdict(list)
+    for gid, t in tops.items():
+        if t[THRESHOLD_PX] is not None:
+            cameras[meta[gid]["size"]].append(gid)
+    camera_spec = {}
+    for size, gids in cameras.items():
+        smallest = min(tops[g][THRESHOLD_PX][1] for g in gids)
+        scale = camera_scale(smallest)
+        height = max(
+            padded(round((size[1] - tops[g][THRESHOLD_PX][0]) * scale)) for g in gids
+        )
+        camera_spec[size] = {
+            "scale": scale,
+            "size": (padded(round(size[0] * scale)), height),
+            "smallest_in_band_px": smallest,
+            "games": sorted(gids),
+        }
+    canvas = {}
+    for gid, t in tops.items():
+        if t[THRESHOLD_PX] is None:
+            continue
+        spec = camera_spec[meta[gid]["size"]]
+        canvas[gid] = BandCanvas(
+            meta[gid]["size"], t[THRESHOLD_PX][0], spec["scale"], tuple(spec["size"])
+        )
+
+    for spec in camera_spec.values():
+        if MARGIN_PX < JITTER_CANVAS_PX / spec["scale"]:
+            raise ValueError(
+                f"crop margin {MARGIN_PX} px is too small for jitter at scale {spec['scale']}"
+            )
+
+    # Expected size of every position and frame selection.
+    by_frame = defaultdict(list)
+    for b in balls:
+        by_frame[(b.game, b.frame)].append(b)
+    expected = {}
+    for gid in geo:
+        pts = [b for b in balls if b.game == gid]
+        if pts:
+            d = geo[gid].expected_ball_diameter_px(np.array([[b.x, b.y] for b in pts]))
+            for b, v in zip(pts, d, strict=True):
+                expected[id(b)] = float(v)
+
+    def in_canvas(b):
+        c = canvas.get(b.game)
+        return (
+            c is not None
+            and c.top <= b.y < c.source_size[1]
+            and 0 <= b.x < c.source_size[0]
+        )
+
+    skip = Counter()
+    positives = {}
+    for key, bs in by_frame.items():
+        if key[0] not in canvas:
+            skip[f"game has no band at {THRESHOLD_PX:g} px"] += len(bs)
+            continue
+        good = [
+            b
+            for b in bs
+            if in_canvas(b)
+            and np.isfinite(expected[id(b)])
+            and expected[id(b)] >= MIN_DIAMETER_PX
+        ]
+        if good:
+            positives[key] = bs
+        else:
+            for b in bs:
+                skip[
+                    "above the canvas"
+                    if not in_canvas(b)
+                    else f"expected diameter < {MIN_DIAMETER_PX:g} px"
+                ] += 1
+    negatives = {}
+    for gid, frame, origin in background:
+        key = (gid, frame)
+        if (
+            gid in canvas
+            and key not in positives
+            and not any(in_canvas(b) for b in by_frame.get(key, []))
+        ):
+            negatives[key] = origin
+    pos_frames = defaultdict(list)
+    for g, f in positives:
+        pos_frames[g].append(f)
+    for gid in sorted(canvas):
+        cands = sorted(
+            f
+            for (g, f), bs in by_frame.items()
+            if g == gid
+            and (g, f) not in positives
+            and (g, f) not in negatives
+            and all(not in_canvas(b) for b in bs)
+            and all(b.source.startswith("human_label") for b in bs)
+            and all(abs(f - p) >= NEGATIVE_GAP_FRAMES for p in pos_frames[gid])
+        )
+        if cands:
+            step = max(1, len(cands) // NEGATIVES_PER_GAME)
+            for f in cands[::step][:NEGATIVES_PER_GAME]:
+                negatives[(gid, f)] = "trusted label row above the canvas"
+    assert_no_held_out(g for g, _ in list(positives) + list(negatives))
+    log(
+        f"planned {len(positives)} positive and {len(negatives)} negative frames; skipped {dict(skip)}"
+    )
+
+    if args.plan_only:
+        plan_counts = Counter()
+        for (g, f), bs in positives.items():
+            for b in bs:
+                plan_counts[
+                    ("machine" if is_machine(b.source) else "human or reviewed", g)
+                ] += 1
+        summary = {
+            "positive_frames": len(positives),
+            "negative_frames": len(negatives),
+            "boxes_by_origin_and_game": {
+                f"{o} | {g}": n for (o, g), n in sorted(plan_counts.items())
+            },
+            "machine": machine_stats,
+            "cameras": {
+                "{}x{}".format(*k): {kk: vv for kk, vv in v.items() if kk != "games"}
+                for k, v in camera_spec.items()
+            },
+            "tops": {g: {str(t): v for t, v in tt.items()} for g, tt in tops.items()},
+            "skipped": dict(skip),
+            "dropped": dict(dropped),
+            "b_tiles": dict(tile_counts),
+            "label_files": label_counts,
+        }
+        (out / "plan.json").write_text(json.dumps(summary, indent=1, default=list))
+        log("plan only: " + json.dumps(summary, default=list)[:4000])
+        return
+
+    # Decode: one segment at a time, copied to local SSD first.
+    plan_frames = {
+        **dict.fromkeys(positives, "positive"),
+        **dict.fromkeys(negatives, "negative"),
+    }
+    register_frames = defaultdict(set)
+    for key, bs in positives.items():
+        for b in bs:
+            if b.register:
+                register_frames[b.game].add(b.register["frame"])
+    rows, rejected, segments_used = [], [], {}
+    tiles_dir = Path(args.tiles)
+    for gid in sorted({g for g, _ in plan_frames}):
+        m = meta[gid]
+        segs = m["meta"]["segments"]
+        wanted = {f for g, f in plan_frames if g == gid} | register_frames[gid]
+        for s in sorted(segs, key=lambda z: int(z["global_offset"])):
+            lo, hi = int(s["global_offset"]), int(s["global_offset"]) + int(s["frames"])
+            here = sorted(f for f in wanted if lo <= f < hi)
+            if not here:
+                continue
+            wait_for_ram(log)
+            raw = m["home"] / f"{s['seg']}.mp4"
+            if not raw.exists():
+                rejected += [
+                    {"game": gid, "frame": f, "reason": "segment clip missing"}
+                    for f in here
+                ]
+                continue
+            if raw.stat().st_size + 2 * 1024**3 > shutil.disk_usage(work).free:
+                raise OSError("not enough local SSD space for one segment")
+            t0 = time.monotonic()
+            with tempfile.TemporaryDirectory(prefix="near-mid-", dir=work) as scratch:
+                cached = Path(scratch) / raw.name
+                digest = hashlib.sha256()
+                with open(raw, "rb") as src, open(cached, "xb") as dst:
+                    while chunk := src.read(8 * 1024**2):
+                        dst.write(chunk)
+                        digest.update(chunk)
+                if cached.stat().st_size != raw.stat().st_size:
+                    raise OSError(f"incomplete copy of {raw}")
+                segments_used[f"{gid}/{s['seg']}"] = {
+                    "path": str(raw),
+                    "sha256": digest.hexdigest(),
+                }
+                seen = set()
+                registered = {}
+                held_frames = {}
+                for f, image in iter_frames_from_segments(
+                    Path(scratch), [s], here, m["rotation"], hwaccel=False
+                ):
+                    seen.add(f)
+                    if tuple(image.shape[1::-1]) != tuple(m["size"]):
+                        raise ValueError(
+                            f"{gid} frame {f}: unexpected size {image.shape}"
+                        )
+                    if f in register_frames[gid]:
+                        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+                        for key, bs in positives.items():
+                            for b in bs:
+                                if (
+                                    key[0] == gid
+                                    and b.register
+                                    and b.register["frame"] == f
+                                ):
+                                    tile = cv2.imread(
+                                        str(tiles_dir / b.register["tile"]),
+                                        cv2.IMREAD_GRAYSCALE,
+                                    )
+                                    if tile is None:
+                                        registered[id(b)] = (
+                                            0.0,
+                                            [99, 99],
+                                            "tile missing",
+                                        )
+                                    else:
+                                        peak, shift = registration(
+                                            gray, tile, b.register["origin"]
+                                        )
+                                        registered[id(b)] = (peak, shift, None)
+                    if (gid, f) in plan_frames:
+                        held_frames[f] = image
+                    # Frames are yielded in order; cut every planned frame once its registrations are known.
+                    for pf in sorted(held_frames):
+                        bs = positives.get((gid, pf), [])
+                        pending = [
+                            b
+                            for b in bs
+                            if b.register
+                            and id(b) not in registered
+                            and lo <= b.register["frame"] < hi
+                            and b.register["frame"] > f
+                        ]
+                        if pending:
+                            continue
+                        img = held_frames.pop(pf)
+                        rows.append(
+                            cut(
+                                gid,
+                                pf,
+                                img,
+                                bs,
+                                plan_frames[(gid, pf)],
+                                negatives.get((gid, pf)),
+                                canvas[gid],
+                                registered,
+                                expected,
+                                out,
+                                log,
+                                rejected,
+                                m["rotation"],
+                            )
+                        )
+                for pf, img in sorted(held_frames.items()):
+                    rows.append(
+                        cut(
+                            gid,
+                            pf,
+                            img,
+                            positives.get((gid, pf), []),
+                            plan_frames[(gid, pf)],
+                            negatives.get((gid, pf)),
+                            canvas[gid],
+                            registered,
+                            expected,
+                            out,
+                            log,
+                            rejected,
+                            m["rotation"],
+                        )
+                    )
+                missing = set(here) - seen
+                rejected += [
+                    {"game": gid, "frame": f, "reason": "frame not decoded"}
+                    for f in sorted(missing)
+                ]
+            log(
+                f"{gid} {s['seg']}: {len(here)} frames in {time.monotonic() - t0:.0f} s; rows {sum(r is not None for r in rows)}"
+            )
+    rows = [r for r in rows if r is not None]
+    assert_no_held_out(r["game"] for r in rows)
+    if any(held_out_reason(Path(r["crop"]).name.split("-")[0]) for r in rows):
+        raise HeldOutGameError("a held-out crop was written")
+
+    # Manifest.
+    bins = [(0, 6), (6, 8), (8, 10), (10, 12), (12, 14), (14, 20), (20, 1e9)]
+    size_bins = {"human or reviewed": Counter(), "machine": Counter()}
+    by_source = Counter()
+    per_game = defaultdict(Counter)
+    per_camera = defaultdict(Counter)
+    for r in rows:
+        cam = "{}x{}".format(*meta[r["game"]]["size"])
+        per_game[r["game"]][r["kind"] + "_frames"] += 1
+        per_camera[cam][r["kind"] + "_frames"] += 1
+        for b in r["boxes"]:
+            lo_, hi_ = next(x for x in bins if x[0] <= b["expected_d"] < x[1])
+            origin = "machine" if is_machine(b["source"]) else "human or reviewed"
+            size_bins[origin][f"{lo_}-{hi_ if hi_ < 1e9 else 'up'}"] += 1
+            per_game[r["game"]][f"{origin} boxes"] += 1
+            per_camera[cam][f"{origin} boxes"] += 1
+            for src in b["source"].split("+"):
+                by_source[src] += 1
+    sheet = contact_sheet(rows, out, out / "machine_contact_sheet.png")
+    log(f"contact sheet: {sheet} machine boxes in {out / 'machine_contact_sheet.png'}")
+    dataset = {"schema": SCHEMA, "rows": rows}
+    (out / "dataset.json").write_text(json.dumps(dataset, indent=1, allow_nan=False))
+    geometry_file = repo / "video_grouper" / "inference" / "world_geometry.py"
+    manifest = {
+        "schema": SCHEMA,
+        "built": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "minutes": round((time.time() - started) / 60, 1),
+        "code_commit": git_revision(repo),
+        "builder_sha256": sha256_file(__file__),
+        "geometry": {
+            "module": "video_grouper/inference/world_geometry.py",
+            "sha256": sha256_file(geometry_file),
+            "call": "build_field_geometry(polygon, image_size=source_size).expected_ball_diameter_px",
+        },
+        "init": {"sha256": args.init_sha256, "choice": args.init_note},
+        "machine_labels": {
+            "filter": {
+                "min_score": MACHINE_MIN_SCORE,
+                "inside_polygon": True,
+                "min_expected_d": THRESHOLD_PX,
+                "selected_by": "experiment_framer.track_ball (default TrackConfig), linked step",
+                "min_run_samples": MACHINE_MIN_RUN,
+                "fixed_responses_removed": "experiment_framer.remove_fixed",
+                "active_halves": True,
+            },
+            "cap_per_game": MACHINE_CAP_PER_GAME,
+            "spacing_frames": MACHINE_SPACING_FRAMES,
+            "per_game": machine_stats,
+            "contact_sheet": {"file": "machine_contact_sheet.png", "boxes": sheet},
+        },
+        "rules": {
+            "threshold_px": THRESHOLD_PX,
+            "alternates_px": list(ALTERNATE_THRESHOLDS_PX),
+            "target_px": TARGET_PX,
+            "min_diameter_px": MIN_DIAMETER_PX,
+            "box": f"side {BOX_FACTOR} x d; d = human, else measured (EXP-HYB-07), else expected",
+            "margin_px": MARGIN_PX,
+            "on_frame_rule_date": ON_FRAME_RULE_DATE,
+            "registration": {
+                "ncc": REGISTRATION_NCC,
+                "shift_px": REGISTRATION_SHIFT_PX,
+            },
+        },
+        "held_out": {
+            "rule": {f"{d} {w}": why for (d, w), why in HELD_OUT.items()},
+            "registry_entries": held,
+        },
+        "cameras": {
+            f"{w}x{h}": dict(spec, games=spec["games"])
+            for (w, h), spec in camera_spec.items()
+        },
+        "games": {
+            gid: {
+                "rows": dict(per_game.get(gid, {})),
+                "polygon_sha256": polygon_sha256(
+                    np.asarray(meta[gid]["polygon"], dtype=np.float64)
+                ),
+                "video_rotation": meta[gid]["rotation"],
+                "band_top": {
+                    str(t): (v[0] if v else None) for t, v in tops[gid].items()
+                },
+                "smallest_in_band_px": {
+                    str(t): (round(v[1], 2) if v else None)
+                    for t, v in tops[gid].items()
+                },
+                "canvas": {
+                    "top": canvas[gid].top,
+                    "scale": canvas[gid].scale,
+                    "content": canvas[gid].content_size,
+                    "padded": canvas[gid].size,
+                }
+                if gid in canvas
+                else None,
+                "label_file_rows": label_counts.get(gid),
+            }
+            for gid in sorted(tops)
+        },
+        "counts": {
+            "frames": len(rows),
+            "positive_frames": sum(r["kind"] == "positive" for r in rows),
+            "negative_frames": sum(r["kind"] == "negative" for r in rows),
+            "boxes": sum(len(r["boxes"]) for r in rows),
+            "boxes_by_source": dict(by_source),
+            "boxes_by_expected_size_px": {
+                k: dict(sorted(v.items(), key=lambda kv: float(kv[0].split("-")[0])))
+                for k, v in size_bins.items()
+            },
+            "per_camera": {k: dict(v) for k, v in per_camera.items()},
+            "b_tile_frames": dict(tile_counts),
+            "dropped_before_selection": dict(dropped),
+            "skipped_positions": dict(skip),
+            "rejected": Counter(r["reason"] for r in rejected),
+        },
+        "rejected": rejected,
+        "inputs": inputs,
+        "segments": segments_used,
+        "tiles": {
+            b: sha256_file(tiles_dir / b)
+            for b in sorted(
+                {x["tile"] for r in rows for x in r["boxes"] if x.get("tile")}
+            )
+        },
+        "dataset_sha256": sha256_file(out / "dataset.json"),
+    }
+    (out / "manifest.json").write_text(
+        json.dumps(manifest, indent=1, allow_nan=False, default=list)
+    )
+    log(f"done: {manifest['counts']}")
+    log(f"manifest sha256 {sha256_file(out / 'manifest.json')}")
+
+
+def box_weight(b: "Ball") -> float:
+    """Training weight of one box: ``AMBIGUOUS_WEIGHT`` where EXP-HYB-07 could not measure the
+    ball because it merged with something or its size estimates spread; 1 otherwise."""
+    if b.measured_d is None and b.measure_reason in AMBIGUOUS_MEASURE:
+        return AMBIGUOUS_WEIGHT
+    return 1.0
+
+
+def is_machine(source: str) -> bool:
+    """A box only detector B's tracked labels support (no human-set or reviewed source)."""
+    return set(source.split("+")) == {"machine_b"}
+
+
+def contact_sheet(
+    rows, root: Path, dest: Path, n: int = 50, seed: int = 0, half: int = 48
+) -> int:
+    """A grid of ``n`` random machine-label boxes (native crops, ``2 * half`` px, box drawn)."""
+    picks = [(r, b) for r in rows for b in r["boxes"] if is_machine(b["source"])]
+    if not picks:
+        return 0
+    rng = np.random.default_rng(seed)
+    chosen = [
+        picks[i]
+        for i in sorted(rng.choice(len(picks), size=min(n, len(picks)), replace=False))
+    ]
+    tiles = []
+    for r, b in chosen:
+        crop = cv2.imread(str(root / r["crop"]))
+        x, y = int(round(b["x"])), int(round(b["y"] - r["crop_top"]))
+        pad = cv2.copyMakeBorder(
+            crop, half, half, half, half, cv2.BORDER_CONSTANT, value=(0, 0, 0)
+        )
+        tile = pad[y : y + 2 * half, x : x + 2 * half].copy()
+        s = b["side"] / 2
+        cv2.rectangle(
+            tile,
+            (int(half - s), int(half - s)),
+            (int(half + s), int(half + s)),
+            (0, 255, 255),
+            1,
+        )
+        tile = cv2.resize(tile, (4 * half, 4 * half), interpolation=cv2.INTER_NEAREST)
+        cv2.putText(
+            tile,
+            f"{r['game'][:22]} {r['frame']}",
+            (2, 12),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.35,
+            (255, 255, 255),
+            1,
+        )
+        tiles.append(tile)
+    cols = 10
+    while len(tiles) % cols:
+        tiles.append(np.zeros_like(tiles[0]))
+    grid = np.vstack(
+        [np.hstack(tiles[i : i + cols]) for i in range(0, len(tiles), cols)]
+    )
+    cv2.imwrite(str(dest), grid)
+    return len(chosen)
+
+
+def cut(
+    gid,
+    frame,
+    image,
+    balls,
+    kind,
+    negative_origin,
+    canvas,
+    registered,
+    expected,
+    out,
+    log,
+    rejected,
+    rotation,
+):
+    """Write one native crop and its row, or record why it was rejected."""
+    boxes = []
+    for b in balls:
+        if not (canvas.top - MARGIN_PX <= b.y < canvas.source_size[1]):
+            continue
+        tile = None
+        if b.register:
+            peak, shift, why = registered.get(
+                id(b), (0.0, [99, 99], "tile frame not decoded")
+            )
+            ok = (
+                why is None
+                and peak >= REGISTRATION_NCC
+                and max(map(abs, shift)) <= REGISTRATION_SHIFT_PX
+            )
+            if not ok:
+                if (
+                    b.source == "b_tile"
+                ):  # a merged ball keeps the frame its other sources vouch for
+                    rejected.append(
+                        {
+                            "game": gid,
+                            "frame": frame,
+                            "reason": "tile registration failed",
+                            "ncc": round(peak, 3),
+                            "shift": shift,
+                        }
+                    )
+                    return None
+            tile = b.register["tile"]
+        side, size_source = box_size(b.human_d, b.measured_d, expected[id(b)])
+        weight = box_weight(b)
+        boxes.append(
+            {
+                "x": round(b.x, 2),
+                "y": round(b.y, 2),
+                "side": round(side, 2),
+                "expected_d": round(expected[id(b)], 2),
+                "size_source": size_source,
+                "weight": weight,
+                "source": b.source,
+                "detail": b.detail,
+                "tile": tile,
+            }
+        )
+    crop_top = max(0, canvas.top - MARGIN_PX)
+    name = f"{gid}-{frame}.jpg"
+    dest = out / "crops" / name
+    if dest.exists() or not cv2.imwrite(
+        str(dest), image[crop_top:], [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY]
+    ):
+        raise OSError(dest)
+    return {
+        "game": gid,
+        "frame": frame,
+        "kind": kind,
+        "negative_from": negative_origin,
+        "crop": f"crops/{name}",
+        "crop_sha256": sha256_file(dest),
+        "crop_top": crop_top,
+        "video_rotation": rotation,
+        "canvas": {"top": canvas.top, "scale": canvas.scale, "size": list(canvas.size)},
+        "boxes": boxes,
+    }
+
+
+def main(argv=None) -> None:
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("--registry", required=True)
+    p.add_argument("--round5-plan", required=True, help="round 5's source-plan.json")
+    p.add_argument(
+        "--round5-base",
+        required=True,
+        help="round 3's prepared dataset.json (round 5's base rows)",
+    )
+    p.add_argument(
+        "--round5-mined",
+        required=True,
+        help="round 4's mined.json (background canvases)",
+    )
+    p.add_argument(
+        "--measure",
+        required=True,
+        help="EXP-HYB-07 measure.json (B's tile labels and sizes)",
+    )
+    p.add_argument("--tiles", required=True, help="B's train tile directory")
+    p.add_argument(
+        "--init-sha256",
+        required=True,
+        help="the checkpoint training on this set starts from",
+    )
+    p.add_argument(
+        "--init-note",
+        required=True,
+        help="why that checkpoint (recorded in the manifest)",
+    )
+    p.add_argument(
+        "--machine-run",
+        action="append",
+        help="a production run directory (spec.json + detections.json) of an admitted game",
+    )
+    p.add_argument("--out", required=True)
+    p.add_argument(
+        "--plan-only", action="store_true", help="select rows and stop before decoding"
+    )
+    p.add_argument("--work", required=True, help="local SSD scratch for segment copies")
+    args = p.parse_args(argv)
+    if not re.fullmatch(r"[0-9a-f]{64}", args.init_sha256):
+        raise SystemExit("--init-sha256 must be a sha256")
+    for flag in ("out", "work"):
+        if str(getattr(args, flag)).upper().startswith("C:"):
+            raise SystemExit(f"--{flag} must not be on C:")
+    os.environ.setdefault("PYTHONUNBUFFERED", "1")
+    build(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
