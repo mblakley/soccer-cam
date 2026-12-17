@@ -239,6 +239,7 @@ def measure_ball(tile_bgr: np.ndarray, cx: float, cy: float, side: float) -> dic
             "d": None,
             "reason": "few_estimates",
             "estimates": [round(e, 2) for e in est],
+            "polarity": "light" if sign > 0 else "dark",
         }
     d = float(statistics.median(est))
     spread = max(est) / max(min(est), 1e-6)
@@ -246,6 +247,9 @@ def measure_ball(tile_bgr: np.ndarray, cx: float, cy: float, side: float) -> dic
         "d": round(d, 2),
         "estimates": [round(e, 2) for e in est],
         "spread": round(spread, 2),
+        # lighter or darker than its background: a white ball is light; a fit on its dark patch or
+        # on a dark object is dark
+        "polarity": "light" if sign > 0 else "dark",
     }
     synth = side / MARGIN
     if spread > SPREAD_MAX:

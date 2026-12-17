@@ -509,7 +509,9 @@ def test_near_hard_negatives_outside_active_play_are_left_out():
     assert counts["left out: outside active play"] > 0
 
 
-def _cut(tmp_path, frame, hard=(), balls=(), kind="negative", origin=None, extra=()):
+def _cut(
+    tmp_path, frame, hard=(), balls=(), kind="negative", origin=None, extra=(), draw=()
+):
     canvas = nm.BandCanvas.for_game(SIZE, POLYGON)
     (tmp_path / "crops").mkdir(exist_ok=True)
     image = np.full((SIZE[1], SIZE[0], 3), (40, 120, 40), np.uint8)
@@ -518,6 +520,8 @@ def _cut(tmp_path, frame, hard=(), balls=(), kind="negative", origin=None, extra
             cv2.circle(
                 image, (int(b.x), int(b.y)), int(b.measured_d / 2), (235, 235, 235), -1
             )
+    for x, y, d, colour in draw:
+        cv2.circle(image, (int(x), int(y)), int(d / 2), colour, -1)
     expected = {id(b): 14.0 for b in balls}
     rejected = []
     row = nm.cut(
@@ -541,28 +545,43 @@ def test_near_hard_negative_frame_needs_a_point_outside_ignore_regions(tmp_path)
     assert row["ignore"] == [track]
 
 
-def test_static_and_ball_like_spots_are_ignore_regions_not_negatives(tmp_path):
+def test_static_and_ball_like_spots_are_ignored_only_where_the_image_shows_a_ball(
+    tmp_path,
+):
     canvas = nm.BandCanvas.for_game(SIZE, POLYGON)
     y = (canvas.top + canvas.bottom) / 2
-    static = {
+    white, black = (235, 235, 235), (20, 20, 20)
+    static_ball = {
         "x": 2000.0,
         "y": y,
         "category": "static spot",
         "source": "near",
         "expected_d": 14.0,
     }
-    ball_like = {"x": 2500.0, "y": y, "category": "looks like a ball", "source": "near"}
-    b_static = {"x": 5500.0, "y": y, "category": "static spot", "source": "b"}
+    ball_like = {
+        "x": 2500.0,
+        "y": y,
+        "category": "looks like a ball",
+        "source": "near",
+        "expected_d": 14.0,
+    }
+    static_bag = {
+        "x": 5500.0,
+        "y": y,
+        "category": "static spot",
+        "source": "b",
+        "expected_d": 14.0,
+    }
     head = {"x": 4500.0, "y": y, "category": "head or player", "source": "near"}
-    row, _, _ = _cut(tmp_path, 7, [static, ball_like, b_static, head])
-    assert row["hard_negatives"] == [head]
+    draw = [(2000, y, 16, white), (2500, y, 16, white), (5500, y, 16, black)]
+    row, _, _ = _cut(tmp_path, 7, [static_ball, ball_like, static_bag, head], draw=draw)
+    assert sorted(h["x"] for h in row["hard_negatives"]) == [4500.0, 5500.0]
     assert sorted((g["x"], g["why"]) for g in row["ignore"]) == [
         (2000.0, "static spot"),
         (2500.0, "looks like a ball"),
-        (5500.0, "static spot"),
     ]
-    # only static or ball-like points: no negative left, the frame is rejected
-    row, rejected, _ = _cut(tmp_path, 8, [static, ball_like])
+    # only spots that are balls: no negative left, the frame is rejected
+    row, rejected, _ = _cut(tmp_path, 8, [static_ball, ball_like], draw=draw[:2])
     assert row is None and rejected
 
 
@@ -573,6 +592,7 @@ def test_machine_box_is_sized_from_the_image_or_ignored():
         nm.machine_box_refusal(b, {"d": 40.0}, 14.0) is None
     )  # near the camera: 2-4x is real
     assert "dark patch" in nm.machine_box_refusal(b, {"d": 7.0}, 14.0)
+    assert "darker" in nm.machine_box_refusal(b, {"d": 14.0, "polarity": "dark"}, 14.0)
     assert "no clean image fit" in nm.machine_box_refusal(
         b, {"d": None, "reason": "spread"}, 14.0
     )

@@ -679,7 +679,8 @@ MACHINE_FIT_MAX_RATIO = 4.0
 HELD_FEET_SHARE = (
     0.25  # a ball inside a person box above its bottom quarter is held or carried
 )
-# Hard-negative categories that may be real balls (spare balls, ball piles): ignore regions.
+# Hard-negative categories that may be real balls (spare balls, ball piles): an ignore region when
+# the image shows a ball there (``image_looks_like_ball``), a negative otherwise (bags, cones).
 HARD_AS_IGNORE = ("static spot", "looks like a ball")
 HARD_FRAME_SHARE_MAX = (
     0.4  # rows carrying a hard negative, at most this share of all rows
@@ -764,8 +765,8 @@ def near_hard_negatives(
     response for ``NEAR_HARD_STATIC_MIN_S`` or more, ``fixed_response_rows``), ``looks like a
     ball`` (B scores ``HARD_MIN_SCORE`` or more within ``max(NEAR_BALL_LIKE_PX, d / 2)``), ``head or
     player`` (top third of a person box), ``below field`` (outside the polygon), ``other``. The first
-    two may be real balls (spare balls, piles): they are ignore regions (``HARD_AS_IGNORE``), never
-    negatives. Frames are picked by the negative groups, at most ``NEAR_HARD_CAP_PER_GAME_GROUP``
+    two may be real balls (spare balls, piles): ``cut`` makes them ignore regions where the image
+    shows a ball (``HARD_AS_IGNORE``), negatives where it does not. Frames are picked by the negative groups, at most ``NEAR_HARD_CAP_PER_GAME_GROUP``
     per group, spread evenly over the run; each picked frame carries all its points."""
     from video_grouper.inference.fixed_responses import (  # noqa: PLC0415
         fixed_response_rows,
@@ -1440,7 +1441,8 @@ def build(args) -> None:
     # At most HARD_FRAME_SHARE_MAX of all frames carry a hard negative: thin the frames added only
     # for Near hard negatives, evenly per game.
     def has_negative(spots):
-        return any(h["category"] not in HARD_AS_IGNORE for h in spots)
+        # a static or ball-like spot stays a negative when the image shows no ball: count it
+        return bool(spots)
 
     added = sorted(k for k, o in negatives.items() if o == NEAR_HARD_ORIGIN)
     total = len(positives) + len(negatives)
@@ -1938,12 +1940,25 @@ def trim_hard_share(rows: list[dict], out: Path) -> tuple[list[dict], int]:
     return [r for i, r in enumerate(rows) if i not in drop], len(drop)
 
 
+def image_looks_like_ball(image_measure: dict, expected_d: float) -> bool:
+    """A clean, light image fit of ``MACHINE_FIT_MIN_RATIO`` to ``MACHINE_FIT_MAX_RATIO`` x the
+    expected diameter: what a white ball looks like."""
+    d = image_measure.get("d")
+    return (
+        d is not None
+        and image_measure.get("polarity") == "light"
+        and math.isfinite(expected_d)
+        and expected_d > 0
+        and MACHINE_FIT_MIN_RATIO <= d / expected_d <= MACHINE_FIT_MAX_RATIO
+    )
+
+
 def machine_box_refusal(
     b: "Ball", image_measure: dict, expected_d: float
 ) -> str | None:
     """Why a machine label is not a box (it becomes an ignore region), or ``None``: held or
-    carried; no clean image fit; a fit outside ``MACHINE_FIT_MIN_RATIO`` to
-    ``MACHINE_FIT_MAX_RATIO`` x the expected diameter."""
+    carried; no clean image fit; a dark fit (a dark patch of the ball); a fit outside
+    ``MACHINE_FIT_MIN_RATIO`` to ``MACHINE_FIT_MAX_RATIO`` x the expected diameter."""
     if b.held:
         return "held or carried (inside a person box above the feet)"
     d = image_measure.get("d")
@@ -1952,6 +1967,10 @@ def machine_box_refusal(
     if not math.isfinite(expected_d) or expected_d <= 0:
         return "no expected size"
     r = d / expected_d
+    if image_measure.get("polarity") == "dark":
+        return (
+            "image fit darker than the grass: a dark patch of the ball or a dark object"
+        )
     if r < MACHINE_FIT_MIN_RATIO:
         return f"image fit {r:.2f}x expected: a dark patch, not the ball"
     if r > MACHINE_FIT_MAX_RATIO:
@@ -2149,17 +2168,27 @@ def cut(
                 "tile": tile,
             }
         )
-    for h in hard:
+    # A static or ball-like spot that the image shows as a ball (spare balls, piles) is an ignore
+    # region; one that is not (a bag, a cone, a shadow) stays a negative.
+    as_ignore = set()
+    for i, h in enumerate(hard):
         if h["category"] in HARD_AS_IGNORE and canvas.top <= h["y"] < canvas.bottom:
-            spot = Ball(
-                gid, frame, h["x"], h["y"], f"{h['source']}_hard", h["category"]
-            )
-            ignore.append(
-                {
-                    **ignore_region(spot, h.get("expected_d") or float("nan")),
-                    "why": h["category"],
-                }
-            )
+            d = h.get("expected_d") or float("nan")
+            im = measure_on_frame(image, h["x"], h["y"], d)
+            if image_looks_like_ball(im, d):
+                spot = Ball(
+                    gid, frame, h["x"], h["y"], f"{h['source']}_hard", h["category"]
+                )
+                ignore.append(
+                    {
+                        **ignore_region(spot, d),
+                        "why": h["category"],
+                        "image_measure": im,
+                    }
+                )
+                as_ignore.add(i)
+            else:
+                h["image_check"] = "not a ball in the image"
     if kind == "positive" and not boxes:
         rejected.append(
             {
@@ -2171,8 +2200,8 @@ def cut(
         return None
     kept_hard = [
         h
-        for h in hard
-        if h["category"] not in HARD_AS_IGNORE
+        for i, h in enumerate(hard)
+        if i not in as_ignore
         and canvas.top <= h["y"] < canvas.bottom
         and all(
             math.hypot(h["x"] - b["x"], h["y"] - b["y"]) >= HARD_AWAY_PX for b in boxes

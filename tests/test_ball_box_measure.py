@@ -35,6 +35,7 @@ def test_measures_a_disc_within_20_percent(d):
     r = bbm.measure_ball(_tile(d), 280.3, 275.6, side)
     assert r["d"] is not None, r
     assert abs(r["d"] - d) / d < 0.2, r
+    assert r["polarity"] == "light"  # a white ball on grass
 
 
 def test_sharpening_halo_is_not_counted_as_ball():
