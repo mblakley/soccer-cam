@@ -100,6 +100,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--clip", type=Path, required=True)
     parser.add_argument(
+        "--threads",
+        type=int,
+        default=0,
+        help="CPU threads for the detector (0: all); thread env variables do not reach it",
+    )
+    parser.add_argument(
         "--require-cuda",
         action="store_true",
         help="stop if the detector cannot run on CUDA, rather than fall back to CPU",
@@ -160,9 +166,15 @@ def main():
     wanted = [g for g in range(args.start, args.end, args.stride) if g not in done]
     # CUDA first: phase_detector's own session asks only for DirectML, which
     # onnxruntime-gpu lacks, so on NVIDIA boxes it silently ran on the CPU.
+    options = ort.SessionOptions()
+    if args.threads:
+        options.intra_op_num_threads = args.threads
+        options.inter_op_num_threads = 1
+        cv2.setNumThreads(args.threads)
     session = create_ort_session(
         ort,
         str(args.model),
+        sess_options=options,
         providers=[
             "CUDAExecutionProvider",
             "DmlExecutionProvider",
