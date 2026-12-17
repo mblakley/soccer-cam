@@ -11,7 +11,11 @@ from video_grouper.pipeline.steps.clip_framer import (
     _read_context,
     solve_clip_framer,
 )
-from video_grouper.pipeline.steps.render import RenderStepConfig, config_for_camera_path
+from video_grouper.pipeline.steps.render import (
+    RenderStepConfig,
+    _resolve_geometry,
+    config_for_camera_path,
+)
 
 
 def test_frozen_clip_uses_original_grid_sources_and_projection(tmp_path, monkeypatch):
@@ -105,3 +109,31 @@ def test_wider_observation_cache_checks_source_and_keeps_full_history(tmp_path):
         _read_context(
             art | {"input_binding": {"video_sha256": "other"}}, field, settings, obs
         )
+
+
+def test_blank_edge_bounds_are_the_same_on_threads(monkeypatch):
+    """The blank-edge checks run on threads; the bounds match a serial run."""
+    # A curved touchline, as a wide lens sees it, so the leveled panorama (the
+    # production warp path) is built.
+    xs = np.linspace(200, 1720, 9)
+    top = np.c_[xs, 300 - 60 * np.cos((xs - 960) / 960 * np.pi / 2)]
+    bottom = np.c_[xs[::-1], 520 - 10 * np.cos((xs[::-1] - 960) / 960 * np.pi / 2)]
+    polygon = np.r_[top, bottom].astype(np.float32)
+    geometry = _resolve_geometry(
+        1920, 540, RenderStepConfig(render_experiment_projection=True), polygon
+    )
+    assert geometry.leveled_pano is not None
+    pan = np.linspace(-35.0, 35.0, 41)
+    lens = np.linspace(50.0, 70.0, 41)
+    lim = experiment_framer.SRC_HFOV * 540 / 1920 / 2
+
+    def bounds(threads):
+        monkeypatch.setattr(experiment_framer, "BLANK_THREADS", threads)
+        return experiment_framer.blank_bounds(
+            polygon, 1920, 540, pan, lens, -lim, lim, 0.04
+        )
+
+    serial, threaded = bounds(1), bounds(4)
+    assert np.array_equal(serial[0], threaded[0])
+    assert np.array_equal(serial[1], threaded[1])
+    assert np.all(serial[1] >= serial[0])

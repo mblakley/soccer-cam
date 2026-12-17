@@ -8,6 +8,66 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-DEV-13: blank-edge checks on threads (2026-12-17)
+
+**Question.** Can the per-frame blank-edge checks in the clip framer
+(`experiment_framer.blank_bounds`) run faster without changing their result?
+
+**Setup.** i7-1270P, loaded by another CPU job. 400 frames of a synthetic pan
+on the Reolink dev clip's field polygon, main and the threaded version
+alternated, two runs each.
+
+**Results.** Each measured frame is independent and the map resizes release
+the GIL, so the frames now run on up to 8 threads. Bounds identical to main on
+all 400 frames (and to the earlier main run). Whole call 13.3-13.8 s on main,
+12.0-12.7 s threaded; about 9.3 s of each is the one-off leveled panorama, so
+the blank checks themselves went from about 4.0-4.5 s to 2.7-3.4 s.
+
+**Decision.** Keep: exact output, about a quarter less time in the blank checks
+on a loaded laptop (about 8% of the whole call).
+
+## EXP-DEV-12: OpenVINO as an add-on for ball models on Iris Xe (2026-12-17)
+
+**Question.** Does OpenVINO on Intel graphics beat DirectML for detection
+without changing results, as an optional add-on?
+
+**Setup.** i7-1270P with Iris Xe (driver 32.0.101.7092), OpenVINO 2026.5.1 and
+ONNX Runtime 1.24.4 DirectML. Tolerance fixed on 2026-12-16 before any parity
+measurement (EXP-DEV-11), reference today's fp32 batch-1 DirectML run. The
+laptop was loaded by another CPU job.
+
+**Results.**
+
+| Model, per tile | DirectML | OpenVINO fp32 | OpenVINO fp16 |
+|---|---:|---:|---:|
+| Box-query ball model, batch 1 (ms) | 228-237 | 218 (async 2 requests 201-231) | 140-147 |
+| Same, batch 4 export (ms per tile) | 237 | - | 99 |
+| Person model, 1280 px (ms) | 117-140 | 115 | 64-78 |
+
+- fp32 gives no gain over DirectML.
+- The shipped ball model fixes batch 1 inside its graph (OpenVINO cannot
+  reshape it), so batch 4 needs a re-exported model release. DirectML and CUDA
+  gain nothing from batch 4.
+- Raw-output parity: fp16 ball model passed on 35/35 and 32/32 real tiles; the
+  person model at fp16 failed on 5/8 real frames (boxes near its 0.30
+  threshold), so it would stay on DirectML.
+- End to end on the Reolink dev clip (324 frames, every 4th detected, 45 tiles
+  each), ball and near models on OpenVINO fp16, person model on DirectML: the
+  ball_detect step took 13.7 min against 16.6 min on DirectML (1.21x for the
+  whole step). The camera path moved at most 0.10 px and 0.010 deg (limits 2 px
+  and 0.05 deg), and the best candidate never moved, so ball-in-frame is
+  unchanged. But the candidate rule fails: 36 of 896 candidates scoring at
+  least 0.07 have no match. Most are at the 12-candidate cap per frame; about
+  five are at the same position with scores 0.02-0.06 apart. Matched candidates
+  were within 1.98 px and 0.0196. Two OpenVINO runs gave identical candidates.
+  Spot checks on single tiles (first and every 500th call) all passed; the
+  differences only show after merging.
+
+**Decision.** Not shipped: the gain is 1.21x per step and fp16 fails the
+candidate rule fixed in advance; the rule is not relaxed. The add-on (pinned
+download, per-file hashes, per-driver qualification, checked fallback session,
+never during a game) stays on branch `perf/openvino-runtime-addon`.
+
 ## EXP-DEV-11: DirectML for the primary ball model on Iris Xe, and what tuning gained (2026-12-16)
 
 **Question.** Does DirectML make detection practical on an Intel laptop GPU, and

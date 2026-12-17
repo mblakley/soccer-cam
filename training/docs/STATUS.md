@@ -1,5 +1,14 @@
 # Current Status
 
+## 2026-12-17 — Blank-edge checks on threads; OpenVINO not shipped
+
+- The clip framer's blank-edge checks run on threads with identical bounds
+  (EXP-DEV-13).
+- OpenVINO on Intel graphics: fp32 is no faster than DirectML; fp16 made the
+  ball-detect step 1.21x faster on a dev clip but fails the candidate tolerance
+  fixed in advance (36 of 896), so it is not shipped (EXP-DEV-12). The add-on
+  is kept on its branch.
+
 ## 2026-12-17 — DirectML ships in the Windows install
 
 - The installed service carried only the CUDA build of ONNX Runtime, so
