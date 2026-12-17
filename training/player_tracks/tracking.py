@@ -14,10 +14,12 @@ from scipy.optimize import linear_sum_assignment
 
 from training.player_tracks.looks import look_gap
 from training.player_tracks.numbers import vote
+from video_grouper.inference.world_geometry import build_field_geometry
 
 BLOCKED = 1e6
 JOIN_BOXES = 15  # boxes at a piece end used to judge its size when joining
-LISTS = ("frames", "times", "boxes", "teams", "inside", "colours", "reads")
+LISTS = ("frames", "times", "boxes", "teams", "inside", "colours", "reads", "spots")
+PIXEL_METRES = 0.018  # without a usable field outline: a 100 px player is 1.8 m
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,12 @@ class Settings:
     gallery: bool = False  # match unnamed pieces to numbered players by look
     gallery_limit: float = 0.30  # look distance beyond which no player is close enough
     gallery_margin: float = 0.06  # the best player must beat the next by this much
+    # Motion on the field, in metres (field size assumed 95 x 60 m, so "metres" are
+    # nominal). Off by default until it wins on all three clips.
+    metres: bool = False  # predict with a field-metre motion model, not pixels
+    foot_noise: float = 0.03  # foot point noise, body heights (measured 0.02-0.025)
+    accel: float = 3.0  # random acceleration allowed, m/s^2 (one sigma)
+    top_speed: float = 9.0  # fastest player, m/s (99th percentile 8-10)
 
 
 def weak(team):
@@ -73,7 +81,11 @@ class Piece:
     inside: list = field(default_factory=list)
     colours: list = field(default_factory=list)
     reads: list = field(default_factory=list)
+    spots: list = field(default_factory=list)  # foot points in field metres
     velocity: np.ndarray = field(default_factory=lambda: np.zeros(2))
+    ground: object = None  # the Ground the spots are measured on
+    state: np.ndarray | None = None  # field position and velocity, metres
+    cov: np.ndarray | None = None
 
     @property
     def height(self):
@@ -141,7 +153,9 @@ class Piece:
 
     def part(self, lo, hi):
         """The same piece limited to boxes ``lo:hi``."""
-        return Piece(**{name: getattr(self, name)[lo:hi] for name in LISTS})
+        return Piece(
+            **{name: getattr(self, name)[lo:hi] for name in LISTS}, ground=self.ground
+        )
 
     def colour(self, last=None):
         """Typical shirt colour, over the whole piece or its last few boxes."""
@@ -150,7 +164,7 @@ class Piece:
         ]
         return np.mean(seen, axis=0) if len(seen) >= 3 else None
 
-    def add(self, frame, time, box, team, inside, colour=None, read=None):
+    def add(self, frame, time, box, team, inside, colour=None, read=None, spot=None):
         if self.boxes:
             step = max(time - self.times[-1], 1e-6)
             # Head and foot shift separately when a box is cut or shared.
@@ -169,6 +183,90 @@ class Piece:
         self.inside.append(inside)
         self.colours.append(colour)
         self.reads.append(read)
+        self.spots.append(spot)
+
+
+class Ground:
+    """Foot points on the field in metres, read through the field outline.
+
+    Without a usable outline (an odd polygon, or the square fields of the tests),
+    pixels are scaled by ``PIXEL_METRES``: the motion model still runs, but its
+    limits are then only rough.
+    """
+
+    def __init__(self, polygon, size=(7680, 2160)):
+        geometry = build_field_geometry(
+            np.asarray(polygon, dtype=np.float64), image_size=tuple(size)
+        )
+        self.geometry = geometry if geometry.valid else None
+
+    def metres(self, pixels):
+        pixels = np.asarray(pixels, dtype=np.float64).reshape(-1, 2)
+        if self.geometry is None:
+            return pixels * PIXEL_METRES
+        return self.geometry.image_to_world(pixels)
+
+    def pixels(self, metres):
+        metres = np.asarray(metres, dtype=np.float64).reshape(-1, 2)
+        if self.geometry is None:
+            return metres / PIXEL_METRES
+        return self.geometry.world_to_image(metres)
+
+    def measure(self, boxes, noise):
+        """Foot spots ``[n, 2]`` and their noise covariances ``[n, 2, 2]`` in metres.
+
+        A foot point is off by about ``noise`` body heights either way in the image;
+        far from the camera that becomes metres along the line of sight.
+        """
+        boxes = np.asarray(boxes, dtype=np.float64).reshape(-1, 5)[:, :4]
+        foot = np.column_stack([(boxes[:, 0] + boxes[:, 2]) / 2, boxes[:, 3]])
+        step = noise * (boxes[:, 3] - boxes[:, 1])
+        zero = np.zeros_like(step)
+        moved = np.vstack(
+            [
+                foot,
+                foot + np.column_stack([step, zero]),
+                foot + np.column_stack([zero, step]),
+            ]
+        )
+        base, across, down = np.split(self.metres(moved), 3)
+        across, down = across - base, down - base
+        cov = np.einsum("ni,nj->nij", across, across) + np.einsum(
+            "ni,nj->nij", down, down
+        )
+        return base, cov
+
+
+def motion(age, accel):
+    """Constant-velocity step over ``age`` seconds with random acceleration ``accel``."""
+    move = np.eye(4)
+    move[0, 2] = move[1, 3] = age
+    push = np.array([[age**2 / 2, 0], [0, age**2 / 2], [age, 0], [0, age]])
+    return move, accel**2 * push @ push.T
+
+
+def predicted(piece, age, accel):
+    """Field state ``(position, velocity)`` and covariance ``age`` seconds after last seen."""
+    move, noise = motion(age, accel)
+    return move @ piece.state, move @ piece.cov @ move.T + noise
+
+
+def settle(piece, state, cov, spot, noise, top_speed):
+    """Kalman update of a piece's field state with a foot spot."""
+    gain = cov[:, :2] @ np.linalg.inv(cov[:2, :2] + noise)
+    state = state + gain @ (spot - state[:2])
+    cov = cov - gain @ cov[:2, :]
+    speed = np.linalg.norm(state[2:])
+    if speed > top_speed:
+        state[2:] *= top_speed / speed
+    piece.state, piece.cov = state, cov
+
+
+def start_state(piece, spot, noise, speed=3.0):
+    piece.state = np.array([spot[0], spot[1], 0.0, 0.0])
+    piece.cov = np.zeros((4, 4))
+    piece.cov[:2, :2] = noise
+    piece.cov[2:, 2:] = np.eye(2) * speed**2
 
 
 def ends(box):
@@ -217,20 +315,32 @@ def crowded_reads(boxes, reads):
     return out
 
 
-def short_tracks(samples, polygon, cfg):
+def short_tracks(samples, polygon, cfg, size=(7680, 2160)):
     """``samples``: ``(frame, time, boxes[n,5], teams[n], colours[n], reads[n])`` in time order.
 
-    Colours are square roots of :func:`appearance.shirt_colour`, or None.
+    Colours are square roots of :func:`appearance.shirt_colour`, or None. With
+    ``cfg.metres`` each piece predicts where it goes from a motion model on the
+    field, in metres; otherwise from its velocity in pixels.
     """
+    ground = Ground(polygon, size) if cfg.metres else None
     active, finished = [], []
     for frame, time, boxes, teams, colours, reads in samples:
         reads = crowded_reads(boxes, reads)
+        spots = covs = [None] * len(boxes)
+        if ground is not None and len(boxes):
+            spots, covs = ground.measure(boxes, cfg.foot_noise)
         edge = [field_distance(polygon, b) for b in boxes]
         keep = [i for i, e in enumerate(edge) if e >= -cfg.edge_margin]
         finished += [p for p in active if time - p.times[-1] > cfg.lost_seconds]
         active = [p for p in active if time - p.times[-1] <= cfg.lost_seconds]
         free = set(keep)
         waiting = list(range(len(active)))
+        offsets = {}
+        if ground is not None and active:
+            ahead = [predicted(p, time - p.times[-1], cfg.accel) for p in active]
+            spots_ahead = ground.pixels([state[:2] for state, _ in ahead])
+            for a, piece in enumerate(active):
+                offsets[a] = spots_ahead[a] - ends(piece.boxes[-1])[0]
         # Confident boxes choose first; weak boxes can only continue a track.
         for strong in (True, False):
             group = [i for i in free if (boxes[i][4] >= cfg.strong) == strong]
@@ -250,7 +360,8 @@ def short_tracks(samples, polygon, cfg):
                         continue
                     if team and teams[i] and team != teams[i].lstrip("~"):
                         continue
-                    miss = box_gap(last, box, piece.velocity * age) / height
+                    offset = offsets.get(a, piece.velocity * age)
+                    miss = box_gap(last, box, offset) / height
                     if miss <= gate:
                         tint = colour_gap(shirt, colours[i]) or 0.0
                         if tint <= cfg.colour_limit:
@@ -261,17 +372,37 @@ def short_tracks(samples, polygon, cfg):
                 if cost[r, c] >= BLOCKED:
                     continue
                 i = group[c]
-                active[waiting[r]].add(
-                    frame, time, boxes[i], teams[i], edge[i] >= 0, colours[i], reads[i]
+                piece = active[waiting[r]]
+                if ground is not None:
+                    state, cov = ahead[waiting[r]]
+                    settle(piece, state, cov, spots[i], covs[i], cfg.top_speed)
+                piece.add(
+                    frame,
+                    time,
+                    boxes[i],
+                    teams[i],
+                    edge[i] >= 0,
+                    colours[i],
+                    reads[i],
+                    spots[i],
                 )
                 matched.add(waiting[r])
                 free.discard(i)
             waiting = [a for a in waiting if a not in matched]
         for i in sorted(free):
             if boxes[i][4] >= cfg.strong:
-                piece = Piece()
+                piece = Piece(ground=ground)
+                if ground is not None:
+                    start_state(piece, spots[i], covs[i])
                 piece.add(
-                    frame, time, boxes[i], teams[i], edge[i] >= 0, colours[i], reads[i]
+                    frame,
+                    time,
+                    boxes[i],
+                    teams[i],
+                    edge[i] >= 0,
+                    colours[i],
+                    reads[i],
+                    spots[i],
                 )
                 active.append(piece)
     return finished + active
@@ -288,6 +419,32 @@ def end_velocity(piece, at_end, seconds=0.6):
     )
     slope = np.polyfit(times[pick] - times[pick].mean(), centre, 1)[0]
     return slope
+
+
+def field_offset(piece, at_end, reach, top_speed, seconds=0.6):
+    """Pixel shift of a piece's foot after ``reach`` seconds along its field velocity,
+    forward from its end or backward from its start, measured from that end box."""
+    times = np.asarray(piece.times)
+    pick = times >= times[-1] - seconds if at_end else times <= times[0] + seconds
+    spots = np.array([s for s, p in zip(piece.spots, pick, strict=True) if p])
+    edge = times[-1] if at_end else times[0]
+    if len(spots) >= 3:
+        centre = times[pick].mean()
+        velocity, place = np.polyfit(times[pick] - centre, spots, 1)
+        place = place + velocity * (edge - centre)
+        speed = np.linalg.norm(velocity)
+        if speed > top_speed:
+            velocity *= top_speed / speed
+    else:
+        place, velocity = spots[-1 if at_end else 0], np.zeros(2)
+    target = place + velocity * (reach if at_end else -reach)
+    box = piece.boxes[-1] if at_end else piece.boxes[0]
+    return piece.ground.pixels(target)[0] - ends(box)[0]
+
+
+def on_field(piece):
+    """Whether a piece carries field spots to predict with."""
+    return piece.ground is not None and all(s is not None for s in piece.spots)
 
 
 def join_cost(a, b, cfg, looks=None):
@@ -324,8 +481,13 @@ def join_cost(a, b, cfg, looks=None):
     height = (a.end_height + b.start_height) / 2
     # Speed fades: a player rarely keeps one course for seconds.
     reach = 0.7 * (1 - np.exp(-gap / 0.7))
-    forward = box_gap(a.boxes[-1], b.boxes[0], end_velocity(a, True) * reach) / height
-    back = box_gap(b.boxes[0], a.boxes[-1], -end_velocity(b, False) * reach) / height
+    if cfg.metres and on_field(a) and on_field(b):
+        ahead = field_offset(a, True, reach, cfg.top_speed)
+        behind = field_offset(b, False, reach, cfg.top_speed)
+    else:
+        ahead, behind = end_velocity(a, True) * reach, -end_velocity(b, False) * reach
+    forward = box_gap(a.boxes[-1], b.boxes[0], ahead) / height
+    back = box_gap(b.boxes[0], a.boxes[-1], behind) / height
     miss = (forward + back) / 2
     gate = min(cfg.join_max, cfg.join_gate + cfg.join_per_second * gap)
     if miss > gate:

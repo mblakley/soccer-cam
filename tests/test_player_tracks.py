@@ -302,3 +302,14 @@ def test_unnamed_piece_goes_to_the_numbered_player_it_looks_like():
     # A player is never in two places at once.
     for track in after:
         assert len(set(track.frames)) == len(track.frames)
+
+
+def test_field_motion_carries_a_runner_across_a_short_gap():
+    # 300 px/s is about 5 m/s; unseen for 1 s, the runner comes back 3 heights on.
+    path = ("white", lambda t: None if 2 < t < 3 else (300 + 300 * t, 500, 0.9))
+    cfg = Settings(metres=True)
+    tracks, joins = track_clip(clip([path]), FIELD, cfg, join=False)
+    assert len(tracks) == 1
+    assert len(tracks[0].spots) == len(tracks[0].boxes)
+    # The field state follows the runner: about 300 px/s in fallback metres.
+    assert abs(tracks[0].state[2] / 0.018 - 300) < 30
