@@ -53,6 +53,7 @@ class Settings:
     lone_exclusive: bool = (
         True  # ...and only while no well-read piece wears that number
     )
+    join_limit: float = 1.4  # highest join cost ever accepted
     gallery: bool = False  # match unnamed pieces to numbered players by look
     gallery_limit: float = 0.30  # look distance beyond which no player is close enough
     gallery_margin: float = 0.06  # the best player must beat the next by this much
@@ -467,7 +468,8 @@ def join_pieces(pieces, cfg, looks=None):
             for i, a in enumerate(pieces)
         ]
     ).reshape(n, n)
-    for limit in (0.5, 0.8, 1.1, 1.4):
+    steps = [x for x in (0.5, 0.8, 1.1, 1.4) if x < cfg.join_limit]
+    for limit in [*steps, cfg.join_limit]:
         while True:
             best = None
             for i, j in zip(*np.nonzero(cost < limit), strict=True):
