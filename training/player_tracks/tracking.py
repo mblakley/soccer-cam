@@ -35,6 +35,7 @@ class Settings:
     join_margin: float = 0.35
     min_seconds: float = 1.0
     blip_seconds: float = 0.5
+    block_support: float = 5.0
     crossing_overlap: float = 0.3
 
 
@@ -83,8 +84,8 @@ class Piece:
         total = sum(weight.values())
         return side if weight[side] >= 1.5 and weight[side] >= 0.7 * total else None
 
-    def number(self):
-        return vote(self.reads)
+    def number(self, support=2.4):
+        return vote(self.reads, support=support)
 
     def part(self, lo, hi):
         """The same piece limited to boxes ``lo:hi``."""
@@ -226,8 +227,12 @@ def join_cost(a, b, cfg):
     if gap <= 0:
         return BLOCKED
     one, other = a.number(), b.number()
-    if one and other and one != other:
+    # Refusing a join takes more reads than making one: misreads such as "19" recur.
+    sure_one, sure_other = a.number(cfg.block_support), b.number(cfg.block_support)
+    if sure_one and sure_other and sure_one != sure_other:
         return BLOCKED
+    if one and other and one != other:
+        one = other = None
     same_shirt = one is not None and one == other
     if gap > cfg.join_seconds and not same_shirt:
         return BLOCKED
