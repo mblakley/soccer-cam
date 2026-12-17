@@ -181,15 +181,22 @@ def score_labelled(
         owners[people[int(shared[:, c].argmax())]].add(track)
     switches = []
     for track, path in by_track.items():
-        for before, after in zip(
-            runs(path, steady), runs(path, steady)[1:], strict=False
-        ):
-            if different_people(before[1], after[1]):
+        named = None  # last confidently named person, even across team-only stretches
+        stretches = runs(path, steady)
+        for before, after in zip(stretches, stretches[1:], strict=False):
+            if specific(before[1]):
+                named = before[1]
+            changed = different_people(before[1], after[1]) or (
+                named is not None
+                and specific(after[1])
+                and different_people(named, after[1])
+            )
+            if changed:
                 switches.append(
                     {
                         "track": track,
                         "frame": after[0],
-                        "from": before[1],
+                        "from": named if specific(after[1]) and named else before[1],
                         "to": after[1],
                     }
                 )
