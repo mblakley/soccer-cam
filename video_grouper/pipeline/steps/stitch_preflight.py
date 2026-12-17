@@ -55,11 +55,11 @@ logger = logging.getLogger(__name__)
 MAX_WINDOWS = 48
 # At least three fit and two check crossings under the interleaved split.
 MIN_WINDOWS = 6
-# Readings at a sharp join and at its reference columns: each needs this many
-# people, and the offset is used only when its standard error, in source pixels,
-# is within the limit on both axes.
+# Readings at a sharp join and at its reference columns each need this many
+# people. An axis is corrected only where its offset stands this many standard
+# errors clear of zero, so a noisy reading never moves a seam that may be right.
 MIN_CUT_PEOPLE = 25
-MAX_CUT_ERROR = 0.45
+CUT_SIGNIFICANCE = 2.5
 CUT_BATCH = 12
 # Working pixels. A fit is at its join once its echoes sit this close to it.
 SETTLED = 2.0
@@ -428,9 +428,11 @@ class _Recording:
             zero_reference_px=[round(float(v), 3) for v in zero],
             people_rows=[float(np.percentile(span, 5)), float(np.percentile(span, 95))],
         )
-        if np.any(error > MAX_CUT_ERROR):
-            return None, "sharp_join_offset_uncertain", evidence
-        return offset, None, evidence
+        clear = np.abs(offset) >= CUT_SIGNIFICANCE * error
+        evidence["corrected_axes"] = [bool(v) for v in clear]
+        if not clear.any():
+            return None, "sharp_join_offset_not_clear_of_zero", evidence
+        return np.where(clear, offset, 0.0), None, evidence
 
     def scan(self):
         """Name a column away from the expected seam that looks misaligned."""
