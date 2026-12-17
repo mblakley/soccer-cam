@@ -380,7 +380,9 @@ def test_physics_keeps_a_walker_and_a_runner_apart():
     assert len(limited) == 2
 
 
-def test_crops_are_saved_from_disk_and_the_spill_file_is_removed(tmp_path, monkeypatch):
+def test_crops_are_kept_beside_the_npz_and_older_files_can_be_split(
+    tmp_path, monkeypatch
+):
     import sys
 
     import cv2
@@ -422,13 +424,31 @@ def test_crops_are_saved_from_disk_and_the_spill_file_is_removed(tmp_path, monke
     )
     appearance.main()
     data = np.load(out)
-    assert data["crops"].shape == (3, 192, 96, 3)
+    crops = appearance.load_crops(out)
+    assert crops.shape == (3, 192, 96, 3) and "crops" not in data.files
     want = cv2.resize(
         images[12][105:205, 110:150], appearance.CROP, interpolation=cv2.INTER_AREA
     )
-    assert np.array_equal(data["crops"][2], want)
+    assert np.array_equal(crops[2], want)
     assert [int(r[0]) for r in data["rows"]] == [10, 10, 12]
-    assert list(tmp_path.iterdir()) == [out]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "crops.crops.npy",
+        "crops.npz",
+    ]
+    whole = np.array(crops)
+    del crops
+
+    # An older file kept its crops inside the .npz; splitting moves them out.
+    old = tmp_path / "old.npz"
+    np.savez_compressed(
+        old,
+        rows=data["rows"],
+        colours=data["colours"],
+        header=data["header"],
+        crops=whole,
+    )
+    appearance.split_crops(old, chunk=2)
+    assert np.array_equal(np.load(tmp_path / "old.crops.npy"), whole)
 
 
 def occlusion_clip(seconds=7.0):

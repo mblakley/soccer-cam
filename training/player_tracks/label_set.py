@@ -26,6 +26,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from training.player_tracks.appearance import load_crops
 from training.player_tracks.run import load_samples, settings_from
 from training.player_tracks.tracking import (
     BLOCKED,
@@ -447,7 +448,7 @@ def main():
         args.crops, args.fps, args.numbers, args.dark_hues
     )
     data = np.load(args.crops)
-    looks = Looks(data["rows"], data["crops"])
+    looks = Looks(data["rows"], load_crops(args.crops))
     looks.load(args.crops.with_suffix(".looks.npz"))
     pieces = join_candidates(samples, header["polygon"], cfg)
     looks.prepare(pieces)
@@ -499,7 +500,7 @@ def main():
         (int(r[0]), round(float(r[1]), 1), round(float(r[2]), 1)): i
         for i, r in enumerate(data["rows"])
     }
-    small = data["crops"]
+    small = looks.crops
     owner = {}
     for n, piece in enumerate(joined):
         for f, b in zip(piece.frames, piece.boxes, strict=True):

@@ -49,6 +49,7 @@ def main():
     import cv2
     import torch
 
+    from training.player_tracks.appearance import load_crops
     from training.player_tracks.run import load_samples
 
     parser = argparse.ArgumentParser(description=__doc__)
@@ -59,7 +60,7 @@ def main():
     args = parser.parse_args()
     _, _, index = load_samples(args.crops, args.fps)
     wanted = np.concatenate(list(index.values())[:: args.every])
-    crops = np.load(args.crops)["crops"]
+    crops = load_crops(args.crops)
     reader = torch.hub.load("baudm/parseq", "parseq", pretrained=True, trust_repo=True)
     reader = reader.eval()
     h, w = crops.shape[1:3]

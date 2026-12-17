@@ -116,14 +116,80 @@ class Kits:
         return out
 
 
+def crops_path(path):
+    """Where a crops file keeps its crop images: ``clip-crops.npz`` -> ``clip-crops.crops.npy``."""
+    path = Path(path)
+    return path.with_name(path.stem + ".crops.npy")
+
+
+def load_crops(path):
+    """A crops file's crop images, read from disk as they are used.
+
+    Crops live uncompressed beside the ``.npz`` so any step can reach any crop
+    without holding them all in memory; older files kept them inside the ``.npz``
+    and are loaded whole (``--split`` converts them).
+    """
+    beside = crops_path(path)
+    if beside.exists():
+        count = len(np.load(path)["rows"])
+        return np.load(beside, mmap_mode="r")[:count]
+    return np.load(path)["crops"]
+
+
+def split_crops(path, chunk=4096):
+    """Move an older file's crops out of the ``.npz``, in chunks, into the file beside it."""
+    import zipfile
+
+    path = Path(path)
+    beside = crops_path(path)
+    with zipfile.ZipFile(path) as z, z.open("crops.npy") as f:
+        version = np.lib.format.read_magic(f)
+        read = (
+            np.lib.format.read_array_header_1_0
+            if version == (1, 0)
+            else np.lib.format.read_array_header_2_0
+        )
+        shape, fortran, dtype = read(f)
+        if fortran:
+            raise SystemExit("unexpected Fortran-ordered crops")
+        temp = beside.with_suffix(".tmp.npy")
+        out = np.lib.format.open_memmap(temp, mode="w+", dtype=dtype, shape=shape)
+        per = int(np.prod(shape[1:])) * dtype.itemsize
+        for start in range(0, shape[0], chunk):
+            n = min(chunk, shape[0] - start)
+            out[start : start + n] = np.frombuffer(f.read(n * per), dtype).reshape(
+                (n, *shape[1:])
+            )
+        out.flush()
+        del out
+    temp.replace(beside)
+    return shape
+
+
 def main():
     from training.data_prep.segment_decode import iter_frames_from_clip
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--clip", type=Path, required=True)
-    parser.add_argument("--boxes", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True, help=".npz")
+    parser.add_argument("--clip", type=Path)
+    parser.add_argument("--boxes", type=Path)
+    parser.add_argument("--output", type=Path, help=".npz")
+    parser.add_argument(
+        "--split",
+        type=Path,
+        help="convert an older crops file: move its crops beside it, then rewrite it without them",
+    )
     args = parser.parse_args()
+    if args.split:
+        shape = split_crops(args.split)
+        data = np.load(args.split)
+        kept = {k: data[k] for k in data.files if k != "crops"}
+        temp = args.split.with_name(args.split.stem + ".tmp.npz")
+        np.savez_compressed(temp, **kept)
+        temp.replace(args.split)
+        print(f"{shape[0]} crops moved to {crops_path(args.split)}", flush=True)
+        return
+    if not (args.clip and args.boxes and args.output):
+        parser.error("--clip, --boxes and --output are required")
     header, frames = load_boxes(args.boxes)
     polygon = header["polygon"]
     if args.clip.name != header["clip"]:
@@ -131,7 +197,7 @@ def main():
     offset = header["offset"]
     # Crops go straight to a file on disk as they are cut: a five-minute clip
     # holds well over 100,000 of them, too many to keep in memory twice.
-    spill = args.output.with_name(args.output.stem + ".crops.tmp.npy")
+    spill = crops_path(args.output).with_suffix(".tmp.npy")
     total = sum(len(boxes) for boxes in frames.values())
     crops = np.lib.format.open_memmap(
         spill, mode="w+", dtype=np.uint8, shape=(max(total, 1), CROP[1], CROP[0], 3)
@@ -154,16 +220,15 @@ def main():
                 crops[count] = cv2.resize(crop, CROP, interpolation=cv2.INTER_AREA)
                 count += 1
         crops.flush()
-        # savez writes a memory-mapped array in chunks, never all at once.
+        del crops
         np.savez_compressed(
             args.output,
             rows=np.array(rows),
             colours=np.array(colours),
-            crops=crops[:count],
             header=json.dumps(header),
         )
+        spill.replace(crops_path(args.output))
     finally:
-        del crops
         spill.unlink(missing_ok=True)
     print(f"{len(rows)} boxes in {len(frames)} frames", flush=True)
 
