@@ -50,6 +50,41 @@ def vote(reads, support=2.4, lead=2.0):
     return ranked[0][0] if ranked[0][1] >= lead * max(rivals, default=0) else None
 
 
+def leaning_shirt(crop, size, degrees):
+    """The number area of a player leaning ``degrees`` (positive: head to the right).
+
+    ``crop`` is a person box squeezed to a fixed shape and ``size`` the box's real
+    ``(width, height)``. A runner or a falling player carries the number at an angle,
+    and the upright cut then misses it or shows it slanted.
+    """
+    import cv2
+
+    tall, wide = crop.shape[:2]
+    width, height = size
+    angle = np.radians(degrees)
+    up = np.array([np.sin(angle), -np.cos(angle)])
+    across = np.array([np.cos(angle), np.sin(angle)])
+    # The body runs corner to corner of its box, as far as the box allows.
+    length = min(
+        height / max(abs(up[1]), 1e-6), 1.15 * width / max(abs(up[0]), 1e-6), 2 * height
+    )
+    centre = np.array([width, height]) / 2 + up * 0.16 * length
+    half = 0.18 * length
+    corners = [
+        centre - across * half + up * half,
+        centre + across * half + up * half,
+        centre - across * half - up * half,
+    ]
+    scale = np.array([wide / width, tall / height])
+    move = cv2.getAffineTransform(
+        np.float32([c * scale for c in corners]),
+        np.float32([[0, 0], [128, 0], [0, 32]]),
+    )
+    return cv2.warpAffine(
+        crop, move, (128, 32), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE
+    )
+
+
 def saved_reads(path, job):
     """``(crops done, reads)`` from an interrupted run of the same job, else ``(0, {})``.
 
