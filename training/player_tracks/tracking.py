@@ -133,12 +133,14 @@ class Settings:
     # names a piece by one read when the reader's own confidence reaches lone_raw
     # (0: off; the read then counts at its lowered weight, so it never does).
     # vote_raw: votes count the reader's confidence, misread-prone digits unlowered.
-    # vote_clear: reads from boxes another box overlaps never count (vote, roster).
+    # vote_clear: reads from boxes another box overlaps never count (vote, roster);
+    # crowded_weight: they count at this share of their weight instead (1: in full).
     # roster_live: the team's number list and who wears each number are updated after
     # every join, so a join that brings a vote can name more pieces.
     lone_raw: float = 0.0
     vote_raw: bool = False
     vote_clear: bool = False
+    crowded_weight: float = 1.0
     roster_live: bool = False
     # Joining order (r29). shirt_defer: a same-number join across a gap longer than
     # this (seconds) waits until every other join has been tried, so the pieces in
@@ -575,6 +577,13 @@ def short_tracks(samples, polygon, cfg, size=(7680, 2160)):
         reads = crowded_reads(boxes, reads)
         if cfg.vote_clear:
             reads = [None if r is not None and r[2] else r for r in reads]
+        elif cfg.crowded_weight != 1.0:
+            reads = [
+                (r[0], r[1] * cfg.crowded_weight, *r[2:])
+                if r is not None and r[2]
+                else r
+                for r in reads
+            ]
         kits = [None] * len(boxes)
         if extra and extra[0] is not None:
             # Kit features count for the piece's team only from uncrowded boxes.
