@@ -587,6 +587,41 @@ Both development clips now meet the 1.5 tracks per person target, with the same 
 held-out clip is unchanged: no harm, and no evidence of help there yet. The default run with no `--set`
 (`r29-final`) reproduced the combined row's tracks.
 
+### 2026-12-17: the outline-only field geometry bends the inside of the field (camera model added)
+
+**Finding.** `build_field_geometry` fits the ten outline points only. Seen from above, the Flash field should
+be a rectangle with a round centre circle in the middle. It comes out bowed, the circle about 2:1 and at
+50 of 60 m across, and players measure about 45% taller at one side of the field than at the other. The
+earlier scaling of the Flash field to 62 x 39 m from player heights hid this and is withdrawn.
+
+**Change (commit 199e8c1c).** `training/player_tracks/camera.py` holds a calibrated camera (position, angles, vertical
+scale, three lens terms) and `analyze --camera` uses it in place of the outline fit. Default unchanged.
+
+**Flash calibration.** Fitted to painted lines (penalty and goal areas, circle, halfway line, outline) and to even
+player heights of 1.6 m; the goals were held out. Median error 4.9 px, p90 18 px.
+
+| check | result |
+|---|---|
+| field | 85.4 x 59.4 m |
+| goal widths, held out (7.32 m if full size) | 7.10 and 8.22 m |
+| player height across the field, in a fit that did not use heights | median 1.59 m, 3.3% spread between zones |
+| side of the building, from its 72,000 sq ft if square (per Mark) | 81.8 m, against 85.4 m wall to wall |
+
+Circle radius (10.6 m) and box depth (14.4 m) were left free and do not match standard sizes, so some lens error
+remains. Treat distances as good to 5-10%.
+
+**Effect on Flash, 5 minutes, r29 tracks.**
+
+| | outline fit | calibrated |
+|---|---|---|
+| ball "outside the field" | 34.4 s | 3.8 s |
+| navy / white distance | 3.99 / 4.46 km (at 62 x 39) | 4.94 / 5.37 km |
+| possession decided | 28.2 s | 30.0 s |
+| same team as the reviewed ball track, where both name one | 28 of 28 | 28 of 28 |
+
+**Spencerport is not calibrated.** The Flash lens with a new pose puts its goals at 12.3 and 6.9 m; one lens fitted to
+both games puts them at about 10 and 7.4 m. No distances from that game should be used yet.
+
 ### 2026-12-17: r25 against human answers on Spencerport and held-out Niagara (adopted as default)
 
 Two new human-answered pair sets, built under r25 settings: `spencerport-0531-a` (50 pairs) and
