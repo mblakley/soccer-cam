@@ -1,5 +1,14 @@
 # Current Status
 
+## 2026-12-18 — Player tracks and stats: paused
+
+Research on `feat/player-tracks-events`, not merged. Nine of fourteen 5-minute clips of Spencerport
+2026-05-31 have tracks, shirt numbers and draft stats. The software finds the kick at all four
+development goals and the striker's track at two; it does not name strikers yet (EXP-TRACKS-02).
+Passes, shots and possession are not reliable enough to use: the ball is not followed for 60% of the time
+covered. Next: finish the remaining clips, test upright shirt cuts for reading numbers, then test striker
+naming on the shots.
+
 ## 2026-12-16 — One stitch map per recording
 
 Automatic stitch preflight fits one map from crossings anywhere in the recording and ignores match

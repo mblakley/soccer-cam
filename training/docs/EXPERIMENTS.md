@@ -44,8 +44,24 @@ sampling around an event is needed.
 - On known 21s under 75 px tall, 2 of 26 confident reads said 11. One scorer reads 21 before the goal
   and 11 after it; that name stays uncertain.
 
-**Next:** tracks for short windows, person boxes for 5 s after each event, then a test on the shots,
-which were not used here.
+**Update, same day (code `c81a6055`): the striker is found at two goals, still not named**
+- **Why two strikers had no track.** The drawn field outline joins the corners with straight lines, but
+  goal lines curve in a panorama. It cut off up to 44 px, and tracks there were dropped as off the field.
+  `run.py --camera` uses the fitted camera's outline. At one goal the striker's own box now has a track
+  that starts 400 frames before the goal.
+- **Hidden striker.** At another goal only the goalkeeper is seen at the kick. (An earlier reading, that
+  the box there was the striker's, was wrong.) `hidden_striker` picks the team-mate whose running puts him
+  there: fit 0.21, the next 9.38, limit 1. `trail` links his tracks back to 400 frames before the goal.
+- **21 or 11, settled.** On one unbroken track of that striker the shirt looks like 11 at frames -266 to
+  -262 and is a plain 21 by -258. The 11 seen after the goal was blur; that name is now strong.
+- **The reader is the limit.** It read that clear 21 with confidence once. Cutting shirts upright by the
+  camera's own lean was being tested when work paused; there is no result.
+- **Not a gain for whole clips.** On one 5-minute clip the camera outline gave 271 tracks for 285, but
+  18,190 numbered frames for 18,804. It is off by default.
+- The other two goals have not been run with this code.
+
+**Next:** finish the reading test, run the other two goals, then test on the shots, which were not used
+here.
 
 ---
 
