@@ -129,6 +129,9 @@ class Settings:
     piece_kit_share: float = 0.95
     piece_kit_margin: float = 1.0
     piece_kit_boxes: int = 5
+    # ...and a piece is "no team's" only with at least this many uncrowded boxes: a
+    # short piece's median is too noisy to call a third kit (far, tiny players).
+    piece_kit_other: int = 20
     # Shirt numbers (r29). lone_raw: a misread-prone digit ("1", "2", "4", "7", "11")
     # names a piece by one read when the reader's own confidence reaches lone_raw
     # (0: off; the read then counts at its lowered weight, so it never does).
@@ -540,10 +543,10 @@ class PieceKits:
     be shaded or show a neighbour; the median over a piece rarely is.
     """
 
-    def __init__(self, centres, radius, margin, min_boxes):
+    def __init__(self, centres, radius, margin, min_boxes, min_other=0):
         self.centres = np.asarray(centres, dtype=float)
         self.radius = np.asarray(radius, dtype=float)
-        self.margin, self.min_boxes = margin, min_boxes
+        self.margin, self.min_boxes, self.min_other = margin, min_boxes, min_other
         self.cache = {}
 
     def verdict(self, piece):
@@ -558,7 +561,7 @@ class PieceKits:
             distance = np.linalg.norm(np.median(seen, axis=0) - self.centres, axis=1)
             k = int(distance.argmin())
             if distance[k] > self.radius[k]:
-                out = "other"
+                out = "other" if len(seen) >= self.min_other else "unsure"
             elif distance[1 - k] - distance[k] < self.margin:
                 out = "unsure"
             else:
@@ -1455,7 +1458,11 @@ def track_clip(samples, polygon, cfg=None, join=True, looks=None, kits=None):
     pieces = join_candidates(samples, polygon, cfg)
     if cfg.piece_kits and kits is not None:
         judge = PieceKits(
-            kits["centres"], kits["radius"], cfg.piece_kit_margin, cfg.piece_kit_boxes
+            kits["centres"],
+            kits["radius"],
+            cfg.piece_kit_margin,
+            cfg.piece_kit_boxes,
+            cfg.piece_kit_other,
         )
         for p in pieces:
             p.judge = judge
