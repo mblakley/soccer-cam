@@ -29,7 +29,19 @@ def load_samples(path, fps, numbers=None, dark_hues=True, cfg=None):
     rows, colours = data["rows"], data["colours"]
     known = ~np.isnan(colours[:, 0])
     features = np.array([kit_features(crop, dark_hues) for crop in load_crops(path)])
-    teams = Kits(features[rows[:, 5] >= 0.5]).assign(features)
+    kits = Kits(
+        features[rows[:, 5] >= 0.5],
+        lean_cap=cfg.kit_lean_cap if cfg is not None else 0.0,
+    )
+    teams = kits.assign(features)
+    scaled = None
+    if cfg is not None and cfg.piece_kits:
+        # Per-box kit features in the kits' own units, for judging whole pieces.
+        scaled = features / kits.scale
+        header["kits"] = {
+            "centres": kits.centres.tolist(),
+            "radius": kits.spread(features, cfg.piece_kit_share),
+        }
     height = ExpectedHeight(rows[rows[:, 5] >= 0.5, 1:], tuple(header["size"]))
     ratio = height.ratio(rows[:, 1:])
     keep = {}
@@ -79,6 +91,7 @@ def load_samples(path, fps, numbers=None, dark_hues=True, cfg=None):
                 teams_here,
                 colours_here,
                 [reads.get(int(i)) for i in pick],
+                *([scaled[pick]] if scaled is not None else []),
             )
         )
     return samples, header, index
@@ -201,7 +214,12 @@ def main():
         looks = Looks(data["rows"], load_crops(args.crops))
         looks.load(args.crops.with_suffix(".looks.npz"))
     pieces, joins = track_clip(
-        samples, header["polygon"], cfg, join=not args.no_join, looks=looks
+        samples,
+        header["polygon"],
+        cfg,
+        join=not args.no_join,
+        looks=looks,
+        kits=header.get("kits"),
     )
     if looks is not None:
         looks.save(args.crops.with_suffix(".looks.npz"))

@@ -29,6 +29,7 @@ LISTS = (
     "reads",
     "spots",
     "keys",
+    "kits",
 )
 COVER_GRACE = 0.3  # seconds a hidden piece may be out of every box and still kept
 SURPRISE = 40.0  # squared noise units: 99th-99.5th percentile of isolated matches
@@ -116,6 +117,18 @@ class Settings:
     # With split_wide: split only where the detector also drew a full-height box
     # inside the wide one (box columns 7-10), and use that box as one of the parts.
     split_inner: bool = False
+    # Kits per piece (r29). kit_lean_cap: a box farther than this many times the kit
+    # limit from both kits gets no weak lean (0: off). piece_kits: a piece's team comes
+    # from the median kit features of its uncrowded boxes; a piece farther from its
+    # nearest kit than that kit's own players stray (share piece_kit_share of the
+    # boxes clearly given it) is no team's (keepers, officials), and one not clearly
+    # nearer one kit (by piece_kit_margin) has no sure team. Pieces with fewer than
+    # piece_kit_boxes uncrowded boxes keep the per-box vote.
+    kit_lean_cap: float = 0.0
+    piece_kits: bool = False
+    piece_kit_share: float = 0.95
+    piece_kit_margin: float = 1.0
+    piece_kit_boxes: int = 5
 
 
 def weak(team):
@@ -136,12 +149,14 @@ class Piece:
     # The detector box each entry came from, ``(x1, y1)``, or None for a box made by
     # splitting; scoring and crops are keyed by it.
     keys: list = field(default_factory=list)
+    kits: list = field(default_factory=list)  # kit features of uncrowded boxes, or None
     velocity: np.ndarray = field(default_factory=lambda: np.zeros(2))
     ground: object = None  # the Ground the spots are measured on
     state: np.ndarray | None = None  # field position and velocity, metres
     cov: np.ndarray | None = None
     covered: float | None = None  # last time its predicted feet were inside another box
     before: np.ndarray | None = None  # velocity before the last box was added
+    judge: object = None  # PieceKits: team from the whole piece's kit, when set
 
     @property
     def height(self):
@@ -161,6 +176,24 @@ class Piece:
         return float(np.median([b[3] - b[1] for b in self.boxes[-JOIN_BOXES:]]))
 
     def team(self):
+        if self.judge is not None:
+            verdict = self.judge.verdict(self)
+            if verdict != "few":
+                return verdict if verdict in ("A", "B") else None
+        return self.box_team()
+
+    def team_hint(self):
+        """Team from every kit vote, weak leans counting half; for joining only.
+
+        With a piece judge, a piece no kit fits is ``"other"``: it never joins a team.
+        """
+        if self.judge is not None:
+            verdict = self.judge.verdict(self)
+            if verdict in ("A", "B", "other"):
+                return verdict
+        return self.box_hint()
+
+    def box_team(self):
         votes = [t for t in self.teams if t and not weak(t)]
         if len(votes) < 3:
             return None
@@ -168,8 +201,7 @@ class Piece:
         best = int(np.argmax(counts))
         return str(names[best]) if counts[best] >= 0.7 * len(votes) else None
 
-    def team_hint(self):
-        """Team from every kit vote, weak leans counting half; for joining only."""
+    def box_hint(self):
         weight = {}
         for t in self.teams:
             if t:
@@ -214,7 +246,9 @@ class Piece:
     def part(self, lo, hi):
         """The same piece limited to boxes ``lo:hi``."""
         return Piece(
-            **{name: getattr(self, name)[lo:hi] for name in LISTS}, ground=self.ground
+            **{name: getattr(self, name)[lo:hi] for name in LISTS},
+            ground=self.ground,
+            judge=self.judge,
         )
 
     def colour(self, last=None):
@@ -235,6 +269,7 @@ class Piece:
         read=None,
         spot=None,
         key=(),
+        kit=None,
     ):
         """Append one sighting; ``key`` defaults to the box's own corner."""
         self.before = self.velocity.copy()
@@ -257,6 +292,7 @@ class Piece:
         self.colours.append(colour)
         self.reads.append(read)
         self.spots.append(spot)
+        self.kits.append(kit)
         if key == ():
             # Columns 5 and 6, when present, name the detector box a trimmed box came from.
             corner = box[5:7] if len(box) >= 7 else box[:2]
@@ -279,8 +315,8 @@ class Piece:
         key = self.keys[-1]
         self.velocity = self.before
         entry = [getattr(self, name).pop() for name in LISTS]
-        frame, time, _, team, inside, colour, read, spot, _ = entry
-        self.add(frame, time, box, team, inside, colour, read, spot, key)
+        frame, time, _, team, inside, colour, read, spot, _, kit = entry
+        self.add(frame, time, box, team, inside, colour, read, spot, key, kit)
 
 
 class Ground:
@@ -441,19 +477,55 @@ def colour_gap(one, other):
     return float(np.linalg.norm(one - other))
 
 
+def crowded(boxes, i):
+    """Whether another box in the frame overlaps box ``i``."""
+    return any(
+        j != i and box_iou(np.asarray(boxes[i][:4]), np.asarray(boxes[j][:4])) > 0.0
+        for j in range(len(boxes))
+    )
+
+
 def crowded_reads(boxes, reads):
     """Mark each read whose box another box in the frame overlaps: ``(number, weight, crowded)``."""
-    out = []
-    for i, read in enumerate(reads):
-        if read is None:
-            out.append(None)
-            continue
-        crowded = any(
-            j != i and box_iou(np.asarray(boxes[i][:4]), np.asarray(boxes[j][:4])) > 0.0
-            for j in range(len(boxes))
-        )
-        out.append((read[0], read[1], crowded))
-    return out
+    return [
+        None if read is None else (read[0], read[1], crowded(boxes, i))
+        for i, read in enumerate(reads)
+    ]
+
+
+class PieceKits:
+    """A piece's team from the median kit features of its uncrowded boxes.
+
+    ``centres`` are the two kits and ``radius`` how far each kit's own clearly called
+    boxes stray, both in the units of the features handed to the pieces. One box can
+    be shaded or show a neighbour; the median over a piece rarely is.
+    """
+
+    def __init__(self, centres, radius, margin, min_boxes):
+        self.centres = np.asarray(centres, dtype=float)
+        self.radius = np.asarray(radius, dtype=float)
+        self.margin, self.min_boxes = margin, min_boxes
+        self.cache = {}
+
+    def verdict(self, piece):
+        """``"A"``/``"B"``; ``"other"`` (no kit fits); ``"unsure"``; ``"few"`` boxes."""
+        seen = [k for k in piece.kits if k is not None]
+        key = (id(piece), len(piece.frames), piece.frames[0], piece.frames[-1])
+        if key in self.cache:
+            return self.cache[key]
+        if len(seen) < self.min_boxes:
+            out = "few"
+        else:
+            distance = np.linalg.norm(np.median(seen, axis=0) - self.centres, axis=1)
+            k = int(distance.argmin())
+            if distance[k] > self.radius[k]:
+                out = "other"
+            elif distance[1 - k] - distance[k] < self.margin:
+                out = "unsure"
+            else:
+                out = "AB"[k]
+        self.cache[key] = out
+        return out
 
 
 def short_tracks(samples, polygon, cfg, size=(7680, 2160)):
@@ -465,8 +537,14 @@ def short_tracks(samples, polygon, cfg, size=(7680, 2160)):
     """
     ground = Ground(polygon, size) if cfg.metres or cfg.metres_join else None
     active, finished = [], []
-    for frame, time, boxes, teams, colours, reads in samples:
+    for frame, time, boxes, teams, colours, reads, *extra in samples:
         reads = crowded_reads(boxes, reads)
+        kits = [None] * len(boxes)
+        if extra and extra[0] is not None:
+            # Kit features count for the piece's team only from uncrowded boxes.
+            kits = [
+                None if crowded(boxes, i) else extra[0][i] for i in range(len(boxes))
+            ]
         spots = covs = [None] * len(boxes)
         if ground is not None and len(boxes):
             spots, covs = ground.measure(boxes, cfg.foot_noise)
@@ -573,6 +651,7 @@ def short_tracks(samples, polygon, cfg, size=(7680, 2160)):
                     colours[i],
                     reads[i],
                     spots[i],
+                    kit=kits[i],
                 )
                 matched.add(waiting[r])
                 taken[i] = waiting[r]
@@ -602,6 +681,7 @@ def short_tracks(samples, polygon, cfg, size=(7680, 2160)):
                     colours[i],
                     reads[i],
                     spots[i],
+                    kit=kits[i],
                 )
                 active.append(piece)
     return [own_ends(p) for p in finished + active]
@@ -1190,12 +1270,22 @@ def join_candidates(samples, polygon, cfg):
     ]
 
 
-def track_clip(samples, polygon, cfg=None, join=True, looks=None):
-    """``looks(piece, at_end)`` optionally tells teammates apart when joining."""
+def track_clip(samples, polygon, cfg=None, join=True, looks=None, kits=None):
+    """``looks(piece, at_end)`` optionally tells teammates apart when joining.
+
+    ``kits`` (``{"centres", "radius"}``, in the units of each sample's optional
+    seventh entry, per-box kit features) lets ``cfg.piece_kits`` judge teams per piece.
+    """
     cfg = cfg or Settings()
     if not join:
         return players_only(short_tracks(samples, polygon, cfg), cfg), []
     pieces = join_candidates(samples, polygon, cfg)
+    if cfg.piece_kits and kits is not None:
+        judge = PieceKits(
+            kits["centres"], kits["radius"], cfg.piece_kit_margin, cfg.piece_kit_boxes
+        )
+        for p in pieces:
+            p.judge = judge
     if looks is not None and hasattr(looks, "prepare"):
         looks.prepare(pieces)
     pieces, joins = join_pieces(pieces, cfg, looks)

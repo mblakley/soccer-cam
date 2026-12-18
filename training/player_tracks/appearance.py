@@ -78,7 +78,16 @@ class Kits:
     from both; keepers and officials are usually left without one.
     """
 
-    def __init__(self, features, margin=1.0, limit=3.2, lean=0.75, rounds=50, seed=0):
+    def __init__(
+        self,
+        features,
+        margin=1.0,
+        limit=3.2,
+        lean=0.75,
+        rounds=50,
+        seed=0,
+        lean_cap=0.0,
+    ):
         features = np.asarray(features, dtype=float)
         self.scale = features.std(axis=0) + 1e-6
         x = features / self.scale
@@ -96,23 +105,46 @@ class Kits:
                 best = (spread, centres)
         self.centres = best[1]
         self.margin, self.limit, self.lean = margin, limit, lean
+        # A box farther than lean_cap * limit from both kits gets no lean at all
+        # (0: any box clearly nearer one kit leans that way, however far it is).
+        self.lean_cap = lean_cap
+
+    def distances(self, features):
+        """``[n, 2]`` distance of each box to each kit, in the kits' own units."""
+        x = np.asarray(features, dtype=float) / self.scale
+        return np.linalg.norm(x[:, None] - self.centres, axis=2)
 
     def assign(self, features):
         """``A`` or ``B`` when clear; ``~A`` or ``~B`` when the box only leans that way."""
-        x = np.asarray(features, dtype=float) / self.scale
-        distance = np.linalg.norm(x[:, None] - self.centres, axis=2)
+        distance = self.distances(features)
         nearest = distance.argmin(axis=1)
         gap = np.abs(distance[:, 0] - distance[:, 1])
         near = distance.min(axis=1) < self.limit
+        reach = (
+            distance.min(axis=1) < self.lean_cap * self.limit
+            if self.lean_cap
+            else np.ones(len(distance), dtype=bool)
+        )
         out = []
-        for k, g, ok in zip(nearest, gap, near, strict=True):
+        for k, g, ok, lean_ok in zip(nearest, gap, near, reach, strict=True):
             out.append(
                 "AB"[k]
                 if ok and g > self.margin
                 else "~" + "AB"[k]
-                if g > self.lean
+                if g > self.lean and lean_ok
                 else None
             )
+        return out
+
+    def spread(self, features, share=0.95):
+        """Per kit, the distance within which ``share`` of the boxes clearly given
+        that kit lie: how far the clip's own players stray from their kit."""
+        distance = self.distances(features)
+        calls = self.assign(features)
+        out = []
+        for k, name in enumerate("AB"):
+            mine = distance[[c == name for c in calls], k]
+            out.append(float(np.quantile(mine, share)) if len(mine) else self.limit)
         return out
 
 
