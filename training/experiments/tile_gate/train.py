@@ -54,6 +54,10 @@ SMALL_MATCH = (
 )  # a predicted row matches a B row within max(4 px, 0.5 x B size)
 
 
+def _worker_init(_):
+    cv2.setNumThreads(1)
+
+
 def cbr(i, o, s=1, k=3, groups=1):
     return nn.Sequential(
         nn.Conv2d(i, o, k, s, k // 2, groups=groups, bias=False),
@@ -154,6 +158,7 @@ def load_index(root: Path, roles: tuple[str, ...]):
                             t["rows"],
                             t["origin"],
                             s["window"],
+                            t["tw"],
                         )
                     )
     return man, items
@@ -172,7 +177,7 @@ class Tiles(torch.utils.data.Dataset):
         return len(self.items)
 
     def pixels(self, i):
-        gid, si, ti, _, rows, origin, _ = self.items[i]
+        gid, si, ti, _, rows, origin, _, _ = self.items[i]
         with np.load(self.root / gid / "samples" / f"{si}.npz") as z:
             rgb = cv2.cvtColor(unjpeg(z[f"rgb_{ti}"], False), cv2.COLOR_BGR2RGB)
             m2, p2 = unjpeg(z[f"m2_{ti}"], True), unjpeg(z[f"p2_{ti}"], True)
@@ -182,7 +187,7 @@ class Tiles(torch.utils.data.Dataset):
         rgb, m2, p2, rows = self.pixels(i)
         if self.augment:
             rng = np.random.default_rng()
-            if rng.random() < 0.5:  # mirror
+            if self.items[i][7] == 560 and rng.random() < 0.5:  # mirror, unpadded only
                 rgb, m2, p2 = rgb[:, ::-1], m2[:, ::-1], p2[:, ::-1]
                 rows = [(560.0 - x, y, s, d) for x, y, s, d in rows]
             if rng.random() < 0.5:  # time reversal: k-2 <-> k+2
@@ -261,10 +266,13 @@ def predict(model, kind, loader, dev):
         if kind == "gate":
             res.append(torch.sigmoid(out[1]).cpu().numpy())
         else:
-            res += [
-                (torch.sigmoid(h).cpu().numpy()[0], s.cpu().numpy()[0], o.cpu().numpy())
-                for h, s, o in zip(*out, strict=True)
-            ]
+            # keep decoded rows only: full maps for ~50k tiles would not fit in RAM
+            h, sz, o = (
+                torch.sigmoid(out[0]).cpu().numpy(),
+                out[1].cpu().numpy(),
+                out[2].cpu().numpy(),
+            )
+            res += [decode_small(h[i, 0], sz[i, 0], o[i]) for i in range(len(h))]
     return np.concatenate(res) if kind == "gate" else res
 
 
@@ -284,7 +292,7 @@ def predict_onnx(path, kind, loader):
             res.append(sess.run(["tile_score"], {"tiles": x.numpy()})[0])
         else:
             h, sz, o = sess.run(["heat", "size", "offset"], {"tiles": x.numpy()})
-            res += [(h[i, 0], sz[i, 0], o[i]) for i in range(len(h))]
+            res += [decode_small(h[i, 0], sz[i, 0], o[i]) for i in range(len(h))]
     return (np.concatenate(res) if kind == "gate" else res), sess.get_providers()[0]
 
 
@@ -336,21 +344,25 @@ def eval_gate(scores, items, boot=200):
                     "positives": int(len(pos)),
                 }
             if name == "" and boot:
-                th = []
-                for _ in range(boot):
-                    pick = rng.choice(uw, len(uw))
-                    sel = np.concatenate(
-                        [np.flatnonzero((win == w) & mask) for w in pick]
-                    )
-                    if len(sel):
-                        th.append(
-                            float(np.quantile(scores[sel], 0.005, method="lower"))
+                for rec in (0.995, 0.999):
+                    th = []
+                    for _ in range(boot):
+                        pick = rng.choice(uw, len(uw))
+                        sel = np.concatenate(
+                            [np.flatnonzero((win == w) & mask) for w in pick]
                         )
-                q = np.quantile(th, [0.05, 0.5, 0.95])
-                out[f"tau{tau}_R0.995_boot"] = {
-                    "thr_p5_p50_p95": q.tolist(),
-                    "skip_at_p5_thr": float((scores < q[0]).mean()),
-                }
+                        if len(sel):
+                            th.append(
+                                float(np.quantile(scores[sel], 1 - rec, method="lower"))
+                            )
+                    q = np.quantile(th, [0.05, 0.5, 0.95])
+                    out[f"tau{tau}_R{rec}_boot"] = {
+                        "thr_p5_p50_p95": q.tolist(),
+                        "skip_at_p5_thr": float((scores < q[0]).mean()),
+                        "positives_at_or_below_thr": int(
+                            (pos <= out[f"tau{tau}_R{rec}"]["thr"]).sum()
+                        ),
+                    }
     return out
 
 
@@ -358,9 +370,9 @@ def eval_small(preds, items):
     """Row recall of B rows >= 0.2 by B size bin, score error on matches, and extra rows >= 0.3."""
     bins = [(0, 9), (9, 12), (12, 16), (16, 1e9)]
     hit, tot, err, extra, npred = np.zeros(4), np.zeros(4), [], 0, 0
-    for (heat, size, off), it in zip(preds, items, strict=True):
+    hit05 = np.zeros(4)
+    for p, it in zip(preds, items, strict=True):
         b = local_rows(it[4], it[5])
-        p = decode_small(heat, size, off)
         for x, y, s, d in b:
             if s < 0.2:
                 continue
@@ -374,7 +386,8 @@ def eval_small(preds, items):
             ]
             if m:
                 q = max(m, key=lambda q: q[2])
-                hit[k] += q[2] >= 0.05
+                hit[k] += q[2] >= 0.2  # ball_select drops rows under 0.20
+                hit05[k] += q[2] >= 0.05
                 err.append(q[2] - s)
         for q in p:
             if q[2] >= 0.3:
@@ -391,6 +404,7 @@ def eval_small(preds, items):
             for (lo, hi), h, t in zip(bins, hit, tot, strict=True)
         },
         "recall": float(hit.sum() / max(1, tot.sum())),
+        "recall_any_row_ge_0.05": float(hit05.sum() / max(1, tot.sum())),
         "score_err_mean": float(np.mean(err)) if err else None,
         "score_err_mae": float(np.mean(np.abs(err))) if err else None,
         "extra_rows_ge_0.3": int(extra),
@@ -491,12 +505,14 @@ def main():
         pin_memory=True,
         drop_last=True,
         persistent_workers=a.workers > 0,
+        worker_init_fn=_worker_init,
     )
     vl = torch.utils.data.DataLoader(
         Tiles(root, va, a.kind, False),
         64 if a.kind == "gate" else 16,
-        num_workers=a.workers,
+        num_workers=min(2, a.workers),
         persistent_workers=a.workers > 0,
+        worker_init_fn=_worker_init,
     )
     model = (Gate() if a.kind == "gate" else Small()).to(dev)
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-4)
@@ -534,6 +550,7 @@ def main():
                 )
         pv = predict(model, a.kind, vl, dev)
         m = eval_gate(pv, va) if a.kind == "gate" else eval_small(pv, va)
+        del pv
         crit = criterion(a.kind, m)
         torch.save(model.state_dict(), out / f"epoch_{ep}.pt")
         rec = {

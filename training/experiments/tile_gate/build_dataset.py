@@ -109,8 +109,15 @@ def build_game(g: dict, spec: dict, session, out: Path, stage: Path | None) -> d
         )
     polygon = np.asarray(gj["field_polygon"], float)
     gdir = out / gid
-    if (gdir / "DONE").exists():
-        return json.loads((gdir / "DONE").read_bytes())
+    if (
+        gdir / "DONE"
+    ).exists():  # resume only what this same code, spec and model built
+        done = json.loads((gdir / "DONE").read_bytes())
+        if done.get("build_identity") != spec["_identity"]:
+            raise SystemExit(
+                f"refused: {gid} was built by different code/spec/model; use a new --out"
+            )
+        return done
     if gdir.exists():
         shutil.rmtree(gdir)
     (gdir / "samples").mkdir(parents=True)
@@ -155,7 +162,11 @@ def build_game(g: dict, spec: dict, session, out: Path, stage: Path | None) -> d
             if first:
                 refuse_rotated(fr, g["video"])
                 first = False
-            if fr.time is None or fr.time < s0 / fps - 0.5 / fps:
+            if fr.time is None:
+                raise SystemExit(
+                    f"{gid}: a frame without a timestamp (cannot keep +-2 spacing)"
+                )
+            if fr.time < s0 / fps - 0.5 / fps:
                 continue
             j = len(buf)  # local position: keys need RGB, keys +-2 need grey only
             if j in key_pos:
@@ -262,6 +273,7 @@ def build_game(g: dict, spec: dict, session, out: Path, stage: Path | None) -> d
         "stored_tiles": n_stored,
         "rows_jsonl_sha256": sha256_file(gdir / "rows.jsonl"),
         "seconds": round(time.time() - t0),
+        "build_identity": spec["_identity"],
     }
     (gdir / "DONE").write_text(json.dumps(info, indent=1))
     return info
@@ -303,8 +315,15 @@ def main() -> None:
         stage.mkdir(parents=True, exist_ok=True)
     provider = a.smoke_provider or "CUDAExecutionProvider"
     spec["_provider"] = provider
-    session = create_ort_session(ort, a.model, providers=[provider])
     code = {p.name: sha256_file(p) for p in sorted(Path(__file__).parent.glob("*.py"))}
+    if not a.smoke_provider and git_sha().endswith("-dirty"):
+        raise SystemExit(
+            "refused: uncommitted changes in the tile_gate code (full builds run committed code)"
+        )
+    spec["_identity"] = sha256_json(
+        [code, {k: v for k, v in spec.items() if k != "_identity"}, msha]
+    )
+    session = create_ort_session(ort, a.model, providers=[provider])
     manifest = {
         "schema": "tile_gate_dataset/1",
         "smoke": bool(a.smoke_provider),

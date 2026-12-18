@@ -38,8 +38,10 @@ from training.experiments.tile_gate.common import (
     cut_tile,
     decode_small,
     five_channels,
+    jpeg,
     sha256_file,
     sha256_head_tail,
+    unjpeg,
 )
 from video_grouper.inference.ball_detector import DetectorConfig
 from video_grouper.inference.detr_detector import (
@@ -62,6 +64,15 @@ def batch_inputs(rgb, m2, p2, tiles, read_origin, size):
         xs.append(five_channels(a, b, c, size))
         hw.append((th, tw))
     return np.stack(xs), hw
+
+
+def jpeg_trip(img, rgb: bool):
+    """The training set's storage: JPEG q95 (RGB stored in BGR order), decoded back."""
+    if rgb:
+        return cv2.cvtColor(
+            unjpeg(jpeg(cv2.cvtColor(img, cv2.COLOR_RGB2BGR)), False), cv2.COLOR_BGR2RGB
+        )
+    return unjpeg(jpeg(img), True)
 
 
 def rows_match(mine, theirs, tol_px=1.5, tol_s=0.03) -> float:
@@ -89,11 +100,15 @@ def main():
         "polygon",
         "detections",
         "gate",
-        "small",
         "b-model",
         "out",
     ):
         ap.add_argument(f"--{k}", required=True)
+    ap.add_argument(
+        "--small",
+        default="",
+        help="small detector ONNX (required unless --small-keys none)",
+    )
     ap.add_argument(
         "--small-keys",
         default="even",
@@ -133,6 +148,8 @@ def main():
     small_keys = set(
         keys[0::2] if a.small_keys == "even" else keys if a.small_keys == "all" else []
     )
+    if small_keys and not a.small:
+        raise SystemExit("--small is required unless --small-keys none")
     prov = [a.provider]
     gate = create_ort_session(ort, a.gate, providers=prov)
     small = create_ort_session(ort, a.small, providers=prov) if small_keys else None
@@ -152,7 +169,14 @@ def main():
     kidx = {k: i for i, k in enumerate(keys)}
     srows = {}
     rgbs, greys = {}, {}
-    checked = []
+    checked, jpeg_delta = [], []
+    nk = len(keys)
+    q = max(1, min(a.check, nk) // 3)
+    check_keys = (
+        set(keys[:q])
+        | set(keys[nk // 2 : nk // 2 + q])
+        | set(keys[max(0, nk - q - 1) : nk - 1])
+    )
     c = av.open(a.video)
     st = c.streams.video[0]
     st.thread_type = "AUTO"
@@ -162,20 +186,35 @@ def main():
     pi = 0
 
     def run_key(k, p2_index):
-        nonlocal checked
         rgb = cv2.cvtColor(rgbs[k], cv2.COLOR_BGR2RGB)
         m2, p2 = greys[max(k - 2, 0)], greys[p2_index]
-        if len(checked) < a.check:
+        if k in check_keys:
+            # B parity (frame alignment, tile cut) and the gate's score change when the same tiles go
+            # through the JPEG q95 round trip the training set used
             mine = merge([r for t in b_tiles(det, rgb) for r in t], MERGE_RADIUS, TOP_K)
             checked.append(rows_match(mine, [r for r in raw[str(k)] if r[4] == 0]))
-            if len(checked) == a.check:
-                print("B parity per key", [round(v, 2) for v in checked], flush=True)
-                if np.mean(checked) < 0.9:
-                    print(
-                        "B rows do not match detections.json: frame index or tile cut differs",
-                        flush=True,
-                    )
-                    raise SystemExit(4)
+            xr, _ = batch_inputs(rgb, m2, p2, tiles, (x0, y0), GATE_SIZE)
+            xj, _ = batch_inputs(
+                jpeg_trip(rgb, True),
+                jpeg_trip(m2, False),
+                jpeg_trip(p2, False),
+                tiles,
+                (x0, y0),
+                GATE_SIZE,
+            )
+            sr = gate.run(["tile_score"], {"tiles": xr})[0]
+            sj = gate.run(["tile_score"], {"tiles": xj})[0]
+            jpeg_delta.extend(np.abs(sr - sj).tolist())
+            if (
+                len(checked) == 4 and np.mean(checked) < 0.9
+            ):  # fail early on the first keys
+                print(
+                    "B parity per key",
+                    checked,
+                    "-> frame index or tile cut differs",
+                    flush=True,
+                )
+                raise SystemExit(4)
         xg, _ = batch_inputs(rgb, m2, p2, tiles, (x0, y0), GATE_SIZE)
         scores[kidx[k]] = np.concatenate(
             [
@@ -222,7 +261,7 @@ def main():
             rgbs[idx] = fr.to_ndarray(format="bgr24")[y0:y1, x0:x1]
         if idx in grey_need:
             greys[idx] = fr.to_ndarray(format="gray")[y0:y1, x0:x1]
-        del fr
+        prev = fr
         while pi < len(keys) and idx >= keys[pi] + 2:
             run_key(keys[pi], keys[pi] + 2)
             pi += 1
@@ -234,6 +273,9 @@ def main():
                 )
         if pi >= len(keys):
             break
+    if last >= 0 and last not in greys:
+        greys[last] = prev.to_ndarray(format="gray")[y0:y1, x0:x1]
+    del prev
     c.close()
     while (
         pi < len(keys) and keys[pi] <= last
@@ -243,6 +285,14 @@ def main():
         pi += 1
     if pi < len(keys) or np.isnan(scores).any():
         raise SystemExit(f"only {pi} of {len(keys)} keys done (last frame {last})")
+    print(
+        "B parity per key (start/middle/end)",
+        [round(v, 2) for v in checked],
+        flush=True,
+    )
+    if len(checked) < len(check_keys) or np.mean(checked) < 0.9:
+        print("B parity failed or incomplete: nothing written", flush=True)
+        raise SystemExit(4)
     np.savez_compressed(
         out / "gate_scores.npz",
         keys=np.asarray(keys),
@@ -260,9 +310,16 @@ def main():
         "video_sha256_head_tail_64MiB": sha256_head_tail(a.video),
         "detections_sha256": sha256_file(a.detections),
         "gate_onnx_sha256": sha256_file(a.gate),
-        "small_onnx_sha256": sha256_file(a.small),
+        "small_onnx_sha256": sha256_file(a.small) if a.small else None,
         "b_model_sha256": sha256_file(a.b_model),
         "b_parity": checked,
+        "b_parity_keys": sorted(check_keys),
+        "gate_jpeg_roundtrip_abs_delta": {
+            "median": float(np.median(jpeg_delta)),
+            "p99": float(np.quantile(jpeg_delta, 0.99)),
+            "max": float(np.max(jpeg_delta)),
+            "tiles": len(jpeg_delta),
+        },
         "keys": len(keys),
         "small_keys": len(small_keys),
         "tile": TILE,
