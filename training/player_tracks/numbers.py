@@ -50,6 +50,33 @@ def vote(reads, support=2.4, lead=2.0):
     return ranked[0][0] if ranked[0][1] >= lead * max(rivals, default=0) else None
 
 
+def saved_reads(path, job):
+    """``(crops done, reads)`` from an interrupted run of the same job, else ``(0, {})``.
+
+    The file is cut back to its last complete line, so that new lines can be added.
+    """
+    done, reads, good = 0, {}, 0
+    if path.exists():
+        with open(path, "rb") as stream:
+            for number, line in enumerate(stream):
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    break
+                if not line.endswith(b"\n") or (number == 0 and row != job):
+                    break
+                if number:
+                    done = row["done"]
+                    reads.update({int(i): read for i, read in row["reads"].items()})
+                good += len(line)
+    if good:
+        with open(path, "r+b") as stream:
+            stream.truncate(good)
+    else:
+        path.write_bytes(json.dumps(job).encode() + b"\n")
+    return done, reads
+
+
 def main():
     import cv2
     import torch
@@ -75,8 +102,14 @@ def main():
         int(0.12 * w),
         int(0.88 * w),
     )
-    reads, began = {}, time.time()
-    for k in range(0, len(wanted), 64):
+    partial = args.output.with_suffix(".partial.jsonl")
+    made = args.crops.stat()
+    job = {"crops": made.st_size, "made": made.st_mtime_ns, "wanted": len(wanted)}
+    first, reads = saved_reads(partial, job | {"every": args.every})
+    if first:
+        print(f"carrying on after {first} crops", flush=True)
+    began = time.time()
+    for k in range(first, len(wanted), 64):
         batch = wanted[k : k + 64]
         shirts = np.stack(
             [
@@ -91,17 +124,23 @@ def main():
         x = torch.tensor(shirts.transpose(0, 3, 1, 2) / 127.5 - 1, dtype=torch.float32)
         with torch.no_grad():
             texts, scores = reader.tokenizer.decode(reader(x).softmax(-1))
-        for i, text, score in zip(batch, texts, scores, strict=True):
-            if text.isdigit():
-                reads[int(i)] = [text, round(float(score.prod()), 3)]
+        new = {
+            int(i): [text, round(float(score.prod()), 3)]
+            for i, text, score in zip(batch, texts, scores, strict=True)
+            if text.isdigit()
+        }
+        reads.update(new)
+        with open(partial, "a", encoding="utf-8", newline="\n") as stream:
+            stream.write(json.dumps({"done": k + len(batch), "reads": new}) + "\n")
         if (k // 64) % 10 == 0:
-            rate = (time.time() - began) / (k + len(batch))
+            rate = (time.time() - began) / (k + len(batch) - first)
             left_min = rate * (len(wanted) - k) / 60
             print(
                 f"{k + len(batch)}/{len(wanted)} crops, {left_min:.0f} min left",
                 flush=True,
             )
     args.output.write_text(json.dumps(reads), encoding="utf-8")
+    partial.unlink()
     print(f"{len(reads)} numeric reads", flush=True)
 
 
