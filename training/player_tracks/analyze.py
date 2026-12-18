@@ -13,6 +13,7 @@ import numpy as np
 from scipy.ndimage import gaussian_filter
 from scipy.optimize import linear_sum_assignment
 
+from training.player_tracks.camera import FieldCamera
 from training.player_tracks.events import (
     assign_pass_flight,
     estimate_control,
@@ -25,7 +26,7 @@ from training.player_tracks.events import (
     time_summary,
 )
 
-VERSION = "0.1.1"
+VERSION = "0.2.0"
 KIT_NAMES = (
     "white",
     "navy",
@@ -95,6 +96,11 @@ def fingerprint(path):
 
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--camera",
+        type=Path,
+        help="field_camera/1 file calibrated on this field; replaces the outline fit",
+    )
     parser.add_argument(
         "--rows", type=Path, required=True, help="SoccerCam b_person_rows/1 JSON"
     )
@@ -726,6 +732,7 @@ def write_output(
             "ball_track",
             "game_json",
             "appearance",
+            "camera",
             "near",
             "framer_config",
             "stoppages",
@@ -803,13 +810,17 @@ def main():
     validate_rows(rows, game, args)
     field_size = game_field_size(rows.get("game", ""), game)
     dimensions = np.array([field_size.length_m, field_size.width_m])
-    geometry = build_field_geometry(
-        np.asarray(rows["polygon_px"], dtype=np.float32),
-        field_length_m=dimensions[0],
-        field_width_m=dimensions[1],
-        ball_diameter_m=field_size.ball_diameter_m,
-        image_size=(rows["width"], rows["height"]),
-    )
+    if args.camera:
+        geometry = FieldCamera.load(args.camera)
+        dimensions = np.array([geometry.length_m, geometry.width_m])
+    else:
+        geometry = build_field_geometry(
+            np.asarray(rows["polygon_px"], dtype=np.float32),
+            field_length_m=dimensions[0],
+            field_width_m=dimensions[1],
+            ball_diameter_m=field_size.ball_diameter_m,
+            image_size=(rows["width"], rows["height"]),
+        )
     if not geometry.valid:
         raise ValueError("field outline does not support pitch projection")
     indices = [

@@ -624,3 +624,27 @@ def test_a_short_piece_is_never_called_a_third_kit():
     assert judge.verdict(short) == "unsure"
     assert judge.verdict(long) == "other"
     assert judge.verdict(near) == "A"
+
+
+def test_field_camera_round_trips_and_measures_height(tmp_path):
+    from training.player_tracks.camera import FieldCamera
+
+    camera = FieldCamera(
+        length_m=85.0,
+        width_m=59.0,
+        position=(42.0, -5.0, 5.0),
+        angles=(-0.07, 0.47, 0.03),
+        focal=2420.0,
+        vertical_scale=0.94,
+        centre=(3840.0, 1080.0),
+        lens=(-0.003, -0.15, 0.1),
+    )
+    camera.save(tmp_path / "camera.json", {"source": "test"})
+    camera = FieldCamera.load(tmp_path / "camera.json")
+    spots = np.array([[0, 0], [85, 0], [42, 30], [5, 55], [80, 58]], float)
+    feet = camera.world_to_image(spots)
+    assert np.allclose(camera.image_to_world(feet), spots, atol=1e-6)
+    heads = camera.world_to_image(spots[2:3], height=1.6)
+    box = [feet[2, 0] - 10, heads[0, 1], feet[2, 0] + 10, feet[2, 1]]
+    assert abs(camera.heights([box])[0] - 1.6) < 0.05
+    assert np.isnan(camera.image_to_world([[3840, -2000]])).all()
