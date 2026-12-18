@@ -64,6 +64,7 @@ DECODE_PATHS: dict[str, str] = {
     "training/cli/detect_speed_bench.py": "refuses",
     "training/cli/xe_fixed_cost_bench.py": "refuses",
     "training/cli/xe_int8_bench.py": "refuses",
+    "training/cli/xe_shape_bench.py": "refuses",
     # refuses-inline: runs against a pinned older product checkout that has no refuse_rotated
     "training/worker/fop/bseg_run.py": "refuses-inline",
     # autodetect
