@@ -15,9 +15,10 @@ Each preset's step ``type`` is a registered built-in step name
 ``step_id`` is set equal to the type for the single-instance presets here.
 
 The homegrown preset leaves model sources unset. With nothing configured, field
-detection uses the public field model, and ball detection requests its licensed
-model when signed in. Each step accepts a local model_path (or an explicit
-model_key) instead.
+detection and ball detection both use their openly published GPL-3.0 models
+(downloaded once and verified by sha256), and person detection uses the bundled
+person model. Each step accepts a local model_path (or an explicit model_key)
+instead.
 """
 
 from __future__ import annotations
@@ -39,9 +40,9 @@ PRESETS: dict[str, list[_PresetStep]] = {
     # broadcast-style virtual-camera crop following the ball.
     #
     # NOTE: the detect and field_detect steps deliberately carry NO model
-    # source (model_key / model_path). Unset, field detection uses its public
-    # model and ball detection its licensed one; the user can set a model_path
-    # or model_key after picking this preset. See the module docstring.
+    # source (model_key / model_path). Unset, both use their openly published
+    # models; the user can set a model_path or model_key after picking this
+    # preset. See the module docstring.
     "homegrown": [
         (
             "stitch_correct",
@@ -77,9 +78,9 @@ PRESETS: dict[str, list[_PresetStep]] = {
         (
             "ball_detect",
             "ball_detect",
-            # The heatmap candidate detector. Model source intentionally
-            # omitted — a signed-in TTT account supplies the licensed model by
-            # default, or the user sets model_path (local .onnx). Only
+            # Model source intentionally omitted — uses the openly published
+            # public ball model (and bundled person model) by default, or the
+            # user sets model_path (local .onnx) or model_key (licensed). Only
             # inference tunables get defaults here.
             {
                 "device": "cuda:0",

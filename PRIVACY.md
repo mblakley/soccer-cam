@@ -1,6 +1,6 @@
 # Privacy policy
 
-*Last updated: 2026-12-03*
+*Last updated: 2026-12-18*
 
 soccer-cam runs on your own computer. The project operates no analytics, usage
 statistics or crash reporting, and your recordings, configuration and logs stay
@@ -59,7 +59,7 @@ that service under its own privacy policy.
 | **TeamSnap** ([privacy policy](https://www.teamsnap.com/privacy-policy)) | Your TeamSnap authorization, and requests for team schedules. |
 | **PlayMetrics** ([privacy policy](https://app.playmetrics.com/privacy-policy)) | Your PlayMetrics user name and password, through Google's sign-in service, and requests for team calendars. |
 | **Calendar feeds** | Requests to the feed address you enter. |
-| **Processing pipeline**, field detection ([GitHub privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)) | The first time it runs with no other field model set, the public field model is downloaded once from this project's GitHub releases: your IP address and ordinary request headers. |
+| **Processing pipeline**, field and ball detection ([GitHub privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)) | The first time either step runs with no other model set, its public model is downloaded once from this project's GitHub releases and checked against a pinned SHA-256: your IP address and ordinary request headers. |
 | **Hosted account service** (optional sign-in) | Your sign-in; information about this computer, its cameras, recordings and processing progress, including links to published videos; and requests for work, models and plugins. Plugins it provides are downloaded and run on your computer. That service's own privacy policy applies to what you send it. |
 | **Moment tagging and multi-computer processing** | Data exchanged with the server or computer whose address you enter. |
 
