@@ -143,12 +143,16 @@ def cmd_quant(a) -> None:
     nodes = list(m.graph.node)
     exclude = [n.name for n in nodes if a.exclude and re.search(a.exclude, n.name)]
     ops = None if a.ops == "all" else a.ops.split(",")
+    # ORT raises "No data is collected" when the tile count is a multiple of the flush size.
+    flush = 8
+    while len(tiles) % flush == 0:
+        flush += 1
     t = time.time()
     quantize_static(
         str(pre),
         str(a.output),
         Reader(),
-        quant_format=QuantFormat.QDQ,
+        quant_format=QuantFormat.QDQ if a.format == "qdq" else QuantFormat.QOperator,
         op_types_to_quantize=ops,
         per_channel=a.per_channel,
         activation_type=QuantType.QUInt8 if a.act == "u8" else QuantType.QInt8,
@@ -159,7 +163,7 @@ def cmd_quant(a) -> None:
             "percentile": CalibrationMethod.Percentile,
             "entropy": CalibrationMethod.Entropy,
         }[a.calib],
-        extra_options={"CalibMaxIntermediateOutputs": 8, "WeightSymmetric": True},
+        extra_options={"CalibMaxIntermediateOutputs": flush, "WeightSymmetric": True},
     )
     # quantize_static does not always carry custom metadata (normalisation lives there).
     src = onnx.load(str(a.model), load_external_data=False)
@@ -175,6 +179,7 @@ def cmd_quant(a) -> None:
                 "output": a.output,
                 "sha256": sha256(a.output),
                 "ops": a.ops,
+                "format": a.format,
                 "act": a.act,
                 "calib": a.calib,
                 "per_channel": a.per_channel,
@@ -188,7 +193,12 @@ def cmd_quant(a) -> None:
 
 
 def _per_tile(models, ep, tiles, n, warmup, mean, std):
-    sess = {k: open_session(Path(p), ep) for k, p in models.items()}
+    sess, failed = {}, {}
+    for k, p in models.items():
+        try:
+            sess[k] = open_session(Path(p), ep)
+        except Exception as e:  # noqa: BLE001 - e.g. DirectML refuses some QDQ graphs
+            failed[k] = {"error": str(e)[-160:]}
     name = next(iter(sess.values())).get_inputs()[0].name
     times = {k: [] for k in sess}
     keys = list(sess)
@@ -208,7 +218,7 @@ def _per_tile(models, ep, tiles, n, warmup, mean, std):
             "p90_ms": round(1000 * float(np.percentile(v, 90)), 1),
         }
         for k, v in times.items()
-    }
+    } | failed
 
 
 def _loose(ref, new, thr, px=4.0):
@@ -416,6 +426,7 @@ def main() -> None:
         "--calib", choices=("minmax", "percentile", "entropy"), default="minmax"
     )
     q.add_argument("--per-channel", action="store_true")
+    q.add_argument("--format", choices=("qdq", "qop"), default="qdq")
     q.add_argument("--exclude", default="", help="regex of node names kept fp32")
     q.add_argument("--output", required=True)
     q.set_defaults(func=cmd_quant)
