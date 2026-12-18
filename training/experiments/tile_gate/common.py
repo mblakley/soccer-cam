@@ -147,15 +147,17 @@ def native_per_cell(kind: str) -> float:
 
 
 def heat_targets(rows, kind: str) -> np.ndarray:
-    """Soft heatmap target for one tile: a Gaussian per B row (tile px), peak = B's score, max over
-    rows. sigma (cells) = max(0.6, size / (4 x native px per cell))."""
+    """Soft heatmap target for one tile: a Gaussian per B row (tile px) centred on the row's cell,
+    peak = B's score, max over rows. sigma (cells) = max(0.6, size / (4 x native px per cell))."""
     m = MODELS[kind]
     n = m["size"] // m["stride"]
     npc = native_per_cell(kind)
     yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
     t = np.zeros((n, n), np.float32)
     for x, y, s, d in rows:
-        cx, cy = x / npc - 0.5, y / npc - 0.5
+        # centred on the row's cell (CenterNet): the peak cell equals B's score exactly; the
+        # offset head carries the sub-cell position
+        cx, cy = float(np.floor(x / npc)), float(np.floor(y / npc))
         sig = max(0.6, d / (4 * npc))
         t = np.maximum(
             t, s * np.exp(-((xx - cx) ** 2 + (yy - cy) ** 2) / (2 * sig * sig))

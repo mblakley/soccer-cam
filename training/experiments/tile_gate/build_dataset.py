@@ -97,7 +97,7 @@ def b_tiles(det: DetrBoxDetector, rgb: np.ndarray) -> list[list[tuple]]:
     return out
 
 
-def build_game(g: dict, spec: dict, session, out: Path) -> dict:
+def build_game(g: dict, spec: dict, session, out: Path, stage: Path | None) -> dict:
     gid = g["game_id"]
     refuse_excluded(gid)
     gj = json.loads(Path(g["game_json"]).read_bytes())
@@ -120,7 +120,17 @@ def build_game(g: dict, spec: dict, session, out: Path) -> dict:
     span = 2 + step * (kpw - 1) + 3
     rng = np.random.default_rng(int(sha256_json([gid, spec["seed"], "empty"])[:12], 16))
 
-    c = av.open(g["video"])
+    key_pos = {2 + j * step for j in range(kpw)}
+    grey_pos = {p + d for p in key_pos for d in (-2, 2)}
+    assert not key_pos & grey_pos, "key_step must keep keys and their +-2 frames apart"
+    video = g["video"]
+    if stage is not None:  # pull-local-process-push: decode a local copy, not the share
+        local = stage / f"{gid}{Path(video).suffix}"
+        shutil.copy2(video, local)
+        if local.stat().st_size != Path(video).stat().st_size:
+            raise SystemExit(f"staging {video}: size mismatch")
+        video = str(local)
+    c = av.open(video)
     st = c.streams.video[0]
     st.thread_type = "AUTO"
     fps = float(st.average_rate)
@@ -147,7 +157,13 @@ def build_game(g: dict, spec: dict, session, out: Path) -> dict:
                 first = False
             if fr.time is None or fr.time < s0 / fps - 0.5 / fps:
                 continue
-            buf.append((fr.pts, fr.to_ndarray(format="bgr24")[y0:y1, x0:x1]))
+            j = len(buf)  # local position: keys need RGB, keys +-2 need grey only
+            if j in key_pos:
+                buf.append((fr.pts, fr.to_ndarray(format="bgr24")[y0:y1, x0:x1]))
+            elif j in grey_pos:
+                buf.append((fr.pts, fr.to_ndarray(format="gray")[y0:y1, x0:x1]))
+            else:
+                buf.append((fr.pts, None))
             if len(buf) >= span:
                 break
         if len(buf) < span:
@@ -157,8 +173,10 @@ def build_game(g: dict, spec: dict, session, out: Path) -> dict:
         for j in range(kpw):
             k = 2 + j * step
             rgb = cv2.cvtColor(buf[k][1], cv2.COLOR_BGR2RGB)
-            gm2 = cv2.cvtColor(buf[k - 2][1], cv2.COLOR_BGR2GRAY)
-            gp2 = cv2.cvtColor(buf[k + 2][1], cv2.COLOR_BGR2GRAY)
+            gm2, gp2 = (
+                buf[k - 2][1],
+                buf[k + 2][1],
+            )  # PyAV 'gray' (swscale), as at inference
             per_tile = b_tiles(det, rgb)
             merged = merge([r for t in per_tile for r in t], MERGE_RADIUS, TOP_K)
             arrays, tiles = {}, []
@@ -196,8 +214,8 @@ def build_game(g: dict, spec: dict, session, out: Path) -> dict:
                         "origin": [int(origin[0]), int(origin[1])],
                         "stored": bool(keep),
                         "weight": weight if keep else 0.0,
-                        "th": int(min(560, y1 - origin[1])),
-                        "tw": int(min(560, x1 - origin[0])),
+                        "th": int(min(560, min(y1, h) - origin[1])),
+                        "tw": int(min(560, min(x1, w) - origin[0])),
                         "rows": [[round(float(v), 3) for v in r] for r in rows],
                     }
                 )
@@ -210,7 +228,9 @@ def build_game(g: dict, spec: dict, session, out: Path) -> dict:
                         "i": n_samples,
                         "window": wi,
                         "pts": int(pts),
-                        "frame_from_pts": round(float(pts * st.time_base) * fps),
+                        "frame_approx_from_pts_do_not_join": round(
+                            float(pts * st.time_base) * fps
+                        ),
                         "tiles": tiles,
                         "merged": [[round(float(v), 3) for v in r] for r in merged],
                     }
@@ -225,11 +245,14 @@ def build_game(g: dict, spec: dict, session, out: Path) -> dict:
     rows_f.close()
     c.close()
     det.close()
+    vsha = sha256_head_tail(video)
+    if video != g["video"]:
+        Path(video).unlink()
     info = {
         "game_id": gid,
         "role": role,
         "video": g["video"],
-        "video_sha256_head_tail_64MiB": sha256_head_tail(g["video"]),
+        "video_sha256_head_tail_64MiB": vsha,
         "polygon_sha256": sha256_json(gj["field_polygon"]),
         "src_size": [w, h],
         "fps": fps,
@@ -255,6 +278,11 @@ def main() -> None:
     )
     ap.add_argument("--out", required=True)
     ap.add_argument(
+        "--stage",
+        default="",
+        help="local folder; each video is copied here, decoded, then deleted",
+    )
+    ap.add_argument(
         "--smoke-provider",
         default="",
         help="smoke test only: run B on this provider instead of CUDA",
@@ -270,6 +298,9 @@ def main() -> None:
     if msha != a.model_sha256:
         raise SystemExit(f"refused: model sha256 {msha} != expected {a.model_sha256}")
     out.mkdir(parents=True, exist_ok=True)
+    stage = Path(a.stage).resolve() if a.stage else None
+    if stage is not None:
+        stage.mkdir(parents=True, exist_ok=True)
     provider = a.smoke_provider or "CUDAExecutionProvider"
     spec["_provider"] = provider
     session = create_ort_session(ort, a.model, providers=[provider])
@@ -291,7 +322,7 @@ def main() -> None:
         "games": {},
     }
     for g in spec["games"]:
-        manifest["games"][g["game_id"]] = build_game(g, spec, session, out)
+        manifest["games"][g["game_id"]] = build_game(g, spec, session, out, stage)
         (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
     print("done", flush=True)
 

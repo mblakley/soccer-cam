@@ -49,6 +49,7 @@ from video_grouper.inference.detr_detector import (
     merge,
 )
 from video_grouper.inference.ort_cuda import create_ort_session
+from video_grouper.inference.world_geometry import polygon_sha256
 from video_grouper.utils.video_rotation import refuse_rotated
 
 
@@ -82,7 +83,16 @@ def rows_match(mine, theirs, tol_px=1.5, tol_s=0.03) -> float:
 
 def main():
     ap = argparse.ArgumentParser()
-    for k in ("video", "game-json", "detections", "gate", "small", "b-model", "out"):
+    for k in (
+        "video",
+        "game-json",
+        "polygon",
+        "detections",
+        "gate",
+        "small",
+        "b-model",
+        "out",
+    ):
         ap.add_argument(f"--{k}", required=True)
     ap.add_argument(
         "--small-keys",
@@ -90,6 +100,14 @@ def main():
         help="'even' (every other detections key), 'all', or 'none'",
     )
     ap.add_argument("--check", type=int, default=12)
+    ap.add_argument(
+        "--provider",
+        default="CUDAExecutionProvider",
+        help="DmlExecutionProvider for a plumbing smoke test",
+    )
+    ap.add_argument(
+        "--max-keys", type=int, default=0, help="plumbing smoke test: stop after N keys"
+    )
     ap.add_argument("--chunk", type=int, default=128, help="tiles per ONNX call")
     a = ap.parse_args()
     out = Path(a.out)
@@ -100,31 +118,40 @@ def main():
     det_doc = json.loads(Path(a.detections).read_bytes())
     raw = det_doc["raw_candidate_frames"]
     keys = sorted(int(k) for k in raw)
+    if a.max_keys:
+        keys = keys[: a.max_keys]
     w, h = det_doc["src_w"], det_doc["src_h"]
-    polygon = np.asarray(gj["field_polygon"], float)
+    # The polygon B's replayed rows were made with (its sha is in the detections' input binding);
+    # game.json's polygon can differ, and a different polygon is a different tile grid.
+    polygon = np.asarray(json.loads(Path(a.polygon).read_bytes())["polygon"], float)
+    bound = (det_doc.get("input_binding") or {}).get("polygon_sha256")
+    if bound != polygon_sha256(polygon):
+        raise SystemExit(
+            f"refused: --polygon sha {polygon_sha256(polygon)} != detections' binding {bound}"
+        )
     tiles = band_tiles(polygon, w, h)
     small_keys = set(
         keys[0::2] if a.small_keys == "even" else keys if a.small_keys == "all" else []
     )
-    prov = ["CUDAExecutionProvider"]
+    prov = [a.provider]
     gate = create_ort_session(ort, a.gate, providers=prov)
     small = create_ort_session(ort, a.small, providers=prov) if small_keys else None
     bsess = create_ort_session(ort, a.b_model, providers=prov)
     for s in (gate, small, bsess):
-        if s is not None and s.get_providers()[0] != "CUDAExecutionProvider":
+        if s is not None and s.get_providers()[0] != a.provider:
             raise SystemExit(f"refused: not on CUDA ({s.get_providers()})")
     det = DetrBoxDetector(bsess, DetectorConfig(polygon=polygon, src_w=w, src_h=h))
     if [tuple(o) for o in det.origins] != [tuple(o) for o in tiles]:
         raise SystemExit("tile grid differs from the product's")
     x0, y0, x1, y1 = det._read_rect
-    need = {}
-    for k in keys:
-        for d in (-2, 0, 2):
-            need[k + d] = need.get(k + d, 0) + 1
+    # Frames read per key k: RGB of k, PyAV grey of max(k-2, 0) and of min(k+2, last frame).
+    # The same clamp is the product rule at the ends of a video.
+    rgb_need = set(keys)
+    grey_need = {max(k - 2, 0) for k in keys} | {k + 2 for k in keys} | set(keys)
     scores = np.full((len(keys), len(tiles)), np.nan, np.float32)
     kidx = {k: i for i, k in enumerate(keys)}
     srows = {}
-    bands = {}
+    rgbs, greys = {}, {}
     checked = []
     c = av.open(a.video)
     st = c.streams.video[0]
@@ -132,82 +159,90 @@ def main():
     if (st.codec_context.width, st.codec_context.height) != (w, h):
         raise SystemExit("video size differs from detections.json")
     t0 = time.time()
-    pending = list(keys)
     pi = 0
+
+    def run_key(k, p2_index):
+        nonlocal checked
+        rgb = cv2.cvtColor(rgbs[k], cv2.COLOR_BGR2RGB)
+        m2, p2 = greys[max(k - 2, 0)], greys[p2_index]
+        if len(checked) < a.check:
+            mine = merge([r for t in b_tiles(det, rgb) for r in t], MERGE_RADIUS, TOP_K)
+            checked.append(rows_match(mine, [r for r in raw[str(k)] if r[4] == 0]))
+            if len(checked) == a.check:
+                print("B parity per key", [round(v, 2) for v in checked], flush=True)
+                if np.mean(checked) < 0.9:
+                    print(
+                        "B rows do not match detections.json: frame index or tile cut differs",
+                        flush=True,
+                    )
+                    raise SystemExit(4)
+        xg, _ = batch_inputs(rgb, m2, p2, tiles, (x0, y0), GATE_SIZE)
+        scores[kidx[k]] = np.concatenate(
+            [
+                gate.run(["tile_score"], {"tiles": xg[i : i + a.chunk]})[0]
+                for i in range(0, len(xg), a.chunk)
+            ]
+        )
+        if k in small_keys:
+            xs, hw = batch_inputs(rgb, m2, p2, tiles, (x0, y0), SMALL_SIZE)
+            rows = []
+            n = max(1, a.chunk // 4)
+            for i in range(0, len(xs), n):
+                hm, sz, of = small.run(
+                    ["heat", "size", "offset"], {"tiles": xs[i : i + n]}
+                )
+                for j in range(len(hm)):
+                    ti = i + j
+                    th, tw = hw[ti]
+                    ox, oy = tiles[ti]
+                    rows += [
+                        [
+                            round(ox + x, 2),
+                            round(oy + y, 2),
+                            round(s, 4),
+                            round(d, 2),
+                            ti,
+                        ]
+                        for x, y, s, d in decode_small(hm[j, 0], sz[j, 0], of[j])
+                        if x < tw and y < th
+                    ]
+            srows[str(k)] = rows
+
+    def forget(upto):
+        for dct in (rgbs, greys):
+            for j in [j for j in dct if j < upto - 2]:
+                del dct[j]
+
+    last = -1
     for idx, fr in enumerate(c.decode(st)):
+        last = idx
         if idx == 0:
             refuse_rotated(fr, a.video)
-        if idx in need:
-            bands[idx] = fr.to_ndarray(format="bgr24")[y0:y1, x0:x1]
-        while pi < len(pending) and idx >= pending[pi] + 2:
-            k = pending[pi]
+        if idx in rgb_need:
+            rgbs[idx] = fr.to_ndarray(format="bgr24")[y0:y1, x0:x1]
+        if idx in grey_need:
+            greys[idx] = fr.to_ndarray(format="gray")[y0:y1, x0:x1]
+        del fr
+        while pi < len(keys) and idx >= keys[pi] + 2:
+            run_key(keys[pi], keys[pi] + 2)
             pi += 1
-            if any(j not in bands for j in (k - 2, k, k + 2)):
-                raise SystemExit(f"key {k}: frames missing (decode ended early?)")
-            rgb = cv2.cvtColor(bands[k], cv2.COLOR_BGR2RGB)
-            m2 = cv2.cvtColor(bands[k - 2], cv2.COLOR_BGR2GRAY)
-            p2 = cv2.cvtColor(bands[k + 2], cv2.COLOR_BGR2GRAY)
-            if len(checked) < a.check:
-                mine = merge(
-                    [r for t in b_tiles(det, rgb) for r in t], MERGE_RADIUS, TOP_K
-                )
-                theirs = [r for r in raw[str(k)] if r[4] == 0]
-                checked.append(rows_match(mine, theirs))
-                if len(checked) == a.check:
-                    print(
-                        "B parity per key", [round(v, 2) for v in checked], flush=True
-                    )
-                    if np.mean(checked) < 0.9:
-                        print(
-                            "B rows do not match detections.json: frame index or tile cut differs",
-                            flush=True,
-                        )
-                        raise SystemExit(4)
-            xg, _ = batch_inputs(rgb, m2, p2, tiles, (x0, y0), GATE_SIZE)
-            sc = np.concatenate(
-                [
-                    gate.run(["tile_score"], {"tiles": xg[i : i + a.chunk]})[0]
-                    for i in range(0, len(xg), a.chunk)
-                ]
-            )
-            scores[kidx[k]] = sc
-            if k in small_keys:
-                xs, hw = batch_inputs(rgb, m2, p2, tiles, (x0, y0), SMALL_SIZE)
-                rows = []
-                for i in range(0, len(xs), a.chunk // 4):
-                    hm, sz, of = small.run(
-                        ["heat", "size", "offset"], {"tiles": xs[i : i + a.chunk // 4]}
-                    )
-                    for j in range(len(hm)):
-                        ti = i + j
-                        th, tw = hw[ti]
-                        ox, oy = tiles[ti]
-                        rows += [
-                            [
-                                round(ox + x, 2),
-                                round(oy + y, 2),
-                                round(s, 4),
-                                round(d, 2),
-                                ti,
-                            ]
-                            for x, y, s, d in decode_small(hm[j, 0], sz[j, 0], of[j])
-                            if x < tw and y < th
-                        ]
-                srows[str(k)] = rows
-            for d in (-2, 0, 2):
-                need[k + d] -= 1
-                if need[k + d] == 0:
-                    bands.pop(k + d, None)
+            forget(keys[pi] if pi < len(keys) else idx)
             if pi % 500 == 0:
                 print(
                     f"key {pi}/{len(keys)} frame {idx} {time.time() - t0:.0f}s",
                     flush=True,
                 )
-        if pi >= len(pending):
+        if pi >= len(keys):
             break
     c.close()
-    if pi < len(pending) or np.isnan(scores).any():
-        raise SystemExit(f"only {pi} of {len(pending)} keys done")
+    while (
+        pi < len(keys) and keys[pi] <= last
+    ):  # the video ends before k+2: grey of the last frame
+        k = keys[pi]
+        run_key(k, max(j for j in greys if j <= min(k + 2, last)))
+        pi += 1
+    if pi < len(keys) or np.isnan(scores).any():
+        raise SystemExit(f"only {pi} of {len(keys)} keys done (last frame {last})")
     np.savez_compressed(
         out / "gate_scores.npz",
         keys=np.asarray(keys),

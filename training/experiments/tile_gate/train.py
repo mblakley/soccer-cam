@@ -40,7 +40,9 @@ from training.experiments.tile_gate.common import (
 )
 
 GAMMA = 2.0
-SIZE_OFFSET_MIN_SCORE = 0.3  # B rows that train size and offset
+SIZE_OFFSET_MIN_SCORE = (
+    0.2  # B rows that train size and offset (ball_select ranks rows from 0.20)
+)
 GATE_TAUS = (
     0.2,
     0.3,
@@ -144,7 +146,15 @@ def load_index(root: Path, roles: tuple[str, ...]):
             for t in s["tiles"]:
                 if t["stored"]:
                     items.append(
-                        (gid, s["i"], t["t"], t["weight"], t["rows"], t["origin"])
+                        (
+                            gid,
+                            s["i"],
+                            t["t"],
+                            t["weight"],
+                            t["rows"],
+                            t["origin"],
+                            s["window"],
+                        )
                     )
     return man, items
 
@@ -162,15 +172,11 @@ class Tiles(torch.utils.data.Dataset):
         return len(self.items)
 
     def pixels(self, i):
-        gid, si, ti, _, rows, origin = self.items[i]
-        z = np.load(self.root / gid / "samples" / f"{si}.npz")
-        rgb = cv2.cvtColor(unjpeg(z[f"rgb_{ti}"], False), cv2.COLOR_BGR2RGB)
-        return (
-            rgb,
-            unjpeg(z[f"m2_{ti}"], True),
-            unjpeg(z[f"p2_{ti}"], True),
-            local_rows(rows, origin),
-        )
+        gid, si, ti, _, rows, origin, _ = self.items[i]
+        with np.load(self.root / gid / "samples" / f"{si}.npz") as z:
+            rgb = cv2.cvtColor(unjpeg(z[f"rgb_{ti}"], False), cv2.COLOR_BGR2RGB)
+            m2, p2 = unjpeg(z[f"m2_{ti}"], True), unjpeg(z[f"p2_{ti}"], True)
+        return rgb, m2, p2, local_rows(rows, origin)
 
     def __getitem__(self, i):
         rgb, m2, p2, rows = self.pixels(i)
@@ -178,7 +184,7 @@ class Tiles(torch.utils.data.Dataset):
             rng = np.random.default_rng()
             if rng.random() < 0.5:  # mirror
                 rgb, m2, p2 = rgb[:, ::-1], m2[:, ::-1], p2[:, ::-1]
-                rows = [(559.0 - x, y, s, d) for x, y, s, d in rows]
+                rows = [(560.0 - x, y, s, d) for x, y, s, d in rows]
             if rng.random() < 0.5:  # time reversal: k-2 <-> k+2
                 m2, p2 = p2, m2
             g, b = (
@@ -247,53 +253,116 @@ def losses(kind, out, heat_t, tile_t, reg):
 
 @torch.no_grad()
 def predict(model, kind, loader, dev):
+    """fp32 (no autocast), so validation numbers come from the same arithmetic as the ONNX."""
     model.eval()
     res = []
     for x, *_ in loader:
-        with torch.autocast(dev.type, enabled=dev.type == "cuda"):
-            out = model(x.to(dev, non_blocking=True))
+        out = model(x.to(dev, non_blocking=True))
         if kind == "gate":
-            res.append(torch.sigmoid(out[1].float()).cpu().numpy())
+            res.append(torch.sigmoid(out[1]).cpu().numpy())
         else:
             res += [
-                (
-                    torch.sigmoid(h.float()).cpu().numpy()[0],
-                    s.float().cpu().numpy()[0],
-                    o.float().cpu().numpy(),
-                )
+                (torch.sigmoid(h).cpu().numpy()[0], s.cpu().numpy()[0], o.cpu().numpy())
                 for h, s, o in zip(*out, strict=True)
             ]
     return np.concatenate(res) if kind == "gate" else res
 
 
-def eval_gate(scores, items):
-    """Per tau: the threshold keeping >= 99.5 % (and 99.9 %) of B-positive tiles, and the share of
-    all tiles it skips. Validation games store every tile, so shares are unweighted."""
+def predict_onnx(path, kind, loader):
+    """The exported file's own outputs on the validation tiles (thresholds come from these)."""
+    import onnxruntime as ort  # noqa: PLC0415
+
+    prov = [
+        p
+        for p in ("CUDAExecutionProvider", "CPUExecutionProvider")
+        if p in ort.get_available_providers()
+    ]
+    sess = ort.InferenceSession(str(path), providers=prov)
+    res = []
+    for x, *_ in loader:
+        if kind == "gate":
+            res.append(sess.run(["tile_score"], {"tiles": x.numpy()})[0])
+        else:
+            h, sz, o = sess.run(["heat", "size", "offset"], {"tiles": x.numpy()})
+            res += [(h[i, 0], sz[i, 0], o[i]) for i in range(len(h))]
+    return (np.concatenate(res) if kind == "gate" else res), sess.get_providers()[0]
+
+
+def spot_rows(items, tau, radius=6.0, min_windows=3):
+    """Per item, whether it holds a B row >= tau that is NOT a static spot: a spot is a position where
+    rows >= 0.1 occur in >= min_windows distinct windows of the same game (still balls, cones,
+    painted marks B keeps reporting)."""
+    by_game = {}
+    for it in items:
+        for r in it[4]:
+            if r[2] >= 0.1:
+                by_game.setdefault(it[0], []).append((r[0], r[1], it[6]))
+    arr = {g: np.asarray(v, float) for g, v in by_game.items()}
+    out = []
+    for it in items:
+        ok = False
+        for r in it[4]:
+            if r[2] < tau:
+                continue
+            a = arr[it[0]]
+            near = a[np.hypot(a[:, 0] - r[0], a[:, 1] - r[1]) <= radius]
+            if len(set(near[:, 2].tolist())) < min_windows:
+                ok = True
+                break
+        out.append(ok)
+    return np.asarray(out)
+
+
+def eval_gate(scores, items, boot=200):
+    """Per tau: the threshold keeping >= 99.5 % / 99.9 % of B-positive tiles and the share of all
+    tiles it skips (validation games store every tile, so shares are unweighted); the same with
+    static-spot rows excluded; and a bootstrap over (game, window) of the 99.5 % threshold, since
+    samples in a window are correlated."""
     best = np.asarray([max([r[2] for r in it[4]], default=0.0) for it in items])
-    out = {"tiles": len(items)}
+    win = np.asarray([hash((it[0], it[6])) for it in items])
+    uw = np.unique(win)
+    rng = np.random.default_rng(0)
+    out = {"tiles": len(items), "windows": len(uw)}
     for tau in GATE_TAUS:
-        pos = scores[best >= tau]
-        if not len(pos):
-            continue
-        for rec in (0.995, 0.999):
-            thr = float(np.quantile(pos, 1 - rec, method="lower"))
-            out[f"tau{tau}_R{rec}"] = {
-                "thr": thr,
-                "skip": float((scores < thr).mean()),
-                "positives": int(len(pos)),
-            }
+        for name, mask in (("", best >= tau), ("_nospot", spot_rows(items, tau))):
+            pos = scores[mask]
+            if not len(pos):
+                continue
+            for rec in (0.995, 0.999):
+                thr = float(np.quantile(pos, 1 - rec, method="lower"))
+                out[f"tau{tau}{name}_R{rec}"] = {
+                    "thr": thr,
+                    "skip": float((scores < thr).mean()),
+                    "positives": int(len(pos)),
+                }
+            if name == "" and boot:
+                th = []
+                for _ in range(boot):
+                    pick = rng.choice(uw, len(uw))
+                    sel = np.concatenate(
+                        [np.flatnonzero((win == w) & mask) for w in pick]
+                    )
+                    if len(sel):
+                        th.append(
+                            float(np.quantile(scores[sel], 0.005, method="lower"))
+                        )
+                q = np.quantile(th, [0.05, 0.5, 0.95])
+                out[f"tau{tau}_R0.995_boot"] = {
+                    "thr_p5_p50_p95": q.tolist(),
+                    "skip_at_p5_thr": float((scores < q[0]).mean()),
+                }
     return out
 
 
 def eval_small(preds, items):
-    """Row recall of B rows >= 0.3 by B size bin, score error on matches, and extra rows >= 0.3."""
+    """Row recall of B rows >= 0.2 by B size bin, score error on matches, and extra rows >= 0.3."""
     bins = [(0, 9), (9, 12), (12, 16), (16, 1e9)]
     hit, tot, err, extra, npred = np.zeros(4), np.zeros(4), [], 0, 0
     for (heat, size, off), it in zip(preds, items, strict=True):
         b = local_rows(it[4], it[5])
         p = decode_small(heat, size, off)
         for x, y, s, d in b:
-            if s < 0.3:
+            if s < 0.2:
                 continue
             k = next(i for i, (lo, hi) in enumerate(bins) if lo <= d < hi)
             tot[k] += 1
@@ -330,9 +399,12 @@ def eval_small(preds, items):
 
 
 def criterion(kind, m):
+    """Pre-registered: the gate ships the 99.9 %-on-validation threshold (margin for the 99.5 %
+    target on new games) at tau 0.2 (ball_select ranks rows from 0.20); the epoch with the largest
+    skip there wins. The small detector: recall of B rows >= 0.2 minus 0.1 x its share of extra rows."""
     if kind == "gate":
-        return m.get("tau0.3_R0.995", {}).get("skip", 0.0)
-    return m["recall"] - 0.001 * m["extra_rows_ge_0.3"] / max(1, m["pred_rows_ge_0.3"])
+        return m.get("tau0.2_R0.999", {}).get("skip", 0.0)
+    return m["recall"] - 0.1 * m["extra_rows_ge_0.3"] / max(1, m["pred_rows_ge_0.3"])
 
 
 # ---------------------------------------------------------------- main
@@ -382,6 +454,8 @@ def main():
     ap.add_argument("--device", default="cuda")
     a = ap.parse_args()
     root, out = Path(a.data), Path(a.out)
+    if out.exists() and any(out.iterdir()):
+        raise SystemExit(f"refused: {out} is not empty (no resume; pick a new folder)")
     out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(0)
     dev = torch.device(a.device)
@@ -422,6 +496,7 @@ def main():
         Tiles(root, va, a.kind, False),
         64 if a.kind == "gate" else 16,
         num_workers=a.workers,
+        persistent_workers=a.workers > 0,
     )
     model = (Gate() if a.kind == "gate" else Small()).to(dev)
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-4)
@@ -475,6 +550,11 @@ def main():
             best = (crit, ep)
     model.load_state_dict(torch.load(out / f"epoch_{best[1]}.pt", map_location="cpu"))
     export(model, a.kind, out / f"{a.kind}.onnx")
+    po, provider = predict_onnx(out / f"{a.kind}.onnx", a.kind, vl)
+    onnx_val = eval_gate(po, va) if a.kind == "gate" else eval_small(po, va)
+    (out / "onnx_val.json").write_text(
+        json.dumps({"provider": provider, "val": onnx_val}, indent=1)
+    )
     (out / "manifest.json").write_text(
         json.dumps(
             {
@@ -492,6 +572,8 @@ def main():
                 "torch": torch.__version__,
                 "train_tiles": len(tr),
                 "val_tiles": len(va),
+                "onnx_val_provider": provider,
+                "onnx_val_criterion": criterion(a.kind, onnx_val),
             },
             indent=1,
         )
