@@ -540,3 +540,37 @@ def test_inner_box_the_detector_drew_is_one_side_of_a_split():
     for track in tracks:
         xs = [(b[0] + b[2]) / 2 for b in track.boxes]
         assert np.sign(xs[4] - xs[0]) == np.sign(xs[-1] - xs[-5]) != 0
+
+
+def test_kits_give_no_lean_far_from_both_when_capped():
+    from training.player_tracks.appearance import Kits
+
+    rng = np.random.default_rng(0)
+    a = rng.normal([0, 0], 0.3, (50, 2))
+    b = rng.normal([4, 0], 0.3, (50, 2))
+    far = np.array([[-10.0, 0.0]])  # far beyond A: clearly nearer A, near neither
+    plain = Kits(np.r_[a, b])
+    capped = Kits(np.r_[a, b], lean_cap=1.2)
+    assert plain.assign(far)[0] is not None and plain.assign(far)[0].startswith("~")
+    assert capped.assign(far) == [None]
+    assert capped.assign(a[:3]) == plain.assign(a[:3])
+
+
+def test_piece_kits_leave_a_third_kit_without_a_team():
+    # Kit features ride on each sample: one player near kit A, one far from both
+    # (an official) whose boxes still lean to A one by one.
+    paths = [
+        ("A", lambda t: (300 + 100 * t, 500, 0.9)),
+        ("~A", lambda t: (1500 - 100 * t, 700, 0.9)),
+    ]
+    samples = [
+        (*s, np.array([[0.0, 0.0] if team == "A" else [2.0, 9.0] for team in s[3]]))
+        for s in clip(paths)
+    ]
+    kits = {"centres": [[0.0, 0.0], [4.0, 0.0]], "radius": [1.0, 1.0]}
+    off, _ = track_clip(samples, FIELD, Settings(), kits=kits)
+    on, _ = track_clip(samples, FIELD, Settings(piece_kits=True), kits=kits)
+    assert sorted(str(t.team_hint()) for t in off) == ["A", "A"]
+    teams = sorted(str(t.team()) for t in on)
+    hints = sorted(str(t.team_hint()) for t in on)
+    assert teams == ["A", "None"] and hints == ["A", "other"]
