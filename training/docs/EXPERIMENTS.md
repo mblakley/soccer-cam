@@ -8,6 +8,47 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-TRACKS-02: finding the kick before a goal (2026-12-18)
+
+**Question:** can the software work back from a goal to the kick, and name the player who took it?
+
+**Data:** the four first-half goals of Spencerport 2026-05-31. These were used to design the rules, so
+this is a development result, not a held-out test. Kick frames come from an AI reviewer; the scorer of
+one goal is a human answer. Labels `strikes-by-eye.json` sha256 `71d6057615b4`, every-frame windows
+`strike-windows/summary.json` sha256 `b23410093ead`. Code `ea3b342d`.
+
+| | Before | After |
+|---|---|---|
+| Kick found within 3 frames, every frame sampled | 1 of 4 | 4 of 4 |
+| Kick is the last touch found, every frame sampled | 1 of 4 | 4 of 4 |
+| Striker named by the software | 0 of 4 (two wrongly called clear) | 0 of 4 (none wrongly called clear) |
+
+**Why it failed before**
+- A kick spreads over two frames when every frame is sampled. The ball had left the player before full
+  speed, and that speed-up was ruled out as impossible.
+- Velocity from neighbouring frames is noisier; the allowance was set for every 4th frame.
+- The cost of one more touch outweighed a run of good sightings of the real ball.
+- The net slowing the ball counted as a touch.
+- With the striker hidden behind an opponent, an earlier touch was called clear.
+
+The touch cost was swept from 0.15 to 0.6: 0.15 to 0.3 give the same kicks, 0.4 and above lose the
+ball at one goal. At every 4th frame the trace is still wrong on two or more of the four, so every-frame
+sampling around an event is needed.
+
+**What still stops a name**
+- Two strikers were detected but had no track: pieces under 1 s are dropped, and weak boxes cannot
+  start a track. At one goal the striker is hidden at the kick.
+- Shirt numbers: the clearest view is often just after the kick, on a leaning or fallen player. Turning
+  the cut to the lean let the reader get one scorer's number (up to 0.98) at hand-placed positions.
+  On blurred shirts the turned cuts add wrong reads, so it is not in the normal run.
+- On known 21s under 75 px tall, 2 of 26 confident reads said 11. One scorer reads 21 before the goal
+  and 11 after it; that name stays uncertain.
+
+**Next:** tracks for short windows, person boxes for 5 s after each event, then a test on the shots,
+which were not used here.
+
+---
+
 ## EXP-TRACKS-01: one consistent track per player on a 60 s clip, 2026-12-16 to 12-17
 
 **Goal.** Before any per-player stat, each player should stay one track through a short clip.
