@@ -123,9 +123,10 @@ class Settings:
     # nearest kit than that kit's own players stray (share piece_kit_share of the
     # boxes clearly given it) is no team's (keepers, officials). A piece not clearly
     # nearer one kit (by piece_kit_margin), or with fewer than piece_kit_boxes
-    # uncrowded boxes, keeps the per-box vote.
+    # uncrowded boxes, keeps the per-box vote. piece_kits on since r29 (needs the
+    # kits from run.load_samples; without them nothing changes).
     kit_lean_cap: float = 0.0
-    piece_kits: bool = False
+    piece_kits: bool = True
     piece_kit_share: float = 0.95
     piece_kit_margin: float = 1.0
     piece_kit_boxes: int = 5
@@ -152,15 +153,15 @@ class Settings:
     # this (seconds) waits until every other join has been tried, so the pieces in
     # between can chain first (0: off). splice: afterwards, a leftover unnamed piece
     # that fits a gap inside a track goes into it when the join costs at both ends
-    # are acceptable and each beats every rival by join_margin.
-    shirt_defer: float = 0.0
-    splice: bool = False
+    # are acceptable and each beats every rival by join_margin. All on since r29.
+    shirt_defer: float = 1.5
+    splice: bool = True
     # With splice: one acceptable end is enough, so a gap held by a chain of pieces
     # fills piece by piece from either side.
-    splice_one_end: bool = False
-    splice_limit: float = (
-        0.0  # highest join cost an end used by a splice may have (0: join_limit)
-    )
+    splice_one_end: bool = True
+    # Highest join cost an end used by a splice may have (0: join_limit). 0.7 refused
+    # the one wrong splice seen (Flash pair p058, cost 0.77).
+    splice_limit: float = 0.7
 
 
 def weak(team):

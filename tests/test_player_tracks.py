@@ -1,5 +1,7 @@
 """Player tracking on short clips: short tracks, joining and scoring."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -568,7 +570,7 @@ def test_piece_kits_leave_a_third_kit_without_a_team():
         for s in clip(paths)
     ]
     kits = {"centres": [[0.0, 0.0], [4.0, 0.0]], "radius": [1.0, 1.0]}
-    off, _ = track_clip(samples, FIELD, Settings(), kits=kits)
+    off, _ = track_clip(samples, FIELD, Settings(piece_kits=False), kits=kits)
     on, _ = track_clip(samples, FIELD, Settings(piece_kits=True), kits=kits)
     assert sorted(str(t.team_hint()) for t in off) == ["A", "A"]
     teams = sorted(str(t.team()) for t in on)
@@ -599,12 +601,16 @@ def test_unnamed_middle_piece_is_not_stranded_by_a_same_number_join():
         (*s[:5], [clean("24", 0.9) if not 3.2 <= s[1] <= 4.5 else None] * len(s[2]))
         for s in samples
     ]
-    plain, _ = track_clip(samples, FIELD)
-    deferred, _ = track_clip(samples, FIELD, Settings(shirt_defer=1.0))
-    spliced, joins = track_clip(samples, FIELD, Settings(splice=True))
+    none = Settings(shirt_defer=0.0, splice=False)
+    plain, _ = track_clip(samples, FIELD, none)
+    deferred, _ = track_clip(samples, FIELD, replace(none, shirt_defer=1.0))
+    both_ends = replace(none, splice=True, splice_one_end=False, splice_limit=0.0)
+    spliced, joins = track_clip(samples, FIELD, both_ends)
+    default, _ = track_clip(samples, FIELD)
     assert len(plain) == 2  # the number joined the outer pieces past the middle one
     assert len(deferred) == 1
     assert len(spliced) == 1 and joins[-1]["by"] == "splice"
+    assert len(default) == 1
 
 
 def test_a_short_piece_is_never_called_a_third_kit():
