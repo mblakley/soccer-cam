@@ -483,3 +483,32 @@ def test_hidden_player_is_carried_along_their_path():
     for track in after:
         xs = [(b[0] + b[2]) / 2 for b in track.boxes]
         assert np.sign(xs[4] - xs[0]) == np.sign(xs[-1] - xs[-5]) != 0
+
+
+def test_inner_player_box_survives_only_when_asked_and_there_is_room():
+    from training.player_tracks.shape import whole_players
+
+    wide = [100, 100, 190, 200, 0.8]  # one box over two players
+    inner = [100, 100, 150, 200, 0.4]  # the left player's own box
+    narrow = [110, 100, 170, 200, 0.4]  # same player, arms left out
+    boxes = np.array([wide, inner])
+    ratio = np.ones(2)
+    assert whole_players(boxes, ratio) == [0]
+    assert whole_players(boxes, ratio, aspect=0.5) == [0, 1]
+    single = np.array([[100, 100, 172, 200, 0.8], narrow])
+    assert len(whole_players(single, ratio, aspect=0.5)) == 1
+
+
+def test_wide_box_over_two_players_is_split_by_their_paths():
+    plain, split = Settings(), Settings(split_wide=1.2, split_seconds=3.0)
+    before, _ = track_clip(occlusion_clip(), FIELD, plain, join=False)
+    after, _ = track_clip(occlusion_clip(), FIELD, split, join=False)
+    assert len(after) == 2
+    for track in after:
+        xs = [(b[0] + b[2]) / 2 for b in track.boxes]
+        assert np.sign(xs[4] - xs[0]) == np.sign(xs[-1] - xs[-5]) != 0
+        assert all(b[2] - b[0] < 60 for b in track.boxes)  # never the box over both
+    # Each wide box is shared: one side keeps its detector key, the other has none.
+    made_up = sum(k is None for t in after for k in t.keys)
+    assert made_up > 0
+    assert len(before) >= 2

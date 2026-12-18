@@ -86,6 +86,17 @@ def score_tracks(reference, tracks, limit=0.35):
     }
 
 
+def keyed_boxes(track):
+    """``(frame, x1, y1)`` of the detector box behind each entry of a track; entries
+    made by splitting a box (key None) are left out."""
+    keys = track.get("keys") or [b[:2] for b in track["boxes"]]
+    return [
+        (int(f), round(float(k[0]), 1), round(float(k[1]), 1))
+        for f, k in zip(track["frames"], keys, strict=True)
+        if k is not None
+    ]
+
+
 def box_labels(tracks, labels):
     """Labels per box, ``{(frame, x1, y1): person}``, from per-track segments.
 
@@ -95,12 +106,9 @@ def box_labels(tracks, labels):
     out = {}
     for track in tracks:
         for start, end, person, confidence in labels.get(str(track["id"]), []):
-            for frame, box in zip(track["frames"], track["boxes"], strict=True):
-                if start <= frame <= end:
-                    out[frame, round(box[0], 1), round(box[1], 1)] = (
-                        person,
-                        confidence,
-                    )
+            for key in keyed_boxes(track):
+                if start <= key[0] <= end:
+                    out[key] = (person, confidence)
     return out
 
 
@@ -158,8 +166,9 @@ def score_labelled(
     """
     together, by_track = defaultdict(int), defaultdict(list)
     for track in tracks:
-        for frame, box in zip(track["frames"], track["boxes"], strict=True):
-            label = reference.get((frame, round(box[0], 1), round(box[1], 1)))
+        for key in keyed_boxes(track):
+            frame = key[0]
+            label = reference.get(key)
             if label is None or label[0].split()[0] in ignore:
                 continue
             person, confidence = label
@@ -216,11 +225,7 @@ def score_labelled(
 
 def track_of_boxes(tracks):
     """``{(frame, x1, y1): track id}`` for a player_tracks/1 run."""
-    return {
-        (int(f), round(float(b[0]), 1), round(float(b[1]), 1)): t["id"]
-        for t in tracks
-        for f, b in zip(t["frames"], t["boxes"], strict=True)
-    }
+    return {key: t["id"] for t in tracks for key in keyed_boxes(t)}
 
 
 def score_human(tracks, manifest, labels):

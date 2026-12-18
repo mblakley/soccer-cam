@@ -44,17 +44,52 @@ def inside_share(box, other):
     return w * h / max((box[2] - box[0]) * (box[3] - box[1]), 1e-6)
 
 
-def whole_players(boxes, ratio, low=0.68, high=1.35, contained=0.75):
-    """Indices of boxes that look like one whole player each."""
+def box_iou(a, b):
+    w = min(a[2], b[2]) - max(a[0], b[0])
+    h = min(a[3], b[3]) - max(a[1], b[1])
+    if w <= 0 or h <= 0:
+        return 0.0
+    area = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1])
+    return w * h / max(area - w * h, 1e-6)
+
+
+def whole_players(
+    boxes, ratio, low=0.68, high=1.35, contained=0.75, aspect=None, same=0.65, room=1.4
+):
+    """Indices of boxes that look like one whole player each.
+
+    By default a box mostly inside a better one is dropped. With ``aspect`` (the clip's
+    usual width over height for one player), boxes wider than that rank lower, and a
+    second full-height box is dropped only as a near copy (IoU at least ``same``) or
+    when the two together are too narrow to hold two players (union width under
+    ``room`` times the narrower box): one player partly hidden behind another keeps
+    their own box even though it lies inside the wide box drawn over both.
+    """
+
+    def rank(i):
+        b = boxes[i]
+        score = abs(np.log(ratio[i])) * 1.5 - b[4]
+        if aspect:
+            wide = np.log((b[2] - b[0]) / max(b[3] - b[1], 1e-6) / aspect)
+            score += 1.5 * max(wide, 0.0)
+        return score
+
+    def copies(i, k):
+        a, b = boxes[i], boxes[k]
+        if not aspect:
+            return max(inside_share(a, b), inside_share(b, a)) >= contained
+        if box_iou(a, b) >= same:
+            return True
+        if max(inside_share(a, b), inside_share(b, a)) < contained:
+            return False
+        union = max(a[2], b[2]) - min(a[0], b[0])
+        return union < room * min(a[2] - a[0], b[2] - b[0])
+
     fine = [i for i in range(len(boxes)) if low <= ratio[i] <= high]
     # Best single-player shape first, then confidence.
-    fine.sort(key=lambda i: abs(np.log(ratio[i])) * 1.5 - boxes[i][4])
+    fine.sort(key=rank)
     kept = []
     for i in fine:
-        if all(
-            max(inside_share(boxes[i], boxes[k]), inside_share(boxes[k], boxes[i]))
-            < contained
-            for k in kept
-        ):
+        if not any(copies(i, k) for k in kept):
             kept.append(i)
     return sorted(kept)

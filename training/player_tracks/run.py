@@ -13,8 +13,11 @@ from training.player_tracks.shape import ExpectedHeight, whole_players
 from training.player_tracks.tracking import Settings, track_clip
 
 
-def load_samples(path, fps, numbers=None, dark_hues=True):
-    """``(samples, header, index)``; ``index[frame]`` gives each box's crop row."""
+def load_samples(path, fps, numbers=None, dark_hues=True, cfg=None):
+    """``(samples, header, index)``; ``index[frame]`` gives each box's crop row.
+
+    ``cfg`` (tracking :class:`Settings`) picks how boxes inside other boxes are kept.
+    """
     data = np.load(path)
     header = json.loads(str(data["header"]))
     rows, colours = data["rows"], data["colours"]
@@ -23,6 +26,15 @@ def load_samples(path, fps, numbers=None, dark_hues=True):
     teams = Kits(features[rows[:, 5] >= 0.5]).assign(features)
     height = ExpectedHeight(rows[rows[:, 5] >= 0.5, 1:], tuple(header["size"]))
     ratio = height.ratio(rows[:, 1:])
+    keep = {}
+    if cfg is not None and cfg.inner_boxes:
+        sure = (rows[:, 5] >= 0.5) & (ratio >= 0.68) & (ratio <= 1.35)
+        size = rows[sure, 3:5] - rows[sure, 1:3]
+        keep = {
+            "aspect": float(np.median(size[:, 0] / size[:, 1])),
+            "same": cfg.inner_iou,
+            "room": cfg.inner_room,
+        }
     reads = {}
     if numbers:
         raw = json.loads(Path(numbers).read_text(encoding="utf-8"))
@@ -30,7 +42,7 @@ def load_samples(path, fps, numbers=None, dark_hues=True):
     samples, index = [], {}
     for frame in range(header["start"], header["end"], header["stride"]):
         pick = np.flatnonzero(rows[:, 0] == frame)
-        pick = pick[whole_players(rows[pick, 1:], ratio[pick])]
+        pick = pick[whole_players(rows[pick, 1:], ratio[pick], **keep)]
         index[frame] = pick
         samples.append(
             (
@@ -59,6 +71,21 @@ def summary(pieces, joins):
     }
 
 
+def track_entry(i, p):
+    entry = {
+        "id": i,
+        "team": p.team(),
+        "number": getattr(p, "known", None) or p.number(),
+        "frames": [int(f) for f in p.frames],
+        "boxes": [[round(float(v), 1) for v in b[:4]] for b in p.boxes],
+    }
+    corners = [(round(float(b[0]), 1), round(float(b[1]), 1)) for b in p.boxes]
+    if list(p.keys) != corners:
+        # Boxes changed by splitting: the detector box each came from (None: made up).
+        entry["keys"] = [list(k) if k is not None else None for k in p.keys]
+    return entry
+
+
 def as_json(pieces, joins, header, cfg):
     return {
         "schema": "player_tracks/1",
@@ -68,13 +95,7 @@ def as_json(pieces, joins, header, cfg):
         "summary": summary(pieces, joins),
         "joins": joins,
         "tracks": [
-            {
-                "id": i,
-                "team": p.team(),
-                "number": getattr(p, "known", None) or p.number(),
-                "frames": [int(f) for f in p.frames],
-                "boxes": [[round(float(v), 1) for v in b[:4]] for b in p.boxes],
-            }
+            track_entry(i, p)
             for i, p in enumerate(sorted(pieces, key=lambda p: p.frames[0]), 1)
         ],
     }
@@ -122,7 +143,7 @@ def main():
     args = parser.parse_args()
     cfg = settings_from(args.set)
     samples, header, _ = load_samples(
-        args.crops, args.fps, args.numbers, args.dark_hues
+        args.crops, args.fps, args.numbers, args.dark_hues, cfg
     )
     looks = None
     if args.looks:

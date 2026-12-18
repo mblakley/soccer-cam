@@ -191,7 +191,7 @@ def add_motion(args, manifest=None):
         manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
     cfg = settings_from(args.set)
     samples, header, _ = load_samples(
-        args.crops, args.fps, args.numbers, args.dark_hues
+        args.crops, args.fps, args.numbers, args.dark_hues, cfg
     )
     stride = header["stride"]
     pieces = join_candidates(samples, header["polygon"], cfg)
@@ -445,7 +445,7 @@ def main():
 
     cfg = settings_from(args.set)
     samples, header, _ = load_samples(
-        args.crops, args.fps, args.numbers, args.dark_hues
+        args.crops, args.fps, args.numbers, args.dark_hues, cfg
     )
     data = np.load(args.crops)
     looks = Looks(data["rows"], load_crops(args.crops))

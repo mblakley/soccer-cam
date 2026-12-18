@@ -44,15 +44,12 @@ class Looks:
 
     def end_crops(self, piece, at_end):
         """Crop rows near one end, skipping the very end where a crossing begins."""
-        boxes = list(zip(piece.frames, piece.boxes, strict=True))
+        boxes = list(zip(piece.frames, corners(piece), strict=True))
         if not at_end:
             boxes = boxes[::-1]
         skip = self.skip if len(boxes) >= self.per_end + 2 * self.skip else 0
         near = boxes[len(boxes) - skip - self.per_end : len(boxes) - skip]
-        found = [
-            self.key.get((int(f), round(float(b[0]), 1), round(float(b[1]), 1)))
-            for f, b in near
-        ]
+        found = [self.key.get((int(f), *k)) for f, k in near if k is not None]
         return [i for i in found if i is not None]
 
     def prepare(self, pieces):
@@ -88,15 +85,11 @@ class Looks:
         pick = np.unique(
             np.linspace(0, len(piece.frames) - 1, count).round().astype(int)
         )
+        keys = corners(piece)
         found = [
-            self.key.get(
-                (
-                    int(piece.frames[i]),
-                    round(float(piece.boxes[i][0]), 1),
-                    round(float(piece.boxes[i][1]), 1),
-                )
-            )
+            self.key.get((int(piece.frames[i]), *keys[i]))
             for i in pick
+            if keys[i] is not None
         ]
         rows = [i for i in found if i is not None]
         self.embed([i for i in rows if i not in self.cache])
@@ -112,6 +105,14 @@ class Looks:
             return None
         mean = np.mean([self.cache[i] for i in rows], axis=0)
         return mean / np.linalg.norm(mean)
+
+
+def corners(piece):
+    """The detector box ``(x1, y1)`` behind each entry of a piece; None if made up."""
+    keys = getattr(piece, "keys", None)
+    if keys and len(keys) == len(piece.boxes):
+        return list(keys)
+    return [(round(float(b[0]), 1), round(float(b[1]), 1)) for b in piece.boxes]
 
 
 def look_gap(one, other):

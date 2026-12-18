@@ -14,11 +14,22 @@ from scipy.optimize import linear_sum_assignment
 
 from training.player_tracks.looks import look_gap
 from training.player_tracks.numbers import vote
+from training.player_tracks.shape import inside_share
 from video_grouper.inference.world_geometry import build_field_geometry
 
 BLOCKED = 1e6
 JOIN_BOXES = 15  # boxes at a piece end used to judge its size when joining
-LISTS = ("frames", "times", "boxes", "teams", "inside", "colours", "reads", "spots")
+LISTS = (
+    "frames",
+    "times",
+    "boxes",
+    "teams",
+    "inside",
+    "colours",
+    "reads",
+    "spots",
+    "keys",
+)
 COVER_GRACE = 0.3  # seconds a hidden piece may be out of every box and still kept
 SURPRISE = 40.0  # squared noise units: 99th-99.5th percentile of isolated matches
 PIXEL_METRES = 0.018  # without a usable field outline: a 100 px player is 1.8 m
@@ -82,6 +93,22 @@ class Settings:
     # players: only its edge that fits the piece moves it (0: off; one player's
     # width varies up to 1.45 times at the 99th percentile).
     combined_width: float = 0.0
+    # Keep a full-height player box that lies inside a wider box drawn over two
+    # players (the detector often gives both). Off: any box mostly inside a better one
+    # is dropped. On: wide boxes rank below single-width ones, and a second box is
+    # dropped only as a near copy (IoU >= inner_iou) or when the pair is too narrow to
+    # hold two players (union under inner_room times the narrower box; 0: no check).
+    inner_boxes: bool = False
+    inner_iou: float = 0.65
+    inner_room: float = 1.4
+    # Split a box drawn over two players: when a piece that went unmatched is
+    # predicted inside a box another piece took, and that box is at least split_wide
+    # times the taker's usual width, each piece gets its own width at its own side of
+    # the box (sides from the predicted positions, so momentum decides who is who).
+    # A piece lives on split parts for at most split_seconds after its last own box
+    # (0: off).
+    split_wide: float = 0.0
+    split_seconds: float = 1.5
 
 
 def weak(team):
@@ -99,11 +126,15 @@ class Piece:
     colours: list = field(default_factory=list)
     reads: list = field(default_factory=list)
     spots: list = field(default_factory=list)  # foot points in field metres
+    # The detector box each entry came from, ``(x1, y1)``, or None for a box made by
+    # splitting; scoring and crops are keyed by it.
+    keys: list = field(default_factory=list)
     velocity: np.ndarray = field(default_factory=lambda: np.zeros(2))
     ground: object = None  # the Ground the spots are measured on
     state: np.ndarray | None = None  # field position and velocity, metres
     cov: np.ndarray | None = None
     covered: float | None = None  # last time its predicted feet were inside another box
+    before: np.ndarray | None = None  # velocity before the last box was added
 
     @property
     def height(self):
@@ -186,7 +217,20 @@ class Piece:
         ]
         return np.mean(seen, axis=0) if len(seen) >= 3 else None
 
-    def add(self, frame, time, box, team, inside, colour=None, read=None, spot=None):
+    def add(
+        self,
+        frame,
+        time,
+        box,
+        team,
+        inside,
+        colour=None,
+        read=None,
+        spot=None,
+        key=(),
+    ):
+        """Append one sighting; ``key`` defaults to the box's own corner."""
+        self.before = self.velocity.copy()
         if self.boxes:
             step = max(time - self.times[-1], 1e-6)
             # Head and foot shift separately when a box is cut or shared.
@@ -206,6 +250,22 @@ class Piece:
         self.colours.append(colour)
         self.reads.append(read)
         self.spots.append(spot)
+        self.keys.append(
+            (round(float(box[0]), 1), round(float(box[1]), 1)) if key == () else key
+        )
+
+    def last_own(self):
+        """Time of the last sighting that was a whole detector box of its own."""
+        own = [t for t, k in zip(self.times, self.keys, strict=True) if k is not None]
+        return own[-1] if own else self.times[0]
+
+    def reshape_last(self, box):
+        """Replace the last box (its key stays), redoing the velocity step."""
+        key = self.keys[-1]
+        self.velocity = self.before
+        entry = [getattr(self, name).pop() for name in LISTS]
+        frame, time, _, team, inside, colour, read, spot, _ = entry
+        self.add(frame, time, box, team, inside, colour, read, spot, key)
 
 
 class Ground:
@@ -410,6 +470,7 @@ def short_tracks(samples, polygon, cfg, size=(7680, 2160)):
         active = [p for p in active if kept(p)]
         free = set(keep)
         waiting = list(range(len(active)))
+        taken = {}  # box index -> active index that took it this frame
         offsets = {}
         if cfg.metres and active:
             ahead = [predicted(p, time - p.times[-1], cfg.accel) for p in active]
@@ -496,8 +557,13 @@ def short_tracks(samples, polygon, cfg, size=(7680, 2160)):
                     spots[i],
                 )
                 matched.add(waiting[r])
+                taken[i] = waiting[r]
                 free.discard(i)
             waiting = [a for a in waiting if a not in matched]
+        if cfg.split_wide:
+            waiting = split_wide_boxes(
+                active, waiting, taken, boxes, offsets, frame, time, edge, cfg
+            )
         if cfg.hide_seconds and cfg.metres:
             shown = [boxes[i] for i in keep]
             for a in waiting:
@@ -520,7 +586,78 @@ def short_tracks(samples, polygon, cfg, size=(7680, 2160)):
                     spots[i],
                 )
                 active.append(piece)
-    return finished + active
+    return [own_ends(p) for p in finished + active]
+
+
+def own_ends(piece):
+    """The piece without trailing boxes made by splitting: those are only guesses."""
+    last = max(i for i, k in enumerate(piece.keys) if k is not None)
+    if last == len(piece.keys) - 1:
+        return piece
+    cut = piece.part(0, last + 1)
+    cut.velocity, cut.state, cut.cov = piece.velocity, piece.state, piece.cov
+    return cut
+
+
+def split_parts(box, ahead, behind_x, width, other_width):
+    """Two boxes inside ``box``: ``width`` wide at the side of ``ahead`` (whose centre
+    is compared with ``behind_x``) and ``other_width`` wide at the other side. The first
+    keeps the vertical extent of ``ahead``, the second that of ``box``."""
+    full = box[2] - box[0]
+    width, other_width = min(width, 0.75 * full), min(other_width, 0.75 * full)
+    if (ahead[0] + ahead[2]) / 2 < behind_x:
+        mine = [box[0], ahead[1], box[0] + width, ahead[3], box[4]]
+        theirs = [box[2] - other_width, box[1], box[2], box[3], box[4]]
+    else:
+        mine = [box[2] - width, ahead[1], box[2], ahead[3], box[4]]
+        theirs = [box[0], box[1], box[0] + other_width, box[3], box[4]]
+    return np.array(mine), np.array(theirs)
+
+
+def split_wide_boxes(active, waiting, taken, boxes, offsets, frame, time, edge, cfg):
+    """Give unmatched pieces predicted inside a wide taken box their side of it.
+
+    Returns the pieces still unmatched.
+    """
+    claims = []
+    for a in waiting:
+        piece = active[a]
+        age = time - piece.times[-1]
+        if time - piece.last_own() > cfg.split_seconds:
+            continue
+        ahead = piece.boxes[-1].copy()
+        ahead[:4] += np.tile(offsets.get(a, piece.velocity * age), 2)
+        for i, c in taken.items():
+            box, other = boxes[i], active[c]
+            # The player behind stands higher and looks smaller, so the box over both
+            # is taller than either: ask only that the predicted box lies mostly in it.
+            if inside_share(ahead, box) < 0.6:
+                continue
+            if ahead[3] - ahead[1] < 0.5 * (box[3] - box[1]):
+                continue
+            if box[2] - box[0] < cfg.split_wide * other.end_width:
+                continue
+            gap = box_gap(piece.boxes[-1], ahead, 0.0) / piece.height
+            claims.append((gap, a, i, ahead))
+    done, split = set(), set()
+    for _, a, i, ahead in sorted(claims, key=lambda c: c[0]):
+        if a in done or i in split:
+            continue
+        piece, other = active[a], active[taken[i]]
+        there = other.boxes[-1][:4]
+        if len(other.boxes) >= 2:
+            step = other.times[-1] - other.times[-2]
+            there = other.boxes[-2][:4] + np.tile(other.before * step, 2)
+        mine, theirs = split_parts(
+            boxes[i], ahead, (there[0] + there[2]) / 2, piece.end_width, other.end_width
+        )
+        if box_gap(ahead, mine, 0.0) / piece.height > cfg.gate:
+            continue
+        other.reshape_last(theirs)
+        piece.add(frame, time, mine, None, edge[i] >= 0, key=None)
+        done.add(a)
+        split.add(i)
+    return [a for a in waiting if a not in done]
 
 
 def end_velocity(piece, at_end, seconds=0.6):
