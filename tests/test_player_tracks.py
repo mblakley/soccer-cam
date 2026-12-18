@@ -588,3 +588,20 @@ def test_one_sure_read_of_a_misread_prone_digit_names_only_when_asked():
     assert piece.shirt(roster, 0.85) is None
     assert piece.shirt(roster, 0.85, raw_sure=0.9) == "7"
     assert piece.shirt(roster, 0.85, raw_sure=0.97) is None
+
+
+def test_unnamed_middle_piece_is_not_stranded_by_a_same_number_join():
+    def seen(t):
+        return None if 1.5 < t < 3.2 or 4.5 < t < 6.2 else (300 + 100 * t, 500, 0.9)
+
+    samples = clip([("white", seen)], seconds=8.0)
+    samples = [
+        (*s[:5], [clean("24", 0.9) if not 3.2 <= s[1] <= 4.5 else None] * len(s[2]))
+        for s in samples
+    ]
+    plain, _ = track_clip(samples, FIELD)
+    deferred, _ = track_clip(samples, FIELD, Settings(shirt_defer=1.0))
+    spliced, joins = track_clip(samples, FIELD, Settings(splice=True))
+    assert len(plain) == 2  # the number joined the outer pieces past the middle one
+    assert len(deferred) == 1
+    assert len(spliced) == 1 and joins[-1]["by"] == "splice"

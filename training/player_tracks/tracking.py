@@ -140,6 +140,13 @@ class Settings:
     vote_raw: bool = False
     vote_clear: bool = False
     roster_live: bool = False
+    # Joining order (r29). shirt_defer: a same-number join across a gap longer than
+    # this (seconds) waits until every other join has been tried, so the pieces in
+    # between can chain first (0: off). splice: afterwards, a leftover unnamed piece
+    # that fits a gap inside a track goes into it when the join costs at both ends
+    # are acceptable and each beats every rival by join_margin.
+    shirt_defer: float = 0.0
+    splice: bool = False
 
 
 def weak(team):
@@ -1130,11 +1137,19 @@ def join_pieces(pieces, cfg, looks=None):
         ]
     ).reshape(n, n)
     steps = [x for x in (0.5, 0.8, 1.1, 1.4) if x < cfg.join_limit]
-    for limit in [*steps, cfg.join_limit]:
+    # With shirt_defer, the passes run twice: first without long same-number joins.
+    phases = [True, False] if cfg.shirt_defer else [False]
+    for limit, deferring in [(x, d) for d in phases for x in [*steps, cfg.join_limit]]:
         while True:
             best = None
             for i, j in zip(*np.nonzero(cost < limit), strict=True):
                 value = cost[i, j]
+                if (
+                    deferring
+                    and value < 0
+                    and pieces[j].times[0] - pieces[i].times[-1] > cfg.shirt_defer
+                ):
+                    continue
                 rival = min(
                     (
                         cost[i, k]
@@ -1197,6 +1212,83 @@ def join_pieces(pieces, cfg, looks=None):
                         cost[c, k] = join_cost(pieces[c], pieces[k], cfg, looks)
                         cost[k, c] = join_cost(pieces[k], pieces[c], cfg, looks)
     return [p for p, keep in zip(pieces, alive, strict=True) if keep], joins
+
+
+def gap_parts(track, piece):
+    """``(before, after)``: ``track`` cut around the gap ``piece`` sits in, or None
+    when ``piece`` does not fall inside one of its gaps."""
+    times = np.asarray(track.times)
+    k = int(np.searchsorted(times, piece.times[0]))
+    if k == 0 or k == len(times) or times[k] <= piece.times[-1]:
+        return None
+    before, after = track.part(0, k), track.part(k, None)
+    for part in (before, after):
+        part.known = getattr(track, "known", None)
+    return before, after
+
+
+def splice_gaps(pieces, cfg, looks=None):
+    """Put leftover unnamed pieces into gaps inside longer tracks.
+
+    A same-number join can bridge a gap in which the player was tracked by a piece
+    that never showed the number. Such a piece goes in when the join costs at both
+    ends are under ``join_limit`` and each beats, by ``join_margin``, every other way
+    of continuing either side: other pieces in the gap, and other tracks the piece
+    could follow or lead into. Cheapest first; each splice changes the gaps.
+    """
+    joins = []
+    while True:
+        best = None
+        free = [p for p in pieces if not getattr(p, "known", None)]
+        for piece in free:
+            for track in pieces:
+                if track is piece or len(track.frames) <= len(piece.frames):
+                    continue
+                parts = gap_parts(track, piece)
+                if parts is None:
+                    continue
+                before, after = parts
+                into = join_cost(before, piece, cfg, looks)
+                out = join_cost(piece, after, cfg, looks)
+                if max(into, out) >= cfg.join_limit:
+                    continue
+                rivals_in, rivals_out = [], []
+                for other in pieces:
+                    if other is piece or other is track:
+                        continue
+                    # Another piece that could carry on either side of the gap.
+                    if before.times[-1] < other.times[0] < after.times[0]:
+                        if not chained(piece, other):
+                            rivals_in.append(join_cost(before, other, cfg, looks))
+                    if before.times[-1] < other.times[-1] < after.times[0]:
+                        if not chained(other, piece):
+                            rivals_out.append(join_cost(other, after, cfg, looks))
+                    # Another track the piece could follow or lead into instead.
+                    rivals_in.append(join_cost(other, piece, cfg, looks))
+                    rivals_out.append(join_cost(piece, other, cfg, looks))
+                if (
+                    min(rivals_in, default=BLOCKED) - into < cfg.join_margin
+                    or min(rivals_out, default=BLOCKED) - out < cfg.join_margin
+                ):
+                    continue
+                if best is None or into + out < best[0]:
+                    best = (into + out, piece, track, into, out)
+        if best is None:
+            return pieces, joins
+        _, piece, track, into, out = best
+        order = np.argsort(list(track.times) + list(piece.times), kind="stable")
+        for name in LISTS:
+            both = getattr(track, name) + getattr(piece, name)
+            setattr(track, name, [both[i] for i in order])
+        pieces = [p for p in pieces if p is not piece]
+        joins.append(
+            {
+                "from_frame": piece.frames[0],
+                "to_frame": piece.frames[-1],
+                "cost": round(float(into + out), 3),
+                "by": "splice",
+            }
+        )
 
 
 def whole_look(looks, piece):
@@ -1338,6 +1430,9 @@ def track_clip(samples, polygon, cfg=None, join=True, looks=None, kits=None):
     if looks is not None and hasattr(looks, "prepare"):
         looks.prepare(pieces)
     pieces, joins = join_pieces(pieces, cfg, looks)
+    if cfg.splice:
+        pieces, spliced = splice_gaps(pieces, cfg, looks)
+        joins += spliced
     if cfg.gallery and looks is not None:
         pieces, matched = match_unnamed(pieces, cfg, looks)
         joins += matched
