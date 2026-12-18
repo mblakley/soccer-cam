@@ -334,6 +334,93 @@ model only reshuffles crowded assignments. The two-people pieces come from the d
 Fixing them needs a second box for the hidden player, from the detector or a split of the wide box, not
 more tracking rules.
 
+### 2026-12-17: splitting boxes drawn over two players (r28, all rejected)
+
+**Idea.** r27 found that a piece mostly mixes two people where the detector draws one box over two overlapping
+players. Two cheap, generic ways to give the hidden player a box of their own were tested, each behind `Settings`
+options that stay off (commits 26b5faaa and eb209a72):
+
+- **Use the detector's own inner box** (`inner_boxes`, `inner_trim`). The detector often draws both: a box
+  over the pair and a full-height box for one of them inside it. `whole_players` dropped the inner one, because
+  it lies at least 75% inside the other. Counted on the crops files, 1178 (Flash), 1491 (Spencerport) and 566
+  (Niagara) such boxes were dropped. When the outer box is wide (width/height above 0.7), the inner box is about
+  0.6 of its width. `inner_boxes` ranks boxes wider than the clip's usual player shape lower (median
+  width/height of confident boxes: 0.49, 0.49, 0.44). It then drops a second full-height box only as a near
+  copy (IoU 0.65) or when the pair has no room for two players (union under 1.4 times the narrower box;
+  `inner_room=0` turns that check off). `inner_trim` also cuts the outer box down to the player beside the
+  inner box.
+- **Split by prediction** (`split_wide`). A piece that finds no box this frame may be predicted inside a box
+  that another piece took. If that box is at least `split_wide` times the wider piece's usual width, each piece
+  gets its own width at its own side of the box. The sides come from the predicted positions, so momentum
+  decides who is who. The taker keeps the detector box's key, so scoring and crops still find it. The other
+  part is a guess with no key, and a piece lives on guesses for at most `split_seconds` (1.5 s). `split_inner`
+  splits only where the detector also drew an inner box, and uses that box as one part.
+
+Scored as in r27, against `r28-base`, the default settings on this commit. Spencerport and Niagara give slightly
+different human counts from the r25 files of the r27 table: r25 files give Spencerport 10/12/11/6/0 and
+Niagara 10/11/7/2/0. Both rows run at the same settings, so the difference comes from the code or the cached
+looks, not from any setting. Columns are SJ/SB/DA/NK/wrong, then mixed answers as A joined to B / A and B
+apart / not kept. The AI columns are IDF1, tracks per person and wrong joins.
+
+| run (settings) | Flash human | Flash AI | Spencerport human, mixed | Sp. AI | Niagara human, mixed |
+|---|---|---|---|---|---|
+| r28-base (default) | 12/14/28/9/0 | 0.910, 1.56, 1 | 11/11/11/6/0, 1/3/4 | 0.928, 1.64, 2 | 9/11/7/3/0, 2/3/4 |
+| `inner_boxes` | 3/4/4/51/1 | 0.698, 3.28, 1 | 6/4/2/27/0, 0/1/7 | 0.710, 2.50, 2 | 6/7/2/15/0, 0/3/6 |
+| `inner_boxes`, `inner_room=0` | 2/4/3/54/0 | 0.586, 3.72, 1 | — | — | — |
+| `inner_boxes` + `inner_trim` | 7/4/7/45/0 | 0.612, 3.61, 1 | — | — | — |
+| split, first build (`split_wide=1.2`) | 9/11/20/23/0 | 0.827, 1.89, 0 | — | — | — |
+| split, guesses not cut as crossings | 12/10/27/14/0 | 0.871, 1.78, 0 | — | — | — |
+| split, final (`split_wide=1.2`) | 13/10/25/13/2 | 0.860, 1.78, 1 | 10/12/11/6/0, 1/4/3 | 0.903, 1.64, 1 | 11/9/6/3/1, 0/4/5 |
+| split, final, guesses cut (`split_uncut=false`) | 11/10/23/18/1 | 0.895, 1.72, 1 | 10/12/11/6/0, 1/4/3 | 0.904, 1.64, 2 | 10/8/5/6/1, 1/2/6 |
+| split on inner boxes (`split_wide=1.0`, `split_inner`) | 9/10/23/19/2 | 0.897, 1.61, 0 | 8/10/10/11/0, 0/3/5 | 0.887, 1.71, 2 | 9/10/7/3/1, 2/1/6 |
+
+A dash marks a Flash-only step. The second and third split rows ran on development states between the two
+commits: the first build is 26b5faaa, and the next row adds only the crossing exemption. Runs took 58-343 s at a
+peak of 1.3-2.5 GB. Inner-box runs were the slowest because each new piece end needs new look embeddings.
+
+**Why each one failed.**
+
+- **Inner boxes make the tracker worse, not better.** Only 398 of the 1110 inner boxes kept on Flash have a new
+  box at the same place one frame later. The detector draws the inner box intermittently, at scores of 0.12 to
+  0.55. Each strong one starts a piece: 91 Flash pieces start on an inner box, 32 of them shorter than 0.5 s.
+  The inner and outer boxes overlap, so they set off the teammate crossing cut every frame. Of 884 overlapping
+  entries, 813 involve an inner box, and pieces after cuts rise from 250 to 1288. The output has 141 tracks
+  against 62, and the pairs mostly fall out (not kept 9 to 51). Trimming the outer box does not help (1161
+  pieces after cuts), because the flicker, not the outer box, is the problem.
+- **First split build.** A wide box is narrower than the two players' widths together, so the two parts overlap.
+  The crossing cut then cut every split stretch into a piece of its own, which was dropped as a blip: not kept
+  9 to 23, IDF1 0.827. Exempting guessed boxes from the crossing cut fixed that (IDF1 0.871) and showed two more
+  faults:
+  - *A guess reset the gate.* Each guessed box counted as a sighting, so the gate stayed tight. At 22496-22498 a
+    piece fed two guesses at x 4639-4650 could no longer reach its own player, who reappeared at x 4702 with the
+    head end 50 px away. The player became a one-box piece.
+  - *Duplicates fed each other.* Two pieces on one player (23196-23224, x about 4340) took turns splitting each
+    other's box, which is only 1.3 times one player's width there, so neither expired.
+  - The final build matches from the last real box, lets guesses leave velocity unchanged, and refuses to split
+    two pieces predicted within a quarter width of each other.
+- **The final split still swaps.** It makes new wrong joins: Flash p019 and p040, and Niagara p029, the same
+  box r27's metre model got wrong. In p019 (frames 22542-22550) a piece took the taker's side of a wide box,
+  then a guess, then a box 40 px lower: another player. Without splitting, a crossing cut sat there and the
+  join stage, with looks, refused to rejoin. Exempting guesses from crossings removes that safety. Keeping the
+  cuts (`split_uncut=false`) halves the new wrong joins, but they still appear. IDF1 drops on both development
+  clips (Flash 0.910 to 0.860-0.897, Spencerport 0.928 to 0.887-0.904) with the same named-box count. The drop
+  is real mixing, not lost keys.
+- **Width barely marks these merges.** Where a track ends inside another's box, or starts out of one, the box
+  2 frames inside the hiding is median 1.08, 1.01 and 1.04 times the holder's own running median width. Only
+  27%, 22% and 20% reach 1.2 times, against 13%, 11% and 14% of all boxes. Most occlusions here are along the
+  camera's line of sight, one player straight behind another, as in the Spencerport p022 sheet. Width cannot
+  find most hidden players. Where it does, sides from predicted motion over 0.1-0.5 s are not reliable
+  enough, so any split that turns down the crossing cut trades breaks for wrong joins.
+- **Measurement note.** Human pairs sit at piece ends, exactly where these changes act, so they drop out
+  ("not kept") before anything else. Only 40-46 of about 11,500 tracked Flash keys were lost, but 8-10 of them
+  were pair boxes. The AI-label IDF1 covers about 7,800 boxes and is the steadier signal here.
+
+**Conclusion.** Rejected; r25 stays the default. The detector's inner box is real evidence of two players, but it
+is too intermittent to track as a box of its own. A split needs something that says who is who across the
+occlusion: a look that tells two specific players apart, or a detector trained to draw both players when one
+partly hides the other. Box geometry and short-range motion are not enough. If the inner box is used again,
+use it only as a flag that a crossing happened (so a cut is placed there), never as a box to track.
+
 ### 2026-12-17: r25 against human answers on Spencerport and held-out Niagara (adopted as default)
 
 Two new human-answered pair sets, built under r25 settings: `spencerport-0531-a` (50 pairs) and
