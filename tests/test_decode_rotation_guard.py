@@ -59,6 +59,8 @@ DECODE_PATHS: dict[str, str] = {
     "video_grouper/pipeline/steps/render.py": "no-pixels",
     "video_grouper/pipeline/steps/render_video.py": "refuses",
     "video_grouper/pipeline/steps/stitch_correct.py": "refuses",
+    "training/experiments/tile_gate/build_dataset.py": "refuses",
+    "training/experiments/tile_gate/infer_games.py": "refuses",
     "video_grouper/pipeline/steps/stitch_preflight.py": "refuses",
     "video_grouper/web/stitch_calibration.py": "refuses",
     # refuses-inline: runs against a pinned older product checkout that has no refuse_rotated
