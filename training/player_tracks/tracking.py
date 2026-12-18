@@ -214,7 +214,7 @@ class Piece:
             verdict = self.judge.verdict(self)
             if verdict in ("A", "B"):
                 return verdict
-            if verdict == "other":
+            if verdict == "other" or (verdict == "unsure" and self.judge.final):
                 return None
         return self.box_team()
 
@@ -549,10 +549,13 @@ class PieceKits:
     be shaded or show a neighbour; the median over a piece rarely is.
     """
 
-    def __init__(self, centres, radius, margin, min_boxes, min_other=0):
+    def __init__(self, centres, radius, margin, min_boxes, min_other=0, final=False):
         self.centres = np.asarray(centres, dtype=float)
         self.radius = np.asarray(radius, dtype=float)
         self.margin, self.min_boxes, self.min_other = margin, min_boxes, min_other
+        # final: naming finished tracks, where an unsure piece is better left with
+        # no team than given the per-box vote (which no longer steers any join).
+        self.final = final
         self.cache = {}
 
     def verdict(self, piece):
@@ -1463,18 +1466,22 @@ def track_clip(samples, polygon, cfg=None, join=True, looks=None, kits=None):
     if not join:
         return players_only(short_tracks(samples, polygon, cfg), cfg), []
     pieces = join_candidates(samples, polygon, cfg)
-    judge = None
+    judges = [None, None]
     if cfg.piece_kits and kits is not None:
-        judge = PieceKits(
-            kits["centres"],
-            kits["radius"],
-            cfg.piece_kit_margin,
-            cfg.piece_kit_boxes,
-            cfg.piece_kit_other,
-        )
-    if judge is not None and cfg.piece_kit_joins:
+        judges = [
+            PieceKits(
+                kits["centres"],
+                kits["radius"],
+                cfg.piece_kit_margin,
+                cfg.piece_kit_boxes,
+                cfg.piece_kit_other,
+                final,
+            )
+            for final in (False, True)
+        ]
+    if cfg.piece_kit_joins:
         for p in pieces:
-            p.judge = judge
+            p.judge = judges[0]
     if looks is not None and hasattr(looks, "prepare"):
         looks.prepare(pieces)
     pieces, joins = join_pieces(pieces, cfg, looks)
@@ -1484,7 +1491,7 @@ def track_clip(samples, polygon, cfg=None, join=True, looks=None, kits=None):
     if cfg.gallery and looks is not None:
         pieces, matched = match_unnamed(pieces, cfg, looks)
         joins += matched
-    if judge is not None:
+    if judges[1] is not None:
         for p in pieces:
-            p.judge = judge
+            p.judge = judges[1]
     return players_only(pieces, cfg), joins
