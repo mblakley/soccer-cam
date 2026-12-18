@@ -132,6 +132,9 @@ class Settings:
     # ...and a piece is "no team's" only with at least this many uncrowded boxes: a
     # short piece's median is too noisy to call a third kit (far, tiny players).
     piece_kit_other: int = 20
+    # The piece verdicts also steer joining (team checks between pieces). Off: they
+    # only name each finished track's team, and joining keeps the per-box votes.
+    piece_kit_joins: bool = False
     # Shirt numbers (r29). lone_raw: a misread-prone digit ("1", "2", "4", "7", "11")
     # names a piece by one read when the reader's own confidence reaches lone_raw
     # (0: off; the read then counts at its lowered weight, so it never does).
@@ -1460,6 +1463,7 @@ def track_clip(samples, polygon, cfg=None, join=True, looks=None, kits=None):
     if not join:
         return players_only(short_tracks(samples, polygon, cfg), cfg), []
     pieces = join_candidates(samples, polygon, cfg)
+    judge = None
     if cfg.piece_kits and kits is not None:
         judge = PieceKits(
             kits["centres"],
@@ -1468,6 +1472,7 @@ def track_clip(samples, polygon, cfg=None, join=True, looks=None, kits=None):
             cfg.piece_kit_boxes,
             cfg.piece_kit_other,
         )
+    if judge is not None and cfg.piece_kit_joins:
         for p in pieces:
             p.judge = judge
     if looks is not None and hasattr(looks, "prepare"):
@@ -1479,4 +1484,7 @@ def track_clip(samples, polygon, cfg=None, join=True, looks=None, kits=None):
     if cfg.gallery and looks is not None:
         pieces, matched = match_unnamed(pieces, cfg, looks)
         joins += matched
+    if judge is not None:
+        for p in pieces:
+            p.judge = judge
     return players_only(pieces, cfg), joins
