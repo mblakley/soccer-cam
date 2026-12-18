@@ -9,9 +9,13 @@ from training.player_tracks.strikes import (
     body_gap,
     contacts,
     ending,
+    fill_teams,
+    hidden_striker,
     overlap,
+    shirt_shade,
     striker,
     trace,
+    trail,
 )
 
 GOAL = 400
@@ -177,3 +181,72 @@ def test_the_net_stopping_the_ball_is_not_a_touch():
     path = [(f, x + 30 * max(390 - f, 0), y, 0.5) for f in range(380, 400)]
     people = {f: np.array([[x - 10, y - 60, x + 10, y, 0.9]]) for f in range(380, 400)}
     assert contacts(path, people, MOUTH) == []
+
+
+def runner(name, frames, start=(1000, 500), speed=(-6, 2), since=0):
+    """A 60 px player running straight, with boxes only in the given frames."""
+    foot = [np.add(start, np.multiply(speed, f - since)) for f in frames]
+    boxes = [[x - 12, y - 60, x + 12, y, 0.9] for x, y in foot]
+    return {"id": name, "frames": list(frames), "boxes": boxes}
+
+
+SEEN = [*range(0, 20), *range(40, 60)]  # covered from frame 20 to 39
+
+
+def test_a_striker_covered_at_the_kick_is_found_by_his_running():
+    tracks = [runner(1, SEEN), runner(2, range(60), start=(1000, 300))]
+    path = [(30, 825.0, 558.0, 0.5)]
+    assert hidden_striker(path, 30, tracks, {1: "A", 2: "A"}, "A", FPS) == 1
+    assert hidden_striker(path, 30, tracks, {1: "B", 2: "A"}, "A", FPS) is None
+
+
+def test_two_covered_teammates_who_both_fit_are_not_named():
+    tracks = [runner(1, SEEN), runner(2, SEEN, start=(1010, 504))]
+    path = [(30, 825.0, 562.0, 0.5)]
+    assert hidden_striker(path, 30, tracks, {1: "A", 2: "A"}, "A", FPS) is None
+
+
+def test_a_player_is_followed_back_through_his_earlier_tracks():
+    tracks = [
+        runner(1, range(0, 20)),
+        runner(2, range(30, 50)),
+        runner(3, range(60, 80)),
+        runner(4, range(0, 50), start=(1000, 900)),
+    ]
+    teams = {1: "A", 2: "A", 3: "A", 4: "A"}
+    assert trail(3, tracks, teams, FPS) == [3, 2, 1]
+    assert trail(3, tracks, {**teams, 2: "B"}, FPS) == [3]
+    assert trail(3, tracks, {**teams, 2: None}, FPS) == [3]
+
+
+def test_an_unknown_marker_stops_the_trail_only_where_he_fits_better():
+    late = runner(3, range(30, 50))
+    close, far = runner(1, range(0, 20)), runner(2, range(0, 20), start=(1012, 500))
+    assert trail(3, [close, far, late], {1: "A", 2: None, 3: "A"}, FPS) == [3, 1]
+    assert trail(3, [close, far, late], {1: None, 2: "A", 3: "A"}, FPS) == [3]
+
+
+def test_following_back_stops_where_two_players_fit():
+    tracks = [
+        runner(1, range(0, 20)),
+        runner(2, range(0, 20), start=(1006, 504)),
+        runner(3, range(30, 50)),
+    ]
+    assert trail(3, tracks, {1: "A", 2: "A", 3: "A"}, FPS) == [3]
+
+
+def test_an_unknown_team_is_filled_only_from_a_clear_shirt():
+    shades = {1: 40, 2: 50, 3: 200, 4: 210, 5: 190, 6: 120, 7: 20}
+    teams = {1: "A", 2: "A", 3: "B", 4: "B", 5: None, 6: None, 7: None}
+    filled = fill_teams(teams, shades)
+    assert (filled[5], filled[6], filled[7]) == ("B", None, "A")
+    assert fill_teams({1: "A", 5: None}, shades)[5] is None
+
+
+def test_a_shirt_is_measured_where_nobody_covers_it():
+    crop = np.full((192, 96, 3), 220, np.uint8)
+    crop[:, 40:] = 10  # a dark shirt in front of the right side
+    box = [100, 100, 148, 196]
+    assert shirt_shade(crop, box, [[120, 100, 170, 196]]) == 220
+    assert shirt_shade(crop, box, []) == 10
+    assert shirt_shade(crop, box, [box]) is None

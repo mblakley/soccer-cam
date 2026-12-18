@@ -11,6 +11,10 @@ turn there is ruled out.
 Contact: a change of speed or direction on that chain, within reach of a player. The strike
 is the last contact by the attacking team. Where the chain ends short of the mouth, its
 end is a contact too: the ball was turned there and lost from sight.
+
+Hidden striker: a striker covered by someone else has no box at the contact. He is the
+one teammate whose own running, before and after, puts him there. ``trail`` then links
+his earlier tracks the same way, back to where his number can be read.
 """
 
 from dataclasses import dataclass
@@ -53,6 +57,12 @@ class StrikeRules:
     follow_frames: int = 40
     hidden_frames: int = 8  # the ball out of sight for longer: the strike may be missed
     clear_gap: float = 0.15  # heights by which the striker must be closest
+    unseen_s: float = 1.3  # a player out of sight for longer is not placed
+    placed: float = 0.25  # error of a person box, in heights of that player
+    speed_up: float = 3.0  # heights per second squared: about 4.5 m/s2 for a person
+    twice: float = 2.0  # the next best must fit this much worse
+    kit_lead: float = 3.0  # the other kit's shade must be this much further off
+    rival: float = 0.5  # and a fit this good is always a rival
 
 
 def body_gap(boxes, point):
@@ -365,3 +375,172 @@ def striker(path, people, owner, teams, mouth, team, rules=StrikeRules()):
         "track": None,
         "reason": "striker_not_tracked" if unnamed is not None else "no_touch_found",
     }
+
+
+def shirt_shade(crop, box, others):
+    """Brightness of a shirt, leaving out what other people's boxes cover, or None.
+
+    ``crop`` is the person box squeezed to a fixed shape.
+    """
+    tall, wide = crop.shape[:2]
+    free = np.zeros((tall, wide), bool)
+    free[int(0.26 * tall) : int(0.5 * tall), int(0.25 * wide) : int(0.75 * wide)] = True
+    room = free.sum()
+    box = np.asarray(box, float)[:4]
+    scale = np.array([wide, tall]) / (box[2:] - box[:2])
+    for other in others:
+        other = np.asarray(other, float)[:4].reshape(2, 2)
+        (x0, y0), (x1, y1) = np.clip(
+            np.round((other - box[:2]) * scale), 0, (wide, tall)
+        ).astype(int)
+        free[y0:y1, x0:x1] = False
+    if free.sum() < 0.2 * room:
+        return None
+    return float(np.median(crop[free]))
+
+
+def fill_teams(teams, shades, rules=StrikeRules()):
+    """``teams`` with short tracks of unknown team given the kit they clearly match.
+
+    ``shades`` maps a track to the brightness of its shirt. A marker standing against
+    the striker is often seen too briefly to get a team, and would then pass for him.
+    """
+    usual = {
+        team: float(np.median([shades[t] for t in shades if teams.get(t) == team]))
+        for team in {teams.get(t) for t in shades} - {None}
+    }
+    filled = dict(teams)
+    if len(usual) < 2:
+        return filled
+    for track, shade in shades.items():
+        if teams.get(track) is None:
+            near, far = sorted(usual, key=lambda k: abs(shade - usual[k]))[:2]
+            if abs(shade - usual[far]) >= rules.kit_lead * abs(shade - usual[near]):
+                filled[track] = near
+    return filled
+
+
+def feet(track):
+    """``(frames, foot points)`` of a track's boxes."""
+    boxes = np.asarray(track["boxes"], float)[:, :4]
+    return np.asarray(track["frames"], float), np.c_[
+        (boxes[:, 0] + boxes[:, 2]) / 2, boxes[:, 3]
+    ]
+
+
+def running(track, side):
+    """``(frame, foot, velocity, height)`` at a track's start (-1) or end (1).
+
+    The velocity is None where the track is too short to show one.
+    """
+    frames, points = feet(track)
+    end = frames[-1] if side > 0 else frames[0]
+    part = np.abs(frames - end) <= 10
+    boxes = np.asarray(track["boxes"], float)[part]
+    height = float(np.median(boxes[:, 3] - boxes[:, 1]))
+    if part.sum() < 3:
+        return end, points[-1 if side > 0 else 0], None, height
+    speed, foot = np.polyfit(frames[part] - end, points[part], 1)
+    return end, foot, speed, height
+
+
+def unseen_fit(track, frame, spot, fps, rules=StrikeRules()):
+    """How badly a track fits being at ``spot`` in a frame where it has no box.
+
+    1 is as far off as a player could be by speeding up or turning while out of sight;
+    None means he was seen elsewhere, or not for too long.
+    """
+    frames, points = feet(track)
+    before, after = np.flatnonzero(frames < frame), np.flatnonzero(frames > frame)
+    if frame in frames:
+        return None
+    ends = []
+    if len(before):
+        cut = before[-1] + 1
+        ends.append(({k: track[k][:cut] for k in ("frames", "boxes")}, 1))
+    if len(after):
+        ends.append(({k: track[k][after[0] :] for k in ("frames", "boxes")}, -1))
+    ends = [running(part, side) for part, side in ends]
+    away = [abs(frame - end[0]) / fps for end in ends]
+    if min(away) > rules.unseen_s:
+        return None
+    if len(ends) == 2 and max(away) <= rules.unseen_s:
+        share = away[0] / sum(away)
+        here = ends[0][1] * (1 - share) + ends[1][1] * share
+        turned = away[0] * away[1]
+    else:
+        end = ends[int(np.argmin(away))]
+        if end[2] is None:
+            return None
+        here, turned = end[1] + end[2] * (frame - end[0]), min(away) ** 2
+    height = np.mean([end[3] for end in ends])
+    miss = np.hypot(*(here - np.asarray(spot, float))) / height
+    return float(miss / (rules.placed + rules.speed_up * turned / 2))
+
+
+def hidden_striker(path, frame, tracks, teams, team, fps, rules=StrikeRules()):
+    """The only track of ``team`` whose running puts him on the ball, unseen, or None."""
+    spot = next(p[1:3] for p in path if p[0] == frame)
+    fits = []
+    for track in tracks:
+        if teams.get(track["id"]) == team:
+            fit = unseen_fit(track, frame, spot, fps, rules)
+            if fit is not None:
+                fits.append((fit, track["id"]))
+    fits.sort()
+    if not fits or fits[0][0] > 1:
+        return None
+    if len(fits) > 1 and fits[1][0] < max(rules.twice * fits[0][0], rules.rival):
+        return None
+    return fits[0][1]
+
+
+def link_fit(early, late, fps, rules=StrikeRules()):
+    """How badly ``late`` fits being the same player as ``early``, or None (cannot be)."""
+    end, left, going, tall = running(early, 1)
+    start, came, coming, height = running(late, -1)
+    away = (start - end) / fps
+    if not 0 < away <= rules.unseen_s or abs(np.log(height / tall)) > 0.35:
+        return None
+    speeds = [v for v in (going, coming) if v is not None]
+    if not speeds:
+        return None
+    miss = np.hypot(*(left + np.mean(speeds, axis=0) * (start - end) - came))
+    return float(
+        miss / np.mean([tall, height]) / (rules.placed + rules.speed_up * away**2 / 2)
+    )
+
+
+def trail(track, tracks, teams, fps, rules=StrikeRules()):
+    """Track ids of one player, latest first, linked back by how he was running.
+
+    Stops where nobody fits, or where a second team-mate fits nearly as well on either
+    side of the break. A track of unknown team is never linked, and stops the search
+    only where it fits better than the team-mate does.
+    """
+    by_id = {t["id"]: t for t in tracks}
+    team = teams.get(track)
+    chain = [track]
+    while True:
+        late = by_id[chain[-1]]
+        mates, unknown = [], []
+        for other in tracks:
+            fit = link_fit(other, late, fps, rules)
+            if fit is not None and other["id"] not in chain:
+                if teams.get(other["id"]) == team:
+                    mates.append((fit, other["id"]))
+                elif teams.get(other["id"]) is None:
+                    unknown.append(fit)
+        mates.sort()
+        if not mates or mates[0][0] > 1 or min(unknown, default=np.inf) < mates[0][0]:
+            return chain
+        early = by_id[mates[0][1]]
+        rivals = [fit for fit, _ in mates[1:]]
+        for other in tracks:
+            if other["id"] != late["id"] and teams.get(other["id"]) == team:
+                fit = link_fit(early, other, fps, rules)
+                if fit is not None:
+                    rivals.append(fit)
+        if min(rivals, default=np.inf) < max(rules.twice * mates[0][0], rules.rival):
+            return chain
+        chain.append(early["id"])
