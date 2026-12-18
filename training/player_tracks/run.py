@@ -190,6 +190,11 @@ def main():
     )
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
+        "--camera",
+        type=Path,
+        help="Fitted field camera: its curved outline replaces the drawn polygon",
+    )
+    parser.add_argument(
         "--dark-hues",
         action=argparse.BooleanOptionalAction,
         default=True,
@@ -207,6 +212,10 @@ def main():
     samples, header, _ = load_samples(
         args.crops, args.fps, args.numbers, args.dark_hues, cfg
     )
+    if args.camera:
+        from training.player_tracks.camera import FieldCamera
+
+        header["polygon"] = FieldCamera.load(args.camera).outline().round(1).tolist()
     looks = None
     if args.looks:
         from training.player_tracks.looks import Looks

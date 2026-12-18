@@ -60,6 +60,28 @@ class FieldCamera:
             @ np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]])
         )
 
+    def outline(self, per_side=24):
+        """The field edge in the picture, as a polygon.
+
+        Straight field lines curve in a panorama. Joining only the corners cuts off a
+        strip along the goal lines, and the players in it.
+        """
+        corners = np.array(
+            [
+                [0, 0],
+                [self.length_m, 0],
+                [self.length_m, self.width_m],
+                [0, self.width_m],
+            ],
+            float,
+        )
+        share = np.arange(per_side)[:, None] / per_side
+        sides = [
+            a + (b - a) * share
+            for a, b in zip(corners, np.roll(corners, -1, axis=0), strict=True)
+        ]
+        return self.world_to_image(np.vstack(sides))
+
     def world_to_image(self, points, height=0.0):
         points = np.atleast_2d(np.asarray(points, float))
         x, y, z = self.position

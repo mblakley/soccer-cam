@@ -136,3 +136,23 @@ def test_halves_use_segment_offsets():
         ],
     }
     assert halves(record) == [("first_half", 10, 90), ("second_half", 105, 150)]
+
+
+def test_the_outline_follows_the_curved_goal_lines():
+    """A player just inside the middle of a goal line is inside the outline."""
+    import cv2
+
+    length, width = CAMERA.length_m, CAMERA.width_m
+    spots = [[1, width / 2], [length - 1, width / 2], [length / 2, 1]]
+    feet = CAMERA.world_to_image(np.array(spots, float))
+    outside = CAMERA.world_to_image(
+        np.array([[-1, width / 2], [length + 1, width / 2]], float)
+    )
+
+    outline = CAMERA.outline().astype(np.float32).reshape(-1, 1, 2)
+
+    def distance(point):
+        return cv2.pointPolygonTest(outline, tuple(map(float, point)), True)
+
+    assert all(distance(p) > 0 for p in feet)
+    assert all(distance(p) < 0 for p in outside)
