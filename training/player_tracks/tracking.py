@@ -155,6 +155,9 @@ class Settings:
     # With splice: one acceptable end is enough, so a gap held by a chain of pieces
     # fills piece by piece from either side.
     splice_one_end: bool = False
+    splice_limit: float = (
+        0.0  # highest join cost an end used by a splice may have (0: join_limit)
+    )
 
 
 def weak(team):
@@ -1269,7 +1272,8 @@ def splice_gaps(pieces, cfg, looks=None):
                 before, after = parts
                 into = join_cost(before, piece, cfg, looks)
                 out = join_cost(piece, after, cfg, looks)
-                ends = [into < cfg.join_limit, out < cfg.join_limit]
+                limit = cfg.splice_limit or cfg.join_limit
+                ends = [into < limit, out < limit]
                 if not (any(ends) if cfg.splice_one_end else all(ends)):
                     continue
                 rivals_in, rivals_out = [], []
