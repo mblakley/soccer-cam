@@ -25,10 +25,12 @@ class StrikeRules:
     end_frames: int = 16  # the trace may end this long before the goal frame
     score: float = 0.08
     doubt: float = 0.05  # taken off every score: a chain of weak sightings is no ball
-    missed: float = 0.04  # cost of each sample without a sighting
+    missed: float = 0.01  # cost of each frame without a sighting
     on_body: float = 0.3  # share of a sighting's worth when it may be part of a player
     clear: float = 0.3  # a score this good may be a ball at a player's feet
-    longest_gap: int = 5  # samples from one sighting to the next
+    longest_gap: int = 20  # frames from one sighting to the next
+    kept: int = 40  # ways of reaching a sighting that are carried on
+    usual_stride: int = 4  # scores count per this many frames, at any sampling rate
     fastest_px: float = 60.0  # per frame
     free_px: float = 2.5  # change of velocity that is only noise
     free_share: float = 0.12
@@ -38,6 +40,7 @@ class StrikeRules:
     impossible_px: float = 12.0  # no ball turns this much with nobody there
     mouth: float = 2.5  # worth of ending at the goal
     reach: float = 0.55  # ball to body, in heights of that player
+    at_feet: float = 0.4  # this close to feet, a sighting is not taken for a shirt
     kink_px: float = 3.0  # change of velocity that shows a touch
     kink_share: float = 0.3
     speed_frames: int = 6  # velocity is measured over this many frames
@@ -45,6 +48,7 @@ class StrikeRules:
     same: float = 0.3  # overlap that makes two boxes the same person
     unclear: float = 0.6  # a second box overlapping this much of the best: stop
     follow_frames: int = 40
+    hidden_frames: int = 8  # the ball out of sight for longer: the strike may be missed
     clear_gap: float = 0.15  # heights by which the striker must be closest
 
 
@@ -59,6 +63,22 @@ def body_gap(boxes, point):
     across = np.maximum(np.maximum(boxes[:, 0] - x, x - boxes[:, 2]), 0)
     down = np.maximum(np.maximum(boxes[:, 1] - y, y - boxes[:, 3]), 0)
     return np.hypot(across, down) / np.maximum(boxes[:, 3] - boxes[:, 1], 1)
+
+
+def foot_gap(boxes, point):
+    """Distance from a point to the feet of each box in heights of that box.
+
+    Someone nearer the camera can cover the ball in the picture without being near it;
+    their feet are then far below it.
+    """
+    boxes = np.asarray(boxes, float).reshape(
+        -1, np.shape(boxes)[-1] if len(boxes) else 4
+    )
+    x, y = point
+    height = np.maximum(boxes[:, 3] - boxes[:, 1], 1)
+    across = np.maximum(np.maximum(boxes[:, 0] - x, x - boxes[:, 2]), 0)
+    down = np.maximum(np.abs(y - boxes[:, 3]) - 0.15 * height, 0)
+    return np.hypot(across, down) / height
 
 
 def on_body(boxes, point, share=0.75):
@@ -81,6 +101,18 @@ def ending(mouth, points):
     return np.clip(1 - 2 * away, 0, 1)
 
 
+def turning(step, before, near, rules):
+    """Cost of leaving at ``step`` after arriving at each velocity of ``before``."""
+    size = np.maximum(np.hypot(*step), np.hypot(before[:, 0], before[:, 1]))
+    change = np.hypot(step[0] - before[:, 0], step[1] - before[:, 1])
+    change = np.maximum(change - rules.free_px - rules.free_share * size, 0)
+    if near:
+        cost = np.minimum(rules.touched * change, rules.touched_most)
+    else:
+        cost = np.where(change > rules.impossible_px, np.inf, rules.untouched * change)
+    return np.where(np.isnan(before[:, 0]), 0.0, cost)  # NaN: the trace starts here
+
+
 def trace(obs, people, mouth, goal_frame, usable, rules=StrikeRules()):
     """``[(frame, x, y, score)]`` ending at the mouth, or ``[]``.
 
@@ -97,48 +129,43 @@ def trace(obs, people, mouth, goal_frame, usable, rules=StrikeRules()):
         for i in range(first, last)
     ]
     point, score = obs.balls[:, :2], obs.balls[:, 2]
+    stride = float(np.median(np.diff(obs.frames[first:last])))
     near, worths = {}, {}
     for i, ids in enumerate(rows):
         boxes = people.get(int(obs.frames[first + i]), [])
         for k in ids:
             gap = body_gap(boxes, point[k])
             near[k] = bool(len(gap) and gap.min() <= rules.reach)
-            worths[k] = float(score[k] - rules.doubt)
-            if on_body(boxes, point[k], 0.75 if score[k] >= rules.clear else 1.0):
+            worths[k] = float(score[k] - rules.doubt) * stride / rules.usual_stride
+            feet = foot_gap(boxes, point[k])
+            if not (len(feet) and feet.min() <= rules.at_feet) and on_body(
+                boxes, point[k], 0.75 if score[k] >= rules.clear else 1.0
+            ):
                 worths[k] *= rules.on_body
     # best[k] lists (value, velocity in, previous sighting, its entry) for sighting k.
-    best = {}
+    best, values, speeds = {}, {}, {}
     for i, ids in enumerate(rows):
         for k in ids:
             worth = worths[k]
             entries = [(worth, None, None, None)]
-            for back in range(1, min(rules.longest_gap, i) + 1):
+            for back in range(1, i + 1):
                 frames = obs.frames[first + i] - obs.frames[first + i - back]
+                if frames > rules.longest_gap:
+                    break
                 for j in rows[i - back]:
                     step = (point[k] - point[j]) / frames
                     if np.hypot(*step) > rules.fastest_px:
                         continue
-                    top = None
-                    for n, (value, before, _, _) in enumerate(best[j]):
-                        cost = 0.0
-                        if before is not None:
-                            size = max(np.hypot(*step), np.hypot(*before))
-                            change = np.hypot(*(step - before))
-                            change -= rules.free_px + rules.free_share * size
-                            if change > 0 and near[j]:
-                                cost = min(rules.touched * change, rules.touched_most)
-                            elif change > rules.impossible_px:
-                                continue
-                            elif change > 0:
-                                cost = rules.untouched * change
-                        total = value - cost
-                        if top is None or total > top[0]:
-                            top = (total, n)
-                    if top is None:
-                        continue
-                    entries.append(
-                        (top[0] + worth - rules.missed * (back - 1), step, j, top[1])
-                    )
+                    totals = values[j] - turning(step, speeds[j], near[j], rules)
+                    n = int(np.argmax(totals))
+                    if np.isfinite(totals[n]):
+                        total = totals[n] + worth - rules.missed * (frames - stride)
+                        entries.append((total, step, j, n))
+            entries = sorted(entries, key=lambda e: -e[0])[: rules.kept]
+            values[k] = np.array([e[0] for e in entries])
+            speeds[k] = np.array(
+                [[np.nan, np.nan] if e[1] is None else e[1] for e in entries]
+            )
             best[k] = entries
     finish, top = None, 0.0
     for i, ids in enumerate(rows):
@@ -218,7 +245,7 @@ def contacts(path, people, mouth, rules=StrikeRules()):
             frame = path[j][0]
             if abs(frame - path[i][0]) > rules.apart:
                 continue
-            gaps = body_gap(people.get(frame, []), path[j][1:3])
+            gaps = foot_gap(people.get(frame, []), path[j][1:3])
             near += [
                 (float(g), n, frame) for n, g in enumerate(gaps) if g <= rules.reach
             ]
@@ -264,6 +291,8 @@ def follow(people, owner, frame, index, rules=StrikeRules()):
 def striker(path, people, owner, teams, mouth, team, rules=StrikeRules()):
     """``{frame, track, reason}`` for the last contact by ``team`` on the path.
 
+    Only a track whose reason is ``clear`` should be named; any other is a best guess.
+
     Contacts by the other team are passed over: a save or deflection is not a shot.
     """
     unnamed = None
@@ -281,14 +310,20 @@ def striker(path, people, owner, teams, mouth, team, rules=StrikeRules()):
         order = sorted(closest, key=closest.get)
         if unnamed is not None and unnamed != frame:
             return {"frame": unnamed, "track": None, "reason": "striker_not_tracked"}
-        clear = (
-            len(order) == 1 or closest[order[1]] - closest[order[0]] > rules.clear_gap
-        ) and unnamed is None
-        return {
-            "frame": frame,
-            "track": order[0],
-            "reason": "clear" if clear else "another_player_as_close",
-        }
+        gap = closest[order[0]]
+        seen = [frame] + [p[0] for p in path if p[0] > frame]
+        if len(seen) > 1 and max(np.diff(seen)) > rules.hidden_frames:
+            # Someone else may have struck it while it was out of sight.
+            reason = "ball_hidden_after_this_touch"
+        elif near[0][0] < gap - rules.clear_gap:
+            reason = "opponent_closer"
+        elif unnamed is not None or (
+            len(order) > 1 and closest[order[1]] - gap <= rules.clear_gap
+        ):
+            reason = "another_player_as_close"
+        else:
+            reason = "clear"
+        return {"frame": frame, "track": order[0], "reason": reason}
     return {
         "frame": unnamed,
         "track": None,

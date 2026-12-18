@@ -19,8 +19,8 @@ def ball(frame):
     return STRIKE + (MOUTH.centre - STRIKE) * (frame - 380) / (GOAL - 380)
 
 
-def scene(extra=lambda frame: [], hidden=()):
-    frames = np.arange(300, 409, 4)
+def scene(extra=lambda frame: [], hidden=(), stride=4):
+    frames = np.arange(300, 409, stride)
     balls = [
         ([[*ball(min(f, GOAL)), 0.5]] if f not in hidden else []) + extra(f)
         for f in frames
@@ -35,8 +35,9 @@ def follows_ball(path):
     return all(np.allclose(p[1:3], ball(min(p[0], GOAL))) for p in path)
 
 
-def test_the_path_runs_from_the_roll_through_the_strike_to_the_goal():
-    path = scene()
+@pytest.mark.parametrize("stride", [1, 4])
+def test_the_path_runs_from_the_roll_through_the_strike_to_the_goal(stride):
+    path = scene(stride=stride)
     assert follows_ball(path)
     assert path[0][0] <= 320 and path[-1][0] >= GOAL
 
@@ -46,8 +47,9 @@ def test_a_stronger_parked_ball_is_not_followed():
     assert follows_ball(scene(lambda frame: [parked]))
 
 
-def test_missed_sightings_are_bridged():
-    path = scene(hidden=(372, 376, 388))
+@pytest.mark.parametrize("stride", [1, 4])
+def test_missed_sightings_are_bridged(stride):
+    path = scene(hidden=range(369, 380), stride=stride)
     assert follows_ball(path)
     assert path[0][0] < 372 and path[-1][0] >= GOAL
 
@@ -64,13 +66,13 @@ def test_distances():
     assert ending(MOUTH, [MOUTH.centre + [900, 0]])[0] == 0
 
 
-def strike_scene(stride, others=(), tracked=True, gap=0):
+def strike_scene(stride, others=(), tracked=True, gap=0, hidden=(), at=(0, 0)):
     """The strike by player 1 of team A; ``others`` are ``(track, team, offset)``."""
     frames = np.arange(300, 409, stride)
-    balls = [[[*ball(min(f, GOAL)), 0.5]] for f in frames]
+    balls = [[] if f in hidden else [[*ball(min(f, GOAL)), 0.5]] for f in frames]
     obs = Observations.build(frames, balls, [[] for _ in frames], FPS)
     x, y = STRIKE
-    cast = [(1 if tracked else None, "A", (0, 0)), *others]
+    cast = [(1 if tracked else None, "A", at), *others]
     boxes = [
         [x + dx - 15, y + dy - 80, x + dx + 15, y + dy + 5, 0.9]
         for _, _, (dx, dy) in cast
@@ -109,6 +111,11 @@ def test_a_defender_beside_the_striker_is_not_named():
     assert strike_scene(1, others=[(2, "B", (25, 0))])["track"] == 1
 
 
+def test_a_teammate_nearer_the_camera_covering_the_ball_is_not_named():
+    found = strike_scene(1, others=[(2, "A", (5, 45))])
+    assert found["track"] == 1 and found["reason"] == "clear"
+
+
 def test_a_teammate_just_as_close_makes_it_unclear():
     found = strike_scene(1, others=[(2, "A", (25, 0))])
     assert found["reason"] == "another_player_as_close"
@@ -117,3 +124,13 @@ def test_a_teammate_just_as_close_makes_it_unclear():
 def test_no_path_gives_no_striker():
     found = striker([], {}, lambda f, b: None, {}, MOUTH, "A")
     assert found["track"] is None and found["reason"] == "no_touch_found"
+
+
+def test_a_ball_hidden_after_the_touch_is_not_clear():
+    found = strike_scene(1, hidden=range(382, 394))
+    assert found["reason"] == "ball_hidden_after_this_touch"
+
+
+def test_an_opponent_nearer_the_ball_is_not_clear():
+    found = strike_scene(1, others=[(2, "B", (0, 0))], at=(45, 0))
+    assert found["track"] == 1 and found["reason"] == "opponent_closer"
