@@ -31,6 +31,19 @@ reproduced alongside the component and listed here.
   ImageNet ResNet18 weights (`ResNet18_Weights.IMAGENET1K_V1`), © the PyTorch
   contributors, BSD-3-Clause (https://github.com/pytorch/vision).
 
+### The public ball model — release `ball-detect-v1.0.0`
+
+- **Component:** the soccer-cam box-query ball detector (`ball_detect_v1.onnx`),
+  fine-tuned by the soccer-cam project on human-set labels and exported to ONNX.
+  It is not in this repository: the `ball_detect` step downloads it on first use
+  when no other model is configured, checks it against the sha256 pinned in
+  `video_grouper/pipeline/steps/ball_detect.py`, and caches it.
+- **License:** **GPL-3.0**, the same as this repository.
+- **Third-party parts:** fine-tuned from pretrained RF-DETR Small weights
+  (Roboflow, Apache-2.0, https://github.com/roboflow/rf-detr) using the DINOv2
+  backbone (Meta Platforms, Inc., Apache-2.0,
+  https://github.com/facebookresearch/dinov2).
+
 ## Bundled fonts
 
 The dashboard serves these fonts itself (`video_grouper/web/static/fonts/`), so
