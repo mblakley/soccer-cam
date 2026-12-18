@@ -121,9 +121,9 @@ class Settings:
     # limit from both kits gets no weak lean (0: off). piece_kits: a piece's team comes
     # from the median kit features of its uncrowded boxes; a piece farther from its
     # nearest kit than that kit's own players stray (share piece_kit_share of the
-    # boxes clearly given it) is no team's (keepers, officials), and one not clearly
-    # nearer one kit (by piece_kit_margin) has no sure team. Pieces with fewer than
-    # piece_kit_boxes uncrowded boxes keep the per-box vote.
+    # boxes clearly given it) is no team's (keepers, officials). A piece not clearly
+    # nearer one kit (by piece_kit_margin), or with fewer than piece_kit_boxes
+    # uncrowded boxes, keeps the per-box vote.
     kit_lean_cap: float = 0.0
     piece_kits: bool = False
     piece_kit_share: float = 0.95
@@ -195,9 +195,13 @@ class Piece:
 
     def team(self):
         if self.judge is not None:
+            # A clear piece verdict decides; one no kit fits has no team; otherwise
+            # (few uncrowded boxes, or not clearly nearer one kit) the boxes vote.
             verdict = self.judge.verdict(self)
-            if verdict != "few":
-                return verdict if verdict in ("A", "B") else None
+            if verdict in ("A", "B"):
+                return verdict
+            if verdict == "other":
+                return None
         return self.box_team()
 
     def team_hint(self):
