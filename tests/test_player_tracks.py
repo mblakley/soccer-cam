@@ -605,3 +605,16 @@ def test_unnamed_middle_piece_is_not_stranded_by_a_same_number_join():
     assert len(plain) == 2  # the number joined the outer pieces past the middle one
     assert len(deferred) == 1
     assert len(spliced) == 1 and joins[-1]["by"] == "splice"
+
+
+def test_a_short_piece_is_never_called_a_third_kit():
+    from training.player_tracks.tracking import Piece, PieceKits
+
+    judge = PieceKits([[0.0, 0.0], [4.0, 0.0]], [1.0, 1.0], 1.0, 5, min_other=20)
+    far = [np.array([2.0, 9.0])]
+    short = Piece(frames=list(range(8)), kits=far * 8)
+    long = Piece(frames=list(range(30)), kits=far * 30)
+    near = Piece(frames=list(range(8)), kits=[np.array([0.2, 0.0])] * 8)
+    assert judge.verdict(short) == "unsure"
+    assert judge.verdict(long) == "other"
+    assert judge.verdict(near) == "A"
