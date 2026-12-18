@@ -53,6 +53,37 @@ def box_iou(a, b):
     return w * h / max(area - w * h, 1e-6)
 
 
+def trim_wide(boxes, kept, aspect, contained=0.75, room=1.4):
+    """Cut each kept box that holds another kept, full-height box down to the other
+    player: the side away from the inner box, ``aspect`` times its height wide (never
+    narrower than what the inner box leaves). Returns the trimmed boxes (a copy) and
+    the indices changed. Columns past the fifth are left alone."""
+    out = np.array(boxes, dtype=float, copy=True)
+    changed = []
+    for k in kept:
+        wide = boxes[k]
+        width = wide[2] - wide[0]
+        inner = [
+            j
+            for j in kept
+            if j != k
+            and inside_share(boxes[j], wide) >= contained
+            and width >= room * (boxes[j][2] - boxes[j][0])
+        ]
+        if len(inner) != 1:
+            continue
+        j = inner[0]
+        left = (boxes[j][0] + boxes[j][2]) / 2 < (wide[0] + wide[2]) / 2
+        rest = wide[2] - boxes[j][2] if left else boxes[j][0] - wide[0]
+        part = min(width, max(aspect * (wide[3] - wide[1]), rest))
+        if left:
+            out[k, 0] = wide[2] - part
+        else:
+            out[k, 2] = wide[0] + part
+        changed.append(k)
+    return out, changed
+
+
 def whole_players(
     boxes, ratio, low=0.68, high=1.35, contained=0.75, aspect=None, same=0.65, room=1.4
 ):

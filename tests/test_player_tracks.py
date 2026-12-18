@@ -512,3 +512,31 @@ def test_wide_box_over_two_players_is_split_by_their_paths():
     made_up = sum(k is None for t in after for k in t.keys)
     assert made_up > 0
     assert len(before) >= 2
+
+
+def test_wide_box_is_trimmed_to_the_player_beside_the_inner_box():
+    from training.player_tracks.shape import trim_wide
+
+    boxes = np.array([[100, 100, 190, 200, 0.8], [100, 100, 150, 200, 0.4]])
+    out, changed = trim_wide(boxes, [0, 1], aspect=0.45)
+    assert changed == [0]
+    assert out[0].tolist() == [145, 100, 190, 200, 0.8]  # the right-hand player
+    assert out[1].tolist() == boxes[1].tolist()
+
+
+def test_inner_box_the_detector_drew_is_one_side_of_a_split():
+    samples = []
+    for i, t, boxes, *rest in occlusion_clip():
+        boxes = np.asarray(boxes, dtype=float)
+        extra = np.full((len(boxes), 6), np.nan)
+        extra[:, :2] = boxes[:, :2]
+        if len(boxes) == 1:  # the detector also drew the front player alone
+            front = 750 - 50 * t
+            extra[0, 2:] = [front - 24, 440, front + 24, 560]
+        samples.append((i, t, np.column_stack([boxes, extra]), *rest))
+    cfg = Settings(split_wide=1.0, split_inner=True, split_seconds=3.0)
+    tracks, _ = track_clip(samples, FIELD, cfg, join=False)
+    assert len(tracks) == 2
+    for track in tracks:
+        xs = [(b[0] + b[2]) / 2 for b in track.boxes]
+        assert np.sign(xs[4] - xs[0]) == np.sign(xs[-1] - xs[-5]) != 0

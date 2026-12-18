@@ -101,6 +101,9 @@ class Settings:
     inner_boxes: bool = False
     inner_iou: float = 0.65
     inner_room: float = 1.4
+    # With inner_boxes: the wide box that holds a kept inner box is cut down to the
+    # other player, its far side at the clip's usual player width.
+    inner_trim: bool = False
     # Split a box drawn over two players: when a piece that went unmatched is
     # predicted inside a box another piece took, and that box is at least split_wide
     # times the taker's usual width, each piece gets its own width at its own side of
@@ -109,6 +112,10 @@ class Settings:
     # (0: off).
     split_wide: float = 0.0
     split_seconds: float = 1.5
+    split_uncut: bool = True  # boxes made by splitting never count as crossings
+    # With split_wide: split only where the detector also drew a full-height box
+    # inside the wide one (box columns 7-10), and use that box as one of the parts.
+    split_inner: bool = False
 
 
 def weak(team):
@@ -250,14 +257,22 @@ class Piece:
         self.colours.append(colour)
         self.reads.append(read)
         self.spots.append(spot)
-        self.keys.append(
-            (round(float(box[0]), 1), round(float(box[1]), 1)) if key == () else key
-        )
+        if key == ():
+            # Columns 5 and 6, when present, name the detector box a trimmed box came from.
+            corner = box[5:7] if len(box) >= 7 else box[:2]
+            key = (round(float(corner[0]), 1), round(float(corner[1]), 1))
+        self.keys.append(key)
+
+    def anchor(self):
+        """Index of the last entry the detector drew (not made by splitting)."""
+        for i in range(len(self.keys) - 1, -1, -1):
+            if self.keys[i] is not None:
+                return i
+        return len(self.boxes) - 1
 
     def last_own(self):
-        """Time of the last sighting that was a whole detector box of its own."""
-        own = [t for t, k in zip(self.times, self.keys, strict=True) if k is not None]
-        return own[-1] if own else self.times[0]
+        """Time of the last sighting the detector drew."""
+        return self.times[self.anchor()]
 
     def reshape_last(self, box):
         """Replace the last box (its key stays), redoing the velocity step."""
@@ -300,7 +315,8 @@ class Ground:
         A foot point is off by about ``noise`` body heights either way in the image;
         far from the camera that becomes metres along the line of sight.
         """
-        boxes = np.asarray(boxes, dtype=np.float64).reshape(-1, 5)[:, :4]
+        boxes = np.asarray(boxes, dtype=np.float64)
+        boxes = boxes.reshape(-1, boxes.shape[-1])[:, :4]
         foot = np.column_stack([(boxes[:, 0] + boxes[:, 2]) / 2, boxes[:, 3]])
         step = noise * (boxes[:, 3] - boxes[:, 1])
         zero = np.zeros_like(step)
@@ -488,8 +504,10 @@ def short_tracks(samples, polygon, cfg, size=(7680, 2160)):
             cost = np.full((len(waiting), len(group)), BLOCKED)
             for r, a in enumerate(waiting):
                 piece = active[a]
-                age = time - piece.times[-1]
-                last, height, team = piece.boxes[-1], piece.height, piece.team()
+                # A box made by splitting is a guess: match from the last real one.
+                seen = piece.anchor()
+                age = time - piece.times[seen]
+                last, height, team = piece.boxes[seen], piece.height, piece.team()
                 gate = min(cfg.max_gate, cfg.gate + cfg.gate_per_second * age)
                 shirt = piece.colour(last=30)
                 for c, i in enumerate(group):
@@ -614,6 +632,42 @@ def split_parts(box, ahead, behind_x, width, other_width):
     return np.array(mine), np.array(theirs)
 
 
+def inner_parts(box, ahead, there, width, other_width):
+    """Split ``box`` into the detector's inner box (columns 7-10) and the rest beside
+    it. The inner box goes to whichever prediction (``ahead`` for the unmatched
+    piece, ``there`` for the taker) is closer to it. Returns the unmatched piece's
+    part, the taker's part, and whether the unmatched piece got the inner box."""
+    inner = np.array([*box[7:11], box[4]])
+    centre = (inner[0] + inner[2]) / 2
+    mine_inner = abs((ahead[0] + ahead[2]) / 2 - centre) < abs(
+        (there[0] + there[2]) / 2 - centre
+    )
+    full = box[2] - box[0]
+    left = centre < (box[0] + box[2]) / 2
+    rest_width = min(
+        0.75 * full,
+        max(
+            box[2] - inner[2] if left else inner[0] - box[0],
+            other_width if mine_inner else width,
+        ),
+    )
+    top, bottom = (box[1], box[3]) if mine_inner else (ahead[1], ahead[3])
+    if left:
+        rest = np.array([box[2] - rest_width, top, box[2], bottom, box[4]])
+    else:
+        rest = np.array([box[0], top, box[0] + rest_width, bottom, box[4]])
+    return (inner, rest, True) if mine_inner else (rest, inner, False)
+
+
+def predicted_box(piece):
+    """Where a piece that has just taken a box was expected to be, from the entry
+    before it and its velocity then."""
+    if len(piece.boxes) < 2:
+        return piece.boxes[-1][:4]
+    step = piece.times[-1] - piece.times[-2]
+    return piece.boxes[-2][:4] + np.tile(piece.before * step, 2)
+
+
 def split_wide_boxes(active, waiting, taken, boxes, offsets, frame, time, edge, cfg):
     """Give unmatched pieces predicted inside a wide taken box their side of it.
 
@@ -622,11 +676,11 @@ def split_wide_boxes(active, waiting, taken, boxes, offsets, frame, time, edge, 
     claims = []
     for a in waiting:
         piece = active[a]
-        age = time - piece.times[-1]
-        if time - piece.last_own() > cfg.split_seconds:
+        seen = piece.anchor()
+        if time - piece.times[seen] > cfg.split_seconds:
             continue
-        ahead = piece.boxes[-1].copy()
-        ahead[:4] += np.tile(offsets.get(a, piece.velocity * age), 2)
+        ahead = piece.boxes[seen].copy()
+        ahead[:4] += np.tile(piece.velocity * (time - piece.times[seen]), 2)
         for i, c in taken.items():
             box, other = boxes[i], active[c]
             # The player behind stands higher and looks smaller, so the box over both
@@ -635,26 +689,45 @@ def split_wide_boxes(active, waiting, taken, boxes, offsets, frame, time, edge, 
                 continue
             if ahead[3] - ahead[1] < 0.5 * (box[3] - box[1]):
                 continue
-            if box[2] - box[0] < cfg.split_wide * other.end_width:
+            if cfg.split_inner and (len(box) < 11 or np.isnan(box[7])):
                 continue
-            gap = box_gap(piece.boxes[-1], ahead, 0.0) / piece.height
+            widths = (piece.end_width, other.end_width)
+            if box[2] - box[0] < cfg.split_wide * max(widths):
+                continue
+            # Two pieces predicted at one spot follow one player: no split.
+            there = predicted_box(other)
+            if abs((ahead[0] + ahead[2] - there[0] - there[2]) / 2) < 0.25 * min(
+                widths
+            ):
+                continue
+            gap = box_gap(piece.boxes[seen], ahead, 0.0) / piece.height
             claims.append((gap, a, i, ahead))
     done, split = set(), set()
     for _, a, i, ahead in sorted(claims, key=lambda c: c[0]):
         if a in done or i in split:
             continue
         piece, other = active[a], active[taken[i]]
-        there = other.boxes[-1][:4]
-        if len(other.boxes) >= 2:
-            step = other.times[-1] - other.times[-2]
-            there = other.boxes[-2][:4] + np.tile(other.before * step, 2)
-        mine, theirs = split_parts(
-            boxes[i], ahead, (there[0] + there[2]) / 2, piece.end_width, other.end_width
-        )
+        there = predicted_box(other)
+        key = None
+        if cfg.split_inner:
+            mine, theirs, inner_mine = inner_parts(
+                boxes[i], ahead, there, piece.end_width, other.end_width
+            )
+            if inner_mine:  # a box the detector drew: it counts as a real sighting
+                key = (round(float(mine[0]), 1), round(float(mine[1]), 1))
+        else:
+            mine, theirs = split_parts(
+                boxes[i],
+                ahead,
+                (there[0] + there[2]) / 2,
+                piece.end_width,
+                other.end_width,
+            )
         if box_gap(ahead, mine, 0.0) / piece.height > cfg.gate:
             continue
         other.reshape_last(theirs)
-        piece.add(frame, time, mine, None, edge[i] >= 0, key=None)
+        piece.add(frame, time, mine, None, edge[i] >= 0, key=key)
+        piece.velocity = piece.before  # a guess carries no news about motion
         done.add(a)
         split.add(i)
     return [a for a in waiting if a not in done]
@@ -812,7 +885,12 @@ def box_iou(a, b):
     return both / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - both)
 
 
-def split_crossings(pieces, overlap):
+def made_up(piece, i):
+    """Whether entry ``i`` is a box made by splitting, not one the detector drew."""
+    return len(piece.keys) > i and piece.keys[i] is None
+
+
+def split_crossings(pieces, overlap, uncut=True):
     """Cut pieces where their boxes overlap, since that is where tracks swap.
 
     Joining then decides who carries on, and leaves a break when it cannot tell.
@@ -828,6 +906,8 @@ def split_crossings(pieces, overlap):
         for x in range(len(here)):
             for y in range(x + 1, len(here)):
                 (m, i), (n, j) = here[x], here[y]
+                if uncut and (made_up(pieces[m], i) or made_up(pieces[n], j)):
+                    continue  # a split box: who is who was decided by splitting
                 if box_iou(pieces[m].boxes[i], pieces[n].boxes[j]) > overlap:
                     touching.setdefault((m, n), []).append((i, j))
     for (m, n), hits in touching.items():
@@ -1101,7 +1181,7 @@ def join_candidates(samples, polygon, cfg):
     """The pieces whole-clip joining starts from."""
     pieces = split_numbers(short_tracks(samples, polygon, cfg))
     if cfg.crossing_overlap:
-        pieces = split_crossings(pieces, cfg.crossing_overlap)
+        pieces = split_crossings(pieces, cfg.crossing_overlap, cfg.split_uncut)
     # Off-field people and blips would only stand as false rivals.
     return [
         p

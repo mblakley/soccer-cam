@@ -9,7 +9,13 @@ import numpy as np
 
 from training.player_tracks.appearance import Kits, kit_features, load_crops
 from training.player_tracks.numbers import clean
-from training.player_tracks.shape import ExpectedHeight, whole_players
+from training.player_tracks.shape import (
+    ExpectedHeight,
+    box_iou,
+    inside_share,
+    trim_wide,
+    whole_players,
+)
 from training.player_tracks.tracking import Settings, track_clip
 
 
@@ -27,7 +33,7 @@ def load_samples(path, fps, numbers=None, dark_hues=True, cfg=None):
     height = ExpectedHeight(rows[rows[:, 5] >= 0.5, 1:], tuple(header["size"]))
     ratio = height.ratio(rows[:, 1:])
     keep = {}
-    if cfg is not None and cfg.inner_boxes:
+    if cfg is not None and (cfg.inner_boxes or cfg.split_inner):
         sure = (rows[:, 5] >= 0.5) & (ratio >= 0.68) & (ratio <= 1.35)
         size = rows[sure, 3:5] - rows[sure, 1:3]
         keep = {
@@ -35,6 +41,7 @@ def load_samples(path, fps, numbers=None, dark_hues=True, cfg=None):
             "same": cfg.inner_iou,
             "room": cfg.inner_room,
         }
+    shape = keep if cfg is not None and cfg.inner_boxes else {}
     reads = {}
     if numbers:
         raw = json.loads(Path(numbers).read_text(encoding="utf-8"))
@@ -42,19 +49,60 @@ def load_samples(path, fps, numbers=None, dark_hues=True, cfg=None):
     samples, index = [], {}
     for frame in range(header["start"], header["end"], header["stride"]):
         pick = np.flatnonzero(rows[:, 0] == frame)
-        pick = pick[whole_players(rows[pick, 1:], ratio[pick], **keep)]
+        everyone = pick
+        pick = pick[whole_players(rows[pick, 1:], ratio[pick], **shape)]
         index[frame] = pick
+        boxes = rows[pick, 1:]
+        if cfg is not None and cfg.split_inner:
+            # Columns 5-6: the box's own corner; 7-10: the best full-height box the
+            # detector drew inside it with room for a second player, or NaN.
+            boxes = np.column_stack(
+                [boxes, boxes[:, :2], inner_boxes(rows, ratio, pick, everyone, keep)]
+            )
+        teams_here = [teams[i] for i in pick]
+        colours_here = [np.sqrt(colours[i]) if known[i] else None for i in pick]
+        if keep and cfg.inner_trim:
+            # Columns 5-6 keep the detector box's corner: scoring and crops use it.
+            keyed = (
+                boxes if boxes.shape[1] > 5 else np.column_stack([boxes, boxes[:, :2]])
+            )
+            boxes, changed = trim_wide(
+                keyed, range(len(pick)), keep["aspect"], room=keep["room"] or 1.4
+            )
+            for k in changed:  # the crop shows both players: no team or colour
+                teams_here[k], colours_here[k] = None, None
         samples.append(
             (
                 frame,
                 (frame - header["start"]) / fps,
-                rows[pick, 1:],
-                [teams[i] for i in pick],
-                [np.sqrt(colours[i]) if known[i] else None for i in pick],
+                boxes,
+                teams_here,
+                colours_here,
                 [reads.get(int(i)) for i in pick],
             )
         )
     return samples, header, index
+
+
+def inner_boxes(rows, ratio, kept, everyone, keep):
+    """``[len(kept), 4]``: for each kept box, the highest-scoring dropped full-height
+    box inside it that leaves room for a second player (NaN where there is none)."""
+    out = np.full((len(kept), 4), np.nan)
+    dropped = [j for j in everyone if j not in set(kept) and 0.68 <= ratio[j] <= 1.35]
+    for n, k in enumerate(kept):
+        wide = rows[k, 1:]
+        best = None
+        for j in dropped:
+            inner = rows[j, 1:]
+            if inside_share(inner, wide) < 0.75 or box_iou(inner, wide) >= keep["same"]:
+                continue
+            if wide[2] - wide[0] < (keep["room"] or 1.4) * (inner[2] - inner[0]):
+                continue
+            if best is None or inner[4] > rows[best, 5]:
+                best = j
+        if best is not None:
+            out[n] = rows[best, 1:5]
+    return out
 
 
 def summary(pieces, joins):
