@@ -7,18 +7,20 @@ top-scoring candidates per sampled frame above a low score floor — game-ball
 SELECTION happens cheaply downstream in the ``ball_select`` step, where it can be
 re-tuned without re-running detection.
 
-Model source (the freemium boundary lives at TTT, not here — see the project's
-model-tiering notes):
+Model source — first match wins (same order as ``field_detect``):
 
-- **TTT-licensed:** when ``model_key`` is set, acquire a license from TTT,
-  decrypt the artifact in memory, and run inference. A *free* TTT account
-  licenses the free model; a *premium* account licenses the premium model —
-  the tier is resolved server-side.
 - **Community / bring-your-own:** when ``model_path`` is set, load a plaintext
-  .onnx from disk. No TTT account required.
-- **Neither set:** if a TTT account is signed in, ask it for the licensed model
-  (:data:`DEFAULT_MODEL_KEY`); otherwise the step stops with an error naming
-  both options. A local ``model_path`` always wins.
+  .onnx from disk. No account required.
+- **TTT-licensed:** when ``model_key`` is set, acquire a license from TTT,
+  decrypt the artifact in memory, and run inference.
+- **Public model (default):** when neither is set, download the openly
+  published ball model (``public_model_url`` + pinned ``public_model_sha256``)
+  once into ``<storage_path>/model_cache``, verify its SHA-256, and run it.
+  Set ``public_model_url`` empty to turn it off.
+
+For box-query models, ``person_model_path`` defaults to the bundled person
+detector (``video_grouper/models/person.onnx``) when unset; set
+``person_model_path = ""`` to disable person observations.
 
 The artifact records where the model came from (``model``), so ``ball_select``
 can find the selector that ships inside the same model version.
@@ -36,7 +38,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 import numpy as np
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from video_grouper.inference import execution_report
 
@@ -66,7 +68,7 @@ from video_grouper.inference.model_runtime import (
 )
 from video_grouper.inference.near_detector import LEGACY_CANVAS, NearBallDetector
 from video_grouper.inference.person_tiles import TiledPersonDetector
-from video_grouper.inference.phase_detector import persons
+from video_grouper.inference.phase_detector import persons, resolve_person_model
 from video_grouper.inference.world_geometry import build_field_geometry, polygon_sha256
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
@@ -88,16 +90,27 @@ from video_grouper.pipeline.steps.motion_analysis import (
 
 logger = logging.getLogger(__name__)
 
-# The licensed model a signed-in install asks for when no model is configured.
+# Licensed model key used when opting into a TTT-licensed ball model.
 DEFAULT_MODEL_KEY = "ball_detection"
+
+# The openly published ball model (GPL-3.0), pinned by sha256.
+PUBLIC_MODEL_URL = (
+    "https://github.com/mblakley/soccer-cam/releases/download/"
+    "ball-detect-v1.0.0/ball_detect_v1.onnx"
+)
+PUBLIC_MODEL_SHA256 = "0207b0c170c69efb44c5a5179f52cf92db1bb3f7cc86777b816c4f0dadf8ce30"
 
 
 class BallDetectStepConfig(BaseModel):
-    # Pick exactly one source:
-    #   model_key:  ask TTT for a license + encrypted artifact (TTT free/premium)
+    # First match wins: model_path, then model_key, then the public model.
     #   model_path: load a plaintext .onnx from disk (community / bring-your-own)
+    #   model_key:  ask TTT for a license + encrypted artifact (requires sign-in)
     model_key: str | None = None
     model_path: str | None = None
+    # The public model; set public_model_url to "" to disable it.
+    public_model_url: str = PUBLIC_MODEL_URL
+    public_model_sha256: str = PUBLIC_MODEL_SHA256
+    # None uses the bundled person model for box-query detectors; "" disables it.
     person_model_path: str | None = None
     near_model_path: str | None = None
     # Some archived acquisitions used only the full-frame person pass.
@@ -152,6 +165,13 @@ class BallDetectStepConfig(BaseModel):
     reprocess_key: str | None = None
     reuse_raw_detections: bool = False
     shared_motion_strength: StabilizationStrength | None = None
+
+    @field_validator("public_model_url", "public_model_sha256", mode="before")
+    @classmethod
+    def _none_is_empty(cls, value: object) -> object:
+        # An explicit None is stored as "" so it survives a config save (which
+        # drops None values) instead of reverting to the built-in default.
+        return "" if value is None else value
 
 
 def _load_polygon(path: str | None) -> np.ndarray | None:
@@ -210,8 +230,8 @@ def _model_identity(info: Any) -> dict | None:
             "key": info["key"],
             "version": info["version"],
         }
-    elif info.get("source") == "path" and info.get("sha256"):
-        identity = {"source": "path", "sha256": info["sha256"]}
+    elif info.get("source") in {"path", "public"} and info.get("sha256"):
+        identity = {"source": info["source"], "sha256": info["sha256"]}
     else:
         return None
     if evidence := info.get("evidence_sha256"):
@@ -264,15 +284,24 @@ def _file_sha256(path: Path) -> str | None:
         return None  # unknown: its candidates are never reused
 
 
-def _evidence_models(cfg: BallDetectStepConfig) -> dict[str, Path]:
-    return {
-        role: Path(path).resolve()
-        for role, path in (
-            ("person", cfg.person_model_path),
-            ("near", cfg.near_model_path),
-        )
-        if path
-    }
+def _is_box_query_session(session: Any) -> bool:
+    if not (hasattr(session, "get_inputs") and hasattr(session, "get_outputs")):
+        return False
+    return is_box_query_model(session)
+
+
+def _evidence_models(
+    cfg: BallDetectStepConfig, *, default_person: bool = False
+) -> dict[str, Path]:
+    models: dict[str, Path] = {}
+    if cfg.person_model_path is None:
+        if default_person and (resolved := resolve_person_model()):
+            models["person"] = Path(resolved).resolve()
+    elif cfg.person_model_path:
+        models["person"] = Path(cfg.person_model_path).resolve()
+    if cfg.near_model_path:
+        models["near"] = Path(cfg.near_model_path).resolve()
+    return models
 
 
 def _evidence_digests(models: dict[str, Path]) -> dict[str, str]:
@@ -426,7 +455,9 @@ def _run_detection_with_session(
     if legacy_reference and not is_box_query_model(session):
         raise ValueError("detect: legacy reference requires a box-query primary model")
     detector_polygon = np.asarray(polygon, np.float32) if legacy_reference else polygon
-    evidence_models = _evidence_models(cfg)
+    evidence_models = _evidence_models(
+        cfg, default_person=_is_box_query_session(session)
+    )
     evidence = None
     if evidence_models:
         if "near" in evidence_models and not is_box_query_model(session):
@@ -663,14 +694,19 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
 
         # The licensed loader always asks for an available GPU provider; where the
         # nodes run is only worth checking when a GPU was asked for.
-        use_gpu = bool(not cfg.model_path or cfg.device.startswith(("cuda", "gpu")))
+        use_gpu = bool(
+            (cfg.model_key and not cfg.model_path)
+            or cfg.device.startswith(("cuda", "gpu"))
+        )
         opts = placement_options() if use_gpu else None
         try:
             # Opened first even to reuse candidates: which model version runs now
             # is known only once it is opened, and only candidates from that same
             # version may be reused.
             session, model_info = await self._open_model(ctx, opts)
-            if evidence_models := _evidence_models(cfg):
+            if evidence_models := _evidence_models(
+                cfg, default_person=_is_box_query_session(session)
+            ):
                 model_info["evidence_sha256"] = await asyncio.to_thread(
                     _evidence_digests, evidence_models
                 )
@@ -800,28 +836,86 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
                 "selector_sha256": digest,
             }
 
-        model_key = cfg.model_key or DEFAULT_MODEL_KEY
-        loaded = await asyncio.to_thread(
-            acquire_licensed_model,
-            self.name,
-            model_key,
-            cfg.detect_channel,
-            cfg.detect_pipeline_version,
-            ctx,
-            opts,
+        if cfg.model_key:
+            loaded = await asyncio.to_thread(
+                acquire_licensed_model,
+                self.name,
+                cfg.model_key,
+                cfg.detect_channel,
+                cfg.detect_pipeline_version,
+                ctx,
+                opts,
+            )
+
+            selector = embedded_selector(loaded.session)
+            if selector is not None:
+                ctx.model_payloads[payload_key(cfg.model_key, loaded.version)] = (
+                    selector
+                )
+            return loaded.session, {
+                "source": "licensed",
+                "has_selector": selector is not None,
+                "key": cfg.model_key,
+                "version": loaded.version,
+                "channel": cfg.detect_channel,
+                "pipeline_version": cfg.detect_pipeline_version,
+            }
+
+        path, model_sha = await self._fetch_public_model(ctx)
+        use_gpu = cfg.device.startswith(("cuda", "gpu"))
+        model = (
+            await asyncio.to_thread(path.read_bytes) if cfg.resume_box_query else path
+        )
+        session = await asyncio.to_thread(
+            open_model,
+            model,
+            use_gpu,
+            options=opts,
+            **({"graph_replay": True} if cfg.cuda_graph else {}),
+        )
+        selector = embedded_selector(session)
+        digest = selector_digest(selector) if selector is not None else None
+        if selector is not None:
+            ctx.model_payloads[f"sha256:{digest}"] = selector
+        return session, {
+            "source": "public",
+            "url": cfg.public_model_url,
+            "sha256": model_sha,
+            "selector_sha256": digest,
+        }
+
+    async def _fetch_public_model(self, ctx: StepContext) -> tuple[Path, str]:
+        """The public model's cached path and sha256, downloading once."""
+        from video_grouper.ball_tracking.model_cache import (
+            ModelCache,
+            cache_dir,
+            fetch_public_model,
+            normalize_sha256,
         )
 
-        selector = embedded_selector(loaded.session)
-        if selector is not None:
-            ctx.model_payloads[payload_key(model_key, loaded.version)] = selector
-        return loaded.session, {
-            "source": "licensed",
-            "has_selector": selector is not None,
-            "key": model_key,
-            "version": loaded.version,
-            "channel": cfg.detect_channel,
-            "pipeline_version": cfg.detect_pipeline_version,
-        }
+        cfg = self.config
+        url = cfg.public_model_url
+        if not url:
+            raise RuntimeError(
+                "ball_detect: no ball model is configured. Set model_path to a "
+                "local .onnx, set model_key for a licensed model, or set "
+                "public_model_url."
+            )
+        sha = normalize_sha256(cfg.public_model_sha256)
+        if sha is None:
+            raise RuntimeError(
+                "ball_detect: public_model_url needs public_model_sha256 (64 hex "
+                "characters); an unpinned download is never loaded."
+            )
+        path = await asyncio.to_thread(
+            fetch_public_model,
+            url,
+            sha,
+            ModelCache(cache_dir(ctx.storage_path)),
+            "public-ball",
+        )
+        logger.info("ball_detect: public model %s", sha[:12])
+        return path, sha
 
 
 async def _send_alert(

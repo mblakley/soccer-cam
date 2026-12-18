@@ -6,6 +6,26 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-18: Publish the box-query ball detector (`ball-detect-v1.0.0`) as a public GPL-3.0 default
+
+**Decision (Mark):** Publish the RF-DETR Small box-query ball detector (`B.onnx`,
+SHA-256 `0207b0c170c69efb44c5a5179f52cf92db1bb3f7cc86777b816c4f0dadf8ce30`,
+trained on human-set labels only) openly under GPL-3.0 as GitHub release
+`ball-detect-v1.0.0` (`--latest=false`), pinned by SHA-256 in `ball_detect.py`
+and downloaded on first run through `fetch_public_model` (same pattern as
+`field-outline-v3.0.0`). Ship B-only without a separate Near detector for v1:
+on `EXP-HYB-02` B-only matched B + Near on ball-in-frame (12/13 rows, 10/11
+moments) while avoiding the extra full-canvas inference pass per detected frame,
+and the Near detector had not passed its held-out transfer alarm gates
+(`EXP-HYB-01`).
+
+For box-query detectors, `ball_detect` now defaults `person_model_path` to the
+bundled `person.onnx` (`resolve_person_model()`) when unset (`""` disables it),
+so the default `homegrown` preset runs field detection, ball detection, tiled
+person observations, and the clip framer standalone with no account or manual
+model paths. Explicit `model_path` and `model_key` remain supported and take
+precedence over the public model.
+
 ## 2026-12-17 (c): Sharp stitch joins stay uncorrected; a near-aligned map is not applied
 
 **Decision (Mark):**

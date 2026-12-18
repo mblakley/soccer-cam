@@ -231,7 +231,7 @@ async def test_detect_step_errors_without_model(tmp_path):
         tmp_path, str(tmp_path / "game.mp4"), str(tmp_path / "out.mp4")
     )
     manifest.put("field_polygon_path", str(poly_path))
-    step = create_step("ball_detect", {})  # neither model_key nor model_path
+    step = create_step("ball_detect", {"model_key": "ball_detection"})
     # not signed in -> plain error naming both options
     with pytest.raises(RuntimeError, match="Sign in to Team Tech Tools.*model_path"):
         await step.run(manifest, _ctx(tmp_path))
@@ -277,8 +277,8 @@ def _fake_detect(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_detect_signed_in_defaults_to_the_licensed_model(tmp_path, monkeypatch):
-    """Signed in + nothing configured -> the licensed model is requested, with
+async def test_detect_explicit_model_key_uses_licensed_model(tmp_path, monkeypatch):
+    """Explicit model_key + signed in -> the licensed model is requested, with
     this install's version; its embedded selector is kept in memory only."""
     import base64
     import threading
@@ -343,8 +343,12 @@ async def test_detect_signed_in_defaults_to_the_licensed_model(tmp_path, monkeyp
         lambda path, use_gpu=False, **kwargs: object(),
     )
     for _, name, config in PRESETS["homegrown"]:
-        if name in ("field_detect", "ball_detect"):
+        if name == "field_detect":
             assert await create_step(name, config).run(manifest, ctx)
+        elif name == "ball_detect":
+            assert await create_step(
+                name, {**config, "model_key": DEFAULT_MODEL_KEY}
+            ).run(manifest, ctx)
     assert calls == [(DEFAULT_MODEL_KEY, None, VERSION)]
     art = json.loads((tmp_path / "detections.json").read_text(encoding="utf-8"))
     assert art["model"]["source"] == "licensed"
@@ -394,7 +398,9 @@ async def test_detect_reports_license_failure(
         ),
     )
     with pytest.raises(SecureLoaderError, match=reason + ".*model_path"):
-        await create_step("ball_detect", {}).run(_detect_manifest(tmp_path), ctx)
+        await create_step("ball_detect", {"model_key": "ball_detection"}).run(
+            _detect_manifest(tmp_path), ctx
+        )
     assert not (tmp_path / "detections.json").exists()
 
 
@@ -412,7 +418,9 @@ async def test_detect_unreachable_ttt_is_not_called_a_plan_problem(
     from video_grouper.ball_tracking.secure_loader import SecureLoaderError
 
     with pytest.raises(SecureLoaderError, match="ball_detection: offline"):
-        await create_step("ball_detect", {}).run(_detect_manifest(tmp_path), ctx)
+        await create_step("ball_detect", {"model_key": "ball_detection"}).run(
+            _detect_manifest(tmp_path), ctx
+        )
 
 
 @pytest.mark.asyncio
@@ -441,3 +449,93 @@ async def test_detect_local_model_path_wins_over_sign_in(tmp_path, monkeypatch):
         "sha256": None,
         "selector_sha256": None,
     }
+
+
+@pytest.mark.asyncio
+async def test_detect_defaults_to_public_model_without_account(tmp_path, monkeypatch):
+    """With no model_path or model_key, ball_detect fetches the pinned public
+    model without needing an account."""
+    from video_grouper.pipeline.steps.ball_detect import (
+        PUBLIC_MODEL_SHA256,
+        PUBLIC_MODEL_URL,
+    )
+
+    _fake_detect(monkeypatch)
+    fetched: list[tuple[str, str, str]] = []
+    cached = tmp_path / "public-ball.onnx"
+    cached.write_bytes(b"fake-onnx")
+
+    def fake_fetch(url, sha, cache, group):
+        fetched.append((url, sha, group))
+        return cached
+
+    monkeypatch.setattr(
+        "video_grouper.ball_tracking.model_cache.fetch_public_model", fake_fetch
+    )
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.ball_detect.open_model",
+        lambda path, use_gpu, **kwargs: _Session(),
+    )
+    ctx = StepContext(
+        group_dir=tmp_path, team_name=None, storage_path=tmp_path, entitlements=None
+    )
+    assert await create_step("ball_detect", {}).run(_detect_manifest(tmp_path), ctx)
+    assert fetched == [(PUBLIC_MODEL_URL, PUBLIC_MODEL_SHA256, "public-ball")]
+    art = json.loads((tmp_path / "detections.json").read_text(encoding="utf-8"))
+    assert art["model"] == {
+        "source": "public",
+        "url": PUBLIC_MODEL_URL,
+        "sha256": PUBLIC_MODEL_SHA256,
+        "selector_sha256": None,
+    }
+
+
+@pytest.mark.asyncio
+async def test_detect_public_model_opt_out_and_sha_pin(tmp_path):
+    from video_grouper.pipeline.steps.ball_detect import BallDetectStepConfig
+
+    assert BallDetectStepConfig(public_model_url=None).public_model_url == ""
+    assert BallDetectStepConfig(public_model_sha256=None).public_model_sha256 == ""
+    assert BallDetectStepConfig().public_model_url.startswith("https://")
+
+    ctx = StepContext(
+        group_dir=tmp_path, team_name=None, storage_path=tmp_path, entitlements=None
+    )
+    with pytest.raises(RuntimeError, match="no ball model is configured"):
+        await create_step("ball_detect", {"public_model_url": ""}).run(
+            _detect_manifest(tmp_path), ctx
+        )
+    with pytest.raises(RuntimeError, match="public_model_sha256"):
+        await create_step("ball_detect", {"public_model_sha256": "short"}).run(
+            _detect_manifest(tmp_path), ctx
+        )
+
+
+def test_detect_evidence_models_defaults_to_bundled_person_for_box_query(
+    tmp_path, monkeypatch
+):
+    from video_grouper.pipeline.steps.ball_detect import (
+        BallDetectStepConfig,
+        _evidence_models,
+    )
+
+    bundled = tmp_path / "person.onnx"
+    bundled.write_bytes(b"p")
+    monkeypatch.setattr(
+        "video_grouper.pipeline.steps.ball_detect.resolve_person_model",
+        lambda: str(bundled),
+    )
+
+    # Box-query models default to bundled person.onnx when unset.
+    assert _evidence_models(BallDetectStepConfig(), default_person=True) == {
+        "person": bundled.resolve()
+    }
+    # Legacy/non-box-query models do not auto-enable person evidence.
+    assert _evidence_models(BallDetectStepConfig(), default_person=False) == {}
+    # Empty string explicitly disables bundled person evidence.
+    assert (
+        _evidence_models(
+            BallDetectStepConfig(person_model_path=""), default_person=True
+        )
+        == {}
+    )
