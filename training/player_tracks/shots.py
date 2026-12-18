@@ -8,6 +8,10 @@ the goal's columns within ``reach_s``, with ``players`` or more players near tha
 Crosses, clearances and through balls that point at the goal look the same from one
 camera, so a candidate is evidence of a shot, not proof.
 
+Clear and weak: a clear candidate has ``clear_sightings`` sightings averaging
+``clear_score``. Weak ones are mostly corners, crosses and chance alignments (by eye, on
+one game), so they are left out unless asked for (``--weak``).
+
 Speeds and distances are sideways, across the camera's view at the goal's distance. They
 do not use the ball's ground position, which is badly wrong for a ball in the air, and
 they are lower limits on the true ones.
@@ -68,6 +72,9 @@ class ShotRules:
     range_m: float = 32.0
     reach_s: float = 0.8
     evidence: float = 0.8  # sum of detector scores along the flight
+    clear_sightings: int = 4
+    clear_score: float = 0.3
+    weak: bool = False  # keep candidates that are not clear
     players: int = 5
     players_m: float = 25.0
     low: float = -0.6  # height at the goal, in goal heights
@@ -143,6 +150,12 @@ def find_shots(
                 continue
             if flight.scores.sum() < rules.evidence:
                 continue
+            clear = (
+                len(flight.frames) >= rules.clear_sightings
+                and flight.scores.mean() >= rules.clear_score
+            )
+            if not clear and not rules.weak:
+                continue
             for side in SIDES:
                 meets = toward_goal(flight, mouths[side], scale[side], obs.fps, rules)
                 if not meets:
@@ -162,9 +175,7 @@ def find_shots(
                         "outcome": "off_target"
                         if meets["height"] > rules.over_bar
                         else "unknown",
-                        "confidence": "medium"
-                        if len(flight.frames) >= 4 and flight.scores.mean() >= 0.3
-                        else "low",
+                        "confidence": "medium" if clear else "low",
                         "speed_ms": round(meets["speed"], 1),
                         "range_m": round(meets["range"], 1),
                         "height_at_goal": round(meets["height"], 2),
@@ -215,6 +226,9 @@ def mark_goal(shots, goal, fps, periods, rules):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     add_inputs(parser)
+    parser.add_argument(
+        "--weak", action="store_true", help="also list weak candidates (low precision)"
+    )
     args = parser.parse_args()
     obs = Observations.load(args.detections)
     camera = FieldCamera.load(args.camera)
@@ -231,6 +245,7 @@ def main():
         mouths,
         periods,
         flights,
+        ShotRules(weak=args.weak),
         goals=goals,
         defends_left=args.defends_left,
     )

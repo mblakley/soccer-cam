@@ -1,5 +1,7 @@
 """Shots from straight, fast ball flights, on the made-up game of the goals tests."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -14,7 +16,7 @@ from tests.test_player_track_goals import (
 )
 from training.player_tracks.flights import all_flights, find_flights, fixed_spots
 from training.player_tracks.goals import find_goals
-from training.player_tracks.shots import find_shots
+from training.player_tracks.shots import ShotRules, find_shots
 
 ATTACK = [
     [4 + 2 * i, 24 + i] for i in range(6)
@@ -94,3 +96,17 @@ def test_a_flight_survives_one_missing_sample():
     obs = game((1000, 1012, path, True), (1016, 1032, path, True))
     (flight,) = find_flights(obs, 400, 8000)
     assert len(flight.frames) == 7
+
+
+def test_a_flight_seen_three_times_is_weak_and_left_out_by_default():
+    obs = game(*openings(), into("left", 3000), crowd=ATTACK)
+    (flight,) = find_flights(obs, 2900, 3100)
+    short = replace(
+        flight,
+        frames=flight.frames[-3:],
+        points=flight.points[-3:],
+        scores=flight.scores[-3:],
+    )
+    assert find_shots(obs, CAMERA, MOUTHS, PERIODS, [short]) == []
+    weak = find_shots(obs, CAMERA, MOUTHS, PERIODS, [short], ShotRules(weak=True))
+    assert [s["confidence"] for s in weak] == ["low"]
