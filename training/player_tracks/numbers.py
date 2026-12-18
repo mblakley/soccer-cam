@@ -22,13 +22,18 @@ MIN_CONFIDENCE = 0.5
 COMMON_MISREADS = {"1": 0.35, "2": 0.5, "4": 0.5, "7": 0.7, "11": 0.5}
 
 
-def clean(text, confidence):
-    """A usable ``(number, weight)`` or None."""
+def clean(text, confidence, scale=True, raw=False):
+    """A usable ``(number, weight)`` or None.
+
+    ``scale``: misread-prone digits weigh less. ``raw``: append the reader's own
+    confidence, ``(number, weight, confidence)``.
+    """
     if not text.isdigit() or len(text) > 2 or confidence < MIN_CONFIDENCE:
         return None
     if text.startswith("0"):
         return None
-    return text, confidence * COMMON_MISREADS.get(text, 1.0)
+    weight = confidence * (COMMON_MISREADS.get(text, 1.0) if scale else 1.0)
+    return (text, weight, confidence) if raw else (text, weight)
 
 
 def vote(reads, support=2.4, lead=2.0):

@@ -574,3 +574,17 @@ def test_piece_kits_leave_a_third_kit_without_a_team():
     teams = sorted(str(t.team()) for t in on)
     hints = sorted(str(t.team_hint()) for t in on)
     assert teams == ["A", "None"] and hints == ["A", "other"]
+
+
+def test_one_sure_read_of_a_misread_prone_digit_names_only_when_asked():
+    from training.player_tracks.tracking import Piece
+
+    piece = Piece(teams=["A"] * 4)
+    piece.times = [0.0, 1.0]
+    piece.reads = [None, ("7", 0.95 * 0.7, False, 0.95)]  # number, weight, crowded, raw
+    roster = {"A": {"7"}}
+    assert clean("7", 0.95) == ("7", 0.95 * 0.7)
+    assert clean("7", 0.95, scale=False, raw=True) == ("7", 0.95, 0.95)
+    assert piece.shirt(roster, 0.85) is None
+    assert piece.shirt(roster, 0.85, raw_sure=0.9) == "7"
+    assert piece.shirt(roster, 0.85, raw_sure=0.97) is None

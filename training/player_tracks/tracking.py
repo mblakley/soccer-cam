@@ -13,7 +13,7 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 from training.player_tracks.looks import look_gap
-from training.player_tracks.numbers import vote
+from training.player_tracks.numbers import COMMON_MISREADS, vote
 from training.player_tracks.shape import inside_share
 from video_grouper.inference.world_geometry import build_field_geometry
 
@@ -129,6 +129,17 @@ class Settings:
     piece_kit_share: float = 0.95
     piece_kit_margin: float = 1.0
     piece_kit_boxes: int = 5
+    # Shirt numbers (r29). lone_raw: a misread-prone digit ("1", "2", "4", "7", "11")
+    # names a piece by one read when the reader's own confidence reaches lone_raw
+    # (0: off; the read then counts at its lowered weight, so it never does).
+    # vote_raw: votes count the reader's confidence, misread-prone digits unlowered.
+    # vote_clear: reads from boxes another box overlaps never count (vote, roster).
+    # roster_live: the team's number list and who wears each number are updated after
+    # every join, so a join that brings a vote can name more pieces.
+    lone_raw: float = 0.0
+    vote_raw: bool = False
+    vote_clear: bool = False
+    roster_live: bool = False
 
 
 def weak(team):
@@ -216,7 +227,9 @@ class Piece:
     def number(self, support=2.4):
         return vote(self.reads, support=support)
 
-    def shirt(self, roster, sure=0.85, clear=True, owners=None, overlap=0.25):
+    def shirt(
+        self, roster, sure=0.85, clear=True, owners=None, overlap=0.25, raw_sure=0.0
+    ):
         """The voted number, else one sure read of a number this team is known to wear.
 
         A number is worn all game, so one clear sighting names the piece. Partial reads
@@ -232,7 +245,17 @@ class Piece:
         seen = {
             r[0]
             for r in self.reads
-            if r is not None and r[1] >= sure and not (clear and len(r) > 2 and r[2])
+            if r is not None
+            and (
+                r[1] >= sure
+                or (
+                    raw_sure
+                    and r[0] in COMMON_MISREADS
+                    and len(r) > 3
+                    and r[3] >= raw_sure
+                )
+            )
+            and not (clear and len(r) > 2 and r[2])
         }
         seen &= roster.get(team, set())
         if len(seen) != 1:
@@ -488,7 +511,7 @@ def crowded(boxes, i):
 def crowded_reads(boxes, reads):
     """Mark each read whose box another box in the frame overlaps: ``(number, weight, crowded)``."""
     return [
-        None if read is None else (read[0], read[1], crowded(boxes, i))
+        None if read is None else (read[0], read[1], crowded(boxes, i), *read[2:])
         for i, read in enumerate(reads)
     ]
 
@@ -539,6 +562,8 @@ def short_tracks(samples, polygon, cfg, size=(7680, 2160)):
     active, finished = [], []
     for frame, time, boxes, teams, colours, reads, *extra in samples:
         reads = crowded_reads(boxes, reads)
+        if cfg.vote_clear:
+            reads = [None if r is not None and r[2] else r for r in reads]
         kits = [None] * len(boxes)
         if extra and extra[0] is not None:
             # Kit features count for the piece's team only from uncrowded boxes.
@@ -1063,21 +1088,32 @@ def same_player(value, rival):
     return value < 0 and rival < 0
 
 
+def numbers_worn(pieces, cfg):
+    """Each team's numbers by vote, and the time spans of the pieces wearing each."""
+    roster, owners = defaultdict(set), defaultdict(list)
+    for p in pieces:
+        number, team = p.number(), p.team()
+        if number and team:
+            roster[team].add(number)
+            if cfg.lone_exclusive:
+                owners[team, number].append((p.times[0], p.times[-1]))
+    return roster, owners
+
+
 def join_pieces(pieces, cfg, looks=None):
     """Join pieces end to start, easiest first, refusing close calls."""
     pieces = sorted(pieces, key=lambda p: p.times[0])
-    roster = defaultdict(set)
-    for p in pieces:
-        if p.number() and p.team():
-            roster[p.team()].add(p.number())
-    owners = defaultdict(list)
-    if cfg.lone_exclusive:
-        for p in pieces:
-            if p.number() and p.team():
-                owners[p.team(), p.number()].append((p.times[0], p.times[-1]))
+    roster, owners = numbers_worn(pieces, cfg)
 
     def named(p):
-        return p.shirt(roster, cfg.lone_read, cfg.lone_clear, owners, cfg.shirt_overlap)
+        return p.shirt(
+            roster,
+            cfg.lone_read,
+            cfg.lone_clear,
+            owners,
+            cfg.shirt_overlap,
+            cfg.lone_raw,
+        )
 
     for p in pieces:
         p.known = named(p)
@@ -1139,14 +1175,27 @@ def join_pieces(pieces, cfg, looks=None):
             for name in LISTS:
                 del getattr(a, name)[keep:]
                 getattr(a, name).extend(getattr(b, name))
-            a.known = named(a)
             alive[j] = False
             cost[j, :] = cost[:, j] = BLOCKED
-            # Only the joined piece changed, so only its row and column do.
-            for k in np.flatnonzero(alive):
-                if k != i:
-                    cost[i, k] = join_cost(a, pieces[k], cfg, looks)
-                    cost[k, i] = join_cost(pieces[k], a, cfg, looks)
+            changed = {i}
+            if cfg.roster_live:
+                # The join may bring a new vote: who wears what, and so the names
+                # of other pieces, can change.
+                roster, owners = numbers_worn(
+                    [p for p, on in zip(pieces, alive, strict=True) if on], cfg
+                )
+                for k in np.flatnonzero(alive):
+                    name = named(pieces[k])
+                    if name != pieces[k].known:
+                        pieces[k].known = name
+                        changed.add(int(k))
+            a.known = named(a)
+            # Only the changed pieces' rows and columns change.
+            for c in changed:
+                for k in np.flatnonzero(alive):
+                    if k != c:
+                        cost[c, k] = join_cost(pieces[c], pieces[k], cfg, looks)
+                        cost[k, c] = join_cost(pieces[k], pieces[c], cfg, looks)
     return [p for p, keep in zip(pieces, alive, strict=True) if keep], joins
 
 

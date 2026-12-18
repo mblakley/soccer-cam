@@ -57,7 +57,8 @@ def load_samples(path, fps, numbers=None, dark_hues=True, cfg=None):
     reads = {}
     if numbers:
         raw = json.loads(Path(numbers).read_text(encoding="utf-8"))
-        reads = {int(i): clean(*read) for i, read in raw.items()}
+        scale = cfg is None or not cfg.vote_raw
+        reads = {int(i): clean(*read, scale=scale, raw=True) for i, read in raw.items()}
     samples, index = [], {}
     for frame in range(header["start"], header["end"], header["stride"]):
         pick = np.flatnonzero(rows[:, 0] == frame)
