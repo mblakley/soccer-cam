@@ -149,6 +149,9 @@ class Settings:
     # are acceptable and each beats every rival by join_margin.
     shirt_defer: float = 0.0
     splice: bool = False
+    # With splice: one acceptable end is enough, so a gap held by a chain of pieces
+    # fills piece by piece from either side.
+    splice_one_end: bool = False
 
 
 def weak(team):
@@ -1263,7 +1266,8 @@ def splice_gaps(pieces, cfg, looks=None):
                 before, after = parts
                 into = join_cost(before, piece, cfg, looks)
                 out = join_cost(piece, after, cfg, looks)
-                if max(into, out) >= cfg.join_limit:
+                ends = [into < cfg.join_limit, out < cfg.join_limit]
+                if not (any(ends) if cfg.splice_one_end else all(ends)):
                     continue
                 rivals_in, rivals_out = [], []
                 for other in pieces:
@@ -1279,13 +1283,26 @@ def splice_gaps(pieces, cfg, looks=None):
                     # Another track the piece could follow or lead into instead.
                     rivals_in.append(join_cost(other, piece, cfg, looks))
                     rivals_out.append(join_cost(piece, other, cfg, looks))
-                if (
-                    min(rivals_in, default=BLOCKED) - into < cfg.join_margin
-                    or min(rivals_out, default=BLOCKED) - out < cfg.join_margin
-                ):
+                clear = [
+                    ends[0]
+                    and min(rivals_in, default=BLOCKED) - into >= cfg.join_margin,
+                    ends[1]
+                    and min(rivals_out, default=BLOCKED) - out >= cfg.join_margin,
+                ]
+                # Each end used must win clearly; an end that is unused (one-end
+                # splices) must not be a clear loss to a rival either.
+                if cfg.splice_one_end:
+                    if not any(clear) or any(
+                        e and not c for e, c in zip(ends, clear, strict=True)
+                    ):
+                        continue
+                    value = min(v for v, e in zip((into, out), ends, strict=True) if e)
+                elif not all(clear):
                     continue
-                if best is None or into + out < best[0]:
-                    best = (into + out, piece, track, into, out)
+                else:
+                    value = into + out
+                if best is None or value < best[0]:
+                    best = (value, piece, track, into, out)
         if best is None:
             return pieces, joins
         _, piece, track, into, out = best
@@ -1298,7 +1315,9 @@ def splice_gaps(pieces, cfg, looks=None):
             {
                 "from_frame": piece.frames[0],
                 "to_frame": piece.frames[-1],
-                "cost": round(float(into + out), 3),
+                "cost": round(
+                    float(min(into, out) if cfg.splice_one_end else into + out), 3
+                ),
                 "by": "splice",
             }
         )
