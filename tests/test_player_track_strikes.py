@@ -1,10 +1,11 @@
 """Tracing the ball back from a goal, on the made-up game of the goals tests."""
 
 import numpy as np
+import pytest
 
 from tests.test_player_track_goals import FPS, MOUTHS
 from training.player_tracks.observations import Observations
-from training.player_tracks.strikes import body_gap, ending, trace
+from training.player_tracks.strikes import body_gap, ending, overlap, striker, trace
 
 GOAL = 400
 MOUTH = MOUTHS["left"]
@@ -61,3 +62,58 @@ def test_distances():
     assert body_gap(box, (190, 150))[0] == 0.5
     assert ending(MOUTH, [MOUTH.centre])[0] == 1
     assert ending(MOUTH, [MOUTH.centre + [900, 0]])[0] == 0
+
+
+def strike_scene(stride, others=(), tracked=True, gap=0):
+    """The strike by player 1 of team A; ``others`` are ``(track, team, offset)``."""
+    frames = np.arange(300, 409, stride)
+    balls = [[[*ball(min(f, GOAL)), 0.5]] for f in frames]
+    obs = Observations.build(frames, balls, [[] for _ in frames], FPS)
+    x, y = STRIKE
+    cast = [(1 if tracked else None, "A", (0, 0)), *others]
+    boxes = [
+        [x + dx - 15, y + dy - 80, x + dx + 15, y + dy + 5, 0.9]
+        for _, _, (dx, dy) in cast
+    ]
+    people = {int(f): np.array(boxes) for f in frames}
+    path = trace(obs, people, MOUTH, GOAL, np.ones(len(obs.balls), bool))
+
+    def owner(frame, box):
+        i = int(np.argmax(overlap(box, boxes)))
+        if i == 0 and abs(frame - 380) < gap:
+            return None
+        return cast[i][0]
+
+    teams = {track: team for track, team, _ in cast if track is not None}
+    return striker(path, people, owner, teams, MOUTH, "A")
+
+
+@pytest.mark.parametrize("stride", [1, 4])
+def test_the_strike_is_given_to_the_player_at_the_bend(stride):
+    found = strike_scene(stride)
+    assert found["track"] == 1 and found["reason"] == "clear"
+    assert abs(found["frame"] - 380) <= 4
+
+
+@pytest.mark.parametrize("stride", [1, 4])
+def test_a_striker_tracked_only_later_is_still_named(stride):
+    assert strike_scene(stride, gap=12)["track"] == 1
+
+
+def test_an_untracked_striker_is_not_replaced_by_someone_else():
+    found = strike_scene(1, tracked=False)
+    assert found["track"] is None and found["reason"] == "striker_not_tracked"
+
+
+def test_a_defender_beside_the_striker_is_not_named():
+    assert strike_scene(1, others=[(2, "B", (25, 0))])["track"] == 1
+
+
+def test_a_teammate_just_as_close_makes_it_unclear():
+    found = strike_scene(1, others=[(2, "A", (25, 0))])
+    assert found["reason"] == "another_player_as_close"
+
+
+def test_no_path_gives_no_striker():
+    found = striker([], {}, lambda f, b: None, {}, MOUTH, "A")
+    assert found["track"] is None and found["reason"] == "no_touch_found"

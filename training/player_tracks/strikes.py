@@ -40,6 +40,12 @@ class StrikeRules:
     reach: float = 0.55  # ball to body, in heights of that player
     kink_px: float = 3.0  # change of velocity that shows a touch
     kink_share: float = 0.3
+    speed_frames: int = 6  # velocity is measured over this many frames
+    apart: int = 6  # bends closer than this are one touch
+    same: float = 0.3  # overlap that makes two boxes the same person
+    unclear: float = 0.6  # a second box overlapping this much of the best: stop
+    follow_frames: int = 40
+    clear_gap: float = 0.15  # heights by which the striker must be closest
 
 
 def body_gap(boxes, point):
@@ -153,3 +159,138 @@ def trace(obs, people, mouth, goal_frame, usable, rules=StrikeRules()):
         _, _, j, m = best[k][n]
         k, n = j, m
     return path[::-1]
+
+
+def overlap(box, boxes):
+    """Intersection over union of one box with each of the others."""
+    boxes = np.asarray(boxes, float)[:, :4]
+    box = np.asarray(box, float)
+    size = np.minimum(box[2:4], boxes[:, 2:]) - np.maximum(box[:2], boxes[:, :2])
+    shared = np.prod(np.maximum(size, 0), axis=1)
+    area = np.prod(boxes[:, 2:] - boxes[:, :2], axis=1)
+    return shared / np.maximum(np.prod(box[2:4] - box[:2]) + area - shared, 1e-9)
+
+
+def speed(path, i, side, rules=StrikeRules()):
+    """Velocity just before (``side`` -1) or after (1) sighting ``i``, or None."""
+    here = path[i][0]
+    part = [p for p in path if 0 <= (p[0] - here) * side <= rules.speed_frames]
+    if len(part) < 2:
+        # Sightings further apart than the window: use the next one along.
+        j = i + side
+        if not 0 <= j < len(path):
+            return None
+        part = [path[i], path[j]]
+    t = np.array([p[0] for p in part], float)
+    return np.polyfit(t - here, np.array([p[1:3] for p in part], float), 1)[0]
+
+
+def contacts(path, people, mouth, rules=StrikeRules()):
+    """``[(frame, change, [(gap, box index, box frame)])]`` where the ball was touched.
+
+    A bend is seen at a sighting, but the touch may fall in the gap beside it, so the
+    players around the neighbouring sightings count too.
+    """
+    bends = []
+    for i in range(1, len(path)):
+        before = speed(path, i, -1, rules)
+        after = speed(path, i, 1, rules)
+        if after is None:  # lost from sight: a touch only if it was not in the goal yet
+            if ending(mouth, [path[i][1:3]])[0] >= 1:
+                continue
+            change, size = np.inf, 0.0
+        else:
+            change = np.hypot(*(after - before))
+            size = max(np.hypot(*before), np.hypot(*after))
+        if change > rules.kink_px + rules.kink_share * size:
+            bends.append((i, change))
+    found = []
+    for i, change in bends:
+        rivals = [
+            c
+            for j, c in bends
+            if j != i and abs(path[j][0] - path[i][0]) <= rules.apart
+        ]
+        if rivals and max(rivals) > change:
+            continue
+        near = []
+        for j in range(max(i - 1, 0), min(i + 2, len(path))):
+            frame = path[j][0]
+            if abs(frame - path[i][0]) > rules.apart:
+                continue
+            gaps = body_gap(people.get(frame, []), path[j][1:3])
+            near += [
+                (float(g), n, frame) for n, g in enumerate(gaps) if g <= rules.reach
+            ]
+        if near:
+            found.append((path[i][0], float(change), sorted(near)))
+    return found
+
+
+def follow(people, owner, frame, index, rules=StrikeRules()):
+    """The track of a person box, or of the same person a moment later or earlier.
+
+    ``owner(frame, box)`` gives the track holding a box, or None. Returns ``(track,
+    frames away)``; following stops where the next box is missing or not clear.
+    """
+    start = people[frame][index]
+    track = owner(frame, start)
+    if track is not None:
+        return track, 0
+    best = None
+    for side in (1, -1):
+        box = start
+        for other in sorted(
+            (f for f in people if (f - frame) * side > 0), key=lambda f: f * side
+        ):
+            away = abs(other - frame)
+            if away > rules.follow_frames or not len(people[other]):
+                break
+            shares = overlap(box, people[other])
+            order = np.argsort(-shares)
+            if shares[order[0]] < rules.same or (
+                len(order) > 1 and shares[order[1]] > rules.unclear * shares[order[0]]
+            ):
+                break
+            box = people[other][order[0]]
+            track = owner(other, box)
+            if track is not None:
+                if best is None or away < best[1]:
+                    best = (track, away)
+                break
+    return best or (None, None)
+
+
+def striker(path, people, owner, teams, mouth, team, rules=StrikeRules()):
+    """``{frame, track, reason}`` for the last contact by ``team`` on the path.
+
+    Contacts by the other team are passed over: a save or deflection is not a shot.
+    """
+    unnamed = None
+    for frame, _, near in reversed(contacts(path, people, mouth, rules)):
+        closest = {}
+        for gap, n, at in near:
+            track, away = follow(people, owner, at, n, rules)
+            if track is None:
+                if unnamed is None:
+                    unnamed = frame
+            elif teams.get(track) == team:
+                closest[track] = min(closest.get(track, np.inf), gap)
+        if not closest:
+            continue
+        order = sorted(closest, key=closest.get)
+        if unnamed is not None and unnamed != frame:
+            return {"frame": unnamed, "track": None, "reason": "striker_not_tracked"}
+        clear = (
+            len(order) == 1 or closest[order[1]] - closest[order[0]] > rules.clear_gap
+        ) and unnamed is None
+        return {
+            "frame": frame,
+            "track": order[0],
+            "reason": "clear" if clear else "another_player_as_close",
+        }
+    return {
+        "frame": unnamed,
+        "track": None,
+        "reason": "striker_not_tracked" if unnamed is not None else "no_touch_found",
+    }
