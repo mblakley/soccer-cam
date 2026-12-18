@@ -5,6 +5,7 @@ moved to its own thread: every frame decoded with the stream's default
 threading and converted to BGR in the detection loop.
 """
 
+import contextlib
 import json
 import os
 import queue
@@ -621,12 +622,14 @@ def _spy_on_decode(monkeypatch):
     seen = {}
     real_inline = inline_frames
 
-    def inline(container, reads_pixels, fps, on_native_frame=None, *args):
+    def inline(container, reads_pixels, fps, on_native_frame=None, *args, **kwargs):
         stream = container.streams.video[0]
         on_decode_thread = threading.current_thread().name == "ball-detect-decode"
         key = "threaded" if on_decode_thread else "inline"
         seen[key] = (str(stream.thread_type), stream.thread_count)
-        yield from real_inline(container, reads_pixels, fps, on_native_frame, *args)
+        yield from real_inline(
+            container, reads_pixels, fps, on_native_frame, *args, **kwargs
+        )
 
     monkeypatch.setattr(ball_detector, "inline_frames", inline)
     return seen
@@ -1520,3 +1523,162 @@ def test_chip_decoding_gives_the_same_rows(moving_ball_video, decode_threads):
     )
     assert json.dumps(rows) == json.dumps(expected)
     assert info["n_frames"] == 17
+
+
+# ------------------------------------------------- a chip that fails partway through
+
+
+@pytest.fixture(scope="module", params=["mkv", "mp4"])
+def gop_video(tmp_path_factory, request):
+    """40 frames of H.264 with B-frames and a keyframe every 8 frames, so a
+    resume can land on a keyframe in the middle of the video."""
+    path = tmp_path_factory.mktemp("gop") / f"gop.{request.param}"
+    with av.open(str(path), "w") as out:
+        stream = out.add_stream("libx264", rate=20)
+        stream.width, stream.height, stream.pix_fmt = 320, 192, "yuv420p"
+        stream.options = {"g": "8", "bf": "2", "threads": "1"}
+        for i in range(40):
+            bgr = np.full((192, 320, 3), 30, np.uint8)
+            bgr[:, (i * 7) % 300 : (i * 7) % 300 + 20] = (40, 200, 220)
+            for packet in stream.encode(
+                av.VideoFrame.from_ndarray(bgr, format="bgr24")
+            ):
+                out.mux(packet)
+        for packet in stream.encode():
+            out.mux(packet)
+    return path
+
+
+def _cpu_reference(path):
+    with av.open(str(path)) as cpu:
+        return [(f.pts, f.to_ndarray(format="bgr24")) for f in cpu.decode(video=0)]
+
+
+class _ChipFailsAt:
+    """A stand-in chip container: the real decode, failing after ``at`` frames;
+    ``no_pts`` takes the frames' timestamps away."""
+
+    def __init__(self, path, at, no_pts=False):
+        self._c = av.open(str(path))
+        self.streams = self._c.streams
+        self._at, self._no_pts = at, no_pts
+
+    def decode(self, video=0):
+        for i, frame in enumerate(self._c.decode(video=video)):
+            if i == self._at:
+                raise av.FFmpegError(-5, "device lost")
+            if self._no_pts:
+                frame.pts = None
+            yield frame
+
+    def close(self):
+        self._c.close()
+
+
+def _resumed(path, chip, cpu_resume=None, observe=None):
+    seen = []
+
+    def on_frame(frame, idx):
+        if observe is not None:
+            observe(frame, idx)
+        seen.append(idx)
+
+    frames = ball_detector.decoded_frames(
+        chip,
+        lambda idx: True,
+        20.0,
+        on_native_frame=on_frame,
+        cpu_resume=cpu_resume or (lambda: av.open(str(path))),
+    )
+    with contextlib.closing(frames):
+        return list(frames), seen
+
+
+@pytest.mark.parametrize("at", [1, 6, 9, 16, 39])
+@pytest.mark.parametrize("no_pts", [False, True], ids=["seek", "count"])
+def test_a_chip_failing_partway_carries_on_from_the_cpu(gop_video, at, no_pts):
+    """The frames before the failure come from the chip, the rest from a CPU
+    reopen: every frame once, in order, with the CPU's pixels and timestamps;
+    the observer sees each frame once."""
+    expected = _cpu_reference(gop_video)
+    got, seen = _resumed(gop_video, lambda: _ChipFailsAt(gop_video, at, no_pts))
+    assert [f.index for f in got] == list(range(len(expected)))
+    assert seen == list(range(len(expected)))
+    for frame, (pts, bgr) in zip(got, expected, strict=True):
+        assert np.array_equal(frame.bgr, bgr)
+        if not no_pts or frame.index >= at:
+            assert frame.pts == pts
+
+
+def test_a_picture_the_chip_cannot_hand_over_is_observed_after_the_resume(gop_video):
+    """A repack failure in the observer's call: that frame is decoded again on
+    the CPU and still reaches the observer."""
+    expected = _cpu_reference(gop_video)
+    failed = []
+
+    def observe(frame, idx):
+        if idx == 11 and not failed:
+            failed.append(idx)
+            raise ball_detector.ChipDecodeError("unexpected hardware picture format")
+
+    got, seen = _resumed(gop_video, lambda: av.open(str(gop_video)), observe=observe)
+    assert failed == [11]
+    assert seen == list(range(len(expected)))
+    assert [f.index for f in got] == list(range(len(expected)))
+
+
+def test_a_frame_without_a_timestamp_after_the_resume_point_is_kept(gop_video):
+    expected = _cpu_reference(gop_video)
+    at = 12
+
+    def cpu_without_one_pts():
+        container = av.open(str(gop_video))
+        real = container.decode
+
+        def decode(video=0):
+            for frame in real(video=video):
+                if frame.pts == expected[at][0]:
+                    frame.pts = None
+                yield frame
+
+        return SimpleNamespace(
+            streams=container.streams,
+            decode=decode,
+            seek=container.seek,
+            close=container.close,
+        )
+
+    got, _ = _resumed(
+        gop_video, lambda: _ChipFailsAt(gop_video, at), cpu_resume=cpu_without_one_pts
+    )
+    assert [f.index for f in got] == list(range(len(expected)))
+    for frame, (_, bgr) in zip(got, expected, strict=True):
+        assert np.array_equal(frame.bgr, bgr)
+
+
+def test_a_chip_failure_without_a_cpu_resume_fails(moving_ball_video):
+    path = str(moving_ball_video)
+    frames = ball_detector.decoded_frames(
+        lambda: _ChipFailsAt(path, 6), lambda idx: True, 20.0
+    )
+    with contextlib.closing(frames), pytest.raises(av.FFmpegError):
+        list(frames)
+
+
+def test_other_errors_are_not_retried_on_the_cpu(gop_video):
+    """An error that is not the chip's (here from the observer) is raised, not
+    handed to the CPU."""
+    reopened = []
+
+    def observe(frame, idx):
+        if idx == 3:
+            raise RuntimeError("a bug, not a chip")
+
+    with pytest.raises(RuntimeError, match="a bug"):
+        _resumed(
+            gop_video,
+            lambda: av.open(str(gop_video)),
+            cpu_resume=lambda: reopened.append(1) or av.open(str(gop_video)),
+            observe=observe,
+        )
+    assert reopened == []

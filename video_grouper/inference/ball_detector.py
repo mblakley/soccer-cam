@@ -823,6 +823,10 @@ def hardware_decode_available() -> bool:
     return HARDWARE_DECODER in hwdevices_available()
 
 
+class ChipDecodeError(RuntimeError):
+    """The graphics chip failed to decode a picture or hand it over."""
+
+
 class HardwareBgr:
     """The detector's BGR from hardware-decoded pictures: the same pixels as a CPU
     decode converted with ``to_ndarray(format="bgr24")``.
@@ -856,14 +860,16 @@ class HardwareBgr:
             return self._picture
         name = frame.format.name
         if (frame.width, frame.height) != self.size:
-            raise RuntimeError("detect: the hardware decoder changed the picture size")
+            raise ChipDecodeError(
+                "detect: the hardware decoder changed the picture size"
+            )
         if name == "yuv420p":
             if not self._fallback_seen:
                 self._fallback_seen = True
                 logger.info("detect: the hardware decoder fell back to the CPU")
             return frame
         if name != "nv12":
-            raise RuntimeError(f"detect: unexpected hardware picture format {name}")
+            raise ChipDecodeError(f"detect: unexpected hardware picture format {name}")
         w, h = self.size
         y, uv = frame.planes[0], frame.planes[1]
         luma = np.frombuffer(y, np.uint8).reshape(y.height, y.line_size)
@@ -893,8 +899,8 @@ def hardware_bgr_for(open_video: Callable[..., Any]) -> HardwareBgr | None:
     decode it: it cannot open the file, or the pictures cannot be reproduced
     from its copy (only 8-bit 4:2:0 at an even size can). The first picture is
     also decoded on the CPU, because the hardware copy drops the rotation tag: a
-    rotated source is refused here, as on the CPU path. Only this probe falls
-    back: a chip that fails later in the run fails the step."""
+    rotated source is refused here, as on the CPU path. A chip that fails later
+    in the run hands the rest of the video to the CPU (:func:`_decode_ahead`)."""
     import av  # noqa: PLC0415
     from av.codec.hwaccel import HWAccel  # noqa: PLC0415
 
@@ -950,13 +956,18 @@ def inline_frames(
     fps: float,
     on_native_frame: NativeFrameObserver | None = None,
     to_bgr: Callable[[VideoFrame], np.ndarray] = _bgr24,
+    *,
+    source: Iterator[VideoFrame] | None = None,
+    first_index: int = 0,
 ) -> Generator[DetectorFrame]:
     """Every frame of ``container``'s first video stream, decoded as it is asked
     for. A frame is converted to BGR (by ``to_bgr``) only when
     ``reads_pixels(index)``; other frames come with ``bgr=None``. A frame with no
-    timestamp gets its index over ``fps`` and ``estimated_time``."""
+    timestamp gets its index over ``fps`` and ``estimated_time``. ``source`` and
+    ``first_index`` continue a decode that resumed partway through the video."""
     warned = False
-    for idx, frame in enumerate(container.decode(video=0)):
+    frames = container.decode(video=0) if source is None else source
+    for idx, frame in enumerate(frames, start=first_index):
         estimated = frame.time is None
         if estimated and not warned:
             warned = True
@@ -980,6 +991,64 @@ def inline_frames(
         yield DetectorFrame(bgr, idx, timestamp, estimated, pts, time_base)
 
 
+def _chip_frames(container) -> Iterator[VideoFrame]:
+    """``container``'s frames, with a decoder error (a lost device, a driver
+    reset) raised as :class:`ChipDecodeError`."""
+    import av  # noqa: PLC0415
+
+    frames = iter(container.decode(video=0))
+    while True:
+        try:
+            frame = next(frames)
+        except StopIteration:
+            return
+        except (av.FFmpegError, OSError) as exc:
+            raise ChipDecodeError(f"the graphics chip stopped decoding: {exc}") from exc
+        yield frame
+
+
+def _cpu_frames_after(
+    open_cpu: Callable[[], object], done: int, last_pts: int | None, threads: int
+) -> Generator[VideoFrame]:
+    """The video's frames after the first ``done``, decoded on the CPU from a
+    container this generator opens and closes. With ``last_pts``, it seeks to the
+    keyframe before that frame and starts after it; if that frame is not found
+    there, or there is no ``last_pts``, it counts ``done`` frames from the start."""
+    if last_pts is not None:
+        container: Any = open_cpu()
+        try:
+            stream = container.streams.video[0]
+            stream.thread_type = "AUTO"
+            stream.thread_count = threads
+            container.seek(last_pts, stream=stream, backward=True, any_frame=False)
+            found = False
+            for frame in container.decode(video=0):
+                if found:
+                    # Every frame after the last queued one, a damaged one
+                    # without a timestamp included.
+                    yield frame
+                elif frame.pts == last_pts:
+                    found = True
+                elif frame.pts is not None and frame.pts > last_pts:
+                    break  # the seek landed after it: count instead
+            if found:
+                return
+        finally:
+            container.close()
+        logger.warning(
+            "detect: the CPU decode could not find frame %d by its timestamp; "
+            "counting frames from the start",
+            done,
+        )
+    container = open_cpu()
+    try:
+        for idx, frame in enumerate(container.decode(video=0)):
+            if idx >= done:
+                yield frame
+    finally:
+        container.close()
+
+
 def _decode_ahead(
     open_video: Callable[[], object],
     reads_pixels: Callable[[int], bool],
@@ -990,10 +1059,17 @@ def _decode_ahead(
     failure: list[BaseException],
     on_native_frame: NativeFrameObserver | None = None,
     to_bgr: Callable[[VideoFrame], np.ndarray] = _bgr24,
+    cpu_resume: Callable[[], object] | None = None,
 ) -> None:
     """The decode thread: opens its own container, queues its frames, and closes
     the container itself, before it queues the end or the error. Nothing else
     ever touches the container. An error is also kept in ``failure``.
+
+    With ``cpu_resume`` (a chip decode), a :class:`ChipDecodeError` (from the
+    decoder or the picture repack) reopens the video with ``cpu_resume()`` once
+    and carries on after the last queued frame, with CPU pictures: the same frame
+    numbers, timestamps and pixels as a CPU decode of an intact stream. Each
+    frame reaches ``on_native_frame`` once.
 
     A frame waits for room at most ``NO_PROGRESS_SECONDS``; then the thread
     gives up. The end or the error, queued once the file is closed, waits until
@@ -1031,6 +1107,37 @@ def _decode_ahead(
                     return False
         return False
 
+    observed = 0  # frames the observer has seen; a resumed decode skips them
+
+    def observe(frame: VideoFrame, index: int) -> None:
+        nonlocal observed
+        if on_native_frame is not None and index >= observed:
+            on_native_frame(frame, index)
+            observed = index + 1  # only once it has taken the frame
+
+    done = 0  # frames queued
+    last_pts: int | None = None
+
+    def run(container, frames) -> bool:
+        """Queue ``frames``, then close them and ``container`` (None when the
+        frames own theirs); False when the caller stopped reading."""
+        nonlocal done, last_pts
+        try:
+            # Check for a stop before each read, so closing never starts one.
+            while not stop.is_set():
+                item = next(frames, None)
+                if item is None:
+                    break
+                if not put(item):
+                    return False
+                done += 1
+                last_pts = item.pts
+            return True
+        finally:
+            frames.close()
+            if container is not None:
+                container.close()
+
     outcome: object = _DECODE_END
     try:
         container = open_video()
@@ -1039,21 +1146,37 @@ def _decode_ahead(
                 stream = container.streams.video[0]  # type: ignore[attr-defined]
                 stream.thread_type = "AUTO"
                 stream.thread_count = thread_count
+            source = _chip_frames(container) if cpu_resume is not None else None
             frames = inline_frames(
-                container, reads_pixels, fps, on_native_frame, to_bgr
+                container, reads_pixels, fps, observe, to_bgr, source=source
             )
-            try:
-                # Check for a stop before each read, so closing never starts one.
-                while not stop.is_set():
-                    item = next(frames, None)
-                    if item is None:
-                        break
-                    if not put(item):
-                        return
-            finally:
-                frames.close()
-        finally:
+        except BaseException:
             container.close()  # type: ignore[attr-defined]
+            raise
+        try:
+            if not run(container, frames):
+                return
+        except ChipDecodeError as exc:
+            if cpu_resume is None or stop.is_set():
+                raise
+            logger.warning(
+                "detect: the graphics chip failed after %d frames (%s); "
+                "decoding the rest on the CPU",
+                done,
+                exc,
+            )
+            frames = inline_frames(
+                None,
+                reads_pixels,
+                fps,
+                observe,
+                source=_cpu_frames_after(
+                    cpu_resume, done, last_pts, decode_thread_count()
+                ),
+                first_index=done,
+            )
+            if not run(None, frames):
+                return
     except BaseException as e:  # noqa: BLE001 - re-raised in the caller's thread
         failure.append(e)
         outcome = _DecodeFailed(e)
@@ -1099,6 +1222,7 @@ class DecodeAhead(Iterator[DetectorFrame]):
         queue_frames: int = DECODE_QUEUE_FRAMES,
         on_native_frame: NativeFrameObserver | None = None,
         to_bgr: Callable[[VideoFrame], np.ndarray] = _bgr24,
+        cpu_resume: Callable[[], object] | None = None,
     ) -> None:
         if queue_frames < 1:
             raise ValueError("queue_frames must be at least 1")
@@ -1120,6 +1244,7 @@ class DecodeAhead(Iterator[DetectorFrame]):
                 self._failure,
                 on_native_frame,
                 to_bgr,
+                cpu_resume,
             ),
             name="ball-detect-decode",
             daemon=True,
@@ -1192,6 +1317,7 @@ def decoded_frames(
     queue_frames: int = DECODE_QUEUE_FRAMES,
     on_native_frame: NativeFrameObserver | None = None,
     to_bgr: Callable[[VideoFrame], np.ndarray] = _bgr24,
+    cpu_resume: Callable[[], object] | None = None,
 ) -> DecodeAhead:
     """A :class:`DecodeAhead` over the video ``open_video()`` opens."""
     return DecodeAhead(
@@ -1202,6 +1328,7 @@ def decoded_frames(
         queue_frames=queue_frames,
         on_native_frame=on_native_frame,
         to_bgr=to_bgr,
+        cpu_resume=cpu_resume,
     )
 
 
@@ -1433,6 +1560,8 @@ def detect_video_candidates(
                 else decode_threads or decode_thread_count(),
                 on_native_frame=on_native_frame,
                 to_bgr=to_bgr,
+                # A chip that fails partway: carry on from the CPU.
+                cpu_resume=open_video if hardware_frames else None,
             )
         else:
             frame_source = inline_frames(
