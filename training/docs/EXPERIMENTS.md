@@ -421,6 +421,172 @@ occlusion: a look that tells two specific players apart, or a detector trained t
 partly hides the other. Box geometry and short-range motion are not enough. If the inner box is used again,
 use it only as a flag that a crossing happened (so a cut is placed there), never as a box to track.
 
+### 2026-12-17: outside review ideas, kits per piece, shirt-number reads, joining order (r29; new default)
+
+An outside reviewer proposed seven changes. Three were tested here, one at a time, each behind its own
+`Settings` options, against `r28-base` (r25 settings on the r28 code; `r29-base` on the new code reproduced
+it exactly on Flash). Its claims about the code were checked first.
+
+**What the code did, against the review's claims.**
+
+- **Kits (idea 5).**
+  - *True:* `Kits.assign` gives a weak lean (`~A`/`~B`) to any box clearly nearer one kit, however far it is from
+    both. On Flash, 4,444 of the 4,923 weak leans fall on boxes beyond the kit limit. 377 of the keeper's 566 boxes
+    lean to navy (the review's "69%" is these plus 14 strong calls).
+  - *Wrong:* the leans do not make keepers and officials a team in the output. A track's team (`Piece.team`)
+    counts strong calls only. The Flash keeper's 14 strong navy calls and the referee's 19 are over 70% of their
+    strong calls, so both tracks come out navy. Capping the leans leaves both navy.
+  - *Wrong:* "all three Niagara not-a-player errors are a referee assigned to a team" does not hold for the
+    output. The tracks holding those boxes already had no team in r28-base.
+  - *Close:* Spencerport black boxes left without a team or called white are 25.9%, not 27.5%.
+- **Shirt numbers (idea 1).**
+  - *True:* `clean` scales misread-prone digits ("1" 0.35, "2" 0.5, "4" 0.5, "7" 0.7, "11" 0.5). A lone read is
+    compared with 0.85 after that scaling, so these digits can never name a piece alone. Crowded reads are
+    filtered only on the lone-read path, so they still count in votes and in the team's number list. The number
+    list and the wearers are built once before joining and never updated.
+  - *Wrong:* this does not explain why Flash white 7 and white 2 never get a vote. White 2's own "2" reads never
+    reach 0.85 even unscaled (best 0.82). Its vote fails the lead rule: weighted "2" is 3.08 against a rival "3"
+    at 2.19, and the lead must be twice. White 7 has 10 "7" reads among 90, spread over three tracks, with one
+    sure read. "7" is not on the white number list in any case.
+  - *Missing from the review:* the weighting protects. On Flash, "2" is the reader's misread of a blurred white 9.
+    That track gets 39 "2" reads, at up to 0.92 confidence (checked by eye on a crop sheet). Its true number "9"
+    gets 3 reads.
+- **Joining order (idea 2).**
+  - *True:* a same-number join costs about −1, so the first pass takes it, however long the gap. A piece inside
+    that gap can then join neither end: the gap is no longer at either end of the track. On Flash in r28-base,
+    navy 77's join 22536→22710 left two navy 77 pieces (22540-22572, 22582-22684) inside its gap. Navy 29's join
+    22520→22738 left 22522-22616 inside its gap. Each of these was then a track of its own.
+  - *Not tested:* the colour check in `join_cost` runs before the same-number shortcut (also true in the code).
+    It was not asked for here.
+
+**What was built.** Code commits b4e07fe3 to 5093c453.
+
+- **Kits.**
+  - `kit_lean_cap`: a box farther than this many times the kit limit from both kits gets no lean.
+  - `piece_kits`: a piece's team comes from the median kit features of its uncrowded boxes. A piece farther from
+    its nearest kit than that kit's own clearly called boxes stray is no team's. That radius is the 95th
+    percentile, measured on the clip itself: Flash white 2.58, navy 3.04; Spencerport black 2.94, white 2.76.
+  - A piece within 1.0 of both kits keeps the per-box vote. So does a piece with fewer than 5 uncrowded boxes.
+- **Numbers.**
+  - `lone_raw`: a misread-prone digit names a piece by one read at raw confidence 0.9.
+  - `vote_raw`: votes use the raw confidence.
+  - `vote_clear` and `crowded_weight`: crowded reads are dropped, or counted at half weight.
+  - `roster_live`: the number list and the wearers are rebuilt after every join.
+- **Joining order.**
+  - `shirt_defer`: a same-number join over a gap longer than 1.5 s waits until all other joins have had their
+    passes, then runs.
+  - `splice`: after joining, a leftover unnamed piece that lies inside a gap of a longer track goes into that gap.
+    The join costs at its ends must be under the limit, and each must beat every rival by the join margin. Rivals
+    are other pieces in the gap, and other tracks the piece could follow or lead into.
+  - `splice_one_end`: one clear end is enough. An unused end that is acceptable must not lose to a rival.
+  - `splice_limit`: caps the cost of a splice end.
+
+**Scores.** Human columns are SJ/SB/DA/NK/wrong, then the mixed answers (as in r27/r28). AI columns are IDF1,
+tracks per person and wrong joins. Flash has no mixed answers; Niagara has no AI labels.
+
+| run (settings) | Flash human | Flash AI | Spencerport human, mixed | Sp. AI | Niagara human, mixed |
+|---|---|---|---|---|---|
+| r28-base | 12/14/28/9/0 | 0.910, 1.56, 1 | 11/11/11/6/0, 1/3/4 | 0.928, 1.64, 2 | 9/11/7/3/0, 2/3/4 |
+| `kit_lean_cap=1.2` | 12/15/29/7/0 | 0.910, 1.56, 1 | 11/11/11/6/0, 1/3/4 | 0.928, 1.64, 2 | 9/10/7/4/0, 2/3/4 |
+| `piece_kits`, first build (steers joins; unsure = no team) | 12/14/28/9/0 | 0.910, 1.56, 1 | 9/13/11/6/0, 1/3/4 | 0.922, 1.71, 2 | 9/11/7/3/0, 4/1/4 |
+| `piece_kits`, unsure keeps the box vote | same | same | 10/11/11/7/0, 1/3/4 | 0.928, 1.64, 2 | 9/11/7/3/0, 4/1/4 |
+| `piece_kits`, + no team only with 20+ boxes | same | same | 11/11/11/6/0, 1/3/4 | 0.928, 1.64, 2 | 8/12/7/3/0, 2/1/6 |
+| `piece_kits`, final: names finished tracks only | 12/14/28/9/0 | 0.910, 1.56, 1 | 11/11/11/6/0, 1/3/4 | 0.928, 1.64, 2 | 9/11/7/3/0, 2/3/4 |
+| `lone_raw=0.9` | same as base | same | same as base | same | same as base |
+| `vote_raw` | 12/14/28/9/0 | 0.910, 1.56, 1 | 11/11/11/6/0, 1/3/4 | 0.835, 2.00, 2 | 7/13/7/3/0, 2/3/4 |
+| `vote_clear` | 12/14/28/9/0 | 0.897, 1.61, 1 | 10/13/11/5/0, 1/3/4 | 0.911, 1.71, 2 | 8/12/7/3/0, 2/3/4 |
+| `crowded_weight=0.5` | 12/14/28/9/0 | 0.910, 1.56, 1 | 11/11/11/6/0, 1/3/4 | 0.923, 1.64, 2 | 9/11/7/3/0, 2/3/4 |
+| `roster_live` | same as base | same | same as base | same | same as base |
+| `shirt_defer=1.5` | 13/13/28/9/0 | 0.933, 1.39, 1 | 15/10/12/2/0, 2/3/3 | 0.931, 1.43, 2 | same as base |
+| `splice` (both ends) | same as base | same | same as base | same | same as base |
+| `splice`, `splice_one_end` | 13/14/29/7/0 | 0.920, 1.44, 1 | 12/11/11/5/0, 1/4/3 | 0.940, 1.43, 2 | same as base |
+| defer + one-end splice | 15/12/28/7/**1** | 0.940, 1.28, 1 | 16/9/12/2/0, 2/3/3 | 0.931, 1.43, 2 | same as base |
+| **defer + one-end splice, `splice_limit=0.7` + piece kits (r29 default)** | **15/12/29/7/0** | **0.937, 1.33, 1** | **15/10/12/2/0, 2/3/3** | **0.931, 1.43, 2** | **9/11/7/3/0, 2/3/4** |
+
+"Same" means the same tracks and joins. The two `piece_kits` builds in the middle rows steered joins on Flash
+without changing a Flash score. The AI wrong joins are the same ones in every row: Flash navy to white at 23216,
+and Spencerport's white 30 / black 17 swap and back. Runs took 31-135 s at a peak of 1.3-2.4 GB, on cached
+boxes, crops, numbers and looks only.
+
+**Team per finished track.** Columns are player tracks with the right team, the wrong team or no team, and the
+same as shares of their labelled boxes. Keepers and officials are listed as their teams (`-` is no team).
+
+| run | Flash tracks (boxes) | Flash keeper / referee | Spencerport tracks (boxes) | Sp. keepers / officials |
+|---|---|---|---|---|
+| r28-base | 51/4/4 (0.991/0.006/0.003) | navy / navy | 62/11/6 (0.967/0.026/0.007) | white, - / -, -, - |
+| piece kits, final | 48/2/9 (0.981/0.002/0.016) | - / - | 61/4/14 (0.965/0.005/0.029) | -, - / -, -, - |
+| r29 default | 43/2/8 (0.982/0.002/0.015) | - / - | 52/4/13 (0.967/0.005/0.027) | -, - / -, -, - |
+
+On Niagara, the tracks holding the three "not a player" answers have no team in every run.
+
+**Why each change was kept or dropped.**
+
+- **Lean cap: dropped (no gain).** Leans only feed `team_hint`, and teams in the output come from strong calls
+  (see above). Three Flash joins changed, and one white 9 box (frame 22580) is now kept. That box turns two "not
+  kept" pairs into a right "apart" (p007) and a "broken" (p024). On Niagara, one "broken" pair (p008) becomes
+  "not kept". IDF1, tracks per person and wrong joins do not move.
+- **Piece kits: kept, naming finished tracks only.** Every keeper, referee and official now ends with no team on
+  both labelled clips. Before, the Flash keeper and referee were navy, and a Spencerport keeper was white.
+  Boxes on a wrong-team track fell from 0.6% to 0.2% on Flash and from 2.6% to 0.5% on Spencerport. In exchange,
+  1.6% and 2.9% of boxes are on tracks left without a team. Each build that let the piece verdicts steer joins
+  broke a right join:
+  - *First build,* Spencerport p001: a black piece (14418-14490, 35 boxes, 9 uncrowded) had a median nearer white
+    than black, by too little to call. Treating "unsure" as no team turned off the same-number join
+    14416→14418 (cost −1.0) that made that pair.
+  - *Second build,* Spencerport p047: a 9-box far-side piece (14018-14034, boxes 64 px tall) had a median past
+    the kit radius. It was called no team's, which blocked its join. Persistent outliers are long:
+    keeper and official pieces had 69-581 uncrowded boxes.
+  - *Third build,* held-out Niagara p016: a piece (18280-18618) holds two overlapping players. The answers mark
+    p003, p010 and p012 as "mixed" there. Its blended kit was called no team's, and the 0.12-cost join 18278→18280
+    of a "same" pair broke.
+
+  A third kit cannot be told from a piece mixing both kits by colour alone. So the verdict only names each
+  finished track, and joining keeps the per-box votes (`piece_kit_joins` stays off).
+- **Numbers: all dropped.**
+  - `lone_raw` changed one track's shown number on Spencerport and nothing else.
+  - `vote_raw` wrecks Spencerport (IDF1 0.928 to 0.835). Raw "1" reads, the first digit of "10", "17" and "19",
+    win votes. 12 tracks come out as number 1, among them white 10, white 30, black 17, the keeper and an
+    official. `split_numbers` cuts white 10's whole-clip track at 14684/14686, where its vote turns from "1" to
+    "10". On Flash it only names white 2 "2", with no join changing.
+  - `vote_clear` loses real numbers, because sure reads come in bursts when players face the camera, often
+    while crowded. Navy 15 has 17 sure reads, only 6 of them uncrowded. Without the others, its piece
+    22382-22616 went unnamed and its same-number join 22616→22670 was not made. Three more Flash same-number
+    joins were lost the same way.
+  - Half weight (`crowded_weight=0.5`) is neutral on Flash and Niagara and costs 0.005 IDF1 on Spencerport.
+  - `roster_live` changed no decision on any clip.
+
+  Naming white 2 and white 7 needs better reads (a reader that sees the "2" on a near-side back at more than
+  0.82), not other weights. That means re-running numbers, which was out of scope here.
+- **Deferred same-number joins: kept.** This is the largest gain: Spencerport same-joined 11 to 15, not kept 6 to
+  2, tracks per person 1.64 to 1.43; Flash IDF1 0.910 to 0.933, tracks per person 1.56 to 1.39. No wrong joins
+  were added on either measure. On Flash, navy 29 now runs 22520→22522 (0.21) through its middle pieces before
+  the number join. Niagara has two same-number joins, both rejoined after the deferral, so it is unchanged.
+- **Splice: kept with one clear end and a cost cap.**
+  - *Both ends* never fired on any clip. A gap usually holds a chain of pieces, not one: of 48 Flash candidates,
+    none had both ends under the limit and clear of rivals. Navy 29's 22522-22616 joins the track's 22520 end at 0.21 (rival 0.70), but
+    its other end is 6.1 s from the gap's end, past `join_seconds`.
+  - *One clear end,* on its own, helped both development clips with no wrong join (Flash 0.920 and 1.44,
+    Spencerport 0.940 and 1.43).
+  - *After deferring,* it made one human-confirmed wrong splice, Flash p058. Piece 22620-22666 went into navy 29's
+    gap at cost 0.77, after an earlier splice had left that gap ending at 22616, the crossing cut where the
+    pieces swap players.
+  - `splice_limit=0.7` refuses it. It keeps the four other Flash splices (0.06 to 0.49) and one on Spencerport
+    (0.44), but also drops a Spencerport splice at 0.73 that had joined one more "same" pair (16 to 15). The cap
+    rests on that one wrong example.
+
+**Combined (r29 default).** `shirt_defer=1.5`, `splice`, `splice_one_end`, `splice_limit=0.7`, `piece_kits`. Its
+scores are in the bold row. Against r28-base:
+
+| clip | same, joined | not kept | wrong joins (human) | tracks per person (AI) | IDF1 |
+|---|---|---|---|---|---|
+| Flash | 12 to 15 | 9 to 7 | 0 | 1.56 to 1.33 | 0.910 to 0.937 |
+| Spencerport | 11 to 15 | 6 to 2 | 0 | 1.64 to 1.43 | 0.928 to 0.931 |
+| Niagara (held out) | 9 (unchanged) | 3 (unchanged) | 0 | none (no AI labels) | none |
+
+Both development clips now meet the 1.5 tracks per person target, with the same AI wrong joins as before. The
+held-out clip is unchanged: no harm, and no evidence of help there yet. The default run with no `--set`
+(`r29-final`) reproduced the combined row's tracks.
+
 ### 2026-12-17: r25 against human answers on Spencerport and held-out Niagara (adopted as default)
 
 Two new human-answered pair sets, built under r25 settings: `spencerport-0531-a` (50 pairs) and
