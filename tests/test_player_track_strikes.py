@@ -5,7 +5,14 @@ import pytest
 
 from tests.test_player_track_goals import FPS, MOUTHS
 from training.player_tracks.observations import Observations
-from training.player_tracks.strikes import body_gap, ending, overlap, striker, trace
+from training.player_tracks.strikes import (
+    body_gap,
+    contacts,
+    ending,
+    overlap,
+    striker,
+    trace,
+)
 
 GOAL = 400
 MOUTH = MOUTHS["left"]
@@ -134,3 +141,39 @@ def test_a_ball_hidden_after_the_touch_is_not_clear():
 def test_an_opponent_nearer_the_ball_is_not_clear():
     found = strike_scene(1, others=[(2, "B", (0, 0))], at=(45, 0))
     assert found["track"] == 1 and found["reason"] == "opponent_closer"
+
+
+def test_a_striker_hidden_behind_an_opponent_is_not_replaced_by_an_earlier_touch():
+    """Only a defender is seen where the ball speeds up: nobody is named."""
+    found = strike_scene(1, others=[(2, "B", (0, 0))], at=(160, 0))
+    assert found["track"] is None
+    assert found["reason"] == "striker_hidden"
+
+
+def test_a_kick_that_spreads_over_two_frames_is_followed():
+    """Sampled every frame, the ball is still speeding up once it has left the foot."""
+    flight = MOUTH.centre - STRIKE
+    moved = {380: 0.0, 381: 0.035}
+
+    def at(frame):
+        if frame < 380:
+            return STRIKE
+        return STRIKE + flight * moved.get(frame, min(0.035 + (frame - 381) / 13, 1))
+
+    frames = np.arange(340, 409)
+    obs = Observations.build(
+        frames, [[[*at(f), 0.5]] for f in frames], [[] for _ in frames], FPS
+    )
+    x, y = STRIKE
+    people = {int(f): np.array([[x - 8, y - 40, x + 8, y + 3, 0.9]]) for f in frames}
+    path = trace(obs, people, MOUTH, GOAL, np.ones(len(obs.balls), bool))
+    assert path[0][0] <= 345 and path[-1][0] >= 393
+    assert all(np.allclose(p[1:3], at(p[0])) for p in path)
+
+
+def test_the_net_stopping_the_ball_is_not_a_touch():
+    """A player beside the goal is not credited when the ball slows down inside it."""
+    x, y = MOUTH.centre
+    path = [(f, x + 30 * max(390 - f, 0), y, 0.5) for f in range(380, 400)]
+    people = {f: np.array([[x - 10, y - 60, x + 10, y, 0.9]]) for f in range(380, 400)}
+    assert contacts(path, people, MOUTH) == []

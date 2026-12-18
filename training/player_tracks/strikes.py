@@ -34,8 +34,10 @@ class StrikeRules:
     fastest_px: float = 60.0  # per frame
     free_px: float = 2.5  # change of velocity that is only noise
     free_share: float = 0.12
+    jitter_px: float = 3.0  # error of one sighting: noisier velocity over fewer frames
+    struck_frames: int = 2  # a kick can spread over this many frames of speeding up
     touched: float = 0.04  # cost per px/frame of change near a player
-    touched_most: float = 0.6
+    touched_most: float = 0.25  # 0.15 to 0.3 find the same kicks at every frame
     untouched: float = 0.12  # and away from all players
     impossible_px: float = 12.0  # no ball turns this much with nobody there
     mouth: float = 2.5  # worth of ending at the goal
@@ -44,6 +46,7 @@ class StrikeRules:
     kink_px: float = 3.0  # change of velocity that shows a touch
     kink_share: float = 0.3
     speed_frames: int = 6  # velocity is measured over this many frames
+    sped_up: float = 1.5  # a ball leaving this much faster was struck, not deflected
     apart: int = 6  # bends closer than this are one touch
     same: float = 0.3  # overlap that makes two boxes the same person
     unclear: float = 0.6  # a second box overlapping this much of the best: stop
@@ -101,15 +104,21 @@ def ending(mouth, points):
     return np.clip(1 - 2 * away, 0, 1)
 
 
-def turning(step, before, near, rules):
-    """Cost of leaving at ``step`` after arriving at each velocity of ``before``."""
+def turning(step, before, near, rules, frames=np.inf):
+    """Cost of leaving at ``step`` after arriving at each velocity of ``before``.
+
+    ``near`` says for each whether a player could have turned the ball; ``frames`` is
+    how long ``step`` was measured over.
+    """
     size = np.maximum(np.hypot(*step), np.hypot(before[:, 0], before[:, 1]))
     change = np.hypot(step[0] - before[:, 0], step[1] - before[:, 1])
-    change = np.maximum(change - rules.free_px - rules.free_share * size, 0)
-    if near:
-        cost = np.minimum(rules.touched * change, rules.touched_most)
-    else:
-        cost = np.where(change > rules.impossible_px, np.inf, rules.untouched * change)
+    free = rules.free_px + rules.jitter_px / frames + rules.free_share * size
+    change = np.maximum(change - free, 0)
+    cost = np.where(
+        near,
+        np.minimum(rules.touched * change, rules.touched_most),
+        np.where(change > rules.impossible_px, np.inf, rules.untouched * change),
+    )
     return np.where(np.isnan(before[:, 0]), 0.0, cost)  # NaN: the trace starts here
 
 
@@ -143,7 +152,7 @@ def trace(obs, people, mouth, goal_frame, usable, rules=StrikeRules()):
             ):
                 worths[k] *= rules.on_body
     # best[k] lists (value, velocity in, previous sighting, its entry) for sighting k.
-    best, values, speeds = {}, {}, {}
+    best, values, speeds, struck = {}, {}, {}, {}
     for i, ids in enumerate(rows):
         for k in ids:
             worth = worths[k]
@@ -156,7 +165,9 @@ def trace(obs, people, mouth, goal_frame, usable, rules=StrikeRules()):
                     step = (point[k] - point[j]) / frames
                     if np.hypot(*step) > rules.fastest_px:
                         continue
-                    totals = values[j] - turning(step, speeds[j], near[j], rules)
+                    totals = values[j] - turning(
+                        step, speeds[j], struck[j], rules, frames
+                    )
                     n = int(np.argmax(totals))
                     if np.isfinite(totals[n]):
                         total = totals[n] + worth - rules.missed * (frames - stride)
@@ -165,6 +176,19 @@ def trace(obs, people, mouth, goal_frame, usable, rules=StrikeRules()):
             values[k] = np.array([e[0] for e in entries])
             speeds[k] = np.array(
                 [[np.nan, np.nan] if e[1] is None else e[1] for e in entries]
+            )
+            # The ball may have left the player before it reaches full speed.
+            struck[k] = np.array(
+                [
+                    near[k]
+                    or (
+                        e[2] is not None
+                        and near[e[2]]
+                        and obs.ball_frames[k] - obs.ball_frames[e[2]]
+                        <= rules.struck_frames
+                    )
+                    for e in entries
+                ]
             )
             best[k] = entries
     finish, top = None, 0.0
@@ -229,6 +253,10 @@ def contacts(path, people, mouth, rules=StrikeRules()):
         else:
             change = np.hypot(*(after - before))
             size = max(np.hypot(*before), np.hypot(*after))
+            if ending(mouth, [path[i][1:3]])[0] >= 1 and np.hypot(*after) < np.hypot(
+                *before
+            ):
+                continue  # the net, or a keeper too late
         if change > rules.kink_px + rules.kink_share * size:
             bends.append((i, change))
     found = []
@@ -293,9 +321,11 @@ def striker(path, people, owner, teams, mouth, team, rules=StrikeRules()):
 
     Only a track whose reason is ``clear`` should be named; any other is a best guess.
 
-    Contacts by the other team are passed over: a save or deflection is not a shot.
+    Contacts by the other team are passed over: a save or deflection is not a shot. But a
+    ball that leaves one much faster was struck by someone hidden behind that player.
     """
     unnamed = None
+    at_frame = {p[0]: i for i, p in enumerate(path)}
     for frame, _, near in reversed(contacts(path, people, mouth, rules)):
         closest = {}
         for gap, n, at in near:
@@ -306,6 +336,12 @@ def striker(path, people, owner, teams, mouth, team, rules=StrikeRules()):
             elif teams.get(track) == team:
                 closest[track] = min(closest.get(track, np.inf), gap)
         if not closest:
+            i = at_frame[frame]
+            before, after = speed(path, i, -1, rules), speed(path, i, 1, rules)
+            if unnamed is None and before is not None and after is not None:
+                fast = rules.kink_px + rules.sped_up * np.hypot(*before)
+                if np.hypot(*after) > fast:
+                    return {"frame": frame, "track": None, "reason": "striker_hidden"}
             continue
         order = sorted(closest, key=closest.get)
         if unnamed is not None and unnamed != frame:
