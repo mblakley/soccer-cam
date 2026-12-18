@@ -11,17 +11,27 @@ changes there, or the ball moves with the player. A ball running past a player h
 
 Spell: touches by one player with no clear touch by anyone else between.
 
-Attempt: the ball leaves a spell and travels ``travel_m`` or more.
+Attempt: the ball leaves a spell and travels ``travel_m`` or more, and ``travel_heights`` times
+the passer's height in the picture. Far from the camera a few pixels of jitter are metres.
   completed   the next spell is a teammate's
   incomplete  the next spell is an opponent's
   unknown     nobody's clear touch follows within ``flight_s``, the ball is mostly unseen on the
               way, players of both teams were on the ball between, or a team is not known
+
+A ball that would have to travel faster than ``fastest_ms`` is a jump of the ball track and no
+attempt. Nor is anything between a goal and its restart (``--goals``): players carry and roll the
+ball back to the centre then.
+
+Shooter (``--shots`` and ``--goals``, written to ``shooters.csv``): whoever had the last touch
+in the ``shooter_s`` before the shot began, if they play for the attacking team. Otherwise
+unknown: a defender's touch last may be a block, a deflection or the wrong moment.
 
 Clearances and shots are attempts too: intent is not judged. Completion is completed over
 completed plus incomplete, and is only to be read beside that count.
 """
 
 import argparse
+import csv
 import json
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
@@ -70,6 +80,8 @@ STAT_FIELDS = (
     "received",
 )
 
+SHOOTER_FIELDS = ("event", "frame", "half", "team", "track", "number", "reason")
+
 
 @dataclass(frozen=True)
 class PassRules:
@@ -81,8 +93,11 @@ class PassRules:
     )
     near_s: float = 0.45  # ball samples this close in time give its velocity
     travel_m: float = 4.0
+    travel_heights: float = 2.0
     flight_s: float = 4.0
+    fastest_ms: float = 30.0
     seen: float = 0.5  # share of samples on the way with a measured ball
+    shooter_s: float = 2.0
     unseen_s: float = 0.65  # a flight this short needs no sighting on the way
 
 
@@ -190,7 +205,14 @@ def find_passes(frames, teams, dimensions, rules=PassRules()):
                 continue
             end = seen[-1]
         travel = metres(start, end)
-        if not travel >= rules.travel_m:
+        flight = frames[end]["time"] - begun
+        if not rules.travel_m <= travel <= rules.fastest_ms * flight:
+            continue
+        height = next(
+            p.height for p in frames[start]["players"] if p.track == spell.track
+        )
+        moved = np.linalg.norm(frames[end]["ball"] - frames[start]["ball"])
+        if moved < rules.travel_heights * height:
             continue
         between = range(start + 1, end)
         share = (
@@ -198,7 +220,6 @@ def find_passes(frames, teams, dimensions, rules=PassRules()):
             if between
             else 1.0
         )
-        flight = frames[end]["time"] - begun
         team = teams.get(spell.track)
         receiver = following.track if following else None
         other = teams.get(receiver)
@@ -275,6 +296,74 @@ def pass_stats(frames, teams, passes, spells, numbers=None):
     return rows
 
 
+def last_player(frames, spells, teams, frame, team, rules=PassRules()):
+    """``(track or None, reason)`` for a shot starting at a global frame."""
+    by = [i for i, item in enumerate(frames) if item["g"] <= frame]
+    if not by:
+        return None, "before_this_clip"
+    moment = by[-1]
+    before = [spell for spell in spells if spell.first <= moment]
+    if not before:
+        return None, "no_touch_seen"
+    spell = before[-1]
+    gap = frames[moment]["time"] - frames[min(spell.last, moment)]["time"]
+    if gap > rules.shooter_s:
+        return None, "no_touch_seen"
+    if not team or teams.get(spell.track) != team:
+        return None, "last_touch_not_by_attacking_team"
+    return spell.track, "last_touch"
+
+
+def shooters(frames, spells, teams, numbers, events):
+    """One row per goal or shot inside the clip; ``events`` is ``(name, rows, key)``."""
+    rows = []
+    for name, items, key in events:
+        for item in items:
+            if not item[key] or not (
+                frames[0]["g"] <= int(item[key]) <= frames[-1]["g"]
+            ):
+                continue
+            track, reason = last_player(
+                frames, spells, teams, int(item[key]), item["team"]
+            )
+            rows.append(
+                {
+                    "event": name,
+                    "frame": int(item[key]),
+                    "half": item["half"],
+                    "team": item["team"],
+                    "track": "unknown" if track is None else track,
+                    "number": numbers.get(track, ""),
+                    "reason": reason,
+                }
+            )
+    return rows
+
+
+def read_rows(path):
+    with open(path, encoding="utf-8", newline="") as stream:
+        return list(csv.DictReader(stream))
+
+
+def dead_times(path):
+    """``[(goal frame, restart frame)]`` from a ``goals.csv``."""
+    return [
+        (int(row["goal_frame"]), int(row["restart_frame"]))
+        for row in read_rows(path)
+        if row["goal_frame"]
+    ]
+
+
+def without_dead_ball(frames, stops):
+    """Frames with the ball removed between each goal and its restart."""
+    return [
+        frame | {"ball": None, "pitch": None}
+        if any(low < frame["g"] < high for low, high in stops)
+        else frame
+        for frame in frames
+    ]
+
+
 def load_frames(args):
     """``(frames, teams, numbers, dimensions)`` for the requested range."""
     from training.world_model.geometry import game_field_size
@@ -320,6 +409,8 @@ def main():
     parser.add_argument(
         "--ball-track", type=Path, help="rebuilt from --rows if omitted"
     )
+    parser.add_argument("--goals", type=Path, help="goals.csv, to skip dead time")
+    parser.add_argument("--shots", type=Path, help="shots.csv, to name shooters")
     parser.add_argument("--fps", type=float, required=True)
     parser.add_argument("--start", type=int, required=True)
     parser.add_argument("--end", type=int, required=True)
@@ -327,6 +418,8 @@ def main():
     parser.set_defaults(near=None, framer_config=None)
     args = parser.parse_args()
     frames, teams, numbers, size = load_frames(args)
+    if args.goals:
+        frames = without_dead_ball(frames, dead_times(args.goals))
     passes, spells, touches = find_passes(frames, teams, size)
     for item in passes:
         item["number"] = numbers.get(item["track"], "")
@@ -337,6 +430,19 @@ def main():
         args.output / "pass_stats.csv",
         pass_stats(frames, teams, passes, spells, numbers),
         STAT_FIELDS,
+    )
+    events = [
+        (name, read_rows(path), key)
+        for name, path, key in (
+            ("goal", args.goals, "goal_frame"),
+            ("shot", args.shots, "frame"),
+        )
+        if path
+    ]
+    write_rows(
+        args.output / "shooters.csv",
+        shooters(frames, spells, teams, numbers, events),
+        SHOOTER_FIELDS,
     )
     print(
         json.dumps(

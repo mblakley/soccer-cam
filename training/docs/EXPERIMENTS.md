@@ -622,6 +622,37 @@ remains. Treat distances as good to 5-10%.
 **Spencerport is not calibrated.** The Flash lens with a new pose puts its goals at 12.3 and 6.9 m; one lens fitted to
 both games puts them at about 10 and 7.4 m. No distances from that game should be used yet.
 
+### 2026-12-18: goals, shots and passes on Spencerport (first version)
+
+Definitions are in the module docstrings: `goals.py`, `shots.py`, `flights.py`, `passes.py`. Goals and
+shots read raw detections, the camera file and measured goal posts for the whole game (about 20 s).
+Passes need player tracks, so they run per clip. **All verdicts below are from an AI looking at broadcast
+stills, not from a human.** The rules were set on this same game, so every precision is optimistic.
+
+| | listed | right | wrong | could not tell |
+|---|---|---|---|---|
+| Goals, whole game | 4 | 4 | 0 | 0 |
+| Shots, whole game (default, 4 are the goals) | 12 | 7 | 2 | 3 |
+| Shots added by `--weak` | 40 | 0 | 36 | 4 |
+| Passes judged completed or incomplete, 5 min (11680-17520) | 15 | 6 | 2 | 7 |
+
+- **Goals.** A goal is a second kick-off from the centre spot; the moment is the last clear ball flight
+  into a mouth before it. Side and team need the kick-off direction and that flight to agree. Missed goals:
+  none seen in second-half stills 12.3 s apart. No reference score was available to prove recall.
+- **Shots.** 13 further flights towards a goal that the rule turned down: 10 were not shots, 3 unclear.
+  Shots where the ball was never detected cannot be found this way, so recall is unknown. Saved, blocked and
+  on target are not told apart (outcome "unknown"). Wrong ones are high balls and crosses.
+- **Passes.** The old rule found 3 releases in the five minutes. The new one lists 36 attempts: 7 completed,
+  8 incomplete, 21 unknown. An earlier pass at 56 attempts had ball-track jumps, jitter between far
+  players and the ball being carried back after a goal; a speed limit, a minimum distance in player heights and
+  `--goals` remove those. Some of those limits were chosen after looking at the same stills. No per-player
+  percentage rests on more than 2 judged passes. How many real passes are missed was not counted.
+- **Where passes are lost.** Of 1460 samples the ball is unmeasured in 515 and nobody is in reach in 419.
+- **Shooter and scorer.** `shooters.csv` names the last attacking touch within 2 s. The one goal inside the
+  clip came out unknown (no touch seen), so naming is tested only by unit tests.
+
+Commands: `python -m training.player_tracks.{goals,shots,passes} --help`.
+
 ### 2026-12-17: r25 against human answers on Spencerport and held-out Niagara (adopted as default)
 
 Two new human-answered pair sets, built under r25 settings: `spencerport-0531-a` (50 pairs) and

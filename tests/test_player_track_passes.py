@@ -5,7 +5,13 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from training.player_tracks.passes import find_passes, pass_stats
+from training.player_tracks.passes import (
+    dead_times,
+    find_passes,
+    last_player,
+    pass_stats,
+    without_dead_ball,
+)
 
 STEP = 0.2
 SIZE = [80.0, 50.0]
@@ -81,3 +87,32 @@ def test_completion_leaves_out_unknown_attempts():
     assert rows[1]["completion_pct"] == pytest.approx(100)
     assert (rows[1]["attempts"], rows[1]["judged"]) == (2, 1)
     assert (rows[1]["number"], rows[1]["received"], rows[2]["received"]) == ("9", 1, 1)
+
+
+def test_a_jump_of_the_ball_track_is_not_a_pass():
+    path = [300, 300, 300, 1700, 1700, 1700]
+    assert outcomes(path, {1: 300, 2: 1700}) == []
+
+
+def test_nothing_counts_between_a_goal_and_its_restart(tmp_path):
+    goals = tmp_path / "goals.csv"
+    goals.write_text("goal_frame,restart_frame\n0,400\n,900\n", encoding="utf-8")
+    assert dead_times(goals) == [(0, 400)]
+    frames = without_dead_ball(clip(FLIGHT, {1: 300, 2: 900}), dead_times(goals))
+    assert find_passes(frames, TEAMS, SIZE)[0] == []
+
+
+def test_ball_between_two_players_side_by_side_is_not_a_pass():
+    path = [300, 300, 300, 480, 480, 480]
+    assert outcomes(path, {1: 300, 2: 480}) == []
+
+
+@pytest.mark.parametrize(
+    "team, frame, expected",
+    [("white", 16, 1), ("black", 16, None), ("white", 60, None)],
+)
+def test_shooter_is_the_attacker_who_touched_it_last(team, frame, expected):
+    path = [300, 300, 300, 450, 600, 750] + [None] * 12
+    frames = clip(path, {1: 300})
+    _, spells, _ = find_passes(frames, TEAMS, SIZE)
+    assert last_player(frames, spells, TEAMS, frame, team)[0] == expected
