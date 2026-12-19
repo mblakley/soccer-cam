@@ -35,7 +35,8 @@ Changes from the recipe:
 3. **Augmentation on a padded canvas.** The flip is applied to the native crop before the canvas
    is cut (the recipe flipped its unpadded canvas), so the grey padding stays right and bottom as
    at inference. Colour jitter touches the content region only (padding stays 114). Scale and
-   shift are the recipe's, on the whole canvas. Draw order differs, so streams do not match.
+   shift are off (``SCALE`` / ``SHIFT``): they broke ball size against the field geometry. Draw
+   order differs, so streams do not match.
 4. **Several boxes per image** (the recipe had one). Every box whose centre stays on the canvas
    with sides of at least 2 px (the recipe's visibility rule) is a target; YOLOX's SimOTA assigns
    each foreground cell to one box. A box whose centre leaves the canvas is not a target, and the
@@ -96,8 +97,12 @@ WARM_STEPS = 80
 ACCUMULATE = 4
 CLIP_NORM = 5.0
 WEIGHT_DECAY = 0.0005
-SCALE = (0.8, 1.25)
-SHIFT = (0.10, 0.10)
+# Off: a ball's size is set by where it sits in the camera frame. Scaling and shifting the canvas
+# (the recipe's 0.8-1.25 and 0.1) left about 45 % of balls more than 15 % off the field geometry's
+# expected_ball_diameter_px at their new position (four games, 2026-12-19). The flip stays (median
+# 2-5 % off).
+SCALE = (1.0, 1.0)
+SHIFT = (0.0, 0.0)
 TOP_BACKGROUND = 32
 DRAW_SEED = 43
 MODEL_SEED = 0
