@@ -1,12 +1,11 @@
 # Code signing policy
 
-**Status: not yet active.** An application to the SignPath Foundation open source
-program is being prepared. Releases published so far are not code signed. This
-page describes how signed releases will be produced once the project is accepted.
+**Status: not yet active.** Releases published so far are not code signed. This
+page describes how signed releases are produced once signing is turned on.
 
-Once the project is accepted: free code signing provided by
-[SignPath.io](https://about.signpath.io), certificate by
-[SignPath Foundation](https://signpath.org).
+Signing will use [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/overview),
+with a Public Trust certificate issued by Microsoft to the maintainer after
+identity validation.
 
 ## Team roles
 
@@ -15,10 +14,10 @@ soccer-cam is maintained by one person.
 | Role | Who | What it means |
 |---|---|---|
 | Committers and reviewers | Mark Blakley ([mblakley](https://github.com/mblakley)) | May change the source. Reviews every change proposed by anyone else, including automated dependency updates, before it is merged. |
-| Approvers | Mark Blakley ([mblakley](https://github.com/mblakley)) | Approves each signing request by hand. |
+| Approvers | Mark Blakley ([mblakley](https://github.com/mblakley)) | Approves each signed release build by hand, and administers the signing account in Azure. |
 
 Everyone with one of these roles uses multi-factor authentication for GitHub and
-for SignPath.
+for Azure.
 
 ## What gets signed
 
@@ -49,13 +48,21 @@ certificate. See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
   using it.
 - No other build input comes from outside the repository and the public package
   indexes.
-- Signing takes two requests, in this order: first the two executables and the
-  uninstaller, then the installer that contains them.
-- Each signing request waits for an approver. Nothing is signed automatically.
-- The signing steps use SignPath's GitHub action, pinned to a commit SHA. GitHub fetches
-  every action a job uses when the job starts, so every Windows build depends on that
-  action being available even while signing is off. This is accepted: it is the same as
-  for the other third-party actions the workflow already uses.
+- Signing happens in two steps, in this order: first the two executables and the
+  uninstaller, then the installer that contains them. The job fails if any signed
+  file does not carry a valid signature.
+- Only builds of `v*` tags are signed. The signing job runs in a GitHub environment
+  that accepts only `v*` tags and requires an approver: it does not start until an
+  approver approves it by hand. Nothing is signed automatically.
+- The signing job signs in to Azure with the short-lived OpenID Connect token GitHub
+  issues to that environment; the Azure side trusts only that environment of this
+  repository. No signing key or secret is stored in the repository, and the
+  certificate's private key never leaves Microsoft's service.
+- The signing steps use Microsoft's `azure/login` and `azure/artifact-signing-action`
+  actions, pinned to commit SHAs. GitHub fetches every action a job uses when the job
+  starts, so every Windows build depends on those actions being available even while
+  signing is off. This is accepted: it is the same as for the other third-party actions
+  the workflow already uses.
 
 ## Privacy
 
@@ -66,4 +73,5 @@ makes, including those it makes without being configured to.
 
 If you think a signed file breaks this policy, or you did not expect it to be
 signed, open an [issue](https://github.com/mblakley/soccer-cam/issues). You can
-also report it to SignPath at support@signpath.io.
+also report suspected misuse of the certificate to Microsoft at
+https://www.microsoft.com/wdsi/filesubmission.
