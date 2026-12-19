@@ -141,7 +141,7 @@ def score(model, root, items, dev, batch=16):
     return T.eval_small(T.predict(model, "small", dl, dev), items)
 
 
-def overfit(root, items, dev, steps, lr, variant="soft"):
+def overfit(root, items, dev, steps, lr, variant="soft", clip=0.0):
     torch.manual_seed(0)
     model = T.Small().to(dev)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.0)
@@ -159,6 +159,8 @@ def overfit(root, items, dev, steps, lr, variant="soft"):
         loss = T.losses("small", list(model(x)), heat, tt, reg, variant)
         opt.zero_grad(set_to_none=True)
         loss.backward()
+        if clip:
+            torch.nn.utils.clip_grad_norm_(model.parameters(), clip)
         opt.step()
         if st % max(1, steps // 4) == 0:
             m = score(model, root, items, dev)
@@ -196,6 +198,10 @@ def main():
         default="",
         help="comma list of heat-loss variants: skip A-C, run the overfit test once per variant",
     )
+    ap.add_argument(
+        "--overfit-lr", default="2e-3", help="comma list of learning rates to try"
+    )
+    ap.add_argument("--clip", type=float, default=0.0, help="grad norm clip, 0 = off")
     a = ap.parse_args()
     torch.set_num_threads(a.threads)
     cv2.setNumThreads(1)
@@ -210,9 +216,12 @@ def main():
         items = pick(tr, a.n_overfit, np.random.default_rng(1))
         for v in a.overfit_only.split(","):
             assert v in T.HEAT_LOSSES, v
-            print("variant", v, flush=True)
-            rep[f"D_overfit_{v}"] = overfit(root, items, dev, a.overfit_steps, 2e-3, v)
-            (out / "overfit_variants.json").write_text(json.dumps(rep, indent=1))
+            for lr in a.overfit_lr.split(","):
+                print("variant", v, "lr", lr, "clip", a.clip, flush=True)
+                rep[f"D_overfit_{v}_lr{lr}_clip{a.clip:g}"] = overfit(
+                    root, items, dev, a.overfit_steps, float(lr), v, a.clip
+                )
+                (out / "overfit_variants.json").write_text(json.dumps(rep, indent=1))
         print("done", flush=True)
         return
     rep["A_targets"] = check_targets(root, pick(tr, 2000, rng), out)
