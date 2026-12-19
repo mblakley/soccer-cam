@@ -238,7 +238,30 @@ def soft_focal(logit, target):
     ).sum()
 
 
-def losses(kind, out, heat_t, tile_t, reg):
+HEAT_LOSSES = ("soft", "bce", "bce_w10", "centernet")
+
+
+def heat_loss(logit, target, variant, norm):
+    """Small-detector heat loss. 'soft' (v1): soft focal, |t-p|^2 x BCE. 'bce': plain BCE on the soft
+    targets (per-cell minimiser p = t, gradients do not vanish for low-score rows). 'bce_w10': BCE with
+    cells t > 0.05 weighted x10. 'centernet': penalty-reduced focal on the targets' 3x3 peaks (score
+    semantics lost: peaks are trained to 1)."""
+    if variant == "soft":
+        return soft_focal(logit, target) / norm
+    if variant in ("bce", "bce_w10"):
+        w = 1.0 + 9.0 * (target > 0.05).float() if variant == "bce_w10" else 1.0
+        return (
+            F.binary_cross_entropy_with_logits(logit, target, reduction="none") * w
+        ).sum() / norm
+    assert variant == "centernet", variant
+    peak = (target > 0) & (target >= F.max_pool2d(target, 3, 1, 1))
+    p = torch.sigmoid(logit).clamp(1e-6, 1 - 1e-6)
+    pos = -((1 - p) ** 2) * torch.log(p) * peak
+    neg = -((1 - target) ** 4) * p**2 * torch.log(1 - p) * (~peak)
+    return (pos.sum() + neg.sum()) / peak.sum().clamp(min=1)
+
+
+def losses(kind, out, heat_t, tile_t, reg, heat_variant="soft"):
     norm = (heat_t > 0.3).sum().clamp(min=1).float()
     if kind == "gate":
         heat, tile_logit = out
@@ -250,7 +273,7 @@ def losses(kind, out, heat_t, tile_t, reg):
     nm = m.sum().clamp(min=1)
     l_size = (F.l1_loss(size, reg[:, 1:2], reduction="none") * m).sum() / nm
     l_off = (F.l1_loss(off, reg[:, 2:4], reduction="none") * m).sum() / nm
-    return soft_focal(heat, heat_t) / norm + 0.5 * l_size + l_off
+    return heat_loss(heat, heat_t, heat_variant, norm) + 0.5 * l_size + l_off
 
 
 # ---------------------------------------------------------------- evaluation

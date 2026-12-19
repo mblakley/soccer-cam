@@ -141,7 +141,7 @@ def score(model, root, items, dev, batch=16):
     return T.eval_small(T.predict(model, "small", dl, dev), items)
 
 
-def overfit(root, items, dev, steps, lr):
+def overfit(root, items, dev, steps, lr, variant="soft"):
     torch.manual_seed(0)
     model = T.Small().to(dev)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.0)
@@ -156,7 +156,7 @@ def overfit(root, items, dev, steps, lr):
             torch.stack([cache[i][k] for i in b]).to(dev) for k in range(4)
         )
         model.train()
-        loss = T.losses("small", list(model(x)), heat, tt, reg)
+        loss = T.losses("small", list(model(x)), heat, tt, reg, variant)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         opt.step()
@@ -165,7 +165,7 @@ def overfit(root, items, dev, steps, lr):
             log.append(
                 {
                     "step": st,
-                    "loss": float(loss),
+                    "loss": float(loss.detach()),
                     "recall": m["recall"],
                     "recall_any_row_ge_0.05": m["recall_any_row_ge_0.05"],
                     "recall_by_size": m["recall_by_size"],
@@ -191,6 +191,11 @@ def main():
     ap.add_argument("--n-eval", type=int, default=3000)
     ap.add_argument("--n-overfit", type=int, default=300)
     ap.add_argument("--overfit-steps", type=int, default=800)
+    ap.add_argument(
+        "--overfit-only",
+        default="",
+        help="comma list of heat-loss variants: skip A-C, run the overfit test once per variant",
+    )
     a = ap.parse_args()
     torch.set_num_threads(a.threads)
     cv2.setNumThreads(1)
@@ -201,6 +206,15 @@ def main():
     _, tr = T.load_index(root, ("train",))
     _, va = T.load_index(root, ("val",))
     rep = {"data": str(root), "run": str(run)}
+    if a.overfit_only:
+        items = pick(tr, a.n_overfit, np.random.default_rng(1))
+        for v in a.overfit_only.split(","):
+            assert v in T.HEAT_LOSSES, v
+            print("variant", v, flush=True)
+            rep[f"D_overfit_{v}"] = overfit(root, items, dev, a.overfit_steps, 2e-3, v)
+            (out / "overfit_variants.json").write_text(json.dumps(rep, indent=1))
+        print("done", flush=True)
+        return
     rep["A_targets"] = check_targets(root, pick(tr, 2000, rng), out)
     print("A", json.dumps(rep["A_targets"]), flush=True)
     best = json.loads((run / "manifest.json").read_bytes())["best_epoch"]
