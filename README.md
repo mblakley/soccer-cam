@@ -226,10 +226,10 @@ For detailed architecture documentation, see [video_grouper/docs/README.md](vide
 
 ## Code signing policy
 
-Signing is not yet active: releases published so far are unsigned. Once the project
-is accepted: free code signing provided by [SignPath.io](https://about.signpath.io),
-certificate by [SignPath Foundation](https://signpath.org). See the [Code signing policy](CODE_SIGNING_POLICY.md)
-for team roles and how releases are built and approved.
+Signing is not yet active: releases published so far are unsigned. Signed releases
+will use [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/overview).
+See the [Code signing policy](CODE_SIGNING_POLICY.md) for team roles and how releases
+are built and signed.
 
 ## Privacy
 
