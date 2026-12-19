@@ -29,6 +29,15 @@ def test_segments_and_global_keys():
     assert got == {"200": [[1, 2, 0.9, 10]]}
 
 
+def test_only_a_discarded_last_frame_may_be_missing():
+    ok = [(0, False), (20, False), (10, False), (30, True)]
+    assert bs.tail_discarded(ok, 4)
+    assert not bs.tail_discarded(ok, 5)
+    assert not bs.tail_discarded([(0, True), (10, False)], 2)
+    assert not bs.tail_discarded([(0, True), (10, True)], 2)
+    assert not bs.tail_discarded([(0, False), (10, False)], 2)
+
+
 def test_rotated_games_are_refused(tmp_path, monkeypatch):
     home = tmp_path / "game"
     home.mkdir()

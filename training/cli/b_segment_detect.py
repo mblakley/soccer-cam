@@ -16,7 +16,8 @@ writes the half in the layout ``training.data_prep.near_mid_dataset`` reads as a
 Guards: the model file must match ``--model-sha256``; the game must not be rotated (``game.json``
 ``video_rotation``: the product's decoder refuses a display-rotation tag rather than ignore it, and
 this keeps that rule); every segment must decode to exactly ``game.json``'s frame count, or the run
-stops (the frame axis is the point of this tool); a half already written is refused. Each finished
+stops (the frame axis is the point of this tool); the one exception is a segment whose last packet
+alone is flagged discard, which decodes one short with every other index unchanged; a half already written is refused. Each finished
 segment is kept as ``seg_<name>.json`` so a stopped run resumes where it left off (removed once the
 half is written); ``--max-segments`` (timing) writes under ``<out>/_partial``. Segments are
 copied to a local work directory before decoding and deleted after.
@@ -99,6 +100,26 @@ def segments_of(meta: dict, lo: int, hi: int) -> list[dict]:
         if int(s["global_offset"]) <= hi
         and int(s["global_offset"]) + int(s["frames"]) > lo
     ]
+
+
+def tail_discarded(packets: list[tuple[int, bool]], frames: int) -> bool:
+    """True when ``(pts, discard)`` packets hold ``frames`` frames and only the last in
+    presentation order is flagged discard: the decoder drops it and every other index stands."""
+    if len(packets) != frames:
+        return False
+    flags = [discard for _, discard in sorted(packets)]
+    return flags[-1] and not any(flags[:-1])
+
+
+def clip_packets(clip: Path) -> list[tuple[int, bool]]:
+    import av  # noqa: PLC0415
+
+    with av.open(str(clip)) as c:
+        return [
+            (p.pts, bool(p.is_discard))
+            for p in c.demux(c.streams.video[0])
+            if p.pts is not None
+        ]
 
 
 def to_global(frames: dict, global_offset: int, lo: int, hi: int) -> dict[str, list]:
@@ -281,7 +302,9 @@ def main(argv=None) -> int:
                 use_gpu,
             )
             art = json.loads(out_json.read_bytes())
-        if int(art["n_frames"]) != n:
+            got = int(art["n_frames"])
+            short_tail = got == n - 1 and tail_discarded(clip_packets(clip), n)
+        if got != n and not short_tail:
             raise SystemExit(
                 f"{s['seg']}: decoded {art['n_frames']} frames, game.json says {n}: frame axis off"
             )
@@ -316,6 +339,11 @@ def main(argv=None) -> int:
             parts = {}
             here = to_global(art["frames"], off, lo, hi)
         receipt = {"seg": s["seg"], "global_offset": off, "frames": n, "sha256": digest}
+        if short_tail:
+            receipt["tail_discarded"] = True
+            print(
+                f"  {s['seg']}: last frame is flagged discard, not decoded", flush=True
+            )
         tmp_done = done.with_suffix(".tmp")
         tmp_done.write_text(
             json.dumps(
