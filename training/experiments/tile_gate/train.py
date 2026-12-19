@@ -489,7 +489,21 @@ def main():
         "--max-items", type=int, default=0, help="smoke test: cap items per split"
     )
     ap.add_argument("--device", default="cuda")
+    ap.add_argument(
+        "--heat-loss",
+        choices=HEAT_LOSSES,
+        default="soft",
+        help="small detector heat loss (the gate always uses soft focal)",
+    )
+    ap.add_argument(
+        "--val-every",
+        type=int,
+        default=1,
+        help="validate every N epochs and on the last; only those can be picked",
+    )
     a = ap.parse_args()
+    if a.val_every < 1:
+        ap.error("--val-every must be at least 1")
     root, out = Path(a.data), Path(a.out)
     if out.exists() and any(out.iterdir()):
         raise SystemExit(f"refused: {out} is not empty (no resume; pick a new folder)")
@@ -533,8 +547,7 @@ def main():
     vl = torch.utils.data.DataLoader(
         Tiles(root, va, a.kind, False),
         64 if a.kind == "gate" else 16,
-        num_workers=min(2, a.workers),
-        persistent_workers=a.workers > 0,
+        num_workers=min(4, a.workers),
         worker_init_fn=_worker_init,
     )
     model = (Gate() if a.kind == "gate" else Small()).to(dev)
@@ -556,7 +569,9 @@ def main():
             )
             with torch.autocast(dev.type, enabled=dev.type == "cuda"):
                 o = model(x)
-            loss = losses(a.kind, [v.float() for v in o], heat_t, tile_t, reg)
+            loss = losses(
+                a.kind, [v.float() for v in o], heat_t, tile_t, reg, a.heat_loss
+            )
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             scaler.unscale_(opt)
@@ -571,10 +586,12 @@ def main():
                     f"ep {ep} step {n}/{len(dl)} loss {tot / n:.4f} {time.time() - t0:.0f}s",
                     flush=True,
                 )
-        pv = predict(model, a.kind, vl, dev)
-        m = eval_gate(pv, va) if a.kind == "gate" else eval_small(pv, va)
-        del pv
-        crit = criterion(a.kind, m)
+        m, crit = None, None
+        if (ep + 1) % a.val_every == 0 or ep == a.epochs - 1:
+            pv = predict(model, a.kind, vl, dev)
+            m = eval_gate(pv, va) if a.kind == "gate" else eval_small(pv, va)
+            del pv
+            crit = criterion(a.kind, m)
         torch.save(model.state_dict(), out / f"epoch_{ep}.pt")
         rec = {
             "epoch": ep,
@@ -586,7 +603,7 @@ def main():
         log.write(json.dumps(rec) + "\n")
         log.flush()
         print(json.dumps(rec), flush=True)
-        if crit > best[0]:
+        if crit is not None and crit > best[0]:
             best = (crit, ep)
     model.load_state_dict(torch.load(out / f"epoch_{best[1]}.pt", map_location="cpu"))
     export(model, a.kind, out / f"{a.kind}.onnx")
