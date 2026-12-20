@@ -182,6 +182,11 @@ a person on 102 of 116 comparable frames). Caveats: about 6 % are from outside p
 labels only, same machine: 55.4-56.9), 100 epochs 62.2 % (human only on the 4070: 57.7-59.5). Irondequoit 45-47 %
 (38.5-41.5). Outside the seed spread: more data helps, even from the same training venues.
 
+**Measure changed (2026-12-20).** A hit is now judged in ball diameters (size from the field geometry; far-line size for
+balls beyond it): *on the ball* = error <= max(D/2, 3 px). The fixed 15 px figures above are kept as recorded. On 896
+unseen balls: human labels only 47-50 % (30 epochs), with the added finds 55-57 %. By size: small (<6 px) 54 -> 59 %,
+mid (6-15 px) 26 -> 35 %, big (>15 px) 65 -> 73 %. Irondequoit 32-35 -> 38-40 %. Mid-size balls are the weak band.
+
 ## Iteration
 Build one crop dataset (several frames per sample, stored once), then train small models in minutes to an hour on the
 RTX 4070. Baseline first; a factor is kept only if measure 1 or 2 improves. Training code gets a cold review before
