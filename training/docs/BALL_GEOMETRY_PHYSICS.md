@@ -109,6 +109,13 @@ world-space cells.
   it. It is rolling, flying, held by a keeper or player, or out of play and being fetched.
   - Its position is the ray plus a range, not the ground plane.
   - The outline is evidence, never a filter (design R4, constraint 15).
+  - **Near and far sides differ (Mark, 2026-12-19).** Beyond the near touchline the camera sees balls lying on the
+    ground out of bounds. Beyond the far touchline it generally does not. So a ball seen above (outside) the far
+    outline is **in the air**, and ground-position size and speed do not apply to it.
+  - This gives a lower bound on airborne balls: one in flight can also project inside the outline.
+  - Seen in the human labels of 2026 games: 160 of 519 on Lakefront 06.07 are above the far edge. On Irondequoit
+    06.15, 84 of 219 labels in dense clips are outside the outline but not above the far edge; Mark checked them,
+    and all are balls out of bounds (the outline is correct).
 - **A6. Zone priors.** Behaviour depends on where the ball is: boxes, corners, touchline bands
   and thirds. Zone priors are used only as far as they help find and follow the ball. Event
   classification is a later project.
