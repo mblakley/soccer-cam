@@ -98,7 +98,20 @@ def main(argv=None):
             print(
                 f"without {name}: {json.dumps(without[name]['positives'])}", flush=True
             )
+    # one row per labelled ball, so errors can be read against each ball's own size
+    per_ball = [
+        {
+            "game": it["game"],
+            "t": it["t"],
+            "xy": [it["window"][i] + it["ball_store"][i] for i in (0, 1)],
+            "err_px": float(np.hypot(p[0] - b[0], p[1] - b[1])),
+            "score": p[2],
+        }
+        for p, b, it in zip(preds, balls, items, strict=True)
+        if b
+    ]
     out = {
+        "balls": per_ball,
         "without_group": without,
         "schema": "hare_score/1",
         "seed": a.seed,
