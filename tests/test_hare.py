@@ -438,8 +438,8 @@ def test_follower_restarts_from_the_tortoise_and_fills_backwards():
     def tortoise(t):
         if t >= 20:
             went_back.append(t)
-            return (*ball[t], 0.9)
-        return (*ball[t], 0.9) if t == 0 else None
+            return [(*ball[t], 0.9, None)]
+        return [(*ball[t], 0.9, None)] if t == 0 else []
 
     follower = Follower(hare, tortoise)
     for t in range(40):
@@ -488,3 +488,23 @@ def test_framer_scores_a_ball_the_loop_followed():
     assert bool(right[0]["in_frame"])
     far_away = framed_in_view(view, out, (0, 79), {60: (300.0, 1100.0)}, (7680, 2160))
     assert not far_away[0]["in_frame"]
+
+
+def test_context_pick_prefers_the_moving_ball_then_the_one_nearest_before():
+    from training.experiments.hare.follow import Follower
+
+    still_goal_ball = (50.0, 50.0, 0.95, False)
+    play_ball = (400.0, 300.0, 0.6, True)
+    other_play_ball = (900.0, 300.0, 0.7, True)
+    cands = [still_goal_ball, play_ball, other_play_ball]
+
+    def tortoise(t):
+        return cands
+
+    plain = Follower(None, tortoise)
+    context = Follower(None, tortoise, pick="context")
+    assert plain._choose(0) == still_goal_ball[:3]  # the strongest score
+    assert context._choose(0) == other_play_ball[:3]  # moving, strongest
+    context.pos = (380.0, 310.0)  # where the loop had the ball before
+    assert context._choose(0) == play_ball[:3]  # moving, nearest to it
+    assert Follower(None, lambda t: [], pick="context")._choose(0) is None

@@ -25,27 +25,39 @@ from training.experiments.hare.common import (
 )
 
 MAIN = "half_second"  # the version the owner asked for
+MOTION_LEVEL = 15  # grey levels a pixel must change by
+MOTION_SHARE = 0.03  # share of the patch that must change
 MATCH_PX = 6.0  # the smallest tolerance, px
 # The rule: a frame the hare cannot find is skipped; after `patience` frames in a row without
 # the ball the full-field detector looks. 10 frames is half a second at 20 fps.
 VARIANTS = {
     "half_second": {"patience": 10},
-    "half_second_sure60": {"patience": 10, "accept": 0.6},
-    "quarter_second": {"patience": 5},
+    "half_second_context": {"patience": 10, "pick": "context"},
     "one_second": {"patience": 20},
-    "half_second_check10": {"patience": 10, "check": 10},
+    "one_second_context": {"patience": 20, "pick": "context"},
 }
 
 
 class Follower:
     """The loop over frames. ``hare(t, centre) -> (x, y, score)`` looks at the crop around
-    ``centre`` on frame ``t``; ``tortoise(t) -> (x, y, score) | None`` searches all of frame
-    ``t``. Both answer in frame px."""
+    ``centre`` on frame ``t``; ``tortoise(t) -> [(x, y, score, moving)]`` searches all of frame
+    ``t`` and lists every candidate (``moving`` is None when it cannot be told). Both answer in
+    frame px. ``pick="context"``: a ball that has just been moving beats one that has not, and
+    when the loop had a ball before, the candidate nearest to where it was wins."""
 
     def __init__(
-        self, hare, tortoise, accept=0.3, patience=5, back=40, reach=120.0, check=0
+        self,
+        hare,
+        tortoise,
+        accept=0.3,
+        patience=5,
+        back=40,
+        reach=120.0,
+        check=0,
+        pick="score",
     ):
         self.hare, self.tortoise = hare, tortoise
+        self.pick = pick
         self.accept, self.patience, self.back, self.reach = (
             accept,
             patience,
@@ -61,6 +73,22 @@ class Follower:
         self.since_tortoise = patience
         self.out: dict[int, tuple] = {}  # t -> (x, y, source)
         self.tortoise_calls = 0
+
+    def _choose(self, t: int):
+        """The tortoise's answer for frame ``t`` as one ``(x, y, score)``, or None."""
+        pool = [c for c in (self.tortoise(t) or []) if c[2] >= self.accept]
+        if not pool:
+            return None
+        if self.pick == "context":
+            pool = [c for c in pool if c[3]] or pool
+            if self.pos is not None:
+                here = self.pos
+                return tuple(
+                    min(pool, key=lambda c: np.hypot(c[0] - here[0], c[1] - here[1]))[
+                        :3
+                    ]
+                )
+        return tuple(max(pool, key=lambda c: c[2])[:3])
 
     def _near(self, found, centre) -> bool:
         return found[2] >= self.accept and np.hypot(*(found[:2] - centre)) <= self.reach
@@ -89,8 +117,8 @@ class Follower:
             return
         self.since_tortoise = 0
         self.tortoise_calls += 1
-        found = self.tortoise(t)
-        if found is None or found[2] < self.accept:
+        found = self._choose(t)
+        if found is None:
             return
         self.pos, self.vel, self.lost = np.asarray(found[:2], float), np.zeros(2), 0
         self.out[t] = (*self.pos, "tortoise")
@@ -101,7 +129,7 @@ class Follower:
         else takes over, and the frames since the last look are gone over again from there."""
         self.since_tortoise = 0
         self.tortoise_calls += 1
-        found = self.tortoise(t)
+        found = self._choose(t)
         if found is None or found[2] < 0.6:
             return False
         if np.hypot(found[0] - self.pos[0], found[1] - self.pos[1]) <= self.reach / 2:
@@ -154,6 +182,22 @@ class HareModel:
         self.frames[t] = img
         while len(self.frames) > self.keep:
             self.frames.popitem(last=False)
+
+    def moving(self, t, x, y, lag: int = 8, half: int = 12):
+        """Whether the patch around (x, y) changed over the last ``lag`` frames; None when
+        the earlier frame is no longer held. The camera does not move, so a change is motion."""
+        if t not in self.frames or t - lag not in self.frames:
+            return None
+        now, before = self.frames[t], self.frames[t - lag]
+        h, w = now.shape[:2]
+        x0, y0 = (
+            int(np.clip(x - half, 0, w - 2 * half)),
+            int(np.clip(y - half, 0, h - 2 * half)),
+        )
+        a = now[y0 : y0 + 2 * half, x0 : x0 + 2 * half].astype(np.int16)
+        b = before[y0 : y0 + 2 * half, x0 : x0 + 2 * half].astype(np.int16)
+        changed = np.abs(a - b).max(axis=-1) > MOTION_LEVEL
+        return bool(changed.mean() >= MOTION_SHARE)
 
     def __call__(self, t, centre):
         sp = self.spec
@@ -222,14 +266,21 @@ def run_clip(
     def look(t):
         img = hare_model.frames[t]
         found = detector(img).detect(DetectorFrame(img, 0, 0.0))
-        if not len(found):
-            return None
-        best = max(found, key=lambda c: c[2])
-        return (float(best[0]), float(best[1]), float(best[2]))
+        return [
+            (
+                float(c[0]),
+                float(c[1]),
+                float(c[2]),
+                hare_model.moving(t, float(c[0]), float(c[1])),
+            )
+            for c in sorted(found, key=lambda c: -c[2])[:8]
+        ]
 
     followers = {k: Follower(hare_model, search, **v) for k, v in VARIANTS.items()}
     alone = {}
-    wanted = range(max(0, start + min(offsets)), end + ahead + 1)
+    wanted = range(
+        max(0, start - 10 + min(offsets)), end + ahead + 1
+    )  # 10 back, for motion
     for t, img in iter_frames_from_segments(
         stage, segs, list(wanted), int(gj.get("video_rotation", 0) or 0)
     ):
@@ -239,7 +290,8 @@ def run_clip(
             for f in followers.values():
                 f.step(now)
             if now in labels:
-                alone[now] = search(now)
+                best = search(now)
+                alone[now] = max(best, key=lambda c: c[2])[:3] if best else None
             if claims is not None and (now in labels or now in empties):
                 got = followers[MAIN].out.get(now)
                 if got is not None and got[2] in ("hare", "tortoise"):
