@@ -101,6 +101,14 @@ separately (Lakefront: 160 of 519, a lower bound on airborne). Ground-position e
    and the motion-only hare v0 (Fairport 05.28 h1: median 137 px, 53 % within 150 px).
 3. Cost per frame on the Xe laptop (DirectML).
 
+## Results
+
+**Baseline, 2026-12-19** (code e0afdca3, dataset manifest e66a24e2, onnx 41141dfc; 2385 training positives from 2 games;
+256 px crop, frames t-2/t/t+2, differences; crop holds the ball at a random offset).
+Lakefront: 63 % within 15 px, 70 % within 50 px, median 5.1 px (not airborne n=359: 69/77 %; airborne n=160: 49/56 %).
+Fairport 05.28: 63/71 %. Training crops: 88 % within 15 px. False finds on empty Lakefront crops: 3.4 % at 0.3, 0 % at
+0.5. Overfit check passed (100 % within 15 px).
+
 ## Iteration
 Build one crop dataset (several frames per sample, stored once), then train small models in minutes to an hour on the
 RTX 4070. Baseline first; a factor is kept only if measure 1 or 2 improves. Training code gets a cold review before
