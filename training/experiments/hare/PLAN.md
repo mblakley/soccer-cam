@@ -57,7 +57,7 @@ A "dense clip" is 8 or more human ball labels in one segment with gaps of 8 fram
 |---|---|---|---|
 | 1 | Frames each side | 3 frames (t-2, t, t+2) | 1; 5 (t-4..t+4); 7 with wider spacing |
 | 2 | Extra channels | frame differences | temporal-median background subtraction; colour on all frames |
-| 3 | Crop and zoom | 384 source px at 1x | 256, 512; 2x zoom on far crops |
+| 3 | Crop and zoom | 256 source px at 1x | 384 and 512 (need stored windows of 768 or more); 2x zoom on far crops |
 | 4 | Ball size from geometry | none | rescale each crop so the expected ball is ~12 px; or keep pixels and add an expected-size channel |
 | 5 | Position in frame | none | x, y in the panorama (and distance from the camera) as constant channels |
 | 6 | Minimum ball size | keep all | drop or down-weight tiny positives; mask moving blobs below the smallest useful ball size (grass flicker), the floor scaled by position in the frame (needs factor 4) |
@@ -71,6 +71,11 @@ the field geometry. A flip must mirror the position channels.
 
 Factor 4 needs the per-game ray camera model (`docs/BALL_GEOMETRY_PHYSICS.md`, branch
 `exp/framer-dynamic-calibration`); the flat homography is superseded.
+
+Cold review, 2026-12-19: with 512 px stored windows a 384 crop can only put the ball within 64 px of its centre, so the
+baseline crop is 256 (the ball can land anywhere). Fairport 05.28 (test) is probably the same field as Fairport 06.06
+(training): read it as same-venue and quote Lakefront on its own. False finds are on random field crops until there are
+negatives around people and static spots.
 
 ## Measures
 1. Held-out human labels, crop placed with random offset: share found within 15 and 50 px, by far / middle / near and

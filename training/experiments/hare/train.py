@@ -392,6 +392,7 @@ def main(argv=None):
         print(json.dumps(rec), flush=True)
     torch.save(model.state_dict(), out / "last.pt")
     # the training samples at fixed seeded offsets, no augmentation (the overfit check's numbers)
+    del dl
     fixed = torch.utils.data.DataLoader(
         Crops(root, items, spec, False, a.seed), a.batch, num_workers=min(4, a.workers)
     )

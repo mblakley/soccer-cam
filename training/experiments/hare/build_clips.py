@@ -375,7 +375,6 @@ def main() -> None:
         )
         (gdir / "DONE").write_text(json.dumps(done, indent=1))
         manifest["games"][gid] = done
-        (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
         print(f"{gid}: {json.dumps(done)}", flush=True)
     if not a.plan_only:
         (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
