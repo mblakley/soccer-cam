@@ -90,6 +90,10 @@ margin: a mask channel with the pixels kept, never a filter. Human labels still 
 Lakefront 4/519, Fairport 05.28 2/62, Fairport 06.06 0/107, Irondequoit 84/219 (Mark checked: all out of bounds; outline fine; kept in training).
 Player boxes cover 25 % of labelled balls (14 % even narrowed with the bottom quarter open): a hint only.
 
+Near and far differ (Mark, 2026-12-19): beyond the near line, out-of-bounds balls on the ground are visible; beyond the
+far line they generally are not, so **a ball above the far outline is in the air**. Report scores for those labels
+separately (Lakefront: 160 of 519, a lower bound on airborne). Ground-position expected size does not apply to them.
+
 ## Measures
 1. Held-out human labels, crop placed with random offset: share found within 15 and 50 px, by far / middle / near and
    in-air; false finds on crops without a ball.
