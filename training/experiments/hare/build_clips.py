@@ -57,6 +57,21 @@ from training.experiments.hare.common import (
 from training.experiments.tile_gate.common import jpeg, save_npz, sha256_json
 
 
+def reference_positives(finds, segs, verdicts, clear: int = 8):
+    """``(seg, f, x, y)`` for each ``[t, x, y, score]`` find with no human verdict, of any kind,
+    within ``clear`` frames: a person's answer stands."""
+    out = []
+    for t, x, y, _score in finds:
+        for s in segs:
+            f = t - int(s["global_offset"])
+            if 0 <= f < int(s["frames"]):
+                near = range(f - clear, f + clear + 1)
+                if not any((s["seg"], k) in verdicts for k in near):
+                    out.append((s["seg"], f, float(x), float(y)))
+                break
+    return out
+
+
 def plan_game(g: dict, spec: dict, smoke: int):
     """(game.json, label bytes, segments, samples) for one game; samples carry no pixels."""
     gid, role = g["game_id"], g["role"]
@@ -98,6 +113,14 @@ def plan_game(g: dict, spec: dict, smoke: int):
                 if v[0] == "ball" and (seg, f) not in known:
                     known[(seg, f)] = v[1]
                     pos.append((seg, f, v[1][0], v[1][1], "human", None))
+        if g.get("reference"):
+            doc = json.loads(Path(g["reference"]).read_bytes())
+            if doc["schema"] != "hare_reference/1" or doc["game"] != gid:
+                raise SystemExit(f"refused: {g['reference']} is not {gid}'s finds")
+            if doc["game_json_sha256"] != sha256_bytes(gj_bytes):
+                raise SystemExit(f"refused: {gid} game.json changed since the finds")
+            for seg, f, x, y in reference_positives(doc["finds"], segs, verdicts):
+                pos.append((seg, f, x, y, "reference", None))
     else:
         mode = g.get("labels", "all")
         if mode not in ("all", "clips"):
@@ -149,7 +172,8 @@ def plan_game(g: dict, spec: dict, smoke: int):
                 else None,
             }
         )
-        if rng.random() < float(spec["neg_per_pos"]):
+        # no empty crops beside a reference find: other balls in that frame are unknown
+        if kind != "reference" and rng.random() < float(spec["neg_per_pos"]):
             avoid = [
                 known[(seg, f + d)]
                 for d in range(-radius, radius + 1)

@@ -402,3 +402,18 @@ def test_channel_groups_cover_the_input():
     for name in hc.MARKS:
         plane = hc.extra_plane(crops, name)
         assert plane.shape == (64, 64) and plane.dtype == np.float32
+
+
+def test_reference_finds_give_way_to_a_person():
+    from training.experiments.hare.build_clips import reference_positives
+
+    segs = [
+        {"seg": "a", "global_offset": 0, "frames": 100},
+        {"seg": "b", "global_offset": 100, "frames": 100},
+    ]
+    finds = [[10, 1.0, 2.0, 0.9], [50, 3.0, 4.0, 0.9], [130, 5.0, 6.0, 0.9]]
+    verdicts = {("a", 55): ("not_visible", None, {})}
+    assert reference_positives(finds, segs, verdicts) == [
+        ("a", 10, 1.0, 2.0),
+        ("b", 30, 5.0, 6.0),
+    ]
