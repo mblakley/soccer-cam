@@ -12,6 +12,7 @@ import json
 import shutil
 from pathlib import Path
 
+import cv2
 import numpy as np
 
 from training.experiments.hare.common import (
@@ -23,6 +24,7 @@ from training.experiments.hare.common import (
     refuse_role,
 )
 
+MAIN = "half_second"  # the version the owner asked for
 MATCH_PX = 6.0  # the smallest tolerance, px
 # The rule: a frame the hare cannot find is skipped; after `patience` frames in a row without
 # the ball the full-field detector looks. 10 frames is half a second at 20 fps.
@@ -181,7 +183,17 @@ class HareModel:
         return (x0 + px, y0 + py, score)
 
 
-def run_clip(game_dir, gj, clip, labels, hare_model, detector, stage: Path):
+def run_clip(
+    game_dir,
+    gj,
+    clip,
+    labels,
+    hare_model,
+    detector,
+    stage: Path,
+    empties=(),
+    claims=None,
+):
     """One stretch: the loop's answers, and the tortoise alone at the labelled frames."""
     from training.data_prep.segment_decode import (  # noqa: PLC0415
         iter_frames_from_segments,
@@ -228,6 +240,16 @@ def run_clip(game_dir, gj, clip, labels, hare_model, detector, stage: Path):
                 f.step(now)
             if now in labels:
                 alone[now] = search(now)
+            if claims is not None and (now in labels or now in empties):
+                got = followers[MAIN].out.get(now)
+                if got is not None and got[2] in ("hare", "tortoise"):
+                    away = now in empties or (
+                        np.hypot(got[0] - labels[now][0], got[1] - labels[now][1]) > 30
+                    )
+                    if away:
+                        claims.append(
+                            ("empty" if now in empties else "other", now, got, img)
+                        )
     return followers, alone
 
 
@@ -247,7 +269,21 @@ def score_frame(t, clip, got, alone, label, diameter):
         and bool(np.abs(np.subtract(got[:2], label)).max() <= 320),
         "tortoise_alone": hit(alone),
         "source": None if got is None else got[2],
+        # found the labelled ball / claimed a ball somewhere else / claimed nothing
+        "kind": "correct" if hit(got) else ("none" if got is None else "other"),
+        "length": clip[1] - clip[0] + 1,
     }
+
+
+def save_claim(folder: Path, kind, t, got, img, size: int = 192):
+    """A picture of what the loop claimed, centred on the claim, for looking at."""
+    h, w = img.shape[:2]
+    x0 = int(np.clip(round(got[0]) - size // 2, 0, w - size))
+    y0 = int(np.clip(round(got[1]) - size // 2, 0, h - size))
+    crop = np.ascontiguousarray(img[y0 : y0 + size, x0 : x0 + size])
+    folder.mkdir(parents=True, exist_ok=True)
+    name = f"{kind}_{t}_{int(got[0])}_{int(got[1])}_{got[2]}.jpg"
+    cv2.imwrite(str(folder / name), crop[..., ::-1])
 
 
 def main(argv=None):
@@ -295,6 +331,12 @@ def main(argv=None):
             for (seg, f), (action, xy, _) in verdicts.items()
             if action == "ball" and seg in offs
         }
+        empties = {
+            offs[seg] + f
+            for (seg, f), (action, _, _) in verdicts.items()
+            if action != "ball" and seg in offs
+        }
+        empty_rows = {k: [] for k in VARIANTS}
         clips, total = [], 0
         for start, end in stretches(labels, a.gap, a.min_len):
             if total >= a.max_frames:
@@ -319,7 +361,17 @@ def main(argv=None):
         work = stage / g["game_id"]
         work.mkdir(parents=True, exist_ok=True)
         for clip in clips:
-            fs, alone = run_clip(game_dir, gj, clip, labels, hare_model, detector, work)
+            claims = []
+            fs, alone = run_clip(
+                game_dir, gj, clip, labels, hare_model, detector, work, empties, claims
+            )
+            seen_kind = collections.Counter()
+            for kind, t, got, img in claims:
+                if seen_kind[kind] < 20:  # a handful per stretch is enough to look at
+                    seen_kind[kind] += 1
+                    save_claim(
+                        Path(a.out).with_suffix("") / g["game_id"], kind, t, got, img
+                    )
             if geo is None and hare_model.frames:
                 h, w = next(iter(hare_model.frames.values())).shape[:2]
                 geo = build_field_geometry(
@@ -328,6 +380,16 @@ def main(argv=None):
             frames += clip[1] - clip[0] + 1
             for name, f in fs.items():
                 calls[name] += f.tortoise_calls
+                for t in sorted(empties):
+                    if clip[0] <= t <= clip[1]:
+                        got = f.out.get(t)
+                        empty_rows[name].append(
+                            {
+                                "t": t,
+                                "claimed": got is not None,
+                                "source": None if got is None else got[2],
+                            }
+                        )
                 for t, b in alone.items():
                     d = float(geo.expected_ball_diameter_px(np.array([labels[t]]))[0])
                     rows[name].append(
@@ -346,8 +408,30 @@ def main(argv=None):
                     "tortoise_alone",
                 )
             }
+            by = {
+                k: round(sum(x["kind"] == k for x in r) / len(r), 3) if r else None
+                for k in ("correct", "other", "none")
+            }
+            e = empty_rows[name]
+            by["claims_when_no_ball_visible"] = (
+                round(sum(x["claimed"] for x in e) / len(e), 3) if e else None
+            )
+            by["no_ball_frames"] = len(e)
+            for label, keep in (
+                ("short", lambda x: x["length"] < 100),
+                ("long", lambda x: x["length"] >= 100),
+            ):
+                sub = [x for x in r if keep(x)]
+                by[f"correct_{label}"] = (
+                    round(sum(x["kind"] == "correct" for x in sub) / len(sub), 3)
+                    if sub
+                    else None
+                )
+                by[f"labels_{label}"] = len(sub)
+            share["breakdown"] = by
             report[g["game_id"]]["variants"][name] = {
                 "labels": len(r),
+                "empty_rows": e,
                 "tortoise_calls": calls[name],
                 "shares": share,
                 "rows": r,

@@ -458,3 +458,14 @@ def test_merged_finds_keep_the_first_source_where_they_disagree():
     new = [[104, 500.0, 500.0, 0.9], [300, 20.0, 20.0, 0.8]]
     finds, added, conflicts = merge(old, new, cap=10)
     assert finds == [old[0], new[1]] and added == 1 and conflicts == 1
+
+
+def test_scoring_tells_the_right_ball_from_another_claim():
+    from training.experiments.hare.follow import score_frame
+
+    clip, label = (0, 150), (100.0, 100.0)
+    right = score_frame(5, clip, (101.0, 100.0, "hare"), None, label, 10.0)
+    other = score_frame(5, clip, (400.0, 100.0, "hare"), None, label, 10.0)
+    none = score_frame(5, clip, None, None, label, 10.0)
+    assert (right["kind"], other["kind"], none["kind"]) == ("correct", "other", "none")
+    assert right["length"] == 151
