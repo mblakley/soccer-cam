@@ -5,7 +5,9 @@ ball's rank among the map's local peaks: 1 means nothing else in the crop stands
 same small-blob filter is applied after every appearance transform, so they are comparable; the
 motion transforms use the frames around the labelled one. Writes a table and a picture sheet.
 
-    python -m training.experiments.hare.filter_study --data DS --game GAME_ID --out DIR
+    python -m training.experiments.hare.filter_study --choose DS::GAME --check DS::GAME --out DIR
+
+Transforms are picked on ``--choose`` games and checked on ``--check`` games, which share none.
 """
 
 import argparse
@@ -168,67 +170,107 @@ def as_picture(m):
     )
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--data", required=True)
-    ap.add_argument("--game", required=True)
-    ap.add_argument("--out", required=True)
-    ap.add_argument("--examples", type=int, default=2, help="per group in the sheet")
-    a = ap.parse_args(argv)
-    root, out = Path(a.data), Path(a.out)
-    out.mkdir(parents=True, exist_ok=True)
-    rows = load(root, a.game)
-    rng = np.random.default_rng(0)
-    ranks, groups, wanted = [], [], {"still": [], "rolling": [], "fast": []}
+def study(source: str, rng, examples, wanted):
+    """One ``DATASET_DIR::GAME_ID``: per labelled ball, every transform's rank and its groups."""
+    root, game = source.split("::")
+    root = Path(root)
+    rows = load(root, game)
+    ranks, groups = [], []
     for k in rng.permutation(len(rows)):
         row = rows[k]
-        frames, x, y = crop_frames(root, a.game, row, rng)
+        frames, x, y = crop_frames(root, game, row, rng)
         maps = {n: fn(frames) for n, fn in TRANSFORMS.items()}
         ranks.append({n: rank_of_ball(m, x, y) for n, m in maps.items()})
         groups.append((speed_name(row, rows), row["band"]))
-        if len(wanted.get(groups[-1][0], [0] * a.examples)) < a.examples:
-            raw = cell(frames[4], x, y, f"{groups[-1][0]}, {row['band']}")
+        speed = groups[-1][0]
+        if wanted is not None and len(wanted.get(speed, [0] * examples)) < examples:
+            raw = cell(frames[4], x, y, f"{speed}, {row['band']}")
             cells = [raw] + [
                 cell(as_picture(m), x, y, f"{n} #{ranks[-1][n]}")
                 for n, m in maps.items()
             ]
-            wanted[groups[-1][0]].append(
+            wanted[speed].append(
                 np.vstack([np.hstack(cells[:6]), np.hstack(cells[6:])])
             )
-    table = {}
-    names = ["all"] + sorted({g for pair in groups for g in pair})
-    for group in names:
-        sel = [
-            r
-            for r, g in zip(ranks, groups, strict=True)
-            if group == "all" or group in g
-        ]
-        table[group] = {
-            "n": len(sel),
-            "first": {
-                n: round(float(np.mean([r[n] == 1 for r in sel])), 3)
-                for n in TRANSFORMS
-            },
-            "top5": {
-                n: round(float(np.mean([r[n] <= 5 for r in sel])), 3)
-                for n in TRANSFORMS
-            },
-        }
-    table["any_transform_top5"] = float(np.mean([min(r.values()) <= 5 for r in ranks]))
+    return game, ranks, groups
+
+
+def summarise(ranks):
+    return {
+        "n": len(ranks),
+        "top5": {
+            n: round(float(np.mean([r[n] <= 5 for r in ranks])), 3) for n in TRANSFORMS
+        },
+        "first": {
+            n: round(float(np.mean([r[n] == 1 for r in ranks])), 3) for n in TRANSFORMS
+        },
+        "any_top5": round(float(np.mean([min(r.values()) <= 5 for r in ranks])), 3),
+    }
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument(
+        "--choose", required=True, nargs="+", help="DATASET_DIR::GAME_ID to pick on"
+    )
+    ap.add_argument(
+        "--check", required=True, nargs="+", help="DATASET_DIR::GAME_ID held out"
+    )
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--examples", type=int, default=2, help="per speed in the sheet")
+    a = ap.parse_args(argv)
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    if {s.split("::")[1] for s in a.choose} & {s.split("::")[1] for s in a.check}:
+        raise SystemExit("refused: a game is both picked on and held out")
+    rng = np.random.default_rng(0)
+    wanted = {"still": [], "rolling": [], "fast": []}
+    sets, table = {}, {}
+    for label, sources in (("choose", a.choose), ("check", a.check)):
+        everything = []
+        for source in sources:
+            game, ranks, groups = study(
+                source, rng, a.examples, wanted if label == "choose" else None
+            )
+            table[f"{label}: {game}"] = summarise(ranks)
+            everything += list(zip(ranks, groups, strict=True))
+        sets[label] = everything
+        table[label] = summarise([r for r, _ in everything])
+        for group in sorted({g for _, pair in everything for g in pair}):
+            table[f"{label}, {group}"] = summarise(
+                [r for r, pair in everything if group in pair]
+            )
     (out / "filter_study.json").write_text(json.dumps(table, indent=1))
     sheet = [c for group in wanted.values() for c in group]
-    gap = np.full((12, sheet[0].shape[1], 3), 255, np.uint8)
-    cv2.imwrite(
-        str(out / "filter_sheet.jpg"),
-        np.vstack([p for c in sheet for p in (c, gap)]),
-        [cv2.IMWRITE_JPEG_QUALITY, 88],
+    if sheet:
+        gap = np.full((12, sheet[0].shape[1], 3), 255, np.uint8)
+        cv2.imwrite(
+            str(out / "filter_sheet.jpg"),
+            np.vstack([p for c in sheet for p in (c, gap)]),
+            [cv2.IMWRITE_JPEG_QUALITY, 88],
+        )
+    heads = [k for k in table if "," not in k]
+    print(
+        "ball in the 5 strongest spots; columns:",
+        " | ".join(f"{h} (n={table[h]['n']})" for h in heads),
     )
-    for group, t in table.items():
-        if isinstance(t, dict):
-            print(f"== {group} (n={t['n']}) ball is the top spot / in the top 5")
-            for n in sorted(TRANSFORMS, key=lambda n: -t["top5"][n]):
-                print(f"   {n:16s} {t['first'][n]:5.0%} {t['top5'][n]:5.0%}")
-    print(f"in the top 5 of at least one transform: {table['any_transform_top5']:.0%}")
+    order = sorted(TRANSFORMS, key=lambda n: -table["choose"]["top5"][n])
+    for n in [*order, None]:
+        vals = [
+            table[h]["any_top5"] if n is None else table[h]["top5"][n] for h in heads
+        ]
+        print(f"  {n or 'any of them':16s}", " ".join(f"{v:5.0%}" for v in vals))
+    for group in ("still", "rolling", "fast"):
+        for label in ("choose", "check"):
+            t = table.get(f"{label}, {group}")
+            if t:
+                print(
+                    f"  {label}, {group} (n={t['n']}):",
+                    ", ".join(
+                        f"{n} {t['top5'][n]:.0%}"
+                        for n in ("plain", "white + moving", "whiteness", "top-hat")
+                    ),
+                )
 
 
 if __name__ == "__main__":

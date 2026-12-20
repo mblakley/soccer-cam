@@ -157,6 +157,11 @@ the ball is among the 5 strongest spots: white and moving 56 %, whiteness 41 %, 
 plain 27 %, denoise 26 %, local contrast 25 %, sharpen 24 %. Still balls: whiteness 58 %, top-hat 56 %, anything
 motion-based 16-22 %. In the top 5 of at least one: 74 %. This measures a fixed spot filter, not the trained model.
 
+**Held-out check of the filters.** Picked on Lakefront, checked on Irondequoit 06.15, Fairport 06.06 and Fairport
+05.28 (388 balls); ball in the 5 strongest spots, picked game -> unseen: white and moving 56 -> 54 %, top-hat 40 -> 54 %,
+whiteness 41 -> 46 %, plain 27 -> 37 %, denoise / local contrast / sharpen 24-26 -> 33-37 % (no gain over plain).
+Top-hat and white-and-moving beat plain on all three unseen games; whiteness did not on Fairport 05.28 (14 %).
+
 ## Iteration
 Build one crop dataset (several frames per sample, stored once), then train small models in minutes to an hour on the
 RTX 4070. Baseline first; a factor is kept only if measure 1 or 2 improves. Training code gets a cold review before
