@@ -77,7 +77,10 @@ def plan_game(g: dict, spec: dict, smoke: int):
     gid, role = g["game_id"], g["role"]
     gdir = Path(g["game_dir"])
     gj_bytes = (gdir / "game.json").read_bytes()
-    lab_bytes = (gdir / "ball_labels.jsonl").read_bytes()
+    labels = gdir / "ball_labels.jsonl"
+    # a training game with only reference finds may have no human labels yet
+    optional = role == "train" and g.get("reference") and not labels.exists()
+    lab_bytes = b"" if optional else labels.read_bytes()
     gj = json.loads(gj_bytes)
     if gj.get("game_id") != gid:
         raise SystemExit(f"refused: game.json is for {gj.get('game_id')}, not {gid}")
