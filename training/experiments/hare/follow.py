@@ -24,13 +24,14 @@ from training.experiments.hare.common import (
 )
 
 MATCH_PX = 6.0  # the smallest tolerance, px
+# The rule: a frame the hare cannot find is skipped; after `patience` frames in a row without
+# the ball the full-field detector looks. 10 frames is half a second at 20 fps.
 VARIANTS = {
-    "plain": {},
-    "sure60": {"accept": 0.6},
-    "check20": {"check": 20},
-    "check10": {"check": 10},
-    "sure60_check20": {"accept": 0.6, "check": 20},
-    "sure60_check10": {"accept": 0.6, "check": 10},
+    "half_second": {"patience": 10},
+    "half_second_sure60": {"patience": 10, "accept": 0.6},
+    "quarter_second": {"patience": 5},
+    "one_second": {"patience": 20},
+    "half_second_check10": {"patience": 10, "check": 10},
 }
 
 
