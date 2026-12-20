@@ -417,3 +417,34 @@ def test_reference_finds_give_way_to_a_person():
         ("a", 10, 1.0, 2.0),
         ("b", 30, 5.0, 6.0),
     ]
+
+
+def test_follower_restarts_from_the_tortoise_and_fills_backwards():
+    import numpy as np
+
+    from training.experiments.hare.follow import Follower, stretches
+
+    ball = {t: (100.0 + 4 * t, 200.0) for t in range(40)}
+    blind = set(range(10, 20))  # the hare sees nothing here going forwards
+    went_back = []
+
+    def hare(t, centre):
+        if t in blind and not went_back:
+            return (0.0, 0.0, 0.0)
+        near = np.hypot(*(np.subtract(ball[t], centre))) < 120
+        return (*ball[t], 0.9) if near else (0.0, 0.0, 0.0)
+
+    def tortoise(t):
+        if t >= 20:
+            went_back.append(t)
+            return (*ball[t], 0.9)
+        return (*ball[t], 0.9) if t == 0 else None
+
+    follower = Follower(hare, tortoise)
+    for t in range(40):
+        follower.step(t)
+    assert follower.out[0][2] == "tortoise" and follower.out[5][2] == "hare"
+    found = sorted(t for t, v in follower.out.items() if v[2] == "tortoise")
+    assert found[0] == 0 and found[1] >= 20
+    assert follower.out[found[1] - 1][2] == "back" and follower.out[12][2] == "back"
+    assert stretches([0, 30, 60, 500, 520], gap=40, min_len=50) == [(0, 60)]

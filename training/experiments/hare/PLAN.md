@@ -191,6 +191,12 @@ mid (6-15 px) 26 -> 35 %, big (>15 px) 65 -> 73 %. Irondequoit 32-35 -> 38-40 %.
 wrong raw frame (the marked image matches the raw video several to 26+ frames away). Not repaired; its scores above are
 unreliable. Pittsford 06.01 and Fairport 05.28 labels could not be checked against the marked images.
 
+**Future experiment (2026-12-20): detector B plus the framer against the reference camera path.** Unseen games with
+both a person's ball labels and that camera path: share of labels in view, and camera motion, scored the same way.
+
+**Current focus: the tortoise and hare loop** (`follow.py`): the hare on every frame on its own crop, the full-field
+detector only when lost, and the hare working backwards from where it was found again.
+
 ## Iteration
 Build one crop dataset (several frames per sample, stored once), then train small models in minutes to an hour on the
 RTX 4070. Baseline first; a factor is kept only if measure 1 or 2 improves. Training code gets a cold review before
