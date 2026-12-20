@@ -206,3 +206,42 @@ Comparisons with the full-field detector are fair only on games it did not train
 Build one crop dataset (several frames per sample, stored once), then train small models in minutes to an hour on the
 RTX 4070. Baseline first; a factor is kept only if measure 1 or 2 improves. Training code gets a cold review before
 its first real run.
+
+## Iteration protocol: one track, round by round (2026-12-20)
+
+### Goal
+One continuous track of the game ball over a whole 90-minute game, from a cheap model on every frame (the hare) that asks the full-field detector (the tortoise, B) for help only where it cannot see the ball. The camera framer consumes the track, so the number that matters is **ball in frame**. Budget (owner): a 90-minute game processed in at most 8 hours, ideally under 4, on the Xe laptop.
+
+Budget arithmetic (from the measurements in the S: perf notes, not re-measured for this loop): about 251 ms per tile and about 75 tiles for a full-field pass on an 8K frame, so about 19 s per tortoise pass. 8 h leaves about 1,400 passes (1.3% of 108,000 frames), 4 h about 700 (0.65%). The hare's own time per frame on the Xe is **not measured yet**: measure it before any claim about hours.
+
+### Signals, per round, per test game, reported with counts
+Test games (never trained on): Fairport 06.06, Pittsford 05.07, Lakefront Sullivan 06.06. Gate games stay for the final check only.
+1. **Ball in frame** (framer on the loop's track, labelled frames): headline. Short and long stretches apart.
+2. **On the ball** (within one diameter, at least 6 px): the loop's own accuracy.
+3. **Failure split**: right ball / claimed another ball / claimed nothing; claims on frames where the person saw no ball.
+4. **Why wrong** (needs B's candidate list at those frames): hare wrong while B's top pick was right; B listed the ball but ranked it lower; B never listed it.
+5. **Cost**: tortoise passes per 1,000 frames, converted to Xe hours; hare ms per frame once measured.
+6. **Pictures** of a sample of wrong claims, looked at by the author each round (spare ball, player, marking, other).
+7. **Mining**: wrong claims per 1,000 labelled frames on the training games; it should fall round on round.
+8. **Training health**: the per-sample score on the test samples (as before), seed spread.
+
+### Comparing two versions
+Same frames, paired by frame. A difference counts only if it is larger than the seed spread (two seeds minimum for any claim about a training change) and larger than the sampling noise of the frame count (about 5 points at 95% for 300 frames). Selection among variants is done on the test games together, never on one game; the gate games are touched once, at the end.
+
+### One round
+1. Verify the inputs: commit, dataset and label hashes, seeds, split. 2. Train (two seeds, with and without the change). 3. Score on the test samples. 4. Run the loop on the three test games and on the mining games. 5. Fill the signals above; look at pictures. 6. Decide: keep, revert, or change the next thing; one change at a time. 7. Record in EXPERIMENTS.md (append-only) with commit and model hashes. 8. Mine the new wrong claims for the next round.
+
+### Stop rules
+Stop iterating a lever when two rounds in a row change ball-in-frame by less than the noise, or the target is met. Target to hold for now: ball in frame at least 90% on the test games with tortoise passes at or under 1.3% of frames. Revisit the target with the owner after round 2.
+
+### Known limits of this plan (to be closed, not hidden)
+- The test stretches are where a person found the ball, so they favour ball-visible play. A full-game check is needed before saying "one track": run the loop over whole unseen games and compare with the reference model's confident detections, with the owner settling disagreements.
+- Mining on the games the hare trained on understates its mistakes. Mine unlabelled games through disagreement with the reference model too.
+- The geometry diameter is about 1.9x smaller than the sizes the owner measured, so "on the ball" is strict; ball in frame is the fairer headline.
+- The framer here plans offline with some lookahead; live framing will be a little worse.
+- Cold start: the first ball chosen sticks. Use the kick-off time and the centre spot as a prior at game start.
+- The half-second rule (owner) vs the one-second wait (better on Fairport): resolve with the owner after round 1.
+
+### When to ask the owner (and when not to)
+Ask when: a definition decides a result (which ball is in play at a cold start with several balls); two independent sources disagree on a frame and the answer changes training data (reference-model confidence 0.6 or more against B's top pick: at most about 60 clicks); a result sits inside the noise and at most about 100 more labels would settle a decision; the evidence contradicts a stated rule; the Xe cost comes out far from the budget; anything deletes or overwrites data. Do not ask about empirics: run the experiment. Escalate to a cold review (no Codex, no Fable) before each training round's config and before adopting a change.
+Stall rules: a job past twice its estimate is investigated; running jobs are checked hourly for progress, not just liveness; the same failure twice means a change of approach or a report.
