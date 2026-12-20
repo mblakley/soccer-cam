@@ -53,8 +53,9 @@ class Follower:
         self.since_tortoise += 1
         if self.pos is not None and self.lost < self.patience:
             centre = self.pos + self.vel * (self.lost + 1)
-            found = np.asarray(self.hare(t, centre), float)
-            if self._near(found, centre):
+            found = self.hare(t, centre)  # None when a frame is missing
+            if found is not None and self._near(np.asarray(found, float), centre):
+                found = np.asarray(found, float)
                 self.vel = 0.5 * self.vel + 0.5 * (found[:2] - self.pos) / (
                     self.lost + 1
                 )
