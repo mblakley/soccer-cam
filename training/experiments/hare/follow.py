@@ -399,6 +399,11 @@ def score_frame(t, clip, got, alone, label, diameter):
         "source": None if got is None else got[2],
         # found the labelled ball / claimed a ball somewhere else / claimed nothing
         "kind": "correct" if hit(got) else ("none" if got is None else "other"),
+        "claim": None
+        if got is None
+        else [round(float(got[0]), 1), round(float(got[1]), 1)],
+        "label": [round(float(label[0]), 1), round(float(label[1]), 1)],
+        "tol": round(float(tol), 1),
         "length": clip[1] - clip[0] + 1,
     }
 
@@ -418,6 +423,35 @@ def framed_in_view(view, out, clip, labels, size):
         if start <= t <= end
     ]
     return ball_in_frame(view, commands, start, rows)["rows"]
+
+
+def write_mined(folder: Path, game_id: str, gj_bytes: bytes, rows: dict):
+    """Every claim the loop made, in any version, that sat well away from the labelled ball:
+    the dataset builder turns each into an empty sample on that spot."""
+    from training.experiments.hare.common import sha256_bytes  # noqa: PLC0415
+
+    seen, wrong = set(), []
+    for variant_rows in rows.values():
+        for r in variant_rows:
+            if r["kind"] != "other" or r["claim"] is None:
+                continue
+            gap = float(np.hypot(*np.subtract(r["claim"], r["label"])))
+            key = (r["t"], round(r["claim"][0] / 20), round(r["claim"][1] / 20))
+            if gap > 4 * r["tol"] and key not in seen:
+                seen.add(key)
+                wrong.append({"t": r["t"], "x": r["claim"][0], "y": r["claim"][1]})
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{game_id}.mined.json").write_text(
+        json.dumps(
+            {
+                "schema": "hare_mined/1",
+                "game": game_id,
+                "game_json_sha256": sha256_bytes(gj_bytes),
+                "empties": sorted(wrong, key=lambda w: w["t"]),
+            }
+        )
+    )
+    print(f"{game_id}: {len(wrong)} wrong claims kept for training", flush=True)
 
 
 def save_claim(folder: Path, kind, t, got, img, size: int = 192):
@@ -441,6 +475,15 @@ def main(argv=None):
     ap.add_argument("--gap", type=int, default=40)
     ap.add_argument("--min-len", type=int, default=100)
     ap.add_argument("--max-frames", type=int, default=12000, help="per game")
+    ap.add_argument(
+        "--role",
+        choices=("test", "train"),
+        default="test",
+        help="train: run the loop on training games to collect what it gets wrong",
+    )
+    ap.add_argument(
+        "--mined-out", help="folder for the wrong claims, one file per game"
+    )
     a = ap.parse_args(argv)
     import onnxruntime as ort  # noqa: PLC0415
 
@@ -461,12 +504,13 @@ def main(argv=None):
         raise SystemExit("refused: the detector did not load on CUDA")
     games = json.loads(Path(a.games).read_bytes())
     for g in games:
-        refuse_role(g["game_id"], "test")
+        refuse_role(g["game_id"], a.role)
     stage = Path(a.stage)
     report = {}
     for g in games:
         game_dir = Path(g["game_dir"])
-        gj = json.loads((game_dir / "game.json").read_bytes())
+        gj_bytes = (game_dir / "game.json").read_bytes()
+        gj = json.loads(gj_bytes)
         offs = {s["seg"]: int(s["global_offset"]) for s in gj["segments"]}
         verdicts = human_verdicts(
             (game_dir / "ball_labels.jsonl").read_text(encoding="utf-8").splitlines()
@@ -651,6 +695,8 @@ def main(argv=None):
                 flush=True,
             )
         Path(a.out).write_text(json.dumps(report))
+        if a.mined_out:
+            write_mined(Path(a.mined_out), g["game_id"], gj_bytes, rows)
 
 
 if __name__ == "__main__":

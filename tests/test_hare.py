@@ -561,3 +561,24 @@ def test_a_ball_followed_while_moving_stays_the_game_ball_when_it_stops():
     game.accept = 0.3
     game.tortoise = lambda t: [near_goal, elsewhere]
     assert game._choose(0) == near_goal[:3]
+
+
+def test_wrong_claims_become_empty_windows_unless_the_ball_is_in_them():
+    import numpy as np
+
+    from training.experiments.hare.build_clips import mined_windows
+
+    segs = [{"seg": "a", "global_offset": 100, "frames": 1000}]
+    known = {
+        ("a", 50): (1000.0, 500.0)
+    }  # the labelled ball, on frame 50 of the segment
+    empties = [
+        {"t": 150, "x": 3000.0, "y": 600.0},  # far from the ball: kept
+        {"t": 150, "x": 1010.0, "y": 505.0},  # the ball is in this window: dropped
+        {"t": 5000, "x": 10.0, "y": 10.0},  # no such frame: dropped
+    ]
+    kept = mined_windows(
+        empties, segs, known, store=384, radius=2, rng=np.random.default_rng(0)
+    )
+    assert len(kept) == 1 and kept[0][0] == "a" and kept[0][1] == 50
+    assert abs(kept[0][2] - 3000.0) <= 40

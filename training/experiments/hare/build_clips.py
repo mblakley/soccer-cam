@@ -72,6 +72,29 @@ def reference_positives(finds, segs, verdicts, clear: int = 8):
     return out
 
 
+def mined_windows(empties, segs, known, store, radius, rng):
+    """``(seg, f, x, y)`` for each wrong claim whose window, shifted a little, holds no labelled
+    ball on any of the frames the sample covers."""
+    out = []
+    for e in empties:
+        for s in segs:
+            f = int(e["t"]) - int(s["global_offset"])
+            if 0 <= f < int(s["frames"]):
+                x = float(e["x"]) + float(rng.uniform(-40, 40))
+                y = float(e["y"]) + float(rng.uniform(-40, 40))
+                half = store / 2
+                holds = any(
+                    abs(kx - x) <= half and abs(ky - y) <= half
+                    for d in range(-radius, radius + 1)
+                    if (s["seg"], f + d) in known
+                    for kx, ky in [known[(s["seg"], f + d)]]
+                )
+                if not holds:
+                    out.append((s["seg"], f, x, y))
+                break
+    return out
+
+
 def plan_game(g: dict, spec: dict, smoke: int):
     """(game.json, label bytes, segments, samples) for one game; samples carry no pixels."""
     gid, role = g["game_id"], g["role"]
@@ -199,6 +222,34 @@ def plan_game(g: dict, spec: dict, smoke: int):
                     "window": list(win),
                     "ball_store": None,
                     "label": None,
+                    "d_px": None,
+                }
+            )
+    if g.get("mined"):
+        if role != "train":
+            raise SystemExit(f"refused: {gid} mined claims are for training games only")
+        doc = json.loads(Path(g["mined"]).read_bytes())
+        if doc["schema"] != "hare_mined/1" or doc["game"] != gid:
+            raise SystemExit(f"refused: {g['mined']} is not {gid}'s wrong claims")
+        if doc["game_json_sha256"] != sha256_bytes(gj_bytes):
+            raise SystemExit(f"refused: {gid} game.json changed since the claims")
+        kept = mined_windows(doc["empties"], segs, known, store, radius, rng)
+        skipped["mined_dropped"] = len(doc["empties"]) - len(kept)
+        for seg, f, x, y in kept:
+            samples.append(
+                {
+                    "game": gid,
+                    "role": role,
+                    "clip": None,
+                    "t": offs[seg] + f,
+                    "seg": seg,
+                    "f": f,
+                    "frame_wh": [w, h],
+                    "band": depth_band(y, polygon),
+                    "kind": "empty",
+                    "window": list(store_window(x, y, w, h, store)),
+                    "ball_store": None,
+                    "label": "mined",
                     "d_px": None,
                 }
             )
