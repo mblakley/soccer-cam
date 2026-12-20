@@ -179,6 +179,7 @@ class MockTTTApiClient:
                 "camera_manager_id": str(uuid.uuid4()),
                 "team_id": MOCK_TEAM_ID,
                 "team_name": "Hawks",
+                "remote_processing_opt_in": True,
             }
         ]
 
