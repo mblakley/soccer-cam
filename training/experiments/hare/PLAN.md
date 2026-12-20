@@ -139,6 +139,14 @@ the full-field detector are judged on whether the ball is found at its true posi
 **Experiment 1, frames, 2026-12-19** (ds_v1 split; one run each). Within 15 px / 50 px. Lakefront: 1 frame 68/74, 3 frames
 63/70, 5 frames 63/71. Fairport 05.28: 60/65, 63/71, 58/66. Extra frames with differences, stacked this way, did not help.
 
+## Screening (2026-12-19)
+
+Too many combinations to try them all: change one thing from the same baseline (30 epochs, ds_v2), keep what helps,
+then combine only those. The baseline is trained twice (two seeds); a change smaller than that gap is not counted.
+Training-only (`--aug`): noise, blur, motion, gamma, jpeg. Input filters (`--pre`, also applied when scoring and in
+any later use): sharpen, clahe, denoise. Existing switches: colour on every frame, position channels.
+No random rescaling (ball size follows from the camera and field geometry).
+
 ## Iteration
 Build one crop dataset (several frames per sample, stored once), then train small models in minutes to an hour on the
 RTX 4070. Baseline first; a factor is kept only if measure 1 or 2 improves. Training code gets a cold review before

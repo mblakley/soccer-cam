@@ -369,3 +369,19 @@ def test_hare_model_size_and_shapes():
     assert 150_000 <= n_params(m) <= 600_000
     h, o = m(torch.zeros(1, c, 384, 384))
     assert h.shape == (1, 1, 96, 96) and o.shape == (1, 2, 96, 96)
+
+
+def test_image_tricks_keep_shape_and_type():
+    rng = np.random.default_rng(0)
+    frame = rng.integers(0, 256, (64, 64, 3), np.uint8)
+    crops = {0: frame, 2: frame.copy()}
+    for name in hc.AUGMENTS:
+        out = hc.augment_frames(crops, [name], np.random.default_rng(3))
+        assert set(out) == {0, 2}
+        assert all(f.shape == frame.shape and f.dtype == np.uint8 for f in out.values())
+    for name in hc.PREPROCESS:
+        out = hc.preprocess(frame, [name])
+        assert out.shape == frame.shape and out.dtype == np.uint8
+    assert hc.preprocess(frame, []) is frame
+    with pytest.raises(SystemExit):
+        hc.preprocess(frame, ["upscale"])

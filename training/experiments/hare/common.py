@@ -195,6 +195,70 @@ def n_channels(each_side: int, diff: bool, colour_all: bool, pos: bool) -> int:
     return 3 + 2 * each_side * per + (2 if pos else 0)
 
 
+# Image tricks, screened one at a time (PLAN.md, "Screening"). ``--aug`` tricks vary the training
+# crops only; ``--pre`` filters are part of the model's input, so training and scoring both apply them.
+AUGMENTS = ("noise", "blur", "motion", "gamma", "jpeg")
+PREPROCESS = ("sharpen", "clahe", "denoise")
+
+
+def augment_frames(crops: dict, names, rng) -> dict:
+    """``{offset: BGR uint8}`` with the named random degradations: one draw per sample, the same on
+    every frame except sensor noise, which is independent per frame."""
+    for name in names:
+        if name == "noise":
+            sigma = rng.uniform(0, 8)
+            crops = {
+                o: np.clip(f + rng.normal(0, sigma, f.shape), 0, 255).astype(np.uint8)
+                for o, f in crops.items()
+            }
+        elif name == "blur":
+            sigma = rng.uniform(0.1, 1.2)
+            crops = {o: cv2.GaussianBlur(f, (0, 0), sigma) for o, f in crops.items()}
+        elif name == "motion":
+            size = int(rng.choice([1, 3, 5, 7, 9]))  # 1: none
+            if size > 1:
+                kernel = np.zeros((size, size), np.float32)
+                kernel[size // 2] = 1.0 / size
+                turn = cv2.getRotationMatrix2D(
+                    (size // 2, size // 2), rng.uniform(0, 180), 1.0
+                )
+                kernel = cv2.warpAffine(kernel, turn, (size, size))
+                kernel /= kernel.sum()
+                crops = {o: cv2.filter2D(f, -1, kernel) for o, f in crops.items()}
+        elif name == "gamma":
+            table = ((np.arange(256) / 255.0) ** rng.uniform(0.7, 1.4) * 255).astype(
+                np.uint8
+            )
+            crops = {o: cv2.LUT(f, table) for o, f in crops.items()}
+        elif name == "jpeg":
+            params = [cv2.IMWRITE_JPEG_QUALITY, int(rng.integers(40, 91))]
+            crops = {
+                o: cv2.imdecode(cv2.imencode(".jpg", f, params)[1], cv2.IMREAD_COLOR)
+                for o, f in crops.items()
+            }
+        else:
+            raise SystemExit(f"refused: unknown augmentation {name!r}")
+    return crops
+
+
+def preprocess(img: np.ndarray, names) -> np.ndarray:
+    """One BGR uint8 frame through the named input filters, in the order given."""
+    for name in names:
+        if name == "sharpen":
+            soft = cv2.GaussianBlur(img, (0, 0), 1.5)
+            img = cv2.addWeighted(img, 2.0, soft, -1.0, 0)
+        elif name == "clahe":
+            lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+            clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(4, 4))
+            lab[..., 0] = clahe.apply(lab[..., 0])
+            img = cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
+        elif name == "denoise":
+            img = cv2.bilateralFilter(img, 5, 20, 3)
+        else:
+            raise SystemExit(f"refused: unknown input filter {name!r}")
+    return img
+
+
 def build_input(
     crops: dict[int, np.ndarray],
     offsets: list[int],

@@ -31,7 +31,10 @@ import torch.nn.functional as F
 from torch import nn
 
 from training.experiments.hare.common import (
+    AUGMENTS,
+    PREPROCESS,
     STRIDE,
+    augment_frames,
     build_input,
     code_hashes,
     crop_origin,
@@ -39,6 +42,7 @@ from training.experiments.hare.common import (
     frame_offsets,
     heat_target,
     n_channels,
+    preprocess,
     refuse_role,
     score_predictions,
     sha256_bytes,
@@ -107,7 +111,13 @@ def input_spec(a, man) -> dict:
     offs = frame_offsets(a.each_side, a.step, radius)
     if a.crop % 32 or not 32 <= a.crop <= store:
         raise SystemExit(f"refused: crop {a.crop} (multiple of 32, at most {store})")
+    aug, pre = ([x for x in v.split(",") if x] for v in (a.aug, a.pre))
+    bad = sorted(set(aug) - set(AUGMENTS)) + sorted(set(pre) - set(PREPROCESS))
+    if bad:
+        raise SystemExit(f"refused: unknown --aug / --pre names {bad}")
     return {
+        "aug": aug,
+        "pre": pre,
         "offsets": offs,
         "crop": a.crop,
         "diff": a.diff,
@@ -169,7 +179,11 @@ class Crops(torch.utils.data.Dataset):
                 o: np.clip(f.astype(np.float32) * gain + bias, 0, 255).astype(np.uint8)
                 for o, f in crops.items()
             }
-        crops = {o: np.ascontiguousarray(f) for o, f in crops.items()}
+            crops = augment_frames(crops, sp.get("aug", []), rng)
+        crops = {
+            o: preprocess(np.ascontiguousarray(f), sp.get("pre", []))
+            for o, f in crops.items()
+        }
         x = build_input(
             crops,
             sp["offsets"],
@@ -284,6 +298,10 @@ def parse(argv=None):
     ap.add_argument("--diff", action=argparse.BooleanOptionalAction, default=True)
     ap.add_argument("--colour-all", action="store_true", help="colour on every frame")
     ap.add_argument("--pos", action="store_true", help="panorama x, y channels")
+    ap.add_argument("--aug", default="", help=f"comma list of {','.join(AUGMENTS)}")
+    ap.add_argument(
+        "--pre", default="", help=f"input filters, comma list of {','.join(PREPROCESS)}"
+    )
     ap.add_argument("--crop", type=int, default=384, help="crop side in source px")
     ap.add_argument(
         "--min-ball-px",
