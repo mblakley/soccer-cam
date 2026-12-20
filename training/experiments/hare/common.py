@@ -277,17 +277,45 @@ def channel_groups(spec: dict) -> dict[str, list[int]]:
     return groups
 
 
-def add_filter_channels(x: np.ndarray, frame: np.ndarray, names) -> np.ndarray:
-    """``build_input``'s C x H x W plus, per named filter, the filtered frame t in grey."""
-    more = [
-        (
-            cv2.cvtColor(preprocess(frame, [n]), cv2.COLOR_BGR2GRAY).astype(np.float32)
-            / 255.0
-            - 0.5
-        )
-        * 4.0
-        for n in names
-    ]
+# Channels that make the ball stand out (filter_study.py): white things, small bright things, and
+# white things that moved. Each is one plane scaled to roughly [-2, 2].
+MARKS = ("whiteness", "tophat", "whitemoving")
+EXTRA = PREPROCESS + MARKS
+
+
+def _grey(img):
+    return cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32)
+
+
+def _white(img):
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV).astype(np.float32)
+    return hsv[..., 2] * (1 - hsv[..., 1] / 255)
+
+
+def extra_plane(crops: dict, name: str) -> np.ndarray:
+    """One added channel for frame t. ``whitemoving`` needs other frames: what differs from
+    every one of them, weighted by how white it is."""
+    t = crops[0]
+    if name in PREPROCESS:
+        return (_grey(preprocess(t, [name])) / 255.0 - 0.5) * 4.0
+    if name == "whiteness":
+        return (_white(t) / 255.0 - 0.5) * 4.0
+    if name == "tophat":
+        disc = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))
+        grey = cv2.cvtColor(t, cv2.COLOR_BGR2GRAY)
+        return cv2.morphologyEx(grey, cv2.MORPH_TOPHAT, disc).astype(np.float32) / 64.0
+    if name == "whitemoving":
+        others = [f for o, f in crops.items() if o != 0]
+        if not others:
+            raise SystemExit("refused: whitemoving needs frames besides t")
+        change = np.min([np.abs(_grey(t) - _grey(f)) for f in others], axis=0)
+        return change * _white(t) / 255.0 / 32.0
+    raise SystemExit(f"refused: unknown extra channel {name!r}")
+
+
+def add_extra_channels(x: np.ndarray, crops: dict, names) -> np.ndarray:
+    """``build_input``'s C x H x W plus one plane per named extra channel."""
+    more = [extra_plane(crops, n) for n in names]
     return np.concatenate([x, np.stack(more)], axis=0) if more else x
 
 

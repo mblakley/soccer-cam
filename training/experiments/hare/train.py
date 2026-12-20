@@ -32,9 +32,10 @@ from torch import nn
 
 from training.experiments.hare.common import (
     AUGMENTS,
+    EXTRA,
     PREPROCESS,
     STRIDE,
-    add_filter_channels,
+    add_extra_channels,
     augment_frames,
     build_input,
     channel_groups,
@@ -115,7 +116,8 @@ def input_spec(a, man) -> dict:
         raise SystemExit(f"refused: crop {a.crop} (multiple of 32, at most {store})")
     aug, pre = ([x for x in v.split(",") if x] for v in (a.aug, a.pre))
     extra = [x for x in a.extra.split(",") if x]
-    bad = sorted(set(aug) - set(AUGMENTS)) + sorted(set(pre + extra) - set(PREPROCESS))
+    bad = sorted(set(aug) - set(AUGMENTS)) + sorted(set(pre) - set(PREPROCESS))
+    bad += sorted(set(extra) - set(EXTRA))
     if bad:
         raise SystemExit(f"refused: unknown --aug / --pre / --extra names {bad}")
     return {
@@ -198,7 +200,7 @@ class Crops(torch.utils.data.Dataset):
             sp["colour_all"],
             (x0, y0, fw, fh) if sp["pos"] else None,
         )
-        x = add_filter_channels(x, crops[0], sp.get("extra", []))
+        x = add_extra_channels(x, crops, sp.get("extra", []))
         if self.augment and sp.get("drop", 0):
             # blank whole groups at random, so the model can do without any one of them
             for chans in channel_groups(sp).values():
@@ -320,7 +322,7 @@ def parse(argv=None):
     ap.add_argument(
         "--extra",
         default="",
-        help=f"added channels, comma list of {','.join(PREPROCESS)}",
+        help=f"added channels, comma list of {','.join(EXTRA)}",
     )
     ap.add_argument(
         "--channel-drop",

@@ -395,7 +395,10 @@ def test_channel_groups_cover_the_input():
     assert list(groups) == ["motion", "position", "sharpen", "denoise"]
     crops = dict.fromkeys(offsets, frame)
     x = hc.build_input(crops, offsets, True, False, (0, 0, 640, 480))
-    x = hc.add_filter_channels(x, frame, extra)
+    x = hc.add_extra_channels(x, crops, extra)
     used = [c for chans in groups.values() for c in chans]
     assert used == list(range(3, x.shape[0]))  # every channel but the colour of t, once
-    assert hc.add_filter_channels(x, frame, []) is x
+    assert hc.add_extra_channels(x, crops, []) is x
+    for name in hc.MARKS:
+        plane = hc.extra_plane(crops, name)
+        assert plane.shape == (64, 64) and plane.dtype == np.float32

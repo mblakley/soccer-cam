@@ -152,6 +152,11 @@ No random rescaling (ball size follows from the camera and field geometry).
 is then reported with each group blanked in turn. That is a guide to what a group is worth; a winner is confirmed by
 training with and without it. Degradations (`--aug`) are not channels.
 
+**What makes the ball stand out (2026-12-19, `filter_study.py`, 519 balls, Lakefront 06.07).** Share of crops where
+the ball is among the 5 strongest spots: white and moving 56 %, whiteness 41 %, top-hat 40 %, frame change 26-30 %,
+plain 27 %, denoise 26 %, local contrast 25 %, sharpen 24 %. Still balls: whiteness 58 %, top-hat 56 %, anything
+motion-based 16-22 %. In the top 5 of at least one: 74 %. This measures a fixed spot filter, not the trained model.
+
 ## Iteration
 Build one crop dataset (several frames per sample, stored once), then train small models in minutes to an hour on the
 RTX 4070. Baseline first; a factor is kept only if measure 1 or 2 improves. Training code gets a cold review before
