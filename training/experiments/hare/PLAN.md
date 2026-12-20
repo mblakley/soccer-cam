@@ -162,6 +162,11 @@ motion-based 16-22 %. In the top 5 of at least one: 74 %. This measures a fixed 
 whiteness 41 -> 46 %, plain 27 -> 37 %, denoise / local contrast / sharpen 24-26 -> 33-37 % (no gain over plain).
 Top-hat and white-and-moving beat plain on all three unseen games; whiteness did not on Fairport 05.28 (14 %).
 
+**All nine games (ds_v2, 2108 balls).** Top-5 share, 5 picking games (1212) -> 4 unseen (896): plain 31 -> 21 %, white
+and moving 58 -> 34 %, top-hat 42 -> 35 %, whiteness 42 -> 29 %, sharpen / denoise / local contrast 28-32 -> 19-22 %.
+Unseen, plain / white-moving / top-hat: Irondequoit 06.15 18/26/28 %, Fairport 06.06 37/54/54, Fairport 05.28 11/61/44,
+Pittsford 06.01 10/21/25. Irondequoit is the hardest (ball in some filter's top 5 only 42 %).
+
 ## Iteration
 Build one crop dataset (several frames per sample, stored once), then train small models in minutes to an hour on the
 RTX 4070. Baseline first; a factor is kept only if measure 1 or 2 improves. Training code gets a cold review before
