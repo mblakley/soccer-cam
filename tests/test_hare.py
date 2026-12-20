@@ -629,3 +629,81 @@ def test_frame_store_keeps_old_frames_compressed_and_returns_them():
     assert store[19] is imgs[19]  # the newest are held as they are
     store.clear()
     assert 19 not in store
+
+
+def test_the_eye_looks_around_then_at_the_tiles_before_a_full_search():
+    import numpy as np
+
+    from training.experiments.hare.follow import Follower
+
+    ladder = {"near": 3, "local": 8, "every": 4, "ring": 160}
+    ball = {t: (500.0, 500.0) if t < 10 else (660.0, 500.0) for t in range(40)}
+
+    def hare(t, centre):
+        near = np.hypot(*(np.subtract(ball[t], centre))) < 120
+        return (*ball[t], 0.9) if near else (0.0, 0.0, 0.0)
+
+    full = []
+    loop = Follower(hare, lambda t: full.append(t) or [], patience=40, ladder=ladder)
+    loop.pos = np.array([500.0, 500.0])
+    for t in range(14):
+        loop.step(t)
+    assert loop.out[12][2] == "ring"  # three frames lost: a ring of crops found it
+    assert (
+        loop.out[10][2] == "back" and not full
+    )  # the gap was filled, B was never asked
+
+    far = {t: (500.0, 500.0) if t < 10 else (1500.0, 500.0) for t in range(40)}
+    tiles_asked = []
+
+    def local(t, at):
+        tiles_asked.append(t)
+        return [(*far[t], 0.8, None)], 2
+
+    def hare_far(t, centre):
+        near = np.hypot(*(np.subtract(far[t], centre))) < 120
+        return (*far[t], 0.9) if near else (0.0, 0.0, 0.0)
+
+    eye = Follower(
+        hare_far,
+        lambda t: [],
+        patience=40,
+        ladder=dict(ladder, reach=2000),
+        local=local,
+    )
+    eye.pos = np.array([500.0, 500.0])
+    for t in range(24):
+        eye.step(t)
+    assert eye.out[17][2] == "local" and eye.local_calls == 1 and eye.local_tiles == 2
+    assert tiles_asked == [17]  # the 8th frame lost: one local look, not one per frame
+
+
+def test_looking_back_every_other_frame_fills_in_between():
+    import numpy as np
+
+    from training.experiments.hare.follow import Follower
+
+    ball = {t: (100.0 + 4 * t, 200.0) for t in range(60)}
+
+    def hare(t, centre):
+        if 10 <= t < 20 and not found:
+            return (0.0, 0.0, 0.0)
+        near = np.hypot(*(np.subtract(ball[t], centre))) < 120
+        return (*ball[t], 0.9) if near else (0.0, 0.0, 0.0)
+
+    found = []
+
+    def tortoise(t):
+        found.append(t)
+        return [(*ball[t], 0.9, None)]
+
+    loop = Follower(hare, tortoise, patience=10, back_stride=2)
+    loop.pos = np.array(ball[0], float)  # it has the ball from the start
+    for t in range(40):
+        loop.step(t)
+    t_found = min(found)
+    sources = {t: loop.out[t][2] for t in range(10, t_found) if t in loop.out}
+    assert "interp" in sources.values() and "back" in sources.values()
+    assert (
+        abs(loop.out[t_found - 1][0] - ball[t_found - 1][0]) < 8
+    )  # in between, near the ball

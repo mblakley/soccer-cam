@@ -24,7 +24,7 @@ from training.experiments.hare.common import (
     refuse_role,
 )
 
-MAIN = "w10"  # the version the owner asked for
+MAIN = "w20"  # the version the owner asked for
 TRACK_SPEED_PX = 2.0  # px per frame the hare's ball must travel to count as moving
 TRACK_FRAMES = 15  # frames of that, 0.75 s, before it is the game ball
 RETURN_PX = 500.0  # a ball comes back into play within about this of where it left
@@ -38,19 +38,22 @@ MINED_SPOT_PX = 60  # claims this close are the same spot
 MINED_PER_SPOT = 5  # kept per spot and game
 MINED_PER_GAME = 150
 MATCH_PX = 6.0  # the smallest tolerance, px
+RING = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)]
+LADDER = {"near": 3, "local": 8, "every": 4, "ring": 160}
 # The rule: a frame the hare cannot find is skipped; after `patience` frames in a row without
 # the ball the full-field detector looks. 10 frames is half a second at 20 fps.
 VARIANTS = {
-    # wait this many frames without the ball before the tortoise looks (20 frames = 1 s), then
-    # go back over up to `back` frames with the hare
-    "w10": {"patience": 10},
+    # wait `patience` frames without the ball (20 = 1 s) before the full-field detector looks,
+    # then go back over up to `back` frames with the hare
     "w20": {"patience": 20},
     "w40": {"patience": 40},
-    "w60": {"patience": 60},
-    "w40_back80": {"patience": 40, "back": 80},
-    "w60_back120": {"patience": 60, "back": 120},
-    "w20_game_ball": {"patience": 20, "pick": "game_ball"},
-    "w40_game_ball": {"patience": 40, "pick": "game_ball"},
+    # looking harder first: a ring of crops around, then the detector on just the tiles around
+    "ladder_w20": {"patience": 20, "ladder": LADDER},
+    "ladder_w40": {"patience": 40, "ladder": LADDER},
+    "ladder_w60": {"patience": 60, "ladder": LADDER},
+    # going back over the gap every 2nd or 4th frame and filling in between
+    "ladder_w40_stride2": {"patience": 40, "ladder": LADDER, "back_stride": 2},
+    "ladder_w40_stride4": {"patience": 40, "ladder": LADDER, "back_stride": 4},
 }
 
 
@@ -77,8 +80,18 @@ class Follower:
         check=0,
         pick="score",
         centre=None,
+        ladder=None,
+        local=None,
+        back_stride=1,
     ):
         self.hare, self.tortoise = hare, tortoise
+        # an eye that looks harder before it gives up: ``ladder`` = {"near": frames lost before
+        # the hare also looks at a ring of places around, "local": frames lost before the
+        # full-field detector looks at just the tiles around the ball (every ``every`` frames),
+        # "ring": distance in px}; ``local(t, centre) -> (candidates, tiles)``
+        self.ladder, self.local = ladder, local
+        self.back_stride = back_stride  # look back every n-th frame and fill in between
+        self.crops = self.local_calls = self.local_tiles = 0
         self.pick = pick
         self.centre = centre  # (x, y) -> 1 at the middle of the field, falling to 0
         self.game_ball = (
@@ -140,6 +153,48 @@ class Follower:
                 )
         return tuple(max(pool, key=lambda c: c[2])[:3])
 
+    def _h(self, t, centre):
+        self.crops += 1
+        return self.hare(t, centre)
+
+    def _take(self, t, found, source):
+        self.pos, self.vel, self.lost = np.asarray(found[:2], float), np.zeros(2), 0
+        self.out[t] = (*self.pos, source)
+        self._look_back(t)
+
+    def _ladder_step(self, t, centre) -> bool:
+        """The next, closer look when the hare has not found the ball at the expected place."""
+        lad = self.ladder
+        if self.lost < lad["near"]:
+            return False
+        if self.lost < lad["local"]:
+            r, best = lad["ring"], None
+            for dx, dy in RING:
+                c = centre + np.array([dx * r, dy * r], float)
+                f = self._h(t, c)
+                if f is not None and self._near(np.asarray(f, float), c):
+                    if best is None or f[2] > best[2]:
+                        best = f
+            if best is None:
+                return False
+            self._take(t, best, "ring")
+            return True
+        if self.local is None or (self.lost - lad["local"]) % lad["every"]:
+            return False
+        cands, tiles = self.local(t, centre)
+        self.local_calls += 1
+        self.local_tiles += tiles
+        pool = [
+            c
+            for c in cands
+            if self._boosted(c[0], c[1], c[2]) >= self.accept
+            and np.hypot(c[0] - centre[0], c[1] - centre[1]) <= lad.get("reach", 400)
+        ]
+        if not pool:
+            return False
+        self._take(t, max(pool, key=lambda c: c[2]), "local")
+        return True
+
     def _near(self, found, centre) -> bool:
         return (
             self._boosted(found[0], found[1], found[2]) >= self.accept
@@ -159,7 +214,7 @@ class Follower:
                 return
         if self.pos is not None and self.lost < self.patience:
             centre = self.pos + self.vel * (self.lost + 1)
-            found = self.hare(t, centre)  # None when a frame is missing
+            found = self._h(t, centre)  # None when a frame is missing
             if found is not None and self._near(np.asarray(found, float), centre):
                 found = np.asarray(found, float)
                 step_px = np.hypot(*(found[:2] - self.pos)) / (self.lost + 1)
@@ -174,6 +229,8 @@ class Follower:
                 self.out[t] = (*found[:2], "hare")
                 return
             self.lost += 1
+            if self.ladder and self._ladder_step(t, centre):
+                return
             if self.lost < self.patience:
                 return
         # lost, or never had it
@@ -205,16 +262,22 @@ class Follower:
 
     def _look_back(self, t: int, redo: int = 0):
         centre, misses = self.pos, 0
-        for s in range(t - 1, max(t - self.back, 0) - 1, -1):
+        later, later_at = np.asarray(self.pos, float), t
+        for s in range(t - 1, max(t - self.back, 0) - 1, -self.back_stride):
             if s in self.out and t - s > redo:
                 break
-            found = self.hare(s, centre)
+            found = self._h(s, centre)
             if found is None:  # the frame is no longer held
                 break
             found = np.asarray(found, float)
             if self._near(found, centre):
                 centre, misses = found[:2], 0
                 self.out[s] = (*found[:2], "back")
+                for u in range(s + 1, later_at):  # the frames stepped over
+                    if u not in self.out:
+                        w = (later_at - u) / (later_at - s)
+                        self.out[u] = (*(w * found[:2] + (1 - w) * later), "interp")
+                later, later_at = found[:2], s
             else:
                 misses += 1
                 if misses >= self.patience:
@@ -401,8 +464,64 @@ def run_clip(
             for c in sorted(found, key=lambda c: -c[2])[:8]
         ]
 
+    from video_grouper.inference.detr_detector import (  # noqa: PLC0415
+        MERGE_RADIUS,
+        SCORE_FLOOR,
+        TILE,
+        TOP_K,
+        decode,
+        merge,
+    )
+
+    local_seen: dict[tuple, tuple] = {}
+
+    def local(t, at):
+        """The full-field detector on only the tiles that hold ``at``."""
+        img = hare_model.frames[t]
+        det = detector(img)
+        tiles = [
+            o
+            for o in det.origins
+            if o[0] <= at[0] < o[0] + TILE and o[1] <= at[1] < o[1] + TILE
+        ] or [
+            min(
+                det.origins,
+                key=lambda o: np.hypot(
+                    o[0] + TILE / 2 - at[0], o[1] + TILE / 2 - at[1]
+                ),
+            )
+        ]
+        key = (t, tuple(tiles))
+        if key not in local_seen:
+            rows = []
+            for ox, oy in tiles:
+                tile = cv2.cvtColor(
+                    img[oy : oy + TILE, ox : ox + TILE], cv2.COLOR_BGR2RGB
+                )
+                th, tw = tile.shape[:2]
+                if th < TILE or tw < TILE:
+                    tile = cv2.copyMakeBorder(
+                        tile, 0, TILE - th, 0, TILE - tw, cv2.BORDER_CONSTANT
+                    )
+                out = det._run_tile(det._blob(tile))  # noqa: SLF001
+                for cx, cy, s, d in decode(out[0], out[1], TILE, SCORE_FLOOR):
+                    if cx < tw and cy < th:
+                        rows.append((ox + cx, oy + cy, s, d))
+            found = merge(rows, MERGE_RADIUS, TOP_K)
+            local_seen[key] = [
+                (
+                    float(c[0]),
+                    float(c[1]),
+                    float(c[2]),
+                    hare_model.moving(t, float(c[0]), float(c[1])),
+                )
+                for c in sorted(found, key=lambda c: -c[2])[:8]
+            ]
+        return local_seen[key], len(tiles)
+
     followers = {
-        k: Follower(hare_model, search, centre=centre, **v) for k, v in VARIANTS.items()
+        k: Follower(hare_model, search, centre=centre, local=local, **v)
+        for k, v in VARIANTS.items()
     }
     alone = {}
     wanted = range(
@@ -628,6 +747,9 @@ def main(argv=None):
         geo = None
         rows, frames = {k: [] for k in VARIANTS}, 0
         calls = dict.fromkeys(VARIANTS, 0)
+        cost = {
+            k: {"local_calls": 0, "local_tiles": 0, "hare_crops": 0} for k in VARIANTS
+        }
         work = stage / g["game_id"]
         work.mkdir(parents=True, exist_ok=True)
         for clip in clips:
@@ -678,6 +800,9 @@ def main(argv=None):
             frames += clip[1] - clip[0] + 1
             for name, f in fs.items():
                 calls[name] += f.tortoise_calls
+                cost[name]["local_calls"] += f.local_calls
+                cost[name]["local_tiles"] += f.local_tiles
+                cost[name]["hare_crops"] += f.crops
                 framed[name] += [
                     {
                         "t": r["frame"],
@@ -759,12 +884,13 @@ def main(argv=None):
                 "empty_rows": e,
                 "framed": fr,
                 "tortoise_calls": calls[name],
+                "cost": cost[name],
                 "shares": share,
                 "rows": r,
             }
             print(
                 f"{g['game_id']} {name}: {frames} frames, {len(r)} labels, "
-                f"tortoise on {calls[name]} frames; {share}",
+                f"tortoise on {calls[name]} frames; {share}; cost {cost[name]}",
                 flush=True,
             )
         Path(a.out).write_text(json.dumps(report))
