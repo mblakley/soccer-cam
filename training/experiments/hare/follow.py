@@ -302,7 +302,7 @@ def run_clip(
                         claims.append(
                             ("empty" if now in empties else "other", now, got, img)
                         )
-    return followers, alone
+    return followers, alone, seen
 
 
 def score_frame(t, clip, got, alone, label, diameter):
@@ -406,6 +406,7 @@ def main(argv=None):
             if action != "ball" and seg in offs
         }
         empty_rows = {k: [] for k in VARIANTS}
+        searches: dict[int, list] = {}
         framed = {k: [] for k in VARIANTS}
         view = None
         clips, total = [], 0
@@ -433,8 +434,23 @@ def main(argv=None):
         work.mkdir(parents=True, exist_ok=True)
         for clip in clips:
             claims = []
-            fs, alone = run_clip(
+            fs, alone, looked = run_clip(
                 game_dir, gj, clip, labels, hare_model, detector, work, empties, claims
+            )
+            searches.update(
+                {
+                    t: [
+                        [
+                            round(v, 1)
+                            if v is not None and v is not True and v is not False
+                            else v
+                            for v in c
+                        ]
+                        for c in cands
+                    ]
+                    for t, cands in looked.items()
+                    if cands is not None
+                }
             )
             seen_kind = collections.Counter()
             for kind, t, got, img in claims:
@@ -479,7 +495,12 @@ def main(argv=None):
                         score_frame(t, clip, f.out.get(t), b, labels[t], d)
                     )
         shutil.rmtree(work, ignore_errors=True)
-        report[g["game_id"]] = {"stretches": clips, "frames": frames, "variants": {}}
+        report[g["game_id"]] = {
+            "stretches": clips,
+            "frames": frames,
+            "variants": {},
+            "tortoise_candidates": searches,  # what B listed on every frame it searched
+        }
         for name, r in rows.items():
             share = {
                 k: round(float(np.mean([x[k] for x in r])), 3) if r else None
