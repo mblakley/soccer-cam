@@ -197,6 +197,11 @@ both a person's ball labels and that camera path: share of labels in view, and c
 **Current focus: the tortoise and hare loop** (`follow.py`): the hare on every frame on its own crop, the full-field
 detector only when lost, and the hare working backwards from where it was found again.
 
+**Hare's own split (2026-12-20, replaces the venue and matched-split exclusions above).** The camera is set up afresh
+each game, so a shared venue does not matter. Never trained on: the final-check games, the two test games (Fairport
+06.06, Lakefront Sullivan 06.06) and Irondequoit 06.15 (misplaced labels). Everything else is training data.
+Comparisons with the full-field detector are fair only on games it did not train on.
+
 ## Iteration
 Build one crop dataset (several frames per sample, stored once), then train small models in minutes to an hour on the
 RTX 4070. Baseline first; a factor is kept only if measure 1 or 2 improves. Training code gets a cold review before

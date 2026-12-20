@@ -21,21 +21,20 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from training.experiments.tile_gate.common import GATE_GAMES, NOT_FOR_TRAINING
+from training.experiments.tile_gate.common import GATE_GAMES
 
 # Never trained on: the games detector B did not train on, so hare and B are tested on the same
 # unseen games (PLAN.md, "Split, matched to B").
+# the hare has its own split: two games kept for testing, one whose labels sit on the wrong
+# frames, and the final-check games. The full-field detector and framer keep their own.
 HELD_OUT = frozenset(
     {
-        "heat__2026.05.28_vs_Fairport_away",
-        "heat__2026.06.01_vs_Pittsford_Mustangs_away",
         "heat__2026.06.06_vs_Fairport_away",
         "heat__2026.06.06_vs_Lakefront_SC_Sullivan_away",
-        "heat__2026.06.08_vs_Hilton_Heat_Flaitz_away",
         "heat__2026.06.15_vs_Irondequoit_away",
     }
 )
-NOT_FOR_HARE_TRAINING = NOT_FOR_TRAINING | HELD_OUT
+NOT_FOR_HARE_TRAINING = GATE_GAMES | HELD_OUT
 
 MAX_GAP = 8  # frames between two human labels of one clip, at most
 MIN_LABELS = 8  # human ball labels per clip, at least

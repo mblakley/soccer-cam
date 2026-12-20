@@ -144,9 +144,10 @@ def test_heat_target_decodes_back_to_ball():
 def test_refuse_role():
     hc.refuse_role("heat__2026.06.07_vs_Lakefront_SC_home", "train")
     hc.refuse_role("heat__2026.06.15_vs_Irondequoit_away", "test")
+    # the camera is set up afresh each game, so a shared venue does not matter
+    hc.refuse_role("heat__2026.05.27_vs_Chili_Vortex_away", "train")
     for gid, role in [
         ("heat__2026.06.15_vs_Irondequoit_away", "train"),  # held out
-        ("heat__2026.05.27_vs_Chili_Vortex_away", "train"),  # gate venue
         ("heat__2026.05.31_vs_Spencerport_gold_2_away", "train"),  # gate
         ("heat__2026.05.31_vs_Spencerport_gold_2_away", "test"),  # final check only
         ("heat__2026.06.07_vs_Lakefront_SC_home", "val"),
@@ -448,3 +449,12 @@ def test_follower_restarts_from_the_tortoise_and_fills_backwards():
     assert found[0] == 0 and found[1] >= 20
     assert follower.out[found[1] - 1][2] == "back" and follower.out[12][2] == "back"
     assert stretches([0, 30, 60, 500, 520], gap=40, min_len=50) == [(0, 60)]
+
+
+def test_merged_finds_keep_the_first_source_where_they_disagree():
+    from training.experiments.hare.reference_merge import merge
+
+    old = [[100, 10.0, 10.0, 0.9]]
+    new = [[104, 500.0, 500.0, 0.9], [300, 20.0, 20.0, 0.8]]
+    finds, added, conflicts = merge(old, new, cap=10)
+    assert finds == [old[0], new[1]] and added == 1 and conflicts == 1
