@@ -59,6 +59,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..api_integrations.ttt_api import opted_out_team_ids
 from ..integrations.device_link import WORK, RemoteChanges
 from ..integrations.work import (
     CLIP,
@@ -97,6 +98,40 @@ _TASKS = {
 }
 
 
+def _item_team_id(item: WorkItem) -> str | None:
+    """The work item's team, when its TTT row names one. A clip request's
+    source (exact recordings) carries the team as well as the row. A reel row
+    carries none: TTT holds those reels back itself."""
+    payload = item.payload if isinstance(item.payload, dict) else {}
+    team_id = payload.get("team_id")
+    if isinstance(team_id, str) and team_id:
+        return team_id
+    source = payload.get("recording_source")
+    if isinstance(source, dict):
+        team_id = source.get("team_id")
+        if isinstance(team_id, str) and team_id:
+            return team_id
+    return None
+
+
+def _item_is_pending(item: WorkItem) -> bool:
+    """Whether the item is new work the opt-out may gate. The reprocess source
+    lists rows with their own status (an in-flight request this install
+    claimed comes back to resume); the others are all listed as pending, and
+    an in-progress clip request says so in its row."""
+    if item.status != "pending":
+        return False
+    payload = item.payload if isinstance(item.payload, dict) else {}
+    return payload.get("status", "pending") == "pending"
+
+
+def _team_attributable_pending(items: list[WorkItem]) -> bool:
+    """Whether the listing holds pending work a team's opt-out could gate."""
+    return any(
+        _item_is_pending(item) and _item_team_id(item) is not None for item in items
+    )
+
+
 class TTTPoller(PollingProcessor):
     """Polls the work source and enqueues work onto each kind's QueueProcessor."""
 
@@ -129,7 +164,11 @@ class TTTPoller(PollingProcessor):
         self._footage_checked_at: float | None = None
         # The RemoteChanges generation (account) the state below belongs to.
         self._generation = self.changes.generation
-        # Only the schedule refresh's session gate still reads the client.
+        # Teams that have opted out of remote processing, from the last
+        # work listing's assignments lookup (set(): never gates).
+        self._opt_outs: set[str] = set()
+        # The schedule refresh's session gate and the work listings' opt-in
+        # lookup both read the client.
         self.ttt_client = ttt_client
         self.work: IWorkSource = work or NullWorkSource()
         self.clip_request_processor = clip_request_processor
@@ -231,6 +270,7 @@ class TTTPoller(PollingProcessor):
         self._reprocess_tracked.clear()  # the other account's requests
         self._listed_any = False
         self._footage = None
+        self._opt_outs = set()  # the other account's teams
 
     async def _work_due(self) -> bool:
         if not self._processors:
@@ -358,6 +398,7 @@ class TTTPoller(PollingProcessor):
         else:
             self._work_watch.failed()
         self._listed_any = bool(items)
+        self._opt_outs = await self._remote_opt_out_teams(items)
         for item in items:
             try:
                 await self._dispatch(item)
@@ -370,9 +411,36 @@ class TTTPoller(PollingProcessor):
                     item.id,
                 )
 
+    async def _remote_opt_out_teams(self, items: list[WorkItem]) -> set[str]:
+        """The teams that have opted out of remote processing, from the
+        signed-in camera manager's assignments. Only asked when a listing
+        holds pending, team-attributable work. Fail open: an unreachable TTT
+        (or an older one whose assignments carry no flag) gates nothing, so a
+        failed lookup never stalls the work."""
+        if self.ttt_client is None or not _team_attributable_pending(items):
+            return set()
+        try:
+            assignments = await asyncio.to_thread(self.ttt_client.get_team_assignments)
+        except Exception:
+            logger.debug("TTTPoller: team assignments unavailable; gating nothing")
+            return set()
+        return opted_out_team_ids(assignments)
+
     async def _dispatch(self, item: WorkItem) -> None:
         processor = self._processors.get(item.kind)
         if processor is None:
+            return
+        if _item_is_pending(item) and _item_team_id(item) in self._opt_outs:
+            # Remote processing is opt-in per team: TTT holds an opted-out
+            # team's pending work back when listing; this is the backstop for
+            # a listing taken before the opt-out. Work already in flight (an
+            # in-progress clip request, a reprocess this install claimed) is
+            # never gated: it is finished, then the row stops being listed.
+            logger.info(
+                "TTTPoller: %s work %s held: team has not opted in to remote processing",
+                item.kind,
+                item.id,
+            )
             return
         if item.kind == REPROCESS and item.status != "pending":
             if item.status in ("claimed", "running"):
