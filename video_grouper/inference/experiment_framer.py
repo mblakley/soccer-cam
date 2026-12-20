@@ -320,12 +320,18 @@ def track_ball(
     field_yaw_span_deg=None,
     play_zone_support=None,
     gap_diameter_px=NEAR_PX,
+    *,
+    link_endpoints=False,
 ):
     """Shortest path over rows. Return the index (or -1) and link flag per frame.
 
     ``play_zone_support`` marks candidates whose detector agreement waives the player prior.
+    With ``link_endpoints``, the first and last frames each have one required row.
+    Only a path joining them through motion links is returned.
     """
     n = len(times)
+    if link_endpoints and (n < 2 or len(rows[0]) != 1 or len(rows[-1]) != 1):
+        raise ValueError("Linked endpoints require one candidate at each end")
     step = float(np.median(np.diff(times))) if n > 1 else 0.2
     K = max(1, int(round(cfg.max_link_s / step)))
     use_angular = bool(cfg.angular_link and image_size is not None)
@@ -419,10 +425,10 @@ def track_ball(
     run_min, run_arg = np.inf, -1
     for k in range(n):
         m = len(rows[k])
-        start_cost = cfg.miss_cost * k
+        start_cost = np.inf if link_endpoints and k else cfg.miss_cost * k
         restart = (
             run_min + cfg.miss_cost * (k - 1) + cfg.restart_cost
-            if run_arg >= 0
+            if run_arg >= 0 and not link_endpoints
             else np.inf
         )
         base = min(start_cost, restart)
@@ -457,7 +463,12 @@ def track_ball(
                 c = base + emit[k]
                 bk = np.tile([base_from, -1], (m, 1))
             lk = np.zeros(m, dtype=bool)
-            for kp in range(max(0, k - K), k):
+            first = max(0, k - K)
+            if link_endpoints:
+                # A reviewed endpoint can fall between ordinary detector samples.
+                # Bound the motion link by elapsed time on this irregular grid.
+                first = np.searchsorted(times, times[k] - cfg.max_link_s - 1e-9)
+            for kp in range(first, k):
                 if not len(rows[kp]):
                     continue
                 dt = times[k] - times[kp]
@@ -502,8 +513,11 @@ def track_ball(
     finish = best + cfg.miss_cost * (n - 1 - np.arange(n))
     choice = np.full(n, -1, dtype=np.int64)
     is_link = np.zeros(n, dtype=bool)
-    if n and np.isfinite(finish).any() and finish.min() < cfg.miss_cost * n:
-        k = int(np.argmin(finish))
+    if link_endpoints:
+        k = n - 1 if np.isfinite(best[-1]) else -1
+    else:
+        k = int(np.argmin(finish)) if n and finish.min() < cfg.miss_cost * n else -1
+    if k >= 0:
         i = int(best_arg[k])
         while k >= 0 and i >= 0:
             choice[k] = i
