@@ -167,6 +167,12 @@ and moving 58 -> 34 %, top-hat 42 -> 35 %, whiteness 42 -> 29 %, sharpen / denoi
 Unseen, plain / white-moving / top-hat: Irondequoit 06.15 18/26/28 %, Fairport 06.06 37/54/54, Fairport 05.28 11/61/44,
 Pittsford 06.01 10/21/25. Irondequoit is the hardest (ball in some filter's top 5 only 42 %).
 
+**Screen result (2026-12-19/20, ds_v2, 30 epochs).** Within 15 px on all unseen games, baseline by seed: 4070 56.6 and
+54.1 %; 1060 55.4 and 56.9 % (1.5-2.5 points of chance). Every degradation, input filter, colour, position and the
+three spot channels landed at 53.2-57.3 %: **none beat the baseline**. The fixed-filter study did not carry over to the
+model. 100 epochs: 57.8-58.7 % (small gain); 1, 3 or 5 frames made no difference. Training crops reach 90 % (30
+epochs) to 97 % (100), so the gap to unseen games is data, not capacity; a learning curve tests that next.
+
 ## Iteration
 Build one crop dataset (several frames per sample, stored once), then train small models in minutes to an hour on the
 RTX 4070. Baseline first; a factor is kept only if measure 1 or 2 improves. Training code gets a cold review before
