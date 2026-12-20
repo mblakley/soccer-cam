@@ -95,7 +95,11 @@ far line they generally are not, so **a ball above the far outline is in the air
 separately (Lakefront: 160 of 519, a lower bound on airborne). Ground-position expected size does not apply to them.
 
 ## Measures
-1. Held-out human labels, crop placed with random offset: share found within 15 and 50 px, by far / middle / near and
+1**The goal is the ball's actual location (Mark, 2026-12-19)**, not merely keeping it in frame. Headline numbers are
+location numbers: error within the ball's own size (15 px as a stand-in until sizes are used) and median error. Within
+50 px is reported only as a diagnostic.
+
+. Held-out human labels, crop placed with random offset: share found within 15 and 50 px, by far / middle / near and
    in-air; false finds on crops without a ball.
 2. Replay as the hare between B sightings: share of human labels within 150 px and in frame, against the straight line
    and the motion-only hare v0 (Fairport 05.28 h1: median 137 px, 53 % within 150 px).
