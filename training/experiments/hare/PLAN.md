@@ -222,23 +222,28 @@ Test games (never trained on): Fairport 06.06, Pittsford 05.07, Lakefront Sulliv
 4. **Why wrong** (needs B's candidate list at those frames): hare wrong while B's top pick was right; B listed the ball but ranked it lower; B never listed it.
 5. **Cost**: tortoise passes per 1,000 frames, converted to Xe hours; hare ms per frame once measured.
 6. **Pictures** of a sample of wrong claims, looked at by the author each round (spare ball, player, marking, other).
-7. **Mining**: wrong claims per 1,000 labelled frames on the training games; it should fall round on round.
+7. **Mining**: the wrong-claim rate is measured on the unseen games (signal 3), never on the training games: it falls there by memorisation once the claims are trained on. The mined set only supplies data. Mined claims are only what the loop itself claimed going forwards (not frames filled in afterwards), capped at 5 per still spot and 150 per game, and a window is dropped if it holds any human-labelled ball of that game. Claims on frames where the person saw no ball are not mined yet (their positions are not recorded: record them next run; `out_of_play` frames hold the real ball and stay out).
 8. **Training health**: the per-sample score on the test samples (as before), seed spread.
 
+### Roles of the test games
+Fairport 06.06 has been used to choose the 1 s wait, the centre rule and the game-ball rule, so it is a **dev** game from here on. The test games are Pittsford 05.07 (144 labelled frames in stretches) and Lakefront Sullivan 06.06 (tiny: 8 frames in stretches), so test power is thin until the whole-game check against the reference model exists. Baselines on the same stretches, to read ball-in-frame against: a camera fixed on the field centre, B alone at the labelled frames, and the reference model's own track.
+
 ### Comparing two versions
-Same frames, paired by frame. A difference counts only if it is larger than the seed spread (two seeds minimum for any claim about a training change) and larger than the sampling noise of the frame count (about 5 points at 95% for 300 frames). Selection among variants is done on the test games together, never on one game; the gate games are touched once, at the end.
+Same frames, paired by frame. A difference counts only if it is larger than the seed spread (two seeds minimum for any claim about a training change) and larger than the sampling noise. Labelled frames sit in a few stretches, so the effective sample is the number of stretches, not frames: report the stretch count and a bootstrap over stretches; 5 points at 300 frames is a floor. Selection among variants is done on the test games together, never on one game; the gate games are touched once, at the end.
 
 ### One round
 1. Verify the inputs: commit, dataset and label hashes, seeds, split. 2. Train (two seeds, with and without the change). 3. Score on the test samples. 4. Run the loop on the three test games and on the mining games. 5. Fill the signals above; look at pictures. 6. Decide: keep, revert, or change the next thing; one change at a time. 7. Record in EXPERIMENTS.md (append-only) with commit and model hashes. 8. Mine the new wrong claims for the next round.
 
 ### Stop rules
-Stop iterating a lever when two rounds in a row change ball-in-frame by less than the noise, or the target is met. Target to hold for now: ball in frame at least 90% on the test games with tortoise passes at or under 1.3% of frames. Revisit the target with the owner after round 2.
+Stop iterating a lever when a round's change in ball-in-frame is inside the noise on the test games and no failure class in the split has moved, or the target is met. Target for now: ball in frame at least 90% on the test games; tortoise passes are reported against the 1.3% budget but are a constraint to design towards, not yet a pass mark (B ranks the ball first only about half the time). Measure the hare's ms per frame on the Xe, with 8K decode, before round 1: decode is the ceiling. Revisit the target with the owner after round 2.
 
 ### Known limits of this plan (to be closed, not hidden)
 - The test stretches are where a person found the ball, so they favour ball-visible play. A full-game check is needed before saying "one track": run the loop over whole unseen games and compare with the reference model's confident detections, with the owner settling disagreements.
 - Mining on the games the hare trained on understates its mistakes. Mine unlabelled games through disagreement with the reference model too.
 - The geometry diameter is about 1.9x smaller than the sizes the owner measured, so "on the ball" is strict; ball in frame is the fairer headline.
 - The framer here plans offline with some lookahead; live framing will be a little worse.
+- Hard negatives teach the hare to suppress still balls, which a free kick or goal kick also is: watch the loss on real still balls (restart frames) and cap duplicates.
+- Leakage: B trained on Fairport 05.28 and 05.30, Pittsford 06.01 and Hilton 06.08, and the hare trains on games against the same opponents as the test games (different days and camera set-ups, per the owner); B does not train on any hare test game.
 - Cold start: the first ball chosen sticks. Use the kick-off time and the centre spot as a prior at game start.
 - The half-second rule (owner) vs the one-second wait (better on Fairport): resolve with the owner after round 1.
 
