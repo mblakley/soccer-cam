@@ -243,6 +243,87 @@ def size_sets(ds: Path, sets: Path, n_air: int, n_other: int, side: int, seed: i
         print(f"{out.name}: {len(entries)} balls", flush=True)
 
 
+def clip_sets(ds: Path, sets: Path, side: int, radius: int = 10):
+    """Short clips around the test balls a person could not size from one frame. Strip
+    ``k * 100 + j`` is frame ``j`` of item ``k``; the page answers ``seen<offset>`` or
+    ``unseen`` on the item's middle strip."""
+    import cv2  # noqa: PLC0415
+
+    from training.data_prep.segment_decode import (
+        iter_frames_from_segments,  # noqa: PLC0415
+    )
+
+    man = json.loads((ds / "manifest.json").read_bytes())
+    dirs = {g["game_id"]: Path(g["game_dir"]) for g in man["spec"]["games"]}
+    for src in sorted(sets.glob("*__hare_size1")):
+        game = src.name.removesuffix("__hare_size1")
+        refuse_role(game, "test")
+        answers = json.loads((src / "labels.json").read_bytes())
+        answers = answers if isinstance(answers, list) else answers.values()
+        unsure = {r["frame_idx"] for r in answers if r.get("size_source") != "human"}
+        items = [e for e in json.loads((src / "manifest.json").read_bytes())["frames"]
+                 if e["frame_idx"] in unsure]  # fmt: skip
+        if not items:
+            continue
+        out = sets / f"{game}__hare_clip1"
+        if (out / "labels.json").exists():
+            raise SystemExit(f"refused: {out.name} already has answers")
+        (out / "strips").mkdir(parents=True, exist_ok=True)
+        gj = json.loads((dirs[game] / "game.json").read_bytes())
+        segs = sorted(gj["segments"], key=lambda s: int(s["global_offset"]))
+        need = {}
+        for k, e in enumerate(items):
+            for j in range(2 * radius + 1):
+                need.setdefault(e["frame_idx"] + j - radius, []).append((k, j))
+        corner = {}
+        for g, img in iter_frames_from_segments(
+            dirs[game], segs, sorted(need), int(gj.get("video_rotation", 0) or 0),
+            hwaccel=False,
+        ):  # fmt: skip
+            h, w = img.shape[:2]
+            for k, j in need[g]:
+                e = items[k]
+                x0 = int(np.clip(round(e["hint_x"]) - side // 2, 0, w - side))
+                y0 = int(np.clip(round(e["hint_y"]) - side // 2, 0, h - side))
+                corner[k] = (x0, y0)
+                cv2.imwrite(
+                    str(out / "strips" / f"f{k * 100 + j:06d}.jpg"),
+                    img[y0 : y0 + side, x0 : x0 + side],
+                    [cv2.IMWRITE_JPEG_QUALITY, 92],
+                )
+        entries = [
+            {
+                "frame_idx": k * 100 + radius,
+                "label_t": e["frame_idx"],
+                "seg": e["seg"],
+                "f": e["f"],
+                "hint_x": e["hint_x"],
+                "hint_y": e["hint_y"],
+                "crop_x0": corner[k][0],
+                "crop_y0": corner[k][1],
+                "crop_w": side,
+                "crop_h": side,
+                "radius": radius,
+            }
+            for k, e in enumerate(items)
+            if k in corner
+        ]
+        (out / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "set": out.name,
+                    "game_id": game,
+                    "criteria": "Can the ball be seen in motion? (scoring only)",
+                    "full_frame": False,
+                    "priority": 2,
+                    "n_frames": len(entries),
+                    "frames": entries,
+                }
+            )
+        )
+        print(f"{out.name}: {len(entries)} clips", flush=True)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -265,7 +346,14 @@ def main(argv=None):
     z.add_argument("--air", type=int, default=60)
     z.add_argument("--other", type=int, default=90)
     z.add_argument("--side", type=int, default=96)
+    c = sub.add_parser("clips")
+    c.add_argument("--data", required=True)
+    c.add_argument("--sets", required=True)
+    c.add_argument("--side", type=int, default=256)
     a = ap.parse_args(argv)
+    if a.cmd == "clips":
+        clip_sets(Path(a.data), Path(a.sets), a.side)
+        return
     if a.cmd == "size":
         size_sets(Path(a.data), Path(a.sets), a.air, a.other, a.side)
         return
