@@ -136,6 +136,9 @@ times (`tortoise.py`). The detector was trained on Lakefront 06.07; its training
 **Scope (Mark, 2026-12-19): choosing among candidates is the ball framer's job, which comes after detection.** The hare and
 the full-field detector are judged on whether the ball is found at its true position, not on which candidate ranks first.
 
+**Experiment 1, frames, 2026-12-19** (ds_v1 split; one run each). Within 15 px / 50 px. Lakefront: 1 frame 68/74, 3 frames
+63/70, 5 frames 63/71. Fairport 05.28: 60/65, 63/71, 58/66. Extra frames with differences, stacked this way, did not help.
+
 ## Iteration
 Build one crop dataset (several frames per sample, stored once), then train small models in minutes to an hour on the
 RTX 4070. Baseline first; a factor is kept only if measure 1 or 2 improves. Training code gets a cold review before
