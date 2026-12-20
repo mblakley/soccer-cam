@@ -20,6 +20,24 @@ Output: ball heatmap at t (plus sub-pixel offset and size) and an explicit "no b
 - Evaluation, never trained on: human ball labels of Fairport 05.28, Western NY Flash 05.30, Upper 90 05.10,
   Irondequoit 06.04. Gate games stay for the final, separate check.
 
+## Stage one: short clips with frequent labels (Mark, 2026-12-19)
+A "dense clip" is 8 or more human ball labels in one segment with gaps of 8 frames or less.
+
+| Use | Game | Clips | Labels | Frames |
+|---|---|---|---|---|
+| train | Irondequoit 06.15 | 12 | 219 | 1560 |
+| train | Fairport 06.06 | 6 | 107 | 808 |
+| train | Chili 05.27 | 3 | 31 | 212 |
+| test (held out) | Lakefront 06.07 home | 3 | 55 | 384 |
+| test (held out) | Fairport 05.28 labels | | 62 | |
+| final check only | Spencerport 05.31 (gate) | 39 | 924 | 4989 |
+
+- Every frame of a clip is a sample: between two human labels at most 8 frames apart the position is interpolated
+  (training only; scoring uses the human labels themselves).
+- Extra training positions: B rows on every frame of the training clips, used only where they agree with the labels.
+- Store wide crops (512 source px, frames t-4..t+4) once, so crop size, frame count and channels vary without a
+  rebuild. Small data: a first model should train in minutes, and it must first prove it can fit its training clips.
+
 ## Factors (change one at a time from the baseline)
 | # | Factor | Baseline | Variants |
 |---|---|---|---|
