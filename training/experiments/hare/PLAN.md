@@ -176,7 +176,7 @@ epochs) to 97 % (100), so the gap to unseen games is data, not capacity; a learn
 **Learning curve (2026-12-20, 1060, two seeds, equal training steps).** Within 15 px on all unseen games: 600 samples
 50 %, 1200 54 %, 1800 55.5 %, 2426 59 % (Irondequoit 33, 37, 39, 43 %). Still rising: more data is the lever.
 **Added data:** a reference model's finds on four training games (confident, consistent, moving; 4350 kept; agreed with
-a person on 102 of 112 comparable frames). Caveats: about 6 % are from outside play; only the training venues.
+a person on 102 of 116 comparable frames). Caveats: about 6 % are from outside play; only the training venues.
 
 ## Iteration
 Build one crop dataset (several frames per sample, stored once), then train small models in minutes to an hour on the
