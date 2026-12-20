@@ -167,6 +167,82 @@ def build(
     print(f"{set_name}: {len(entries)} frames, {len(have)} context", flush=True)
 
 
+def size_sets(ds: Path, sets: Path, n_air: int, n_other: int, side: int, seed: int = 0):
+    """Tight crops around labelled test balls, for a person to size (scoring only, never
+    training): ``n_air`` above the far line and ``n_other`` of the rest, at random."""
+    import cv2  # noqa: PLC0415
+
+    rng = np.random.default_rng(seed)
+    man = json.loads((ds / "manifest.json").read_bytes())
+    dirs = {g["game_id"]: g["game_dir"] for g in man["spec"]["games"]}
+    balls, air = [], []
+    for game, info in man["games"].items():
+        if info["role"] != "test":
+            continue
+        refuse_role(game, "test")
+        gj = json.loads((Path(dirs[game]) / "game.json").read_bytes())
+        pts = np.asarray(gj["field_polygon"], float)
+        top = pts[np.argsort(pts[:, 1])][:6]  # the far touchline's points
+        top = top[np.argsort(top[:, 0])]
+        with open(ds / game / "samples.jsonl") as fh:
+            for s in map(json.loads, fh):
+                if s["kind"] != "ball":
+                    continue
+                x, y = (s["window"][i] + s["ball_store"][i] for i in (0, 1))
+                above = y < np.interp(x, top[:, 0], top[:, 1]) - 10
+                (air if above else balls).append(s)
+    other = balls
+    chosen = []
+    for group, n in ((air, n_air), (other, n_other)):
+        chosen += [group[i] for i in rng.permutation(len(group))[:n]]
+    radius = int(man["spec"]["radius"])
+    for game in sorted({s["game"] for s in chosen}):
+        out = sets / f"{game}__hare_size1"
+        if (out / "labels.json").exists():
+            raise SystemExit(f"refused: {out.name} already has answers")
+        (out / "strips").mkdir(parents=True, exist_ok=True)
+        entries = []
+        for s in sorted((s for s in chosen if s["game"] == game), key=lambda s: s["t"]):
+            with np.load(ds / game / "samples" / f"{s['i']}.npz") as z:
+                img = cv2.imdecode(z[f"f{radius}"], cv2.IMREAD_COLOR)
+            bx, by = s["ball_store"]
+            x0 = int(np.clip(round(bx) - side // 2, 0, img.shape[1] - side))
+            y0 = int(np.clip(round(by) - side // 2, 0, img.shape[0] - side))
+            cv2.imwrite(
+                str(out / "strips" / f"f{s['t']:06d}.jpg"),
+                img[y0 : y0 + side, x0 : x0 + side],
+                [cv2.IMWRITE_JPEG_QUALITY, 95],
+            )
+            left, top = s["window"][0], s["window"][1]
+            entries.append(
+                {
+                    "frame_idx": s["t"],
+                    "seg": s["seg"],
+                    "f": s["f"],
+                    "hint_x": left + bx,
+                    "hint_y": top + by,
+                    "crop_x0": left + x0,
+                    "crop_y0": top + y0,
+                    "crop_w": side,
+                    "crop_h": side,
+                }
+            )
+        (out / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "set": out.name,
+                    "game_id": game,
+                    "criteria": "Size the ball (scoring only).",
+                    "full_frame": False,
+                    "priority": 2,
+                    "n_frames": len(entries),
+                    "frames": entries,
+                }
+            )
+        )
+        print(f"{out.name}: {len(entries)} balls", flush=True)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -183,7 +259,16 @@ def main(argv=None):
     b.add_argument("--ctx", required=True)
     b.add_argument("--suffix", default="hare_b1")
     b.add_argument("--radius", type=int, default=6)
+    z = sub.add_parser("size")
+    z.add_argument("--data", required=True)
+    z.add_argument("--sets", required=True)
+    z.add_argument("--air", type=int, default=60)
+    z.add_argument("--other", type=int, default=90)
+    z.add_argument("--side", type=int, default=96)
     a = ap.parse_args(argv)
+    if a.cmd == "size":
+        size_sets(Path(a.data), Path(a.sets), a.air, a.other, a.side)
+        return
     if a.cmd == "pick":
         frames, _size, (game, _, _) = load_rows(a.rows)
         doc = json.loads(Path(a.reference).read_bytes())
