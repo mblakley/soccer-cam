@@ -6,7 +6,8 @@ For each game in the spec (``{"seed", "games": [{"game_id", "role", "game_dir", 
   test (``common.refuse_role``), before any decode;
 - read ``game.json`` (segments, field polygon, ``video_rotation``) and ``ball_labels.jsonl`` from
   ``game_dir``; human rows only;
-- ``train``: every frame of every dense clip is a positive sample (human label or interpolated);
+- ``train``: every frame of every dense clip is a positive sample (human label or interpolated),
+  plus, with ``"labels": "all"``, every other human ball label;
   ``test``: every human ball label (``"labels": "all"``, the default) or only those in dense clips
   (``"labels": "clips"``), positions exactly as labelled;
 - per positive, with probability ``neg_per_pos``, an empty sample: a window on the same frame at a
@@ -92,6 +93,11 @@ def plan_game(g: dict, spec: dict, smoke: int):
                     skipped["non_ball_verdict"] += 1
                     continue
                 pos.append((seg, f, x, y, kind, ci))
+        if g.get("labels") == "all":  # also the human labels that are in no dense clip
+            for (seg, f), v in sorted(verdicts.items()):
+                if v[0] == "ball" and (seg, f) not in known:
+                    known[(seg, f)] = v[1]
+                    pos.append((seg, f, v[1][0], v[1][1], "human", None))
     else:
         mode = g.get("labels", "all")
         if mode not in ("all", "clips"):

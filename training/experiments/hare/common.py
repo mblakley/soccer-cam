@@ -23,15 +23,16 @@ import numpy as np
 
 from training.experiments.tile_gate.common import GATE_GAMES, NOT_FOR_TRAINING
 
-# Evaluation games (PLAN.md "Evaluation, never trained on" and stage one's held-out test game).
+# Never trained on: the games detector B did not train on, so hare and B are tested on the same
+# unseen games (PLAN.md, "Split, matched to B").
 HELD_OUT = frozenset(
     {
         "heat__2026.05.28_vs_Fairport_away",
-        "heat__2026.05.30_vs_Western_NY_Flash_away",
-        "flash__2026.05.10_vs_Upper_90_FC_home",
-        "flash__2026.05.10_vs_Upper_90_FC_home_11.19",
-        "heat__2026.06.04_vs_Irondequoit_away",
-        "heat__2026.06.07_vs_Lakefront_SC_home",
+        "heat__2026.06.01_vs_Pittsford_Mustangs_away",
+        "heat__2026.06.06_vs_Fairport_away",
+        "heat__2026.06.06_vs_Lakefront_SC_Sullivan_away",
+        "heat__2026.06.08_vs_Hilton_Heat_Flaitz_away",
+        "heat__2026.06.15_vs_Irondequoit_away",
     }
 )
 NOT_FOR_HARE_TRAINING = NOT_FOR_TRAINING | HELD_OUT

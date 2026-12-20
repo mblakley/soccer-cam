@@ -142,14 +142,14 @@ def test_heat_target_decodes_back_to_ball():
 
 
 def test_refuse_role():
-    hc.refuse_role("heat__2026.06.15_vs_Irondequoit_away", "train")
-    hc.refuse_role("heat__2026.06.07_vs_Lakefront_SC_home", "test")
+    hc.refuse_role("heat__2026.06.07_vs_Lakefront_SC_home", "train")
+    hc.refuse_role("heat__2026.06.15_vs_Irondequoit_away", "test")
     for gid, role in [
-        ("heat__2026.06.07_vs_Lakefront_SC_home", "train"),  # held out
+        ("heat__2026.06.15_vs_Irondequoit_away", "train"),  # held out
         ("heat__2026.05.27_vs_Chili_Vortex_away", "train"),  # gate venue
         ("heat__2026.05.31_vs_Spencerport_gold_2_away", "train"),  # gate
         ("heat__2026.05.31_vs_Spencerport_gold_2_away", "test"),  # final check only
-        ("heat__2026.06.15_vs_Irondequoit_away", "val"),
+        ("heat__2026.06.07_vs_Lakefront_SC_home", "val"),
     ]:
         with pytest.raises(SystemExit):
             hc.refuse_role(gid, role)

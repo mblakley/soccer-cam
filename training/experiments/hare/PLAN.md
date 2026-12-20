@@ -77,6 +77,17 @@ baseline crop is 256 (the ball can land anywhere). Fairport 05.28 (test) is prob
 (training): read it as same-venue and quote Lakefront on its own. False finds are on random field crops until there are
 negatives around people and static spots.
 
+## Split, matched to B (Mark, 2026-12-19; replaces the locked test set below)
+
+Train on games detector B trained on, test on games it never saw, so the two are compared on the same unseen games.
+- Train: Lakefront 06.07 home, Pittsford 05.07 (18.28), Western NY Flash 05.30, BU15 06.07, Irondequoit 06.04 (every
+  human ball label). Also trained by B but left out: Cuyahoga 03.21, Upper 90 05.10 and Chili 05.27 (share a venue with
+  a gate game); Lakefront 06.10 and the 2024 games (labels not in the game folder, or other camera).
+- Test: Irondequoit 06.15, Fairport 06.06, Fairport 05.28, Pittsford 06.01. Irondequoit is reported as headline.
+- Reserved: Hilton 06.08, Lakefront Sullivan 06.06, gate games.
+- Caveat: Pittsford 06.01 shares a park with BU15 and Lakefront 06.07. Results before this split (ds_v1) used
+  other games and are not comparable.
+
 ## Test set, locked 2026-12-19 (before any baseline score)
 
 - **Clean test: Lakefront 06.07 home, all 519 human ball labels.** Headline numbers are this game alone.
