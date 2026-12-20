@@ -148,6 +148,10 @@ def test_refuse_role():
     hc.refuse_role("heat__2026.05.27_vs_Chili_Vortex_away", "train")
     for gid, role in [
         ("heat__2026.06.15_vs_Irondequoit_away", "train"),  # held out
+        (
+            "heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28",
+            "train",
+        ),  # held out for test
         ("heat__2026.05.31_vs_Spencerport_gold_2_away", "train"),  # gate
         ("heat__2026.05.31_vs_Spencerport_gold_2_away", "test"),  # final check only
         ("heat__2026.06.07_vs_Lakefront_SC_home", "val"),

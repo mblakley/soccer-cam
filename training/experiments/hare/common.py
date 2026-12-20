@@ -25,12 +25,13 @@ from training.experiments.tile_gate.common import GATE_GAMES
 
 # Never trained on: the games detector B did not train on, so hare and B are tested on the same
 # unseen games (PLAN.md, "Split, matched to B").
-# the hare has its own split: two games kept for testing, one whose labels sit on the wrong
+# the hare has its own split: three games kept for testing, one whose labels sit on the wrong
 # frames, and the final-check games. The full-field detector and framer keep their own.
 HELD_OUT = frozenset(
     {
         "heat__2026.06.06_vs_Fairport_away",
         "heat__2026.06.06_vs_Lakefront_SC_Sullivan_away",
+        "heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28",
         "heat__2026.06.15_vs_Irondequoit_away",
     }
 )

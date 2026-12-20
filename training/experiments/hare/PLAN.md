@@ -198,8 +198,8 @@ both a person's ball labels and that camera path: share of labels in view, and c
 detector only when lost, and the hare working backwards from where it was found again.
 
 **Hare's own split (2026-12-20, replaces the venue and matched-split exclusions above).** The camera is set up afresh
-each game, so a shared venue does not matter. Never trained on: the final-check games, the two test games (Fairport
-06.06, Lakefront Sullivan 06.06) and Irondequoit 06.15 (misplaced labels). Everything else is training data.
+each game, so a shared venue does not matter. Never trained on: the final-check games, the three test games (Fairport
+06.06, Lakefront Sullivan 06.06, Pittsford 05.07 with its 503 labels, held out 2026-12-20 for test power) and Irondequoit 06.15 (misplaced labels). Everything else is training data.
 Comparisons with the full-field detector are fair only on games it did not train on.
 
 ## Iteration
