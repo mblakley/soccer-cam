@@ -72,25 +72,26 @@ def reference_positives(finds, segs, verdicts, clear: int = 8):
     return out
 
 
-def mined_windows(empties, segs, known, store, radius, rng):
-    """``(seg, f, x, y)`` for each wrong claim whose window, shifted a little, holds no labelled
-    ball on any of the frames the sample covers."""
+def mined_windows(empties, segs, known, store, radius, rng, copies: int = 1):
+    """``(seg, f, x, y)``: ``copies`` windows, each shifted a little, for each wrong claim, kept
+    when they hold no labelled ball on any of the frames the sample covers."""
     out = []
     for e in empties:
         for s in segs:
             f = int(e["t"]) - int(s["global_offset"])
             if 0 <= f < int(s["frames"]):
-                x = float(e["x"]) + float(rng.uniform(-40, 40))
-                y = float(e["y"]) + float(rng.uniform(-40, 40))
-                half = store / 2
-                holds = any(
-                    abs(kx - x) <= half and abs(ky - y) <= half
-                    for d in range(-radius, radius + 1)
-                    if (s["seg"], f + d) in known
-                    for kx, ky in [known[(s["seg"], f + d)]]
-                )
-                if not holds:
-                    out.append((s["seg"], f, x, y))
+                for _ in range(copies):
+                    x = float(e["x"]) + float(rng.uniform(-40, 40))
+                    y = float(e["y"]) + float(rng.uniform(-40, 40))
+                    half = store / 2
+                    holds = any(
+                        abs(kx - x) <= half and abs(ky - y) <= half
+                        for d in range(-radius, radius + 1)
+                        if (s["seg"], f + d) in known
+                        for kx, ky in [known[(s["seg"], f + d)]]
+                    )
+                    if not holds:
+                        out.append((s["seg"], f, x, y))
                 break
     return out
 
@@ -233,8 +234,9 @@ def plan_game(g: dict, spec: dict, smoke: int):
             raise SystemExit(f"refused: {g['mined']} is not {gid}'s wrong claims")
         if doc["game_json_sha256"] != sha256_bytes(gj_bytes):
             raise SystemExit(f"refused: {gid} game.json changed since the claims")
-        kept = mined_windows(doc["empties"], segs, known, store, radius, rng)
-        skipped["mined_dropped"] = len(doc["empties"]) - len(kept)
+        copies = int(g.get("mined_copies", 3))
+        kept = mined_windows(doc["empties"], segs, known, store, radius, rng, copies)
+        skipped["mined_dropped"] = copies * len(doc["empties"]) - len(kept)
         for seg, f, x, y in kept:
             samples.append(
                 {

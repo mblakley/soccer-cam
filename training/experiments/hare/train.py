@@ -337,6 +337,11 @@ def parse(argv=None):
         default=0.0,
         help="drop positives whose human-drawn size is below this",
     )
+    ap.add_argument(
+        "--drop-label",
+        default="",
+        help="comma list of sample labels to leave out, e.g. mined (to train the same data without them)",
+    )
     ap.add_argument("--epochs", type=int, default=30)
     ap.add_argument("--batch", type=int, default=32)
     ap.add_argument("--lr", type=float, default=2e-3)
@@ -370,6 +375,9 @@ def main(argv=None):
         items = [
             it for it in items if not (it.get("d_px") and it["d_px"] < a.min_ball_px)
         ]
+    if a.drop_label:
+        drop = set(a.drop_label.split(","))
+        items = [it for it in items if it.get("label") not in drop]
     if a.max_items:
         rng = np.random.default_rng(a.seed)
         items = [items[i] for i in sorted(rng.permutation(len(items))[: a.max_items])]
