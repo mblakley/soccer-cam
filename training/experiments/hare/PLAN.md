@@ -83,6 +83,13 @@ negatives around people and static spots.
 - Secondary, same field as a training game: Fairport 05.28 (62 labels). Reported separately, never pooled into the headline.
 - Spencerport 05.31 stays the final check. No game moves between train and test after seeing a score.
 
+## Where the ball can be (Mark, 2026-12-19)
+
+A dome over the field, and sometimes out of bounds. The off-pitch hint is the field outline extended upward with a
+margin: a mask channel with the pixels kept, never a filter. Human labels still outside the upward-open outline:
+Lakefront 4/519, Fairport 05.28 2/62, Fairport 06.06 0/107, Irondequoit 84/219 (outline or out-of-play; check by eye).
+Player boxes cover 25 % of labelled balls (14 % even narrowed with the bottom quarter open): a hint only.
+
 ## Measures
 1. Held-out human labels, crop placed with random offset: share found within 15 and 50 px, by far / middle / near and
    in-air; false finds on crops without a ball.
