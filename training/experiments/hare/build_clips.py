@@ -81,6 +81,12 @@ def plan_game(g: dict, spec: dict, smoke: int):
     # a training game with only reference finds may have no human labels yet
     optional = role == "train" and g.get("reference") and not labels.exists()
     lab_bytes = b"" if optional else labels.read_bytes()
+    if g.get("answers"):
+        # a person's answers from labeler sets, in ball_labels.jsonl form; the game's own file
+        # comes after and wins. Training only, so that the test samples do not move.
+        if role != "train":
+            raise SystemExit(f"refused: {gid} answers are for training games only")
+        lab_bytes = Path(g["answers"]).read_bytes() + b"\n" + lab_bytes
     gj = json.loads(gj_bytes)
     if gj.get("game_id") != gid:
         raise SystemExit(f"refused: game.json is for {gj.get('game_id')}, not {gid}")
