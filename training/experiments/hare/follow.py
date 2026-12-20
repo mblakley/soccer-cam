@@ -275,6 +275,23 @@ def score_frame(t, clip, got, alone, label, diameter):
     }
 
 
+def framed_in_view(view, out, clip, labels, size):
+    """The ball framer on the loop's positions (a frame with no answer is no information),
+    scored the way the renderer applies it: is the labelled ball inside the rendered frame."""
+    from training.cli.framer_measure import ball_in_frame  # noqa: PLC0415
+    from video_grouper.inference.camera_planner import plan_camera  # noqa: PLC0415
+
+    start, end = clip
+    path = [(out[t][0], out[t][1]) if t in out else None for t in range(start, end + 1)]
+    commands = plan_camera(path, src_w=size[0], src_h=size[1])
+    rows = [
+        {"frame": t, "action": "ball", "xy": labels[t]}
+        for t in sorted(labels)
+        if start <= t <= end
+    ]
+    return ball_in_frame(view, commands, start, rows)["rows"]
+
+
 def save_claim(folder: Path, kind, t, got, img, size: int = 192):
     """A picture of what the loop claimed, centred on the claim, for looking at."""
     h, w = img.shape[:2]
@@ -337,6 +354,8 @@ def main(argv=None):
             if action != "ball" and seg in offs
         }
         empty_rows = {k: [] for k in VARIANTS}
+        framed = {k: [] for k in VARIANTS}
+        view = None
         clips, total = [], 0
         for start, end in stretches(labels, a.gap, a.min_len):
             if total >= a.max_frames:
@@ -377,9 +396,21 @@ def main(argv=None):
                 geo = build_field_geometry(
                     np.asarray(polygon, float), image_size=(w, h)
                 )
+            if view is None and hare_model.frames:
+                from training.cli.framer_measure import RenderedView  # noqa: PLC0415
+
+                view = RenderedView(polygon, w, h)
             frames += clip[1] - clip[0] + 1
             for name, f in fs.items():
                 calls[name] += f.tortoise_calls
+                framed[name] += [
+                    {
+                        "t": r["frame"],
+                        "in_frame": bool(r["in_frame"]),
+                        "length": clip[1] - clip[0] + 1,
+                    }
+                    for r in framed_in_view(view, f.out, clip, labels, (w, h))
+                ]
                 for t in sorted(empties):
                     if clip[0] <= t <= clip[1]:
                         got = f.out.get(t)
@@ -428,10 +459,25 @@ def main(argv=None):
                     else None
                 )
                 by[f"labels_{label}"] = len(sub)
+            fr = framed[name]
+            by["ball_in_frame"] = (
+                round(sum(x["in_frame"] for x in fr) / len(fr), 3) if fr else None
+            )
+            for label, keep in (
+                ("short", lambda x: x["length"] < 100),
+                ("long", lambda x: x["length"] >= 100),
+            ):
+                sub = [x for x in fr if keep(x)]
+                by[f"ball_in_frame_{label}"] = (
+                    round(sum(x["in_frame"] for x in sub) / len(sub), 3)
+                    if sub
+                    else None
+                )
             share["breakdown"] = by
             report[g["game_id"]]["variants"][name] = {
                 "labels": len(r),
                 "empty_rows": e,
+                "framed": fr,
                 "tortoise_calls": calls[name],
                 "shares": share,
                 "rows": r,

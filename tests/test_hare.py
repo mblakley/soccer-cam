@@ -469,3 +469,22 @@ def test_scoring_tells_the_right_ball_from_another_claim():
     none = score_frame(5, clip, None, None, label, 10.0)
     assert (right["kind"], other["kind"], none["kind"]) == ("correct", "other", "none")
     assert right["length"] == 151
+
+
+def test_framer_scores_a_ball_the_loop_followed():
+    from training.cli.framer_measure import RenderedView
+    from training.experiments.hare.follow import framed_in_view
+
+    # a real field outline (7680x2160 panorama)
+    poly = [
+        [184.6, 1198.8], [2534.0, 1378.3], [3726.2, 1360.4], [5361.6, 1318.7],
+        [7452.4, 1235.1], [5804.9, 453.5], [4427.1, 244.6], [3714.2, 202.9],
+        [3252.9, 226.7], [2318.4, 322.2],
+    ]  # fmt: skip
+    view = RenderedView(poly, 7680, 2160)
+    ball = (3700.0, 900.0)
+    out = dict.fromkeys(range(80), (*ball, "hare"))
+    right = framed_in_view(view, out, (0, 79), {60: ball}, (7680, 2160))
+    assert bool(right[0]["in_frame"])
+    far_away = framed_in_view(view, out, (0, 79), {60: (300.0, 1100.0)}, (7680, 2160))
+    assert not far_away[0]["in_frame"]
