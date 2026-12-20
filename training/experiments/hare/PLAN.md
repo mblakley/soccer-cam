@@ -87,7 +87,7 @@ negatives around people and static spots.
 
 A dome over the field, and sometimes out of bounds. The off-pitch hint is the field outline extended upward with a
 margin: a mask channel with the pixels kept, never a filter. Human labels still outside the upward-open outline:
-Lakefront 4/519, Fairport 05.28 2/62, Fairport 06.06 0/107, Irondequoit 84/219 (outline or out-of-play; check by eye).
+Lakefront 4/519, Fairport 05.28 2/62, Fairport 06.06 0/107, Irondequoit 84/219 (Mark checked: all out of bounds; outline fine; kept in training).
 Player boxes cover 25 % of labelled balls (14 % even narrowed with the bottom quarter open): a hint only.
 
 ## Measures
