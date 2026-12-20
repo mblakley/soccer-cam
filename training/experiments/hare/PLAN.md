@@ -77,6 +77,12 @@ baseline crop is 256 (the ball can land anywhere). Fairport 05.28 (test) is prob
 (training): read it as same-venue and quote Lakefront on its own. False finds are on random field crops until there are
 negatives around people and static spots.
 
+## Test set, locked 2026-12-19 (before any baseline score)
+
+- **Clean test: Lakefront 06.07 home, all 519 human ball labels.** Headline numbers are this game alone.
+- Secondary, same field as a training game: Fairport 05.28 (62 labels). Reported separately, never pooled into the headline.
+- Spencerport 05.31 stays the final check. No game moves between train and test after seeing a score.
+
 ## Measures
 1. Held-out human labels, crop placed with random offset: share found within 15 and 50 px, by far / middle / near and
    in-air; false finds on crops without a ball.
