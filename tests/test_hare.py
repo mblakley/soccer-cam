@@ -611,3 +611,21 @@ def test_mined_claims_skip_filled_in_frames_and_cap_a_still_spot(tmp_path):
     assert len(here) == 5  # one still spot, five lessons
     assert any(abs(e["x"] - 2000.0) < 5 for e in got)  # a different spot is kept
     assert all(e["t"] != 500 for e in got)  # the filled-in frame is not a claim
+
+
+def test_frame_store_keeps_old_frames_compressed_and_returns_them():
+    import numpy as np
+
+    from training.experiments.hare.follow import FrameStore
+
+    store = FrameStore(keep=12, raw=3)
+    imgs = {t: np.full((64, 64, 3), 10 * t, np.uint8) for t in range(20)}
+    for t, img in imgs.items():
+        store.add(t, img)
+    assert 19 in store and 10 in store and 0 not in store  # 0 is older than keep
+    assert (
+        np.abs(store[10].astype(int) - imgs[10].astype(int)).max() <= 3
+    )  # JPEG, near exact
+    assert store[19] is imgs[19]  # the newest are held as they are
+    store.clear()
+    assert 19 not in store

@@ -24,7 +24,7 @@ from training.experiments.hare.common import (
     refuse_role,
 )
 
-MAIN = "half_second"  # the version the owner asked for
+MAIN = "w10"  # the version the owner asked for
 TRACK_SPEED_PX = 2.0  # px per frame the hare's ball must travel to count as moving
 TRACK_FRAMES = 15  # frames of that, 0.75 s, before it is the game ball
 RETURN_PX = 500.0  # a ball comes back into play within about this of where it left
@@ -41,12 +41,16 @@ MATCH_PX = 6.0  # the smallest tolerance, px
 # The rule: a frame the hare cannot find is skipped; after `patience` frames in a row without
 # the ball the full-field detector looks. 10 frames is half a second at 20 fps.
 VARIANTS = {
-    "half_second": {"patience": 10},
-    "half_second_centre": {"patience": 10, "pick": "centre"},
-    "one_second": {"patience": 20},
-    "one_second_centre": {"patience": 20, "pick": "centre"},
-    "one_second_game_ball": {"patience": 20, "pick": "game_ball"},
-    "half_second_game_ball": {"patience": 10, "pick": "game_ball"},
+    # wait this many frames without the ball before the tortoise looks (20 frames = 1 s), then
+    # go back over up to `back` frames with the hare
+    "w10": {"patience": 10},
+    "w20": {"patience": 20},
+    "w40": {"patience": 40},
+    "w60": {"patience": 60},
+    "w40_back80": {"patience": 40, "back": 80},
+    "w60_back120": {"patience": 60, "back": 120},
+    "w20_game_ball": {"patience": 20, "pick": "game_ball"},
+    "w40_game_ball": {"patience": 40, "pick": "game_ball"},
 }
 
 
@@ -231,17 +235,61 @@ def stretches(labels, gap: int, min_len: int):
     return out
 
 
+class FrameStore:
+    """The recent frames of a stretch. The newest ``raw`` are held as they are; older ones, up
+    to ``keep``, as high-quality JPEGs, so a long wait and look-back fit in memory (an 8K frame is
+    about 50 MB raw and about 1.5 MB compressed). Reading a compressed frame decodes it."""
+
+    def __init__(self, keep: int, raw: int = 12, cache: int = 12):
+        self.keep, self.raw, self.cache_size = keep, raw, cache
+        self._raw = collections.OrderedDict()
+        self._jpg: dict[int, bytes] = {}
+        self._decoded = collections.OrderedDict()
+
+    def add(self, t, img):
+        self._raw[t] = img
+        while len(self._raw) > self.raw:
+            old, im = self._raw.popitem(last=False)
+            ok, buf = cv2.imencode(".jpg", im, [cv2.IMWRITE_JPEG_QUALITY, 95])
+            if ok:
+                self._jpg[old] = buf.tobytes()
+        for old in [k for k in self._jpg if k < t - self.keep]:
+            del self._jpg[old]
+            self._decoded.pop(old, None)
+
+    def __contains__(self, t):
+        return t in self._raw or t in self._jpg
+
+    def __getitem__(self, t):
+        if t in self._raw:
+            return self._raw[t]
+        if t in self._decoded:
+            self._decoded.move_to_end(t)
+            return self._decoded[t]
+        img = cv2.imdecode(np.frombuffer(self._jpg[t], np.uint8), cv2.IMREAD_COLOR)
+        self._decoded[t] = img
+        while len(self._decoded) > self.cache_size:
+            self._decoded.popitem(last=False)
+        return img
+
+    def values(self):
+        return iter(self._raw.values())
+
+    def clear(self):
+        self._raw.clear()
+        self._jpg.clear()
+        self._decoded.clear()
+
+
 class HareModel:
     def __init__(self, run: Path, session, keep: int):
         self.spec = json.loads((run / "manifest.json").read_bytes())["input"]
         self.session = session
-        self.frames = collections.OrderedDict()
+        self.frames = FrameStore(keep)
         self.keep = keep
 
     def add(self, t, img):
-        self.frames[t] = img
-        while len(self.frames) > self.keep:
-            self.frames.popitem(last=False)
+        self.frames.add(t, img)
 
     def moving(self, t, x, y, lag: int = 8, half: int = 12):
         """The share of the patch around (x, y) that changed over the last ``lag`` frames; None
@@ -495,6 +543,12 @@ def main(argv=None):
     ap.add_argument("--min-len", type=int, default=100)
     ap.add_argument("--max-frames", type=int, default=12000, help="per game")
     ap.add_argument(
+        "--keep",
+        type=int,
+        default=48,
+        help="frames kept for the look-back: at least the longest wait plus look-back",
+    )
+    ap.add_argument(
         "--role",
         choices=("test", "train"),
         default="test",
@@ -570,7 +624,7 @@ def main(argv=None):
                 built["d"] = DetrBoxDetector(b_session, cfg)
             return built["d"]
 
-        hare_model = HareModel(Path(a.run), hare_session, keep=48)
+        hare_model = HareModel(Path(a.run), hare_session, keep=a.keep)
         geo = None
         rows, frames = {k: [] for k in VARIANTS}, 0
         calls = dict.fromkeys(VARIANTS, 0)
