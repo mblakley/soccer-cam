@@ -508,3 +508,24 @@ def test_context_pick_prefers_the_moving_ball_then_the_one_nearest_before():
     context.pos = (380.0, 310.0)  # where the loop had the ball before
     assert context._choose(0) == play_ball[:3]  # moving, nearest to it
     assert Follower(None, lambda t: [], pick="context")._choose(0) is None
+
+
+def test_centre_pick_boosts_a_ball_near_the_middle_and_sticks_to_the_game_ball():
+    from training.experiments.hare.follow import Follower
+
+    def middle(x, y):
+        return float(max(0.0, 1.0 - abs(x - 500.0) / 500.0))
+
+    goal_ball = (50.0, 50.0, 0.7, False)  # strong score, far from the middle
+    mid_ball = (480.0, 300.0, 0.45, False)  # weaker score, near the middle
+    cands = [goal_ball, mid_ball]
+    loop = Follower(None, lambda t: cands, pick="centre", centre=middle)
+    assert loop._choose(0) == mid_ball[:3]  # 0.45 x 1.96 beats 0.7 x 1.1
+    assert Follower(None, lambda t: cands)._choose(0) == goal_ball[:3]
+    loop.pos = (60.0, 60.0)  # it was somewhere else, but has been through the middle
+    loop.game_ball = True
+    assert loop._choose(0) == goal_ball[:3]  # nearest to where the game ball was
+    fresh = Follower(None, lambda t: cands, pick="centre", centre=middle)
+    fresh.pos = (500.0, 300.0)
+    fresh.step(0) if False else fresh._passed_through_the_middle()
+    assert fresh.game_ball

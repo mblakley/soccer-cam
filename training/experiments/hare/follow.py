@@ -25,6 +25,8 @@ from training.experiments.hare.common import (
 )
 
 MAIN = "half_second"  # the version the owner asked for
+CENTRE_BOOST = 1.0  # a ball at the very middle counts twice
+GAME_BALL_CENTRE = 0.8  # `centre` value from which a ball has passed through the middle
 MOTION_LEVEL = 15  # grey levels a pixel must change by
 MOTION_SHARE = 0.03  # share of the patch that must change
 MATCH_PX = 6.0  # the smallest tolerance, px
@@ -32,8 +34,9 @@ MATCH_PX = 6.0  # the smallest tolerance, px
 # the ball the full-field detector looks. 10 frames is half a second at 20 fps.
 VARIANTS = {
     "half_second": {"patience": 10},
-    "half_second_context": {"patience": 10, "pick": "context"},
+    "half_second_centre": {"patience": 10, "pick": "centre"},
     "one_second": {"patience": 20},
+    "one_second_centre": {"patience": 20, "pick": "centre"},
     "one_second_context": {"patience": 20, "pick": "context"},
 }
 
@@ -42,7 +45,9 @@ class Follower:
     """The loop over frames. ``hare(t, centre) -> (x, y, score)`` looks at the crop around
     ``centre`` on frame ``t``; ``tortoise(t) -> [(x, y, score, moving)]`` searches all of frame
     ``t`` and lists every candidate (``moving`` is None when it cannot be told). Both answer in
-    frame px. ``pick="context"``: a ball that has just been moving beats one that has not, and
+    frame px. ``pick="centre"``: the nearer a candidate is to the middle of the field the more
+    its score counts, and a ball that has passed through the middle is the game ball from then
+    on: the candidate nearest to where it was wins. ``pick="context"``: a ball that has just been moving beats one that has not, and
     when the loop had a ball before, the candidate nearest to where it was wins."""
 
     def __init__(
@@ -55,9 +60,12 @@ class Follower:
         reach=120.0,
         check=0,
         pick="score",
+        centre=None,
     ):
         self.hare, self.tortoise = hare, tortoise
         self.pick = pick
+        self.centre = centre  # (x, y) -> 1 at the middle of the field, falling to 0
+        self.game_ball = False  # the ball has passed through the middle
         self.accept, self.patience, self.back, self.reach = (
             accept,
             patience,
@@ -74,11 +82,26 @@ class Follower:
         self.out: dict[int, tuple] = {}  # t -> (x, y, source)
         self.tortoise_calls = 0
 
+    def _boosted(self, x, y, score) -> float:
+        if self.pick != "centre" or self.centre is None:
+            return score
+        return score * (1.0 + CENTRE_BOOST * self.centre(x, y))
+
     def _choose(self, t: int):
         """The tortoise's answer for frame ``t`` as one ``(x, y, score)``, or None."""
-        pool = [c for c in (self.tortoise(t) or []) if c[2] >= self.accept]
+        cands = self.tortoise(t) or []
+        pool = [c for c in cands if self._boosted(c[0], c[1], c[2]) >= self.accept]
         if not pool:
             return None
+        if self.pick == "centre":
+            if self.game_ball and self.pos is not None:
+                here = self.pos
+                return tuple(
+                    min(pool, key=lambda c: np.hypot(c[0] - here[0], c[1] - here[1]))[
+                        :3
+                    ]
+                )
+            return tuple(max(pool, key=lambda c: self._boosted(c[0], c[1], c[2]))[:3])
         if self.pick == "context":
             pool = [c for c in pool if c[3]] or pool
             if self.pos is not None:
@@ -91,9 +114,18 @@ class Follower:
         return tuple(max(pool, key=lambda c: c[2])[:3])
 
     def _near(self, found, centre) -> bool:
-        return found[2] >= self.accept and np.hypot(*(found[:2] - centre)) <= self.reach
+        return (
+            self._boosted(found[0], found[1], found[2]) >= self.accept
+            and np.hypot(*(found[:2] - centre)) <= self.reach
+        )
+
+    def _passed_through_the_middle(self):
+        if self.centre is not None and self.pos is not None:
+            if self.centre(self.pos[0], self.pos[1]) >= GAME_BALL_CENTRE:
+                self.game_ball = True
 
     def step(self, t: int):
+        self._passed_through_the_middle()
         self.since_tortoise += 1
         if self.check and self.since_tortoise >= self.check and self.pos is not None:
             if self._second_opinion(t):
@@ -227,6 +259,21 @@ class HareModel:
         return (x0 + px, y0 + py, score)
 
 
+def centre_prior(geo, spread: float = 0.3):
+    """``(x, y) -> 1`` at the middle of the field, falling to 0 with the distance in metres
+    (``spread`` is the fraction of the field's length at which it has fallen to 1/e)."""
+    if not geo.valid:
+        return lambda x, y: 0.0
+    length, width = geo.field_length_m, geo.field_width_m
+
+    def prior(x, y):
+        X, Y = geo.image_to_world(np.array([[x, y]], float))[0]
+        d = np.hypot(X - length / 2, Y - width / 2)
+        return float(np.exp(-((d / (spread * length)) ** 2)))
+
+    return prior
+
+
 def run_clip(
     game_dir,
     gj,
@@ -237,6 +284,7 @@ def run_clip(
     stage: Path,
     empties=(),
     claims=None,
+    centre=None,
 ):
     """One stretch: the loop's answers, and the tortoise alone at the labelled frames."""
     from training.data_prep.segment_decode import (  # noqa: PLC0415
@@ -276,7 +324,9 @@ def run_clip(
             for c in sorted(found, key=lambda c: -c[2])[:8]
         ]
 
-    followers = {k: Follower(hare_model, search, **v) for k, v in VARIANTS.items()}
+    followers = {
+        k: Follower(hare_model, search, centre=centre, **v) for k, v in VARIANTS.items()
+    }
     alone = {}
     wanted = range(
         max(0, start - 10 + min(offsets)), end + ahead + 1
@@ -417,6 +467,11 @@ def main(argv=None):
             clips.append((start, end))
             total += end - start + 1
         polygon = np.asarray(gj["field_polygon"], np.float32)
+        seg0 = gj["segments"][0]
+        geo0 = build_field_geometry(
+            np.asarray(polygon, float), image_size=(int(seg0["w"]), int(seg0["h"]))
+        )
+        centre = centre_prior(geo0)
         built = {}
 
         def detector(img, built=built, polygon=polygon):
@@ -435,7 +490,16 @@ def main(argv=None):
         for clip in clips:
             claims = []
             fs, alone, looked = run_clip(
-                game_dir, gj, clip, labels, hare_model, detector, work, empties, claims
+                game_dir,
+                gj,
+                clip,
+                labels,
+                hare_model,
+                detector,
+                work,
+                empties,
+                claims,
+                centre,
             )
             searches.update(
                 {
