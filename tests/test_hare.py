@@ -586,3 +586,28 @@ def test_wrong_claims_become_empty_windows_unless_the_ball_is_in_them():
     )
     assert len(kept) == 1 and kept[0][0] == "a" and kept[0][1] == 50
     assert abs(kept[0][2] - 3000.0) <= 40
+
+
+def test_mined_claims_skip_filled_in_frames_and_cap_a_still_spot(tmp_path):
+    from training.experiments.hare.follow import write_mined
+
+    def row(t, source, claim=(1000.0, 400.0)):
+        return {
+            "t": t,
+            "kind": "other",
+            "source": source,
+            "claim": list(claim),
+            "label": [3000.0, 500.0],
+            "tol": 10.0,
+        }
+
+    rows = {
+        "v": [row(t, "hare") for t in range(100)]
+        + [row(500, "back"), row(501, "hare", (2000.0, 100.0))]
+    }
+    write_mined(tmp_path, "g", b"{}", rows)
+    got = json.loads((tmp_path / "g.mined.json").read_text())["empties"]
+    here = [e for e in got if abs(e["x"] - 1000.0) < 5]
+    assert len(here) == 5  # one still spot, five lessons
+    assert any(abs(e["x"] - 2000.0) < 5 for e in got)  # a different spot is kept
+    assert all(e["t"] != 500 for e in got)  # the filled-in frame is not a claim

@@ -34,6 +34,9 @@ MOTION_LEVEL = 15  # grey levels a pixel must change by
 MOTION_SHARE = (
     0.10  # share of the patch that must change (to be set from the logged shares)
 )
+MINED_SPOT_PX = 60  # claims this close are the same spot
+MINED_PER_SPOT = 5  # kept per spot and game
+MINED_PER_GAME = 150
 MATCH_PX = 6.0  # the smallest tolerance, px
 # The rule: a frame the hare cannot find is skipped; after `patience` frames in a row without
 # the ball the full-field detector looks. 10 frames is half a second at 20 fps.
@@ -431,15 +434,31 @@ def write_mined(folder: Path, game_id: str, gj_bytes: bytes, rows: dict):
     from training.experiments.hare.common import sha256_bytes  # noqa: PLC0415
 
     seen, wrong = set(), []
+    spots = collections.Counter()
     for variant_rows in rows.values():
-        for r in variant_rows:
+        for r in sorted(variant_rows, key=lambda r: r["t"]):
+            # only what the loop itself claimed going forwards: not frames it filled in
+            # afterwards from a later find
             if r["kind"] != "other" or r["claim"] is None:
+                continue
+            if r["source"] not in ("hare", "tortoise"):
                 continue
             gap = float(np.hypot(*np.subtract(r["claim"], r["label"])))
             key = (r["t"], round(r["claim"][0] / 20), round(r["claim"][1] / 20))
-            if gap > 4 * r["tol"] and key not in seen:
+            spot = (
+                round(r["claim"][0] / MINED_SPOT_PX),
+                round(r["claim"][1] / MINED_SPOT_PX),
+            )
+            if gap > 4 * r["tol"] and key not in seen and spots[spot] < MINED_PER_SPOT:
                 seen.add(key)
+                spots[spot] += (
+                    1  # a still ball claimed for hundreds of frames is one lesson
+                )
                 wrong.append({"t": r["t"], "x": r["claim"][0], "y": r["claim"][1]})
+    if len(wrong) > MINED_PER_GAME:
+        wrong = [
+            wrong[i] for i in np.linspace(0, len(wrong) - 1, MINED_PER_GAME).astype(int)
+        ]
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{game_id}.mined.json").write_text(
         json.dumps(
@@ -696,6 +715,10 @@ def main(argv=None):
             )
         Path(a.out).write_text(json.dumps(report))
         if a.mined_out:
+            if a.role != "train":
+                raise SystemExit(
+                    "refused: wrong claims are collected on training games only"
+                )
             write_mined(Path(a.mined_out), g["game_id"], gj_bytes, rows)
 
 

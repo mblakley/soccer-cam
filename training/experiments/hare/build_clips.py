@@ -235,7 +235,13 @@ def plan_game(g: dict, spec: dict, smoke: int):
         if doc["game_json_sha256"] != sha256_bytes(gj_bytes):
             raise SystemExit(f"refused: {gid} game.json changed since the claims")
         copies = int(g.get("mined_copies", 3))
-        kept = mined_windows(doc["empties"], segs, known, store, radius, rng, copies)
+        # every labelled ball of the game, not only those in the clips this sample set uses
+        every = {
+            k: v[1] for k, v in verdicts.items() if v[0] == "ball" and v[1] is not None
+        }
+        kept = mined_windows(
+            doc["empties"], segs, every | known, store, radius, rng, copies
+        )
         skipped["mined_dropped"] = copies * len(doc["empties"]) - len(kept)
         for seg, f, x, y in kept:
             samples.append(
