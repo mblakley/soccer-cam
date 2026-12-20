@@ -109,6 +109,9 @@ Lakefront: 63 % within 15 px, 70 % within 50 px, median 5.1 px (not airborne n=3
 Fairport 05.28: 63/71 %. Training crops: 88 % within 15 px. False finds on empty Lakefront crops: 3.4 % at 0.3, 0 % at
 0.5. Overfit check passed (100 % within 15 px).
 
+Speed, baseline on an idle i7-1270P (onnxruntime 1.24.4, batch 1, 150 runs): 256 px crop 3.5 ms DirectML (Iris Xe),
+2.4 ms CPU; 384 px 28.4 / 6.1 ms; 512 px 33.6 / 12.9 ms. Crop extraction from video not included.
+
 ## Iteration
 Build one crop dataset (several frames per sample, stored once), then train small models in minutes to an hour on the
 RTX 4070. Baseline first; a factor is kept only if measure 1 or 2 improves. Training code gets a cold review before
