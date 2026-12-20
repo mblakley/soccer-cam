@@ -178,6 +178,10 @@ epochs) to 97 % (100), so the gap to unseen games is data, not capacity; a learn
 **Added data:** a reference model's finds on four training games (confident, consistent, moving; 4350 kept; agreed with
 a person on 102 of 116 comparable frames). Caveats: about 6 % are from outside play; only the training venues.
 
+**Added data result (2026-12-20, ds_v3, 1060).** Within 15 px on all unseen games: 30 epochs 60.5 and 62.2 % (human
+labels only, same machine: 55.4-56.9), 100 epochs 62.2 % (human only on the 4070: 57.7-59.5). Irondequoit 45-47 %
+(38.5-41.5). Outside the seed spread: more data helps, even from the same training venues.
+
 ## Iteration
 Build one crop dataset (several frames per sample, stored once), then train small models in minutes to an hour on the
 RTX 4070. Baseline first; a factor is kept only if measure 1 or 2 improves. Training code gets a cold review before
