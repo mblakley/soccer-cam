@@ -219,6 +219,9 @@ recordings.
 ## Heat 2012s — 2026 (Reolink)
 
 ### heat__2026.06.15_vs_Irondequoit_away
+- **Golden hour (Mark, 2026-12-19):** low sun obscures much of the field, so this is always the hardest case. Report it
+  on its own. In the hare filter check (2026-12-19) the ball was in some filter's 5 strongest spots on 42 % of its 576
+  labels, against 73-81 % on Fairport 06.06 and 05.28.
 - **Orientation:** Right-side up | **Camera:** Reolink 7680×2160 (`reolink_segments`, 19 segments)
 - **Tiled:** No | **Labeled:** No | **Detections:** **None yet (pending)**
 - **Archive:** `F:\Heat_2012s\2026.06.15 - vs Irondequoit (away)\` — raw full-field (trimmed game-window)
