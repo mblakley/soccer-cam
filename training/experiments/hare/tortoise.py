@@ -1,72 +1,37 @@
-"""When the hare misses a labelled ball, does the tortoise (the slow full-field detector) find it?
+"""When the hare misses a labelled ball, does the tortoise (the full-field detector) have it?
 
-Runs the box-query detector over the whole field on every labelled frame of the dataset's test
-games, then joins that with each hare run's result on the same labels. "Found" means within
-``--hit`` px of the human label: top-1 and any of the detector's candidates are both reported.
-The detector's rows are saved, so the join can be repeated without decoding again.
+Joins the detector's *stored* full-game rows (``b_person_rows/1``: per frame, ``[x, y, score, ..]``
+as fractions of the frame) with each hare run's result on the dataset's test labels; nothing is
+decoded and the detector is not run again. "Found" means within ``--hit`` px of the human label:
+the detector's top-scored candidate, and any of its candidates, are both reported, with the
+number of candidates per frame (a long candidate list makes "any" easy).
 """
 
 import argparse
+import glob
 import json
-import shutil
-import time
 from pathlib import Path
 
 import numpy as np
 import torch
 
-from training.data_prep.segment_decode import iter_frames_from_clip
-from training.experiments.hare.common import decode_top, sha256_bytes
+from training.experiments.hare.common import decode_top
 from training.experiments.hare.train import Crops, load_items
-from video_grouper.inference.ball_detector import DetectorConfig, DetectorFrame
-from video_grouper.inference.detr_detector import DetrBoxDetector
 
 
-def detect_labels(root, items, spec_path, weights, stage, cache):
-    import onnxruntime as ort  # noqa: PLC0415
-
-    session = ort.InferenceSession(
-        str(weights), providers=["CUDAExecutionProvider", "CPUExecutionProvider"]
-    )
-    if session.get_providers()[0] != "CUDAExecutionProvider":
-        raise SystemExit("refused: the detector did not load on CUDA")
-    games = {g["game_id"]: g for g in json.loads(spec_path.read_bytes())["games"]}
-    rows = json.loads(cache.read_bytes()) if cache.exists() else {}
-    for gid in sorted({it["game"] for it in items}):
-        game_dir = Path(games[gid]["game_dir"])
-        gj = json.loads((game_dir / "game.json").read_bytes())
-        vrot = int(gj.get("video_rotation", 0) or 0)
-        polygon = np.asarray(gj["field_polygon"], np.float32)
-        detector = None
-        for seg in sorted({it["seg"] for it in items if it["game"] == gid}):
-            wanted = {
-                it["f"]: it["f"]
-                for it in items
-                if it["game"] == gid and it["seg"] == seg and "ball_store" in it
-                if it["ball_store"] is not None and f"{gid}|{seg}|{it['f']}" not in rows
-            }
-            if not wanted:
-                continue
-            clip, t0 = game_dir / f"{seg}.mp4", time.time()
-            local = stage / clip.name
-            shutil.copy2(clip, local)
-            try:
-                for f, img in iter_frames_from_clip(local, wanted, vrot, hwaccel=True):
-                    if detector is None:
-                        h, w = img.shape[:2]
-                        detector = DetrBoxDetector(
-                            session, DetectorConfig(polygon=polygon, src_w=w, src_h=h)
-                        )
-                    found = detector.detect(DetectorFrame(img, 0, 0.0))
-                    rows[f"{gid}|{seg}|{f}"] = [[float(v) for v in c] for c in found]
-            finally:
-                local.unlink(missing_ok=True)
-            cache.write_text(json.dumps(rows))
-            done = sum(f"{gid}|{seg}|{f}" in rows for f in wanted)
-            if done != len(wanted):
-                raise SystemExit(f"{seg}: {done} of {len(wanted)} labelled frames read")
-            print(f"{gid} {seg}: {done} frames, {time.time() - t0:.0f}s", flush=True)
-    return rows
+def stored_rows(pattern):
+    rows, size, shas = {}, None, set()
+    files = sorted(glob.glob(pattern))
+    if not files:
+        raise SystemExit(f"refused: no stored rows match {pattern}")
+    for path in files:
+        doc = json.loads(Path(path).read_bytes())
+        if doc["schema"] != "b_person_rows/1":
+            raise SystemExit(f"refused: {path} is {doc['schema']}")
+        rows.update(zip(doc["frames"], doc["balls"], strict=True))
+        size = (doc["width"], doc["height"])
+        shas.add(doc["b_sha256"])
+    return rows, size, sorted(shas)
 
 
 def hare_errors(root, run, items):
@@ -91,54 +56,54 @@ def hare_errors(root, run, items):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--data", required=True)
-    ap.add_argument("--spec", required=True)
-    ap.add_argument("--weights", required=True)
+    ap.add_argument("--rows", required=True, nargs="+", help="GAME_ID=glob")
     ap.add_argument("--runs", required=True, nargs="+")
-    ap.add_argument("--stage", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--hit", type=float, default=15.0)
     a = ap.parse_args(argv)
-    root, out, stage = Path(a.data), Path(a.out), Path(a.stage)
-    out.mkdir(parents=True, exist_ok=True)
-    stage.mkdir(parents=True, exist_ok=True)
+    root = Path(a.data)
     _, items = load_items(root, "test")
-    rows = detect_labels(
-        root, items, Path(a.spec), Path(a.weights), stage, out / "tortoise_rows.json"
-    )
-    result = {
-        "weights_sha256": sha256_bytes(Path(a.weights).read_bytes()),
-        "hit_px": a.hit,
-    }
+    games = dict(spec.split("=", 1) for spec in a.rows)
+    stored = {gid: stored_rows(pattern) for gid, pattern in games.items()}
+    result = {"hit_px": a.hit, "detector_sha256": {g: s[2] for g, s in stored.items()}}
     for run in map(Path, a.runs):
         if not (run / "scores_test.json").exists():
             print(f"{run.name}: not finished, skipped", flush=True)
             continue
         table = {}
         for it, err in zip(items, hare_errors(root, run, items), strict=True):
-            if it.get("ball_store") is None:
+            if it.get("ball_store") is None or it["game"] not in stored:
                 continue
+            rows, (width, height), _ = stored[it["game"]]
             x, y = (w + b for w, b in zip(it["window"], it["ball_store"], strict=True))
-            cands = rows[f"{it['game']}|{it['seg']}|{it['f']}"]
-            near = [np.hypot(c[0] - x, c[1] - y) <= a.hit for c in cands]
+            cands = rows[it["t"]]  # a missing labelled frame must stop the run
+            near = [
+                np.hypot(c[0] * width - x, c[1] * height - y) <= a.hit for c in cands
+            ]
             best = max(range(len(cands)), key=lambda k: cands[k][2], default=None)
-            c = table.setdefault(it["game"], np.zeros((2, 3), int))
-            row = 0 if err <= a.hit else 1
-            c[row] += [1, best is not None and bool(near[best]), any(near)]
+            top1 = best is not None and bool(near[best])
+            c = table.setdefault(
+                it["game"], {"hit": [0, 0, 0], "miss": [0, 0, 0], "cands": []}
+            )
+            row = c["hit" if err <= a.hit else "miss"]
+            for k, v in enumerate((1, top1, any(near))):
+                row[k] += int(v)
+            c["cands"].append(len(cands))
         result[run.name] = {}
         for gid, c in table.items():
-            n = int(c[:, 0].sum())
             entry = {
-                "labels": n,
-                "hare_hit": int(c[0, 0]),
-                "tortoise_top1": int(c[:, 1].sum()),
-                "tortoise_any": int(c[:, 2].sum()),
-                "hare_missed": int(c[1, 0]),
-                "tortoise_top1_on_hare_miss": int(c[1, 1]),
-                "tortoise_any_on_hare_miss": int(c[1, 2]),
+                "labels": c["hit"][0] + c["miss"][0],
+                "hare_hit": c["hit"][0],
+                "tortoise_top1": c["hit"][1] + c["miss"][1],
+                "tortoise_any": c["hit"][2] + c["miss"][2],
+                "hare_missed": c["miss"][0],
+                "tortoise_top1_on_hare_miss": c["miss"][1],
+                "tortoise_any_on_hare_miss": c["miss"][2],
+                "candidates_per_frame_median": float(np.median(c["cands"])),
             }
             result[run.name][gid] = entry
-            print(run.name, gid, entry, flush=True)
-    (out / "tortoise.json").write_text(json.dumps(result, indent=1))
+            print(run.name, gid[6:34], entry, flush=True)
+    Path(a.out).write_text(json.dumps(result, indent=1))
 
 
 if __name__ == "__main__":

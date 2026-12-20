@@ -116,6 +116,12 @@ Fairport 05.28: 63/71 %. Training crops: 88 % within 15 px. False finds on empty
 Speed, baseline on an idle i7-1270P (onnxruntime 1.24.4, batch 1, 150 runs): 256 px crop 3.5 ms DirectML (Iris Xe),
 2.4 ms CPU; 384 px 28.4 / 6.1 ms; 512 px 33.6 / 12.9 ms. Crop extraction from video not included.
 
+**Scenarios and the pair, 2026-12-19** (baseline, within 15 px; speed from neighbouring labels, player boxes from the
+person detector). Lakefront: clear of players 76 % (n=251), within 30 px of one 55 % (142), inside a box 44 % (126);
+still 35 % (79), rolling 62 % (151), fast 81 % (171). Where the hare missed (Lakefront 194/519, Fairport 05.28 23/62),
+the stored full-field detector rows had the ball as top pick 128 and 21 times, among candidates (median 12) 185 and 23
+times (`tortoise.py`). The detector was trained on Lakefront 06.07; its training on Fairport 05.28 is not confirmed.
+
 ## Iteration
 Build one crop dataset (several frames per sample, stored once), then train small models in minutes to an hour on the
 RTX 4070. Baseline first; a factor is kept only if measure 1 or 2 improves. Training code gets a cold review before
