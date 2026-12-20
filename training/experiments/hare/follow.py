@@ -24,6 +24,14 @@ from training.experiments.hare.common import (
 )
 
 MATCH_PX = 6.0  # the smallest tolerance, px
+VARIANTS = {
+    "plain": {},
+    "sure60": {"accept": 0.6},
+    "check20": {"check": 20},
+    "check10": {"check": 10},
+    "sure60_check20": {"accept": 0.6, "check": 20},
+    "sure60_check10": {"accept": 0.6, "check": 10},
+}
 
 
 class Follower:
@@ -31,13 +39,18 @@ class Follower:
     ``centre`` on frame ``t``; ``tortoise(t) -> (x, y, score) | None`` searches all of frame
     ``t``. Both answer in frame px."""
 
-    def __init__(self, hare, tortoise, accept=0.3, patience=5, back=40, reach=120.0):
+    def __init__(
+        self, hare, tortoise, accept=0.3, patience=5, back=40, reach=120.0, check=0
+    ):
         self.hare, self.tortoise = hare, tortoise
         self.accept, self.patience, self.back, self.reach = (
             accept,
             patience,
             back,
             reach,
+        )
+        self.check = (
+            check  # frames between the tortoise looks while the hare is content
         )
         self.pos = None
         self.vel = np.zeros(2)
@@ -51,6 +64,9 @@ class Follower:
 
     def step(self, t: int):
         self.since_tortoise += 1
+        if self.check and self.since_tortoise >= self.check and self.pos is not None:
+            if self._second_opinion(t):
+                return
         if self.pos is not None and self.lost < self.patience:
             centre = self.pos + self.vel * (self.lost + 1)
             found = self.hare(t, centre)  # None when a frame is missing
@@ -77,10 +93,25 @@ class Follower:
         self.out[t] = (*self.pos, "tortoise")
         self._look_back(t)
 
-    def _look_back(self, t: int):
+    def _second_opinion(self, t: int) -> bool:
+        """The tortoise looks while the hare thinks it has the ball. A confident answer somewhere
+        else takes over, and the frames since the last look are gone over again from there."""
+        self.since_tortoise = 0
+        self.tortoise_calls += 1
+        found = self.tortoise(t)
+        if found is None or found[2] < 0.6:
+            return False
+        if np.hypot(found[0] - self.pos[0], found[1] - self.pos[1]) <= self.reach / 2:
+            return False
+        self.pos, self.vel, self.lost = np.asarray(found[:2], float), np.zeros(2), 0
+        self.out[t] = (*self.pos, "tortoise")
+        self._look_back(t, redo=self.check)
+        return True
+
+    def _look_back(self, t: int, redo: int = 0):
         centre, misses = self.pos, 0
         for s in range(t - 1, max(t - self.back, 0) - 1, -1):
-            if s in self.out:
+            if s in self.out and t - s > redo:
                 break
             found = self.hare(s, centre)
             if found is None:  # the frame is no longer held
@@ -168,7 +199,14 @@ def run_clip(game_dir, gj, clip, labels, hare_model, detector, stage: Path):
     ahead = max(offsets)
     hare_model.frames.clear()
 
+    seen: dict[int, tuple | None] = {}
+
     def search(t):
+        if t not in seen:
+            seen[t] = look(t)
+        return seen[t]
+
+    def look(t):
         img = hare_model.frames[t]
         found = detector(img).detect(DetectorFrame(img, 0, 0.0))
         if not len(found):
@@ -176,7 +214,7 @@ def run_clip(game_dir, gj, clip, labels, hare_model, detector, stage: Path):
         best = max(found, key=lambda c: c[2])
         return (float(best[0]), float(best[1]), float(best[2]))
 
-    follower = Follower(hare_model, search)
+    followers = {k: Follower(hare_model, search, **v) for k, v in VARIANTS.items()}
     alone = {}
     wanted = range(max(0, start + min(offsets)), end + ahead + 1)
     for t, img in iter_frames_from_segments(
@@ -185,10 +223,30 @@ def run_clip(game_dir, gj, clip, labels, hare_model, detector, stage: Path):
         hare_model.add(t, img)
         now = t - ahead
         if now >= start and now in hare_model.frames:
-            follower.step(now)
+            for f in followers.values():
+                f.step(now)
             if now in labels:
                 alone[now] = search(now)
-    return follower, alone
+    return followers, alone
+
+
+def score_frame(t, clip, got, alone, label, diameter):
+    tol = max(diameter, MATCH_PX)
+
+    def hit(p):
+        return p is not None and bool(np.hypot(p[0] - label[0], p[1] - label[1]) <= tol)
+
+    return {
+        "t": t,
+        "clip": clip[0],
+        "forward": got is not None and got[2] in ("hare", "tortoise") and hit(got),
+        "with_back": hit(got),
+        "answered": got is not None,
+        "in_view": got is not None
+        and bool(np.abs(np.subtract(got[:2], label)).max() <= 320),
+        "tortoise_alone": hit(alone),
+        "source": None if got is None else got[2],
+    }
 
 
 def main(argv=None):
@@ -255,62 +313,50 @@ def main(argv=None):
 
         hare_model = HareModel(Path(a.run), hare_session, keep=48)
         geo = None
-        rows, frames, calls = [], 0, 0
+        rows, frames = {k: [] for k in VARIANTS}, 0
+        calls = dict.fromkeys(VARIANTS, 0)
         work = stage / g["game_id"]
         work.mkdir(parents=True, exist_ok=True)
         for clip in clips:
-            f, alone = run_clip(game_dir, gj, clip, labels, hare_model, detector, work)
+            fs, alone = run_clip(game_dir, gj, clip, labels, hare_model, detector, work)
             if geo is None and hare_model.frames:
                 h, w = next(iter(hare_model.frames.values())).shape[:2]
                 geo = build_field_geometry(
                     np.asarray(polygon, float), image_size=(w, h)
                 )
             frames += clip[1] - clip[0] + 1
-            calls += f.tortoise_calls
-            for t, b in alone.items():
-                d = float(geo.expected_ball_diameter_px(np.array([labels[t]]))[0])
-                tol = max(d, MATCH_PX)
-
-                def hit(p, t=t, tol=tol):
-                    return p is not None and bool(
-                        np.hypot(p[0] - labels[t][0], p[1] - labels[t][1]) <= tol
+            for name, f in fs.items():
+                calls[name] += f.tortoise_calls
+                for t, b in alone.items():
+                    d = float(geo.expected_ball_diameter_px(np.array([labels[t]]))[0])
+                    rows[name].append(
+                        score_frame(t, clip, f.out.get(t), b, labels[t], d)
                     )
-
-                got = f.out.get(t)
-                rows.append(
-                    {
-                        "t": t,
-                        "clip": clip[0],
-                        "forward": got is not None
-                        and got[2] in ("hare", "tortoise")
-                        and hit(got),
-                        "with_back": hit(got),
-                        "answered": got is not None,
-                        "in_view": got is not None
-                        and bool(np.abs(np.subtract(got[:2], labels[t])).max() <= 320),
-                        "tortoise_alone": hit(b),
-                        "source": None if got is None else got[2],
-                    }
-                )
         shutil.rmtree(work, ignore_errors=True)
-        share = {
-            k: round(float(np.mean([r[k] for r in rows])), 3) if rows else None
-            for k in ("forward", "with_back", "answered", "in_view", "tortoise_alone")
-        }
-        report[g["game_id"]] = {
-            "stretches": clips,
-            "frames": frames,
-            "labels": len(rows),
-            "tortoise_calls": calls,
-            "shares": share,
-            "rows": rows,
-        }
+        report[g["game_id"]] = {"stretches": clips, "frames": frames, "variants": {}}
+        for name, r in rows.items():
+            share = {
+                k: round(float(np.mean([x[k] for x in r])), 3) if r else None
+                for k in (
+                    "forward",
+                    "with_back",
+                    "answered",
+                    "in_view",
+                    "tortoise_alone",
+                )
+            }
+            report[g["game_id"]]["variants"][name] = {
+                "labels": len(r),
+                "tortoise_calls": calls[name],
+                "shares": share,
+                "rows": r,
+            }
+            print(
+                f"{g['game_id']} {name}: {frames} frames, {len(r)} labels, "
+                f"tortoise on {calls[name]} frames; {share}",
+                flush=True,
+            )
         Path(a.out).write_text(json.dumps(report))
-        print(
-            f"{g['game_id']}: {len(clips)} stretches, {frames} frames, {len(rows)} labels, "
-            f"tortoise on {calls} frames; {share}",
-            flush=True,
-        )
 
 
 if __name__ == "__main__":
