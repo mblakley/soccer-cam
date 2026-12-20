@@ -187,6 +187,10 @@ balls beyond it): *on the ball* = error <= max(D/2, 3 px). The fixed 15 px figur
 unseen balls: human labels only 47-50 % (30 epochs), with the added finds 55-57 %. By size: small (<6 px) 54 -> 59 %,
 mid (6-15 px) 26 -> 35 %, big (>15 px) 65 -> 73 %. Irondequoit 32-35 -> 38-40 %. Mid-size balls are the weak band.
 
+**Irondequoit 06.15 dropped from scoring (2026-12-20).** Many of its labels, converted from a trimmed video, sit on the
+wrong raw frame (the marked image matches the raw video several to 26+ frames away). Not repaired; its scores above are
+unreliable. Pittsford 06.01 and Fairport 05.28 labels could not be checked against the marked images.
+
 ## Iteration
 Build one crop dataset (several frames per sample, stored once), then train small models in minutes to an hour on the
 RTX 4070. Baseline first; a factor is kept only if measure 1 or 2 improves. Training code gets a cold review before
