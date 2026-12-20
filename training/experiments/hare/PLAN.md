@@ -60,10 +60,11 @@ A "dense clip" is 8 or more human ball labels in one segment with gaps of 8 fram
 | 3 | Crop and zoom | 384 source px at 1x | 256, 512; 2x zoom on far crops |
 | 4 | Ball size from geometry | none | rescale each crop so the expected ball is ~12 px; or keep pixels and add an expected-size channel |
 | 5 | Position in frame | none | x, y in the panorama (and distance from the camera) as constant channels |
-| 6 | Minimum ball size | keep all | drop or down-weight positives below N measured px |
+| 6 | Minimum ball size | keep all | drop or down-weight tiny positives; mask moving blobs below the smallest useful ball size (grass flicker), the floor scaled by position in the frame (needs factor 4) |
 | 7 | Denoising (non-generative) | none | temporal median / mean of aligned background; never a generative filter |
 | 8 | Motion shape | square box | streak length and direction |
 | 9 | Harder labels | B only | ball filled in between two sure B sightings, after checking a sample by eye |
+| 10 | Player positions | none | track players (easier to find than the ball); when the ball is lost beside a player who may hide it, keep searching there longer before B looks elsewhere. Saved B runs already hold person boxes. |
 
 Augmentation: horizontal flip, colour and brightness, position jitter. **No scale augmentation**: ball size must match
 the field geometry. A flip must mirror the position channels.
