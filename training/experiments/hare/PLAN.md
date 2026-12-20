@@ -133,6 +133,9 @@ still 35 % (79), rolling 62 % (151), fast 81 % (171). Where the hare missed (Lak
 the stored full-field detector rows had the ball as top pick 128 and 21 times, among candidates (median 12) 185 and 23
 times (`tortoise.py`). The detector was trained on Lakefront 06.07; its training on Fairport 05.28 is not confirmed.
 
+**Scope (Mark, 2026-12-19): choosing among candidates is the ball framer's job, which comes after detection.** The hare and
+the full-field detector are judged on whether the ball is found at its true position, not on which candidate ranks first.
+
 ## Iteration
 Build one crop dataset (several frames per sample, stored once), then train small models in minutes to an hour on the
 RTX 4070. Baseline first; a factor is kept only if measure 1 or 2 improves. Training code gets a cold review before
