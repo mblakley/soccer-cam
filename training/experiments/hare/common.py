@@ -259,6 +259,38 @@ def preprocess(img: np.ndarray, names) -> np.ndarray:
     return img
 
 
+def channel_groups(spec: dict) -> dict[str, list[int]]:
+    """Which input channels each switchable group occupies, in ``build_input``'s order. The colour
+    image of t (channels 0-2) is always on."""
+    offs = [o for o in spec["offsets"] if o != 0]
+    per = (3 if spec["colour_all"] else 1) + (1 if spec["diff"] else 0)
+    groups, at = {}, 3
+    if offs:
+        groups["motion"] = list(range(at, at + len(offs) * per))
+        at += len(offs) * per
+    if spec["pos"]:
+        groups["position"] = [at, at + 1]
+        at += 2
+    for name in spec.get("extra", []):
+        groups[name] = [at]
+        at += 1
+    return groups
+
+
+def add_filter_channels(x: np.ndarray, frame: np.ndarray, names) -> np.ndarray:
+    """``build_input``'s C x H x W plus, per named filter, the filtered frame t in grey."""
+    more = [
+        (
+            cv2.cvtColor(preprocess(frame, [n]), cv2.COLOR_BGR2GRAY).astype(np.float32)
+            / 255.0
+            - 0.5
+        )
+        * 4.0
+        for n in names
+    ]
+    return np.concatenate([x, np.stack(more)], axis=0) if more else x
+
+
 def build_input(
     crops: dict[int, np.ndarray],
     offsets: list[int],

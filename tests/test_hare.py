@@ -385,3 +385,17 @@ def test_image_tricks_keep_shape_and_type():
     assert hc.preprocess(frame, []) is frame
     with pytest.raises(SystemExit):
         hc.preprocess(frame, ["upscale"])
+
+
+def test_channel_groups_cover_the_input():
+    frame = np.random.default_rng(0).integers(0, 256, (64, 64, 3), np.uint8)
+    offsets, extra = [-2, 0, 2], ["sharpen", "denoise"]
+    spec = {"offsets": offsets, "diff": True, "colour_all": False, "pos": True}
+    groups = hc.channel_groups(spec | {"extra": extra})
+    assert list(groups) == ["motion", "position", "sharpen", "denoise"]
+    crops = dict.fromkeys(offsets, frame)
+    x = hc.build_input(crops, offsets, True, False, (0, 0, 640, 480))
+    x = hc.add_filter_channels(x, frame, extra)
+    used = [c for chans in groups.values() for c in chans]
+    assert used == list(range(3, x.shape[0]))  # every channel but the colour of t, once
+    assert hc.add_filter_channels(x, frame, []) is x

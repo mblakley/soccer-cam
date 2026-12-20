@@ -17,6 +17,7 @@ import numpy as np
 import torch
 
 from training.experiments.hare.common import (
+    channel_groups,
     code_hashes,
     decode_top,
     score_predictions,
@@ -63,18 +64,25 @@ def main(argv=None):
         ]
     )
     sess = ort.InferenceSession(str(onnx_path), providers=provs)
-    dl = torch.utils.data.DataLoader(
-        Crops(root, items, spec, False, a.seed), a.batch, num_workers=a.workers
-    )
-    preds, balls = [], []
-    for x, *_, bc in dl:
-        h, o, present = sess.run(
-            ["heat", "offset", "ball_present"], {"crops": x.numpy()}
+
+    def run_all(off=()):
+        dl = torch.utils.data.DataLoader(
+            Crops(root, items, spec, False, a.seed, off), a.batch, num_workers=a.workers
         )
-        for k in range(len(h)):
-            px, py, s = decode_top(h[k, 0], o[k])
-            preds.append((px, py, s, float(present[k])))
-        balls += [None if b[0] < 0 else (float(b[0]), float(b[1])) for b in bc.numpy()]
+        preds, balls = [], []
+        for x, *_, bc in dl:
+            h, o, present = sess.run(
+                ["heat", "offset", "ball_present"], {"crops": x.numpy()}
+            )
+            for k in range(len(h)):
+                px, py, s = decode_top(h[k, 0], o[k])
+                preds.append((px, py, s, float(present[k])))
+            balls += [
+                None if b[0] < 0 else (float(b[0]), float(b[1])) for b in bc.numpy()
+            ]
+        return preds, balls
+
+    preds, balls = run_all()
     meta = [
         {"ball_crop": b, "band": it["band"]} for b, it in zip(balls, items, strict=True)
     ]
@@ -82,7 +90,16 @@ def main(argv=None):
     for gid in sorted({it["game"] for it in items}):
         sel = [k for k, it in enumerate(items) if it["game"] == gid]
         res[gid] = score_predictions([preds[k] for k in sel], [meta[k] for k in sel])
+    # a model trained with --channel-drop can be read with each group blanked in turn
+    without = {}
+    if spec.get("drop", 0):
+        for name in channel_groups(spec):
+            without[name] = score_predictions(run_all((name,))[0], meta)
+            print(
+                f"without {name}: {json.dumps(without[name]['positives'])}", flush=True
+            )
     out = {
+        "without_group": without,
         "schema": "hare_score/1",
         "seed": a.seed,
         "provider": sess.get_providers()[0],

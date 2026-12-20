@@ -34,8 +34,10 @@ from training.experiments.hare.common import (
     AUGMENTS,
     PREPROCESS,
     STRIDE,
+    add_filter_channels,
     augment_frames,
     build_input,
+    channel_groups,
     code_hashes,
     crop_origin,
     decode_top,
@@ -112,12 +114,15 @@ def input_spec(a, man) -> dict:
     if a.crop % 32 or not 32 <= a.crop <= store:
         raise SystemExit(f"refused: crop {a.crop} (multiple of 32, at most {store})")
     aug, pre = ([x for x in v.split(",") if x] for v in (a.aug, a.pre))
-    bad = sorted(set(aug) - set(AUGMENTS)) + sorted(set(pre) - set(PREPROCESS))
+    extra = [x for x in a.extra.split(",") if x]
+    bad = sorted(set(aug) - set(AUGMENTS)) + sorted(set(pre + extra) - set(PREPROCESS))
     if bad:
-        raise SystemExit(f"refused: unknown --aug / --pre names {bad}")
+        raise SystemExit(f"refused: unknown --aug / --pre / --extra names {bad}")
     return {
         "aug": aug,
         "pre": pre,
+        "extra": extra,
+        "drop": a.channel_drop,
         "offsets": offs,
         "crop": a.crop,
         "diff": a.diff,
@@ -125,7 +130,7 @@ def input_spec(a, man) -> dict:
         "pos": a.pos,
         "radius": radius,
         "store": store,
-        "channels": n_channels(a.each_side, a.diff, a.colour_all, a.pos),
+        "channels": n_channels(a.each_side, a.diff, a.colour_all, a.pos) + len(extra),
     }
 
 
@@ -145,8 +150,10 @@ class Crops(torch.utils.data.Dataset):
     """One sample = (input C x crop x crop, heat 1 x n x n, offset 2 x n x n, mask 1 x n x n,
     present, ball crop px (-1, -1 when empty))."""
 
-    def __init__(self, root: Path, items, spec: dict, augment: bool, seed: int = 0):
-        self.root, self.items, self.spec = root, items, spec
+    def __init__(
+        self, root: Path, items, spec: dict, augment: bool, seed: int = 0, off=()
+    ):
+        self.root, self.items, self.spec, self.off = root, items, spec, off
         self.augment, self.seed = augment, seed
 
     def __len__(self):
@@ -191,6 +198,14 @@ class Crops(torch.utils.data.Dataset):
             sp["colour_all"],
             (x0, y0, fw, fh) if sp["pos"] else None,
         )
+        x = add_filter_channels(x, crops[0], sp.get("extra", []))
+        if self.augment and sp.get("drop", 0):
+            # blank whole groups at random, so the model can do without any one of them
+            for chans in channel_groups(sp).values():
+                if rng.random() < sp["drop"]:
+                    x[chans] = 0.0
+        for name in self.off:
+            x[channel_groups(sp)[name]] = 0.0
         heat, off, mask = heat_target(bc, c)
         return (
             torch.from_numpy(x),
@@ -301,6 +316,17 @@ def parse(argv=None):
     ap.add_argument("--aug", default="", help=f"comma list of {','.join(AUGMENTS)}")
     ap.add_argument(
         "--pre", default="", help=f"input filters, comma list of {','.join(PREPROCESS)}"
+    )
+    ap.add_argument(
+        "--extra",
+        default="",
+        help=f"added channels, comma list of {','.join(PREPROCESS)}",
+    )
+    ap.add_argument(
+        "--channel-drop",
+        type=float,
+        default=0.0,
+        help="chance per sample of blanking each channel group in training",
     )
     ap.add_argument("--crop", type=int, default=384, help="crop side in source px")
     ap.add_argument(

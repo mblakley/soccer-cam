@@ -147,6 +147,11 @@ Training-only (`--aug`): noise, blur, motion, gamma, jpeg. Input filters (`--pre
 any later use): sharpen, clahe, denoise. Existing switches: colour on every frame, position channels.
 No random rescaling (ball size follows from the camera and field geometry).
 
+**Channels on and off (Mark, 2026-12-19).** Input filters can also be added as extra channels (`--extra`). With
+`--channel-drop` whole groups (motion frames, position, each filter) are blanked at random in training, and the score
+is then reported with each group blanked in turn. That is a guide to what a group is worth; a winner is confirmed by
+training with and without it. Degradations (`--aug`) are not channels.
+
 ## Iteration
 Build one crop dataset (several frames per sample, stored once), then train small models in minutes to an hour on the
 RTX 4070. Baseline first; a factor is kept only if measure 1 or 2 improves. Training code gets a cold review before
