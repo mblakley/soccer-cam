@@ -1,0 +1,52 @@
+# Hare: training plan (2026-12-19)
+
+"Tortoise and hare": detector B (slow, reliable) searches the field; the **hare** is a cheap model that follows the
+ball on every frame in a small crop around where it should be. When the hare loses it, B looks back to where the ball
+was and forward to where it will be, and the hare fills the gap from both ends. Goal: ball in frame. Target cost on an
+integrated GPU: under 40 ms a frame (crop decode/cut included).
+
+## Task
+Input: a short stack of crops centred near the predicted position, frames on both sides of frame t.
+Output: ball heatmap at t (plus sub-pixel offset and size) and an explicit "no ball in this crop".
+
+## Data
+- Positions: B's saved rows (the `ds_v1` index, and B half runs). B labels only the sampled frames; the model needs
+  pixels of neighbouring frames, not labels on them.
+- Positives: B row with score >= 0.5 that is not a static spot. Negatives: crops with no B row >= 0.2 nearby, static
+  spots (spare balls, heads, cones) and crops around people.
+- The ball is placed anywhere in the crop (position jitter), and many crops hold no ball, so "the middle" is no answer.
+- Excluded from training: the gate games and same-venue games (`tile_gate/common.py: NOT_FOR_TRAINING`), and the
+  games used for evaluation below.
+- Evaluation, never trained on: human ball labels of Fairport 05.28, Western NY Flash 05.30, Upper 90 05.10,
+  Irondequoit 06.04. Gate games stay for the final, separate check.
+
+## Factors (change one at a time from the baseline)
+| # | Factor | Baseline | Variants |
+|---|---|---|---|
+| 1 | Frames each side | 3 frames (t-2, t, t+2) | 1; 5 (t-4..t+4); 7 with wider spacing |
+| 2 | Extra channels | frame differences | temporal-median background subtraction; colour on all frames |
+| 3 | Crop and zoom | 384 source px at 1x | 256, 512; 2x zoom on far crops |
+| 4 | Ball size from geometry | none | rescale each crop so the expected ball is ~12 px; or keep pixels and add an expected-size channel |
+| 5 | Position in frame | none | x, y in the panorama (and distance from the camera) as constant channels |
+| 6 | Minimum ball size | keep all | drop or down-weight positives below N measured px |
+| 7 | Denoising (non-generative) | none | temporal median / mean of aligned background; never a generative filter |
+| 8 | Motion shape | square box | streak length and direction |
+| 9 | Harder labels | B only | ball filled in between two sure B sightings, after checking a sample by eye |
+
+Augmentation: horizontal flip, colour and brightness, position jitter. **No scale augmentation**: ball size must match
+the field geometry. A flip must mirror the position channels.
+
+Factor 4 needs the per-game ray camera model (`docs/BALL_GEOMETRY_PHYSICS.md`, branch
+`exp/framer-dynamic-calibration`); the flat homography is superseded.
+
+## Measures
+1. Held-out human labels, crop placed with random offset: share found within 15 and 50 px, by far / middle / near and
+   in-air; false finds on crops without a ball.
+2. Replay as the hare between B sightings: share of human labels within 150 px and in frame, against the straight line
+   and the motion-only hare v0 (Fairport 05.28 h1: median 137 px, 53 % within 150 px).
+3. Cost per frame on the Xe laptop (DirectML).
+
+## Iteration
+Build one crop dataset (several frames per sample, stored once), then train small models in minutes to an hour on the
+RTX 4070. Baseline first; a factor is kept only if measure 1 or 2 improves. Training code gets a cold review before
+its first real run.
