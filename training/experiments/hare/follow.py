@@ -25,10 +25,15 @@ from training.experiments.hare.common import (
 )
 
 MAIN = "half_second"  # the version the owner asked for
+TRACK_SPEED_PX = 2.0  # px per frame the hare's ball must travel to count as moving
+TRACK_FRAMES = 15  # frames of that, 0.75 s, before it is the game ball
+RETURN_PX = 500.0  # a ball comes back into play within about this of where it left
 CENTRE_BOOST = 1.0  # a ball at the very middle counts twice
 GAME_BALL_CENTRE = 0.8  # `centre` value from which a ball has passed through the middle
 MOTION_LEVEL = 15  # grey levels a pixel must change by
-MOTION_SHARE = 0.03  # share of the patch that must change
+MOTION_SHARE = (
+    0.10  # share of the patch that must change (to be set from the logged shares)
+)
 MATCH_PX = 6.0  # the smallest tolerance, px
 # The rule: a frame the hare cannot find is skipped; after `patience` frames in a row without
 # the ball the full-field detector looks. 10 frames is half a second at 20 fps.
@@ -37,7 +42,8 @@ VARIANTS = {
     "half_second_centre": {"patience": 10, "pick": "centre"},
     "one_second": {"patience": 20},
     "one_second_centre": {"patience": 20, "pick": "centre"},
-    "one_second_context": {"patience": 20, "pick": "context"},
+    "one_second_game_ball": {"patience": 20, "pick": "game_ball"},
+    "half_second_game_ball": {"patience": 10, "pick": "game_ball"},
 }
 
 
@@ -47,7 +53,10 @@ class Follower:
     ``t`` and lists every candidate (``moving`` is None when it cannot be told). Both answer in
     frame px. ``pick="centre"``: the nearer a candidate is to the middle of the field the more
     its score counts, and a ball that has passed through the middle is the game ball from then
-    on: the candidate nearest to where it was wins. ``pick="context"``: a ball that has just been moving beats one that has not, and
+    on: the candidate nearest to where it was wins. ``pick="game_ball"`` adds to that: a ball the
+    hare has followed while it moved is the game ball too, so it stays the game ball when it stops
+    (in a goal, out of play), and then a candidate counts for more near where it was last seen
+    (it comes back into play from roughly there) or near the middle (a restart). ``pick="context"``: a ball that has just been moving beats one that has not, and
     when the loop had a ball before, the candidate nearest to where it was wins."""
 
     def __init__(
@@ -65,7 +74,10 @@ class Follower:
         self.hare, self.tortoise = hare, tortoise
         self.pick = pick
         self.centre = centre  # (x, y) -> 1 at the middle of the field, falling to 0
-        self.game_ball = False  # the ball has passed through the middle
+        self.game_ball = (
+            False  # the ball has passed through the middle, or been followed moving
+        )
+        self.moved = 0  # frames the hare has followed this ball while it moved
         self.accept, self.patience, self.back, self.reach = (
             accept,
             patience,
@@ -83,9 +95,13 @@ class Follower:
         self.tortoise_calls = 0
 
     def _boosted(self, x, y, score) -> float:
-        if self.pick != "centre" or self.centre is None:
+        if self.pick not in ("centre", "game_ball") or self.centre is None:
             return score
-        return score * (1.0 + CENTRE_BOOST * self.centre(x, y))
+        prior = self.centre(x, y)
+        if self.pick == "game_ball" and self.game_ball and self.pos is not None:
+            gone = np.hypot(x - self.pos[0], y - self.pos[1])
+            prior = max(prior, float(np.exp(-((gone / RETURN_PX) ** 2))))
+        return score * (1.0 + CENTRE_BOOST * prior)
 
     def _choose(self, t: int):
         """The tortoise's answer for frame ``t`` as one ``(x, y, score)``, or None."""
@@ -93,6 +109,8 @@ class Follower:
         pool = [c for c in cands if self._boosted(c[0], c[1], c[2]) >= self.accept]
         if not pool:
             return None
+        if self.pick == "game_ball":
+            return tuple(max(pool, key=lambda c: self._boosted(c[0], c[1], c[2]))[:3])
         if self.pick == "centre":
             if self.game_ball and self.pos is not None:
                 here = self.pos
@@ -103,7 +121,9 @@ class Follower:
                 )
             return tuple(max(pool, key=lambda c: self._boosted(c[0], c[1], c[2]))[:3])
         if self.pick == "context":
-            pool = [c for c in pool if c[3]] or pool
+            pool = [
+                c for c in pool if c[3] is not None and c[3] >= MOTION_SHARE
+            ] or pool
             if self.pos is not None:
                 here = self.pos
                 return tuple(
@@ -135,6 +155,11 @@ class Follower:
             found = self.hare(t, centre)  # None when a frame is missing
             if found is not None and self._near(np.asarray(found, float), centre):
                 found = np.asarray(found, float)
+                step_px = np.hypot(*(found[:2] - self.pos)) / (self.lost + 1)
+                if self.pick == "game_ball" and step_px >= TRACK_SPEED_PX:
+                    self.moved += 1
+                    if self.moved >= TRACK_FRAMES:
+                        self.game_ball = True
                 self.vel = 0.5 * self.vel + 0.5 * (found[:2] - self.pos) / (
                     self.lost + 1
                 )
@@ -216,8 +241,9 @@ class HareModel:
             self.frames.popitem(last=False)
 
     def moving(self, t, x, y, lag: int = 8, half: int = 12):
-        """Whether the patch around (x, y) changed over the last ``lag`` frames; None when
-        the earlier frame is no longer held. The camera does not move, so a change is motion."""
+        """The share of the patch around (x, y) that changed over the last ``lag`` frames; None
+        when the earlier frame is no longer held. The camera does not move, so a change is motion.
+        Recorded as a number so the threshold can be set from the candidates' own record."""
         if t not in self.frames or t - lag not in self.frames:
             return None
         now, before = self.frames[t], self.frames[t - lag]
@@ -229,7 +255,7 @@ class HareModel:
         a = now[y0 : y0 + 2 * half, x0 : x0 + 2 * half].astype(np.int16)
         b = before[y0 : y0 + 2 * half, x0 : x0 + 2 * half].astype(np.int16)
         changed = np.abs(a - b).max(axis=-1) > MOTION_LEVEL
-        return bool(changed.mean() >= MOTION_SHARE)
+        return float(changed.mean())
 
     def __call__(self, t, centre):
         sp = self.spec

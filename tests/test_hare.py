@@ -529,3 +529,35 @@ def test_centre_pick_boosts_a_ball_near_the_middle_and_sticks_to_the_game_ball()
     fresh.pos = (500.0, 300.0)
     fresh.step(0) if False else fresh._passed_through_the_middle()
     assert fresh.game_ball
+
+
+def test_a_ball_followed_while_moving_stays_the_game_ball_when_it_stops():
+    import numpy as np
+
+    from training.experiments.hare.follow import Follower
+
+    def hare_on(path):
+        return lambda t, centre: (*path[t], 0.9)
+
+    far = lambda x, y: 0.0  # noqa: E731  (nothing here is near the middle)
+    # a ball rolling 4 px a frame for 30 frames, then still
+    path = {t: (100.0 + 4 * min(t, 30), 500.0) for t in range(60)}
+    game = Follower(hare_on(path), lambda t: [], pick="game_ball", centre=far)
+    for t in range(60):
+        game.step(t) if t else game.out.update({0: (*path[0], "tortoise")}) or (
+            setattr(game, "pos", np.array(path[0], float))
+        )
+    assert game.game_ball and game.moved >= 15
+    # a spare ball that never moved is never the game ball
+    still = dict.fromkeys(range(60), (900.0, 100.0))
+    spare = Follower(hare_on(still), lambda t: [], pick="game_ball", centre=far)
+    spare.pos = np.array(still[0], float)
+    for t in range(1, 60):
+        spare.step(t)
+    assert not spare.game_ball
+    # lost, it comes back near where it stopped: that candidate wins over a stronger far one
+    near_goal = (225.0, 500.0, 0.4, False)
+    elsewhere = (3000.0, 800.0, 0.6, False)
+    game.accept = 0.3
+    game.tortoise = lambda t: [near_goal, elsewhere]
+    assert game._choose(0) == near_goal[:3]
