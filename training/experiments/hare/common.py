@@ -1,0 +1,329 @@
+"""Shared, torch-free pieces of the hare, stage one (short densely labelled clips; see PLAN.md).
+
+Positions come from each game's ``ball_labels.jsonl`` (rows ``{seg, f, a, p, src, ...}``; a frame's
+global index is ``segment.global_offset + f``). Only human rows count; when a frame has several
+human rows, the last one in the file wins (the file is append-only).
+
+A *dense clip* is a run of 8 or more human ball labels in one segment, each at most 8 frames after
+the previous one. Every frame from the first to the last label of a clip gets a position: the label
+itself, or the straight line between the two labels around it. A frame whose own last human verdict
+is not "ball" (not_visible, obscured, out_of_play) gets no position and is not a sample.
+
+The dataset stores, per sample, a ``store`` x ``store`` source-pixel window (colour, JPEG) of the
+frames t-R..t+R, so training can vary crop size, frame count and channels without a rebuild.
+"""
+
+import hashlib
+import json
+import subprocess
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from training.experiments.tile_gate.common import GATE_GAMES, NOT_FOR_TRAINING
+
+# Evaluation games (PLAN.md "Evaluation, never trained on" and stage one's held-out test game).
+HELD_OUT = frozenset(
+    {
+        "heat__2026.05.28_vs_Fairport_away",
+        "heat__2026.05.30_vs_Western_NY_Flash_away",
+        "flash__2026.05.10_vs_Upper_90_FC_home",
+        "flash__2026.05.10_vs_Upper_90_FC_home_11.19",
+        "heat__2026.06.04_vs_Irondequoit_away",
+        "heat__2026.06.07_vs_Lakefront_SC_home",
+    }
+)
+NOT_FOR_HARE_TRAINING = NOT_FOR_TRAINING | HELD_OUT
+
+MAX_GAP = 8  # frames between two human labels of one clip, at most
+MIN_LABELS = 8  # human ball labels per clip, at least
+STRIDE = 4  # model output: one heat cell per 4 crop px
+NON_BALL = ("not_visible", "obscured", "out_of_play")
+
+
+def refuse_role(game_id: str, role: str) -> None:
+    if role not in ("train", "test"):
+        raise SystemExit(f"refused: {game_id} role {role!r} (train or test)")
+    if role == "train" and game_id in NOT_FOR_HARE_TRAINING:
+        raise SystemExit(
+            f"refused: {game_id} is held out (evaluation, gate or gate venue)"
+        )
+    if role == "test" and game_id in GATE_GAMES:
+        raise SystemExit(f"refused: {game_id} is a gate game (final check only)")
+
+
+# ---------------------------------------------------------------- labels
+
+
+def human_verdicts(lines) -> dict[tuple[str, int], tuple[str, tuple | None, dict]]:
+    """``{(seg, f): (action, (x, y) or None, row)}`` from ``ball_labels.jsonl`` lines; human rows
+    only, last row per frame wins."""
+    out = {}
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        o = json.loads(line)
+        if "_meta" in o or o.get("src") != "human":
+            continue
+        p = o.get("p")
+        a = o.get("a")
+        if a == "ball" and p is None:
+            continue
+        out[(o["seg"], int(o["f"]))] = (
+            a,
+            (float(p[0]), float(p[1])) if a == "ball" else None,
+            o,
+        )
+    return out
+
+
+def dense_clips(verdicts, max_gap: int = MAX_GAP, min_labels: int = MIN_LABELS):
+    """``[{"seg", "labels": [(f, x, y), ...]}]``: runs of >= min_labels human ball labels in one
+    segment with consecutive labels at most max_gap frames apart, ordered by (seg, first f)."""
+    by_seg: dict[str, list] = {}
+    for (seg, f), (a, p, _) in verdicts.items():
+        if a == "ball":
+            by_seg.setdefault(seg, []).append((f, p[0], p[1]))
+    clips = []
+    for seg in sorted(by_seg):
+        labels = sorted(by_seg[seg])
+        run = [labels[0]]
+        for lab in labels[1:]:
+            if lab[0] - run[-1][0] <= max_gap:
+                run.append(lab)
+                continue
+            if len(run) >= min_labels:
+                clips.append({"seg": seg, "labels": run})
+            run = [lab]
+        if len(run) >= min_labels:
+            clips.append({"seg": seg, "labels": run})
+    return clips
+
+
+def interpolate(labels) -> dict[int, tuple[float, float, str]]:
+    """``{f: (x, y, "human" | "interp")}`` for every frame from the first to the last label."""
+    out = {}
+    for (f0, x0, y0), (f1, x1, y1) in zip(labels, labels[1:], strict=False):
+        for f in range(f0, f1):
+            u = (f - f0) / (f1 - f0)
+            out[f] = (
+                x0 + u * (x1 - x0),
+                y0 + u * (y1 - y0),
+                "human" if f == f0 else "interp",
+            )
+    f, x, y = labels[-1]
+    out[f] = (x, y, "human")
+    return out
+
+
+# ---------------------------------------------------------------- geometry
+
+
+def store_window(cx: float, cy: float, w: int, h: int, store: int) -> tuple[int, int]:
+    """Top-left of a store x store window centred on (cx, cy), kept inside the frame."""
+    x0 = int(round(cx - store / 2))
+    y0 = int(round(cy - store / 2))
+    return min(max(0, x0), w - store), min(max(0, y0), h - store)
+
+
+def negative_window(
+    rng, polygon, avoid, w: int, h: int, store: int, margin: int, tries: int = 400
+):
+    """A store window centred on a random point inside the field polygon that holds none of the
+    ``avoid`` points, with ``margin`` px to spare. None when no such window is found."""
+    poly = np.asarray(polygon, np.float32)
+    xmin, ymin = poly.min(0)
+    xmax, ymax = poly.max(0)
+    for _ in range(tries):
+        cx, cy = rng.uniform(xmin, xmax), rng.uniform(ymin, ymax)
+        if cv2.pointPolygonTest(poly, (float(cx), float(cy)), False) < 0:
+            continue
+        x0, y0 = store_window(cx, cy, w, h, store)
+        if all(
+            not (
+                x0 - margin <= px < x0 + store + margin
+                and y0 - margin <= py < y0 + store + margin
+            )
+            for px, py in avoid
+        ):
+            return x0, y0
+    return None
+
+
+def depth_band(y: float, polygon) -> str:
+    """far / middle / near by the label's height within the field polygon's vertical extent."""
+    ys = np.asarray(polygon, float)[:, 1]
+    u = (y - ys.min()) / max(1.0, ys.max() - ys.min())
+    return "far" if u < 1 / 3 else ("middle" if u < 2 / 3 else "near")
+
+
+def crop_origin(rng, ball, store: int, crop: int, margin: int = 8) -> tuple[int, int]:
+    """Top-left of a crop x crop window inside the stored window, uniform over the positions that
+    keep the ball (store px, or None) at least ``margin`` px inside the crop."""
+    if ball is None:
+        return int(rng.integers(0, store - crop + 1)), int(
+            rng.integers(0, store - crop + 1)
+        )
+    out = []
+    for b in ball:
+        lo = max(0, int(np.ceil(b - (crop - margin))))
+        hi = min(store - crop, int(np.floor(b - margin)))
+        if lo > hi:  # ball too near the stored edge for the margin: nearest fit
+            lo = hi = min(max(0, int(round(b - crop / 2))), store - crop)
+        out.append(int(rng.integers(lo, hi + 1)))
+    return out[0], out[1]
+
+
+def frame_offsets(each_side: int, step: int, radius: int) -> list[int]:
+    offs = [k * step for k in range(-each_side, each_side + 1)]
+    if each_side < 0 or step < 1 or max(abs(o) for o in offs) > radius:
+        raise SystemExit(
+            f"refused: {each_side} frames each side at step {step} needs radius "
+            f"{each_side * step}, the dataset stores {radius}"
+        )
+    return offs
+
+
+# ---------------------------------------------------------------- model inputs and targets
+
+
+def n_channels(each_side: int, diff: bool, colour_all: bool, pos: bool) -> int:
+    per = (3 if colour_all else 1) + (1 if diff else 0)
+    return 3 + 2 * each_side * per + (2 if pos else 0)
+
+
+def build_input(
+    crops: dict[int, np.ndarray],
+    offsets: list[int],
+    diff: bool,
+    colour_all: bool,
+    pos: tuple[int, int, int, int] | None,
+) -> np.ndarray:
+    """``crops``: {offset: HxWx3 BGR uint8} -> float32 C x H x W.
+
+    Channels: RGB of t; per other frame its grey (or RGB with ``colour_all``) and, with ``diff``,
+    grey(frame) - grey(t); with ``pos`` = (x0, y0, frame_w, frame_h) of the crop in source px, the
+    panorama x and y of each pixel (scaled to [-1, 1]). A mirrored crop passes the mirrored x0
+    (``frame_w - x0 - crop``) so the x channel mirrors with it."""
+    t = crops[0]
+    hh, ww = t.shape[:2]
+    grey_t = cv2.cvtColor(t, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
+    chans = [(t[..., ::-1].astype(np.float32) / 255.0 - 0.5) * 4.0]
+    for o in offsets:
+        if o == 0:
+            continue
+        c = crops[o]
+        g = cv2.cvtColor(c, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
+        if colour_all:
+            chans.append((c[..., ::-1].astype(np.float32) / 255.0 - 0.5) * 4.0)
+        else:
+            chans.append(((g - 0.5) * 4.0)[..., None])
+        if diff:
+            chans.append(((g - grey_t) * 4.0)[..., None])
+    if pos is not None:
+        x0, y0, fw, fh = pos
+        xs = (x0 + np.arange(ww, dtype=np.float32) + 0.5) / fw * 2 - 1
+        ys = (y0 + np.arange(hh, dtype=np.float32) + 0.5) / fh * 2 - 1
+        chans.append(np.broadcast_to(xs[None, :, None], (hh, ww, 1)))
+        chans.append(np.broadcast_to(ys[:, None, None], (hh, ww, 1)))
+    x = np.concatenate(chans, axis=2)
+    return np.ascontiguousarray(x.transpose(2, 0, 1), np.float32)
+
+
+def heat_target(ball, crop: int, sigma: float = 1.0):
+    """(heat [n, n], offset [2, n, n], mask [n, n]) for a ball at crop px (x, y), or None."""
+    n = crop // STRIDE
+    heat = np.zeros((n, n), np.float32)
+    off = np.zeros((2, n, n), np.float32)
+    mask = np.zeros((n, n), np.float32)
+    if ball is None:
+        return heat, off, mask
+    cx, cy = int(ball[0] // STRIDE), int(ball[1] // STRIDE)
+    if not (0 <= cx < n and 0 <= cy < n):
+        return heat, off, mask
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    heat = np.exp(-((xx - cx) ** 2 + (yy - cy) ** 2) / (2 * sigma * sigma)).astype(
+        np.float32
+    )
+    off[:, cy, cx] = (ball[0] / STRIDE - cx - 0.5, ball[1] / STRIDE - cy - 0.5)
+    mask[cy, cx] = 1.0
+    return heat, off, mask
+
+
+def decode_top(heat: np.ndarray, off: np.ndarray) -> tuple[float, float, float]:
+    """Best cell of one crop's heat (sigmoid, [n, n]) -> (x, y, score) in crop px."""
+    i = int(np.argmax(heat))
+    cy, cx = divmod(i, heat.shape[1])
+    return (
+        float((cx + 0.5 + off[0, cy, cx]) * STRIDE),
+        float((cy + 0.5 + off[1, cy, cx]) * STRIDE),
+        float(heat[cy, cx]),
+    )
+
+
+# ---------------------------------------------------------------- scoring
+
+
+def score_predictions(preds, items, thresholds=(0.3, 0.5)) -> dict:
+    """``preds``: per item (x, y, score, present) in crop px; ``items``: dicts with ``ball_crop``
+    (crop px or None) and ``band``. Share of balls whose best peak is within 15 / 50 px (any score
+    and at score >= each threshold), by depth band; share of empty crops with a find >= threshold."""
+    pos = [(p, it) for p, it in zip(preds, items, strict=True) if it["ball_crop"]]
+    neg = [p for p, it in zip(preds, items, strict=True) if not it["ball_crop"]]
+
+    def shares(sel):
+        if not sel:
+            return {"n": 0}
+        d = np.asarray(
+            [
+                np.hypot(p[0] - it["ball_crop"][0], p[1] - it["ball_crop"][1])
+                for p, it in sel
+            ]
+        )
+        s = np.asarray([p[2] for p, _ in sel])
+        out = {"n": len(sel), "median_px": float(np.median(d))}
+        for r in (15, 50):
+            out[f"within_{r}"] = float((d <= r).mean())
+            for th in thresholds:
+                out[f"within_{r}_at_{th}"] = float(((d <= r) & (s >= th)).mean())
+        return out
+
+    res = {"positives": shares(pos)}
+    for band in ("far", "middle", "near"):
+        res[band] = shares([(p, it) for p, it in pos if it["band"] == band])
+    res["empty_crops"] = {"n": len(neg)}
+    for th in thresholds:
+        res["empty_crops"][f"false_find_at_{th}"] = (
+            float(np.mean([p[3] >= th for p in neg])) if neg else None
+        )
+    return res
+
+
+# ---------------------------------------------------------------- provenance
+
+
+def sha256_bytes(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+def code_hashes() -> dict[str, str]:
+    here = Path(__file__).resolve().parent
+    return {p.name: sha256_bytes(p.read_bytes()) for p in sorted(here.glob("*.py"))}
+
+
+def git_sha() -> str:
+    here = Path(__file__).resolve().parent
+    try:
+        sha = subprocess.check_output(
+            ["git", "-C", str(here), "rev-parse", "HEAD"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+        dirty = subprocess.check_output(
+            ["git", "-C", str(here), "status", "--porcelain", "--", "."], text=True
+        ).strip()
+        return sha + ("-dirty" if dirty else "")
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown (no git); see code_sha256"

@@ -1,0 +1,371 @@
+"""Tests for the hare stage-one code (training/experiments/hare)."""
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from training.experiments.hare import common as hc
+
+
+@pytest.fixture(autouse=True)
+def mock_ffmpeg():
+    """Override the root autouse av.open mock: these tests write and decode a real tiny video."""
+    yield
+
+
+def _row(seg, f, a="ball", p=(10.0, 20.0), src="human"):
+    o = {"seg": seg, "f": f, "a": a, "src": src}
+    if a == "ball":
+        o["p"] = list(p) if p is not None else None
+    return json.dumps(o)
+
+
+def test_human_verdicts_last_row_wins_and_other_sources_ignored():
+    lines = [
+        json.dumps({"_meta": {"schema": "ball_labels/1"}}),
+        _row("s", 1, p=(1, 1)),
+        _row("s", 1, p=(2, 2)),
+        _row("s", 2, p=(5, 5), src="autocam"),
+        _row("s", 3, a="not_visible"),
+        _row("s", 4, p=None),
+        "",
+    ]
+    v = hc.human_verdicts(lines)
+    assert v[("s", 1)][:2] == ("ball", (2.0, 2.0))
+    assert ("s", 2) not in v
+    assert v[("s", 3)][:2] == ("not_visible", None)
+    assert ("s", 4) not in v
+
+
+def _verdicts(frames, seg="s"):
+    return {(seg, f): ("ball", (float(f), 0.0), {}) for f in frames}
+
+
+def test_dense_clips_definition():
+    eight_gap8 = list(range(0, 64, 8))  # 8 labels, gaps of exactly 8
+    assert len(hc.dense_clips(_verdicts(eight_gap8))) == 1
+    assert hc.dense_clips(_verdicts(list(range(0, 63, 9)))) == []  # gaps of 9
+    assert hc.dense_clips(_verdicts(list(range(0, 56, 8)))) == []  # only 7 labels
+    two = hc.dense_clips(_verdicts(eight_gap8 + [f + 200 for f in eight_gap8]))
+    assert [c["labels"][0][0] for c in two] == [0, 200]
+    # a non-ball verdict does not split a clip (the spec's definition counts ball labels only)
+    v = _verdicts(eight_gap8)
+    v[("s", 4)] = ("not_visible", None, {})
+    assert len(hc.dense_clips(v)) == 1
+
+
+def test_interpolate_fills_every_frame():
+    tr = hc.interpolate([(10, 0.0, 0.0), (14, 8.0, 4.0), (16, 8.0, 8.0)])
+    assert sorted(tr) == list(range(10, 17))
+    assert tr[12] == (4.0, 2.0, "interp")
+    assert tr[10][2] == tr[14][2] == tr[16][2] == "human"
+
+
+def test_store_window_stays_inside_frame():
+    assert hc.store_window(100, 100, 7680, 2160, 512) == (0, 0)
+    assert hc.store_window(7670, 2150, 7680, 2160, 512) == (7680 - 512, 2160 - 512)
+    assert hc.store_window(4000, 1000, 7680, 2160, 512) == (3744, 744)
+
+
+def test_negative_window_avoids_ball():
+    rng = np.random.default_rng(0)
+    poly = [[0, 0], [2000, 0], [2000, 1000], [0, 1000]]
+    for _ in range(50):
+        x0, y0 = hc.negative_window(rng, poly, [(1000, 500)], 2000, 1000, 256, 64)
+        assert not (x0 - 64 <= 1000 < x0 + 320 and y0 - 64 <= 500 < y0 + 320)
+    # a window that cannot avoid the ball
+    assert (
+        hc.negative_window(rng, poly, [(1000, 500)], 2000, 1000, 1000, 64, tries=20)
+        is None
+    )
+
+
+def test_crop_origin_keeps_ball_inside():
+    rng = np.random.default_rng(1)
+    seen = set()
+    for _ in range(500):
+        ox, oy = hc.crop_origin(rng, (256.0, 256.0), 512, 384)
+        assert 0 <= ox <= 128 and 0 <= oy <= 128
+        assert 8 <= 256 - ox <= 376 and 8 <= 256 - oy <= 376
+        seen.add(ox)
+    assert min(seen) <= 4 and max(seen) >= 124  # the whole feasible range is used
+    ox, oy = hc.crop_origin(rng, None, 512, 384)
+    assert 0 <= ox <= 128 and 0 <= oy <= 128
+
+
+def test_frame_offsets_and_radius_refusal():
+    assert hc.frame_offsets(1, 2, 4) == [-2, 0, 2]
+    assert hc.frame_offsets(2, 2, 4) == [-4, -2, 0, 2, 4]
+    with pytest.raises(SystemExit):
+        hc.frame_offsets(3, 2, 4)
+
+
+@pytest.mark.parametrize(
+    ("each_side", "diff", "colour_all", "pos"),
+    [(1, True, False, False), (2, False, True, True), (0, True, False, True)],
+)
+def test_build_input_channel_count(each_side, diff, colour_all, pos):
+    offs = hc.frame_offsets(each_side, 1, 4)
+    rng = np.random.default_rng(0)
+    crops = {o: rng.integers(0, 255, (32, 32, 3), dtype=np.uint8) for o in offs}
+    x = hc.build_input(crops, offs, diff, colour_all, (0, 0, 64, 64) if pos else None)
+    assert x.shape == (hc.n_channels(each_side, diff, colour_all, pos), 32, 32)
+    assert x.dtype == np.float32
+
+
+def test_flip_mirrors_position_channel():
+    rng = np.random.default_rng(0)
+    img = rng.integers(0, 255, (32, 32, 3), dtype=np.uint8)
+    fw, x0, c = 1000, 300, 32
+    a = hc.build_input({0: img}, [0], False, False, (x0, 50, fw, 500))
+    b = hc.build_input(
+        {0: np.ascontiguousarray(img[:, ::-1])},
+        [0],
+        False,
+        False,
+        (fw - x0 - c, 50, fw, 500),
+    )
+    np.testing.assert_allclose(b[:3], a[:3, :, ::-1])
+    np.testing.assert_allclose(b[3], -a[3, :, ::-1], atol=1e-6)  # mirrored panorama x
+    np.testing.assert_allclose(b[4], a[4])
+
+
+def test_heat_target_decodes_back_to_ball():
+    heat, off, mask = hc.heat_target((101.3, 57.9), 384)
+    assert heat.shape == (96, 96) and mask.sum() == 1 and heat.max() == 1.0
+    x, y, s = hc.decode_top(heat, off)
+    assert abs(x - 101.3) < 1e-4 and abs(y - 57.9) < 1e-4 and s == 1.0
+    heat, off, mask = hc.heat_target(None, 384)
+    assert heat.max() == 0 and mask.sum() == 0
+
+
+def test_refuse_role():
+    hc.refuse_role("heat__2026.06.15_vs_Irondequoit_away", "train")
+    hc.refuse_role("heat__2026.06.07_vs_Lakefront_SC_home", "test")
+    for gid, role in [
+        ("heat__2026.06.07_vs_Lakefront_SC_home", "train"),  # held out
+        ("heat__2026.05.27_vs_Chili_Vortex_away", "train"),  # gate venue
+        ("heat__2026.05.31_vs_Spencerport_gold_2_away", "train"),  # gate
+        ("heat__2026.05.31_vs_Spencerport_gold_2_away", "test"),  # final check only
+        ("heat__2026.06.15_vs_Irondequoit_away", "val"),
+    ]:
+        with pytest.raises(SystemExit):
+            hc.refuse_role(gid, role)
+
+
+def test_score_predictions():
+    items = [
+        {"ball_crop": (100.0, 100.0), "band": "far"},
+        {"ball_crop": (100.0, 100.0), "band": "near"},
+        {"ball_crop": None, "band": "near"},
+        {"ball_crop": None, "band": "far"},
+    ]
+    preds = [
+        (110.0, 100.0, 0.9, 0.9),
+        (140.0, 100.0, 0.2, 0.2),
+        (0, 0, 0.6, 0.6),
+        (0, 0, 0.1, 0.1),
+    ]
+    r = hc.score_predictions(preds, items)
+    assert r["positives"]["within_15"] == 0.5
+    assert r["positives"]["within_50"] == 1.0
+    assert r["positives"]["within_50_at_0.5"] == 0.5
+    assert r["far"]["within_15"] == 1.0 and r["near"]["within_15"] == 0.0
+    assert r["empty_crops"]["false_find_at_0.5"] == 0.5
+
+
+# ---------------------------------------------------------------- end to end on a synthetic video
+
+W, H, N = 192, 128, 40
+
+
+def _ball_at(f):
+    return 40.0 + 2.5 * f, 60.0 + 0.5 * f
+
+
+def _write_game(d, game_id):
+    import av
+
+    d.mkdir()
+    c = av.open(str(d / "s0.mp4"), "w")
+    st = c.add_stream("mpeg4", rate=20)
+    st.width, st.height, st.pix_fmt = W, H, "yuv420p"
+    st.bit_rate = 2_000_000
+    st.gop_size = 10
+    yy, xx = np.mgrid[0:H, 0:W]
+    for f in range(N):
+        img = np.full((H, W, 3), (40, 120, 40), np.uint8)
+        x, y = _ball_at(f)
+        img[(xx - x) ** 2 + (yy - y) ** 2 <= 9] = 255
+        for p in st.encode(av.VideoFrame.from_ndarray(img, format="bgr24")):
+            c.mux(p)
+    for p in st.encode():
+        c.mux(p)
+    c.close()
+    gj = {
+        "game_id": game_id,
+        "video_rotation": 0,
+        "segments": [{"seg": "s0", "frames": N, "global_offset": 0, "w": W, "h": H}],
+        "field_polygon": [[0, 0], [W, 0], [W, H], [0, H]],
+    }
+    (d / "game.json").write_text(json.dumps(gj))
+    rows = [json.dumps({"_meta": {"schema": "ball_labels/1"}})]
+    rows += [
+        _row("s0", f, p=_ball_at(f)) for f in range(6, 34, 3)
+    ]  # 10 labels, gaps of 3
+    rows.append(_row("s0", 20, p=(1.0, 1.0), src="autocam"))
+    (d / "ball_labels.jsonl").write_text("\n".join(rows) + "\n")
+
+
+def test_build_train_score_end_to_end(tmp_path, monkeypatch):
+    pytest.importorskip("av")
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("onnx")
+    import sys
+    from unittest.mock import MagicMock
+
+    from training.experiments.hare import build_clips, score, train
+
+    ort = sys.modules.get("onnxruntime")
+    if isinstance(ort, MagicMock):
+        # tests/conftest.py stubs onnxruntime (DLL clash with PyQt6 under pytest-qt). Stand in a
+        # session that runs the saved torch weights, so export and score still run end to end;
+        # the real ONNX-vs-torch check runs outside pytest (train.export).
+        class TorchSession:
+            def __init__(self, path, providers=None):
+                sd = torch.load(Path(path).parent / "last.pt", map_location="cpu")
+                self.m = train.Hare(sd["s4.0.0.weight"].shape[1])
+                self.m.load_state_dict(sd)
+                self.m.eval()
+
+            def run(self, names, feed):
+                with torch.no_grad():
+                    h, o = self.m(torch.from_numpy(feed["crops"]))
+                h = torch.sigmoid(h)
+                out = {"heat": h, "offset": o, "ball_present": h.flatten(1).amax(1)}
+                return [out[n].numpy() for n in names or out]
+
+            def get_providers(self):
+                return ["torch-stand-in"]
+
+        monkeypatch.setattr(ort, "InferenceSession", TorchSession)
+
+    _write_game(tmp_path / "g_train", "heat__2030.01.01_vs_Train_home")
+    _write_game(tmp_path / "g_test", "heat__2030.01.02_vs_Test_home")
+    spec = {
+        "seed": 0,
+        "store": 64,
+        "radius": 2,
+        "neg_per_pos": 0.5,
+        "neg_margin": 4,
+        "games": [
+            {
+                "game_id": "heat__2030.01.01_vs_Train_home",
+                "role": "train",
+                "game_dir": str(tmp_path / "g_train"),
+            },
+            {
+                "game_id": "heat__2030.01.02_vs_Test_home",
+                "role": "test",
+                "game_dir": str(tmp_path / "g_test"),
+            },
+        ],
+    }
+    (tmp_path / "spec.json").write_text(json.dumps(spec))
+    ds = tmp_path / "ds"
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "b",
+            "--spec",
+            str(tmp_path / "spec.json"),
+            "--out",
+            str(ds),
+            "--stage",
+            str(tmp_path / "stage"),
+            "--smoke",
+            "99",
+        ],
+    )
+    build_clips.main()
+    man = json.loads((ds / "manifest.json").read_text())
+    tr = man["games"]["heat__2030.01.01_vs_Train_home"]
+    assert tr["positives"] == 33 - 6 + 1  # every clip frame (labels 6, 9, .., 33)
+    assert (
+        man["games"]["heat__2030.01.02_vs_Test_home"]["positives"] == 10
+    )  # human labels only
+    assert not list((tmp_path / "stage").iterdir())  # staged segment deleted
+    items = [
+        json.loads(x)
+        for x in (ds / "heat__2030.01.01_vs_Train_home" / "samples.jsonl").open()
+    ]
+    from training.experiments.tile_gate.common import unjpeg
+
+    for it in items[:10]:
+        with np.load(ds / it["game"] / "samples" / f"{it['i']}.npz") as z:
+            assert sorted(z.files) == ["f0", "f1", "f2", "f3", "f4"]
+            img = unjpeg(z["f2"], False)
+        assert img.shape == (64, 64, 3)
+        if it["kind"] == "ball":  # the ball is where the label says, on frame t
+            bx, by = (int(round(v)) for v in it["ball_store"])
+            assert img[by, bx].mean() > 180
+        else:
+            assert img.max() < 200
+
+    run = tmp_path / "run"
+    train.main(
+        [
+            "--data",
+            str(ds),
+            "--out",
+            str(run),
+            "--crop",
+            "32",
+            "--epochs",
+            "2",
+            "--batch",
+            "8",
+            "--workers",
+            "0",
+            "--device",
+            "cpu",
+            "--pos",
+        ]
+    )
+    rman = json.loads((run / "manifest.json").read_text())
+    assert rman["onnx_max_abs_diff"] < 1e-3
+    assert rman["input"]["offsets"] == [-2, 0, 2]
+    score.main(
+        [
+            "--data",
+            str(ds),
+            "--run",
+            str(run),
+            "--out",
+            str(tmp_path / "s.json"),
+            "--workers",
+            "0",
+            "--provider",
+            "CPUExecutionProvider",
+        ]
+    )
+    s = json.loads((tmp_path / "s.json").read_text())
+    assert s["test_samples"] == len(
+        (ds / "heat__2030.01.02_vs_Test_home" / "samples.jsonl")
+        .read_text()
+        .splitlines()
+    )
+    assert s["scores"]["all"]["positives"]["n"] == 10
+
+
+def test_hare_model_size_and_shapes():
+    torch = pytest.importorskip("torch")
+    from training.experiments.hare.train import Hare, n_params
+
+    c = hc.n_channels(1, True, False, False)
+    m = Hare(c)
+    assert 150_000 <= n_params(m) <= 600_000
+    h, o = m(torch.zeros(1, c, 384, 384))
+    assert h.shape == (1, 1, 96, 96) and o.shape == (1, 2, 96, 96)

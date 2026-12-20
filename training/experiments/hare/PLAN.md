@@ -38,6 +38,20 @@ A "dense clip" is 8 or more human ball labels in one segment with gaps of 8 fram
 - Store wide crops (512 source px, frames t-4..t+4) once, so crop size, frame count and channels vary without a
   rebuild. Small data: a first model should train in minutes, and it must first prove it can fit its training clips.
 
+### Stage one code (2026-12-19; not yet run for real, cold review first)
+- `build_clips.py` builds the crop dataset from the human labels (spec JSON: games with role train/test), decoding the
+  raw segment clips with the game's display rotation, one frame at a time; `train.py` trains the heatmap model
+  (about 286k parameters at the baseline inputs; `--overfit` checks it can fit its training crops); `score.py` scores
+  the held-out labels with the crop at a seeded random offset. Tests: `tests/test_hare.py`.
+- Chili 05.27 is in the table above but is a same-venue game (`NOT_FOR_TRAINING`): the builder refuses it. Training
+  games are Irondequoit 06.15 and Fairport 06.06 (2,385 positive frames).
+- Test samples are every human ball label of Lakefront 06.07 home (519) and Fairport 05.28 (62), not only the clips.
+- A stored window is 512 px centred on the ball, so a 384 px crop can only put the ball within +-64 px of its centre
+  (a 256 px crop: anywhere). Putting the ball anywhere in a 384 crop needs a window of about 768 px (`"store": 768`,
+  about 2.25x the disk). The same holds for frames: `"radius": 4` allows 5 frames at step 2, not 7 with wider spacing.
+- Not in stage one yet: extra positions from B rows on clip frames, crops around people as negatives, the size head
+  (these games have no human-drawn ball sizes, so `--min-ball-px` refuses), and the in-air split (no labels for it).
+
 ## Factors (change one at a time from the baseline)
 | # | Factor | Baseline | Variants |
 |---|---|---|---|
