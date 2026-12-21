@@ -332,3 +332,25 @@ intervals, paired ball-in-frame per stretch. Adopt at a mean gain of 5 points or
 lower bound above zero and the run inside the time budget; retire it if the upper bound is below 5;
 otherwise inconclusive. Report the number of stretches, wrong-lock duration and time to recover, and
 a fixed-centre camera as the baseline.
+
+### Loop benchmark, agreed design (2026-12-21; replaces the rule above where they differ)
+
+- Three games neither B nor a v8 hare trains on: Lakefront Sullivan 06.06, West Seneca 05.31 (14.40),
+  Fairport 2025.07.22. Ten stretches each, ten labels one second apart, drawn at random in active play
+  before any model ran. 30 stretches; never redrawn because a ball is hard to see.
+- Replay: unscored lead-in of 181 to 200 frames (seeded per stretch, the same for every model), the 9 s
+  scored span, then 2 s plus the model's lookahead. Tracker and camera run over all of it; only the ten
+  labelled times are scored. `follow.py` needs an explicit interval input instead of label-derived
+  stretches.
+- Ball-in-frame is the only measure of success, under two cameras: the production planner, and the
+  same planner held at a 52 degree horizontal view, lost or not (a lost tracker otherwise widens to
+  58 degrees, about 30 % wider than a slow tracked ball). A stationary centre camera at 52 degrees is
+  the floor.
+- Adopt a change when the production camera gains 5 points or more with the paired 95 % lower bound
+  above zero, the fixed-width camera also gains with its bound above zero and beats the stationary
+  camera, and processing stays inside 8 hours. Three seeds, games weighted equally. On-ball and wrong
+  claims are diagnostics, not a veto.
+- These labels measure framing. How long a wrong lock lasts needs a separate dense review of failure
+  episodes.
+- West Seneca and Fairport 2025.07.22 can only be judged by hares trained without them (v7 trained on
+  both).
