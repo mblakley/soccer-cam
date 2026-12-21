@@ -58,5 +58,13 @@
     {"game_id": "heat__2026.05.31_vs_Spencerport_gold_2_away", "seg": "RecM09_DST20260531_095744_100244_0_9D288300000000_2DD5DAC8", "f": 5528, "ts": "2026-07-04T14:05:08.605834+00:00", "a": "ball"},
     {"game_id": "heat__2026.05.31_vs_Spencerport_gold_2_away", "seg": "RecM09_DST20260531_095744_100244_0_9D288300000000_2DD5DAC8", "f": 5536, "ts": "2026-07-04T14:05:13.614225+00:00", "a": "ball"}
   ]
- }
+ },
+  "suspect_copy_of_a_held_game_verdict": {
+    "date": "2026-12-21",
+    "reason": "matches an answer copied from a held game; the batch time cannot say whose frame was judged",
+    "rows": [
+      {"game_id": "heat__2026.06.07_vs_Lakefront_SC_home", "seg": "RecM09_DST20260607_133929_134428_0_9D288300000000_2EC6136E", "f": 1644, "ts": 1785420209, "a": "not_visible"},
+      {"game_id": "heat__2026.06.04_vs_Irondequoit_away", "seg": "RecM09_DST20260604_182908_183408_0_9D288300000000_2E69AE83", "f": 4760, "ts": 1785420209, "a": "not_visible"}
+    ]
+  }
 }

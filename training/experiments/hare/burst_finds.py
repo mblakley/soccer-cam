@@ -24,9 +24,9 @@ from training.data_prep.segment_decode import iter_frames_from_clip
 from training.experiments.hare import reference_labels
 from training.experiments.hare.common import (
     load_hare_holdout,
-    near_held,
     refuse_role,
     sha256_bytes,
+    unheld,
 )
 from video_grouper.inference.ball_detector import DetectorConfig, DetectorFrame
 from video_grouper.inference.detr_detector import DetrBoxDetector
@@ -81,8 +81,7 @@ def one_game(game, session, a, stage: Path, holdout) -> dict:
         raise ValueError("no frame could be read")
     detector.close()
     held = held_global_frames(holdout, game["game_id"], gj["segments"])
-    found = reference_labels.keep(frames, size, a)
-    kept = [f for f in found if not near_held(held, f[0])]
+    kept = reference_labels.keep(unheld(frames, held), size, a)
     return {
         "holdout": holdout.record(),
         "schema": "hare_reference/1",

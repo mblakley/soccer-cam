@@ -8,8 +8,12 @@ labelled frames only, against the person's positions.
 A test run replays the committed intervals (``--intervals loop_intervals.json``), so every model
 sees the same frames whatever has been labelled since: per stretch an unscored lead-in of 181 to
 200 frames, the scored span, then 40 frames plus the model's lookahead. Only the labelled times
-are scored. Ball-in-frame is measured under the production camera, the same camera held at a 52
-degree view, and (model-free) a camera standing still on the field centre at 52 degrees.
+are scored, against the answers of the benchmark's own labelling set: a missing answer, or one the
+game file disagrees with, is refused. A stretch whose replay did not decode in full is left out and
+listed. Ball-in-frame is measured under the production camera (with the field depth production
+gives the planner), the same camera held at a 52 degree view, and (model-free) a camera standing
+still on the field centre at 52 degrees. The run folder's manifest must record the same hold-out
+and the hash of its ``hare.onnx``.
 
 ``--holdout`` is required. ``--role train`` runs the loop on stretches around the labels of
 training games to collect wrong claims; held games are refused there, and held frames are neither
@@ -26,9 +30,16 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from training.data_prep.game_sidecars import held_global_frames, label_verdicts
+from training.data_prep.game_sidecars import (
+    ACTIONS,
+    held_global_frames,
+    label_verdicts,
+    read_set_answers,
+    review_set_rows,
+)
 from training.data_prep.holdout_args import add_holdout_args
 from training.experiments.hare.common import (
+    HELD_CLEAR,
     active_ranges,
     add_extra_channels,
     build_input,
@@ -64,6 +75,7 @@ RING = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)]
 LEAD_IN = (181, 200)  # unscored frames replayed before a fixed stretch
 TAIL = 40  # frames replayed after it, so the look-back and the camera see what follows
 FIXED_HFOV = 52.0  # the fixed-width camera's view, degrees
+CONFLICT_PX = 30.0  # two verdicts on one frame further apart than this disagree
 LADDER = {"near": 3, "local": 8, "every": 4, "ring": 160}
 # The rule: a frame the hare cannot find is skipped; after `patience` frames in a row without
 # the ball the full-field detector looks. 10 frames is half a second at 20 fps.
@@ -371,6 +383,82 @@ def fixed_stretches(doc: dict, game_id: str, gj_bytes: bytes) -> list[dict]:
     return out
 
 
+def check_model(run: Path, holdout) -> dict:
+    """The run's manifest, after checking it was trained under this hold-out and that its
+    ``hare.onnx`` is the file the training wrote."""
+    man = json.loads((run / "manifest.json").read_bytes())
+    rec = man.get("holdout") or {}
+    if rec.get("sets") != sorted(holdout.sets) or rec.get("games") != sorted(
+        holdout.games
+    ):
+        raise SystemExit(f"refused: {run} was not trained under this hold-out")
+    sha = hashlib.sha256((run / "hare.onnx").read_bytes()).hexdigest()
+    if man.get("onnx_sha256") != sha:
+        raise SystemExit(f"refused: {run}/hare.onnx is not the file its manifest names")
+    return man
+
+
+def _agree(a, b) -> bool:
+    """Do two ``(action, xy)`` verdicts say the same for scoring?"""
+    if (a[0] == "ball") != (b[0] == "ball"):
+        return False
+    return a[0] != "ball" or np.hypot(a[1][0] - b[1][0], a[1][1] - b[1][1]) <= (
+        CONFLICT_PX
+    )
+
+
+def benchmark_labels(set_dir: Path, game_id: str, segments, times, verdicts):
+    """``(balls {t: xy}, non-ball frames)`` at the benchmark times, from the answers of the
+    benchmark's own labelling set. ``verdicts`` is the game file's: it supplies no answer, but a
+    disagreement with it is refused, as is a time the set does not answer."""
+    manifest = json.loads((set_dir / "manifest.json").read_text(encoding="utf-8-sig"))
+    if manifest.get("game_id") != game_id:
+        raise SystemExit(f"refused: {set_dir.name} is not a set of {game_id}")
+    rows = review_set_rows(
+        read_set_answers(set_dir / "labels.json"),
+        manifest,
+        segments,
+        set_name=set_dir.name,
+    )
+    offs = {s["seg"]: int(s["global_offset"]) for s in segments}
+    said: dict[int, list] = {}
+    for r in rows:
+        t = offs[r["seg"]] + r["f"]
+        if t not in times or r["a"] not in ACTIONS:
+            continue
+        xy = tuple(r["p"]) if r["a"] == "ball" else None
+        said.setdefault(t, []).append((r["a"], xy))
+        other = verdicts.get((r["seg"], r["f"]))
+        if other is not None:
+            said[t].append(other[:2])
+    missing = sorted(set(times) - set(said))
+    conflicting = sorted(
+        t for t, v in said.items() if not all(_agree(v[0], x) for x in v[1:])
+    )
+    if missing or conflicting:
+        raise SystemExit(
+            f"refused: {set_dir.name}: no answer at {len(missing)} times {missing[:5]}, "
+            f"conflicting verdicts at {conflicting[:5]}"
+        )
+    balls = {t: v[0][1] for t, v in said.items() if v[0][0] == "ball"}
+    return balls, set(said) - set(balls)
+
+
+def split_around(start: int, end: int, held, margin: int) -> list[tuple[int, int]]:
+    """The pieces of ``start..end`` with no held frame within ``margin`` of them."""
+    out, first = [], None
+    for t in range(start, end + 1):
+        if near_held(held, t, margin):
+            if first is not None:
+                out.append((first, t - 1))
+            first = None
+        elif first is None:
+            first = t
+    if first is not None:
+        out.append((first, end))
+    return out
+
+
 def stretches(labels, gap: int, min_len: int):
     """``[(start, end)]`` frame ranges where labelled balls are at most ``gap`` apart."""
     out, start, last = [], None, None
@@ -514,7 +602,8 @@ def run_clip(
     centre=None,
     world=None,
 ):
-    """One stretch: the loop's answers, and the tortoise alone at the labelled frames."""
+    """One stretch: the loop's answers, the tortoise alone at the labelled frames, its searches,
+    and the replay frames that did not decode."""
     from training.data_prep.segment_decode import (  # noqa: PLC0415
         iter_frames_from_segments,
     )
@@ -614,10 +703,11 @@ def run_clip(
         k: Follower(hare_model, search, centre=centre, local=local, world=world, **v)
         for k, v in VARIANTS.items()
     }
-    alone = {}
+    alone, decoded = {}, set()
     for t, img in iter_frames_from_segments(
         stage, segs, list(wanted), int(gj.get("video_rotation", 0) or 0)
     ):
+        decoded.add(t)
         hare_model.add(t, img)
         now = t - ahead
         if now >= start and now in hare_model.frames:
@@ -636,7 +726,7 @@ def run_clip(
                         kind = "empty" if now in empties else "other"
                         # the claim's own frame, not the newest decoded one
                         claims.append((kind, now, got, hare_model.frames[now]))
-    return followers, alone, seen
+    return followers, alone, seen, sorted(set(wanted) - decoded)
 
 
 def score_frame(t, clip, got, alone, label, diameter):
@@ -699,10 +789,18 @@ def framed_in_view(view, out, clip, labels, size, scored=None, config=None):
     scored the way the renderer applies it: is the labelled ball inside the rendered frame.
     The camera is planned over ``clip``; the labels in ``scored`` (default: ``clip``) count."""
     from video_grouper.inference.camera_planner import plan_camera  # noqa: PLC0415
+    from video_grouper.pipeline.steps.plan_camera import _depth01  # noqa: PLC0415
 
     start, end = clip
     path = [(out[t][0], out[t][1]) if t in out else None for t in range(start, end + 1)]
-    commands = plan_camera(path, src_w=size[0], src_h=size[1], config=config)
+    commands = plan_camera(
+        path,
+        src_w=size[0],
+        src_h=size[1],
+        # the field depth production gives the zoom curve
+        depth01=_depth01(path, np.asarray(view.polygon, float)),
+        config=config,
+    )
     return _score_camera(view, commands, start, labels, scored or clip)
 
 
@@ -842,58 +940,77 @@ def main(argv=None):
     if b_session.get_providers()[0] != "CUDAExecutionProvider":
         raise SystemExit("refused: the detector did not load on CUDA")
     games = json.loads(Path(a.games).read_bytes())
+    offsets = check_model(Path(a.run), holdout)["input"]["offsets"]
     fixed = {}
     for g in games:  # every refusal before any decode
-        refuse_role(g["game_id"], a.role, holdout.games)
-        if intervals:
-            gj_bytes = (Path(g["game_dir"]) / "game.json").read_bytes()
-            fixed[g["game_id"]] = fixed_stretches(intervals, g["game_id"], gj_bytes)
+        gid = g["game_id"]
+        refuse_role(gid, a.role, holdout.games)
+        if not intervals:
+            continue
+        game_dir = Path(g["game_dir"])
+        gj_bytes = (game_dir / "game.json").read_bytes()
+        plan = fixed_stretches(intervals, gid, gj_bytes)
+        path = game_dir / "ball_labels.jsonl"
+        verdicts = (
+            verdict_tuples(label_verdicts(path, game_id=gid)) if path.exists() else {}
+        )
+        set_dir = Path(a.holdout_sets_dir) / intervals["games"][gid]["set"]
+        answers = benchmark_labels(
+            set_dir,
+            gid,
+            json.loads(gj_bytes)["segments"],
+            {t for p in plan for t in p["times"]},
+            verdicts,
+        )
+        sha = hashlib.sha256((set_dir / "labels.json").read_bytes()).hexdigest()
+        fixed[gid] = (plan, *answers, sha)
     stage = Path(a.stage)
     report = {}
     for g in games:
         game_dir = Path(g["game_dir"])
         gj_bytes = (game_dir / "game.json").read_bytes()
         gj = json.loads(gj_bytes)
-        offs = {s["seg"]: int(s["global_offset"]) for s in gj["segments"]}
-        # only mining is training: a held game or set stays usable for testing
-        used = holdout if a.role == "train" else None
-        held = held_global_frames(used, g["game_id"], gj["segments"]) if used else set()
-        verdicts = verdict_tuples(
-            label_verdicts(
-                game_dir / "ball_labels.jsonl", holdout=used, game_id=g["game_id"]
-            )
-        )
-        if not a.all_frames:
-            verdicts = keep_active(verdicts, offs, active_ranges(gj))
-        labels = {
-            offs[seg] + f: xy
-            for (seg, f), (action, xy, _) in verdicts.items()
-            if action == "ball" and seg in offs
-        }
-        empties = {
-            offs[seg] + f
-            for (seg, f), (action, _, _) in verdicts.items()
-            if action != "ball" and seg in offs
-        }
         empty_rows = {k: [] for k in VARIANTS}
         searches: dict[int, list] = {}
         framed = {k: [] for k in VARIANTS}
         still = []  # the stationary camera, which no model changes
         view = None
+        held = set()
         if intervals:
-            plan = fixed[g["game_id"]]
-            times = {t for p in plan for t in p["times"]}
-            missing = sorted(times - set(labels) - empties)
-            if missing:
-                raise SystemExit(
-                    f"refused: {g['game_id']}: no verdict at {len(missing)} labelled "
-                    f"times, first {missing[:5]}"
-                )
-            labels = {t: xy for t, xy in labels.items() if t in times}
-            empties &= times
+            plan, labels, empties, answers_sha = fixed[g["game_id"]]
         else:
+            offs = {s["seg"]: int(s["global_offset"]) for s in gj["segments"]}
+            # mining is training, so held frames are neither read nor replayed
+            held = held_global_frames(holdout, g["game_id"], gj["segments"])
+            verdicts = verdict_tuples(
+                label_verdicts(
+                    game_dir / "ball_labels.jsonl",
+                    holdout=holdout,
+                    game_id=g["game_id"],
+                )
+            )
+            if not a.all_frames:
+                verdicts = keep_active(verdicts, offs, active_ranges(gj))
+            labels = {
+                offs[seg] + f: xy
+                for (seg, f), (action, xy, _) in verdicts.items()
+                if action == "ball" and seg in offs
+            }
+            empties = {
+                offs[seg] + f
+                for (seg, f), (action, _, _) in verdicts.items()
+                if action != "ball" and seg in offs
+            }
+            # no replayed frame, pre-roll and lookahead included, may be a held one
+            margin = max(HELD_CLEAR, 10 - min(offsets), max(offsets))
+            pieces = [
+                piece
+                for start, end in stretches(labels, a.gap, a.min_len)
+                for piece in split_around(start, end, held, margin)
+                if any(piece[0] <= t <= piece[1] for t in labels)
+            ]
             plan, total = [], 0
-            for start, end in stretches(labels, a.gap, a.min_len):
+            for start, end in pieces:
                 if total >= a.max_frames:
                     break
                 end = min(end, start + a.max_frames - total)
@@ -926,12 +1043,13 @@ def main(argv=None):
         cost = {
             k: {"local_calls": 0, "local_tiles": 0, "hare_crops": 0} for k in VARIANTS
         }
+        invalid = []  # stretches whose replay did not decode in full
         work = stage / g["game_id"]
         work.mkdir(parents=True, exist_ok=True)
         for stretch in plan:
             clip, scored = stretch["replay"], stretch["scored"]
             claims = []
-            fs, alone, looked = run_clip(
+            fs, alone, looked, missing = run_clip(
                 game_dir,
                 gj,
                 clip,
@@ -944,6 +1062,14 @@ def main(argv=None):
                 centre,
                 world,
             )
+            if missing:
+                invalid.append({"stretch": scored, "missing": missing})
+                print(
+                    f"{g['game_id']}: stretch {scored} left out, "
+                    f"{len(missing)} replay frames did not decode",
+                    flush=True,
+                )
+                continue
             searches.update(
                 {
                     t: [
@@ -1025,6 +1151,8 @@ def main(argv=None):
         report[g["game_id"]] = {
             "stretches": [p["scored"] for p in plan],
             "replayed": [p["replay"] for p in plan],
+            "invalid_stretches": invalid,
+            "answers_sha256": answers_sha if intervals else None,
             "intervals_sha256": hashlib.sha256(intervals_bytes).hexdigest()
             if intervals
             else None,

@@ -36,6 +36,7 @@ from torch import nn
 from training.experiments.hare.common import (
     AUGMENTS,
     EXTRA,
+    HELD_CLEAR,
     PREPROCESS,
     STRIDE,
     add_extra_channels,
@@ -164,10 +165,15 @@ def check_holdout(man: dict, items: list, path) -> dict:
         )
     if rec["sets"] != sets or rec["games"] != games:
         raise SystemExit("refused: the dataset was built under another hold-out list")
-    held = {g: set(i.get("held_frames", ())) for g, i in man["games"].items()}
-    radius = int(man["spec"]["radius"])
+    clear = rec.get("clear")
+    if clear is None or clear < HELD_CLEAR:
+        raise SystemExit(f"refused: the dataset kept {clear} frames off held ones")
+    bare = sorted(g for g, i in man["games"].items() if "held_frames" not in i)
+    if bare:
+        raise SystemExit(f"refused: the dataset records no held frames for {bare}")
+    held = {g: set(i["held_frames"]) for g, i in man["games"].items()}
     for it in items:
-        if it["game"] in games or near_held(held[it["game"]], it["t"], radius):
+        if it["game"] in games or near_held(held[it["game"]], it["t"], clear):
             raise SystemExit(f"refused: held frame in training: {it['game']} {it['t']}")
     return rec
 
@@ -196,11 +202,10 @@ class Crops(torch.utils.data.Dataset):
 
     def __getitem__(self, i):
         it, sp = self.items[i], self.spec
-        rng = (
-            np.random.default_rng()
-            if self.augment
-            else np.random.default_rng([self.seed, i])
-        )
+        # augmented draws differ from epoch to epoch but repeat for a seed: torch's generator
+        # is seeded by the run (in each loader worker, from the loader's own seeded generator)
+        draw = [int(torch.randint(0, 2**31, (1,)))] if self.augment else []
+        rng = np.random.default_rng([self.seed, i, *draw])
         c, r = sp["crop"], sp["radius"]
         with np.load(self.root / it["game"] / "samples" / f"{it['i']}.npz") as z:
             frames = {o: unjpeg(z[f"f{o + r}"], False) for o in sp["offsets"]}

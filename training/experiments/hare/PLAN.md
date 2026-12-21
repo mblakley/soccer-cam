@@ -359,6 +359,9 @@ a fixed-centre camera as the baseline.
 (required for test runs) with both cameras and the stationary floor; every trainer path requires
 `--holdout training/holdouts/hare.json` through the shared label reader, and `train.py` refuses a
 dataset built without it, so datasets up to v7 must be rebuilt before training with this code.
+After review the same day: training samples come from the halves only; the benchmark camera gets
+the production field depth; a model must record the current hold-out (v7 cannot run the benchmark);
+benchmark answers come from the `__loopbench` sets; a stretch with undecoded frames is left out.
 
 ### OPEN: dense failure review (how long a wrong lock lasts)
 

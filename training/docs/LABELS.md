@@ -193,6 +193,9 @@ a store that already has an `index.json`.
   heat 05.07 Pittsford 2. None of those frames has an earlier verdict, so they read as unlabelled.
   The file keeps the rows; `label_verdicts(..., include_known_wrong=("copy_read_in_wrong_numbering",))`
   shows them for an audit.
+- **Quarantined suspects (to check on the frames).** Two `not_visible` rows that match answers
+  copied from held games (heat 06.07 Lakefront home and heat 06.04 Irondequoit) are listed in
+  `known_wrong_rows.json` as `suspect_copy_of_a_held_game_verdict`, so the reader leaves them out.
 - **Suspect rows, still read (to check on the frames).** heat 06.06 Fairport, segment
   `…075456…` f 2872, 2880, 2888 (the same positions as copies, without their `ts`); flash 05.09
   Cleveland Force, segment `…145111…` f 4778 (same answer two frames on) and the row that

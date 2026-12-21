@@ -96,6 +96,12 @@ def near_held(held, t: int, clear: int = HELD_CLEAR) -> bool:
     return bool(held) and any(t + d in held for d in range(-clear, clear + 1))
 
 
+def unheld(frames: dict, held) -> dict:
+    """``{t: detections}`` without the held frames and their neighbours: a find is linked to the
+    detections around it, so these go before linking, not after."""
+    return {t: v for t, v in frames.items() if not near_held(held, t)}
+
+
 def verdict_tuples(rows: dict) -> dict[tuple[str, int], tuple[str, tuple | None, dict]]:
     """The shared reader's ``{(seg, f): row}`` as ``{(seg, f): (action, (x, y) or None, row)}``."""
     return {

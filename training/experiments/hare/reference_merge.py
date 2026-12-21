@@ -21,6 +21,7 @@ from training.experiments.hare.common import (
     near_held,
     refuse_role,
     sha256_bytes,
+    unheld,
 )
 from training.experiments.hare.reference_labels import keep
 
@@ -100,9 +101,11 @@ def main(argv=None):
             old = doc["finds"]
         offs = {s["seg"]: int(s["global_offset"]) for s in gj["segments"]}
         det = gdir / a.detections
-        new = keep(load_detections(det, offs, size), size, RULE) if det.exists() else []
         held = held_global_frames(holdout, gid, gj["segments"])
-        old, new = ([f for f in p if not near_held(held, f[0])] for p in (old, new))
+        new = []
+        if det.exists():
+            new = keep(unheld(load_detections(det, offs, size), held), size, RULE)
+        old = [f for f in old if not near_held(held, f[0])]
         finds, added, conflicts = merge(old, new, a.cap)
         if not finds:
             continue

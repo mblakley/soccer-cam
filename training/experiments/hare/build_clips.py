@@ -154,7 +154,8 @@ def plan_game(g: dict, spec: dict, smoke: int, holdout: HoldOut):
     read = {}
     for path in sources:
         read |= label_verdicts(path, holdout=used, game_id=gid)
-    verdicts = keep_active(verdict_tuples(read), offs, active_ranges(gj))
+    halves = active_ranges(gj)
+    verdicts = keep_active(verdict_tuples(read), offs, halves)
     clips = dense_clips(verdicts)
 
     # positives: (seg, f, x, y, label kind, clip id); "known" = positions near each frame
@@ -209,6 +210,10 @@ def plan_game(g: dict, spec: dict, smoke: int, holdout: HoldOut):
         if seg not in offs:
             raise SystemExit(f"refused: {gid} label segment {seg} not in game.json")
         t = offs[seg] + f
+        # reference finds come from the whole recording
+        if not in_ranges(t, halves):
+            skipped["outside_play"] = skipped.get("outside_play", 0) + 1
+            continue
         # interpolation between two free labels can cross a held frame
         if near_held(held, t, clear):
             skipped["held"] = skipped.get("held", 0) + 1
@@ -274,7 +279,6 @@ def plan_game(g: dict, spec: dict, smoke: int, holdout: HoldOut):
         every = {
             k: v[1] for k, v in verdicts.items() if v[0] == "ball" and v[1] is not None
         }
-        halves = active_ranges(gj)
         kept = mined_windows(
             [
                 e

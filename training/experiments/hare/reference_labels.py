@@ -6,8 +6,8 @@ Kept finds are spaced out and capped. ``--labels`` (a game's human ``ball_labels
 with ``--game-json``) only reports how often a kept find agrees with a person; it does not change
 the output.
 
-``--holdout`` is required: a held game is refused, and finds on or beside a held frame are left
-out (which needs ``--game-json`` when the game has held frames).
+``--holdout`` is required: a held game is refused, and detections on or beside a held frame are
+left out before linking (which needs ``--game-json`` when the game has held frames).
 """
 
 import argparse
@@ -21,8 +21,8 @@ from training.data_prep.game_sidecars import held_global_frames, label_verdicts
 from training.data_prep.holdout_args import add_holdout_args
 from training.experiments.hare.common import (
     load_hare_holdout,
-    near_held,
     refuse_role,
+    unheld,
     verdict_tuples,
 )
 
@@ -76,15 +76,14 @@ def keep(frames, size, a) -> list[list[float]]:
     return out
 
 
-def drop_held(finds, holdout, game: str, game_json: Path | None):
-    """``finds`` (``[t, x, y, score]``) without those on or beside a held frame of ``game``."""
+def drop_held(frames: dict, holdout, game: str, game_json: Path | None) -> dict:
+    """The stored detections of ``game`` without its held frames and their neighbours."""
     if not holdout.frames.get(game):
-        return finds
+        return frames
     if game_json is None:
         raise SystemExit(f"refused: {game} has held frames; give --game-json")
     segs = json.loads(game_json.read_bytes())["segments"]
-    held = held_global_frames(holdout, game, segs)
-    return [f for f in finds if not near_held(held, f[0])]
+    return unheld(frames, held_global_frames(holdout, game, segs))
 
 
 def agreement(kept, labels: Path, game_json: Path, near: int = 2):
@@ -130,7 +129,7 @@ def main(argv=None):
     frames, size, (game, game_json_sha256, detector) = load_rows(a.rows)
     refuse_role(game, "train", holdout.games)
     game_json = Path(a.game_json) if a.game_json else None
-    kept = drop_held(keep(frames, size, a), holdout, game, game_json)
+    kept = keep(drop_held(frames, holdout, game, game_json), size, a)
     Path(a.out).write_text(
         json.dumps(
             {
