@@ -458,7 +458,10 @@ def main():
     # gray3geo <-> geo store must agree BOTH ways: a 3-ch store under gray3geo
     # feeds the net a missing channel; a 4-ch geo store under gray3 crashes the
     # first conv at best and silently retrains on geometry at worst.
-    store_summary = json.loads((out / "index.json").read_text()).get("summary", {})
+    # the index version trained on, which may be older than index.json
+    version = args.index_version
+    name = "index.json" if version is None else f"index_v{version}.json"
+    store_summary = json.loads((out / name).read_text()).get("summary", {})
     store_geo = bool(store_summary.get("geo_channel"))
     built = store_summary.get("holdout")
     if (built or {}).get("sha256") != holdout.sha256 and (holdout or built):

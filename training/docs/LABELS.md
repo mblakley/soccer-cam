@@ -36,11 +36,14 @@ Append-only, one JSON object per line. The first line is a header:
 | `seg` | segment file name without extension (`game.json` `segments[].seg`) |
 | `f` | 0-based frame within the segment; global frame = `global_offset` + `f` |
 | `a` | `ball`, `not_visible`, `out_of_play`, `obscured` (hidden, for example behind a player) |
-| `p` | `[x, y]` in the segment's source pixels. Required for `ball`. A few non-ball rows keep a position; readers ignore it |
+| `p` | `[x, y]` in the segment's source pixels. Required for `ball`; on `obscured`, where the person marked the hidden ball. The visible-ball readers use it on `ball` only |
 | `src` | who gave the verdict. Required |
 | `d_px` | ball diameter in source px |
 | `size_source` | `human`: the person drew `d_px`. A `d_px` without it is not read as a drawn size |
 | `set` | labelling set the row came from |
+| `distractors` | `[[x, y], ...]`: look-alike objects a person marked as not the game ball |
+| `copied_from` | the set an answer was copied from, when only the copy supplied the row |
+| `added_by` | set whose answer added a position, size or distractors to an earlier verdict |
 | `ts` | when answered. ISO 8601 text in new rows; older rows hold integer epoch seconds; `null` where no one submitted it |
 | `frame_fix` | the row was moved to the judged frame: `from`, `offset`, `reason`, `date` |
 | `label_fix` | the verdict was corrected in place: `on`, `from`, `basis`, sometimes `submitted_at` |
@@ -82,11 +85,19 @@ no phases, so check before passing it (`[]` keeps nothing).
    python -m training.cli.merge_label_sets --set NAME --write
    python -m training.cli.merge_label_sets --status         # no receipt, newer answers, conflicts
    ```
-   It appends only missing rows (or a drawn size the file lacks for the same verdict), backs up each
-   game file to `D:/training_data/label_backups/<time>/<game_id>/` first, and writes `MERGED.json`
-   in the set folder: row counts, conflicts, the game file's sha256 before and after, the answers'
-   sha256, the date; earlier receipts are kept under `previous`.
+   It appends only missing rows, and for a verdict already on file a row that adds what it lacks (a
+   position, a drawn size, distractor points), keeping the earlier row's other fields. It backs up
+   each game file to `D:/training_data/label_backups/<time>/<game_id>/` first, and writes
+   `MERGED.json` in the set folder: row counts, conflicts, refused copies, the game file's sha256
+   before and after, the answers' sha256, the date; earlier receipts are kept under `previous`. It
+   hashes every file it reads and writes nothing if one changed before the write.
 3. The set folder stays where it is.
+
+**Copied answers** (`copied_from`) are numbered by the set they were first given in, not by the set
+holding the copy. The merge follows the chain to that answer (same verdict, position, size and
+`submitted_at`) and places the row by the original set's numbering. A copy whose original cannot be
+found or placed, is another game's, or comes from a never-merged set is listed and not written.
+Tools that read a set folder directly still read copies in that set's numbering.
 
 **Never merged.** `data_prep/never_merge_sets.json` lists sets whose answers are known to be wrong,
 each with its date and reason. The merge leaves them out; the dry run and `--status` print them.
@@ -114,18 +125,19 @@ Both lists are required; empty is fine. `training/holdouts/` is the place for th
 - A frame is out if **any** of its rows, superseded ones and other sources included, carries a held
   set, or a held set has an answer on it (checked from the set's folder, since a merge writes no row
   for a verdict already on file). A later relabel under another name cannot let it back in.
-- An unknown set or game name stops the run. So does a held set whose frames cannot be placed (no
-  rows and no usable bookkeeping) when reading a game file.
+- An unknown set or game name stops the run. So does a held set whose frames cannot all be placed
+  (no usable bookkeeping, and rows for fewer frames than it has answers): merge it or hold out its
+  game.
 - Code: `load_holdout(path)`, then `holdout=` on the readers; `held_set_frames` for tools that train
   on a set's own frames.
 - Training entry points require `--holdout` and record what they applied:
 
 | Entry point | Where the record goes |
 |---|---|
-| `train_v4_heatmap` | store `index.json` `summary.holdout`, `<runs>/holdout.json` |
+| `train_v4_heatmap` | store `index.json` `summary.holdout`, `<runs>/holdout.json`; refuses an index version built under another list |
 | `cli/build_human_crops` | store `index.json` `summary.holdout` |
 | `cli/b_candidate_crops` | `crops.json` `holdout` |
-| `cli/b_verifier` | `report.json` `holdout`; refuses crops cut under another list |
+| `cli/b_verifier` | `report.json` `holdout`; refuses crops cut under another list; held frames are left out of the label crops, candidates, fixed spots and tiles |
 | `cli/candidate_chooser` | `results.json` `provenance.holdout`; games only |
 
 A new training tool that reads labels must do the same. Exclusions already written into code
@@ -157,6 +169,24 @@ a store that already has an `index.json`.
   [DECISIONS](DECISIONS.md) 2026-12-09 (e) says this game's sets were held, yet the file shows
   `frame_fix` offset -1 on them (as on `heat_0615_lowconf_visible` and `iron_ourloss_spans`). Do not
   train or score on these positions until they are re-checked. The data is unchanged.
+- **Known problem: rows written from copies at the wrong frame (not fixed, 2026-12-21).** Earlier
+  writes read a copied answer in the copying set's numbering. These rows carry a verdict and `ts`
+  from such a copy; each is at a frame the person did not judge. 67 frames (64 are still the current
+  verdict; a review counted 54). Frames are `f` within the segment; do not use them until re-checked.
+
+  | Game | Segment (`RecM09_DST…`) | Set on the rows, copied from | `f` |
+  |---|---|---|---|
+  | flash 05.09 Cleveland Force | `20260509_145111…` | `…__near` from `…__seg12` | 280, 3416, 4776 (superseded) |
+  | flash 05.09 Cleveland Force | `20260509_145111…` | `…__near` from `…__seg4` | 2760 |
+  | heat 05.07 Pittsford | `20260507_182800…` | `…__diverge` from `…__seg14` | 3456, 3464 (superseded), 3472, 3480 |
+  | heat 05.27 Chili | `20260527_191925…` | `heat_0527_c` from `heat_0527_segA` | 88, 104, 112, 1712, 5256 |
+  | heat 05.27 Chili | `20260527_191925…` | `heat_0527_c` from `heat_0527_b` | 3296, 3304, 3328, 3512, 3520, 3528, 3536, 3544, 3832, 3840 |
+  | heat 05.27 Chili | `20260527_193425…` | `heat_0527_d` from `heat_0527_b` | 440, 448, 464, 472, 480, 488, 504, 512, 520 |
+  | heat 05.31 Spencerport | `20260531_095744…` | `…__seg3` from `…__seg10` | 288, 296, 304, 312, 1424, 1432, 1448, 1456, 1472, 1480, 1488, 1496, 1504, 1520, 1528, 1536, 1544, 1552, 1560, 1568, 2088, 2096, 2104, 2112, 2120, 2128 (superseded), 3536, 3544, 5512, 5520, 5528, 5536 |
+  | heat 06.06 Fairport | `20260606_075456…` | `…__hard` from `…__seg8` | 1168 |
+  | heat 06.06 Sullivan | `20260606_155133…` | `…__disagree` from a Lakefront home set (another game) | 3908 |
+  | heat 06.06 Sullivan | `20260606_162133…` | `…__hard` from a Lakefront home set (another game) | 280 |
+
 - **Trainers outside `main` that parse the file themselves** would see merged rows, with no
   hold-out: `training/data_prep/near_mid_dataset.py` (branch `train/near-mid-band-dataset`) and
   `training/experiments/hare` (branch `experiment/hare`). **Each must move to the shared reader with

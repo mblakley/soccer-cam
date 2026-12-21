@@ -93,11 +93,6 @@ def label_verdicts(
     rows = read_label_rows(jsonl_path)
     held: set[tuple[str, int]] = set()
     if holdout:
-        if holdout.unplaced:
-            raise ValueError(
-                f"held-out sets {sorted(holdout.unplaced)} have no rows in any game file and "
-                "their frames cannot be placed: merge them, or hold out their games"
-            )
         gid = game_id or _game_id_beside(jsonl_path)
         if gid in holdout.games:
             return {}
@@ -316,8 +311,12 @@ def review_set_rows(
     checked on decoded frames; without it this refuses, and ``offset`` is refused for a set whose
     basis is already known.
 
-    Rows are ``{"seg", "f", "a", "src", "set", "ts"}`` plus ``"p": [x, y]`` for a ball verdict, and
-    ``"d_px"`` + ``"size_source": "human"`` when the person drew the ball's diameter.
+    Rows are ``{"seg", "f", "a", "src", "set", "ts"}`` plus, for a ``ball`` or ``obscured`` verdict,
+    ``"p": [x, y]`` (required for a ball) and ``"d_px"`` + ``"size_source": "human"`` when the person
+    drew the diameter; ``"distractors"`` (look-alike objects) and ``"copied_from"`` are kept as given.
+
+    Every ``frame_idx`` is read in this set's numbering. A copied answer (``copied_from``) is
+    numbered by the set it came from: place it with :func:`copy_origin`.
     """
     basis = review_set_frame_basis(manifest, segments)
     if basis == "other" and offset is None:
@@ -357,16 +356,21 @@ def review_set_rows(
             "set": set_name,
             "ts": label.get("submitted_at"),
         }
-        if label["action"] == "ball":
-            if label.get("x") is None or label.get("y") is None:
+        if label["action"] in ("ball", "obscured"):
+            placed = label.get("x") is not None and label.get("y") is not None
+            if not placed and label["action"] == "ball":
                 raise ValueError(
                     f"{set_name}: ball verdict at frame {index} has no position"
                 )
-            row["p"] = [float(label["x"]), float(label["y"])]
+            if placed:
+                row["p"] = [float(label["x"]), float(label["y"])]
             if label.get("size_source") == "human" and label.get("d_px"):
                 # the person drew the ball's diameter (source px); synthesized sizes must yield to it
                 row["d_px"] = float(label["d_px"])
                 row["size_source"] = "human"
+        for key in ("distractors", "copied_from"):
+            if label.get(key):
+                row[key] = label[key]
         rows.append(row)
     return rows
 
@@ -395,6 +399,62 @@ def find_game(manifest: dict, registry: list[dict]) -> dict:
     return found[0]
 
 
+#: A copied answer is the same saved answer: these must all equal the original's.
+COPY_KEYS = ("action", "x", "y", "submitted_at", "d_px")
+
+
+def copy_origin(
+    set_dir, answer: dict, registry: list[dict], *, on_read=None
+) -> tuple[str, str, int, list[str]]:
+    """``(game_id, seg, f, sets)`` of a copied answer: where the ORIGINAL set's numbering puts it,
+    following ``copied_from`` to the first set, and the names of the sets passed through. The
+    original is the answer with the same :data:`COPY_KEYS` (its ``frame_idx`` may differ). Raises
+    ``ValueError`` when that cannot be verified. ``on_read(path)`` sees each file before it is read."""
+    set_dir = Path(set_dir)
+    note = on_read or (lambda path: None)
+    current, chain = answer, []
+    while current.get("copied_from"):
+        name = current["copied_from"]
+        if not isinstance(name, str) or name in (*chain, set_dir.name):
+            raise ValueError(f"copied_from {name!r} does not lead to an original")
+        source = set_dir.parent / name
+        note(source / "labels.json")
+        try:
+            answers = read_set_answers(source / "labels.json", sources=None)
+        except OSError as e:
+            raise ValueError(f"original set {name} cannot be read: {e}") from e
+        found = [
+            a for a in answers if all(a.get(k) == current.get(k) for k in COPY_KEYS)
+        ]
+        if len(found) != 1:
+            raise ValueError(f"set {name} holds {len(found)} answers matching the copy")
+        current = found[0]
+        chain.append(name)
+    if not chain:
+        raise ValueError("not a copied answer")
+    source = set_dir.parent / chain[-1]
+    note(source / "manifest.json")
+    try:
+        manifest = json.loads(
+            (source / "manifest.json").read_text(encoding="utf-8-sig")
+        )
+        game = find_game(manifest, registry)
+        game_json = Path(game["path"]) / "game.json"
+        note(game_json)
+        segments = json.loads(game_json.read_text(encoding="utf-8", errors="ignore"))[
+            "segments"
+        ]
+        row = review_set_rows(
+            [{"frame_idx": current["frame_idx"], "action": "none"}],
+            manifest,
+            segments,
+            set_name=chain[-1],
+        )[0]
+    except (OSError, KeyError, ValueError) as e:
+        raise ValueError(f"original set {chain[-1]} cannot be placed: {e}") from e
+    return game["game_id"], row["seg"], row["f"], chain
+
+
 # ---------------------------------------------------------------- hold-outs
 
 
@@ -407,8 +467,6 @@ class HoldOut:
     games: frozenset[str] = frozenset()
     #: ``{game_id: {(seg, f)}}``: frames a held-out set judged, whatever rows they ended up with
     frames: dict = field(default_factory=dict)
-    #: held-out sets whose frames are not known: no rows anywhere and no usable bookkeeping
-    unplaced: frozenset[str] = frozenset()
     file: str | None = None
     sha256: str | None = None
 
@@ -438,38 +496,57 @@ def _frames_of_sets(rows: list[dict], sets) -> set[tuple[str, int]]:
     return {
         (r["seg"], int(r["f"]))
         for r in rows
-        if r.get("set") in sets and r.get("seg") is not None
+        if (r.get("set") in sets or r.get("added_by") in sets)
+        and r.get("seg") is not None
     }
 
 
-def _set_frames(set_dir: Path, registry: list[dict]) -> tuple[str, dict, dict]:
-    """``(game_id, manifest, {frame_idx: (seg, f)})`` for the frames a set has answers on."""
+def _set_frames(set_dir: Path, registry: list[dict]) -> dict[int, set]:
+    """``{frame_idx: {(game_id, seg, f)}}`` for the frames a set has answers on: where the set's
+    own numbering puts each, and for a copied answer also where its original does."""
     manifest = json.loads((set_dir / "manifest.json").read_text(encoding="utf-8-sig"))
     game = find_game(manifest, registry)
     game_json = Path(game["path"]) / "game.json"
     segments = json.loads(game_json.read_text(encoding="utf-8", errors="ignore"))[
         "segments"
     ]
-    indices = [
-        int(a["frame_idx"])
-        for a in read_set_answers(set_dir / "labels.json", sources=None)
-    ]
+    answers = read_set_answers(set_dir / "labels.json", sources=None)
     rows = review_set_rows(
-        [{"frame_idx": i, "action": "none"} for i in indices],
+        [{"frame_idx": a["frame_idx"], "action": "none"} for a in answers],
         manifest,
         segments,
         set_name=set_dir.name,
     )
-    where = {i: (r["seg"], r["f"]) for i, r in zip(indices, rows, strict=True)}
-    return game["game_id"], manifest, where
+    where: dict[int, set] = {}
+    for answer, row in zip(answers, rows, strict=True):
+        keys = where.setdefault(int(answer["frame_idx"]), set())
+        keys.add((game["game_id"], row["seg"], row["f"]))
+        if answer.get("copied_from"):
+            try:
+                keys.add(copy_origin(set_dir, answer, registry)[:3])
+            except ValueError:
+                pass  # no original to place it by: the set's own numbering is all there is
+    return where
+
+
+def _answered(set_dir: Path) -> int | None:
+    """How many frames a set has a verdict on, or ``None`` when its labels cannot be read."""
+    try:
+        answers = read_set_answers(set_dir / "labels.json", sources=None)
+    except FileNotFoundError:
+        return 0
+    except (OSError, ValueError):
+        return None
+    return len({a.get("frame_idx") for a in answers if a.get("action") != "none"})
 
 
 def load_holdout(
     path, *, registry_path=REGISTRY, far_label_dir=FAR_LABEL_DIR
 ) -> HoldOut:
     """An experiment's committed hold-out file: ``{"sets": [...], "games": [...]}``, both lists
-    given even when empty. An unknown set or game name raises. The registry and the labelling sets
-    are read only when something is held out."""
+    given even when empty. An unknown set or game name raises, and so does a held set whose frames
+    cannot all be placed. The registry and the labelling sets are read only when something is held
+    out."""
     raw = Path(path).read_bytes()
     doc = json.loads(raw)
     for key in ("sets", "games"):
@@ -490,6 +567,7 @@ def load_holdout(
     frames: dict[str, set] = {}
     seen: set[str] = set()
     placed: set[str] = set()
+    filed: dict[str, set] = {}
     if sets:
         far = Path(far_label_dir)
         if not far.is_dir():
@@ -503,23 +581,36 @@ def load_holdout(
             held = _frames_of_sets(rows, sets)
             if held:
                 frames.setdefault(game["game_id"], set()).update(held)
-                placed |= {r["set"] for r in rows if r.get("set") in sets}
+            for r in rows:
+                if r.get("set") in sets and r.get("seg") is not None:
+                    at = filed.setdefault(r["set"], set())
+                    at.add((game["game_id"], r["seg"], r["f"]))
         folders = {d.name for d in far.iterdir() if d.is_dir()}
         unknown = sets - seen - folders
         if unknown:
             raise ValueError(f"{path}: unknown sets {sorted(unknown)}")
         for name in sorted(sets & folders):
             try:
-                game_id, _, where = _set_frames(far / name, registry)
+                where = _set_frames(far / name, registry)
             except (OSError, KeyError, ValueError):
-                continue  # its rows, if any, already count; else it is reported as unplaced
-            frames.setdefault(game_id, set()).update(where.values())
+                continue  # placed by its rows only if they cover every answer
+            for keys in where.values():
+                for game_id, seg, f in keys:
+                    frames.setdefault(game_id, set()).add((seg, f))
             placed.add(name)
+    for name, at in filed.items():
+        answered = _answered(Path(far_label_dir) / name)
+        if answered is not None and len(at) >= answered:
+            placed.add(name)
+    if sets - placed:
+        raise ValueError(
+            f"{path}: held-out sets {sorted(sets - placed)} cannot be placed: "
+            "merge them, or hold out their games"
+        )
     return HoldOut(
         sets=sets,
         games=games,
         frames={k: frozenset(v) for k, v in frames.items()},
-        unplaced=sets - placed,
         **base,
     )
 
@@ -541,13 +632,30 @@ def held_set_frames(
         game = find_game(manifest, registry)
         if game["game_id"] in holdout.games:
             return None
-        held = holdout.frames.get(game["game_id"])
-        if not held:
+        copies = any(
+            answer.get("copied_from")
+            for answer in read_set_answers(set_dir / "labels.json", sources=None)
+        )
+        if not holdout.frames or not (holdout.frames.get(game["game_id"]) or copies):
             return set()
-        _, _, where = _set_frames(set_dir, registry)
+        where = _set_frames(set_dir, registry)
     except (OSError, KeyError, ValueError) as e:
         raise ValueError(
             f"{set_dir.name}: cannot check it against the hold-out ({e}); "
             "add it to the hold-out's sets"
         ) from e
-    return {index for index, key in where.items() if key in held}
+    return {
+        index
+        for index, keys in where.items()
+        if any((s, f) in holdout.frames.get(g, ()) for g, s, f in keys)
+    }
+
+
+def held_global_frames(
+    holdout: HoldOut, game_id: str, segments: list[dict]
+) -> set[int]:
+    """One game's held frames on its global frame axis, for tools that train by frame number."""
+    offsets = {s["seg"]: int(s["global_offset"]) for s in segments}
+    return {
+        offsets[seg] + f for seg, f in holdout.frames.get(game_id, ()) if seg in offsets
+    }

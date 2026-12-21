@@ -3,6 +3,7 @@
 import argparse
 import json
 
+import numpy as np
 import pytest
 
 from training.data_prep.game_sidecars import (
@@ -139,3 +140,76 @@ def test_an_empty_holdout_reads_nothing_else(tmp_path):
     path.write_text('{"sets": [], "games": []}')
     holdout = load_holdout(path, registry_path=tmp_path / "missing.json")
     assert not holdout and holdout == HoldOut(file=str(path), sha256=holdout.sha256)
+
+
+def test_an_unplaceable_held_set_stops_every_tool(world):
+    world.set("unmerged", [5], clip="D:/elsewhere/raw.mp4")
+    with pytest.raises(ValueError, match="cannot be placed"):
+        world.holdout(sets=["unmerged"])
+
+
+def test_rows_that_cover_only_some_answers_do_not_place_a_set(world):
+    world.set("trimmed", [5, 6], clip="D:/elsewhere/raw.mp4")
+    world.rows(row(1, "trimmed"))
+    with pytest.raises(ValueError, match="cannot be placed"):
+        world.holdout(sets=["trimmed"])
+    world.rows(row(1, "trimmed"), row(2, "trimmed"))
+    assert world.balls(world.holdout(sets=["trimmed"])) == set()
+
+
+def test_the_verifier_keeps_held_frames_out_of_every_crop_source(tmp_path):
+    cv2 = pytest.importorskip("cv2")
+    pytest.importorskip("torch")
+    from training.cli.b_verifier import Half, tile_crops
+
+    frames = np.arange(0, 40, 4)
+    half = Half.__new__(Half)
+    held = {8}
+    half.frames = frames
+    half.held = np.isin(frames, sorted(held))
+    half.labels = [{"frame": 9, "x": 0.0, "y": 0.0}]  # nearest update is the held one
+    half.label_keep = np.asarray([True])
+    half.radius = np.asarray([40.0])
+    half.balls = np.ones((len(frames), 12, 3))
+    half.width = half.height = 1000
+    half.slot = {(u, k): u * 12 + k for u in range(len(frames)) for k in range(12)}
+    assert half.labelled_positives() == half.labelled_negatives() == []
+
+    tiles = tmp_path / "tiles"
+    for split in ("train", "valid"):
+        (tiles / split).mkdir(parents=True)
+        names = ["g1_8_0_0.jpg"] if split == "train" else []
+        for name in names:
+            cv2.imwrite(str(tiles / split / name), np.zeros((100, 100, 3), np.uint8))
+        (tiles / split / "_annotations.coco.json").write_text(
+            json.dumps(
+                {
+                    "images": [
+                        {"id": i, "file_name": n, "game_id": "g1"}
+                        for i, n in enumerate(names)
+                    ],
+                    "annotations": [],
+                }
+            )
+        )
+    rng = np.random.default_rng(0)
+    assert len(tile_crops(tiles, {"g1"}, rng, {"g1": {8}})[1]) == 0
+    assert len(tile_crops(tiles, {"g1"}, rng, {})[1]) == 2
+
+
+def test_an_index_version_built_under_another_holdout_is_refused(tmp_path, monkeypatch):
+    pytest.importorskip("torch")
+    from training.train_v4_heatmap import main
+
+    listed = tmp_path / "holdout.json"
+    listed.write_text('{"sets": [], "games": []}')
+    store = tmp_path / "store"
+    store.mkdir()
+    current = load_holdout(listed).record()
+    other = {**current, "sha256": "0" * 64, "games": ["g1"]}
+    (store / "index.json").write_text(json.dumps({"summary": {"holdout": current}}))
+    (store / "index_v1.json").write_text(json.dumps({"summary": {"holdout": other}}))
+    argv = ["train", "--out", str(store), "--holdout", str(listed)]
+    monkeypatch.setattr("sys.argv", [*argv, "--index-version", "1"])
+    with pytest.raises(SystemExit, match="not built with this hold-out"):
+        main()

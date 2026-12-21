@@ -137,7 +137,7 @@ def test_a_drawn_size_the_file_lacks_is_appended(world):
     )
     world.set("s", [answer(1, d_px=11.0, size_source="human")])
     assert world.run("--all", "--write") == 0
-    assert world.receipt("s")["sizes_added"] == 1
+    assert world.receipt("s")["upgraded"] == 1
     last = json.loads(world.file.read_text().splitlines()[-1])
     assert last["d_px"] == 11.0
 
@@ -209,3 +209,95 @@ def test_status_lists_unmerged_and_changed_sets(world, capsys):
     out = capsys.readouterr().out
     assert "changed: answers changed" in out and "new: no receipt" in out
     assert "done:" not in out
+
+
+def _segment_set_and_copy(world, copy_frame, **manifest):
+    """An original numbered per segment (RecB) and a copy of its answer in another set."""
+    original = answer(8)
+    world.set("seg_b", [original], clip="F:\\Team\\game one\\RecB.mp4")
+    world.set(
+        "combined",
+        [{**original, "frame_idx": copy_frame, "copied_from": "seg_b"}],
+        **manifest,
+    )
+
+
+def test_a_copy_is_placed_by_the_originals_numbering(world):
+    # segment-local frame 8 read on the game axis would be RecA f=8
+    _segment_set_and_copy(world, 8)
+    assert world.run("--set", "combined", "--write") == 0
+    [row] = [json.loads(x) for x in world.file.read_text().splitlines()[1:]]
+    assert (row["seg"], row["f"], row["copied_from"]) == ("RecB", 8, "seg_b")
+
+
+def test_a_copy_from_another_games_set_is_refused(world, capsys):
+    other = world.game.parent / "game two"
+    other.mkdir()
+    (other / "game.json").write_text(json.dumps({"segments": SEGMENTS}))
+    world.registry.write_text(
+        json.dumps(
+            [
+                {"game_id": "g1", "path": str(world.game)},
+                {"game_id": "g2", "path": str(other)},
+            ]
+        )
+    )
+    original = answer(9, action="not_visible")
+    world.set("away", [original], clip="F:\\Team\\game two\\combined.mp4")
+    world.set("home", [{**original, "copied_from": "away"}, answer(1)])
+    assert world.run("--set", "home", "--write") == 1
+    assert "another game" in capsys.readouterr().out
+    assert load_human_labels(world.file, OFFSETS) == ({1: (1.0, 2.0)}, set())
+    assert world.receipt("home")["refused_copies"][0]["copied_from"] == "away"
+
+
+@pytest.mark.parametrize(
+    "original",
+    [None, answer(8, x=50.0)],  # no such set; the set says something else
+)
+def test_a_copy_without_a_verifiable_original_is_refused(world, original):
+    if original:
+        world.set("src", [original])
+    world.set("s", [{**answer(8), "copied_from": "src"}])
+    assert world.run("--set", "s", "--write") == 1
+    assert not world.file.exists()
+
+
+def test_hand_made_positions_sizes_and_look_alikes_are_stored(world):
+    world.set(
+        "s",
+        [
+            answer(1, action="obscured", d_px=9.0, size_source="human")
+            | {"x": 4.0, "y": 5.0},
+            answer(2, action="not_visible", distractors=[[7.0, 8.0]]),
+        ],
+    )
+    assert world.run("--all", "--write") == 0
+    hidden, gone = [json.loads(x) for x in world.file.read_text().splitlines()[1:]]
+    assert (hidden["p"], hidden["d_px"]) == ([4.0, 5.0], 9.0)
+    assert gone["distractors"] == [[7.0, 8.0]]
+    assert load_human_labels(world.file, OFFSETS) == ({}, {2})
+
+
+def test_a_drawn_size_upgrades_an_unsized_diameter_and_keeps_the_rows_history(world):
+    old = {"seg": "RecA", "f": 1, "a": "ball", "p": [1.0, 2.0], "src": "human"}
+    old |= {"d_px": 11.0, "frame_fix": {"offset": -1}, "set": "first", "ts": "t0"}
+    world.file.write_text(json.dumps(old) + "\n")
+    world.set("s", [answer(1, d_px=11.0, size_source="human")])
+    assert world.run("--all", "--write") == 0
+    last = json.loads(world.file.read_text().splitlines()[-1])
+    assert last == old | {"size_source": "human", "added_by": "s"}
+    assert world.run("--all", "--write") == 0
+    assert world.receipt("s")["upgraded"] == 0
+
+
+def test_answers_that_change_after_the_read_stop_the_write(world):
+    world.set("s", [answer(1)])
+    inputs: dict = {}
+    registry = json.loads(world.registry.read_text())
+    sets, games, _ = mls.plan([world.far / "s"], registry, inputs)
+    world.set("s", [answer(1), answer(2)])
+    with pytest.raises(SystemExit, match="changed since"):
+        mls.write(sets, games, world.backups, inputs)
+    assert not world.file.exists()
+    assert not (world.far / "s" / "MERGED.json").exists()

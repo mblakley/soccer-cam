@@ -27,6 +27,7 @@ losses, and the label-free summary of the score change).
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import time
 from pathlib import Path
@@ -37,6 +38,7 @@ import torch
 from torch import nn
 
 from training.cli.b_candidate_crops import CROP, crop_at, read_blocks
+from training.data_prep.game_sidecars import held_global_frames
 from training.data_prep.holdout_args import add_holdout_args, holdout_from_args
 from video_grouper.inference.world_geometry import build_field_geometry
 
@@ -53,6 +55,7 @@ MATCH_PX = (
 EPOCHS = 12
 BATCH = 256
 SEED = 0
+TILE_FRAME = re.compile(r"_(?P<frame>\d+)_\d+_\d+\.jpg$")  # <game>_<frame>_<x>_<y>.jpg
 
 
 class Verifier(nn.Module):
@@ -131,7 +134,7 @@ def fixed_spots(balls, width, height, floor=0.1):
 class Half:
     """One dense half with its candidate and label crops."""
 
-    def __init__(self, name, dense, crops, geometry, exclude):
+    def __init__(self, name, dense, crops, geometry, exclude, held=frozenset()):
         self.name, self.dense = name, Path(dense)
         src = json.loads((self.dense / "source.json").read_bytes())
         self.width, self.height = src["dimensions"]
@@ -147,9 +150,15 @@ class Half:
         self.label_crops = np.load(crops / "labels.npy")
         self.labels = json.loads((crops / "labels.json").read_bytes())
         self.slot = {(int(u), int(k)): i for i, (u, k) in enumerate(self.index)}
+        self.held = np.isin(self.frames, sorted(held))  # held-out frames, per update
         self.keep = ~((self.frames >= exclude[0]) & (self.frames < exclude[1]))
+        self.keep &= ~self.held
         self.label_keep = np.asarray(
-            [not exclude[0] <= r["frame"] < exclude[1] for r in self.labels], bool
+            [
+                not exclude[0] <= r["frame"] < exclude[1] and r["frame"] not in held
+                for r in self.labels
+            ],
+            bool,
         )
         pts = np.asarray([[r["x"], r["y"]] for r in self.labels], float).reshape(-1, 2)
         self.radius = (
@@ -169,7 +178,7 @@ class Half:
             if not self.label_keep[j]:
                 continue
             u = int(np.argmin(np.abs(self.frames - r["frame"])))
-            if abs(self.frames[u] - r["frame"]) > 2:
+            if abs(self.frames[u] - r["frame"]) > 2 or self.held[u]:
                 continue
             for k in range(12):
                 if self.balls[u, k, 2] <= 0:
@@ -186,7 +195,7 @@ class Half:
             if not self.label_keep[j]:
                 continue
             u = int(np.argmin(np.abs(self.frames - r["frame"])))
-            if abs(self.frames[u] - r["frame"]) > 2:
+            if abs(self.frames[u] - r["frame"]) > 2 or self.held[u]:
                 continue
             for k in range(12):
                 if self.balls[u, k, 2] > 0:
@@ -204,8 +213,9 @@ class Half:
         ]
 
 
-def tile_crops(tiles_dir, games, rng):
-    """Ball crops (positives) and background crops (negatives) from COCO tiles of ``games``."""
+def tile_crops(tiles_dir, games, rng, held=None):
+    """Ball crops (positives) and background crops (negatives) from COCO tiles of ``games``.
+    ``held`` is ``{game_id: {global frame}}``: no tile of those frames is used."""
     pos, neg = [], []
     for split in ("train", "valid"):
         coco = json.loads(
@@ -218,6 +228,14 @@ def tile_crops(tiles_dir, games, rng):
             game = im["game_id"]  # the tile writer records it; never parse the name
             if game not in games:
                 continue
+            if held and held.get(game):
+                frame = TILE_FRAME.search(im["file_name"])
+                if frame is None:
+                    raise SystemExit(
+                        f"tile {im['file_name']}: no frame number to check against the hold-out"
+                    )
+                if int(frame["frame"]) in held[game]:
+                    continue
             img = cv2.imread(str(Path(tiles_dir) / split / im["file_name"]))
             if img is None:
                 raise SystemExit(f"unreadable tile {im['file_name']}")
@@ -313,6 +331,24 @@ def check_holdout(holdout, game_id, tile_games, crops):
             )
 
 
+def held_frames_by_game(holdout, game, tile_games, registry_path):
+    """``{game_id: {global frame}}`` held out of the dense game and the tile games."""
+    out = {}
+    dense = game.get("game_id")
+    if holdout.frames.get(dense):
+        out[dense] = held_global_frames(holdout, dense, game["segments"])
+    others = sorted((set(holdout.frames) & tile_games) - set(out))
+    if others:
+        registry = json.loads(Path(registry_path).read_text(encoding="utf-8-sig"))
+        folders = {g["game_id"]: g.get("path") for g in registry}
+        for gid in others:
+            text = (Path(folders[gid]) / "game.json").read_text(
+                encoding="utf-8", errors="ignore"
+            )
+            out[gid] = held_global_frames(holdout, gid, json.loads(text)["segments"])
+    return out
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--dense", action="append", required=True, help="h1=<dir> (twice)")
@@ -341,9 +377,14 @@ def main():
     geometry = build_field_geometry(
         np.asarray(game["field_polygon"], float).reshape(-1, 2)
     )
-    halves = {h: Half(h, dense[h], crops[h], geometry, exclude) for h in ("h1", "h2")}
+    held = held_frames_by_game(holdout, game, tile_games, args.registry)
+    dense_held = held.get(game.get("game_id"), frozenset())
+    halves = {
+        h: Half(h, dense[h], crops[h], geometry, exclude, dense_held)
+        for h in ("h1", "h2")
+    }
     rng = np.random.default_rng(SEED)
-    tile_pos, tile_neg = tile_crops(args.tiles, tile_games, rng)
+    tile_pos, tile_neg = tile_crops(args.tiles, tile_games, rng, held)
     args.output.mkdir(parents=True, exist_ok=False)
     report = {
         "tile_positives": len(tile_pos),

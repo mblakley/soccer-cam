@@ -5084,3 +5084,14 @@ almost every set. Fixing it means a rewrite of its set reading.
 **Decision (Mark).** Exclude it unless the fix is simple; it is not. The build path refuses.
 Training from a store that already has an `index.json` is unchanged.
 
+## 2026-12-21: A merged row keeps everything a person marked, and a copy is placed by its original
+
+**Context.** Some labelling sets hold answers copied from other sets, numbered as in the original.
+Reading them in the copying set's numbering put verdicts on frames nobody judged. The conversion
+also kept positions and drawn sizes for visible balls only.
+
+**Decision.** A copied answer is placed by its original set's numbering, and refused when the
+original cannot be verified or belongs to another game. `obscured` positions, drawn sizes and
+distractor points are stored; visible-ball readers filter as before. Rows already written from
+mis-read copies are listed in [LABELS.md](LABELS.md), not rewritten.
+
