@@ -361,27 +361,38 @@ def build_input(
     (``frame_w - x0 - crop``) so the x channel mirrors with it."""
     t = crops[0]
     hh, ww = t.shape[:2]
+    others = [o for o in offsets if o != 0]
+    per_frame = (3 if colour_all else 1) + (1 if diff else 0)
+    n = 3 + per_frame * len(others) + (2 if pos is not None else 0)
+    # written plane by plane into the final layout: no stacking or transposing afterwards
+    x = np.empty((n, hh, ww), np.float32)
+
+    def colour(at: int, img: np.ndarray) -> None:
+        for k in range(3):  # RGB from BGR
+            x[at + k] = (img[..., 2 - k].astype(np.float32) / 255.0 - 0.5) * 4.0
+
     grey_t = cv2.cvtColor(t, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
-    chans = [(t[..., ::-1].astype(np.float32) / 255.0 - 0.5) * 4.0]
-    for o in offsets:
-        if o == 0:
-            continue
+    colour(0, t)
+    i = 3
+    for o in others:
         c = crops[o]
         g = cv2.cvtColor(c, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
         if colour_all:
-            chans.append((c[..., ::-1].astype(np.float32) / 255.0 - 0.5) * 4.0)
+            colour(i, c)
+            i += 3
         else:
-            chans.append(((g - 0.5) * 4.0)[..., None])
+            x[i] = (g - 0.5) * 4.0
+            i += 1
         if diff:
-            chans.append(((g - grey_t) * 4.0)[..., None])
+            x[i] = (g - grey_t) * 4.0
+            i += 1
     if pos is not None:
         x0, y0, fw, fh = pos
         xs = (x0 + np.arange(ww, dtype=np.float32) + 0.5) / fw * 2 - 1
         ys = (y0 + np.arange(hh, dtype=np.float32) + 0.5) / fh * 2 - 1
-        chans.append(np.broadcast_to(xs[None, :, None], (hh, ww, 1)))
-        chans.append(np.broadcast_to(ys[:, None, None], (hh, ww, 1)))
-    x = np.concatenate(chans, axis=2)
-    return np.ascontiguousarray(x.transpose(2, 0, 1), np.float32)
+        x[i] = xs[None, :]
+        x[i + 1] = ys[:, None]
+    return x
 
 
 def heat_target(ball, crop: int, sigma: float = 1.0):

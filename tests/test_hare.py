@@ -812,3 +812,41 @@ def test_an_unsaved_sample_with_no_missing_frame_aborts():
         unreadable_last_frame_samples(samples, set(), {0: _window(100)}, 4, {99})
         == set()
     )
+
+
+def test_gain_bias_lookup_matches_the_per_pixel_arithmetic():
+    from training.experiments.hare.train import gain_bias
+
+    rng = np.random.default_rng(7)
+    frame = rng.integers(0, 256, (64, 64, 3), np.uint8)
+    for flipped in (frame, frame[:, ::-1]):  # a mirrored crop is not contiguous
+        for _ in range(20):
+            gain = rng.uniform(0.75, 1.3) * rng.uniform(0.9, 1.1, 3)
+            bias = rng.uniform(-20, 20)
+            want = np.clip(flipped.astype(np.float32) * gain + bias, 0, 255).astype(
+                np.uint8
+            )
+            assert np.array_equal(gain_bias({0: flipped}, gain, bias)[0], want)
+
+
+def test_build_input_planes_are_the_documented_values_in_order():
+    rng = np.random.default_rng(3)
+    crops = {o: rng.integers(0, 256, (16, 16, 3), np.uint8) for o in (-2, 0, 2)}
+
+    def grey(f):
+        import cv2
+
+        return cv2.cvtColor(f, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
+
+    def rgb(f):
+        return ((f[..., ::-1].astype(np.float32) / 255.0 - 0.5) * 4.0).transpose(
+            2, 0, 1
+        )
+
+    want = [rgb(crops[0])]
+    for o in (-2, 2):
+        want.append(((grey(crops[o]) - 0.5) * 4.0)[None])
+        want.append(((grey(crops[o]) - grey(crops[0])) * 4.0)[None])
+    got = hc.build_input(crops, [-2, 0, 2], True, False, None)
+    assert got.dtype == np.float32 and got.flags["C_CONTIGUOUS"]
+    assert np.array_equal(got, np.concatenate(want))

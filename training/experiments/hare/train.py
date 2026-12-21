@@ -148,6 +148,15 @@ def load_items(root: Path, role: str):
     return man, items
 
 
+def gain_bias(crops: dict, gain: np.ndarray, bias: float) -> dict:
+    """``{offset: BGR uint8}`` with ``clip(pixel * gain + bias)`` per colour channel, truncated to
+    uint8. Every pixel value has one result, so it is worked out once per value and looked up:
+    the same bytes as doing the arithmetic on each pixel, several times faster."""
+    values = np.arange(256, dtype=np.float32)[:, None]
+    lut = np.clip(values * gain + bias, 0, 255).astype(np.uint8).reshape(256, 1, 3)
+    return {o: cv2.LUT(np.ascontiguousarray(f), lut) for o, f in crops.items()}
+
+
 class Crops(torch.utils.data.Dataset):
     """One sample = (input C x crop x crop, heat 1 x n x n, offset 2 x n x n, mask 1 x n x n,
     present, ball crop px (-1, -1 when empty))."""
@@ -184,10 +193,7 @@ class Crops(torch.utils.data.Dataset):
                 x0 = fw - x0 - c
             gain = rng.uniform(0.75, 1.3) * rng.uniform(0.9, 1.1, 3)
             bias = rng.uniform(-20, 20)
-            crops = {
-                o: np.clip(f.astype(np.float32) * gain + bias, 0, 255).astype(np.uint8)
-                for o, f in crops.items()
-            }
+            crops = gain_bias(crops, gain, bias)
             crops = augment_frames(crops, sp.get("aug", []), rng)
         crops = {
             o: preprocess(np.ascontiguousarray(f), sp.get("pre", []))
