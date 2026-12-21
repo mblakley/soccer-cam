@@ -434,3 +434,31 @@ training, v8 runs unchanged, the frozen benchmark is for confirmation only:
 Step 1, first look (v7 base seed 0, single frames, within 15 px). Picks scoring 0.2 to 0.3: far 6
 right and 18 wrong, middle 0 and 4, near 1 and 0. A lower threshold by itself would add more wrong
 picks than right ones; it needs the track condition of step 7.
+
+### Revised order (2026-12-21, after the owner's second round of comments; replaces the ten steps above)
+
+Owner: wind and a moved tripod; arcs matter; the game ball stays on the field and a new ball becomes it
+at a restart; maximum speed; players hide the ball, and ball and player velocity help; pixel limits
+must depend on position in the picture and on the field; read the frame rate from the video; say which
+B the 19 s refers to; the ball can leave the top of the picture and return elsewhere (ballistics);
+"why were we wrong" matters most.
+
+1. Count `local` and `ring` claims as forward; name the exact B file behind the 19 s; check frame times.
+2. Confidence against size, and the saved `w20`, reach and ladder runs.
+3. Trace development losses and name the first cause of each (at least 80% of episodes, and check the
+   leading cause without the Fairport goal-object episode). Up to six cases for the owner.
+4. Wind displacement from static points; elapsed time in place of frame count; errors by position.
+5. B restart choice: continuity, reach, static spots, game-ball handoff at restarts.
+6. Local B without the ring: last position against predicted.
+7. Hidden-ball handling; then ball and player velocity together.
+8. Larger window only for proven prediction misses, acceptance radius with it.
+9. Flight prediction on the confirmed arcs, then high-ball and re-entry searches.
+10. Lower threshold only on an established track.
+11. Screen outline, player, position, velocity, size and static channels on saved candidates.
+12. Train one or two channels.
+13. Benchmark with three seeds, dense failure review, Xe timing.
+Steps 5 to 10 run only for causes step 3 shows. Adoption rule unchanged.
+
+Owner's time, in order: the three benchmark sets; then at most 18 judgements on the traced losses; then
+either top-of-picture exits (at most 16) or occlusion and replacement cases (at most 12), whichever
+step 3 points to. Stop when more answers cannot change which experiment runs next.
