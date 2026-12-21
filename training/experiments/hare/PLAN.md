@@ -372,3 +372,20 @@ loop change is called finished without it**.
   forward claims separately from backward repairs. These are diagnostic: episodes are picked by
   failure, so the figures are not rates over the game.
 - **Done when:** the results are in this file and the largest cause has a named next experiment.
+
+### OPEN: a label stays with the picture that was judged (owner's requirement, 2026-12-21)
+
+Agreed with review, in build order:
+1. `far-label.html`: no verdict or click unless the image shown is the current frame's and has loaded;
+   neighbouring frames view-only; advance only after the server confirms the save.
+2. Copied answers must carry the same game, segment and frame as their source.
+3. One extractor (`segment_decode.py`) makes labelling images and returns segment hash, stream, pts,
+   time base and frame index; every requested frame exactly once.
+4. Each review image gets an id from that identity, its crop and rotation and a SHA-256 of the served
+   bytes; the answer must name it at save and at merge.
+5. Audit existing rows against their stored images: verified, mismatch, ambiguous or unverifiable.
+   List, do not rewrite.
+Similarity fingerprints are audit evidence only, never a way to assign a frame.
+
+Storage: history of label files and judged images on a second machine (ZFS snapshots proposed by the
+owner). One-off copy of the label, manifest and game files taken 2026-12-21 (private, outside git).
