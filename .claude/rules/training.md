@@ -9,6 +9,12 @@ Applies to everything under `training/` and to any work on the GPU server (`DESK
 remote workers. If you are doing server/GPU work without having opened a `training/` file, read
 this file first.
 
+## Labels
+
+Where every label store lives, the `ball_labels.jsonl` row schema, and how to read and merge:
+**`training/docs/LABELS.md`**. Read it before touching labels. Read and write ball labels only
+through `training/data_prep/game_sidecars.py`.
+
 ## Auditing pipeline state
 
 **Audit means validate prerequisites, not just state.** When auditing the pipeline, don't just check game states — verify that each game has the resources its state claims. A game in LABELED state with 0 tiles is broken. Specifically check:

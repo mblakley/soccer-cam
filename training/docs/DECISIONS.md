@@ -6,6 +6,27 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-21: One reader and one writer for ball labels; a person's rows by default
+
+**Context.** Several tools parsed `ball_labels.jsonl` or a labelling set's answers themselves and
+disagreed: some counted labels from a reference model as human, some kept the first row of a frame,
+one kept a ball after a later "not visible". Labelling sets had no command that filed their answers,
+so sets were left out of the game files.
+
+**Decision.** All ball labels stay in `ball_labels.jsonl`, each row saying who gave it in `src`.
+`training/data_prep/game_sidecars.py` is the only parser and writer: rows with `src` `human` unless
+a caller names other sources, the last row of a frame wins, no row is written without `src`.
+`cli/merge_label_sets` files a set's answers and leaves a receipt in the set folder. See
+[LABELS.md](LABELS.md).
+
+**Hold-outs** are the training process's job, not labelling's: the merge treats every set alike
+and rows carry no hold-out mark. Each experiment commits its hold-out list and the training entry
+point passes it to the reader, which leaves out a frame if any of its rows comes from a held set.
+An entry point refuses to run without a list; an empty one is fine.
+
+**Consequences.** Reads of files that hold reference-model rows return fewer balls than before, so
+scores from those games are not comparable with earlier ones.
+
 ## 2026-12-18: Publish the box-query ball detector (`ball-detect-v1.0.0`) as a public GPL-3.0 default
 
 **Decision (Mark):** Publish the RF-DETR Small box-query ball detector (`B.onnx`,
@@ -5053,3 +5074,26 @@ reprocessing request, implementation, host, and measured execution.
 A retry decodes from frame zero because stabilization depends on the
 preceding input frames. It reuses only the verified raw ball rows and
 rebuilds observations derived from the decoder or the other models.
+
+## 2026-12-21: `train_v4_heatmap` no longer builds a crop store from labelling sets
+
+**Context.** It crashed on the labelling-set folder: some sets name no clip, others name a game
+folder where the crop builder needs one video file, and it applies one game's field polygon to
+almost every set. Fixing it means a rewrite of its set reading.
+
+**Decision (Mark).** Exclude it unless the fix is simple; it is not. The build path refuses.
+Training from a store that already has an `index.json` is unchanged.
+
+## 2026-12-21: A merged row keeps everything a person marked, and a copy is placed by its original
+
+**Context.** Some labelling sets hold answers copied from other sets, numbered as in the original.
+Reading them in the copying set's numbering put verdicts on frames nobody judged. The conversion
+also kept positions and drawn sizes for visible balls only.
+
+**Decision.** A copied answer is placed by its original set's numbering, and refused when the
+original cannot be verified or belongs to another game. `obscured` positions, drawn sizes and
+distractor points are stored; visible-ball readers filter as before. Rows already written from
+mis-read copies are not rewritten: those still wrong are in a committed list that the shared
+reader leaves out ([LABELS.md](LABELS.md)). Frames in doubt are held from the merge by the same
+file that lists never-merged sets.
+

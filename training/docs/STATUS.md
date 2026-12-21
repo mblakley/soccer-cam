@@ -1,5 +1,12 @@
 # Current Status
 
+## 2026-12-21 — Ball labels read and written one way
+
+- `training/docs/LABELS.md` is the reference for every label store. Readers now use
+  `data_prep/game_sidecars.py`.
+- `cli/merge_label_sets` files labelling sets' answers into the game files. It has been run dry
+  only; nothing has been written. Sets it refuses or lists as conflicts need a decision.
+
 ## 2026-12-18 — Public ball-detection model and bundled person default
 
 - Published the RF-DETR Small box-query ball detector (`ball_detect_v1.onnx`,

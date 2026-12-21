@@ -27,6 +27,8 @@ from pathlib import Path
 
 import numpy as np
 
+from training.data_prep.holdout_args import add_holdout_args, holdout_from_args
+
 
 def main() -> None:
     ap = argparse.ArgumentParser()
@@ -48,10 +50,14 @@ def main() -> None:
         help="wind-align bands to each set's first decoded frame; label coords "
         "corrected by the per-frame shift (EXP-BALL-57)",
     )
+    add_holdout_args(ap)
     args = ap.parse_args()
+    holdout = holdout_from_args(args)
+    applied = {**holdout.record(), "sets_skipped": [], "frames_dropped": {}}
 
     import cv2
 
+    from training.data_prep.game_sidecars import held_set_frames, read_set_answers
     from training.data_prep.heatmap_dataset import (
         _dewarp_mask_gray,
         _far_margin_polygon,
@@ -67,6 +73,11 @@ def main() -> None:
     # index.json is {"summary": {...}, "items": [...]}; keep the summary, append to items.
     idx_obj = json.loads((out / "index.json").read_text())
     items = idx_obj["items"]
+    built = idx_obj.get("summary", {}).get("holdout")
+    if holdout and (built is None or built["sha256"] != holdout.sha256):
+        raise SystemExit(
+            f"{out}: its crops were not built with this hold-out list; rebuild the store"
+        )
     if not (out / "index.orig_prehuman.json").exists():
         (out / "index.orig_prehuman.json").write_text(json.dumps(idx_obj))
 
@@ -81,7 +92,7 @@ def main() -> None:
         if not (man.exists() and lab.exists()):
             continue
         m = json.loads(man.read_text())
-        labels = [r for r in json.loads(lab.read_text()) if r.get("source") == "human"]
+        labels = read_set_answers(lab)
         if not labels:
             continue
         clip = m["clip"]
@@ -104,6 +115,16 @@ def main() -> None:
                 f"  SKIP {sd.name}: clip {mb}MB < 200MB — stub/non-game footage: {clip}",
                 flush=True,
             )
+            continue
+        held = held_set_frames(sd, holdout, registry_path=args.registry)
+        if held is None:
+            applied["sets_skipped"].append(sd.name)
+            continue
+        dropped = sum(int(r["frame_idx"]) in held for r in labels)
+        if dropped:
+            applied["frames_dropped"][sd.name] = dropped
+            labels = [r for r in labels if int(r["frame_idx"]) not in held]
+        if not labels:
             continue
         poly = m["polygon"]
         hint = {
@@ -211,6 +232,7 @@ def main() -> None:
     idx_obj["summary"]["samples"] = len(items)
     idx_obj["summary"]["human_pos"] = totals["pos"]
     idx_obj["summary"]["human_neg"] = totals["neg"]
+    idx_obj["summary"]["holdout"] = applied
     (out / "index.json").write_text(json.dumps(idx_obj))
     v1, s1 = freeze_index(out)
     print(f"STORE VERSIONED: pre=v{v0}({s0}) -> post=v{v1}({s1})", flush=True)

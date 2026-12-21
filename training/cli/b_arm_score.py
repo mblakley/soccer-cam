@@ -44,6 +44,7 @@ import numpy as np
 
 from training.cli import clip_framer as cf
 from training.cli.ball_box_measure import EXCLUDED
+from training.data_prep.game_sidecars import label_verdicts
 from video_grouper.inference.world_geometry import build_field_geometry
 
 FAR_PX = 14.0
@@ -58,22 +59,13 @@ SCOREABLE = ("heat__2026.05.30_vs_Fairport_away", "heat__2026.05.28_vs_Fairport_
 
 
 def human_rows(game_json: dict, labels_path: Path, exclude) -> list[dict]:
-    """Human-set visible ball rows as global frames, outside ``[exclude[0], exclude[1])``. The
-    sidecar is append-only: the last human row of a segment frame is its verdict."""
+    """Human-set visible ball rows as global frames, outside ``[exclude[0], exclude[1])``."""
     off = {s["seg"]: s["global_offset"] for s in game_json["segments"]}
-    last = {}
-    for line in labels_path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        r = json.loads(line)
-        if "seg" not in r or r.get("src", "human") != "human":
-            continue
-        last[(r["seg"], r["f"])] = r
     out = []
-    for r in last.values():
-        if r.get("a") != "ball" or not r.get("p"):
+    for (seg, f), r in label_verdicts(labels_path).items():
+        if r.get("a") != "ball":
             continue
-        g = off[r["seg"]] + r["f"]
+        g = off[seg] + f
         if exclude[0] <= g < exclude[1]:
             continue
         out.append(

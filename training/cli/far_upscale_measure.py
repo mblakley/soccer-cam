@@ -31,6 +31,11 @@ from pathlib import Path
 import numpy as np
 
 from training.cli.b_person_rows import encode_candidates
+from training.data_prep.game_sidecars import (
+    load_human_labels,
+    seg_offsets,
+    set_ball_positions,
+)
 from video_grouper.inference.detr_detector import MERGE_RADIUS, TOP_K, merge
 from video_grouper.inference.world_geometry import build_field_geometry
 
@@ -47,28 +52,8 @@ def arm_rows(entry, arm):
 
 
 def human_rows(labels_path, game):
-    """``{global frame: (x, y)}``: the first human-set visible ball row of each frame."""
-    offsets = {s["seg"]: int(s["global_offset"]) for s in game["segments"]}
-    out = {}
-    for line in Path(labels_path).read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        r = json.loads(line)
-        if "_meta" in r or r.get("a") != "ball" or not r.get("p"):
-            continue
-        g = offsets[r["seg"]] + int(r["f"])
-        out.setdefault(g, (float(r["p"][0]), float(r["p"][1])))
-    return out
-
-
-def far_set_rows(path):
-    """``{global frame: (x, y)}``: the visible ball rows of a far-label set (``labels.json``)."""
-    doc = json.loads(Path(path).read_bytes())
-    return {
-        int(r["frame_idx"]): (float(r["x"]), float(r["y"]))
-        for r in doc["labels"]
-        if r.get("action") == "ball" and r.get("x") is not None
-    }
+    """``{global frame: (x, y)}``: the frames whose current human verdict is a visible ball."""
+    return load_human_labels(labels_path, seg_offsets(game["segments"]))[0]
 
 
 def in_far_band(geometry, polygon, xy, far_px):
@@ -193,7 +178,9 @@ def main():
     for path in args.far_set:
         result["far_sets"][path.stem] = {
             "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-            "arms": measure(doc, far_set_rows(path), geometry, polygon, args.far_px),
+            "arms": measure(
+                doc, set_ball_positions(path), geometry, polygon, args.far_px
+            ),
         }
     if args.splice:
         if args.splice_out is None:
