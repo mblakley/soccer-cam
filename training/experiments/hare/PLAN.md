@@ -311,3 +311,24 @@ need the same checked re-stamp as Westside. No rebuild until round 2 has decided
   judges the loop; (2) mining is **not** dropped on the single-frame test alone, which does not
   measure following the wrong object: judge it in the loop on the larger label set; (3) every loop
   comparison runs all seeds; (4) time the hare on the Intel laptop now, not last.
+
+### After an independent review, 2026-12-21
+
+Checked in the files and accepted:
+- The single-frame `within_15` figures count the best peak at any confidence. At confidence 0.5 the
+  v7 base seed 0 model finds 80 % (the older ref_e100 model 89 %, having trained on Pittsford). The
+  loop needs 0.3 or more, so report the thresholded figures.
+- `score.py` drops each label's hand-drawn diameter, so no score is size-relative yet.
+- `follow.py` saves wrong-claim pictures from the newest decoded frame, not the frame of the claim
+  (`hare_model.add(t, img)` with `now = t - ahead`). Fix before any failure sorting by eye.
+- Training augmentation is unseeded (`train.py`), so a seed does not reproduce a run.
+- Loop stretches are derived from the labels, so adding labels changes the replay. Fix the replay
+  intervals in a committed file and replay every model on them.
+- B trained on Pittsford 05.07 and Fairport 06.06 is a dev game (both already said above), which
+  leaves Sullivan as the one test game neither model has seen.
+
+Decision rule for a training change (replaces the 2 and 3 point rules): three seeds, the same frozen
+intervals, paired ball-in-frame per stretch. Adopt at a mean gain of 5 points or more with the 95 %
+lower bound above zero and the run inside the time budget; retire it if the upper bound is below 5;
+otherwise inconclusive. Report the number of stretches, wrong-lock duration and time to recover, and
+a fixed-centre camera as the baseline.
