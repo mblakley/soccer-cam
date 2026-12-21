@@ -29,6 +29,12 @@ def main():
     p.add_argument("set_name")
     p.add_argument("out", type=Path)
     p.add_argument("--radius", type=int, default=10)
+    p.add_argument(
+        "--quality",
+        type=int,
+        default=QUALITY,
+        help="JPEG quality of the context frames",
+    )
     args = p.parse_args()
     set_dir = args.far_label / args.set_name
     manifest = json.loads((set_dir / "manifest.json").read_bytes())
@@ -58,7 +64,13 @@ def main():
         ok, data = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, QUALITY])
         if not ok:
             raise SystemExit(f"encode {g}")
-        if g in centres:
+        if g not in centres:
+            ok, data = cv2.imencode(
+                ".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, args.quality]
+            )
+            if not ok:
+                raise SystemExit(f"encode {g}")
+        else:
             stored = (set_dir / "strips" / f"f{g:06d}.jpg").read_bytes()
             same = stored == data.tobytes()
             if not same:  # encoder build may differ: fall back to pixels of the decoded stored image
