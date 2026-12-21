@@ -1,6 +1,79 @@
 {
-  "heat_0615_masked_near": {
-    "date": "2026-12-21",
-    "reason": "wrong rows: 21 of its 26 answers equal the pre-placed hint, and on at least 7 of the judged images there is no ball at the answer"
-  }
+  "sets": {
+    "heat_0615_masked_near": {
+      "date": "2026-12-21",
+      "reason": "wrong rows: 21 of its 26 answers equal the pre-placed hint, and on at least 7 of the judged images there is no ball at the answer"
+    }
+  },
+  "rows": [
+    {
+      "game_id": "heat__2026.06.08_vs_Hilton_Heat_Flaitz_away",
+      "seg": "RecM09_DST20260608_194400_194900_0_9D288300000000_2F10786F",
+      "f": [
+        5176
+      ],
+      "date": "2026-12-21",
+      "reason": "heat__2026.06.08_vs_Hilton_Heat_Flaitz_away__mined_near frame 118476: the mark overlaps a player's knee; no ball can be established on the judged image"
+    },
+    {
+      "game_id": "heat__2026.06.15_vs_Irondequoit_away",
+      "seg": "RecM09_DST20260615_182713_183212_0_9D288300000000_2E9995E2",
+      "f": [
+        5240
+      ],
+      "date": "2026-12-21",
+      "reason": "position iron_ourloss_spans would add to an obscured verdict: this game's frame alignment is disputed"
+    },
+    {
+      "game_id": "heat__2026.06.15_vs_Irondequoit_away",
+      "seg": "RecM09_DST20260615_183213_183712_0_9D288300000000_2E6E70DD",
+      "f": [
+        444,
+        452,
+        524,
+        3988,
+        3996
+      ],
+      "date": "2026-12-21",
+      "reason": "position iron_ourloss_spans would add to an obscured verdict: this game's frame alignment is disputed"
+    },
+    {
+      "game_id": "heat__2026.06.15_vs_Irondequoit_away",
+      "seg": "RecM09_DST20260615_183713_184213_0_9D288300000000_2E962254",
+      "f": [
+        644,
+        652
+      ],
+      "date": "2026-12-21",
+      "reason": "position iron_ourloss_spans would add to an obscured verdict: this game's frame alignment is disputed"
+    },
+    {
+      "game_id": "heat__2026.06.15_vs_Irondequoit_away",
+      "seg": "RecM09_DST20260615_191713_192212_0_9D288300000000_2EBBADEE",
+      "f": [
+        5344,
+        5352,
+        5368,
+        5384,
+        5464,
+        5472,
+        5480,
+        5488,
+        5496
+      ],
+      "date": "2026-12-21",
+      "reason": "position iron_ourloss_spans would add to an obscured verdict: this game's frame alignment is disputed"
+    },
+    {
+      "game_id": "heat__2026.06.15_vs_Irondequoit_away",
+      "seg": "RecM09_DST20260615_192713_193212_0_9D288300000000_2E6C5555",
+      "f": [
+        2580,
+        2916,
+        3100
+      ],
+      "date": "2026-12-21",
+      "reason": "position iron_ourloss_spans would add to an obscured verdict: this game's frame alignment is disputed"
+    }
+  ]
 }

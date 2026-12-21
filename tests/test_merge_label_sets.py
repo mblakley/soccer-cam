@@ -113,7 +113,7 @@ def test_a_disagreement_is_listed_and_never_written(world, capsys):
         json.dumps({"seg": "RecA", "f": 1, "a": "not_visible", "src": "human"}) + "\n"
     )
     world.set("s", [answer(1), answer(2)])
-    assert world.run("--all", "--write") == 1
+    assert world.run("--all", "--write") == 3
     assert "CONFLICT" in capsys.readouterr().out
     balls, gone = load_human_labels(world.file, OFFSETS)
     assert set(balls) == {2} and gone == {1}
@@ -123,7 +123,7 @@ def test_a_disagreement_is_listed_and_never_written(world, capsys):
 def test_two_sets_that_disagree_write_neither(world):
     world.set("one", [answer(3, x=10.0)])
     world.set("two", [answer(3, x=50.0)])
-    assert world.run("--all", "--write") == 1
+    assert world.run("--all", "--write") == 3
     assert not world.file.exists()
     assert world.receipt("one")["conflicts"] and world.receipt("two")["conflicts"]
 
@@ -154,7 +154,7 @@ def test_a_drawn_size_the_file_lacks_is_appended(world):
 )
 def test_refused_sets(world, capsys, answers, manifest, why):
     world.set("s", answers, **manifest)
-    assert world.run("--all", "--write") == 1
+    assert world.run("--all", "--write") == 3
     out = capsys.readouterr().out
     assert "REFUSED s" in out and why in out
     assert not world.file.exists()
@@ -175,17 +175,18 @@ def test_rows_of_the_set_at_other_frames_refuse_it(world, capsys):
         + "\n"
     )
     world.set("s", [answer(5)])
-    assert world.run("--all", "--write") == 1
+    assert world.run("--all", "--write") == 3
     assert "does not map to" in capsys.readouterr().out
 
 
 def test_a_banned_set_is_never_written(world, capsys, monkeypatch):
     banned = world.far.parent / "never.json"
-    banned.write_text(json.dumps({"bad": {"date": "2026-01-01", "reason": "wrong"}}))
+    entry = {"date": "2026-01-01", "reason": "wrong"}
+    banned.write_text(json.dumps({"sets": {"bad": entry}, "rows": []}))
     monkeypatch.setattr(mls, "NEVER_MERGE", banned)
     world.set("bad", [answer(1)])
     assert world.run("--all", "--write") == 0
-    assert world.run("--set", "bad", "--write") == 1
+    assert world.run("--set", "bad", "--write") == 3
     assert world.run("--status") == 0
     assert capsys.readouterr().out.count("NEVER MERGED bad (2026-01-01): wrong") == 3
     assert not world.file.exists()
@@ -193,9 +194,10 @@ def test_a_banned_set_is_never_written(world, capsys, monkeypatch):
 
 
 def test_the_committed_list_gives_every_set_a_date_and_reason():
-    listed = mls.never_merged()
-    assert "heat_0615_masked_near" in listed
-    assert all(v["date"] and v["reason"] for v in listed.values())
+    holds = mls.never_merged()
+    assert "heat_0615_masked_near" in holds["sets"]
+    assert all(v["date"] and v["reason"] for v in holds["sets"].values())
+    assert all(e["date"] and e["reason"] and e["f"] for e in holds["rows"])
 
 
 def test_status_lists_unmerged_and_changed_sets(world, capsys):
@@ -245,7 +247,7 @@ def test_a_copy_from_another_games_set_is_refused(world, capsys):
     original = answer(9, action="not_visible")
     world.set("away", [original], clip="F:\\Team\\game two\\combined.mp4")
     world.set("home", [{**original, "copied_from": "away"}, answer(1)])
-    assert world.run("--set", "home", "--write") == 1
+    assert world.run("--set", "home", "--write") == 3
     assert "another game" in capsys.readouterr().out
     assert load_human_labels(world.file, OFFSETS) == ({1: (1.0, 2.0)}, set())
     assert world.receipt("home")["refused_copies"][0]["copied_from"] == "away"
@@ -259,7 +261,7 @@ def test_a_copy_without_a_verifiable_original_is_refused(world, original):
     if original:
         world.set("src", [original])
     world.set("s", [{**answer(8), "copied_from": "src"}])
-    assert world.run("--set", "s", "--write") == 1
+    assert world.run("--set", "s", "--write") == 3
     assert not world.file.exists()
 
 
@@ -301,3 +303,40 @@ def test_answers_that_change_after_the_read_stop_the_write(world):
         mls.write(sets, games, world.backups, inputs)
     assert not world.file.exists()
     assert not (world.far / "s" / "MERGED.json").exists()
+
+
+def test_a_held_frame_is_printed_and_not_written(world, capsys, monkeypatch):
+    held = world.far.parent / "holds.json"
+    entry = {"game_id": "g1", "seg": "RecA", "f": [1], "date": "d", "reason": "doubt"}
+    held.write_text(json.dumps({"sets": {}, "rows": [entry]}))
+    monkeypatch.setattr(mls, "NEVER_MERGE", held)
+    world.set("s", [answer(1), answer(2)])
+    assert world.run("--all", "--write") == 0
+    assert "HELD 1 frame(s) of g1 RecA f=[1] (d): doubt" in capsys.readouterr().out
+    assert set(load_human_labels(world.file, OFFSETS)[0]) == {2}
+    assert world.receipt("s")["held_rows"] == [{"seg": "RecA", "f": 1}]
+
+
+def test_a_copy_brings_the_originals_payload(world):
+    original = answer(9, size_source="human", d_px=7.0)
+    original["distractors"] = [[3.0, 4.0]]
+    world.set("first", [original])
+    stripped = {
+        k: v for k, v in original.items() if k not in ("size_source", "distractors")
+    }
+    world.set("second", [{**stripped, "copied_from": "first"}])
+    assert world.run("--set", "second", "--write") == 0
+    [row] = [json.loads(x) for x in world.file.read_text().splitlines()[1:]]
+    assert (row["set"], row["d_px"], row["distractors"]) == (
+        "second",
+        7.0,
+        [[3.0, 4.0]],
+    )
+
+
+def test_a_write_that_fails_does_not_look_like_one_with_leftovers(world, monkeypatch):
+    world.set("s", [answer(1)])
+    monkeypatch.setattr(mls, "changed_inputs", lambda inputs: ["x"])
+    with pytest.raises(SystemExit) as stop:
+        world.run("--all", "--write")
+    assert stop.value.code != mls.WRITTEN_WITH_LEFTOVERS

@@ -71,6 +71,9 @@ Use `training/data_prep/game_sidecars.py`. Never parse the file yourself
   frame. `not_visible` holds `not_visible` and `out_of_play`; `obscured` frames are in neither.
 - `load_human_ball_sizes(path, offsets)`: drawn diameters.
 
+Rows listed in `data_prep/known_wrong_rows.json` are left out unless the caller names their list in
+`include_known_wrong=`; a row since corrected in place (`label_fix`) counts again.
+
 Rules: only the named sources count (people by default); among those, **the last row of a frame in
 the file wins**, so a later "not visible" removes an earlier ball. To drop warm-up, halftime and
 post-game, pass `ranges=active_play_ranges(segments, game_state)`; it returns `[]` when a game has
@@ -97,11 +100,17 @@ no phases, so check before passing it (`[]` keeps nothing).
 holding the copy. The merge follows the chain to that answer (same verdict, position, size and
 `submitted_at`) and places the row by the original set's numbering. A copy whose original cannot be
 found or placed, is another game's, or comes from a never-merged set is listed and not written.
-Tools that read a set folder directly still read copies in that set's numbering.
+The row carries the original answer's verdict, position, size and distractors. Tools that read a
+set folder directly still read copies in that set's numbering.
 
 **Never merged.** `data_prep/never_merge_sets.json` lists sets whose answers are known to be wrong,
 each with its date and reason. The merge leaves them out; the dry run and `--status` print them.
-Their folders are not edited. Tools that read a set folder directly do not consult the list.
+It also holds single frames in doubt (`rows`: game, segment, `f`, date, reason); they are printed
+and not written, and recorded in the receipt as `held_rows`. Set folders are not edited. Tools that
+read a set folder directly do not consult the list.
+
+`--write` exits 0 when everything was written, 3 when it finished but left conflicts, refusals or
+refused copies out, and 1 when it failed. Stop label editors before a write.
 
 It never writes a verdict that disagrees with the file's current one from the same source, or two
 sets' disagreeing verdicts; both are listed. It refuses a whole set whose frame basis is `other`,
@@ -170,25 +179,27 @@ a store that already has an `index.json`.
   `frame_fix` offset -1 on them (as on `heat_0615_lowconf_visible` and `iron_ourloss_spans`). Do not
   train or score on these positions until they are re-checked. The data is unchanged.
 - **Known problem: rows written from copies at the wrong frame (not fixed, 2026-12-21).** Earlier
-  writes read a copied answer in the copying set's numbering. These rows carry a verdict and `ts`
-  from such a copy; each is at a frame the person did not judge. 67 frames (64 are still the current
-  verdict; a review counted 54). Frames are `f` within the segment; do not use them until re-checked.
+  writes read a copied answer in the copying set's numbering, filing it at a frame nobody judged.
+  71 historical cases:
 
-  | Game | Segment (`RecM09_DST…`) | Set on the rows, copied from | `f` |
-  |---|---|---|---|
-  | flash 05.09 Cleveland Force | `20260509_145111…` | `…__near` from `…__seg12` | 280, 3416, 4776 (superseded) |
-  | flash 05.09 Cleveland Force | `20260509_145111…` | `…__near` from `…__seg4` | 2760 |
-  | heat 05.07 Pittsford | `20260507_182800…` | `…__diverge` from `…__seg14` | 3456, 3464 (superseded), 3472, 3480 |
-  | heat 05.27 Chili | `20260527_191925…` | `heat_0527_c` from `heat_0527_segA` | 88, 104, 112, 1712, 5256 |
-  | heat 05.27 Chili | `20260527_191925…` | `heat_0527_c` from `heat_0527_b` | 3296, 3304, 3328, 3512, 3520, 3528, 3536, 3544, 3832, 3840 |
-  | heat 05.27 Chili | `20260527_193425…` | `heat_0527_d` from `heat_0527_b` | 440, 448, 464, 472, 480, 488, 504, 512, 520 |
-  | heat 05.31 Spencerport | `20260531_095744…` | `…__seg3` from `…__seg10` | 288, 296, 304, 312, 1424, 1432, 1448, 1456, 1472, 1480, 1488, 1496, 1504, 1520, 1528, 1536, 1544, 1552, 1560, 1568, 2088, 2096, 2104, 2112, 2120, 2128 (superseded), 3536, 3544, 5512, 5520, 5528, 5536 |
-  | heat 06.06 Fairport | `20260606_075456…` | `…__hard` from `…__seg8` | 1168 |
-  | heat 06.06 Sullivan | `20260606_155133…` | `…__disagree` from a Lakefront home set (another game) | 3908 |
-  | heat 06.06 Sullivan | `20260606_162133…` | `…__hard` from a Lakefront home set (another game) | 280 |
+  | State in the game files | Rows |
+  |---|---|
+  | still wrong: listed in `data_prep/known_wrong_rows.json`, left out by the shared reader | 54 |
+  | corrected by the owner since (`label_fix`), position changed | 11 |
+  | corrected by the owner since (`label_fix`), verdict changed | 4 |
+  | superseded by a later row | 2 |
 
+  The 54 by game: heat 05.31 Spencerport 31, heat 05.27 Chili 18, flash 05.09 Cleveland Force 3,
+  heat 05.07 Pittsford 2. None of those frames has an earlier verdict, so they read as unlabelled.
+  The file keeps the rows; `label_verdicts(..., include_known_wrong=("copy_read_in_wrong_numbering",))`
+  shows them for an audit.
+- **Suspect rows, still read (to check on the frames).** heat 06.06 Fairport, segment
+  `…075456…` f 2872, 2880, 2888 (the same positions as copies, without their `ts`); flash 05.09
+  Cleveland Force, segment `…145111…` f 4778 (same answer two frames on) and the row that
+  replaced f 4776 (same position). A review counted eight suspects and named these; the other
+  three are not identified.
 - **Trainers outside `main` that parse the file themselves** would see merged rows, with no
-  hold-out: `training/data_prep/near_mid_dataset.py` (branch `train/near-mid-band-dataset`) and
+  hold-out and with the known-wrong rows: `training/data_prep/near_mid_dataset.py` (branch `train/near-mid-band-dataset`) and
   `training/experiments/hare` (branch `experiment/hare`). **Each must move to the shared reader with
   a hold-out list before it trains after a merge.**
 - **In-place fixes.** `frame_fix` and `label_fix` are exceptions to append-only. After one, the

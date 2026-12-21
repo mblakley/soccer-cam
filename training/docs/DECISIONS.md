@@ -5093,5 +5093,7 @@ also kept positions and drawn sizes for visible balls only.
 **Decision.** A copied answer is placed by its original set's numbering, and refused when the
 original cannot be verified or belongs to another game. `obscured` positions, drawn sizes and
 distractor points are stored; visible-ball readers filter as before. Rows already written from
-mis-read copies are listed in [LABELS.md](LABELS.md), not rewritten.
+mis-read copies are not rewritten: those still wrong are in a committed list that the shared
+reader leaves out ([LABELS.md](LABELS.md)). Frames in doubt are held from the merge by the same
+file that lists never-merged sets.
 

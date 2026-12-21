@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from training.data_prep import game_sidecars
 from training.data_prep.game_sidecars import (
     append_label_rows,
     label_verdicts,
@@ -154,3 +155,30 @@ def test_machine_pre_seeds_stay_excluded(tmp_path):
         )
     )
     assert read_set_answers(path) == []
+
+
+def test_known_wrong_rows_are_left_out_unless_asked_for(tmp_path, monkeypatch):
+    listed = tmp_path / "wrong.json"
+    wrong = {"game_id": "g", "seg": "RecA", "f": 1, "ts": "t2", "a": "ball"}
+    listed.write_text(json.dumps({"copies": {"rows": [wrong]}}))
+    monkeypatch.setattr(game_sidecars, "KNOWN_WRONG", listed)
+    path = tmp_path / "ball_labels.jsonl"
+    base = {"seg": "RecA", "f": 1, "a": "ball", "src": "human"}
+    earlier, bad = (
+        base | {"p": [1.0, 1.0], "ts": "t1"},
+        base | {"p": [9.0, 9.0], "ts": "t2"},
+    )
+    path.write_text("".join(json.dumps(r) + "\n" for r in (earlier, bad)))
+    at = ("RecA", 1)
+    assert label_verdicts(path)[at]["ts"] == "t1"
+    assert label_verdicts(path, include_known_wrong=("copies",))[at]["ts"] == "t2"
+    with pytest.raises(ValueError, match="names"):
+        label_verdicts(path, include_known_wrong=("typo",))
+    path.write_text(json.dumps(bad | {"label_fix": {"on": "d"}}) + "\n")
+    assert at in label_verdicts(path)
+
+
+def test_the_committed_wrong_rows_are_named_dated_and_complete():
+    for group in game_sidecars.known_wrong_rows().values():
+        assert group["date"] and group["reason"]
+        assert all({"game_id", "seg", "f", "ts", "a"} <= set(r) for r in group["rows"])

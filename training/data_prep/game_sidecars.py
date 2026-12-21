@@ -68,12 +68,34 @@ def read_label_rows(jsonl_path) -> list[dict]:
     return rows
 
 
+KNOWN_WRONG = Path(__file__).with_name("known_wrong_rows.json")
+
+
+def known_wrong_rows() -> dict[str, dict]:
+    """``{name: {"date", "reason", "rows": [{"game_id", "seg", "f", "ts", "a"}]}}``: the committed
+    list of rows in the game files that are known to be wrong."""
+    return json.loads(KNOWN_WRONG.read_text(encoding="utf-8"))
+
+
+def _excluded_rows(include) -> set[tuple]:
+    listed = known_wrong_rows()
+    if isinstance(include, str) or set(include) - set(listed):
+        raise ValueError(f"include_known_wrong takes names from {sorted(listed)}")
+    return {
+        (r["seg"], r["f"], r["ts"], r["a"])
+        for name, group in listed.items()
+        if name not in include
+        for r in group["rows"]
+    }
+
+
 def label_verdicts(
     jsonl_path,
     *,
     sources: tuple[str, ...] = (HUMAN_SRC,),
     holdout: HoldOut | None = None,
     game_id: str | None = None,
+    include_known_wrong: tuple[str, ...] = (),
 ) -> dict[tuple[str, int], dict]:
     """``{(seg, f): row}``: the current verdict of every labelled frame. This is the one way to read
     ``ball_labels.jsonl`` (``training/docs/LABELS.md``).
@@ -90,6 +112,7 @@ def label_verdicts(
     """
     if isinstance(sources, str) or not sources:
         raise ValueError("sources must be a non-empty tuple of src names")
+    excluded = _excluded_rows(include_known_wrong)
     rows = read_label_rows(jsonl_path)
     held: set[tuple[str, int]] = set()
     if holdout:
@@ -105,6 +128,10 @@ def label_verdicts(
         if row.get("a") == "ball" and row.get("p") is None:
             continue
         key = (row["seg"], int(row["f"]))
+        # a row corrected in place since (label_fix) is no longer the wrong one
+        wrong = (*key, row.get("ts"), row.get("a")) in excluded
+        if wrong and not row.get("label_fix"):
+            continue
         if key not in held:
             verdicts[key] = row
     return verdicts
@@ -118,6 +145,7 @@ def load_human_labels(
     sources: tuple[str, ...] = (HUMAN_SRC,),
     holdout: HoldOut | None = None,
     game_id: str | None = None,
+    include_known_wrong: tuple[str, ...] = (),
 ) -> tuple[dict[int, tuple[float, float]], set[int]]:
     """:func:`label_verdicts` on the global frame axis:
     ``({global_frame: (x, y)} balls, {global_frame} not_visible)``.
@@ -129,7 +157,11 @@ def load_human_labels(
     balls: dict[int, tuple[float, float]] = {}
     novis: set[int] = set()
     verdicts = label_verdicts(
-        jsonl_path, sources=sources, holdout=holdout, game_id=game_id
+        jsonl_path,
+        sources=sources,
+        holdout=holdout,
+        game_id=game_id,
+        include_known_wrong=include_known_wrong,
     )
     for (seg, f), row in verdicts.items():
         if seg not in offsets:
@@ -150,6 +182,7 @@ def load_human_ball_sizes(
     *,
     holdout: HoldOut | None = None,
     game_id: str | None = None,
+    include_known_wrong: tuple[str, ...] = (),
 ) -> dict[int, float]:
     """``{global_frame: diameter_px}`` for the frames whose current human verdict is a ball whose size
     the person drew (``size_source == "human"``). Frames without it have no human size: a builder that
@@ -157,7 +190,10 @@ def load_human_ball_sizes(
     return {
         offsets[seg] + f: float(row["d_px"])
         for (seg, f), row in label_verdicts(
-            jsonl_path, holdout=holdout, game_id=game_id
+            jsonl_path,
+            holdout=holdout,
+            game_id=game_id,
+            include_known_wrong=include_known_wrong,
         ).items()
         if seg in offsets
         and row.get("a") == "ball"
@@ -405,9 +441,9 @@ COPY_KEYS = ("action", "x", "y", "submitted_at", "d_px")
 
 def copy_origin(
     set_dir, answer: dict, registry: list[dict], *, on_read=None
-) -> tuple[str, str, int, list[str]]:
-    """``(game_id, seg, f, sets)`` of a copied answer: where the ORIGINAL set's numbering puts it,
-    following ``copied_from`` to the first set, and the names of the sets passed through. The
+) -> tuple[str, dict, list[str]]:
+    """``(game_id, row, sets)`` of a copied answer: the ORIGINAL answer as a row, placed by its
+    set's numbering, following ``copied_from``, and the names of the sets passed through. The
     original is the answer with the same :data:`COPY_KEYS` (its ``frame_idx`` may differ). Raises
     ``ValueError`` when that cannot be verified. ``on_read(path)`` sees each file before it is read."""
     set_dir = Path(set_dir)
@@ -444,15 +480,13 @@ def copy_origin(
         segments = json.loads(game_json.read_text(encoding="utf-8", errors="ignore"))[
             "segments"
         ]
+        src = answer_source(chain[-1], current)
         row = review_set_rows(
-            [{"frame_idx": current["frame_idx"], "action": "none"}],
-            manifest,
-            segments,
-            set_name=chain[-1],
+            [current], manifest, segments, set_name=chain[-1], src=src
         )[0]
     except (OSError, KeyError, ValueError) as e:
         raise ValueError(f"original set {chain[-1]} cannot be placed: {e}") from e
-    return game["game_id"], row["seg"], row["f"], chain
+    return game["game_id"], row, chain
 
 
 # ---------------------------------------------------------------- hold-outs
@@ -523,7 +557,8 @@ def _set_frames(set_dir: Path, registry: list[dict]) -> dict[int, set]:
         keys.add((game["game_id"], row["seg"], row["f"]))
         if answer.get("copied_from"):
             try:
-                keys.add(copy_origin(set_dir, answer, registry)[:3])
+                game_id, at, _ = copy_origin(set_dir, answer, registry)
+                keys.add((game_id, at["seg"], at["f"]))
             except ValueError:
                 pass  # no original to place it by: the set's own numbering is all there is
     return where
@@ -636,7 +671,7 @@ def held_set_frames(
             answer.get("copied_from")
             for answer in read_set_answers(set_dir / "labels.json", sources=None)
         )
-        if not holdout.frames or not (holdout.frames.get(game["game_id"]) or copies):
+        if not copies and not holdout.frames.get(game["game_id"]):
             return set()
         where = _set_frames(set_dir, registry)
     except (OSError, KeyError, ValueError) as e:
@@ -647,7 +682,10 @@ def held_set_frames(
     return {
         index
         for index, keys in where.items()
-        if any((s, f) in holdout.frames.get(g, ()) for g, s, f in keys)
+        if any(
+            g in holdout.games or (s, f) in holdout.frames.get(g, ())
+            for g, s, f in keys
+        )
     }
 
 

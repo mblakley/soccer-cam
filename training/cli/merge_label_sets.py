@@ -15,7 +15,9 @@ changed. An answer that disagrees with the game file's current verdict from
 the same source, or with another set being merged, is listed and not written. A set is refused as a
 whole when its frames cannot be placed from its own bookkeeping (``review_set_rows``) or an answer
 lacks what a row needs. Sets listed in ``data_prep/never_merge_sets.json`` are left out and printed
-with their reason. Exit status 1 when anything was refused or conflicts.
+with their reason, as are the held frames. Exit status: 0 nothing left out; for a dry run, 1 when
+anything was refused or conflicts; for ``--write``, 3 when it finished but left something out, and
+1 when it failed.
 """
 
 import argparse
@@ -32,6 +34,7 @@ from training.data_prep.game_sidecars import (
     append_label_rows,
     copy_origin,
     find_game,
+    known_wrong_rows,
     label_verdicts,
     read_label_rows,
     read_set_answers,
@@ -42,6 +45,8 @@ from training.data_prep.game_sidecars import (
 RECEIPT = "MERGED.json"
 NEVER_MERGE = Path(__file__).resolve().parents[1] / "data_prep/never_merge_sets.json"
 POSITION_TOLERANCE_PX = 0.5
+#: exit status of a ``--write`` that finished but left conflicts or refusals out; 1 is a failure
+WRITTEN_WITH_LEFTOVERS = 3
 
 
 class Refused(Exception):
@@ -99,7 +104,7 @@ def set_rows(
         raise Refused("distractor points on a frame with no verdict cannot be stored")
     answers = [a for a in answers if a.get("action") != "none"]
     rows, frames, bad = [], set(), []
-    never = never_merged()
+    never = never_merged()["sets"]
     try:
         for a in answers:
             source = answer_source(set_dir.name, a)
@@ -113,7 +118,7 @@ def set_rows(
             frames.add((row["seg"], row["f"]))
             if a.get("copied_from"):
                 try:
-                    gid, seg, f, chain = copy_origin(
+                    gid, original, chain = copy_origin(
                         set_dir, a, registry, on_read=lambda p: note(inputs, p)
                     )
                     if gid != game["game_id"]:
@@ -129,8 +134,9 @@ def set_rows(
                         }
                     )
                     continue
-                row["seg"], row["f"] = seg, f
-                frames.add((seg, f))
+                # the original's payload, filed under this set
+                row = {**original, "set": set_dir.name, "copied_from": a["copied_from"]}
+                frames.add((row["seg"], row["f"]))
             rows.append(row)
     except (KeyError, ValueError) as e:
         raise Refused(str(e)) from e
@@ -221,6 +227,9 @@ def plan(
     games: dict[Path, dict] = {}
     refused: dict[str, str] = {}
     pending: dict[tuple, list[dict]] = {}
+    on_hold = {
+        (e["game_id"], e["seg"], f) for e in never_merged()["rows"] for f in e["f"]
+    }
     for set_dir in set_dirs:
         name = set_dir.name
         try:
@@ -240,7 +249,11 @@ def plan(
                     f"does not map to (first: {stray[0]['seg']} f={stray[0]['f']})"
                 )
             current = {
-                src: label_verdicts(path, sources=(src,)) if sha else {}
+                src: label_verdicts(
+                    path, sources=(src,), include_known_wrong=tuple(known_wrong_rows())
+                )
+                if sha
+                else {}
                 for src in {r["src"] for r in rows}
             }
         except (Refused, ValueError) as e:
@@ -253,6 +266,7 @@ def plan(
             "game_id": game["game_id"],
             "answers": len(rows) + len(bad),
             "refused_copies": bad,
+            "held_rows": [],
             "appended": 0,
             "upgraded": 0,
             "already_present": 0,
@@ -263,6 +277,9 @@ def plan(
             ),
         }
         for row in rows:
+            if (game["game_id"], row["seg"], row["f"]) in on_hold:
+                entry["held_rows"].append({"seg": row["seg"], "f": row["f"]})
+                continue
             old = current[row["src"]].get((row["seg"], row["f"]))
             verdict = compare(row, old) if old else "missing"
             if verdict == "same":
@@ -370,6 +387,7 @@ def _write_receipt(name: str, s: dict, game: dict, when: str) -> None:
         "appended": s["appended"],
         "upgraded": s["upgraded"],
         "refused_copies": s["refused_copies"],
+        "held_rows": s["held_rows"],
         "already_present": s["already_present"],
         "conflicts": s["conflicts"],
         "previous": previous,
@@ -377,8 +395,9 @@ def _write_receipt(name: str, s: dict, game: dict, when: str) -> None:
     receipt.write_text(json.dumps(doc, indent=1), encoding="utf-8")
 
 
-def never_merged() -> dict[str, dict]:
-    """``{set: {"date", "reason"}}``: the committed list of sets that are never merged."""
+def never_merged() -> dict:
+    """The committed holds: ``{"sets": {set: {"date", "reason"}}, "rows": [{"game_id", "seg",
+    "f": [...], "date", "reason"}]}``. Neither the sets nor the frames are written."""
     return json.loads(NEVER_MERGE.read_text(encoding="utf-8"))
 
 
@@ -395,10 +414,11 @@ def status(set_dirs: list[Path]) -> dict[str, str]:
         doc = json.loads(receipt.read_text(encoding="utf-8"))
         if doc["labels_sha256"] != sha256_of(d / "labels.json"):
             out[d.name] = f"answers changed since the receipt of {doc['merged_at']}"
-        elif doc["conflicts"] or doc.get("refused_copies"):
+        elif doc["conflicts"] or doc.get("refused_copies") or doc.get("held_rows"):
             out[d.name] = (
-                f"merged with {len(doc['conflicts'])} conflict(s) and "
-                f"{len(doc.get('refused_copies', []))} refused copy(ies) not written"
+                f"merged with {len(doc['conflicts'])} conflict(s), "
+                f"{len(doc.get('refused_copies', []))} refused copy(ies) and "
+                f"{len(doc.get('held_rows', []))} held answer(s) not written"
             )
     return out
 
@@ -427,7 +447,8 @@ def main(argv: list[str] | None = None) -> int:
     if not args.far_label_dir.is_dir():
         raise SystemExit(f"no far-label directory at {args.far_label_dir}")
     set_dirs = sorted(d for d in args.far_label_dir.iterdir() if d.is_dir())
-    never = never_merged()
+    holds = never_merged()
+    never = holds["sets"]
     if args.names:
         missing = set(args.names) - {d.name for d in set_dirs}
         if missing:
@@ -439,6 +460,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"NEVER MERGED {d.name} ({entry['date']}): {entry['reason']}")
     asked_for_banned = any(n in never for n in args.names or [])
     set_dirs = [d for d in set_dirs if d.name not in never]
+    for e in holds["rows"]:
+        print(
+            f"HELD {len(e['f'])} frame(s) of {e['game_id']} {e['seg']} "
+            f"f={e['f']} ({e['date']}): {e['reason']}"
+        )
     if args.status:
         states = status(set_dirs)
         for name, state in states.items():
@@ -479,10 +505,16 @@ def main(argv: list[str] | None = None) -> int:
             args.backup_dir or args.far_label_dir.parent / "label_backups",
             inputs,
         )
-        print("written")
     else:
         print("dry run: nothing written (--write to append)")
-    return 1 if refused or conflicts or copies or asked_for_banned else 0
+    left_out = bool(refused or conflicts or copies or asked_for_banned)
+    if not args.write:
+        return int(left_out)
+    if left_out:
+        print(f"written; some answers were left out (exit {WRITTEN_WITH_LEFTOVERS})")
+        return WRITTEN_WITH_LEFTOVERS
+    print("written")
+    return 0
 
 
 if __name__ == "__main__":

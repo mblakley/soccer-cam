@@ -142,6 +142,27 @@ def test_an_empty_holdout_reads_nothing_else(tmp_path):
     assert not holdout and holdout == HoldOut(file=str(path), sha256=holdout.sha256)
 
 
+def test_a_copy_of_a_held_games_answer_is_dropped_from_another_games_set(world):
+    other = world.root / "Team" / "game two"
+    other.mkdir()
+    (other / "game.json").write_text(json.dumps({"segments": SEGMENTS}))
+    world.registry.write_text(
+        json.dumps(
+            [
+                {"game_id": "g1", "path": str(world.game)},
+                {"game_id": "g2", "path": str(other)},
+            ]
+        )
+    )
+    world.set("away", [4], clip="F:/Team/game two/combined.mp4")
+    mixed = world.set("home", [4, 5])
+    answers = json.loads((mixed / "labels.json").read_text())
+    answers[0]["copied_from"] = "away"
+    (mixed / "labels.json").write_text(json.dumps(answers))
+    holdout = world.holdout(games=["g2"])
+    assert held_set_frames(mixed, holdout, registry_path=world.registry) == {4}
+
+
 def test_an_unplaceable_held_set_stops_every_tool(world):
     world.set("unmerged", [5], clip="D:/elsewhere/raw.mp4")
     with pytest.raises(ValueError, match="cannot be placed"):
