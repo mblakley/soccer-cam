@@ -483,12 +483,16 @@ def _agree(a, b, diameter) -> bool:
     return apart <= max(CONFLICT_FLOOR_PX, diameter(a[1]))
 
 
-def benchmark_labels(set_dir: Path, game_id: str, segments, times, verdicts, diameter):
+def benchmark_labels(
+    set_dir: Path, game_id: str, segments, times, verdicts, diameter, cannot_tell=()
+):
     """``(balls {t: xy}, non-ball frames)`` at the benchmark times, from the answers of the
     benchmark's own labelling set. ``verdicts`` is the game file's: it supplies no answer, but a
     disagreement with it is refused, as is a time the set does not answer. A set holding an
     answer copied from another set is refused: every answer must be a direct judgement.
-    ``diameter(xy)`` is the expected ball diameter in px at a position."""
+    ``cannot_tell`` are times the person judged and could not decide: left unanswered on
+    purpose, so neither a ball nor an empty frame. ``diameter(xy)`` is the expected ball
+    diameter in px at a position."""
     manifest = json.loads((set_dir / "manifest.json").read_text(encoding="utf-8-sig"))
     if manifest.get("game_id") != game_id:
         raise SystemExit(f"refused: {set_dir.name} is not a set of {game_id}")
@@ -515,7 +519,7 @@ def benchmark_labels(set_dir: Path, game_id: str, segments, times, verdicts, dia
         other = verdicts.get((r["seg"], r["f"]))
         if other is not None:
             said[t].append(other[:2])
-    missing = sorted(set(times) - set(said))
+    missing = sorted(set(times) - set(said) - set(cannot_tell))
     conflicting = sorted(
         t for t, v in said.items() if not all(_agree(v[0], x, diameter) for x in v[1:])
     )
@@ -1072,6 +1076,7 @@ def main(argv=None):
             {t for p in plan for t in p["times"]},
             verdicts,
             lambda xy, g=field: float(g.expected_ball_diameter_px(np.array([xy]))[0]),
+            intervals["games"][gid].get("cannot_tell", ()),
         )
         sha = hashlib.sha256((set_dir / "labels.json").read_bytes()).hexdigest()
         fixed[gid] = (plan, *answers, sha)

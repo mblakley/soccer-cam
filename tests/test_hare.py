@@ -1292,6 +1292,24 @@ def test_mined_claims_on_held_frames_are_left_out(tmp_path):
     assert [e["t"] for e in got] == [500]
 
 
+def test_benchmark_leaves_a_could_not_tell_time_unscored(tmp_path):
+    from training.experiments.hare.follow import benchmark_labels
+
+    (tmp_path / "manifest.json").write_text(
+        json.dumps(
+            {"game_id": "g", "frame_basis": "game.json segments global_offset + f"}
+        )
+    )
+    said = {"frame_idx": 105, "action": "not_visible", "source": "human"}
+    (tmp_path / "labels.json").write_text(json.dumps([said]))
+    segs = [{"seg": "a", "global_offset": 100, "frames": 50}]
+    px = lambda xy: 10.0  # noqa: E731
+    with pytest.raises(SystemExit, match="no answer at 1 times"):
+        benchmark_labels(tmp_path, "g", segs, {105, 110}, {}, px)
+    balls, others = benchmark_labels(tmp_path, "g", segs, {105, 110}, {}, px, [110])
+    assert balls == {} and others == {105}
+
+
 def test_benchmark_answers_are_the_sets_own_not_the_game_files(tmp_path):
     from training.experiments.hare.follow import benchmark_labels
 
