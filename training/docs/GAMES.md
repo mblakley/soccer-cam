@@ -268,3 +268,8 @@ videos; the owner "just sat it back a lot further". The planar field fit rejects
 viewing-ray fit is used (DECISIONS 2026-12-09 (d)). It is a hare test game (held out of training from
 v8), so report its score on its own as well as in the total. If it is ever trained on, check the
 geometry for this mounting first.
+
+Owner, same day: the camera was placed further back from the field than usual and still captured the
+near touchline, so players and ball look smaller and the field geometry differs. This corrects the
+reading in DECISIONS 2026-12-09 (d) that the camera stood right at the near touchline; the bowed line
+in the picture comes from the mounting without the wedge. The ray-fit fallback still applies.
