@@ -605,6 +605,50 @@ def test_follower_restarts_from_the_tortoise_and_fills_backwards():
     assert stretches([0, 30, 60, 500, 520], gap=40, min_len=50) == [(0, 60)]
 
 
+def test_the_trace_changes_no_decision_and_records_each_frame():
+    import json
+
+    import numpy as np
+
+    from training.experiments.hare.follow import Follower
+
+    ball = {t: (100.0 + 4 * t, 200.0) for t in range(60)}
+    blind = set(range(10, 30))
+
+    def make():
+        went_back = []
+
+        def hare(t, centre):
+            if t in blind and not went_back:
+                return (0.0, 0.0, 0.0)
+            near = np.hypot(*(np.subtract(ball[t], centre))) < 120
+            return (*ball[t], 0.9) if near else (0.0, 0.0, 0.0)
+
+        def tortoise(t):
+            if t >= 30:
+                went_back.append(t)
+            return [(*ball[t], 0.9, None)] if t == 0 or t >= 30 else []
+
+        return hare, tortoise
+
+    plain = Follower(*make(), patience=20)
+    traced = Follower(*make(), patience=20, trace=True)
+    for t in range(60):
+        plain.step(t)
+        traced.step(t)
+    assert plain.out == traced.out and plain.trace is None
+    assert [r["t"] for r in traced.trace] == list(range(60))
+    json.dumps(traced.trace)  # plain JSON
+    lost = traced.trace[12]
+    assert lost["forward"] is None and lost["looks"][0]["reason"] == "low_score"
+    restart = next(
+        r for r in traced.trace if r["t"] > 0 and r["tortoise"] and r["forward"]
+    )
+    assert restart["forward"][2] == "tortoise" and restart["tortoise"]["pool"] == 1
+    assert any(look["phase"] == "back" for look in restart["looks"])
+    assert traced.trace[5]["forward"][2] == "hare"
+
+
 def test_merged_finds_keep_the_first_source_where_they_disagree():
     from training.experiments.hare.reference_merge import merge
 

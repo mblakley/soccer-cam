@@ -98,6 +98,15 @@ VARIANTS = {
 }
 
 
+def _r(v, nd: int = 3):
+    """A trace value as plain JSON: numbers rounded, arrays and tuples as lists."""
+    if v is None or isinstance(v, bool | str):
+        return v
+    if isinstance(v, list | tuple | np.ndarray):
+        return [_r(x, nd) for x in v]
+    return round(float(v), nd)
+
+
 class Follower:
     """The loop over frames. ``hare(t, centre) -> (x, y, score)`` looks at the crop around
     ``centre`` on frame ``t``; ``tortoise(t) -> [(x, y, score, moving)]`` searches all of frame
@@ -128,8 +137,14 @@ class Follower:
         vmax=None,
         slack_m=REACH_SLACK_M,
         fps=FPS,
+        trace=False,
     ):
         self.hare, self.tortoise = hare, tortoise
+        # trace=True: one record per frame in ``self.trace`` (state before the step, every
+        # crop the hare looked at and why its peak was or was not taken, what the tortoise
+        # listed, and the forward answer before any look-back). Changes no decision.
+        self.trace: list[dict] | None = [] if trace else None
+        self._rec: dict | None = None
         # an eye that looks harder before it gives up: ``ladder`` = {"near": frames lost before
         # the hare also looks at a ring of places around, "local": frames lost before the
         # full-field detector looks at just the tiles around the ball (every ``every`` frames),
@@ -177,6 +192,12 @@ class Follower:
         cands = self.tortoise(t) or []
         pool = [c for c in cands if self._boosted(c[0], c[1], c[2]) >= self.accept]
         pool = [c for c in pool if self._reachable(c[0], c[1], t)]
+        if self._rec is not None:
+            self._rec["tortoise"] = {
+                "cands": [_r(c) for c in cands],
+                "boosted": [_r(self._boosted(c[0], c[1], c[2])) for c in cands],
+                "pool": len(pool),
+            }
         if not pool:
             return None
         if self.pick == "game_ball":
@@ -215,9 +236,34 @@ class Follower:
         reach = self.vmax * max(t - self.seen_t, 0) / self.fps + self.slack_m
         return bool(np.hypot(there[0] - here[0], there[1] - here[1]) <= reach)
 
-    def _h(self, t, centre):
+    def _h(self, t, centre, phase="forward"):
         self.crops += 1
-        return self.hare(t, centre)
+        found = self.hare(t, centre)
+        if self._rec is not None:
+            peak = None if found is None else np.asarray(found, float)
+            reason = (
+                "no_frame"
+                if peak is None
+                else "low_score"
+                if self._boosted(peak[0], peak[1], peak[2]) < self.accept
+                else "too_far"
+                if np.hypot(*(peak[:2] - np.asarray(centre, float))) > self.reach
+                else "taken"
+            )
+            self._rec["looks"].append(
+                {
+                    "phase": phase,
+                    "t": t,
+                    "centre": _r(centre),
+                    "crop": _r(getattr(self.hare, "last_crop", None)),
+                    "peak": _r(found),
+                    "boosted": None
+                    if peak is None
+                    else _r(self._boosted(peak[0], peak[1], peak[2])),
+                    "reason": reason,
+                }
+            )
+        return found
 
     def _take(self, t, found, source):
         self.pos, self.vel, self.lost = np.asarray(found[:2], float), np.zeros(2), 0
@@ -234,7 +280,7 @@ class Follower:
             r, best = lad["ring"], None
             for dx, dy in RING:
                 c = centre + np.array([dx * r, dy * r], float)
-                f = self._h(t, c)
+                f = self._h(t, c, "ring")
                 if f is not None and self._near(np.asarray(f, float), c):
                     if best is None or f[2] > best[2]:
                         best = f
@@ -245,6 +291,8 @@ class Follower:
         if self.local is None or (self.lost - lad["local"]) % lad["every"]:
             return False
         cands, tiles = self.local(t, centre)
+        if self._rec is not None:
+            self._rec["local"] = [_r(c) for c in cands]
         self.local_calls += 1
         self.local_tiles += tiles
         pool = [
@@ -270,6 +318,31 @@ class Follower:
                 self.game_ball = True
 
     def step(self, t: int):
+        if self.trace is None:
+            self._step(t)
+            return
+        self._rec = {
+            "t": t,
+            "pos": _r(self.pos),
+            "vel": _r(self.vel),
+            "lost": self.lost,
+            "since_tortoise": self.since_tortoise,
+            "game_ball": self.game_ball,
+            "looks": [],
+            "tortoise": None,
+        }
+        try:
+            self._step(t)
+        finally:
+            rec, self._rec = self._rec, None
+            got = self.out.get(t)
+            # the forward answer: a look-back only fills frames before t
+            rec["forward"] = None if got is None else [*_r(got[:2]), got[2]]
+            rec["after"] = {"pos": _r(self.pos), "vel": _r(self.vel), "lost": self.lost}
+            rec["calls"] = self.tortoise_calls
+            self.trace.append(rec)
+
+    def _step(self, t: int):
         self._passed_through_the_middle()
         self.since_tortoise += 1
         if self.check and self.since_tortoise >= self.check and self.pos is not None:
@@ -331,7 +404,7 @@ class Follower:
         for s in range(t - 1, max(t - self.back, 0) - 1, -self.back_stride):
             if s in self.out and t - s > redo:
                 break
-            found = self._h(s, centre)
+            found = self._h(s, centre, "back")
             if found is None:  # the frame is no longer held
                 break
             found = np.asarray(found, float)
@@ -559,12 +632,14 @@ class HareModel:
 
     def __call__(self, t, centre):
         sp = self.spec
+        self.last_crop = None  # (x0, y0, size) of the crop looked at, for the trace
         if any(t + o not in self.frames for o in sp["offsets"]):
             return None
         c = sp["crop"]
         h, w = self.frames[t].shape[:2]
         x0 = int(np.clip(round(float(centre[0])) - c // 2, 0, w - c))
         y0 = int(np.clip(round(float(centre[1])) - c // 2, 0, h - c))
+        self.last_crop = (x0, y0, c)
         crops = {
             o: preprocess(
                 np.ascontiguousarray(self.frames[t + o][y0 : y0 + c, x0 : x0 + c]),
@@ -612,9 +687,11 @@ def run_clip(
     claims=None,
     centre=None,
     world=None,
+    trace=False,
 ):
     """One stretch: the loop's answers, the tortoise alone at the labelled frames, its searches,
-    and the replay frames that did not decode."""
+    and the replay frames that did not decode. ``trace``: the ``MAIN`` version keeps a per-frame
+    trace (``followers[MAIN].trace``)."""
     from training.data_prep.segment_decode import (  # noqa: PLC0415
         iter_frames_from_segments,
     )
@@ -711,7 +788,15 @@ def run_clip(
         return local_seen[key], len(tiles)
 
     followers = {
-        k: Follower(hare_model, search, centre=centre, local=local, world=world, **v)
+        k: Follower(
+            hare_model,
+            search,
+            centre=centre,
+            local=local,
+            world=world,
+            trace=trace and k == MAIN,
+            **v,
+        )
         for k, v in VARIANTS.items()
     }
     alone, decoded = {}, set()
@@ -922,7 +1007,13 @@ def main(argv=None):
     ap.add_argument(
         "--mined-out", help="folder for the wrong claims, one file per game"
     )
+    ap.add_argument(
+        "--trace",
+        help=f"JSON-lines file: a per-frame record of the {MAIN} loop (changes no decision)",
+    )
     a = ap.parse_args(argv)
+    if a.trace:
+        Path(a.trace).write_text("")
     if bool(a.intervals) != (a.role == "test"):
         raise SystemExit(
             "refused: a test run replays --intervals; --role train takes its stretches "
@@ -1081,7 +1172,13 @@ def main(argv=None):
                 claims,
                 centre,
                 world,
+                trace=bool(a.trace),
             )
+            if a.trace:
+                with Path(a.trace).open("a", encoding="utf-8") as fh:
+                    for rec in fs[MAIN].trace:
+                        rec = {"game": g["game_id"], "stretch": scored, **rec}
+                        fh.write(json.dumps(rec) + "\n")
             if missing:
                 invalid.append({"stretch": scored, "missing": missing})
                 print(
