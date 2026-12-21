@@ -149,6 +149,22 @@ VARIANTS = {
         "vdecay": VDECAY,
         "restart": RESTART,
     },
+    # (e) the two-anchor look-back, alone and with the others
+    "w20_anchor": {"patience": 20, "anchor": True},
+    "w20_vdecay_anchor": {"patience": 20, "vdecay": VDECAY, "anchor": True},
+    "w20_kal_vdecay_anchor": {
+        "patience": 20,
+        "kalman": KALMAN,
+        "vdecay": VDECAY,
+        "anchor": True,
+    },
+    "w20_kal_vdecay_restart_anchor": {
+        "patience": 20,
+        "kalman": KALMAN,
+        "vdecay": VDECAY,
+        "restart": RESTART,
+        "anchor": True,
+    },
 }
 FRAMER = "_framer"  # suffix: the framer's tracker choosing over that version's rows
 
@@ -196,6 +212,7 @@ class Follower:
         kalman=None,
         vdecay=None,
         restart=None,
+        anchor=False,
         diameter=None,
         inside=None,
         motion=None,
@@ -206,6 +223,11 @@ class Follower:
         # (RESTART). ``diameter((x, y))`` the expected ball diameter in px, ``inside(x, y)`` in
         # the outline, ``motion(t, x, y, half)`` the share of a patch that changed.
         self.kalman, self.vdecay, self.restart = kalman, vdecay, restart
+        # (e) ``anchor``: the look-back aims each earlier frame along the line from the last
+        # good position before the gap to the strong find after it, and the repaired path, not
+        # a zero velocity, carries the forward state on
+        self.anchor = anchor
+        self.last_good: tuple | None = None  # (t, (x, y)) of the last hare find
         self.diameter, self.inside, self.motion = diameter, inside, motion
         self.v_unc = (kalman or {}).get("v_unsure", 0.0)  # diameters per frame
         self.hits = 0  # hare finds in a row since the last restart, switch or miss
@@ -565,6 +587,7 @@ class Follower:
                     self.credible = (float(found[0]), float(found[1]), t)
                 self.pos, self.lost, self.seen_t = found[:2], 0, t
                 self.out[t] = (*found[:2], "hare")
+                self.last_good = (t, found[:2].copy())
                 return
             self.lost += 1
             self.hits = 0
@@ -605,9 +628,18 @@ class Follower:
     def _look_back(self, t: int, redo: int = 0):
         centre, misses = self.pos, 0
         later, later_at = np.asarray(self.pos, float), t
+        before = self.last_good if self.anchor else None
+        if before is not None and not (t - self.back <= before[0] < t):
+            before = None  # the last good find is outside the look-back
         for s in range(t - 1, max(t - self.back, 0) - 1, -self.back_stride):
             if s in self.out and t - s > redo:
                 break
+            if before is not None:
+                if s <= before[0]:
+                    break
+                # (e) on the line from the last good position to the latest find
+                w = (s - before[0]) / (later_at - before[0])
+                centre = before[1] + w * (later - before[1])
             found = self._h(s, centre, "back")
             if found is None:  # the frame is no longer held
                 break
@@ -620,10 +652,22 @@ class Follower:
                         w = (later_at - u) / (later_at - s)
                         self.out[u] = (*(w * found[:2] + (1 - w) * later), "interp")
                 later, later_at = found[:2], s
-            else:
+            elif before is None:
                 misses += 1
                 if misses >= self.patience:
                     break
+        if before is None:
+            return
+        for u in range(before[0] + 1, later_at):  # the rest from the repaired line
+            if u not in self.out:
+                w = (u - before[0]) / (later_at - before[0])
+                self.out[u] = (*(before[1] + w * (later - before[1])), "interp")
+        # the repaired path's recent motion, not zero, carries the forward state on
+        span = [u for u in range(t - 8, t - 1) if u in self.out]
+        u = span[0] if span else before[0]
+        there = np.asarray(self.out[u][:2], float) if span else before[1]
+        self.vel = (np.asarray(self.pos, float) - there) / (t - u)
+        self.last_good = (t, np.asarray(self.pos, float).copy())
 
 
 def lead_in(seed: int, game_id: str, start: int) -> int:

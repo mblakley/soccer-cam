@@ -1729,3 +1729,43 @@ def test_compare_counts_moments_gained_and_lost_per_band():
     res = loop_dev.compare({"0": rep}, "w20", "in_frame")
     assert res["x"]["0"]["cells"]["dev"] == [2, 1, 4]
     assert res["x"]["0"]["cells"]["dev:far"] == [2, 1, 4]
+
+
+def test_the_two_anchor_look_back_aims_along_the_gap_and_carries_its_motion():
+    from training.experiments.hare.follow import Follower
+
+    # 10 px a frame along x, then it turns at frame 9 (27 px a frame); the hare is blind for
+    # frames 10 to 28 going forwards and sees only within 20 px of where it looks; the
+    # tortoise finds it again at 29
+    ball = {
+        t: (1000.0 + 10 * t, 800.0)
+        if t <= 9
+        else (1090.0 + 10 * (t - 9), 800.0 + 25 * (t - 9))
+        for t in range(40)
+    }
+    went_back = []
+
+    def peaks(t, centre):
+        if 10 <= t < 29 and not went_back:
+            return []
+        near = np.hypot(*np.subtract(ball[t], centre)) < 20
+        return [(*ball[t], 0.9)] if near else []
+
+    def run(**kw):
+        went_back.clear()
+
+        def tortoise(t):
+            if t >= 29:
+                went_back.append(t)
+            return [(*ball[t], 0.9, None)] if t == 0 or t >= 29 else []
+
+        loop = Follower(PeakHare(peaks), tortoise, patience=20, **kw)
+        for t in range(31):
+            loop.step(t)
+        return loop
+
+    old, new = run(), run(anchor=True)
+    gap = range(10, 29)
+    assert sum(t in old.out and old.out[t][2] == "back" for t in gap) < 5
+    assert all(abs(new.out[t][0] - ball[t][0]) < 1 for t in gap)
+    assert np.allclose(new.vel, (10, 25), atol=1) and np.allclose(old.vel, 0.0)
