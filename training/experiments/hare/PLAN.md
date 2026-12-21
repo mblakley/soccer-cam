@@ -207,6 +207,20 @@ Build one crop dataset (several frames per sample, stored once), then train smal
 RTX 4070. Baseline first; a factor is kept only if measure 1 or 2 improves. Training code gets a cold review before
 its first real run.
 
+## Label review, 2026-12-20
+
+B's wrong picks were studied on 1,085 labelled frames (7 games). B ranks the real ball first in 73%, lists it but ranks something else higher in 20%, never lists it in 7%. No single feature (colour, shape, position, size, motion) separates the wrong object from the real ball across games; the wrong object is mostly a real ball (a second or spare ball, a ball held by a person) or part of a person. A candidate nearer to where the ball was a moment ago does separate them, but only within about 2 s: a ball can cover most of the pitch in a few seconds, so the reach is time-scaled and in metres (35 m/s plus 3 m slack), which `follow.py` now applies (`vmax`).
+
+23 of the frames where B never listed the ball had the human label on empty ground. The owner looked at all of them:
+- 9: a ball is clearly elsewhere in the frame and the label is displaced (the owner confirmed which pick is the game ball);
+- 9: no detector found the ball; the owner placed it by hand or marked it not visible;
+- 3: warm-up; 2 left as they are (unanswered).
+A scan of 80 frames either side of each found no ball at the labelled spot at any offset, so these are not a frame offset.
+
+The 17 changed rows are written in place in each game's `ball_labels.jsonl` (Chili 05.27 11, Sullivan 06.06 4, Fairport 06.06 1, Lakefront 06.07 home 1). Next to each file: `ball_labels.fixes-20261220.jsonl` (the old row, the new row, the line and the reason for each change) and `ball_labels.jsonl.before-20261220` (the file as it was). Corrected rows carry a `label_fix` field with the old action and position. Datasets built before this date hold the old rows.
+
+Warm-up, halftime and post-game frames are out of every score, dataset and mined claim: the halves come from each game's human-checked `game_state`, and a game without phases is refused. Fairport 06.06 had 126 of 206 labelled frames in halftime and its first half starts at frame 0 because the video start is truncated; its end is truncated as well. Its kickoff has to be set in the phase editor before its numbers are trusted.
+
 ## Iteration protocol: one track, round by round (2026-12-20)
 
 ### Goal
