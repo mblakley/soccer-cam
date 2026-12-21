@@ -475,3 +475,14 @@ step 3 points to. Stop when more answers cannot change which experiment runs nex
   wrong picks, many of which are on players' kit and feet.
 - **Timing** (Xe speed) is set aside: work on the hare's accuracy. The 8-hour budget still stands as
   the final constraint.
+
+### Owner, 2026-12-21: improve step by step (replaces the 5-point adoption rule above)
+
+No fixed gain is required to keep a change.
+- Loop changes (no training): keep a change that shows the ball in view at more labelled moments than
+  it loses on the practice games, replaying the same frames. Report moments gained and lost.
+- Training changes: keep when the average over three seeds is higher; runs differ by chance, so one
+  seed is not enough.
+- The frozen benchmark is a progress check after a batch of kept changes, not the judge of each one,
+  so the hare is not tuned to it. Report the score with its spread.
+- The 8-hour limit still applies.
