@@ -439,7 +439,6 @@ def main():
 
     from training.data_prep.heatmap_dataset import (
         HeatmapCropDataset,
-        build_heatmap_crops,
     )
     from training.models.heatmap_net import HeatmapNet
 
@@ -449,28 +448,12 @@ def main():
 
     out = Path(args.out)
     if args.rebuild or not (out / "index.json").exists():
-        applied = {**holdout.record(), "sets_skipped": [], "frames_dropped": {}}
-        games = assemble_games(
-            args.far_label_dir,
-            holdout=holdout,
-            registry_path=args.registry,
-            applied=applied,
+        # Excluded 2026-12-21 (training/docs/LABELS.md): assemble_games predates the
+        # labelling sets now on disk. Refuse before touching any of them.
+        raise SystemExit(
+            "refused: building a crop store from labelling sets is excluded "
+            "(training/docs/LABELS.md). Train from a store that already has an index.json."
         )
-        val_ids = {g["game_id"] for g in games if g["split"] == "val"}
-        print(f"assembled {len(games)} games; val={val_ids}", flush=True)
-        summary = build_heatmap_crops(
-            games,
-            out,
-            crop=args.crop,
-            sigma=4.0 if args.sigma is None else args.sigma,
-            val_game_ids=val_ids,
-            record_depth=far_on or dyn_on,
-            geo_channel=geo_on,
-        )
-        print("dataset:", summary, flush=True)
-        index = json.loads((out / "index.json").read_text())
-        index.setdefault("summary", {})["holdout"] = applied
-        (out / "index.json").write_text(json.dumps(index))
 
     # gray3geo <-> geo store must agree BOTH ways: a 3-ch store under gray3geo
     # feeds the net a missing channel; a 4-ch geo store under gray3 crashes the

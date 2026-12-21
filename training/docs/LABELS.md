@@ -131,6 +131,11 @@ They read a person's answers only, through `read_set_answers` / `set_ball_positi
 `train_v4_heatmap`, `cli/build_human_crops`, `world_model/clip_eval`,
 `cli/far_upscale_measure --far-set`.
 
+**Excluded 2026-12-21:** `train_v4_heatmap` no longer builds a crop store from labelling sets
+(it refuses). Sets written since it was made name no clip, or name a game folder where it needs
+one video file, and it applies one game's field polygon to almost every set. It still trains from
+a store that already has an `index.json`.
+
 ## Traps
 
 - **Frame alignment.** A set's `frame_idx` means what its manifest says: a segment clip's frame, the

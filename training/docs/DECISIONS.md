@@ -5074,3 +5074,13 @@ reprocessing request, implementation, host, and measured execution.
 A retry decodes from frame zero because stabilization depends on the
 preceding input frames. It reuses only the verified raw ball rows and
 rebuilds observations derived from the decoder or the other models.
+
+## 2026-12-21: `train_v4_heatmap` no longer builds a crop store from labelling sets
+
+**Context.** It crashed on the labelling-set folder: some sets name no clip, others name a game
+folder where the crop builder needs one video file, and it applies one game's field polygon to
+almost every set. Fixing it means a rewrite of its set reading.
+
+**Decision (Mark).** Exclude it unless the fix is simple; it is not. The build path refuses.
+Training from a store that already has an `index.json` is unchanged.
+
