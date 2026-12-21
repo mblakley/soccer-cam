@@ -1308,6 +1308,9 @@ def test_benchmark_leaves_a_could_not_tell_time_unscored(tmp_path):
         benchmark_labels(tmp_path, "g", segs, {105, 110}, {}, px)
     balls, others = benchmark_labels(tmp_path, "g", segs, {105, 110}, {}, px, [110])
     assert balls == {} and others == {105}
+    old = {("a", 5): ("ball", (1.0, 1.0), {})}  # disagrees, but the time cannot be told
+    balls, others = benchmark_labels(tmp_path, "g", segs, {105}, old, px, [105])
+    assert balls == {} and others == set()
 
 
 def test_benchmark_answers_are_the_sets_own_not_the_game_files(tmp_path):

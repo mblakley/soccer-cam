@@ -4,8 +4,8 @@
  "labels_per_stretch": 10,
  "games": {
   "heat__2026.06.06_vs_Lakefront_SC_Sullivan_away": {
-   "cannot_tell": [54627, 54647, 54667, 54687, 79460, 79480, 79500, 79520],
-   "cannot_tell_note": "owner, 2026-12-21: could not tell where the ball was",
+   "cannot_tell": [7416, 54627, 54647, 54667, 54687, 79460, 79480, 79500, 79520],
+   "cannot_tell_note": "owner, 2026-12-21: could not tell where the ball was (7416: not clear between two answers)",
    "set": "heat__2026.06.06_vs_Lakefront_SC_Sullivan_away__loopbench_20261221",
    "game_json_sha256": "e885695c8230d60e21c95133ddbfe27663d161ebb7759ff4265ec6767961340a",
    "stretches": [

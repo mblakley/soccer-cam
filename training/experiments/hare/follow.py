@@ -694,8 +694,8 @@ def benchmark_labels(
     benchmark's own labelling set. ``verdicts`` is the game file's: it supplies no answer, but a
     disagreement with it is refused, as is a time the set does not answer. A set holding an
     answer copied from another set is refused: every answer must be a direct judgement.
-    ``cannot_tell`` are times the person judged and could not decide: left unanswered on
-    purpose, so neither a ball nor an empty frame. ``diameter(xy)`` is the expected ball
+    ``cannot_tell`` are times the person judged and could not decide: neither a ball nor an
+    empty frame, whatever any set or verdict says there. ``diameter(xy)`` is the expected ball
     diameter in px at a position."""
     manifest = json.loads((set_dir / "manifest.json").read_text(encoding="utf-8-sig"))
     if manifest.get("game_id") != game_id:
@@ -716,7 +716,7 @@ def benchmark_labels(
     said: dict[int, list] = {}
     for r in rows:
         t = offs[r["seg"]] + r["f"]
-        if t not in times or r["a"] not in ACTIONS:
+        if t not in times or t in cannot_tell or r["a"] not in ACTIONS:
             continue
         xy = tuple(r["p"]) if r["a"] == "ball" else None
         said.setdefault(t, []).append((r["a"], xy))
