@@ -89,6 +89,7 @@
     <button id="bBack" class="ghost" title="View the frame before (up to 10 back). Clicks still save to the labelled frame.">◀ −1 frame <kbd>,</kbd></button>
     <button id="bFwd" class="ghost" title="View the frame after (up to 10 ahead). Clicks still save to the labelled frame.">+1 frame ▶ <kbd>.</kbd></button>
     <button id="bZero" class="ghost" title="Back to the frame being labelled">Labelled frame <kbd>/</kbd></button>
+    <span id="preLbl" class="pill"></span>
   </span>
   <label class="pill" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="keepZoom"> Preserve zoom between frames</label>
 </div>
@@ -159,39 +160,45 @@ function ctxAvail(o){
   const g=frame().frame_idx+o;
   return ctxHave.has(g) || byIdx[g]!==undefined;  // another labelled frame: its own strip
 }
+// Frames are kept as blob URLs, by global frame; a request in flight is shared, not repeated.
 function ctxUrl(g){
-  const hit=ctxCache.get(g); if (hit) return Promise.resolve(hit);
+  let p=ctxCache.get(g); if (p) return p;
   const url = byIdx[g]!==undefined ? `${API}/strip/${g}` : `${ctxBase}g${String(g).padStart(6,"0")}.jpg`;
-  return fetch(url).then(r=>{ if(!r.ok) throw new Error(r.status); return r.blob(); })
-    .then(b=>{ const u=URL.createObjectURL(b); ctxCache.set(g,u);
-      while (ctxCache.size>40){ const k=ctxCache.keys().next().value; URL.revokeObjectURL(ctxCache.get(k)); ctxCache.delete(k); }
-      return u; });
+  p = fetch(url,{cache:"no-cache"}).then(r=>{ if(!r.ok) throw new Error(r.status); return r.blob(); })
+    .then(b=>URL.createObjectURL(b));
+  ctxCache.set(g,p);
+  p.catch(()=>ctxCache.delete(g));
+  while (ctxCache.size>80){ const k=ctxCache.keys().next().value; ctxCache.get(k).then(u=>URL.revokeObjectURL(u),()=>{}); ctxCache.delete(k); }
+  return p;
 }
 let loadTok=0, shownTok=0, pressReady=false, newItem=true;
 // True once the picture on screen is the one last asked for. Until then the previous picture is still
 // showing, so a click or key would save its position against the new frame.
 function ready(){ return shownTok===loadTok; }
 function loadView(){
-  const f=frame(), tok=++loadTok;
-  img.style.opacity="0.35";
-  img.onload=()=>{ if(tok===loadTok){ shownTok=tok; img.style.opacity=""; applyDims(); prefetch(f,tok); } };
+  const f=frame(), tok=++loadTok, g=f.frame_idx+off;
+  // dim only a picture that is slow to arrive, so stepping through loaded frames does not flash
+  setTimeout(()=>{ if(tok===loadTok && shownTok!==tok) img.style.opacity="0.35"; }, 250);
+  img.onload=()=>{ if(tok===loadTok){ shownTok=tok; img.style.opacity=""; applyDims(); if(off===0) preload(f); } };
   const ol=document.getElementById("offLbl");
-  if (off===0){
-    ol.style.display="none";
-    img.src=`${API}/strip/${f.frame_idx}?t=${Date.now()}`;
-    if (img.complete && img.naturalWidth) applyDims();
-  } else {
-    ol.style.display=""; ol.textContent=`viewing ${off>0?"+":"−"}${Math.abs(off)} (frame ${f.frame_idx+off}) · look only; click to go back to ${f.frame_idx}`;
-    ctxUrl(f.frame_idx+off).then(u=>{ if(tok===loadTok){ img.src=u; } }).catch(()=>{ if(tok===loadTok){ off=0; loadView(); } });
-  }
+  if (off===0) ol.style.display="none";
+  else { ol.style.display=""; ol.textContent=`viewing ${off>0?"+":"−"}${Math.abs(off)} (frame ${g}) · look only; click to go back to ${f.frame_idx}`; }
+  ctxUrl(g).then(u=>{ if(tok===loadTok){ img.src=u; } }).catch(()=>{ if(tok===loadTok && off!==0){ off=0; loadView(); } });
 }
-// after the viewed image has arrived, fetch the neighbours one at a time (never competing with it)
-async function prefetch(f,tok){
-  for (const d of [1,-1,2,-2]){
-    if (tok!==loadTok) return;
-    const o=off+d;
-    if (Math.abs(o)<=OFFMAX && o!==0 && ctxAvail(o)) await ctxUrl(f.frame_idx+o).catch(()=>{});
-  }
+// Once the labelled frame shows, fetch every neighbour, nearest first, a few at a time; a new item stops it.
+let preloadFor=null;
+async function preload(f){
+  if (!ctxHave || preloadFor===f.frame_idx) return;
+  preloadFor=f.frame_idx;
+  const queue=[];
+  for (let d=1; d<=OFFMAX; d++) for (const o of [d,-d]) if (ctxAvail(o)) queue.push(f.frame_idx+o);
+  const total=queue.length, lbl=document.getElementById("preLbl");
+  let done=0;
+  const report=()=>{ if (preloadFor===f.frame_idx) lbl.textContent = done<total ? `loading neighbours ${done}/${total}` : `${total} neighbours ready`; };
+  report();
+  await Promise.all([0,1,2,3].map(async()=>{
+    while (queue.length && preloadFor===f.frame_idx){ await ctxUrl(queue.shift()).catch(()=>{}); done++; report(); }
+  }));
 }
 function step(d){
   if (!ctxHave) return;
@@ -219,7 +226,8 @@ function show(){
 function _sizeStrip(){
   // size img/canvas/view to the strip; returns the fit-to-width scale
   img.width = img.naturalWidth; img.height = img.naturalHeight;
-  ov.width = img.naturalWidth; ov.height = img.naturalHeight;
+  // resizing a full-frame canvas reallocates it, so only when the size changes
+  if (ov.width!==img.naturalWidth || ov.height!==img.naturalHeight){ ov.width = img.naturalWidth; ov.height = img.naturalHeight; }
   const fitH = view.clientWidth * img.naturalHeight / img.naturalWidth;
   // whole-frame sets open zoomed on the mark: give the view a working height, not the panorama's sliver
   view.style.height = Math.round(M && M.view_w ? Math.max(fitH, Math.min(innerHeight*0.62, view.clientWidth/2)) : fitH) + "px";
