@@ -499,3 +499,21 @@ that were looked at, so:
 3. Its gaps and doubtful spans say where the hare or B looks again; its recent motion aims the next crop.
 First test, no training: run that tracker over the replay's rows on the practice clips and compare
 ball-in-view with the loop's own choices. Comes before writing more choice rules into `follow.py`.
+
+### Why the loop lost the ball (2026-12-21; traced replay of the old loop, v7 seed 0, main version)
+
+Replay matches the saved run exactly. 23 loss episodes, 97 failed labels, 53.7 s, first cause of each:
+
+| First cause | Episodes | Time |
+|---|---|---|
+| B restarted on the wrong thing (all 7 picks outside the outline; ball in B's list in 5) | 7 | 22.3 s |
+| Hare took another object with the ball still in its crop | 9 | 12.7 s |
+| Ball hidden by a player (12.85 s is one Fairport goal episode) | 3 | 15.7 s |
+| Weak score on the real ball, rejected | 4 | 3.1 s |
+| Ball outran the crop or acceptance radius | 0 | 0 |
+
+The ball being far outside the crop is the result of a wrong jump carrying its velocity for up to 20
+frames, not the cause. True labels are every 8 frames or more; what was taken and whether the ball was
+hidden are read from filmstrips. Order that follows: (a) keep a continuing track against other peaks
+and choose restarts with the framer's tracker, field and static evidence; (b) drop the carried
+velocity after a doubtful jump; (c) hidden-ball handling. Larger windows drop to the bottom.
