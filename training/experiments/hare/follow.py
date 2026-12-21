@@ -22,9 +22,12 @@ read nor claimed.
 
 import argparse
 import collections
+import concurrent.futures
 import hashlib
 import json
+import queue
 import shutil
+import threading
 from pathlib import Path
 
 import cv2
@@ -1017,24 +1020,62 @@ def stretches(labels, gap: int, min_len: int):
 class FrameStore:
     """The recent frames of a stretch. The newest ``raw`` are held as they are; older ones, up
     to ``keep``, as high-quality JPEGs, so a long wait and look-back fit in memory (an 8K frame is
-    about 50 MB raw and about 1.5 MB compressed). Reading a compressed frame decodes it."""
+    about 50 MB raw and about 1.5 MB compressed). Reading a compressed frame decodes it.
 
-    def __init__(self, keep: int, raw: int = 12, cache: int = 12):
+    ``jpeg_threads`` > 0 compresses on that many worker threads instead of inline (``cv2.imencode``
+    releases the interpreter lock): the bytes are the same, so every frame read back is the same
+    one; only the wait moves off the loop. At most ``2 * jpeg_threads + 2`` frames wait to be
+    compressed, so memory stays bounded."""
+
+    def __init__(
+        self, keep: int, raw: int = 12, cache: int = 12, jpeg_threads: int = 0
+    ):
         self.keep, self.raw, self.cache_size = keep, raw, cache
         self._raw = collections.OrderedDict()
-        self._jpg: dict[int, bytes] = {}
+        self._jpg: dict = {}  # bytes, or a Future of bytes when compressing off-thread
         self._decoded = collections.OrderedDict()
+        self.generation = (
+            0  # bumped by clear(): what was computed on earlier frames is stale
+        )
+        self._pool = (
+            concurrent.futures.ThreadPoolExecutor(
+                jpeg_threads, thread_name_prefix="jpeg"
+            )
+            if jpeg_threads > 0
+            else None
+        )
+        self._waiting: collections.deque = collections.deque()
+        self._max_waiting = 2 * jpeg_threads + 2
+
+    @staticmethod
+    def _compress(im) -> bytes:
+        ok, buf = cv2.imencode(".jpg", im, [cv2.IMWRITE_JPEG_QUALITY, 95])
+        if not ok:
+            raise RuntimeError("JPEG compression of a frame failed")
+        return buf.tobytes()
 
     def add(self, t, img):
         self._raw[t] = img
         while len(self._raw) > self.raw:
             old, im = self._raw.popitem(last=False)
-            ok, buf = cv2.imencode(".jpg", im, [cv2.IMWRITE_JPEG_QUALITY, 95])
-            if ok:
-                self._jpg[old] = buf.tobytes()
+            if self._pool is None:
+                ok, buf = cv2.imencode(".jpg", im, [cv2.IMWRITE_JPEG_QUALITY, 95])
+                if ok:
+                    self._jpg[old] = buf.tobytes()
+            else:
+                fut = self._pool.submit(self._compress, im)
+                self._jpg[old] = fut
+                self._waiting.append(fut)
+                while len(self._waiting) > self._max_waiting:
+                    self._waiting.popleft().result()
         for old in [k for k in self._jpg if k < t - self.keep]:
             del self._jpg[old]
             self._decoded.pop(old, None)
+
+    def stored_as(self, t) -> str:
+        """``"r"`` while frame ``t`` is held as it is, ``"j"`` once it is a JPEG: the two read
+        back as different pixels, so an answer computed on one is not the other's."""
+        return "r" if t in self._raw else "j"
 
     def __contains__(self, t):
         return t in self._raw or t in self._jpg
@@ -1045,7 +1086,10 @@ class FrameStore:
         if t in self._decoded:
             self._decoded.move_to_end(t)
             return self._decoded[t]
-        img = cv2.imdecode(np.frombuffer(self._jpg[t], np.uint8), cv2.IMREAD_COLOR)
+        data = self._jpg[t]
+        if isinstance(data, concurrent.futures.Future):
+            data = data.result()
+        img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
         self._decoded[t] = img
         while len(self._decoded) > self.cache_size:
             self._decoded.popitem(last=False)
@@ -1055,17 +1099,84 @@ class FrameStore:
         return iter(self._raw.values())
 
     def clear(self):
+        for fut in self._waiting:
+            fut.result()
+        self._waiting.clear()
         self._raw.clear()
         self._jpg.clear()
         self._decoded.clear()
+        self.generation += 1
+
+
+def prefetch(frames, depth: int):
+    """The same ``(t, frame)`` pairs in the same order, decoded ``depth`` frames ahead on another
+    thread (decoding releases the interpreter lock), so the loop does not wait for them. Memory is
+    bounded by ``depth`` frames. A decode error reaches the loop where it would have. ``depth`` 0
+    returns ``frames`` itself."""
+    if depth <= 0:
+        yield from frames
+        return
+    box: queue.Queue = queue.Queue(depth)
+    stop = threading.Event()
+    done = object()
+
+    def put(item) -> bool:
+        while not stop.is_set():
+            try:
+                box.put(item, timeout=0.1)
+                return True
+            except queue.Full:
+                pass
+        return False
+
+    def work():
+        try:
+            for item in frames:
+                if not put(("frame", item)):
+                    return
+            put(("end", done))
+        except BaseException as e:  # noqa: BLE001 - handed to the loop
+            put(("error", e))
+        finally:
+            close = getattr(frames, "close", None)
+            if close:
+                close()
+
+    thread = threading.Thread(target=work, name="decode", daemon=True)
+    thread.start()
+    try:
+        while True:
+            kind, item = box.get()
+            if kind == "end":
+                return
+            if kind == "error":
+                raise item
+            yield item
+    finally:
+        stop.set()
+        thread.join()
 
 
 class HareModel:
-    def __init__(self, run: Path, session, keep: int):
+    """``share`` answers one question once: versions of the loop that put the hare on the same
+    crop of the same frames (held the same way, as they were or as JPEGs) get the one answer,
+    which is what a second run would give. Off by default."""
+
+    def __init__(
+        self,
+        run: Path,
+        session,
+        keep: int,
+        jpeg_threads: int = 0,
+        share: bool = False,
+    ):
         self.spec = json.loads((run / "manifest.json").read_bytes())["input"]
         self.session = session
-        self.frames = FrameStore(keep)
+        self.frames = FrameStore(keep, jpeg_threads=jpeg_threads)
         self.keep = keep
+        self._shared: dict | None = {} if share else None
+        self._shared_generation = -1
+        self.shared_hits = 0
 
     def add(self, t, img):
         self.frames.add(t, img)
@@ -1088,6 +1199,30 @@ class HareModel:
         return float(changed.mean())
 
     def __call__(self, t, centre):
+        if self._shared is None or any(
+            t + o not in self.frames for o in self.spec["offsets"]
+        ):
+            return self._answer(t, centre)
+        if self._shared_generation != self.frames.generation:
+            self._shared.clear()
+            self._shared_generation = self.frames.generation
+        key = (
+            t,
+            float(centre[0]),
+            float(centre[1]),
+            tuple(self.frames.stored_as(t + o) for o in self.spec["offsets"]),
+        )
+        hit = self._shared.get(key)
+        if hit is None:
+            out = self._answer(t, centre)
+            self._shared[key] = (out, self.last_crop, list(self.last_peaks))
+            return out
+        out, self.last_crop, peaks = hit
+        self.last_peaks = list(peaks)
+        self.shared_hits += 1
+        return out
+
+    def _answer(self, t, centre):
         sp = self.spec
         self.last_crop = None  # (x0, y0, size) of the crop looked at, for the trace
         self.last_peaks: list[tuple] = []
@@ -1218,10 +1353,12 @@ def run_clip(
     diameter=None,
     inside=None,
     variants=None,
+    prefetch_depth: int = 0,
 ):
     """One stretch: the loop's answers, the tortoise alone at the labelled frames, its searches,
     and the replay frames that did not decode. ``trace``: the ``MAIN`` version keeps a per-frame
-    trace (``followers[MAIN].trace``). ``variants``: the versions to run (default all)."""
+    trace (``followers[MAIN].trace``). ``variants``: the versions to run (default all).
+    ``prefetch_depth``: frames decoded ahead on another thread (0: in the loop)."""
     from training.data_prep.segment_decode import (  # noqa: PLC0415
         iter_frames_from_segments,
     )
@@ -1334,8 +1471,11 @@ def run_clip(
         if variants is None or k in variants
     }
     alone, decoded = {}, set()
-    for t, img in iter_frames_from_segments(
-        stage, segs, list(wanted), int(gj.get("video_rotation", 0) or 0)
+    for t, img in prefetch(
+        iter_frames_from_segments(
+            stage, segs, list(wanted), int(gj.get("video_rotation", 0) or 0)
+        ),
+        prefetch_depth,
     ):
         decoded.add(t)
         hare_model.add(t, img)
@@ -1580,6 +1720,23 @@ def main(argv=None):
         action="store_true",
         help="skip the framer's tracker over each version's rows",
     )
+    ap.add_argument(
+        "--jpeg-threads",
+        type=int,
+        default=0,
+        help="compress older frames on this many threads (0: in the loop); same frames, same answers",
+    )
+    ap.add_argument(
+        "--prefetch",
+        type=int,
+        default=0,
+        help="decode this many frames ahead on another thread (0: in the loop); same answers",
+    )
+    ap.add_argument(
+        "--share-hare",
+        action="store_true",
+        help="run the hare once for versions that put it on the same crop of the same frames",
+    )
     a = ap.parse_args(argv)
     if a.trace:
         Path(a.trace).write_text("")
@@ -1735,7 +1892,13 @@ def main(argv=None):
                 built["d"] = DetrBoxDetector(b_session, cfg)
             return built["d"]
 
-        hare_model = HareModel(Path(a.run), hare_session, keep=a.keep)
+        hare_model = HareModel(
+            Path(a.run),
+            hare_session,
+            keep=a.keep,
+            jpeg_threads=a.jpeg_threads,
+            share=a.share_hare,
+        )
         geo = None
         rows: dict[str, list] = {k: [] for k in scored_names}
         frames = 0
@@ -1777,6 +1940,7 @@ def main(argv=None):
                 diameter=diameter,
                 inside=in_outline,
                 variants=names,
+                prefetch_depth=a.prefetch,
             )
             prune_stage(work, gj["segments"], plan, stretch, min(offsets))
             if a.trace:
@@ -1889,6 +2053,11 @@ def main(argv=None):
                     row["band"] = depth_band(labels[t][1], polygon)
                     rows[name].append(row)
         shutil.rmtree(work, ignore_errors=True)
+        if a.share_hare:
+            print(
+                f"{g['game_id']}: {hare_model.shared_hits} hare answers shared between versions",
+                flush=True,
+            )
         report[g["game_id"]] = {
             "stretches": [p["scored"] for p in plan],
             "replayed": [p["replay"] for p in plan],

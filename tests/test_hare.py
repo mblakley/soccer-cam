@@ -825,6 +825,114 @@ def test_frame_store_keeps_old_frames_compressed_and_returns_them():
     assert 19 not in store
 
 
+def test_frame_store_compressing_on_threads_reads_back_the_same_pixels():
+    import numpy as np
+
+    from training.experiments.hare.follow import FrameStore
+
+    rng = np.random.default_rng(0)
+    imgs = {t: rng.integers(0, 255, (96, 128, 3), dtype=np.uint8) for t in range(40)}
+    inline, threaded = (
+        FrameStore(keep=30, raw=4),
+        FrameStore(keep=30, raw=4, jpeg_threads=3),
+    )
+    for t, img in imgs.items():
+        inline.add(t, img)
+        threaded.add(t, img)
+        assert threaded.stored_as(t) == "r"
+    assert {t for t in range(40) if t in inline} == {
+        t for t in range(40) if t in threaded
+    }
+    assert (
+        threaded._pool is not None and len(threaded._waiting) <= threaded._max_waiting
+    )
+    for t in range(9, 40):
+        assert np.array_equal(inline[t], threaded[t])
+    assert threaded.stored_as(9) == "j" and threaded.stored_as(39) == "r"
+    gen = threaded.generation
+    threaded.clear()
+    assert threaded.generation == gen + 1 and 39 not in threaded
+
+
+def test_prefetch_yields_the_same_frames_in_order_and_hands_on_errors():
+    from training.experiments.hare.follow import prefetch
+
+    assert list(prefetch(iter(range(50)), 3)) == list(range(50))
+    assert list(prefetch(iter(range(5)), 0)) == list(range(5))
+
+    def broken():
+        yield 1
+        raise ValueError("bad segment")
+
+    got = []
+    with pytest.raises(ValueError, match="bad segment"):
+        for x in prefetch(broken(), 2):
+            got.append(x)
+    assert got == [1]
+
+    closed = []
+
+    def endless():
+        try:
+            yield from range(10**9)
+        finally:
+            closed.append(True)
+
+    it = prefetch(endless(), 2)
+    assert [next(it) for _ in range(3)] == [0, 1, 2]
+    it.close()  # the loop stopped early: the decoder thread ends and closes its source
+    assert closed == [True]
+
+
+def test_sharing_the_hare_gives_the_answers_a_second_call_would(tmp_path):
+    import numpy as np
+
+    from training.experiments.hare.follow import HareModel
+
+    spec = {
+        "offsets": [-1, 0],
+        "crop": 32,
+        "pre": [],
+        "diff": True,
+        "colour_all": False,
+        "pos": False,
+        "extra": [],
+    }
+    (tmp_path / "manifest.json").write_text(json.dumps({"input": spec}))
+
+    class Session:
+        calls = 0
+
+        def run(self, names, feed):
+            Session.calls += 1
+            x = feed["crops"]
+            heat = np.zeros((1, 1, 8, 8), np.float32)
+            heat[0, 0, int(x.sum()) % 8, 3] = 0.9
+            return heat, np.zeros((1, 2, 8, 8), np.float32)
+
+    rng = np.random.default_rng(1)
+    plain = HareModel(tmp_path, Session(), keep=20, jpeg_threads=0)
+    shared = HareModel(tmp_path, Session(), keep=20, jpeg_threads=2, share=True)
+    for t in range(30):
+        img = rng.integers(0, 255, (100, 120, 3), dtype=np.uint8)
+        plain.add(t, img)
+        shared.add(t, img)
+    asks = [(t, (50.0 + t % 3, 40.0)) for t in (25, 29, 29, 25, 12, 12, 28, 28)]
+    Session.calls = 0
+    a = [plain(t, c) for t, c in asks]
+    plain_calls = Session.calls
+    Session.calls = 0
+    b = []
+    for t, c in asks:
+        b.append(shared(t, c))
+        assert shared.last_crop is not None and shared.last_peaks
+    assert a == b
+    assert Session.calls < plain_calls and shared.shared_hits > 0
+    assert (
+        shared(2, (50.0, 40.0)) is None
+    )  # a frame the store no longer holds: no answer
+
+
 def test_the_eye_looks_around_then_at_the_tiles_before_a_full_search():
     import numpy as np
 
