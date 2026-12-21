@@ -354,3 +354,21 @@ a fixed-centre camera as the baseline.
   episodes.
 - West Seneca and Fairport 2025.07.22 can only be judged by hares trained without them (v7 trained on
   both).
+
+### OPEN: dense failure review (how long a wrong lock lasts)
+
+The loop benchmark's one-per-second labels cannot measure it, so it is its own step and **no hare or
+loop change is called finished without it**.
+
+- **When:** right after the first run of the loop benchmark, on the adopted or best candidate, and
+  again after any change meant to reduce wrong locks.
+- **First, fix** `follow.py`'s wrong-claim picture (it saves the newest decoded frame, not the claim's).
+- **Episodes:** every run of benchmark failures (ball out of frame, or a claim on something else).
+  Sample at most 20, spread over the games, longest first for half of them and at random for the rest.
+- **Labels:** each episode from 2 s before to 2 s after its failures, every 4th frame, the owner
+  checking the model's claim against the ball (confirm or click; not click from scratch). State the
+  click count before asking.
+- **Report:** how long each wrong lock lasts, what it locks on, what ended it (B, itself, nothing), and
+  forward claims separately from backward repairs. These are diagnostic: episodes are picked by
+  failure, so the figures are not rates over the game.
+- **Done when:** the results are in this file and the largest cause has a named next experiment.
