@@ -260,3 +260,11 @@ recordings.
   detector training (more backlit/low-sun games) and/or pre-detection tone/contrast normalization.
   Selector retrains lift Iron's GT-in-view via better tracking/coasting (v5 0.674 → v6 0.762) but cannot
   raise the ceiling.
+
+## 2026-12-21 — `heat__2025.07.22_vs_Fairport_away`: different camera mounting (owner)
+
+The first Reolink recording, made without the 22 degree wedge that is under the camera in the other
+videos; the owner "just sat it back a lot further". The planar field fit rejects this game and the
+viewing-ray fit is used (DECISIONS 2026-12-09 (d)). It is a hare test game (held out of training from
+v8), so report its score on its own as well as in the total. If it is ever trained on, check the
+geometry for this mounting first.
