@@ -826,3 +826,198 @@ async def test_with_reels_wired_work_is_listed_again_after_the_maximum_age(tmp_p
     clock[0] += 1
     await poller.discover_work()
     assert len(work.pending_kinds) == 2
+
+
+# ---------------------------------------------------------------------------
+# Remote processing is opt-in per team (TTT): pending work of an opted-out
+# team stays queued there, so it is not enqueued here
+# ---------------------------------------------------------------------------
+
+
+def _opt_out_ttt(
+    opted_out: set[str] | None = None, *, teams: tuple[str, ...] = ("t-out",)
+):
+    ttt = _mk_ttt()
+    opted_out = opted_out or {"t-out"}
+    ttt.get_team_assignments.return_value = [
+        {
+            "camera_manager_id": f"cm-{team}",
+            "team_id": team,
+            "team_name": team,
+            "remote_processing_opt_in": team not in opted_out,
+        }
+        for team in teams
+    ]
+    return ttt
+
+
+@pytest.mark.asyncio
+async def test_pending_work_of_an_opted_out_team_is_not_enqueued(tmp_path):
+    work = FakeWorkSource(
+        [
+            WorkItem(CLIP, "c1", {"id": "c1", "team_id": "t-out"}),
+            WorkItem(CLIP, "c2", {"id": "c2", "team_id": "t-in"}),
+        ]
+    )
+    p_clip = _mk_processor()
+    poller = _mk_poller(tmp_path, work, _opt_out_ttt(), clip_request_processor=p_clip)
+
+    await poller.discover_work()
+
+    assert [t.ttt_id for t in _enqueued(p_clip)] == ["c2"]
+
+
+@pytest.mark.asyncio
+async def test_work_of_an_opted_out_team_is_gated_for_every_kind(tmp_path):
+    work = FakeWorkSource(
+        [
+            WorkItem(PROCESS_RECORDING, "j1", {"id": "j1", "team_id": "t-out"}),
+            WorkItem(
+                REPROCESS,
+                "rp1",
+                {"id": "rp1", "team_id": "t-out"},
+                "pending",
+            ),
+        ]
+    )
+    p_job = _mk_processor()
+    p_rp = _mk_processor()
+    poller = _mk_poller(
+        tmp_path,
+        work,
+        _opt_out_ttt(),
+        ttt_job_processor=p_job,
+        reprocess_request_processor=p_rp,
+    )
+
+    await poller.discover_work()
+
+    p_job.add_work.assert_not_called()
+    p_rp.add_work.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_pending_work_gated_by_the_row_source_team(tmp_path):
+    """An exact-recording clip request names its team only in its source."""
+    work = FakeWorkSource(
+        [
+            WorkItem(
+                CLIP,
+                "c1",
+                {
+                    "id": "c1",
+                    "recording_source": {"recording_id": "rec-1", "team_id": "t-out"},
+                },
+            ),
+        ]
+    )
+    p_clip = _mk_processor()
+    poller = _mk_poller(tmp_path, work, _opt_out_ttt(), clip_request_processor=p_clip)
+
+    await poller.discover_work()
+
+    p_clip.add_work.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_in_flight_clip_of_an_opted_out_team_still_resumes(tmp_path):
+    """An in-progress clip request is finished even after the opt-out: the
+    listing hands it to the install that claimed it (its row says so)."""
+    work = FakeWorkSource(
+        [
+            WorkItem(
+                CLIP, "c1", {"id": "c1", "team_id": "t-out", "status": "in_progress"}
+            )
+        ]
+    )
+    p_clip = _mk_processor()
+    poller = _mk_poller(tmp_path, work, _opt_out_ttt(), clip_request_processor=p_clip)
+
+    await poller.discover_work()
+
+    assert [t.ttt_id for t in _enqueued(p_clip)] == ["c1"]
+
+
+@pytest.mark.asyncio
+async def test_in_flight_reprocess_of_an_opted_out_team_is_not_held(tmp_path, caplog):
+    """A reprocess request this install claimed comes back to resume
+    (cancel + progress reporting inline, never queued): the opt-out does not
+    hold it, and handling it raises nothing."""
+    work = FakeWorkSource(
+        [WorkItem(REPROCESS, "rp1", {"id": "rp1", "team_id": "t-out"}, "running")]
+    )
+    p_rp = _mk_processor()
+    poller = _mk_poller(
+        tmp_path, work, _opt_out_ttt(), reprocess_request_processor=p_rp
+    )
+
+    await poller.discover_work()
+
+    p_rp.add_work.assert_not_called()  # in-flight rows are inline, not queued
+    assert not any("held" in rec.message for rec in caplog.records)
+    assert not any(
+        "raised; other work unaffected" in rec.message for rec in caplog.records
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_listing_without_team_attributable_pending_work_is_not_looked_up(
+    tmp_path,
+):
+    """A reel row names no team (TTT holds those back itself), so the
+    assignments are not fetched: idle installs keep their polling budget."""
+    work = FakeWorkSource([WorkItem(HIGHLIGHT_REEL, "r1", {"id": "r1"})])
+    ttt = _mk_ttt()
+    poller = _mk_poller(tmp_path, work, ttt, highlight_reel_processor=_mk_processor())
+
+    await poller.discover_work()
+
+    ttt.get_team_assignments.assert_not_called()
+    assert len(_enqueued(poller._processors[HIGHLIGHT_REEL])) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_unavailable_assignments_lookup_gates_nothing(tmp_path):
+    ttt = _mk_ttt()
+    ttt.get_team_assignments.side_effect = RuntimeError("down")
+    work = FakeWorkSource([WorkItem(CLIP, "c1", {"id": "c1", "team_id": "t-out"})])
+    p_clip = _mk_processor()
+    poller = _mk_poller(tmp_path, work, ttt, clip_request_processor=p_clip)
+
+    await poller.discover_work()
+
+    assert [t.ttt_id for t in _enqueued(p_clip)] == ["c1"]
+
+
+@pytest.mark.asyncio
+async def test_assignments_without_the_flag_gate_nothing(tmp_path):
+    """An older TTT (no flag on its assignments) behaves as before: the work
+    flows."""
+    ttt = _mk_ttt()
+    ttt.get_team_assignments.return_value = [
+        {"camera_manager_id": "cm-1", "team_id": "t-out", "team_name": "Team"}
+    ]
+    work = FakeWorkSource([WorkItem(CLIP, "c1", {"id": "c1", "team_id": "t-out"})])
+    p_clip = _mk_processor()
+    poller = _mk_poller(tmp_path, work, ttt, clip_request_processor=p_clip)
+
+    await poller.discover_work()
+
+    assert [t.ttt_id for t in _enqueued(p_clip)] == ["c1"]
+
+
+@pytest.mark.asyncio
+async def test_no_ttt_client_gates_nothing(tmp_path):
+    work = FakeWorkSource([WorkItem(CLIP, "c1", {"id": "c1", "team_id": "t-out"})])
+    p_clip = _mk_processor()
+    poller = TTTPoller(
+        storage_path=str(tmp_path),
+        config=_mk_config(),
+        ttt_client=None,
+        work=work,
+        clip_request_processor=p_clip,
+    )
+
+    await poller.discover_work()
+
+    assert [t.ttt_id for t in _enqueued(p_clip)] == ["c1"]

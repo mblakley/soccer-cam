@@ -1,0 +1,8 @@
+{
+  "note": "The games train_v4_heatmap and build_human_crops already exclude by name.",
+  "sets": [],
+  "games": [
+    "heat__2026.05.31_vs_Spencerport_gold_2_away",
+    "heat__2026.06.15_vs_Irondequoit_away"
+  ]
+}

@@ -1,90 +1,100 @@
 # Setting up code signing
 
-Maintainer notes for turning on signed Windows releases. The public statement is
-the [Code signing policy](../CODE_SIGNING_POLICY.md). Signing is **off**: the
-steps in `build-windows-service.yml` are skipped until the repository variable
-`SIGNPATH_ENABLED` is `true`.
+Maintainer checklist for turning on signed Windows releases with
+[Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/overview).
+The public statement is the [Code signing policy](../CODE_SIGNING_POLICY.md).
 
-## Order of operations
+Signing is **off** until the repository variable `AZURE_SIGNING_ENABLED` is
+`true`, and then runs only for `v*` release tags. `build-windows-service.yml`
+has two jobs with the same steps, and exactly one runs:
 
-NSIS generates the uninstaller while it compiles the installer, so a signed
-release compiles `installer.nsi` twice and makes two signing requests:
+- `build` — pull requests, `main`, and release tags while signing is off. No
+  environment, no approval, unsigned, exactly as before.
+- `build-signed` — release tags while signing is on. Runs in the
+  `release-signing` environment, so it waits for **one** approval per release,
+  before the job starts; that approval covers both signing steps.
 
-1. Build the bundle with PyInstaller.
-2. Compile `installer.nsi` with `/DUNINSTALLER_OUT=<path>` to obtain the
-   uninstaller.
-3. **Request 1** (`inner`): sign `SoccerCamService.exe`, `SoccerCamTray.exe` and
-   `uninstall.exe`.
-4. Put the signed executables back into the bundle.
-5. Compile again with `/DSIGNED_UNINSTALLER=<signed uninstall.exe>`. NSIS warns
-   that `WriteUninstaller` is never used (warning 6020); that is expected.
-6. **Request 2** (`installer`): sign `SoccerCamSetup.exe`.
-7. Publish the signed installer.
+## 1. Azure: account, identity, certificate profile
 
-Third-party binaries in the bundle are left as their projects published them.
-The project's own compiled extension module (`_secure_loader_native*.pyd`) has no
-version resource and is not signed.
+Follow the [quickstart](https://learn.microsoft.com/azure/artifact-signing/quickstart).
+Public Trust for an individual developer requires a US or Canadian address, a
+paid (not free or trial) subscription, and a billing account of type
+**Individual** whose legal name and sold-to address match your government ID.
 
-## After the project is accepted
+1. In the subscription, **Resource providers** → register `Microsoft.CodeSigning`.
+2. Create an **Artifact Signing account** (Basic tier) in a supported region.
+   Note its name and the region's endpoint, for example
+   `https://eus.codesigning.azure.net` for East US.
+3. On the account, **Access control (IAM)** → assign yourself
+   **Artifact Signing Identity Verifier**.
+4. **Identity validations** → **Individual** → **New identity** → **Public**.
+   Complete the Verified ID flow (government ID, Microsoft Authenticator) when
+   the status shows **Action Required**. Wait for **Completed**.
+5. **Certificate profiles** → **Create** → **Public Trust**. Pick the completed
+   identity validation. Note the profile name.
 
-1. In SignPath, add the predefined **GitHub.com** trusted build system to the
-   organization, link it to the project, and install the SignPath GitHub App on
-   this repository.
-2. Create the two artifact configurations below, with the slugs `inner` and
-   `installer`.
-3. Create a signing policy that requires manual approval, with the approver named
-   in the code signing policy, and an API token for a submitter.
-4. In the GitHub repository set:
-   - secret `SIGNPATH_API_TOKEN`
-   - variables `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`,
-     `SIGNPATH_SIGNING_POLICY_SLUG`
-   - variable `SIGNPATH_ENABLED` = `true`, last
-5. Remove the "not yet active" notes from `CODE_SIGNING_POLICY.md` and
-   `README.md` once a signed release exists.
+## 2. Entra: an app that GitHub signs in as (no secret)
 
-Each request waits up to two hours for approval. If it times out, the job fails
-and nothing is published.
+1. **Microsoft Entra ID** → **App registrations** → **New registration**
+   (single tenant). Note the **Application (client) ID** and **Directory
+   (tenant) ID**. Do not create a client secret.
+2. On the signing account, **Access control (IAM)** → assign the app
+   **Artifact Signing Certificate Profile Signer**.
+3. On the app, **Certificates & secrets** → **Federated credentials** →
+   **Add credential** → scenario **GitHub Actions deploying Azure resources**:
+   - Organization `mblakley`, repository `soccer-cam`
+   - Entity type **Environment**, name `release-signing`
+   - This fills in issuer `https://token.actions.githubusercontent.com`,
+     audience `api://AzureADTokenExchange` and subject
+     `repo:mblakley/soccer-cam:environment:release-signing`. The subject must
+     match exactly.
 
-### Artifact configuration `inner`
+## 3. GitHub: the `release-signing` environment
 
-```xml
-<?xml version="1.0" encoding="utf-8"?>
-<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
-  <parameters>
-    <parameter name="productVersion" required="true" />
-  </parameters>
-  <zip-file>
-    <pe-file-set product-name="Soccer-Cam" product-version="${productVersion}">
-      <include path="SoccerCamService.exe" />
-      <include path="SoccerCamTray.exe" />
-      <include path="uninstall.exe" />
-      <for-each>
-        <authenticode-sign />
-      </for-each>
-    </pe-file-set>
-  </zip-file>
-</artifact-configuration>
-```
+**Settings → Environments → New environment** `release-signing`:
 
-### Artifact configuration `installer`
+- **Required reviewers**: yourself. (Leave "Prevent self-review" off — you are
+  the only maintainer and push the tags yourself.)
+- **Deployment branches and tags** → **Selected branches and tags** → add a
+  **tag** rule `v*`. Remove any branch rules, so only release tags can use it.
 
-```xml
-<?xml version="1.0" encoding="utf-8"?>
-<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
-  <parameters>
-    <parameter name="productVersion" required="true" />
-  </parameters>
-  <zip-file>
-    <pe-file path="SoccerCamSetup.exe" product-name="Soccer-Cam" product-version="${productVersion}">
-      <authenticode-sign />
-    </pe-file>
-  </zip-file>
-</artifact-configuration>
-```
+Create the environment before setting `AZURE_SIGNING_ENABLED`, so a release is
+never built against an unprotected environment.
 
-## Check the first signed release by hand
+## 4. GitHub: repository variables
 
-The workflow checks signature status, but not behaviour. On a clean Windows
-machine: install, confirm the service starts and the dashboard opens, check the
-signature on the installed `uninstall.exe` and both executables, upgrade over a
-previous version, and uninstall.
+**Settings → Secrets and variables → Actions → Variables** (repository
+variables, not environment variables: `AZURE_SIGNING_ENABLED` is read before
+the environment is chosen). None of these is a secret; no secret is needed.
+
+| Variable | Value |
+|---|---|
+| `AZURE_CLIENT_ID` | Application (client) ID of the app |
+| `AZURE_TENANT_ID` | Directory (tenant) ID |
+| `AZURE_SUBSCRIPTION_ID` | Subscription holding the signing account |
+| `AZURE_SIGNING_ENDPOINT` | Region endpoint, e.g. `https://eus.codesigning.azure.net` |
+| `AZURE_SIGNING_ACCOUNT` | Artifact Signing account name |
+| `AZURE_SIGNING_CERTIFICATE_PROFILE` | Certificate profile name |
+| `AZURE_SIGNING_ENABLED` | `true` — set this one last |
+
+## 5. First signed release
+
+Push a `v*` tag and approve the `build-signed` job when GitHub asks. The job
+then signs `SoccerCamService.exe`, `SoccerCamTray.exe`
+and `uninstall.exe`, builds the installer around them, signs
+`SoccerCamSetup.exe`, and fails the job if any of the four does not have a
+valid Authenticode signature.
+
+Then, on a clean Windows machine: install, confirm the service starts and the
+dashboard opens, check the signatures on both executables and the installed
+`uninstall.exe`, upgrade over a previous version, and uninstall. Finally remove
+the "not yet active" notes from `CODE_SIGNING_POLICY.md` and `README.md`.
+
+## Why the installer is compiled twice
+
+NSIS generates the uninstaller while it compiles the installer. A signed build
+compiles `installer.nsi` once with `/DUNINSTALLER_OUT=<path>` to get the
+uninstaller, signs it with the two executables, then compiles again with
+`/DSIGNED_UNINSTALLER=<path>` (NSIS warning 6020 is expected). Third-party
+binaries in the bundle and the project's `_secure_loader_native*.pyd` (no
+version resource) are not signed.

@@ -1829,12 +1829,15 @@ async def submit_far_label(set_id: str, result: dict):
     _load_far_manifest(set_id)  # validate set
     labels = _load_far_labels(set_id)
     fi = int(result["frame_idx"])
+    source = result.get("source", "human")
+    if not isinstance(source, str) or not source.strip():
+        raise HTTPException(400, "source must name who gave the answer")
     row = {
         "frame_idx": fi,
         "action": result.get("action") or "none",
         "x": result.get("x"),
         "y": result.get("y"),
-        "source": result.get("source", "human"),
+        "source": source,
         "submitted_at": datetime.now(UTC).isoformat(),
     }
     # human-drawn ball diameter (source px): additive; a plain click is explicitly "none"

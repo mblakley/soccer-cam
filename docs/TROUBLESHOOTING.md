@@ -48,6 +48,13 @@ The app monitors available disk space to prevent running out of storage mid-down
   the number of days with `highlight_cut_retention_days` under `[STORAGE]`.
 
 
+## Clip Requests or Highlight Reels Not Being Picked Up
+
+- Team Tech Tools has a per-team **remote processing** setting (on by default). A team admin can turn it off.
+- While it is off for a team, that team's pending clip requests, highlight reels and reprocess requests stay queued and this app does not start them. Work this app has already started still finishes.
+- If a lookup of the setting fails, or Team Tech Tools does not report it, nothing is held back.
+- To resume: ask a team admin to turn remote processing back on in the team's Development page.
+
 ## YouTube Upload Fails
 
 Several things can cause upload failures:

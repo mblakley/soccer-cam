@@ -47,6 +47,22 @@ def select_recording_team(choices: dict[str, str], configured_id: str) -> str | 
     return next(iter(choices)) if len(choices) == 1 else None
 
 
+def opted_out_team_ids(assignments: Any) -> set[str]:
+    """Team IDs that have opted out of remote processing, from the assignments
+    each carries ``remote_processing_opt_in``. A team whose flag is missing (an
+    older TTT) or not a boolean is not opted out: only an explicit False gates."""
+    if not isinstance(assignments, list):
+        return set()
+    return {
+        row["team_id"]
+        for row in assignments
+        if isinstance(row, dict)
+        and isinstance(row.get("team_id"), str)
+        and row["team_id"]
+        and row.get("remote_processing_opt_in") is False
+    }
+
+
 class TTTApiError(Exception):
     """Raised when a TTT API call fails."""
 

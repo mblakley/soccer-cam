@@ -27,6 +27,7 @@ The pipeline is fully automatic after initial setup. It recovers from crashes, r
 ## Features
 
 - **Multi-camera support** -- Dahua and Reolink panoramic cameras (180-degree field of view)
+- **Built-in ball tracking and virtual camera** -- optional local pipeline using openly published GPL-3.0 field and ball models plus a bundled person detector to render a 1080p broadcast-style view following play (no account required)
 - **Automatic file grouping** -- clips recorded within 5 seconds of each other are combined
 - **Smart game detection** -- TeamSnap and PlayMetrics integration auto-populates match info
 - **NTFY push notifications** -- asks you to identify game start/end times from your phone
@@ -225,10 +226,10 @@ For detailed architecture documentation, see [video_grouper/docs/README.md](vide
 
 ## Code signing policy
 
-Signing is not yet active: releases published so far are unsigned. Once the project
-is accepted: free code signing provided by [SignPath.io](https://about.signpath.io),
-certificate by [SignPath Foundation](https://signpath.org). See the [Code signing policy](CODE_SIGNING_POLICY.md)
-for team roles and how releases are built and approved.
+Signing is not yet active: releases published so far are unsigned. Signed releases
+will use [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/overview).
+See the [Code signing policy](CODE_SIGNING_POLICY.md) for team roles and how releases
+are built and signed.
 
 ## Privacy
 

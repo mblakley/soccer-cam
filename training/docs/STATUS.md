@@ -1,5 +1,26 @@
 # Current Status
 
+## 2026-12-21 — Ball labels read and written one way
+
+- `training/docs/LABELS.md` is the reference for every label store. Readers now use
+  `data_prep/game_sidecars.py`.
+- `cli/merge_label_sets` files labelling sets' answers into the game files. It has been run dry
+  only; nothing has been written. Sets it refuses or lists as conflicts need a decision.
+
+## 2026-12-18 — Public ball-detection model and bundled person default
+
+- Published the RF-DETR Small box-query ball detector (`ball_detect_v1.onnx`,
+  SHA-256 `0207b0c170c69efb44c5a5179f52cf92db1bb3f7cc86777b816c4f0dadf8ce30`,
+  GPL-3.0, trained on human-set labels only) as GitHub release
+  `ball-detect-v1.0.0` (`--latest=false`).
+- `ball_detect` now matches `field_detect`'s resolution order (`model_path` →
+  `model_key` → `public_model_url` + pinned `public_model_sha256`), so the
+  built-in pipeline runs standalone with no account required. Setting
+  `public_model_url = ""` turns the public download off.
+- For box-query detectors, `ball_detect` defaults `person_model_path` to the
+  bundled `video_grouper/models/person.onnx` when unset (`person_model_path = ""`
+  disables it), so `ball_select` engages the clip framer out of the box.
+
 ## 2026-12-17 — A chip that fails partway hands the video to the CPU
 
 - If the graphics chip fails partway through ball detection (a lost device or

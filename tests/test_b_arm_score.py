@@ -108,18 +108,46 @@ def test_frames_lists_each_target_window_outside_the_excluded_range(
     }
     labels = [
         {"_meta": 1},
-        {"seg": "a", "f": 100, "a": "ball", "p": [10, 20], "set": "x__hard"},
+        {
+            "seg": "a",
+            "f": 100,
+            "a": "ball",
+            "p": [10, 20],
+            "set": "x__hard",
+            "src": "human",
+        },
         {
             "seg": "a",
             "f": 300,
             "a": "ball",
             "p": [10, 20],
             "set": "x__hard",
+            "src": "human",
         },  # excluded
-        {"seg": "b", "f": 7, "a": "ball", "p": [30, 40], "set": "x__near"},
-        {"seg": "b", "f": 9, "a": "none", "set": "x__near"},
-        {"seg": "b", "f": 50, "a": "ball", "p": [5, 5], "set": "x__near"},
-        {"seg": "b", "f": 50, "a": "not_visible", "set": "x__near"},  # last wins
+        {
+            "seg": "b",
+            "f": 7,
+            "a": "ball",
+            "p": [30, 40],
+            "set": "x__near",
+            "src": "human",
+        },
+        {"seg": "b", "f": 9, "a": "none", "set": "x__near", "src": "human"},
+        {
+            "seg": "b",
+            "f": 50,
+            "a": "ball",
+            "p": [5, 5],
+            "set": "x__near",
+            "src": "human",
+        },
+        {
+            "seg": "b",
+            "f": 50,
+            "a": "not_visible",
+            "set": "x__near",
+            "src": "human",
+        },  # last wins
         {"seg": "b", "f": 60, "a": "ball", "p": [5, 5], "src": "model"},
     ]
     (tmp_path / "game.json").write_text(json.dumps(game))

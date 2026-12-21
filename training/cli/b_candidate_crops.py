@@ -26,6 +26,8 @@ from pathlib import Path
 
 import numpy as np
 
+from training.data_prep.game_sidecars import label_verdicts
+from training.data_prep.holdout_args import add_holdout_args, holdout_from_args
 from training.data_prep.segment_decode import iter_frames_from_clip
 
 CROP = 48
@@ -56,17 +58,15 @@ def read_blocks(half_dir):
     return np.concatenate(balls)
 
 
-def human_balls(labels_path, game, lo, hi):
+def human_balls(labels_path, game, lo, hi, holdout=None):
     """Human-set visible ball rows ``(global, x, y, set)`` with ``lo <= global < hi``."""
     offsets = {s["seg"]: int(s["global_offset"]) for s in game["segments"]}
     out = []
-    for line in Path(labels_path).read_text(encoding="utf-8").splitlines():
-        if not line.strip():
+    verdicts = label_verdicts(labels_path, holdout=holdout, game_id=game.get("game_id"))
+    for (seg, f), r in verdicts.items():
+        if r.get("a") != "ball":
             continue
-        r = json.loads(line)
-        if "_meta" in r or r.get("a") != "ball" or not r.get("p"):
-            continue
-        g = offsets[r["seg"]] + int(r["f"])
+        g = offsets[seg] + f
         if lo <= g < hi:
             out.append((g, float(r["p"][0]), float(r["p"][1]), r.get("set", "")))
     return sorted(out)
@@ -84,7 +84,9 @@ def main():
     p.add_argument("--game-json", type=Path, required=True)
     p.add_argument("--labels", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
+    add_holdout_args(p)
     args = p.parse_args()
+    holdout = holdout_from_args(args)
 
     src = json.loads((args.dense_half / "source.json").read_bytes())
     res = json.loads((args.dense_half / "result.json").read_bytes())
@@ -98,7 +100,7 @@ def main():
     balls = read_blocks(args.dense_half)
     if len(balls) != res["updates"]:
         raise SystemExit("blocks do not hold every update")
-    labels = human_balls(args.labels, game, offset, offset + n_frames)
+    labels = human_balls(args.labels, game, offset, offset + n_frames, holdout)
     args.output.mkdir(parents=True, exist_ok=False)
 
     index = np.argwhere(balls[:, :, 2] > 0).astype(
@@ -165,6 +167,7 @@ def main():
         "game_json_sha256": hashlib.sha256(game_bytes).hexdigest(),
         "labels_sha256": _sha256(args.labels),
         "video_rotation": vrot,
+        "holdout": holdout.record(),
     }
     (args.output / "crops.json").write_text(json.dumps(receipt, indent=1))
     print("done", json.dumps(receipt), flush=True)
