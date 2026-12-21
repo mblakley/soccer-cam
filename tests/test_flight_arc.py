@@ -191,3 +191,59 @@ def test_aerial_bridge_fills_a_launch_with_the_arc():
     assert out[mid][1] < chord[1]  # above the straight line
     for t in sel:
         assert out[t] == sel[t]
+
+
+def test_plan_clip_puts_the_arc_in_the_track_and_keeps_the_camera_on_the_fill():
+    pytest.importorskip("scipy")
+    from video_grouper.inference.experiment_framer import plan_clip
+    from video_grouper.inference.field_size import FieldSize
+
+    cam = PanoramaCamera()
+    ground = _touchline_world_points(LENGTH, WIDTH)
+    polygon = cam.pixels(np.column_stack([ground, np.zeros(len(ground))]))
+    # every 4th source frame at 20 fps: a roll, a 1.6 s flight the detector loses, a roll
+    frames = list(range(0, 84, 4))
+    times = [f / 20.0 for f in frames]
+    path = {k: (30.0 + 0.3 * k, 25.0) for k in range(6)}
+    path.update({k: (46.0 + 0.3 * (k - 13), 30.0) for k in range(13, 21)})
+    px = {k: cam.pixels(_ground([p]))[0] for k, p in path.items()}
+    geom = build_field_geometry(polygon, LENGTH, WIDTH)
+    gap = list(range(6, 13))
+    t = np.array([times[k] - times[5] for k in gap])
+    # the framer's straight fill runs along the ground between the two rows
+    wa, wb = geom.image_to_world(np.array([px[5], px[13]]))
+    f = t / (times[13] - times[5])
+    chord = geom.world_to_image(wa + f[:, None] * (wb - wa))
+    arc = chord + arc_offsets_px(geom, chord, t, times[13] - times[5], (W_PX, H_PX))
+
+    def row(p, score):
+        return [p[0] / W_PX, p[1] / H_PX, score, 0.003, 0.0]
+
+    balls = [[row(px[k], 0.9)] if k in px else [] for k in range(len(frames))]
+    for k, p in zip(gap, arc, strict=True):
+        balls[k] = [row(p, 0.08)]  # the detector's weak rows on the ball in the air
+    obs = {
+        "frames": frames,
+        "times": times,
+        "balls": balls,
+        "player_boxes": [[] for _ in frames],
+        "field": (polygon / [W_PX, H_PX]).tolist(),
+        "width": W_PX,
+        "height": H_PX,
+    }
+    size = FieldSize(LENGTH, WIDTH, "prior:11v11")
+    on = plan_clip(obs, None, 0, 81, hybrid=False, field_size=size)
+    off = plan_clip(
+        obs,
+        None,
+        0,
+        81,
+        hybrid=False,
+        field_size=size,
+        track_cfg=TrackConfig(flight_arc=False),
+    )
+    np.testing.assert_allclose(on[0], off[0])  # the camera does not move with the arc
+    assert on[1]["flight_arc_frames"] == len(gap)
+    assert off[1]["flight_arc_frames"] == 0
+    np.testing.assert_allclose(np.asarray(on[2]["ball_xy"])[gap], arc, atol=1e-6)
+    np.testing.assert_allclose(np.asarray(off[2]["ball_xy"])[gap], chord, atol=1e-6)

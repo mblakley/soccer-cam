@@ -916,7 +916,7 @@ def bridge_aerial_gaps(
     *,
     frame_gaps: list[int] | None = None,
     config: RerankConfig | None = None,
-    fps: float = 20.0,
+    fps: float,
     image_size: tuple[int, int] | None = None,
 ) -> dict[int, tuple[float, float]]:
     """OFFLINE look-ahead bridge for AERIAL gaps (Mark 2026-07-10) — see the
@@ -1021,6 +1021,8 @@ def track_ball(
     action_weight: float = 0.5,
     miss_costs: list[float] | None = None,
     config: RerankConfig | None = None,
+    fps: float = 20.0,
+    image_size: tuple[int, int] | None = None,
 ) -> dict[int, tuple[float, float]]:
     """The full production ball-tracking pipeline (the verified-best config).
 
@@ -1045,6 +1047,8 @@ def track_ball(
         miss_costs: optional per-frame miss cost (see :func:`rerank` — the learned
             selector's ``-log P(no visible ball)``).
         config: :class:`RerankConfig`.
+        fps: source frame rate, which times an aerial-bridge flight's arc.
+        image_size: source ``(width, height)``, so the outline sets the arc's up.
     """
     priors = None
     if player_boxes is not None and action_weight:
@@ -1058,5 +1062,12 @@ def track_ball(
         miss_costs=miss_costs,
         config=config,
     )
-    sel = bridge_aerial_gaps(sel, geom, frame_gaps=frame_gaps, config=config)
+    sel = bridge_aerial_gaps(
+        sel,
+        geom,
+        frame_gaps=frame_gaps,
+        config=config,
+        fps=fps,
+        image_size=image_size,
+    )
     return kalman_smooth(sel, geom)

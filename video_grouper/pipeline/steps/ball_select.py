@@ -241,6 +241,7 @@ def _run_selection(
             selector,
             n_frames,
             image_size=(int(src_w), int(src_h)) if src_w and src_h else None,
+            fps=float(art.get("fps") or 20.0),
             selected=selected,
         )
     with open(output_json_path, "w", encoding="utf-8") as f:
@@ -327,6 +328,7 @@ def _learned_trajectory(
     n_frames: int,
     image_size: tuple[int, int] | None = None,
     *,
+    fps: float = 20.0,
     selected: dict[int, tuple[float, float]] | None = None,
 ) -> list[tuple[float, float] | None]:
     geom = build_field_geometry(polygon, image_size=image_size)
@@ -380,7 +382,7 @@ def _learned_trajectory(
     if selected is not None:
         selected.update(sel)
     sel = bridge_aerial_gaps(
-        sel, geom, frame_gaps=gaps, config=rr_cfg, image_size=image_size
+        sel, geom, frame_gaps=gaps, config=rr_cfg, fps=fps, image_size=image_size
     )
     track = kalman_smooth(sel, geom)
 
