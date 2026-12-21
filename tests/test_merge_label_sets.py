@@ -150,7 +150,6 @@ def test_a_drawn_size_the_file_lacks_is_appended(world):
         ([answer(5, source=None)], {}, "no source"),
         ([answer(5, submitted_at=None)], {}, "submitted_at"),
         ([answer(5000)], {}, "outside"),
-        ([answer(5)], {"evaluation_only": True}, "evaluation_only"),
     ],
 )
 def test_refused_sets(world, capsys, answers, manifest, why):

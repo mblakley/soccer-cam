@@ -20,8 +20,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from training.data_prep.game_sidecars import (
+    FAR_LABEL_DIR,
     LABELS_FILE,
+    REGISTRY,
     append_label_rows,
+    find_game,
     label_verdicts,
     read_label_rows,
     read_set_answers,
@@ -29,8 +32,6 @@ from training.data_prep.game_sidecars import (
     review_set_rows,
 )
 
-FAR_LABEL_DIR = Path("D:/training_data/far_label")
-REGISTRY = Path("F:/training_data/game_registry.json")
 RECEIPT = "MERGED.json"
 POSITION_TOLERANCE_PX = 0.5
 
@@ -43,33 +44,7 @@ def sha256_of(path: Path) -> str | None:
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
 
 
-def _parts(path: str) -> list[str]:
-    return [p.lower() for p in path.replace("\\", "/").split("/") if p]
-
-
-def find_game(manifest: dict, registry: list[dict]) -> dict:
-    """The registry entry of a set's game: by the manifest's ``game_id``, else by the game folder
-    (the last two folders) its ``clip`` path names."""
-    gid = manifest.get("game_id")
-    if gid:
-        found = [g for g in registry if g["game_id"] == gid]
-    else:
-        clip = _parts(str(manifest.get("clip") or ""))
-        folders = [
-            clip[-3:-1],
-            clip[-2:],
-        ]  # clip is a file in the folder, or the folder
-        found = [g for g in registry if _parts(g.get("path") or "")[-2:] in folders]
-    if len(found) != 1:
-        raise Refused(
-            f"cannot tell its game (game_id {gid!r}, clip {manifest.get('clip')!r})"
-        )
-    return found[0]
-
-
-def set_rows(
-    set_dir: Path, registry: list[dict], include_evaluation: bool = False
-) -> tuple[dict, Path, list[dict]]:
+def set_rows(set_dir: Path, registry: list[dict]) -> tuple[dict, Path, list[dict]]:
     """``(registry entry, game dir, rows)`` for one set, or :class:`Refused`."""
     try:
         manifest = json.loads(
@@ -78,12 +53,10 @@ def set_rows(
         answers = read_set_answers(set_dir / "labels.json", sources=None)
     except (OSError, ValueError, KeyError) as e:
         raise Refused(f"cannot read the set: {e}") from e
-    if manifest.get("evaluation_only") and not include_evaluation:
-        raise Refused(
-            "its manifest says evaluation_only, and rows in a game file are read by training "
-            "tools too (--include-evaluation to merge it anyway)"
-        )
-    game = find_game(manifest, registry)
+    try:
+        game = find_game(manifest, registry)
+    except ValueError as e:
+        raise Refused(str(e)) from e
     game_dir = Path(game["path"])
     try:
         segments = json.loads(
@@ -141,9 +114,7 @@ def _describe(row: dict | None) -> dict | None:
     return {k: row[k] for k in ("a", "p", "d_px", "set", "ts") if k in row}
 
 
-def plan(
-    set_dirs: list[Path], registry: list[dict], include_evaluation: bool = False
-) -> tuple[dict, dict, dict]:
+def plan(set_dirs: list[Path], registry: list[dict]) -> tuple[dict, dict, dict]:
     """What merging ``set_dirs`` would do.
 
     Returns ``(sets, games, refused)``: per set name its counts and conflicts; per game file the
@@ -156,7 +127,7 @@ def plan(
     for set_dir in set_dirs:
         name = set_dir.name
         try:
-            game, game_dir, rows = set_rows(set_dir, registry, include_evaluation)
+            game, game_dir, rows = set_rows(set_dir, registry)
             path = game_dir / LABELS_FILE
             sha = sha256_of(path)
             in_file = read_label_rows(path) if sha else []
@@ -328,11 +299,6 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="default: label_backups beside the far-label directory",
     )
-    ap.add_argument(
-        "--include-evaluation",
-        action="store_true",
-        help="also merge sets whose manifest says evaluation_only",
-    )
     ap.add_argument("--conflicts", type=int, default=5, help="conflicts shown per set")
     args = ap.parse_args(argv)
     if args.status and args.write:
@@ -356,7 +322,7 @@ def main(argv: list[str] | None = None) -> int:
     set_dirs = [d for d in set_dirs if (d / "labels.json").exists()]
 
     registry = json.loads(args.registry.read_text(encoding="utf-8-sig"))
-    sets, games, refused = plan(set_dirs, registry, args.include_evaluation)
+    sets, games, refused = plan(set_dirs, registry)
     for name, s in sets.items():
         print(
             f"{name}: {s['appended']} to append, {s['sizes_added']} to add a drawn size, "

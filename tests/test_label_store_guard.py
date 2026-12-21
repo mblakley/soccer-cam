@@ -9,6 +9,8 @@ listed below. Statuses:
 
 - ``owner``        the shared module.
 - ``reader``       reads labels through the shared module; the file must call it.
+- ``trainer``      a reader that builds training data: it must require ``--holdout``.
+- ``trainer-of-derived`` trains on data derived from labels: it must require ``--holdout``.
 - ``writer``       appends to game files through ``append_label_rows``.
 - ``inbox``        the labelling server: writes and serves one set's own answers.
 - ``other-store``  its ``labels.json`` or verdicts are not ball labels in either store.
@@ -35,8 +37,8 @@ LABEL_PATHS: dict[str, str] = {
     "training/annotation_server.py": "inbox",
     "training/cli/merge_label_sets.py": "writer",
     "training/cli/b_arm_score.py": "reader",
-    "training/cli/b_candidate_crops.py": "reader",
-    "training/cli/build_human_crops.py": "reader",
+    "training/cli/b_candidate_crops.py": "trainer",
+    "training/cli/build_human_crops.py": "trainer",
     "training/cli/build_viewport_label_queue.py": "reader",
     "training/cli/eval_detector.py": "reader",
     "training/cli/far_upscale_measure.py": "reader",
@@ -44,17 +46,26 @@ LABEL_PATHS: dict[str, str] = {
     "training/cli/render_camera_path.py": "reader",
     "training/cli/replay_fullgame.py": "reader",
     "training/experiments/compose_verdict.py": "reader",
-    "training/train_v4_heatmap.py": "reader",
+    "training/train_v4_heatmap.py": "trainer",
     "training/world_model/clip_eval.py": "reader",
     # the labels.json of a candidate-crop store, derived by b_candidate_crops
-    "training/cli/b_verifier.py": "other-store",
+    "training/cli/b_verifier.py": "trainer-of-derived",
     # a counter named total_ball_labels; its rows come from its own game manifest
-    "training/cli/candidate_chooser.py": "other-store",
+    "training/cli/candidate_chooser.py": "trainer-of-derived",
     # tracking-lab tile feedback ("mark_ball"), a different record
     "training/annotation/tracking_lab.py": "other-store",
     "training/experiments/confidence_threshold_sweep.py": "other-store",
 }
-VALID = {"owner", "reader", "writer", "inbox", "other-store", "names-only"}
+VALID = {
+    "owner",
+    "reader",
+    "trainer",
+    "trainer-of-derived",
+    "writer",
+    "inbox",
+    "other-store",
+    "names-only",
+}
 
 
 def _touches_labels() -> set[str]:
@@ -87,7 +98,9 @@ def test_label_path_table_is_current():
 def test_readers_and_writers_go_through_the_shared_module():
     for rel, status in LABEL_PATHS.items():
         text = (ROOT / rel).read_text(encoding="utf-8")
-        if status == "reader":
+        if status.startswith("trainer"):
+            assert "add_holdout_args(" in text, f"{rel} must require a hold-out list"
+        if status in ("reader", "trainer"):
             assert SHARED_CALLS.search(text), f"{rel} does not call the shared reader"
             assert not re.search(
                 r"""(ball_labels|labels_path)[^\n]*read_text""", text

@@ -26,6 +26,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from training.data_prep.holdout_args import add_holdout_args, holdout_from_args
 from video_grouper.inference.world_geometry import build_field_geometry
 
 FLOOR = 0.05
@@ -1069,12 +1070,21 @@ def main() -> None:
     p.add_argument("--s2-dir", type=Path, required=True)
     p.add_argument("--out-dir", type=Path, required=True)
     p.add_argument("--seed", type=int, default=42)
+    add_holdout_args(p)
     args = p.parse_args()
+    holdout = holdout_from_args(args)
+    if holdout.sets:
+        raise SystemExit(
+            "this manifest's rows do not say which set they came from: hold out games, "
+            "or rebuild the manifest without the sets"
+        )
 
     t0 = time.monotonic()
     manifest = json.loads(args.manifest.read_bytes())
     reolink_games = sorted(
-        g for g, v in manifest["games"].items() if v.get("camera") == "reolink"
+        g
+        for g, v in manifest["games"].items()
+        if v.get("camera") == "reolink" and g not in holdout.games
     )
     if not reolink_games:
         raise SystemExit("No Reolink games found in manifest")
@@ -1152,6 +1162,7 @@ def main() -> None:
         "fairport_excluded_reason": "Fairport 05.30 (hyb07-20261210) has person_tiles=4 (vs 3) and lacks near-*.json with (x, y, score, w, h) rows; not mixed.",
         "dahua_excluded": True,
         "locked_games_touched": False,
+        "holdout": holdout.record(),
         "banned_features_excluded": [
             "b_size_norm",
             "b_flag",

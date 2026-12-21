@@ -19,6 +19,11 @@ a caller names other sources, the last row of a frame wins, no row is written wi
 `cli/merge_label_sets` files a set's answers and leaves a receipt in the set folder. See
 [LABELS.md](LABELS.md).
 
+**Hold-outs** are the training process's job, not labelling's: the merge treats every set alike
+and rows carry no hold-out mark. Each experiment commits its hold-out list and the training entry
+point passes it to the reader, which leaves out a frame if any of its rows comes from a held set.
+An entry point refuses to run without a list; an empty one is fine.
+
 **Consequences.** Reads of files that hold reference-model rows return fewer balls than before, so
 scores from those games are not comparable with earlier ones.
 

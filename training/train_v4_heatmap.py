@@ -20,8 +20,14 @@ import argparse
 import json
 from pathlib import Path
 
-from training.data_prep.game_sidecars import set_ball_positions
+from training.data_prep.game_sidecars import (
+    REGISTRY,
+    HoldOut,
+    held_set_frames,
+    set_ball_positions,
+)
 from training.data_prep.heatmap_dataset import HeatmapCropDataset
+from training.data_prep.holdout_args import add_holdout_args, holdout_from_args
 
 # 05-27 sets share one human-corrected polygon; Irondequoit has its own.
 # Override via --polygon-* if these move.
@@ -63,7 +69,12 @@ def _set_polygon(name: str) -> list:
 
 
 def assemble_games(
-    far_label_dir: str, include_sets: list[str] | None = None
+    far_label_dir: str,
+    include_sets: list[str] | None = None,
+    *,
+    holdout: HoldOut,
+    registry_path=REGISTRY,
+    applied: dict | None = None,
 ) -> list[dict]:
     """Build game specs from the far-label sets.
 
@@ -91,6 +102,18 @@ def assemble_games(
         labels = set_ball_positions(answers) if answers.exists() else {}
         if not labels:
             continue
+        held = held_set_frames(d, holdout, registry_path=registry_path)
+        if held is None:
+            if applied is not None:
+                applied["sets_skipped"].append(d.name)
+            continue
+        dropped = len(held & labels.keys())
+        if dropped:
+            labels = {f: xy for f, xy in labels.items() if f not in held}
+            if applied is not None:
+                applied["frames_dropped"][d.name] = dropped
+            if not labels:
+                continue
         games.append(
             {
                 "game_id": d.name,
@@ -397,7 +420,9 @@ def main():
         default=0.5,
         help="λ on the person-channel loss (only with --person-sidecar)",
     )
+    add_holdout_args(ap)
     args = ap.parse_args()
+    holdout = holdout_from_args(args)
 
     import torch
     from torch.utils.data import DataLoader
@@ -424,7 +449,13 @@ def main():
 
     out = Path(args.out)
     if args.rebuild or not (out / "index.json").exists():
-        games = assemble_games(args.far_label_dir)
+        applied = {**holdout.record(), "sets_skipped": [], "frames_dropped": {}}
+        games = assemble_games(
+            args.far_label_dir,
+            holdout=holdout,
+            registry_path=args.registry,
+            applied=applied,
+        )
         val_ids = {g["game_id"] for g in games if g["split"] == "val"}
         print(f"assembled {len(games)} games; val={val_ids}", flush=True)
         summary = build_heatmap_crops(
@@ -437,12 +468,20 @@ def main():
             geo_channel=geo_on,
         )
         print("dataset:", summary, flush=True)
+        index = json.loads((out / "index.json").read_text())
+        index.setdefault("summary", {})["holdout"] = applied
+        (out / "index.json").write_text(json.dumps(index))
 
     # gray3geo <-> geo store must agree BOTH ways: a 3-ch store under gray3geo
     # feeds the net a missing channel; a 4-ch geo store under gray3 crashes the
     # first conv at best and silently retrains on geometry at worst.
     store_summary = json.loads((out / "index.json").read_text()).get("summary", {})
     store_geo = bool(store_summary.get("geo_channel"))
+    built = store_summary.get("holdout")
+    if (built or {}).get("sha256") != holdout.sha256 and (holdout or built):
+        raise SystemExit(
+            f"store {out} was not built with this hold-out list; use --rebuild"
+        )
     if geo_on != store_geo:
         raise SystemExit(
             f"--input-encoding {args.input_encoding!r} on store {out} with "
@@ -537,6 +576,7 @@ def main():
     opt = torch.optim.Adam(model.parameters(), lr=args.lr)
     runs = Path(args.runs) if args.runs else (out / "runs")
     runs.mkdir(parents=True, exist_ok=True)
+    (runs / "holdout.json").write_text(json.dumps(built or holdout.record(), indent=1))
     best = -1.0
     best_ep = -1
     for ep in range(args.epochs):

@@ -8,12 +8,16 @@ indices ``f`` map onto one global decode axis: ``global = segment.global_offset 
 
 from __future__ import annotations
 
+import hashlib
 import json
+from dataclasses import dataclass, field
 from pathlib import Path
 
 LABELS_FILE = "ball_labels.jsonl"
 HUMAN_SRC = "human"
 ACTIONS = ("ball", "not_visible", "out_of_play", "obscured")
+FAR_LABEL_DIR = Path("D:/training_data/far_label")
+REGISTRY = Path("F:/training_data/game_registry.json")
 
 
 def seg_offsets(segments: list[dict]) -> dict[str, int]:
@@ -61,7 +65,11 @@ def read_label_rows(jsonl_path) -> list[dict]:
 
 
 def label_verdicts(
-    jsonl_path, *, sources: tuple[str, ...] = (HUMAN_SRC,)
+    jsonl_path,
+    *,
+    sources: tuple[str, ...] = (HUMAN_SRC,),
+    holdout: HoldOut | None = None,
+    game_id: str | None = None,
 ) -> dict[tuple[str, int], dict]:
     """``{(seg, f): row}``: the current verdict of every labelled frame. This is the one way to read
     ``ball_labels.jsonl`` (``training/docs/LABELS.md``).
@@ -70,16 +78,36 @@ def label_verdicts(
     other sources. A row without ``src`` never counts. Of the rows that count, the last one in the
     file wins, whatever its ``a``: a later "not visible" removes an earlier ball. A ball row
     without a position is not a verdict.
+
+    ``holdout`` (from :func:`load_holdout`) leaves frames out entirely. A frame is out when any of
+    its rows, superseded or from another source included, carries a held-out set, when a held-out
+    set judged it, or when its game is held out. ``game_id`` defaults to the one in ``game.json``
+    beside the file.
     """
     if isinstance(sources, str) or not sources:
         raise ValueError("sources must be a non-empty tuple of src names")
+    rows = read_label_rows(jsonl_path)
+    held: set[tuple[str, int]] = set()
+    if holdout:
+        if holdout.unplaced:
+            raise ValueError(
+                f"held-out sets {sorted(holdout.unplaced)} have no rows in any game file and "
+                "their frames cannot be placed: merge them, or hold out their games"
+            )
+        gid = game_id or _game_id_beside(jsonl_path)
+        if gid in holdout.games:
+            return {}
+        held = set(holdout.frames.get(gid, ()))
+        held |= _frames_of_sets(rows, holdout.sets)
     verdicts: dict[tuple[str, int], dict] = {}
-    for row in read_label_rows(jsonl_path):
+    for row in rows:
         if row.get("src") not in sources or row.get("seg") is None:
             continue
         if row.get("a") == "ball" and row.get("p") is None:
             continue
-        verdicts[(row["seg"], int(row["f"]))] = row
+        key = (row["seg"], int(row["f"]))
+        if key not in held:
+            verdicts[key] = row
     return verdicts
 
 
@@ -89,6 +117,8 @@ def load_human_labels(
     *,
     ranges: list[tuple[int, int]] | None = None,
     sources: tuple[str, ...] = (HUMAN_SRC,),
+    holdout: HoldOut | None = None,
+    game_id: str | None = None,
 ) -> tuple[dict[int, tuple[float, float]], set[int]]:
     """:func:`label_verdicts` on the global frame axis:
     ``({global_frame: (x, y)} balls, {global_frame} not_visible)``.
@@ -99,7 +129,10 @@ def load_human_labels(
     """
     balls: dict[int, tuple[float, float]] = {}
     novis: set[int] = set()
-    for (seg, f), row in label_verdicts(jsonl_path, sources=sources).items():
+    verdicts = label_verdicts(
+        jsonl_path, sources=sources, holdout=holdout, game_id=game_id
+    )
+    for (seg, f), row in verdicts.items():
         if seg not in offsets:
             continue
         g = offsets[seg] + f
@@ -112,13 +145,21 @@ def load_human_labels(
     return balls, novis
 
 
-def load_human_ball_sizes(jsonl_path, offsets: dict[str, int]) -> dict[int, float]:
+def load_human_ball_sizes(
+    jsonl_path,
+    offsets: dict[str, int],
+    *,
+    holdout: HoldOut | None = None,
+    game_id: str | None = None,
+) -> dict[int, float]:
     """``{global_frame: diameter_px}`` for the frames whose current human verdict is a ball whose size
     the person drew (``size_source == "human"``). Frames without it have no human size: a builder that
     synthesizes a box must use this value when present and only synthesize otherwise."""
     return {
         offsets[seg] + f: float(row["d_px"])
-        for (seg, f), row in label_verdicts(jsonl_path).items()
+        for (seg, f), row in label_verdicts(
+            jsonl_path, holdout=holdout, game_id=game_id
+        ).items()
         if seg in offsets
         and row.get("a") == "ball"
         and row.get("size_source") == "human"
@@ -308,3 +349,185 @@ def review_set_rows(
                 row["size_source"] = "human"
         rows.append(row)
     return rows
+
+
+def find_game(manifest: dict, registry: list[dict]) -> dict:
+    """The registry entry of a labelling set's game: by the manifest's ``game_id``, else by the
+    game folder (the last two folders) its ``clip`` path names. Raises ``ValueError`` otherwise."""
+
+    def parts(path: str) -> list[str]:
+        return [p.lower() for p in path.replace("\\", "/").split("/") if p]
+
+    gid = manifest.get("game_id")
+    if gid:
+        found = [g for g in registry if g["game_id"] == gid]
+    else:
+        clip = parts(str(manifest.get("clip") or ""))
+        folders = [
+            clip[-3:-1],
+            clip[-2:],
+        ]  # clip is a file in the folder, or the folder
+        found = [g for g in registry if parts(g.get("path") or "")[-2:] in folders]
+    if len(found) != 1:
+        raise ValueError(
+            f"cannot tell its game (game_id {gid!r}, clip {manifest.get('clip')!r})"
+        )
+    return found[0]
+
+
+# ---------------------------------------------------------------- hold-outs
+
+
+@dataclass(frozen=True)
+class HoldOut:
+    """What one experiment keeps out of training. Build it with :func:`load_holdout`, which
+    checks the names; an empty one holds nothing out."""
+
+    sets: frozenset[str] = frozenset()
+    games: frozenset[str] = frozenset()
+    #: ``{game_id: {(seg, f)}}``: frames a held-out set judged, whatever rows they ended up with
+    frames: dict = field(default_factory=dict)
+    #: held-out sets whose frames are not known: no rows anywhere and no usable bookkeeping
+    unplaced: frozenset[str] = frozenset()
+    file: str | None = None
+    sha256: str | None = None
+
+    def __bool__(self) -> bool:
+        return bool(self.sets or self.games)
+
+    def record(self) -> dict:
+        """What a run's output manifest stores."""
+        return {
+            "file": self.file,
+            "sha256": self.sha256,
+            "sets": sorted(self.sets),
+            "games": sorted(self.games),
+        }
+
+
+def _game_id_beside(jsonl_path) -> str:
+    game_json = Path(jsonl_path).parent / "game.json"
+    if not game_json.exists():
+        raise ValueError(
+            f"{jsonl_path}: a hold-out needs game_id or game.json beside it"
+        )
+    return json.loads(game_json.read_text(encoding="utf-8", errors="ignore"))["game_id"]
+
+
+def _frames_of_sets(rows: list[dict], sets) -> set[tuple[str, int]]:
+    return {
+        (r["seg"], int(r["f"]))
+        for r in rows
+        if r.get("set") in sets and r.get("seg") is not None
+    }
+
+
+def _set_frames(set_dir: Path, registry: list[dict]) -> tuple[str, dict, dict]:
+    """``(game_id, manifest, {frame_idx: (seg, f)})`` for the frames a set has answers on."""
+    manifest = json.loads((set_dir / "manifest.json").read_text(encoding="utf-8-sig"))
+    game = find_game(manifest, registry)
+    game_json = Path(game["path"]) / "game.json"
+    segments = json.loads(game_json.read_text(encoding="utf-8", errors="ignore"))[
+        "segments"
+    ]
+    indices = [
+        int(a["frame_idx"])
+        for a in read_set_answers(set_dir / "labels.json", sources=None)
+    ]
+    rows = review_set_rows(
+        [{"frame_idx": i, "action": "none"} for i in indices],
+        manifest,
+        segments,
+        set_name=set_dir.name,
+    )
+    where = {i: (r["seg"], r["f"]) for i, r in zip(indices, rows, strict=True)}
+    return game["game_id"], manifest, where
+
+
+def load_holdout(
+    path, *, registry_path=REGISTRY, far_label_dir=FAR_LABEL_DIR
+) -> HoldOut:
+    """An experiment's committed hold-out file: ``{"sets": [...], "games": [...]}``, both lists
+    given even when empty. An unknown set or game name raises. The registry and the labelling sets
+    are read only when something is held out."""
+    raw = Path(path).read_bytes()
+    doc = json.loads(raw)
+    for key in ("sets", "games"):
+        if not isinstance(doc.get(key), list):
+            raise ValueError(f"{path}: needs a list under {key!r} (it may be empty)")
+    unknown_keys = set(doc) - {"sets", "games", "note"}
+    if unknown_keys:
+        raise ValueError(f"{path}: unknown keys {sorted(unknown_keys)}")
+    sets, games = frozenset(doc["sets"]), frozenset(doc["games"])
+    base = {"file": str(path), "sha256": hashlib.sha256(raw).hexdigest()}
+    if not sets and not games:
+        return HoldOut(**base)
+
+    registry = json.loads(Path(registry_path).read_text(encoding="utf-8-sig"))
+    unknown = games - {g["game_id"] for g in registry}
+    if unknown:
+        raise ValueError(f"{path}: unknown games {sorted(unknown)}")
+    frames: dict[str, set] = {}
+    seen: set[str] = set()
+    placed: set[str] = set()
+    if sets:
+        far = Path(far_label_dir)
+        if not far.is_dir():
+            raise ValueError(f"{path}: no labelling-set directory at {far}")
+        for game in registry:
+            labels = Path(game.get("path") or "") / LABELS_FILE
+            if not game.get("path") or not labels.exists():
+                continue
+            rows = read_label_rows(labels)
+            seen |= {r["set"] for r in rows if r.get("set")}
+            held = _frames_of_sets(rows, sets)
+            if held:
+                frames.setdefault(game["game_id"], set()).update(held)
+                placed |= {r["set"] for r in rows if r.get("set") in sets}
+        folders = {d.name for d in far.iterdir() if d.is_dir()}
+        unknown = sets - seen - folders
+        if unknown:
+            raise ValueError(f"{path}: unknown sets {sorted(unknown)}")
+        for name in sorted(sets & folders):
+            try:
+                game_id, _, where = _set_frames(far / name, registry)
+            except (OSError, KeyError, ValueError):
+                continue  # its rows, if any, already count; else it is reported as unplaced
+            frames.setdefault(game_id, set()).update(where.values())
+            placed.add(name)
+    return HoldOut(
+        sets=sets,
+        games=games,
+        frames={k: frozenset(v) for k, v in frames.items()},
+        unplaced=sets - placed,
+        **base,
+    )
+
+
+def held_set_frames(
+    set_dir, holdout: HoldOut, *, registry_path=REGISTRY
+) -> set[int] | None:
+    """For tools that train on a set's own frames: the ``frame_idx`` values to leave out of this
+    set, or ``None`` to leave out the whole set (it or its game is held out). Raises when a
+    hold-out is given and the set's frames cannot be checked against it."""
+    set_dir = Path(set_dir)
+    if not holdout:
+        return set()
+    if set_dir.name in holdout.sets:
+        return None
+    registry = json.loads(Path(registry_path).read_text(encoding="utf-8-sig"))
+    manifest = json.loads((set_dir / "manifest.json").read_text(encoding="utf-8-sig"))
+    try:
+        game = find_game(manifest, registry)
+        if game["game_id"] in holdout.games:
+            return None
+        held = holdout.frames.get(game["game_id"])
+        if not held:
+            return set()
+        _, _, where = _set_frames(set_dir, registry)
+    except (OSError, KeyError, ValueError) as e:
+        raise ValueError(
+            f"{set_dir.name}: cannot check it against the hold-out ({e}); "
+            "add it to the hold-out's sets"
+        ) from e
+    return {index for index, key in where.items() if key in held}

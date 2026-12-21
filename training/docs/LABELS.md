@@ -87,10 +87,42 @@ no phases, so check before passing it (`[]` keeps nothing).
 It never writes a verdict that disagrees with the file's current one from the same source, or two
 sets' disagreeing verdicts; both are listed. It refuses a whole set whose frame basis is `other`,
 whose game cannot be told, whose answers lack `source` (or a person's answer lacks
-`submitted_at`), that has rows in the game file at other frames, or whose manifest says
-`evaluation_only` (`--include-evaluation` overrides).
+`submitted_at`), or that has rows in the game file at other frames. It treats every set alike:
+rows carry no hold-out mark, and an evaluation set is merged like any other.
 
 Any other writer must use `append_label_rows`, which refuses a row without `src`.
+
+## Holding labels out
+
+**Holding labels out is the training process's job, not labelling's.** Each experiment keeps its own
+list in a committed file and passes it to the reader:
+
+```json
+{"sets": ["<set folder name>"], "games": ["<game_id>"], "note": "optional"}
+```
+
+Both lists are required; empty is fine. `training/holdouts/` is the place for these files.
+
+- A frame is out if **any** of its rows, superseded ones and other sources included, carries a held
+  set, or a held set has an answer on it (checked from the set's folder, since a merge writes no row
+  for a verdict already on file). A later relabel under another name cannot let it back in.
+- An unknown set or game name stops the run. So does a held set whose frames cannot be placed (no
+  rows and no usable bookkeeping) when reading a game file.
+- Code: `load_holdout(path)`, then `holdout=` on the readers; `held_set_frames` for tools that train
+  on a set's own frames.
+- Training entry points require `--holdout` and record what they applied:
+
+| Entry point | Where the record goes |
+|---|---|
+| `train_v4_heatmap` | store `index.json` `summary.holdout`, `<runs>/holdout.json` |
+| `cli/build_human_crops` | store `index.json` `summary.holdout` |
+| `cli/b_candidate_crops` | `crops.json` `holdout` |
+| `cli/b_verifier` | `report.json` `holdout`; refuses crops cut under another list |
+| `cli/candidate_chooser` | `results.json` `provenance.holdout`; games only |
+
+A new training tool that reads labels must do the same. Exclusions already written into code
+(name tokens in `train_v4_heatmap`, `--exclude` in `build_human_crops`, the game lists in
+`cli/ball_box_measure` and `cli/candidate_chooser`) still apply on top.
 
 ## Exceptions: tools that still read a set's answers
 
@@ -111,6 +143,5 @@ They read a person's answers only, through `read_set_answers` / `set_ball_positi
   set's original answers disagree with the file and the merge lists them as conflicts.
 - **Pinned benchmarks.** Scores pinned to a snapshot sha ([DECISIONS](DECISIONS.md) 2026-07-21)
   are not comparable with a read of the live file under the rules above.
-- **Held-out and evaluation data.** A row does not say that its set was evaluation-only. Training
-  code must keep held-out games out itself.
+- **Held-out data.** A row does not say its set was for evaluation. See "Holding labels out".
 - **Rotated games.** `p` is in the upright frame; see "Rotated games" in `CLAUDE.md`.

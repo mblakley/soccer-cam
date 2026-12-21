@@ -37,6 +37,7 @@ import torch
 from torch import nn
 
 from training.cli.b_candidate_crops import CROP, crop_at, read_blocks
+from training.data_prep.holdout_args import add_holdout_args, holdout_from_args
 from video_grouper.inference.world_geometry import build_field_geometry
 
 UPDATES_PER_S = 19.66 / 4  # Fairport 05.30: 19.66 fps, B every 4th frame
@@ -299,6 +300,19 @@ def _sha256(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def check_holdout(holdout, game_id, tile_games, crops):
+    """Refuse a held-out game, and label crops cut under another hold-out list."""
+    held = sorted(holdout.games & ({game_id} | tile_games))
+    if held:
+        raise SystemExit(f"held-out games in the training data: {held}")
+    for half, path in crops.items():
+        applied = json.loads((Path(path) / "crops.json").read_bytes()).get("holdout")
+        if applied is None or applied["sha256"] != holdout.sha256:
+            raise SystemExit(
+                f"{half}: its label crops were not cut with this hold-out list; cut them again"
+            )
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--dense", action="append", required=True, help="h1=<dir> (twice)")
@@ -308,7 +322,9 @@ def main():
     p.add_argument("--tile-games", required=True)
     p.add_argument("--exclude", required=True, help="global start:end never trained on")
     p.add_argument("--output", type=Path, required=True)
+    add_holdout_args(p)
     args = p.parse_args()
+    holdout = holdout_from_args(args)
 
     started = time.monotonic()
     device = "cuda"
@@ -320,12 +336,13 @@ def main():
         raise SystemExit("give h1 and h2 for both --dense and --crops")
     exclude = tuple(int(v) for v in args.exclude.split(":"))
     game = json.loads(args.game_json.read_bytes())
+    tile_games = set(args.tile_games.split(","))
+    check_holdout(holdout, game.get("game_id"), tile_games, crops)
     geometry = build_field_geometry(
         np.asarray(game["field_polygon"], float).reshape(-1, 2)
     )
     halves = {h: Half(h, dense[h], crops[h], geometry, exclude) for h in ("h1", "h2")}
     rng = np.random.default_rng(SEED)
-    tile_games = set(args.tile_games.split(","))
     tile_pos, tile_neg = tile_crops(args.tiles, tile_games, rng)
     args.output.mkdir(parents=True, exist_ok=False)
     report = {
@@ -384,6 +401,7 @@ def main():
     report["seconds"] = round(time.monotonic() - started, 1)
     report["exclude"] = list(exclude)
     report["tile_games"] = sorted(tile_games)
+    report["holdout"] = holdout.record()
     (args.output / "report.json").write_text(json.dumps(report, indent=1))
     print("done", flush=True)
 
