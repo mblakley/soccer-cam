@@ -243,7 +243,7 @@ Stop iterating a lever when a round's change in ball-in-frame is inside the nois
 - The geometry diameter is about 1.9x smaller than the sizes the owner measured, so "on the ball" is strict; ball in frame is the fairer headline.
 - The framer here plans offline with some lookahead; live framing will be a little worse.
 - Hard negatives teach the hare to suppress still balls, which a free kick or goal kick also is: watch the loss on real still balls (restart frames) and cap duplicates.
-- Leakage: B trained on Fairport 05.28 and 05.30, Pittsford 06.01 and Hilton 06.08, and the hare trains on games against the same opponents as the test games (different days and camera set-ups, per the owner); B does not train on any hare test game.
+- What B trained on (16 games, from the 2026-12-10 decision record): Fairport 05.28 and 05.30, Pittsford 06.01, Hilton 06.08, Chili Vortex 05.27, Lakefront 06.07 and 06.10, **Pittsford 05.07**, BU15 06.07, Cuyahoga 03.21, Upper 90 05.10, Western NY Flash 05.30, Irondequoit 06.04 and three 2024 Dahua games. B has not seen Fairport 06.06, Lakefront Sullivan 06.06, West Seneca 05.31, the gate games or Irondequoit 06.15. So on the hare test game Pittsford 05.07 the tortoise runs on a game it trained on and looks better than it will on a new game; any B-related result there (wait length, local look, candidate picking) needs a B-unseen game to confirm. The hare trains on games against the same opponents as its test games (different days and camera set-ups, per the owner).
 - Cold start: the first ball chosen sticks. Use the kick-off time and the centre spot as a prior at game start.
 - The half-second rule (owner) vs the one-second wait (better on Fairport): resolve with the owner after round 1.
 
