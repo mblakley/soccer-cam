@@ -8,6 +8,94 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-ARC-01: a gravity arc instead of a straight line across a lost flight (2026-12-21)
+
+**Question.** When the ball flies and the detector loses it, the framer fills the gap with a
+straight line. Is a gravity arc closer to where the ball really was, without making ground gaps
+worse, and what should the camera do with it?
+
+**Method.** The arc is the straight fill plus `g t (T - t) / 2` metres (g = 9.81), from real frame
+times; pixels per metre from the flat geometry's expected ball diameter at the chord point, up
+from the ground plane's normal of the outline fitted on viewing rays (DECISIONS 2026-12-21 (b)).
+Nothing was fitted to the data below. No gate game (Spencerport 05.31, Niagara 07.12, Chili 07.06),
+no Cleveland labels and no loopbench set were read.
+1. **Confirmed flights.** The 11 eye-confirmed flights of Fairport 05.30 (BALL_GEOMETRY_PHYSICS
+   G9), with each row's ball centre from the eye-checked blob fit (rows marked not visible
+   dropped). First and last rows kept, the middle hidden, straight against arc.
+2. **Held-out label runs.** Every human-set ball row of 17 other non-gate games (Irondequoit
+   06.15 left out for its late rows), through `game_sidecars`, in the halves. Runs of rows at most
+   0.25 s apart; windows of 0.4-2.0 s; middle hidden. A window whose hidden ball sits above the
+   outline's far edge is airborne (BALL_GEOMETRY_PHYSICS A5).
+3. **The framer's own gaps.** Fairport 05.30's stored B rows (the windows of EXP-HYB-07's
+   development read) through `track_ball` and `ball_series` with `TrackConfig()`. Every bridged
+   gap that holds a truth row: 7 over confirmed flights, 17 over human-set rows only. Arc forced,
+   and arc only where the gap's candidates support it (the gate's constants were set before this
+   read and not changed).
+4. **Camera.** `plan_clip` on the stored rows around the 8 confirmed flights the rows cover, with
+   the camera on the straight fill and on the arc: ball in view at each confirmed row, tilt travel
+   and reversals.
+
+**Result.**
+- **Confirmed flights: the arc is closer on 10 of 11** (median error 57.3 to 37.2 px; 7.8 to 3.8
+  expected diameters). The one loss is the shortest gap (0.4 s, one hidden row, 2.8 to 5.6 px).
+
+  | Flight | Hidden rows | T (s) | Straight px | Arc px | Straight diam | Arc diam |
+  |---|---|---|---|---|---|---|
+  | 19440 | 3 | 1.4 | 57.3 | 53.1 | 4.06 | 3.78 |
+  | 26840 | 4 | 1.2 | 76.4 | 37.2 | 10.91 | 5.31 |
+  | 27272 | 3 | 1.4 | 128.5 | 79.2 | 25.60 | 15.80 |
+  | 30508 | 3 | 1.0 | 38.4 | 17.9 | 7.78 | 3.64 |
+  | 31080 | 4 | 2.0 | 94.6 | 61.3 | 10.35 | 6.73 |
+  | 32500 | 1 | 0.4 | 2.8 | 5.6 | 0.33 | 0.65 |
+  | 44644 | 3 | 1.0 | 29.9 | 11.2 | 6.45 | 2.43 |
+  | 63240 | 4 | 2.2 | 178.4 | 70.0 | 38.53 | 15.14 |
+  | 66144 | 3 | 0.8 | 24.0 | 10.2 | 2.82 | 1.20 |
+  | 70968 | 2 | 2.0 | 86.7 | 40.2 | 18.90 | 8.83 |
+  | 77832 | 3 | 1.0 | 23.5 | 9.0 | 3.24 | 1.24 |
+
+- **The arc's height is off, mostly too low.** The observed rise over the predicted one ranges
+  0.3-2.6 per row: 1.1-2.6 on five far flights (26840, 27272, 30508, 63240, 70968), 0.3-1.1 on
+  32500, 44644's last row, 66144 and 77832, and 0.4-0.7 on the two near ones (19440, 31080).
+  The expected ball size averages in a ground metre along the line of sight, which distance
+  foreshortens, so it is not a vertical scale (this matches G9's low apparent gravity).
+  - A scale from a ground segment across the line of sight, on the ray fit: worse (7 of 11) and
+    erratic on far balls.
+  - Tried after the main read: the largest stretch of a ground metre (largest singular value of
+    the ground-to-image Jacobian). Median 37.2 to 20.0 px on the confirmed flights, but closer
+    than the straight line on 8 of 11 (worse on both near flights and on 32500), 8 of 12
+    held-out runs (median 41.7 px), and on the framer's gaps the same 3 lifts at mean 78.8 px.
+    Not adopted; it is the lead for the vertical scale.
+- **Held-out airborne runs: closer on 9 of 12** (8 games; median 65.2 to 46.8 px). With straight
+  image-up instead of the outline's up, also 9 of 12 but median 52.8.
+- **Every other held-out run made worse when forced:** 79 of 94 (median 12.9 to 30.5 px). A
+  chord-speed gate does not fix it: headers and steep balls cross the ground slowly (6 of the 11
+  confirmed flights under 8 m/s), and at 12 m/s the non-airborne runs are still worse on average.
+- **The framer's own gaps, gated by the candidates.** Flights: 3 of 7 lifted, all 3 closer, none
+  worse (mean 126.3 to 92.7 px; forced would be 6 closer, 1 worse). Ground: 2 of 17 lifted, 1
+  closer (93.5 to 58.9 px) and 1 worse (663 to 679 px, a gap whose track was already on the wrong
+  object); forced would be 5 closer, 11 worse. Several of these gaps sit between wrong track rows
+  (means of hundreds of pixels), which no fill repairs.
+- **Camera.** On the 8 flight windows, 39 of 39 confirmed rows in view with the camera on either
+  fill; tilt travel 14.28 against 14.25 degrees; 1 tilt reversal each. The dead zone absorbs the
+  arc, so aiming at it buys nothing.
+
+**Conclusion.** The arc replaces the straight line in the ball track where the gap's candidates
+support it; the camera stays on the straight fill (DECISIONS 2026-12-21 (b)). Open: the vertical
+scale (the arc is too low on most far flights and too high on near ones); the gate lifts under
+half the flights, because B often leaves no candidate on a high ball. The aerial look-ahead bridge
+in `ball_tracker` is not lifted: its fill goes through a smoother that reads every point as a
+ground point.
+
+**Provenance.** Scripts ran outside the repository against `fix/flight-arc` (`flight_arc.py` as at
+commit fab51377); hashes are sha256 prefixes. Flights: positions `airborne_pos.json:4c49c6b1`, eye codes `airborne_bias.json:ff47eab9`,
+`eval_flights.py:9bb27dd0` -> `flights_eval.json:db3a79ea`. Label runs: `eval_labels.py:0c9e9cc7`
+-> `label_windows.json:a8ffb2f9`. Framer gaps: windows `84c85f1e`, B rows `888d100a`,
+`ecbf8033`, `c0e5af79`, `eval_framer.py:8aa5724d` -> `framer_gaps.json:4108e5ea`. Camera:
+`eval_camera.py:17488237` -> `camera_eval.json:a84d86ee`. Scale variant: `variant.py` over the
+same scripts -> `v_flights.json`, `v_labels.json`, `v_framer.json`.
+
+---
+
 ## EXP-DEV-14: ball-detect decode on the graphics chip (2026-12-17)
 
 **Question.** Does decoding the source video on the graphics chip (Windows

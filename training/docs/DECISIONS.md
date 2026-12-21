@@ -6,6 +6,42 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-21 (b): A lost flight is a gravity arc above the straight fill; only gaps with evidence are lifted
+
+**Choice.** A bridged gap that was a flight is filled with the straight fill plus a lift of
+`g t (T - t) / 2` metres (g = 9.81, `t` and `T` from real frame times). That lift is the parabola
+minus its chord, so it holds whatever the heights of the two ends (a header, a volley, a keeper's
+hands). Metres become pixels through the field geometry's expected ball diameter at the chord's
+point; up is the ground plane's normal from the outline fitted on viewing rays. No camera height
+is fitted. The framer lifts a gap only when its own weak candidates sit on the arc's side of the
+chord (`flight_arc.flight_supported`). The arc goes into the ball track; the camera keeps planning
+from the straight fill. The aerial look-ahead bridge in `ball_tracker` (off in every configuration)
+keeps its straight fill: its output goes through a smoother that reads every point as a ground
+point, and is the camera's path, so a lifted point would be mapped far off the field.
+
+**Why.** EXP-ARC-01. The arc is closer than the straight line on 10 of 11 eye-confirmed flights
+and on 9 of 12 held-out airborne label runs. Lifting every bridged gap is wrong: on held-out runs
+that are not airborne it made 79 of 94 worse (median 12.9 to 30.5 px), and a speed gate cannot
+separate them, because headers and steep balls cover the ground slowly (6 of the 11 flights under
+8 m/s). The candidates in the gap can: on the framer's own gaps the gated arc made no flight worse
+and changed 2 of 17 ground gaps. Aiming the camera at the arc changed nothing measurable on 8
+flight windows (39 of 39 rows in view either way, same tilt travel), so the camera keeps the
+straight fill and cannot bob with a flight.
+
+**Rejected.**
+- A gravity fit through the camera pose (BALL_GEOMETRY_PHYSICS G9): worse on 8 of 11, and the
+  fitted heights are wrong (G8).
+- Pixels per metre from a ground segment across the line of sight, on the ray fit: worse (arc
+  closer on 7 of 11 instead of 10) and erratic on far balls.
+- Pixels per metre from the largest stretch of a ground metre (the ground-to-image Jacobian's
+  largest singular value), which a synthetic camera shows is closer to a true vertical metre than
+  the expected ball size: it halves the median error on the confirmed flights (37.2 to 20.0 px)
+  but wins fewer of them (8 of 11 against 10, worse on both near flights) and fewer held-out runs
+  (8 of 12 against 9). Tried after the main read; kept as the lead for the vertical scale.
+- Straight up the image: as good on the confirmed flights (10 of 11; closer than the outline's
+  up on 7), worse on the held-out runs (median 52.8 against 46.8 px). The outline's up was the
+  planned choice and is kept.
+
 ## 2026-12-21: One reader and one writer for ball labels; a person's rows by default
 
 **Context.** Several tools parsed `ball_labels.jsonl` or a labelling set's answers themselves and

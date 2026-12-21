@@ -11,7 +11,9 @@ The whole clip is known before the camera moves, so the camera is planned as a w
    all rows: a row costs ``-log(score)``, a frame with no row costs ``MISS_COST``, a step
    between rows costs by its speed on the field (a ball cannot teleport), and a jump costs
    ``RESTART_COST``. Gaps up to ``INTERP_MAX_S`` between two linked rows are bridged in
-   field coordinates; longer gaps are "lost".
+   field coordinates; longer gaps are "lost". A bridged gap whose own weak candidates show
+   the ball in the air gets a gravity arc in the ball track (``flight_arc``); the camera
+   still plans from the straight fill, so it does not bob with the flight.
 3. **Path.** Pan, tilt and lens are each solved as one L1-regularised fit (scipy HiGHS):
    the ball must sit inside a dead zone in the middle of the view (a penalty grows with the
    distance outside it, ten times faster past the frame edge), and the sum of absolute
@@ -39,6 +41,7 @@ from video_grouper.inference.cylindrical_view import (
 )
 from video_grouper.inference.field_size import FieldSize
 from video_grouper.inference.fixed_responses import fixed_response_rows
+from video_grouper.inference.flight_arc import arc_offsets_px, flight_supported
 from video_grouper.inference.near_detector import NATIVE, NearCanvas
 from video_grouper.inference.world_geometry import build_field_geometry
 
@@ -93,6 +96,9 @@ class TrackConfig:
     fixed_tight_radius: float = 0.0
     fixed_tight_max_gap_s: float = 45.0
     fixed_wide_pass: bool = True
+    # Lift a bridged gap onto a gravity arc in the ball track when its candidates show a
+    # flight (``flight_arc.flight_supported``).
+    flight_arc: bool = True
 
 
 @dataclass(frozen=True)
@@ -127,6 +133,9 @@ class PathConfig:
     lens_smooth: tuple = (4.0, 200.0, 2000.0)
     lens_dead_zone_deg: float = 2.5
     max_blank: float = 0.04  # planning margin under the 0.05 limit
+    # Aim the camera at the ball track's flight arcs instead of their straight fill. Off: the
+    # camera only has to keep a flight in view, and the arc would make it bob.
+    camera_follows_flight_arc: bool = False
     blank_weight: float = 100.0
     side_margin_deg: float = 0.5
     edge_weight: float = 10.0
@@ -555,6 +564,36 @@ def ball_series(
                         / cfg.interp_max_s,
                     )
     return xy, conf
+
+
+def lift_flights(
+    times, rows, choice, is_link, xy, geometry, cfg: TrackConfig, image_size=None
+):
+    """The ball track with each bridged gap that was a flight lifted onto its gravity arc.
+
+    ``xy`` is :func:`ball_series`'s straight fill. Returns the lifted copy and a per-frame flag.
+    A gap is lifted only when its own candidates show the ball in the air
+    (:func:`~video_grouper.inference.flight_arc.flight_supported`).
+    """
+    out = np.array(xy, dtype=np.float64, copy=True)
+    lifted = np.zeros(len(times), dtype=bool)
+    if not cfg.flight_arc:
+        return out, lifted
+    have = np.flatnonzero(choice >= 0)
+    for a, b in zip(have[:-1], have[1:], strict=True):
+        gap = times[b] - times[a]
+        if b - a <= 1 or not is_link[b] or gap > cfg.interp_max_s:
+            continue
+        ks = np.arange(a + 1, b)
+        chord = out[ks]
+        if not np.all(np.isfinite(chord)):
+            continue
+        offsets = arc_offsets_px(geometry, chord, times[ks] - times[a], gap, image_size)
+        diameter = expected_diameter(geometry, chord)
+        if flight_supported(chord, offsets, [rows[k] for k in ks], diameter):
+            out[ks] = chord + offsets
+            lifted[ks] = True
+    return out, lifted
 
 
 def players_center(boxes, width, height, polygon_px=None) -> np.ndarray:
@@ -1108,6 +1147,17 @@ def plan_clip(
         gap_diameter_px=NEAR_PX * width / NATIVE[0] if near_canvas else NEAR_PX,
     )
     ball_xy, conf = ball_series(times[span], rows, choice, is_link, geometry, track_cfg)
+    straight = ball_xy.copy()
+    arc_xy, lifted = lift_flights(
+        times[span],
+        rows,
+        choice,
+        is_link,
+        straight,
+        geometry,
+        track_cfg,
+        image_size=(width, height),
+    )
     recovery = None
     if recover_camera_track:
         from video_grouper.inference.continuity_recovery import (
@@ -1133,12 +1183,18 @@ def plan_clip(
             polygon=polygon,
             geometry=geometry,
         )
+    # the arc stands where the recovery left the straight fill as it was
+    lifted &= np.all(ball_xy == straight, axis=1)
+    ball_est = np.where(lifted[:, None], arc_xy, ball_xy)
+    if path_cfg.camera_follows_flight_arc:
+        ball_xy = ball_est
     sel = span[in_clip]
     f_upd, t_upd = frames[sel], times[sel]
     rows = [r for r, c in zip(rows, in_clip, strict=True) if c]
     sources = [s for s, c in zip(sources, in_clip, strict=True) if c]
     choice, is_link = choice[in_clip], is_link[in_clip]
     ball_xy, conf = ball_xy[in_clip], conf[in_clip]
+    ball_est, lifted = ball_est[in_clip], lifted[in_clip]
     boxes = [obs["player_boxes"][k] for k in sel]
     crowd = players_center(
         boxes,
@@ -1330,6 +1386,7 @@ def plan_clip(
             sum(sources[k][choice[k]] == 1 for k in range(len(sel)) if choice[k] >= 0)
         ),
         "bridged_frames": int(((conf > 0) & (conf < 1)).sum()),
+        "flight_arc_frames": int(lifted.sum()),
         "lost_frames": int((~have).sum()),
         "restarts": int(((choice >= 0) & ~is_link).sum()),
         "fps": fps,
@@ -1344,7 +1401,7 @@ def plan_clip(
         "frames": f_upd.tolist(),
         "ball_xy": [
             None if not np.all(np.isfinite(p)) else [float(p[0]), float(p[1])]
-            for p in ball_xy
+            for p in ball_est
         ],
         "confidence": conf.tolist(),
     }

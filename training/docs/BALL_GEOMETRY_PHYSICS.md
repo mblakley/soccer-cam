@@ -137,7 +137,7 @@ world-space cells.
 | The flat homography for anything metric: speed, in/out, expected size, zones, box synthesis | `build_field_geometry` and every consumer | The ray camera model with a certified per-game pose | G1-G4 |
 | Synthesized box sizes; "box size doesn't matter" | B's tiles, the near detector's round-5 rows | Image-measured or human sizes | D1-D3; EXP-HYB-07 |
 | B's box size used as a size signal | size calibration, attribution's size ratios | A8 | D3 |
-| Ground-metre speed costs, and linear ground interpolation across airborne gaps | `clip_framer` track (`image_to_world` steps, world-space gap fill) | The state model in Next 5 | DECISIONS 2026-12-10 (d); G9 |
+| Ground-metre speed costs, and linear ground interpolation across airborne gaps | `clip_framer` track (`image_to_world` steps, world-space gap fill). Since 2026-12-21 a gap whose candidates show a flight gets a gravity arc above the fill (DECISIONS 2026-12-21 (b), EXP-ARC-01); the speed costs remain | The state model in Next 5 | DECISIONS 2026-12-10 (d); G9 |
 | The hard size router (`NEAR_PX = 14` on the flat-homography expected size) | `clip_framer` | Size weighed as range evidence | A4, D2 |
 | Any filter that drops candidates outside the outline | anywhere | Evidence only (R4) | L2: 95% of balls above the far edge are missed |
 | Track costs tuned on Fairport 05.30 | EXP-HYB-02 follow-up | No further ground-plane tuning | R2 |
