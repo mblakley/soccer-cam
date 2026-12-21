@@ -301,3 +301,13 @@ on Sullivan and Fairport to label (a small, one-off ask).
 **Waiting for the next dataset build:** five games now have phases (2025.04.12 indoor, 05.12 RNY,
 07.02 and 07.16 Lakefront, 07.07 Honeoye Falls). All five finds files are stale after that edit and
 need the same checked re-stamp as Westside. No rebuild until round 2 has decided the training length.
+
+### Correction, 2026-12-21: the loop test cannot decide anything yet
+
+- Fairport's loop score comes from one 24-second window (frames 47648 to 48168, 46 labels), and two
+  seeds of the same model put the ball on target in 9 % and 37 % of it. Sullivan has 8 labels. Only
+  Pittsford has a usable number of labels (144).
+- So: (1) merging the unused dense label sets for the test games moves ahead of everything that
+  judges the loop; (2) mining is **not** dropped on the single-frame test alone, which does not
+  measure following the wrong object: judge it in the loop on the larger label set; (3) every loop
+  comparison runs all seeds; (4) time the hare on the Intel laptop now, not last.
