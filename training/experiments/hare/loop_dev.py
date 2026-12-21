@@ -204,7 +204,10 @@ def compare(reports: dict, base: str, camera: str) -> dict:
                     cell[k][1] += was and not now
                 if now != was:
                     clips[(key[0][:22], stretch)] += 1 if now else -1
-            per[seed] = {"cells": dict(cell), "clips": dict(clips)}
+            per[seed] = {
+                "cells": dict(cell),
+                "clips": {f"{g} {t}": n for (g, t), n in clips.items()},
+            }
         res[name] = per
     return res
 
@@ -233,10 +236,9 @@ def answer_counts(reports: dict, base: str) -> dict:
                     c["overwritten"] += r["overwritten"]
                     c["back_find"] += r["back_find"]
                     c["interp_hit"] += r["interp_hit"]
-                c["false_forward_claims"] += sum(
-                    bool(e.get("forward_claimed")) for e in v["empty_rows"]
-                )
-                c["empty_frames"] += len(v["empty_rows"])
+                kept = [e for e in v["empty_rows"] if "forward_claimed" in e]
+                c["false_forward_claims"] += sum(e["forward_claimed"] for e in kept)
+                c["empty_frames"] += len(kept)
     return {n: {s: dict(c) for s, c in per.items()} for n, per in out.items()}
 
 
