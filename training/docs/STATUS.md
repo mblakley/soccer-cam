@@ -6,8 +6,9 @@
   candidates sit on the arc, the ball track now follows a gravity arc (`g t (T - t) / 2` above the
   straight fill, from real frame times) instead of the straight line. Other gaps (a ball hidden by
   a player, or rolling) keep the straight fill. The camera still plans from the straight fill.
-- The aerial look-ahead bridge in `ball_tracker` (off by default) fills its flights with the
-  same arc.
+- The aerial look-ahead bridge in `ball_tracker` (off in every configuration) keeps its straight
+  fill: its output is smoothed as ground points and planned as the camera's path, and a lifted
+  point read as a ground point lands far off the field.
 - Measured in EXPERIMENTS EXP-ARC-01: closer than the straight line on 10 of 11 eye-confirmed
   flights (median 37 against 57 px) and 9 of 12 held-out human-labelled airborne runs; on the
   framer's own gaps it changed 3 flights (all closer) and 2 of 17 ground gaps (1 closer, 1 worse).

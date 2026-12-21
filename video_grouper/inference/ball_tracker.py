@@ -34,7 +34,6 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from video_grouper.inference.flight_arc import arc_offsets_px
 from video_grouper.inference.world_geometry import FieldGeometry
 
 
@@ -916,8 +915,6 @@ def bridge_aerial_gaps(
     *,
     frame_gaps: list[int] | None = None,
     config: RerankConfig | None = None,
-    fps: float,
-    image_size: tuple[int, int] | None = None,
 ) -> dict[int, tuple[float, float]]:
     """OFFLINE look-ahead bridge for AERIAL gaps (Mark 2026-07-10) — see the
     ``aerial_bridge_lookahead`` config block.
@@ -929,13 +926,10 @@ def bridge_aerial_gaps(
     (``aerial_stable_k`` consecutive, physically-continuous, in-field detections — a
     one-off distractor grab does not qualify) and interpolating the viewport position
     straight from the launch point to that landing, OVERWRITING any distractor grabs
-    inside the bridged span. The straight fill is then lifted onto the flight's gravity
-    arc (:func:`~video_grouper.inference.flight_arc.arc_offsets_px`), timed from the source
-    frames at ``fps``; ``image_size`` lets the outline set which way is up. If no stable
-    landing is found within ``aerial_max_air_frames``, the track HOLDS at the launch point
-    through the gap (a still camera beats swinging the wrong way). Returns an augmented
-    ``{t: (x, y)}`` with the previously-missing flight frames filled — feed it to
-    :func:`kalman_smooth`.
+    inside the bridged span. If no stable landing is found within
+    ``aerial_max_air_frames``, the track HOLDS at the launch point through the gap
+    (a still camera beats swinging the wrong way). Returns an augmented ``{t: (x, y)}``
+    with the previously-missing flight frames filled — feed it to :func:`kalman_smooth`.
     """
     cfg = config or RerankConfig()
     if not cfg.aerial_bridge_lookahead or len(sel) < 3:
@@ -993,16 +987,11 @@ def bridge_aerial_gaps(
                 land = idx[j]
                 break
         if land is not None:
-            pa, pb = np.asarray(sel[a], float), np.asarray(sel[land], float)
+            pa, pb = sel[a], sel[land]
             ta, tb = cum[a], cum[land]
-            span = list(range(a + 1, land))  # fill misses + overwrite in-flight grabs
-            f = (np.asarray([cum[k] for k in span], float) - ta) / max(1, tb - ta)
-            chord = pa + f[:, None] * (pb - pa)
-            lift = arc_offsets_px(
-                geom, chord, f * (tb - ta) / fps, (tb - ta) / fps, image_size
-            )
-            for k, p in zip(span, chord + lift, strict=True):
-                out[k] = (float(p[0]), float(p[1]))
+            for t in range(a + 1, land):  # fill misses + overwrite in-flight grabs
+                f = (cum[t] - ta) / max(1, tb - ta)
+                out[t] = (pa[0] + (pb[0] - pa[0]) * f, pa[1] + (pb[1] - pa[1]) * f)
             i = idx.index(land)
         else:  # no stable landing in window: hold the camera at the launch point
             for t in range(a + 1, b):
@@ -1021,8 +1010,6 @@ def track_ball(
     action_weight: float = 0.5,
     miss_costs: list[float] | None = None,
     config: RerankConfig | None = None,
-    fps: float = 20.0,
-    image_size: tuple[int, int] | None = None,
 ) -> dict[int, tuple[float, float]]:
     """The full production ball-tracking pipeline (the verified-best config).
 
@@ -1047,8 +1034,6 @@ def track_ball(
         miss_costs: optional per-frame miss cost (see :func:`rerank` — the learned
             selector's ``-log P(no visible ball)``).
         config: :class:`RerankConfig`.
-        fps: source frame rate, which times an aerial-bridge flight's arc.
-        image_size: source ``(width, height)``, so the outline sets the arc's up.
     """
     priors = None
     if player_boxes is not None and action_weight:
@@ -1062,12 +1047,5 @@ def track_ball(
         miss_costs=miss_costs,
         config=config,
     )
-    sel = bridge_aerial_gaps(
-        sel,
-        geom,
-        frame_gaps=frame_gaps,
-        config=config,
-        fps=fps,
-        image_size=image_size,
-    )
+    sel = bridge_aerial_gaps(sel, geom, frame_gaps=frame_gaps, config=config)
     return kalman_smooth(sel, geom)

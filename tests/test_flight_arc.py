@@ -1,10 +1,9 @@
 """Gravity arcs over lost ball flights (video_grouper/inference/flight_arc.py) and their use in
-the framer's track and the aerial bridge."""
+the framer's ball track."""
 
 import numpy as np
 import pytest
 
-from video_grouper.inference.ball_tracker import RerankConfig, bridge_aerial_gaps
 from video_grouper.inference.experiment_framer import TrackConfig, lift_flights
 from video_grouper.inference.flight_arc import (
     GRAVITY_MPS2,
@@ -167,30 +166,6 @@ def test_framer_lifts_only_supported_gaps():
         times, rows(on_arc), choice, is_link, xy, geom, off_cfg, (W_PX, H_PX)
     )
     assert not none.any()
-
-
-def test_aerial_bridge_fills_a_launch_with_the_arc():
-    cam = PanoramaCamera()
-    geom = cam.geometry()
-    # rolling, a fast kick (2 m per frame), 10 missed frames, then a stable landing
-    world = {t: (30.0 + 0.1 * t, 20.0) for t in range(3)}
-    world[3] = (32.2, 20.0)
-    land = {14: (44.0, 22.0), 15: (44.1, 22.0), 16: (44.2, 22.0), 17: (44.3, 22.0)}
-    world.update(land)
-    sel = {t: tuple(cam.pixels(_ground([p]))[0]) for t, p in world.items()}
-    cfg = RerankConfig(aerial_bridge_lookahead=True)
-    out = bridge_aerial_gaps(sel, geom, config=cfg, fps=20.0, image_size=(W_PX, H_PX))
-    a, b = np.asarray(sel[3]), np.asarray(sel[14])
-    mid = 3 + 5
-    chord = a + (mid - 3) / (14 - 3) * (b - a)
-    expected = (
-        chord
-        + arc_offsets_px(geom, chord[None], [5 / 20.0], 11 / 20.0, (W_PX, H_PX))[0]
-    )
-    np.testing.assert_allclose(out[mid], expected)
-    assert out[mid][1] < chord[1]  # above the straight line
-    for t in sel:
-        assert out[t] == sel[t]
 
 
 def test_plan_clip_puts_the_arc_in_the_track_and_keeps_the_camera_on_the_fill():

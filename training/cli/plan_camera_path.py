@@ -164,14 +164,7 @@ def main() -> None:
     sel = rerank(
         frames, geom, frame_gaps=gaps, priors=priors, miss_costs=mc, config=cfg
     )
-    sel = bridge_aerial_gaps(
-        sel,
-        geom,
-        frame_gaps=gaps,
-        config=cfg,
-        fps=float(seg0.get("fps") or 20.0),
-        image_size=(src_w, src_h),
-    )
+    sel = bridge_aerial_gaps(sel, geom, frame_gaps=gaps, config=cfg)
     track = kalman_smooth(sel, geom)
 
     g_start, g_end = int(ef[0]), int(ef[-1]) + 1

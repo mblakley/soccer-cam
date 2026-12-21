@@ -14,8 +14,10 @@ minus its chord, so it holds whatever the heights of the two ends (a header, a v
 hands). Metres become pixels through the field geometry's expected ball diameter at the chord's
 point; up is the ground plane's normal from the outline fitted on viewing rays. No camera height
 is fitted. The framer lifts a gap only when its own weak candidates sit on the arc's side of the
-chord (`flight_arc.flight_supported`); the aerial look-ahead bridge lifts the flights its launch
-rule finds. The arc goes into the ball track; the camera keeps planning from the straight fill.
+chord (`flight_arc.flight_supported`). The arc goes into the ball track; the camera keeps planning
+from the straight fill. The aerial look-ahead bridge in `ball_tracker` (off in every configuration)
+keeps its straight fill: its output goes through a smoother that reads every point as a ground
+point, and is the camera's path, so a lifted point would be mapped far off the field.
 
 **Why.** EXP-ARC-01. The arc is closer than the straight line on 10 of 11 eye-confirmed flights
 and on 9 of 12 held-out airborne label runs. Lifting every bridged gap is wrong: on held-out runs
@@ -31,6 +33,11 @@ straight fill and cannot bob with a flight.
   fitted heights are wrong (G8).
 - Pixels per metre from a ground segment across the line of sight, on the ray fit: worse (arc
   closer on 7 of 11 instead of 10) and erratic on far balls.
+- Pixels per metre from the largest stretch of a ground metre (the ground-to-image Jacobian's
+  largest singular value), which a synthetic camera shows is closer to a true vertical metre than
+  the expected ball size: it halves the median error on the confirmed flights (37.2 to 20.0 px)
+  but wins fewer of them (8 of 11 against 10, worse on both near flights) and fewer held-out runs
+  (8 of 12 against 9). Tried after the main read; kept as the lead for the vertical scale.
 - Straight up the image: as good on the confirmed flights (10 of 11; closer than the outline's
   up on 7), worse on the held-out runs (median 52.8 against 46.8 px). The outline's up was the
   planned choice and is kept.

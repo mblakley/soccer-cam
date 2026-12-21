@@ -55,9 +55,16 @@ no Cleveland labels and no loopbench set were read.
 
 - **The arc's height is off, mostly too low.** The observed rise over the predicted one ranges
   0.3-2.6 per row: 1.1-2.6 on five far flights (26840, 27272, 30508, 63240, 70968), 0.3-1.1 on
-  32500, 44644's last row, 66144 and 77832, and 0.4-0.7 on the two near ones (19440, 31080). The flat geometry's
-  expected size is not a vertical scale; this matches G9's low apparent gravity. A scale from a
-  ground segment across the line of sight, on the ray fit, was tried and was worse (7 of 11).
+  32500, 44644's last row, 66144 and 77832, and 0.4-0.7 on the two near ones (19440, 31080).
+  The expected ball size averages in a ground metre along the line of sight, which distance
+  foreshortens, so it is not a vertical scale (this matches G9's low apparent gravity).
+  - A scale from a ground segment across the line of sight, on the ray fit: worse (7 of 11) and
+    erratic on far balls.
+  - Tried after the main read: the largest stretch of a ground metre (largest singular value of
+    the ground-to-image Jacobian). Median 37.2 to 20.0 px on the confirmed flights, but closer
+    than the straight line on 8 of 11 (worse on both near flights and on 32500), 8 of 12
+    held-out runs (median 41.7 px), and on the framer's gaps the same 3 lifts at mean 78.8 px.
+    Not adopted; it is the lead for the vertical scale.
 - **Held-out airborne runs: closer on 9 of 12** (8 games; median 65.2 to 46.8 px). With straight
   image-up instead of the outline's up, also 9 of 12 but median 52.8.
 - **Every other held-out run made worse when forced:** 79 of 94 (median 12.9 to 30.5 px). A
@@ -74,16 +81,18 @@ no Cleveland labels and no loopbench set were read.
 
 **Conclusion.** The arc replaces the straight line in the ball track where the gap's candidates
 support it; the camera stays on the straight fill (DECISIONS 2026-12-21 (b)). Open: the vertical
-scale (the arc is too low on most far flights and too high on near ones); the gate lifts under half the flights,
-because B often leaves no candidate on a high ball; the aerial look-ahead bridge's arc is tested
-only on synthetic data, since that bridge is off in every configuration.
+scale (the arc is too low on most far flights and too high on near ones); the gate lifts under
+half the flights, because B often leaves no candidate on a high ball. The aerial look-ahead bridge
+in `ball_tracker` is not lifted: its fill goes through a smoother that reads every point as a
+ground point.
 
-**Provenance.** Scripts ran outside the repository against `fix/flight-arc`; hashes are sha256
-prefixes. Flights: positions `airborne_pos.json:4c49c6b1`, eye codes `airborne_bias.json:ff47eab9`,
+**Provenance.** Scripts ran outside the repository against `fix/flight-arc` (`flight_arc.py` as at
+commit fab51377); hashes are sha256 prefixes. Flights: positions `airborne_pos.json:4c49c6b1`, eye codes `airborne_bias.json:ff47eab9`,
 `eval_flights.py:9bb27dd0` -> `flights_eval.json:db3a79ea`. Label runs: `eval_labels.py:0c9e9cc7`
 -> `label_windows.json:a8ffb2f9`. Framer gaps: windows `84c85f1e`, B rows `888d100a`,
 `ecbf8033`, `c0e5af79`, `eval_framer.py:8aa5724d` -> `framer_gaps.json:4108e5ea`. Camera:
-`eval_camera.py:17488237` -> `camera_eval.json:a84d86ee`.
+`eval_camera.py:17488237` -> `camera_eval.json:a84d86ee`. Scale variant: `variant.py` over the
+same scripts -> `v_flights.json`, `v_labels.json`, `v_framer.json`.
 
 ---
 
