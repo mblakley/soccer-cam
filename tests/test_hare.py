@@ -1454,3 +1454,275 @@ def test_augmentation_repeats_for_a_seed_and_differs_between_epochs(tmp_path):
     a, b = epochs(), epochs()
     assert all(np.array_equal(x, y) for x, y in zip(a, b, strict=True))
     assert not np.array_equal(a[0], a[1])
+
+
+# ---------------------------------------------------------------- loop changes (no training)
+
+PANO_FIELD = [
+    [184.6, 1198.8], [2534.0, 1378.3], [3726.2, 1360.4], [5361.6, 1318.7],
+    [7452.4, 1235.1], [5804.9, 453.5], [4427.1, 244.6], [3714.2, 202.9],
+    [3252.9, 226.7], [2318.4, 322.2],
+]  # fmt: skip
+
+
+class PeakHare:
+    """A fake hare: ``peaks(t, centre)`` gives the crop's peaks, best first."""
+
+    def __init__(self, peaks):
+        self.peaks, self.last_peaks = peaks, []
+
+    def __call__(self, t, centre):
+        self.last_peaks = sorted(self.peaks(t, centre), key=lambda p: -p[2])
+        return self.last_peaks[0] if self.last_peaks else None
+
+
+def test_top_peaks_are_local_maxima_best_first_and_match_the_answer():
+    from training.experiments.hare.follow import top_peaks
+
+    heat = np.zeros((64, 64), np.float32)
+    heat[10, 10], heat[40, 20], heat[40, 21], heat[5, 60] = 0.9, 0.5, 0.4, 0.02
+    off = np.full((2, 64, 64), 0.25, np.float32)
+    peaks = top_peaks(heat, off)
+    assert [round(p[2], 2) for p in peaks] == [
+        0.9,
+        0.5,
+    ]  # 0.4 is beside 0.5; 0.02 floor
+    assert peaks[0][:2] == hc.decode_top(heat, off)[:2]
+
+
+def _track(**kw):
+    """A ball rolling 2 px a frame with a stronger sock 60 px away from frame 10 on."""
+    from training.experiments.hare.follow import Follower
+
+    ball = {t: (1000.0 + 2 * t, 800.0) for t in range(30)}
+
+    def peaks(t, centre):
+        out = [(*ball[t], 0.4)]
+        if t >= 10:
+            out.append((ball[t][0] + 60, 800.0, 0.8))
+        return out
+
+    loop = Follower(
+        PeakHare(peaks),
+        lambda t: [(*ball[t], 0.9, None)] if t == 0 else [],
+        patience=20,
+        diameter=lambda xy: 6.0,
+        **kw,
+    )
+    for t in range(30):
+        loop.step(t)
+    return loop, ball
+
+
+def test_the_gate_keeps_the_track_against_a_stronger_peak_outside_it():
+    from training.experiments.hare.follow import KALMAN
+
+    old, ball = _track()
+    assert old.out[12][0] > ball[12][0] + 50  # the old loop jumps to the sock
+    new, _ = _track(kalman=KALMAN)
+    assert all(abs(new.out[t][0] - ball[t][0]) < 1 for t in range(1, 30))
+
+
+def test_a_weak_peak_counts_only_inside_a_confident_gate():
+    from training.experiments.hare.follow import KALMAN, Follower
+
+    ball = {t: (1000.0 + 2 * t, 800.0) for t in range(30)}
+
+    def peaks(t, centre):
+        return [(*ball[t], 0.9 if t < 10 else 0.2), (ball[t][0] + 90, 800.0, 0.25)]
+
+    def run(**kw):
+        loop = Follower(
+            PeakHare(peaks),
+            lambda t: [(*ball[t], 0.9, None)] if t == 0 else [],
+            patience=20,
+            diameter=lambda xy: 6.0,
+            **kw,
+        )
+        for t in range(30):
+            loop.step(t)
+        return loop
+
+    assert 15 not in run().out  # 0.2 is under the 0.3 bar
+    kal = run(kalman=KALMAN)
+    assert (
+        abs(kal.out[15][0] - ball[15][0]) < 1
+    )  # taken: an established track, in the gate
+
+
+def test_the_gate_widens_where_players_move_so_a_kick_is_followed():
+    from training.experiments.hare.follow import KALMAN, Follower
+
+    ball = {
+        t: (1000.0 + (2 * t if t < 10 else 18 + 60 * (t - 9)), 800.0) for t in range(14)
+    }
+
+    def run(motion):
+        loop = Follower(
+            PeakHare(lambda t, c: [(*ball[t], 0.45)]),
+            lambda t: [(*ball[t], 0.9, None)] if t == 0 else [],
+            patience=20,
+            diameter=lambda xy: 6.0,
+            kalman=KALMAN,
+            motion=motion,
+        )
+        for t in range(14):
+            loop.step(t)
+        return loop
+
+    assert 10 not in run(lambda t, x, y, half: 0.0).out  # a 60 px kick, nobody near
+    kicked = run(lambda t, x, y, half: 0.5)  # players moving around the ball
+    assert all(t in kicked.out for t in range(10, 14))
+
+
+def test_the_velocity_decays_after_misses_and_a_doubtful_jump_carries_none():
+    from training.experiments.hare.follow import Follower
+
+    loop = Follower(None, None, vdecay=0.5)
+    loop.pos, loop.vel = np.array([0.0, 0.0]), np.array([10.0, 0.0])
+    loop.lost = 3
+    assert loop._predict()[0] == 10 * (1 + 0.5 + 0.25 + 0.125)
+    old = Follower(None, None)
+    old.pos, old.vel, old.lost = loop.pos, loop.vel, 3
+    assert old._predict()[0] == 40.0
+
+    ball = {t: (1000.0 + 5 * t, 800.0) for t in range(12)}
+    ball[6] = (1100.0, 860.0)  # one wrong take, 80 px off the path
+
+    def run(**kw):
+        loop = Follower(
+            PeakHare(lambda t, c: [(*ball[t], 0.9)] if t <= 6 else []),
+            lambda t: [(*ball[t], 0.9, None)] if t == 0 else [],
+            patience=20,
+            diameter=lambda xy: 6.0,
+            **kw,
+        )
+        for t in range(8):
+            loop.step(t)
+        return loop
+
+    assert np.hypot(*run().vel) > 20  # the old loop carries the jump on
+    assert np.allclose(run(vdecay=0.5).vel, 0.0)
+
+
+def test_a_restart_prefers_the_ball_in_the_field_moving_and_near_where_it_was():
+    from training.experiments.hare.follow import RESTART, Follower
+
+    poly = np.asarray(PANO_FIELD, np.float32).reshape(-1, 1, 2)
+
+    def inside(x, y):
+        import cv2
+
+        return cv2.pointPolygonTest(poly, (float(x), float(y)), False) >= 0
+
+    sideline = (3700.0, 1500.0, 0.6, 0.0)  # outside the outline, still
+    ball = (3500.0, 900.0, 0.45, 0.2)  # inside, moving
+    old = Follower(None, lambda t: [sideline, ball])
+    assert old._choose(0) == sideline[:3]
+    new = Follower(
+        None,
+        lambda t: [sideline, ball],
+        restart=RESTART,
+        inside=inside,
+        diameter=lambda xy: 6.0,
+    )
+    assert new._choose(0) == ball[:3]
+    # a spare ball listed long before on the same spot loses to the game ball near where it was
+    spare, game = (2000.0, 800.0, 0.5, None), (4000.0, 700.0, 0.4, None)
+    loop = Follower(None, lambda t: [spare], restart=RESTART, diameter=lambda xy: 6.0)
+    loop._choose(0)
+    loop.tortoise = lambda t: [spare, game]
+    loop.credible = (3950.0, 720.0, 90)
+    assert loop._choose(100) == game[:3]
+
+
+def test_the_old_loop_decides_the_same_with_the_new_options_off():
+    """Same answers as the loop before the options (a seeded random world)."""
+    from training.experiments.hare.follow import Follower
+
+    rng = np.random.default_rng(3)
+    path = np.cumsum(rng.normal(0, 6, (300, 2)), axis=0) + [3000, 800]
+    noise = {t: rng.uniform(0, 1, 3) for t in range(300)}
+
+    def hare(t, centre):
+        u = noise[t]
+        if u[0] < 0.15:
+            return (0.0, 0.0, 0.0)
+        p = path[t] if u[1] > 0.2 else path[t] + [90, 0]
+        return (float(p[0]), float(p[1]), float(u[2]))
+
+    def tortoise(t):
+        return [(*path[t], 0.8, None), (100.0, 100.0, 0.5, None)] if t % 7 else []
+
+    a, b = Follower(hare, tortoise, patience=20), Follower(hare, tortoise, patience=20)
+    for t in range(300):
+        a.step(t)
+        b.step(t)
+    assert a.out == b.out and len(a.out) > 100
+    assert a.rows  # the rows the framer's tracker reads are kept
+
+
+def test_the_framer_tracker_chooses_the_moving_ball_over_rows():
+    from training.experiments.hare.follow import framer_choice
+    from video_grouper.inference.world_geometry import build_field_geometry
+
+    geo = build_field_geometry(np.asarray(PANO_FIELD, float), image_size=(7680, 2160))
+    rows = {}
+    for t in range(60):
+        rows[t] = [(3000.0 + 6 * t, 800.0, 0.7), (1500.0 + 900 * (t % 2), 600.0, 0.35)]
+    got = framer_choice(rows, (0, 59), geo, 2160)
+    assert all(abs(got[t][0] - (3000 + 6 * t)) < 2 for t in range(60))
+
+
+def test_a_stretch_drops_the_staged_segments_no_later_stretch_needs(tmp_path):
+    from training.experiments.hare.follow import prune_stage
+
+    segs = [
+        {"seg": f"s{i}", "global_offset": 1000 * i, "frames": 1000} for i in range(4)
+    ]
+    for s in segs:
+        (tmp_path / f"{s['seg']}.mp4").write_bytes(b"x")
+    plan = [{"replay": (100, 200)}, {"replay": (2500, 2600)}]
+    prune_stage(tmp_path, segs, plan, plan[0], -2)
+    assert sorted(p.stem for p in tmp_path.iterdir()) == ["s2", "s3"]
+    prune_stage(tmp_path, segs, plan, plan[1], -2)
+    assert not list(tmp_path.iterdir())
+
+
+def test_practice_replay_refuses_benchmark_and_gate_games(tmp_path):
+    from training.experiments.hare import loop_dev
+
+    with pytest.raises(SystemExit):
+        loop_dev.refuse_game("heat__2026.05.31_vs_West_Seneca_Sc_away_14.40")
+    with pytest.raises(SystemExit):
+        loop_dev.refuse_game("heat__2026.07.06_vs_Chili_Vortex_away")
+    assert (
+        loop_dev.refuse_game("heat__2026.06.06_vs_Lakefront_SC_Sullivan_away") == "test"
+    )
+    bench = json.loads(loop_dev.BENCH_FILE.read_bytes())
+    gid = "heat__2026.06.06_vs_Lakefront_SC_Sullivan_away"
+    s, e = bench["games"][gid]["stretches"][0]
+    assert loop_dev.bench_clash(gid, (e + 100, e + 150))
+    assert not loop_dev.bench_clash(gid, (e + 400, e + 450))
+
+
+def test_compare_counts_moments_gained_and_lost_per_band():
+    from training.experiments.hare import loop_dev
+
+    gid = "heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28"
+
+    def version(flags):
+        return {
+            "framed": [
+                {"t": t, "stretch": 0, "in_frame": f, "in_frame_fixed": f}
+                for t, f in enumerate(flags)
+            ],
+            "rows": [{"t": t, "band": "far"} for t in range(len(flags))],
+        }
+
+    rep = {
+        gid: {"variants": {"w20": version([1, 1, 0, 0]), "x": version([1, 0, 1, 1])}}
+    }
+    res = loop_dev.compare({"0": rep}, "w20", "in_frame")
+    assert res["x"]["0"]["cells"]["dev"] == [2, 1, 4]
+    assert res["x"]["0"]["cells"]["dev:far"] == [2, 1, 4]

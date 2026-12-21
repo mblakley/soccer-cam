@@ -40,10 +40,12 @@ from training.data_prep.game_sidecars import (
 from training.data_prep.holdout_args import add_holdout_args
 from training.experiments.hare.common import (
     HELD_CLEAR,
+    STRIDE,
     active_ranges,
     add_extra_channels,
     build_input,
     decode_top,
+    depth_band,
     keep_active,
     load_hare_holdout,
     near_held,
@@ -77,6 +79,44 @@ TAIL = 40  # frames replayed after it, so the look-back and the camera see what 
 FIXED_HFOV = 52.0  # the fixed-width camera's view, degrees
 CONFLICT_FLOOR_PX = 6.0  # two positions on one frame may always differ by this much
 LADDER = {"near": 3, "local": 8, "every": 4, "ring": 160}
+FORWARD = ("hare", "tortoise", "local", "ring")  # answers the loop gave going forwards
+PEAKS = (
+    5  # hare peaks kept per crop (local maxima), for choosers that look past the best
+)
+PEAK_FLOOR = 0.05
+# (a) Kalman-style gate. The ball is expected within ``floor + d * (spread + v * n)`` px of
+# the prediction, d the expected ball diameter there, n the frames since it was last seen and
+# v the velocity uncertainty in diameters per frame: small on a confident track, large after a
+# restart or a switch and where players move near the ball (a kick). A peak inside the gate is
+# preferred to a stronger one outside; a weaker peak (``low``) counts only inside a confident
+# gate; leaving the gate takes ``switch``. Set before any result, not fitted.
+KALMAN = {
+    "spread": 1.5,  # diameters: position error of a find
+    "v_confident": 2.0,  # diameters per frame on a confident track
+    "v_unsure": 8.0,  # about a hard kick (35 m/s is 8 diameters a frame at 20 fps)
+    "shrink": 0.6,  # velocity uncertainty per hit inside the gate, down to v_confident
+    "floor_px": 16.0,
+    "player_share": 0.12,  # share of the patch (6 diameters) that changed: players near
+    "low": 0.15,
+    "switch": 0.6,
+    "confident_hits": 3,
+}
+# (b) the carried velocity decays by this per missed frame; a doubtful jump (a take further
+# than ``JUMP_DIAMETERS`` from the prediction, or a switch) carries none
+VDECAY = 0.5
+JUMP_DIAMETERS, JUMP_FLOOR_PX = 4.0, 24.0
+# (c) the full-field detector's restart, ranked (never thresholded) by: inside the outline, not
+# a spot it listed at least ``spot_frames`` earlier (a spare ball), moving, and near the last
+# position the hare followed with confidence (fading over ``memory_s``)
+RESTART = {
+    "outside": 0.6,
+    "spot": 0.5,
+    "spot_frames": 40,
+    "still": 0.8,
+    "near": 1.0,
+    "credible_hits": 5,
+    "memory_s": 5.0,
+}
 # The rule: a frame the hare cannot find is skipped; after `patience` frames in a row without
 # the ball the full-field detector looks. 10 frames is half a second at 20 fps.
 VARIANTS = {
@@ -95,7 +135,22 @@ VARIANTS = {
     # going back over the gap every 2nd or 4th frame and filling in between
     "ladder_w40_stride2": {"patience": 40, "ladder": LADDER, "back_stride": 2},
     "ladder_w40_stride4": {"patience": 40, "ladder": LADDER, "back_stride": 4},
+    # loop changes tested one at a time against w20, then together (a: kal, b: vdecay,
+    # c: restart); every version also gets the framer's tracker over its own rows (d)
+    "w20_kal": {"patience": 20, "kalman": KALMAN},
+    "w20_vdecay": {"patience": 20, "vdecay": VDECAY},
+    "w20_restart": {"patience": 20, "restart": RESTART},
+    "w20_kal_vdecay": {"patience": 20, "kalman": KALMAN, "vdecay": VDECAY},
+    "w20_kal_restart": {"patience": 20, "kalman": KALMAN, "restart": RESTART},
+    "w20_vdecay_restart": {"patience": 20, "vdecay": VDECAY, "restart": RESTART},
+    "w20_kal_vdecay_restart": {
+        "patience": 20,
+        "kalman": KALMAN,
+        "vdecay": VDECAY,
+        "restart": RESTART,
+    },
 }
+FRAMER = "_framer"  # suffix: the framer's tracker choosing over that version's rows
 
 
 def _r(v, nd: int = 3):
@@ -138,8 +193,26 @@ class Follower:
         slack_m=REACH_SLACK_M,
         fps=FPS,
         trace=False,
+        kalman=None,
+        vdecay=None,
+        restart=None,
+        diameter=None,
+        inside=None,
+        motion=None,
     ):
         self.hare, self.tortoise = hare, tortoise
+        # loop changes (each None = the old behaviour): ``kalman`` the gate (KALMAN), ``vdecay``
+        # the velocity's decay per miss (VDECAY), ``restart`` the full-field detector's ranking
+        # (RESTART). ``diameter((x, y))`` the expected ball diameter in px, ``inside(x, y)`` in
+        # the outline, ``motion(t, x, y, half)`` the share of a patch that changed.
+        self.kalman, self.vdecay, self.restart = kalman, vdecay, restart
+        self.diameter, self.inside, self.motion = diameter, inside, motion
+        self.v_unc = (kalman or {}).get("v_unsure", 0.0)  # diameters per frame
+        self.hits = 0  # hare finds in a row since the last restart, switch or miss
+        self.credible = None  # (x, y, t): last position followed with confidence
+        self.b_spots: list[tuple] = []  # (t, x, y) of everything the tortoise listed
+        # every peak and candidate this version saw, per frame, for the framer's tracker
+        self.rows: dict[int, list] = collections.defaultdict(list)
         # trace=True: one record per frame in ``self.trace`` (state before the step, every
         # crop the hare looked at and why its peak was or was not taken, what the tortoise
         # listed, and the forward answer before any look-back). Changes no decision.
@@ -198,6 +271,18 @@ class Follower:
                 "boosted": [_r(self._boosted(c[0], c[1], c[2])) for c in cands],
                 "pool": len(pool),
             }
+        self.rows[t] += [(c[0], c[1], c[2]) for c in cands]
+        if self.restart is not None:
+            weights = [self._restart_weight(c, t) for c in pool]
+            if self._rec is not None:
+                self._rec["tortoise"]["restart_weights"] = _r(weights)
+            self.b_spots += [(t, c[0], c[1]) for c in cands]
+            if not pool:
+                return None
+            best = int(
+                np.argmax([c[2] * w for c, w in zip(pool, weights, strict=True)])
+            )
+            return tuple(pool[best][:3])
         if not pool:
             return None
         if self.pick == "game_ball":
@@ -224,6 +309,94 @@ class Follower:
                 )
         return tuple(max(pool, key=lambda c: c[2])[:3])
 
+    def _diam(self, xy) -> float:
+        """Expected ball diameter in px at ``xy`` (6 px when unknown), kept in 3 to 80."""
+        if self.diameter is None:
+            return 6.0
+        d = float(self.diameter((float(xy[0]), float(xy[1]))))
+        return float(np.clip(d, 3.0, 80.0)) if np.isfinite(d) else 6.0
+
+    def _restart_weight(self, c, t) -> float:
+        """(c) How much a full-field candidate's score counts at a restart (soft, never 0):
+        outside the outline (a real far-side ball often is), on a spot listed well before (a
+        spare ball), not moving, near the last confidently followed position."""
+        r, w = self.restart, 1.0
+        if self.inside is not None and not self.inside(c[0], c[1]):
+            w *= r["outside"]
+        d = self._diam(c[:2])
+        if any(
+            t - s >= r["spot_frames"] and np.hypot(x - c[0], y - c[1]) <= max(2 * d, 12)
+            for s, x, y in self.b_spots
+        ):
+            w *= r["spot"]
+        if len(c) > 3 and c[3] is not None:
+            # changed px in the 24 px patch against the ball's own area: a moving ball changes
+            # about twice its area, a still one next to nothing
+            changed = c[3] * 24 * 24
+            if changed < min(0.5 * np.pi * d * d / 4, 0.25 * 24 * 24):
+                w *= r["still"]
+        if self.credible is not None:
+            cx, cy, ct = self.credible
+            near = float(np.exp(-((np.hypot(c[0] - cx, c[1] - cy) / RETURN_PX) ** 2)))
+            fade = float(np.exp(-(t - ct) / (r["memory_s"] * self.fps)))
+            w *= 1.0 + r["near"] * near * fade
+        return w
+
+    def _predict(self) -> np.ndarray:
+        """Where the ball should be now. Old loop: the last velocity carried for every frame
+        since the last find; (b) the velocity decays by ``vdecay`` per missed frame."""
+        n = self.lost + 1
+        if self.vdecay is None or self.vdecay == 1.0:
+            return self.pos + self.vel * n
+        d = self.vdecay
+        return self.pos + self.vel * ((1 - d**n) / (1 - d))
+
+    def _gate(self, t, centre, found):
+        """(a) The hare's peak to take on this crop and how: ``(peak, "in")`` inside the gate,
+        ``(peak, "switch")`` a strong one outside it, or ``(None, None)``."""
+        if found is None:
+            return None, None
+        k = self.kalman
+        peaks = [
+            np.asarray(p, float)
+            for p in (getattr(self.hare, "last_peaks", None) or [found])
+        ]
+        d = self._diam(centre)
+        v = self.v_unc
+        near_players = False
+        if self.motion is not None:
+            share = self.motion(t, centre[0], centre[1], int(max(24, 3 * d)))
+            near_players = share is not None and share >= k["player_share"]
+            if near_players:
+                v = max(v, k["v_unsure"])
+        gate = min(self.reach, k["floor_px"] + d * (k["spread"] + v * (self.lost + 1)))
+        bar = k["low"] if self.hits >= k["confident_hits"] else self.accept
+        best, best_v = None, -1.0
+        for p in peaks:
+            dist = float(np.hypot(*(p[:2] - centre)))
+            if dist <= gate and p[2] >= bar:
+                value = p[2] * float(np.exp(-0.5 * (dist / gate) ** 2))
+                if value > best_v:
+                    best, best_v = p, value
+        how = "in" if best is not None else None
+        if best is None:
+            out = [
+                p
+                for p in peaks
+                if p[2] >= k["switch"] and np.hypot(*(p[:2] - centre)) <= self.reach
+            ]
+            if out:
+                best, how = max(out, key=lambda p: p[2]), "switch"
+        if self._rec is not None:
+            self._rec["gate"] = {
+                "px": _r(gate),
+                "players": near_players,
+                "bar": bar,
+                "how": how,
+                "took": _r(best),
+            }
+        return best, how
+
     def _reachable(self, x, y, t) -> bool:
         if (
             self.world is None
@@ -239,6 +412,8 @@ class Follower:
     def _h(self, t, centre, phase="forward"):
         self.crops += 1
         found = self.hare(t, centre)
+        peaks = (getattr(self.hare, "last_peaks", None) or [found]) if found else []
+        self.rows[t] += [tuple(p) for p in peaks]
         if self._rec is not None:
             peak = None if found is None else np.asarray(found, float)
             reason = (
@@ -257,6 +432,7 @@ class Follower:
                     "centre": _r(centre),
                     "crop": _r(getattr(self.hare, "last_crop", None)),
                     "peak": _r(found),
+                    "peaks": _r(peaks),
                     "boosted": None
                     if peak is None
                     else _r(self._boosted(peak[0], peak[1], peak[2])),
@@ -267,6 +443,7 @@ class Follower:
 
     def _take(self, t, found, source):
         self.pos, self.vel, self.lost = np.asarray(found[:2], float), np.zeros(2), 0
+        self.v_unc, self.hits = (self.kalman or {}).get("v_unsure", 0.0), 0
         self.seen_t = t
         self.out[t] = (*self.pos, source)
         self._look_back(t)
@@ -349,22 +526,48 @@ class Follower:
             if self._second_opinion(t):
                 return
         if self.pos is not None and self.lost < self.patience:
-            centre = self.pos + self.vel * (self.lost + 1)
+            centre = self._predict()
             found = self._h(t, centre)  # None when a frame is missing
-            if found is not None and self._near(np.asarray(found, float), centre):
+            how = None
+            if self.kalman is not None:
+                found, how = self._gate(t, centre, found)
+                ok = found is not None
+            else:
+                ok = found is not None and self._near(np.asarray(found, float), centre)
+            if ok:
                 found = np.asarray(found, float)
                 step_px = np.hypot(*(found[:2] - self.pos)) / (self.lost + 1)
                 if self.pick == "game_ball" and step_px >= TRACK_SPEED_PX:
                     self.moved += 1
                     if self.moved >= TRACK_FRAMES:
                         self.game_ball = True
-                self.vel = 0.5 * self.vel + 0.5 * (found[:2] - self.pos) / (
-                    self.lost + 1
+                jump = np.hypot(*(found[:2] - centre))
+                doubtful = how == "switch" or jump > max(
+                    JUMP_DIAMETERS * self._diam(centre), JUMP_FLOOR_PX
                 )
+                if self.vdecay is not None and doubtful:
+                    self.vel = np.zeros(2)  # (b) a doubtful jump carries no velocity
+                else:
+                    self.vel = 0.5 * self.vel + 0.5 * (found[:2] - self.pos) / (
+                        self.lost + 1
+                    )
+                if self.kalman is not None:
+                    k = self.kalman
+                    if how == "switch":
+                        self.v_unc, self.hits = k["v_unsure"], 0
+                    else:
+                        self.v_unc = max(k["v_confident"], self.v_unc * k["shrink"])
+                self.hits += 1
+                if (
+                    self.restart is not None
+                    and self.hits >= self.restart["credible_hits"]
+                ):
+                    self.credible = (float(found[0]), float(found[1]), t)
                 self.pos, self.lost, self.seen_t = found[:2], 0, t
                 self.out[t] = (*found[:2], "hare")
                 return
             self.lost += 1
+            self.hits = 0
             if self.ladder and self._ladder_step(t, centre):
                 return
             if self.lost < self.patience:
@@ -378,6 +581,7 @@ class Follower:
         if found is None:
             return
         self.pos, self.vel, self.lost = np.asarray(found[:2], float), np.zeros(2), 0
+        self.v_unc, self.hits = (self.kalman or {}).get("v_unsure", 0.0), 0
         self.seen_t = t
         self.out[t] = (*self.pos, "tortoise")
         self._look_back(t)
@@ -637,6 +841,7 @@ class HareModel:
     def __call__(self, t, centre):
         sp = self.spec
         self.last_crop = None  # (x0, y0, size) of the crop looked at, for the trace
+        self.last_peaks: list[tuple] = []
         if any(t + o not in self.frames for o in sp["offsets"]):
             return None
         c = sp["crop"]
@@ -661,7 +866,76 @@ class HareModel:
         x = add_extra_channels(x, crops, sp.get("extra", []))
         heat, off = self.session.run(["heat", "offset"], {"crops": x[None]})
         px, py, score = decode_top(heat[0, 0], off[0])
+        # the crop's strongest local maxima in frame px, best first (the first is the answer)
+        self.last_peaks = [
+            (x0 + qx, y0 + qy, s) for qx, qy, s in top_peaks(heat[0, 0], off[0])
+        ] or [(x0 + px, y0 + py, score)]
         return (x0 + px, y0 + py, score)
+
+
+def top_peaks(heat: np.ndarray, off: np.ndarray, k: int = PEAKS, floor=PEAK_FLOOR):
+    """Up to ``k`` local maxima (3x3) of one crop's heat scoring ``floor`` or more, as
+    ``(x, y, score)`` in crop px, best first; decoded the way :func:`decode_top` decodes."""
+    h = np.asarray(heat, np.float32)
+    peak = (h == cv2.dilate(h, np.ones((3, 3), np.uint8))) & (h >= floor)
+    ys, xs = np.nonzero(peak)
+    order = np.argsort(-h[ys, xs])[:k]
+    return [
+        (
+            float((xs[i] + 0.5 + off[0, ys[i], xs[i]]) * STRIDE),
+            float((ys[i] + 0.5 + off[1, ys[i], xs[i]]) * STRIDE),
+            float(h[ys[i], xs[i]]),
+        )
+        for i in order
+    ]
+
+
+class Chosen:
+    """(d) A version's answers chosen by the framer's tracker: shaped like a Follower for the
+    scoring (its costs are the version it chose from)."""
+
+    def __init__(self, base, out):
+        self.out = out
+        self.tortoise_calls = base.tortoise_calls
+        self.local_calls, self.local_tiles, self.crops = (
+            base.local_calls,
+            base.local_tiles,
+            base.crops,
+        )
+
+
+def framer_choice(rows: dict, clip, geo, height, fps=FPS, merge_px=3.0) -> dict:
+    """(d) The framer's tracker (``experiment_framer``: fixed responses removed, then the
+    shortest path over the rows with field speed, miss and restart costs, short gaps bridged)
+    run over every row a loop version saw in the stretch: its hare peaks and the full-field
+    candidates. ``{t: (x, y, "framer")}``. It sees the whole stretch, so it chooses with
+    lookahead the live loop does not have."""
+    from video_grouper.inference.experiment_framer import (  # noqa: PLC0415
+        FLOOR,
+        ball_series,
+        remove_fixed,
+        track_ball,
+    )
+
+    ts = list(range(clip[0], clip[1] + 1))
+    per = []
+    for t in ts:
+        kept: list[tuple] = []
+        for x, y, s in sorted(rows.get(t, []), key=lambda p: -p[2]):
+            if s >= FLOOR and all(
+                np.hypot(x - a, y - b) > merge_px for a, b, _ in kept
+            ):
+                kept.append((float(x), float(y), float(s)))
+        per.append(np.asarray(kept, float).reshape(-1, 3))
+    times = np.asarray(ts, float) / fps
+    per, _ = remove_fixed(times, per, height)
+    choice, link = track_ball(times, per, geo)
+    xy, _ = ball_series(times, per, choice, link, geo)
+    return {
+        t: (float(xy[i, 0]), float(xy[i, 1]), "framer")
+        for i, t in enumerate(ts)
+        if np.isfinite(xy[i]).all()
+    }
 
 
 def centre_prior(geo, spread: float = 0.3):
@@ -692,10 +966,13 @@ def run_clip(
     centre=None,
     world=None,
     trace=False,
+    diameter=None,
+    inside=None,
+    variants=None,
 ):
     """One stretch: the loop's answers, the tortoise alone at the labelled frames, its searches,
     and the replay frames that did not decode. ``trace``: the ``MAIN`` version keeps a per-frame
-    trace (``followers[MAIN].trace``)."""
+    trace (``followers[MAIN].trace``). ``variants``: the versions to run (default all)."""
     from training.data_prep.segment_decode import (  # noqa: PLC0415
         iter_frames_from_segments,
     )
@@ -799,9 +1076,13 @@ def run_clip(
             local=local,
             world=world,
             trace=trace and k == MAIN,
+            diameter=diameter,
+            inside=inside,
+            motion=lambda t, x, y, half: hare_model.moving(t, x, y, lag=4, half=half),
             **v,
         )
         for k, v in VARIANTS.items()
+        if variants is None or k in variants
     }
     alone, decoded = {}, set()
     for t, img in iter_frames_from_segments(
@@ -818,7 +1099,7 @@ def run_clip(
                 alone[now] = max(best, key=lambda c: c[2])[:3] if best else None
             if claims is not None and (now in labels or now in empties):
                 got = followers[MAIN].out.get(now)
-                if got is not None and got[2] in ("hare", "tortoise"):
+                if got is not None and got[2] in FORWARD:
                     away = now in empties or (
                         np.hypot(got[0] - labels[now][0], got[1] - labels[now][1]) > 30
                     )
@@ -838,7 +1119,7 @@ def score_frame(t, clip, got, alone, label, diameter):
     return {
         "t": t,
         "clip": clip[0],
-        "forward": got is not None and got[2] in ("hare", "tortoise") and hit(got),
+        "forward": got is not None and got[2] in FORWARD and hit(got),
         "with_back": hit(got),
         "answered": got is not None,
         "in_view": got is not None
@@ -920,6 +1201,19 @@ def field_centre(geo, polygon):
     return (p.min(axis=0) + p.max(axis=0)) / 2
 
 
+def prune_stage(work: Path, segments, plan, done, lowest_offset: int) -> None:
+    """Remove staged segments no stretch after ``done`` needs (the plan is in replay order), so
+    a long replay holds a few segments on disk, not the game."""
+    later = [p["replay"] for p in plan if p["replay"][0] > done["replay"][0]]
+    start = min((r[0] for r in later), default=None)
+    for s in segments:
+        first, n = int(s["global_offset"]), int(s["frames"])
+        needed = start is not None and first + n > start - 10 + lowest_offset
+        local = work / f"{s['seg']}.mp4"
+        if not needed and local.exists():
+            local.unlink()
+
+
 def write_mined(folder: Path, game_id: str, gj_bytes: bytes, rows: dict, held=()):
     """Every claim the loop made, in any version, that sat well away from the labelled ball:
     the dataset builder turns each into an empty sample on that spot."""
@@ -933,7 +1227,7 @@ def write_mined(folder: Path, game_id: str, gj_bytes: bytes, rows: dict, held=()
             # afterwards from a later find
             if r["kind"] != "other" or r["claim"] is None:
                 continue
-            if r["source"] not in ("hare", "tortoise") or near_held(held, r["t"]):
+            if r["source"] not in FORWARD or near_held(held, r["t"]):
                 continue
             gap = float(np.hypot(*np.subtract(r["claim"], r["label"])))
             key = (r["t"], round(r["claim"][0] / 20), round(r["claim"][1] / 20))
@@ -1015,14 +1309,35 @@ def main(argv=None):
         "--trace",
         help=f"JSON-lines file: a per-frame record of the {MAIN} loop (changes no decision)",
     )
+    ap.add_argument(
+        "--dev-intervals",
+        help="the practice replay (dev_intervals.json, loop_dev.py): replaces --intervals "
+        "for choosing loop changes",
+    )
+    ap.add_argument(
+        "--variants", help="comma list of the versions to run (default all)"
+    )
+    ap.add_argument(
+        "--no-framer",
+        action="store_true",
+        help="skip the framer's tracker over each version's rows",
+    )
     a = ap.parse_args(argv)
     if a.trace:
         Path(a.trace).write_text("")
-    if bool(a.intervals) != (a.role == "test"):
+    if (bool(a.intervals) + bool(a.dev_intervals)) != (a.role == "test"):
         raise SystemExit(
-            "refused: a test run replays --intervals; --role train takes its stretches "
-            "from the labels"
+            "refused: a test run replays --intervals or --dev-intervals (one); --role train "
+            "takes its stretches from the labels"
         )
+    names = a.variants.split(",") if a.variants else list(VARIANTS)
+    unknown = [n for n in names if n not in VARIANTS]
+    if unknown or MAIN not in names:
+        raise SystemExit(f"refused: versions {unknown} unknown, or {MAIN} left out")
+    scored_names = names + ([] if a.no_framer else [n + FRAMER for n in names])
+    dev_doc = (
+        json.loads(Path(a.dev_intervals).read_bytes()) if a.dev_intervals else None
+    )
     if a.mined_out and a.role != "train":
         raise SystemExit("refused: wrong claims are collected on training games only")
     holdout = load_hare_holdout(a)
@@ -1051,6 +1366,14 @@ def main(argv=None):
     for g in games:  # every refusal before any decode
         gid = g["game_id"]
         refuse_role(gid, a.role, holdout.games)
+        if dev_doc is not None:
+            from training.experiments.hare.loop_dev import load_plan  # noqa: PLC0415
+
+            game_dir = Path(g["game_dir"])
+            gj_bytes = (game_dir / "game.json").read_bytes()
+            plan, labels, empties, role = load_plan(dev_doc, gid, game_dir, gj_bytes)
+            fixed[gid] = (plan, labels, empties, role)
+            continue
         if not intervals:
             continue
         game_dir = Path(g["game_dir"])
@@ -1086,13 +1409,13 @@ def main(argv=None):
         game_dir = Path(g["game_dir"])
         gj_bytes = (game_dir / "game.json").read_bytes()
         gj = json.loads(gj_bytes)
-        empty_rows = {k: [] for k in VARIANTS}
+        empty_rows: dict[str, list] = {k: [] for k in scored_names}
         searches: dict[int, list] = {}
-        framed = {k: [] for k in VARIANTS}
+        framed: dict[str, list] = {k: [] for k in scored_names}
         still = []  # the stationary camera, which no model changes
         view = None
         held = set()
-        if intervals:
+        if intervals or dev_doc is not None:
             plan, labels, empties, answers_sha = fixed[g["game_id"]]
         else:
             offs = {s["seg"]: int(s["global_offset"]) for s in gj["segments"]}
@@ -1154,11 +1477,24 @@ def main(argv=None):
 
         hare_model = HareModel(Path(a.run), hare_session, keep=a.keep)
         geo = None
-        rows, frames = {k: [] for k in VARIANTS}, 0
-        calls = dict.fromkeys(VARIANTS, 0)
+        rows: dict[str, list] = {k: [] for k in scored_names}
+        frames = 0
+        calls = dict.fromkeys(scored_names, 0)
         cost = {
-            k: {"local_calls": 0, "local_tiles": 0, "hare_crops": 0} for k in VARIANTS
+            k: {"local_calls": 0, "local_tiles": 0, "hare_crops": 0}
+            for k in scored_names
         }
+        poly_cv = polygon.reshape(-1, 1, 2)
+
+        def in_outline(x, y, poly_cv=poly_cv):
+            return cv2.pointPolygonTest(poly_cv, (float(x), float(y)), False) >= 0
+
+        def diameter(xy, geo0=geo0):
+            if not geo0.valid:
+                return float("nan")
+            return float(geo0.expected_ball_diameter_px(np.array([xy], float))[0])
+
+        plan = sorted(plan, key=lambda p: p["replay"][0])
         invalid = []  # stretches whose replay did not decode in full
         work = stage / g["game_id"]
         work.mkdir(parents=True, exist_ok=True)
@@ -1178,7 +1514,11 @@ def main(argv=None):
                 centre,
                 world,
                 trace=bool(a.trace),
+                diameter=diameter,
+                inside=in_outline,
+                variants=names,
             )
+            prune_stage(work, gj["segments"], plan, stretch, min(offsets))
             if a.trace:
                 with Path(a.trace).open("a", encoding="utf-8") as fh:
                     for rec in fs[MAIN].trace:
@@ -1223,9 +1563,14 @@ def main(argv=None):
                 from training.cli.framer_measure import RenderedView  # noqa: PLC0415
 
                 view = RenderedView(polygon, w, h)
+            if not a.no_framer:
+                for name in names:
+                    fs[name + FRAMER] = Chosen(
+                        fs[name], framer_choice(fs[name].rows, clip, geo, h)
+                    )
             frames += clip[1] - clip[0] + 1
             length = scored[1] - scored[0] + 1
-            if intervals:
+            if intervals or dev_doc is not None:
                 middle = field_centre(geo, polygon)
                 still += [
                     {
@@ -1266,15 +1611,21 @@ def main(argv=None):
                         )
                 for t, b in alone.items():
                     d = float(geo.expected_ball_diameter_px(np.array([labels[t]]))[0])
-                    rows[name].append(
-                        score_frame(t, scored, f.out.get(t), b, labels[t], d)
-                    )
+                    row = score_frame(t, scored, f.out.get(t), b, labels[t], d)
+                    row["band"] = depth_band(labels[t][1], polygon)
+                    rows[name].append(row)
         shutil.rmtree(work, ignore_errors=True)
         report[g["game_id"]] = {
             "stretches": [p["scored"] for p in plan],
             "replayed": [p["replay"] for p in plan],
             "invalid_stretches": invalid,
             "answers_sha256": answers_sha if intervals else None,
+            "role": answers_sha if dev_doc is not None else a.role,
+            "dev_intervals_sha256": hashlib.sha256(
+                Path(a.dev_intervals).read_bytes()
+            ).hexdigest()
+            if dev_doc is not None
+            else None,
             "intervals_sha256": hashlib.sha256(intervals_bytes).hexdigest()
             if intervals
             else None,
@@ -1283,7 +1634,7 @@ def main(argv=None):
             "variants": {},
             "tortoise_candidates": searches,  # what B listed on every frame it searched
         }
-        if intervals:
+        if intervals or dev_doc is not None:
             inside = [x["in_frame"] for x in still]
             report[g["game_id"]]["stationary_fixed"] = {
                 "ball_in_frame": round(float(np.mean(inside)), 3) if inside else None,
