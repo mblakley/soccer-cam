@@ -16,10 +16,12 @@ import cv2
 import numpy as np
 
 from training.experiments.hare.common import (
+    active_ranges,
     add_extra_channels,
     build_input,
     decode_top,
     human_verdicts,
+    keep_active,
     preprocess,
     refuse_role,
 )
@@ -696,6 +698,11 @@ def main(argv=None):
     ap.add_argument("--min-len", type=int, default=100)
     ap.add_argument("--max-frames", type=int, default=12000, help="per game")
     ap.add_argument(
+        "--all-frames",
+        action="store_true",
+        help="also score warm-up, halftime and post-game frames (off: only the halves)",
+    )
+    ap.add_argument(
         "--keep",
         type=int,
         default=48,
@@ -741,6 +748,8 @@ def main(argv=None):
         verdicts = human_verdicts(
             (game_dir / "ball_labels.jsonl").read_text(encoding="utf-8").splitlines()
         )
+        if not a.all_frames:
+            verdicts = keep_active(verdicts, offs, active_ranges(gj))
         labels = {
             offs[seg] + f: xy
             for (seg, f), (action, xy, _) in verdicts.items()

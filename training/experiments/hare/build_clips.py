@@ -43,12 +43,15 @@ import numpy as np
 from training.data_prep.segment_decode import iter_frames_from_clip
 from training.experiments.hare.common import (
     NON_BALL,
+    active_ranges,
     code_hashes,
     dense_clips,
     depth_band,
     git_sha,
     human_verdicts,
+    in_ranges,
     interpolate,
+    keep_active,
     negative_window,
     refuse_role,
     sha256_bytes,
@@ -125,7 +128,9 @@ def plan_game(g: dict, spec: dict, smoke: int):
     store, radius = int(spec["store"]), int(spec["radius"])
     margin = int(spec["neg_margin"])
     rng = np.random.default_rng(int(sha256_json([gid, spec["seed"]])[:12], 16))
-    verdicts = human_verdicts(lab_bytes.decode().splitlines())
+    verdicts = keep_active(
+        human_verdicts(lab_bytes.decode().splitlines()), offs, active_ranges(gj)
+    )
     clips = dense_clips(verdicts)
 
     # positives: (seg, f, x, y, label kind, clip id); "known" = positions near each frame
@@ -239,8 +244,15 @@ def plan_game(g: dict, spec: dict, smoke: int):
         every = {
             k: v[1] for k, v in verdicts.items() if v[0] == "ball" and v[1] is not None
         }
+        halves = active_ranges(gj)
         kept = mined_windows(
-            doc["empties"], segs, every | known, store, radius, rng, copies
+            [e for e in doc["empties"] if in_ranges(int(e["t"]), halves)],
+            segs,
+            every | known,
+            store,
+            radius,
+            rng,
+            copies,
         )
         skipped["mined_dropped"] = copies * len(doc["empties"]) - len(kept)
         for seg, f, x, y in kept:

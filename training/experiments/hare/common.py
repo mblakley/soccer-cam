@@ -80,6 +80,33 @@ def human_verdicts(lines) -> dict[tuple[str, int], tuple[str, tuple | None, dict
     return out
 
 
+def active_ranges(gj: dict) -> list[tuple[int, int]]:
+    """Global-frame ranges of the two halves, from the game's human-checked phases. A game with
+    no phases is refused: warm-up, halftime and post-game frames have no single game ball."""
+    from training.data_prep.game_sidecars import active_play_ranges  # noqa: PLC0415
+
+    ranges = active_play_ranges(gj["segments"], gj.get("game_state"))
+    if not ranges:
+        raise SystemExit(
+            f"refused: {gj.get('game_id')} has no game phases (game_state); mark them in the "
+            "phase editor or run the phase detector first"
+        )
+    return ranges
+
+
+def keep_active(verdicts: dict, offs: dict, ranges) -> dict:
+    """The verdicts whose frame lies inside one of the halves."""
+    return {
+        k: v
+        for k, v in verdicts.items()
+        if k[0] in offs and any(a <= offs[k[0]] + k[1] <= b for a, b in ranges)
+    }
+
+
+def in_ranges(t: int, ranges) -> bool:
+    return any(a <= t <= b for a, b in ranges)
+
+
 def dense_clips(verdicts, max_gap: int = MAX_GAP, min_labels: int = MIN_LABELS):
     """``[{"seg", "labels": [(f, x, y), ...]}]``: runs of >= min_labels human ball labels in one
     segment with consecutive labels at most max_gap frames apart, ordered by (seg, first f)."""

@@ -214,6 +214,9 @@ def _write_game(d, game_id):
         "video_rotation": 0,
         "segments": [{"seg": "s0", "frames": N, "global_offset": 0, "w": W, "h": H}],
         "field_polygon": [[0, 0], [W, 0], [W, H], [0, H]],
+        "game_state": [
+            {"phase": "first_half", "start": ["s0", 0], "end": ["s0", N]},
+        ],
     }
     (d / "game.json").write_text(json.dumps(gj))
     rows = [json.dumps({"_meta": {"schema": "ball_labels/1"}})]
@@ -742,3 +745,34 @@ def test_a_candidate_the_ball_could_not_have_reached_is_dropped_by_time():
     )
     nowhere.pos, nowhere.seen_t = np.array([300.0, 300.0]), 0
     assert nowhere._choose(10) is None  # nothing reachable: no pick, look again later
+
+
+def test_only_the_halves_count_and_a_game_without_phases_is_refused():
+    import pytest
+
+    from training.experiments.hare.common import (
+        active_ranges,
+        in_ranges,
+        keep_active,
+    )
+
+    gj = {
+        "game_id": "g",
+        "segments": [
+            {"seg": "a", "global_offset": 0},
+            {"seg": "b", "global_offset": 1000},
+        ],
+        "game_state": [
+            {"phase": "first_half", "start": ["a", 100], "end": ["a", 600]},
+            {"phase": "halftime", "start": ["a", 600], "end": ["b", 100]},
+            {"phase": "second_half", "start": ["b", 100], "end": ["b", 700]},
+        ],
+    }
+    ranges = active_ranges(gj)
+    assert ranges == [(100, 600), (1100, 1700)]
+    assert in_ranges(100, ranges) and not in_ranges(700, ranges)
+    offs = {"a": 0, "b": 1000}
+    verdicts = {("a", 50): 1, ("a", 300): 2, ("a", 650): 3, ("b", 200): 4}
+    assert keep_active(verdicts, offs, ranges) == {("a", 300): 2, ("b", 200): 4}
+    with pytest.raises(SystemExit, match="no game phases"):
+        active_ranges({"game_id": "g", "segments": gj["segments"]})
