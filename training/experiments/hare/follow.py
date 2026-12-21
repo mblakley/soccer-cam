@@ -38,6 +38,11 @@ MINED_SPOT_PX = 60  # claims this close are the same spot
 MINED_PER_SPOT = 5  # kept per spot and game
 MINED_PER_GAME = 150
 MATCH_PX = 6.0  # the smallest tolerance, px
+FPS = 20.0
+VMAX_M_S = (
+    35.0  # a hard kick; a ball cannot leave this circle in the time it was out of sight
+)
+REACH_SLACK_M = 3.0  # label, mapping and the ball's height above the ground
 RING = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)]
 LADDER = {"near": 3, "local": 8, "every": 4, "ring": 160}
 # The rule: a frame the hare cannot find is skipped; after `patience` frames in a row without
@@ -51,6 +56,10 @@ VARIANTS = {
     "ladder_w20": {"patience": 20, "ladder": LADDER},
     "ladder_w40": {"patience": 40, "ladder": LADDER},
     "ladder_w60": {"patience": 60, "ladder": LADDER},
+    # a candidate the ball could not have reached since it was last seen is dropped
+    "w10_reach": {"patience": 10, "vmax": VMAX_M_S},
+    "w20_reach": {"patience": 20, "vmax": VMAX_M_S},
+    "w20_reach_game_ball": {"patience": 20, "vmax": VMAX_M_S, "pick": "game_ball"},
     # going back over the gap every 2nd or 4th frame and filling in between
     "ladder_w40_stride2": {"patience": 40, "ladder": LADDER, "back_stride": 2},
     "ladder_w40_stride4": {"patience": 40, "ladder": LADDER, "back_stride": 4},
@@ -83,6 +92,10 @@ class Follower:
         ladder=None,
         local=None,
         back_stride=1,
+        world=None,
+        vmax=None,
+        slack_m=REACH_SLACK_M,
+        fps=FPS,
     ):
         self.hare, self.tortoise = hare, tortoise
         # an eye that looks harder before it gives up: ``ladder`` = {"near": frames lost before
@@ -107,6 +120,10 @@ class Follower:
         self.check = (
             check  # frames between the tortoise looks while the hare is content
         )
+        # a ball cannot be anywhere: after `dt` seconds it is within vmax * dt (+ slack) metres
+        # of where it was last seen. `world(x, y) -> (X, Y)` metres on the pitch; None = no gate.
+        self.world, self.vmax, self.slack_m, self.fps = world, vmax, slack_m, fps
+        self.seen_t = None
         self.pos = None
         self.vel = np.zeros(2)
         self.lost = 0
@@ -127,6 +144,7 @@ class Follower:
         """The tortoise's answer for frame ``t`` as one ``(x, y, score)``, or None."""
         cands = self.tortoise(t) or []
         pool = [c for c in cands if self._boosted(c[0], c[1], c[2]) >= self.accept]
+        pool = [c for c in pool if self._reachable(c[0], c[1], t)]
         if not pool:
             return None
         if self.pick == "game_ball":
@@ -153,12 +171,25 @@ class Follower:
                 )
         return tuple(max(pool, key=lambda c: c[2])[:3])
 
+    def _reachable(self, x, y, t) -> bool:
+        if (
+            self.world is None
+            or self.vmax is None
+            or self.pos is None
+            or self.seen_t is None
+        ):
+            return True
+        there, here = self.world(x, y), self.world(*self.pos)
+        reach = self.vmax * max(t - self.seen_t, 0) / self.fps + self.slack_m
+        return bool(np.hypot(there[0] - here[0], there[1] - here[1]) <= reach)
+
     def _h(self, t, centre):
         self.crops += 1
         return self.hare(t, centre)
 
     def _take(self, t, found, source):
         self.pos, self.vel, self.lost = np.asarray(found[:2], float), np.zeros(2), 0
+        self.seen_t = t
         self.out[t] = (*self.pos, source)
         self._look_back(t)
 
@@ -225,7 +256,7 @@ class Follower:
                 self.vel = 0.5 * self.vel + 0.5 * (found[:2] - self.pos) / (
                     self.lost + 1
                 )
-                self.pos, self.lost = found[:2], 0
+                self.pos, self.lost, self.seen_t = found[:2], 0, t
                 self.out[t] = (*found[:2], "hare")
                 return
             self.lost += 1
@@ -242,6 +273,7 @@ class Follower:
         if found is None:
             return
         self.pos, self.vel, self.lost = np.asarray(found[:2], float), np.zeros(2), 0
+        self.seen_t = t
         self.out[t] = (*self.pos, "tortoise")
         self._look_back(t)
 
@@ -256,6 +288,7 @@ class Follower:
         if np.hypot(found[0] - self.pos[0], found[1] - self.pos[1]) <= self.reach / 2:
             return False
         self.pos, self.vel, self.lost = np.asarray(found[:2], float), np.zeros(2), 0
+        self.seen_t = t
         self.out[t] = (*self.pos, "tortoise")
         self._look_back(t, redo=self.check)
         return True
@@ -425,6 +458,7 @@ def run_clip(
     empties=(),
     claims=None,
     centre=None,
+    world=None,
 ):
     """One stretch: the loop's answers, and the tortoise alone at the labelled frames."""
     from training.data_prep.segment_decode import (  # noqa: PLC0415
@@ -520,7 +554,7 @@ def run_clip(
         return local_seen[key], len(tiles)
 
     followers = {
-        k: Follower(hare_model, search, centre=centre, local=local, **v)
+        k: Follower(hare_model, search, centre=centre, local=local, world=world, **v)
         for k, v in VARIANTS.items()
     }
     alone = {}
@@ -734,6 +768,11 @@ def main(argv=None):
             np.asarray(polygon, float), image_size=(int(seg0["w"]), int(seg0["h"]))
         )
         centre = centre_prior(geo0)
+        world = (
+            (lambda x, y: geo0.image_to_world(np.array([[x, y]], float))[0])
+            if geo0.valid
+            else None
+        )
         built = {}
 
         def detector(img, built=built, polygon=polygon):
@@ -765,6 +804,7 @@ def main(argv=None):
                 empties,
                 claims,
                 centre,
+                world,
             )
             searches.update(
                 {

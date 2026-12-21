@@ -707,3 +707,38 @@ def test_looking_back_every_other_frame_fills_in_between():
     assert (
         abs(loop.out[t_found - 1][0] - ball[t_found - 1][0]) < 8
     )  # in between, near the ball
+
+
+def test_a_candidate_the_ball_could_not_have_reached_is_dropped_by_time():
+    import numpy as np
+
+    from training.experiments.hare.follow import Follower
+
+    def world(x, y):
+        return (x / 10.0, y / 10.0)  # 10 px = 1 m
+
+    near, far = (500.0, 300.0), (3500.0, 300.0)  # 20 m and 320 m from the last place
+
+    def run(frames_lost):
+        loop = Follower(
+            lambda t, c: (0.0, 0.0, 0.0),
+            lambda t: [(*far, 0.9, None), (*near, 0.5, None)],
+            patience=1,
+            world=world,
+            vmax=35.0,
+            fps=20.0,
+        )
+        loop.pos, loop.seen_t = np.array([300.0, 300.0]), 0
+        return loop._choose(frames_lost)
+
+    assert (
+        run(10)[:2] == near
+    )  # half a second: 17 m + slack; the far one is out of reach
+    assert (
+        run(400)[:2] == far
+    )  # twenty seconds: the whole pitch is open, the stronger wins
+    nowhere = Follower(
+        lambda t, c: None, lambda t: [(*far, 0.9, None)], world=world, vmax=35.0
+    )
+    nowhere.pos, nowhere.seen_t = np.array([300.0, 300.0]), 0
+    assert nowhere._choose(10) is None  # nothing reachable: no pick, look again later
