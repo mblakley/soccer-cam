@@ -289,6 +289,28 @@ def plan_game(g: dict, spec: dict, smoke: int):
     return gj, gj_bytes, lab_bytes, segs, samples, info
 
 
+def unreadable_last_frame_samples(
+    samples, saved: set, pending: dict, radius: int, last_frames: set
+) -> set:
+    """Indices of unsaved samples whose only missing frames are the last frame of a segment.
+
+    The decoder never emits the final frame of some clips (5979 frames out of 5980 packets,
+    even decoding straight through), so a window that reaches back across a segment boundary
+    cannot be cut. Those samples are dropped and counted. A frame missing anywhere else is a
+    decode failure and still aborts the build."""
+    drop = set()
+    for s in samples:
+        i = s["i"]
+        if i in saved:
+            continue
+        have = pending.get(i, {})
+        missing = [s["t"] - radius + k for k in range(2 * radius + 1) if k not in have]
+        if not missing or any(m not in last_frames for m in missing):
+            return set()
+        drop.add(i)
+    return drop
+
+
 def decode_game(g, segs, samples, spec, gdir: Path, stage: Path | None, hwaccel: bool):
     """Cut every sample's windows from the decoded frames, one frame at a time; returns stats."""
     radius, store = int(spec["radius"]), int(spec["store"])
@@ -304,6 +326,7 @@ def decode_game(g, segs, samples, spec, gdir: Path, stage: Path | None, hwaccel:
             need.setdefault(s["t"] + d, []).append(s["i"])
     pending: dict[int, dict[int, np.ndarray]] = {}
     done = 0
+    saved: set[int] = set()
     peak_pending = 0
     t0 = time.time()
     n_dec = 0
@@ -345,6 +368,7 @@ def decode_game(g, segs, samples, spec, gdir: Path, stage: Path | None, hwaccel:
                             {f"f{k}": v for k, v in sorted(pending.pop(i).items())},
                         )
                         done += 1
+                        saved.add(i)
                 peak_pending = max(peak_pending, len(pending))
                 del img
         finally:
@@ -355,6 +379,20 @@ def decode_game(g, segs, samples, spec, gdir: Path, stage: Path | None, hwaccel:
             f"{time.time() - ts:.0f}s",
             flush=True,
         )
+    dropped = 0
+    if done != len(samples):
+        last_frames = {int(x["global_offset"]) + int(x["frames"]) - 1 for x in segs}
+        drop = unreadable_last_frame_samples(
+            samples, saved, pending, radius, last_frames
+        )
+        if drop:
+            samples[:] = [x for x in samples if x["i"] not in drop]
+            dropped = len(drop)
+            done = len(samples)
+            print(
+                f"{g['game_id']}: dropped {dropped} sample(s) that need a segment's undecodable last frame",
+                flush=True,
+            )
     if done != len(samples):
         raise SystemExit(
             f"{g['game_id']}: only {done} of {len(samples)} samples got all their frames "
@@ -364,6 +402,7 @@ def decode_game(g, segs, samples, spec, gdir: Path, stage: Path | None, hwaccel:
         "frames_decoded": n_dec,
         "peak_pending_samples": peak_pending,
         "seconds": round(time.time() - t0),
+        "dropped_unreadable_last_frame": dropped,
     }
 
 

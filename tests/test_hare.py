@@ -776,3 +776,39 @@ def test_only_the_halves_count_and_a_game_without_phases_is_refused():
     assert keep_active(verdicts, offs, ranges) == {("a", 300): 2, ("b", 200): 4}
     with pytest.raises(SystemExit, match="no game phases"):
         active_ranges({"game_id": "g", "segments": gj["segments"]})
+
+
+def _window(t, radius=4, skip=()):
+    return {k: b"x" for k in range(2 * radius + 1) if t - radius + k not in skip}
+
+
+def test_last_frame_of_a_segment_that_cannot_be_decoded_drops_only_that_sample():
+    from training.experiments.hare.build_clips import unreadable_last_frame_samples
+
+    samples = [{"i": 0, "t": 100}, {"i": 1, "t": 500}, {"i": 2, "t": 900}]
+    last = {499}  # segment boundary: frame 499 is a segment's last frame
+    pending = {1: _window(500, skip={499})}  # window reaches back across the boundary
+    drop = unreadable_last_frame_samples(samples, {0, 2}, pending, 4, last)
+    assert drop == {1}
+
+
+def test_a_missing_frame_anywhere_else_still_aborts_the_build():
+    from training.experiments.hare.build_clips import unreadable_last_frame_samples
+
+    samples = [{"i": 0, "t": 100}, {"i": 1, "t": 500}]
+    last = {499}
+    # frame 502 is mid-segment: that is a decode failure, not a known decoder limit
+    pending = {1: _window(500, skip={499, 502})}
+    assert unreadable_last_frame_samples(samples, {0}, pending, 4, last) == set()
+    # a sample that was never started and is not at a boundary also aborts
+    assert unreadable_last_frame_samples(samples, {0}, {}, 4, last) == set()
+
+
+def test_an_unsaved_sample_with_no_missing_frame_aborts():
+    from training.experiments.hare.build_clips import unreadable_last_frame_samples
+
+    samples = [{"i": 0, "t": 100}]
+    assert (
+        unreadable_last_frame_samples(samples, set(), {0: _window(100)}, 4, {99})
+        == set()
+    )
