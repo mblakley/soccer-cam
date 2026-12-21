@@ -53,6 +53,10 @@ Append-only, one JSON object per line. The first line is a header:
   naming the value in `sources=`.
 
 A set's answer carries the same thing in its `source` field, and the merge copies it into `src`.
+An answer without `source` is not a person's, with one proven exception listed in
+`UNSOURCED_HUMAN_SETS` (`irondequoit`, answered before the field existed: every answer is stamped
+`submitted_at` by the server, and many are a shown hint the person accepted). Machine pre-seeded
+answers have no `submitted_at` and stay excluded.
 
 ## Reading
 
@@ -83,6 +87,10 @@ no phases, so check before passing it (`[]` keeps nothing).
    in the set folder: row counts, conflicts, the game file's sha256 before and after, the answers'
    sha256, the date; earlier receipts are kept under `previous`.
 3. The set folder stays where it is.
+
+**Never merged.** `data_prep/never_merge_sets.json` lists sets whose answers are known to be wrong,
+each with its date and reason. The merge leaves them out; the dry run and `--status` print them.
+Their folders are not edited. Tools that read a set folder directly do not consult the list.
 
 It never writes a verdict that disagrees with the file's current one from the same source, or two
 sets' disagreeing verdicts; both are listed. It refuses a whole set whose frame basis is `other`,
@@ -144,6 +152,15 @@ a store that already has an `index.json`.
   ([DECISIONS](DECISIONS.md) 2026-06-26, 2026-12-09 (e)).
 - **Late rows.** Those rows were moved in place and carry `frame_fix`; sets on one game
   (Irondequoit 06.15) were held. Anything built from the files before 2026-12-09 read the late rows.
+- **Known problem: Irondequoit 06.15 (not fixed).** Rows from `heat_0615_gaps1` and
+  `heat_0615_normlowconf1` look 8 to 25 frames late on their images (review, 2026-12-21).
+  [DECISIONS](DECISIONS.md) 2026-12-09 (e) says this game's sets were held, yet the file shows
+  `frame_fix` offset -1 on them (as on `heat_0615_lowconf_visible` and `iron_ourloss_spans`). Do not
+  train or score on these positions until they are re-checked. The data is unchanged.
+- **Trainers outside `main` that parse the file themselves** would see merged rows, with no
+  hold-out: `training/data_prep/near_mid_dataset.py` (branch `train/near-mid-band-dataset`) and
+  `training/experiments/hare` (branch `experiment/hare`). **Each must move to the shared reader with
+  a hold-out list before it trains after a merge.**
 - **In-place fixes.** `frame_fix` and `label_fix` are exceptions to append-only. After one, the
   set's original answers disagree with the file and the merge lists them as conflicts.
 - **Pinned benchmarks.** Scores pinned to a snapshot sha ([DECISIONS](DECISIONS.md) 2026-07-21)

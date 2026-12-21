@@ -18,6 +18,10 @@ HUMAN_SRC = "human"
 ACTIONS = ("ball", "not_visible", "out_of_play", "obscured")
 FAR_LABEL_DIR = Path("D:/training_data/far_label")
 REGISTRY = Path("F:/training_data/game_registry.json")
+#: Sets answered before the labelling server recorded ``source``, with the last day of their
+#: answers. The labelling server then wrote no ``source``, but stamped every save with
+#: ``submitted_at``, which nothing else writes. Add a set only on that proof.
+UNSOURCED_HUMAN_SETS = {"irondequoit": "2026-06-15"}
 
 
 def seg_offsets(segments: list[dict]) -> dict[str, int]:
@@ -205,11 +209,24 @@ def append_label_rows(jsonl_path, rows: list[dict], *, game_id: str) -> None:
         fh.write(lead + "".join(json.dumps(r) + "\n" for r in rows))
 
 
+def answer_source(set_name: str, answer: dict) -> str | None:
+    """Who gave a labelling-set answer: its ``source``; ``human`` for a stamped answer of a set in
+    :data:`UNSOURCED_HUMAN_SETS`; otherwise ``None`` (unknown, so never counted as a person's)."""
+    source = answer.get("source")
+    if isinstance(source, str) and source.strip():
+        return source
+    stamped = str(answer.get("submitted_at") or "")[:10]
+    last_day = UNSOURCED_HUMAN_SETS.get(set_name)
+    if source is None and last_day and stamped and stamped <= last_day:
+        return HUMAN_SRC
+    return None
+
+
 def read_set_answers(
     labels_path, *, sources: tuple[str, ...] | None = (HUMAN_SRC,)
 ) -> list[dict]:
     """The answers of one labelling set (``<set>/labels.json``, or the labelling server's reply that
-    holds the same list under ``labels``), filtered by each answer's ``source``. A person's answers
+    holds the same list under ``labels``), filtered by :func:`answer_source`. A person's answers
     only, unless the caller names other sources. ``sources=None`` returns every answer and is for
     the merge command, which checks the source of each.
 
@@ -221,7 +238,10 @@ def read_set_answers(
         return list(answers)
     if isinstance(sources, str) or not sources:
         raise ValueError("sources must be a non-empty tuple of source names")
-    return [a for a in answers if a.get("source") in sources]
+    name = (doc.get("set") if isinstance(doc, dict) else None) or Path(
+        labels_path
+    ).parent.name
+    return [a for a in answers if answer_source(name, a) in sources]
 
 
 def set_ball_positions(labels_path) -> dict[int, tuple[float, float]]:

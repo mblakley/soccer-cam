@@ -124,3 +124,33 @@ def test_set_answers_are_human_only_by_default(tmp_path):
 def test_a_stated_game_axis_beats_a_segment_named_as_the_clip():
     manifest = {"clip": "RecB", "frame_basis": "game.json segments global_offset + f"}
     assert review_set_frame_basis(manifest, [{"seg": "RecB"}]) == "game"
+
+
+def test_a_stamped_unsourced_answer_counts_only_for_a_proven_set(tmp_path):
+    answers = [
+        {"frame_idx": 1, "submitted_at": "2026-06-15T18:30:00+00:00"},
+        {"frame_idx": 2},  # no stamp: not saved through the server
+        {"frame_idx": 3, "submitted_at": "2026-07-01T00:00:00+00:00"},  # too late
+        {
+            "frame_idx": 4,
+            "source": "model",
+            "submitted_at": "2026-06-15T18:30:00+00:00",
+        },
+    ]
+    for name in ("irondequoit", "another_set"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "labels.json").write_text(json.dumps(answers))
+    proven = read_set_answers(tmp_path / "irondequoit" / "labels.json")
+    assert [a["frame_idx"] for a in proven] == [1]
+    assert read_set_answers(tmp_path / "another_set" / "labels.json") == []
+
+
+def test_machine_pre_seeds_stay_excluded(tmp_path):
+    path = tmp_path / "irondequoit" / "labels.json"
+    path.parent.mkdir()
+    path.write_text(
+        json.dumps(
+            [{"frame_idx": 1, "source": "model"}, {"frame_idx": 2, "source": ""}]
+        )
+    )
+    assert read_set_answers(path) == []

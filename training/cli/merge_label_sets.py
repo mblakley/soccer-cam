@@ -10,7 +10,8 @@ game's ``ball_labels.jsonl``, so a set counts only once its answers are appended
 Only missing rows are appended. An answer that disagrees with the game file's current verdict from
 the same source, or with another set being merged, is listed and not written. A set is refused as a
 whole when its frames cannot be placed from its own bookkeeping (``review_set_rows``) or an answer
-lacks what a row needs. Exit status 1 when anything was refused or conflicts.
+lacks what a row needs. Sets listed in ``data_prep/never_merge_sets.json`` are left out and printed
+with their reason. Exit status 1 when anything was refused or conflicts.
 """
 
 import argparse
@@ -23,6 +24,7 @@ from training.data_prep.game_sidecars import (
     FAR_LABEL_DIR,
     LABELS_FILE,
     REGISTRY,
+    answer_source,
     append_label_rows,
     find_game,
     label_verdicts,
@@ -33,6 +35,7 @@ from training.data_prep.game_sidecars import (
 )
 
 RECEIPT = "MERGED.json"
+NEVER_MERGE = Path(__file__).resolve().parents[1] / "data_prep/never_merge_sets.json"
 POSITION_TOLERANCE_PX = 0.5
 
 
@@ -73,8 +76,8 @@ def set_rows(set_dir: Path, registry: list[dict]) -> tuple[dict, Path, list[dict
     answers = [a for a in answers if a.get("action") != "none"]
     by_source: dict[str, list[dict]] = {}
     for a in answers:
-        source = a.get("source")
-        if not isinstance(source, str) or not source.strip():
+        source = answer_source(set_dir.name, a)
+        if source is None:
             raise Refused(f"frame {a.get('frame_idx')}: answer has no source")
         if source == "human" and not a.get("submitted_at"):
             raise Refused(f"frame {a.get('frame_idx')}: answer has no submitted_at")
@@ -265,6 +268,11 @@ def _write_receipt(name: str, s: dict, game: dict, when: str) -> None:
     receipt.write_text(json.dumps(doc, indent=1), encoding="utf-8")
 
 
+def never_merged() -> dict[str, dict]:
+    """``{set: {"date", "reason"}}``: the committed list of sets that are never merged."""
+    return json.loads(NEVER_MERGE.read_text(encoding="utf-8"))
+
+
 def status(set_dirs: list[Path]) -> dict[str, str]:
     """``{set: state}`` for every set with answers that is not fully merged."""
     out = {}
@@ -307,17 +315,24 @@ def main(argv: list[str] | None = None) -> int:
     if not args.far_label_dir.is_dir():
         raise SystemExit(f"no far-label directory at {args.far_label_dir}")
     set_dirs = sorted(d for d in args.far_label_dir.iterdir() if d.is_dir())
+    never = never_merged()
+    if args.names:
+        missing = set(args.names) - {d.name for d in set_dirs}
+        if missing:
+            raise SystemExit(f"no such set: {sorted(missing)}")
+        set_dirs = [d for d in set_dirs if d.name in args.names]
+    for d in set_dirs:
+        if d.name in never:
+            entry = never[d.name]
+            print(f"NEVER MERGED {d.name} ({entry['date']}): {entry['reason']}")
+    asked_for_banned = any(n in never for n in args.names or [])
+    set_dirs = [d for d in set_dirs if d.name not in never]
     if args.status:
         states = status(set_dirs)
         for name, state in states.items():
             print(f"{name}: {state}")
         print(f"{len(states)} set(s) not fully merged")
         return 0
-    if args.names:
-        missing = set(args.names) - {d.name for d in set_dirs}
-        if missing:
-            raise SystemExit(f"no such set: {sorted(missing)}")
-        set_dirs = [d for d in set_dirs if d.name in args.names]
     no_answers = [d.name for d in set_dirs if not (d / "labels.json").exists()]
     set_dirs = [d for d in set_dirs if (d / "labels.json").exists()]
 
@@ -346,7 +361,7 @@ def main(argv: list[str] | None = None) -> int:
         print("written")
     else:
         print("dry run: nothing written (--write to append)")
-    return 1 if refused or conflicts else 0
+    return 1 if refused or conflicts or asked_for_banned else 0
 
 
 if __name__ == "__main__":

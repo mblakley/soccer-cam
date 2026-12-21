@@ -179,6 +179,25 @@ def test_rows_of_the_set_at_other_frames_refuse_it(world, capsys):
     assert "does not map to" in capsys.readouterr().out
 
 
+def test_a_banned_set_is_never_written(world, capsys, monkeypatch):
+    banned = world.far.parent / "never.json"
+    banned.write_text(json.dumps({"bad": {"date": "2026-01-01", "reason": "wrong"}}))
+    monkeypatch.setattr(mls, "NEVER_MERGE", banned)
+    world.set("bad", [answer(1)])
+    assert world.run("--all", "--write") == 0
+    assert world.run("--set", "bad", "--write") == 1
+    assert world.run("--status") == 0
+    assert capsys.readouterr().out.count("NEVER MERGED bad (2026-01-01): wrong") == 3
+    assert not world.file.exists()
+    assert not (world.far / "bad" / "MERGED.json").exists()
+
+
+def test_the_committed_list_gives_every_set_a_date_and_reason():
+    listed = mls.never_merged()
+    assert "heat_0615_masked_near" in listed
+    assert all(v["date"] and v["reason"] for v in listed.values())
+
+
 def test_status_lists_unmerged_and_changed_sets(world, capsys):
     world.set("done", [answer(1)])
     world.set("changed", [answer(2)])
