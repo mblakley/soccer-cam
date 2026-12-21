@@ -379,7 +379,9 @@ def _learned_trajectory(
     )
     if selected is not None:
         selected.update(sel)
-    sel = bridge_aerial_gaps(sel, geom, frame_gaps=gaps, config=rr_cfg)
+    sel = bridge_aerial_gaps(
+        sel, geom, frame_gaps=gaps, config=rr_cfg, image_size=image_size
+    )
     track = kalman_smooth(sel, geom)
 
     # Dense per-source-frame trajectory from frame 0 (the plan_camera contract).

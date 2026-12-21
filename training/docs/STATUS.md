@@ -1,5 +1,18 @@
 # Current Status
 
+## 2026-12-21 — A lost flight is filled with a gravity arc, not a straight line
+
+- When the framer bridges a gap between two linked ball rows and the gap's own weak detector
+  candidates sit on the arc, the ball track now follows a gravity arc (`g t (T - t) / 2` above the
+  straight fill, from real frame times) instead of the straight line. Other gaps (a ball hidden by
+  a player, or rolling) keep the straight fill. The camera still plans from the straight fill.
+- The aerial look-ahead bridge in `ball_tracker` (off by default) fills its flights with the
+  same arc.
+- Measured in EXPERIMENTS EXP-ARC-01: closer than the straight line on 10 of 11 eye-confirmed
+  flights (median 37 against 57 px) and 9 of 12 held-out human-labelled airborne runs; on the
+  framer's own gaps it changed 3 flights (all closer) and 2 of 17 ground gaps (1 closer, 1 worse).
+  The arc's height is still off: too low on most far flights, too high on the two near ones.
+
 ## 2026-12-21 — Ball labels read and written one way
 
 - `training/docs/LABELS.md` is the reference for every label store. Readers now use

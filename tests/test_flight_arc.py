@@ -1,0 +1,193 @@
+"""Gravity arcs over lost ball flights (video_grouper/inference/flight_arc.py) and their use in
+the framer's track and the aerial bridge."""
+
+import numpy as np
+import pytest
+
+from video_grouper.inference.ball_tracker import RerankConfig, bridge_aerial_gaps
+from video_grouper.inference.experiment_framer import TrackConfig, lift_flights
+from video_grouper.inference.flight_arc import (
+    GRAVITY_MPS2,
+    arc_offsets_px,
+    flight_supported,
+    lift_m,
+    up_directions,
+)
+from video_grouper.inference.world_geometry import (
+    PanoramaProjection,
+    _touchline_world_points,
+    build_field_geometry,
+)
+
+W_PX, H_PX = 7680, 2160
+LENGTH, WIDTH = 95.0, 60.0
+
+
+class PanoramaCamera:
+    """A synthetic camera on the near touchline that films the field as an equirectangular
+    panorama (the source's projection), pitched down and optionally rolled."""
+
+    def __init__(self, roll_deg: float = 0.0, pitch_deg: float = 15.0):
+        p, r = np.radians(pitch_deg), np.radians(roll_deg)
+        forward = np.array([0.0, np.cos(p), -np.sin(p)])
+        right = np.array([1.0, 0.0, 0.0])
+        down = np.cross(forward, right)
+        self.right = np.cos(r) * right + np.sin(r) * down
+        self.down = -np.sin(r) * right + np.cos(r) * down
+        self.forward = forward
+        self.centre = np.array([LENGTH / 2, -12.0, 4.0])
+        self.proj = PanoramaProjection(W_PX, H_PX)
+
+    def pixels(self, world_xyz: np.ndarray) -> np.ndarray:
+        v = np.asarray(world_xyz, float).reshape(-1, 3) - self.centre
+        rays = np.column_stack([v @ self.right, v @ self.down, v @ self.forward])
+        return self.proj.rays_to_pixels(rays)
+
+    def geometry(self):
+        ground = _touchline_world_points(LENGTH, WIDTH)
+        polygon = self.pixels(np.column_stack([ground, np.zeros(len(ground))]))
+        geom = build_field_geometry(polygon, LENGTH, WIDTH, image_size=(W_PX, H_PX))
+        assert geom.valid
+        return geom
+
+
+def _ground(xy) -> np.ndarray:
+    xy = np.asarray(xy, float).reshape(-1, 2)
+    return np.column_stack([xy, np.zeros(len(xy))])
+
+
+def test_lift_is_zero_at_the_ends_and_peaks_at_g_t_squared_over_8():
+    t = np.array([0.0, 0.5, 1.0, 2.0])
+    np.testing.assert_allclose(
+        lift_m(t, 2.0), [0.0, 0.5 * GRAVITY_MPS2 * 0.5 * 1.5, GRAVITY_MPS2 / 2, 0.0]
+    )
+    assert lift_m(np.array([1.0]), 2.0)[0] == pytest.approx(GRAVITY_MPS2 * 4 / 8)
+
+
+@pytest.mark.parametrize("roll_deg", [0.0, 6.0, -6.0])
+def test_up_follows_the_cameras_own_vertical(roll_deg):
+    cam = PanoramaCamera(roll_deg=roll_deg)
+    geom = cam.geometry()
+    spots = np.array([[20.0, 15.0], [47.5, 30.0], [75.0, 45.0], [10.0, 50.0]])
+    base = cam.pixels(_ground(spots))
+    true = cam.pixels(_ground(spots) + [0.0, 0.0, 0.5]) - base
+    true /= np.linalg.norm(true, axis=1, keepdims=True)
+    got = up_directions(geom, base, (W_PX, H_PX))
+    angle = np.degrees(np.arccos(np.clip(np.sum(got * true, axis=1), -1, 1)))
+    assert angle.max() < 1.0
+    if roll_deg:
+        # a rolled camera's vertical is visibly not straight up the image
+        assert np.degrees(np.arccos(-got[:, 1])).max() > 5.0
+
+
+def test_up_is_straight_up_the_image_without_the_image_size():
+    geom = PanoramaCamera().geometry()
+    np.testing.assert_allclose(
+        up_directions(geom, [[3000.0, 900.0]], None), [[0.0, -1.0]]
+    )
+
+
+def test_arc_rises_by_the_flight_height_in_ball_sized_pixels():
+    geom = PanoramaCamera().geometry()
+    chord = np.array([[3800.0, 1100.0], [3900.0, 1050.0]])
+    t = np.array([0.5, 1.0])
+    off = arc_offsets_px(geom, chord, t, 2.0, (W_PX, H_PX))
+    px_per_m = geom.expected_ball_diameter_px(chord) / geom.ball_diameter_m
+    np.testing.assert_allclose(
+        np.linalg.norm(off, axis=1), lift_m(t, 2.0) * px_per_m, rtol=1e-9
+    )
+    assert np.all(off[:, 1] < 0)  # up the image
+
+
+def _gap(geom, n=9, duration=2.0):
+    """A chord across n frames and the arc over it."""
+    times = np.linspace(0.0, duration, n)
+    chord = np.column_stack(
+        [np.linspace(3000.0, 4200.0, n), np.linspace(900.0, 1000.0, n)]
+    )
+    off = arc_offsets_px(geom, chord[1:-1], times[1:-1], duration, (W_PX, H_PX))
+    return times, chord, off
+
+
+def test_flight_supported_needs_candidates_on_the_arc():
+    geom = PanoramaCamera().geometry()
+    _, chord, off = _gap(geom)
+    inner = chord[1:-1]
+    diam = geom.expected_ball_diameter_px(inner)
+    on_arc = [np.array([[*(c + o), 0.1]]) for c, o in zip(inner, off, strict=True)]
+    on_chord = [np.array([[*c, 0.1]]) for c in inner]
+    nothing = [np.zeros((0, 3)) for _ in inner]
+    assert flight_supported(inner, off, on_arc, diam)
+    assert not flight_supported(inner, off, on_chord, diam)
+    assert not flight_supported(inner, off, nothing, diam)
+    # one weak candidate on the arc outweighs none on the chord
+    one = nothing[:3] + on_arc[3:4] + nothing[4:]
+    assert flight_supported(inner, off, one, diam)
+
+
+def test_framer_lifts_only_supported_gaps():
+    geom = PanoramaCamera().geometry()
+    times, chord, off = _gap(geom)
+    n = len(times)
+    choice = np.full(n, -1)
+    choice[[0, -1]] = 0
+    is_link = np.zeros(n, bool)
+    is_link[-1] = True
+    xy = chord.copy()
+    ends = (
+        [np.array([[*chord[0], 0.9]])]
+        + [None] * (n - 2)
+        + [np.array([[*chord[-1], 0.9]])]
+    )
+
+    def rows(inner):
+        return [ends[0], *inner, ends[-1]]
+
+    on_arc = [
+        np.array([[*(c + o), 0.1]]) for c, o in zip(chord[1:-1], off, strict=True)
+    ]
+    on_chord = [np.array([[*c, 0.1]]) for c in chord[1:-1]]
+    cfg = TrackConfig()
+
+    lifted_xy, lifted = lift_flights(
+        times, rows(on_arc), choice, is_link, xy, geom, cfg, (W_PX, H_PX)
+    )
+    assert lifted[1:-1].all() and not lifted[[0, -1]].any()
+    np.testing.assert_allclose(lifted_xy[1:-1], chord[1:-1] + off)
+    np.testing.assert_allclose(lifted_xy[[0, -1]], chord[[0, -1]])
+
+    kept_xy, kept = lift_flights(
+        times, rows(on_chord), choice, is_link, xy, geom, cfg, (W_PX, H_PX)
+    )
+    assert not kept.any()
+    np.testing.assert_allclose(kept_xy, chord)
+
+    off_cfg = TrackConfig(flight_arc=False)
+    _, none = lift_flights(
+        times, rows(on_arc), choice, is_link, xy, geom, off_cfg, (W_PX, H_PX)
+    )
+    assert not none.any()
+
+
+def test_aerial_bridge_fills_a_launch_with_the_arc():
+    cam = PanoramaCamera()
+    geom = cam.geometry()
+    # rolling, a fast kick (2 m per frame), 10 missed frames, then a stable landing
+    world = {t: (30.0 + 0.1 * t, 20.0) for t in range(3)}
+    world[3] = (32.2, 20.0)
+    land = {14: (44.0, 22.0), 15: (44.1, 22.0), 16: (44.2, 22.0), 17: (44.3, 22.0)}
+    world.update(land)
+    sel = {t: tuple(cam.pixels(_ground([p]))[0]) for t, p in world.items()}
+    cfg = RerankConfig(aerial_bridge_lookahead=True)
+    out = bridge_aerial_gaps(sel, geom, config=cfg, fps=20.0, image_size=(W_PX, H_PX))
+    a, b = np.asarray(sel[3]), np.asarray(sel[14])
+    mid = 3 + 5
+    chord = a + (mid - 3) / (14 - 3) * (b - a)
+    expected = (
+        chord
+        + arc_offsets_px(geom, chord[None], [5 / 20.0], 11 / 20.0, (W_PX, H_PX))[0]
+    )
+    np.testing.assert_allclose(out[mid], expected)
+    assert out[mid][1] < chord[1]  # above the straight line
+    for t in sel:
+        assert out[t] == sel[t]
