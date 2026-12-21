@@ -150,8 +150,8 @@ a store that already has an `index.json`.
   game's global frame, or something else (a trimmed or extracted recording). Never find the frame by
   seeking in video and comparing; that wrote rows one or two frames late
   ([DECISIONS](DECISIONS.md) 2026-06-26, 2026-12-09 (e)).
-- **Late rows.** Those rows were moved in place and carry `frame_fix`; sets on one game
-  (Irondequoit 06.15) were held. Anything built from the files before 2026-12-09 read the late rows.
+- **Late rows.** Those rows were moved in place and carry `frame_fix` (Irondequoit 06.15: see the
+  known problem below). Anything built from the files before 2026-12-09 read the late rows.
 - **Known problem: Irondequoit 06.15 (not fixed).** Rows from `heat_0615_gaps1` and
   `heat_0615_normlowconf1` look 8 to 25 frames late on their images (review, 2026-12-21).
   [DECISIONS](DECISIONS.md) 2026-12-09 (e) says this game's sets were held, yet the file shows
