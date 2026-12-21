@@ -264,3 +264,40 @@ Stop iterating a lever when a round's change in ball-in-frame is inside the nois
 ### When to ask the owner (and when not to)
 Ask when: a definition decides a result (which ball is in play at a cold start with several balls); two independent sources disagree on a frame and the answer changes training data (reference-model confidence 0.6 or more against B's top pick: at most about 60 clicks); a result sits inside the noise and at most about 100 more labels would settle a decision; the evidence contradicts a stated rule; the Xe cost comes out far from the budget; anything deletes or overwrites data. Do not ask about empirics: run the experiment. Escalate to a cold review (no Codex, no Fable) before each training round's config and before adopting a change.
 Stall rules: a job past twice its estimate is investigated; running jobs are checked hourly for progress, not just liveness; the same failure twice means a change of approach or a report.
+
+## Next rounds (planned 2026-12-21, rules fixed before results)
+
+**Where this stands.** v7 (corrected labels, phase gate) is the first hare dataset that holds out
+Pittsford 05.07: the v2 to v4 runs trained on it, so their Pittsford scores are not test scores.
+Compare old and new models only on Fairport 06.06 and Sullivan 06.06. First seed: adding the
+loop's wrong claims as negatives changed nothing (88 % vs 88 % within 15 px on 766 test balls).
+
+**Rounds, in order. Each starts only if the rule before it says so.**
+
+| # | Question | Run | Decide |
+|---|---|---|---|
+| 1 | Do the loop's wrong claims help? | base and mined, 3 seeds, 30 epochs (running) | keep only if mined is >= 2 points better on all 3 seeds; else drop mining |
+| 2 | Are 30 epochs too few? | base, 100 epochs, seeds 0 and 1 (running) | adopt 100 if both gain >= 3 points; if so, repeat round 1 once at 100 |
+| 3 | Does the better hare follow the ball better? | the loop with the adopted model, on the test games | on-ball and ball-in-frame; this is the number that decides |
+| 4 | What is the loop's largest error? | frames of each wrong or missed ball, sorted: other object, lost on the far side, warm-up, label | the largest class picks round 5 |
+| 5a | wrong object | score B's candidates with the hare, then follow each for a few frames | |
+| 5b | lost on the far side | B on the far band only, hare for near and middle | needs near and middle >= 95 % first |
+| 5c | motion or arcs explain it | image-space arc fit, checked against the confirmed flights | |
+| 6 | Is it fast enough? | hare time per frame with 8K decode and cropping on the Intel Xe | no hours claim before this |
+
+**Known weakness of round 3.** The loop's test stretches are thin: most scored labels are
+Pittsford's, Fairport has about 46, Sullivan 2. Before round 3 decides anything, pick dense stretches
+on Sullivan and Fairport to label (a small, one-off ask).
+
+**Before any job is queued** (each item failed once on 2026-12-20 or 12-21):
+1. Free disk on the target drive covers the job's inputs and outputs plus 5 GB.
+2. A real train, export and score on a tiny set runs in that machine's environment; an import check is not enough.
+3. The job log captures stderr.
+4. Every finds and claims file in the spec matches its game's `game.json`, and every game has phases
+   (check all games at once, not the first failure).
+5. No test game appears in the training spec of any model being compared.
+6. One scratch folder per job, removed when it ends, including on failure.
+
+**Waiting for the next dataset build:** five games now have phases (2025.04.12 indoor, 05.12 RNY,
+07.02 and 07.16 Lakefront, 07.07 Honeoye Falls). All five finds files are stale after that edit and
+need the same checked re-stamp as Westside. No rebuild until round 2 has decided the training length.
