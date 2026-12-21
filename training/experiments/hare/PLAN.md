@@ -394,3 +394,16 @@ Similarity fingerprints are audit evidence only, never a way to assign a frame.
 
 Storage: history of label files and judged images on a second machine (ZFS snapshots proposed by the
 owner). One-off copy of the label, manifest and game files taken 2026-12-21 (private, outside git).
+
+### Rounds 1 and 2, results (v7, 766 test balls, within 15 px at any confidence)
+
+| run | seed 0 | seed 1 | seed 2 |
+|---|---|---|---|
+| base, 30 epochs | 87.9 | 88.6 | 89.2 |
+| mined, 30 epochs | 88.0 | 88.8 | 87.5 |
+| base, 100 epochs | 89.3 | 89.8 | not run |
+
+Round 1: mining does not improve the single-frame figure; it stays undecided until the loop benchmark
+can judge wrong locks. Round 2: +1.4 and +1.2 points, under the 3 required, so 30 epochs stays.
+Next is the v8 rebuild: held-out games and sets applied, West Seneca and Fairport 07.22 included in
+the hold-out, merged label files, re-stamped finds for the five re-phased games.
