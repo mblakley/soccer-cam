@@ -17,7 +17,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from training.experiments.hare.common import human_verdicts
+from training.data_prep.game_sidecars import label_verdicts
+from training.experiments.hare.common import verdict_tuples
 from training.experiments.hare.follow import MATCH_PX, MOTION_LEVEL
 
 LAG = 8  # frames back for the motion test
@@ -140,8 +141,8 @@ def run_game(g, a, detector_for, geo_for):
     game_dir = Path(g["game_dir"])
     gj = json.loads((game_dir / "game.json").read_bytes())
     offs = {s["seg"]: int(s["global_offset"]) for s in gj["segments"]}
-    verdicts = human_verdicts(
-        (game_dir / "ball_labels.jsonl").read_text(encoding="utf-8").splitlines()
+    verdicts = verdict_tuples(
+        label_verdicts(game_dir / "ball_labels.jsonl", game_id=g["game_id"])
     )
     labels = {
         offs[seg] + f: xy

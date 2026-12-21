@@ -25,8 +25,13 @@ Output under ``--out``: ``<game>/samples/<i>.npz`` (``f0`` .. ``f{2R}`` JPEG byt
 t-R first), ``<game>/samples.jsonl``, ``<game>/DONE``, ``manifest.json``. A game with ``DONE`` from
 the same code and spec is skipped on a re-run; any other game folder is rebuilt from scratch.
 
-Usage: python -m training.experiments.hare.build_clips --spec S.json --out DIR [--stage DIR]
-       [--plan-only] [--smoke N]
+``--holdout`` (``training/holdouts/hare.json``) is required. A held game is refused as a training
+game; no training sample, reference find or mined claim comes from a held frame or within
+``common.HELD_CLEAR`` frames of one; test games are read whole (they are never trained on). The
+list and each game's held frames are recorded in ``manifest.json``, which ``train`` checks.
+
+Usage: python -m training.experiments.hare.build_clips --spec S.json --out DIR
+       --holdout training/holdouts/hare.json [--stage DIR] [--plan-only] [--smoke N]
 """
 
 import argparse
@@ -40,31 +45,43 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from training.data_prep.game_sidecars import (
+    KNOWN_WRONG,
+    HoldOut,
+    held_global_frames,
+    label_verdicts,
+)
+from training.data_prep.holdout_args import add_holdout_args
 from training.data_prep.segment_decode import iter_frames_from_clip
 from training.experiments.hare.common import (
+    HELD_CLEAR,
     NON_BALL,
     active_ranges,
     code_hashes,
     dense_clips,
     depth_band,
     git_sha,
-    human_verdicts,
     in_ranges,
     interpolate,
     keep_active,
+    load_hare_holdout,
+    near_held,
     negative_window,
     refuse_role,
     sha256_bytes,
     store_window,
+    verdict_tuples,
 )
 from training.experiments.tile_gate.common import jpeg, save_npz, sha256_json
 
 
-def reference_positives(finds, segs, verdicts, clear: int = 8):
+def reference_positives(finds, segs, verdicts, clear: int = HELD_CLEAR, held=()):
     """``(seg, f, x, y)`` for each ``[t, x, y, score]`` find with no human verdict, of any kind,
-    within ``clear`` frames: a person's answer stands."""
+    and no ``held`` global frame within ``clear`` frames: a person's answer stands."""
     out = []
     for t, x, y, _score in finds:
+        if near_held(held, t, clear):
+            continue
         for s in segs:
             f = t - int(s["global_offset"])
             if 0 <= f < int(s["frames"]):
@@ -99,7 +116,7 @@ def mined_windows(empties, segs, known, store, radius, rng, copies: int = 1):
     return out
 
 
-def plan_game(g: dict, spec: dict, smoke: int):
+def plan_game(g: dict, spec: dict, smoke: int, holdout: HoldOut):
     """(game.json, label bytes, segments, samples) for one game; samples carry no pixels."""
     gid, role = g["game_id"], g["role"]
     gdir = Path(g["game_dir"])
@@ -108,12 +125,14 @@ def plan_game(g: dict, spec: dict, smoke: int):
     # a training game with only reference finds may have no human labels yet
     optional = role == "train" and g.get("reference") and not labels.exists()
     lab_bytes = b"" if optional else labels.read_bytes()
+    sources = [] if optional else [labels]
     if g.get("answers"):
         # a person's answers from labeler sets, in ball_labels.jsonl form; the game's own file
         # comes after and wins. Training only, so that the test samples do not move.
         if role != "train":
             raise SystemExit(f"refused: {gid} answers are for training games only")
         lab_bytes = Path(g["answers"]).read_bytes() + b"\n" + lab_bytes
+        sources.insert(0, Path(g["answers"]))
     gj = json.loads(gj_bytes)
     if gj.get("game_id") != gid:
         raise SystemExit(f"refused: game.json is for {gj.get('game_id')}, not {gid}")
@@ -128,9 +147,14 @@ def plan_game(g: dict, spec: dict, smoke: int):
     store, radius = int(spec["store"]), int(spec["radius"])
     margin = int(spec["neg_margin"])
     rng = np.random.default_rng(int(sha256_json([gid, spec["seed"]])[:12], 16))
-    verdicts = keep_active(
-        human_verdicts(lab_bytes.decode().splitlines()), offs, active_ranges(gj)
-    )
+    # only training is held out: a held game or set stays usable for testing
+    used = holdout if role == "train" else None
+    held = held_global_frames(used, gid, segs) if used else set()
+    clear = max(radius, HELD_CLEAR)
+    read = {}
+    for path in sources:
+        read |= label_verdicts(path, holdout=used, game_id=gid)
+    verdicts = keep_active(verdict_tuples(read), offs, active_ranges(gj))
     clips = dense_clips(verdicts)
 
     # positives: (seg, f, x, y, label kind, clip id); "known" = positions near each frame
@@ -157,7 +181,9 @@ def plan_game(g: dict, spec: dict, smoke: int):
                 raise SystemExit(f"refused: {g['reference']} is not {gid}'s finds")
             if doc["game_json_sha256"] != sha256_bytes(gj_bytes):
                 raise SystemExit(f"refused: {gid} game.json changed since the finds")
-            for seg, f, x, y in reference_positives(doc["finds"], segs, verdicts):
+            for seg, f, x, y in reference_positives(
+                doc["finds"], segs, verdicts, held=held
+            ):
                 pos.append((seg, f, x, y, "reference", None))
     else:
         mode = g.get("labels", "all")
@@ -183,6 +209,10 @@ def plan_game(g: dict, spec: dict, smoke: int):
         if seg not in offs:
             raise SystemExit(f"refused: {gid} label segment {seg} not in game.json")
         t = offs[seg] + f
+        # interpolation between two free labels can cross a held frame
+        if near_held(held, t, clear):
+            skipped["held"] = skipped.get("held", 0) + 1
+            continue
         if t - radius < 0 or t + radius >= n_total:
             skipped["outside_video"] += 1
             continue
@@ -246,7 +276,12 @@ def plan_game(g: dict, spec: dict, smoke: int):
         }
         halves = active_ranges(gj)
         kept = mined_windows(
-            [e for e in doc["empties"] if in_ranges(int(e["t"]), halves)],
+            [
+                e
+                for e in doc["empties"]
+                if in_ranges(int(e["t"]), halves)
+                and not near_held(held, int(e["t"]), clear)
+            ],
             segs,
             every | known,
             store,
@@ -285,6 +320,7 @@ def plan_game(g: dict, spec: dict, smoke: int):
         "skipped": skipped,
         "rotation": int(gj.get("video_rotation", 0) or 0),
         "src_size": [w, h],
+        "held_frames": sorted(held),
     }
     return gj, gj_bytes, lab_bytes, segs, samples, info
 
@@ -423,21 +459,32 @@ def main() -> None:
     ap.add_argument(
         "--smoke", type=int, default=0, help="first N clips (train) / labels (test)"
     )
+    add_holdout_args(ap)
     a = ap.parse_args()
+    holdout = load_hare_holdout(a)
     spec = json.loads(Path(a.spec).read_bytes())
     spec.setdefault("store", 512)
     spec.setdefault("radius", 4)
     spec.setdefault("neg_per_pos", 0.5)
     spec.setdefault("neg_margin", 64)
     for g in spec["games"]:  # every refusal before any decode
-        refuse_role(g["game_id"], g["role"])
+        refuse_role(g["game_id"], g["role"], holdout.games)
     code = code_hashes()
     sha = git_sha()
     if not (a.smoke or a.plan_only) and sha.endswith("-dirty"):
         raise SystemExit(
             "refused: uncommitted changes in the hare code (full builds run committed code)"
         )
-    identity = sha256_json([code, spec, a.smoke])
+    identity = sha256_json(
+        [
+            code,
+            spec,
+            a.smoke,
+            sorted(holdout.sets),
+            sorted(holdout.games),
+            sha256_bytes(KNOWN_WRONG.read_bytes()),
+        ]
+    )
     out = Path(a.out).resolve()
     if not a.plan_only:
         if len(out.parts) < 3:
@@ -456,6 +503,7 @@ def main() -> None:
         "spec": spec,
         "spec_sha256": sha256_json(spec),
         "build_identity": identity,
+        "holdout": holdout.record() | {"clear": max(int(spec["radius"]), HELD_CLEAR)},
         "python": sys.version,
         "platform": platform.platform(),
         "av": av.__version__,
@@ -466,7 +514,10 @@ def main() -> None:
     per_frame = 2 * int(spec["radius"]) + 1
     for g in spec["games"]:
         gid = g["game_id"]
-        gj, gj_bytes, lab_bytes, segs, samples, info = plan_game(g, spec, a.smoke)
+        gj, gj_bytes, lab_bytes, segs, samples, info = plan_game(
+            g, spec, a.smoke, holdout
+        )
+        game_identity = sha256_json([identity, info["held_frames"]])
         segs_used = sorted({s["seg"] for s in samples})
         seg_bytes = sum(
             (Path(g["game_dir"]) / f"{s}.mp4").stat().st_size for s in segs_used
@@ -483,12 +534,13 @@ def main() -> None:
                 if a.kb_per_crop
                 else ""
             )
-            print(f"{gid}: {json.dumps(info)}{est}", flush=True)
+            shown = info | {"held_frames": len(info["held_frames"])}
+            print(f"{gid}: {json.dumps(shown)}{est}", flush=True)
             continue
         gdir = out / gid
         if (gdir / "DONE").exists():
             done = json.loads((gdir / "DONE").read_bytes())
-            if done.get("build_identity") != identity:
+            if done.get("build_identity") != game_identity:
                 raise SystemExit(
                     f"refused: {gid} was built by different code/spec; use a new --out"
                 )
@@ -523,12 +575,13 @@ def main() -> None:
                 "kb_per_crop": round(
                     nbytes / max(1, len(samples) * per_frame) / 1024, 1
                 ),
-                "build_identity": identity,
+                "build_identity": game_identity,
             }
         )
         (gdir / "DONE").write_text(json.dumps(done, indent=1))
         manifest["games"][gid] = done
-        print(f"{gid}: {json.dumps(done)}", flush=True)
+        shown = done | {"held_frames": len(done["held_frames"])}
+        print(f"{gid}: {json.dumps(shown)}", flush=True)
     if not a.plan_only:
         (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
     print("done", flush=True)

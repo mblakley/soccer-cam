@@ -199,9 +199,9 @@ a store that already has an `index.json`.
   replaced f 4776 (same position). A review counted eight suspects and named these; the other
   three are not identified.
 - **Trainers outside `main` that parse the file themselves** would see merged rows, with no
-  hold-out and with the known-wrong rows: `training/data_prep/near_mid_dataset.py` (branch `train/near-mid-band-dataset`) and
-  `training/experiments/hare` (branch `experiment/hare`). **Each must move to the shared reader with
-  a hold-out list before it trains after a merge.**
+  hold-out and with the known-wrong rows: `training/data_prep/near_mid_dataset.py` (branch
+  `train/near-mid-band-dataset`). **It must move to the shared reader with a hold-out list before it
+  trains after a merge.** `training/experiments/hare` (branch `experiment/hare`) has moved.
 - **In-place fixes.** `frame_fix` and `label_fix` are exceptions to append-only. After one, the
   set's original answers disagree with the file and the merge lists them as conflicts.
 - **Pinned benchmarks.** Scores pinned to a snapshot sha ([DECISIONS](DECISIONS.md) 2026-07-21)

@@ -12,7 +12,8 @@ from pathlib import Path
 
 import numpy as np
 
-from training.experiments.hare.common import human_verdicts, refuse_role, sha256_bytes
+from training.data_prep.game_sidecars import label_verdicts, read_set_answers
+from training.experiments.hare.common import refuse_role, sha256_bytes, verdict_tuples
 from training.experiments.hare.reference_labels import load_rows
 
 QUALITY, CONTEXT_QUALITY = 90, 80
@@ -69,7 +70,7 @@ def build(
     segs = sorted(gj["segments"], key=lambda s: int(s["global_offset"]))
     labels = game_dir / "ball_labels.jsonl"
     verdicts = (
-        human_verdicts(labels.read_text(encoding="utf-8").splitlines())
+        verdict_tuples(label_verdicts(labels, game_id=game_id))
         if labels.exists()
         else {}
     )
@@ -258,8 +259,7 @@ def clip_sets(ds: Path, sets: Path, side: int, radius: int = 10):
     for src in sorted(sets.glob("*__hare_size1")):
         game = src.name.removesuffix("__hare_size1")
         refuse_role(game, "test")
-        answers = json.loads((src / "labels.json").read_bytes())
-        answers = answers if isinstance(answers, list) else answers.values()
+        answers = read_set_answers(src / "labels.json")
         unsure = {r["frame_idx"] for r in answers if r.get("size_source") != "human"}
         items = [e for e in json.loads((src / "manifest.json").read_bytes())["frames"]
                  if e["frame_idx"] in unsure]  # fmt: skip

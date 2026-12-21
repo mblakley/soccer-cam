@@ -3,7 +3,8 @@ with the positions already kept for it.
 
 The detections are ``{"seg", "f", "x", "y", "conf"}`` lines on every few frames. They pass the same
 rule as ``reference_labels.keep`` (confident, linked to the frames around it, moving). A kept one
-is dropped when an existing find near in time puts the ball somewhere else.
+is dropped when an existing find near in time puts the ball somewhere else. ``--holdout`` is
+required: a held game is refused, and no find on or beside a held frame is written.
 """
 
 import argparse
@@ -13,7 +14,14 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from training.experiments.hare.common import refuse_role, sha256_bytes
+from training.data_prep.game_sidecars import held_global_frames
+from training.data_prep.holdout_args import add_holdout_args
+from training.experiments.hare.common import (
+    load_hare_holdout,
+    near_held,
+    refuse_role,
+    sha256_bytes,
+)
 from training.experiments.hare.reference_labels import keep
 
 RULE = SimpleNamespace(
@@ -68,12 +76,14 @@ def main(argv=None):
     )
     ap.add_argument("--out", required=True, help="folder for the merged files")
     ap.add_argument("--cap", type=int, default=500, help="new positions per game")
+    add_holdout_args(ap)
     a = ap.parse_args(argv)
+    holdout = load_hare_holdout(a)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     for g in json.loads(Path(a.games).read_bytes()):
         gid, gdir = g["game_id"], Path(g["game_dir"])
-        refuse_role(gid, "train")
+        refuse_role(gid, "train", holdout.games)
         gj_bytes = (gdir / "game.json").read_bytes()
         gj = json.loads(gj_bytes)
         sizes = {(int(s["w"]), int(s["h"])) for s in gj["segments"]}
@@ -91,6 +101,8 @@ def main(argv=None):
         offs = {s["seg"]: int(s["global_offset"]) for s in gj["segments"]}
         det = gdir / a.detections
         new = keep(load_detections(det, offs, size), size, RULE) if det.exists() else []
+        held = held_global_frames(holdout, gid, gj["segments"])
+        old, new = ([f for f in p if not near_held(held, f[0])] for p in (old, new))
         finds, added, conflicts = merge(old, new, a.cap)
         if not finds:
             continue
@@ -100,6 +112,7 @@ def main(argv=None):
                     "schema": "hare_reference/1",
                     "game": gid,
                     "game_json_sha256": sha256_bytes(gj_bytes),
+                    "holdout": holdout.record(),
                     "finds": finds,
                 }
             )

@@ -46,6 +46,16 @@ LABEL_PATHS: dict[str, str] = {
     "training/cli/render_camera_path.py": "reader",
     "training/cli/replay_fullgame.py": "reader",
     "training/experiments/compose_verdict.py": "reader",
+    "training/experiments/hare/b_candidates.py": "reader",
+    "training/experiments/hare/build_clips.py": "trainer",
+    # turns the shared reader's rows into tuples; opens no label file
+    "training/experiments/hare/common.py": "names-only",
+    "training/experiments/hare/follow.py": "trainer",
+    "training/experiments/hare/label_frames.py": "reader",
+    "training/experiments/hare/label_sets.py": "reader",
+    "training/experiments/hare/reference_labels.py": "trainer",
+    # names a set's labels.json only to refuse overwriting an answered set
+    "training/cli/build_label_review_set.py": "names-only",
     "training/train_v4_heatmap.py": "trainer",
     "training/world_model/clip_eval.py": "reader",
     # the labels.json of a candidate-crop store, derived by b_candidate_crops

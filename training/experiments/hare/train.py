@@ -8,7 +8,9 @@ heat's maximum) for "no ball in this crop".
 
 The ball sits at a random position in the crop (``common.crop_origin``); many crops hold no ball.
 Augmentation: horizontal flip (mirrors the position channels) and colour/brightness, the same on
-every frame of a sample. Training games only; held-out and gate games are refused at load.
+every frame of a sample. Training games only; held-out and gate games are refused at load. ``--holdout``
+(``training/holdouts/hare.json``) is required: the dataset must have been built under the same
+lists, no training sample may lie on or beside a held frame, and the manifest records what applied.
 
 ``--overfit``: no augmentation, each sample's crop at a fixed seeded offset, scored on those same
 training crops at the end; exits 4 unless it fits them (``--overfit-pass``).
@@ -16,7 +18,8 @@ training crops at the end; exits 4 unless it fits them (``--overfit-pass``).
 Writes ``metrics.jsonl``, ``last.pt``, ``hare.onnx`` (fp32, opset 17, dynamic batch and size, checked
 against torch) and ``manifest.json`` (args, input spec, code and dataset hashes).
 
-Usage: python -m training.experiments.hare.train --data DIR --out DIR [--overfit] [--epochs 30]
+Usage: python -m training.experiments.hare.train --data DIR --out DIR
+       --holdout training/holdouts/hare.json [--overfit] [--epochs 30]
 """
 
 import argparse
@@ -44,7 +47,9 @@ from training.experiments.hare.common import (
     decode_top,
     frame_offsets,
     heat_target,
+    holdout_lists,
     n_channels,
+    near_held,
     preprocess,
     refuse_role,
     score_predictions,
@@ -146,6 +151,25 @@ def load_items(root: Path, role: str):
         with open(root / gid / "samples.jsonl") as fh:
             items += [json.loads(line) for line in fh]
     return man, items
+
+
+def check_holdout(man: dict, items: list, path) -> dict:
+    """The dataset's recorded hold-out, after checking it is the one asked for and that no
+    training sample shows a held game or lies beside a held frame."""
+    sets, games = holdout_lists(path)
+    rec = man.get("holdout")
+    if not rec:
+        raise SystemExit(
+            "refused: the dataset records no hold-out; build it again with --holdout"
+        )
+    if rec["sets"] != sets or rec["games"] != games:
+        raise SystemExit("refused: the dataset was built under another hold-out list")
+    held = {g: set(i.get("held_frames", ())) for g, i in man["games"].items()}
+    radius = int(man["spec"]["radius"])
+    for it in items:
+        if it["game"] in games or near_held(held[it["game"]], it["t"], radius):
+            raise SystemExit(f"refused: held frame in training: {it['game']} {it['t']}")
+    return rec
 
 
 def gain_bias(crops: dict, gain: np.ndarray, bias: float) -> dict:
@@ -314,6 +338,9 @@ def parse(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument(
+        "--holdout", required=True, help="the committed training/holdouts/hare.json"
+    )
     ap.add_argument("--each-side", type=int, default=1, help="frames each side of t")
     ap.add_argument(
         "--step", type=int, default=2, help="frames between the stacked frames"
@@ -371,6 +398,7 @@ def main(argv=None):
     if out.exists() and any(out.iterdir()):
         raise SystemExit(f"refused: {out} is not empty (no resume; pick a new folder)")
     man, items = load_items(root, "train")
+    held = check_holdout(man, items, a.holdout)
     spec = input_spec(a, man)
     if a.min_ball_px > 0:
         sized = [it for it in items if it.get("d_px")]
@@ -467,6 +495,7 @@ def main(argv=None):
         "input": spec,
         "params": n_params(model),
         "stride": STRIDE,
+        "holdout": held,
         "train_samples": len(items),
         "train_fit_fixed_offsets": train_fit,
         "onnx_max_abs_diff": diff,

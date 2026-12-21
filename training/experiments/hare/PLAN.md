@@ -355,6 +355,11 @@ a fixed-centre camera as the baseline.
 - West Seneca and Fairport 2025.07.22 can only be judged by hares trained without them (v7 trained on
   both).
 
+**In the code, 2026-12-21** (not yet run on a game): `follow.py --intervals loop_intervals.json`
+(required for test runs) with both cameras and the stationary floor; every trainer path requires
+`--holdout training/holdouts/hare.json` through the shared label reader, and `train.py` refuses a
+dataset built without it, so datasets up to v7 must be rebuilt before training with this code.
+
 ### OPEN: dense failure review (how long a wrong lock lasts)
 
 The loop benchmark's one-per-second labels cannot measure it, so it is its own step and **no hare or
@@ -362,7 +367,7 @@ loop change is called finished without it**.
 
 - **When:** right after the first run of the loop benchmark, on the adopted or best candidate, and
   again after any change meant to reduce wrong locks.
-- **First, fix** `follow.py`'s wrong-claim picture (it saves the newest decoded frame, not the claim's).
+- The wrong-claim picture now shows the claim's own frame (fixed 2026-12-21).
 - **Episodes:** every run of benchmark failures (ball out of frame, or a claim on something else).
   Sample at most 20, spread over the games, longest first for half of them and at random for the rest.
 - **Labels:** each episode from 2 s before to 2 s after its failures, every 4th frame, the owner

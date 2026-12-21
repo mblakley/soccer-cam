@@ -4,10 +4,21 @@ The hare runs on every frame, on a crop placed where its own last answers say th
 When it has lost the ball, the tortoise (the full-field detector) searches the whole frame and
 restarts it, and the hare then works backwards through the frames it missed. Scored at the
 labelled frames only, against the person's positions.
+
+A test run replays the committed intervals (``--intervals loop_intervals.json``), so every model
+sees the same frames whatever has been labelled since: per stretch an unscored lead-in of 181 to
+200 frames, the scored span, then 40 frames plus the model's lookahead. Only the labelled times
+are scored. Ball-in-frame is measured under the production camera, the same camera held at a 52
+degree view, and (model-free) a camera standing still on the field centre at 52 degrees.
+
+``--holdout`` is required. ``--role train`` runs the loop on stretches around the labels of
+training games to collect wrong claims; held games are refused there, and held frames are neither
+read nor claimed.
 """
 
 import argparse
 import collections
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -15,15 +26,19 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from training.data_prep.game_sidecars import held_global_frames, label_verdicts
+from training.data_prep.holdout_args import add_holdout_args
 from training.experiments.hare.common import (
     active_ranges,
     add_extra_channels,
     build_input,
     decode_top,
-    human_verdicts,
     keep_active,
+    load_hare_holdout,
+    near_held,
     preprocess,
     refuse_role,
+    verdict_tuples,
 )
 
 MAIN = "w20"  # the version the owner asked for
@@ -46,6 +61,9 @@ VMAX_M_S = (
 )
 REACH_SLACK_M = 3.0  # label, mapping and the ball's height above the ground
 RING = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)]
+LEAD_IN = (181, 200)  # unscored frames replayed before a fixed stretch
+TAIL = 40  # frames replayed after it, so the look-back and the camera see what follows
+FIXED_HFOV = 52.0  # the fixed-width camera's view, degrees
 LADDER = {"near": 3, "local": 8, "every": 4, "ring": 160}
 # The rule: a frame the hare cannot find is skipped; after `patience` frames in a row without
 # the ball the full-field detector looks. 10 frames is half a second at 20 fps.
@@ -319,6 +337,40 @@ class Follower:
                     break
 
 
+def lead_in(seed: int, game_id: str, start: int) -> int:
+    """This stretch's lead-in length in ``LEAD_IN``: the same for every model and run."""
+    digest = hashlib.sha256(f"{seed}:{game_id}:{start}".encode()).hexdigest()
+    return LEAD_IN[0] + int(digest[:8], 16) % (LEAD_IN[1] - LEAD_IN[0] + 1)
+
+
+def fixed_stretches(doc: dict, game_id: str, gj_bytes: bytes) -> list[dict]:
+    """The committed replay of one game: per stretch the frames the loop runs over (``replay``,
+    before the model's lookahead), the scored span and the labelled times (every ``step``-th
+    frame of it)."""
+    game = doc["games"].get(game_id)
+    if game is None:
+        raise SystemExit(f"refused: the intervals file has no stretches for {game_id}")
+    if game["game_json_sha256"] != hashlib.sha256(gj_bytes).hexdigest():
+        raise SystemExit(f"refused: {game_id} game.json changed since the intervals")
+    step, n = int(doc["step"]), int(doc["labels_per_stretch"])
+    out = []
+    for start, end in game["stretches"]:
+        times = [start + k * step for k in range(n)]
+        if times[-1] != end:
+            raise SystemExit(
+                f"refused: {game_id} stretch {start}-{end} is not {n} labels {step} apart"
+            )
+        lead = lead_in(doc["seed"], game_id, start)
+        out.append(
+            {
+                "scored": (start, end),
+                "replay": (max(0, start - lead), end + TAIL),
+                "times": times,
+            }
+        )
+    return out
+
+
 def stretches(labels, gap: int, min_len: int):
     """``[(start, end)]`` frame ranges where labelled balls are at most ``gap`` apart."""
     out, start, last = [], None, None
@@ -469,15 +521,18 @@ def run_clip(
     from video_grouper.inference.ball_detector import DetectorFrame  # noqa: PLC0415
 
     start, end = clip
+    offsets = hare_model.spec["offsets"]
+    ahead = max(offsets)
+    wanted = range(
+        max(0, start - 10 + min(offsets)), end + ahead + 1
+    )  # 10 back, for motion
     segs = sorted(gj["segments"], key=lambda s: int(s["global_offset"]))
     for s in segs:
         first, n = int(s["global_offset"]), int(s["frames"])
-        if first <= end + 2 and first + n > start - 2:
+        if first < wanted.stop and first + n > wanted.start:
             local = stage / f"{s['seg']}.mp4"
             if not local.exists():
                 shutil.copy2(game_dir / local.name, local)
-    offsets = hare_model.spec["offsets"]
-    ahead = max(offsets)
     hare_model.frames.clear()
 
     seen: dict[int, tuple | None] = {}
@@ -560,9 +615,6 @@ def run_clip(
         for k, v in VARIANTS.items()
     }
     alone = {}
-    wanted = range(
-        max(0, start - 10 + min(offsets)), end + ahead + 1
-    )  # 10 back, for motion
     for t, img in iter_frames_from_segments(
         stage, segs, list(wanted), int(gj.get("video_rotation", 0) or 0)
     ):
@@ -581,9 +633,9 @@ def run_clip(
                         np.hypot(got[0] - labels[now][0], got[1] - labels[now][1]) > 30
                     )
                     if away:
-                        claims.append(
-                            ("empty" if now in empties else "other", now, got, img)
-                        )
+                        kind = "empty" if now in empties else "other"
+                        # the claim's own frame, not the newest decoded one
+                        claims.append((kind, now, got, hare_model.frames[now]))
     return followers, alone, seen
 
 
@@ -614,24 +666,63 @@ def score_frame(t, clip, got, alone, label, diameter):
     }
 
 
-def framed_in_view(view, out, clip, labels, size):
-    """The ball framer on the loop's positions (a frame with no answer is no information),
-    scored the way the renderer applies it: is the labelled ball inside the rendered frame."""
-    from training.cli.framer_measure import ball_in_frame  # noqa: PLC0415
-    from video_grouper.inference.camera_planner import plan_camera  # noqa: PLC0415
+def fixed_width_config(hfov: float = FIXED_HFOV):
+    """The production planner held at one horizontal view, lost or not."""
+    from video_grouper.inference.camera_planner import PlannerConfig  # noqa: PLC0415
 
-    start, end = clip
-    path = [(out[t][0], out[t][1]) if t in out else None for t in range(start, end + 1)]
-    commands = plan_camera(path, src_w=size[0], src_h=size[1])
+    return PlannerConfig(
+        zoom_base_deg=hfov,
+        zoom_min_deg=hfov,
+        zoom_max_deg=hfov,
+        zoom_speed_gain_deg=0.0,
+        zoom_depth_gain_deg=0.0,
+        zoom_scale=1.0,
+        deadball_hfov_deg=hfov,
+        missing_hfov_deg=hfov,
+    )
+
+
+def _score_camera(view, commands, start, labels, scored):
+    """``ball_in_frame`` rows for the labels inside ``scored``; ``commands[0]`` is frame ``start``."""
+    from training.cli.framer_measure import ball_in_frame  # noqa: PLC0415
+
     rows = [
         {"frame": t, "action": "ball", "xy": labels[t]}
         for t in sorted(labels)
-        if start <= t <= end
+        if scored[0] <= t <= scored[1]
     ]
     return ball_in_frame(view, commands, start, rows)["rows"]
 
 
-def write_mined(folder: Path, game_id: str, gj_bytes: bytes, rows: dict):
+def framed_in_view(view, out, clip, labels, size, scored=None, config=None):
+    """The ball framer on the loop's positions (a frame with no answer is no information),
+    scored the way the renderer applies it: is the labelled ball inside the rendered frame.
+    The camera is planned over ``clip``; the labels in ``scored`` (default: ``clip``) count."""
+    from video_grouper.inference.camera_planner import plan_camera  # noqa: PLC0415
+
+    start, end = clip
+    path = [(out[t][0], out[t][1]) if t in out else None for t in range(start, end + 1)]
+    commands = plan_camera(path, src_w=size[0], src_h=size[1], config=config)
+    return _score_camera(view, commands, start, labels, scored or clip)
+
+
+def stationary_in_view(view, centre_xy, scored, labels):
+    """The floor: a ``FIXED_HFOV`` camera standing still on the field centre."""
+    command = (float(centre_xy[0]), float(centre_xy[1]), FIXED_HFOV)
+    commands = [command] * (scored[1] - scored[0] + 1)
+    return _score_camera(view, commands, scored[0], labels, scored)
+
+
+def field_centre(geo, polygon):
+    """The middle of the pitch in frame px (the outline's middle without a valid geometry)."""
+    if geo.valid:
+        middle = [[geo.field_length_m / 2, geo.field_width_m / 2]]
+        return geo.world_to_image(np.array(middle, float))[0]
+    p = np.asarray(polygon, float)
+    return (p.min(axis=0) + p.max(axis=0)) / 2
+
+
+def write_mined(folder: Path, game_id: str, gj_bytes: bytes, rows: dict, held=()):
     """Every claim the loop made, in any version, that sat well away from the labelled ball:
     the dataset builder turns each into an empty sample on that spot."""
     from training.experiments.hare.common import sha256_bytes  # noqa: PLC0415
@@ -644,7 +735,7 @@ def write_mined(folder: Path, game_id: str, gj_bytes: bytes, rows: dict):
             # afterwards from a later find
             if r["kind"] != "other" or r["claim"] is None:
                 continue
-            if r["source"] not in ("hare", "tortoise"):
+            if r["source"] not in ("hare", "tortoise") or near_held(held, r["t"]):
                 continue
             gap = float(np.hypot(*np.subtract(r["claim"], r["label"])))
             key = (r["t"], round(r["claim"][0] / 20), round(r["claim"][1] / 20))
@@ -681,10 +772,10 @@ def save_claim(folder: Path, kind, t, got, img, size: int = 192):
     h, w = img.shape[:2]
     x0 = int(np.clip(round(got[0]) - size // 2, 0, w - size))
     y0 = int(np.clip(round(got[1]) - size // 2, 0, h - size))
-    crop = np.ascontiguousarray(img[y0 : y0 + size, x0 : x0 + size])
+    crop = np.ascontiguousarray(img[y0 : y0 + size, x0 : x0 + size])  # BGR
     folder.mkdir(parents=True, exist_ok=True)
     name = f"{kind}_{t}_{int(got[0])}_{int(got[1])}_{got[2]}.jpg"
-    cv2.imwrite(str(folder / name), crop[..., ::-1])
+    cv2.imwrite(str(folder / name), crop)
 
 
 def main(argv=None):
@@ -694,6 +785,11 @@ def main(argv=None):
     ap.add_argument("--weights", required=True, help="the full-field detector")
     ap.add_argument("--out", required=True)
     ap.add_argument("--stage", required=True)
+    ap.add_argument(
+        "--intervals",
+        help="the committed replay (loop_intervals.json); required for --role test",
+    )
+    add_holdout_args(ap)
     ap.add_argument("--gap", type=int, default=40)
     ap.add_argument("--min-len", type=int, default=100)
     ap.add_argument("--max-frames", type=int, default=12000, help="per game")
@@ -718,6 +814,16 @@ def main(argv=None):
         "--mined-out", help="folder for the wrong claims, one file per game"
     )
     a = ap.parse_args(argv)
+    if bool(a.intervals) != (a.role == "test"):
+        raise SystemExit(
+            "refused: a test run replays --intervals; --role train takes its stretches "
+            "from the labels"
+        )
+    if a.mined_out and a.role != "train":
+        raise SystemExit("refused: wrong claims are collected on training games only")
+    holdout = load_hare_holdout(a)
+    intervals_bytes = Path(a.intervals).read_bytes() if a.intervals else None
+    intervals = json.loads(intervals_bytes) if a.intervals else None
     import onnxruntime as ort  # noqa: PLC0415
 
     from video_grouper.inference.ball_detector import DetectorConfig  # noqa: PLC0415
@@ -736,8 +842,12 @@ def main(argv=None):
     if b_session.get_providers()[0] != "CUDAExecutionProvider":
         raise SystemExit("refused: the detector did not load on CUDA")
     games = json.loads(Path(a.games).read_bytes())
-    for g in games:
-        refuse_role(g["game_id"], a.role)
+    fixed = {}
+    for g in games:  # every refusal before any decode
+        refuse_role(g["game_id"], a.role, holdout.games)
+        if intervals:
+            gj_bytes = (Path(g["game_dir"]) / "game.json").read_bytes()
+            fixed[g["game_id"]] = fixed_stretches(intervals, g["game_id"], gj_bytes)
     stage = Path(a.stage)
     report = {}
     for g in games:
@@ -745,8 +855,13 @@ def main(argv=None):
         gj_bytes = (game_dir / "game.json").read_bytes()
         gj = json.loads(gj_bytes)
         offs = {s["seg"]: int(s["global_offset"]) for s in gj["segments"]}
-        verdicts = human_verdicts(
-            (game_dir / "ball_labels.jsonl").read_text(encoding="utf-8").splitlines()
+        # only mining is training: a held game or set stays usable for testing
+        used = holdout if a.role == "train" else None
+        held = held_global_frames(used, g["game_id"], gj["segments"]) if used else set()
+        verdicts = verdict_tuples(
+            label_verdicts(
+                game_dir / "ball_labels.jsonl", holdout=used, game_id=g["game_id"]
+            )
         )
         if not a.all_frames:
             verdicts = keep_active(verdicts, offs, active_ranges(gj))
@@ -763,14 +878,27 @@ def main(argv=None):
         empty_rows = {k: [] for k in VARIANTS}
         searches: dict[int, list] = {}
         framed = {k: [] for k in VARIANTS}
+        still = []  # the stationary camera, which no model changes
         view = None
-        clips, total = [], 0
-        for start, end in stretches(labels, a.gap, a.min_len):
-            if total >= a.max_frames:
-                break
-            end = min(end, start + a.max_frames - total)
-            clips.append((start, end))
-            total += end - start + 1
+        if intervals:
+            plan = fixed[g["game_id"]]
+            times = {t for p in plan for t in p["times"]}
+            missing = sorted(times - set(labels) - empties)
+            if missing:
+                raise SystemExit(
+                    f"refused: {g['game_id']}: no verdict at {len(missing)} labelled "
+                    f"times, first {missing[:5]}"
+                )
+            labels = {t: xy for t, xy in labels.items() if t in times}
+            empties &= times
+        else:
+            plan, total = [], 0
+            for start, end in stretches(labels, a.gap, a.min_len):
+                if total >= a.max_frames:
+                    break
+                end = min(end, start + a.max_frames - total)
+                plan.append({"scored": (start, end), "replay": (start, end)})
+                total += end - start + 1
         polygon = np.asarray(gj["field_polygon"], np.float32)
         seg0 = gj["segments"][0]
         geo0 = build_field_geometry(
@@ -800,7 +928,8 @@ def main(argv=None):
         }
         work = stage / g["game_id"]
         work.mkdir(parents=True, exist_ok=True)
-        for clip in clips:
+        for stretch in plan:
+            clip, scored = stretch["replay"], stretch["scored"]
             claims = []
             fs, alone, looked = run_clip(
                 game_dir,
@@ -847,21 +976,38 @@ def main(argv=None):
 
                 view = RenderedView(polygon, w, h)
             frames += clip[1] - clip[0] + 1
+            length = scored[1] - scored[0] + 1
+            if intervals:
+                middle = field_centre(geo, polygon)
+                still += [
+                    {
+                        "t": r["frame"],
+                        "stretch": scored[0],
+                        "in_frame": bool(r["in_frame"]),
+                    }
+                    for r in stationary_in_view(view, middle, scored, labels)
+                ]
             for name, f in fs.items():
                 calls[name] += f.tortoise_calls
                 cost[name]["local_calls"] += f.local_calls
                 cost[name]["local_tiles"] += f.local_tiles
                 cost[name]["hare_crops"] += f.crops
+                auto, held_width = (
+                    framed_in_view(view, f.out, clip, labels, (w, h), scored, config)
+                    for config in (None, fixed_width_config())
+                )
                 framed[name] += [
                     {
                         "t": r["frame"],
+                        "stretch": scored[0],
                         "in_frame": bool(r["in_frame"]),
-                        "length": clip[1] - clip[0] + 1,
+                        "in_frame_fixed": bool(x["in_frame"]),
+                        "length": length,
                     }
-                    for r in framed_in_view(view, f.out, clip, labels, (w, h))
+                    for r, x in zip(auto, held_width, strict=True)
                 ]
                 for t in sorted(empties):
-                    if clip[0] <= t <= clip[1]:
+                    if scored[0] <= t <= scored[1]:
                         got = f.out.get(t)
                         empty_rows[name].append(
                             {
@@ -873,15 +1019,26 @@ def main(argv=None):
                 for t, b in alone.items():
                     d = float(geo.expected_ball_diameter_px(np.array([labels[t]]))[0])
                     rows[name].append(
-                        score_frame(t, clip, f.out.get(t), b, labels[t], d)
+                        score_frame(t, scored, f.out.get(t), b, labels[t], d)
                     )
         shutil.rmtree(work, ignore_errors=True)
         report[g["game_id"]] = {
-            "stretches": clips,
+            "stretches": [p["scored"] for p in plan],
+            "replayed": [p["replay"] for p in plan],
+            "intervals_sha256": hashlib.sha256(intervals_bytes).hexdigest()
+            if intervals
+            else None,
+            "holdout": holdout.record(),
             "frames": frames,
             "variants": {},
             "tortoise_candidates": searches,  # what B listed on every frame it searched
         }
+        if intervals:
+            inside = [x["in_frame"] for x in still]
+            report[g["game_id"]]["stationary_fixed"] = {
+                "ball_in_frame": round(float(np.mean(inside)), 3) if inside else None,
+                "framed": still,
+            }
         for name, r in rows.items():
             share = {
                 k: round(float(np.mean([x[k] for x in r])), 3) if r else None
@@ -927,6 +1084,9 @@ def main(argv=None):
                     if sub
                     else None
                 )
+            by["ball_in_frame_fixed"] = (
+                round(sum(x["in_frame_fixed"] for x in fr) / len(fr), 3) if fr else None
+            )
             share["breakdown"] = by
             report[g["game_id"]]["variants"][name] = {
                 "labels": len(r),
@@ -944,11 +1104,7 @@ def main(argv=None):
             )
         Path(a.out).write_text(json.dumps(report))
         if a.mined_out:
-            if a.role != "train":
-                raise SystemExit(
-                    "refused: wrong claims are collected on training games only"
-                )
-            write_mined(Path(a.mined_out), g["game_id"], gj_bytes, rows)
+            write_mined(Path(a.mined_out), g["game_id"], gj_bytes, rows, held)
 
 
 if __name__ == "__main__":

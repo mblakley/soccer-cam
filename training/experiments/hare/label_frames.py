@@ -13,6 +13,8 @@ from pathlib import Path
 
 import numpy as np
 
+from training.data_prep.game_sidecars import label_verdicts, read_set_answers
+
 SMALL = (960, 270)
 MATCH = 3.0  # mean absolute difference of an image of the same frame (other frames: 6 and up)
 
@@ -24,8 +26,7 @@ def originals(rows, sets: Path):
         name = str(o.get("set", ""))
         if name not in cache:
             p = sets / name / "labels.json"
-            v = json.loads(p.read_bytes()) if name and p.exists() else []
-            cache[name] = v if isinstance(v, list) else list(v.values())
+            cache[name] = read_set_answers(p) if name and p.exists() else []
         hit = [
             x
             for x in cache[name]
@@ -51,17 +52,10 @@ def check_game(game_dir: Path, sets: Path, reach: int) -> dict:
         iter_frames_from_segments,  # noqa: PLC0415
     )
 
-    rows = {}
-    for line in (
-        (game_dir / "ball_labels.jsonl").read_text(encoding="utf-8").splitlines()
-    ):
-        if line.strip():
-            o = json.loads(line)
-            if o.get("src") == "human":
-                rows[(o["seg"], int(o["f"]))] = o
-    rows = [o for o in rows.values() if o.get("a") == "ball" and o.get("p")]
-    traced, lost = originals(rows, sets)
     gj = json.loads((game_dir / "game.json").read_bytes())
+    verdicts = label_verdicts(game_dir / "ball_labels.jsonl", game_id=gj.get("game_id"))
+    rows = [o for o in verdicts.values() if o.get("a") == "ball"]
+    traced, lost = originals(rows, sets)
     segs = sorted(gj["segments"], key=lambda s: int(s["global_offset"]))
     off = {s["seg"]: int(s["global_offset"]) for s in segs}
     total = max(int(s["global_offset"]) + int(s["frames"]) for s in segs)

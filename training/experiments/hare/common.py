@@ -1,8 +1,9 @@
 """Shared, torch-free pieces of the hare, stage one (short densely labelled clips; see PLAN.md).
 
-Positions come from each game's ``ball_labels.jsonl`` (rows ``{seg, f, a, p, src, ...}``; a frame's
-global index is ``segment.global_offset + f``). Only human rows count; when a frame has several
-human rows, the last one in the file wins (the file is append-only).
+Positions come from each game's ``ball_labels.jsonl``, read only through the shared reader
+(``training.data_prep.game_sidecars``, ``training/docs/LABELS.md``). What the hare may train on is
+``training/holdouts/hare.json``: every tool that makes training data requires ``--holdout`` and
+refuses a list that leaves out anything of that committed file.
 
 A *dense clip* is a run of 8 or more human ball labels in one segment, each at most 8 frames after
 the previous one. Every frame from the first to the last label of a clip gets a position: the label
@@ -21,7 +22,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from training.data_prep.holdout_args import holdout_from_args
 from training.experiments.tile_gate.common import GATE_GAMES
+
+HOLDOUT_FILE = Path(__file__).resolve().parents[2] / "holdouts" / "hare.json"
+# no training sample, reference find or mined claim this close to a held frame: the frames beside
+# a held one show the same ball, and a sample stores the frames around its own
+HELD_CLEAR = 8
 
 # Never trained on: the games detector B did not train on, so hare and B are tested on the same
 # unseen games (PLAN.md, "Split, matched to B").
@@ -43,10 +50,10 @@ STRIDE = 4  # model output: one heat cell per 4 crop px
 NON_BALL = ("not_visible", "obscured", "out_of_play")
 
 
-def refuse_role(game_id: str, role: str) -> None:
+def refuse_role(game_id: str, role: str, held_games=()) -> None:
     if role not in ("train", "test"):
         raise SystemExit(f"refused: {game_id} role {role!r} (train or test)")
-    if role == "train" and game_id in NOT_FOR_HARE_TRAINING:
+    if role == "train" and (game_id in NOT_FOR_HARE_TRAINING or game_id in held_games):
         raise SystemExit(
             f"refused: {game_id} is held out (evaluation, gate or gate venue)"
         )
@@ -57,27 +64,48 @@ def refuse_role(game_id: str, role: str) -> None:
 # ---------------------------------------------------------------- labels
 
 
-def human_verdicts(lines) -> dict[tuple[str, int], tuple[str, tuple | None, dict]]:
-    """``{(seg, f): (action, (x, y) or None, row)}`` from ``ball_labels.jsonl`` lines; human rows
-    only, last row per frame wins."""
-    out = {}
-    for line in lines:
-        line = line.strip()
-        if not line:
-            continue
-        o = json.loads(line)
-        if "_meta" in o or o.get("src") != "human":
-            continue
-        p = o.get("p")
-        a = o.get("a")
-        if a == "ball" and p is None:
-            continue
-        out[(o["seg"], int(o["f"]))] = (
-            a,
-            (float(p[0]), float(p[1])) if a == "ball" else None,
-            o,
+def _require_committed(sets, games) -> None:
+    """A hare hold-out list may add to the committed one, never leave any of it out."""
+    want = json.loads(HOLDOUT_FILE.read_bytes())
+    missing = sorted(set(want["sets"]) - set(sets)) + sorted(
+        set(want["games"]) - set(games)
+    )
+    if missing:
+        raise SystemExit(
+            f"refused: the hold-out list leaves out {missing} of {HOLDOUT_FILE}"
         )
-    return out
+
+
+def holdout_lists(path) -> tuple[list[str], list[str]]:
+    """``(sets, games)`` of a hold-out file, sorted, for a tool that reads no labels itself and
+    checks its input against what the builder recorded."""
+    doc = json.loads(Path(path).read_bytes())
+    _require_committed(doc["sets"], doc["games"])
+    return sorted(doc["sets"]), sorted(doc["games"])
+
+
+def load_hare_holdout(args):
+    """The ``--holdout`` of ``add_holdout_args``, its names and frames resolved."""
+    holdout = holdout_from_args(args)
+    _require_committed(holdout.sets, holdout.games)
+    return holdout
+
+
+def near_held(held, t: int, clear: int = HELD_CLEAR) -> bool:
+    """Is global frame ``t`` within ``clear`` frames of a held one?"""
+    return bool(held) and any(t + d in held for d in range(-clear, clear + 1))
+
+
+def verdict_tuples(rows: dict) -> dict[tuple[str, int], tuple[str, tuple | None, dict]]:
+    """The shared reader's ``{(seg, f): row}`` as ``{(seg, f): (action, (x, y) or None, row)}``."""
+    return {
+        k: (
+            r["a"],
+            (float(r["p"][0]), float(r["p"][1])) if r["a"] == "ball" else None,
+            r,
+        )
+        for k, r in rows.items()
+    }
 
 
 def active_ranges(gj: dict) -> list[tuple[int, int]]:

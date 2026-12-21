@@ -22,7 +22,9 @@ def _row(seg, f, a="ball", p=(10.0, 20.0), src="human"):
     return json.dumps(o)
 
 
-def test_human_verdicts_last_row_wins_and_other_sources_ignored():
+def test_verdicts_come_from_the_shared_reader(tmp_path):
+    from training.data_prep.game_sidecars import label_verdicts
+
     lines = [
         json.dumps({"_meta": {"schema": "ball_labels/1"}}),
         _row("s", 1, p=(1, 1)),
@@ -30,13 +32,13 @@ def test_human_verdicts_last_row_wins_and_other_sources_ignored():
         _row("s", 2, p=(5, 5), src="autocam"),
         _row("s", 3, a="not_visible"),
         _row("s", 4, p=None),
-        "",
     ]
-    v = hc.human_verdicts(lines)
+    path = tmp_path / "ball_labels.jsonl"
+    path.write_text("\n".join(lines) + "\n")
+    v = hc.verdict_tuples(label_verdicts(path, game_id="g"))
     assert v[("s", 1)][:2] == ("ball", (2.0, 2.0))
-    assert ("s", 2) not in v
     assert v[("s", 3)][:2] == ("not_visible", None)
-    assert ("s", 4) not in v
+    assert ("s", 2) not in v and ("s", 4) not in v
 
 
 def _verdicts(frames, seg="s"):
@@ -160,6 +162,119 @@ def test_refuse_role():
             hc.refuse_role(gid, role)
 
 
+def test_a_held_game_is_never_a_training_game_but_stays_a_test_game():
+    gid = "heat__2030.01.01_vs_Held_home"
+    hc.refuse_role(gid, "test", {gid})
+    with pytest.raises(SystemExit):
+        hc.refuse_role(gid, "train", {gid})
+
+
+def test_a_hare_holdout_may_not_leave_out_anything_committed(tmp_path):
+    committed = json.loads(hc.HOLDOUT_FILE.read_bytes())
+    sets, games = hc.holdout_lists(hc.HOLDOUT_FILE)
+    assert sets == sorted(committed["sets"]) and games == sorted(committed["games"])
+    short = tmp_path / "short.json"
+    short.write_text(
+        json.dumps({"sets": committed["sets"][1:], "games": committed["games"]})
+    )
+    with pytest.raises(SystemExit, match="leaves out"):
+        hc.holdout_lists(short)
+
+
+def test_near_held():
+    assert hc.near_held({100}, 108) and hc.near_held({100}, 92)
+    assert not hc.near_held({100}, 109) and not hc.near_held(set(), 100)
+
+
+def test_held_frames_stay_out_of_every_kind_of_training_sample(tmp_path):
+    from training.data_prep.game_sidecars import HoldOut
+    from training.experiments.hare.build_clips import plan_game
+    from training.experiments.hare.train import check_holdout
+
+    gid = "heat__2030.01.01_vs_Train_home"
+    gj = {
+        "game_id": gid,
+        "segments": [
+            {"seg": "s0", "frames": 1000, "global_offset": 0, "w": 2000, "h": 1000}
+        ],
+        "field_polygon": [[0, 0], [2000, 0], [2000, 1000], [0, 1000]],
+        "game_state": [
+            {"phase": "first_half", "start": ["s0", 0], "end": ["s0", 1000]}
+        ],
+    }
+    (tmp_path / "game.json").write_text(json.dumps(gj))
+    rows = [_row("s0", f, p=(500, 500)) for f in range(100, 201, 4)]
+    (tmp_path / "ball_labels.jsonl").write_text("\n".join(rows) + "\n")
+    sha = hc.sha256_bytes((tmp_path / "game.json").read_bytes())
+    (tmp_path / "finds.json").write_text(
+        json.dumps(
+            {
+                "schema": "hare_reference/1",
+                "game": gid,
+                "game_json_sha256": sha,
+                # beside a held frame, then far from any
+                "finds": [[405, 900.0, 500.0, 0.9], [600, 900.0, 500.0, 0.9]],
+            }
+        )
+    )
+    (tmp_path / "mined.json").write_text(
+        json.dumps(
+            {
+                "schema": "hare_mined/1",
+                "game": gid,
+                "game_json_sha256": sha,
+                "empties": [
+                    {"t": 402, "x": 1500.0, "y": 500.0},
+                    {"t": 700, "x": 1500.0, "y": 500.0},
+                ],
+            }
+        )
+    )
+    g = {
+        "game_id": gid,
+        "role": "train",
+        "game_dir": str(tmp_path),
+        "reference": str(tmp_path / "finds.json"),
+        "mined": str(tmp_path / "mined.json"),
+    }
+    spec = {"seed": 0, "store": 256, "radius": 4, "neg_per_pos": 1.0, "neg_margin": 8}
+    held = HoldOut(
+        sets=frozenset({"x"}), frames={gid: frozenset({("s0", 148), ("s0", 400)})}
+    )
+    *_, samples, info = plan_game(g, spec, 0, held)
+    assert info["held_frames"] == [148, 400]
+    ts = [x["t"] for x in samples]
+    assert ts and not any(hc.near_held({148, 400}, t) for t in ts)
+    assert 600 in ts and 700 in ts  # the free find and the free claim
+    *_, free, _ = plan_game(g, spec, 0, HoldOut())
+    assert {148, 405, 402} <= {x["t"] for x in free}
+    # a test game is read whole, held or not
+    test = {"game_id": gid, "role": "test", "game_dir": str(tmp_path)}
+    all_held = HoldOut(games=frozenset({gid}), frames=held.frames)
+    *_, tested, _ = plan_game(test, spec, 0, all_held)
+    assert 148 in {x["t"] for x in tested}
+
+    # the trainer checks the dataset against the list it is given
+    sets, games = hc.holdout_lists(hc.HOLDOUT_FILE)
+    man = {
+        "holdout": {"sets": sets, "games": games},
+        "spec": {"radius": 4},
+        "games": {gid: {"held_frames": [148]}},
+    }
+    free_item = [{"game": gid, "t": 200}]
+    assert check_holdout(man, free_item, hc.HOLDOUT_FILE) == man["holdout"]
+    with pytest.raises(SystemExit, match="held frame"):
+        check_holdout(man, [{"game": gid, "t": 150}], hc.HOLDOUT_FILE)
+    with pytest.raises(SystemExit, match="records no hold-out"):
+        check_holdout(man | {"holdout": None}, free_item, hc.HOLDOUT_FILE)
+    with pytest.raises(SystemExit, match="another hold-out"):
+        check_holdout(
+            man | {"holdout": {"sets": [], "games": games}},
+            free_item,
+            hc.HOLDOUT_FILE,
+        )
+
+
 def test_score_predictions():
     items = [
         {"ball_crop": (100.0, 100.0), "band": "far"},
@@ -225,6 +340,20 @@ def _write_game(d, game_id):
     ]  # 10 labels, gaps of 3
     rows.append(_row("s0", 20, p=(1.0, 1.0), src="autocam"))
     (d / "ball_labels.jsonl").write_text("\n".join(rows) + "\n")
+
+
+def _holdout_args(tmp_path, monkeypatch) -> list[str]:
+    """A committed hold-out of one made-up game, in place of the real one."""
+    held = "heat__2030.01.03_vs_Held_home"
+    (tmp_path / "holdout.json").write_text(json.dumps({"sets": [], "games": [held]}))
+    (tmp_path / "registry.json").write_text(json.dumps([{"game_id": held}]))
+    monkeypatch.setattr(hc, "HOLDOUT_FILE", tmp_path / "holdout.json")
+    return [
+        "--holdout",
+        str(tmp_path / "holdout.json"),
+        "--registry",
+        str(tmp_path / "registry.json"),
+    ]
 
 
 def test_build_train_score_end_to_end(tmp_path, monkeypatch):
@@ -295,6 +424,7 @@ def test_build_train_score_end_to_end(tmp_path, monkeypatch):
             str(tmp_path / "stage"),
             "--smoke",
             "99",
+            *_holdout_args(tmp_path, monkeypatch),
         ],
     )
     build_clips.main()
@@ -329,6 +459,8 @@ def test_build_train_score_end_to_end(tmp_path, monkeypatch):
             str(ds),
             "--out",
             str(run),
+            "--holdout",
+            str(tmp_path / "holdout.json"),
             "--crop",
             "32",
             "--epochs",
@@ -344,6 +476,7 @@ def test_build_train_score_end_to_end(tmp_path, monkeypatch):
     )
     rman = json.loads((run / "manifest.json").read_text())
     assert rman["onnx_max_abs_diff"] < 1e-3
+    assert rman["holdout"]["games"] == ["heat__2030.01.03_vs_Held_home"]
     assert rman["input"]["offsets"] == [-2, 0, 2]
     score.main(
         [
@@ -850,3 +983,202 @@ def test_build_input_planes_are_the_documented_values_in_order():
     got = hc.build_input(crops, [-2, 0, 2], True, False, None)
     assert got.dtype == np.float32 and got.flags["C_CONTIGUOUS"]
     assert np.array_equal(got, np.concatenate(want))
+
+
+def test_a_fixed_stretch_replays_the_same_frames_for_every_model():
+    from training.experiments.hare import follow
+
+    path = Path(follow.__file__).with_name("loop_intervals.json")
+    doc = json.loads(path.read_bytes())
+    leads = [
+        follow.lead_in(doc["seed"], game, start)
+        for game, info in doc["games"].items()
+        for start, _ in info["stretches"]
+    ]
+    assert len(leads) == 30 and min(leads) >= 181 and max(leads) <= 200
+    assert len(set(leads)) > 5  # seeded per stretch
+    gid = next(iter(doc["games"]))
+    start, end = doc["games"][gid]["stretches"][0]
+    body = b"{}"
+    mine = {
+        **doc,
+        "games": {
+            gid: {
+                "game_json_sha256": hc.sha256_bytes(body),
+                "stretches": [[start, end]],
+            }
+        },
+    }
+    (got,) = follow.fixed_stretches(mine, gid, body)
+    lead = follow.lead_in(doc["seed"], gid, start)
+    assert got["scored"] == (start, end) and got["replay"] == (start - lead, end + 40)
+    assert got["times"] == list(range(start, end + 1, 20)) and len(got["times"]) == 10
+    with pytest.raises(SystemExit, match="changed"):
+        follow.fixed_stretches(mine, gid, b"{ }")
+    with pytest.raises(SystemExit, match="no stretches"):
+        follow.fixed_stretches(mine, "other", body)
+
+
+FIELD = [
+    [18, 120], [253, 138], [373, 136], [536, 132], [745, 124],
+    [580, 45], [443, 24], [371, 20], [325, 23], [232, 32],
+]  # fmt: skip
+
+
+def test_the_fixed_width_camera_stays_at_52_degrees():
+    from training.experiments.hare.follow import fixed_width_config
+    from video_grouper.inference.camera_planner import plan_camera
+
+    # near, far, fast, standing and lost
+    path = [(100.0, 900.0)] * 30 + [None] * 60 + [(7000.0, 300.0)] * 30
+    fixed = plan_camera(path, src_w=7680, src_h=2160, config=fixed_width_config())
+    assert {round(c[2], 6) for c in fixed} == {52.0}
+    assert max(c[2] for c in plan_camera(path, src_w=7680, src_h=2160)) > 55.0
+
+
+def test_follow_replays_fixed_stretches_and_saves_the_claims_own_frame(
+    tmp_path, monkeypatch
+):
+    pytest.importorskip("av")
+    import sys
+
+    import av
+    import cv2
+
+    from training.data_prep import segment_decode
+    from training.experiments.hare import follow
+    from video_grouper.inference import detr_detector
+
+    read = segment_decode.iter_frames_from_segments
+    monkeypatch.setattr(  # no CUDA decode here
+        segment_decode,
+        "iter_frames_from_segments",
+        lambda *a: read(*a, hwaccel=False),
+    )
+    # the ladder variants search detector tiles, which the stand-in has none of
+    monkeypatch.setattr(follow, "VARIANTS", {follow.MAIN: {"patience": 20}})
+
+    gid = "heat__2030.01.02_vs_Test_home"
+    width, height, n = 768, 216, 100
+    gdir = tmp_path / "game"
+    gdir.mkdir()
+    c = av.open(str(gdir / "s0.mp4"), "w")
+    st = c.add_stream("mpeg4", rate=20)
+    st.width, st.height, st.pix_fmt = width, height, "yuv420p"
+    st.bit_rate = 2_000_000
+    for f in range(n):  # the frame number is written in the grey level
+        img = np.full((height, width, 3), 30 + 2 * f, np.uint8)
+        for p in st.encode(av.VideoFrame.from_ndarray(img, format="bgr24")):
+            c.mux(p)
+    for p in st.encode():
+        c.mux(p)
+    c.close()
+    gj = {
+        "game_id": gid,
+        "segments": [
+            {"seg": "s0", "frames": n, "global_offset": 0, "w": width, "h": height}
+        ],
+        "field_polygon": FIELD,
+        "game_state": [{"phase": "first_half", "start": ["s0", 0], "end": ["s0", n]}],
+    }
+    (gdir / "game.json").write_text(json.dumps(gj))
+    times = list(range(10, 29, 2))
+    rows = [_row("s0", t, p=(384.0, 80.0)) for t in times]
+    (gdir / "ball_labels.jsonl").write_text("\n".join(rows) + "\n")
+    intervals = {
+        "seed": 1,
+        "step": 2,
+        "labels_per_stretch": 10,
+        "games": {
+            gid: {
+                "game_json_sha256": hc.sha256_bytes((gdir / "game.json").read_bytes()),
+                "stretches": [[10, 28]],
+            }
+        },
+    }
+    (tmp_path / "intervals.json").write_text(json.dumps(intervals))
+    run = tmp_path / "run"
+    run.mkdir()
+    spec = {"offsets": [-2, 0, 2], "crop": 64, "diff": True}
+    spec |= {"colour_all": False, "pos": False}
+    (run / "manifest.json").write_text(json.dumps({"input": spec}))
+
+    class Session:
+        def __init__(self, path, providers=None):
+            pass
+
+        def get_providers(self):
+            return ["CUDAExecutionProvider"]
+
+        def run(self, names, feed):  # the hare never sees anything
+            return np.zeros((1, 1, 16, 16)), np.zeros((1, 2, 16, 16))
+
+    class Detector:  # a confident ball well away from the labelled one
+        def __init__(self, session, cfg):
+            pass
+
+        def detect(self, frame):
+            return [(600.0, 100.0, 0.9)]
+
+    monkeypatch.setattr(sys.modules["onnxruntime"], "InferenceSession", Session)
+    monkeypatch.setattr(detr_detector, "DetrBoxDetector", Detector)
+    (tmp_path / "games.json").write_text(
+        json.dumps([{"game_id": gid, "game_dir": str(gdir)}])
+    )
+    common = [
+        "--games", str(tmp_path / "games.json"), "--run", str(run),
+        "--weights", "none", "--stage", str(tmp_path / "stage"),
+        *_holdout_args(tmp_path, monkeypatch),
+    ]  # fmt: skip
+    follow.main(
+        common
+        + ["--out", str(tmp_path / "r.json")]
+        + ["--intervals", str(tmp_path / "intervals.json")]
+    )
+    got = json.loads((tmp_path / "r.json").read_text())[gid]
+    assert got["stretches"] == [[10, 28]] and got["replayed"] == [[0, 68]]
+    main = got["variants"][follow.MAIN]
+    assert [r["t"] for r in main["rows"]] == times
+    assert [r["t"] for r in main["framed"]] == times
+    assert {"in_frame", "in_frame_fixed"} <= set(main["framed"][0])
+    assert main["shares"]["breakdown"]["ball_in_frame_fixed"] is not None
+    assert [r["t"] for r in got["stationary_fixed"]["framed"]] == times
+    pictures = sorted((tmp_path / "r" / gid).glob("*.jpg"))
+    assert pictures
+    # the grey level of every decoded frame: a picture must match the frame of its claim
+    levels = [
+        float(img.mean())
+        for _, img in segment_decode.iter_frames_from_segments(
+            gdir, gj["segments"], range(n), 0
+        )
+    ]
+    for path in pictures:
+        t = int(path.stem.split("_")[1])
+        grey = float(cv2.imread(str(path)).mean())
+        assert abs(grey - levels[t]) < 1, (path.name, grey, levels[t])
+
+    # mining: training games only, stretches around the labels
+    follow.main(
+        common
+        + ["--out", str(tmp_path / "m.json"), "--role", "train", "--min-len", "10"]
+        + ["--mined-out", str(tmp_path / "mined")]
+    )
+    mined = json.loads((tmp_path / "mined" / f"{gid}.mined.json").read_text())
+    assert mined["empties"] and {e["t"] for e in mined["empties"]} <= set(times)
+    with pytest.raises(SystemExit, match="test run replays"):
+        follow.main(common + ["--out", str(tmp_path / "x.json")])
+
+
+def test_mined_claims_on_held_frames_are_left_out(tmp_path):
+    from training.experiments.hare.follow import write_mined
+
+    row = {"kind": "other", "source": "hare", "label": [3000.0, 500.0], "tol": 10.0}
+    rows = {
+        "v": [
+            row | {"t": 100, "claim": [1000.0, 400.0]},
+            row | {"t": 500, "claim": [2000.0, 400.0]},
+        ]
+    }
+    write_mined(tmp_path, "g", b"{}", rows, held={105})
+    got = json.loads((tmp_path / "g.mined.json").read_text())["empties"]
+    assert [e["t"] for e in got] == [500]

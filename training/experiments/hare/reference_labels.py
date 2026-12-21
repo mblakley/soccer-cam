@@ -5,6 +5,9 @@ after, and it moves between them (a boot or a flag that sits still would pass th
 Kept finds are spaced out and capped. ``--labels`` (a game's human ``ball_labels.jsonl``, mapped
 with ``--game-json``) only reports how often a kept find agrees with a person; it does not change
 the output.
+
+``--holdout`` is required: a held game is refused, and finds on or beside a held frame are left
+out (which needs ``--game-json`` when the game has held frames).
 """
 
 import argparse
@@ -14,7 +17,14 @@ from pathlib import Path
 
 import numpy as np
 
-from training.experiments.hare.common import human_verdicts
+from training.data_prep.game_sidecars import held_global_frames, label_verdicts
+from training.data_prep.holdout_args import add_holdout_args
+from training.experiments.hare.common import (
+    load_hare_holdout,
+    near_held,
+    refuse_role,
+    verdict_tuples,
+)
 
 
 def load_rows(pattern):
@@ -66,14 +76,27 @@ def keep(frames, size, a) -> list[list[float]]:
     return out
 
 
+def drop_held(finds, holdout, game: str, game_json: Path | None):
+    """``finds`` (``[t, x, y, score]``) without those on or beside a held frame of ``game``."""
+    if not holdout.frames.get(game):
+        return finds
+    if game_json is None:
+        raise SystemExit(f"refused: {game} has held frames; give --game-json")
+    segs = json.loads(game_json.read_bytes())["segments"]
+    held = held_global_frames(holdout, game, segs)
+    return [f for f in finds if not near_held(held, f[0])]
+
+
 def agreement(kept, labels: Path, game_json: Path, near: int = 2):
     """(agreeing, comparable): kept finds within ``near`` frames of a human ball label."""
     segs = json.loads(game_json.read_bytes())["segments"]
     offs = {s["seg"]: int(s["global_offset"]) for s in segs}
     human = {
         offs[seg] + f: xy
-        for (seg, f), (action, xy, _) in human_verdicts(
-            labels.read_text(encoding="utf-8").splitlines()
+        for (seg, f), (action, xy, _) in verdict_tuples(
+            label_verdicts(
+                labels, game_id=json.loads(game_json.read_bytes())["game_id"]
+            )
         ).items()
         if action == "ball" and seg in offs
     }
@@ -101,9 +124,13 @@ def main(argv=None):
     ap.add_argument("--cap", type=int, default=1500)
     ap.add_argument("--labels")
     ap.add_argument("--game-json")
+    add_holdout_args(ap)
     a = ap.parse_args(argv)
+    holdout = load_hare_holdout(a)
     frames, size, (game, game_json_sha256, detector) = load_rows(a.rows)
-    kept = keep(frames, size, a)
+    refuse_role(game, "train", holdout.games)
+    game_json = Path(a.game_json) if a.game_json else None
+    kept = drop_held(keep(frames, size, a), holdout, game, game_json)
     Path(a.out).write_text(
         json.dumps(
             {
@@ -111,7 +138,13 @@ def main(argv=None):
                 "game": game,
                 "game_json_sha256": game_json_sha256,
                 "detector_sha256": detector,
-                "rule": {k: v for k, v in vars(a).items() if k not in ("rows", "out")},
+                "rule": {
+                    k: v
+                    for k, v in vars(a).items()
+                    if k
+                    not in ("rows", "out", "holdout", "registry", "holdout_sets_dir")
+                },
+                "holdout": holdout.record(),
                 "finds": kept,
             }
         )
