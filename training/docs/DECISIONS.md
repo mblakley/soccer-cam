@@ -6,6 +6,22 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-21: One reader and one writer for ball labels; a person's rows by default
+
+**Context.** Several tools parsed `ball_labels.jsonl` or a labelling set's answers themselves and
+disagreed: some counted labels from a reference model as human, some kept the first row of a frame,
+one kept a ball after a later "not visible". Labelling sets had no command that filed their answers,
+so sets were left out of the game files.
+
+**Decision.** All ball labels stay in `ball_labels.jsonl`, each row saying who gave it in `src`.
+`training/data_prep/game_sidecars.py` is the only parser and writer: rows with `src` `human` unless
+a caller names other sources, the last row of a frame wins, no row is written without `src`.
+`cli/merge_label_sets` files a set's answers and leaves a receipt in the set folder. See
+[LABELS.md](LABELS.md).
+
+**Consequences.** Reads of files that hold reference-model rows return fewer balls than before, so
+scores from those games are not comparable with earlier ones.
+
 ## 2026-12-18: Publish the box-query ball detector (`ball-detect-v1.0.0`) as a public GPL-3.0 default
 
 **Decision (Mark):** Publish the RF-DETR Small box-query ball detector (`B.onnx`,

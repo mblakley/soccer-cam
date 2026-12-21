@@ -82,18 +82,19 @@ def test_splice_replaces_only_the_rows_file_frames(tmp_path):
     assert np.allclose(out[1, 1, :3], [3000 / 3840, 500 / 1080, 0.6])
 
 
-def test_far_set_rows_keeps_visible_balls(tmp_path):
+def test_far_set_balls_are_the_ones_a_person_placed(tmp_path):
     path = tmp_path / "labels.json"
     labels = [
-        {"frame_idx": 100, "action": "ball", "x": 10.0, "y": 20.0},
+        {"frame_idx": 100, "action": "ball", "x": 10.0, "y": 20.0, "source": "human"},
+        {"frame_idx": 102, "action": "ball", "x": 1.0, "y": 2.0, "source": "model"},
         {"frame_idx": 104, "action": "not_visible", "x": None, "y": None},
-        {"frame_idx": 108, "action": "obscured", "x": 5.0, "y": 6.0},
+        {"frame_idx": 108, "action": "obscured", "x": 5.0, "y": 6.0, "source": "human"},
     ]
     path.write_text(json.dumps({"labels": labels}))
-    assert fum.far_set_rows(path) == {100: (10.0, 20.0)}
+    assert fum.set_ball_positions(path) == {100: (10.0, 20.0)}
 
 
-def test_human_rows_maps_segment_frames_to_global_and_keeps_the_first_row(tmp_path):
+def test_human_rows_maps_segment_frames_to_global_and_keeps_the_last_row(tmp_path):
     game = {
         "segments": [
             {"seg": "a", "global_offset": 0},
@@ -102,11 +103,12 @@ def test_human_rows_maps_segment_frames_to_global_and_keeps_the_first_row(tmp_pa
     }
     lines = [
         {"_meta": {"schema": "ball_labels/1"}},
-        {"seg": "b", "f": 7, "a": "ball", "p": [1, 2]},
-        {"seg": "b", "f": 7, "a": "ball", "p": [3, 4]},
-        {"seg": "a", "f": 9, "a": "not_visible"},
-        {"seg": "a", "f": 3, "a": "ball", "p": [5, 6]},
+        {"seg": "b", "f": 7, "a": "ball", "p": [1, 2], "src": "human"},
+        {"seg": "b", "f": 7, "a": "ball", "p": [3, 4], "src": "human"},
+        {"seg": "b", "f": 7, "a": "ball", "p": [8, 9], "src": "model"},
+        {"seg": "a", "f": 9, "a": "not_visible", "src": "human"},
+        {"seg": "a", "f": 3, "a": "ball", "p": [5, 6], "src": "human"},
     ]
     path = tmp_path / "ball_labels.jsonl"
     path.write_text("".join(json.dumps(x) + "\n" for x in lines))
-    assert fum.human_rows(path, game) == {507: (1.0, 2.0), 3: (5.0, 6.0)}
+    assert fum.human_rows(path, game) == {507: (3.0, 4.0), 3: (5.0, 6.0)}

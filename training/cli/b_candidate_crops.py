@@ -26,6 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
+from training.data_prep.game_sidecars import label_verdicts
 from training.data_prep.segment_decode import iter_frames_from_clip
 
 CROP = 48
@@ -60,13 +61,10 @@ def human_balls(labels_path, game, lo, hi):
     """Human-set visible ball rows ``(global, x, y, set)`` with ``lo <= global < hi``."""
     offsets = {s["seg"]: int(s["global_offset"]) for s in game["segments"]}
     out = []
-    for line in Path(labels_path).read_text(encoding="utf-8").splitlines():
-        if not line.strip():
+    for (seg, f), r in label_verdicts(labels_path).items():
+        if r.get("a") != "ball":
             continue
-        r = json.loads(line)
-        if "_meta" in r or r.get("a") != "ball" or not r.get("p"):
-            continue
-        g = offsets[r["seg"]] + int(r["f"])
+        g = offsets[seg] + f
         if lo <= g < hi:
             out.append((g, float(r["p"][0]), float(r["p"][1]), r.get("set", "")))
     return sorted(out)

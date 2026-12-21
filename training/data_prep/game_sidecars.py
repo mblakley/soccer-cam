@@ -1,4 +1,5 @@
-"""Per-game sidecar loaders shared by the ball-research CLIs.
+"""Per-game sidecar loaders shared by the ball-research CLIs. The only code that parses
+``ball_labels.jsonl`` and labelling-set answers (``training/docs/LABELS.md``).
 
 Every game's video directory holds a ``game.json`` (``segments[].global_offset``, ``game_state``,
 ``field_polygon``) and optional per-frame JSONL sidecars next to the video. Per-segment frame
@@ -8,6 +9,11 @@ indices ``f`` map onto one global decode axis: ``global = segment.global_offset 
 from __future__ import annotations
 
 import json
+from pathlib import Path
+
+LABELS_FILE = "ball_labels.jsonl"
+HUMAN_SRC = "human"
+ACTIONS = ("ball", "not_visible", "out_of_play", "obscured")
 
 
 def seg_offsets(segments: list[dict]) -> dict[str, int]:
@@ -31,59 +37,162 @@ def active_play_ranges(segments, game_state) -> list[tuple[int, int]]:
     return out
 
 
-def load_human_labels(
-    jsonl_path, offsets: dict[str, int]
-) -> tuple[dict[int, tuple[float, float]], set[int]]:
-    """Parse ``ball_labels.jsonl`` into ``({global_frame: (x, y)} balls, {global_frame} not_visible)``.
+def read_label_rows(jsonl_path) -> list[dict]:
+    """Every row of ``ball_labels.jsonl`` in file order (the ``_meta`` header left out).
 
-    ``a == "ball"`` with a point ``p`` is a positive ball label; ``a in {not_visible,
-    out_of_play}`` marks a frame with no findable ball.
+    The file is append-only, so a writer that crashed can leave one unfinished last line; that
+    line is skipped. Any other line that does not parse raises.
+    """
+    with open(jsonl_path, encoding="utf-8") as fh:
+        lines = fh.readlines()
+    rows = []
+    for number, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            if number == len(lines) and not line.endswith("\n"):
+                break
+            raise ValueError(f"{jsonl_path}: line {number} is not JSON") from None
+        if "_meta" not in row:
+            rows.append(row)
+    return rows
+
+
+def label_verdicts(
+    jsonl_path, *, sources: tuple[str, ...] = (HUMAN_SRC,)
+) -> dict[tuple[str, int], dict]:
+    """``{(seg, f): row}``: the current verdict of every labelled frame. This is the one way to read
+    ``ball_labels.jsonl`` (``training/docs/LABELS.md``).
+
+    Only rows whose ``src`` is in ``sources`` count: a person's answers unless the caller names
+    other sources. A row without ``src`` never counts. Of the rows that count, the last one in the
+    file wins, whatever its ``a``: a later "not visible" removes an earlier ball. A ball row
+    without a position is not a verdict.
+    """
+    if isinstance(sources, str) or not sources:
+        raise ValueError("sources must be a non-empty tuple of src names")
+    verdicts: dict[tuple[str, int], dict] = {}
+    for row in read_label_rows(jsonl_path):
+        if row.get("src") not in sources or row.get("seg") is None:
+            continue
+        if row.get("a") == "ball" and row.get("p") is None:
+            continue
+        verdicts[(row["seg"], int(row["f"]))] = row
+    return verdicts
+
+
+def load_human_labels(
+    jsonl_path,
+    offsets: dict[str, int],
+    *,
+    ranges: list[tuple[int, int]] | None = None,
+    sources: tuple[str, ...] = (HUMAN_SRC,),
+) -> tuple[dict[int, tuple[float, float]], set[int]]:
+    """:func:`label_verdicts` on the global frame axis:
+    ``({global_frame: (x, y)} balls, {global_frame} not_visible)``.
+
+    ``not_visible`` holds the frames whose current verdict is ``not_visible`` or ``out_of_play``;
+    a frame whose current verdict is ``obscured`` is in neither. ``ranges`` (from
+    :func:`active_play_ranges`) keeps only the frames inside them.
     """
     balls: dict[int, tuple[float, float]] = {}
     novis: set[int] = set()
-    with open(jsonl_path) as fh:
-        for line in fh:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                o = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if "_meta" in o or o.get("seg") not in offsets:
-                continue
-            g = offsets[o["seg"]] + int(o["f"])
-            a = o.get("a")
-            if a == "ball" and o.get("p") is not None:
-                balls[g] = (float(o["p"][0]), float(o["p"][1]))
-            elif a in ("not_visible", "out_of_play"):
-                novis.add(g)
+    for (seg, f), row in label_verdicts(jsonl_path, sources=sources).items():
+        if seg not in offsets:
+            continue
+        g = offsets[seg] + f
+        if ranges is not None and not any(lo <= g <= hi for lo, hi in ranges):
+            continue
+        if row.get("a") == "ball":
+            balls[g] = (float(row["p"][0]), float(row["p"][1]))
+        elif row.get("a") in ("not_visible", "out_of_play"):
+            novis.add(g)
     return balls, novis
 
 
 def load_human_ball_sizes(jsonl_path, offsets: dict[str, int]) -> dict[int, float]:
-    """``{global_frame: diameter_px}`` for ball rows of ``ball_labels.jsonl`` whose size the person drew
-    (``size_source == "human"``). Frames without it have no human size: a builder that synthesizes a
-    box must use this value when present and only synthesize otherwise."""
-    sizes: dict[int, float] = {}
-    with open(jsonl_path) as fh:
-        for line in fh:
-            line = line.strip()
-            if not line:
-                continue
+    """``{global_frame: diameter_px}`` for the frames whose current human verdict is a ball whose size
+    the person drew (``size_source == "human"``). Frames without it have no human size: a builder that
+    synthesizes a box must use this value when present and only synthesize otherwise."""
+    return {
+        offsets[seg] + f: float(row["d_px"])
+        for (seg, f), row in label_verdicts(jsonl_path).items()
+        if seg in offsets
+        and row.get("a") == "ball"
+        and row.get("size_source") == "human"
+        and row.get("d_px")
+    }
+
+
+def append_label_rows(jsonl_path, rows: list[dict], *, game_id: str) -> None:
+    """Append rows to ``ball_labels.jsonl``; existing bytes are never changed. Refuses the whole
+    batch if a row lacks ``src``, ``seg``, ``f`` or a known ``a``, or is a ball without ``p``.
+    A new file starts with the ``_meta`` header for ``game_id``."""
+    for row in rows:
+        if not isinstance(row.get("src"), str) or not row["src"].strip():
+            raise ValueError(f"label row without src: {row}")
+        if not row.get("seg") or row.get("f") is None or row.get("a") not in ACTIONS:
+            raise ValueError(f"label row needs seg, f and a in {ACTIONS}: {row}")
+        if row["a"] == "ball" and row.get("p") is None:
+            raise ValueError(f"ball row without p: {row}")
+    if not rows:
+        return
+    path = Path(jsonl_path)
+    old = path.read_bytes() if path.exists() else b""
+    if not old:
+        meta = {
+            "schema": "ball_labels/1",
+            "game_id": game_id,
+            "units": "source_px",
+            "coord": "p=[x,y]",
+            "actions": list(ACTIONS),
+        }
+        lead = json.dumps({"_meta": meta}) + "\n"
+    else:
+        lead = "" if old.endswith(b"\n") else "\n"
+        if lead:
+            # an unfinished last line would corrupt the first appended row
             try:
-                o = json.loads(line)
+                json.loads(old.rsplit(b"\n", 1)[-1])
             except json.JSONDecodeError:
-                continue
-            if "_meta" in o or o.get("seg") not in offsets:
-                continue
-            if (
-                o.get("a") == "ball"
-                and o.get("size_source") == "human"
-                and o.get("d_px")
-            ):
-                sizes[offsets[o["seg"]] + int(o["f"])] = float(o["d_px"])
-    return sizes
+                raise ValueError(
+                    f"{path}: last line is unfinished; repair it first"
+                ) from None
+    with open(path, "a", encoding="utf-8", newline="\n") as fh:
+        fh.write(lead + "".join(json.dumps(r) + "\n" for r in rows))
+
+
+def read_set_answers(
+    labels_path, *, sources: tuple[str, ...] | None = (HUMAN_SRC,)
+) -> list[dict]:
+    """The answers of one labelling set (``<set>/labels.json``, or the labelling server's reply that
+    holds the same list under ``labels``), filtered by each answer's ``source``. A person's answers
+    only, unless the caller names other sources. ``sources=None`` returns every answer and is for
+    the merge command, which checks the source of each.
+
+    A set is an inbox: the labels other tools use are in the game file (:func:`label_verdicts`).
+    """
+    doc = json.loads(Path(labels_path).read_text(encoding="utf-8-sig"))
+    answers = doc["labels"] if isinstance(doc, dict) else doc
+    if sources is None:
+        return list(answers)
+    if isinstance(sources, str) or not sources:
+        raise ValueError("sources must be a non-empty tuple of source names")
+    return [a for a in answers if a.get("source") in sources]
+
+
+def set_ball_positions(labels_path) -> dict[int, tuple[float, float]]:
+    """``{frame_idx: (x, y)}``: the balls a person placed in one labelling set, on the set's own
+    frame numbering."""
+    return {
+        int(a["frame_idx"]): (float(a["x"]), float(a["y"]))
+        for a in read_set_answers(labels_path)
+        if a.get("action") == "ball"
+        and a.get("x") is not None
+        and a.get("y") is not None
+    }
 
 
 def locate_frame(segments: list[dict], global_frame: int) -> tuple[str, int]:
@@ -116,9 +225,13 @@ def review_set_frame_basis(manifest: dict, segments: list[dict]) -> str:
       frame numbers mean nothing on the game's axis without a measured offset.
     """
     stem = _clip_stem(manifest)
+    # what the manifest states comes first: a set can name a segment as its clip and still number
+    # its frames on the game's axis
+    if "global_offset" in str(manifest.get("frame_basis") or ""):
+        return "game"
     if any(s["seg"] == stem for s in segments):
         return "segment"
-    if "global_offset" in str(manifest.get("frame_basis") or "") or stem == "combined":
+    if stem == "combined":
         return "game"
     return "other"
 
@@ -160,6 +273,8 @@ def review_set_rows(
         if e.get("seg") is not None and e.get("f") is not None
     }
     by_seg = {s["seg"]: s for s in segments}
+    if not src or not src.strip():
+        raise ValueError(f"{set_name}: rows need a src")
     rows = []
     for label in labels:
         index = int(label["frame_idx"])

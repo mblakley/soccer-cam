@@ -75,23 +75,16 @@ def _load_strata(game_dir: Path) -> dict[int, str]:
         (game_dir / "game.json").read_text(encoding="utf-8", errors="ignore")
     )
     offs = dd.seg_offsets(gj["segments"])
-    with open(p, encoding="utf-8", errors="ignore") as fh:
-        for ln in fh:
-            try:
-                r = json.loads(ln)
-            except Exception:
-                continue
-            if r.get("seg") is None or r.get("f") is None:
-                continue
-            g = offs.get(r["seg"], 0) + int(r["f"])
-            s = str(r.get("set", "")).lower()
-            out[g] = (
-                "AGREE"
-                if "agree" in s
-                else "HARD"
-                if any(k in s for k in ("clip", "hard", "diverge", "uncertain"))
-                else "NORMAL"
-            )
+    for (seg, f), r in dd.label_verdicts(p).items():
+        g = offs.get(seg, 0) + f
+        s = str(r.get("set", "")).lower()
+        out[g] = (
+            "AGREE"
+            if "agree" in s
+            else "HARD"
+            if any(k in s for k in ("clip", "hard", "diverge", "uncertain"))
+            else "NORMAL"
+        )
     return out
 
 

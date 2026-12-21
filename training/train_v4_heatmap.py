@@ -20,6 +20,7 @@ import argparse
 import json
 from pathlib import Path
 
+from training.data_prep.game_sidecars import set_ball_positions
 from training.data_prep.heatmap_dataset import HeatmapCropDataset
 
 # 05-27 sets share one human-corrected polygon; Irondequoit has its own.
@@ -51,16 +52,6 @@ def _is_held_out(name: str, clip: str = "") -> bool:
     n = name.lower()
     c = (clip or "").lower()
     return any(t in n or t in c for t in HELD_OUT_TOKENS)
-
-
-def _ball_labels(labels_path: Path) -> dict[int, tuple[float, float]]:
-    if not labels_path.exists():
-        return {}
-    out = {}
-    for label in json.loads(labels_path.read_text()):
-        if label.get("action") == "ball" and label.get("x") is not None:
-            out[int(label["frame_idx"])] = (float(label["x"]), float(label["y"]))
-    return out
 
 
 def _set_polygon(name: str) -> list:
@@ -96,7 +87,8 @@ def assemble_games(
             # CRITICAL eval-leak guard: spc_normal1 (+ any Spencerport set) is the
             # held-out evaluation GT and must never be trained on.
             continue
-        labels = _ball_labels(d / "labels.json")
+        answers = d / "labels.json"
+        labels = set_ball_positions(answers) if answers.exists() else {}
         if not labels:
             continue
         games.append(

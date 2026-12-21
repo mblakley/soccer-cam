@@ -1,0 +1,116 @@
+# Labels: where they live and how to use them
+
+The single reference for label storage. Ball labels have one home: `ball_labels.jsonl` beside each
+game's video. Do not add another store.
+
+## Every label store
+
+**truth**: tools read it as the answer. **inbox**: a person's answers land there; nothing should
+read it as truth until it is merged. **derived**: rebuilt from other data.
+
+| Path | What | Written by | Read by | Status |
+|---|---|---|---|---|
+| `<game dir>/ball_labels.jsonl` | ball verdicts per frame | `cli/merge_label_sets` (`append_label_rows`) | `data_prep/game_sidecars` and, through it, every consumer | truth |
+| `<game dir>/game.json` `game_state` | game phases | `field_edit_v2` (human), `data_prep/phase_detect` (detected; `source` says which) | `active_play_ranges` | truth where `source` is `human`, else derived |
+| `<game dir>/game.json` `field_polygon` | field outline | `field_edit_v2` (sets `field_polygon_source`, `field_polygon_verified`) | builders, evals, framer | truth when verified |
+| `<game dir>/game.json` truncation fields | cut-off recordings | `data_prep/trunc_flag` | pipeline | derived |
+| `D:/training_data/far_label/<set>/labels.json` | one labelling set's ball answers | labelling server, `/api/far-label` | `cli/merge_label_sets`; the exceptions below | inbox |
+| `.../far_label/<set>/manifest.json` | the set's frames and numbering | set builders (outside this server), `cli/inject_set_candidates` (adds hints) | server, merge command, older trainers | set bookkeeping |
+| `.../far_label/<set>/MERGED.json` | merge receipt | `cli/merge_label_sets --write` | `--status` | record |
+| `D:/training_data/far_label_rejected/<set>/`, `far_label_retired/<set>/` | sets taken out of the queue (same layout) | no tool in this repo (moved by hand) | nothing; not merged | inbox, set aside |
+| `D:/training_data/viewport_label/<set>/labels.json` | where the broadcast view should look (not ball labels) | labelling server, `/api/viewport-label`; manifests by `cli/build_viewport_label_queue`, `cli/extend_viewport_label_queue` | viewport benchmark | truth |
+| `G:/player_label/<set>/labels.json` (`PLAYER_LABEL_DIR`) | same-player and who-has-the-ball answers | labelling server, `/api/player-label` (the set builder is not on `main`) | player-tracking scoring | truth |
+| `D:/training_data/v4_fields/<game>/polygon.json` and its `canonical_paths` | field outline, warp pipeline | labelling server, `/api/field-boundary` | warp and field mask | truth |
+| `D:/training_data/games/<game>/` manifest database | older field outlines and phases | labelling server, `/api/field-boundary`, `/api/game-phases` | the same editors | legacy |
+| `D:/training_data/review_packets/<id>/annotation_results.json` | review-packet and gap answers | labelling server, `/api/packets`, `/api/gap-reviews` | packet ingestion | inbox, legacy |
+| `.../review_packets/ball_verify/verification_results.json`, `tracking_lab/feedback.json` | candidate verdicts, tile feedback | labelling server | tracking lab, threshold sweep | legacy |
+| `<recording>/field_polygon.json`, `phases.json` | the product pipeline's detections | `video_grouper/pipeline/steps` | pipeline steps | derived |
+
+## `ball_labels.jsonl` rows
+
+Append-only, one JSON object per line. The first line is a header:
+`{"_meta": {"schema": "ball_labels/1", "game_id": ..., "units": "source_px", "coord": "p=[x,y]", "actions": [...]}}`.
+
+| Field | Meaning |
+|---|---|
+| `seg` | segment file name without extension (`game.json` `segments[].seg`) |
+| `f` | 0-based frame within the segment; global frame = `global_offset` + `f` |
+| `a` | `ball`, `not_visible`, `out_of_play`, `obscured` (hidden, for example behind a player) |
+| `p` | `[x, y]` in the segment's source pixels. Required for `ball`. A few non-ball rows keep a position; readers ignore it |
+| `src` | who gave the verdict. Required |
+| `d_px` | ball diameter in source px |
+| `size_source` | `human`: the person drew `d_px`. A `d_px` without it is not read as a drawn size |
+| `set` | labelling set the row came from |
+| `ts` | when answered. ISO 8601 text in new rows; older rows hold integer epoch seconds; `null` where no one submitted it |
+| `frame_fix` | the row was moved to the judged frame: `from`, `offset`, `reason`, `date` |
+| `label_fix` | the verdict was corrected in place: `on`, `from`, `basis`, sometimes `submitted_at` |
+| `reviewer`, `hint`, `hint_p` | on some rows: who reviewed, and the machine hint they saw |
+
+`src` values:
+- `human`: a person's answer, including a hint the person accepted or corrected. The only value the
+  shared reader returns by default, and the only one the labelling page sends.
+- any other value: machine-generated, labels from a reference model. A caller gets these only by
+  naming the value in `sources=`.
+
+A set's answer carries the same thing in its `source` field, and the merge copies it into `src`.
+
+## Reading
+
+Use `training/data_prep/game_sidecars.py`. Never parse the file yourself
+(`tests/test_label_store_guard.py` fails if a new file does).
+
+- `label_verdicts(path, sources=("human",))`: `{(seg, f): row}`.
+- `load_human_labels(path, seg_offsets(segments), ranges=None)`: `(balls, not_visible)` by global
+  frame. `not_visible` holds `not_visible` and `out_of_play`; `obscured` frames are in neither.
+- `load_human_ball_sizes(path, offsets)`: drawn diameters.
+
+Rules: only the named sources count (people by default); among those, **the last row of a frame in
+the file wins**, so a later "not visible" removes an earlier ball. To drop warm-up, halftime and
+post-game, pass `ranges=active_play_ranges(segments, game_state)`; it returns `[]` when a game has
+no phases, so check before passing it (`[]` keeps nothing).
+
+## Writing, and the life of a labelling set
+
+1. Answers land in `far_label/<set>/labels.json`. This is an inbox.
+2. Merge them into the game files:
+   ```bash
+   python -m training.cli.merge_label_sets --all            # dry run
+   python -m training.cli.merge_label_sets --set NAME --write
+   python -m training.cli.merge_label_sets --status         # no receipt, newer answers, conflicts
+   ```
+   It appends only missing rows (or a drawn size the file lacks for the same verdict), backs up each
+   game file to `D:/training_data/label_backups/<time>/<game_id>/` first, and writes `MERGED.json`
+   in the set folder: row counts, conflicts, the game file's sha256 before and after, the answers'
+   sha256, the date; earlier receipts are kept under `previous`.
+3. The set folder stays where it is.
+
+It never writes a verdict that disagrees with the file's current one from the same source, or two
+sets' disagreeing verdicts; both are listed. It refuses a whole set whose frame basis is `other`,
+whose game cannot be told, whose answers lack `source` (or a person's answer lacks
+`submitted_at`), that has rows in the game file at other frames, or whose manifest says
+`evaluation_only` (`--include-evaluation` overrides).
+
+Any other writer must use `append_label_rows`, which refuses a row without `src`.
+
+## Exceptions: tools that still read a set's answers
+
+These score or train on a set's own clip and frame numbering, which the game file does not use.
+They read a person's answers only, through `read_set_answers` / `set_ball_positions`:
+`train_v4_heatmap`, `cli/build_human_crops`, `world_model/clip_eval`,
+`cli/far_upscale_measure --far-set`.
+
+## Traps
+
+- **Frame alignment.** A set's `frame_idx` means what its manifest says: a segment clip's frame, the
+  game's global frame, or something else (a trimmed or extracted recording). Never find the frame by
+  seeking in video and comparing; that wrote rows one or two frames late
+  ([DECISIONS](DECISIONS.md) 2026-06-26, 2026-12-09 (e)).
+- **Late rows.** Those rows were moved in place and carry `frame_fix`; sets on one game
+  (Irondequoit 06.15) were held. Anything built from the files before 2026-12-09 read the late rows.
+- **In-place fixes.** `frame_fix` and `label_fix` are exceptions to append-only. After one, the
+  set's original answers disagree with the file and the merge lists them as conflicts.
+- **Pinned benchmarks.** Scores pinned to a snapshot sha ([DECISIONS](DECISIONS.md) 2026-07-21)
+  are not comparable with a read of the live file under the rules above.
+- **Held-out and evaluation data.** A row does not say that its set was evaluation-only. Training
+  code must keep held-out games out itself.
+- **Rotated games.** `p` is in the upright frame; see "Rotated games" in `CLAUDE.md`.

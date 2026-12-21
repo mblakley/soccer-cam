@@ -52,6 +52,7 @@ def main() -> None:
 
     import cv2
 
+    from training.data_prep.game_sidecars import read_set_answers
     from training.data_prep.heatmap_dataset import (
         _dewarp_mask_gray,
         _far_margin_polygon,
@@ -81,7 +82,7 @@ def main() -> None:
         if not (man.exists() and lab.exists()):
             continue
         m = json.loads(man.read_text())
-        labels = [r for r in json.loads(lab.read_text()) if r.get("source") == "human"]
+        labels = read_set_answers(lab)
         if not labels:
             continue
         clip = m["clip"]

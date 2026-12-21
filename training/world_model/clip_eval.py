@@ -34,6 +34,7 @@ import math
 
 import numpy as np
 
+from training.data_prep.game_sidecars import set_ball_positions
 from training.world_model.eval import evaluate_recall
 from training.world_model.geometry import build_field_geometry
 from training.world_model.measurements import suppress_static_candidates
@@ -91,18 +92,8 @@ def load_clip(peaks_path: str):
 
 
 def load_gt(labels_path: str) -> list[tuple[int, float, float]]:
-    """Far-label ``labels.json`` → positioned GT ``[(frame, x, y)]`` (``ball`` only)."""
-    with open(labels_path) as f:
-        labels = json.load(f)
-    gt = []
-    for e in labels:
-        if (
-            e.get("action") == "ball"
-            and e.get("x") is not None
-            and e.get("y") is not None
-        ):
-            gt.append((int(e["frame_idx"]), float(e["x"]), float(e["y"])))
-    return sorted(gt)
+    """Far-label ``labels.json`` → positioned GT ``[(frame, x, y)]`` (a person's balls only)."""
+    return sorted((f, x, y) for f, (x, y) in set_ball_positions(labels_path).items())
 
 
 def load_reference(path: str) -> dict[int, tuple[float, float]]:
