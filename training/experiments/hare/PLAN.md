@@ -410,3 +410,27 @@ Round 1: mining does not improve the single-frame figure; it stays undecided unt
 can judge wrong locks. Round 2: +1.4 and +1.2 points, under the 3 required, so 30 epochs stays.
 Next is the v8 rebuild: held-out games and sets applied, West Seneca and Fairport 07.22 included in
 the hold-out, merged label files, re-stamped finds for the five re-phased games.
+
+### Owner's ideas and the order to test them (2026-12-21)
+
+Owner: window size by ball speed; do not throw away a weak pick that follows the track on the far
+side; have the full-field detector look near the last position first; more input channels (velocity,
+last position, players, outline, static objects). Agreed order after review; steps 1 to 8 need no
+training, v8 runs unchanged, the frozen benchmark is for confirmation only:
+1. Confidence against distance and size on saved scores.
+2. Saved `w20`, reach and `ladder_w20` results on the same stretches (fix first: forward claims from
+   `local` and `ring` are not counted as forward).
+3. Per-frame trace in the replay (predicted centre, crop, velocity, misses, peaks, rejections, B
+   candidates); classify the first cause of each loss.
+4. Local B without the ring search: around the last position against around the predicted one.
+5. Better restart choice (track continuity, motion, static spots).
+6. 384 window when the prediction is uncertain, against a second 256 crop along the direction; the
+   120 px acceptance radius grows with it.
+7. A separate, lower threshold only for continuing an established track.
+8. Player, outline and ball-size signals on saved candidates.
+9. Train the one or two new channels that helped.
+10. Benchmark, three seeds, and time on the Xe laptop.
+
+Step 1, first look (v7 base seed 0, single frames, within 15 px). Picks scoring 0.2 to 0.3: far 6
+right and 18 wrong, middle 0 and 4, near 1 and 0. A lower threshold by itself would add more wrong
+picks than right ones; it needs the track condition of step 7.
