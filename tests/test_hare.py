@@ -1769,3 +1769,150 @@ def test_the_two_anchor_look_back_aims_along_the_gap_and_carries_its_motion():
     assert sum(t in old.out and old.out[t][2] == "back" for t in gap) < 5
     assert all(abs(new.out[t][0] - ball[t][0]) < 1 for t in gap)
     assert np.allclose(new.vel, (10, 25), atol=1) and np.allclose(old.vel, 0.0)
+
+
+def _gap_ball():
+    """10 px a frame along x, turning at frame 9 to (10, 25) px a frame."""
+    return {
+        t: (1000.0 + 10 * t, 800.0)
+        if t <= 9
+        else (1090.0 + 10 * (t - 9), 800.0 + 25 * (t - 9))
+        for t in range(40)
+    }
+
+
+def _gap_run(
+    part, blind=range(10, 29), back_sees=True, restart_score=0.9, extra=4, sight=20
+):
+    """The hare is blind going forwards over ``blind`` (and backwards too unless
+    ``back_sees``); it sees within ``sight`` px of where it looks. The tortoise finds the ball at
+    the frame after the blind span."""
+    from training.experiments.hare.follow import REPAIR_PARTS, Follower
+
+    ball, back = _gap_ball(), []
+    stop = blind.stop
+
+    def peaks(t, centre):
+        if t in blind and not (back and back_sees):
+            return []
+        near = np.hypot(*np.subtract(ball[t], centre)) < sight
+        return [(*ball[t], 0.9)] if near else []
+
+    def tortoise(t):
+        if t >= stop:
+            back.append(t)
+        return [(*ball[t], restart_score, None)] if t == 0 or t >= stop else []
+
+    loop = Follower(
+        PeakHare(peaks),
+        tortoise,
+        patience=20,
+        repair=None if part is None else REPAIR_PARTS[part],
+    )
+    for t in range(stop + extra):
+        loop.step(t)
+    return loop, ball
+
+
+def test_the_repair_aims_along_the_line_between_credible_anchors():
+    old, ball = _gap_run(None)
+    aim, _ = _gap_run("aim")
+    gap = range(10, 29)
+    assert sum(t in old.out and old.out[t][2] == "back" for t in gap) < 5
+    assert all(aim.out[t][2] == "back" for t in gap)
+    assert all(np.hypot(*np.subtract(aim.out[t][:2], ball[t])) < 1 for t in gap)
+    # the forward answers are kept as given, before the repair
+    assert all(aim.forward[t][2] == "hare" for t in range(1, 10))
+    assert not any(t in aim.forward for t in gap)
+
+
+def test_the_repair_leaves_a_long_unsupported_gap_unknown_and_carries_no_velocity():
+    loop, _ = _gap_run("repair", back_sees=False, extra=1)
+    assert not any(t in loop.out for t in range(10, 29))  # no line through 19 frames
+    assert np.allclose(loop.vel, 0.0)  # one real find at the anchor is not a velocity
+
+
+def test_the_repair_velocity_comes_from_real_finds_only():
+    vel_only, _ = _gap_run("vel", extra=1)
+    combined, _ = _gap_run("repair", extra=1)
+    assert np.allclose(combined.vel, (10, 25), atol=1)  # from the finds the aim made
+    assert np.allclose(vel_only.vel, 0.0)  # the unaimed walk found nothing behind 29
+    from training.experiments.hare.follow import REPAIR_PARTS, Follower
+
+    loop = Follower(PeakHare(lambda t, c: []), lambda t: [], repair=REPAIR_PARTS["vel"])
+    loop.out = {
+        5: (0.0, 0.0, "interp"),
+        6: (5.0, 0.0, "interp"),
+        7: (10.0, 0.0, "back"),
+    }
+    assert np.allclose(loop._robust_velocity(7), 0.0)  # one real find is not enough
+
+
+def test_a_strong_hare_find_after_misses_repairs_the_short_gap_behind_it():
+    from training.experiments.hare.follow import REPAIR_PARTS, Follower
+
+    ball = {t: (1000.0 + 5 * t, 800.0) for t in range(30)}
+    went_back = []
+
+    def peaks(t, centre):
+        if 10 <= t < 14 and not went_back:
+            return []
+        if t >= 14:
+            went_back.append(t)
+        near = np.hypot(*np.subtract(ball[t], centre)) < 30
+        return [(*ball[t], 0.9)] if near else []
+
+    def run(repair):
+        went_back.clear()
+        loop = Follower(
+            PeakHare(peaks),
+            lambda t: [(*ball[t], 0.9, None)] if t == 0 else [],
+            patience=20,
+            repair=repair,
+        )
+        for t in range(20):
+            loop.step(t)
+        return loop
+
+    old, new = run(None), run(REPAIR_PARTS["aim"])
+    assert not any(t in old.out for t in range(10, 14))
+    assert all(new.out[t][2] == "back" for t in range(10, 14))
+
+
+def test_a_weak_restart_waits_for_two_consistent_finds_before_repairing():
+    # it sees far enough to follow from the restart without a velocity
+    weak, _ = _gap_run("aim", restart_score=0.4, sight=30)
+    assert all(weak.out[t][2] == "back" for t in range(10, 29))
+    assert weak.pending is None
+
+
+def test_scoring_keeps_forward_answers_apart_from_repairs():
+    from training.experiments.hare.follow import score_frame
+
+    label = (100.0, 100.0)
+    row = score_frame(
+        5, (0, 9), (300.0, 300.0, "back"), None, label, 10, (101.0, 100.0, "hare")
+    )
+    assert row["forward"] and row["overwritten"] and not row["with_back"]
+    row = score_frame(5, (0, 9), (100.0, 101.0, "interp"), None, label, 10, None)
+    assert not row["forward"] and row["interp_hit"] and not row["back_find"]
+    row = score_frame(
+        5, (0, 9), (100.0, 101.0, "back"), None, label, 10, (400.0, 0, "hare")
+    )
+    assert row["back_find"] and row["forward_wrong"] and not row["overwritten"]
+
+
+def test_a_longer_tail_keeps_the_scored_times_and_empties():
+    from training.experiments.hare import loop_dev
+
+    doc = {
+        "tail": 10,
+        "games": {
+            "heat__2026.06.06_vs_Fairport_away": {
+                "stretches": [{"replay": [60, 110], "times": [100], "empties": [104]}]
+            }
+        },
+    }
+    out = loop_dev.retail(doc, 40)
+    s = out["games"]["heat__2026.06.06_vs_Fairport_away"]["stretches"][0]
+    assert s == {"replay": [60, 140], "times": [100], "empties": [104]}

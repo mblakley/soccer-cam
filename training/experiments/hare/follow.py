@@ -119,7 +119,7 @@ RESTART = {
 }
 # The rule: a frame the hare cannot find is skipped; after `patience` frames in a row without
 # the ball the full-field detector looks. 10 frames is half a second at 20 fps.
-VARIANTS = {
+VARIANTS: dict[str, dict] = {
     # wait `patience` frames without the ball (20 = 1 s) before the full-field detector looks,
     # then go back over up to `back` frames with the hare
     "w20": {"patience": 20},
@@ -167,6 +167,40 @@ VARIANTS = {
     },
 }
 FRAMER = "_framer"  # suffix: the framer's tracker choosing over that version's rows
+# (f) the two-anchor repair after the review: only credible anchors, the search aimed along
+# the line between them, short supported holes filled, a robust velocity from real finds.
+# Each part alone and all together (the trigger and the anchors are shared).
+REPAIR_LATER_SCORE = 0.6  # a later anchor this strong needs no corroboration
+REPAIR_CORROBORATE = 2  # ... otherwise this many consistent finds after it
+REPAIR_CONSISTENT = (
+    3  # finds in a row, no switch or doubtful jump, before an earlier anchor
+)
+REPAIR_REACQUIRE = 3  # a hare find after at least this many misses triggers a repair
+REPAIR_FILL = 4  # holes of at most this many frames between real finds are filled
+REPAIR_VEL_FRAMES = (
+    5  # the velocity from real finds in this many frames, at least 3 of them
+)
+REPAIR_TURN_DEG = 60.0  # a turn this sharp within them (contact, bounce): no velocity
+REPAIR_PARTS = {
+    "aim": {"aim": True, "fill": False, "velocity": False},
+    "fill": {"aim": False, "fill": True, "velocity": False},
+    "vel": {"aim": False, "fill": False, "velocity": True},
+    "repair": {"aim": True, "fill": True, "velocity": True},
+}
+GENUINE = (
+    "hare",
+    "back",
+    "tortoise",
+    "local",
+    "ring",
+)  # found, not filled in
+# every forward version with each repair part: e.g. w20_repair_aim, w20_vdecay_repair
+for _base in [k for k in VARIANTS if k == "w20" or k.startswith("w20_")]:
+    if "anchor" in _base:
+        continue
+    for _part, _cfg in REPAIR_PARTS.items():
+        _name = f"{_base}_repair" if _part == "repair" else f"{_base}_repair_{_part}"
+        VARIANTS[_name] = {**VARIANTS[_base], "repair": _cfg}
 
 
 def _r(v, nd: int = 3):
@@ -213,6 +247,7 @@ class Follower:
         vdecay=None,
         restart=None,
         anchor=False,
+        repair=None,
         diameter=None,
         inside=None,
         motion=None,
@@ -228,6 +263,13 @@ class Follower:
         # a zero velocity, carries the forward state on
         self.anchor = anchor
         self.last_good: tuple | None = None  # (t, (x, y)) of the last hare find
+        # (f) ``repair``: one of REPAIR_PARTS
+        self.repair = repair
+        self.consistent = 0  # consistent finds in a row
+        self.earlier: tuple | None = None  # (t, (x, y)): credible earlier anchor
+        self.pending: dict | None = None  # a later anchor waiting for corroboration
+        # the forward answer at each frame as the loop gave it, before any repair
+        self.forward: dict[int, tuple] = {}
         self.diameter, self.inside, self.motion = diameter, inside, motion
         self.v_unc = (kalman or {}).get("v_unsure", 0.0)  # diameters per frame
         self.hits = 0  # hare finds in a row since the last restart, switch or miss
@@ -519,6 +561,7 @@ class Follower:
     def step(self, t: int):
         if self.trace is None:
             self._step(t)
+            self._keep_forward(t)
             return
         self._rec = {
             "t": t,
@@ -532,6 +575,7 @@ class Follower:
         }
         try:
             self._step(t)
+            self._keep_forward(t)
         finally:
             rec, self._rec = self._rec, None
             got = self.out.get(t)
@@ -540,6 +584,11 @@ class Follower:
             rec["after"] = {"pos": _r(self.pos), "vel": _r(self.vel), "lost": self.lost}
             rec["calls"] = self.tortoise_calls
             self.trace.append(rec)
+
+    def _keep_forward(self, t: int):
+        got = self.out.get(t)
+        if got is not None and got[2] in FORWARD:
+            self.forward[t] = got
 
     def _step(self, t: int):
         self._passed_through_the_middle()
@@ -585,12 +634,17 @@ class Follower:
                     and self.hits >= self.restart["credible_hits"]
                 ):
                     self.credible = (float(found[0]), float(found[1]), t)
+                missed = self.lost
                 self.pos, self.lost, self.seen_t = found[:2], 0, t
                 self.out[t] = (*found[:2], "hare")
                 self.last_good = (t, found[:2].copy())
+                if self.repair is not None:
+                    self._repair_after_find(t, found, missed, doubtful)
                 return
             self.lost += 1
             self.hits = 0
+            self.consistent = 0
+            self._drop_pending()
             if self.ladder and self._ladder_step(t, centre):
                 return
             if self.lost < self.patience:
@@ -607,6 +661,10 @@ class Follower:
         self.v_unc, self.hits = (self.kalman or {}).get("v_unsure", 0.0), 0
         self.seen_t = t
         self.out[t] = (*self.pos, "tortoise")
+        if self.repair is not None:
+            self.consistent = 0
+            self._later_anchor(t, found[2], doubtful=False)
+            return
         self._look_back(t)
 
     def _second_opinion(self, t: int) -> bool:
@@ -626,8 +684,11 @@ class Follower:
         return True
 
     def _look_back(self, t: int, redo: int = 0):
-        centre, misses = self.pos, 0
-        later, later_at = np.asarray(self.pos, float), t
+        start = np.asarray(
+            self.out[t][:2], float
+        )  # the find at t (the position, unless late)
+        centre, misses = start, 0
+        later, later_at = start, t
         before = self.last_good if self.anchor else None
         if before is not None and not (t - self.back <= before[0] < t):
             before = None  # the last good find is outside the look-back
@@ -668,6 +729,150 @@ class Follower:
         there = np.asarray(self.out[u][:2], float) if span else before[1]
         self.vel = (np.asarray(self.pos, float) - there) / (t - u)
         self.last_good = (t, np.asarray(self.pos, float).copy())
+
+    # ------------------------------------------------------------ (f) repair
+
+    def _repair_after_find(self, t, found, missed, doubtful):
+        """After a forward hare find: keep the run of consistent finds and the credible
+        earlier anchor; a find after several misses is a later anchor; a pending later anchor
+        is corroborated by consistent finds."""
+        self.consistent = 0 if doubtful else self.consistent + (1 if missed == 0 else 0)
+        if missed >= REPAIR_REACQUIRE:
+            self.consistent = 0 if doubtful else 1
+            self._later_anchor(t, found[2], doubtful)
+            return
+        if self.pending is not None:
+            # the first find after the anchor has no velocity to agree with yet
+            if doubtful and self.pending["seen"] > 0:
+                self._drop_pending()
+            else:
+                self.pending["seen"] += 1
+                if self.pending["seen"] >= REPAIR_CORROBORATE:
+                    p, self.pending = self.pending, None
+                    self._repair(p["t"], p["earlier"], now=t)
+        if self.consistent >= REPAIR_CONSISTENT:
+            self.earlier = (t, np.asarray(found[:2], float).copy())
+
+    def _later_anchor(self, t, score, doubtful):
+        """A find after a gap: repair now when it is strong, else after corroboration (the
+        one-sided look-back runs now for a restart, as before)."""
+        earlier = self.earlier
+        if doubtful:
+            earlier = None
+        if score >= REPAIR_LATER_SCORE:
+            self._repair(t, earlier, now=t)
+            return
+        self.pending = {
+            "t": t,
+            "earlier": earlier,
+            "seen": 0,
+            "restart": self.out[t][2] == "tortoise",
+        }
+
+    def _drop_pending(self):
+        """A later anchor that was not corroborated: a restart gets the ordinary look-back
+        it would have had (from its own frame), a hare find nothing."""
+        p, self.pending = self.pending, None
+        if p is not None and p["restart"]:
+            self._look_back(p["t"])
+
+    def _plausible(self, a, b, dt) -> bool:
+        """Could one ball travel from ``a`` to ``b`` in ``dt`` frames?"""
+        if self.world is None:
+            return True
+        wa, wb = self.world(*a), self.world(*b)
+        reach = VMAX_M_S * dt / self.fps + self.slack_m
+        return bool(np.hypot(wa[0] - wb[0], wa[1] - wb[1]) <= reach)
+
+    def _repair(self, t, earlier, now):
+        """Walk back from the later anchor at ``t``. ``aim``: crops placed on the line to the
+        credible earlier anchor, the peak chosen by score and closeness to it. ``fill``: only
+        holes of at most REPAIR_FILL frames between real finds are filled. ``velocity``: the
+        forward velocity from real finds near ``now``. Backward patience and the bar are as
+        before; a missing frame leaves the gap open."""
+        part = self.repair
+        b = np.asarray(self.out[t][:2], float)
+        if earlier is not None and not (
+            t - self.back <= earlier[0] < t
+            and self._plausible(earlier[1], b, t - earlier[0])
+        ):
+            earlier = None
+        later, later_at, misses = b, t, 0
+        for s in range(t - 1, max(t - self.back, 0) - 1, -1):
+            if earlier is not None and s <= earlier[0]:
+                break
+            if s in self.out and self.out[s][2] != "interp":
+                break
+            if part["aim"] and earlier is not None:
+                w = (s - earlier[0]) / (later_at - earlier[0])
+                centre = earlier[1] + w * (later - earlier[1])
+            else:
+                centre = later
+            found = self._h(s, centre, "back")
+            if found is None:
+                break
+            pick = None
+            if part["aim"] and earlier is not None:
+                d = self._diam(centre)
+                spread = max(2.0 * d, 16.0)
+                best = -1.0
+                for q in getattr(self.hare, "last_peaks", None) or [found]:
+                    q = np.asarray(q, float)
+                    dist = float(np.hypot(*(q[:2] - centre)))
+                    if q[2] >= self.accept and dist <= self.reach:
+                        value = q[2] * float(np.exp(-0.5 * (dist / spread) ** 2))
+                        if value > best:
+                            pick, best = q, value
+            elif self._near(np.asarray(found, float), centre):
+                pick = np.asarray(found, float)
+            if pick is None:
+                misses += 1
+                if misses >= self.patience:
+                    break
+                continue
+            misses = 0
+            self.out[s] = (*pick[:2], "back")
+            self._fill(s, pick[:2], later_at, later, part["fill"])
+            later, later_at = pick[:2], s
+        if earlier is not None and part["fill"]:
+            self._fill(earlier[0], earlier[1], later_at, later, True)
+        if part["velocity"]:
+            self.vel = self._robust_velocity(now)
+
+    def _fill(self, a, pa, b, pb, short_only):
+        """Straight line over the frames strictly between real finds at ``a`` and ``b``."""
+        if short_only and b - a - 1 > REPAIR_FILL:
+            return
+        for u in range(a + 1, b):
+            if u not in self.out or self.out[u][2] == "interp":
+                w = (u - a) / (b - a)
+                self.out[u] = (
+                    *((1 - w) * np.asarray(pa) + w * np.asarray(pb)),
+                    "interp",
+                )
+
+    def _robust_velocity(self, now) -> np.ndarray:
+        """Median of pairwise slopes over the real finds in the last REPAIR_VEL_FRAMES frames
+        (at least 3); zero with fewer, or when the path turns sharply within them."""
+        pts = [
+            (u, np.asarray(self.out[u][:2], float))
+            for u in range(now - REPAIR_VEL_FRAMES + 1, now + 1)
+            if u in self.out and self.out[u][2] in GENUINE
+        ]
+        if len(pts) < 3:
+            return np.zeros(2)
+        first = pts[1][1] - pts[0][1]
+        last = pts[-1][1] - pts[-2][1]
+        if np.hypot(*first) > 2 and np.hypot(*last) > 2:
+            cos = float(first @ last / (np.hypot(*first) * np.hypot(*last)))
+            if cos < np.cos(np.radians(REPAIR_TURN_DEG)):
+                return np.zeros(2)
+        slopes = [
+            (pj - pi) / (tj - ti)
+            for k, (ti, pi) in enumerate(pts)
+            for tj, pj in pts[k + 1 :]
+        ]
+        return np.median(np.asarray(slopes), axis=0)
 
 
 def lead_in(seed: int, game_id: str, start: int) -> int:
@@ -1154,16 +1359,25 @@ def run_clip(
     return followers, alone, seen, sorted(set(wanted) - decoded)
 
 
-def score_frame(t, clip, got, alone, label, diameter):
+def score_frame(t, clip, got, alone, label, diameter, forward=None):
+    """One labelled frame. ``got`` is the final answer (after any look-back or repair);
+    ``forward`` the answer the loop gave going forwards at that frame, kept before any repair
+    (None: none given). Forward, backward finds and filled-in estimates are kept apart."""
     tol = max(diameter, MATCH_PX)
 
     def hit(p):
         return p is not None and bool(np.hypot(p[0] - label[0], p[1] - label[1]) <= tol)
 
+    src = None if got is None else got[2]
     return {
         "t": t,
         "clip": clip[0],
-        "forward": got is not None and got[2] in FORWARD and hit(got),
+        "forward": hit(forward),
+        "forward_claim": forward is not None,
+        "forward_wrong": forward is not None and not hit(forward),
+        "back_find": src == "back" and hit(got),
+        "interp_hit": src == "interp" and hit(got),
+        "overwritten": hit(forward) and not hit(got),
         "with_back": hit(got),
         "answered": got is not None,
         "in_view": got is not None
@@ -1456,6 +1670,8 @@ def main(argv=None):
         empty_rows: dict[str, list] = {k: [] for k in scored_names}
         searches: dict[int, list] = {}
         framed: dict[str, list] = {k: [] for k in scored_names}
+        # the forward answers as the loop gave them, before any look-back or repair
+        forward_answers: dict[str, list] = {k: [] for k in scored_names}
         still = []  # the stationary camera, which no model changes
         view = None
         held = set()
@@ -1643,6 +1859,11 @@ def main(argv=None):
                     }
                     for r, x in zip(auto, held_width, strict=True)
                 ]
+                forward_answers[name] += [
+                    [t, float(x), float(y), src]
+                    for t, (x, y, src) in sorted(getattr(f, "forward", {}).items())
+                    if clip[0] <= t <= clip[1]
+                ]
                 for t in sorted(empties):
                     if scored[0] <= t <= scored[1]:
                         got = f.out.get(t)
@@ -1650,12 +1871,21 @@ def main(argv=None):
                             {
                                 "t": t,
                                 "claimed": got is not None,
+                                "forward_claimed": t in getattr(f, "forward", {}),
                                 "source": None if got is None else got[2],
                             }
                         )
                 for t, b in alone.items():
                     d = float(geo.expected_ball_diameter_px(np.array([labels[t]]))[0])
-                    row = score_frame(t, scored, f.out.get(t), b, labels[t], d)
+                    row = score_frame(
+                        t,
+                        scored,
+                        f.out.get(t),
+                        b,
+                        labels[t],
+                        d,
+                        getattr(f, "forward", {}).get(t),
+                    )
                     row["band"] = depth_band(labels[t][1], polygon)
                     rows[name].append(row)
         shutil.rmtree(work, ignore_errors=True)
@@ -1741,6 +1971,7 @@ def main(argv=None):
                 "cost": cost[name],
                 "shares": share,
                 "rows": r,
+                "forward_answers": forward_answers[name],
             }
             print(
                 f"{g['game_id']} {name}: {frames} frames, {len(r)} labels, "

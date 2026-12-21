@@ -115,6 +115,24 @@ def build(games, gap: int, lead: int, tail: int) -> dict:
     return out
 
 
+def retail(doc: dict, tail: int) -> dict:
+    """The same stretches with a longer tail after the last labelled time (the replay then
+    also reads the model's lookahead past it). The labelled times and the empty frames scored
+    stay exactly as they were; a tail that would come near the benchmark stops short of it."""
+    out = {**doc, "tail": tail, "retailed_from": doc["tail"], "games": {}}
+    for gid, g in doc["games"].items():
+        stretches, short = [], 0
+        for s in g["stretches"]:
+            a, b = s["replay"]
+            end = max(b, s["times"][-1] + tail)
+            while end > b and bench_clash(gid, (a, end)):
+                end -= 1
+            short += end < s["times"][-1] + tail
+            stretches.append({**s, "replay": [a, end]})
+        out["games"][gid] = {**g, "stretches": stretches, "tail_cut_short": short}
+    return out
+
+
 def load_plan(doc: dict, game_id: str, game_dir: Path, gj_bytes: bytes):
     """``(plan, labels, empties, role)`` for ``follow.py``: the fixed stretches, with today's
     positions at the recorded label times. A recorded time that is no longer a ball label, a
@@ -191,6 +209,37 @@ def compare(reports: dict, base: str, camera: str) -> dict:
     return res
 
 
+def answer_counts(reports: dict, base: str) -> dict:
+    """Per version and seed, practice games: forward answers newly correct and newly wrong
+    against ``base``, correct forward answers a repair overwrote, frames a backward find or a
+    filled-in estimate got right, and forward claims on frames with no ball visible."""
+    out: dict = {}
+    for seed, rep in sorted(reports.items()):
+        for gid, g in rep.items():
+            if ROLES.get(gid) != "dev" or base not in g["variants"]:
+                continue
+            ref = {r["t"]: r for r in g["variants"][base]["rows"]}
+            for name, v in g["variants"].items():
+                c = out.setdefault(name, {}).setdefault(
+                    seed,
+                    collections.Counter(),
+                )
+                for r in v["rows"]:
+                    b = ref.get(r["t"])
+                    if b is None or "forward_claim" not in r:
+                        continue
+                    c["newly_correct"] += r["forward"] and not b["forward"]
+                    c["newly_wrong"] += r["forward_wrong"] and not b["forward_wrong"]
+                    c["overwritten"] += r["overwritten"]
+                    c["back_find"] += r["back_find"]
+                    c["interp_hit"] += r["interp_hit"]
+                c["false_forward_claims"] += sum(
+                    bool(e.get("forward_claimed")) for e in v["empty_rows"]
+                )
+                c["empty_frames"] += len(v["empty_rows"])
+    return {n: {s: dict(c) for s, c in per.items()} for n, per in out.items()}
+
+
 def base_shares(reports: dict, base: str) -> dict:
     out = {}
     for seed, rep in sorted(reports.items()):
@@ -248,6 +297,10 @@ def main(argv=None):
     b.add_argument("--gap", type=int, default=40)
     b.add_argument("--lead", type=int, default=40)
     b.add_argument("--tail", type=int, default=10)
+    r = sub.add_parser("retail", help="the same stretches with a longer tail")
+    r.add_argument("--intervals", required=True)
+    r.add_argument("--tail", type=int, required=True)
+    r.add_argument("--out", required=True)
     c = sub.add_parser("compare")
     c.add_argument(
         "--report", action="append", required=True, help="SEED=follow report"
@@ -259,6 +312,12 @@ def main(argv=None):
         doc = build(json.loads(Path(a.games).read_bytes()), a.gap, a.lead, a.tail)
         Path(a.out).write_text(json.dumps(doc, indent=1) + "\n")
         return
+    if a.cmd == "retail":
+        doc = retail(json.loads(Path(a.intervals).read_bytes()), a.tail)
+        Path(a.out).write_text(json.dumps(doc, indent=1) + "\n")
+        for gid, g in doc["games"].items():
+            print(f"{gid}: {g['tail_cut_short']} tails cut short by the benchmark")
+        return
     reports = {}
     for item in a.report:
         seed, path = item.split("=", 1)
@@ -269,6 +328,10 @@ def main(argv=None):
         res = compare(reports, a.base, camera)
         full[camera] = res
         print_compare(res, camera)
+    full["answers"] = answer_counts(reports, a.base)
+    print("\n== answers on practice games (per seed)")
+    for name, per in sorted(full["answers"].items()):
+        print(f"{name:34s} " + " | ".join(f"s{k} {v}" for k, v in per.items()))
     if a.out:
         Path(a.out).write_text(json.dumps(full))
 
