@@ -486,3 +486,16 @@ No fixed gain is required to keep a change.
 - The frozen benchmark is a progress check after a batch of kept changes, not the judge of each one,
   so the hare is not tuned to it. Report the score with its spread.
 - The 8-hour limit still applies.
+
+### Owner, 2026-12-21: use the framer's logic to decide where the hare looks
+
+Yes for choosing the ball, not for aiming from the camera path (it is smoothed and lags on purpose).
+`inference/experiment_framer.py` already removes fixed responses, picks one track by score, field
+speed, miss and restart costs, and bridges short gaps; `inference/ball_tracker.py` has player
+density, out-of-bounds restart spots and aerial bridging. It needs the whole clip and only sees rows
+that were looked at, so:
+1. Hare looks forward a few seconds and keeps its top few peaks, not only the best, with B's rows.
+2. The framer's tracker chooses the track over that window.
+3. Its gaps and doubtful spans say where the hare or B looks again; its recent motion aims the next crop.
+First test, no training: run that tracker over the replay's rows on the practice clips and compare
+ball-in-view with the loop's own choices. Comes before writing more choice rules into `follow.py`.
