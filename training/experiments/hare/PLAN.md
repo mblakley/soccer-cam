@@ -527,3 +527,14 @@ along the line (the flight arc where it applies) between the last good position 
 the find after it, search there, update the path from what is found, redo the fill, and replace the
 carried velocity with the repaired path. The arc fit gets the same loop (arc, look along it, refit,
 redraw), judged by hidden-middle error.
+
+### Owner, 2026-12-21: wind stabilization early, and use its data
+
+Measure the per-frame camera shift once per game, before detection (phase correlation on the L/C/R
+background bands, cumulative excursion against the segment reference), and keep it as derived data
+next to the video with a README of how it was made. Uses, in order: (1) rate each game for wind from
+the measured shift as well as from audio; (2) align the t-2 and t+2 frames to t before the diff
+channels (inference only, then retrain if it helps); (3) correct the polygon and predicted positions
+by the shift. Check first how much of the diff energy is shake on windy games, and the hare's hit rate
+raw against aligned on practice games. Running in the wind task. EXP-BALL-57: no effect for the old
+detector at moderate wind, so the gain, if any, is in the diff channels and the extreme tail.
