@@ -462,3 +462,16 @@ Steps 5 to 10 run only for causes step 3 shows. Adoption rule unchanged.
 Owner's time, in order: the three benchmark sets; then at most 18 judgements on the traced losses; then
 either top-of-picture exits (at most 16) or occlusion and replacement cases (at most 12), whichever
 step 3 points to. Stop when more answers cannot change which experiment runs next.
+
+### Owner, 2026-12-21: arcs, players, timing
+
+- **Arcs.** A skewed or off-square camera bends the flight path as seen, and the field outline shows how
+  it is skewed. Use the outline for the camera's aim. Known limit (`docs/BALL_GEOMETRY_PHYSICS.md`
+  G7-G10): painted lines fix the shape only up to scale, and fitted camera heights (1.3 to 3.2 m on
+  most games) miss the real 3.7 to 4.9 m. A measured camera height and field size per game would pin
+  the scale; ask when step 9 starts.
+- **Players.** Context, not a filter: at least one player is almost always moving toward the ball.
+  First test on saved candidates: does "players near and moving toward it" rank the real ball above
+  wrong picks, many of which are on players' kit and feet.
+- **Timing** (Xe speed) is set aside: work on the hare's accuracy. The 8-hour budget still stands as
+  the final constraint.
