@@ -75,7 +75,7 @@ RING = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)]
 LEAD_IN = (181, 200)  # unscored frames replayed before a fixed stretch
 TAIL = 40  # frames replayed after it, so the look-back and the camera see what follows
 FIXED_HFOV = 52.0  # the fixed-width camera's view, degrees
-CONFLICT_PX = 30.0  # two verdicts on one frame further apart than this disagree
+CONFLICT_FLOOR_PX = 6.0  # two positions on one frame may always differ by this much
 LADDER = {"near": 3, "local": 8, "every": 4, "ring": 160}
 # The rule: a frame the hare cannot find is skipped; after `patience` frames in a row without
 # the ball the full-field detector looks. 10 frames is half a second at 20 fps.
@@ -398,24 +398,35 @@ def check_model(run: Path, holdout) -> dict:
     return man
 
 
-def _agree(a, b) -> bool:
-    """Do two ``(action, xy)`` verdicts say the same for scoring?"""
+def _agree(a, b, diameter) -> bool:
+    """Do two ``(action, xy)`` verdicts say the same for scoring? Two positions do when they are
+    at most one expected ball diameter apart (``diameter(xy)`` in px), or the floor if larger.
+    """
     if (a[0] == "ball") != (b[0] == "ball"):
         return False
-    return a[0] != "ball" or np.hypot(a[1][0] - b[1][0], a[1][1] - b[1][1]) <= (
-        CONFLICT_PX
-    )
+    if a[0] != "ball":
+        return True
+    apart = np.hypot(a[1][0] - b[1][0], a[1][1] - b[1][1])
+    return apart <= max(CONFLICT_FLOOR_PX, diameter(a[1]))
 
 
-def benchmark_labels(set_dir: Path, game_id: str, segments, times, verdicts):
+def benchmark_labels(set_dir: Path, game_id: str, segments, times, verdicts, diameter):
     """``(balls {t: xy}, non-ball frames)`` at the benchmark times, from the answers of the
     benchmark's own labelling set. ``verdicts`` is the game file's: it supplies no answer, but a
-    disagreement with it is refused, as is a time the set does not answer."""
+    disagreement with it is refused, as is a time the set does not answer. A set holding an
+    answer copied from another set is refused: every answer must be a direct judgement.
+    ``diameter(xy)`` is the expected ball diameter in px at a position."""
     manifest = json.loads((set_dir / "manifest.json").read_text(encoding="utf-8-sig"))
     if manifest.get("game_id") != game_id:
         raise SystemExit(f"refused: {set_dir.name} is not a set of {game_id}")
+    answers = read_set_answers(set_dir / "labels.json")
+    copied = [a for a in answers if a.get("copied_from")]
+    if copied:
+        raise SystemExit(
+            f"refused: {set_dir.name}: {len(copied)} answers are copied from another set"
+        )
     rows = review_set_rows(
-        read_set_answers(set_dir / "labels.json"),
+        answers,
         manifest,
         segments,
         set_name=set_dir.name,
@@ -433,7 +444,7 @@ def benchmark_labels(set_dir: Path, game_id: str, segments, times, verdicts):
             said[t].append(other[:2])
     missing = sorted(set(times) - set(said))
     conflicting = sorted(
-        t for t, v in said.items() if not all(_agree(v[0], x) for x in v[1:])
+        t for t, v in said.items() if not all(_agree(v[0], x, diameter) for x in v[1:])
     )
     if missing or conflicting:
         raise SystemExit(
@@ -955,12 +966,21 @@ def main(argv=None):
             verdict_tuples(label_verdicts(path, game_id=gid)) if path.exists() else {}
         )
         set_dir = Path(a.holdout_sets_dir) / intervals["games"][gid]["set"]
+        gj = json.loads(gj_bytes)
+        seg0 = gj["segments"][0]
+        field = build_field_geometry(
+            np.asarray(gj["field_polygon"], float),
+            image_size=(int(seg0["w"]), int(seg0["h"])),
+        )
+        if field is None:
+            raise SystemExit(f"refused: {gid} has no field geometry")
         answers = benchmark_labels(
             set_dir,
             gid,
-            json.loads(gj_bytes)["segments"],
+            gj["segments"],
             {t for p in plan for t in p["times"]},
             verdicts,
+            lambda xy, g=field: float(g.expected_ball_diameter_px(np.array([xy]))[0]),
         )
         sha = hashlib.sha256((set_dir / "labels.json").read_bytes()).hexdigest()
         fixed[gid] = (plan, *answers, sha)

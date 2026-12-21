@@ -1259,13 +1259,62 @@ def test_benchmark_answers_are_the_sets_own_not_the_game_files(tmp_path):
     said = {"frame_idx": 105, "action": "not_visible", "source": "human"}
     (tmp_path / "labels.json").write_text(json.dumps([said]))
     segs = [{"seg": "a", "global_offset": 100, "frames": 50}]
-    balls, others = benchmark_labels(tmp_path, "g", segs, {105}, {})
+    px = lambda xy: 10.0  # noqa: E731
+    balls, others = benchmark_labels(tmp_path, "g", segs, {105}, {}, px)
     assert balls == {} and others == {105}
     old = {("a", 5): ("ball", (1.0, 1.0), {})}  # an older verdict that disagrees
     with pytest.raises(SystemExit, match="conflicting"):
-        benchmark_labels(tmp_path, "g", segs, {105}, old)
+        benchmark_labels(tmp_path, "g", segs, {105}, old, px)
     with pytest.raises(SystemExit, match="not a set of"):
-        benchmark_labels(tmp_path, "other", segs, {105}, {})
+        benchmark_labels(tmp_path, "other", segs, {105}, {}, px)
+
+
+@pytest.mark.parametrize(
+    "diameter,apart,agrees",
+    [(5.0, 6.0, True), (5.0, 6.5, False), (20.0, 20.0, True), (20.0, 20.5, False)],
+)
+def test_benchmark_positions_may_differ_by_one_ball_or_the_floor(
+    tmp_path, diameter, apart, agrees
+):
+    from training.experiments.hare.follow import benchmark_labels
+
+    (tmp_path / "manifest.json").write_text(
+        json.dumps(
+            {"game_id": "g", "frame_basis": "game.json segments global_offset + f"}
+        )
+    )
+    said = {"frame_idx": 105, "action": "ball", "x": 100.0, "y": 50.0}
+    (tmp_path / "labels.json").write_text(json.dumps([said | {"source": "human"}]))
+    segs = [{"seg": "a", "global_offset": 100, "frames": 50}]
+    old = {("a", 5): ("ball", (100.0 + apart, 50.0), {})}
+
+    def run():
+        return benchmark_labels(tmp_path, "g", segs, {105}, old, lambda xy: diameter)
+
+    if agrees:
+        assert run() == ({105: (100.0, 50.0)}, set())
+    else:
+        with pytest.raises(
+            SystemExit, match=r"no answer at 0 times.*conflicting verdicts at \[105\]"
+        ):
+            run()
+
+
+def test_a_copied_benchmark_answer_is_refused(tmp_path):
+    from training.experiments.hare.follow import benchmark_labels
+
+    (tmp_path / "manifest.json").write_text(
+        json.dumps(
+            {"game_id": "g", "frame_basis": "game.json segments global_offset + f"}
+        )
+    )
+    said = {"frame_idx": 105, "action": "not_visible", "source": "human"}
+    (tmp_path / "labels.json").write_text(
+        json.dumps([said | {"copied_from": "another"}])
+    )
+    segs = [{"seg": "a", "global_offset": 100, "frames": 50}]
+    with pytest.raises(SystemExit, match="copied"):
+        benchmark_labels(tmp_path, "g", segs, {105}, {}, lambda xy: 10.0)
 
 
 def test_mining_stretches_are_cut_around_held_frames():
