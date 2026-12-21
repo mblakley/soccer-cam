@@ -515,6 +515,10 @@ def main() -> None:
                     (gdir / "samples.jsonl").read_bytes()
                 ),
                 "samples": len(samples),
+                # counted again: decoding can drop a sample, and these must match what was written
+                "positives": sum(x["kind"] == "ball" for x in samples),
+                "empties": sum(x["kind"] == "empty" for x in samples),
+                "crops": len(samples) * per_frame,
                 "bytes": nbytes,
                 "kb_per_crop": round(
                     nbytes / max(1, len(samples) * per_frame) / 1024, 1
