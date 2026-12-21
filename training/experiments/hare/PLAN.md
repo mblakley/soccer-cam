@@ -517,3 +517,13 @@ frames, not the cause. True labels are every 8 frames or more; what was taken an
 hidden are read from filmstrips. Order that follows: (a) keep a continuing track against other peaks
 and choose restarts with the framer's tracker, field and static evidence; (b) drop the carried
 velocity after a doubtful jump; (c) hidden-ball handling. Larger windows drop to the bottom.
+
+### Owner, 2026-12-21: feed a strong later find back into the gap
+
+A strong detection a few frames later should update the miss and give a better line between the two
+detections. Today `_look_back` walks back from the late find only, centre updating step by step,
+and fills skipped frames with a straight line. Test a two-anchor look-back: aim each earlier frame
+along the line (the flight arc where it applies) between the last good position before the gap and
+the find after it, search there, update the path from what is found, redo the fill, and replace the
+carried velocity with the repaired path. The arc fit gets the same loop (arc, look along it, refit,
+redraw), judged by hidden-middle error.
