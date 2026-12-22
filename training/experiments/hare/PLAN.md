@@ -448,6 +448,20 @@ B the 19 s refers to; the ball can leave the top of the picture and return elsew
 3. Trace development losses and name the first cause of each (at least 80% of episodes, and check the
    leading cause without the Fairport goal-object episode). Up to six cases for the owner.
 4. Wind displacement from static points; elapsed time in place of frame count; errors by position.
+   *Wind result (2026-12-21, EXP-WIND-AUDIO-01):* every game now has an audio wind score and class, and 33
+   have measured shake; the table is `wind_by_game.csv` here (game, recorder family, hare role, audio score
+   in dB, audio class, measured 2-frame shake percentiles in source px, share of steps over 3 px,
+   measured class, final wind class and its source). Records go to `wind_ratings.jsonl` beside each
+   video (`game_sidecars.read_wind_rating`; staged, written after the owner confirms). Findings: the audio
+   score ranks shake with Spearman 0.65 (Reolink, 21 games, interval 0.21 to 0.92); the three windy
+   Reolink games are Fairport 06.06, Sullivan 06.06 and West Seneca 14.40, all hare test or benchmark
+   games; Cleveland is a false alarm; gust seconds are not shakier than random ones. Shake is 0.1 to
+   1.4 px per 2 frames in most games, 2.4 to 3.7 px in the windy ones. Aligning the neighbours by the
+   measured global shift lowered diff energy in 3 of 6 games with shake and raised it in 3 (Fairport
+   06.06, West Seneca, Spencerport): not yet worth a retraining run. Next, inference only: v8 on Sullivan
+   and Fairport 06.06 test crops with raw against aligned neighbours (a better, per-patch shift
+   estimate first); and, if the owner wants the shift series for the whole game, about 65 to 110 min
+   per game on the server (decode-bound), run first on the three windy games.
 5. B restart choice: continuity, reach, static spots, game-ball handoff at restarts.
 6. Local B without the ring: last position against predicted.
 7. Hidden-ball handling; then ball and player velocity together.

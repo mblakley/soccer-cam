@@ -6729,3 +6729,105 @@ and `anchors_from_measurement` raises unconditionally; the UI has no adopt contr
 necessary but insufficient - a fix must discriminate a **ghost** from a **step**, which is new work
 with its own acceptance bar. Shards: `F:/archive/duo3_stitch/harvest/report_shards_dense/` (78
 `.npz`). Full write-up: `reolink-duo3-tweaks/docs/STITCH_CALIBRATION.md` section 15.5.
+
+## EXP-WIND-AUDIO-01: rate every game's wind from its audio, checked against measured camera shake (2026-12-21)
+
+**Question (owner).** Can windy games be found from the audio alone, and does wind explain the
+hare's tracking errors?
+
+**Method, as run (code `training/data_prep/wind_audio.py`, `wind_shake.py`, `wind_rating.py` at the
+commit named in each record's `code_sha`; the server ran copies of the two scripts, identical but for
+import and paths; all non-generative DSP).**
+
+- *Audio score* (`audio_lf` v1). Per segment, 25 evenly spaced 6 s windows read through PyAV (seek,
+  audio stream only), kept when their centre lies in a human or detected first or second half
+  (all windows when a game has no phases). Per second: Hann-windowed FFT, level of the 20 to 200 Hz
+  band in dB re full scale, total 20 Hz to 8 kHz level (capped at the Nyquist), and the low band's
+  share. **Score = median of the per-second low-band level** (`lf_db_p50`). Coverage is about half
+  of each segment's active play. Sample formats differ per recorder (32-bit integer lossless,
+  float AAC at 8, 16 and 32 kHz) and are scaled to full scale before the FFT; a first pass left the
+  32-bit files unscaled and was redone.
+- *Why the level and not the share.* The share of energy below 200 Hz was meant to be gain-free,
+  but it is 0.6 to 0.98 in several calm Reolink games (quiet recordings with a hum), so it ranks
+  games wrongly. This was seen on the audio alone before any shake was measured.
+- *Measured shake* (`shake_bandpatch` v2, measure only, nothing is stabilised). In 4 gust windows
+  (loudest low-band seconds) and 4 seeded random windows of 6 s per game: the unmasked field band
+  (polygon rows plus or minus 100 px, 4x down-scaled), three patches (left, centre, right) phase-
+  correlated against the first frame of the same segment with `BandStabilizer`'s patch layout; the
+  global shift is the median over patches with response of at least 0.03. Units are source pixels,
+  frame basis is each segment's own frames, decoded as stored (rotation 0 for all measured games).
+  Reported: the 2-frame step (what the hare's t-2, t, t+2 diff channels see), its p50 and p90, the
+  share of steps over 3 px, and the excursion from the segment start.
+- *Classes.* Measured: calm below 5 % of steps over 3 px, windy from 20 %, breezy between. Audio
+  (Reolink family): calm below -48 dB, windy from -40 dB, breezy between. The cut-offs were placed
+  on the 12 Reolink games that are neither in the hare hold-out list nor evaluation-only; the other
+  Reolink games are the out-of-sample check. There is no game between -48.7 and -39.5 dB among the
+  fitting games, so the breezy band is set by that gap, not by data inside it.
+
+**Coverage.** 105 games known: 89 rated from audio, 8 with no audio stream (recorded as
+`no_audio`), 1 with no video folder on the server, 7 dav-only recordings with no decodable video
+(no record). 33 games have measured shake (21 Reolink, 12 Dahua). The three games of the hare hold-out
+list that are missing from `F:\gamedata` (Irondequoit 06.15, Chili 07.06, Niagara 07.12) are rated
+from their video folders. Fairport 2025.07.22 has no audio.
+
+**Result.**
+
+| | n | Spearman, score vs 2-frame step p50 | 95 % bootstrap interval |
+|---|---|---|---|
+| Reolink | 21 | 0.65 | 0.21 to 0.92 |
+| Dahua (8 kHz and 32 kHz mixed) | 12 | 0.84 | 0.52 to 0.95 |
+| Reolink, only the 12 fitting games | 12 | 0.64 | 0.04 to 0.96 |
+
+Against the share of steps over 3 px: Reolink 0.63, Dahua 0.84. **The audio ranks games by shake
+moderately well and is not a measurement.** Reolink audio class against measured class (21
+games): calm/calm 10, calm/breezy 4, breezy/calm 1, windy/windy 3, windy/breezy 2, windy/calm 1. All
+three measured-windy Reolink games are audio-windy (Fairport 06.06, Sullivan 06.06, West Seneca
+05.31 14.40); no audio-calm game measured windy; four audio-calm games were breezy by shake (5 %
+to 18 % of steps over 3 px). Cleveland (audio -32.8 dB, 2 % over 3 px) is the clear false alarm: a
+loud crowd or the low-frequency part of voices reads as wind. Absolute levels do not transfer between recorders
+(Dahua 8 kHz AAC games sit at -36 to -54 dB with little shake), so each recorder family needs its
+own cut-offs; the Dahua ones are fitted on the 12 games they were checked on and are provisional.
+
+**Gust seconds are not shakier than random ones.** Mean over games of the 2-frame step p90: gust
+windows 2.77 px, random windows 2.66 px. The audio-guided gust sampling of EXP-BALL-57 finds a
+windy *game*, but at six-second windows the loudest low-band seconds are not the shakiest frames;
+the shake is episodic on a finer scale than the audio gives.
+
+**Shake size.** Median 2-frame step is 0.1 to 1.4 px in 18 of 21 Reolink games and 2.4 to 3.7 px
+in the three windy ones (p90 6 to 10 px). Phase-correlation failed (steps over 40 px, dropped) on
+10 % of Fairport 06.06 steps and 0 to 11 % elsewhere.
+
+**Hare diff channels.** Mean absolute difference between frames t-2 and t over non-player
+background (the 2 % largest differences dropped), raw against aligned by the measured global
+shift, both frames blurred alike (sigma 1) so the interpolation blur does not count against
+alignment. On frames whose 2-frame shift is 3 px or more: Sullivan 5.16 to 3.96 (-23 %), BU15 3.45
+to 2.32 (-33 %), Chili 05.27 3.32 to 2.88 (-13 %); **worse** after alignment on Fairport 06.06
+(1.88 to 3.45), West Seneca (3.01 to 4.53) and Spencerport (1.90 to 2.85). Unblurred, aligned is
+worse almost everywhere (bilinear blur). A translation fitted to patch medians does not reliably
+remove the shake from the diff channels; where it fails the estimator is the likely cause (roll:
+left and right patches disagree; 10 % failed estimates on Fairport 06.06), which was not
+investigated. **The hit rate with raw against shift-aligned inputs was not run** (needs a crop
+dataset rebuilt with aligned neighbours and the v8 model; see PLAN.md).
+
+**Does wind explain the hare's errors?** Not on this evidence. Single-frame v8 scores
+(`scores_v8.json`, seed 0) within 15 px: Pittsford 05.07 (calm) 88.2 % of 702, Fairport 06.06
+(windy) 94.7 % of 75, Sullivan 06.06 (windy) 88.5 % of 183; Sullivan's far balls 76.9 % of 52 (all
+games 86.1 %) and its empty-crop false finds at 0.3 are 11.7 % (Pittsford 4.0 %). Traced loop
+losses (23 episodes): Fairport 06.06 3 episodes, 22.1 s; Pittsford 19 episodes, 30.4 s; Sullivan 1
+episode, 1.2 s (scored lengths differ, nothing normalised). Three games, no windy penalty visible
+except a possible far-ball one on Sullivan with 52 balls, which venue or distance explains as well.
+
+**Not done or not verified.** Full-game per-frame shake series (only 8 windows of 6 s per game,
+about 0.7 % of the frames, exist; cost below). No ball-level check that the shift estimate is
+right. Shake measured on 33 of 89 rated games. No result on the Xe laptop. The frozen benchmark
+games (Sullivan, West Seneca 14.40, Fairport 2025.07.22) and the evaluation-only games were
+measured and rated, and are listed as out-of-fit in the table; nothing was tuned on them.
+
+**Cost.** Audio: 20 to 160 s per game (about 1 min median) with two worker processes on the busy
+server. Shake, 8 windows: about 70 s per Reolink game. Per frame on Reolink 7680x2160 the decode
+and band crop took 36 ms on an idle-ish server and 63 ms mean while the GPU box ran other jobs; the
+estimate itself 3.4 ms. A full 100 000-frame game is therefore about 65 to 110 minutes on the
+server, decode-bound. Not measured on the Xe laptop.
+
+Per-game table: `training/experiments/hare/wind_by_game.csv`. Records: `wind_ratings.jsonl` beside
+each game's video (DECISIONS 2026-12-21, wind rating storage).

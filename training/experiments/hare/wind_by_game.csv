@@ -1,0 +1,106 @@
+game,family,hare_role,audio_status,phases,segs_read,segs_total,seconds,sr,score_lf_db_p50,lf_db_p90,lf_minus_total_db_p50,audio_class,shake_windows,shake_frames,step2_p50_px,step2_p90_px,frac_step2_gt3px,excursion_p50_px,excursion_p90_px,gust_step2_p90_px,rand_step2_p90_px,estimate_fail_share,measured_class,ms_decode,ms_estimate,wind_class,wind_class_source
+camera__2024.10.27_11.35.33,dahua,not in v8,no_decodable_video,,,,,,,,,,,,,,,,,,,,,,,,
+camera__2024.11.01_20.46.26,dahua,not in v8,no_decodable_video,,,,,,,,,,,,,,,,,,,,,,,,
+camera__2025.01.16_13.34.59,dahua,not in v8,no_audio,none,,,,,,,,,,,,,,,,,,,,,,no_audio,no_audio
+camera__2025.01.23_20.49.45,dahua,not in v8,ok,none,1,1,146,8000,-59.92,-46.82,-8.86,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+camera__2025.01.25_14.03.58,dahua,not in v8,no_decodable_video,,,,,,,,,,,,,,,,,,,,,,,,
+camera__2025.02.01_10.44.24,dahua,not in v8,no_decodable_video,,,,,,,,,,,,,,,,,,,,,,,,
+camera__2025.02.02_15.47.23,dahua,not in v8,ok,none,14,14,2098,8000,-53.98,-40.49,-12.63,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+camera__2025.02.06_00.00.00,dahua,not in v8,ok,none,4,4,598,8000,-51.26,-38.65,-19.25,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+camera__2025.02.13_18.19.20,dahua,not in v8,ok,none,5,5,750,8000,-46.23,-35.62,-14.08,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+camera__2025.02.22_06.56.37,dahua,not in v8,ok,none,1,1,150,32000,-76.14,-46.49,-0.83,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+camera__2025.02.22_09.50.08,dahua,not in v8,ok,none,5,5,750,32000,-47.73,-39.81,-15.45,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+camera__2025.02.22_11.04.04,dahua,not in v8,ok,none,4,4,600,32000,-47.24,-37.33,-14.04,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+camera__2025.02.25_16.42.37,dahua,not in v8,ok,none,5,5,750,32000,-46.58,-40.68,-12.71,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+camera__2025.02.27_08.44.08,dahua,not in v8,ok,none,5,5,750,32000,-45.2,-37.03,-2.01,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+camera__2025.02.27_17.54.02,dahua,not in v8,ok,none,4,4,600,32000,-46.31,-37.65,-11.81,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+camera__2025.02.27_18.44.49,dahua,not in v8,ok,none,1,1,150,32000,-45.56,-38.67,-9.15,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+camera__2025.03.01_19.02.39,dahua,not in v8,ok,none,5,5,750,32000,-46.4,-39.13,-14.91,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+camera__2025.03.01_22.32.14,dahua,not in v8,no_decodable_video,,,,,,,,,,,,,,,,,,,,,,,,
+camera__2025.03.03_16.39.29,dahua,not in v8,ok,none,7,7,1049,32000,-46.73,-37.3,-14.71,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+camera__2025.03.10_17.29.36,dahua,not in v8,ok,none,6,6,900,32000,-49.59,-37.03,-17.98,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+camera__2025.03.17_16.35.49,dahua,not in v8,ok,none,9,9,1350,32000,-50.47,-36.72,-18.84,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+camera__2025.03.24_16.41.18,dahua,not in v8,ok,none,7,7,1050,32000,-48.35,-35.44,-17.04,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+camera__2025.03.25_10.55.13,dahua,not in v8,no_decodable_video,,,,,,,,,,,,,,,,,,,,,,,,
+camera__2025.03.31_17.25.16,dahua,not in v8,ok,none,7,7,1048,32000,-49.0,-35.51,-16.89,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+camera__2025.04.01_20.06.58,dahua,not in v8,no_decodable_video,,,,,,,,,,,,,,,,,,,,,,,,
+camera__2025.04.07_17.26.53,dahua,not in v8,ok,none,6,6,900,32000,-51.07,-37.66,-18.6,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+flash__2024.05.01_vs_RNYFC_away,dahua,not in v8,no_video_dir,,,,,,,,,,,,,,,,,,,,,,,,
+flash__2024.05.10_vs_NY_Rush_away,dahua,not in v8,ok,human,4,4,552,8000,-54.01,-40.52,-12.95,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+flash__2024.05.15_vs_RNYFC_home,dahua,not in v8,ok,none,1,1,150,44100,-45.41,-32.07,-6.34,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+flash__2024.05.18_vs_Buffalo_Empire_away,dahua,not in v8,ok,none,2,2,300,44100,-48.48,-33.11,-8.95,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+flash__2024.05.25_Hershey_Tournament,dahua,not in v8,no_audio,none,,,,,,,,,,,,,,,,,,,,,,no_audio,no_audio
+flash__2024.06.01_vs_IYSA_home,dahua,not in v8,ok,human,6,6,588,8000,-40.84,-26.34,-2.53,breezy,,,,,,,,,,,,,,breezy,estimated_from_audio
+flash__2024.06.02_vs_Flash_2014s_scrimmage,dahua,not in v8,ok,detected,8,8,528,8000,-52.0,-44.08,-16.79,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+flash__2024.06.15_vs_Buffalo_Empire_home,dahua,not in v8,ok,human,6,6,552,8000,-42.84,-28.48,-5.89,breezy,,,,,,,,,,,,,,breezy,estimated_from_audio
+flash__2024.06.19_vs_NY_Rush_home,dahua,not in v8,ok,human,5,5,630,8000,-53.56,-43.52,-20.26,calm,8,1183,0.3,1.17,0.025,0.6,179.1,1.86,0.84,0.002,calm,20.5,1.2,calm,measured_shake
+flash__2024.06.30_vs_IYSA_away,dahua,v8 train,ok,human,5,5,594,8000,-38.37,-26.09,-2.21,breezy,8,1187,0.65,2.18,0.051,1.9,5.8,2.28,2.04,0.0,breezy,29.9,1.49,breezy,measured_shake
+flash__2024.09.21_vs_IYSA_away,dahua,v8 train,ok,human,6,6,660,8000,-37.89,-28.54,-4.16,breezy,8,1189,0.47,1.92,0.05,2.4,6.8,1.77,2.33,0.0,breezy,21.3,0.99,breezy,measured_shake
+flash__2024.09.27_vs_RNYFC_Black_home,dahua,not in v8,ok,human,7,7,558,8000,-41.76,-30.09,-5.9,breezy,,,,,,,,,,,,,,breezy,estimated_from_audio
+flash__2024.09.30_vs_Chili_home,dahua,not in v8,ok,human,7,7,540,8000,-49.22,-35.21,-15.87,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+flash__2024.10.04_vs_RNYFC_MLS_Next_away,dahua,v8 train,ok,human,5,5,600,8000,-44.83,-30.06,-12.0,breezy,,,,,,,,,,,,,,breezy,estimated_from_audio
+flash__2024.10.13_vs_Kenmore_away,dahua,v8 train,ok,human,6,6,564,8000,-37.28,-25.08,-4.36,breezy,,,,,,,,,,,,,,breezy,estimated_from_audio
+flash__2024.10.27_vs_Rush_home,dahua,not in v8,ok,human,7,7,594,8000,-38.51,-27.23,-4.66,breezy,8,1070,0.79,2.86,0.094,4.3,13.2,1.68,4.13,0.1,breezy,28.1,1.46,breezy,measured_shake
+flash__2025.04.12_indoor_dome,dahua,v8 train,ok,human,5,5,522,32000,-49.48,-39.33,-19.43,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+flash__2025.05.03_Saratoga_Tournament,dahua,not in v8,no_audio,none,,,,,,,,,,,,,,,,,,,,,,no_audio,no_audio
+flash__2025.05.07_vs_RNY_home,dahua,not in v8,ok,human,5,5,534,32000,-49.5,-39.21,-19.41,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+flash__2025.05.10_vs_Rush_home,dahua,not in v8,ok,none,6,6,900,32000,-36.69,-26.51,-1.7,windy,,,,,,,,,,,,,,windy,estimated_from_audio
+flash__2025.05.12_vs_RNY_away,dahua,v8 train,ok,human,5,5,570,32000,-51.48,-42.36,-20.69,calm,8,1179,0.14,0.53,0.0,0.5,3.1,0.69,0.39,0.0,calm,43.0,1.81,calm,measured_shake
+flash__2025.05.17_vs_NY_Rush_away,dahua,v8 train,ok,human,5,5,630,32000,-45.17,-29.52,-8.03,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+flash__2025.05.31_vs_IYSA_away,dahua,v8 train,ok,human,6,6,546,32000,-36.6,-25.56,-2.31,windy,8,1187,1.33,4.08,0.177,5.4,20.2,5.6,2.54,0.0,breezy,28.9,1.5,breezy,measured_shake
+flash__2025.06.14_vs_Vestal_home,dahua,not in v8,ok,none,6,6,900,32000,-34.63,-25.39,-1.2,windy,,,,,,,,,,,,,,windy,estimated_from_audio
+flash__2026.03.21_vs_Cuyahoga_Valley_SA_home,reolink,v8 train,no_audio,human,,,,,,,,,,,,,,,,,,,,,,no_audio,no_audio
+flash__2026.05.09_vs_Cleveland_Force_SC_White_home,reolink,held out / evaluation only,ok,human,16,16,2112,16000,-32.75,-28.21,-1.03,windy,8,931,0.49,1.81,0.019,1.6,4.7,1.1,2.15,0.0,calm,64.8,4.12,calm,measured_shake
+flash__2026.05.10_vs_Upper_90_FC_home,reolink,v8 train,ok,human,19,19,2232,16000,-55.86,-42.56,-1.78,calm,8,933,0.42,1.3,0.001,1.8,5.5,1.51,1.13,0.0,calm,65.3,3.4,calm,measured_shake
+flash__2026.05.10_vs_Upper_90_FC_home_11.19,reolink,not in v8,ok,none,1,1,145,16000,-67.44,-59.37,-0.93,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+guest__2024.06.22_06.23.2024_-_GUFC_Tournament,dahua,not in v8,no_audio,none,,,,,,,,,,,,,,,,,,,,,,no_audio,no_audio
+heat__2024.05.13_vs_Byron_Bergen_home,dahua,v8 train,ok,detected,5,5,570,8000,-42.93,-27.67,-11.99,breezy,,,,,,,,,,,,,,breezy,estimated_from_audio
+heat__2024.05.19_vs_Byron_Bergen_home,dahua,v8 train,ok,human,4,4,330,8000,-36.36,-27.94,-2.46,windy,,,,,,,,,,,,,,windy,estimated_from_audio
+heat__2024.05.28_vs_Chili_home,dahua,not in v8,ok,human,6,6,570,8000,-44.78,-33.04,-14.46,breezy,,,,,,,,,,,,,,breezy,estimated_from_audio
+heat__2024.05.31_vs_Fairport_home,dahua,not in v8,ok,human,6,6,570,8000,-42.06,-30.5,-9.9,breezy,,,,,,,,,,,,,,breezy,estimated_from_audio
+heat__2024.06.04_vs_Spencerport_home,dahua,not in v8,ok,human,4,4,462,8000,-41.0,-28.98,-10.45,breezy,,,,,,,,,,,,,,breezy,estimated_from_audio
+heat__2024.06.07_Heat_Tournament,dahua,not in v8,no_audio,none,,,,,,,,,,,,,,,,,,,,,,no_audio,no_audio
+heat__2024.06.20_vs_Chili_away,dahua,not in v8,ok,human,7,7,636,8000,-51.35,-39.44,-19.05,calm,8,1192,0.39,1.06,0.001,1.5,4.2,1.22,0.84,0.0,calm,25.2,1.28,calm,measured_shake
+heat__2024.06.25_vs_Pittsford_home,dahua,not in v8,ok,human,6,6,684,8000,-48.71,-35.44,-16.01,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+heat__2024.06.27_vs_Pittsford_away,dahua,not in v8,ok,human,6,6,588,8000,-36.48,-27.28,-3.93,windy,8,1051,1.16,3.86,0.164,5.4,12.0,3.77,4.04,0.11,breezy,26.8,1.45,breezy,measured_shake
+heat__2024.07.02_vs_Spencerport_away,dahua,not in v8,ok,human,5,5,588,8000,-39.5,-29.26,-3.98,breezy,8,1189,0.77,2.24,0.049,6.0,15.1,2.05,2.37,0.0,calm,24.7,0.96,calm,measured_shake
+heat__2024.07.17_vs_Fairport_away,dahua,not in v8,ok,human,6,6,606,8000,-52.84,-42.94,-21.9,calm,8,1183,0.3,1.21,0.007,1.1,3.6,1.32,1.1,0.0,calm,21.0,1.19,calm,measured_shake
+heat__2024.07.20_Clarence_Tournament,dahua,not in v8,no_audio,none,,,,,,,,,,,,,,,,,,,,,,no_audio,no_audio
+heat__2025.05.13_vs_GUFC_home,dahua,v8 train,ok,human,5,5,666,32000,-36.5,-27.75,-2.23,windy,8,1190,1.73,4.91,0.289,11.4,22.0,4.94,4.85,0.0,windy,22.9,1.1,windy,measured_shake
+heat__2025.06.02_vs_Fairport_home,dahua,not in v8,ok,none,6,6,900,32000,-35.7,-26.75,-2.43,windy,,,,,,,,,,,,,,windy,estimated_from_audio
+heat__2025.06.06_Westside_Invitational,dahua,v8 train,ok,human,5,5,348,32000,-50.17,-35.0,-15.82,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+heat__2025.06.24_vs_Spencerport_away,dahua,not in v8,ok,none,6,6,900,32000,-37.08,-29.22,-1.6,breezy,,,,,,,,,,,,,,breezy,estimated_from_audio
+heat__2025.07.02_vs_Lakefront_home,dahua,v8 train,ok,human,7,7,666,32000,-41.9,-27.8,-7.68,breezy,,,,,,,,,,,,,,breezy,estimated_from_audio
+heat__2025.07.07_vs_Honeoye_Falls_Blaze_away,dahua,v8 train,ok,human,1,1,126,32000,-37.03,-26.81,-3.35,breezy,,,,,,,,,,,,,,breezy,estimated_from_audio
+heat__2025.07.09_vs_Spencerport_home,dahua,not in v8,ok,none,7,7,1050,32000,-53.52,-41.31,-17.43,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+heat__2025.07.11_Fairport_vs_Greece_United_guest,dahua,not in v8,ok,none,8,8,1199,32000,-46.35,-32.35,-9.17,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+heat__2025.07.11_vs_Honeoye_Falls_Blaze_home_FF,dahua,not in v8,ok,none,2,2,300,32000,-80.08,-57.67,-1.23,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+heat__2025.07.12_Niagara_Tournament,dahua,not in v8,ok,none,2,2,300,32000,-79.05,-52.27,-1.91,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+heat__2025.07.13_Niagara_Tournament_17.40,dahua,not in v8,ok,none,3,3,450,32000,-57.84,-36.55,-2.15,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+heat__2025.07.13_Niagara_Tournament_18.56,dahua,not in v8,ok,none,1,1,150,32000,-55.26,-46.47,-14.06,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+heat__2025.07.13_Niagara_Tournament_19.10,dahua,not in v8,ok,none,1,1,150,32000,-53.71,-45.58,-16.0,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+heat__2025.07.13_Niagara_Tournament_G3,dahua,not in v8,ok,none,5,5,750,32000,-53.43,-44.97,-21.76,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+heat__2025.07.14_vs_Fairport_home,dahua,not in v8,ok,none,7,7,1050,32000,-52.69,-39.63,-17.28,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+heat__2025.07.16_vs_Lakefront_away,dahua,v8 train,ok,human,7,7,744,32000,-47.22,-36.76,-11.28,calm,8,1190,0.26,1.0,0.005,0.9,2.3,1.24,0.7,0.0,calm,43.8,1.46,calm,measured_shake
+heat__2025.07.22_vs_Fairport_away,reolink,"held out (loop benchmark, not in v8 spec)",no_audio,human,,,,,,,,,,,,,,,,,,,,,,no_audio,no_audio
+heat__2026.05.07_vs_Pittsford_Mustangs_away,reolink,not in v8,ok,none,1,1,148,16000,-58.35,-52.97,-14.14,calm,3,354,0.08,0.26,0.0,0.2,0.3,0.26,,0.0,calm,57.3,3.66,calm,measured_shake
+heat__2026.05.07_vs_Pittsford_Mustangs_away_18.28,reolink,v8 test (held out),ok,human,19,19,2412,16000,-59.88,-51.88,-10.63,calm,8,944,0.18,0.5,0.0,0.2,0.5,0.55,0.49,0.0,calm,62.3,3.35,calm,measured_shake
+heat__2026.05.27_vs_Chili_Vortex_away,reolink,v8 train,ok,human,20,20,2388,16000,-55.4,-40.64,-7.33,calm,8,939,0.55,2.61,0.071,1.4,5.7,2.78,2.05,0.0,breezy,66.9,3.76,breezy,measured_shake
+heat__2026.05.28_vs_Fairport_away,reolink,v8 train,ok,human,19,19,2496,16000,-50.04,-33.23,-3.61,calm,8,940,0.8,3.16,0.106,4.2,11.6,1.96,4.12,0.0,breezy,67.4,4.29,breezy,measured_shake
+heat__2026.05.30_vs_Fairport_away,reolink,v8 train,ok,human,14,14,1740,16000,-48.71,-30.88,-3.77,calm,8,933,0.52,1.54,0.029,1.4,2.7,1.48,1.7,0.0,calm,61.4,2.33,calm,measured_shake
+heat__2026.05.30_vs_Spencerport_gold_2_away,reolink,not in v8,ok,none,1,1,145,16000,-59.79,-46.7,-1.82,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+heat__2026.05.30_vs_Western_NY_Flash_away,reolink,v8 train,ok,human,16,16,1806,16000,-39.47,-29.29,-2.34,windy,8,919,0.88,2.49,0.057,4.3,6.9,3.15,1.86,0.0,breezy,67.6,3.46,breezy,measured_shake
+heat__2026.05.31_vs_Spencerport_gold_2_away,reolink,held out / evaluation only,ok,human,14,14,1794,16000,-43.7,-32.93,-1.62,breezy,8,919,0.8,2.2,0.03,1.9,4.0,2.37,2.06,0.0,calm,62.6,2.8,calm,measured_shake
+heat__2026.05.31_vs_West_Seneca_Sc_away,reolink,not in v8,ok,none,1,1,146,16000,-68.21,-66.47,-0.08,calm,,,,,,,,,,,,,,calm,estimated_from_audio
+heat__2026.05.31_vs_West_Seneca_Sc_away_14.40,reolink,"held out (loop benchmark, not in v8 spec)",ok,human,13,13,1704,16000,-38.63,-31.01,-1.39,windy,8,914,2.43,6.24,0.399,5.6,12.0,7.21,5.48,0.004,windy,72.1,3.19,windy,measured_shake
+heat__2026.06.01_vs_Pittsford_Mustangs_away,reolink,v8 train,ok,human,19,19,2406,16000,-55.68,-43.8,-9.28,calm,8,922,0.77,2.24,0.029,2.4,5.4,2.37,1.99,0.0,calm,70.2,3.75,calm,measured_shake
+heat__2026.06.04_vs_Irondequoit_away,reolink,v8 train,ok,human,20,20,2394,16000,-56.74,-42.2,-6.85,calm,8,938,0.42,1.43,0.025,1.9,51.3,2.11,0.91,0.0,calm,68.0,4.13,calm,measured_shake
+heat__2026.06.06_vs_Fairport_away,reolink,v8 test (held out),ok,human,17,17,2118,16000,-30.59,-28.13,-1.87,windy,8,846,2.79,8.14,0.467,6.3,13.4,6.82,10.13,0.097,windy,46.5,2.79,windy,measured_shake
+heat__2026.06.06_vs_Lakefront_SC_Sullivan_away,reolink,v8 test (held out),ok,human,17,17,2124,16000,-30.38,-26.08,-0.16,windy,8,928,3.67,9.72,0.562,11.9,30.0,11.87,6.69,0.0,windy,55.8,2.47,windy,measured_shake
+heat__2026.06.07_vs_BU15_-_Flaitz_away,reolink,v8 train,ok,human,15,15,2094,16000,-39.07,-29.99,-2.49,windy,8,935,1.38,4.3,0.199,6.3,19.2,3.38,4.88,0.0,breezy,58.5,3.6,breezy,measured_shake
+heat__2026.06.07_vs_Lakefront_SC_home,reolink,v8 train,ok,human,16,16,2034,16000,-48.93,-32.21,-3.52,calm,8,943,0.55,1.7,0.008,2.1,4.1,1.84,1.57,0.0,calm,66.0,2.88,calm,measured_shake
+heat__2026.06.08_vs_Hilton_Heat_Flaitz_away,reolink,v8 train,ok,human,25,25,2568,16000,-49.05,-33.12,-3.06,calm,8,942,0.5,1.52,0.0,1.5,3.6,1.6,1.21,0.0,calm,50.5,3.31,calm,measured_shake
+heat__2026.06.10_vs_Lakefront_SC_away,reolink,v8 train,ok,human,20,20,2670,16000,-49.94,-34.98,-1.97,calm,8,934,1.39,3.94,0.183,3.4,8.2,3.71,4.11,0.0,breezy,67.5,2.67,breezy,measured_shake
+heat__2026.06.15_vs_Irondequoit_away,reolink,held out / evaluation only,ok,detected,19,19,2406,16000,-48.65,-34.16,-2.92,calm,8,938,0.81,2.38,0.045,6.1,12.9,2.19,2.49,0.0,calm,78.4,4.63,calm,measured_shake
+heat__2026.07.06_vs_Chili_Vortex_away,reolink,held out / evaluation only,ok,human,20,20,2412,16000,-55.71,-44.23,-5.83,calm,8,944,0.68,1.81,0.018,1.9,4.7,1.88,1.63,0.0,calm,60.1,2.7,calm,measured_shake
+heat__2026.07.12_vs_Niagara_Falls_Soccer_Club_away,reolink,held out / evaluation only,ok,human,14,14,1788,16000,-56.48,-49.8,-5.64,calm,8,925,1.0,2.67,0.055,2.7,6.3,2.92,2.33,0.0,breezy,60.0,3.6,breezy,measured_shake

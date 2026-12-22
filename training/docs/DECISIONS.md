@@ -5097,3 +5097,24 @@ mis-read copies are not rewritten: those still wrong are in a committed list tha
 reader leaves out ([LABELS.md](LABELS.md)). Frames in doubt are held from the merge by the same
 file that lists never-merged sets.
 
+
+## 2026-12-21: A game's wind rating is a versioned, append-only record beside its video, and its classes come from measured shake
+
+**Context.** The hare's inputs include frame differences, so camera shake could leak into them, and
+games differ a lot in wind. A rating has to be reusable by the hare builder and other tools, and a
+better method later must not overwrite an earlier one.
+
+**Decision.** `<game dir>/wind_ratings.jsonl` (header line, then one JSON object per rating) is the
+store, written only through `game_sidecars.append_wind_rating` and read through `read_wind_rating`
+(newest version of a method, then latest date). A record holds the method name and version, code
+commit, thresholds and their status, the score and its components, the class and where it came from
+(`estimated_from_audio`; `no_audio_stream` when there is no audio, class `no_audio`), the sampling
+(segments read, windows, seconds, whether only active play was used, phases source), and, when
+measured, a separate `measured_shake` block with its own class. `game.json` is not rewritten.
+The audio method is `audio_lf` v1: median 20 to 200 Hz level over sampled active-play seconds.
+Classes: Reolink calm below -48 dB, windy from -40 dB (validated on 21 games); Dahua calm below
+-45, windy from -37 (provisional, 12 games); any other recorder keeps the score and gets class
+`unvalidated`. Measured shake classes: calm below 5 % of 2-frame steps over 3 px, windy from 20 %.
+Records are staged, listed in a dry run, and written by `cli/write_wind_ratings` only after
+confirmation, with a backup of any existing sidecar. A different method or thresholds is a new
+version, never an edit. Evidence and limits: EXP-WIND-AUDIO-01.
