@@ -6729,3 +6729,42 @@ and `anchors_from_measurement` raises unconditionally; the UI has no adopt contr
 necessary but insufficient - a fix must discriminate a **ghost** from a **step**, which is new work
 with its own acceptance bar. Shards: `F:/archive/duo3_stitch/harvest/report_shards_dense/` (78
 `.npz`). Full write-up: `reolink-duo3-tweaks/docs/STITCH_CALIBRATION.md` section 15.5.
+
+## EXP-HARE-BENCH-01: frozen loop benchmark, first score (2026-12-21)
+
+**Question:** how often is the ball inside the camera's frame when the tortoise and hare loop (main version `w20`, v8 base hare, three seeds) replays the 30 frozen stretches of the three test games?
+**Not a tuning run.** Nothing was changed against these sets; no label was written. Progress check per the owner's step-by-step rule (2026-12-21), not a change decision.
+
+**Provenance.** Code: commit `c9ec3c17c9ae94c6b07db849d63e37a1e67bae6a` of `experiment/hare` (exact `git archive`, `follow.py` sha256 `672f3344...`), run as `follow.py --role test --intervals loop_intervals.json --variants w20 --keep 200 --trace`. Intervals `loop_intervals.json` sha256 `3e8b3eda...`, hold-out `hare.json` sha256 `92fb00f3...`, full-field detector (B) sha256 `0207b0c1...`. Hare models (`hare.onnx` sha256): seed 0 `c1cb3f71...`, seed 1 `ac3bf5d1...`, seed 2 `70f97aa1...`. Test games and their `game.json` sha256: Lakefront Sullivan 06.06 `e885695c...`, West Seneca 05.31 (14.40) `242a3b88...`, Fairport 2025.07.22 `aa3d08c2...`. Label sets `*__loopbench_20261221` (labels.json sha256 Sullivan `38fce166...`, West Seneca `b2ba6fe0...`, Fairport `960d4022...`). Full hashes: `training/experiments/hare/bench_20261221/provenance_s{0,1,2}.json`. All three seeds ran on one GPU box (a GTX 1060) under the same code, detector and scripts.
+
+**Scored moments.** 100 labelled moments per game. Sullivan: 9 "could not tell" (not scored), 13 with no ball visible (not scored in ball-in-frame), **78 scored**. West Seneca: 14 no ball visible, **86 scored**. Fairport: 28 no ball visible, **72 scored**. 236 scored moments in all, identical for every seed. All 30 stretches decoded in full for every seed (none left out), so every comparison is on the same stretches.
+
+**Result: ball in the frame, percent of scored moments** (mean over three seeds, range in brackets):
+
+| game | scored | production framing | fixed 52 deg | stationary centre camera, 52 deg | loop found any ball | loop found the right ball |
+|---|---|---|---|---|---|---|
+| Sullivan 06.06 | 78 | 48.3 (41.0-56.4) | 49.1 (41.0-56.4) | 39.7 | 82.9 (80.8-87.2) | 32.1 (30.8-34.6) |
+| West Seneca 05.31 | 86 | 76.0 (66.3-83.7) | 76.0 (66.3-83.7) | 33.7 | 83.7 (82.6-84.9) | 46.1 (32.6-55.8) |
+| Fairport 2025.07.22 (further back, no camera wedge) | 72 | 30.6 (22.2-36.1) | 31.0 (23.6-36.1) | 38.9 | 84.7 (79.2-90.3) | 18.1 (12.5-23.6) |
+| **equal game weight** | 236 | **51.6** (47.8-57.8, sd 5.4) | **52.0** (47.8-57.8, sd 5.2) | 37.5 | 83.8 (81.2-85.3, sd 2.2) | 32.1 (29.0-34.2, sd 2.7) |
+
+Per seed, equal game weight: production 47.8 / 57.8 / 49.2; fixed 52 deg 47.8 / 57.8 / 50.5 (seeds 0 / 1 / 2). The stationary camera is model-free, so it has no spread. "Found any" = the loop answered with a ball (right or wrong); "found the right ball" = the answer is within the ball's expected diameter (6 px floor) of the owner's position, with the look-back repair.
+
+**Reading.** Production framing beats the stationary camera on Sullivan (+8.6 points) and clearly on West Seneca (+42.3), and is **below** it on Fairport (-8.3): there the hare finds the right ball at only 18% of moments and the stationary camera at the field centre does better. The seed-to-seed spread (5 points equal-weighted, up to 17 points on one game) is as large as most differences that were being decided on one seed. The loop answers at 84% of moments but is right at 32%: most failures are claims on something else, not silence. Production and fixed 52 deg agree on every moment for seeds 0 and 1 and on 233 of 236 for seed 2.
+
+**Loss episodes** (an episode is a run of consecutive scored moments where the ball was out of the production frame or the loop's answer was not on it; 159 episodes and 480 failed moments over three seeds, 51 / 54 / 54 episodes per seed). First cause by automatic rules on the `w20` trace, at the episode's first moment, with labels only once a second (so this is a coarse reading, not a look at the frames; seconds are counted as moments):
+
+| first cause | episodes | share of failed moments |
+|---|---|---|
+| wrong from the first scored moment of the stretch (lost in the 9 to 10 s lead-in or at the start) | 60 | 49% |
+| claim dropped out (hare lost), then a wrong claim later | 33 | 20% |
+| drifted off the ball with no jump or restart seen, ball outside the hare's crop | 20 | 10% |
+| claim dropped out, no claim at that moment | 24 | 9% |
+| hare jumped to another peak (>120 px) with the ball outside its crop | 10 | 6% |
+| B restarted the loop on something else (ball in B's list 6, not listed 4) | 10 | 5% |
+| right answer, camera did not have the ball in frame | 2 | 0.4% |
+
+About half of the failed moments belong to stretches that were already wrong at their first scored moment, so the loss started in the unscored lead-in or at the stretch start, before anything the labels can see. The per-seed tables are in `bench_20261221/episodes_s*.json`.
+
+**Not verified.** The first-cause labels were not checked against frames by eye. Seeds 1 and 2 were run on the same GPU box as seed 0 (their `hare.onnx` and manifest copied over by hash), not on the laptop; machine effects are therefore not part of the spread. Why production and fixed-52 framing agree on almost every moment was not investigated. Frame-rate, wind and tripod-move effects were not examined.
+**Data:** raw reports and traces in the training archive (`hare_bench_20261221`); small derived files in `training/experiments/hare/bench_20261221/`. **Code:** `training/experiments/hare/bench_report.py`, `bench_episodes.py`. Results index: `training/experiments/hare/results_index.jsonl`.

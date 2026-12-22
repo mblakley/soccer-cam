@@ -1,0 +1,31 @@
+{
+    "commit":  "c9ec3c17c9ae94c6b07db849d63e37a1e67bae6a",
+    "host":  "DESKTOP-5L867J8",
+    "seed":  1,
+    "started":  "2026-12-21T18:48:24",
+    "hare_onnx":  "AC3BF5D197DE554D95E3C6AD46BB57D49C833F6664744B400DAF9AF2AAC551FB",
+    "hare_manifest":  "E3B68B67161B277DDF4F65A9F370E44CB9EF2ABF587135D50C91554ADC81E58D",
+    "B_onnx":  "0207B0C170C69EFB44C5A5179F52CF92DB1BB3F7CC86777B816C4F0DADF8CE30",
+    "holdout":  "92FB00F39F06F6C3BC09B210B892CB916548FE8C984293F6C7145B8B0DB00324",
+    "loop_intervals":  "3E8B3EDA2E0A53AE93D48004B0CC70928FC402FB53902A79091B2F30D3F5502C",
+    "follow_py":  "672F33441ED48187CE64B2552E75019AE1A9A25DE09D94C5D5038EC920F6E8B2",
+    "games":  {
+                  "heat__2025.07.22_vs_Fairport_away":  "AA3D08C2CC28AABCF8476C6CF99F3CD06F8993E7A54D1CF9A402E9E87F23C442",
+                  "heat__2026.05.31_vs_West_Seneca_Sc_away_14.40":  "242A3B88FCEE6C7BAFA07D4EDA538DB18D41B3DFFDCD2E85D3ED84F1469420F1",
+                  "heat__2026.06.06_vs_Lakefront_SC_Sullivan_away":  "E885695C8230D60E21C95133DDBFE27663D161EBB7759FF4265EC6767961340A"
+              },
+    "label_sets":  {
+                       "heat__2026.06.06_vs_Lakefront_SC_Sullivan_away__loopbench_20261221":  {
+                                                                                                  "labels.json":  "38FCE166F564F8B12B497A31ACC642188A24384F22385B0BC3F9C7206E089D1E",
+                                                                                                  "manifest.json":  "8206700A62E7F7291EAEEA4123ACBF3C79761717FE52626F771B8377BECCB53C"
+                                                                                              },
+                       "heat__2025.07.22_vs_Fairport_away__loopbench_20261221":  {
+                                                                                     "labels.json":  "960D40221D52E5F2F165255888B356B1ED7D673ACCB0E5864D8353E00CC6F715",
+                                                                                     "manifest.json":  "D62CF8774D35F8CEF17C59A865F5AD686F11C9D19A4BD3E3093991B61E975087"
+                                                                                 },
+                       "heat__2026.05.31_vs_West_Seneca_Sc_away_14.40__loopbench_20261221":  {
+                                                                                                 "labels.json":  "B2BA6FE06B48AAAA1919BAD97E1ACFE36C739A29AC2DCAE259159DA95883016D",
+                                                                                                 "manifest.json":  "462F944E4829EAB933DB0849F5AAE064517DEBAE090368350A388B97009E368A"
+                                                                                             }
+                   }
+}
