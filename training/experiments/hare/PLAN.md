@@ -538,3 +538,16 @@ channels (inference only, then retrain if it helps); (3) correct the polygon and
 by the shift. Check first how much of the diff energy is shake on windy games, and the hare's hit rate
 raw against aligned on practice games. Running in the wind task. EXP-BALL-57: no effect for the old
 detector at moderate wind, so the gain, if any, is in the diff channels and the extreme tail.
+
+### Replay speed options (2026-12-21; `follow.py`, all off unless asked for)
+
+Where a replayed frame goes (laptop 4070 sharing with two other loop jobs, 8 versions plus their framer
+choices, one 251-frame practice stretch, `cProfile`): compressing the older frames to JPEG 114 ms, decode
+with the colour conversion about 65 ms, the hare about 63 ms, the framer's tracker over the versions' rows
+77 ms plus its scoring 18 ms; the full-field detector only runs on the few frames that ask for it. The loop
+is one Python thread, so the 4070 sat at about 47% and the CPU at about 21%. Options that change the wait,
+not the answers: `--jpeg-threads N` (compress on N threads), `--prefetch N` (decode N frames ahead on
+another thread), `--share-hare` (versions that put the hare on the same crop of the same frames, held the
+same way, get one run; about half the hare calls). Same stretch, flags off against flags on: the whole report
+is byte-identical (sha256 `e31ffb8a`), 0.406 against 0.244 s per frame including about 20 s of start-up.
+What is still serial: the framer's tracker per version after each stretch.
