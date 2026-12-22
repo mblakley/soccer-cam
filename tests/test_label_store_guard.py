@@ -53,6 +53,7 @@ LABEL_PATHS: dict[str, str] = {
     "training/experiments/hare/follow.py": "trainer",
     "training/experiments/hare/label_frames.py": "reader",
     "training/experiments/hare/label_sets.py": "reader",
+    "training/experiments/hare/loop_dev.py": "reader",
     "training/experiments/hare/reference_labels.py": "trainer",
     # names a set's labels.json only to refuse overwriting an answered set
     "training/cli/build_label_review_set.py": "names-only",

@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 LABELS_FILE = "ball_labels.jsonl"
+WIND_FILE = "wind_ratings.jsonl"
 HUMAN_SRC = "human"
 ACTIONS = ("ball", "not_visible", "out_of_play", "obscured")
 FAR_LABEL_DIR = Path("D:/training_data/far_label")
@@ -697,3 +698,62 @@ def held_global_frames(
     return {
         offsets[seg] + f for seg, f in holdout.frames.get(game_id, ()) if seg in offsets
     }
+
+
+def append_wind_rating(game_dir, record: dict, *, game_id: str) -> None:
+    """Append one versioned wind-rating record to ``<game dir>/wind_ratings.jsonl`` (never
+    rewrites existing bytes). A record needs ``method``, ``version``, ``class`` and ``date``; a game
+    with no audio is recorded with ``class`` ``no_audio`` so the absence is on file. A better method
+    or version is a new line; ``read_wind_rating`` returns the newest."""
+    for key in ("method", "version", "class", "date"):
+        if record.get(key) in (None, ""):
+            raise ValueError(f"wind rating needs {key}: {record}")
+    path = Path(game_dir) / WIND_FILE
+    old = path.read_bytes() if path.exists() else b""
+    if not old:
+        meta = {"schema": "wind_ratings/1", "game_id": game_id}
+        lead = json.dumps({"_meta": meta}) + "\n"
+    else:
+        lead = "" if old.endswith(b"\n") else "\n"
+        if lead:
+            try:
+                json.loads(old.rsplit(b"\n", 1)[-1])
+            except json.JSONDecodeError:
+                raise ValueError(
+                    f"{path}: last line is unfinished; repair it first"
+                ) from None
+    with open(path, "a", encoding="utf-8", newline="\n") as fh:
+        fh.write(lead + json.dumps(record) + "\n")
+
+
+def read_wind_ratings(game_dir) -> list[dict]:
+    """Every wind-rating record of a game, oldest first; ``[]`` when there is no sidecar."""
+    path = Path(game_dir) / WIND_FILE
+    if not path.exists():
+        return []
+    rows = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            row = json.loads(line)
+            if "_meta" not in row:
+                rows.append(row)
+    return rows
+
+
+def read_wind_rating(game_dir, method: str | None = None) -> dict | None:
+    """The newest wind-rating record of a game (of ``method`` when given): highest ``version``, then
+    latest ``date``, then the last line. ``None`` when the game was never rated. The one reader for
+    the hare builder and every other tool; ``class`` is ``calm`` / ``breezy`` / ``windy`` /
+    ``no_audio`` (see ``training/docs/LABELS.md``)."""
+    rows = [r for r in read_wind_ratings(game_dir) if method in (None, r.get("method"))]
+    if not rows:
+        return None
+    best = max(
+        enumerate(rows),
+        key=lambda ir: (
+            int(ir[1].get("version", 0)),
+            str(ir[1].get("date", "")),
+            ir[0],
+        ),
+    )
+    return best[1]
