@@ -692,6 +692,42 @@ def _hold_spans(frames, events, chains):
     return sorted(spans, key=lambda span: span["start"])
 
 
+def expire_camera_hints(frames, times, xy, confidence, recovery, seconds):
+    """Clear stale camera anchors without restoring any rejected destination.
+
+    Both guards can mark an entire gap retrospectively when a distant
+    proposal first enters the lookahead. The departure may then be much
+    older than the hold deadline. Only touch hints bearing the guard's
+    anchor and confidence. A lost row lets the camera use player context.
+    """
+    if not isfinite(seconds) or seconds <= 0:
+        raise ValueError("Need a finite positive horizon for camera holds")
+    spans = _hold_spans(
+        frames, recovery["held_transfers"], recovery["chained_transfers"]
+    )
+    expired = np.zeros(len(frames), dtype=bool)
+    for span in spans:
+        anchor = span["anchor"]
+        if anchor is None:
+            continue
+        start = span["start"] - 1
+        index = int(np.searchsorted(frames, start))
+        if index >= len(frames) or frames[index] != start:
+            raise ValueError("Camera departure outside the observation grid")
+        expired |= (
+            (frames > start)
+            & (frames < span["end"])
+            & (times >= times[index] + seconds)
+            & (confidence == 0.35)
+            & np.all(xy == anchor, axis=1)
+        )
+    if expired.any():
+        xy, confidence = xy.copy(), confidence.copy()
+        xy[expired] = np.nan
+        confidence[expired] = 0.0
+    return xy, confidence, frames[expired].tolist()
+
+
 def write_recovery(
     path,
     *,

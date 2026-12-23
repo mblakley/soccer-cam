@@ -860,6 +860,7 @@ def blank_bounds(
     step=4,
     *,
     reference_projection=True,
+    geometry_cache=None,
 ):
     """Per frame, the pitch range whose rendered view samples at most ``max_blank`` outside
     the source, for the solved pan and lens. Measured on every ``step``-th frame with the
@@ -875,7 +876,15 @@ def blank_bounds(
 
     cfg = RenderStepConfig(render_experiment_projection=reference_projection)
     polygon = np.asarray(polygon, dtype=np.float32).reshape(-1, 2)
-    geometry = _resolve_geometry(width, height, cfg, polygon)
+    if geometry_cache is None:
+        geometry = _resolve_geometry(width, height, cfg, polygon)
+    else:
+        # A rolling caller owns this cache for one recording. Keep the large,
+        # constant leveling maps out of global state and across window solves.
+        key = (width, height, reference_projection, polygon.tobytes())
+        if key not in geometry_cache:
+            geometry_cache[key] = _resolve_geometry(width, height, cfg, polygon)
+        geometry = geometry_cache[key]
     low, high = field_lateral_yaw_extent(polygon, width, geometry.src_hfov_deg)
     half = geometry.src_hfov_deg / 2
     yaw_min = max(low - cfg.render_yaw_padding_deg, -half)
@@ -981,7 +990,10 @@ def plan_clip(
     camera_model=None,
     near_canvas: NearCanvas | None = None,
     recover_camera_track: bool = False,
+    limit_camera_holds: bool = False,
     reference_projection: bool = True,
+    axis_solver=None,
+    geometry_cache=None,
 ):
     """Plan a camera path for global frames ``[g_start, g_end)``.
 
@@ -990,8 +1002,12 @@ def plan_clip(
     ``near``: ``{frame: [[x_px, y_px, score], ...]}`` near-band rows (hybrid only).
     ``near_canvas``: calibrated Near crop and scale, if recorded by the detector.
     ``recover_camera_track``: guard unsupported transfers before camera planning.
+    ``limit_camera_holds``: expire camera hints from the original departure
+    even when a later proposal causes a retrospective hold.
     The caller resolves the field and ball dimensions from recording metadata before planning.
     Set reference_projection to the renderer's projection mode for the planned output.
+    Rolling windows can supply an axis_solver with the l1_path_chunked signature
+    to fix prior samples, and a per-recording geometry_cache for blank_bounds.
     ``camera_model``: a :class:`~video_grouper.inference.camera_model.CameraModel` with the
     game's pose, needed when ``path_cfg.zoom_size_source == "camera_model"``."""
     if path_cfg.zoom_size_source not in ("flat", "camera_model"):
@@ -1111,6 +1127,7 @@ def plan_clip(
     recovery = None
     if recover_camera_track:
         from video_grouper.inference.continuity_recovery import (
+            expire_camera_hints,
             recover_track,  # noqa: PLC0415
         )
 
@@ -1133,6 +1150,16 @@ def plan_clip(
             polygon=polygon,
             geometry=geometry,
         )
+        if limit_camera_holds:
+            ball_xy, conf, expired = expire_camera_hints(
+                frames[span],
+                times[span],
+                ball_xy,
+                conf,
+                recovery,
+                4 * track_cfg.interp_max_s,
+            )
+            recovery["expired_frames"] = expired
     sel = span[in_clip]
     f_upd, t_upd = frames[sel], times[sel]
     rows = [r for r, c in zip(rows, in_clip, strict=True) if c]
@@ -1223,7 +1250,8 @@ def plan_clip(
     # --- lens: never narrower than asked (strongly), and as narrow as asked (weakly)
     per_s = 1.0 / fps
     solve_log: list[dict] = []  # solves that needed another algorithm or relaxed caps
-    lens_path = l1_path_chunked(
+    solve_axis = l1_path_chunked if axis_solver is None else axis_solver
+    lens_path = solve_axis(
         [
             (lf, path_cfg.lens_dead_zone_deg, 1.0, 0),
             (lf, path_cfg.lens_dead_zone_deg, 10.0, +1),
@@ -1241,7 +1269,7 @@ def plan_clip(
     )
     half_h = lens_path / 2
     half_v = half_h * 9 / 16
-    pan = l1_path_chunked(
+    pan = solve_axis(
         [
             (ball_yaw, path_cfg.pan_dead_zone * half_h, w_ball, 0),
             (ball_yaw, path_cfg.pan_edge * half_h, path_cfg.edge_weight * w_ball, 0),
@@ -1282,8 +1310,9 @@ def plan_clip(
         pitch_lim,
         path_cfg.max_blank,
         reference_projection=reference_projection,
+        geometry_cache=geometry_cache,
     )
-    tilt = l1_path_chunked(
+    tilt = solve_axis(
         [
             (ball_pitch, path_cfg.tilt_dead_zone * half_v, w_ball, 0),
             (ball_pitch, path_cfg.tilt_edge * half_v, path_cfg.edge_weight * w_ball, 0),

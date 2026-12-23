@@ -2,6 +2,18 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-22 — Expire stale camera hints independently of recovery
+
+A retrospective proposal could reinstate a framing hint beyond its original
+12-second horizon. Release the hint based on the original departure time.
+Leave the rejected position out of the track. Backward searches are unchanged.
+
+The West Seneca replay matched the 1,820 planned commands and released 32
+expired update slots. Coverage rose from 74 to 79 of 87 visible marks while
+Lakefront stayed at 92/92 and Cuyahoga at 65/65. This is development evidence.
+Reducing the zoom rate increased reversals in some sequences, so that separate
+change was rejected. Retain the hold limit as an explicit film option.
+
 ## 2026-12-22 — Share the native stream across the film pipeline
 
 Replace separate picture passes with one ordered decoder. Reuse the same
