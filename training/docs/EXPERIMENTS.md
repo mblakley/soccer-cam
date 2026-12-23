@@ -2,6 +2,20 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-22 — Share the native stream across the film pipeline
+
+Replace separate picture passes with one ordered decoder. Reuse the same
+frame for calibration, stabilization from luma, person detection, Hare and
+rendering. Hold only uncommitted pictures and bounded lookahead. Preserve
+audio packets and presentation timestamps. Automated tests exercise the
+queue limit, variable frame cadence, early exits and end-of-stream audio.
+A short replay cannot establish the laptop processing budget. Require a
+complete native film and independent packet checks.
+
+The first full test suite exposed a change to the ordinary stabilization
+request fingerprint. Move native luma to an explicit estimator option used
+only by the Hare film path. Four standard request tests then passed.
+
 ## 2026-12-22 to 23 — Hare crop selection and paired mistakes
 
 Test whether screening uncertain examples reduces confident errors. Select

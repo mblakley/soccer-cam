@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import math
+from array import array
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from fractions import Fraction
@@ -17,7 +18,7 @@ from video_grouper.inference.world_geometry import polygon_sha256
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
-from video_grouper.pipeline.steps.render_motion import RenderMotion
+from video_grouper.pipeline.steps.render_motion import Affine, RenderMotion
 from video_grouper.utils.video_rotation import refuse_rotated
 
 if TYPE_CHECKING:
@@ -28,6 +29,8 @@ logger = logging.getLogger(__name__)
 type StabilizationStrength = Literal["light", "standard", "heavy", "extreme"]
 SHARED_MOTION_KEY = "shared_render_motion_path"
 MOTION_WORKERS = 3
+# 8-bit decoder layouts whose first plane is full-resolution luma.
+_LUMA_FIRST_FORMATS = frozenset({"yuv420p", "yuvj420p", "nv12"})
 
 # Translation at 7680-wide source, rotation in degrees, log-scale, and smoothing seconds.
 _PRESETS = {
@@ -74,13 +77,32 @@ def _regions(width: int, height: int, polygon: np.ndarray):
     ]
 
 
+def _motion_limits(strength: StabilizationStrength, width: int) -> np.ndarray:
+    translation, rotation, scale, _ = _PRESETS[strength]
+    translation *= width / 7680
+    return np.asarray([translation, translation, math.radians(rotation), scale])
+
+
+def _smoothing_kernel(smooth_seconds: float) -> tuple[np.ndarray, np.ndarray]:
+    offsets = np.linspace(-2.5, 2.5, 21) * smooth_seconds
+    weights = np.exp(-0.5 * (offsets / smooth_seconds) ** 2)
+    weights /= weights.sum()
+    return offsets, weights
+
+
+def _sampling_affine(residual: np.ndarray) -> Affine:
+    # The fitted residual is already the destination-to-source correction.
+    x, y, angle, log_scale = residual
+    a = math.exp(log_scale) * math.cos(angle)
+    b = math.exp(log_scale) * math.sin(angle)
+    return ((a, -b, x), (b, a, y))
+
+
 def _smooth_residual(
     timestamps: np.ndarray, path: np.ndarray, budgets: np.ndarray, smooth_seconds: float
 ):
     """Use a finite, symmetric filter over source seconds, then bound its corrections."""
-    offsets = np.linspace(-2.5, 2.5, 21) * smooth_seconds
-    weights = np.exp(-0.5 * (offsets / smooth_seconds) ** 2)
-    weights /= weights.sum()
+    offsets, weights = _smoothing_kernel(smooth_seconds)
     smoothed = np.zeros_like(path)
     for offset, weight in zip(offsets, weights, strict=True):
         for axis in range(path.shape[1]):
@@ -100,6 +122,7 @@ class MotionEstimator:
         source_name: str,
         *,
         phase_workers: int = 1,
+        native_luma: bool = False,
     ) -> None:
         if (
             polygon is None
@@ -109,6 +132,7 @@ class MotionEstimator:
             raise ValueError("motion analysis: a valid field outline is required")
         self.polygon = polygon
         self.config = cfg
+        self.native_luma = native_luma
         self.source_name = source_name
         self.points: list[int] = []
         self.deltas: list[tuple[float, float, float, float]] = []
@@ -156,13 +180,22 @@ class MotionEstimator:
                 "motion analysis: changing geometry or invalid frame clock"
             )
         self.points.append(frame.pts)
-        rgb = frame.to_ndarray(format="rgb24")
-        current = [
-            cv2.cvtColor(rgb[y : y + h, x : x + w], cv2.COLOR_RGB2GRAY).astype(
-                np.float32
-            )
-            for y, x, h, w in self.regions
-        ]
+        if self.native_luma and frame.format.name in _LUMA_FIRST_FORMATS:
+            # Crop the decoder's luma plane in place, respecting row padding.
+            plane = frame.planes[0]
+            luma = np.frombuffer(plane, np.uint8).reshape(plane.height, plane.line_size)
+            current = [
+                luma[y : y + h, x : x + w].astype(np.float32)
+                for y, x, h, w in self.regions
+            ]
+        else:
+            rgb = frame.to_ndarray(format="rgb24")
+            current = [
+                cv2.cvtColor(rgb[y : y + h, x : x + w], cv2.COLOR_RGB2GRAY).astype(
+                    np.float32
+                )
+                for y, x, h, w in self.regions
+            ]
         if self.scale < 1.0:
             current = [
                 cv2.resize(
@@ -217,20 +250,15 @@ class MotionEstimator:
         if not self.points or time_base is None:
             raise ValueError("motion analysis: source contains no decoded video frames")
         seconds = (np.asarray(self.points) - self.points[0]) * float(time_base)
-        translation, rotation, scale, smooth_seconds = _PRESETS[
-            self.config.stabilization_strength
-        ]
-        translation *= self.size[0] / 7680
-        limits = np.asarray([translation, translation, math.radians(rotation), scale])
+        strength = self.config.stabilization_strength
+        limits = _motion_limits(strength, self.size[0])
         residual = _smooth_residual(
-            seconds, np.cumsum(self.deltas, axis=0), limits, smooth_seconds
+            seconds, np.cumsum(self.deltas, axis=0), limits, _PRESETS[strength][3]
         )
-        # The fitted residual is already the destination-to-source correction.
-        frames = []
-        for pts, (x, y, angle, log_scale) in zip(self.points, residual, strict=True):
-            a = math.exp(log_scale) * math.cos(angle)
-            b = math.exp(log_scale) * math.sin(angle)
-            frames.append({"pts": pts, "sampling_affine": ((a, -b, x), (b, a, y))})
+        frames = [
+            {"pts": pts, "sampling_affine": _sampling_affine(row)}
+            for pts, row in zip(self.points, residual, strict=True)
+        ]
         return RenderMotion.model_validate(
             {
                 "format": "render_motion/1",
@@ -241,6 +269,115 @@ class MotionEstimator:
                 "frames": frames,
             }
         )
+
+
+class StreamingMotion:
+    """Release finalized source corrections while a MotionEstimator consumes frames.
+
+    Call ready() after each consume(). At EOF call finish(digest), then ready()
+    once more for the right edge of the symmetric filter. The caller owns the
+    estimator and the delayed video frames. This helper stores only numbers.
+    """
+
+    def __init__(self, estimator: MotionEstimator):
+        self._estimator = estimator
+        self._strength = estimator.config.stabilization_strength
+        self._offsets, self._weights = _smoothing_kernel(_PRESETS[self._strength][3])
+        self._time_base: Fraction | None = None
+        self._origin = 0
+        # Contiguous, append-only doubles allow zero-copy views for interpolation.
+        self._times = array("d")
+        self._path = [array("d") for _ in range(4)]
+        self._emitted = array("d")
+        self._next = 0
+        self._final: RenderMotion | None = None
+
+    @property
+    def lookahead_seconds(self) -> float:
+        return float(self._offsets[-1])
+
+    def _extend(self) -> None:
+        est = self._estimator
+        n = len(est.points)
+        if n != len(est.deltas) or n < len(self._times):
+            raise ValueError("motion analysis: incomplete native frame measurements")
+        if not n:
+            return
+        if self._time_base is None:
+            self._time_base = est.time_base
+            self._origin = est.points[0]
+        if (
+            est.time_base is None
+            or est.time_base <= 0
+            or est.time_base != self._time_base
+            or est.config.stabilization_strength != self._strength
+        ):
+            raise ValueError("motion analysis: invalid clock or changed settings")
+        for i in range(len(self._times), n):
+            seconds = (est.points[i] - self._origin) * float(est.time_base)
+            if not math.isfinite(seconds) or (i and seconds <= self._times[-1]):
+                raise ValueError("motion analysis: invalid frame clock")
+            self._times.append(seconds)
+            for axis, step in zip(self._path, est.deltas[i], strict=True):
+                axis.append(axis[-1] + step if i else step)
+
+    def ready(self) -> list[tuple[int, Affine]]:
+        """Return each correction once, in native frame order, without predicting."""
+        if self._final is not None:
+            frames = self._final.frames
+            if len(self._estimator.points) != len(frames):
+                raise ValueError("motion analysis: frames consumed after finish")
+            start, self._next = self._next, len(frames)
+            return [(i, frames[i].sampling_affine) for i in range(start, len(frames))]
+
+        self._extend()
+        result = []
+        times = np.frombuffer(self._times, dtype=np.float64)
+        path = [np.frombuffer(axis, dtype=np.float64) for axis in self._path]
+        limits = _motion_limits(self._strength, self._estimator.size[0])
+        while self._next < len(times):
+            i = self._next
+            taps = times[i] + self._offsets
+            if taps[-1] > times[-1]:
+                break
+            # Include the bracketing samples on irregular clocks. Interpolate
+            # only this row's taps and accumulate in the same order as finish.
+            left = max(0, int(times.searchsorted(taps[0])) - 1)
+            right = int(times.searchsorted(taps[-1])) + 1
+            window = slice(left, right)
+            samples = np.asarray(
+                [np.interp(taps, times[window], axis[window]) for axis in path]
+            )
+            smooth = np.cumsum(samples * self._weights, axis=1)[:, -1]
+            residual = np.asarray([axis[i] for axis in path]) - smooth
+            affine = _sampling_affine(np.clip(residual, -limits, limits))
+            self._emitted.extend(affine[0])
+            self._emitted.extend(affine[1])
+            result.append((i, affine))
+            self._next += 1
+        return result
+
+    def finish(self, digest: str) -> RenderMotion:
+        """Check the streamed prefix and use the canonical track for the EOF tail."""
+        if self._final is not None:
+            raise RuntimeError("motion analysis: stream already finished")
+        self._extend()
+        if self._time_base is not None:
+            clock = (np.asarray(self._estimator.points) - self._origin) * float(
+                self._time_base
+            )
+            if not np.array_equal(clock, self._times):
+                raise ValueError("motion analysis: source clock changed during replay")
+        track = self._estimator.finish(digest)
+        if self._next:
+            prefix = np.frombuffer(self._emitted, dtype=np.float64).reshape(-1, 2, 3)
+            expected = [row.sampling_affine for row in track.frames[: self._next]]
+            if not np.allclose(prefix, expected, atol=1e-12, rtol=0):
+                raise ValueError(
+                    "motion analysis: streamed corrections differ from finish"
+                )
+        self._final = track
+        return track
 
 
 def analyze_motion(
