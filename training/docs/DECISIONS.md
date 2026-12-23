@@ -2,6 +2,20 @@
 
 Append-only. Never delete entries — if a decision is reversed, add a new entry explaining why.
 
+## 2026-12-23 — Make each measured result traceable to a clean checkout
+
+A branch name alone did not identify the code used by the first full Hare film.
+Recovering the exact implementation required comparing saved source bytes with
+ten file hashes. Preserve the evidence for failed runs as carefully as for wins.
+
+Commit each meaningful step and record the clean revision before running a
+benchmark or training job. Keep immutable receipts with private data, including
+configuration, model and data hashes, held games, seeds, software versions and
+the scoring code. Document the outcome and decision in the experiment log.
+Distinguish a replay of the original observations from a fresh end-to-end run.
+Detector recovery budgets use elapsed time, so the actual search order may
+change with hardware or load even when the revision and input are identical.
+
 *2026-12-04: ball-detection experiment ids throughout this log use the `EXP-BALL-` prefix, and
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
