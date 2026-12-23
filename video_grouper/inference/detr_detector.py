@@ -26,6 +26,7 @@ from video_grouper.inference.ball_detector import (
     DetectorFrame,
 )
 from video_grouper.inference.ort_cuda import create_ort_session
+from video_grouper.inference.source_overlays import is_timestamp, timestamp_region
 
 logger = logging.getLogger(__name__)
 
@@ -207,6 +208,9 @@ class DetrBoxDetector:
     def __init__(self, session: ort.InferenceSession, config: DetectorConfig):
         self.session = session
         self.cfg = config
+        self.timestamp_region = timestamp_region(
+            config.src_w, config.src_h, config.video_rotation
+        )
         image = session.get_inputs()[0]
         self.input_name = image.name
         h, w = image.shape[2:]
@@ -254,9 +258,9 @@ class DetrBoxDetector:
         return self._graph is not None
 
     def _tile(
-        self, rgb: np.ndarray, origin: tuple[int, int]
+        self, rgb: np.ndarray, origin: tuple[int, int], read_origin: tuple[int, int]
     ) -> tuple[np.ndarray, int, int]:
-        x0, y0 = self._read_rect[:2]
+        x0, y0 = read_origin
         x, y = origin[0] - x0, origin[1] - y0
         tile = rgb[y : y + TILE, x : x + TILE]
         th, tw = tile.shape[:2]
@@ -266,30 +270,35 @@ class DetrBoxDetector:
             )
         return self._blob(tile), th, tw
 
-    def _tiles(self, rgb: np.ndarray) -> Generator[tuple[np.ndarray, int, int]]:
+    def _tiles(
+        self,
+        rgb: np.ndarray,
+        origins: list[tuple[int, int]],
+        read_origin: tuple[int, int],
+    ) -> Generator[tuple[np.ndarray, int, int]]:
         get_providers = getattr(self.session, "get_providers", None)
         providers = get_providers() if get_providers is not None else ()
         if not providers or providers[0] not in GPU_PROVIDERS:
             # ORT can fall back to CPU after the session was created.
             self.close()
-            for origin in self.origins:
-                yield self._tile(rgb, origin)
+            for origin in origins:
+                yield self._tile(rgb, origin, read_origin)
             return
         if self._pool is None:
             self._pool = ThreadPoolExecutor(
                 PREP_THREADS, thread_name_prefix="detr-tile-prep"
             )
         pool = self._pool
-        todo = iter(self.origins)
+        todo = iter(origins)
         ahead: deque[Future[tuple[np.ndarray, int, int]]] = deque()
         try:
             for origin in islice(todo, PREP_AHEAD):
-                ahead.append(pool.submit(self._tile, rgb, origin))
+                ahead.append(pool.submit(self._tile, rgb, origin, read_origin))
             while ahead:
                 prepared = ahead.popleft().result()
                 next_origin = next(todo, None)
                 if next_origin is not None:
-                    ahead.append(pool.submit(self._tile, rgb, next_origin))
+                    ahead.append(pool.submit(self._tile, rgb, next_origin, read_origin))
                 yield prepared
         finally:
             for pending in ahead:
@@ -317,19 +326,37 @@ class DetrBoxDetector:
         return self.session.run(outputs, inputs)
 
     def detect(self, frame: DetectorFrame) -> list[CandidateRow]:
+        return self._detect_tiles(frame, self._read_rect, self.origins)
+
+    def detect_near_first(self, frame: DetectorFrame, xy) -> list[CandidateRow]:
+        """Sweep the source frame starting at the tiles closest to the last sighting."""
+        rect = (0, 0, self.cfg.src_w, self.cfg.src_h)
+        origins = sorted(
+            tile_origins(rect),
+            key=lambda o: (
+                (o[0] + TILE / 2 - xy[0]) ** 2 + (o[1] + TILE / 2 - xy[1]) ** 2
+            ),
+        )
+        return self._detect_tiles(frame, rect, origins)
+
+    def _detect_tiles(self, frame, read_rect, origins):
         if not self.cfg.sampled(frame.index):
             return []
         if frame.bgr is None:
             raise RuntimeError(f"detect: frame {frame.index} needs its pixels")
-        x0, y0, x1, y1 = self._read_rect
+        x0, y0, x1, y1 = read_rect
         rgb = cv2.cvtColor(frame.bgr[y0:y1, x0:x1], cv2.COLOR_BGR2RGB)
         rows: list[CandidateRow] = []
         # Close immediately on failed inference so queued tiles are cancelled.
-        with closing(self._tiles(rgb)) as tiles:
-            for (x, y), (blob, th, tw) in zip(self.origins, tiles, strict=True):
+        with closing(self._tiles(rgb, origins, (x0, y0))) as tiles:
+            for (x, y), (blob, th, tw) in zip(origins, tiles, strict=True):
                 out = self._run_tile(blob)
                 for cx, cy, s, d in decode(out[0], out[1], TILE, SCORE_FLOOR):
-                    if cx < tw and cy < th:
+                    if (
+                        cx < tw
+                        and cy < th
+                        and not is_timestamp(x + cx, y + cy, self.timestamp_region)
+                    ):
                         rows.append((x + cx, y + cy, s, d))
         return merge(rows, MERGE_RADIUS, TOP_K)
 

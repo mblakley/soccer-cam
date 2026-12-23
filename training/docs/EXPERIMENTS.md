@@ -2,6 +2,15 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-22 — Timestamp exclusion and recovery ordering
+
+The camera clock can produce persistent high scores. Filter its known rectangle
+at detection and when loading cached positions, including the 180-degree layout.
+Check the proposed neighborhood first during a requested full search while
+retaining full panorama coverage. Synthetic tests check rotation, filtering,
+tile order and preservation of the ordinary detector configuration. These
+checks establish search behavior only. Visible-ball coverage requires a film.
+
 > **Cross-link, 2026-12-10.** Entries that use flat-homography metres, expected ball sizes or a
 > fixed 95 × 60 m field read through geometry that is now superseded. See
 > `BALL_GEOMETRY_PHYSICS.md` (facts G1-G12, D1-D8) and DECISIONS 2026-12-10 (g).

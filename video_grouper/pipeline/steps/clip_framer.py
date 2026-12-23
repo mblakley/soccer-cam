@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from video_grouper.inference.camera_planner import save_camera_path
 from video_grouper.inference.field_size import FORMATS, FieldSize
 from video_grouper.inference.near_detector import NearCanvas
+from video_grouper.inference.source_overlays import is_timestamp, timestamp_region
 from video_grouper.inference.world_geometry import polygon_sha256
 from video_grouper.utils.atomic_json import write_json
 
@@ -101,9 +102,12 @@ def _observations(art: dict, field: dict, settings: ClipFramerSettings):
     offset = settings.select_framer_global_offset
     frames = np.asarray(local) + offset
     balls, boxes, near = [], [], {}
+    overlay = timestamp_region(width, height, art.get("video_rotation", 0))
     for i in local:
         key = str(i)
-        rows = source_rows[key]
+        rows = [
+            row for row in source_rows[key] if not is_timestamp(row[0], row[1], overlay)
+        ]
         b = rows if tagged is None else [row for row in rows if row[4] == 0]
         balls.append([_normalized_ball(row, width, height) for row in b[:12]])
         boxes.append([_normalized_box(box, width, height) for box in people[key]])
@@ -171,7 +175,21 @@ def _read_context(art: dict, field: dict, settings: ClipFramerSettings, obs: dic
         raise ValueError(
             "clip framer: invalid frame grid or incomplete clip observation context"
         )
-    return cached | {"frames": frames, "times": times}, context["near"], digest
+    width, height = obs["width"], obs["height"]
+    overlay = timestamp_region(width, height, art.get("video_rotation", 0))
+    balls = [
+        [
+            row
+            for row in rows
+            if not is_timestamp(row[0] * width, row[1] * height, overlay)
+        ]
+        for rows in cached["balls"]
+    ]
+    near = {
+        key: [row for row in rows if not is_timestamp(row[0], row[1], overlay)]
+        for key, rows in (context["near"] or {}).items()
+    }
+    return cached | {"frames": frames, "times": times, "balls": balls}, near, digest
 
 
 def solve_clip_framer(

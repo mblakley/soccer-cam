@@ -114,7 +114,10 @@ def main() -> None:
         if detector is None:
             height, width = bgr.shape[:2]
             detector = DetrBoxDetector(
-                ball_session, DetectorConfig(polygon, width, height, stride=args.stride)
+                ball_session,
+                DetectorConfig(
+                    polygon, width, height, stride=args.stride, video_rotation=vrot
+                ),
             )
         if bgr.shape[:2] != (height, width):
             raise SystemExit(

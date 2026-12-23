@@ -46,6 +46,7 @@ from video_grouper.inference.iso_warp import (
 )
 from video_grouper.inference.ort_cuda import create_ort_session
 from video_grouper.inference.ort_privacy import disable_ort_telemetry
+from video_grouper.inference.source_overlays import is_timestamp, timestamp_region
 from video_grouper.inference.world_geometry import polygon_sha256
 from video_grouper.utils.video_rotation import RotatedVideoError, refuse_rotated
 
@@ -592,6 +593,7 @@ class DetectorConfig:
     box_format: BoxFormat | None = None
     ball_class: int | None = None
     sample_phase: int = 0
+    video_rotation: int = 0
 
     def sampled(self, index: int) -> bool:
         return index % self.stride == self.sample_phase
@@ -1467,6 +1469,7 @@ def detect_video_candidates(
             ball_class=ball_class,
         )
         detector = create_detector(sess, config)
+        overlay = timestamp_region(src_w, src_h)
         checkpoint = None
         if (
             box_query_checkpoint is not None
@@ -1582,7 +1585,11 @@ def detect_video_candidates(
                         rows = detector.detect(frame)
                     n_frames = idx + 1
                     if sampled:
-                        cands[idx] = rows
+                        cands[idx] = [
+                            row
+                            for row in rows
+                            if not is_timestamp(row[0], row[1], overlay)
+                        ]
                         if on_sampled_frame is not None:
                             on_sampled_frame(frame)
                         if on_progress is not None and len(cands) == 1:

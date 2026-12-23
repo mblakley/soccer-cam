@@ -41,6 +41,7 @@ from video_grouper.inference.ball_tracker import (
     rerank,
 )
 from video_grouper.inference.camera_planner import upsample_track
+from video_grouper.inference.source_overlays import is_timestamp, timestamp_region
 from video_grouper.inference.world_geometry import build_field_geometry, polygon_sha256
 from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
@@ -207,7 +208,15 @@ def _run_selection(
     defaults to ``cfg.select_model_path``."""
     with open(polygon_path, encoding="utf-8") as f:
         polygon = np.asarray(json.load(f)["polygon"], float)
-    by_g = {int(g): rows for g, rows in art["frames"].items()}
+    overlay = timestamp_region(
+        int(art.get("src_w") or 0),
+        int(art.get("src_h") or 0),
+        art.get("video_rotation", 0),
+    )
+    by_g = {
+        int(g): [row for row in rows if not is_timestamp(row[0], row[1], overlay)]
+        for g, rows in art["frames"].items()
+    }
     ef = sorted(by_g)
     if not ef:
         raise RuntimeError("select: candidates artifact has no frames")

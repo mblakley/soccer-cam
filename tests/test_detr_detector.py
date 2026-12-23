@@ -342,9 +342,9 @@ def test_tile_prep_returns_to_serial_if_gpu_provider_falls_back(gpu, monkeypatch
     seen = set()
     prep = dd.DetrBoxDetector._tile
 
-    def observe(self, rgb, origin):
+    def observe(self, rgb, origin, read_origin):
         seen.add(threading.current_thread().name.startswith("detr-tile-prep"))
-        return prep(self, rgb, origin)
+        return prep(self, rgb, origin, read_origin)
 
     monkeypatch.setattr(dd.DetrBoxDetector, "_tile", observe)
     session = ContentSession(gpu)
@@ -360,6 +360,30 @@ def test_tile_prep_returns_to_serial_if_gpu_provider_falls_back(gpu, monkeypatch
         assert detector._pool is None
     finally:
         detector.close()
+
+
+def test_near_first_sweep_covers_the_entire_source_in_distance_order(monkeypatch):
+    seen = []
+    prep = dd.DetrBoxDetector._tile
+
+    def observe(self, rgb, origin, read_origin):
+        seen.append(origin)
+        return prep(self, rgb, origin, read_origin)
+
+    monkeypatch.setattr(dd.DetrBoxDetector, "_tile", observe)
+    frame = np.zeros((1000, 2000, 3), np.uint8)
+    detector = dd.DetrBoxDetector(ContentSession(), DetectorConfig(FIELD, 2000, 1000))
+    usual_tiles = detector.origins.copy()
+    near = (1800, 800)
+    detector.detect_near_first(DetectorFrame(frame, 0, 0.0), near)
+    tiles = dd.tile_origins((0, 0, 2000, 1000))
+    assert seen == sorted(
+        tiles,
+        key=lambda p: sum(
+            (x + dd.TILE / 2 - y) ** 2 for x, y in zip(p, near, strict=True)
+        ),
+    )
+    assert detector.origins == usual_tiles
 
 
 def test_failed_inference_allows_retry_and_close_joins_workers():
