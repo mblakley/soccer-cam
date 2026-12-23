@@ -2,6 +2,28 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-23 — Longer replay exposes losses near the ends of the field
+
+At clean revision `52677e2a` the cached pitch bounds retained 520/551 marks
+with 38 reversals on the six clips. In the four matched cases, removing the
+ball evidence alone retained the same 381/388 marks with 15 reversals. Three
+marks gained at least 100 source pixels of margin with steering. The observed
+intervals from misses to the next framed mark were 0.50, 2.05 and 4.10 seconds.
+Gaps in the human marks prevent timing the other losses.
+
+On both May 28 Fairport halves, player-only guidance covered 49/66 and 16/30.
+These 96 points favor near play, 30 overlap a shorter clip, and the long
+replay uses segment FPS without stabilization. Treat the 65/96 total as a
+stress test. In the archived dense searches, either detector had a candidate
+within 15 pixels for 28 of the 31 misses. Detector B ranked a correct candidate
+first at confidence ≥0.70 on 24. A high score also favored a wrong object at
+global frame 111176. The archived cadence is too expensive for the laptop.
+
+On the six clips all 26 predominantly horizontal misses were toward the
+outside of the view. Test a bounded shift toward that end, one third of the
+group offset from midfield and at most 11 degrees. Check gains, losses,
+reversals and blank edges, with all other parameters held fixed.
+
 ## 2026-12-23 — Let moving players guide the camera when identity is weak
 
 The frame can still be useful during a ball-tracking gap. Discount stationary

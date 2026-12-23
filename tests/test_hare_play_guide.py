@@ -70,6 +70,24 @@ def test_unreliable_ball_cannot_move_the_camera(kind):
     np.testing.assert_allclose(center[:, 0], 3840)
 
 
+@pytest.mark.parametrize("x", [900, 3300, 3840, 4380, 6780])
+def test_attack_space_is_symmetric_and_bounded(x):
+    guide, art = clip(person=x)
+    aim, steering = guide.aim(art, PITCH, 0, 180)
+    assert not steering
+    span = 11 * 7680 / 180
+    np.testing.assert_allclose(aim[:, 0], x + np.clip((x - 3840) / 3, -span, span))
+    np.testing.assert_allclose(aim[:, 1], 1000)
+
+
+def test_camera_does_not_invent_a_direction_when_everyone_is_missing():
+    guide, art = clip()
+    art["people"] = dict.fromkeys(art["people"], [])
+    aim, steering = guide.aim(art, np.asarray(PITCH) - [300, 0], 0, 180)
+    assert not steering
+    np.testing.assert_allclose(aim[:, 0], 3840)
+
+
 def test_motion_wins_over_stationary_spectators_and_empty_rows():
     guide, art = clip()
     for k in art["people"]:

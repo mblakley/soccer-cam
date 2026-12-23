@@ -146,7 +146,8 @@ class PlayGuide:
             if center is not None:
                 stamps.append(self.clock[sample])
                 centers.append(center)
-        if not centers:
+        have_players = bool(centers)
+        if not have_players:
             stamps = [self.clock[begin]]
             centers = [(width / 2, height / 2)]
         # Only the small neighborhood that can affect this window needs ball tests.
@@ -155,6 +156,12 @@ class PlayGuide:
         target = np.column_stack(
             [np.interp(times, stamps, v) for v in np.asarray(centers).T]
         )
+        # The midfield players trail the attack. Leave space toward that end
+        # of the pitch, at most a third of the half-view. A moving detection
+        # can still bring the camera back toward the middle.
+        if have_players and len(poly):
+            midfield = (float(poly[:, 0].min()) + float(poly[:, 0].max())) / 2
+            target[:, 0] += np.clip((target[:, 0] - midfield) / 3, -11 * px, 11 * px)
         points, use = _moving_detections(
             times, [clipped["frames"][str(i)] for i in grid], px
         )

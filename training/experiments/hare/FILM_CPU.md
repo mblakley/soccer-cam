@@ -55,8 +55,10 @@ exact camera replay. A new live run may use a different search schedule.
   camera uses the nearest available player set by presentation time. Those
   proxy rows never confirm a ball or an actor identity.
 * With `--play-guide`, a fixed 66-degree view follows groups of moving players.
-  It uses the real player samples, discounts persistent spectators, and limits
-  how far a moving ball can pull the view. It smooths the aim over three seconds
+  It uses the real player samples and discounts persistent spectators.
+  When the group is away from midfield it allows up to 11 degrees of extra
+  space toward that end. A supported moving ball can pull the view back.
+  It smooths the aim over three seconds
   on each side within the available window. A per-recording table reuses pitch
   bounds for the fixed lens, with direct measurement near uncertain edges.
   The original tracking, backward search and Detector B budgets still run.
