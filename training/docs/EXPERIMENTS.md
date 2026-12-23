@@ -2,6 +2,41 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-22 to 23 — Hare crop selection and paired mistakes
+
+Test whether screening uncertain examples reduces confident errors. Select
+14,400 of 14,728 existing crops from 27 training games and preserve the
+original evaluation split. Train seeds 0, 1 and 2 for 30 epochs on an RTX 4070.
+The three runs plus exports and scoring took 68 minutes 4 seconds.
+The SHA-256 of the training selection was
+`446b5de9928e61ac9e00d0013e99dd33ef96396f130a25411207e5586c3b7447`.
+
+| Seed | Within 15 px of 960, v8 → selected | Confident errors over 50 px | False finds on 483 empty views |
+| --- | ---: | ---: | ---: |
+| 0 | 852 → 848 | 60 → 51 | 26 → 29 |
+| 1 | 834 → 846 | 64 → 56 | 31 → 28 |
+| 2 | 847 → 855 | 64 → 43 | 32 → 27 |
+
+The latter columns use confidence ≥0.30. The three seeds reuse the same
+examples. On three development clips, equal-weighted projected coverage rose
+from 95.75% to 97.55%, concentrated in one game. Pan travel rose by 24%.
+One reviewed deflection took 3.36–4.06 seconds to recover, compared with
+0.31–1.01 seconds for the previous seed. Both cameras kept play in view.
+Two games had training exposure. Keep v8 seed 1 for the next film.
+The private comparison file `curated-074/comparison-summary.json` has SHA-256
+`55ee7e9a1ba7f6f6d6c0e2f714944c9c1dabdffb067ae7d2805fb7ba737c0ed5`.
+
+In the separate training-only audit, all 24 initial distractor views matched
+a same-frame human mark. Given a crop at that mark, v8 seed 1 hit 18 and
+the challenger hit 22. Temporal inspection found a likely misplaced foot
+label in one shared miss. Defer both views at that instant. Keep the other
+shared miss, a jersey number beside a ball held in the hands. Three further
+mixed views pair a ball with a shoe, leg or fallen player. Preserve original
+row weights, labels and held games. The next selection has 14,388 rows and
+26 focused views, 21 empty and five mixed. Its loader and holdout checks
+passed. It has not been trained. The selection SHA-256 is
+`1626a1c47b44b862a2f5bbe3b97ec256d412c709d600db48926f548174cc7656`.
+
 ## 2026-12-22 — Hare recovery alternatives
 
 Use the source presentation clock and compare direct detections, gap repairs

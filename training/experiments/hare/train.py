@@ -154,6 +154,122 @@ def load_items(root: Path, role: str):
     return man, items
 
 
+def select_training_items(root, man, items, path):
+    """Restrict an already holdout-checked dataset to an audited subset.
+
+    The selection can only remove samples. Resolve indices in dataset order
+    and keep the original NPZ indices so the source need not be decoded again.
+    """
+    data = Path(path).read_bytes()
+    selection = json.loads(data)
+    manifest = (root / "manifest.json").read_bytes()
+    if (
+        selection.get("schema") != "hare_training_selection/1"
+        or selection.get("dataset_manifest_sha256") != sha256_bytes(manifest)
+        or json.loads(manifest) != man
+    ):
+        raise SystemExit("refused: wrong training selection or dataset")
+    train = {g: i for g, i in man["games"].items() if i["role"] == "train"}
+    keep = selection.get("keep")
+    if not isinstance(keep, dict) or keep.keys() != train.keys():
+        raise SystemExit("refused: selection must cover exactly the training games")
+    chosen = set()
+    checked = []
+    for game, info in train.items():
+        refuse_role(game, "train", man["holdout"]["games"])
+        raw = (root / game / "samples.jsonl").read_bytes()
+        if sha256_bytes(raw) != info["samples_jsonl_sha256"]:
+            raise SystemExit(f"refused: sample list changed for {game}")
+        rows = [json.loads(line) for line in raw.splitlines()]
+        ids = keep[game]
+        if (
+            not isinstance(ids, list)
+            or any(type(i) is not int or i < 0 for i in ids)
+            or ids != sorted(set(ids))
+            or len(rows) != info["samples"]
+            or any(
+                r["game"] != game or r["role"] != "train" or type(r["i"]) is not int
+                for r in rows
+            )
+            or len({r["i"] for r in rows}) != len(rows)
+        ):
+            raise SystemExit(f"refused: invalid or duplicate selection for {game}")
+        checked.extend(rows)
+        chosen.update((game, i) for i in ids)
+    selected = [r for r in items if (r["game"], r["i"]) in chosen]
+    if checked != items or len(selected) != len(chosen) or not selected:
+        raise SystemExit("refused: missing or mismatched training samples")
+    if selection.get("reviewed_crops"):
+        selected = reviewed_crops(selected, selection["reviewed_crops"], man["spec"])
+    return selected, sha256_bytes(data)
+
+
+def reviewed_crops(items, reviews, spec):
+    """Revisit a mistake without duplicating rows or changing the answer.
+
+    The negative must be a stored empty window with a visible human ball
+    elsewhere at that instant. A distractor in a positive crop stays paired
+    with the real ball. Never train on an inferred absence or a model label.
+    """
+    by_id = {(r["game"], r["i"]): r for r in items}
+    used = set()
+    for review in reviews:
+        game = review["game"]
+        key = game, review["sample"]
+        source = by_id.get(key)
+        truth = by_id.get((game, review["human_sample"]))
+        if (
+            source is None
+            or truth is None
+            or truth["label"] != "human"
+            or truth["kind"] != "ball"
+            or truth["role"] != "train"
+            or source["role"] != "train"
+            or any(
+                source[k] != truth[k] or source[k] != review[k]
+                for k in ("t", "seg", "f")
+            )
+            or (game, source["t"]) in used
+        ):
+            raise SystemExit("refused: missing, repeated or mismatched reviewed frame")
+        used.add((game, source["t"]))
+        size = review["size"]
+        origin = review["origin"]
+        if (
+            type(size) is not int
+            or size <= 0
+            or len(origin) != 2
+            or any(
+                type(v) is not int or v < 0 or v + size > spec["store"] for v in origin
+            )
+        ):
+            raise SystemExit("refused: reviewed crop out of bounds")
+        corner = np.add(source["window"], origin)
+        point = np.asarray(review["target_source_xy"], dtype=float) - corner
+        ball = np.add(truth["window"], truth["ball_store"]) - corner
+        if (
+            point.shape != (2,)
+            or not np.all((0 <= point) & (point < size))
+            or not np.isfinite(ball).all()
+            or np.linalg.norm(point - ball) < 40
+        ):
+            raise SystemExit("refused: distractor lacks clear separation")
+        if review["kind"] == "empty":
+            valid = (
+                source["kind"] == "empty"
+                and source["ball_store"] is None
+                and np.any((ball < -32) | (ball >= size + 32))
+            )
+        elif review["kind"] == "rival":
+            valid = source is truth and np.all((8 <= ball) & (ball < size - 8))
+        else:
+            valid = False
+        if not valid:
+            raise SystemExit("refused: reviewed crop conflicts with the real ball")
+        by_id[key] = source | {"reviewed_view": (size, tuple(origin))}
+    return [by_id[r["game"], r["i"]] for r in items]
+
+
 def check_holdout(man: dict, items: list, path) -> dict:
     """The dataset's recorded hold-out, after checking it is the one asked for and that no
     training sample shows a held game or lies beside a held frame."""
@@ -211,6 +327,15 @@ class Crops(torch.utils.data.Dataset):
             frames = {o: unjpeg(z[f"f{o + r}"], False) for o in sp["offsets"]}
         ball = it["ball_store"]
         ox, oy = crop_origin(rng, ball, sp["store"], c)
+        # Keep the ordinary random view on half of the draws. A stored example
+        # still contributes just once per epoch. Evaluation never uses this.
+        if self.augment and (view := it.get("reviewed_view")) is not None:
+            if view[0] != c:
+                raise ValueError(
+                    "Reviewed view requires its original training crop size"
+                )
+            if draw[0] % 2 == 0:
+                ox, oy = view[1]
         crops = {o: f[oy : oy + c, ox : ox + c] for o, f in frames.items()}
         bc = None if ball is None else (ball[0] - ox, ball[1] - oy)
         fw, fh = it["frame_wh"]
@@ -342,6 +467,7 @@ def export(model, spec, path: Path) -> float:
 def parse(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True)
+    ap.add_argument("--selection", help="Optional SHA-bound training subset JSON")
     ap.add_argument("--out", required=True)
     ap.add_argument(
         "--holdout", required=True, help="the committed training/holdouts/hare.json"
@@ -404,6 +530,9 @@ def main(argv=None):
         raise SystemExit(f"refused: {out} is not empty (no resume; pick a new folder)")
     man, items = load_items(root, "train")
     held = check_holdout(man, items, a.holdout)
+    selection_sha = None
+    if a.selection:
+        items, selection_sha = select_training_items(root, man, items, a.selection)
     spec = input_spec(a, man)
     if a.min_ball_px > 0:
         sized = [it for it in items if it.get("d_px")]
@@ -502,6 +631,7 @@ def main(argv=None):
         "stride": STRIDE,
         "holdout": held,
         "train_samples": len(items),
+        "selection_sha256": selection_sha,
         "train_fit_fixed_offsets": train_fit,
         "onnx_max_abs_diff": diff,
         "onnx_sha256": sha256_bytes((out / "hare.onnx").read_bytes()),
