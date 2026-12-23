@@ -31,6 +31,7 @@ from training.experiments.hare import (
     pitch_table,
     play_guide,
     rolling_camera,
+    run_version,
     single_decode,
 )
 from training.experiments.hare.film_output import ParallelOutput, StreamOutput
@@ -390,9 +391,11 @@ def run(args):
         and args.commit % GRID == args.lookahead % GRID == 0,
         "Invalid settings",
     )
+    version = run_version.capture(args)
     work.mkdir(parents=True, exist_ok=False)
     local, output = work / "input.mp4", work / "render.mp4"
     receipt = {
+        "provenance": version,
         "source": str(source),
         "host": platform.node(),
         "processor": platform.processor(),
@@ -438,6 +441,7 @@ def run(args):
             follow,
             pitch_table,
             play_guide,
+            run_version,
             single_decode,
             rolling_camera,
             motion_analysis,
@@ -551,6 +555,8 @@ def run(args):
     at = perf_counter()
     receipt["output_sha256"] = digest(output)
     receipt["stage_seconds"]["output_identity"] = perf_counter() - at
+    if args.require_clean:
+        run_version.check_unchanged(version)
     receipt.update(processing_seconds=perf_counter() - processing, output=str(output))
     write(work / "cpu-receipt.json", receipt)
     print(
@@ -564,6 +570,11 @@ def arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("work", type=Path)
+    parser.add_argument(
+        "--require-clean",
+        action="store_true",
+        help="Require an unchanged clean Git revision for a recorded run",
+    )
     parser.add_argument("--field-model", type=Path, required=True)
     parser.add_argument("--source-sha256", help="Require a specific input SHA-256")
     parser.add_argument(

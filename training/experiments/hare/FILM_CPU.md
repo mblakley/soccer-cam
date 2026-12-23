@@ -13,13 +13,23 @@ checks the model digests in `film_cpu.WEIGHTS`.
 
 ```powershell
 python -m training.experiments.hare.film_cpu $source $outputDirectory `
-    --hare-dir $hareDirectory --detector-b $detectorB --field-model $fieldModel
+    --hare-dir $hareDirectory --detector-b $detectorB --field-model $fieldModel `
+    --require-clean
 ```
 
 Pass `--source-sha256` to pin a known input. No score labels, event boundaries,
 previous camera commands, or cached detections are inputs. Use native landscape
 panoramas. Rotation and missing, duplicate or out-of-order decoded timestamps
 are errors. The first audio stream must support MP4 passthrough.
+
+Use `--require-clean` for measured film and training runs. Choose a fresh
+directory outside the checkout. The flag checks the entire worktree before
+the run and again before publication. An outstanding change or an intervening
+commit fails the check. The film receipt or training manifest records the Git
+revision, effective arguments, Python and package versions. Keep it with the
+private source, evaluation clock, labels, weights and scoring scripts. Search
+allowances depend on elapsed time, so keep the original observations for an
+exact camera replay. A new live run may use a different search schedule.
 
 ## What the command measures
 

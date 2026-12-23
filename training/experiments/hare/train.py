@@ -33,6 +33,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from training.experiments.hare import run_version
 from training.experiments.hare.common import (
     AUGMENTS,
     EXTRA,
@@ -468,6 +469,11 @@ def parse(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True)
     ap.add_argument("--selection", help="Optional SHA-bound training subset JSON")
+    ap.add_argument(
+        "--require-clean",
+        action="store_true",
+        help="Require an unchanged clean Git revision for a recorded run",
+    )
     ap.add_argument("--out", required=True)
     ap.add_argument(
         "--holdout", required=True, help="the committed training/holdouts/hare.json"
@@ -528,6 +534,7 @@ def main(argv=None):
     root, out = Path(a.data), Path(a.out)
     if out.exists() and any(out.iterdir()):
         raise SystemExit(f"refused: {out} is not empty (no resume; pick a new folder)")
+    version = run_version.capture(a)
     man, items = load_items(root, "train")
     held = check_holdout(man, items, a.holdout)
     selection_sha = None
@@ -625,6 +632,7 @@ def main(argv=None):
         raise SystemExit(f"ONNX export differs from torch by {diff}")
     manifest = {
         "schema": "hare_run/1",
+        "provenance": version,
         "args": vars(a),
         "input": spec,
         "params": n_params(model),
@@ -648,6 +656,8 @@ def main(argv=None):
         manifest["overfit_pass"] = bool(
             got >= a.overfit_pass and (ff is None or ff <= 1 - a.overfit_pass)
         )
+    if a.require_clean:
+        run_version.check_unchanged(version)
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
     print("exported", out / "hare.onnx", flush=True)
     if a.overfit and not manifest["overfit_pass"]:
