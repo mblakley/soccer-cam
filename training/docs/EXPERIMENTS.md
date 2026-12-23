@@ -2,6 +2,22 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-23 — Leave space toward the attacking end
+
+Against `52677e2a`, the clean `a339cf29` replay framed 532/551 marks,
+up from 520/551. Fourteen marks came into frame and two left it. Pan
+reversals of at least two degrees rose from 38 to 49. No solver fell back.
+Western NY Flash still had nine consecutive misses spanning 8.20 s. Its
+cached replay used only player locations. Test the actual rolling film there.
+
+On the longer Fairport halves, player-only coverage moved from 65/96 to
+83/96. Letting archived first-ranked B detections at confidence ≥0.70 enter
+the moving-ball check reached 84/96 with 279 reversals versus 275. The
+dense searches are a diagnostic of available evidence. Keep loss-driven
+recovery and check steering separately before paying for more detections.
+The private replay archive `a339cf29-verified-a339cf29.zip` contains the
+script, input digests, previous commands and paired outputs.
+
 ## 2026-12-23 — Longer replay exposes losses near the ends of the field
 
 At clean revision `52677e2a` the cached pitch bounds retained 520/551 marks

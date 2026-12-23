@@ -2,6 +2,15 @@
 
 Per-game observations about quality, orientation, and quirks. Machine-readable metadata is in `game_registry.json` — this file captures human observations.
 
+## 2026-05-28 Fairport — near play and counterattacks
+
+On the long development replay at `a339cf29`, B's first choice was within
+two source pixels at each of five marked instants from global frame 32264
+to 32296. The camera still missed all five. The ball started about 61°
+to the left of the player-only aim. The one gain from dense B came at
+63120. These 96 marks favor near play and include 30 shorter-clip marks.
+The replay uses segment timing and omits stabilization.
+
 ---
 
 ## 2026-12-10 — TODO: recordings that show a room interior (clean up)
