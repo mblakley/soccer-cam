@@ -30,6 +30,8 @@
     border:1px solid var(--color-border); border-radius:12px; font-size:16px; cursor:pointer; }
   button.big { min-height:60px; font-size:20px; font-weight:700; }
   button.on { outline:3px solid var(--color-success); }
+  #hint { min-height:2.7em; }
+  #hint.next { color:var(--color-text-primary); font-size:16px; font-weight:700; }
   #error { color:var(--color-danger); background:var(--color-danger-bg); border-radius:6px; padding:8px 10px; }
   #index { max-width:640px; margin:0 auto; padding:16px; }
   #index a { display:block; padding:14px; margin:8px 0; background:var(--color-bg-card);
@@ -42,7 +44,7 @@
   <div class="top"><b id="pos"></b><div class="prog"><i id="bar"></i></div><span class="dim" id="count"></span></div>
   <div class="dim" id="caption"></div>
   <div id="stage"><div id="card"><canvas id="pic"></canvas><div id="verdict"><span></span></div></div></div>
-  <div class="dim" id="hint">Swipe toward the game ball. Up: neither. Down: can't tell. Tap the picture to play it.</div>
+  <div class="dim" id="hint" aria-live="polite"></div>
   <div id="error" role="alert" hidden></div>
   <div class="bar two">
     <button class="big" data-answer="a">&larr; A</button>
@@ -63,6 +65,8 @@ const $ = id => document.getElementById(id);
 const setId = new URLSearchParams(location.search).get("set");
 const api = "/api/ball-pick";
 const NAMES = {a: "A", b: "B", neither: "Neither", skip: "Can't tell"};
+const HINT = "Swipe toward the game ball. Up: neither. Down: can't tell. Tap the picture to play it.";
+const HINT_BOTH = "Both are balls: now swipe toward the GAME ball to save. The other is saved as a spare.";
 let items, labels, at = 0, pics = [], frame = 0, timer = null, saving = false, broken = false, marks = true, spare = false, shown = 0;
 
 async function json(url, options) {
@@ -132,6 +136,8 @@ async function show() {
 }
 function toggles() {
   $("spare").classList.toggle("on", spare); $("spare").setAttribute("aria-pressed", spare);
+  $("spare").textContent = spare ? "\u2713 Both are balls" : "Both are balls";
+  $("hint").textContent = spare ? HINT_BOTH : HINT; $("hint").classList.toggle("next", spare);
   $("marks").classList.toggle("on", !marks); $("marks").setAttribute("aria-pressed", !marks);
 }
 
