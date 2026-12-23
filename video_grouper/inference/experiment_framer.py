@@ -994,6 +994,8 @@ def plan_clip(
     reference_projection: bool = True,
     axis_solver=None,
     geometry_cache=None,
+    play_center=None,
+    pitch_bounds=None,
 ):
     """Plan a camera path for global frames ``[g_start, g_end)``.
 
@@ -1008,6 +1010,9 @@ def plan_clip(
     Set reference_projection to the renderer's projection mode for the planned output.
     Rolling windows can supply an axis_solver with the l1_path_chunked signature
     to fix prior samples, and a per-recording geometry_cache for blank_bounds.
+    An optional play_center supplies a framing preference in source pixels for
+    each picture. It replaces the aim only, preserving the original ball track
+    for scoring. A fixed-lens caller can supply a cached pitch_bounds solver.
     ``camera_model``: a :class:`~video_grouper.inference.camera_model.CameraModel` with the
     game's pose, needed when ``path_cfg.zoom_size_source == "camera_model"``."""
     if path_cfg.zoom_size_source not in ("flat", "camera_model"):
@@ -1223,6 +1228,12 @@ def plan_clip(
     lf = np.where(np.isfinite(lf), lf, path_cfg.lens_lost_deg)
     pf = to_frames(f_upd, crowd, all_frames)
     n = len(all_frames)
+    if play_center is not None:
+        pf = np.asarray(play_center, dtype=float)
+        if pf.shape != (n, 2) or not np.isfinite(pf).all():
+            raise ValueError("Expected one finite play center per picture")
+        bf = np.full_like(pf, np.nan)
+        lf = np.full(n, path_cfg.lens_lost_deg)
 
     def angles(xy):
         yaw = np.full(len(xy), np.nan)
@@ -1300,7 +1311,8 @@ def plan_clip(
         relax_caps=path_cfg.relax_caps_on_failure,
     )
     pitch_lim = SRC_HFOV * height / width / 2
-    tilt_lo, tilt_hi = blank_bounds(
+    solve_bounds = blank_bounds if pitch_bounds is None else pitch_bounds
+    tilt_lo, tilt_hi = solve_bounds(
         polygon,
         width,
         height,

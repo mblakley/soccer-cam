@@ -2,6 +2,39 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-23 — Let moving players guide the camera when identity is weak
+
+The frame can still be useful during a ball-tracking gap. Discount stationary
+bystanders, keep a 66-degree lens and allow a coherent moving detection to
+pull the view a limited distance. Detector B and backwards recovery continue
+to supply new observations. The guide never publishes a ball position.
+
+Replay the fixed player samples at stride 40. Compare the first, more
+responsive player-only prototype with the smoother guide. Use direct pitch
+measurement for this comparison. The final two people-only cases lack
+compatible Hare observations. All results are projected source marks.
+
+| Clip | Responsive | Smoother | Pan reversals of at least 2° |
+| --- | ---: | ---: | ---: |
+| Lakefront | 91/92 | 91/92 | 6 → 3 |
+| West Seneca | 84/87 | 84/87 | 10 → 4 |
+| Cuyahoga | 65/65 | 65/65 | 5 → 2 |
+| Pittsford | 143/144 | 141/144 | 12 → 6 |
+| Western NY Flash, people only | 118/135 | 118/135 | 19 → 13 |
+| Fairport, people only | 22/28 | 21/28 | 16 → 10 |
+
+The smoother guide traded three net marks (523 → 520 of 551) for fewer
+reversals (68 → 38). The comparison changes smoothing and steering together.
+It cannot isolate what the ball detector added. Two games remain under 90%.
+The next check uses longer stretches, followed by a full film with a frozen
+policy if warranted.
+
+The fixed-lens pitch table passed 620 feasible endpoint checks at 1080p
+across the six fields, including repeated edge poses. Maximum sampled blank
+was 0.39931% in those checks. At the far sides a feasible pitch may not exist.
+The direct planner also showed up to 1.91% blank on the guided West replay.
+Check the output film separately.
+
 ## 2026-12-23 — Single-decode Hare film on July 6 Chili
 
 Run the complete native panorama with v8 seed 1 on laptop CPU, no event

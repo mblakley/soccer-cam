@@ -44,6 +44,15 @@ are errors. The first audio stream must support MP4 passthrough.
   ball stays missing. Player detections default to every 40 frames. The
   camera uses the nearest available player set by presentation time. Those
   proxy rows never confirm a ball or an actor identity.
+* With `--play-guide`, a fixed 66-degree view follows groups of moving players.
+  It uses the real player samples, discounts persistent spectators, and limits
+  how far a moving ball can pull the view. It smooths the aim over three seconds
+  on each side within the available window. A per-recording table reuses pitch
+  bounds for the fixed lens, with direct measurement near uncertain edges.
+  The original tracking, backward search and Detector B budgets still run.
+  The camera can keep play in view even when the track has no ball claim.
+  `moving_ball_updates` counts eligible steering observations on the committed
+  grid. It is neither a count of confirmed balls nor a measure of actual pans.
 * The camera commits 80 frames with 100 frames of lookahead and up to 60 s
   of previous observation context. Each solve fixes the preceding four
   unrounded samples in all three axes and checks motion limits at joins.

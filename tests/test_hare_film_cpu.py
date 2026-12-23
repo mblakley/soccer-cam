@@ -43,6 +43,8 @@ def test_refuse_unknown_model(tmp_path):
 @pytest.mark.parametrize("n", [180, 261, 262, 401])
 def test_rolling_stream_with_audio(tmp_path, monkeypatch, n):
     args = options(tmp_path)
+    assert args.play_guide is False
+    args.play_guide = n == 401
     (tmp_path / "manifest.json").write_text(
         json.dumps({"input": {"offsets": [-2, 0, 2]}})
     )
@@ -70,8 +72,25 @@ def test_rolling_stream_with_audio(tmp_path, monkeypatch, n):
     monkeypatch.setattr(film, "TiledPersonDetector", People)
 
     class Planner:
-        def __init__(self, field, total, fps, *, commit, lookahead, limit_camera_holds):
+        def __init__(
+            self,
+            field,
+            total,
+            fps,
+            *,
+            commit,
+            lookahead,
+            limit_camera_holds,
+            play_guide,
+            pitch_bounds,
+        ):
             assert limit_camera_holds is False
+            if args.play_guide:
+                assert isinstance(pitch_bounds, film.pitch_table.PitchTable)
+                assert play_guide.step == 40
+                np.testing.assert_array_equal(play_guide.clock, clock)
+            else:
+                assert play_guide is None and pitch_bounds is None
             self.start = 0
             self.history_start = 0
             self.track = {}

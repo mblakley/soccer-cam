@@ -92,6 +92,8 @@ class RollingCamera:
         lookahead=100,
         history_s=60,
         limit_camera_holds=False,
+        play_guide=None,
+        pitch_bounds=None,
     ):
         if (
             not isfinite(fps)
@@ -113,6 +115,9 @@ class RollingCamera:
         self.commit, self.lookahead, self.history_s = commit, lookahead, history_s
         self.limit_camera_holds = limit_camera_holds
         self.track_cfg, self.path_cfg = settings(history_s)
+        self.play_guide, self.pitch_bounds = play_guide, pitch_bounds
+        if play_guide is not None:
+            self.path_cfg = play_guide.configure(self.path_cfg)
         self.field_size = field_size_for_clip(self.field, "11v11")
         self.commands, self.diagnostics = [], []
         self.track = {"frames": [], "ball_xy": [], "confidence": []}
@@ -214,6 +219,11 @@ class RollingCamera:
             heads[label] = segment[-4:].copy()
             return values
 
+        center, guided = None, []
+        if self.play_guide is not None:
+            center, guided = self.play_guide.aim(
+                clipped, self.field["polygon"], begin, end
+            )
         path, diag, track = framer.plan_clip(
             obs,
             near,
@@ -229,6 +239,8 @@ class RollingCamera:
             reference_projection=False,
             axis_solver=solve_axis,
             geometry_cache=self._geometry,
+            play_center=center,
+            pitch_bounds=self.pitch_bounds,
         )
         rows = rounded(path[:length])
         if len(rows) != length or (
@@ -273,6 +285,7 @@ class RollingCamera:
                 "axes": caps,
                 "fallbacks": diag["path_solve_fallbacks"],
                 "fixed_removed": diag["fixed_rows_removed_whole_half"],
+                "moving_ball_updates": [t for t in guided if start <= t < stop],
                 "expired_camera_hints": [
                     t
                     for t in diag.get("camera_track_recovery", {}).get(

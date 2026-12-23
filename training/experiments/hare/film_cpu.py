@@ -28,6 +28,8 @@ from training.experiments.hare import (
     film_output,
     film_tracking,
     follow,
+    pitch_table,
+    play_guide,
     rolling_camera,
     single_decode,
 )
@@ -104,6 +106,7 @@ def run_stream(
     poly = np.asarray(field["polygon"], np.float32)
     geom = build_field_geometry(poly, image_size=(width, height))
     require(geom.valid, "Invalid startup polygon geometry")
+    guide = play_guide.PlayGuide(clock, args.person_step) if args.play_guide else None
     planner = RollingCamera(
         field,
         n,
@@ -111,6 +114,8 @@ def run_stream(
         commit=args.commit,
         lookahead=args.lookahead,
         limit_camera_holds=args.limit_camera_holds,
+        play_guide=guide,
+        pitch_bounds=pitch_table.PitchTable() if guide else None,
     )
     hare = OnlineHare(n, args.hare_dir)
     people = TiledPersonDetector(cpu_session(args.person_model), poly, width, height)
@@ -356,6 +361,9 @@ def run_stream(
         hare_variant=VARIANT,
         exterior_hold=args.hold_exterior,
         limit_camera_holds=args.limit_camera_holds,
+        moving_ball_updates=sum(
+            len(d.get("moving_ball_updates", ())) for d in planner.diagnostics
+        ),
         expired_camera_hints=sum(
             len(d.get("expired_camera_hints", ())) for d in planner.diagnostics
         ),
@@ -404,6 +412,7 @@ def run(args):
         "stage_seconds": {},
         "rolling_commit": args.commit,
         "rolling_lookahead": args.lookahead,
+        "play_guide": args.play_guide,
     }
 
     def record(stage, at):
@@ -427,6 +436,8 @@ def run(args):
             film_output,
             film_tracking,
             follow,
+            pitch_table,
+            play_guide,
             single_decode,
             rolling_camera,
             motion_analysis,
@@ -575,6 +586,11 @@ def arguments(argv=None):
         "--limit-camera-holds",
         action="store_true",
         help="Stop aiming at a recovery anchor after four interpolation horizons",
+    )
+    parser.add_argument(
+        "--play-guide",
+        action="store_true",
+        help="Use a wide player-led camera with limited steering from moving detections",
     )
     parser.add_argument(
         "--strength",
