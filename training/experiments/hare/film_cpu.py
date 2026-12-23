@@ -1,0 +1,595 @@
+"""Create a CPU-only game film from one source decode with a bounded rolling camera.
+
+This experimental command reads a fresh native panorama. It accepts model
+weights, no previous observations, and no labels or marked event boundaries.
+The manifest, source clock, camera and tracking diagnostics accompany render.mp4.
+"""
+
+import argparse
+import hashlib
+import json
+import logging
+import os
+import platform
+import shutil
+from collections import Counter, deque
+from pathlib import Path
+from time import perf_counter
+
+import av
+import cv2
+import numpy as np
+import onnxruntime as ort
+
+from training.data_prep.segment_decode import _presentation_clock
+from training.experiments.hare import (
+    cpu_stream,
+    exterior_hold,
+    film_output,
+    film_tracking,
+    follow,
+    rolling_camera,
+    single_decode,
+)
+from training.experiments.hare.film_output import ParallelOutput, StreamOutput
+from training.experiments.hare.film_tracking import (
+    OnlineHare,
+    RecoverySearch,
+    Search,
+    cpu_session,
+    sample_ball,
+    schedule_people,
+)
+from training.experiments.hare.rolling_camera import RollingCamera
+from training.experiments.hare.single_decode import SingleDecode
+from video_grouper.inference import experiment_framer
+from video_grouper.inference.ball_detector import DetectorConfig
+from video_grouper.inference.detr_detector import DetrBoxDetector
+from video_grouper.inference.person_tiles import TiledPersonDetector
+from video_grouper.inference.world_geometry import build_field_geometry
+from video_grouper.pipeline.manifest import PipelineManifest
+from video_grouper.pipeline.steps import motion_analysis
+from video_grouper.pipeline.steps.field_detect import PUBLIC_MODEL_SHA256
+
+CPU = "CPUExecutionProvider"
+GRID = 4
+VARIANT = follow.MOTION_AIM_LOSS_VARIANT
+# Explicit experiment identity. Swapping a model also changes the experiment.
+WEIGHTS = {
+    "hare": "ac3bf5d197de554d95e3c6ad46bb57d49c833f6664744b400daf9af2aac551fb",
+    "spec": "e3b68b67161b277ddf4f65a9f370e44cb9ef2abf587135d50c91554adc81e58d",
+    "person": "c97bed9ce96ca34d43ae097c6c1594ff36f3b10da5d26b3a8a9b1df6372397df",
+    "detector_b": "0207b0c170c69efb44c5a5179f52cf92db1bb3f7cc86777b816c4f0dadf8ce30",
+    "field": PUBLIC_MODEL_SHA256,
+}
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def write(path, data):
+    part = path.with_suffix(path.suffix + ".tmp")
+    part.write_text(json.dumps(data, allow_nan=False), encoding="utf-8")
+    part.replace(path)
+
+
+def verify_models(args):
+    files = {
+        "hare": args.hare_dir / "hare.onnx",
+        "spec": args.hare_dir / "manifest.json",
+        "person": args.person_model,
+        "detector_b": args.detector_b,
+        "field": args.field_model,
+    }
+    for name, file in files.items():
+        require(digest(file) == WEIGHTS[name], f"Unexpected {name} model in {file}")
+    return WEIGHTS.copy()
+
+
+def run_stream(
+    source, packet_pts, clock, field, pictures, writer, args, receipt, checkpoint
+):
+    work = args.work
+    path = work / "input.mp4"
+    n = len(clock)
+    fps = (n - 1) / clock[-1]
+    width, height = receipt["source_width"], receipt["source_height"]
+    poly = np.asarray(field["polygon"], np.float32)
+    geom = build_field_geometry(poly, image_size=(width, height))
+    require(geom.valid, "Invalid startup polygon geometry")
+    planner = RollingCamera(
+        field,
+        n,
+        fps,
+        commit=args.commit,
+        lookahead=args.lookahead,
+        limit_camera_holds=args.limit_camera_holds,
+    )
+    hare = OnlineHare(n, args.hare_dir)
+    people = TiledPersonDetector(cpu_session(args.person_model), poly, width, height)
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = args.b_threads
+    engine = ort.InferenceSession(
+        str(args.detector_b), sess_options=opts, providers=[CPU]
+    )
+    providers = {
+        name: s.get_providers()
+        for name, s in [
+            ("hare", hare.session),
+            ("person", people.session),
+            ("detector_b", engine),
+        ]
+    }
+    require(all(p == [CPU] for p in providers.values()), "Non CPU provider")
+    receipt.update(model_providers=providers, person_tiles=1 + len(people.origins))
+    detector = DetrBoxDetector(
+        engine, DetectorConfig(polygon=poly, src_w=width, src_h=height)
+    )
+    recovery = RecoverySearch()
+    search = Search(detector, clock, hare, recovery)
+    gj = {
+        "segments": [
+            {"seg": path.stem, "global_offset": 0, "frames": n, "w": width, "h": height}
+        ],
+        "video_rotation": 0,
+    }
+    # The nearest player sample schedule uses only source timestamps. A plan
+    # cannot reference an unavailable measurement beyond its current horizon.
+    grid = range(0, n, GRID)
+    measurements = range(0, n, args.person_step)
+    _, provenance = schedule_people({k: [] for k in measurements}, grid, clock)
+    worker = cpu_stream.PersonWorker(people)
+    queue = ParallelOutput(writer)
+    capacity = args.commit + args.lookahead + 2
+    sampled, held = {}, deque()
+    last_known = 0
+    timers = {
+        "decode_wait_s": 0.0,
+        "solve_s": 0.0,
+        "output_submit_s": 0.0,
+        "observation_prep_s": 0.0,
+    }
+    peak = 0
+    started = perf_counter()
+    emitted = 0
+
+    def diameter(p):
+        return float(geom.expected_ball_diameter_px(np.asarray([p]))[0])
+
+    def inside(x, y):
+        return cv2.pointPolygonTest(poly, (float(x), float(y)), False) >= 0
+
+    withheld = {}
+    hold = (
+        exterior_hold.ExteriorHold(
+            poly, diameter, lambda t, xy: (hare.inverse[t] @ [*xy, 1.0])[:2]
+        )
+        if args.hold_exterior
+        else None
+    )
+
+    def decoded():
+        nonlocal peak
+        waiting = perf_counter()
+        count = 0
+        for i, picture in pictures:
+            timers["decode_wait_s"] += perf_counter() - waiting
+            require(
+                i == count and picture.bgr.shape[:2] == (height, width),
+                "Native order or size changed",
+            )
+            queue.limit(capacity - len(held) - 1)
+            hare.accept(i, picture.affine)
+            held.append((i, picture.native, picture.affine, picture.audio))
+            peak = max(peak, len(held) + queue.pending)
+            require(peak <= capacity, "Unbounded render queue")
+            if i % args.person_step == 0:
+                worker.submit(i, picture.bgr)
+            count += 1
+            yield i, picture.bgr
+            waiting = perf_counter()
+        require(count == n, "Short decode")
+
+    def advance(now, followers):
+        nonlocal last_known, emitted
+        available = n if now == n - 3 else now + 1
+        track = followers[VARIANT]
+        if hold is not None:
+            claim = track.forward.get(now)
+            if hold.observe(now, clock[now], claim):
+                withheld[now] = claim[:2]
+        while planner.start < n and available >= planner.next_end:
+            end = planner.next_end
+            worker.flush()
+            at = perf_counter()
+            lo = max(0, (last_known - hare.keep - 4) // GRID * GRID)
+            sampled.update(
+                sample_ball(
+                    track,
+                    search.by_frame,
+                    range(lo, end, GRID),
+                    diameter,
+                    withheld=withheld,
+                )
+            )
+            last_known = end
+            boxes = {}
+            last_observed = (end - 1) // args.person_step * args.person_step
+            for t in range(planner.history_start, end, GRID):
+                observed = min(provenance[t]["source_frame"], last_observed)
+                boxes[t] = worker.rows[observed]
+            art = {
+                "src_w": width,
+                "src_h": height,
+                "n_frames": n,
+                "fps": fps,
+                "frames": sampled,
+                "people": boxes,
+                "observation_profile": "production",
+            }
+            timers["observation_prep_s"] += perf_counter() - at
+            at = perf_counter()
+            batch = planner.advance(art, available)
+            timers["solve_s"] += perf_counter() - at
+            at = perf_counter()
+            for cmd in batch:
+                i, frame, affine, audio = held.popleft()
+                require(i == emitted, "Render sequence drift")
+                queue.submit(i, frame, cmd, affine, packet_pts[i], audio)
+                emitted += 1
+            timers["output_submit_s"] += perf_counter() - at
+            require(emitted == planner.start, "Camera count drift")
+            if (
+                emitted == n
+                or emitted <= 2 * args.commit
+                or emitted % (args.commit * (2 if n < 3000 else 12)) == 0
+            ):
+                info = dict(
+                    emitted=emitted,
+                    frames=n,
+                    elapsed_s=round(perf_counter() - started, 2),
+                    person_calls=len(worker.rows),
+                    person_s=round(worker.call_seconds, 3),
+                    person_stall_s=round(worker.stall_seconds, 3),
+                    output_stall_s=round(queue.stall_seconds, 3),
+                    output_backlog=queue.pending,
+                    b_full_s=round(recovery.full_seconds, 3),
+                    b_near_s=round(recovery.local_seconds, 3),
+                    peak_native_pending=peak,
+                    **{k: round(v, 2) for k, v in timers.items()},
+                )
+                checkpoint(info)
+                print("Progress", info, flush=True)
+
+    try:
+        with worker, queue:
+            trials, _, _, missing = follow.run_clip(
+                work,
+                gj,
+                (2, n - 3),
+                {},
+                hare,
+                lambda _: search,
+                work,
+                trace=False,
+                diameter=diameter,
+                inside=inside,
+                geometry=geom,
+                variants=(VARIANT,),
+                clocks={0: clock},
+                frame_source=decoded(),
+                on_step=advance,
+            )
+            require(not missing, "Untracked inputs")
+            queue.finish(source.audio_tail)
+    finally:
+        hare.frames.clear()
+        detector.close()
+    require(
+        not held and emitted == len(planner.commands) == n, "Dropped or repeated output"
+    )
+    require(list(worker.rows) == list(measurements), "Incomplete player samples")
+    f = trials[VARIANT]
+    exact = sample_ball(f, search.by_frame, grid, diameter, withheld=withheld)
+    # Publish only eligible positions. Keep the original vetoed observations
+    # separately so withholding a claim can never count as a recovered ball.
+    published = {
+        t: p for t, p in f.out.items() if exterior_hold.eligible(p, withheld.get(t))
+    }
+    forward = {t: p for t, p in f.forward.items() if t not in withheld}
+    require(
+        sampled == exact,
+        "Ball repair changed an observation outside the retained history",
+    )
+    write(work / "camera_path.json", planner.camera())
+    write(work / "rolling-diagnostics.json", planner.diagnostics)
+    write(work / "clip-framer-track.json", planner.track)
+    write(work / "player-provenance.json", provenance)
+    write(
+        work / "hare-person-framer-input.json",
+        {
+            "src_w": width,
+            "src_h": height,
+            "n_frames": n,
+            "fps": fps,
+            "frames": exact,
+            "people": {t: worker.rows[provenance[t]["source_frame"]] for t in grid},
+            "observation_profile": "production",
+            "scope": "Final observations. Rolling plans use available past and lookahead only.",
+        },
+    )
+    write(
+        work / "hare-track-evidence.json",
+        {
+            "variant": VARIANT,
+            "crop_count": f.crops,
+            "aligned_neighbor_crops": hare.aligned_crops,
+            "person_sample_frames": len(worker.rows),
+            "people_elapsed_s": worker.call_seconds,
+            "scans": search.scans,
+            "track_seconds": perf_counter() - started,
+            "final_counts": Counter(p[2] for p in published.values()),
+            "final": published,
+            "forward": forward,
+            "exterior_hold": args.hold_exterior,
+            "withheld_forward": {t: f.forward[t] for t in withheld},
+            "withheld_final": {t: p for t, p in f.out.items() if t not in published},
+            "scout_cost": f.recovery_cost,
+        },
+    )
+    receipt.update(
+        b_counts=dict(Counter(s["search_mode"] for s in search.scans)),
+        b_local_seconds=recovery.local_seconds,
+        b_full_seconds=recovery.full_seconds,
+        person_seconds=worker.call_seconds,
+        person_stall_seconds=worker.stall_seconds,
+        person_samples=len(worker.rows),
+        observation_frames=len(grid),
+        hare_crops=f.crops,
+        hare_variant=VARIANT,
+        exterior_hold=args.hold_exterior,
+        limit_camera_holds=args.limit_camera_holds,
+        expired_camera_hints=sum(
+            len(d.get("expired_camera_hints", ())) for d in planner.diagnostics
+        ),
+        withheld_forward=len(withheld),
+        withheld_final=len(f.out) - len(published),
+        hare_recovery_cost=f.recovery_cost,
+        peak_unrendered_frames=peak,
+        output_stall_seconds=queue.stall_seconds,
+        peak_output_backlog=queue.peak_pending,
+        main_timers=timers,
+    )
+
+
+def run(args):
+    source = args.source.absolute()
+    work = args.work = args.work.absolute()
+    require(source.is_file(), "Source not found")
+    require(
+        args.person_step > 0 and args.person_step % GRID == 0, "Person step must align"
+    )
+    require(
+        args.b_threads >= 0
+        and min(args.commit, args.lookahead) >= GRID
+        and args.commit % GRID == args.lookahead % GRID == 0,
+        "Invalid settings",
+    )
+    work.mkdir(parents=True, exist_ok=False)
+    local, output = work / "input.mp4", work / "render.mp4"
+    receipt = {
+        "source": str(source),
+        "host": platform.node(),
+        "processor": platform.processor(),
+        "logical_processors": os.cpu_count(),
+        "onnx_provider": CPU,
+        "render_decoder": "software",
+        "render_encoder": "software",
+        "hare_frame_storage": "native_raw",
+        "source_decodes": 0,
+        "person_step": args.person_step,
+        "person_proxies": "nearest by source time, camera only",
+        "global_player_check": False,
+        "global_search_policy": "loss-driven time-bounded full and near",
+        "b_threads": args.b_threads,
+        "native_luma": True,
+        "stabilization_strength": args.strength,
+        "stage_seconds": {},
+        "rolling_commit": args.commit,
+        "rolling_lookahead": args.lookahead,
+    }
+
+    def record(stage, at):
+        receipt["stage_seconds"][stage] = perf_counter() - at
+        write(work / "cpu-receipt.json", receipt)
+        print(stage, round(receipt["stage_seconds"][stage], 3), flush=True)
+
+    def checkpoint(info):
+        write(work / "rolling-progress.json", info)
+
+    at = perf_counter()
+    shutil.copyfile(source, local)
+    record("source_transfer", at)
+    processing = perf_counter()
+    receipt["model_hashes"] = verify_models(args)
+    code = [Path(__file__)] + [
+        Path(m.__file__)
+        for m in [
+            cpu_stream,
+            exterior_hold,
+            film_output,
+            film_tracking,
+            follow,
+            single_decode,
+            rolling_camera,
+            motion_analysis,
+            experiment_framer,
+        ]
+    ]
+    receipt["runner_hashes"] = {p.name: digest(p) for p in code}
+    packet_pts, tick = _presentation_clock(av, str(local))
+    require(
+        len(packet_pts) >= 6
+        and all(a < b for a, b in zip(packet_pts, packet_pts[1:], strict=False)),
+        "Bad source PTS",
+    )
+    clock = [(p - packet_pts[0]) * float(tick) for p in packet_pts]
+    n = len(clock)
+    sha = digest(local)
+    if args.source_sha256:
+        require(sha == args.source_sha256.lower(), "Unexpected video")
+    manifest = PipelineManifest.load_or_init(work, str(local), str(output))
+    with av.open(str(local)) as container:
+        stream = container.streams.video[0]
+        receipt.update(
+            source_sha256=sha,
+            source_seconds=clock[-1] * n / (n - 1),
+            frame_count=n,
+            source_width=stream.width,
+            source_height=stream.height,
+            source_time_base=[tick.numerator, tick.denominator],
+            source_start_pts=packet_pts[0],
+            largest_pts_gap_s=max(
+                b - a for a, b in zip(clock, clock[1:], strict=False)
+            ),
+            framer_max_clock_offset_s=max(
+                abs(t - i * clock[-1] / (n - 1)) for i, t in enumerate(clock)
+            ),
+        )
+        record("source_identity_and_clock", processing)
+        at = perf_counter()
+        shared = SingleDecode(
+            container,
+            local,
+            packet_pts,
+            tick,
+            sha,
+            args.field_model,
+            strength=args.strength,
+        )
+        with cpu_stream.prefetch_frames(shared, max_lead=2) as pictures:
+            key, field = next(pictures)
+            require(key == -1, "Expected calibration")
+            write(work / "field_polygon.json", field)
+            record("startup_with_calibration", at)
+            poly = np.asarray(field["polygon"], np.float32)
+            at = perf_counter()
+            with StreamOutput(
+                container, output, poly, (0, 0), expected_frames=n
+            ) as writer:
+                run_stream(
+                    shared,
+                    packet_pts,
+                    clock,
+                    field,
+                    pictures,
+                    writer,
+                    args,
+                    receipt,
+                    checkpoint,
+                )
+            require(
+                shared.motion is not None and shared.motion.safe_inset == (0, 0),
+                "Motion did not finish",
+            )
+            require(
+                shared.stats["released_frames"]
+                == shared.stats["decoded_video_frames"]
+                == n
+                == writer.report["frames"],
+                "Picture count mismatch",
+            )
+            require(
+                shared.stats["audio_packets"] == writer.report["audio_packets"],
+                "Audio packet loss",
+            )
+            receipt.update(
+                source_decodes=1,
+                shared_decode=shared.stats,
+                output_report=writer.report,
+            )
+        record("shared_motion_tracking_planning_render", at)
+    at = perf_counter()
+    (work / "render-motion.json").write_text(
+        shared.motion.model_dump_json(), encoding="utf-8"
+    )
+    write(
+        work / "render-stitch-receipt.json",
+        {
+            "status": "abstained",
+            "reason": "no_verified_stitch_profile",
+            "applied_frames": 0,
+        },
+    )
+    for key, name in [
+        ("field_polygon_path", "field_polygon.json"),
+        ("camera_path_path", "camera_path.json"),
+        ("render_motion_path", "render-motion.json"),
+        ("render_stitch_receipt_path", "render-stitch-receipt.json"),
+    ]:
+        manifest.put(key, str(work / name))
+    manifest.save()
+    record("artifacts", at)
+    at = perf_counter()
+    receipt["output_sha256"] = digest(output)
+    receipt["stage_seconds"]["output_identity"] = perf_counter() - at
+    receipt.update(processing_seconds=perf_counter() - processing, output=str(output))
+    write(work / "cpu-receipt.json", receipt)
+    print(
+        "Finished, hours per 90 minutes",
+        round(1.5 * receipt["processing_seconds"] / receipt["source_seconds"], 3),
+        flush=True,
+    )
+
+
+def arguments(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("work", type=Path)
+    parser.add_argument("--field-model", type=Path, required=True)
+    parser.add_argument("--source-sha256", help="Require a specific input SHA-256")
+    parser.add_argument(
+        "--hare-dir",
+        type=Path,
+        required=True,
+        help="Directory containing manifest.json and hare.onnx",
+    )
+    parser.add_argument("--detector-b", type=Path, required=True)
+    parser.add_argument(
+        "--person-model", type=Path, default=Path("video_grouper/models/person.onnx")
+    )
+    parser.add_argument("--person-step", type=int, default=40)
+    parser.add_argument(
+        "--hold-exterior",
+        action="store_true",
+        help="Withhold persistent stationary exterior claims from published track and camera",
+    )
+    parser.add_argument(
+        "--limit-camera-holds",
+        action="store_true",
+        help="Stop aiming at a recovery anchor after four interpolation horizons",
+    )
+    parser.add_argument(
+        "--strength",
+        choices=("standard", "light"),
+        default="standard",
+        help="Use light to estimate wind from half-resolution luma on every frame",
+    )
+    parser.add_argument("--b-threads", type=int, default=4)
+    parser.add_argument("--commit", type=int, default=80)
+    parser.add_argument("--lookahead", type=int, default=100)
+    return parser.parse_args(argv)
+
+
+if __name__ == "__main__":
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
+    )
+    run(arguments())

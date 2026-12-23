@@ -61,6 +61,8 @@ DECODE_PATHS: dict[str, str] = {
     "video_grouper/pipeline/steps/stitch_correct.py": "refuses",
     "training/experiments/tile_gate/build_dataset.py": "refuses",
     "training/experiments/tile_gate/infer_games.py": "refuses",
+    "training/experiments/hare/film_output.py": "refuses",
+    "training/experiments/hare/film_cpu.py": "refuses",
     "video_grouper/pipeline/steps/stitch_preflight.py": "refuses",
     "video_grouper/web/stitch_calibration.py": "refuses",
     # refuses-inline: runs against a pinned older product checkout that has no refuse_rotated
@@ -148,6 +150,14 @@ def test_handles_entries_really_reference_rotation():
                 "and fail on it"
             )
             continue
+        if rel == "training/experiments/hare/film_cpu.py":
+            # The runner owns the container. SingleDecode checks every decoded
+            # frame before calibration, tracking, or output can consume it.
+            assert "SingleDecode(" in text and ".decode(" not in text
+            text = (ROOT / "training/experiments/hare/single_decode.py").read_text(
+                encoding="utf-8"
+            )
+            assert "refuse_rotated(frame," in text
         markers = ("refuse_rotated",) if status == "refuses" else HANDLER_MARKERS
         assert any(m in text for m in markers), (
             f"{rel} is marked '{status}' but references no rotation helper"

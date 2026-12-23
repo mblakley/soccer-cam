@@ -2,6 +2,48 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-23 — Single-decode Hare film on July 6 Chili
+
+Run the complete native panorama with v8 seed 1 on laptop CPU, no event
+boundaries or labels during processing. Use the standard stabilization path,
+person stride 40, four Detector B threads, commit 80, lookahead 100,
+`--hold-exterior` and `--limit-camera-holds`. See
+[film runner](../experiments/hare/FILM_CPU.md). A separate July 8 candidate
+stopped on a mismatch between stabilization and source frame counts. Exclude
+it from performance claims and training pending clock repair.
+
+The July 6 film took 24,277.27 seconds of local processing for 5,775.417
+seconds of input, or about 6 hours 18 minutes per 90 minutes on the i7-1270P.
+Staging and independent scoring are separate. The stream check found one
+decode, 115,500 pictures read and written, 90,249 identical audio packets
+and zero measured timestamp drift. Detector B ran 211 full searches and
+1,430 local searches. Later backward repairs cannot all be attributed to B.
+
+The encoded film kept the ball in view at **91 of 162** visible human marks
+(33/73 and 58/89 by half). The archived reference covered 134/162. Of the
+71 misses, 47 had no final position and 24 had a position at least ten
+degrees away. These are isolated marks. They do not establish recovery time.
+The run passes the CPU limit and fails the viewing target. Retire it as an
+acceptance test. Protect the footage from training and test the next
+candidate on a separate game.
+
+| Private evidence | SHA-256 |
+| --- | --- |
+| Source | `8c49c3bdd3cc0babf052d11d6ad05678bb283a65fe67ac5508e02585cda9547a` |
+| Render | `71b35e11349defa454fcc482d97e65c17f58f643d8ca87fe02e4ae46b16f7e75` |
+| CPU receipt | `23564b849eb9798eaa224d555a9dfac8ac738cfff460d91f00a08ba240c27688` |
+| Scored marks | `13b882dea4835440124793750ab5ef844528b8bf20fb67805eda043b608d7b43` |
+
+The historical run preceded these commits. The private reproduction archive
+contains all ten runner files verified against the receipt. Formatting of
+the committed follower differs from the original bytes. The Python syntax
+trees match. Three timestamp filters now pass the two coordinates explicitly.
+The native luma opt-in now lives on the motion estimator to preserve
+ordinary pipeline fingerprints. The original files remain in the private
+archive `historical-evidence-20261223.zip`, SHA-256
+`0de411d17177267c1600d70c73e81636cfe439966ab68bb080154b6e6af9941f`.
+Wall-time search budgets can vary with load.
+
 ## 2026-12-22 — Expire stale camera hints independently of recovery
 
 A retrospective proposal could reinstate a framing hint beyond its original
