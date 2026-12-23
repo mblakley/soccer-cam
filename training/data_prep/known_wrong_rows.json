@@ -58,5 +58,14 @@
     {"game_id": "heat__2026.05.31_vs_Spencerport_gold_2_away", "seg": "RecM09_DST20260531_095744_100244_0_9D288300000000_2DD5DAC8", "f": 5528, "ts": "2026-07-04T14:05:08.605834+00:00", "a": "ball"},
     {"game_id": "heat__2026.05.31_vs_Spencerport_gold_2_away", "seg": "RecM09_DST20260531_095744_100244_0_9D288300000000_2DD5DAC8", "f": 5536, "ts": "2026-07-04T14:05:13.614225+00:00", "a": "ball"}
   ]
+ },
+ "marked_spot_is_not_the_ball": {
+  "date": "2026-12-23",
+  "reason": "on a second look the person who made the mark said the game ball is not at that spot; where it is was not given, so the frame has no verdict",
+  "rows": [
+    {"game_id": "heat__2026.05.30_vs_Fairport_away", "seg": "RecM09_DST20260530_160639_161139_0_9D288300000000_2E78295D", "f": 3828, "ts": "2026-12-08T03:12:32.316891+00:00", "a": "ball"},
+    {"game_id": "heat__2026.05.30_vs_Fairport_away", "seg": "RecM09_DST20260530_160639_161139_0_9D288300000000_2E78295D", "f": 4032, "ts": "2026-12-08T03:11:29.763490+00:00", "a": "ball"},
+    {"game_id": "flash__2026.03.21_vs_Cuyahoga_Valley_SA_home", "seg": "RecM09_DST20260321_181153_181652_0_9D288300000000_1C0F5C77", "f": 5288, "ts": "2026-12-16T17:36:31.693610+00:00", "a": "ball"}
+  ]
  }
 }
