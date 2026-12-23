@@ -27,7 +27,7 @@ FIELD = [
 ]
 
 
-def make_stream(monkeypatch, n):
+def make_stream(monkeypatch, n, **options):
     video, audio = SimpleNamespace(), SimpleNamespace()
     pts = [37 + 50 * i + 7 * (i // 5) for i in range(n)]
     packets, pictures, sounds = [], [], []
@@ -71,7 +71,7 @@ def make_stream(monkeypatch, n):
     monkeypatch.setattr(single_decode, "create_field_session", provider)
     monkeypatch.setattr(single_decode, "_infer_keypoints", infer)
     decoder = single_decode.SingleDecode(
-        container, "synthetic", pts, TICK, "a" * 64, "field.onnx"
+        container, "synthetic", pts, TICK, "a" * 64, "field.onnx", **options
     )
     return SimpleNamespace(
         decoder=decoder,
@@ -95,9 +95,25 @@ def test_rotated_picture_is_rejected_before_calibration(monkeypatch):
     case.pictures[0].to_ndarray.assert_not_called()
 
 
-@pytest.mark.parametrize("n", [5, 71])
-def test_single_decode_preserves_clock_images_and_audio(monkeypatch, n):
-    case = make_stream(monkeypatch, n)
+@pytest.mark.parametrize("step", [0, -1, 1.5, True])
+def test_invalid_bgr_step(monkeypatch, step):
+    with pytest.raises(ValueError, match="bgr_step"):
+        make_stream(monkeypatch, 1, bgr_step=step)
+
+
+@pytest.mark.parametrize(
+    "n, options",
+    [
+        (5, {}),
+        (71, {}),
+        (5, {"bgr_step": 3}),
+        (71, {"bgr_step": 10}),
+        (72, {"bgr_step": 40}),
+    ],
+)
+def test_single_decode_preserves_clock_images_and_audio(monkeypatch, n, options):
+    case = make_stream(monkeypatch, n, **options)
+    sampled = set(range(0, n, options.get("bgr_step", 1)))
     decoder = case.decoder
     sequence = iter(decoder)
     marker, field = next(sequence)
@@ -116,10 +132,13 @@ def test_single_decode_preserves_clock_images_and_audio(monkeypatch, n):
     for packet in case.packets:
         if hasattr(packet, "decode"):
             packet.decode.assert_called_once_with()
-    for call, i in zip(
-        case.infer.call_args_list, decoder.stats["field_indices"], strict=True
-    ):
-        assert call.args[0] is received[i].bgr
+    calibration = np.linspace(0, min(n, 56) - 1, min(12, n), dtype=int).tolist()
+    assert decoder.stats["field_indices"] == calibration
+    converted = sampled.union(calibration)
+    assert decoder.stats["bgr_conversions"] == len(converted)
+    for call, i in zip(case.infer.call_args_list, calibration, strict=True):
+        if i in sampled:
+            assert call.args[0] is received[i].bgr
     assert [p for item in received for p in item.audio] == case.sounds
     assert decoder.audio_tail == [case.tail]
     assert decoder.stats["audio_packets"] == len(case.sounds) + 1
@@ -128,8 +147,14 @@ def test_single_decode_preserves_clock_images_and_audio(monkeypatch, n):
     assert len(decoder.motion.frames) == n
     for i, item in enumerate(received):
         assert item.native is case.pictures[i]
-        item.native.to_ndarray.assert_called_once_with(format="bgr24")
-        assert item.bgr.shape == (60, 96, 3)
+        if i in converted:
+            item.native.to_ndarray.assert_called_once_with(format="bgr24")
+        else:
+            item.native.to_ndarray.assert_not_called()
+        if i in sampled:
+            assert item.bgr.shape == (60, 96, 3)
+        else:
+            assert item.bgr is None
         assert decoder.motion.frames[i].pts == case.pts[i]
         np.testing.assert_allclose(
             item.affine, decoder.motion.frames[i].sampling_affine, rtol=0, atol=1e-12
@@ -137,7 +162,6 @@ def test_single_decode_preserves_clock_images_and_audio(monkeypatch, n):
     for key in [
         "decoded_video_frames",
         "video_packets",
-        "bgr_conversions",
         "released_frames",
     ]:
         assert decoder.stats[key] == n

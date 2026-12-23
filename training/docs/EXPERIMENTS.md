@@ -2,6 +2,30 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-23 — More consistent searches did not improve Western framing
+
+On `bccd9cda` all 372 live decisions agreed with an independent count
+from the native picture timestamps. Nine full and 55 local searches used
+535.04 s, compared with 236.48 s on the earlier machine-dependent schedule.
+The first full call took 123 s. Total processing was 1,314.44 s for 216.834 s
+of footage, or 9.09 h/90 min on this short test. This misses the CPU target.
+The same source, field polygon, motion transforms and player inputs produced
+the same 126/135 hits, with identical misses and 16 reversals. A player-only
+replay also matched every hit. Within 15 source pixels, the tracker improved
+from 9 to 11 marks. Gross positions fell from 19 to four but absent positions
+rose from 107 to 120. Do not interpret abstention as accurate tracking.
+
+The cross-CPU v8 seed 1 check used 20 cached training examples from 11 games.
+At batch size one with ONNX Runtime 1.24.4 on Intel and AMD, all 245,780
+outputs matched bit for bit, including 16 accepted peaks. Eight examples
+were close to the 0.30 threshold. The private archive
+`western-clock-verified-bccd9cda.zip` preserves the checks.
+
+Test an explicit player-only mode. It must match the previously recorded
+player-only path without loading ball models. Reuse calibration pixels and
+convert only the real person samples to BGR after startup. The original
+Hare and B mode remains the control for evaluating future ball improvements.
+
 ## 2026-12-23 — Western NY Flash baseline and cross-PC replay
 
 A full rolling render of the 216.834 s development clip at `a339cf29`

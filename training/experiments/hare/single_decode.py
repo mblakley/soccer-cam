@@ -31,7 +31,7 @@ from video_grouper.utils.video_rotation import refuse_rotated
 @dataclass(slots=True)
 class SharedPicture:
     native: object
-    bgr: np.ndarray
+    bgr: np.ndarray | None
     affine: tuple
     audio: list
 
@@ -42,6 +42,7 @@ class SingleDecode:
     First item (-1, field) contains metadata. All subsequent items are
     (native frame index, SharedPicture). The last audio packets and the
     canonical motion artifact are available after consuming the iterator.
+    Only frames divisible by bgr_step carry BGR pixels after calibration.
     """
 
     def __init__(
@@ -54,7 +55,11 @@ class SingleDecode:
         field_model,
         *,
         strength="standard",
+        bgr_step=1,
     ):
+        if type(bgr_step) is not int or bgr_step < 1:
+            raise ValueError("bgr_step must be a positive integer")
+        self.bgr_step = bgr_step
         self.container = container
         self.path = str(path)
         self.pts = packet_pts
@@ -124,8 +129,7 @@ class SingleDecode:
         self.stats["field_providers"] = session.get_providers()
         if self.stats["field_providers"] != ["CPUExecutionProvider"]:
             raise ValueError("Expected a CPU field model")
-        # Spread the samples across the startup buffer. Retain their BGR data
-        # only until tracking receives them in their original temporal order.
+        # Keep only calibration images the downstream sampler also needs.
         indices = np.linspace(
             0, len(prefix) - 1, min(12, len(prefix)), dtype=int
         ).tolist()
@@ -145,7 +149,7 @@ class SingleDecode:
                 float(sum(kp[2] for kp in confident) / len(confident)), 4
             ),
             "confident_keypoints": len(confident),
-        }, bgr
+        }, {i: image for i, image in bgr.items() if i % self.bgr_step == 0}
 
     def __iter__(self):
         if self.started:
@@ -166,7 +170,9 @@ class SingleDecode:
             k, frame, audio = pending.popleft()
             if k != i:
                 raise ValueError("Out of order stabilization")
-            image = bgr.pop(i) if i in bgr else self._bgr(frame)
+            image = bgr.pop(i, None)
+            if image is None and i % self.bgr_step == 0:
+                image = self._bgr(frame)
             self.stats["released_frames"] += 1
             return i, SharedPicture(frame, image, affine, audio)
 
@@ -201,10 +207,13 @@ class SingleDecode:
             self.stats["motion_worker_s"] += perf_counter() - at
             for k, affine in streaming.ready():
                 yield release(k, affine)
+        expected_bgr = len(range(0, len(self.pts), self.bgr_step)) + sum(
+            i % self.bgr_step != 0 for i in self.stats["field_indices"]
+        )
         if (
             pending
             or bgr
             or self.stats["released_frames"] != len(self.pts)
-            or self.stats["bgr_conversions"] != len(self.pts)
+            or self.stats["bgr_conversions"] != expected_bgr
         ):
             raise ValueError("Unconsumed or multiply converted native images")
