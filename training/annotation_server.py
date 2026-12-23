@@ -2008,9 +2008,15 @@ PAIR_ANSWERS = {"same", "different", "unsure", "a_mixed", "b_mixed", "not_player
 BALL_ANSWERS = {"player", "loose", "cant_see", "out_of_play"}
 
 
+def _plain_name(name: str) -> bool:
+    """A single file or folder name: no separators, no ``..`` and no drive. On Windows
+    ``folder / "C:x"`` drops the folder, so a colon is refused too."""
+    return name not in ("", ".", "..") and not any(c in name for c in "/\\:")
+
+
 def _player_set_dir(set_id: str) -> Path:
     d = PLAYER_LABEL_DIR / set_id
-    if "/" in set_id or "\\" in set_id or not (d / "manifest.json").exists():
+    if not _plain_name(set_id) or not (d / "manifest.json").exists():
         raise HTTPException(404, f"Player-label set not found: {set_id}")
     return d
 
@@ -2053,7 +2059,7 @@ async def get_player_set(set_id: str):
 @app.get("/api/player-label/{set_id}/image/{name}")
 async def get_player_image(set_id: str, name: str):
     path = _player_set_dir(set_id) / "images" / name
-    if "/" in name or "\\" in name or not path.is_file():
+    if not _plain_name(name) or not path.is_file():
         raise HTTPException(404, f"Image not found: {name}")
     return FileResponse(path, media_type="image/jpeg")
 
@@ -2117,7 +2123,7 @@ PICK_ANSWERS = {"a", "b", "neither", "skip"}
 
 def _pick_set_dir(set_id: str) -> Path:
     d = BALL_PICK_DIR / set_id
-    if "/" in set_id or "\\" in set_id or not (d / "manifest.json").exists():
+    if not _plain_name(set_id) or not (d / "manifest.json").exists():
         raise HTTPException(404, f"Ball-pick set not found: {set_id}")
     return d
 
@@ -2174,7 +2180,7 @@ async def get_pick_set(set_id: str):
 @app.get("/api/ball-pick/{set_id}/image/{name}")
 async def get_pick_image(set_id: str, name: str):
     path = _pick_set_dir(set_id) / "images" / name
-    if "/" in name or "\\" in name or not path.is_file():
+    if not _plain_name(name) or not path.is_file():
         raise HTTPException(404, f"Image not found: {name}")
     return FileResponse(path, media_type="image/jpeg")
 
@@ -2205,6 +2211,8 @@ async def submit_pick(set_id: str, result: dict):
         row = {
             "item": item["id"],
             "answer": answer,
+            # where the frame is, so an answer can be placed without the manifest
+            **{k: item.get(k) for k in ("game_id", "seg", "f")},
             "source": "human",
             "submitted_at": datetime.now(UTC).isoformat(),
         }

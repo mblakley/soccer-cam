@@ -9,7 +9,7 @@
   * { box-sizing:border-box; }
   html, body { height:100%; }
   body { margin:0; background:var(--color-bg-primary); color:var(--color-text-primary);
-    font:15px/1.35 system-ui,Segoe UI,Roboto,sans-serif; overscroll-behavior:none; }
+    font:15px/1.35 var(--font-body); overscroll-behavior:none; }
   [hidden] { display:none !important; }
   #main { position:fixed; inset:0; max-width:640px; margin:0 auto; display:flex; flex-direction:column;
     padding:8px 10px calc(8px + env(safe-area-inset-bottom)); gap:8px; overflow:hidden; }
@@ -22,18 +22,18 @@
   #card canvas { display:block; border-radius:12px; background:#000; }
   #verdict { position:absolute; top:12px; left:0; right:0; text-align:center; font-size:26px;
     font-weight:700; opacity:0; pointer-events:none; }
-  #verdict span { background:var(--color-bg-card); padding:4px 16px; border-radius:10px; }
+  #verdict span { background:var(--color-bg-card); padding:4px 16px; border-radius:12px; }
   .bar { display:grid; gap:8px; }
   .two { grid-template-columns:1fr 1fr; }
   .three { grid-template-columns:1fr 1fr 1fr; }
   button { min-height:48px; background:var(--color-bg-hover); color:var(--color-text-primary);
-    border:1px solid var(--color-border); border-radius:10px; font-size:16px; cursor:pointer; }
+    border:1px solid var(--color-border); border-radius:12px; font-size:16px; cursor:pointer; }
   button.big { min-height:60px; font-size:20px; font-weight:700; }
   button.on { outline:3px solid var(--color-success); }
-  #error { color:var(--color-error, var(--color-warning)); }
+  #error { color:var(--color-danger); background:var(--color-danger-bg); border-radius:6px; padding:8px 10px; }
   #index { max-width:640px; margin:0 auto; padding:16px; }
   #index a { display:block; padding:14px; margin:8px 0; background:var(--color-bg-card);
-    border-radius:10px; color:var(--color-text-primary); text-decoration:none; }
+    border-radius:12px; color:var(--color-text-primary); text-decoration:none; }
 </style>
 </head>
 <body>
@@ -63,14 +63,14 @@ const $ = id => document.getElementById(id);
 const setId = new URLSearchParams(location.search).get("set");
 const api = "/api/ball-pick";
 const NAMES = {a: "A", b: "B", neither: "Neither", skip: "Can't tell"};
-let items, labels, at = 0, pics = [], frame = 0, timer = null, saving = false, marks = true, spare = false, shown = 0;
+let items, labels, at = 0, pics = [], frame = 0, timer = null, saving = false, broken = false, marks = true, spare = false, shown = 0;
 
 async function json(url, options) {
   const r = await fetch(url, options);
   if (!r.ok) throw new Error((await r.text()) || r.status);
   return r.json();
 }
-function fail(e) { $("error").textContent = `Not saved or not loaded: ${e.message}. Try again.`; $("error").hidden = false; }
+function fail(e) { $("error").textContent = `\u26A0 Not saved or not loaded: ${e.message}. Try again.`; $("error").hidden = false; }
 const src = name => `${api}/${encodeURIComponent(setId)}/image/${encodeURIComponent(name)}`;
 function load(name) {
   return new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error("picture missing")); i.src = src(name); });
@@ -111,7 +111,7 @@ function finished() {
 
 async function show() {
   const item = items[at], ticket = ++shown, old = labels[item.id];
-  stop(); pics = []; marks = true; spare = !!(old && old.other_is_ball); frame = item.center;
+  stop(); pics = []; broken = false; marks = true; spare = !!(old && old.other_is_ball); frame = item.center;
   $("error").hidden = true;
   const done = Object.keys(labels).length;
   $("pos").textContent = `${at + 1} / ${items.length}`;
@@ -124,7 +124,10 @@ async function show() {
     const got = await Promise.all(item.images.map(load));
     if (ticket !== shown) return;
     pics = got; draw();
-  } catch (e) { if (ticket === shown) fail(e); }
+  } catch (e) {
+    if (ticket !== shown) return;
+    broken = true; fail(new Error(`${e.message}. Swipe down to move on`));
+  }
   if (items[at + 1]) items[at + 1].images.forEach(n => { new Image().src = src(n); });
 }
 function toggles() {
@@ -168,7 +171,8 @@ function play() {
 }
 
 async function answer(value) {
-  if (saving || !pics.length) return;   // never judge a picture that has not loaded
+  // never judge a picture that has not loaded; "can't tell" still moves past a broken one
+  if (saving || (!pics.length && !(broken && value === "skip"))) return rest();
   saving = true;
   const item = items[at], body = {item: item.id, answer: value, other_is_ball: spare && (value === "a" || value === "b")};
   try {

@@ -37,6 +37,7 @@ def test_a_pick_is_stored_with_its_source_position_and_can_be_cleared(pick_set):
     body = {"item": "k001", "answer": "a", "other_is_ball": True}
     assert c.post(URL, json=body).status_code == 200
     (row,) = _rows(d)
+    assert (row["seg"], row["f"]) == ("x", 7)
     assert (row["xy"], row["other_is_ball"], row["source"]) == (
         [10.5, 20.0],
         True,
@@ -82,3 +83,17 @@ def test_images_and_sets_cannot_escape_the_folder(pick_set):
     assert c.get("/api/ball-pick/s/image/k001-0.jpg").status_code == 200
     assert c.get("/api/ball-pick/s/image/..%5Cmanifest.json").status_code == 404
     assert c.get("/api/ball-pick/..%5Cs").status_code == 404
+
+
+@pytest.mark.parametrize("name", ["", ".", "..", "a/b", "a\\b", "C:x", "C:.env"])
+def test_a_drive_or_parent_name_is_refused(name):
+    assert not srv._plain_name(name)
+    assert srv._plain_name("k001-0.jpg")
+
+
+def test_a_file_named_through_a_drive_is_not_served(pick_set, tmp_path, monkeypatch):
+    _, c = pick_set
+    (tmp_path / "secret.txt").write_text("x")
+    monkeypatch.chdir(tmp_path)
+    url = f"/api/ball-pick/s/image/{tmp_path.drive or 'C:'}secret.txt"
+    assert c.get(url).status_code == 404
