@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Ball pick</title>
+<link rel="stylesheet" href="/shared/soccer-cam.css">
+<style>
+  * { box-sizing:border-box; }
+  html, body { height:100%; }
+  body { margin:0; background:var(--color-bg-primary); color:var(--color-text-primary);
+    font:15px/1.35 system-ui,Segoe UI,Roboto,sans-serif; overscroll-behavior:none; }
+  [hidden] { display:none !important; }
+  #main { position:fixed; inset:0; max-width:640px; margin:0 auto; display:flex; flex-direction:column;
+    padding:8px 10px calc(8px + env(safe-area-inset-bottom)); gap:8px; overflow:hidden; }
+  .top { display:flex; align-items:center; gap:10px; }
+  .prog { flex:1; height:8px; background:var(--color-bg-card); border-radius:6px; overflow:hidden; }
+  .prog > i { display:block; height:100%; width:0; background:var(--color-success); }
+  .dim { color:var(--color-text-secondary); font-size:13px; }
+  #stage { flex:1; min-height:0; display:flex; align-items:center; justify-content:center; }
+  #card { position:relative; touch-action:none; user-select:none; -webkit-user-select:none; cursor:grab; }
+  #card canvas { display:block; border-radius:12px; background:#000; }
+  #verdict { position:absolute; top:12px; left:0; right:0; text-align:center; font-size:26px;
+    font-weight:700; opacity:0; pointer-events:none; }
+  #verdict span { background:var(--color-bg-card); padding:4px 16px; border-radius:10px; }
+  .bar { display:grid; gap:8px; }
+  .two { grid-template-columns:1fr 1fr; }
+  .three { grid-template-columns:1fr 1fr 1fr; }
+  button { min-height:48px; background:var(--color-bg-hover); color:var(--color-text-primary);
+    border:1px solid var(--color-border); border-radius:10px; font-size:16px; cursor:pointer; }
+  button.big { min-height:60px; font-size:20px; font-weight:700; }
+  button.on { outline:3px solid var(--color-success); }
+  #error { color:var(--color-error, var(--color-warning)); }
+  #index { max-width:640px; margin:0 auto; padding:16px; }
+  #index a { display:block; padding:14px; margin:8px 0; background:var(--color-bg-card);
+    border-radius:10px; color:var(--color-text-primary); text-decoration:none; }
+</style>
+</head>
+<body>
+<div id="index" hidden></div>
+<main id="main" hidden>
+  <div class="top"><b id="pos"></b><div class="prog"><i id="bar"></i></div><span class="dim" id="count"></span></div>
+  <div class="dim" id="caption"></div>
+  <div id="stage"><div id="card"><canvas id="pic"></canvas><div id="verdict"><span></span></div></div></div>
+  <div class="dim" id="hint">Swipe toward the game ball. Up: neither. Down: can't tell. Tap the picture to play it.</div>
+  <div id="error" role="alert" hidden></div>
+  <div class="bar two">
+    <button class="big" data-answer="a">&larr; A</button>
+    <button class="big" data-answer="b">B &rarr;</button>
+  </div>
+  <div class="bar two">
+    <button data-answer="neither">&uarr; Neither</button>
+    <button data-answer="skip">&darr; Can't tell</button>
+  </div>
+  <div class="bar three">
+    <button id="back">Back</button>
+    <button id="marks" aria-pressed="false">Hide marks</button>
+    <button id="spare" aria-pressed="false">Both are balls</button>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const setId = new URLSearchParams(location.search).get("set");
+const api = "/api/ball-pick";
+const NAMES = {a: "A", b: "B", neither: "Neither", skip: "Can't tell"};
+let items, labels, at = 0, pics = [], frame = 0, timer = null, saving = false, marks = true, spare = false, shown = 0;
+
+async function json(url, options) {
+  const r = await fetch(url, options);
+  if (!r.ok) throw new Error((await r.text()) || r.status);
+  return r.json();
+}
+function fail(e) { $("error").textContent = `Not saved or not loaded: ${e.message}. Try again.`; $("error").hidden = false; }
+const src = name => `${api}/${encodeURIComponent(setId)}/image/${encodeURIComponent(name)}`;
+function load(name) {
+  return new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error("picture missing")); i.src = src(name); });
+}
+
+async function start() {
+  try {
+    if (!setId) return await index();
+    const d = await json(`${api}/${encodeURIComponent(setId)}`);
+    items = d.items; labels = d.labels;
+    $("main").hidden = false;
+    const open = items.findIndex(i => !labels[i.id]);
+    if (open < 0) return finished();
+    at = open; await show();
+  } catch (e) { $("main").hidden = false; fail(e); }
+}
+async function index() {
+  const box = $("index"); box.hidden = false;
+  const h = document.createElement("h2"); h.textContent = "Which one is the game ball?"; box.append(h);
+  const sets = await json(api);
+  if (!sets.length) box.append("Nothing to review right now.");
+  for (const s of sets) {
+    const a = document.createElement("a");
+    a.href = `?set=${encodeURIComponent(s.set)}`;
+    a.textContent = `${s.title}: ${s.labeled} of ${s.items} done`;
+    box.append(a);
+  }
+}
+function finished() {
+  $("main").hidden = true;
+  const box = $("index"); box.hidden = false; box.replaceChildren();
+  const h = document.createElement("h2"); h.textContent = "All done, thank you.";
+  const again = document.createElement("a"); again.href = "#"; again.textContent = "Look back through my answers";
+  again.onclick = e => { e.preventDefault(); box.hidden = true; $("main").hidden = false; at = items.length - 1; show(); };
+  const all = document.createElement("a"); all.href = location.pathname; all.textContent = "Other sets";
+  box.append(h, again, all);
+}
+
+async function show() {
+  const item = items[at], ticket = ++shown, old = labels[item.id];
+  stop(); pics = []; marks = true; spare = !!(old && old.other_is_ball); frame = item.center;
+  $("error").hidden = true;
+  const done = Object.keys(labels).length;
+  $("pos").textContent = `${at + 1} / ${items.length}`;
+  $("count").textContent = `${done} done`;
+  $("bar").style.width = `${100 * done / items.length}%`;
+  $("caption").textContent = item.caption || "";
+  document.querySelectorAll("[data-answer]").forEach(b => b.classList.toggle("on", !!old && old.answer === b.dataset.answer));
+  toggles(); draw();
+  try {
+    const got = await Promise.all(item.images.map(load));
+    if (ticket !== shown) return;
+    pics = got; draw();
+  } catch (e) { if (ticket === shown) fail(e); }
+  if (items[at + 1]) items[at + 1].images.forEach(n => { new Image().src = src(n); });
+}
+function toggles() {
+  $("spare").classList.toggle("on", spare); $("spare").setAttribute("aria-pressed", spare);
+  $("marks").classList.toggle("on", !marks); $("marks").setAttribute("aria-pressed", !marks);
+}
+
+function draw() {
+  const c = $("pic"), box = $("stage"), side = Math.floor(Math.min(box.clientWidth, box.clientHeight));
+  const dpr = window.devicePixelRatio || 1, g = c.getContext("2d");
+  c.style.width = c.style.height = `${side}px`; c.width = c.height = Math.round(side * dpr);
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (!pics.length) return;
+  g.imageSmoothingQuality = "high"; g.drawImage(pics[frame], 0, 0, side, side);
+  // the marks belong to the middle frame only: the ball has moved in the others
+  if (marks && frame === items[at].center) { mark(g, "A", items[at].a.at, side, "#ffeb00"); mark(g, "B", items[at].b.at, side, "#ff5cff"); }
+}
+function mark(g, name, [fx, fy], side, color) {
+  const x = fx * side, y = fy * side, r0 = 17, r1 = 29;
+  for (const [w, s] of [[6, "#000"], [2.5, color]]) {
+    g.lineWidth = w; g.strokeStyle = s; g.beginPath();
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { g.moveTo(x + dx * r0, y + dy * r0); g.lineTo(x + dx * r1, y + dy * r1); }
+    g.stroke();
+  }
+  g.font = "bold 22px system-ui"; g.textAlign = "center"; g.textBaseline = "middle";
+  // the letter sits on the outer side of its mark, so two close marks stay readable
+  const tx = Math.min(side - 14, Math.max(14, x + (name === "A" ? -26 : 26))), ty = y < 44 ? y + 26 : y - 26;
+  g.lineWidth = 5; g.strokeStyle = "#000"; g.strokeText(name, tx, ty); g.fillStyle = color; g.fillText(name, tx, ty);
+}
+function stop() { clearInterval(timer); timer = null; }
+function play() {
+  if (!pics.length) return;
+  const center = items[at].center;
+  if (timer) { stop(); frame = center; return draw(); }
+  frame = 0; draw(); let loops = 0;
+  timer = setInterval(() => {
+    frame = (frame + 1) % pics.length;
+    if (frame === 0 && ++loops === 3) { stop(); frame = center; }
+    draw();
+  }, 180);
+}
+
+async function answer(value) {
+  if (saving || !pics.length) return;   // never judge a picture that has not loaded
+  saving = true;
+  const item = items[at], body = {item: item.id, answer: value, other_is_ball: spare && (value === "a" || value === "b")};
+  try {
+    await json(`${api}/${encodeURIComponent(setId)}/result`,
+      {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    labels[item.id] = body;
+    const next = items.findIndex((i, k) => k > at && !labels[i.id]);
+    const open = next >= 0 ? next : items.findIndex(i => !labels[i.id]);
+    if (open < 0) finished(); else { at = open; show(); }
+  } catch (e) { fail(e); } finally { saving = false; rest(); }
+}
+
+let from = null;
+const card = $("card"), verdict = $("verdict");
+function rest() { card.style.transform = ""; verdict.style.opacity = 0; }
+function aim(dx, dy) {
+  const need = Math.min(90, card.clientWidth * .22);
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < need) return null;
+  return Math.abs(dx) >= Math.abs(dy) ? (dx < 0 ? "a" : "b") : (dy < 0 ? "neither" : "skip");
+}
+card.addEventListener("pointerdown", e => { if (!e.isPrimary || saving) return; from = {x: e.clientX, y: e.clientY}; card.setPointerCapture(e.pointerId); });
+card.addEventListener("pointermove", e => {
+  if (!from || !e.isPrimary) return;
+  const dx = e.clientX - from.x, dy = e.clientY - from.y, v = aim(dx, dy);
+  card.style.transform = `translate(${dx}px,${dy}px) rotate(${dx / 30}deg)`;
+  verdict.firstChild.textContent = v ? NAMES[v] : ""; verdict.style.opacity = v ? 1 : 0;
+});
+card.addEventListener("pointerup", e => {
+  if (!from || !e.isPrimary) return;
+  const dx = e.clientX - from.x, dy = e.clientY - from.y, v = aim(dx, dy); from = null;
+  if (v) return answer(v);
+  rest(); if (Math.hypot(dx, dy) < 8) play();
+});
+card.addEventListener("pointercancel", () => { from = null; rest(); });
+document.querySelectorAll("[data-answer]").forEach(b => { b.onclick = () => answer(b.dataset.answer); });
+$("back").onclick = () => { if (!saving && at > 0) { at--; show(); } };
+$("marks").onclick = () => { marks = !marks; toggles(); draw(); };
+$("spare").onclick = () => { spare = !spare; toggles(); };
+document.addEventListener("keydown", e => {
+  if (!items || $("main").hidden || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  const v = {ArrowLeft: "a", ArrowRight: "b", ArrowUp: "neither", ArrowDown: "skip"}[e.key];
+  if (v) { e.preventDefault(); answer(v); }
+});
+window.addEventListener("resize", () => { if (items && !$("main").hidden) draw(); });
+start();
+</script>
+</body>
+</html>
