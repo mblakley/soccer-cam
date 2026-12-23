@@ -424,8 +424,8 @@ training, v8 runs unchanged, the frozen benchmark is for confirmation only:
    candidates); classify the first cause of each loss.
 4. Local B without the ring search: around the last position against around the predicted one.
 5. Better restart choice (track continuity, motion, static spots).
-6. 384 window when the prediction is uncertain, against a second 256 crop along the direction; the
-   120 px acceptance radius grows with it.
+6. Compare a 384 px window with a second 256 px crop along the predicted direction when uncertainty
+   increases. Evaluate crop coverage separately from the acceptance gate.
 7. A separate, lower threshold only for continuing an established track.
 8. Player, outline and ball-size signals on saved candidates.
 9. Train the one or two new channels that helped.
@@ -528,6 +528,53 @@ the find after it, search there, update the path from what is found, redo the fi
 carried velocity with the repaired path. The arc fit gets the same loop (arc, look along it, refit,
 redraw), judged by hidden-middle error.
 
+### Owner, 2026-12-21: follow competing ball paths
+
+Count eligible peaks before committing to one path. In two practice traces, 86% of recorded
+forward crops had zero or one eligible logged peak. The five-peak trace limit means five is an
+observed maximum. The full-field detector also returned up to six eligible candidates in these
+traces. One short Pittsford enumeration started with four, reached 14 live paths after local
+splits, and used 48 crop inferences across five frames. Merging paths within 6 px in both position
+and velocity lowered that to 26 in this clip while retaining paths that matched the owner label.
+
+The first closed-loop arm is `--variants w20,w20_parallel --no-framer` with the practice intervals
+and the two practice games. It follows all distinct eligible peaks at a fork for five frames,
+without splitting again during that contest. Compare support before switching. Scoring must record
+labelled framing gains and losses, ambiguous contests, additional crops, and any correct claims
+lost while replacing a provisional path. The short exhaustive enumeration is a separate cost
+diagnostic. Assess merging and competitive path selection before using recursive forks in a loop.
+
+### Owner, 2026-12-21: scale the hare's gate to the pitch
+
+Compare `--variants w20,w20_field_gate --no-framer` on the same registered practice stretches.
+For the field gate, map the predicted position and the candidate to the pitch plane and compare
+the distance to 3 m of existing slack plus one frame at 35 m/s. At 20 fps this is 4.75 m. In the
+source image the gate changes with depth and direction. Use the old image gate where the field
+fit is unavailable or the projected points lie outside the pitch extended by the slack. This is
+an acceptance experiment around the existing velocity prediction. Keep crop size, candidate
+scores, restart ranking and camera settings fixed. Compare framing and correct claims by seed,
+including the far-field restart case separately from fresh evidence.
+
+Replay the full two-by-two-by-two comparison with the same candidate inputs and camera settings.
+Use `--dev-intervals` and `--no-framer` when testing the parallel versions. The eight `--variants`
+are `w20,w20_field_gate,w20_parallel,w20_restart,w20_field_gate_parallel,w20_field_gate_restart,w20_parallel_restart,w20_field_gate_parallel_restart`.
+Compare each feature against the arm with the same other two settings. Keep scored visible-ball
+claims, claims at empty labels, and ball-in-frame separate. Use the pitch gate on challengers too
+when enabled. A switch carries the winning track's most recent credible position for the next
+restart.
+
+### Owner, 2026-12-21: predict motion from the ball and the camera
+
+Use source frame timestamps and camera-aligned coordinates. On the ground, predict a continuing
+velocity with room for slowing on grass. Treat a large change as provisional until the incoming
+track is near a plausible player, post, or ground contact, or several observations corroborate a
+new path. Preserve short foot and header contacts. Restart ranking and scene-relative persistence
+remain useful for separating a stationary game ball from a spare. Use local projection uncertainty
+before turning image displacement into metres. Apparent ball size and shape are soft cues, especially
+at four or five pixels. Track airborne motion on camera rays with gravity and a separate bounce or
+landing hypothesis. Use a corroborated recovery to check earlier positions, including frames with an
+existing claim. Score boot and clutter rejections alongside real kicks, bounces, and occlusions.
+
 ### Owner, 2026-12-21: wind stabilization early, and use its data
 
 Measure the per-frame camera shift once per game, before detection (phase correlation on the L/C/R
@@ -538,3 +585,221 @@ channels (inference only, then retrain if it helps); (3) correct the polygon and
 by the shift. Check first how much of the diff energy is shake on windy games, and the hare's hit rate
 raw against aligned on practice games. Running in the wind task. EXP-BALL-57: no effect for the old
 detector at moderate wind, so the gain, if any, is in the diff channels and the extreme tail.
+
+### Owner, 2026-12-21: test alignment, contact evidence and ball dynamics together
+
+Use original frame timestamps and one versioned camera transform per frame. Fit to static background
+across the panorama and verify against independent patches. Compare translation with a roll or
+locally varying correction where bands disagree. After a tripod move or cut, establish a new
+reference and restart velocity history. Keep the raw pixels and coordinates for source-match scoring.
+Carry the transform and its confidence into ball positions, player boxes, field/goal geometry and
+motion measurements. Keep a stale or unreliable correction visible to the tracker as uncertainty.
+
+| Comparison | Inputs held in common | Question |
+| --- | --- | --- |
+| Raw vs aligned temporal images | Center RGB, crop, model weights, candidate thresholds, owner labels | Does warping `t−2` and `t+2` to `t` improve detection in the same crop? |
+| Raw vs compensated coordinates × existing tracker, motion only, motion plus contact | Image-input choice from the first comparison, models, restarts, timestamps, camera, practice clips | Does stabilizing coordinates improve the motion model? Does added contact evidence help more after alignment? |
+| Motion plus contact with intact vs degraded player inputs | Same motion model, camera transforms and frames | How much does the result depend on player recall, timing and identity? |
+| Recovery on/off, then camera response on/off | Winning detection and motion evidence | Does corroborated look-back repair prior wrong claims? How much ball-in-frame comes from following the right ball or from camera behavior? |
+
+Derive player evidence from same-frame detections associated in compensated coordinates. Use proximity
+to the incoming ball track, a plausible foot or head contact and player-relative motion. A candidate
+that follows a head can be clutter. A ball separated after a header still has independent evidence.
+Distinguish missing inputs, an empty detector result and ambiguous association. With unknown contact,
+keep both credible hypotheses or require another observation. Avoid an exclusion based on a full
+player box. Test false negatives by omitting player inputs on a recorded matched subset and report
+both full-sample and input-present results.
+
+Use restart ranking as the reference on the same registered practice clips, with ground rolling and
+an airborne hypothesis evaluated separately. Include calm and measured gusts or camera movement,
+real kicks and headers with and without detections, stationary spares, occlusions, foliage, posts or
+bounces, re-entry and camera recovery. Compare by source stretch and seed. Record registration
+residuals, hand-checked contact recall, invalid velocity jumps, recovery latency, correct claims lost,
+false claims and paired ball-in-frame at production and fixed zoom. Leave the frozen set for the
+combined change after practice tuning.
+
+### Closed-loop recovery experiment
+
+Use `w20_restart` as the control and cross the velocity hold with occupied-frame repair. The four
+variants are `w20_restart,w20_restart_hold,w20_restart_occupied_repair,w20_restart_hold_occupied_repair`.
+On a large displacement after a credible run, keep aiming along the incoming track and give one
+challenger the changed-motion crop. Commit it only if it has better sustained support across the
+existing five-frame contest. A continuing eligible peak can maintain the incoming path through the
+suspect observation. For repair, use a confirmed change of path or a full-field restart supported by
+two subsequent Hare finds. Trace actual backward observations across earlier claims. Require a
+contiguous supported path and a geometric conflict before replacing previous claims. Compare forward
+digests and the full-field search schedule to verify that repair itself acts on the final path.
+
+Replay the original Pittsford practice segments first and extend to the exact June Fairport practice
+segment around frame 47640. Use the same decoded frames and B candidate inputs across arms. Score
+framing with the production camera and fixed 52° view, correct final and forward labels, false claims,
+and crop and B calls. Inspect any lost correct claim against its actual source sequence before
+choosing the next variation.
+
+After tracing a delayed recovery on the first pass, compare
+`w20_restart_quick_hold_occupied_repair`. It may release the hold after two consecutive strong
+Hare detections on the challenger when the incumbent has no follow-up hit. Keep the ordinary
+five-frame decision for other contests. Reuse parent outputs on runs that never started a hold,
+decode the same frame set when replaying the affected runs, and check the rule on Fairport as well
+as the source clip where the delay was diagnosed.
+
+### Owner, 2026-12-21: hand off from the player to the separated ball
+
+While a ball is in contact with a player or temporarily hidden, a nearby player position can keep
+the camera on the play. Track it as a provisional camera cue with uncertainty. Preserve the
+independent ball state before the occlusion and avoid deriving ball velocity from the proxy. Keep
+looking for separation from the foot, head, or moving body, including separation while both objects
+are still inside the same detected player box. Confirm several weak responses or a clear independent
+ball trajectory, then hand the tracker back to the ball. Recheck disputed earlier claims with that
+trajectory when there is evidence to repair them.
+
+Measure time from visually verified separation to the first correct independent forward claim. Also
+measure production ball-in-frame during contact, through the handoff and during the following play.
+Count false handoffs while a player still controls the ball, and missed or ambiguous person inputs.
+Compare delays against restart ranking and score final recovery separately from live handoff timing.
+
+The `w20_restart_handoff_repair` probe seeds the challenger at the new observation. It waits for
+measurements before estimating new velocity, since the distance from a player's boot to the ball
+can be a change of target rather than a ball displacement. Two strong challenger observations
+can take over while the incumbent's recent evidence remains weak. Compare it with restart ranking
+and the earlier confirmation arm on the diagnosed Pittsford and Fairport source clips. This first
+probe uses detector evidence. The next player-conditioned test needs dense synchronized person
+tracks to distinguish an attached proxy from a separated ball across more plays.
+
+A change from a player proxy or a corrected observation resets the aim. It supplies no measure of
+ball velocity. Fit the ball rate only to repeated observations associated with the same ball, in
+camera-compensated coordinates and at the source presentation timestamps. A gap changes the elapsed
+time in the fit. Detect changes in velocity over time using the optical measurement uncertainty.
+Keep that rate separate from the rate of separation relative to the player. Use the same time-based
+continuity check before inserting a backward repair, so strong peaks on different objects cannot
+form one apparent ball path. Test the rate with every frame and with skipped observations at known
+timestamps, as well as on real kicks, occlusions and corrected tracks.
+
+`w20_restart_timed_handoff_repair` compares the existing handoff arm with a rate-checked suffix of
+the challenger observations. Use the exact presentation timestamps. A corroborated switch carries
+the fitted rate from the suffix only. Its backward rewrite uses only observations on that same
+suffix. Keep the ordinary full-field restart repair as the comparison. Score release delay, correct
+claims lost and gained, and production and fixed-zoom framing on matching practice frames.
+
+Also probe `w20_restart_provisional_timed_handoff_repair` when the longer confirmation loses a real
+ball. Two strong, adjacent challenger observations can move the aim while the incumbent is weak.
+With only those observations, start velocity at zero and leave prior output intact. The next valid
+observation establishes motion relative to the new target. A longer coherent suffix can supply a
+rate and a bounded backward rewrite. Compare the delayed Pittsford case and the full Fairport
+practice stretch with both the nominal handoff and the strict rate comparison.
+
+### One game-ball track through play and restarts
+
+Use the human half boundaries to exclude warm-up, halftime and post-game. A half can contain both
+live play and stoppages. Keep out-of-play verdicts distinct from an obscured or unseen ball during
+play. Confirm the restart type, first live frame and re-entry position before scoring a restart.
+Pass reviewed global release frames to `run_clip` through `restart_frames`. Each boundary
+opens an independent track and bounds backward repair. Camera scores still include the
+previous path. A throw called back by the official supplies no restart boundary.
+
+During play, score one published path against the visible annotations. Count wrong identities,
+unresolved frames and how long it takes to return to the real ball after a miss. Record camera
+coverage separately. Check continuity across short occlusions and player contact. For a verified
+restart, start a new path with no carried velocity or distance penalty from the old ball location.
+Measure the elapsed time to the first correct pick on the new play and count any claims assigned
+across the stoppage. A tracker search by itself does not establish that play stopped.
+
+On Fairport 47792–48178, trace the two leading full-field proposals independently with the same
+Hare model and source frames before testing a live selector. Compare both seeds with the existing
+restart ranking and timestamped handoff. This tests wrong initial acquisition during a half; the
+window has no verified match restart. Use the second-half Pittsford injury pause to test retaining
+a stationary camera cue without declaring a live path or assuming the ball will re-enter at a
+different position. The owner confirmed that the ball stays visible and stationary in this clip.
+
+For the Cleveland evaluation-only throw-in, the ball is unseen after going out behind the camera.
+The thrower's visible carry precedes the release by several seconds. Use the reviewed release to
+test whether an independent track tolerates the first airborne displacement, and compare the
+same candidates with pitch-relative gating and one frame of wider coverage at the release.
+Score recovery through the following play, with no extra credit for points assigned during the
+carry. Keep decisions about development variants separate from this evaluation clip.
+
+### Time- and scale-dependent crop gate
+
+Normal Hare tracking uses the elapsed presentation time and the expected ball size at the
+prediction. A full-field search also provides an observed box size at its chosen point. Give
+that measurement more weight near acquisition when it indicates a larger apparent ball than
+the ground-plane estimate, then fade its influence as the track moves on. This matters for a
+close ball at hand height. The detected location still has to lie within the crop Hare searched.
+An equally fast ball farther from the camera spans fewer pixels per frame. When a nearby ball
+outpaces the crop, assess crop coverage separately from rejected detections.
+
+Test one local Detector B tile covering twice the usual source width when a strong candidate near
+the Hare crop edge fails the reach check. Match the measured ball to the last supported position
+before applying the size. Use the new local path to confirm the correction across frames. Keep the
+full-field search cadence and score false corrections near players and the cost of the extra tile.
+
+Allow more displacement while motion is unestablished. Once Hare has a rate estimate, use it
+for prediction and tighten the position check around that prediction. If the strongest peak
+cannot plausibly continue the track, consider lower eligible peaks within the same crop.
+Compare against the archived fixed-radius reference on matched footage. Keep correctly
+identified forward claims, final repairs, in-frame coverage, and search cost visible separately.
+
+### Sideline recheck
+
+The opt-in `w20_restart_timed_sideline_recheck` follows a second candidate when the incumbent's
+recent observed positions are predominantly outside the field outline. Missed frames do not vote
+on the position. The second path needs three strong, coherent recent observations near the field.
+Each of those observations must be distinct from any incumbent pick on the same frame.
+Measure its movement across the complete coherent window to give a slowly rolling ball time to
+travel an apparent diameter. Keep the incumbent answer until this evidence supports a switch.
+
+Try one crop near a full-field proposal within two recheck intervals before repeating the
+full-field detector. Clear the saved proposal on a trusted return inside or ordinary handoff.
+While the recovered ball has fresh local support near the field, let the ordinary tracker follow
+it without repeated sideline probes. Report scored identity and framing alongside scout detector calls,
+scout crops, handoff delay and paths retained. In a known stoppage, a visible stationary ball
+may still be a camera cue. Score those points separately from live-play identity.
+
+Add the opt-in to `follow.py --variants w20,w20_restart_timed_handoff_repair,w20_restart_timed_sideline_recheck`
+with the same practice replay intervals for each arm.
+
+### Corroborated acquisition
+
+`w20_restart_timed_handoff_acquisition_anchor` tests one spatially distinct runner-up after
+each ranked full-field acquisition. The ordinary opening remains the output while the runner-up
+earns support. Promotion needs three strong time-consistent observations and at least one local
+ball diameter of movement. A recent corroborated path can hold its aim across an occlusion when
+the last accepted point agrees with the trusted position. Judge a distant candidate against that
+position before changing the path. `w20_restart_timed_handoff_acquisition_sideline` also runs the
+sideline recheck when the incumbent stays outside. Compare it with the sideline recheck alone.
+
+The opt-in `w20_restart_timed_handoff_extended_strong_suffix` gives the independent opening
+scout a second window to observe separation from players. The incumbent stays in charge during
+that window. An accepted scout estimates its rate and revises earlier observations using only a
+contiguous run of strong sightings. Compare it with the combined acquisition and sideline arm
+and score identity, framing, empty claims and full-field calls together.
+
+The opt-in `w20_restart_timed_handoff_combined_recovery` adds one corroborated full-field
+scout when a short observation gap and projected displacement exhaust half the current crop
+width. Crop recovery scouts keep the ordinary corroboration window. Compare this arm with
+acquisition plus sideline recovery using the same source clock and model checkpoints.
+
+`w20_restart_timed_handoff_local_first_loss` tests a 500 ms wait measured from the last
+strong sighting. Look near that point before sweeping the source frame in distance order.
+Confirm a local return with consecutive observations. For a more distant candidate, check
+reach, direction and measured motion before handing back to normal tracking. Only measured
+observations from the confirmed candidate can fill the gap. A reviewed restart starts a new
+epoch. Compare against anchored-gap recovery and grade forward delay separately from the
+final path and rendered framing.
+
+`w20_restart_timed_handoff_motion_aim_loss` adds a half-rate local aim when the
+last-sighting crop misses and the recent measured rate would carry the ball beyond
+its local search radius during confirmation. It preserves the same evidence and
+sweep rules. Compare it against local-first loss on fast contact, slow retrieval,
+and reviewed restarts.
+
+Score live-ball identity and ball-in-frame separately from stationary injury and pre-throw camera
+cues. An apparent exit or re-entry from image coordinates can reflect the height of the ball.
+Use the reviewed phase boundaries when testing those cases.
+
+`w20_restart_timed_handoff_spare_recovery` tests a confirmed switch away from a stationary
+off-field ball. It can use two immediately preceding detections when the replacement briefly
+slows during confirmation. Once it switches, it ignores the displaced spot within one apparent
+ball diameter while the in-field path has recent support. A supplied phase boundary clears the
+suppression. Compare identity, camera coverage, empty-window claims and additional crops with
+combined recovery on the same footage.

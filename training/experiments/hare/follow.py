@@ -25,6 +25,8 @@ import collections
 import hashlib
 import json
 import shutil
+from dataclasses import dataclass
+from math import dist, hypot
 from pathlib import Path
 
 import cv2
@@ -53,6 +55,8 @@ from training.experiments.hare.common import (
     refuse_role,
     verdict_tuples,
 )
+from video_grouper.inference.source_overlays import is_timestamp, timestamp_region
+from video_grouper.inference.world_geometry import SOCCER_BALL_DIAMETER_M
 
 MAIN = "w20"  # the version the owner asked for
 TRACK_SPEED_PX = 2.0  # px per frame the hare's ball must travel to count as moving
@@ -202,6 +206,112 @@ for _base in [k for k in VARIANTS if k == "w20" or k.startswith("w20_")]:
         _name = f"{_base}_repair" if _part == "repair" else f"{_base}_repair_{_part}"
         VARIANTS[_name] = {**VARIANTS[_base], "repair": _cfg}
 
+# Opt-in comparisons. Keep default variants unchanged.
+PARALLEL_VARIANT = "w20_parallel"
+VARIANTS[PARALLEL_VARIANT] = {**VARIANTS[MAIN], "parallel": True}
+FIELD_GATE_VARIANT = "w20_field_gate"
+VARIANTS[FIELD_GATE_VARIANT] = VARIANTS[MAIN].copy()
+VARIANTS["w20_field_gate_parallel"] = VARIANTS[PARALLEL_VARIANT].copy()
+VARIANTS["w20_field_gate_restart"] = VARIANTS["w20_restart"].copy()
+VARIANTS["w20_parallel_restart"] = {**VARIANTS["w20_restart"], "parallel": True}
+VARIANTS["w20_field_gate_parallel_restart"] = VARIANTS["w20_parallel_restart"].copy()
+FIELD_GATE_VARIANTS = {
+    FIELD_GATE_VARIANT,
+    "w20_field_gate_parallel",
+    "w20_field_gate_restart",
+    "w20_field_gate_parallel_restart",
+}
+OPT_IN_VARIANTS = FIELD_GATE_VARIANTS | {PARALLEL_VARIANT, "w20_parallel_restart"}
+FACTORIAL_VARIANTS = (
+    MAIN,
+    FIELD_GATE_VARIANT,
+    PARALLEL_VARIANT,
+    "w20_restart",
+    "w20_field_gate_parallel",
+    "w20_field_gate_restart",
+    "w20_parallel_restart",
+    "w20_field_gate_parallel_restart",
+)
+RECOVERY_VARIANTS = (
+    "w20_restart",
+    "w20_restart_hold",
+    "w20_restart_occupied_repair",
+    "w20_restart_hold_occupied_repair",
+)
+for name, settings in zip(
+    RECOVERY_VARIANTS[1:],
+    (
+        {"velocity_hold": True},
+        {"occupied_repair": True},
+        {"velocity_hold": True, "occupied_repair": True},
+    ),
+    strict=True,
+):
+    VARIANTS[name] = {**VARIANTS["w20_restart"], **settings}
+    OPT_IN_VARIANTS.add(name)
+QUICK_RECOVERY_VARIANT = "w20_restart_quick_hold_occupied_repair"
+VARIANTS[QUICK_RECOVERY_VARIANT] = {
+    **VARIANTS[RECOVERY_VARIANTS[-1]],
+    "quick_hold": True,
+}
+OPT_IN_VARIANTS.add(QUICK_RECOVERY_VARIANT)
+HANDOFF_VARIANT = "w20_restart_handoff_repair"
+VARIANTS[HANDOFF_VARIANT] = {
+    **VARIANTS[QUICK_RECOVERY_VARIANT],
+    "separation_hold": True,
+}
+OPT_IN_VARIANTS.add(HANDOFF_VARIANT)
+TIMED_HANDOFF_VARIANT = "w20_restart_timed_handoff_repair"
+VARIANTS[TIMED_HANDOFF_VARIANT] = {**VARIANTS[HANDOFF_VARIANT], "timed_handoff": True}
+OPT_IN_VARIANTS.add(TIMED_HANDOFF_VARIANT)
+PROVISIONAL_HANDOFF_VARIANT = "w20_restart_provisional_timed_handoff_repair"
+VARIANTS[PROVISIONAL_HANDOFF_VARIANT] = {
+    **VARIANTS[TIMED_HANDOFF_VARIANT],
+    "provisional_handoff": True,
+}
+OPT_IN_VARIANTS.add(PROVISIONAL_HANDOFF_VARIANT)
+SIDELINE_RECHECK_VARIANT = "w20_restart_timed_sideline_recheck"
+VARIANTS[SIDELINE_RECHECK_VARIANT] = VARIANTS[TIMED_HANDOFF_VARIANT].copy()
+OPT_IN_VARIANTS.add(SIDELINE_RECHECK_VARIANT)
+ACQUISITION_ANCHOR_VARIANT = "w20_restart_timed_handoff_acquisition_anchor"
+ACQUISITION_SIDELINE_VARIANT = "w20_restart_timed_handoff_acquisition_sideline"
+EXTENDED_ACQUISITION_VARIANT = "w20_restart_timed_handoff_extended_strong_suffix"
+COMBINED_RECOVERY_VARIANT = "w20_restart_timed_handoff_combined_recovery"
+ANCHORED_GAP_VARIANT = "w20_restart_timed_handoff_anchored_gap"
+LOCAL_FIRST_LOSS_VARIANT = "w20_restart_timed_handoff_local_first_loss"
+MOTION_AIM_LOSS_VARIANT = "w20_restart_timed_handoff_motion_aim_loss"
+GLOBAL_REACQUIRE_VARIANT = "w20_restart_timed_handoff_global_reacquire"
+EXPIRED_HEADING_VARIANT = "w20_restart_timed_handoff_expired_heading"
+SPARE_RECOVERY_VARIANT = "w20_restart_timed_handoff_spare_recovery"
+for _name in (ACQUISITION_ANCHOR_VARIANT, ACQUISITION_SIDELINE_VARIANT):
+    VARIANTS[_name] = VARIANTS[TIMED_HANDOFF_VARIANT].copy()
+    OPT_IN_VARIANTS.add(_name)
+VARIANTS[EXTENDED_ACQUISITION_VARIANT] = {
+    **VARIANTS[TIMED_HANDOFF_VARIANT],
+    "strong_suffix": True,
+}
+OPT_IN_VARIANTS.add(EXTENDED_ACQUISITION_VARIANT)
+VARIANTS[COMBINED_RECOVERY_VARIANT] = VARIANTS[EXTENDED_ACQUISITION_VARIANT].copy()
+OPT_IN_VARIANTS.add(COMBINED_RECOVERY_VARIANT)
+VARIANTS[ANCHORED_GAP_VARIANT] = VARIANTS[COMBINED_RECOVERY_VARIANT].copy()
+OPT_IN_VARIANTS.add(ANCHORED_GAP_VARIANT)
+VARIANTS[LOCAL_FIRST_LOSS_VARIANT] = VARIANTS[ANCHORED_GAP_VARIANT].copy()
+OPT_IN_VARIANTS.add(LOCAL_FIRST_LOSS_VARIANT)
+VARIANTS[MOTION_AIM_LOSS_VARIANT] = VARIANTS[LOCAL_FIRST_LOSS_VARIANT].copy()
+OPT_IN_VARIANTS.add(MOTION_AIM_LOSS_VARIANT)
+VARIANTS[GLOBAL_REACQUIRE_VARIANT] = {
+    **VARIANTS[MOTION_AIM_LOSS_VARIANT],
+    "global_search_after_s": 2.5,
+}
+OPT_IN_VARIANTS.add(GLOBAL_REACQUIRE_VARIANT)
+VARIANTS[EXPIRED_HEADING_VARIANT] = VARIANTS[GLOBAL_REACQUIRE_VARIANT].copy()
+OPT_IN_VARIANTS.add(EXPIRED_HEADING_VARIANT)
+VARIANTS[SPARE_RECOVERY_VARIANT] = VARIANTS[COMBINED_RECOVERY_VARIANT].copy()
+OPT_IN_VARIANTS.add(SPARE_RECOVERY_VARIANT)
+CHALLENGER_FRAMES = 5
+CHALLENGER_MIN_HITS = 4
+CHALLENGER_HIT_MARGIN = 2
+
 
 def _r(v, nd: int = 3):
     """A trace value as plain JSON: numbers rounded, arrays and tuples as lists."""
@@ -214,9 +324,10 @@ def _r(v, nd: int = 3):
 
 class Follower:
     """The loop over frames. ``hare(t, centre) -> (x, y, score)`` looks at the crop around
-    ``centre`` on frame ``t``; ``tortoise(t) -> [(x, y, score, moving)]`` searches all of frame
-    ``t`` and lists every candidate (``moving`` is None when it cannot be told). Both answer in
-    frame px. ``pick="centre"``: the nearer a candidate is to the middle of the field the more
+    ``centre`` on frame ``t``; ``tortoise(t)`` searches all of frame ``t`` for
+    ``(x, y, score, moving, size)`` candidates. Motion and the measured box size can be
+    unknown. Positions and sizes use source pixels. ``pick="centre"``: the nearer a
+    candidate is to the middle of the field the more
     its score counts, and a ball that has passed through the middle is the game ball from then
     on: the candidate nearest to where it was wins. ``pick="game_ball"`` adds to that: a ball the
     hare has followed while it moved is the game ball too, so it stays the game ball when it stops
@@ -231,7 +342,7 @@ class Follower:
         accept=0.3,
         patience=5,
         back=40,
-        reach=120.0,
+        reach=None,
         check=0,
         pick="score",
         centre=None,
@@ -251,6 +362,15 @@ class Follower:
         diameter=None,
         inside=None,
         motion=None,
+        parallel=False,
+        field_geometry=None,
+        velocity_hold=False,
+        occupied_repair=False,
+        quick_hold=False,
+        separation_hold=False,
+        timed_handoff=False,
+        provisional_handoff=False,
+        frame_time=None,
     ):
         self.hare, self.tortoise = hare, tortoise
         # loop changes (each None = the old behaviour): ``kalman`` the gate (KALMAN), ``vdecay``
@@ -268,6 +388,23 @@ class Follower:
         self.consistent = 0  # consistent finds in a row
         self.earlier: tuple | None = None  # (t, (x, y)): credible earlier anchor
         self.pending: dict | None = None  # a later anchor waiting for corroboration
+        self.parallel = parallel
+        self.velocity_hold = velocity_hold
+        self.occupied_repair = occupied_repair
+        self.quick_hold = quick_hold
+        self.separation_hold = separation_hold
+        self.timed_handoff = timed_handoff
+        self.provisional_handoff = provisional_handoff
+        self.frame_time = frame_time
+        self._seed_scale = None
+        self._chosen_size = None
+        self._confirmed_handoff_at = None
+        self.repair_restart_frame = None
+        self.recovery_cost: collections.Counter = collections.Counter()
+        self._parallel_seeds: list = []
+        # Fork frame, provisional backfills, followers, and strongest pruned support.
+        self._challengers: tuple | None = None
+        self.challenger_cost: collections.Counter = collections.Counter()
         # the forward answer at each frame as the loop gave it, before any repair
         self.forward: dict[int, tuple] = {}
         self.diameter, self.inside, self.motion = diameter, inside, motion
@@ -307,6 +444,11 @@ class Follower:
         # a ball cannot be anywhere: after `dt` seconds it is within vmax * dt (+ slack) metres
         # of where it was last seen. `world(x, y) -> (X, Y)` metres on the pitch; None = no gate.
         self.world, self.vmax, self.slack_m, self.fps = world, vmax, slack_m, fps
+        self.field_geometry = (
+            field_geometry
+            if field_geometry is not None and field_geometry.valid
+            else None
+        )
         self.seen_t = None
         self.pos = None
         self.vel = np.zeros(2)
@@ -327,6 +469,8 @@ class Follower:
     def _choose(self, t: int):
         """The tortoise's answer for frame ``t`` as one ``(x, y, score)``, or None."""
         cands = self.tortoise(t) or []
+        self._chosen_size = None
+        self._parallel_seeds = []
         pool = [c for c in cands if self._boosted(c[0], c[1], c[2]) >= self.accept]
         pool = [c for c in pool if self._reachable(c[0], c[1], t)]
         if self._rec is not None:
@@ -346,39 +490,71 @@ class Follower:
             best = int(
                 np.argmax([c[2] * w for c, w in zip(pool, weights, strict=True)])
             )
-            return tuple(pool[best][:3])
+            chosen = pool[best]
+            if self.parallel:
+                self._parallel_seeds = self._distinct_alternatives(chosen, pool)
+            return self._choose_peak(chosen)
         if not pool:
             return None
         if self.pick == "game_ball":
-            return tuple(max(pool, key=lambda c: self._boosted(c[0], c[1], c[2]))[:3])
+            return self._choose_peak(
+                max(pool, key=lambda c: self._boosted(c[0], c[1], c[2]))
+            )
         if self.pick == "centre":
             if self.game_ball and self.pos is not None:
                 here = self.pos
-                return tuple(
-                    min(pool, key=lambda c: np.hypot(c[0] - here[0], c[1] - here[1]))[
-                        :3
-                    ]
+                return self._choose_peak(
+                    min(pool, key=lambda c: np.hypot(c[0] - here[0], c[1] - here[1]))
                 )
-            return tuple(max(pool, key=lambda c: self._boosted(c[0], c[1], c[2]))[:3])
+            return self._choose_peak(
+                max(pool, key=lambda c: self._boosted(c[0], c[1], c[2]))
+            )
         if self.pick == "context":
             pool = [
                 c for c in pool if c[3] is not None and c[3] >= MOTION_SHARE
             ] or pool
             if self.pos is not None:
                 here = self.pos
-                return tuple(
-                    min(pool, key=lambda c: np.hypot(c[0] - here[0], c[1] - here[1]))[
-                        :3
-                    ]
+                return self._choose_peak(
+                    min(pool, key=lambda c: np.hypot(c[0] - here[0], c[1] - here[1]))
                 )
-        return tuple(max(pool, key=lambda c: c[2])[:3])
+        best = max(pool, key=lambda c: c[2])
+        if self.parallel:
+            self._parallel_seeds = self._distinct_alternatives(best, pool)
+        return self._choose_peak(best)
+
+    @staticmethod
+    def _candidate_size(candidate):
+        size = candidate[4] if len(candidate) > 4 else None
+        return (
+            float(size) if size is not None and np.isfinite(size) and size > 0 else None
+        )
+
+    def _choose_peak(self, candidate):
+        self._chosen_size = self._candidate_size(candidate)
+        return tuple(candidate[:3])
+
+    def _distinct_alternatives(self, best, peaks):
+        seeds = [best[:3]]
+        for peak in sorted(peaks, key=lambda p: -p[2]):
+            if all(
+                np.hypot(*(np.asarray(peak[:2]) - previous[:2]))
+                > self._diam(previous[:2])
+                for previous in seeds
+            ):
+                seeds.append(tuple(peak))
+        return seeds[1:]
 
     def _diam(self, xy) -> float:
         """Expected ball diameter in px at ``xy`` (6 px when unknown), kept in 3 to 80."""
-        if self.diameter is None:
-            return 6.0
-        d = float(self.diameter((float(xy[0]), float(xy[1]))))
-        return float(np.clip(d, 3.0, 80.0)) if np.isfinite(d) else 6.0
+        return self._geometric_diameter(xy) or 6.0
+
+    def _geometric_diameter(self, xy):
+        if self.diameter is not None:
+            d = float(self.diameter((float(xy[0]), float(xy[1]))))
+            if np.isfinite(d) and d > 0:
+                return float(np.clip(d, 3.0, 80.0))
+        return None
 
     def _restart_weight(self, c, t) -> float:
         """(c) How much a full-field candidate's score counts at a restart (soft, never 0):
@@ -406,10 +582,20 @@ class Follower:
             w *= 1.0 + r["near"] * near * fade
         return w
 
-    def _predict(self) -> np.ndarray:
+    def _frame_steps(self, earlier, later) -> float:
+        # Keep velocity in pixels per nominal frame so existing prediction and trace fields agree.
+        if self.frame_time is None:
+            return later - earlier
+        return (self.frame_time(later) - self.frame_time(earlier)) * self.fps
+
+    def _predict(self, t=None) -> np.ndarray:
         """Where the ball should be now. Old loop: the last velocity carried for every frame
         since the last find; (b) the velocity decays by ``vdecay`` per missed frame."""
-        n = self.lost + 1
+        n = (
+            self._frame_steps(self.seen_t, t)
+            if self.frame_time is not None and t is not None and self.seen_t is not None
+            else self.lost + 1
+        )
         if self.vdecay is None or self.vdecay == 1.0:
             return self.pos + self.vel * n
         d = self.vdecay
@@ -423,7 +609,11 @@ class Follower:
         k = self.kalman
         peaks = [
             np.asarray(p, float)
-            for p in (getattr(self.hare, "last_peaks", None) or [found])
+            for p in (
+                getattr(self.hare, "last_ranked_peaks", None)
+                or getattr(self.hare, "last_peaks", None)
+                or [found]
+            )
         ]
         d = self._diam(centre)
         v = self.v_unc
@@ -433,7 +623,9 @@ class Follower:
             near_players = share is not None and share >= k["player_share"]
             if near_players:
                 v = max(v, k["v_unsure"])
-        gate = min(self.reach, k["floor_px"] + d * (k["spread"] + v * (self.lost + 1)))
+        gate = k["floor_px"] + d * (k["spread"] + v * self._gate_elapsed(t) * self.fps)
+        if self.reach is not None or not near_players:
+            gate = min(self._image_reach(centre, t), gate)
         bar = k["low"] if self.hits >= k["confident_hits"] else self.accept
         best, best_v = None, -1.0
         for p in peaks:
@@ -447,7 +639,7 @@ class Follower:
             out = [
                 p
                 for p in peaks
-                if p[2] >= k["switch"] and np.hypot(*(p[:2] - centre)) <= self.reach
+                if p[2] >= k["switch"] and self._within_reach(p[:2], centre, t)
             ]
             if out:
                 best, how = max(out, key=lambda p: p[2]), "switch"
@@ -473,7 +665,7 @@ class Follower:
         reach = self.vmax * max(t - self.seen_t, 0) / self.fps + self.slack_m
         return bool(np.hypot(there[0] - here[0], there[1] - here[1]) <= reach)
 
-    def _h(self, t, centre, phase="forward"):
+    def _h(self, t, centre, phase="forward", *, reference=None):
         self.crops += 1
         found = self.hare(t, centre)
         peaks = (getattr(self.hare, "last_peaks", None) or [found]) if found else []
@@ -486,7 +678,7 @@ class Follower:
                 else "low_score"
                 if self._boosted(peak[0], peak[1], peak[2]) < self.accept
                 else "too_far"
-                if np.hypot(*(peak[:2] - np.asarray(centre, float))) > self.reach
+                if not self._within_reach(peak[:2], centre, t, reference=reference)
                 else "taken"
             )
             self._rec["looks"].append(
@@ -509,6 +701,7 @@ class Follower:
         self.pos, self.vel, self.lost = np.asarray(found[:2], float), np.zeros(2), 0
         self.v_unc, self.hits = (self.kalman or {}).get("v_unsure", 0.0), 0
         self.seen_t = t
+        self._seed_scale = None
         self.out[t] = (*self.pos, source)
         self._look_back(t)
 
@@ -522,7 +715,7 @@ class Follower:
             for dx, dy in RING:
                 c = centre + np.array([dx * r, dy * r], float)
                 f = self._h(t, c, "ring")
-                if f is not None and self._near(np.asarray(f, float), c):
+                if f is not None and self._near(np.asarray(f, float), c, t):
                     if best is None or f[2] > best[2]:
                         best = f
             if best is None:
@@ -547,10 +740,67 @@ class Follower:
         self._take(t, max(pool, key=lambda c: c[2]), "local")
         return True
 
-    def _near(self, found, centre) -> bool:
-        return (
-            self._boosted(found[0], found[1], found[2]) >= self.accept
-            and np.hypot(*(found[:2] - centre)) <= self.reach
+    def _gate_elapsed(self, t, reference=None):
+        if reference is None:
+            reference = self.seen_t
+        if t is None or reference is None or t == reference:
+            return 1.0 / self.fps
+        return abs(self._frame_steps(reference, t)) / self.fps
+
+    def _image_reach(self, centre, t=None, *, reference=None):
+        if self.reach is not None:
+            return self.reach
+        elapsed = self._gate_elapsed(t, reference)
+        scale = self._geometric_diameter(centre)
+        if self._seed_scale is not None:
+            seed_time, seed_position, size = self._seed_scale
+            age = (
+                0.0 if t is None or t == seed_time else self._gate_elapsed(t, seed_time)
+            )
+            if scale is None:
+                scale = size
+            else:
+                # A raised or nearby ball can be larger than the ground-plane estimate.
+                # Reduce the influence of the last box as the track moves away from it.
+                weight = max(0.0, 1.0 - age)
+                observed = (
+                    size * scale / (self._geometric_diameter(seed_position) or scale)
+                )
+                scale += weight * max(0.0, observed - scale)
+        if scale is None:
+            return float(
+                "inf"
+            )  # With no scale estimate, the detector's crop limits the search.
+        has_rate = reference is None and self.hits >= 3
+        speed_error = VMAX_M_S / (2 if has_rate else 1)
+        rate_px_s = speed_error * scale / SOCCER_BALL_DIAMETER_M
+        if has_rate:
+            rate_px_s = max(rate_px_s, 0.5 * float(np.linalg.norm(self.vel)) * self.fps)
+        return 2 * scale + rate_px_s * elapsed
+
+    def _within_reach(self, xy, centre, t=None, *, reference=None) -> bool:
+        geo = self.field_geometry
+        if geo is not None:
+            field = geo.image_to_world(np.asarray([xy, centre], float))
+            extent = np.array([geo.field_length_m, geo.field_width_m])
+            # Near the pitch, measure prediction error in field metres. Away from
+            # the ground-plane fit, use the source-image scale for airborne balls.
+            if np.all(field >= -self.slack_m) and np.all(
+                field <= extent + self.slack_m
+            ):
+                return bool(
+                    np.hypot(*(field[0] - field[1]))
+                    <= self.slack_m + VMAX_M_S * self._gate_elapsed(t, reference)
+                )
+        return bool(
+            np.hypot(*(np.asarray(xy, float) - centre))
+            <= self._image_reach(centre, t, reference=reference)
+        )
+
+    def _near(self, found, centre, t=None, *, reference=None) -> bool:
+        score = self._boosted(found[0], found[1], found[2])
+        return score >= self.accept and self._within_reach(
+            found[:2], centre, t, reference=reference
         )
 
     def _passed_through_the_middle(self):
@@ -561,6 +811,8 @@ class Follower:
     def step(self, t: int):
         if self.trace is None:
             self._step(t)
+            if self._challengers is not None:
+                self._step_challengers(t)
             self._keep_forward(t)
             return
         self._rec = {
@@ -575,6 +827,8 @@ class Follower:
         }
         try:
             self._step(t)
+            if self._challengers is not None:
+                self._step_challengers(t)
             self._keep_forward(t)
         finally:
             rec, self._rec = self._rec, None
@@ -590,6 +844,36 @@ class Follower:
         if got is not None and got[2] in FORWARD:
             self.forward[t] = got
 
+    def _hold_doubtful_peak(self, t, found, centre):
+        """Keep the incoming prediction in charge while a large jump earns support."""
+        recently_confirmed = (
+            self._confirmed_handoff_at is not None
+            and self._frame_steps(self._confirmed_handoff_at, t)
+            < REPAIR_CORROBORATE + 2
+        )
+        credible = self.credible is not None and (
+            self._challengers is not None
+            or t - self.credible[2] <= REPAIR_CORROBORATE + 1
+        )
+        if not (credible or recently_confirmed):
+            return found
+        radius = max(JUMP_DIAMETERS * self._diam(centre), JUMP_FLOOR_PX)
+        if np.hypot(*(found[:2] - centre)) <= radius:
+            return found
+        if self._challengers is None and self._near(found, centre, t):
+            self._start_challengers(
+                t, [found], source="hare", changed_motion=not self.separation_hold
+            )
+            self.recovery_cost["holds_started"] += 1
+        peaks = getattr(self.hare, "last_peaks", ())
+        continuing = (
+            p
+            for p in peaks
+            if self._near(p, centre, t)
+            and np.hypot(*(np.asarray(p[:2]) - centre)) <= radius
+        )
+        return max(continuing, key=lambda p: p[2], default=None)
+
     def _step(self, t: int):
         self._passed_through_the_middle()
         self.since_tortoise += 1
@@ -597,14 +881,29 @@ class Follower:
             if self._second_opinion(t):
                 return
         if self.pos is not None and self.lost < self.patience:
-            centre = self._predict()
+            centre = self._predict(t)
             found = self._h(t, centre)  # None when a frame is missing
+            if self.kalman is None and self.reach is None and found is not None:
+                if not self._near(found, centre, t):
+                    peaks = getattr(self.hare, "last_candidate_peaks", None)
+                    if peaks is None:
+                        peaks = getattr(self.hare, "last_peaks", ())
+                    found = next(
+                        (peak for peak in peaks if self._near(peak, centre, t)),
+                        None,
+                    )
+                    if found is not None and self._rec is not None:
+                        self._rec["in_crop_alternative"] = _r(found)
+            if self.velocity_hold and found is not None:
+                found = self._hold_doubtful_peak(t, np.asarray(found, float), centre)
             how = None
             if self.kalman is not None:
                 found, how = self._gate(t, centre, found)
                 ok = found is not None
             else:
-                ok = found is not None and self._near(np.asarray(found, float), centre)
+                ok = found is not None and self._near(
+                    np.asarray(found, float), centre, t
+                )
             if ok:
                 found = np.asarray(found, float)
                 step_px = np.hypot(*(found[:2] - self.pos)) / (self.lost + 1)
@@ -619,9 +918,12 @@ class Follower:
                 if self.vdecay is not None and doubtful:
                     self.vel = np.zeros(2)  # (b) a doubtful jump carries no velocity
                 else:
-                    self.vel = 0.5 * self.vel + 0.5 * (found[:2] - self.pos) / (
-                        self.lost + 1
+                    dt = (
+                        self._frame_steps(self.seen_t, t)
+                        if self.frame_time is not None and self.seen_t is not None
+                        else self.lost + 1
                     )
+                    self.vel = 0.5 * self.vel + 0.5 * (found[:2] - self.pos) / dt
                 if self.kalman is not None:
                     k = self.kalman
                     if how == "switch":
@@ -629,21 +931,35 @@ class Follower:
                     else:
                         self.v_unc = max(k["v_confident"], self.v_unc * k["shrink"])
                 self.hits += 1
+                missed = self.lost
+                self.pos, self.lost, self.seen_t = found[:2], 0, t
+                self.out[t] = (*found[:2], "hare")
+                self.last_good = (t, found[:2].copy())
+                if self.parallel and self._challengers is None:
+                    peaks = getattr(self.hare, "last_peaks", ())
+                    seeds = self._distinct_alternatives(
+                        found, [p for p in peaks if self._near(p, centre, t)]
+                    )
+                    self._start_challengers(t, seeds, source="hare")
                 if (
                     self.restart is not None
                     and self.hits >= self.restart["credible_hits"]
                 ):
                     self.credible = (float(found[0]), float(found[1]), t)
-                missed = self.lost
-                self.pos, self.lost, self.seen_t = found[:2], 0, t
-                self.out[t] = (*found[:2], "hare")
-                self.last_good = (t, found[:2].copy())
                 if self.repair is not None:
                     self._repair_after_find(t, found, missed, doubtful)
+                if (
+                    self.occupied_repair
+                    and self.repair_restart_frame == t - REPAIR_CORROBORATE
+                ):
+                    anchor, self.repair_restart_frame = self.repair_restart_frame, None
+                    if self.hits >= REPAIR_CORROBORATE and not doubtful:
+                        self._repair_occupied(anchor, self.vel)
                 return
             self.lost += 1
             self.hits = 0
             self.consistent = 0
+            self.repair_restart_frame = None
             self._drop_pending()
             if self.ladder and self._ladder_step(t, centre):
                 return
@@ -658,14 +974,312 @@ class Follower:
         if found is None:
             return
         self.pos, self.vel, self.lost = np.asarray(found[:2], float), np.zeros(2), 0
+        self._confirmed_handoff_at = None
+        self._seed_scale = (
+            (t, self.pos.copy(), self._chosen_size) if self._chosen_size else None
+        )
         self.v_unc, self.hits = (self.kalman or {}).get("v_unsure", 0.0), 0
         self.seen_t = t
         self.out[t] = (*self.pos, "tortoise")
+        if self._parallel_seeds:
+            span = range(max(0, t - self.back), t)
+            before = {s for s in span if s in self.out}
+            self._look_back(t)
+            backfills = tuple(s for s in span if s in self.out and s not in before)
+            self._start_challengers(
+                t, self._parallel_seeds, source="tortoise", backfills=backfills
+            )
+            return
         if self.repair is not None:
             self.consistent = 0
             self._later_anchor(t, found[2], doubtful=False)
             return
         self._look_back(t)
+        if self.occupied_repair:
+            self.repair_restart_frame = t
+
+    def _start_challengers(
+        self, t, seeds, *, source, backfills=(), changed_motion=False
+    ):
+        """Follow every distinct eligible peak at this fork for a bounded window."""
+        if not seeds:
+            return
+        followers = []
+        for seed in seeds:
+            alt = Follower(
+                self.hare,
+                lambda _: [],
+                accept=self.accept,
+                patience=CHALLENGER_FRAMES + 1,
+                reach=self.reach,
+                diameter=self.diameter,
+                field_geometry=self.field_geometry,
+                restart=self.restart,
+                fps=self.fps,
+                slack_m=self.slack_m,
+                frame_time=self.frame_time,
+            )
+            alt.credible = self.credible
+            alt.pos = np.asarray(seed[:2], float)
+            if changed_motion:
+                alt.vel = (alt.pos - self.pos) / (self.lost + 1)
+            alt.seen_t = t
+            size = self._candidate_size(seed)
+            if size is not None:
+                alt._seed_scale = (t, alt.pos.copy(), size)
+            alt.since_tortoise = 0
+            alt.out[t] = (*alt.pos, source)
+            followers.append(alt)
+        self._challengers = (t, backfills, followers, 0)
+        self.challenger_cost["forks_started"] += 1
+        self.challenger_cost["challengers_started"] += len(followers)
+        self.challenger_cost["max_active_paths"] = max(
+            self.challenger_cost["max_active_paths"], len(followers) + 1
+        )
+
+    def _challenger_horizon(self, start):
+        if self.timed_handoff:
+            return CHALLENGER_FRAMES + REPAIR_CORROBORATE
+        return CHALLENGER_FRAMES
+
+    def _step_challengers(self, t):
+        start, backfills, followers, pruned_hits = self._challengers
+        elapsed = t - start
+        if elapsed == 0:
+            return
+        direct = self.out.get(t)
+        horizon = self._challenger_horizon(start)
+        live = []
+        for alt in followers:
+            if elapsed != alt.since_tortoise + 1:
+                continue
+            before = alt.crops
+            alt.step(t)
+            added = alt.crops - before
+            self.crops += added
+            self.challenger_cost["challenger_crops"] += added
+            converged = (
+                t in alt.forward
+                and direct is not None
+                and np.hypot(*(alt.pos - direct[:2])) <= self._diam(direct[:2])
+                and np.hypot(*(alt.vel - self.vel)) <= self._diam(direct[:2])
+            )
+            if converged:
+                continue
+            hits = len(alt.forward)
+            if hits + horizon - elapsed >= CHALLENGER_MIN_HITS:
+                live.append(alt)
+            else:
+                pruned_hits = max(pruned_hits, hits)
+        self.challenger_cost["challengers_aborted"] += len(followers) - len(live)
+        if not live:
+            self._challengers = None
+            return
+        original_hits = sum(s in self.forward for s in range(start + 1, t))
+        original_hits += direct is not None and direct[2] == "hare"
+        confirmations = range(t - REPAIR_CORROBORATE + 1, t + 1)
+        incumbent_weak = original_hits == 0
+        if self.separation_hold and elapsed >= REPAIR_CORROBORATE:
+            incumbent_weak = not self._incumbent_blocks_handoff(
+                t, direct, confirmations, live[0]
+            )
+        coherent = self._coherent_handoff(live[0].out, t) if self.timed_handoff else []
+        rate_supported = len(coherent) >= REPAIR_CONSISTENT
+        confirmed_early = (
+            self.quick_hold
+            and elapsed < horizon
+            and elapsed >= REPAIR_CORROBORATE
+            and incumbent_weak
+            and len(live) == 1
+            and (
+                not self.timed_handoff
+                or rate_supported
+                or (self.provisional_handoff and len(coherent) == REPAIR_CORROBORATE)
+            )
+            and self._early_handoff_evidence(live[0], confirmations, coherent)
+        )
+        if elapsed < horizon and not confirmed_early:
+            self._challengers = (start, backfills, live, pruned_hits)
+            return
+
+        self._challengers = None
+        live.sort(key=lambda alt: -len(alt.forward))
+        alt = live[0]
+        hits = (
+            sum(s > start for s in coherent) if self.timed_handoff else len(alt.forward)
+        )
+        competing_hits = max(pruned_hits, len(live[1].forward) if len(live) > 1 else 0)
+        if (
+            hits >= CHALLENGER_MIN_HITS
+            and max(original_hits, competing_hits) >= CHALLENGER_MIN_HITS
+        ):
+            self.challenger_cost["forks_multiple_supported"] += 1
+        if not confirmed_early and (
+            hits < CHALLENGER_MIN_HITS
+            or hits - max(original_hits, competing_hits) < CHALLENGER_HIT_MARGIN
+            or t - 1 not in alt.forward
+            or t not in alt.forward
+        ):
+            self.challenger_cost["forks_retained_original"] += 1
+            return
+        if confirmed_early:
+            self.recovery_cost["early_switches"] += 1
+
+        if self.timed_handoff:
+            self.out[t] = alt.out[t]
+            # A coherent new path can resist a jump while its restart confidence builds.
+            self._confirmed_handoff_at = t if rate_supported else None
+            if rate_supported:
+                # Only revise the time-consistent suffix that supported the new target.
+                first, last = coherent[0], coherent[-1]
+                alt.vel = (
+                    np.asarray(alt.out[last][:2]) - alt.out[first][:2]
+                ) / self._frame_steps(first, last)
+                for s in coherent[:-1]:
+                    self.out[s] = (*alt.out[s][:2], "back")
+                self.recovery_cost["handoff_observations_used"] += len(coherent)
+                self.recovery_cost["handoff_observations_discarded"] += len(
+                    alt.out
+                ) - len(coherent)
+            else:
+                # Correct the aim before adopting a rate or revising earlier claims.
+                alt.vel = np.zeros(2)
+                self.recovery_cost["provisional_aim_switches"] += 1
+            # Count recent observations on the new path only. An earlier proxy hit
+            # cannot establish restart confidence for this target.
+            alt.hits = 0
+            for s in reversed(coherent):
+                if s != t - alt.hits or s not in alt.forward:
+                    break
+                alt.hits += 1
+            alt.credible = (
+                (*alt.pos, t)
+                if self.restart is not None
+                and alt.hits >= self.restart["credible_hits"]
+                else None
+            )
+            if self._rec is not None:
+                self._rec["handoff"] = {
+                    "frames": coherent,
+                    "velocity_px_s": _r(alt.vel * self.fps) if rate_supported else None,
+                }
+        elif self.velocity_hold:
+            self.out[t] = alt.out[t]
+            if self.occupied_repair:
+                for s, observation in alt.out.items():
+                    if s < t:
+                        self.out[s] = (*observation[:2], "back")
+                next_t = min(alt.forward)
+                motion = (np.asarray(alt.forward[next_t][:2]) - alt.out[start][:2]) / (
+                    next_t - start
+                )
+                self._repair_occupied(start, motion, use_backfills=False)
+        else:
+            # Replace only this restart's provisional output. Retain forward evidence.
+            for s in (*backfills, *range(start, t + 1)):
+                self.out.pop(s, None)
+            self.out.update(alt.out)
+        self.pos, self.vel, self.lost = alt.pos, alt.vel, alt.lost
+        self.seen_t, self.last_good, self.hits = alt.seen_t, alt.last_good, alt.hits
+        self.credible = alt.credible
+        self._seed_scale = alt._seed_scale
+        self.challenger_cost["forks_switched"] += 1
+
+    def _early_handoff_evidence(self, alternate, confirmations, coherent):
+        return all(
+            s in alternate.forward
+            and max(p[2] for p in alternate.rows[s]) >= REPAIR_LATER_SCORE
+            for s in confirmations
+        )
+
+    def _incumbent_blocks_handoff(self, t, direct, confirmations, alternate):
+        """Keep an incumbent with recent strong support in charge of the path."""
+        return any(
+            self._strong_claim(s, direct if s == t else self.forward.get(s))
+            for s in confirmations
+        )
+
+    def _coherent_handoff(self, observations, t):
+        """Find the recent observations that support one rate, allowing local image jitter."""
+        frames = sorted(observations)
+        if len(frames) < 2 or frames[-1] != t or frames[-2] != t - 1:
+            return []
+        first, last = frames[-2:]
+        a = np.asarray(observations[first][:2])
+        b = np.asarray(observations[last][:2])
+        duration = self._frame_steps(first, last)
+        motion = (b - a) / duration
+        suffix = [last, first]
+        tolerance = max(2.0 * self._diam(a), 16.0)
+        for s in reversed(frames[:-2]):
+            if suffix[-1] - s > REPAIR_CORROBORATE:
+                break
+            dt = self._frame_steps(s, first)
+            if np.hypot(*(np.asarray(observations[s][:2]) - (a - motion * dt))) > (
+                tolerance * (1.0 + dt / duration) / 2.0
+            ):
+                break
+            suffix.append(s)
+        return suffix[::-1]
+
+    def _strong_claim(self, t, claim):
+        return (
+            claim is not None
+            and claim[2] == "hare"
+            and any(
+                p[2] >= REPAIR_LATER_SCORE
+                and np.hypot(*(np.asarray(p[:2]) - claim[:2])) <= 0.5
+                for p in self.rows[t]
+            )
+        )
+
+    def _repair_occupied(self, anchor, motion, *, use_backfills=True):
+        """Trace a corroborated recovery backwards before replacing any prior output."""
+        end = max(0, anchor - self.back)
+        position = np.asarray(self.out[anchor][:2], float)
+        if use_backfills:
+            following = position
+            for s in range(anchor - 1, end - 1, -1):
+                observation = self.out.get(s)
+                if observation is None or observation[2] not in ("back", "interp"):
+                    break
+                if observation[2] == "back":
+                    position = np.asarray(observation[:2], float)
+                    motion = (following - position) / self._frame_steps(s, anchor)
+                    following, anchor = position, s
+        if not any(s in self.forward for s in range(end, anchor)):
+            return
+        self.recovery_cost["repair_attempts"] += 1
+        supported = {}
+        conflicts = 0
+        for s in range(anchor - 1, end - 1, -1):
+            dt = self._frame_steps(s, s + 1)
+            centre = position - motion * dt
+            found = self._h(s, centre, "occupied_back")
+            self.recovery_cost["repair_crops"] += 1
+            if found is None:
+                break
+            radius = max(2 * self._diam(centre), 16.0)
+            peaks = getattr(self.hare, "last_peaks", ()) or [found]
+            candidates = (
+                p
+                for p in peaks
+                if p[2] >= self.accept
+                and np.hypot(*(np.asarray(p[:2]) - centre)) <= radius
+            )
+            pick = max(candidates, key=lambda p: p[2], default=None)
+            if pick is None:
+                break
+            prior = self.forward.get(s)
+            actual = np.asarray(pick[:2], float)
+            if prior is not None and np.hypot(*(actual - prior[:2])) > radius:
+                conflicts += 1
+            supported[s] = (*actual, "back")
+            motion = 0.5 * motion + 0.5 * (position - actual) / dt
+            position = actual
+        if conflicts and len(supported) >= REPAIR_CONSISTENT:
+            self.out.update(supported)
+            self.recovery_cost["occupied_claims_replaced"] += conflicts
 
     def _second_opinion(self, t: int) -> bool:
         """The tortoise looks while the hare thinks it has the ball. A confident answer somewhere
@@ -675,10 +1289,16 @@ class Follower:
         found = self._choose(t)
         if found is None or found[2] < 0.6:
             return False
-        if np.hypot(found[0] - self.pos[0], found[1] - self.pos[1]) <= self.reach / 2:
+        separation = (
+            self.reach / 2 if self.reach is not None else 2 * self._diam(self.pos)
+        )
+        if np.hypot(found[0] - self.pos[0], found[1] - self.pos[1]) <= separation:
             return False
         self.pos, self.vel, self.lost = np.asarray(found[:2], float), np.zeros(2), 0
         self.seen_t = t
+        self._seed_scale = (
+            (t, self.pos.copy(), self._chosen_size) if self._chosen_size else None
+        )
         self.out[t] = (*self.pos, "tortoise")
         self._look_back(t, redo=self.check)
         return True
@@ -701,11 +1321,11 @@ class Follower:
                 # (e) on the line from the last good position to the latest find
                 w = (s - before[0]) / (later_at - before[0])
                 centre = before[1] + w * (later - before[1])
-            found = self._h(s, centre, "back")
+            found = self._h(s, centre, "back", reference=later_at)
             if found is None:  # the frame is no longer held
                 break
             found = np.asarray(found, float)
-            if self._near(found, centre):
+            if self._near(found, centre, s, reference=later_at):
                 centre, misses = found[:2], 0
                 self.out[s] = (*found[:2], "back")
                 for u in range(s + 1, later_at):  # the frames stepped over
@@ -808,7 +1428,7 @@ class Follower:
                 centre = earlier[1] + w * (later - earlier[1])
             else:
                 centre = later
-            found = self._h(s, centre, "back")
+            found = self._h(s, centre, "back", reference=later_at)
             if found is None:
                 break
             pick = None
@@ -819,11 +1439,13 @@ class Follower:
                 for q in getattr(self.hare, "last_peaks", None) or [found]:
                     q = np.asarray(q, float)
                     dist = float(np.hypot(*(q[:2] - centre)))
-                    if q[2] >= self.accept and dist <= self.reach:
+                    if q[2] >= self.accept and self._within_reach(
+                        q[:2], centre, s, reference=later_at
+                    ):
                         value = q[2] * float(np.exp(-0.5 * (dist / spread) ** 2))
                         if value > best:
                             pick, best = q, value
-            elif self._near(np.asarray(found, float), centre):
+            elif self._near(np.asarray(found, float), centre, s, reference=later_at):
                 pick = np.asarray(found, float)
             if pick is None:
                 misses += 1
@@ -873,6 +1495,1030 @@ class Follower:
             for tj, pj in pts[k + 1 :]
         ]
         return np.median(np.asarray(slopes), axis=0)
+
+
+class SidelineRecheckFollower(Follower):
+    """Reconsider a persistent outside track while preserving the normal tracker."""
+
+    def __init__(self, *args, support_geometry=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.support_geometry = support_geometry
+        self.outside_evidence = []
+        self.last_recheck = None
+        self.recheck_path = None
+        self.remembered_candidate = None
+        self.last_supported_recovery = None
+
+    def _keep_forward(self, t):
+        if self.inside is not None and self.support_geometry is not None:
+            self._recheck_sideline(t)
+        super()._keep_forward(t)
+
+    def _recheck_sideline(self, t):
+        if self.since_tortoise == 0:
+            self.outside_evidence.clear()
+            self.last_recheck = t
+            self.recheck_path = None
+            self.remembered_candidate = None
+            self.last_supported_recovery = None
+            return
+
+        current = self.out.get(t)
+        if self.last_supported_recovery is not None:
+            stale = (
+                self._frame_steps(self.last_supported_recovery, t)
+                > CHALLENGER_FRAMES + REPAIR_CORROBORATE
+            )
+            if self._challengers is not None or stale:
+                self.last_supported_recovery = None
+            else:
+                if self._strong_claim(t, current) and self._supported_recheck_point(
+                    current
+                ):
+                    self.last_supported_recovery = t
+                return
+
+        self.outside_evidence = [
+            (s, outside)
+            for s, outside in self.outside_evidence
+            if self._frame_steps(s, t) <= self.patience
+        ]
+        trusted_inside = False
+        if current is not None and current[2] == "hare":
+            x, y = current[:2]
+            radius = self._diam((x, y))
+            outside = not any(
+                self.inside(x + dx, y + dy)
+                for dx, dy in (
+                    (0, 0),
+                    (radius, 0),
+                    (-radius, 0),
+                    (0, radius),
+                    (0, -radius),
+                )
+            )
+            self.outside_evidence.append((t, outside))
+            trusted_inside = (
+                not outside and self.credible is not None and self.credible[2] == t
+            )
+        if trusted_inside or self._challengers is not None:
+            self.recheck_path = None
+            self.remembered_candidate = None
+            if trusted_inside:
+                self.outside_evidence.clear()
+            return
+        if self.recheck_path is not None:
+            self._advance_recheck(t)
+            return
+        if (
+            self.last_recheck is not None
+            and self._frame_steps(self.last_recheck, t) >= self.patience
+        ):
+            outside_count = sum(outside for _, outside in self.outside_evidence)
+            if outside_count >= 3 and 5 * outside_count >= 4 * len(
+                self.outside_evidence
+            ):
+                self._search_for_recheck(t)
+
+    def _supported_recheck_point(self, candidate):
+        xy = candidate[:2]
+        return bool(
+            self.support_geometry.is_in_support(xy, margin_px=3 * self._diam(xy))[0]
+        )
+
+    def _search_for_recheck(self, t):
+        self.last_recheck = t
+        remembered = self.remembered_candidate
+        self.remembered_candidate = None
+        if remembered is not None and self._frame_steps(remembered[0], t) <= (
+            2 * self.patience
+        ):
+            found = self.hare(t, remembered[1])
+            self.crops += 1
+            self.recovery_cost["outside_local_rechecks"] += 1
+            if (
+                found is not None
+                and found[2] >= self.accept
+                and self._supported_recheck_point(found)
+            ):
+                self._seed_recheck(t, found)
+                if self._rec is not None:
+                    self._rec["outside_probe"] = {
+                        "action": "local_search",
+                        "seed": _r(found),
+                    }
+                return
+
+        self.tortoise_calls += 1
+        self.recovery_cost["outside_checks"] += 1
+        peaks = self.tortoise(t) or []
+        seed = max(
+            (
+                p
+                for p in peaks
+                if p[2] >= self.accept and self._supported_recheck_point(p)
+            ),
+            key=lambda p: p[2],
+            default=None,
+        )
+        if self._rec is not None:
+            self._rec["outside_probe"] = {
+                "action": "search",
+                "seed": _r(seed),
+                "peaks": _r(peaks),
+            }
+        if seed is not None:
+            self._seed_recheck(t, seed)
+            self.remembered_candidate = t, self.recheck_path.pos.copy()
+
+    def _seed_recheck(self, t, seed):
+        child = Follower(
+            self.hare,
+            lambda _: [],
+            accept=self.accept,
+            patience=self.patience,
+            reach=self.reach,
+            diameter=self.diameter,
+            fps=self.fps,
+            frame_time=self.frame_time,
+        )
+        child.pos, child.seen_t, child.since_tortoise = np.array(seed[:2]), t, 0
+        size = self._candidate_size(seed)
+        if size is not None:
+            child._seed_scale = (t, child.pos.copy(), size)
+        child.out[t] = (*child.pos, "tortoise")
+        self.recheck_path = child
+        self.recovery_cost["outside_paths_started"] += 1
+
+    def _advance_recheck(self, t):
+        child = self.recheck_path
+        before = child.crops
+        child.step(t)
+        used = child.crops - before
+        self.crops += used
+        self.recovery_cost["outside_crops"] += used
+
+        points = {}
+        for s in range(t, self.last_recheck, -1):
+            point = child.forward.get(s)
+            if point is None:
+                break
+            points[s] = point
+        recent = list(range(t - 2, t + 1))
+        if all(
+            s in points
+            and self._supported_recheck_point(points[s])
+            and child._strong_claim(s, points[s])
+            and self._distinct_recheck_point(s, points[s])
+            for s in recent
+        ):
+            suffix = child._coherent_handoff(points, t)
+            latest = points[t]
+            if len(suffix) >= len(recent) and self._recheck_has_motion(
+                t, child, points, suffix
+            ):
+                first = recent[0]
+                self.out[t] = latest
+                self.pos, self.seen_t, self.last_good = child.pos, t, child.last_good
+                self.vel = (
+                    np.asarray(latest[:2]) - points[first][:2]
+                ) / self._frame_steps(first, t)
+                self.hits, self.lost, self.credible = len(recent), 0, None
+                self._seed_scale = child._seed_scale
+                self._confirmed_handoff_at = self.last_supported_recovery = t
+                self.outside_evidence.clear()
+                self.recheck_path = self.remembered_candidate = None
+                self.recovery_cost["outside_paths_switched"] += 1
+                if self._rec is not None:
+                    self._rec["outside_probe"] = {"action": "switch", "frames": recent}
+                return
+        if t - self.last_recheck >= CHALLENGER_FRAMES + REPAIR_CORROBORATE:
+            self.recheck_path = None
+
+    def _recheck_has_motion(self, t, child, points, suffix):
+        return np.hypot(
+            *(np.asarray(points[t][:2]) - points[suffix[0]][:2])
+        ) >= self._diam(points[t][:2])
+
+    def _distinct_recheck_point(self, t, point):
+        current = self.out.get(t)
+        if current is None:
+            return True
+        xy, incumbent = np.asarray(point[:2]), current[:2]
+        return np.hypot(*(xy - incumbent)) > max(self._diam(xy), self._diam(incumbent))
+
+
+class IndependentScoutFollower(Follower):
+    """Give an ordinary hold or restart priority over a speculative path."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.scout_start = None
+
+    def _start_scout(self, t, seed):
+        self._start_challengers(t, [seed], source="hare")
+        self.scout_start = t
+
+    def _hold_doubtful_peak(self, t, found, centre):
+        scout = self._challengers
+        if scout is None or scout[0] != self.scout_start:
+            return super()._hold_doubtful_peak(t, found, centre)
+        self._challengers = None
+        result = super()._hold_doubtful_peak(t, found, centre)
+        if self._challengers is None:
+            self._challengers = scout
+        return result
+
+    def _step_challengers(self, t):
+        if self.since_tortoise == 0 and self._challengers[0] == self.scout_start:
+            self._challengers = None
+            self.challenger_cost["scouts_aborted_at_restart"] += 1
+            return
+        super()._step_challengers(t)
+
+
+class AcquisitionScoutFollower(IndependentScoutFollower):
+    """Follow one lower-scoring Detector B peak without replacing the new incumbent."""
+
+    def __init__(self, *args, support_geometry, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.support_geometry = support_geometry
+        self.acquisition_start = None
+        self.acquisition_peaks = ()
+
+    def _choose(self, t):
+        # A Hare look at this frame can precede the full-field search.
+        previous_rows = len(self.rows[t])
+        chosen = super()._choose(t)
+        self.acquisition_peaks = self.rows[t][previous_rows:]
+        return chosen
+
+    def _keep_forward(self, t):
+        incumbent = self.out.get(t)
+        if (
+            self.support_geometry is not None
+            and self.since_tortoise == 0
+            and incumbent is not None
+            and incumbent[2] == "tortoise"
+            and self._challengers is None
+        ):
+            self._scout_acquisition(t, incumbent)
+        super()._keep_forward(t)
+
+    def _scout_acquisition(self, t, incumbent):
+        peaks = self.acquisition_peaks
+        chosen = next(
+            (peak for peak in peaks if dist(peak[:2], incumbent[:2]) < 0.01), None
+        )
+        if chosen is None:
+            return
+        score_floor = max(KALMAN["low"], 0.5 * chosen[2])
+        alternatives = self._distinct_alternatives(
+            chosen, [p for p in peaks if p[2] >= score_floor]
+        )
+        seed = next(
+            (
+                p
+                for p in alternatives
+                if self.support_geometry.is_in_support(
+                    p[:2], margin_px=3 * self._diam(p[:2])
+                )[0]
+            ),
+            None,
+        )
+        if seed is not None:
+            self._start_scout(t, seed)
+            self.acquisition_start = t
+            self.recovery_cost["acquisition_scouts"] += 1
+            if self._rec is not None:
+                self._challengers[2][0].trace = []
+                self._rec["acquisition_scout"] = {"incumbent": chosen, "seed": seed}
+
+    def _step_challengers(self, t):
+        acquisition = (
+            self._challengers[2][0]
+            if self._challengers[0] == self.acquisition_start
+            else None
+        )
+        super()._step_challengers(t)
+        if (
+            self._rec is not None
+            and acquisition is not None
+            and acquisition.trace
+            and acquisition.trace[-1]["t"] == t
+        ):
+            self._rec["acquisition_scout_step"] = acquisition.trace[-1]
+
+    def _coherent_handoff(self, observations, t):
+        suffix = super()._coherent_handoff(observations, t)
+        scout = self._challengers
+        if (
+            not suffix
+            or scout is None
+            or scout[0] != self.acquisition_start
+            or observations is not scout[2][0].out
+        ):
+            return suffix
+        alternate = scout[2][0]
+        recent = suffix[-3:]
+        if len(recent) < 3 or not all(
+            alternate._strong_claim(s, observations[s]) for s in recent
+        ):
+            return []
+        if dist(observations[recent[0]][:2], observations[t][:2]) < self._diam(
+            observations[t][:2]
+        ):
+            return []
+        return suffix
+
+
+class AcquisitionAnchorFollower(AcquisitionScoutFollower):
+    """Protect a newly confirmed path through a gap when its last observations agree."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.confirmed_acquisition = None
+
+    def _step_challengers(self, t):
+        is_acquisition = self._challengers[0] == self.acquisition_start
+        super()._step_challengers(t)
+        if is_acquisition and self._confirmed_handoff_at == t:
+            self.confirmed_acquisition = t
+
+    def _keep_forward(self, t):
+        if self.since_tortoise == 0:
+            self.confirmed_acquisition = None
+        super()._keep_forward(t)
+
+    def _hold_doubtful_peak(self, t, found, centre):
+        found = super()._hold_doubtful_peak(t, found, centre)
+        if (
+            found is None
+            or self.confirmed_acquisition is None
+            or self.credible is None
+            or self.last_good is None
+            or self.lost < REPAIR_CORROBORATE
+        ):
+            return found
+        x, y, trusted_at = self.credible
+        _, recent = self.last_good
+        scale = self._diam(recent)
+        radius = max(JUMP_DIAMETERS * scale, JUMP_FLOOR_PX)
+        if (
+            trusted_at < self.confirmed_acquisition
+            or self._frame_steps(trusted_at, t) > self.patience
+            or dist((x, y), recent) > 2 * scale
+            or dist(found[:2], recent) <= radius
+        ):
+            return found
+        self.recovery_cost["acquisition_anchor_holds"] += 1
+        if self._rec is not None:
+            self._rec["acquisition_anchor_hold"] = {
+                "last_good": list(map(float, recent)),
+                "rejected": list(map(float, found)),
+            }
+        return max(
+            (
+                p
+                for p in self.hare.last_peaks
+                if dist(p[:2], recent) <= radius and self._near(p, centre, t)
+            ),
+            key=lambda p: p[2],
+            default=None,
+        )
+
+
+class AcquisitionSidelineFollower(AcquisitionAnchorFollower, SidelineRecheckFollower):
+    """Check both an ambiguous acquisition and a persistently outside track."""
+
+
+class ExtendedAcquisitionFollower(AcquisitionSidelineFollower):
+    """Give the independent opening scout a second corroboration window."""
+
+    def __init__(self, *args, strong_suffix=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.strong_suffix = strong_suffix
+
+    def _challenger_horizon(self, start):
+        horizon = super()._challenger_horizon(start)
+        return 2 * horizon if self._extends_acquisition(start) else horizon
+
+    def _extends_acquisition(self, start):
+        return start == self.acquisition_start
+
+    def _coherent_handoff(self, observations, t):
+        suffix = super()._coherent_handoff(observations, t)
+        scout = self._challengers
+        if not (
+            self.strong_suffix
+            and scout is not None
+            and self._extends_acquisition(scout[0])
+            and observations is scout[2][0].out
+        ):
+            return suffix
+        alternate = scout[2][0]
+        verified = []
+        for frame in reversed(suffix):
+            if frame != t - len(verified) or not alternate._strong_claim(
+                frame, observations[frame]
+            ):
+                break
+            verified.append(frame)
+        return verified[::-1] if len(verified) >= REPAIR_CONSISTENT else []
+
+
+class CropRecoveryFollower(AcquisitionSidelineFollower):
+    """Run an independent full-field scout after exhausting local crop coverage."""
+
+    def __init__(self, *args, allow_gap_recheck=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.allow_gap_recheck = allow_gap_recheck
+        self.last_gap_check = None
+
+    def _crop_exhausted(self, t, last_position, elapsed):
+        crop = getattr(self.hare, "last_crop", None)
+        return (
+            crop is not None
+            and elapsed >= REPAIR_CORROBORATE + 1
+            and dist(last_position, self._predict(t)) >= crop[2] / 2
+        )
+
+    def _can_search_gap(self, elapsed, exhausted_crop):
+        return exhausted_crop
+
+    def _gap_candidate_score(self, row, diameter):
+        return self.accept
+
+    def _gap_seed(self, row, last_position):
+        xy = row[:2]
+        diameter = self._diam(xy)
+        return (
+            row[2] >= self._gap_candidate_score(row, diameter)
+            and dist(last_position, xy) > diameter
+            and self.support_geometry.is_in_support(xy, margin_px=3 * diameter)[0]
+        )
+
+    def _keep_forward(self, t):
+        super()._keep_forward(t)
+        if (
+            self.support_geometry is None
+            or self.last_good is None
+            or self._challengers is not None
+            or self.recheck_path is not None
+            or self.since_tortoise < self.patience
+            or t in self.out
+        ):
+            return
+        last_frame, last_position = self.last_good
+        elapsed = self._frame_steps(last_frame, t)
+        exhausted_crop = self._crop_exhausted(t, last_position, elapsed)
+        if not self._can_search_gap(elapsed, exhausted_crop) or (
+            self.last_gap_check is not None
+            and self._frame_steps(self.last_gap_check, t) < self.patience
+        ):
+            return
+        if self.allow_gap_recheck is not None and not self.allow_gap_recheck(t):
+            self.recovery_cost["phase_suppressed_gap_checks"] += 1
+            return
+        self.last_gap_check = t
+        self.tortoise_calls += 1
+        self.recovery_cost["missing_ball_checks"] += 1
+        seed = max(
+            (
+                row
+                for row in self.tortoise(t) or ()
+                if self._gap_seed(row, last_position)
+            ),
+            key=lambda row: (row[2] >= self.accept, row[2]),
+            default=None,
+        )
+        if seed is not None:
+            self._start_scout(t, seed)
+            self.acquisition_start = t
+            if seed[2] < self.accept:
+                self.recovery_cost["weak_recheck_scouts"] += 1
+            if self._rec is not None:
+                self._challengers[2][0].trace = []
+        if self._rec is not None:
+            self._rec["missing_ball_check"] = {
+                "last_position": list(map(float, last_position)),
+                "exhausted_crop": exhausted_crop,
+                "seed": seed,
+            }
+
+
+class CombinedRecoveryFollower(CropRecoveryFollower, ExtendedAcquisitionFollower):
+    """Extend opening scouts while keeping the ordinary crop recovery handoff."""
+
+    def _extends_acquisition(self, start):
+        return super()._extends_acquisition(start) and start != self.last_gap_check
+
+
+class StationarySpareFollower(CombinedRecoveryFollower):
+    """Confirm a followable replacement before declining a known off-field spare."""
+
+    def __init__(self, hare, tortoise, *, allow_spare_recovery=None, **kwargs):
+        super().__init__(hare, self._search_without_spare, **kwargs)
+        self._full_field_search = tortoise
+        self.allow_spare_recovery = allow_spare_recovery
+        self._displaced_spare = None
+        self._checked_prior_motion = None
+
+    def _step(self, t):
+        if self.allow_spare_recovery is not None and not self.allow_spare_recovery(t):
+            self._displaced_spare = None
+            self._checked_prior_motion = None
+        if self._displaced_spare is not None:
+            last, _, _ = self._displaced_spare
+            if self._frame_steps(last, t) > 2 * self.patience:
+                self._displaced_spare = None
+        super()._step(t)
+
+    def _candidate_is_spare(self, t, xy):
+        if self._displaced_spare is None or t is None:
+            return False
+        last, started, centre = self._displaced_spare
+        return (
+            started <= t
+            and self._frame_steps(last, t) <= 2 * self.patience
+            and (dist(xy, centre) <= self._diam(centre))
+        )
+
+    def _search_without_spare(self, t):
+        return [
+            candidate
+            for candidate in self._full_field_search(t) or ()
+            if not self._candidate_is_spare(t, candidate[:2])
+        ]
+
+    def _near(self, found, centre, t=None, *, reference=None):
+        return not self._candidate_is_spare(t, found[:2]) and super()._near(
+            found, centre, t, reference=reference
+        )
+
+    def _stationary_outside_incumbent(self, t):
+        current = self.out.get(t)
+        if (
+            current is None
+            or current[2] != "hare"
+            or self._supported_recheck_point(current)
+        ):
+            return None
+        centre = current[:2]
+        diameter = self._diam(centre)
+        history = [
+            point
+            for frame in range(max(0, t - self.patience), t)
+            if self._frame_steps(frame, t) <= self.patience
+            and (point := self.forward.get(frame)) is not None
+            and point[2] == "hare"
+        ]
+        if len(history) < REPAIR_CORROBORATE or any(
+            dist(point[:2], centre) > diameter for point in history
+        ):
+            return None
+        return centre
+
+    def _advance_recheck(self, t):
+        eligible = self.allow_spare_recovery is None or self.allow_spare_recovery(t)
+        displaced = self._stationary_outside_incumbent(t) if eligible else None
+        super()._advance_recheck(t)
+        if displaced is not None and self.last_supported_recovery == t:
+            self._displaced_spare = (t, t, displaced)
+            self.recovery_cost["stationary_spares_displaced"] += 1
+
+    def _keep_forward(self, t):
+        super()._keep_forward(t)
+        if self._displaced_spare is not None:
+            current = self.forward.get(t)
+            if self._strong_claim(t, current) and self._supported_recheck_point(
+                current
+            ):
+                _, started, centre = self._displaced_spare
+                self._displaced_spare = (t, started, centre)
+
+    def _recheck_has_motion(self, t, child, points, suffix):
+        if super()._recheck_has_motion(t, child, points, suffix):
+            return True
+        if self.allow_spare_recovery is not None and not self.allow_spare_recovery(t):
+            return False
+        if self._stationary_outside_incumbent(t) is None:
+            return False
+
+        start = self.last_recheck
+        if start < REPAIR_CORROBORATE or suffix[0] != start + 1:
+            return False  # Do not connect the look-back across an unobserved frame.
+        if self._checked_prior_motion == start:
+            return False  # The source frames and seed cannot change during this probe.
+        self._checked_prior_motion = start
+        seed = child.out[start][:2]
+        position = seed
+        for frame in range(start - 1, start - 1 - REPAIR_CORROBORATE, -1):
+            peak = self._h(frame, position, "outside_motion_back", reference=frame + 1)
+            self.recovery_cost["outside_motion_back_crops"] += 1
+            if (
+                peak is None
+                or peak[2] < REPAIR_LATER_SCORE
+                or not self._near(peak, position, frame, reference=frame + 1)
+                or not self._supported_recheck_point(peak)
+            ):
+                return False
+            position = peak[:2]
+        if dist(seed, position) >= self._diam(seed):
+            self.recovery_cost["outside_motion_back_confirmed"] += 1
+            return True
+        return False
+
+
+class AnchoredGapFollower(CombinedRecoveryFollower):
+    """Keep weak post-gap displacements provisional when the old path has support."""
+
+    def _supports_gap_prediction(self, scale):
+        last = self.seen_t
+        supports = 0
+        for frame in range(max(0, last - REPAIR_VEL_FRAMES), last + 1):
+            observed = self.forward.get(frame)
+            if not self._strong_claim(frame, observed):
+                continue
+            elapsed = self._frame_steps(frame, last)
+            if (
+                elapsed <= REPAIR_VEL_FRAMES
+                and dist(observed[:2], self.pos - self.vel * elapsed) <= 2 * scale
+            ):
+                supports += 1
+        return supports >= REPAIR_CORROBORATE
+
+    def _hold_doubtful_peak(self, t, found, centre):
+        found = super()._hold_doubtful_peak(t, found, centre)
+        if (
+            found is None
+            or self.lost < REPAIR_REACQUIRE
+            or found[2] >= REPAIR_LATER_SCORE
+            or not self._near(found, centre, t)
+        ):
+            return found
+
+        scale = self._diam(centre)
+        steps = self._frame_steps(self.seen_t, t)
+        radius = 2 * scale + 0.5 * hypot(*self.vel) * steps
+
+        def continues(peak):
+            # After an occlusion the ball may have slowed or stopped near the old position.
+            return (
+                dist(peak[:2], centre) <= radius
+                or dist(peak[:2], self.pos) <= 2 * scale
+            )
+
+        if continues(found) or not self._supports_gap_prediction(scale):
+            return found
+        if self._challengers is None:
+            self._start_challengers(t, [found], source="hare")
+        self.recovery_cost["weak_gap_displacements_held"] += 1
+        if self._rec is not None:
+            self._rec["weak_gap_hold"] = {
+                "candidate": _r(found),
+                "elapsed_s": _r(steps / self.fps),
+                "radius": _r(radius),
+                "last_observation": _r(self.pos),
+            }
+        return max(
+            (
+                peak
+                for peak in self.hare.last_peaks
+                if continues(peak) and self._near(peak, centre, t)
+            ),
+            key=lambda peak: peak[2],
+            default=None,
+        )
+
+
+@dataclass
+class LossCandidate:
+    xy: tuple[float, float]
+    observations: tuple[tuple[int, tuple], ...] = ()
+
+
+class LocalFirstLossFollower(AnchoredGapFollower):
+    """Reacquire from the last strong observation before returning to normal tracking."""
+
+    WAIT_S = 0.5
+    SWEEP_REPEAT_S = 0.5
+    EVIDENCE_WINDOW_S = 0.5
+    CONFIRM_S = 0.15
+    MAX_SWEEP_CANDIDATES = 4
+    LOCAL_RADIUS_DIAMETERS = 4
+
+    def __init__(
+        self,
+        *args,
+        sweep,
+        global_search_after_s=None,
+        global_recovery_guard=None,
+        global_recovery_scout=None,
+        **kwargs,
+    ):
+        super().__init__(*args, **kwargs)
+        self._sweep = sweep
+        self._global_search_after_s = global_search_after_s
+        self._global_recovery_guard = global_recovery_guard
+        self._global_recovery_scout = global_recovery_scout
+        self._loss_anchor = None
+        self._loss_candidates = []
+        self._loss_search_at = None
+        self._loss_deferred_at = None
+
+    def _start_loss_wait(self):
+        at = self.seen_t
+        if (
+            not self.lost
+            or at is None
+            or self._challengers is not None
+            or self.recheck_path is not None
+            or not self._strong_claim(at, self.forward.get(at))
+        ):
+            return
+        self._loss_anchor = at
+        self._loss_search_at = at
+        self.recovery_cost["local_loss_starts"] += 1
+        if self._rec is not None:
+            self._rec["local_loss_anchor"] = {"frame": at, "xy": _r(self.pos)}
+
+    def _loss_peak(self, t, xy, radius):
+        found = self._h(t, xy, "local_loss", reference=self._loss_anchor)
+        peaks = getattr(self.hare, "last_candidate_peaks", None)
+        if peaks is None:
+            peaks = (found,) if found is not None else ()
+        eligible = [
+            p for p in peaks if p[2] >= self.accept and dist(p[:2], xy) <= radius
+        ]
+        best = max(eligible, key=lambda p: p[2], default=None)
+        if best is not None and any(
+            p[2] > 0.75 * best[2] and dist(p[:2], best[:2]) > self._diam(best[:2])
+            for p in eligible
+        ):
+            return None
+        return best
+
+    def _anchor_loss_peak(self, t, scale):
+        return self._loss_peak(t, self.pos, self.LOCAL_RADIUS_DIAMETERS * scale)
+
+    def _anchor_expired(self, t):
+        return (
+            self._global_search_after_s is not None
+            and self._gate_elapsed(t, self._loss_anchor) + 1e-9
+            >= self._global_search_after_s
+        )
+
+    def _step(self, t):
+        if self._loss_anchor is None:
+            self._start_loss_wait()
+            if self._loss_anchor is None:
+                return super()._step(t)
+        self.lost += 1
+        self.since_tortoise += 1
+        scale = self._diam(self.pos)
+        local_peak = self._anchor_loss_peak(t, scale)
+        survivors = []
+        for candidate in self._loss_candidates:
+            peak = self._loss_peak(t, candidate.xy, 2 * self._diam(candidate.xy))
+            if peak is not None:
+                prior = candidate.observations
+                if prior and prior[-1][0] != t - 1:
+                    prior = ()
+                self._add_loss_observation(survivors, prior, t, peak)
+        if local_peak is not None:
+            self._add_loss_observation(survivors, (), t, local_peak)
+        if self._confirm_loss_candidates(t, survivors, scale):
+            return
+
+        deadline = (
+            self.WAIT_S
+            if self._loss_search_at == self._loss_anchor
+            else self.SWEEP_REPEAT_S
+        )
+        start_sweep = False
+        if self._gate_elapsed(t, self._loss_search_at) + 1e-9 >= deadline:
+            strong_local = (
+                local_peak is not None
+                and local_peak[2] >= REPAIR_LATER_SCORE
+                and dist(self.pos, local_peak[:2]) <= 2 * scale
+            )
+            if strong_local and self._loss_deferred_at is None:
+                self._loss_deferred_at = t
+            start_sweep = (
+                not strong_local
+                or self._gate_elapsed(t, self._loss_deferred_at) > self.CONFIRM_S
+            )
+        choices = ()
+        if self._anchor_expired(t) and self._global_recovery_scout is not None:
+            if start_sweep:
+                self._start_loss_sweep(t)
+            rows = self._global_recovery_scout(t, start_sweep)
+            if rows is not None:
+                choices = self._global_loss_candidates(t, rows)
+        elif start_sweep:
+            choices = self._sweep_loss_candidates(t, scale)
+        for candidate in choices:
+            if any(
+                dist(candidate.xy, existing.xy) <= self._diam(existing.xy)
+                for existing in survivors
+            ):
+                continue
+            peak = self._loss_peak(t, candidate.xy, 2 * self._diam(candidate.xy))
+            if peak is not None:
+                self._add_loss_observation(survivors, (), t, peak)
+        if self._anchor_expired(t):
+            survivors.sort(key=lambda candidate: -len(candidate.observations))
+        else:
+            survivors.sort(key=lambda candidate: dist(candidate.xy, self.pos))
+        self._loss_candidates = survivors[: self.MAX_SWEEP_CANDIDATES + 1]
+
+    def _confirm_loss_candidates(self, t, candidates, scale):
+        anchor_expired = self._anchor_expired(t)
+        supported = []
+        for candidate in candidates:
+            first, first_peak = candidate.observations[0]
+            if len(candidate.observations) < REPAIR_CONSISTENT:
+                continue
+            measured_motion = (
+                self._gate_elapsed(t, first) + 1e-9 >= self.CONFIRM_S
+                and dist(candidate.xy, first_peak[:2]) >= 0.5 * self._diam(candidate.xy)
+                and len(self._coherent_handoff(dict(candidate.observations), t))
+                == len(candidate.observations)
+            )
+            near_anchor = (
+                not anchor_expired and dist(candidate.xy, self.pos) <= 2 * scale
+            )
+            if measured_motion or near_anchor:
+                if (
+                    anchor_expired
+                    and self._global_recovery_guard is not None
+                    and not self._global_recovery_guard.accept(
+                        t, candidate, self.forward
+                    )
+                ):
+                    continue
+                supported.append(candidate)
+                if not anchor_expired:
+                    break
+        if len(supported) != 1:
+            return False
+        self._resume_loss_track(t, supported[0])
+        return True
+
+    def _add_loss_observation(self, survivors, prior, t, peak):
+        xy = tuple(peak[:2])
+        if all(dist(c.xy, xy) > self._diam(xy) for c in survivors):
+            recent = tuple(
+                (s, p)
+                for s, p in prior
+                if self._gate_elapsed(t, s) <= self.EVIDENCE_WINDOW_S
+            )
+            survivors.append(LossCandidate(xy, (*recent, (t, tuple(peak)))))
+
+    def _start_loss_sweep(self, t):
+        self._loss_search_at = t
+        self._loss_deferred_at = None
+        self.tortoise_calls += 1
+
+    def _global_loss_candidates(self, t, rows):
+        self.recovery_cost["global_loss_sweeps"] += 1
+        if self._global_recovery_guard is not None:
+            rows = self._global_recovery_guard.rows(t, rows, self.forward)
+        rows = sorted(rows, key=lambda row: -row[2])
+        if self._rec is not None:
+            self._rec["global_loss_sweep"] = {"candidates": len(rows)}
+        return [
+            LossCandidate(tuple(row[:2])) for row in rows[: self.MAX_SWEEP_CANDIDATES]
+        ]
+
+    def _sweep_loss_candidates(self, t, scale):
+        self._start_loss_sweep(t)
+        if self._anchor_expired(t):
+            return self._global_loss_candidates(t, self.tortoise(t) or ())
+        self.recovery_cost["local_loss_sweeps"] += 1
+        rows = self._sweep(t, self.pos)
+        steps = self._frame_steps(self._loss_anchor, t)
+        rate = hypot(*self.vel)
+        reach = 4 * scale + 2 * rate * steps
+        heading = self.vel / rate if rate * REPAIR_CONSISTENT >= scale else None
+        eligible = [
+            row
+            for row in rows
+            if dist(row[:2], self.pos) <= reach
+            and (
+                heading is None
+                or np.dot(np.asarray(row[:2]) - self.pos, heading) >= -2 * scale
+            )
+        ]
+        closest = sorted(eligible, key=lambda row: dist(row[:2], self.pos))
+        if self._rec is not None:
+            self._rec["local_loss_sweep"] = {"candidates": len(closest), "reach": reach}
+        return [
+            LossCandidate(tuple(row[:2]))
+            for row in closest[: self.MAX_SWEEP_CANDIDATES]
+        ]
+
+    def _resume_loss_track(self, t, candidate):
+        first, first_peak = candidate.observations[0]
+        self.pos = np.asarray(candidate.xy, float)
+        self.vel = (self.pos - first_peak[:2]) / self._frame_steps(first, t)
+        self.seen_t = t
+        self.last_good = (t, self.pos.copy())
+        self.lost = 0
+        self.hits = len(candidate.observations)
+        self.consistent = 0
+        self.since_tortoise = 1
+        if self.kalman is not None:
+            self.v_unc = self.kalman["v_confident"]
+        self._seed_scale = None
+        self._confirmed_handoff_at = t
+        self.credible = (*self.pos, t)
+        self.out.update(
+            (s, (*peak[:2], "hare" if s == t else "back"))
+            for s, peak in candidate.observations
+        )
+        self._loss_anchor = None
+        self._loss_candidates = []
+        self._loss_deferred_at = None
+        self.recovery_cost["local_loss_confirmed"] += 1
+        if self._rec is not None:
+            self._rec["local_loss_confirmed"] = list(range(first, t + 1))
+
+    def _keep_forward(self, t):
+        if self._loss_anchor is None:
+            super()._keep_forward(t)
+        else:
+            Follower._keep_forward(self, t)
+
+
+class MotionAimLossFollower(LocalFirstLossFollower):
+    """Add a bounded, slower-motion aim when the last-sighting look misses a fast ball."""
+
+    def _anchor_loss_peak(self, t, scale):
+        point = super()._anchor_loss_peak(t, scale)
+        elapsed = self._gate_elapsed(t, self._loss_anchor)
+        if (
+            point is not None
+            or elapsed > 0.75
+            or hypot(*self.vel) * self.fps * self.CONFIRM_S
+            <= self.LOCAL_RADIUS_DIAMETERS * scale
+        ):
+            return point
+        shift = 0.5 * self.vel * self._frame_steps(self._loss_anchor, t)
+        if hypot(*shift) <= 2 * scale:
+            return None
+        aim = self.pos + shift
+        self.recovery_cost["motion_aim_looks"] += 1
+        peak = self._loss_peak(t, aim, self.LOCAL_RADIUS_DIAMETERS * self._diam(aim))
+        if self._rec is not None:
+            self._rec["motion_aim"] = {"centre": _r(aim), "peak": _r(peak)}
+        return peak
+
+
+class ExpiredHeadingFollower(MotionAimLossFollower):
+    """Keep the near-first search budget after expiry and demand fresh, unique motion."""
+
+    EXPIRED_WINDOW_S = 0.4
+    EXPIRED_TRAVEL_DIAMETERS = 2.0
+
+    def _sweep_loss_candidates(self, t, scale):
+        if not self._anchor_expired(t):
+            return super()._sweep_loss_candidates(t, scale)
+        self._start_loss_sweep(t)
+        # The detector decides whether this request is local, full or deferred.
+        return self._global_loss_candidates(t, self._sweep(t, self.pos))
+
+    def _confirm_loss_candidates(self, t, candidates, scale):
+        if not self._anchor_expired(t):
+            return super()._confirm_loss_candidates(t, candidates, scale)
+        supported = None
+        for candidate in candidates:
+            recent = tuple(
+                (s, p)
+                for s, p in candidate.observations
+                if self._gate_elapsed(t, s) <= self.EXPIRED_WINDOW_S + 1e-9
+            )
+            if len(recent) < REPAIR_CONSISTENT:
+                continue
+            first, peak = recent[0]
+            if (
+                self._gate_elapsed(t, first) + 1e-9 < self.CONFIRM_S
+                or dist(candidate.xy, peak[:2])
+                < self.EXPIRED_TRAVEL_DIAMETERS * self._diam(candidate.xy)
+                or len(self._coherent_handoff(dict(recent), t)) != len(recent)
+            ):
+                continue
+            if supported is not None:
+                return False
+            supported = LossCandidate(candidate.xy, recent)
+        if supported is None:
+            return False
+        guard = self._global_recovery_guard
+        if guard is not None and not guard.accept(t, supported, self.forward):
+            return False
+        self._resume_loss_track(t, supported)
+        return True
 
 
 def lead_in(seed: int, game_id: str, start: int) -> int:
@@ -1000,10 +2646,17 @@ def split_around(start: int, end: int, held, margin: int) -> list[tuple[int, int
     return out
 
 
-def stretches(labels, gap: int, min_len: int):
-    """``[(start, end)]`` frame ranges where labelled balls are at most ``gap`` apart."""
+def stretches(labels, gap: int, min_len: int, *, halves=None):
+    """Inclusive ranges with labelled balls at most ``gap`` apart, split at half boundaries."""
+    labels = sorted(labels)
+    if halves is not None:
+        return [
+            span
+            for first, end in sorted(halves)
+            for span in stretches((t for t in labels if first <= t < end), gap, min_len)
+        ]
     out, start, last = [], None, None
-    for t in sorted(labels):
+    for t in labels:
         if start is None or t - last > gap:
             if start is not None and last - start >= min_len:
                 out.append((start, last))
@@ -1029,6 +2682,8 @@ class FrameStore:
         self._raw[t] = img
         while len(self._raw) > self.raw:
             old, im = self._raw.popitem(last=False)
+            if old < t - self.keep:
+                continue
             ok, buf = cv2.imencode(".jpg", im, [cv2.IMWRITE_JPEG_QUALITY, 95])
             if ok:
                 self._jpg[old] = buf.tobytes()
@@ -1061,11 +2716,15 @@ class FrameStore:
 
 
 class HareModel:
-    def __init__(self, run: Path, session, keep: int):
+    def __init__(
+        self, run: Path, session, keep: int, *, all_eligible_peaks: bool = False
+    ):
         self.spec = json.loads((run / "manifest.json").read_bytes())["input"]
         self.session = session
         self.frames = FrameStore(keep)
         self.keep = keep
+        self.all_eligible_peaks = all_eligible_peaks
+        self.video_rotation = 0
 
     def add(self, t, img):
         self.frames.add(t, img)
@@ -1091,6 +2750,8 @@ class HareModel:
         sp = self.spec
         self.last_crop = None  # (x0, y0, size) of the crop looked at, for the trace
         self.last_peaks: list[tuple] = []
+        self.last_candidate_peaks: list[tuple] = []
+        self.last_ranked_peaks: list[tuple] = []
         if any(t + o not in self.frames for o in sp["offsets"]):
             return None
         c = sp["crop"]
@@ -1114,16 +2775,36 @@ class HareModel:
         )
         x = add_extra_channels(x, crops, sp.get("extra", []))
         heat, off = self.session.run(["heat", "offset"], {"crops": x[None]})
-        px, py, score = decode_top(heat[0, 0], off[0])
-        # the crop's strongest local maxima in frame px, best first (the first is the answer)
-        self.last_peaks = [
-            (x0 + qx, y0 + qy, s) for qx, qy, s in top_peaks(heat[0, 0], off[0])
-        ] or [(x0 + px, y0 + py, score)]
-        return (x0 + px, y0 + py, score)
+        return self._decode_crop(heat[0, 0], off[0], x0, y0, w, h)
+
+    def _decode_crop(self, heat, off, x0, y0, width, height):
+        region = timestamp_region(width, height, self.video_rotation)
+        px, py, score = decode_top(heat, off)
+        found = (x0 + px, y0 + py, score)
+        # Decode once. Each gate sees the same set even when variants share this model.
+        self.last_candidate_peaks = [
+            (x0 + qx, y0 + qy, s)
+            for qx, qy, s in top_peaks(heat, off, None)
+            if not is_timestamp(x0 + qx, y0 + qy, region)
+        ]
+        if is_timestamp(*found[:2], region):
+            if not self.last_candidate_peaks:
+                return None
+            found = self.last_candidate_peaks[0]
+        self.last_ranked_peaks = self.last_candidate_peaks[:PEAKS] or [found]
+        if self.all_eligible_peaks:
+            self.last_peaks = [p for p in self.last_candidate_peaks if p[2] >= 0.3] or [
+                found
+            ]
+        else:
+            self.last_peaks = self.last_ranked_peaks
+        return found
 
 
-def top_peaks(heat: np.ndarray, off: np.ndarray, k: int = PEAKS, floor=PEAK_FLOOR):
-    """Up to ``k`` local maxima (3x3) of one crop's heat scoring ``floor`` or more, as
+def top_peaks(
+    heat: np.ndarray, off: np.ndarray, k: int | None = PEAKS, floor=PEAK_FLOOR
+):
+    """The best ``k`` local maxima (3x3), or all if ``k`` is None, scoring ``floor`` or more, as
     ``(x, y, score)`` in crop px, best first; decoded the way :func:`decode_top` decodes."""
     h = np.asarray(heat, np.float32)
     peak = (h == cv2.dilate(h, np.ones((3, 3), np.uint8))) & (h >= floor)
@@ -1202,6 +2883,43 @@ def centre_prior(geo, spread: float = 0.3):
     return prior
 
 
+def _collect_replay_epochs(epochs):
+    """Join completed outputs for scoring after all tracking decisions have been made."""
+    first, last = epochs[0], epochs[-1]
+    for epoch in epochs[1:]:
+        first.out.update(epoch.out)
+        first.forward.update(epoch.forward)
+        first.rows.update(epoch.rows)
+        if first.trace is not None:
+            first.trace.extend(
+                {**row, "calls": row["calls"] + first.tortoise_calls}
+                for row in epoch.trace
+            )
+        first.tortoise_calls += epoch.tortoise_calls
+        first.crops += epoch.crops
+        first.local_calls += epoch.local_calls
+        first.local_tiles += epoch.local_tiles
+        for key, count in epoch.challenger_cost.items():
+            if key == "max_active_paths":
+                first.challenger_cost[key] = max(first.challenger_cost[key], count)
+            else:
+                first.challenger_cost[key] += count
+        first.recovery_cost.update(epoch.recovery_cost)
+    last.out, last.forward, last.rows, last.trace = (
+        first.out,
+        first.forward,
+        first.rows,
+        first.trace,
+    )
+    last.tortoise_calls, last.crops = first.tortoise_calls, first.crops
+    last.local_calls, last.local_tiles = first.local_calls, first.local_tiles
+    last.challenger_cost, last.recovery_cost = (
+        first.challenger_cost,
+        first.recovery_cost,
+    )
+    return last
+
+
 def run_clip(
     game_dir,
     gj,
@@ -1218,28 +2936,71 @@ def run_clip(
     diameter=None,
     inside=None,
     variants=None,
+    geometry=None,
+    clocks=None,
+    allow_spare_recovery=None,
+    restart_frames=(),
+    global_recovery_guard=None,
+    global_recovery_scout=None,
+    frame_source=None,
+    on_step=None,
 ):
     """One stretch: the loop's answers, the tortoise alone at the labelled frames, its searches,
     and the replay frames that did not decode. ``trace``: the ``MAIN`` version keeps a per-frame
-    trace (``followers[MAIN].trace``). ``variants``: the versions to run (default all)."""
+    trace (``followers[MAIN].trace``). ``variants``: the versions to run (default all non-opt-in).
+    Supply ``allow_spare_recovery(frame)`` to clear spare suppression during known stoppages
+    and restarts in the stationary-spare opt-in. Supply reviewed global ``restart_frames``
+    to start a fresh follower at each boundary and keep earlier output available for scoring.
+    The global recovery and expired heading opt-ins can check detector rows and proposed
+    tracks against causal player observations through ``global_recovery_guard``. Only
+    global recovery consumes source-frame detector groups from ``global_recovery_scout``.
+
+    A shared decoder can supply ``frame_source``, an ordered iterable of
+    (native index, display-oriented BGR image) pairs. The caller owns it.
+    ``on_step(now, followers)`` gets a read-only view by convention after
+    all variants have advanced. Later repairs can still change recent rows.
+    """
     from training.data_prep.segment_decode import (  # noqa: PLC0415
         iter_frames_from_segments,
+        segment_frame_times,
     )
     from video_grouper.inference.ball_detector import DetectorFrame  # noqa: PLC0415
 
+    if variants is None:
+        variants = [name for name in VARIANTS if name not in OPT_IN_VARIANTS]
+    parallel = any(VARIANTS[name].get("parallel") for name in variants)
     start, end = clip
+    rotation = int(gj.get("video_rotation") or 0)
+    if isinstance(hare_model, HareModel):
+        hare_model.video_rotation = rotation
     offsets = hare_model.spec["offsets"]
     ahead = max(offsets)
     wanted = range(
         max(0, start - 10 + min(offsets)), end + ahead + 1
     )  # 10 back, for motion
     segs = sorted(gj["segments"], key=lambda s: int(s["global_offset"]))
+    clocks = {} if clocks is None else clocks
+    times = {}
+    last_time = None
     for s in segs:
         first, n = int(s["global_offset"]), int(s["frames"])
         if first < wanted.stop and first + n > wanted.start:
             local = stage / f"{s['seg']}.mp4"
-            if not local.exists():
+            if (frame_source is None or first not in clocks) and not local.exists():
                 shutil.copy2(game_dir / local.name, local)
+            if first not in clocks:
+                clock = segment_frame_times(local)
+                if len(clock) != n or len(set(clock)) != n:
+                    raise ValueError(f"Invalid presentation clock for {local}")
+                clocks[first] = clock
+            clock = clocks[first]
+            base = (
+                0.0
+                if last_time is None
+                else last_time + 1.0 / float(s.get("fps") or FPS)
+            )
+            times.update((first + i, base + elapsed) for i, elapsed in enumerate(clock))
+            last_time = base + clock[-1]
     hare_model.frames.clear()
 
     seen: dict[int, tuple | None] = {}
@@ -1249,18 +3010,40 @@ def run_clip(
             seen[t] = look(t)
         return seen[t]
 
-    def look(t):
+    def look(t, near=None):
         img = hare_model.frames[t]
-        found = detector(img).detect(DetectorFrame(img, 0, 0.0))
+        height, width = img.shape[:2]
+        overlay = timestamp_region(width, height, rotation)
+        det = detector(img)
+        frame = DetectorFrame(img, 0, 0.0)
+        near_first = getattr(det, "detect_near_first", None)
+        if near is not None:
+            found = (
+                near_first(frame, near) if near_first is not None else det.detect(frame)
+            )
+            ordered = sorted(found, key=lambda c: dist(c[:2], near))
+        else:
+            found = det.detect(frame)
+            ordered = sorted(found, key=lambda c: -c[2])
+        ordered = [c for c in ordered if not is_timestamp(c[0], c[1], overlay)]
         return [
             (
                 float(c[0]),
                 float(c[1]),
                 float(c[2]),
                 hare_model.moving(t, float(c[0]), float(c[1])),
+                float(c[3]) if len(c) > 3 and c[3] is not None else None,
             )
-            for c in sorted(found, key=lambda c: -c[2])[:8]
+            for c in (ordered if parallel or near is not None else ordered[:8])
         ]
+
+    sweeps = {}
+
+    def sweep(t, near):
+        key = (t, tuple(near))
+        if key not in sweeps:
+            sweeps[key] = look(t, near)
+        return sweeps[key]
 
     from video_grouper.inference.detr_detector import (  # noqa: PLC0415
         MERGE_RADIUS,
@@ -1276,6 +3059,8 @@ def run_clip(
     def local(t, at):
         """The full-field detector on only the tiles that hold ``at``."""
         img = hare_model.frames[t]
+        height, width = img.shape[:2]
+        overlay = timestamp_region(width, height, rotation)
         det = detector(img)
         tiles = [
             o
@@ -1303,7 +3088,11 @@ def run_clip(
                     )
                 out = det._run_tile(det._blob(tile))  # noqa: SLF001
                 for cx, cy, s, d in decode(out[0], out[1], TILE, SCORE_FLOOR):
-                    if cx < tw and cy < th:
+                    if (
+                        cx < tw
+                        and cy < th
+                        and not is_timestamp(ox + cx, oy + cy, overlay)
+                    ):
                         rows.append((ox + cx, oy + cy, s, d))
             found = merge(rows, MERGE_RADIUS, TOP_K)
             local_seen[key] = [
@@ -1317,32 +3106,87 @@ def run_clip(
             ]
         return local_seen[key], len(tiles)
 
-    followers = {
-        k: Follower(
+    geometry_followers = {
+        SIDELINE_RECHECK_VARIANT: SidelineRecheckFollower,
+        ACQUISITION_ANCHOR_VARIANT: AcquisitionAnchorFollower,
+        ACQUISITION_SIDELINE_VARIANT: AcquisitionSidelineFollower,
+        EXTENDED_ACQUISITION_VARIANT: ExtendedAcquisitionFollower,
+        COMBINED_RECOVERY_VARIANT: CombinedRecoveryFollower,
+        ANCHORED_GAP_VARIANT: AnchoredGapFollower,
+        LOCAL_FIRST_LOSS_VARIANT: LocalFirstLossFollower,
+        MOTION_AIM_LOSS_VARIANT: MotionAimLossFollower,
+        GLOBAL_REACQUIRE_VARIANT: MotionAimLossFollower,
+        EXPIRED_HEADING_VARIANT: ExpiredHeadingFollower,
+        SPARE_RECOVERY_VARIANT: StationarySpareFollower,
+    }
+
+    def make_follower(k):
+        local_loss = k in (
+            LOCAL_FIRST_LOSS_VARIANT,
+            MOTION_AIM_LOSS_VARIANT,
+            GLOBAL_REACQUIRE_VARIANT,
+            EXPIRED_HEADING_VARIANT,
+        )
+        return geometry_followers.get(k, Follower)(
             hare_model,
             search,
             centre=centre,
             local=local,
             world=world,
-            trace=trace and k == MAIN,
+            trace=trace and (k == MAIN or local_loss),
             diameter=diameter,
             inside=inside,
             motion=lambda t, x, y, half: hare_model.moving(t, x, y, lag=4, half=half),
-            **v,
+            field_geometry=geometry if k in FIELD_GATE_VARIANTS else None,
+            frame_time=times.__getitem__,
+            **({"support_geometry": geometry} if k in geometry_followers else {}),
+            **({"sweep": sweep} if local_loss else {}),
+            **(
+                {"global_recovery_guard": global_recovery_guard}
+                if k in (GLOBAL_REACQUIRE_VARIANT, EXPIRED_HEADING_VARIANT)
+                else {}
+            ),
+            **(
+                {"global_recovery_scout": global_recovery_scout}
+                if k == GLOBAL_REACQUIRE_VARIANT
+                else {}
+            ),
+            **(
+                {"allow_spare_recovery": allow_spare_recovery}
+                if k == SPARE_RECOVERY_VARIANT
+                else {}
+            ),
+            **VARIANTS[k],
         )
-        for k, v in VARIANTS.items()
-        if variants is None or k in variants
-    }
+
+    followers = {k: make_follower(k) for k in VARIANTS if k in variants}
+    epochs = {k: [f] for k, f in followers.items()}
+    back_limits = {k: f.back for k, f in followers.items()}
+    boundaries = iter(sorted({t for t in restart_frames if start <= t <= end}))
+    boundary, epoch_start = next(boundaries, None), None
     alone, decoded = {}, set()
-    for t, img in iter_frames_from_segments(
-        stage, segs, list(wanted), int(gj.get("video_rotation", 0) or 0)
-    ):
+    if frame_source is None:
+        frame_source = iter_frames_from_segments(stage, segs, list(wanted), rotation)
+    for t, img in frame_source:
         decoded.add(t)
         hare_model.add(t, img)
         now = t - ahead
         if now >= start and now in hare_model.frames:
-            for f in followers.values():
+            if boundary is not None and now >= boundary:
+                while boundary is not None and now >= boundary:
+                    epoch_start, boundary = boundary, next(boundaries, None)
+                for k in followers:
+                    fresh = make_follower(k)
+                    if now == start:
+                        epochs[k].clear()
+                    epochs[k].append(fresh)
+                    followers[k] = fresh
+            for k, f in followers.items():
+                if epoch_start is not None:
+                    f.back = min(back_limits[k], now - epoch_start)
                 f.step(now)
+            if on_step is not None:
+                on_step(now, followers)
             if now in labels:
                 best = search(now)
                 alone[now] = max(best, key=lambda c: c[2])[:3] if best else None
@@ -1356,7 +3200,14 @@ def run_clip(
                         kind = "empty" if now in empties else "other"
                         # the claim's own frame, not the newest decoded one
                         claims.append((kind, now, got, hare_model.frames[now]))
-    return followers, alone, seen, sorted(set(wanted) - decoded)
+    for k, f in followers.items():
+        f.back = back_limits[k]
+    return (
+        {k: _collect_replay_epochs(history) for k, history in epochs.items()},
+        alone,
+        seen,
+        sorted(set(wanted) - decoded),
+    )
 
 
 def score_frame(t, clip, got, alone, label, diameter, forward=None):
@@ -1573,7 +3424,8 @@ def main(argv=None):
         "for choosing loop changes",
     )
     ap.add_argument(
-        "--variants", help="comma list of the versions to run (default all)"
+        "--variants",
+        help="comma-separated versions to run (default excludes opt-in versions)",
     )
     ap.add_argument(
         "--no-framer",
@@ -1588,10 +3440,20 @@ def main(argv=None):
             "refused: a test run replays --intervals or --dev-intervals (one); --role train "
             "takes its stretches from the labels"
         )
-    names = a.variants.split(",") if a.variants else list(VARIANTS)
+    names = (
+        a.variants.split(",")
+        if a.variants
+        else [name for name in VARIANTS if name not in OPT_IN_VARIANTS]
+    )
     unknown = [n for n in names if n not in VARIANTS]
     if unknown or MAIN not in names:
         raise SystemExit(f"refused: versions {unknown} unknown, or {MAIN} left out")
+    parallel = any(VARIANTS[name].get("parallel") for name in names)
+    hold = any(VARIANTS[name].get("velocity_hold") for name in names)
+    if parallel and not (a.dev_intervals and a.no_framer):
+        raise SystemExit(
+            "refused: parallel variants require --dev-intervals and --no-framer"
+        )
     scored_names = names + ([] if a.no_framer else [n + FRAMER for n in names])
     dev_doc = (
         json.loads(Path(a.dev_intervals).read_bytes()) if a.dev_intervals else None
@@ -1630,6 +3492,10 @@ def main(argv=None):
             game_dir = Path(g["game_dir"])
             gj_bytes = (game_dir / "game.json").read_bytes()
             plan, labels, empties, role = load_plan(dev_doc, gid, game_dir, gj_bytes)
+            if parallel and role != "dev":
+                raise SystemExit(
+                    "refused: parallel variants require practice games only"
+                )
             fixed[gid] = (plan, labels, empties, role)
             continue
         if not intervals:
@@ -1688,8 +3554,9 @@ def main(argv=None):
                     game_id=g["game_id"],
                 )
             )
-            if not a.all_frames:
-                verdicts = keep_active(verdicts, offs, active_ranges(gj))
+            halves = None if a.all_frames else active_ranges(gj)
+            if halves is not None:
+                verdicts = keep_active(verdicts, offs, halves)
             labels = {
                 offs[seg] + f: xy
                 for (seg, f), (action, xy, _) in verdicts.items()
@@ -1704,7 +3571,7 @@ def main(argv=None):
             margin = max(HELD_CLEAR, 10 - min(offsets), max(offsets))
             pieces = [
                 piece
-                for start, end in stretches(labels, a.gap, a.min_len)
+                for start, end in stretches(labels, a.gap, a.min_len, halves=halves)
                 for piece in split_around(start, end, held, margin)
                 if any(piece[0] <= t <= piece[1] for t in labels)
             ]
@@ -1728,14 +3595,26 @@ def main(argv=None):
         )
         built = {}
 
-        def detector(img, built=built, polygon=polygon):
+        def detector(
+            img,
+            built=built,
+            polygon=polygon,
+            rotation=int(gj.get("video_rotation") or 0),
+        ):
             if not built:
                 h, w = img.shape[:2]
-                cfg = DetectorConfig(polygon=polygon, src_w=w, src_h=h)
+                cfg = DetectorConfig(
+                    polygon=polygon, src_w=w, src_h=h, video_rotation=rotation
+                )
                 built["d"] = DetrBoxDetector(b_session, cfg)
             return built["d"]
 
-        hare_model = HareModel(Path(a.run), hare_session, keep=a.keep)
+        hare_model = HareModel(
+            Path(a.run),
+            hare_session,
+            keep=a.keep,
+            all_eligible_peaks=parallel or hold,
+        )
         geo = None
         rows: dict[str, list] = {k: [] for k in scored_names}
         frames = 0
@@ -1755,6 +3634,7 @@ def main(argv=None):
             return float(geo0.expected_ball_diameter_px(np.array([xy], float))[0])
 
         plan = sorted(plan, key=lambda p: p["replay"][0])
+        clocks = {}
         invalid = []  # stretches whose replay did not decode in full
         work = stage / g["game_id"]
         work.mkdir(parents=True, exist_ok=True)
@@ -1777,6 +3657,8 @@ def main(argv=None):
                 diameter=diameter,
                 inside=in_outline,
                 variants=names,
+                geometry=geo0,
+                clocks=clocks,
             )
             prune_stage(work, gj["segments"], plan, stretch, min(offsets))
             if a.trace:
@@ -1845,6 +3727,15 @@ def main(argv=None):
                 cost[name]["local_calls"] += f.local_calls
                 cost[name]["local_tiles"] += f.local_tiles
                 cost[name]["hare_crops"] += f.crops
+                for key, value in getattr(f, "challenger_cost", {}).items():
+                    previous = cost[name].get(key, 0)
+                    cost[name][key] = (
+                        max(previous, value)
+                        if key == "max_active_paths"
+                        else previous + value
+                    )
+                for key, value in getattr(f, "recovery_cost", {}).items():
+                    cost[name][key] = cost[name].get(key, 0) + value
                 auto, held_width = (
                     framed_in_view(view, f.out, clip, labels, (w, h), scored, config)
                     for config in (None, fixed_width_config())

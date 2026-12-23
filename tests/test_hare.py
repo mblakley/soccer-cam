@@ -825,6 +825,26 @@ def test_frame_store_keeps_old_frames_compressed_and_returns_them():
     assert 19 not in store
 
 
+def test_frame_store_keeps_full_raw_history_without_encoding_expired_frames(
+    monkeypatch,
+):
+    from training.experiments.hare import follow
+
+    def fail_if_encoded(*args, **kwargs):
+        pytest.fail(
+            "A frame outside the history window should be discarded without encoding"
+        )
+
+    monkeypatch.setattr(follow.cv2, "imencode", fail_if_encoded)
+    store = follow.FrameStore(keep=4, raw=5)
+    images = [np.full((2, 2, 3), t, np.uint8) for t in range(7)]
+    for t, image in enumerate(images):
+        store.add(t, image)
+
+    assert 1 not in store
+    assert all(store[t] is images[t] for t in range(2, 7))
+
+
 def test_the_eye_looks_around_then_at_the_tiles_before_a_full_search():
     import numpy as np
 
@@ -962,9 +982,18 @@ def test_only_the_halves_count_and_a_game_without_phases_is_refused():
     ranges = active_ranges(gj)
     assert ranges == [(100, 600), (1100, 1700)]
     assert in_ranges(100, ranges) and not in_ranges(700, ranges)
+    assert not in_ranges(600, ranges)
+    assert in_ranges(1100, ranges) and not in_ranges(1700, ranges)
     offs = {"a": 0, "b": 1000}
-    verdicts = {("a", 50): 1, ("a", 300): 2, ("a", 650): 3, ("b", 200): 4}
-    assert keep_active(verdicts, offs, ranges) == {("a", 300): 2, ("b", 200): 4}
+    verdicts = {
+        ("a", 50): 1,
+        ("a", 300): 2,
+        ("a", 600): 3,
+        ("a", 650): 4,
+        ("b", 200): 5,
+        ("b", 700): 6,
+    }
+    assert keep_active(verdicts, offs, ranges) == {("a", 300): 2, ("b", 200): 5}
     with pytest.raises(SystemExit, match="no game phases"):
         active_ranges({"game_id": "g", "segments": gj["segments"]})
 
@@ -1094,6 +1123,87 @@ def test_the_fixed_width_camera_stays_at_52_degrees():
     assert max(c[2] for c in plan_camera(path, src_w=7680, src_h=2160)) > 55.0
 
 
+@pytest.mark.parametrize("missing_restart_frame", [False, True])
+def test_replay_restart_starts_fresh_without_changing_prior_output(
+    tmp_path, monkeypatch, missing_restart_frame
+):
+    from training.data_prep import segment_decode
+    from training.experiments.hare.follow import MAIN, run_clip
+
+    class ReplayHare:
+        spec = {"offsets": [0]}
+
+        def __init__(self):
+            self.frames = {}
+
+        def add(self, t, image):
+            self.frames[t] = image
+
+        def moving(self, *args, **kwargs):
+            return None
+
+        def __call__(self, t, centre):
+            return (20.0 + 4 * t if centre[0] < 100 else 320.0 + 4 * t, 10.0, 0.9)
+
+    class ReplayDetector:
+        def __call__(self, image):
+            self.t = int(image[0, 0, 0])
+            return self
+
+        def detect(self, frame):
+            x = 20.0 if self.t < 3 else 320.0 + 4 * self.t
+            return [(x, 10.0, 0.9)]
+
+    monkeypatch.setattr(
+        segment_decode,
+        "iter_frames_from_segments",
+        lambda _stage, _segments, wanted, _rotation: (
+            (t, np.full((2, 2, 3), t, dtype=np.uint8))
+            for t in wanted
+            if not missing_restart_frame or t != 3
+        ),
+    )
+    (tmp_path / "s0.mp4").touch()
+    game = {"segments": [{"seg": "s0", "global_offset": 0, "frames": 7}]}
+    options = {
+        "trace": True,
+        "variants": (MAIN,),
+        "clocks": {0: [t / 20 for t in range(7)]},
+    }
+
+    def replay(**kwargs):
+        return run_clip(
+            tmp_path,
+            game,
+            (0, 6),
+            {},
+            ReplayHare(),
+            ReplayDetector(),
+            tmp_path,
+            **options,
+            **kwargs,
+        )
+
+    continuous, _, _, _ = replay()
+    reset, _, searches, missing = replay(restart_frames=(3,))
+    baseline, restarted = continuous[MAIN], reset[MAIN]
+    first = 4 if missing_restart_frame else 3
+    assert missing == ([3] if missing_restart_frame else [])
+    assert list(searches) == [0, first]
+    assert all(restarted.out[t] == baseline.out[t] for t in range(3))
+    assert restarted.forward[first] == (320.0 + 4 * first, 10.0, "tortoise")
+    assert restarted.forward[6][0] > 320 and baseline.forward[6][0] < 100
+    opened = next(row for row in restarted.trace if row["t"] == first)
+    assert opened["pos"] is None and opened["vel"] == [0.0, 0.0]
+    assert opened["calls"] == restarted.tortoise_calls == 2
+    assert all(
+        look["t"] >= 3
+        for row in restarted.trace
+        if row["t"] >= 3
+        for look in row["looks"]
+    )
+
+
 def test_follow_replays_fixed_stretches_and_saves_the_claims_own_frame(
     tmp_path, monkeypatch
 ):
@@ -1114,7 +1224,22 @@ def test_follow_replays_fixed_stretches_and_saves_the_claims_own_frame(
         lambda *a: read(*a, hwaccel=False),
     )
     # the ladder variants search detector tiles, which the stand-in has none of
-    monkeypatch.setattr(follow, "VARIANTS", {follow.MAIN: {"patience": 20}})
+    sideline = follow.SIDELINE_RECHECK_VARIANT
+    acquisition = follow.ACQUISITION_ANCHOR_VARIANT
+    combined = follow.ACQUISITION_SIDELINE_VARIANT
+    extended = follow.EXTENDED_ACQUISITION_VARIANT
+    recovery = follow.COMBINED_RECOVERY_VARIANT
+    anchored = follow.ANCHORED_GAP_VARIANT
+    opt_ins = (sideline, acquisition, combined, extended, recovery, anchored)
+    assert set(opt_ins) <= follow.OPT_IN_VARIANTS
+    monkeypatch.setattr(
+        follow,
+        "VARIANTS",
+        {
+            follow.MAIN: {"patience": 20},
+            **{name: follow.VARIANTS[name] for name in opt_ins},
+        },
+    )
 
     gid = "heat__2030.01.02_vs_Test_home"
     width, height, n = 768, 216, 100
@@ -1208,11 +1333,14 @@ def test_follow_replays_fixed_stretches_and_saves_the_claims_own_frame(
         common
         + ["--out", str(tmp_path / "r.json")]
         + ["--intervals", str(tmp_path / "intervals.json")]
+        + ["--variants", ",".join((follow.MAIN, *opt_ins))]
     )
     got = json.loads((tmp_path / "r.json").read_text())[gid]
     assert got["stretches"] == [[10, 28]] and got["replayed"] == [[0, 68]]
     main = got["variants"][follow.MAIN]
     assert [r["t"] for r in main["rows"]] == times
+    for name in opt_ins:
+        assert [r["t"] for r in got["variants"][name]["rows"]] == times
     assert [r["t"] for r in main["framed"]] == times
     assert {"in_frame", "in_frame_fixed"} <= set(main["framed"][0])
     assert main["shares"]["breakdown"]["ball_in_frame_fixed"] is not None
@@ -1390,6 +1518,18 @@ def test_mining_stretches_are_cut_around_held_frames():
     assert split_around(40, 60, {50}, 14) == []
 
 
+def test_mining_stretches_keep_each_half_on_its_own_track():
+    from training.experiments.hare.follow import stretches
+
+    labels = [80, 90, 99, 100, 120, 130, 140, 141]
+    halves = [(0, 100), (120, 141)]
+    assert stretches(labels, gap=30, min_len=10) == [(80, 141)]
+    assert stretches(labels, gap=30, min_len=10, halves=halves) == [
+        (80, 99),
+        (120, 140),
+    ]
+
+
 def test_held_detections_are_dropped_before_linking():
     from types import SimpleNamespace
 
@@ -1520,8 +1660,10 @@ def _track(**kw):
 def test_the_gate_keeps_the_track_against_a_stronger_peak_outside_it():
     from training.experiments.hare.follow import KALMAN
 
-    old, ball = _track()
+    old, ball = _track(reach=120)
     assert old.out[12][0] > ball[12][0] + 50  # the old loop jumps to the sock
+    adaptive, _ = _track()
+    assert all(abs(adaptive.out[t][0] - ball[t][0]) < 1 for t in range(1, 30))
     new, _ = _track(kalman=KALMAN)
     assert all(abs(new.out[t][0] - ball[t][0]) < 1 for t in range(1, 30))
 
@@ -1604,8 +1746,9 @@ def test_the_velocity_decays_after_misses_and_a_doubtful_jump_carries_none():
             loop.step(t)
         return loop
 
-    assert np.hypot(*run().vel) > 20  # the old loop carries the jump on
-    assert np.allclose(run(vdecay=0.5).vel, 0.0)
+    assert np.hypot(*run(reach=120).vel) > 20  # the old loop carries the jump on
+    assert np.allclose(run(reach=120, vdecay=0.5).vel, 0.0)
+    assert 6 not in run().forward  # adaptive reach rejects the far-field decoy
 
 
 def test_a_restart_prefers_the_ball_in_the_field_moving_and_near_where_it_was():
@@ -1663,6 +1806,215 @@ def test_the_old_loop_decides_the_same_with_the_new_options_off():
         b.step(t)
     assert a.out == b.out and len(a.out) > 100
     assert a.rows  # the rows the framer's tracker reads are kept
+
+
+def test_hare_field_gate_accounts_for_depth_and_direction():
+    from training.experiments.hare.follow import Follower
+    from video_grouper.inference.world_geometry import build_field_geometry
+
+    geo = build_field_geometry(np.asarray(PANO_FIELD, float), image_size=(7680, 2160))
+    assert geo.valid
+    loop = Follower(None, None, field_geometry=geo)
+    baseline = Follower(None, None, reach=120)
+    near, near_along = geo.world_to_image(np.array([[47.5, 10], [51.5, 10]]))
+    far, far_along, far_across = geo.world_to_image(
+        np.array([[47.5, 50], [51.5, 50], [47.5, 56]])
+    )
+
+    assert np.linalg.norm(near_along - near) > baseline.reach
+    assert not baseline._near((*near_along, 0.8), near)
+    assert loop._near((*near_along, 0.8), near)
+    assert loop._near((*far_along, 0.8), far)
+    assert np.linalg.norm(far_across - far) < baseline.reach
+    assert baseline._near((*far_across, 0.8), far)
+    assert not loop._near((*far_across, 0.8), far)
+
+    away, nearby = geo.world_to_image(np.array([[47.5, -20], [47.7, -20]]))
+    assert loop._near((*nearby, 0.8), away) == baseline._near((*nearby, 0.8), away)
+
+
+def test_adaptive_reach_uses_observed_size_elapsed_time_and_candidate_support():
+    from training.experiments.hare.follow import Follower
+
+    start = (400.0, 400.0)
+    points = [(500.0, 486.0, 0.9), (408.0, 400.0, 0.8)]
+
+    def replay(size):
+        loop = Follower(
+            PeakHare(lambda t, centre: points),
+            lambda t: [(*start, 0.9, None, size)] if t == 0 else [],
+            diameter=lambda xy: 8.0,
+            frame_time={0: 0.0, 1: 0.05, 2: 0.15}.__getitem__,
+        )
+        loop.step(0)
+        assert loop._image_reach(start, 2) > loop._image_reach(start, 1)
+        loop.step(1)
+        return loop.forward[1][:2]
+
+    assert replay(30.0) == (500.0, 486.0)  # the nearby ball can cover more pixels
+    assert replay(8.0) == (408.0, 400.0)  # the far top peak exceeds attainable motion
+
+
+def test_sideline_recheck_corroborates_slow_motion_across_missing_incumbent_frames():
+    from training.experiments.hare.follow import (
+        OPT_IN_VARIANTS,
+        SIDELINE_RECHECK_VARIANT,
+        VARIANTS,
+        SidelineRecheckFollower,
+    )
+
+    class Support:
+        def is_in_support(self, point, margin_px):
+            return [point[0] >= 100 - margin_px]
+
+    assert SIDELINE_RECHECK_VARIANT in OPT_IN_VARIANTS
+    for rate in (0.0, 1.5):
+        calls = []
+
+        def peaks(t, centre, rate=rate):
+            if centre[0] < 100:
+                return [(50.0, 100.0, 0.9)] if t % 3 != 2 else []
+            return [(250.0 + rate * (t - 20), 100.0, 0.92)]
+
+        def search(t, calls=calls):
+            calls.append(t)
+            return [(50.0 if t == 0 else 250.0, 100.0, 0.94, None)]
+
+        loop = SidelineRecheckFollower(
+            PeakHare(peaks),
+            search,
+            inside=lambda x, y: x >= 100,
+            diameter=lambda xy: 6.0,
+            support_geometry=Support(),
+            frame_time=lambda t: 0.05 * t,
+            **VARIANTS[SIDELINE_RECHECK_VARIANT],
+        )
+        for t in range(32):
+            loop.step(t)
+        assert calls == [0, 20]
+        assert loop.since_tortoise == 31
+        assert loop.recovery_cost["outside_paths_switched"] == int(rate > 0)
+        if rate:
+            assert loop.forward[25][:2] == (257.5, 100.0)
+            assert loop.forward[24][:2] == (50.0, 100.0)
+
+
+@pytest.mark.parametrize("pixels_per_frame", [0.0, 4.0])
+def test_acquisition_scout_only_promotes_moving_runner_up(pixels_per_frame):
+    from training.experiments.hare.follow import (
+        ACQUISITION_ANCHOR_VARIANT,
+        OPT_IN_VARIANTS,
+        VARIANTS,
+        AcquisitionAnchorFollower,
+    )
+
+    class Support:
+        def is_in_support(self, point, margin_px):
+            return [True]
+
+    def peaks(t, centre):
+        if centre[0] < 100:
+            return [(50.0, 100.0, 0.45)]
+        return [(250.0 + t * pixels_per_frame, 100.0, 0.95)]
+
+    def search(t):
+        return [(50.0, 100.0, 0.40, None), (250.0, 100.0, 0.29, None)]
+
+    assert ACQUISITION_ANCHOR_VARIANT in OPT_IN_VARIANTS
+    loop = AcquisitionAnchorFollower(
+        PeakHare(peaks),
+        search,
+        diameter=lambda xy: 6.0,
+        support_geometry=Support(),
+        frame_time=lambda t: 0.05 * t,
+        trace=True,
+        **VARIANTS[ACQUISITION_ANCHOR_VARIANT],
+    )
+    loop.rows[0].append((150.0, 100.0, 0.95))  # an earlier local look
+    for t in range(8):
+        loop.step(t)
+    assert loop.recovery_cost["acquisition_scouts"] == 1
+    assert loop.trace[0]["acquisition_scout"]["seed"] == (250.0, 100.0, 0.29)
+    assert loop.tortoise_calls == 1
+    assert loop.forward[2][:2] == (50.0, 100.0)
+    if pixels_per_frame:
+        assert loop.confirmed_acquisition == 3
+        assert loop.forward[3][:2] == (262.0, 100.0)
+    else:
+        assert loop.confirmed_acquisition is None
+        assert loop.forward[7][:2] == (50.0, 100.0)
+
+
+def test_sideline_recheck_tries_a_recent_candidate_crop_once():
+    from training.experiments.hare.follow import SidelineRecheckFollower
+
+    class Support:
+        def is_in_support(self, point, margin_px):
+            return [True]
+
+    calls = []
+    loop = SidelineRecheckFollower(
+        PeakHare(lambda t, centre: [(251.0, 100.0, 0.9)]),
+        lambda t: calls.append(t) or [(260.0, 100.0, 0.9, None)],
+        support_geometry=Support(),
+    )
+    loop.remembered_candidate = 0, np.array([250.0, 100.0])
+    loop._search_for_recheck(10)
+    assert calls == []
+    assert tuple(loop.recheck_path.pos) == (251.0, 100.0)
+    loop._search_for_recheck(30)
+    assert calls == [30]
+    assert tuple(loop.recheck_path.pos) == (260.0, 100.0)
+    loop._search_for_recheck(31 + 2 * loop.patience)
+    assert calls == [30, 31 + 2 * loop.patience]
+
+
+def test_sideline_recheck_does_not_promote_the_existing_outside_path():
+    from training.experiments.hare.follow import SidelineRecheckFollower
+
+    class Support:
+        def is_in_support(self, point, margin_px):
+            return [point[0] >= 100 - margin_px]
+
+    def peak(t):
+        return 88.0, 100.0 + 3 * t, 0.9
+
+    loop = SidelineRecheckFollower(
+        PeakHare(lambda t, centre: [peak(t)]),
+        lambda t: [peak(t)],
+        support_geometry=Support(),
+    )
+    loop._search_for_recheck(0)
+    for t in range(1, 8):
+        loop.out[t] = (*peak(t)[:2], "hare")
+        loop._advance_recheck(t)
+    assert loop.recheck_path is None
+    assert loop.recovery_cost["outside_paths_switched"] == 0
+
+
+@pytest.mark.parametrize("x, should_search", [(95.0, False), (50.0, True)])
+def test_sideline_recheck_recovery_hold_expires_without_field_support(x, should_search):
+    from training.experiments.hare.follow import SidelineRecheckFollower
+
+    class Support:
+        def is_in_support(self, point, margin_px):
+            return [point[0] >= 100 - margin_px]
+
+    calls = []
+    loop = SidelineRecheckFollower(
+        None,
+        lambda t: calls.append(t) or [],
+        inside=lambda x, y: x >= 100,
+        patience=20,
+        support_geometry=Support(),
+    )
+    loop.last_recheck = loop.last_supported_recovery = 0
+    loop.since_tortoise = 20
+    for t in range(1, 21):
+        loop.out[t] = (x, 100.0, "hare")
+        loop.rows[t] = [(x, 100.0, 0.9)]
+        loop._recheck_sideline(t)
+    assert calls == ([20] if should_search else [])
 
 
 def test_the_framer_tracker_chooses_the_moving_ball_over_rows():
@@ -1884,6 +2236,689 @@ def test_a_weak_restart_waits_for_two_consistent_finds_before_repairing():
     weak, _ = _gap_run("aim", restart_score=0.4, sight=30)
     assert all(weak.out[t][2] == "back" for t in range(10, 29))
     assert weak.pending is None
+
+
+def test_parallel_hare_follows_all_restart_alternatives_and_leaves_winners_gap_open():
+    from training.experiments.hare.follow import Follower
+
+    def peaks(t, centre):
+        if centre[0] < 200:
+            return [(100, 100, 0.9)] if t == 2 else []
+        if centre[0] < 600:
+            return [(400 + 3 * t, 100, 0.8)] if t != 2 else []
+        return []
+
+    searches = []
+
+    def search(t):
+        searches.append(t)
+        return [(100, 100, 0.95, None), (400, 100, 0.8, None), (800, 100, 0.7, None)]
+
+    loop = Follower(PeakHare(peaks), search, patience=20, parallel=True)
+    for t in range(6):
+        loop.step(t)
+
+    assert searches == [0]
+    assert loop.challenger_cost["max_active_paths"] == 3
+    assert loop.challenger_cost["challengers_aborted"] == 1
+    assert loop.challenger_cost["forks_switched"] == 1
+    assert loop.challenger_cost["challenger_crops"] == 7
+    assert loop.out[0] == (400, 100, "tortoise")
+    assert loop.out[5] == (415, 100, "hare")
+    assert loop.forward[2] == (100, 100, "hare") and 2 not in loop.out
+
+
+def test_parallel_hare_keeps_the_incumbent_when_distinct_paths_remain_supported():
+    from training.experiments.hare.follow import Follower
+
+    def peaks(t, centre):
+        if t == 1:
+            return [(100, 100, 0.9), (148, 100, 0.8), (195, 100, 0.7)]
+        nearest = min((100, 148, 195), key=lambda x: abs(centre[0] - x))
+        return [(nearest, 100, 0.9)]
+
+    def search(t):
+        return [(100, 100, 0.9, None)]
+
+    control = Follower(PeakHare(peaks), search, patience=20)
+    parallel = Follower(PeakHare(peaks), search, patience=20, parallel=True)
+    for t in range(7):
+        control.step(t)
+        parallel.step(t)
+
+    assert parallel.out == control.out and parallel.forward == control.forward
+    assert (
+        parallel.rows == control.rows
+        and parallel.tortoise_calls == control.tortoise_calls
+    )
+    assert parallel.crops == control.crops + 10
+    assert parallel.challenger_cost["max_active_paths"] == 3
+    assert parallel.challenger_cost["forks_multiple_supported"] == 1
+
+
+def test_parallel_hare_counts_support_of_a_path_pruned_before_the_decision():
+    from training.experiments.hare.follow import Follower
+
+    def peaks(t, centre):
+        if centre[0] < 200:
+            return []
+        if centre[0] < 600:
+            return [(400, 100, 0.8)] if t != 2 else []
+        return [(800, 100, 0.7)] if t <= 3 else []
+
+    loop = Follower(
+        PeakHare(peaks),
+        lambda _: [
+            (100, 100, 0.95, None),
+            (400, 100, 0.8, None),
+            (800, 100, 0.7, None),
+        ],
+        patience=20,
+        parallel=True,
+    )
+    for t in range(6):
+        loop.step(t)
+
+    assert loop.out == {0: (100, 100, "tortoise")}
+    assert loop.challenger_cost["forks_retained_original"] == 1
+    assert not loop.challenger_cost["forks_switched"]
+
+
+def test_ranked_restart_challenger_uses_the_field_gate_and_updates_credible_position():
+    from training.experiments.hare.follow import RESTART, Follower
+    from video_grouper.inference.world_geometry import build_field_geometry
+
+    geo = build_field_geometry(np.asarray(PANO_FIELD, float), image_size=(7680, 2160))
+    start, next_position = geo.world_to_image(np.array([[47.5, 10], [51.5, 10]]))
+    assert np.linalg.norm(next_position - start) > 120
+
+    def peaks(t, centre):
+        return [(*next_position, 0.9)] if centre[0] > 1000 else []
+
+    def search(t):
+        return [(100, 100, 0.7, None), (*start, 0.95, None)]
+
+    loop = Follower(
+        PeakHare(peaks),
+        search,
+        patience=20,
+        parallel=True,
+        restart=RESTART,
+        field_geometry=geo,
+        inside=lambda x, y: x < 1000,
+    )
+    loop.step(0)
+    assert loop.out[0] == (100, 100, "tortoise")
+    for t in range(1, 6):
+        loop.step(t)
+
+    assert loop.challenger_cost["forks_switched"] == 1
+    assert loop.out[0] == (*start, "tortoise")
+    assert loop.out[1] == (*next_position, "hare")
+    assert loop.credible == (*next_position, 5)
+    assert loop.b_spots == [(0, 100, 100), (0, *start)]
+
+
+def test_parallel_peak_reader_can_return_more_than_the_default_five_peaks():
+    from training.experiments.hare.follow import top_peaks
+
+    heat = np.zeros((24, 24), np.float32)
+    heat[2:23:4, 2:23:4] = 0.8
+    offset = np.zeros((2, 24, 24), np.float32)
+    assert len(top_peaks(heat, offset)) == 5
+    assert len(top_peaks(heat, offset, k=None, floor=0.3)) == 36
+
+
+def test_velocity_hold_keeps_the_incoming_ball_and_can_confirm_a_real_turn():
+    from training.experiments.hare.follow import RESTART, Follower
+
+    def peaks(t, centre, actual_turn):
+        if t < 6:
+            return [(100, 100, 0.9)]
+        if t == 6:
+            return [(180, 100, 0.9)] + ([] if actual_turn else [(100, 100, 0.8)])
+        if actual_turn and centre[0] > 150:
+            return [(180 + 40 * (t - 6), 100, 0.9)]
+        return [] if actual_turn else [(100, 100, 0.9)]
+
+    def run(actual_turn, hold, quick=False):
+        loop = Follower(
+            PeakHare(lambda t, centre: peaks(t, centre, actual_turn)),
+            lambda t: [(100, 100, 0.9, None)],
+            patience=20,
+            restart=RESTART,
+            velocity_hold=hold,
+            quick_hold=quick,
+        )
+        for t in range(12):
+            loop.step(t)
+        return loop
+
+    assert run(False, hold=False).forward[6] == (180, 100, "hare")
+    stable = run(False, hold=True)
+    assert stable.out[6] == (100, 100, "hare")
+    assert stable.recovery_cost["holds_started"] == 1
+    assert not stable.challenger_cost["forks_switched"]
+
+    turned = run(True, hold=True)
+    assert 6 not in turned.out and turned.challenger_cost["forks_switched"] == 1
+    assert turned.out[11] == (380, 100, "hare")
+    quick = run(True, hold=True, quick=True)
+    assert quick.recovery_cost["early_switches"] == 1
+    assert quick.out[8] == (260, 100, "hare")
+
+
+def test_occupied_repair_requires_direct_support_and_preserves_forward_history():
+    from training.experiments.hare.follow import Follower
+
+    for count in (2, 3):
+        loop = Follower(
+            PeakHare(
+                lambda t, centre, window=count: (
+                    [(100, 100, 0.8)] if t >= 5 - window else []
+                )
+            ),
+            lambda t: [],
+        )
+        loop.out = {5: (100, 100, "tortoise"), 4: (220, 100, "hare")}
+        loop.forward = {4: loop.out[4]}
+        loop.vel = np.array([5.0, 0.0])
+        loop._repair_occupied(5, np.zeros(2))
+
+        assert loop.forward == {4: (220, 100, "hare")}
+        assert tuple(loop.vel) == (5, 0)
+        if count == 3:
+            assert loop.out[4] == (100, 100, "back")
+            assert loop.recovery_cost["occupied_claims_replaced"] == 1
+        else:
+            assert loop.out[4] == (220, 100, "hare")
+            assert not loop.recovery_cost["occupied_claims_replaced"]
+
+
+def test_handoff_can_leave_a_weak_player_cue_for_a_corroborated_ball():
+    from training.experiments.hare.follow import RESTART, Follower
+
+    def peaks(t, centre):
+        if t < 6:
+            return [(100, 100, 0.9)]
+        if t == 6:
+            return [(180, 100, 0.7), (100, 100, 0.35)]
+        if centre[0] > 150:
+            return [(180 + 30 * (t - 6), 100, 0.9)]
+        return [(100, 100, 0.35)]
+
+    for separation in (False, True):
+        loop = Follower(
+            PeakHare(peaks),
+            lambda t: [(100, 100, 0.9, None)],
+            patience=20,
+            restart=RESTART,
+            velocity_hold=True,
+            quick_hold=True,
+            separation_hold=separation,
+        )
+        for t in range(9):
+            loop.step(t)
+        assert loop.forward[8] == ((240 if separation else 100), 100, "hare")
+
+
+def test_timed_handoff_uses_elapsed_observations_and_discards_a_proxy():
+    from training.experiments.hare.follow import Follower
+
+    timestamps = {0: 0, 1: 0.05, 2: 0.15, 3: 0.20, 4: 0.30}
+    loop = Follower(None, None, timed_handoff=True, frame_time=timestamps.__getitem__)
+    points = {
+        0: (420, 100, "hare"),
+        1: (100, 100, "hare"),
+        2: (120, 100, "hare"),
+        3: (130, 100, "hare"),
+        4: (150, 100, "hare"),
+    }
+    assert loop._coherent_handoff(points, 4) == [1, 2, 3, 4]
+    loop.pos = np.array([120.0, 100.0])
+    loop.vel = np.array([10.0, 0.0])
+    loop.seen_t = 2
+    np.testing.assert_allclose(loop._predict(4), [150.0, 100.0])
+
+
+def test_provisional_aim_can_move_before_the_ball_rate_is_established():
+    from training.experiments.hare.follow import RESTART, Follower
+
+    def peaks(t, centre):
+        if t < 6:
+            return [(100, 100, 0.9)]
+        if t == 6:
+            return [(180, 100, 0.8)]
+        if centre[0] > 150:
+            return [(240 + 4 * (t - 7), 100, 0.9)]
+        return []
+
+    loop = Follower(
+        PeakHare(peaks),
+        lambda t: [(100, 100, 0.9, None)],
+        patience=20,
+        restart=RESTART,
+        velocity_hold=True,
+        occupied_repair=True,
+        quick_hold=True,
+        separation_hold=True,
+        timed_handoff=True,
+        provisional_handoff=True,
+        frame_time=lambda t: t * 0.05,
+    )
+    for t in range(9):
+        loop.step(t)
+    assert loop.out[8] == (244, 100, "hare")
+    assert set(loop.out).isdisjoint((6, 7))
+    assert loop.recovery_cost["provisional_aim_switches"] == 1
+    np.testing.assert_allclose(loop.vel, [0.0, 0.0])
+    assert loop.hits == 2 and loop.credible is None
+    loop.step(9)
+    np.testing.assert_allclose(loop.vel, [2.0, 0.0])
+
+
+def test_confirmed_handoff_can_hold_a_doubtful_jump_before_restart_confidence():
+    from training.experiments.hare.follow import RESTART, Follower
+
+    def peaks(t, centre):
+        if t < 6:
+            return [(100, 100, 0.9)]
+        if t == 6:
+            return [(180, 100, 0.8)]
+        if t <= 8:
+            return [(180 + 5 * (t - 6), 100, 0.9)] if centre[0] > 150 else []
+        if t == 11:
+            return [(300, 100, 0.8), (205, 100, 0.55)]
+        return []
+
+    loop = Follower(
+        PeakHare(peaks),
+        lambda t: [(100, 100, 0.9, None)],
+        restart=RESTART,
+        velocity_hold=True,
+        quick_hold=True,
+        separation_hold=True,
+        timed_handoff=True,
+        frame_time=lambda t: t * 0.05,
+    )
+    for t in range(12):
+        loop.step(t)
+    assert loop.forward[8] == (190, 100, "hare")
+    assert loop.forward[11] == (205, 100, "hare")
+    assert loop.credible is None
+
+
+@pytest.mark.parametrize("score", [0.95, 0.45])
+def test_anchored_gap_holds_a_weak_displacement_only_with_strong_history(score):
+    from training.experiments.hare.follow import (
+        ANCHORED_GAP_VARIANT,
+        VARIANTS,
+        AnchoredGapFollower,
+    )
+
+    def peaks(t, centre):
+        if t == 9:
+            return [(160.0, 100.0, 0.45)]
+        return [(100.0, 100.0, 0.95)] if centre[0] < 140 else []
+
+    follower = AnchoredGapFollower(
+        PeakHare(peaks),
+        lambda t: [],
+        support_geometry=None,
+        diameter=lambda xy: 8.0,
+        frame_time=lambda t: t * 0.05,
+        **VARIANTS[ANCHORED_GAP_VARIANT],
+    )
+    follower.pos = np.array([100.0, 100.0])
+    follower.vel = np.array([2.0, 0.0])
+    follower.seen_t = 5
+    follower.lost = 3
+    for t, x in ((4, 98.0), (5, 100.0)):
+        follower.forward[t] = (x, 100.0, "hare")
+        follower.rows[t] = [(x, 100.0, score)]
+    follower.step(9)
+
+    if score >= 0.6:
+        assert 9 not in follower.forward
+        assert follower.recovery_cost["weak_gap_displacements_held"] == 1
+        follower.step(10)
+        assert follower.forward[10] == (100.0, 100.0, "hare")
+    else:
+        assert follower.forward[9] == (160.0, 100.0, "hare")
+        assert not follower.recovery_cost["weak_gap_displacements_held"]
+
+
+@pytest.mark.parametrize("returns_at_deadline", [False, True])
+def test_local_loss_wait_uses_source_time_and_checks_local_before_sweep(
+    returns_at_deadline,
+):
+    from training.experiments.hare.follow import (
+        LOCAL_FIRST_LOSS_VARIANT,
+        VARIANTS,
+        LocalFirstLossFollower,
+    )
+
+    def peaks(t, centre):
+        if returns_at_deadline and t >= 5:
+            return [(102.0, 100.0, 0.9)]
+        return []
+
+    searches = []
+
+    def sweep(t, near):
+        searches.append((t, tuple(near)))
+        return []
+
+    clock = {0: 0, 1: 0.05, 2: 0.10, 3: 0.20, 4: 0.45, 5: 0.50, 6: 0.55, 7: 0.60}
+    follower = LocalFirstLossFollower(
+        PeakHare(peaks),
+        lambda _: pytest.fail("ordinary reacquisition skipped the local wait"),
+        sweep=sweep,
+        support_geometry=None,
+        diameter=lambda _: 8.0,
+        frame_time=clock.__getitem__,
+        **VARIANTS[LOCAL_FIRST_LOSS_VARIANT],
+    )
+    follower.pos = np.array([100.0, 100.0])
+    follower.seen_t = 0
+    follower.since_tortoise = 1
+    follower.out[0] = follower.forward[0] = (100.0, 100.0, "hare")
+    follower.rows[0] = [(100.0, 100.0, 0.95)]
+    for t in range(1, 8):
+        follower.step(t)
+
+    assert follower.recovery_cost["local_loss_starts"] == 1
+    if returns_at_deadline:
+        assert searches == []
+        assert sorted(follower.out) == [0, 5, 6, 7]
+        assert follower.out[5] == (102.0, 100.0, "back")
+        assert sorted(follower.forward) == [0, 7]
+    else:
+        assert searches == [(5, (100.0, 100.0))]
+        assert sorted(follower.out) == [0]
+
+
+def test_local_loss_checks_pending_return_before_repeating_sweep():
+    from training.experiments.hare.follow import (
+        LOCAL_FIRST_LOSS_VARIANT,
+        VARIANTS,
+        LocalFirstLossFollower,
+    )
+
+    def peaks(t, centre):
+        if t >= 10 and centre[0] > 130:
+            return [(150.0 + 4 * (t - 10), 100.0, 0.95)]
+        return []
+
+    searches = []
+
+    def sweep(t, near):
+        searches.append(t)
+        return [(150.0, 100.0, 0.95)]
+
+    follower = LocalFirstLossFollower(
+        PeakHare(peaks),
+        lambda _: pytest.fail("ordinary reacquisition skipped the local wait"),
+        sweep=sweep,
+        support_geometry=None,
+        diameter=lambda _: 8.0,
+        frame_time=lambda t: t * 0.05,
+        **VARIANTS[LOCAL_FIRST_LOSS_VARIANT],
+    )
+    follower.SWEEP_REPEAT_S = 0.15
+    follower.pos = np.array([100.0, 100.0])
+    follower.vel = np.array([3.0, 0.0])
+    follower.seen_t = 0
+    follower.since_tortoise = 1
+    follower.out[0] = follower.forward[0] = (100.0, 100.0, "hare")
+    follower.rows[0] = [(100.0, 100.0, 0.95)]
+    for t in range(1, 14):
+        follower.step(t)
+
+    assert searches == [10]
+    assert follower.forward[13] == (162.0, 100.0, "hare")
+    assert follower.out[10] == (150.0, 100.0, "back")
+    assert sorted(follower.forward) == [0, 13]
+
+
+@pytest.mark.parametrize(
+    ("global_recovery", "speed", "second_speed", "guard_rejects", "expected"),
+    [
+        (False, 4.0, 0.0, False, False),
+        (True, 0.0, 0.0, False, False),
+        (True, 4.0, 0.0, False, True),
+        (True, 4.0, 4.0, False, False),
+        (True, 4.0, 0.0, True, False),
+    ],
+)
+def test_distant_loss_recovery_requires_fresh_moving_evidence(
+    global_recovery, speed, second_speed, guard_rejects, expected
+):
+    from training.experiments.hare.follow import (
+        GLOBAL_REACQUIRE_VARIANT,
+        MOTION_AIM_LOSS_VARIANT,
+        VARIANTS,
+        MotionAimLossFollower,
+    )
+
+    def peaks(t, centre):
+        if t >= 50 and centre[0] > 800:
+            return [(850.0 + second_speed * (t - 50), 100.0, 0.97)]
+        if t >= 50 and centre[0] > 600:
+            return [(700.0 + speed * (t - 50), 100.0, 0.95)]
+        return []
+
+    full_requests = []
+
+    def full_search(t):
+        full_requests.append(t)
+        return [(850.0, 100.0, 0.97), (700.0, 100.0, 0.95)]
+
+    rejected = []
+
+    class PlayerGuard:
+        def rows(self, t, rows, forward):
+            assert t == 50
+            return rows
+
+        def accept(self, t, candidate, forward):
+            rejected.append((t, candidate.xy))
+            return False
+
+    variant = GLOBAL_REACQUIRE_VARIANT if global_recovery else MOTION_AIM_LOSS_VARIANT
+    follower = MotionAimLossFollower(
+        PeakHare(peaks),
+        full_search,
+        sweep=lambda t, near: [(700.0, 100.0, 0.95)],
+        support_geometry=None,
+        diameter=lambda _: 8.0,
+        frame_time=lambda t: t * 0.05,
+        global_recovery_guard=PlayerGuard() if guard_rejects else None,
+        **VARIANTS[variant],
+    )
+    follower.pos = np.array([100.0, 100.0])
+    follower.vel = np.zeros(2)
+    follower.seen_t = 0
+    follower.since_tortoise = 1
+    follower.out[0] = follower.forward[0] = (100.0, 100.0, "hare")
+    follower.rows[0] = [(100.0, 100.0, 0.95)]
+    for t in range(1, 54):
+        follower.step(t)
+
+    assert full_requests == ([50] if global_recovery else [])
+    assert rejected == ([(53, (712.0, 100.0))] if guard_rejects else [])
+    assert 49 not in follower.out
+    if expected:
+        assert follower.forward[53] == (712.0, 100.0, "hare")
+        assert follower.out[50] == (700.0, 100.0, "back")
+    else:
+        assert sorted(follower.out) == [0]
+
+
+def test_global_recovery_observes_interleaved_rows_on_their_source_frames():
+    from training.experiments.hare.follow import (
+        GLOBAL_REACQUIRE_VARIANT,
+        VARIANTS,
+        MotionAimLossFollower,
+    )
+
+    calls = []
+
+    def scout(t, start):
+        calls.append((t, start))
+        return [(700.0, 100.0, 0.2)] if t == 51 else []
+
+    def peaks(t, centre):
+        if t >= 51 and centre[0] > 600:
+            return [(700.0 + 4 * (t - 51), 100.0, 0.95)]
+        return []
+
+    follower = MotionAimLossFollower(
+        PeakHare(peaks),
+        lambda _: pytest.fail(
+            "Interleaved global recovery must not run a second full sweep"
+        ),
+        sweep=lambda t, near: (),
+        support_geometry=None,
+        diameter=lambda _: 8.0,
+        frame_time=lambda t: t * 0.05,
+        global_recovery_scout=scout,
+        **VARIANTS[GLOBAL_REACQUIRE_VARIANT],
+    )
+    follower.pos = np.array([100.0, 100.0])
+    follower.seen_t = 0
+    follower.since_tortoise = 1
+    follower.out[0] = follower.forward[0] = (100.0, 100.0, "hare")
+    follower.rows[0] = [(100.0, 100.0, 0.95)]
+    for t in range(1, 55):
+        follower.step(t)
+
+    assert calls == [(50, True), (51, False), (52, False), (53, False)]
+    assert 50 not in follower.out
+    assert follower.out[51] == (700.0, 100.0, "back")
+    assert follower.forward[54] == (712.0, 100.0, "hare")
+
+
+@pytest.mark.parametrize(
+    ("velocity", "at_anchor", "extra_look"),
+    [(2.0, False, False), (18.0, False, True), (18.0, True, False)],
+)
+def test_motion_aim_loss_looks_again_only_for_a_fast_local_miss(
+    velocity, at_anchor, extra_look
+):
+    from training.experiments.hare.follow import (
+        MOTION_AIM_LOSS_VARIANT,
+        VARIANTS,
+        MotionAimLossFollower,
+    )
+
+    centres = []
+
+    def peaks(t, centre):
+        centres.append(tuple(centre))
+        if at_anchor:
+            return [(100.0, 100.0, 0.95)]
+        return [(139.0, 100.0, 0.95)] if centre[0] > 132 else []
+
+    follower = MotionAimLossFollower(
+        PeakHare(peaks),
+        lambda _: pytest.fail("unexpected ordinary search"),
+        sweep=lambda t, near: pytest.fail("sweep before the deadline"),
+        support_geometry=None,
+        diameter=lambda _: 8.0,
+        frame_time=lambda t: t * 0.05,
+        **VARIANTS[MOTION_AIM_LOSS_VARIANT],
+    )
+    follower.pos = np.array([100.0, 100.0])
+    follower.vel = np.array([velocity, 0.0])
+    follower.seen_t = 0
+    follower.lost = 1
+    follower.out[0] = follower.forward[0] = (100.0, 100.0, "hare")
+    follower.rows[0] = [(100.0, 100.0, 0.95)]
+    follower.step(4)
+
+    assert centres[0] == (100.0, 100.0)
+    assert centres[1:] == ([(136.0, 100.0)] if extra_look else [])
+    assert follower.recovery_cost["motion_aim_looks"] == int(extra_look)
+    assert list(follower.forward) == [0]
+
+
+@pytest.mark.parametrize("earlier_motion", [True, False])
+def test_spare_recovery_requires_earlier_motion_and_resets_at_a_restart(earlier_motion):
+    from training.experiments.hare.follow import (
+        SPARE_RECOVERY_VARIANT,
+        VARIANTS,
+        StationarySpareFollower,
+    )
+
+    class Pitch:
+        def is_in_support(self, xy, margin_px):
+            return (xy[0] >= 100,)
+
+    spare = (40.0, 100.0, 0.95, None)
+    playable = (270.0, 100.0, 0.85, None)
+
+    def search(t):
+        return [spare] if t != 20 else [spare, playable]
+
+    def peaks(t, centre):
+        if centre[0] < 100:
+            return [spare[:3]]
+        if earlier_motion and 17 <= t < 20:
+            return [(270.0 + 8 * (t - 20), 100.0, 0.95)]
+        return [(270.0, 100.0, 0.95)]
+
+    follower = StationarySpareFollower(
+        PeakHare(peaks),
+        search,
+        support_geometry=Pitch(),
+        inside=lambda x, y: x >= 100,
+        diameter=lambda xy: 8.0,
+        frame_time=lambda t: t * 0.05,
+        allow_spare_recovery=lambda t: t < 32,
+        **VARIANTS[SPARE_RECOVERY_VARIANT],
+    )
+    for t in range(30):
+        follower.step(t)
+    if earlier_motion:
+        assert follower.forward[23] == (270.0, 100.0, "hare")
+        assert follower.forward[22] == (40.0, 100.0, "hare")
+        assert follower.recovery_cost["stationary_spares_displaced"] == 1
+        assert follower._search_without_spare(30) == []
+        assert not follower._candidate_is_spare(21, spare[:2])
+        follower.step(30)
+        follower.step(31)
+        follower.step(32)
+        assert follower._search_without_spare(32) == [spare]
+    else:
+        assert follower.forward[23] == (40.0, 100.0, "hare")
+        assert not follower.recovery_cost["stationary_spares_displaced"]
+
+
+def test_spare_recovery_preserves_a_stationary_in_field_ball():
+    from training.experiments.hare.follow import (
+        SPARE_RECOVERY_VARIANT,
+        VARIANTS,
+        StationarySpareFollower,
+    )
+
+    class Pitch:
+        def is_in_support(self, xy, margin_px):
+            return (xy[0] >= 100,)
+
+    ball = (120.0, 100.0, 0.95)
+    follower = StationarySpareFollower(
+        PeakHare(lambda *_: [ball]),
+        lambda _: [ball],
+        support_geometry=Pitch(),
+        inside=lambda x, y: x >= 100,
+        diameter=lambda xy: 8.0,
+        **VARIANTS[SPARE_RECOVERY_VARIANT],
+    )
+    for t in range(45):
+        follower.step(t)
+    assert follower.forward[44] == (*ball[:2], "hare")
+    assert not follower.recovery_cost["stationary_spares_displaced"]
 
 
 def test_scoring_keeps_forward_answers_apart_from_repairs():

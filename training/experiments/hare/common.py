@@ -133,12 +133,12 @@ def keep_active(verdicts: dict, offs: dict, ranges) -> dict:
     return {
         k: v
         for k, v in verdicts.items()
-        if k[0] in offs and any(a <= offs[k[0]] + k[1] <= b for a, b in ranges)
+        if k[0] in offs and in_ranges(offs[k[0]] + k[1], ranges)
     }
 
 
 def in_ranges(t: int, ranges) -> bool:
-    return any(a <= t <= b for a, b in ranges)
+    return any(a <= t < b for a, b in ranges)
 
 
 def dense_clips(verdicts, max_gap: int = MAX_GAP, min_labels: int = MIN_LABELS):

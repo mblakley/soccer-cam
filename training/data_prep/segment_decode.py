@@ -83,16 +83,29 @@ def iter_frames_from_clip(
     yield from _iter_one(av, str(clip), local_to_global, vrot, hwaccel, cluster_gap)
 
 
+def _presentation_clock(av, clip):
+    with av.open(str(clip)) as source:
+        stream = source.streams.video[0]
+        pts = sorted(p.pts for p in source.demux(stream) if p.pts is not None)
+        return pts, stream.time_base
+
+
+def segment_frame_times(clip):
+    """Elapsed presentation times in source-frame order, in seconds."""
+    import av  # noqa: PLC0415
+
+    pts, timebase = _presentation_clock(av, clip)
+    scale = float(timebase)
+    return [(p - pts[0]) * scale for p in pts]
+
+
 def _iter_one(av, clip, local, vrot, hwaccel, cluster_gap):
     from training.data_prep.warped_dataset import (  # noqa: PLC0415
         apply_display_rotation,
     )
 
     # presentation-order PTS: frame f (0-indexed, presentation order) has pts == pmap[f].
-    c = av.open(clip)
-    s = c.streams.video[0]
-    pmap = sorted(p.pts for p in c.demux(s) if p.pts is not None)
-    c.close()
+    pmap, _ = _presentation_clock(av, clip)
     n = len(pmap)
     pts_to_f = {p: i for i, p in enumerate(pmap)}
 

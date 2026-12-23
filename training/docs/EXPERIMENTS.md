@@ -2,6 +2,20 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-22 — Hare recovery alternatives
+
+Use the source presentation clock and compare direct detections, gap repairs
+and camera coverage separately. On the earlier three-clip comparison with
+three seeds, accurate forward positions rose from 284 to 306 of 708 checks.
+The ball was framed at 535 versus 550 checks. The interval on the coverage
+difference spanned −1.31 to +5.14 percentage points. Full searches increased
+from 636 to 813. This is weak evidence of a viewing improvement.
+
+Keep the motion-guided recovery path available for deeper tests. Retrospective
+searches can follow a fresh Detector B seed back through a gap. The separate
+expired-heading trial failed to demonstrate a reliable gain and remains an
+opt-in comparison. Neither trend establishes full-game quality.
+
 ## 2026-12-22 — Timestamp exclusion and recovery ordering
 
 The camera clock can produce persistent high scores. Filter its known rectangle
