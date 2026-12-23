@@ -2008,9 +2008,15 @@ PAIR_ANSWERS = {"same", "different", "unsure", "a_mixed", "b_mixed", "not_player
 BALL_ANSWERS = {"player", "loose", "cant_see", "out_of_play"}
 
 
+def _plain_name(name: str) -> bool:
+    """A single file or folder name: no separators, no ``..`` and no drive. On Windows
+    ``folder / "C:x"`` drops the folder, so a colon is refused too."""
+    return name not in ("", ".", "..") and not any(c in name for c in "/\\:")
+
+
 def _player_set_dir(set_id: str) -> Path:
     d = PLAYER_LABEL_DIR / set_id
-    if "/" in set_id or "\\" in set_id or not (d / "manifest.json").exists():
+    if not _plain_name(set_id) or not (d / "manifest.json").exists():
         raise HTTPException(404, f"Player-label set not found: {set_id}")
     return d
 
@@ -2053,7 +2059,7 @@ async def get_player_set(set_id: str):
 @app.get("/api/player-label/{set_id}/image/{name}")
 async def get_player_image(set_id: str, name: str):
     path = _player_set_dir(set_id) / "images" / name
-    if "/" in name or "\\" in name or not path.is_file():
+    if not _plain_name(name) or not path.is_file():
         raise HTTPException(404, f"Image not found: {name}")
     return FileResponse(path, media_type="image/jpeg")
 
@@ -2099,6 +2105,126 @@ async def submit_player_label(set_id: str, result: dict):
     (d / "labels.json").write_text(
         json.dumps([labels[k] for k in sorted(labels)], indent=1), encoding="utf-8"
     )
+    return {"accepted": True, "labeled": len(labels)}
+
+
+# ------------------------------------------------------------------
+# Ball-pick API: which of two marked spots is the game ball?
+# ------------------------------------------------------------------
+# Each set is a folder of BALL_PICK_DIR: manifest.json + images/ + labels.json.
+# An item shows two spots, "a" (further left in the picture) and "b". The page is
+# answered blind: where each spot came from stays in the manifest's "origin" and
+# is not sent to the browser. Answers are an inbox; nothing reads them as truth.
+
+BALL_PICK_DIR = Path(os.environ.get("BALL_PICK_DIR", "D:/training_data/ball_pick"))
+# skip: the ball is not clear in this frame (use the next clear one instead)
+PICK_ANSWERS = {"a", "b", "neither", "skip"}
+
+
+def _pick_set_dir(set_id: str) -> Path:
+    d = BALL_PICK_DIR / set_id
+    if not _plain_name(set_id) or not (d / "manifest.json").exists():
+        raise HTTPException(404, f"Ball-pick set not found: {set_id}")
+    return d
+
+
+def _load_pick_manifest(set_id: str) -> dict:
+    return json.loads(
+        (_pick_set_dir(set_id) / "manifest.json").read_text(encoding="utf-8")
+    )
+
+
+def _load_pick_labels(set_id: str) -> dict[str, dict]:
+    p = BALL_PICK_DIR / set_id / "labels.json"
+    if not p.exists():
+        return {}
+    return {r["item"]: r for r in json.loads(p.read_text(encoding="utf-8"))}
+
+
+@app.get("/api/ball-pick")
+async def list_pick_sets():
+    """Ball-pick sets with progress."""
+    if not BALL_PICK_DIR.exists():
+        return []
+    out = []
+    for d in sorted(BALL_PICK_DIR.iterdir()):
+        if not (d / "manifest.json").exists():
+            continue
+        m = _load_pick_manifest(d.name)
+        out.append(
+            {
+                "set": d.name,
+                "title": m.get("title", d.name),
+                "items": len(m["items"]),
+                "labeled": len(_load_pick_labels(d.name)),
+            }
+        )
+    return out
+
+
+@app.get("/api/ball-pick/{set_id}")
+async def get_pick_set(set_id: str):
+    """What the page needs, without where each spot came from, plus the answers so far."""
+    m = _load_pick_manifest(set_id)
+    shown = ("id", "caption", "images", "center", "a", "b")
+    return {
+        "title": m.get("title", set_id),
+        "items": [
+            {k: ({"at": i[k]["at"]} if k in ("a", "b") else i.get(k)) for k in shown}
+            for i in m["items"]
+        ],
+        "labels": _load_pick_labels(set_id),
+    }
+
+
+@app.get("/api/ball-pick/{set_id}/image/{name}")
+async def get_pick_image(set_id: str, name: str):
+    path = _pick_set_dir(set_id) / "images" / name
+    if not _plain_name(name) or not path.is_file():
+        raise HTTPException(404, f"Image not found: {name}")
+    return FileResponse(path, media_type="image/jpeg")
+
+
+@app.post("/api/ball-pick/{set_id}/result")
+async def submit_pick(set_id: str, result: dict):
+    """Store one answer: {"item": "k001", "answer": "a"|"b"|"neither"|"skip",
+    "other_is_ball": bool (optional)}. An empty answer clears the item.
+
+    ``other_is_ball`` goes with "a" or "b": the spot not picked is a real ball
+    too (a spare), so it must never be taught as "not a ball".
+    """
+    d = _pick_set_dir(set_id)
+    items = {i["id"]: i for i in _load_pick_manifest(set_id)["items"]}
+    item = items.get(str(result.get("item")))
+    if item is None:
+        raise HTTPException(400, "unknown item")
+    labels = _load_pick_labels(set_id)
+    answer = result.get("answer")
+    if not answer:
+        labels.pop(item["id"], None)
+    else:
+        if not isinstance(answer, str) or answer not in PICK_ANSWERS:
+            raise HTTPException(400, f"answer must be one of {sorted(PICK_ANSWERS)}")
+        spare = result.get("other_is_ball", False)
+        if not isinstance(spare, bool) or (spare and answer not in ("a", "b")):
+            raise HTTPException(400, "other_is_ball goes with an answer of a or b")
+        row = {
+            "item": item["id"],
+            "answer": answer,
+            # where the frame is, so an answer can be placed without the manifest
+            **{k: item.get(k) for k in ("game_id", "seg", "f")},
+            "source": "human",
+            "submitted_at": datetime.now(UTC).isoformat(),
+        }
+        if answer in ("a", "b"):
+            row["xy"] = item[answer]["xy"]  # source pixels
+            row["other_is_ball"] = spare
+        labels[item["id"]] = row
+    tmp = d / "labels.json.tmp"
+    tmp.write_text(
+        json.dumps([labels[k] for k in sorted(labels)], indent=1), encoding="utf-8"
+    )
+    tmp.replace(d / "labels.json")
     return {"accepted": True, "labeled": len(labels)}
 
 
