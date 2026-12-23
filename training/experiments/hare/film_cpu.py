@@ -86,16 +86,17 @@ def write(path, data):
 
 
 def verify_models(args):
-    files = {
-        "hare": args.hare_dir / "hare.onnx",
-        "spec": args.hare_dir / "manifest.json",
-        "person": args.person_model,
-        "detector_b": args.detector_b,
-        "field": args.field_model,
-    }
+    files = {}
+    if not args.players_only:
+        files.update(
+            hare=args.hare_dir / "hare.onnx",
+            spec=args.hare_dir / "manifest.json",
+            detector_b=args.detector_b,
+        )
+    files.update(person=args.person_model, field=args.field_model)
     for name, file in files.items():
         require(digest(file) == WEIGHTS[name], f"Unexpected {name} model in {file}")
-    return WEIGHTS.copy()
+    return {name: WEIGHTS[name] for name in files}
 
 
 def run_stream(
@@ -120,28 +121,26 @@ def run_stream(
         play_guide=guide,
         pitch_bounds=pitch_table.PitchTable() if guide else None,
     )
-    hare = OnlineHare(n, args.hare_dir)
     people = TiledPersonDetector(cpu_session(args.person_model), poly, width, height)
-    opts = ort.SessionOptions()
-    opts.intra_op_num_threads = args.b_threads
-    engine = ort.InferenceSession(
-        str(args.detector_b), sess_options=opts, providers=[CPU]
-    )
-    providers = {
-        name: s.get_providers()
-        for name, s in [
-            ("hare", hare.session),
-            ("person", people.session),
-            ("detector_b", engine),
-        ]
-    }
+    providers = {"person": people.session.get_providers()}
+    recovery = RecoverySearch()
+    hare = detector = search = None
+    if not args.players_only:
+        hare = OnlineHare(n, args.hare_dir)
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = args.b_threads
+        engine = ort.InferenceSession(
+            str(args.detector_b), sess_options=opts, providers=[CPU]
+        )
+        providers.update(
+            hare=hare.session.get_providers(), detector_b=engine.get_providers()
+        )
+        detector = DetrBoxDetector(
+            engine, DetectorConfig(polygon=poly, src_w=width, src_h=height)
+        )
+        search = Search(detector, clock, hare, recovery)
     require(all(p == [CPU] for p in providers.values()), "Non CPU provider")
     receipt.update(model_providers=providers, person_tiles=1 + len(people.origins))
-    detector = DetrBoxDetector(
-        engine, DetectorConfig(polygon=poly, src_w=width, src_h=height)
-    )
-    recovery = RecoverySearch()
-    search = Search(detector, clock, hare, recovery)
     gj = {
         "segments": [
             {"seg": path.stem, "global_offset": 0, "frames": n, "w": width, "h": height}
@@ -156,7 +155,8 @@ def run_stream(
     worker = cpu_stream.PersonWorker(people)
     queue = ParallelOutput(writer)
     capacity = args.commit + args.lookahead + 2
-    sampled, held = {}, deque()
+    sampled = {t: [] for t in grid} if args.players_only else {}
+    held = deque()
     last_known = 0
     timers = {
         "decode_wait_s": 0.0,
@@ -179,7 +179,7 @@ def run_stream(
         exterior_hold.ExteriorHold(
             poly, diameter, lambda t, xy: (hare.inverse[t] @ [*xy, 1.0])[:2]
         )
-        if args.hold_exterior
+        if args.hold_exterior and hare is not None
         else None
     )
 
@@ -189,12 +189,21 @@ def run_stream(
         count = 0
         for i, picture in pictures:
             timers["decode_wait_s"] += perf_counter() - waiting
-            require(
-                i == count and picture.bgr.shape[:2] == (height, width),
-                "Native order or size changed",
-            )
+            require(i == count, "Native order changed")
+            if picture.bgr is None:
+                require(
+                    args.players_only and i % args.person_step != 0,
+                    "Missing BGR measurement",
+                )
+                require(
+                    (picture.native.width, picture.native.height) == (width, height),
+                    "Native size changed",
+                )
+            else:
+                require(picture.bgr.shape[:2] == (height, width), "Native size changed")
             queue.limit(capacity - len(held) - 1)
-            hare.accept(i, picture.affine)
+            if hare is not None:
+                hare.accept(i, picture.affine)
             held.append((i, picture.native, picture.affine, picture.audio))
             peak = max(peak, len(held) + queue.pending)
             require(peak <= capacity, "Unbounded render queue")
@@ -207,8 +216,9 @@ def run_stream(
 
     def advance(now, followers):
         nonlocal last_known, emitted
-        available = n if now == n - 3 else now + 1
-        track = followers[VARIANT]
+        # Only the tracker consumes two future pictures before its last callback.
+        available = n if followers is not None and now == n - 3 else now + 1
+        track = followers[VARIANT] if followers is not None else None
         if hold is not None:
             claim = track.forward.get(now)
             if hold.observe(now, clock[now], claim):
@@ -217,16 +227,17 @@ def run_stream(
             end = planner.next_end
             worker.flush()
             at = perf_counter()
-            lo = max(0, (last_known - hare.keep - 4) // GRID * GRID)
-            sampled.update(
-                sample_ball(
-                    track,
-                    search.by_frame,
-                    range(lo, end, GRID),
-                    diameter,
-                    withheld=withheld,
+            if hare is not None:
+                lo = max(0, (last_known - hare.keep - 4) // GRID * GRID)
+                sampled.update(
+                    sample_ball(
+                        track,
+                        search.by_frame,
+                        range(lo, end, GRID),
+                        diameter,
+                        withheld=withheld,
+                    )
                 )
-            )
             last_known = end
             boxes = {}
             last_observed = (end - 1) // args.person_step * args.person_step
@@ -278,40 +289,56 @@ def run_stream(
 
     try:
         with worker, queue:
-            trials, _, _, missing = follow.run_clip(
-                work,
-                gj,
-                (2, n - 3),
-                {},
-                hare,
-                lambda _: search,
-                work,
-                trace=False,
-                diameter=diameter,
-                inside=inside,
-                geometry=geom,
-                variants=(VARIANT,),
-                clocks={0: clock},
-                frame_source=decoded(),
-                on_step=advance,
-            )
-            require(not missing, "Untracked inputs")
+            if args.players_only:
+                for i, _ in decoded():
+                    advance(i, None)
+            else:
+                trials, _, _, missing = follow.run_clip(
+                    work,
+                    gj,
+                    (2, n - 3),
+                    {},
+                    hare,
+                    lambda _: search,
+                    work,
+                    trace=False,
+                    diameter=diameter,
+                    inside=inside,
+                    geometry=geom,
+                    variants=(VARIANT,),
+                    clocks={0: clock},
+                    frame_source=decoded(),
+                    on_step=advance,
+                )
+                require(not missing, "Untracked inputs")
             queue.finish(source.audio_tail)
     finally:
-        hare.frames.clear()
-        detector.close()
+        if hare is not None:
+            hare.frames.clear()
+        if detector is not None:
+            detector.close()
     require(
         not held and emitted == len(planner.commands) == n, "Dropped or repeated output"
     )
     require(list(worker.rows) == list(measurements), "Incomplete player samples")
-    f = trials[VARIANT]
-    exact = sample_ball(f, search.by_frame, grid, diameter, withheld=withheld)
+    f = None if args.players_only else trials[VARIANT]
+    variant = "players_only" if args.players_only else VARIANT
+    scans = [] if search is None else search.scans
+    crops = 0 if f is None else f.crops
+    cost = {} if f is None else f.recovery_cost
+    raw_final = {} if f is None else f.out
+    raw_forward = {} if f is None else f.forward
+    exact = (
+        sampled
+        if f is None
+        else sample_ball(f, search.by_frame, grid, diameter, withheld=withheld)
+    )
     # Publish only eligible positions. Keep the original vetoed observations
     # separately so withholding a claim can never count as a recovered ball.
     published = {
-        t: p for t, p in f.out.items() if exterior_hold.eligible(p, withheld.get(t))
+        t: p for t, p in raw_final.items() if exterior_hold.eligible(p, withheld.get(t))
     }
-    forward = {t: p for t, p in f.forward.items() if t not in withheld}
+    forward = {t: p for t, p in raw_forward.items() if t not in withheld}
     require(
         sampled == exact,
         "Ball repair changed an observation outside the retained history",
@@ -336,32 +363,34 @@ def run_stream(
     write(
         work / "hare-track-evidence.json",
         {
-            "variant": VARIANT,
-            "crop_count": f.crops,
-            "aligned_neighbor_crops": hare.aligned_crops,
+            "variant": variant,
+            "crop_count": crops,
+            "aligned_neighbor_crops": hare.aligned_crops if hare is not None else 0,
             "person_sample_frames": len(worker.rows),
             "people_elapsed_s": worker.call_seconds,
-            "scans": search.scans,
+            "scans": scans,
             "track_seconds": perf_counter() - started,
             "final_counts": Counter(p[2] for p in published.values()),
             "final": published,
             "forward": forward,
             "exterior_hold": args.hold_exterior,
-            "withheld_forward": {t: f.forward[t] for t in withheld},
-            "withheld_final": {t: p for t, p in f.out.items() if t not in published},
-            "scout_cost": f.recovery_cost,
+            "withheld_forward": {t: raw_forward[t] for t in withheld},
+            "withheld_final": {
+                t: p for t, p in raw_final.items() if t not in published
+            },
+            "scout_cost": cost,
         },
     )
     receipt.update(
-        b_counts=dict(Counter(s["search_mode"] for s in search.scans)),
+        b_counts=dict(Counter(s["search_mode"] for s in scans)),
         b_local_seconds=recovery.local_seconds,
         b_full_seconds=recovery.full_seconds,
         person_seconds=worker.call_seconds,
         person_stall_seconds=worker.stall_seconds,
         person_samples=len(worker.rows),
         observation_frames=len(grid),
-        hare_crops=f.crops,
-        hare_variant=VARIANT,
+        hare_crops=crops,
+        hare_variant=variant,
         exterior_hold=args.hold_exterior,
         limit_camera_holds=args.limit_camera_holds,
         moving_ball_updates=sum(
@@ -371,8 +400,8 @@ def run_stream(
             len(d.get("expired_camera_hints", ())) for d in planner.diagnostics
         ),
         withheld_forward=len(withheld),
-        withheld_final=len(f.out) - len(published),
-        hare_recovery_cost=f.recovery_cost,
+        withheld_final=len(raw_final) - len(published),
+        hare_recovery_cost=cost,
         peak_unrendered_frames=peak,
         output_stall_seconds=queue.stall_seconds,
         peak_output_backlog=queue.peak_pending,
@@ -405,13 +434,18 @@ def run(args):
         "onnx_provider": CPU,
         "render_decoder": "software",
         "render_encoder": "software",
-        "hare_frame_storage": "native_raw",
+        "hare_frame_storage": None if args.players_only else "native_raw",
+        "players_only": args.players_only,
         "source_decodes": 0,
         "person_step": args.person_step,
         "person_proxies": "nearest by source time, camera only",
         "global_player_check": False,
-        "global_search_policy": "source_time_calls/1",
-        "recovery_policy": asdict(recovery_schedule.POLICY),
+        "global_search_policy": "disabled"
+        if args.players_only
+        else "source_time_calls/1",
+        "recovery_policy": None
+        if args.players_only
+        else asdict(recovery_schedule.POLICY),
         "b_threads": args.b_threads,
         "native_luma": True,
         "stabilization_strength": args.strength,
@@ -492,6 +526,7 @@ def run(args):
             sha,
             args.field_model,
             strength=args.strength,
+            bgr_step=args.person_step if args.players_only else 1,
         )
         with cpu_stream.prefetch_frames(shared, max_lead=2) as pictures:
             key, field = next(pictures)
@@ -584,10 +619,14 @@ def arguments(argv=None):
     parser.add_argument(
         "--hare-dir",
         type=Path,
-        required=True,
         help="Directory containing manifest.json and hare.onnx",
     )
-    parser.add_argument("--detector-b", type=Path, required=True)
+    parser.add_argument("--detector-b", type=Path)
+    parser.add_argument(
+        "--players-only",
+        action="store_true",
+        help="Guide the film with measured players alone, skipping Hare and Detector B",
+    )
     parser.add_argument(
         "--person-model", type=Path, default=Path("video_grouper/models/person.onnx")
     )
@@ -616,7 +655,14 @@ def arguments(argv=None):
     parser.add_argument("--b-threads", type=int, default=4)
     parser.add_argument("--commit", type=int, default=80)
     parser.add_argument("--lookahead", type=int, default=100)
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.players_only:
+        if args.hold_exterior:
+            parser.error("--hold-exterior requires a ball tracker")
+        args.play_guide = True
+    elif args.hare_dir is None or args.detector_b is None:
+        parser.error("Supply --hare-dir and --detector-b or use --players-only")
+    return args
 
 
 if __name__ == "__main__":

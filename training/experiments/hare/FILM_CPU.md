@@ -17,6 +17,21 @@ python -m training.experiments.hare.film_cpu $source $outputDirectory `
     --require-clean
 ```
 
+For the independent player-only comparison, use the same source, field model
+and person model. The player-only command enables the wide guide, skips both
+ball models and records the variant as `players_only`.
+
+```powershell
+python -m training.experiments.hare.film_cpu $source $outputDirectory `
+    --field-model $fieldModel --players-only --require-clean
+```
+
+In this mode the decoder still releases every native picture for stabilization
+and rendering. BGR conversion applies only to the union of the startup field
+samples and every `--person-step` frame. Missing ball observations are by
+design. Score the camera against independent source marks. A tracker accuracy
+or recovery statistic would be meaningless here.
+
 Pass `--source-sha256` to pin a known input. No score labels, event boundaries,
 previous camera commands, or cached detections are inputs. Use native landscape
 panoramas. Rotation and missing, duplicate or out-of-order decoded timestamps

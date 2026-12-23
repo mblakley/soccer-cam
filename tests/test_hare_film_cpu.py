@@ -40,11 +40,26 @@ def test_refuse_unknown_model(tmp_path):
         film.verify_models(args)
 
 
+def test_player_mode_requires_only_field_and_person_weights(tmp_path, monkeypatch):
+    base = ["game.mp4", str(tmp_path), "--field-model", "field"]
+    with pytest.raises(SystemExit):
+        film.arguments(base)
+    with pytest.raises(SystemExit):
+        film.arguments([*base, "--players-only", "--hold-exterior"])
+    args = film.arguments([*base, "--players-only"])
+    assert args.play_guide and args.detector_b is args.hare_dir is None
+    models = {args.person_model: "person", args.field_model: "field"}
+    monkeypatch.setattr(film, "digest", lambda p: film.WEIGHTS[models[p]])
+    assert set(film.verify_models(args)) == {"field", "person"}
+
+
+@pytest.mark.parametrize("players_only", [False, True])
 @pytest.mark.parametrize("n", [180, 261, 262, 401])
-def test_rolling_stream_with_audio(tmp_path, monkeypatch, n):
+def test_rolling_stream_with_audio(tmp_path, monkeypatch, n, players_only):
     args = options(tmp_path)
     assert args.play_guide is False
-    args.play_guide = n == 401
+    args.players_only = players_only
+    args.play_guide = players_only or n == 401
     (tmp_path / "manifest.json").write_text(
         json.dumps({"input": {"offsets": [-2, 0, 2]}})
     )
@@ -60,6 +75,14 @@ def test_rolling_stream_with_audio(tmp_path, monkeypatch, n):
     monkeypatch.setattr(
         film, "build_field_geometry", lambda *a, **k: SimpleNamespace(valid=True)
     )
+    if players_only:
+
+        def unexpected(*a, **k):
+            pytest.fail("Player-only film invoked a ball model")
+
+        monkeypatch.setattr(film, "OnlineHare", unexpected)
+        monkeypatch.setattr(film.ort, "InferenceSession", unexpected)
+        monkeypatch.setattr(film.follow, "run_clip", unexpected)
 
     class People:
         def __init__(self, session, *_):
@@ -125,7 +148,7 @@ def test_rolling_stream_with_audio(tmp_path, monkeypatch, n):
     events = []
 
     def video(i, native, command, affine, pts):
-        assert native == i == command[0]
+        assert native.index == i == command[0]
         assert pts == packet_pts[i]
         events.append(("v", i))
 
@@ -136,8 +159,10 @@ def test_rolling_stream_with_audio(tmp_path, monkeypatch, n):
             yield (
                 i,
                 SimpleNamespace(
-                    native=i,
-                    bgr=np.full((8, 12, 3), i, np.int32),
+                    native=SimpleNamespace(index=i, width=12, height=8),
+                    bgr=None
+                    if players_only and i % args.person_step
+                    else np.full((8, 12, 3), i, np.int32),
                     audio=[i],
                     affine=((1.0, 0.0, 0.0), (0.0, 1.0, 0.0)),
                 ),
@@ -160,6 +185,12 @@ def test_rolling_stream_with_audio(tmp_path, monkeypatch, n):
     assert not receipt["limit_camera_holds"] and not receipt["expired_camera_hints"]
     assert receipt["person_samples"] == len(range(0, n, 40))
     assert receipt["observation_frames"] == len(range(0, n, 4))
+    if players_only:
+        assert receipt["hare_variant"] == "players_only"
+        assert set(receipt["model_providers"]) == {"person"}
+        assert receipt["hare_crops"] == 0 and receipt["b_counts"] == {}
+        evidence = json.loads((tmp_path / "hare-track-evidence.json").read_bytes())
+        assert not any(evidence[k] for k in ("forward", "final", "scans"))
     assert (
         json.loads((tmp_path / "camera_path.json").read_text())["frames"][-1][0]
         == n - 1
