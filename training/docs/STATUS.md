@@ -1,5 +1,13 @@
 # Current Status
 
+## 2026-12-23 — Swipe page for choosing the game ball
+
+- `/static/ball-pick.html` on the labelling server shows two marked spots on one frame. Swipe
+  toward the game ball, up for neither, down when the ball is not clear in that frame. The page
+  does not say where each spot came from.
+- Answers land in `D:/training_data/ball_pick/<set>/labels.json`. They are an inbox: no tool
+  merges them into the game files yet.
+
 ## 2026-12-21 — A lost flight is filled with a gravity arc, not a straight line
 
 - When the framer bridges a gap between two linked ball rows and the gap's own weak detector
