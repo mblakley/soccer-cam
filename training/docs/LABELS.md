@@ -74,6 +74,8 @@ Use `training/data_prep/game_sidecars.py`. Never parse the file yourself
 
 Rows listed in `data_prep/known_wrong_rows.json` are left out unless the caller names their list in
 `include_known_wrong=`; a row since corrected in place (`label_fix`) counts again.
+A mark its author later says is not on the ball, without saying where the ball is, goes there under
+`marked_spot_is_not_the_ball`: `not_visible` would claim more than was judged.
 
 Rules: only the named sources count (people by default); among those, **the last row of a frame in
 the file wins**, so a later "not visible" removes an earlier ball. To drop warm-up, halftime and
