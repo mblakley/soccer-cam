@@ -2,6 +2,69 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-23 — Player-only film of a full held-out game: 135/162, below the bar
+
+**Question, fixed before the run.** Does the player-led camera, with no ball
+model, keep the ball in the picture on a game never used for development?
+At least 90% within 8 h/90 min would make it the baseline.
+
+**Method.** `ec80eeb1`, clean tree, July 12 Niagara (4,199.9 s, 82,320
+frames), laptop CPU, one source decode, person model every 40 frames, fixed
+66° lens, commit 80, lookahead 100. Scored on 200 uniform human samples: 162
+visible, 23 obscured, 15 not visible.
+
+**Result: failed on coverage, passed on time.**
+
+| | In picture | |
+|---|---|---|
+| All | 135/162 | 83.3% (95% Wilson interval 76.8–88.3%, treating samples as independent) |
+| First half | 67/78 | 85.9% |
+| Second half | 68/84 | 81.0% |
+
+Processing took 13,760.5 s, or 4.91 h/90 min, with other work on the host
+and low memory near the end. Every frame was encoded, 65,629 audio packets
+were unchanged with zero drift, no solver fallback occurred, and all 162
+pixel checks passed. There were 241 pan reversals of 3° or more, 3.4 a
+minute. The 99th percentile half-second pan speed was 14.8°/s.
+
+**Where it missed.** With the ball in the lower half of the source picture
+(y >= 1000, nearer the camera) it missed 18 of 36; above that, 9 of 126.
+Eleven misses were within 160 source pixels of the edge and 13 were more
+than 400 away. The eight furthest were viewed. In most of them the ball is
+large and plainly visible while a few players take a throw-in or a free kick,
+or hold the ball, and the camera follows a larger group elsewhere. Two are
+stoppages with the ball in someone's hands or at the goalkeeper's feet.
+
+**Limits.** This says nothing about ball tracking or touches, since no ball
+model ran. The marks are too sparse to time recovery. The game is spent: do
+not tune on it or mine it.
+
+**Conclusion.** Players alone are not enough. Find the same kind of loss,
+restarts near the camera with few players around the ball, in other games,
+and test there whether finding the ball fixes it.
+
+**Western control for this mode.** The player-only film matched the film with
+ball steering: 126/135, all 4,220 camera commands identical, 761.7 s (5.27
+h/90 min), 116 BGR conversions, 3,390 audio packets, zero drift.
+
+## 2026-12-23 — Review of doubtful Hare training frames
+
+The labeller judged 52 training frames where v8 seed 1 and the saved mark
+disagree, without being told which mark was which. The saved mark was chosen
+36 times, neither 3 times, and 12 frames were unclear. The one pick for the
+detector was withdrawn on a second look. In four of the 36 the detector had found a
+spare ball. So most disagreements are detector mistakes, not label errors.
+
+Rules for the next training set, from this review and an earlier 11-frame sheet:
+
+- Pair each reviewed false find with the real ball in the same frame (32 pairs).
+- A frame that is unclear is neither a positive nor a negative. Use a nearby
+  clear one. Keep balls that are hard but visible.
+- A spare ball is never taught as background: crop it out or ignore it.
+- Disputed frames stay out until a person settles them.
+- `ds_v8` was built before the corrections of 2026-12-23. Update samples
+  Fairport 170 and 532 and BU15 456 before training on it again.
+
 ## 2026-12-23 — More consistent searches did not improve Western framing
 
 On `bccd9cda` all 372 live decisions agreed with an independent count

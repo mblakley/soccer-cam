@@ -2,6 +2,13 @@
 
 Per-game observations about quality, orientation, and quirks. Machine-readable metadata is in `game_registry.json` — this file captures human observations.
 
+## 2026-07-12 Niagara Falls — spent as a held-out game
+
+Scored once at `ec80eeb1`, player-only: 135/162. Do not tune on it or mine
+it. The camera is at the near touchline, so throw-ins and free kicks on that
+side show a large ball with few players around it, often far from the main
+group. The far right end was missed at all four marks past source x 7000.
+
 ## 2026-05-30 Western NY Flash — near touchline
 
 The rolling baseline at `a339cf29` misses local frames 3355–3515 on

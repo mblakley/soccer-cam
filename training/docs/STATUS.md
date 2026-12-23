@@ -8,8 +8,11 @@ attacking end then reached 532/551 on six cached development clips and
 126/135 on the actual Western NY Flash clip. Pursuit near the touchline
 still needs attention. Keep v8 seed 1 and retain Detector B for recovery.
 Use source-time search limits and clean revisions for further films.
-The next check is the same development clip under the fixed schedule.
-Keep the July 12 full-game labels out of development.
+On the held-out July 12 game the player-only film kept 135/162 (83.3%) at
+4.91 h/90 min: fast enough, but below the 90% bar. The worst losses are
+restarts near the camera, with the ball plainly visible and the camera on a
+larger group. Next: find such losses in development games and test whether
+looking for the ball fixes them. July 12 is spent; keep it out of development.
 
 ## 2026-12-21 — Ball labels read and written one way
 
