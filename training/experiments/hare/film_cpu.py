@@ -13,6 +13,7 @@ import os
 import platform
 import shutil
 from collections import Counter, deque
+from dataclasses import asdict
 from pathlib import Path
 from time import perf_counter
 
@@ -30,6 +31,7 @@ from training.experiments.hare import (
     follow,
     pitch_table,
     play_guide,
+    recovery_schedule,
     rolling_camera,
     run_version,
     single_decode,
@@ -408,7 +410,8 @@ def run(args):
         "person_step": args.person_step,
         "person_proxies": "nearest by source time, camera only",
         "global_player_check": False,
-        "global_search_policy": "loss-driven time-bounded full and near",
+        "global_search_policy": "source_time_calls/1",
+        "recovery_policy": asdict(recovery_schedule.POLICY),
         "b_threads": args.b_threads,
         "native_luma": True,
         "stabilization_strength": args.strength,
@@ -441,6 +444,7 @@ def run(args):
             follow,
             pitch_table,
             play_guide,
+            recovery_schedule,
             run_version,
             single_decode,
             rolling_camera,

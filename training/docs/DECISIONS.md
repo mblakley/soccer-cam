@@ -2,6 +2,23 @@
 
 Append-only. Never delete entries — if a decision is reversed, add a new entry explaining why.
 
+## 2026-12-23 — Base Detector B recovery on the film clock
+
+In the single-pass laptop experiment, spending the measured duration of a
+detector call meant another machine or background task could change which
+picture the tracker searched next. That can change the rest of the film.
+Use the same number of search opportunities on every machine for the same
+ordered requests. Keep the original minimum gaps and the ability to save
+unused calls for a hard passage. Break equal-distance tile ties by row and
+column. Leave backward tracking and the confidence checks intact.
+
+The earlier full laptop run spent about 17.87 s per full search and 1.41 s
+per local one. Its old rates of 0.65 and 0.35 processing seconds per second
+of footage translate to roughly one search per 28 s and 4 s, respectively.
+The first refill at 9 s and 1 s approximates the original startup allowance.
+These constants are fixed across hosts. Measure actual throughput separately.
+Changing this policy needs a new version and a matched development check.
+
 ## 2026-12-23 — Make each measured result traceable to a clean checkout
 
 A branch name alone did not identify the code used by the first full Hare film.

@@ -27,9 +27,13 @@ directory outside the checkout. The flag checks the entire worktree before
 the run and again before publication. An outstanding change or an intervening
 commit fails the check. The film receipt or training manifest records the Git
 revision, effective arguments, Python and package versions. Keep it with the
-private source, evaluation clock, labels, weights and scoring scripts. Search
-allowances depend on elapsed time, so keep the original observations for an
-exact camera replay. A new live run may use a different search schedule.
+private source, evaluation clock, labels, weights and scoring scripts.
+Keep the original observations and commands. Films through `a339cf29` used
+wall-clock allowances, so the same revision alone cannot reconstruct those
+search decisions. The current scheduler depends only on the ordered requests
+and their source times. Compare the search modes, candidate coordinates,
+camera commands and presentation timestamps separately from runtime and
+encoder metadata when checking a second machine.
 
 ## What the command measures
 
@@ -45,11 +49,16 @@ exact camera replay. A new live run may use a different search schedule.
   emitted corrections are checked against smoothing the whole measurement
   history. The final renderer uses those same corrections.
 * Hare sees each available native step with a two-frame lookahead. Detector B
-  runs on recovery requests. Whole searches have a 12 s initial allowance
-  plus 0.65 processing seconds per source second. Local searches use two
-  nearby tiles and 1 s plus 0.35 per source second. A call can finish after
-  its allowance. These are measured wall-time budgets, so contention can
-  change the exact frames searched.
+  runs on recovery requests. The `source_time_calls/1` policy gives each film
+  one full and one local search at the start. A second full search becomes
+  available at 9 s, then one more every 28 s. A second local search becomes
+  available at 1 s, then one more every 4 s. Unused calls accumulate. The
+  minimum gap is 6 s for full searches and 12 s when a nearby location is
+  available. Local searches use up to two tiles at least 0.45 s apart.
+  At 90 minutes these allowances permit up to 194 full and 1,351 local
+  searches. Each request records its source time in microseconds, whether
+  there was a nearby location and the chosen mode. Detector runtimes measure
+  cost only. Slower machines do the same work for the same requests.
 * Every fourth native frame supplies a camera observation slot. A missing
   ball stays missing. Player detections default to every 40 frames. The
   camera uses the nearest available player set by presentation time. Those

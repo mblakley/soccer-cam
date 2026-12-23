@@ -11,6 +11,11 @@ import onnxruntime as ort
 
 from training.experiments.hare import follow
 from training.experiments.hare.exterior_hold import eligible
+from training.experiments.hare.recovery_schedule import (
+    POLICY,
+    RecoverySchedule,
+    source_us,
+)
 from video_grouper.inference.detr_detector import TILE
 
 
@@ -92,42 +97,34 @@ class OnlineHare(follow.HareModel):
 
 
 class RecoverySearch:
-    """Use source time for search cadence and elapsed detector time for budgets."""
+    """Reserve an attempt before detection. Detector runtimes are telemetry only."""
 
     def __init__(self):
-        self.last_full = self.last_local = float("-inf")
+        self.schedule = RecoverySchedule()
         self.full_seconds = self.local_seconds = 0.0
 
-    def can_start_full(self, source_seconds):
-        return (
-            source_seconds - self.last_full >= 6.0
-            and self.full_seconds <= 12.0 + 0.65 * source_seconds
-        )
-
     def __call__(self, detector, frame, near, source_seconds):
-        since_full = source_seconds - self.last_full
-        if self.can_start_full(source_seconds) and (near is None or since_full >= 12.0):
-            self.last_full = source_seconds
+        mode = self.schedule.reserve(
+            source_us(source_seconds), near_first=near is not None
+        )
+        if mode == "full":
             started = perf_counter()
             rows = detector.detect(frame)
             self.full_seconds += perf_counter() - started
             return rows, "full"
 
-        if (
-            near is None
-            or source_seconds - self.last_local < 0.45
-            or self.local_seconds > 1.0 + 0.35 * source_seconds
-        ):
+        if mode == "deferred":
             return [], "deferred"
 
-        self.last_local = source_seconds
         origins = sorted(
             detector.origins,
             key=lambda origin: (
                 (origin[0] + TILE / 2 - near[0]) ** 2
-                + (origin[1] + TILE / 2 - near[1]) ** 2
+                + (origin[1] + TILE / 2 - near[1]) ** 2,
+                origin[1],
+                origin[0],
             ),
-        )[:2]
+        )[: POLICY.local_tiles]
         started = perf_counter()
         rows = self.detect_tiles(detector, frame, origins)
         self.local_seconds += perf_counter() - started
@@ -158,6 +155,7 @@ class Search:
         self.scans.append(
             {
                 "frame": t,
+                "source_us": source_us(self.clock[t]),
                 "near_first": near is not None,
                 "cached": False,
                 "wall_s": elapsed,

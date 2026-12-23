@@ -2,6 +2,17 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-23 — Remove elapsed runtime from search decisions
+
+At `a339cf29`, a 9 s request after an initial full search could be granted
+after a 16 s call but deferred after a 20 s call. The source was identical.
+Replace the wall-time debit with `source_time_calls/1`. In a 1,801-request
+test, simulated 1 ms and 90 s calls with reversed tile enumeration gave the
+same decisions and selected tiles. A continuous-loss test hit the expected
+90-minute limits of 194 full and 1,351 local calls. All 49 focused tests
+passed. This establishes the scheduling rule under injected delays. It does
+not establish model or video identity on another computer.
+
 ## 2026-12-23 — Leave space toward the attacking end
 
 Against `52677e2a`, the clean `a339cf29` replay framed 532/551 marks,

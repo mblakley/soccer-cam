@@ -102,7 +102,7 @@ def test_search_uses_native_index_and_records_all_attempts(monkeypatch):
         detect=detect,
         _detect_tiles=detect_tiles,
     )
-    times = [0, 0.3, 0.55, 6, 11.99, 12, 18]
+    times = [0, 0.3, 0.55, 9, 14.99, 15, 37]
     frames = film.IndexedFrames(10)
     for i in range(len(times)):
         frames.add(i, object())
@@ -120,6 +120,9 @@ def test_search_uses_native_index_and_records_all_attempts(monkeypatch):
     assert search.by_frame == {0: full, 1: local, 3: local + full, 5: local, 6: full}
     assert recovery.full_seconds == 2.25
     assert recovery.local_seconds == 0.75
+    assert [r["source_us"] for r in search.scans] == [
+        round(times[r["frame"]] * 1e6) for r in search.scans
+    ]
     assert all(row["cached"] is False for row in search.scans)
     assert [
         (row["frame"], row["search_mode"], row["wall_s"]) for row in search.scans
@@ -135,21 +138,36 @@ def test_search_uses_native_index_and_records_all_attempts(monkeypatch):
     ]
 
 
-def test_recovery_checks_elapsed_allowances_before_each_call():
-    recovery = film.RecoverySearch()
-    recovery.last_full = 4
-    recovery.full_seconds = 18.5
-    assert recovery.can_start_full(10)
-    recovery.full_seconds += 1e-8
-    assert not recovery.can_start_full(10)
-    detector = SimpleNamespace(origins=[(0, 0)], _detect_tiles=lambda *_: [])
-    recovery.local_seconds = 4.5 + 1e-8
-    assert recovery(detector, None, (0, 0), 10) == ([], "deferred")
-    recovery.local_seconds = 4.5
-    assert recovery(detector, None, (0, 0), 10) == ([], "local")
-    recovery.last_local = recovery.local_seconds = 0.0
-    assert recovery(detector, None, (0, 0), 0.449) == ([], "deferred")
-    assert recovery(detector, None, (0, 0), 0.45) == ([], "local")
+def test_slow_and_fast_detectors_choose_the_same_frames_and_tiles(monkeypatch):
+    def replay(delay, reverse):
+        wall = 0.0
+        monkeypatch.setattr(film, "perf_counter", lambda: wall)
+
+        def detect(frame, *args):
+            nonlocal wall
+            wall += delay
+            return [(frame, args[-1] if args else "all")]
+
+        tile = film.TILE
+        origins = [(0, 0), (tile, 0), (0, tile), (tile, tile)]
+        detector = SimpleNamespace(
+            origins=origins[::-1] if reverse else origins,
+            detect=detect,
+            _detect_tiles=detect,
+        )
+        recovery = film.RecoverySearch()
+        calls = [
+            recovery(detector, i, (tile, tile) if i % 3 else None, i / 20)
+            for i in range(1801)
+        ]
+        return calls, recovery.full_seconds, recovery.local_seconds
+
+    fast, full, local = replay(0.001, False)
+    slow, slow_full, slow_local = replay(90, True)
+    assert fast == slow
+    assert fast[1] == ([(1, [(0, 0), (film.TILE, 0)])], "local")
+    assert slow_full > full > 0 and slow_local > local > 0
+    assert {mode for _, mode in fast} == {"full", "local", "deferred"}
 
 
 def test_sample_ball_needs_measured_support_and_uses_best_matching_score():
