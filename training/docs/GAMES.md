@@ -2,6 +2,16 @@
 
 Per-game observations about quality, orientation, and quirks. Machine-readable metadata is in `game_registry.json` — this file captures human observations.
 
+## 2026-05-30 Western NY Flash — near touchline
+
+The rolling baseline at `a339cf29` misses local frames 3355–3515 on
+all nine one-second checks. In the first three the players appear to be
+pursuing the ball toward the left touchline. The next six look like
+retrieval or preparation for the restart. The precise transition is
+uncertain. The ball is obscured at 3535 and back in contested play in
+frame at 3555. Keep the same denominator. The two suspect track positions
+at 2595 and 2615 are left of the game ball, which remains in view.
+
 ## 2026-05-28 Fairport — near play and counterattacks
 
 On the long development replay at `a339cf29`, B's first choice was within

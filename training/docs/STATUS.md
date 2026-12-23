@@ -1,5 +1,16 @@
 # Current Status
 
+## 2026-12-23 — Experimental laptop film
+
+The single-decode path is opt-in. The July 6 film passed laptop time and
+failed coverage at 91/162. The player-led guide with space toward the
+attacking end then reached 532/551 on six cached development clips and
+126/135 on the actual Western NY Flash clip. Pursuit near the touchline
+still needs attention. Keep v8 seed 1 and retain Detector B for recovery.
+Use source-time search limits and clean revisions for further films.
+The next check is the same development clip under the fixed schedule.
+Keep the July 12 full-game labels out of development.
+
 ## 2026-12-21 — Ball labels read and written one way
 
 - `training/docs/LABELS.md` is the reference for every label store. Readers now use

@@ -2,6 +2,37 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-23 — Western NY Flash baseline and cross-PC replay
+
+A full rolling render of the 216.834 s development clip at `a339cf29`
+kept 126/135 human ball centers in the encoded picture (93.33%). All nine
+misses were consecutive, spanning 8.201 s. One obscured mark separates
+these misses from the next in-frame observation. Count every miss and
+leave exact recovery time unknown. Of 135 visible marks, 107 had no final
+track position and 19 had a position at least 10° away. The player-only
+replay gave the same hit on every mark, with 16 pan reversals in each arm.
+At two flagged wrong positions the path also matched the player-only pan.
+This clip shows no coverage benefit from direct ball steering.
+
+The laptop recorded 1,007.48 s plus 0.19 s input staging. The projected
+6.97 h/90 min includes four full and 40 local B searches under the former
+elapsed-time policy. This is a short baseline with other work on the host.
+Video checks covered 4,220 decoded, converted and encoded pictures, all
+135 visible centers, 3,390 unchanged audio packets and zero clock drift.
+The largest full-resolution blank fraction among the sampled peaks was
+about 0.50%. No solver fallback occurred. Preserve the raw film receipt
+and the private archive `western-verified-a339cf29.zip`.
+
+On Intel and AMD laptops, replay from identical saved observations matched
+all 4,220 original pan, tilt and lens commands exactly. This check uses
+the archived code and observations under `check-camera-a339cf29`. It omits
+raw inference. Separately, the source-clock policy at `ad20632f` matched
+frame by frame on two Intel machines and an AMD laptop for 7,713 recorded
+requests. The ordered trace hashes and inputs are in `schedule-ad20632f`.
+There were 215 full calls, 1,483 local calls and 6,015 deferrals. The fixed
+request lists do not predict a new live tracker trajectory. Run the new
+policy on the same raw Western clip before the next full held-out game.
+
 ## 2026-12-23 — Remove elapsed runtime from search decisions
 
 At `a339cf29`, a 9 s request after an initial full search could be granted
