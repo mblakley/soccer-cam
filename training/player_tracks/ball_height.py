@@ -573,7 +573,7 @@ def bounce_check(proj, segments, bounces, lofted, frame_s):
         frames.append(abs(late))
         there = proj.project([down[1], down[2], RADIUS])[0]
         pixels.append(float(np.linalg.norm(there - pixel)))
-        passed += far <= 1.0 and abs(late) <= 2
+        passed += int(far <= 1.0 and abs(late) <= 2)
     return {
         "rule": "landing within 1 m and 2 frames of the bounce seen in the picture",
         "flights": total,
@@ -674,6 +674,13 @@ def _sha256(path):
     return digest.hexdigest()
 
 
+def _plain(value):
+    """A numpy number or flag as the Python one JSON can write."""
+    if isinstance(value, np.generic):
+        return value.item()
+    raise TypeError(f"cannot write {type(value).__name__} as JSON")
+
+
 def run(args):
     rules = Rules(field_length_m=args.field_length)
     camera = FieldCamera.load(args.camera)
@@ -767,16 +774,21 @@ def run(args):
     }
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "flights.json").write_text(
-        json.dumps({"schema": SCHEMA, "provenance": provenance, "flights": records}),
+        json.dumps(
+            {"schema": SCHEMA, "provenance": provenance, "flights": records},
+            default=_plain,
+        ),
         encoding="utf-8",
     )
     (args.output / "stage28-selfcheck.json").write_text(
         json.dumps(
-            {"provenance": provenance, "summary": summary, "checks": checks}, indent=1
+            {"provenance": provenance, "summary": summary, "checks": checks},
+            indent=1,
+            default=_plain,
         ),
         encoding="utf-8",
     )
-    print(json.dumps({"summary": summary, "checks": checks}, indent=1))
+    print(json.dumps({"summary": summary, "checks": checks}, indent=1, default=_plain))
 
 
 def _decode(game, videos, wanted):

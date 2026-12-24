@@ -9,6 +9,7 @@ from training.player_tracks.ball_height import (
     RADIUS,
     Projector,
     _decode,
+    _plain,
     chains,
     fit_air,
     fit_ground,
@@ -149,3 +150,12 @@ def test_out_of_field_counts_can_be_saved_as_json():
     )
     found = out_of_field_check(Field(), [flight], [np.True_], [(0, 100)])
     assert json.loads(json.dumps(found))["any_sighting_beyond"]["fitted_airborne"] == 1
+
+
+def test_numpy_numbers_from_the_checks_can_be_written():
+    found = {"passed": np.int64(2), "lofted": np.True_, "share": np.float32(0.5)}
+    assert json.loads(json.dumps(found, default=_plain)) == {
+        "passed": 2,
+        "lofted": True,
+        "share": 0.5,
+    }
