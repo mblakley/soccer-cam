@@ -537,7 +537,8 @@ jobs:
           $null = Invoke-WebRequest "$base/api/update/check-now" -Method Post -Headers @{ Origin = $base } -TimeoutSec 20
           $status = Wait-For "the update check" 600 {
             $now = Invoke-RestMethod "$base/api/update/status" -TimeoutSec 5
-            if ($now.last_check_outcome) { $now }
+            # "disabled" is what it says until the first check has finished.
+            if ($now.last_check_at -and -not $now.currently_checking) { $now }
           }
           Expect "$($status.last_check_outcome) $($status.last_check_error)" "^failed digest_mismatch$" "the service started the updater, which refused the release"
           if (Test-Path "$update\SoccerCamSetup.exe") { throw "the refused installer was kept" }
