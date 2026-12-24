@@ -31,10 +31,12 @@ class Looks:
         self.cache = {}
         self.model = None
 
-    def load(self, path):
+    def load(self, path, offset=0):
+        """Read cached looks; ``offset`` is added to their crop rows."""
         if Path(path).exists():
             data = np.load(path)
-            self.cache.update(zip(data["rows"].tolist(), data["looks"], strict=True))
+            rows = (data["rows"] + offset).tolist()
+            self.cache.update(zip(rows, data["looks"], strict=True))
 
     def save(self, path):
         rows = sorted(self.cache)

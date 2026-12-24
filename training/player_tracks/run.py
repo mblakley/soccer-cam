@@ -1,4 +1,5 @@
-"""Track one clip from its crops file and write ``tracks.json`` with a summary."""
+"""Track a clip from its crops file, or a game's clips as one timeline, and write
+``tracks.json`` with a summary."""
 
 import argparse
 import json
@@ -27,8 +28,23 @@ def load_samples(path, fps, numbers=None, dark_hues=True, cfg=None):
     data = np.load(path)
     header = json.loads(str(data["header"]))
     rows, colours = data["rows"], data["colours"]
-    known = ~np.isnan(colours[:, 0])
     features = np.array([kit_features(crop, dark_hues) for crop in load_crops(path)])
+    kits, teams, scaled = team_kits(features, rows, header, cfg)
+    samples, index = clip_samples(
+        header,
+        rows,
+        colours,
+        teams,
+        scaled,
+        lambda frame: (frame - header["start"]) / fps,
+        numbers,
+        cfg,
+    )
+    return samples, header, index
+
+
+def team_kits(features, rows, header, cfg):
+    """``(kits, team of each row, scaled features)``; adds ``header["kits"]``."""
     kits = Kits(
         features[rows[:, 5] >= 0.5],
         lean_cap=cfg.kit_lean_cap if cfg is not None else 0.0,
@@ -42,6 +58,12 @@ def load_samples(path, fps, numbers=None, dark_hues=True, cfg=None):
             "centres": kits.centres.tolist(),
             "radius": kits.spread(features, cfg.piece_kit_share),
         }
+    return kits, teams, scaled
+
+
+def clip_samples(header, rows, colours, teams, scaled, time_of, numbers=None, cfg=None):
+    """One clip's ``(samples, index)``; ``time_of(frame)`` is the time on the timeline."""
+    known = ~np.isnan(colours[:, 0])
     height = ExpectedHeight(rows[rows[:, 5] >= 0.5, 1:], tuple(header["size"]))
     ratio = height.ratio(rows[:, 1:])
     keep = {}
@@ -87,7 +109,7 @@ def load_samples(path, fps, numbers=None, dark_hues=True, cfg=None):
         samples.append(
             (
                 frame,
-                (frame - header["start"]) / fps,
+                time_of(frame),
                 boxes,
                 teams_here,
                 colours_here,
@@ -95,7 +117,7 @@ def load_samples(path, fps, numbers=None, dark_hues=True, cfg=None):
                 *([scaled[pick]] if scaled is not None else []),
             )
         )
-    return samples, header, index
+    return samples, index
 
 
 def inner_boxes(rows, ratio, kept, everyone, keep):
@@ -179,9 +201,15 @@ def settings_from(pairs):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--crops", type=Path, required=True)
-    parser.add_argument("--fps", type=float, required=True)
+    parser.add_argument("--crops", type=Path, help="one clip")
+    parser.add_argument("--fps", type=float)
     parser.add_argument("--numbers", type=Path, help="Output of the numbers step")
+    parser.add_argument(
+        "--clips",
+        type=Path,
+        help="JSON list of {crops, fps, numbers}: several clips of one game, "
+        "tracked as one timeline",
+    )
     parser.add_argument("--no-join", action="store_true")
     parser.add_argument(
         "--looks",
@@ -209,6 +237,24 @@ def main():
     )
     args = parser.parse_args()
     cfg = settings_from(args.set)
+    if bool(args.clips) == bool(args.crops) or bool(args.crops) != bool(args.fps):
+        parser.error("give --crops with --fps for one clip, or --clips")
+    if args.clips:
+        from training.player_tracks import timeline
+
+        if args.numbers:
+            parser.error("--clips names each clip's numbers itself")
+        result = timeline.track(
+            timeline.read_clips(args.clips),
+            cfg,
+            args.output,
+            join=not args.no_join,
+            looks=args.looks,
+            dark_hues=args.dark_hues,
+            camera=args.camera,
+        )
+        print(json.dumps(result["summary"]))
+        return
     samples, header, _ = load_samples(
         args.crops, args.fps, args.numbers, args.dark_hues, cfg
     )

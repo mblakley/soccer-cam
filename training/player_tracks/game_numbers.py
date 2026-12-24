@@ -29,6 +29,7 @@ from training.player_tracks.game_chains import (
     SUPPORT,
     fill_numbers,
     load_game,
+    load_whole,
     share,
 )
 from training.player_tracks.game_gallery import Player, Rules, strip
@@ -172,6 +173,11 @@ def write_readable(tracks, names, solved, sources, clips, folder, key_path, seed
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--folders", type=Path, nargs="+", required=True)
+    parser.add_argument(
+        "--whole",
+        type=Path,
+        help="tracks made over the game as one timeline, in place of per-clip tracks",
+    )
     parser.add_argument("--camera", type=Path, required=True)
     parser.add_argument("--game-json", type=Path, required=True)
     parser.add_argument("--roster", type=Path, help="CSV with a number column")
@@ -191,10 +197,20 @@ def main(argv=None):
             roster = {
                 r["number"] for r in csv.DictReader(file) if r["number"].isdigit()
             }
-    tracks, clips, sources = load_game(args.folders, camera, game)
+    if args.whole:
+        if args.readable:
+            parser.error("--readable works on per-clip tracks")
+        tracks, clips, sources = load_whole(args.whole, args.folders, camera, game)
+    else:
+        tracks, clips, sources = load_game(args.folders, camera, game)
     print("loaded", len(clips), "clips", len(tracks), "tracks", flush=True)
     fps = float(np.median([c[2] for c in clips.values()]))
-    today = fill_numbers(tracks, clips)
+    # One timeline has no clip cuts to chain across: today's names are its own.
+    today = (
+        [None if t.number in BLANK else t.number for t in tracks]
+        if args.whole
+        else fill_numbers(tracks, clips)
+    )
     solved = solve(tracks, fps, roster, args.roster_team)
     shares, union = {}, {}
     for cut in CUTS:

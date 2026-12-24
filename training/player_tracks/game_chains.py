@@ -315,14 +315,20 @@ def measure(tracks, joins, clips, roster, roster_team):
     }
 
 
-def load_clip(folder, seg, camera, segment):
-    """``(tracks, stats)`` of one clip: kit teams only, people off the field cut out."""
+def load_clip(folder, seg, camera, segment, found=None):
+    """``(tracks, stats)`` of one clip: kit teams only, people off the field cut out.
+
+    ``found`` is ``(tracks, kit)`` to read instead of the clip's own tracks file.
+    """
     tag = f"seg{seg:02d}"
-    data = json.loads((folder / f"{tag}-tracks.json").read_text(encoding="utf-8"))
     raw = json.loads((folder / f"{tag}-numbers.json").read_text(encoding="utf-8"))
-    done = json.loads(
-        (folder / "stats" / tag / "done.json").read_text(encoding="utf-8")
-    )
+    if found is None:
+        data = json.loads((folder / f"{tag}-tracks.json").read_text(encoding="utf-8"))
+        done = json.loads(
+            (folder / "stats" / tag / "done.json").read_text(encoding="utf-8")
+        )
+        found = data["tracks"], done["kit"]
+    entries, kit = found
     with np.load(folder / f"{tag}-crops.npz") as file:
         rows = file["rows"]
         size = tuple(json.loads(str(file["header"]))["size"])
@@ -335,7 +341,7 @@ def load_clip(folder, seg, camera, segment):
         for f, ids in at.items()
     }
     tracks, wanted, matched = [], 0, 0
-    for t in data["tracks"]:
+    for t in entries:
         if not t["team"]:
             continue
         boxes = np.asarray(t["boxes"], float)
@@ -375,7 +381,7 @@ def load_clip(folder, seg, camera, segment):
             Track(
                 seg,
                 t["id"],
-                done["kit"][t["team"]],
+                kit[t["team"]],
                 t["number"],
                 frames[keep],
                 feet[keep],
@@ -409,6 +415,54 @@ def load_game(folders, camera, game):
         tracks += part
         first = segment["global_offset"]
         clips[seg] = (first, first + segment["frames"], segment["fps"])
+    return tracks, clips, sources
+
+
+def load_whole(path, folders, camera, game):
+    """``(tracks, clips, sources)`` of tracks made over the game as one timeline.
+
+    ``path`` is a whole-game tracks file; each clip's reads come from the first folder
+    holding its crops and numbers. A track's ``seg`` is the clip it starts in.
+    """
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    merged, clips, sources = {}, {}, {}
+    for seg, segment in enumerate(game["segments"]):
+        tag = f"seg{seg:02d}"
+        first, end = segment["global_offset"], segment["global_offset"]
+        end += segment["frames"]
+        names = (f"{tag}-numbers.json", f"{tag}-crops.npz")
+        folder = next(
+            (f for f in folders if all((f / n).exists() for n in names)), None
+        )
+        entries = []
+        for t in data["tracks"]:
+            lo, hi = np.searchsorted(t["frames"], [first, end])
+            if hi > lo:
+                entries.append(
+                    t | {"frames": t["frames"][lo:hi], "boxes": t["boxes"][lo:hi]}
+                )
+        if not entries:
+            continue
+        if folder is None:
+            raise ValueError(f"no crops and numbers for {tag}")
+        part, sources[tag] = load_clip(
+            folder, seg, camera, segment, (entries, data["kit"])
+        )
+        clips[seg] = (first, end, segment["fps"])
+        # Standing about is judged within a clip, as for tracks made clip by clip.
+        for track in part:
+            merged.setdefault(track.id, []).append(track)
+    tracks = []
+    for parts in merged.values():
+        one = parts[0]
+        one.frames = np.concatenate([p.frames for p in parts])
+        one.feet = np.concatenate([p.feet for p in parts])
+        one.crops = np.concatenate([p.crops for p in parts])
+        for p in parts[1:]:
+            one.reads += p.reads
+            one.read_rows += p.read_rows
+            one.raw += p.raw
+        tracks.append(one)
     return tracks, clips, sources
 
 

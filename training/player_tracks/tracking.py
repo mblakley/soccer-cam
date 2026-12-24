@@ -5,6 +5,7 @@ players. A wrong join is treated as worse than a gap: where two continuations lo
 about equally good, the track is left broken.
 """
 
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from dataclasses import dataclass, field
 
@@ -19,6 +20,7 @@ from video_grouper.inference.world_geometry import build_field_geometry
 
 BLOCKED = 1e6
 JOIN_BOXES = 15  # boxes at a piece end used to judge its size when joining
+LONG_GAP = 600.0  # seconds; longer than a clip, so only timelines reach it
 LISTS = (
     "frames",
     "times",
@@ -876,14 +878,16 @@ def split_wide_boxes(active, waiting, taken, boxes, offsets, frame, time, edge, 
 
 def end_velocity(piece, at_end, seconds=0.6):
     """Robust velocity (px/s) over the last or first part of a piece."""
-    times = np.asarray(piece.times)
-    pick = times >= times[-1] - seconds if at_end else times <= times[0] + seconds
-    if pick.sum() < 3:
+    # Times are in order, so only the end asked for is read: tracks can be game long.
+    if at_end:
+        lo, hi = bisect_left(piece.times, piece.times[-1] - seconds), len(piece.times)
+    else:
+        lo, hi = 0, bisect_right(piece.times, piece.times[0] + seconds)
+    if hi - lo < 3:
         return np.zeros(2)
-    centre = np.array(
-        [ends(b).mean(axis=0) for b, p in zip(piece.boxes, pick, strict=True) if p]
-    )
-    slope = np.polyfit(times[pick] - times[pick].mean(), centre, 1)[0]
+    times = np.asarray(piece.times[lo:hi])
+    centre = np.array([ends(b).mean(axis=0) for b in piece.boxes[lo:hi]])
+    slope = np.polyfit(times - times.mean(), centre, 1)[0]
     return slope
 
 
@@ -989,7 +993,11 @@ def join_cost(a, b, cfg, looks=None):
         # The number settles who it is; only check that a player could get there.
         far = box_gap(a.boxes[-1], b.boxes[0], 0.0) / min(a.end_height, b.start_height)
         # Negative, so only another piece with the same number can rival it.
-        return -1.0 + 0.001 * max(gap, 0) if far <= 2 + 5 * max(gap, 0) else BLOCKED
+        if far > 2 + 5 * max(gap, 0):
+            return BLOCKED
+        # Sooner is likelier, but over a game's gaps it must still stay below zero.
+        wait = min(max(gap, 0), LONG_GAP) + 0.001 * max(gap - LONG_GAP, 0)
+        return -1.0 + 0.001 * wait
     size = abs(np.log(b.start_height / a.end_height))
     if size > cfg.size_change + 0.1 * gap:
         return BLOCKED
@@ -1095,7 +1103,14 @@ def split_numbers(pieces):
             done.append(piece)
             continue
         _, before, after = best
-        others = [p for p in done + queue if p is not piece]
+        # Only pieces on screen near this one can be the nearest player.
+        others = [
+            p
+            for p in done + queue
+            if p is not piece
+            and p.frames[0] - 8 <= piece.frames[-1]
+            and p.frames[-1] + 8 >= piece.frames[0]
+        ]
         cut = min(
             range(before + 1, after + 1), key=lambda i: nearest_player(piece, i, others)
         )
@@ -1457,11 +1472,15 @@ def join_candidates(samples, polygon, cfg):
     ]
 
 
-def track_clip(samples, polygon, cfg=None, join=True, looks=None, kits=None):
+def track_clip(
+    samples, polygon, cfg=None, join=True, looks=None, kits=None, joiner=None
+):
     """``looks(piece, at_end)`` optionally tells teammates apart when joining.
 
     ``kits`` (``{"centres", "radius"}``, in the units of each sample's optional
     seventh entry, per-box kit features) lets ``cfg.piece_kits`` judge teams per piece.
+    ``joiner`` (``(join, splice)``) replaces the joining steps for timelines too long
+    to compare every piece with every other; see :mod:`long_join`.
     """
     cfg = cfg or Settings()
     if not join:
@@ -1485,9 +1504,10 @@ def track_clip(samples, polygon, cfg=None, join=True, looks=None, kits=None):
             p.judge = judges[0]
     if looks is not None and hasattr(looks, "prepare"):
         looks.prepare(pieces)
-    pieces, joins = join_pieces(pieces, cfg, looks)
+    join_all, splice_all = joiner or (join_pieces, splice_gaps)
+    pieces, joins = join_all(pieces, cfg, looks)
     if cfg.splice:
-        pieces, spliced = splice_gaps(pieces, cfg, looks)
+        pieces, spliced = splice_all(pieces, cfg, looks)
         joins += spliced
     if cfg.gallery and looks is not None:
         pieces, matched = match_unnamed(pieces, cfg, looks)
