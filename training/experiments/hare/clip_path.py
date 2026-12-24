@@ -167,6 +167,35 @@ def drop_spares(finds: dict, polygon, fps: float, seconds: float, edge: float) -
     }
 
 
+def doubt_heads(finds: dict, people: dict, weight: float) -> tuple[dict, int]:
+    """``finds`` with the score of those on a player's head times ``weight``, and how many those are.
+
+    A head is the top 30% of a player's box. A find lower down on another player keeps its score: the ball
+    may be at that player's feet. Heads are doubted, not dropped, because a ball passes in front of them.
+    """
+
+    def head(f, boxes) -> bool:
+        heights = [
+            (f[1] - y1) / (y2 - y1)
+            for x1, y1, x2, y2 in boxes
+            if y2 > y1
+            and abs(f[0] - (x1 + x2) / 2) <= 0.65 * (x2 - x1)
+            and -0.08 <= (f[1] - y1) / (y2 - y1) <= 1.05
+        ]
+        return bool(heights) and max(heights) < 0.3
+
+    out, count = {}, 0
+    for t, rows in finds.items():
+        boxes = [b[:4] for b in people.get(t, [])]
+        on = [head(f, boxes) for f in rows]
+        count += sum(on)
+        out[t] = [
+            [*f[:2], f[2] * weight, *f[3:]] if h else f
+            for f, h in zip(rows, on, strict=True)
+        ]
+    return out, count
+
+
 def choose(clip, field, finds, people, out: Path, field_format="11v11") -> dict:
     """Run the shared framer; returns ``{frame: [x, y, source]}``."""
     from video_grouper.pipeline.steps.clip_framer import (  # noqa: PLC0415
@@ -214,6 +243,11 @@ def main(argv=None):
         help="leave out balls that lie still this long at or outside the line",
     )
     ap.add_argument("--spare-edge", type=float, default=25)
+    ap.add_argument(
+        "--head-weight",
+        type=float,
+        help="multiply the score of finds on a player's head by this",
+    )
     ap.add_argument("--fps", type=float, help="instead of the clip's measured speed")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--require-clean", action="store_true")
@@ -238,6 +272,9 @@ def main(argv=None):
         outline = json.loads(a.field.read_bytes())["polygon"]
         finds = drop_spares(finds, outline, clip["fps"], a.spare_seconds, a.spare_edge)
     spares = count - sum(map(len, finds.values()))
+    heads = 0
+    if a.head_weight is not None:
+        finds, heads = doubt_heads(finds, people, a.head_weight)
     finds, people = thin(finds, people, a.every)
     a.out.mkdir(parents=True)
     tick = time.time()
@@ -251,6 +288,7 @@ def main(argv=None):
         "looks": len(finds),
         "every": a.every,
         "spare_finds_left_out": spares,
+        "head_finds_doubted": heads,
         "choose_seconds": time.time() - tick,
         "version": version,
     }

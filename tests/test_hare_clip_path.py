@@ -157,3 +157,20 @@ def test_only_a_ball_lying_still_beside_the_field_is_left_out():
     kept = clip_path.drop_spares(finds, field, 20.0, 10, 25)
     assert all(rows == finds[t][1:] for t, rows in kept.items())
     assert clip_path.drop_spares({0: []}, field, 20.0, 10, 25) == {0: []}
+
+
+def test_a_find_on_a_head_counts_less_unless_it_is_at_another_players_feet():
+    people = {0: [[100, 100, 140, 200], [100, 20, 140, 120]]}
+    finds = {
+        0: [
+            [120, 30, 0.8, 9],  # the far player's head
+            [120, 110, 0.8, 9],  # the near player's head, but the far player's feet
+            [120, 190, 0.8, 9],  # the near player's feet
+            [300, 110, 0.8, 9],  # beside everyone
+        ],
+        8: [[120, 30, 0.8, 9]],  # no players known here
+    }
+    out, count = clip_path.doubt_heads(finds, people, 0.25)
+    assert count == 1
+    assert out[0] == [[120, 30, 0.2, 9], *finds[0][1:]]
+    assert out[8] == finds[8]

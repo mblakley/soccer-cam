@@ -35,6 +35,26 @@ search is asked for after 20 frames without the ball.
 five-minute Fairport clip below, 22 of 118 judged frames have no visible ball. All near marks are in, and 40
 others a game. So 73% is a share of visible balls, not of game time.
 
+## 2026-12-24 — Planned: count finds on a player's head for less
+
+**Question.** Does the path stay off players' heads if a find there counts for less?
+
+**Why this and not a gap.** The first idea was to leave a gap when the finds are weak. The saved paths say
+that would not work: in Western the hare's finds score 0.5 to 0.8 on the wrong object and 0.5 to 0.9 on the
+ball. The place on the player does separate them. Over the four clips, with spare balls left out, 16 of the
+32 marks where the path is 10 degrees or more off lie on a player's head (top 30% of the box), against 18 of
+the 278 where it is right. In Western the ball is even the hare's best find in several of the wrong looks.
+
+**Test.** `clip_path.py --head-weight 0.3`: the score of a find in the top 30% of a player's box is
+multiplied by 0.3, unless it is also lower down on another player. Nothing is dropped. Everything else as in
+the entry below, spare balls left out, both finders, at 8 and 16 frames.
+
+**Rule, fixed before the run.** At 8 frames, over the judged time of the three clips together, the hare's path
+is on a wrong object at most 6.0% (now 9.0%), and on the right ball at least 85.8% (now 86.8%). If it does,
+the weight stays on for the next steps. The two numbers are not changed afterwards.
+
+**Limits.** Chosen after looking at these clips, like the filter below. The unseen game decides.
+
 ## 2026-12-24 — Leaving out balls that lie still beside the field: the hare passes on the practice clips
 
 **Answer.** With the filter planned below, the hare's path meets the rule: it is on the right ball more than
@@ -70,7 +90,7 @@ Per clip at 8 frames, with the filter:
 - **Still wrong:** in Western the path follows players' heads for up to 9.5 s while the ball is close to the
   camera.
 - **Next.** The unseen game (Lakefront SC Sullivan 06.06) stays unread until the settings are fixed: first
-  whether a gap can replace a jump to a head, then searching only around a few candidates.
+  whether the path can be kept off heads, then searching only around a few candidates.
 
 ## 2026-12-24 — Planned: leave out balls that lie still beside the field
 

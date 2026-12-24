@@ -36,7 +36,7 @@ since 2026-12-24 (Mark) is a smooth path that is roughly right,** not a find in 
 `path_score.py` measures it. **Base to beat:** Detector B with the
 shared framer, looking every 8 frames: on the right ball 82% of the judged time, on a wrong object 9%. The
 hare's finds in that same framer, with balls lying still beside the field left out, are now at 87% and 9%
-on the same practice clips. Next: a gap instead of a jump to a player's head, searching only around a few
+on the same practice clips. Next: finds on a player's head count for less, searching only around a few
 candidates (the whole-field search alone would take 4 to 5 hours a game), then one test on the unseen
 Lakefront SC Sullivan 06.06. Round 3131 is paused after three of nine trainings; the rest is queued. The older training
 games hold few marks, so turf, extra lines and indoor light are barely covered yet.

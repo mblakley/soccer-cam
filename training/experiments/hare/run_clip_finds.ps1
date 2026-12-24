@@ -1,7 +1,7 @@
 # Search the whole field of short clips with the hare, and choose the ball's path from the finds.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File training\experiments\hare\run_clip_finds.ps1 `
-#       -Work <private folder> -HareDir <run folder> [-Clips p01,p03] [-Every 8,16] [-SpareSeconds 10]
+#       -Work <private folder> -HareDir <run folder> [-Clips p01,p03] [-Every 8,16] [-SpareSeconds 10] [-HeadWeight 0.3]
 #
 # Every clip has a folder <Work>\in\<name> with clip.mp4, case.json, map.json, field_polygon.json and
 # players.json, and marks.json if its marks were corrected after the case was written. Runs on the
@@ -9,6 +9,8 @@
 # -SpareSeconds also makes both finders' paths without balls lying still beside the field for that long
 # (clip_path.drop_spares), as <Work>\out\<hare or b>-<name>-<every>-spares. Detector B's finds are
 # then needed too, as <Work>\in\<name>\b.json: players.json may hold another detector's finds.
+# -HeadWeight adds paths that also count finds on a player's head for less (clip_path.doubt_heads),
+# as ...-heads. It needs -SpareSeconds.
 # It first tries a few looks of each clip. It refuses to start while a model is training. Held-out
 # games are the caller's to leave out. Safe to run again: finished clips are kept.
 param(
@@ -17,6 +19,7 @@ param(
   [string[]]$Clips = @('p01', 'p03', 'long01', 'fresh1'),
   [string[]]$Every = @('4', '8', '16'),
   [double]$SpareSeconds = 0,
+  [double]$HeadWeight = -1,
   [string]$Python
 )
 $ErrorActionPreference = 'Stop'
@@ -41,6 +44,7 @@ Say "code $(& git rev-parse HEAD)"
 if (Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -match 'hare\.train ' }) {
   Stop-Run 'refused: a model is training on this machine'
 }
+if ($HeadWeight -ge 0 -and $SpareSeconds -le 0) { Stop-Run 'refused: -HeadWeight needs -SpareSeconds' }
 foreach ($c in $Clips) {
   foreach ($f in 'clip.mp4', 'case.json', 'map.json', 'field_polygon.json', 'players.json') {
     if (-not (Test-Path "$Work\in\$c\$f")) { Stop-Run "refused: $Work\in\$c\$f is missing" }
@@ -85,6 +89,11 @@ foreach ($c in $Clips) {
     $without = @('--spare-seconds', "$SpareSeconds")
     Paths $c "$Work\finds\$c.json" "hare-$c-{0}-spares" $without
     Paths $c "$Work\in\$c\b.json" "b-$c-{0}-spares" $without
+    if ($HeadWeight -ge 0) {
+      $less = $without + @('--head-weight', "$HeadWeight")
+      Paths $c "$Work\finds\$c.json" "hare-$c-{0}-heads" $less
+      Paths $c "$Work\in\$c\b.json" "b-$c-{0}-heads" $less
+    }
   }
 }
 Say 'DONE: every clip searched and scored'
