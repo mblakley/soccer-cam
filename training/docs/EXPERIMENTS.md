@@ -2,33 +2,64 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
-## 2026-12-24 — Planned: can a short look at each candidate pick the ball, and can the hare hold on to it?
+## 2026-12-24 — Why the films rarely had a ball position: most searches were refused by a timer
 
-**Where following stands.** Two saved films with the ball model give the share of frames that had any
-ball position: Western 05.30 332 of 4,220 (8%), Chili 07.06 41,388 of 115,500 (36%). In an earlier film of the
-Western clip, 107 of its 135 marks had none and 19 were at least 10 degrees wrong. The network itself sees more: in a search of
-the whole field the ball is among the first three finds in 140 of 155 marks and first in 113 (reference
-detector: first in 121). So the loss is in choosing the ball and in staying on it.
+**Question.** In a search of the whole field, the ball is the hare's first find in 113 of 155 marks. Why did
+the two films with the ball model have a position in only 8% (Western 05.30) and 36% (Chili 07.06) of
+their frames? Read from the saved film logs and the code; nothing was run.
 
-**Two questions, one run.** At the 155 on-field marks of the practice games (Fairport 05.30, Pittsford
-06.01), take the five best finds of the saved strip search, and also start once at the marked ball.
-Follow each start with ordinary crops for ten frames before and ten after.
-- **Hold:** started at the marked ball, how often is the track still on it after ten frames, wherever a
-  person marked the ball that close? Fairport has 73 such pairs in one segment alone.
-- **Choose:** drop starts that sit at a spot which came back in the searches of at least three other
-  marks 600 or more frames away. Of the rest, take the best-scoring one that moves relative to the
-  nearest player box, or lies still on the field. If none does, keep the first find.
+| | Western 05.30 | Chili 07.06 |
+|---|---|---|
+| Frames | 4,220 | 115,500 |
+| Frames with a ball position | 332 (8%) | 41,388 (36%) |
+| Tracker asked for a search | 372 | 7,428 |
+| Refused by the time allowance of Detector B | 308 (83%) | 5,787 (78%) |
+| Searched on two tiles near the last place | 55 | 1,430 |
+| Searched over the whole field | 9 | 211 |
+| Whole-field searches with a find of 0.3 or more | 7 | 189 |
+| of which the position within 2 s was near its best find | 2 | 70 |
+| Unbroken stretches with a position; median length | 43; 4 frames | 2,093; 4 frames |
 
-**Rule, fixed before the run.** Choosing passes with the ball chosen in at least 125 of 155, and at most 3
-marks lost that the first find had right. Holding passes at 90% of the pairs. What fails decides the next
-step: if holding fails, train or change the follower before any more work on searching. If only choosing
-fails, try the find nearest the players' centre, on the saved finds, before training anything.
+1. **Not looking (largest).** The hare never searched the field in a film. It looked at one 256 px crop a
+   frame, about 1 in 300 of the field, where the ball was expected. Only Detector B could find a lost
+   ball, and the allowance let it look at the whole field about every 25 s.
+2. **Not holding.** Half of all stretches last at most 4 frames, 0.2 s. Some are short interruptions of one
+   longer one.
+3. **Not using a find.** Most good finds did not become the position. Whether those finds were the ball is
+   not known, so dropping them may have been right.
 
-**After a pass:** put it in the follower and measure the share of marks followed on whole development
-clips, against the reference detector on the same marks. No held-out game before that.
+Thresholds: a find counts from 0.3 (0.15 inside the gate of a confident track, 0.6 to jump out of it), and a
+search is asked for after 20 frames without the ball.
 
-**Source of the idea.** Tracking the look-alikes as well as the target raised a general tracker from 63.1
-to 67.1 on a public benchmark (KeepTrack, arXiv 2103.16556). The gain here is a guess until measured.
+**The 155 marks flatter the finder.** They are frames where a person could see the ball on the field. In the
+five-minute Fairport clip below, 22 of 118 judged frames have no visible ball. All near marks are in, and 40
+others a game. So 73% is a share of visible balls, not of game time.
+
+## 2026-12-24 — Planned: let the hare search whenever the tracker asks, and count where each mark is lost
+
+Replaces the plan first written today, which began with choosing and holding.
+
+**Step 1.** Replay the tracker, without making a film, on Fairport 05.30 segment `160639` (95 ball marks, 60
+on the field), twice from one commit: as in the films, and with `FieldSearch`, which answers every
+request with the hare over the whole field. Every mark is counted once: followed right, followed wrong
+(over 10 degrees away), or no position, and then why: no search was asked for, a search was refused, the
+ball was not among the finds, it was among them and not chosen, or it was chosen and lost again.
+
+**Rule, fixed before the run.** The field search stays if marks followed right, less marks followed wrong,
+rise by at least 15 of 95. Whatever the outcome, the largest cause in the second replay is worked on next.
+
+**Step 2, aimed at that cause.** *Holding:* start at each on-field mark and follow ten frames each way; it
+passes at 90% still on the ball where a person marked it that close. *Choosing:* follow the five best finds
+of a search for ten frames each way, drop those at a spot that came back in at least three other
+searches 600 or more frames away, and take the best-scoring one that moves relative to the nearest
+player box or lies still on the field; it passes with the ball chosen in at least 125 of the 155 marks
+and at most 3 lost that are right today.
+
+**After that:** the same count on whole development clips against the reference detector. No held-out game
+before then.
+
+**Source of the choosing idea.** Tracking the look-alikes as well as the target raised a general tracker from
+63.1 to 67.1 on a public benchmark (KeepTrack, arXiv 2103.16556). The gain here is a guess until measured.
 Closest attempts so far: joining sparse searches (chains 2.5 s apart, which fail) and ignoring finds that
 never move (position only).
 

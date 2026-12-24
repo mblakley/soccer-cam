@@ -29,8 +29,9 @@ size (plan and rule in EXPERIMENTS). If the ball still shows at a small size, th
 over the whole field in place of about 300 crops. Then a test of where players look. **Order of work since
 2026-12-24 (Mark):** follow the ball well first, on the 4070; then speed on its processor; the laptop only
 after that. Films so far had a ball position in only 8% and 36% of their frames, while the ball is among
-the first three finds of a whole-field search in 90% of the marks. Next: the plan at the top of
-EXPERIMENTS, on choosing the ball and holding on to it, once job 3131 has finished. The older training
+the first three finds of a whole-field search in 90% of the marks. The main reason: a time allowance
+refused about 80% of the searches the tracker asked for. Next: the plan at the top of EXPERIMENTS,
+answering every request with the hare and counting where marks are lost, once job 3131 has finished. The older training
 games hold few marks, so turf, extra lines and indoor light are barely covered yet.
 The goal and the steps for scoring, reviewing and retraining are in
 `training/experiments/hare/README.md`; work from there.
