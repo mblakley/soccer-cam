@@ -587,7 +587,7 @@ def enter_match_info(
     match = config["MATCH"]
     if (match.get("opponent_team_name") or "").strip() != opponent_team_name:
         # Another game than the schedule named: don't attach the video to that one.
-        for key in ("ttt_game_id", "ttt_team_id", "ttt_endpoint"):
+        for key in ("ttt_game_id", "ttt_team_id", "ttt_endpoint", "full_capture"):
             match.pop(key, None)
     for key, value in {
         "my_team_name": my_team_name,

@@ -18,7 +18,11 @@ from video_grouper.integrations.recordings.sources.ttt import (
 )
 from video_grouper.integrations.registry import IntegrationContext
 from video_grouper.models import DirectoryState, RecordingFile
-from video_grouper.models.match_info import enter_match_info, fill_test_match_info
+from video_grouper.models.match_info import (
+    MatchInfo,
+    enter_match_info,
+    fill_test_match_info,
+)
 from video_grouper.task_processors.upload_processor import UploadProcessor
 from video_grouper.task_processors.upload_recovery_processor import (
     UploadRecoveryProcessor,
@@ -415,6 +419,35 @@ async def test_published_reports_the_opponent_someone_typed(tmp_path):
         str(group), "https://youtu.be/v", datetime(2026, 6, 1, 10, 0)
     )
     assert client.auto_match_video.call_args.kwargs["entered_opponent"] == "Tigers 100%"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("scheduled", "game_id"), [("Falcons", None), ("Tigers 100%%", "g-1")]
+)
+@pytest.mark.parametrize("full_capture", [False, True])
+async def test_the_scheduled_game_is_not_reported_for_another_typed_opponent(
+    tmp_path, scheduled, game_id, full_capture
+):
+    # TTT attaches to a reported game without looking at the opponent.
+    group = _group(tmp_path)
+    client = _client()
+    destination = f"full_capture = true\nttt_team_id = team-1\nttt_endpoint = {client.api_base_url}\n"
+    (group / "match_info.ini").write_text(
+        f"[MATCH]\nopponent_team_name = {scheduled}\nttt_game_id = g-1\n"
+        + (destination if full_capture and game_id is None else "")
+    )
+    _type_details(group)
+    # The schedule is asked again later: it doesn't bring its game back.
+    MatchInfo.update_team_info(
+        str(group), {"opponent_team_name": "Falcons", "ttt_game_id": "g-2"}
+    )
+    sink = TTTRecordingSink(client, "cam", storage_path=str(tmp_path))
+    assert await sink.prepare_publication(str(group))
+    await sink.published(str(group), "https://youtu.be/v", datetime(2026, 6, 1, 10, 0))
+    sent = client.auto_match_video.call_args.kwargs
+    assert (sent["game_id"], sent["entered_opponent"]) == (game_id, "Tigers 100%")
+    assert "exact_game" not in sent
 
 
 @pytest.mark.asyncio
