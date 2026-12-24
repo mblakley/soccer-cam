@@ -2,6 +2,25 @@
 
 Append-only. Never delete entries — if a decision is reversed, add a new entry explaining why.
 
+## 2026-12-24 — A smooth, roughly right ball path is the goal, not a find in every frame
+
+**Choice (Mark).** "It seems like Hare is trying too hard for full, frame-by-frame continuity. I don't care
+if it's 1000 segments of 4 detected frames at a time, as long as the segments are within ~0.5 seconds of
+each other. Maybe 0.5 seconds is too short too...the point is, the ball track should be smooth, and allow our
+analysis to interpret ROUGHLY where the ball is so we can figure out which players are involved in the play,
+and more importantly, use the ball location as an input to our ball framing code so the ball tracking
+broadcast-style video looks awesome to customers."
+
+**Consequence.** Unbroken stretches are no longer a goal. What counts: how much of the play is within 0.5, 1
+and 2 s of a right sighting; how far the filled-in path is from people's marks; wrong sightings that pull the
+path away, which hurt a film more than a gap does; and how the film looks. The film is made afterwards, so a
+gap is filled from both of its ends. The longest gap to fill is not chosen yet: show what each choice does to
+the film first.
+
+**Keep the raw sightings.** Every sighting (frame, position, score, used or not) is saved beside the smooth
+path, never the path alone. Other work needs exact moments: touches, shots, a ball on the line. An idea for
+later, not to be built now: a dense search only around likely kicks.
+
 ## 2026-12-24 — Follow the ball well first, on the 4070; laptop speed comes last
 
 **Choice (Mark).** Nothing of the hare runs on the reference laptop for now: no timing, no test films, no

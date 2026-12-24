@@ -35,6 +35,18 @@ search is asked for after 20 frames without the ball.
 five-minute Fairport clip below, 22 of 118 judged frames have no visible ball. All near marks are in, and 40
 others a game. So 73% is a share of visible balls, not of game time.
 
+## 2026-12-24 — Planned: how good is the filled-in path in the films we have, and with more searching?
+
+The goal changed today (DECISIONS): a smooth path that is roughly right. `path_score.py` measures it. It
+fills gaps between sightings up to a limit on a straight line, once with every position the tracker published
+and once after throwing out those the ball could not have reached (40 m/s, no other setting). Rough is within
+5 degrees of the mark, gross at least 10.
+
+1. **Now, from saved files:** the Western 05.30 clip and the full Chili 07.06 film. Chili is a spent test
+   game: it is measured, and no setting is chosen on it.
+2. **Job 3132 below, unchanged,** scored on these measures too, old search against new. Its "15 of 95" rule was
+   written for the old goal, so it is reported and does not decide alone. Holding is dropped as a next step.
+
 ## 2026-12-24 — Planned: let the hare search whenever the tracker asks, and count where each mark is lost
 
 Replaces the plan first written today, which began with choosing and holding.

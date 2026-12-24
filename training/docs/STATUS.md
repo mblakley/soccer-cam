@@ -31,7 +31,9 @@ over the whole field in place of about 300 crops. Then a test of where players l
 after that. Films so far had a ball position in only 8% and 36% of their frames, while the ball is among
 the first three finds of a whole-field search in 90% of the marks. The main reason: a time allowance
 refused about 80% of the searches the tracker asked for. Next: the plan at the top of EXPERIMENTS,
-answering every request with the hare and counting where marks are lost, once job 3131 has finished. The older training
+answering every request with the hare and counting where marks are lost, once job 3131 has finished. **The goal
+since 2026-12-24 (Mark) is a smooth path that is roughly right,** not a find in every frame (DECISIONS);
+`path_score.py` measures it. The older training
 games hold few marks, so turf, extra lines and indoor light are barely covered yet.
 The goal and the steps for scoring, reviewing and retraining are in
 `training/experiments/hare/README.md`; work from there.

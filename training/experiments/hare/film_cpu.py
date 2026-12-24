@@ -375,6 +375,14 @@ def run_stream(
             "track_seconds": perf_counter() - started,
             "final_counts": Counter(p[2] for p in published.values()),
             "final": published,
+            # everything any look at a frame showed, with its score, before anything was chosen
+            "sightings": {}
+            if f is None
+            else {
+                t: [[float(v) for v in p[:3]] for p in rows]
+                for t, rows in sorted(f.rows.items())
+                if rows
+            },
             "forward": forward,
             "exterior_hold": args.hold_exterior,
             "withheld_forward": {t: raw_forward[t] for t in withheld},
