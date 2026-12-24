@@ -1,5 +1,10 @@
 # Current Status
 
+## 2026-12-24 — Pause Recording appears once a Reolink camera is added
+
+- The tray decides whether to show **Pause Recording** each time its menu opens, instead of once
+  when it starts, and uses the Reolink camera when other cameras are configured too.
+
 ## 2026-12-24 — The first page waits for the service
 
 - After an install the tray opens setup when the service answers (`tray/first_page.py`) instead of

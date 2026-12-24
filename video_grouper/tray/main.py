@@ -476,17 +476,15 @@ class SystemTrayIcon(QSystemTrayIcon):
         self.restart_action.triggered.connect(self.restart_service)
         menu.addAction(self.restart_action)
 
-        # Pause/resume recording. Only meaningful for cameras that
-        # support it (Reolink); skip the menu item otherwise to keep
-        # the menu under the 4-item budget.
-        has_reolink_camera = bool(
-            self.config and any(c.type == "reolink" for c in self.config.cameras)
-        )
-        if has_reolink_camera:
-            self.recording_action = QAction("Pause Recording", self)
-            self.recording_action.triggered.connect(self.toggle_recording)
-            menu.addAction(self.recording_action)
-            self._recording_enabled = True
+        # Pause/resume recording. Only cameras that support it (Reolink)
+        # have it, and the camera is usually added after the tray starts,
+        # so whether to show it is decided each time the menu opens.
+        self.recording_action = QAction("Pause Recording", self)
+        self.recording_action.triggered.connect(self.toggle_recording)
+        menu.addAction(self.recording_action)
+        self._recording_enabled = True
+        self._show_recording_action()
+        menu.aboutToShow.connect(self._show_recording_action)
 
         menu.addSeparator()
 
@@ -612,6 +610,19 @@ class SystemTrayIcon(QSystemTrayIcon):
         self.config = load_config(self.config_path)
         logger.info("Configuration saved.")
 
+    @staticmethod
+    def _reolink_camera(config: Config):
+        """The camera Pause Recording is for; None without one."""
+        return next((c for c in config.cameras if c.type == "reolink"), None)
+
+    def _show_recording_action(self) -> None:
+        try:
+            camera = self._reolink_camera(load_config(self.config_path))
+        except Exception as e:  # being written, or another user's
+            logger.debug("Could not read the cameras for the menu: %s", e)
+            return
+        self.recording_action.setVisible(camera is not None)
+
     def toggle_recording(self):
         """Toggle camera recording on/off via the Reolink API."""
         import asyncio
@@ -621,8 +632,8 @@ class SystemTrayIcon(QSystemTrayIcon):
 
         try:
             config = load_config(self.config_path)
-            cam_config = config.cameras[0] if config.cameras else None
-            if not cam_config or cam_config.type != "reolink":
+            cam_config = self._reolink_camera(config)
+            if cam_config is None:
                 self.showMessage("Recording", "No Reolink camera configured")
                 return
 

@@ -19,7 +19,14 @@ from PyQt6.QtWidgets import QApplication, QSystemTrayIcon
 from video_grouper.pipeline.config import PipelineConfig
 from video_grouper.tray.main import SystemTrayIcon
 from video_grouper.tray.service_control import ServiceControlError
-from video_grouper.utils.config import AppConfig, Config, StorageConfig
+from video_grouper.utils.config import (
+    AppConfig,
+    CameraConfig,
+    Config,
+    StorageConfig,
+    create_default_config,
+    save_config,
+)
 
 
 # We need a QApplication instance to test PyQt components
@@ -168,6 +175,34 @@ def test_the_tray_starts_for_a_user_who_may_not_read_the_config(
     assert tray.config is None
     assert tray._web_url() == "http://localhost:8765/"
     tray.deleteLater()
+
+
+def test_pause_recording_follows_the_configured_cameras(tray):
+    """Setup adds the camera after the tray has started."""
+
+    def camera(kind):
+        return CameraConfig(
+            name=kind, type=kind, device_ip="192.0.2.1", username="u", password="p"
+        )
+
+    def shown_with(*cameras):
+        config = create_default_config(tray.config_path, str(tray.config_path.parent))
+        config.cameras = list(cameras)
+        save_config(config, tray.config_path)
+        tray.contextMenu().aboutToShow.emit()
+        return tray.recording_action.isVisible()
+
+    assert not shown_with()
+    assert not shown_with(camera("dahua"))
+    assert shown_with(camera("dahua"), camera("reolink"))
+    assert tray.recording_action in tray.contextMenu().actions()
+
+    # A config caught while it is being written changes nothing.
+    tray.config_path.write_text("not a config file", encoding="utf-8")
+    tray.contextMenu().aboutToShow.emit()
+    assert tray.recording_action.isVisible()
+
+    assert not shown_with()
 
 
 def test_apply_pending_update_sends_same_origin_header():
