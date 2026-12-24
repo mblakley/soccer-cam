@@ -7,6 +7,8 @@ decodes the start of each clip once and gives the same frames to one estimator p
 trimmed to sizes that match without a half-pixel error, see ``even_size``), and ``a`` to match every
 frame with one earlier frame, the anchor, and not with the frame just before it. The camera is fixed,
 so an anchor cannot drift. It is replaced when the picture has changed too much to match it well.
+``r`` (as in ``1r``) is the same matching as today's, but keeps each frame's transform for the next pair
+in place of computing it twice.
 For each way it reports
 
 - ``ms``: time per frame spent measuring, one way after another on the same frame;
@@ -34,6 +36,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import scipy.fft
 
 from training.experiments.hare import run_version
 from training.experiments.hare.common import refuse_role
@@ -58,6 +61,30 @@ def even_size(length: int, scale: float) -> int:
     return round(side / scale)
 
 
+def spectrum(picture: np.ndarray) -> np.ndarray:
+    size = [cv2.getOptimalDFTSize(v) for v in picture.shape]
+    return scipy.fft.rfft2(picture, size)
+
+
+def match_spectra(before, now, size) -> tuple[tuple[float, float], float]:
+    """What ``cv2.phaseCorrelate`` returns for two pictures, from their ``spectrum``. ``size`` is the
+    padded one and must be even."""
+    cross = before * np.conj(now)
+    cross /= np.abs(cross) + np.finfo(np.float32).eps
+    surface = scipy.fft.irfft2(cross, size, overwrite_x=True)
+    middle = np.asarray(size) // 2
+    peak = (np.asarray(np.unravel_index(surface.argmax(), size)) + middle) % size
+    # cv2 weighs the 5 x 5 values around the peak, inside the picture with zero shift in the middle
+    rows, cols = (
+        np.arange(max(0, p - 2), min(n, p + 3)) for p, n in zip(peak, size, strict=True)
+    )
+    near = surface[np.ix_((rows - middle[0]) % size[0], (cols - middle[1]) % size[1])]
+    total = float(near.sum())
+    y = float(near.sum(1) @ rows) / total
+    x = float(near.sum(0) @ cols) / total
+    return (float(middle[1] - x), float(middle[0] - y)), total
+
+
 class Way(MotionEstimator):
     """One way to measure: ``0.5f`` is half size with faded edges, ``1as4`` full size, anchored,
     on the middle quarter of each patch."""
@@ -70,12 +97,16 @@ class Way(MotionEstimator):
             phase_workers=workers,
             native_luma=True,
         )
-        parts = re.fullmatch(r"([\d.]+)(a?)(f?)(?:s(4|16))?", name)
+        parts = re.fullmatch(r"([\d.]+)(r?)(a?)(f?)(?:s(4|16))?", name)
         if not parts:
             raise SystemExit(f"refused: unknown way {name!r}")
         self.scale = float(parts[1])
-        self.anchored, self.fade_edges = bool(parts[2]), bool(parts[3])
-        self.shrink = int(math.sqrt(int(parts[4] or 1)))
+        self.reuse, self.anchored = bool(parts[2]), bool(parts[3])
+        if self.reuse and self.anchored:
+            raise SystemExit("refused: r and a cannot be used together")
+        self.fade_edges = bool(parts[4])
+        self.shrink = int(math.sqrt(int(parts[5] or 1)))
+        self.spectra: list[np.ndarray] = []
         self.anchor: list[np.ndarray] = []
         self.anchors = 0
         self.good = 0.0  # how well the anchor matched the frame right after it
@@ -95,6 +126,21 @@ class Way(MotionEstimator):
         self.centers = np.asarray(
             [(x + w / 2, y + h / 2) for y, x, h, w in self.regions], np.float32
         )
+
+    def _matches(self, current):
+        if not self.reuse:
+            return super()._matches(current)
+        run = map if self._phase_pool is None else self._phase_pool.map
+        before = self.spectra or list(run(spectrum, self.previous))
+
+        def job(old, picture):
+            new = spectrum(picture)
+            size = [cv2.getOptimalDFTSize(v) for v in picture.shape]
+            return new, match_spectra(old, new, size)
+
+        done = list(run(job, before, current))
+        self.spectra = [new for new, _ in done]
+        return [found for _, found in done]
 
     def _delta(self, current):
         if not self.anchored:

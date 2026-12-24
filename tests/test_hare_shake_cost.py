@@ -48,6 +48,21 @@ def test_a_known_shake_is_taken_out_each_way():
     assert ways["1"]["off_px"] == [0, 0, 0] and ways["0.5"]["off_px"][0] > 0
 
 
+def test_keeping_the_transform_gives_the_same_answer():
+    rng = np.random.default_rng(2)
+    field = np.asarray(PANO_FIELD, np.float32) / 4
+    ways = [sc.Way(name, field, 1) for name in ("1", "1r")]
+    answers = {way: [] for way in ways}
+    for i, frame in enumerate(clip(rng.uniform(-6, 6, (8, 2)))):
+        for way in ways:
+            way.consume(frame, i)
+            answers[way].append(list(way.responses))
+    today, kept = ways
+    assert np.abs(np.subtract(today.deltas, kept.deltas)).max() < 1e-3
+    assert np.ptp(np.asarray(today.deltas)[:, 0]) > 5
+    assert np.allclose(answers[today][1:], answers[kept][1:], atol=1e-3)
+
+
 def test_a_new_anchor_is_taken_when_the_picture_changes_and_the_path_goes_on():
     field = np.asarray(PANO_FIELD, np.float32) / 4
     way = sc.Way("1af", field, 1)

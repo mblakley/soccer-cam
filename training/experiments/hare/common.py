@@ -399,6 +399,26 @@ def add_extra_channels(x: np.ndarray, crops: dict, names) -> np.ndarray:
     return np.concatenate([x, np.stack(more)], axis=0) if more else x
 
 
+_LEVELS = (np.arange(256, dtype=np.float32) / 255.0 - 0.5) * 4.0
+
+
+def build_strip_input(views: dict[int, np.ndarray], offsets, out=None) -> np.ndarray:
+    """``build_input`` with ``diff`` and without ``colour_all`` or ``pos``, for large pictures: one table
+    look-up per channel. ``out`` is an earlier answer of the same size to write over; new memory for every
+    picture costs more than the arithmetic."""
+    others = [o for o in offsets if o != 0]
+    shape = (3 + 2 * len(others), *views[0].shape[:2])
+    x = out if out is not None and out.shape == shape else np.empty(shape, np.float32)
+    for k in range(3):  # RGB from BGR
+        cv2.LUT(cv2.extractChannel(views[0], 2 - k), _LEVELS, dst=x[k])
+    now = cv2.LUT(cv2.cvtColor(views[0], cv2.COLOR_BGR2GRAY), _LEVELS)
+    for i, o in enumerate(others):
+        grey = x[3 + 2 * i]
+        cv2.LUT(cv2.cvtColor(views[o], cv2.COLOR_BGR2GRAY), _LEVELS, dst=grey)
+        cv2.subtract(grey, now, dst=x[4 + 2 * i])
+    return x
+
+
 def build_input(
     crops: dict[int, np.ndarray],
     offsets: list[int],

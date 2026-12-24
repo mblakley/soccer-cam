@@ -2,6 +2,28 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-24 — Strips find the ball as often as crops; the first version was not faster
+
+Commit `eb90bec3`, the rule of the entry below. Marks with the ball on the field:
+
+| | Fairport 05.30 | Pittsford 06.01 | Both |
+|---|---|---|---|
+| Crops, first find is the ball | 68/91 | 44/64 | 112/155 |
+| Strips, first find is the ball | 72/91 | 41/64 | 113/155 |
+| Crops, among the first three | 86/91 | 54/64 | 140/155 |
+| Strips, among the first three | 85/91 | 55/64 | 140/155 |
+| Crops, seconds a search | 1.31 | 1.41 | |
+| Strips, seconds a search | 1.49 | 1.75 | |
+
+**Result: it passes on finding and fails on time.** The model itself takes less time on strips, but turning
+the pictures into its input took longer than on small crops: new memory for tens of MB each time.
+`build_strip_input` gives the same numbers (within 1e-6) with one table look-up a channel, into memory that
+is kept: 14 ms a strip in place of 95. On one made-up picture, in turns, a search took 0.60 s against 1.21 s
+for crops with 4 threads. **Next:** the same rule again, both ways, from the new commit.
+
+**Also.** The ball is among the first three finds in 90% of the marks and first in 73%, so most of what is
+missing is choosing between finds, not seeing the ball.
+
 ## 2026-12-24 — Planned: search the whole field in wide strips, and do it when the ball is lost
 
 The hare is all convolutions, so it can read a picture of any size. The present field search cuts 210 to
@@ -33,6 +55,26 @@ wrong object and a quicker return? **Rule, fixed before the run.** On the same d
 the film with `--field-search` alone: no fewer on-field marks in the picture, no more wrong-object moves,
 and a shorter median recovery. A clip with too few exits to tell is extended with a second development
 clip before any change is kept.
+
+## 2026-12-24 — Half size and the middle quarter also show more shake: no smaller measurement passes
+
+Commit `eb90bec3`, same five clips of 600 frames and same rule (at most a third of the time, and no more
+movement on any clip), with the half-pixel error gone and the laptop otherwise idle. Movement a viewer
+would see, against today's method, and how much faster:
+
+| | Fairport 05.30 | Pittsford 06.01 | Lakefront 06.07 | Irondequoit 06.04 | Western 05.30 | Faster |
+|---|---|---|---|---|---|---|
+| Middle quarter, faded | +0.3% | +1.5% | +0.8% | -1.1% | +2.9% | 6.7 to 8.7x |
+| Half size | +0.1% | +3.5% | +1.0% | -4.7% | +5.4% | 4.3 to 4.8x |
+| Half size, faded | +0.6% | +4.5% | +0.8% | -2.5% | +8.1% | 3.9 to 4.4x |
+
+**Result: none passes.** All are fast enough and all show more shake on four of the five clips. The middle
+quarter comes closest. Today's method took 52 to 56 ms a frame on three clips, and 107 and 124 ms on two.
+
+**Next: the same answer for less work.** Matching two frames needs a transform of each, and today every
+frame is transformed twice, once with each neighbour. `1r` keeps it. **Rule, fixed before the run:** on
+the same five clips its correction stays within 0.01 px of today's at every frame, and it takes at most
+70% of the time on each clip.
 
 ## 2026-12-24 — A fixed anchor frame does not steady the picture better; half size was measured wrongly
 
@@ -66,7 +108,7 @@ picture is measured as still. The product's `light` stabilization is half size a
 7680-wide video the picture sits up to 3 source px sideways at the start and end. The standard setting
 does not.
 
-**Next, same rule.** Half size, half size faded, and the middle quarter, on the same five clips.
+**Next, same rule.** Half size, half size faded, and the middle quarter, on the same five clips (entry above).
 
 ## 2026-12-24 — The player-only film again, scored by committed code: 102/118 with the ball on the field
 

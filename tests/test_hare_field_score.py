@@ -72,6 +72,21 @@ def test_strips_reach_every_point_away_from_their_edges_and_search_less():
     assert sum(w * h for _, _, w, h in strips) < 0.75 * crops
 
 
+def test_the_quick_strip_input_equals_the_crop_input():
+    rng = np.random.default_rng(3)
+    big = {o: rng.integers(0, 256, (80, 160, 3), np.uint8) for o in (-2, 0, 2)}
+    views = {o: v[8:72, 32:128] for o, v in big.items()}
+    whole = {o: np.ascontiguousarray(v) for o, v in views.items()}
+    want = hc.build_input(whole, [-2, 0, 2], True, False, None)
+    first = hc.build_strip_input(views, [-2, 0, 2])
+    assert np.allclose(first, want, atol=1e-6)
+    # an earlier answer is written over, and only when it has the same size
+    again = hc.build_strip_input(views, [-2, 0, 2], np.full_like(first, 9))
+    assert np.array_equal(again, first)
+    small = {o: v[:32] for o, v in views.items()}
+    assert hc.build_strip_input(small, [-2, 0, 2], first).shape == (7, 32, 96)
+
+
 def test_a_strip_finds_the_ball_where_a_crop_does(tmp_path):
     def run(names, feed):
         light = feed["crops"][0, 0]

@@ -225,16 +225,21 @@ class MotionEstimator:
             self._fades[h, w] = cv2.createHanningWindow((w, h), cv2.CV_32F)
         return self._fades[h, w]
 
+    def _matches(self, current: list[np.ndarray]):
+        """``((x, y) shift, response)`` of each patch since the previous frame."""
+        import cv2
+
+        # At most one frame pair is queued. Preserve region order for the fit.
+        match = map if self._phase_pool is None else self._phase_pool.map
+        return match(cv2.phaseCorrelate, self.previous, current)
+
     def _delta(self, current: list[np.ndarray]) -> tuple[float, float, float, float]:
         import cv2
 
         if self.previous:
             vectors, valid = [], []
             self.responses = []
-            # At most one frame pair is queued. Preserve region order for the fit.
-            match = map if self._phase_pool is None else self._phase_pool.map
-            correlations = match(cv2.phaseCorrelate, self.previous, current)
-            for shift, response in correlations:
+            for shift, response in self._matches(current):
                 vectors.append((shift[0] / self.scale, shift[1] / self.scale))
                 self.responses.append(response)
                 valid.append(response >= 0.05 and bool(np.isfinite(shift).all()))

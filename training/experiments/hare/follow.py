@@ -46,6 +46,7 @@ from training.experiments.hare.common import (
     active_ranges,
     add_extra_channels,
     build_input,
+    build_strip_input,
     decode_top,
     depth_band,
     keep_active,
@@ -2729,6 +2730,7 @@ class HareModel:
         self.keep = keep
         self.all_eligible_peaks = all_eligible_peaks
         self.video_rotation = 0
+        self._strip_input = None
 
     def add(self, t, img):
         self.frames.add(t, img)
@@ -2782,7 +2784,10 @@ class HareModel:
         if min(x0, y0) < 0 or x0 + wide > w or y0 + high > h:
             raise ValueError("strip outside the picture")
         views = {o: self._view(t, o, *box) for o in sp["offsets"]}
-        return self._find(views, x0, y0, w, h)
+        if not sp["diff"] or sp["colour_all"]:
+            return self._find(views, x0, y0, w, h)
+        self._strip_input = build_strip_input(views, sp["offsets"], self._strip_input)
+        return self._run(self._strip_input, x0, y0, w, h)
 
     def _view(self, t, o, x0, y0, wide, high):
         return self.frames[t + o][y0 : y0 + high, x0 : x0 + wide]
@@ -2808,6 +2813,9 @@ class HareModel:
             (x0, y0, w, h) if sp["pos"] else None,
         )
         x = add_extra_channels(x, crops, sp.get("extra", []))
+        return self._run(x, x0, y0, w, h, zoom)
+
+    def _run(self, x, x0, y0, w, h, zoom=1.0):
         heat, off = self.session.run(["heat", "offset"], {"crops": x[None]})
         return self._decode_crop(heat[0, 0], off[0], x0, y0, w, h, zoom)
 
