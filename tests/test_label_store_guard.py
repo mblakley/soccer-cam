@@ -51,6 +51,7 @@ LABEL_PATHS: dict[str, str] = {
     # turns the shared reader's rows into tuples; opens no label file
     "training/experiments/hare/common.py": "names-only",
     # scores marks against finds; writes no label or training sample
+    "training/experiments/hare/field_path.py": "reader",
     "training/experiments/hare/field_score.py": "reader",
     "training/experiments/hare/follow.py": "trainer",
     "training/experiments/hare/label_frames.py": "reader",

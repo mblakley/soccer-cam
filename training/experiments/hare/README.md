@@ -98,6 +98,14 @@ $heldArgs = '--holdout', 'training/holdouts/hare.json',
    uv run python -m training.experiments.hare.ignore_still --scores $work\score --out $work\score-still --require-clean
    ```
 
+   To search a whole game at a steady rate and see whether the joined finds stay near the ball:
+
+   ```powershell
+   uv run python -m training.experiments.hare.field_path scan --game-dir $game --run $run `
+       --stage $work\stage --out $work\scan --require-clean
+   uv run python -m training.experiments.hare.field_path path --scans $work\scan --out $work\path.json --require-clean
+   ```
+
 2. **Look at what it gets wrong**, on a game it may train on.
 
    ```powershell

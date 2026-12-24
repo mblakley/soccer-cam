@@ -180,9 +180,35 @@ def load_model(a):
     return session, want
 
 
-def score_game(a, game_dir: Path, gj: dict, session) -> dict:
+def search(a, game_dir, gj, segments, session, todo, polygon):
+    """The crop centres, and ``(t, ranked finds, seconds)`` for each wanted frame."""
     from training.experiments.hare.follow import HareModel  # noqa: PLC0415
 
+    model = HareModel(a.run, session, 12)
+    model.video_rotation = rotation = int(gj.get("video_rotation", 0) or 0)
+    shifts = model.spec["offsets"]
+    grid = search_grid(
+        segments[0]["w"], segments[0]["h"], model.spec["crop"], polygon, a.margin
+    )
+
+    def run():
+        chosen = set(todo)
+        wanted = {t + o for t in todo for o in shifts}
+        for g, img in staged_frames(game_dir, segments, wanted, rotation, a.stage):
+            model.add(g, img)
+            t = g - max(shifts)
+            if t not in chosen:
+                continue
+            tick, peaks = time.time(), []
+            for centre in grid:
+                if model(t, centre) is not None:
+                    peaks += [p for p in model.last_candidate_peaks if p[2] >= FLOOR]
+            yield t, ranked(peaks, polygon, a.margin), time.time() - tick
+
+    return grid, run()
+
+
+def score_game(a, game_dir: Path, gj: dict, session) -> dict:
     segments = sorted(gj["segments"], key=lambda s: int(s["global_offset"]))
     offsets = seg_offsets(segments)
     verdicts = verdict_tuples(label_verdicts(game_dir / "ball_labels.jsonl"))
@@ -194,36 +220,22 @@ def score_game(a, game_dir: Path, gj: dict, session) -> dict:
     path = game_dir / a.reference
     reference = read_reference(path, offsets, todo) if path.exists() else None
     polygon = np.asarray(gj["field_polygon"], np.float32)
-    model = HareModel(a.run, session, 12)
-    model.video_rotation = rotation = int(gj.get("video_rotation", 0) or 0)
-    shifts = model.spec["offsets"]
-    grid = search_grid(
-        segments[0]["w"], segments[0]["h"], model.spec["crop"], polygon, a.margin
-    )
-    rows, busy, start, chosen = [], 0.0, time.time(), set(todo)
-    wanted = {t + o for t in todo for o in shifts}
-    for g, img in staged_frames(game_dir, segments, wanted, rotation, a.stage):
-        model.add(g, img)
-        t = g - max(shifts)
-        if t not in chosen:
-            continue
-        tick, peaks = time.time(), []
-        for centre in grid:
-            if model(t, centre) is not None:
-                peaks += [p for p in model.last_candidate_peaks if p[2] >= FLOOR]
-        busy += time.time() - tick
+    rows, busy, start = [], 0.0, time.time()
+    grid, found = search(a, game_dir, gj, segments, session, todo, polygon)
+    for t, finds, seconds in found:
+        busy += seconds
         rows.append(
             {
                 "t": t,
                 "xy": list(marks[t]),
                 "edge": edge_px(polygon, marks[t]),
-                "hare": ranked(peaks, polygon, a.margin),
+                "hare": finds,
                 "reference": None if reference is None else reference[t],
             }
         )
         if len(rows) % 20 == 0:
             print(f"{len(rows)}/{len(todo)} {time.time() - start:.0f}s", flush=True)
-    missing = sorted(chosen - {r["t"] for r in rows})
+    missing = sorted(set(todo) - {r["t"] for r in rows})
     # every mark counts, so a frame that could not be decoded fails the run instead of shrinking it
     if missing:
         raise SystemExit(f"refused: {len(missing)} frames not decoded: {missing[:5]}")

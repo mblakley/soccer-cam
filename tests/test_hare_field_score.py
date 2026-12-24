@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 
 from training.experiments.hare import common as hc
+from training.experiments.hare import field_path, follow, ignore_still, review_picks
 from training.experiments.hare import field_score as fs
-from training.experiments.hare import follow, ignore_still, review_picks
 
 W, H, N = 640, 384, 24
 FIELD = [[40, 40], [600, 40], [600, 340], [40, 340]]
@@ -402,3 +402,51 @@ def test_finished_scores_are_rescored_without_still_finds(scored, tmp_path):
         ignore_still.main(
             ["--scores", str(out.parent), "--out", str(tmp_path / "still")]
         )
+
+
+def _metre(points):
+    return np.full(len(points), 2.2)  # ten px to the metre
+
+
+def test_the_path_follows_the_ball_past_a_stronger_find_far_away():
+    times = [50 * i for i in range(8)]
+    finds = [[(100.0 + 20 * i, 200.0, 0.6)] for i in range(8)]
+    finds[3].insert(0, (3000.0, 200.0, 0.95))  # one bright shoe across the field
+    finds[5] = []  # the ball was hidden once
+    route = field_path.link(times, finds, 20, _metre)
+    assert [route[t][0] for t in route] == [100, 120, 140, 160, 180, 220, 240]
+    assert 250 not in route
+
+
+def test_the_path_leaves_a_wrong_start_when_the_ball_is_elsewhere():
+    finds = [[(3000.0, 200.0, 0.9)]] * 6 + [[(100.0, 200.0, 0.9)]] * 6
+    route = field_path.link([50 * i for i in range(12)], finds, 20, _metre)
+    assert route[0][0] == 3000 and route[550][0] == 100
+    assert field_path.link([0, 50], [[], []], 20, _metre) == {}
+
+
+def test_marks_are_checked_against_the_glide_between_finds():
+    route = {0: (0.0, 0.0, 0.9), 100: (1000.0, 0.0, 0.9)}
+    marks = {50: (560.0, 300.0), 90: (0.0, 100.0)}
+    got = field_path.near_marks(route, marks, near_y=250, half_view=100)
+    assert got["all"] == {"marks": 2, "in_view": 1}
+    assert got["near"] == {"marks": 1, "in_view": 1}
+    assert field_path.near_marks({}, marks, 250, 100)["all"]["in_view"] == 0
+
+
+def test_a_whole_game_is_searched_without_the_marks_and_then_joined(scored):
+    tmp, score, _ = scored
+    args, _, _ = score(GAME)
+    args = args[: args.index("--near-y")]
+    field_path.main(["scan", *args, "--step", "4", "--margin", "20"])
+    scans = tmp / f"out-{GAME}"
+    doc = json.loads((scans / f"{GAME}.json").read_text())
+    assert [r["t"] for r in doc["rows"]] == list(range(2, N - 2, 4))
+    assert len(doc["marks"]) == 2 and doc["not_decoded"] == []
+    assert doc["rows"][0]["hare"][0][:2] == list(SHOE)
+    out = tmp / "path.json"
+    field_path.main(["path", "--scans", str(scans), "--out", str(out)])
+    game = json.loads(out.read_text())["games"][GAME]
+    assert game["hare"]["path"]["all"]["marks"] == 2
+    with pytest.raises(SystemExit, match="exists"):
+        field_path.main(["path", "--scans", str(scans), "--out", str(out)])
