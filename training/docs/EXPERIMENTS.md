@@ -2,6 +2,47 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-24 — Searching only the field during play: 267 of 349 against 286
+
+**Question.** A ball off the field matters less, and most things that fool the hare stand off the field.
+What happens when finds outside the field outline are ignored?
+
+**Method.** `ignore_still --field-only` at `8e4d0f2e`, clean tree, on the saved finds of v8 seed 1. Only
+marks with the ball inside the outline are read. The still rule is off: a ball at rest on the field is
+the game ball (DECISIONS). Best find is the ball:
+
+| Marks on the field | Hare | Field only | Reference | Field only |
+|---|---|---|---|---|
+| Four unseen games, 349 | 190 | 267 (77%) | 279 | 286 (82%) |
+| Eleven games it trained on, 956 | 635 | 730 | 669 | 682 |
+
+- The ball is among the hare's finds in 328 of the 349, and in the best three in 303.
+- An uncommitted check gave 266 with the still rule added, so the field needs no still rule.
+
+**Limits.** The idea was tried on these four games before it was committed, so they no longer give a
+clean test. The other 127 marks there are off the field and have to be followed another way.
+
+## 2026-12-24 — Movement between frames does not narrow the search
+
+**Question.** Can pixels that differ from the frames on both sides pick the few crops worth searching?
+
+**Method.** `motion_gate` at `d1b93058` on the two practice games, 181 marks, frames two apart, three
+thresholds. `small` covers ball-sized blobs with crops, `any` covers every blob. A full search is 260
+crops on Fairport 05.30 and 310 on Pittsford 06.01.
+
+| Threshold | small: ball covered, median crops | any: ball covered, median crops |
+|---|---|---|
+| 8 | 154, 161 | 164, 182 |
+| 12 | 147, 153 | 169, 174 |
+| 20 | 143, 129 | 168, 151 |
+
+**Result: no.** Half or more of the crops stay and 12 to 38 of 181 balls are lost. Picking took 115 to
+156 ms on the worker. The blobs were not looked at one by one, so what they are is not known.
+
+**Next.** Search the field in one pass, not in overlapping crops, with each part scaled so that a ball
+there has about the same size. The near side is then searched at a lower resolution, and the size a
+ball should have is built into the input. Test that against v8's recipe on the same data.
+
 ## 2026-12-24 — Joining whole-field finds taken 2.5 s apart does not follow the ball
 
 **Question.** If the hare searches the whole field at a steady rate and its moving finds are joined into
