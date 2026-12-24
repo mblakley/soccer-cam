@@ -64,6 +64,7 @@ DECODE_PATHS: dict[str, str] = {
     "training/experiments/hare/film_output.py": "refuses",
     "training/experiments/hare/film_cpu.py": "refuses",
     "training/experiments/hare/clip_film.py": "refuses",
+    "training/experiments/hare/compare_film.py": "refuses",
     "video_grouper/pipeline/steps/stitch_preflight.py": "refuses",
     "video_grouper/web/stitch_calibration.py": "refuses",
     # refuses-inline: runs against a pinned older product checkout that has no refuse_rotated

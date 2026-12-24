@@ -104,7 +104,11 @@ position. Players are as large as with `tight22`. So `close28` has to pass on Cu
 **Then Cuyahoga, once.** Its 65 marks have not been looked at for framing. If `middle22` passes, it is measured
 there beside today's framing and is kept if it loses at most one mark and has no look with more than 0.1% black.
 If it does not pass, `close28` is the one that has to pass there. The others are measured for information.
-Whether a closer picture is worth a few lost marks is decided by watching.
+Whether a closer picture is worth a few lost marks is decided by watching. For that, `compare_film.py` puts
+today's framing above `middle22` for about a minute. It picks the passages from the human marks: the
+first mark only today's framing shows, the farthest play, the nearest play and the fastest change of side. If
+the closer one is preferred, that is a choice made by watching; it did not pass the rule. Both are
+measured again after the next training round.
 
 ## 2026-12-24 — Result: searching only around a few candidates loses the ball on Western; not adopted
 
