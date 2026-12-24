@@ -18,6 +18,11 @@ from video_grouper.integrations.recordings.sources.ttt import (
 )
 from video_grouper.integrations.registry import IntegrationContext
 from video_grouper.models import DirectoryState, RecordingFile
+from video_grouper.models.match_info import (
+    MatchInfo,
+    enter_match_info,
+    fill_test_match_info,
+)
 from video_grouper.task_processors.upload_processor import UploadProcessor
 from video_grouper.task_processors.upload_recovery_processor import (
     UploadRecoveryProcessor,
@@ -392,6 +397,87 @@ async def test_published_attaches_to_the_matched_ttt_game(tmp_path):
         "full_field_video_url": None,
         "recording_group_dir": "2026.06.01-10.00.00",
     }
+
+
+def _type_details(group: Path) -> None:
+    enter_match_info(
+        str(group),
+        str(group.parent),
+        my_team_name="Hawks",
+        opponent_team_name="Tigers 100%",
+        location="Home",
+        start_time_offset="00:00:00",
+    )
+
+
+@pytest.mark.asyncio
+async def test_published_reports_the_opponent_someone_typed(tmp_path):
+    group = _group(tmp_path)
+    _type_details(group)
+    client = _client()
+    await TTTRecordingSink(client, "cam").published(
+        str(group), "https://youtu.be/v", datetime(2026, 6, 1, 10, 0)
+    )
+    assert client.auto_match_video.call_args.kwargs["entered_opponent"] == "Tigers 100%"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("scheduled", "game_id"), [("Falcons", None), ("Tigers 100%%", "g-1")]
+)
+@pytest.mark.parametrize("full_capture", [False, True])
+async def test_the_scheduled_game_is_not_reported_for_another_typed_opponent(
+    tmp_path, scheduled, game_id, full_capture
+):
+    # TTT attaches to a reported game without looking at the opponent.
+    group = _group(tmp_path)
+    client = _client()
+    destination = f"full_capture = true\nttt_team_id = team-1\nttt_endpoint = {client.api_base_url}\n"
+    (group / "match_info.ini").write_text(
+        f"[MATCH]\nopponent_team_name = {scheduled}\nttt_game_id = g-1\n"
+        + (destination if full_capture and game_id is None else "")
+    )
+    _type_details(group)
+    # The schedule is asked again later: it doesn't bring its game back.
+    MatchInfo.update_team_info(
+        str(group), {"opponent_team_name": "Falcons", "ttt_game_id": "g-2"}
+    )
+    sink = TTTRecordingSink(client, "cam", storage_path=str(tmp_path))
+    assert await sink.prepare_publication(str(group))
+    await sink.published(str(group), "https://youtu.be/v", datetime(2026, 6, 1, 10, 0))
+    sent = client.auto_match_video.call_args.kwargs
+    assert (sent["game_id"], sent["entered_opponent"]) == (game_id, "Tigers 100%")
+    assert "exact_game" not in sent
+
+
+@pytest.mark.asyncio
+async def test_a_typed_opponent_survives_a_retried_report(tmp_path):
+    group = _group(tmp_path)
+    _type_details(group)
+    client = _client(signed_in=False)
+    sink = TTTRecordingSink(client, "cam", storage_path=str(tmp_path))
+    await sink.published(str(group), "https://youtu.be/v", datetime(2026, 6, 1, 10, 0))
+    client.auto_match_video.assert_not_called()
+    client.ensure_signed_in.return_value = True
+    await sink.retry_publications()
+    assert client.auto_match_video.call_args.kwargs["entered_opponent"] == "Tigers 100%"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scheduled", [True, False])
+async def test_an_opponent_nobody_typed_is_not_reported_as_typed(tmp_path, scheduled):
+    group = _group(tmp_path)
+    if scheduled:
+        (group / "match_info.ini").write_text(
+            "[MATCH]\nmy_team_name = Hawks\nopponent_team_name = Falcons\n"
+        )
+    # Processed as a test: "Practice", or the schedule's name, stays in the details.
+    fill_test_match_info(str(group), str(tmp_path))
+    client = _client()
+    await TTTRecordingSink(client, "cam").published(
+        str(group), "https://youtu.be/v", datetime(2026, 6, 1, 10, 0)
+    )
+    assert "entered_opponent" not in client.auto_match_video.call_args.kwargs
 
 
 @pytest.mark.asyncio

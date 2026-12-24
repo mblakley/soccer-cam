@@ -339,6 +339,7 @@ class MockTTTApiClient:
         recording_id: str | None = None,
         *,
         exact_game: bool = False,
+        entered_opponent: str | None = None,
     ) -> dict[str, Any]:
         logger.debug("Mock auto_match_video for team %s at %s", team_id, recorded_at)
         if self._games:
