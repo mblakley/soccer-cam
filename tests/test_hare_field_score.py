@@ -51,6 +51,36 @@ def test_the_grid_reaches_every_point_of_the_field_and_its_margin():
     assert len(grid) < 40 * 11
 
 
+def test_crops_grow_where_the_ball_looks_large_and_still_cover_the_field():
+    from tests.test_hare import PANO_FIELD
+    from training.experiments.hare.common import crop_sides
+    from video_grouper.inference.world_geometry import build_field_geometry
+
+    assert crop_sides([4, 10, 15, 20, 40, np.nan], 256, 10).tolist() == [
+        256, 256, 384, 512, 512, 256,
+    ]  # fmt: skip
+    field = np.asarray(PANO_FIELD, np.float32)
+    grid = fs.sized_grid(7680, 2160, 256, field, 100, 6)
+    assert {g[2] for g in grid} == {256, 384, 512}
+    assert len(grid) < len(fs.search_grid(7680, 2160, 256, field, 100))
+    size = build_field_geometry(field, image_size=(7680, 2160))
+    points = [
+        p
+        for p in np.random.default_rng(0).uniform((0, 0), (7680, 2160), (3000, 2))
+        if fs.edge_px(field, p) >= -80
+    ]
+    sides = crop_sides(size.expected_ball_diameter_px(np.array(points)), 256, 6)
+    missed = [
+        p
+        for p, side in zip(points, sides, strict=True)
+        if not any(
+            max(abs(p[0] - x), abs(p[1] - y)) <= s / 2 and abs(s - side) <= 128
+            for x, y, s in grid
+        )
+    ]
+    assert not missed
+
+
 def test_every_near_mark_is_scored_and_the_far_sample_is_repeatable():
     marks = {t: (0.0, 1100.0 if t % 5 == 0 else 500.0) for t in range(50)}
     picked = fs.pick_marks(marks, 1000, 7, 1)

@@ -1708,6 +1708,83 @@ def test_augmentation_repeats_for_a_seed_and_differs_between_epochs(tmp_path):
     assert not np.array_equal(a[0], a[1])
 
 
+def test_a_shrunk_crop_keeps_the_ball_and_the_taught_area_in_place(tmp_path):
+    pytest.importorskip("torch")
+    from training.experiments.hare.train import Crops
+    from training.experiments.tile_gate.common import jpeg, save_npz
+
+    (tmp_path / "g" / "samples").mkdir(parents=True)
+    img = np.zeros((160, 160, 3), np.uint8)
+    img[76:84, 86:94] = 255  # an 8 px ball at (90, 80)
+    save_npz(tmp_path / "g" / "samples" / "0.npz", {"f0": jpeg(img)})
+    item = {"game": "g", "i": 0, "ball_store": [90.0, 80.0], "frame_wh": [640, 480]}
+    item |= {"window": [0, 0], "taught": [82, 72, 98, 88]}
+    spec = {"offsets": [0], "crop": 64, "radius": 0, "store": 160, "diff": False}
+    spec |= {"colour_all": False, "pos": False}
+
+    def look(extra):
+        x, heat, off, mask, _, taught, ball = Crops(
+            tmp_path, [item | extra], spec, False, 3
+        )[0]
+        cy, cx = np.argwhere(mask[0].numpy())[0]
+        at = (np.array([cx, cy]) + 0.5 + off.numpy()[:, cy, cx]) * 4
+        assert np.allclose(at, ball.numpy(), atol=1e-3)
+        ys, xs = np.nonzero(x[0].numpy() > 0)
+        assert np.allclose([xs.mean() + 0.5, ys.mean() + 0.5], ball.numpy(), atol=0.6)
+        return len(xs), taught.numpy().sum()  # 4 px cells that may be judged
+
+    (white, seen), (small, less) = look({}), look({"side": 128})
+    assert white == pytest.approx(64, abs=8) and small == pytest.approx(16, abs=4)
+    assert (seen, less) == (16, 4)
+    spare = {"ignore": [[90, 80, 30]]}
+    assert look(spare)[1] == look(spare | {"side": 128})[1] == 0
+
+
+def test_crop_sizes_come_from_the_outline_the_dataset_was_built_with(tmp_path):
+    pytest.importorskip("torch")
+    from training.experiments.hare.train import size_crops
+    from training.experiments.tile_gate.common import sha256_json
+
+    (tmp_path / "game.json").write_text(json.dumps({"field_polygon": PANO_FIELD}))
+    info = {"game_dir": str(tmp_path), "src_size": [7680, 2160]}
+    info["polygon_sha256"] = sha256_json(PANO_FIELD)
+    spec = {"pos": False, "crop": 256, "store": 768, "ball_px": 8}
+    items = [{"game": "g", "window": w} for w in ([3400, 0], [3400, 1390])]
+    man = {"games": {"g": info}}
+    assert [it["side"] for it in size_crops(items, man, spec)] == [256, 512]
+    with pytest.raises(SystemExit, match="wider"):
+        size_crops(items, man, spec | {"store": 512})
+    info["polygon_sha256"] = "other"
+    with pytest.raises(SystemExit, match="changed"):
+        size_crops(items, man, spec)
+
+
+def test_a_sized_model_maps_its_finds_back_to_the_picture(tmp_path):
+    from types import SimpleNamespace
+
+    from training.experiments.hare.follow import HareModel
+
+    spec = {"offsets": [0], "crop": 64, "diff": False, "colour_all": False}
+    spec |= {"pos": False, "ball_px": 10}
+    (tmp_path / "manifest.json").write_text(json.dumps({"input": spec}))
+    heat = np.zeros((1, 1, 16, 16), np.float32)
+    heat[0, 0, 4, 8] = 0.9
+    off = np.zeros((1, 2, 16, 16), np.float32)
+    seen = []
+
+    def run(_, feed):
+        seen.append(feed["crops"].shape)
+        return heat, off
+
+    model = HareModel(tmp_path, SimpleNamespace(run=run), 4)
+    model.add(0, np.zeros((480, 640, 3), np.uint8))
+    x, y, _ = model(0, (300, 200), 128)
+    assert (x, y) == (236 + 8.5 * 8, 136 + 4.5 * 8) and seen == [(1, 3, 64, 64)]
+    assert model.last_candidate_peaks[0][:2] == (x, y)
+    with pytest.raises(ValueError, match="sized"):
+        model(0, (300, 200))
+
+
 # ---------------------------------------------------------------- loop changes (no training)
 
 PANO_FIELD = [

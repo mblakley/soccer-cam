@@ -238,6 +238,25 @@ def crop_origin(rng, ball, store: int, crop: int, margin: int = 8) -> tuple[int,
     return out[0], out[1]
 
 
+SHRINKS = (1.0, 1.5, 2.0)
+
+
+def crop_sides(diameters, crop: int, ball_px: float) -> np.ndarray:
+    """Source px a crop covers where the ball should be ``diameters`` px wide: 1, 1.5 or 2 times
+    ``crop``, whichever brings the ball nearest ``ball_px`` once the crop is shrunk to ``crop``.
+    Never enlarged. Training and searching both size their crops here."""
+    ratio = np.nan_to_num(np.asarray(diameters, float) / ball_px, nan=1.0)
+    ratio = np.clip(ratio, SHRINKS[0], SHRINKS[-1])
+    return (np.round(ratio * 2) / 2 * crop).astype(int)
+
+
+def shrink(img: np.ndarray, crop: int) -> np.ndarray:
+    """A square source crop at the model's input size."""
+    if img.shape[0] == crop:
+        return img
+    return cv2.resize(img, (crop, crop), interpolation=cv2.INTER_AREA)
+
+
 def frame_offsets(each_side: int, step: int, radius: int) -> list[int]:
     offs = [k * step for k in range(-each_side, each_side + 1)]
     if each_side < 0 or step < 1 or max(abs(o) for o in offs) > radius:

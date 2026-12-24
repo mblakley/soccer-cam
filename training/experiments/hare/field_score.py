@@ -33,11 +33,13 @@ from training.data_prep.game_sidecars import label_verdicts, seg_offsets
 from training.experiments.hare import run_version
 from training.experiments.hare.common import (
     active_ranges,
+    crop_sides,
     keep_active,
     refuse_role,
     sha256_bytes,
     verdict_tuples,
 )
+from video_grouper.inference.world_geometry import build_field_geometry
 
 SCHEMA = "hare_field_score/1"
 SPACING = 30  # two finds closer than this are one object
@@ -67,6 +69,36 @@ def search_grid(width, height, crop, polygon, margin, step=192) -> list[tuple]:
         for x in centres(width)
         if edge_px(polygon, (x, y)) >= -reach
     ]
+
+
+def sized_grid(width, height, crop, polygon, margin, ball_px) -> list[tuple]:
+    """``(x, y, side)`` of crops that cover the same area, each part searched at the size that
+    brings the expected ball nearest ``ball_px``. Every point belongs to the crop of its own size
+    whose centre is nearest, so it is never close to a crop edge except at the frame edge."""
+    field = build_field_geometry(polygon, image_size=(width, height))
+    if not field.valid:
+        raise SystemExit("refused: no ball size for this field outline")
+    points = np.array(
+        [
+            (x, y)
+            for y in range(16, height, 32)
+            for x in range(16, width, 32)
+            if edge_px(polygon, (x, y)) >= -margin
+        ]
+    )
+    sides = crop_sides(field.expected_ball_diameter_px(points), crop, ball_px)
+    grid = set()
+    for side in map(int, np.unique(sides)):
+        own, step = points[sides == side], side * 3 // 4
+        near = []
+        for size, v in zip((width, height), own.T, strict=True):
+            at = np.unique(
+                np.minimum(np.arange(0, size - side + step, step), size - side)
+            )
+            at = at + side // 2
+            near.append(at[np.abs(v[:, None] - at).argmin(1)])
+        grid |= {(int(x), int(y), side) for x, y in zip(*near, strict=True)}
+    return sorted(grid, key=lambda g: (g[1], g[0]))
 
 
 def ranked(peaks, polygon, margin) -> list[tuple]:
@@ -189,9 +221,9 @@ def search(a, game_dir, gj, segments, session, todo, polygon):
     model = HareModel(a.run, session, 12)
     model.video_rotation = rotation = int(gj.get("video_rotation", 0) or 0)
     shifts = model.spec["offsets"]
-    grid = search_grid(
-        segments[0]["w"], segments[0]["h"], model.spec["crop"], polygon, a.margin
-    )
+    where = (segments[0]["w"], segments[0]["h"], model.spec["crop"], polygon, a.margin)
+    ball_px = model.spec.get("ball_px")
+    grid = sized_grid(*where, ball_px) if ball_px else search_grid(*where)
 
     def run():
         chosen = set(todo)
@@ -202,8 +234,8 @@ def search(a, game_dir, gj, segments, session, todo, polygon):
             if t not in chosen:
                 continue
             tick, peaks = time.time(), []
-            for centre in grid:
-                if model(t, centre) is not None:
+            for x, y, *side in grid:
+                if model(t, (x, y), *side) is not None:
                     peaks += [p for p in model.last_candidate_peaks if p[2] >= FLOOR]
             yield t, ranked(peaks, polygon, a.margin), time.time() - tick
 

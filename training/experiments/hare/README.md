@@ -174,4 +174,9 @@ $heldArgs = '--holdout', 'training/holdouts/hare.json',
    practice game must not be in the build spec. Start it from a Git checkout on that PC, through its
    job queue (`training/docs/FLEET.md`, section 8).
 
+   With `-BallPx 10,6` it compares crop sizes instead: one arm per number, whose crops are shrunk where
+   the ball should look larger than that many px, and a `plain` arm at full size. The build spec needs
+   `"store": 768`, so the ball can sit anywhere in the widest crop. A model trained this way is searched
+   the same way: its size is in its manifest, and `field_score` picks the crops from it.
+
 6. **Score again** with step 1 on the held-out games, then make a film (`FILM_CPU.md`).

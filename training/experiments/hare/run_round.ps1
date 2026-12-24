@@ -7,7 +7,8 @@
 # Run it from a clean Git checkout set up with `uv sync --frozen --extra ml`, as a job of the
 # worker's queue (training/docs/FLEET.md). The
 # account must be able to open the server's shares. Two arms are trained on the same data:
-# "with" the checked wrong finds, and "without" them (-Drop). Each finished model is scored on the
+# "with" the checked wrong finds, and "without" them (-Drop). With -BallPx 10,6 the arms are "sized10",
+# "sized6" (crops shrunk until the expected ball is about that wide) and "plain" instead. Each finished model is scored on the
 # practice games, which must not be in the spec; held-out games are never scored here.
 # Safe to run again: finished models and scores are kept, an unfinished one is set aside.
 param(
@@ -17,6 +18,7 @@ param(
   [Parameter(Mandatory)][string[]]$Practice,
   [int[]]$Seeds = @(0, 1, 2),
   [string]$Drop = 'checked,screened',
+  [string[]]$BallPx = @(),
   [string]$Python,
   [int]$Workers = 8,
   [switch]$BuildOnly
@@ -27,6 +29,8 @@ Set-Location $repo
 if (-not $Python) { $Python = "$repo\.venv\Scripts\python.exe" }
 # `powershell -File` hands over a comma list as one string
 $Practice = @($Practice | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+$BallPx = @($BallPx | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+$arms = if ($BallPx) { @($BallPx | ForEach-Object { "sized$_" }) + 'plain' } else { 'with', 'without' }
 
 function Say([string]$m) { Write-Output "$(Get-Date -Format 'MM-dd HH:mm:ss') $m" }
 function Run([string[]]$a) {
@@ -72,7 +76,7 @@ try {
   if ($BuildOnly) { Say 'DONE: build only'; exit 0 }
 
   foreach ($seed in $Seeds) {
-    foreach ($arm in 'with', 'without') {
+    foreach ($arm in $arms) {
       $out = Join-Path $Work "runs\${arm}_s$seed"
       if (-not (Test-Path "$out\manifest.json")) {
         if (Test-Path $out) { Rename-Item $out "$(Split-Path $out -Leaf).unfinished-$(Get-Date -Format HHmmss)" }
@@ -80,6 +84,7 @@ try {
                '--holdout', 'training/holdouts/hare.json', '--epochs', '30', '--crop', '256',
                '--workers', "$Workers", '--seed', "$seed", '--require-clean')
         if ($arm -eq 'without') { $a += '--drop-label', $Drop }
+        if ($arm -match '^sized(.+)$') { $a += '--ball-px', $Matches[1] }
         Run $a
       }
       $score = Join-Path $Work "scores\${arm}_s$seed"

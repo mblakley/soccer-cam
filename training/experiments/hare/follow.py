@@ -53,6 +53,7 @@ from training.experiments.hare.common import (
     near_held,
     preprocess,
     refuse_role,
+    shrink,
     verdict_tuples,
 )
 from video_grouper.inference.source_overlays import is_timestamp, timestamp_region
@@ -2746,22 +2747,27 @@ class HareModel:
         changed = np.abs(a - b).max(axis=-1) > MOTION_LEVEL
         return float(changed.mean())
 
-    def __call__(self, t, centre):
+    def __call__(self, t, centre, side=None):
+        """``side``: source px the crop covers, shrunk to the model's crop size (default 1x)."""
         sp = self.spec
+        if sp.get("ball_px") and side is None:
+            raise ValueError("this model needs crops sized to the ball")
         self.last_crop = None  # (x0, y0, size) of the crop looked at, for the trace
         self.last_peaks: list[tuple] = []
         self.last_candidate_peaks: list[tuple] = []
         self.last_ranked_peaks: list[tuple] = []
         if any(t + o not in self.frames for o in sp["offsets"]):
             return None
-        c = sp["crop"]
+        c = side or sp["crop"]
         h, w = self.frames[t].shape[:2]
         x0 = int(np.clip(round(float(centre[0])) - c // 2, 0, w - c))
         y0 = int(np.clip(round(float(centre[1])) - c // 2, 0, h - c))
         self.last_crop = (x0, y0, c)
         crops = {
             o: preprocess(
-                np.ascontiguousarray(self.frames[t + o][y0 : y0 + c, x0 : x0 + c]),
+                np.ascontiguousarray(
+                    shrink(self.frames[t + o][y0 : y0 + c, x0 : x0 + c], sp["crop"])
+                ),
                 sp.get("pre", []),
             )
             for o in sp["offsets"]
@@ -2775,17 +2781,17 @@ class HareModel:
         )
         x = add_extra_channels(x, crops, sp.get("extra", []))
         heat, off = self.session.run(["heat", "offset"], {"crops": x[None]})
-        return self._decode_crop(heat[0, 0], off[0], x0, y0, w, h)
+        return self._decode_crop(heat[0, 0], off[0], x0, y0, w, h, c / sp["crop"])
 
-    def _decode_crop(self, heat, off, x0, y0, width, height):
+    def _decode_crop(self, heat, off, x0, y0, width, height, zoom=1.0):
         region = timestamp_region(width, height, self.video_rotation)
         px, py, score = decode_top(heat, off)
-        found = (x0 + px, y0 + py, score)
+        found = (x0 + px * zoom, y0 + py * zoom, score)
         # Decode once. Each gate sees the same set even when variants share this model.
         self.last_candidate_peaks = [
-            (x0 + qx, y0 + qy, s)
+            (x0 + qx * zoom, y0 + qy * zoom, s)
             for qx, qy, s in top_peaks(heat, off, None)
-            if not is_timestamp(x0 + qx, y0 + qy, region)
+            if not is_timestamp(x0 + qx * zoom, y0 + qy * zoom, region)
         ]
         if is_timestamp(*found[:2], region):
             if not self.last_candidate_peaks:

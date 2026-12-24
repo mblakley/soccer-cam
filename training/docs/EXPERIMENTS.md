@@ -2,6 +2,22 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-24 — Planned: crops shrunk until the ball looks the same size everywhere
+
+**Question.** The expected ball is about 4 px wide at the far line and 20 px near the camera. Does
+shrinking the crops where it is large make the hare more accurate, and how much of the search does it
+save?
+
+**Method, fixed before training.** The 25 games and checked wrong finds of the last round, built again
+with 768 px windows so the ball can sit anywhere in a 512 px crop. Three arms on that same data, seeds
+0 to 2, 30 epochs: `plain` (256 px at full size), `sized10` and `sized6` (crops of 256, 384 or 512 px,
+whichever brings the ball nearest 10 or 6 px, shrunk to 256). Each model is scored on the two practice
+games, field only, on the marks that are on the field.
+
+**Rule.** A sized arm replaces plain if its mean over the seeds is at least as high and it needs fewer
+crops, or if it is higher by 3% of the marks. The far marks (y below 1000) may not drop by more than 3%
+of their number. With three seeds, a smaller gain than that is not called one. No held-out game is read.
+
 ## 2026-12-24 — Searching only the field during play: 267 of 349 against 286
 
 **Question.** A ball off the field matters less, and most things that fool the hare stand off the field.

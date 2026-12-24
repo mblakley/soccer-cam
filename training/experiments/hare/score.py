@@ -49,6 +49,8 @@ def main(argv=None):
     if not items:
         raise SystemExit("refused: no test samples in the dataset")
     spec = rman["input"]
+    if spec.get("ball_px"):
+        raise SystemExit("refused: this scorer reads 1x crops only; use field_score")
     if (dman["spec"]["store"], dman["spec"]["radius"]) != (
         spec["store"],
         spec["radius"],

@@ -1,7 +1,7 @@
 """Train the hare (stage one) on a ``hare_clips/1`` dataset: a small fully convolutional heatmap model.
 
-Input: a crop of ``--crop`` source px (1x, no resize, no scale augmentation) from each stored
-window, frames t-k*step .. t+k*step (``--each-side`` k, ``--step``); channels per
+Input: a crop of ``--crop`` source px (1x, no resize, no scale augmentation; with ``--ball-px`` a
+wider crop shrunk to that size where the ball should look large) from each stored window, frames t-k*step .. t+k*step (``--each-side`` k, ``--step``); channels per
 ``common.build_input`` (RGB of t, grey or colour of the others, frame differences, panorama
 position). Output at stride 4: ball heat (sigmoid), sub-cell offset, and ``ball_present`` (the
 heat's maximum) for "no ball in this crop".
@@ -40,6 +40,7 @@ from training.experiments.hare.common import (
     EXTRA,
     HELD_CLEAR,
     PREPROCESS,
+    SHRINKS,
     STRIDE,
     add_extra_channels,
     augment_frames,
@@ -47,6 +48,7 @@ from training.experiments.hare.common import (
     channel_groups,
     code_hashes,
     crop_origin,
+    crop_sides,
     decode_top,
     frame_offsets,
     heat_target,
@@ -57,9 +59,11 @@ from training.experiments.hare.common import (
     refuse_role,
     score_predictions,
     sha256_bytes,
+    shrink,
     taught_cells,
 )
-from training.experiments.tile_gate.common import unjpeg
+from training.experiments.tile_gate.common import sha256_json, unjpeg
+from video_grouper.inference.world_geometry import build_field_geometry
 
 
 def _worker_init(_):
@@ -142,7 +146,47 @@ def input_spec(a, man) -> dict:
         "radius": radius,
         "store": store,
         "channels": n_channels(a.each_side, a.diff, a.colour_all, a.pos) + len(extra),
-    }
+    } | ({"ball_px": a.ball_px} if a.ball_px else {})
+
+
+def size_crops(items: list, man: dict, spec: dict) -> list:
+    """Each sample with the ``side`` its crop covers, from the ball size expected at the middle of
+    its stored window. The field outline comes from the game's own ``game.json``, which must hold
+    the outline the dataset was built with."""
+    if spec["pos"]:
+        raise SystemExit("refused: --ball-px does not support --pos")
+    if spec["store"] < SHRINKS[-1] * spec["crop"] * 1.25:
+        # the ball is at the middle of its window: a crop as wide would always show it there
+        raise SystemExit("refused: --ball-px needs wider stored windows")
+    fields = {}
+    for game in sorted({it["game"] for it in items}):
+        info = man["games"][game]
+        polygon = json.loads((Path(info["game_dir"]) / "game.json").read_bytes())[
+            "field_polygon"
+        ]
+        if sha256_json(polygon) != info["polygon_sha256"]:
+            raise SystemExit(f"refused: the field outline of {game} has changed")
+        fields[game] = build_field_geometry(
+            np.asarray(polygon, np.float32), image_size=tuple(info["src_size"])
+        )
+        if not fields[game].valid:
+            raise SystemExit(f"refused: no ball size for {game}")
+    half = spec["store"] / 2
+    return [
+        it
+        | {
+            "side": int(
+                crop_sides(
+                    fields[it["game"]].expected_ball_diameter_px(
+                        np.add(it["window"], half)
+                    ),
+                    spec["crop"],
+                    spec["ball_px"],
+                )[0]
+            )
+        }
+        for it in items
+    ]
 
 
 def load_items(root: Path, role: str):
@@ -326,22 +370,32 @@ class Crops(torch.utils.data.Dataset):
         draw = [int(torch.randint(0, 2**31, (1,)))] if self.augment else []
         rng = np.random.default_rng([self.seed, i, *draw])
         c, r = sp["crop"], sp["radius"]
+        side = it.get("side", c)  # source px the crop covers; shrunk to c
+        k = c / side
         with np.load(self.root / it["game"] / "samples" / f"{it['i']}.npz") as z:
             frames = {o: unjpeg(z[f"f{o + r}"], False) for o in sp["offsets"]}
         ball = it["ball_store"]
-        ox, oy = crop_origin(rng, ball, sp["store"], c)
+        ox, oy = crop_origin(rng, ball, sp["store"], side)
         # Keep the ordinary random view on half of the draws. A stored example
         # still contributes just once per epoch. Evaluation never uses this.
         if self.augment and (view := it.get("reviewed_view")) is not None:
-            if view[0] != c:
+            if view[0] != side:
                 raise ValueError(
                     "Reviewed view requires its original training crop size"
                 )
             if draw[0] % 2 == 0:
                 ox, oy = view[1]
-        crops = {o: f[oy : oy + c, ox : ox + c] for o, f in frames.items()}
-        bc = None if ball is None else (ball[0] - ox, ball[1] - oy)
-        taught = taught_cells(it.get("taught"), it.get("ignore"), (ox, oy), c)
+        crops = {
+            o: shrink(f[oy : oy + side, ox : ox + side], c) for o, f in frames.items()
+        }
+        bc = None if ball is None else ((ball[0] - ox) * k, (ball[1] - oy) * k)
+        box, spares = it.get("taught"), it.get("ignore") or ()
+        taught = taught_cells(
+            box and [v * k for v in box],
+            [[v * k for v in spare] for spare in spares],
+            (ox * k, oy * k),
+            c,
+        )
         fw, fh = it["frame_wh"]
         x0, y0 = it["window"][0] + ox, it["window"][1] + oy
         if self.augment:
@@ -509,6 +563,12 @@ def parse(argv=None):
     )
     ap.add_argument("--crop", type=int, default=384, help="crop side in source px")
     ap.add_argument(
+        "--ball-px",
+        type=float,
+        default=0.0,
+        help="shrink crops where the ball should be larger than this; 0 keeps every crop at 1x",
+    )
+    ap.add_argument(
         "--min-ball-px",
         type=float,
         default=0.0,
@@ -565,6 +625,8 @@ def main(argv=None):
         items = [items[i] for i in sorted(rng.permutation(len(items))[: a.max_items])]
     if not items:
         raise SystemExit("refused: no training samples")
+    if a.ball_px:
+        items = size_crops(items, man, spec)
     out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(a.seed)
     dev = torch.device(a.device)
