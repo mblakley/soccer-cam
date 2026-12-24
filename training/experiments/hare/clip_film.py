@@ -112,6 +112,7 @@ def main(argv=None):
     took = time.time() - tick
     pictures = cut(whole, a.out, a.seconds)
     if a.below:
+        run_version.progress("the whole clip is drawn; stacking the two films")
         stack(a.below, whole, a.out.with_name(f"{a.out.stem}-stacked.mp4"))
     if a.require_clean:
         run_version.check_unchanged(version)

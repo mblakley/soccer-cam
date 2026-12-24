@@ -277,6 +277,7 @@ def search(a, game_dir, gj, segments, session, todo, polygon, pick=None):
                 )
                 if looked is not None:
                     peaks += [p for p in model.last_candidate_peaks if p[2] >= floor]
+            run_version.progress(f"frame {t}, the last is {max(todo)}")
             yield t, ranked(peaks, polygon, a.margin), time.time() - tick
 
     return grid, run()

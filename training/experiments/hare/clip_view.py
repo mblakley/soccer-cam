@@ -118,7 +118,8 @@ def main(argv=None):
         motion = Steadied(saved)
     people = read_rows(a.players)[1]
     rows = []
-    for work in a.work:
+    for i, work in enumerate(a.work):
+        run_version.progress(f"path {i + 1} of {len(a.work)}")
         doc = json.loads((a.marks or work / "marks.json").read_bytes())
         marks = [
             m for m in doc["samples"] if m["state"] == "ball" and m.get("source_xy")

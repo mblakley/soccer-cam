@@ -74,6 +74,7 @@ def joined(frames, xy, fps, diameter) -> list[int]:
     parts = pieces(frames, xy, fps, diameter)
     best, came = [], []
     for k, part in enumerate(parts):
+        run_version.progress(f"piece {k} of {len(parts)}")
         score, before = 0, -1
         for m in range(max(0, k - LOOK_BACK), k):
             a, b = parts[m][-1], part[0]
