@@ -6,22 +6,28 @@ stabilization, and the marked ball is inside it or not. ``--check`` of those vie
 the pictures of the film, so a wrong frame number or camera file cannot pass.
 
 Which marks count (owner's rule, DECISIONS 2026-12-24): the ball on the field (inside the outline in
-``game.json``; the film found its own, which only rebuilds its view), and the ball in the last ``--return-s`` seconds before it is back on the field. Off the
-field, later marks decide: one on the field within that time counts it, and one still off the field
-soon after that time leaves it out. When marks are too far apart to tell, the mark is ``unsure``.
-The headline ``counted`` takes unsure marks at their worst: those out of the picture count, those in
-it do not. ``--returns FILE`` settles them, from a person: ``{"<global frame>": true or false}``.
+``game.json``; the film found its own, which only rebuilds its view), and a ball drawn outside it that is
+still in play (a high ball is drawn above the far line) or being put back into play. How long it was out
+does not matter. A person says which marks those are: ``--returns FILE`` with
+``{"<global frame>": true or false}``. An off-field mark without an answer is
+``unsure``, and the headline ``counted`` takes those at their worst: out of the picture they count, in it
+they do not.
 
 Each miss has a cause. ``wrong_object``: the film had a ball position at least 10 degrees from the
 real ball, and the camera points nearer to that position than to the ball. ``no_position``: it had
 none, or only a guess between two finds. ``camera``: anything else. Recovery time needs marks close
 together: give the report to ``film_review``.
 
+A film of one camera segment is scored with ``--segment NAME``: frames then count from that segment's
+start, except in ``--returns``, which always uses the whole game's count. The segment in the game's
+folder must be the very file that was filmed.
+
 Reads marks to score only. Usage: python -m training.experiments.hare.film_score --work RUN_DIR
-       --game-dir DIR --out FILE [--set NAME] [--returns FILE] --require-clean
+       --game-dir DIR --out FILE [--segment NAME] [--set NAME] [--returns FILE] --require-clean
 """
 
 import argparse
+import hashlib
 import json
 from collections import Counter
 from fractions import Fraction
@@ -63,30 +69,18 @@ def read(path) -> dict:
     return json.loads(Path(path).read_bytes())
 
 
-def places(rows: list[dict], polygon, return_s: float, answers: dict) -> None:
-    """Set ``place`` on every ball mark: field, returning, off or unsure. ``rows`` is every judged
-    frame of the halves in time order."""
-    ball = [r for r in rows if r["state"] == "ball"]
-    for row in ball:
+def places(rows: list[dict], polygon, answers: dict) -> None:
+    """Set ``place`` on every ball mark: field, returning, off or unsure."""
+    for row in rows:
+        if row["state"] != "ball":
+            continue
         row["edge_px"] = edge_px(polygon, row["source_xy"])
-    for i, row in enumerate(ball):
         if row["edge_px"] >= 0:
             row["place"] = "field"
-            continue
-        if row["frame"] in answers:
+        elif row["frame"] in answers:
             row["place"] = "returning" if answers[row["frame"]] else "off"
-            continue
-        row["place"] = "unsure"
-        for later in ball[i + 1 :]:
-            wait = later["time_s"] - row["time_s"]
-            if later["half"] != row["half"] or wait > 2 * return_s:
-                break
-            back = later["edge_px"] >= 0
-            if wait <= return_s and not back:
-                continue
-            if back == (wait <= return_s):
-                row["place"] = "returning" if back else "off"
-            break  # back only after the time is up: when it came back is not known
+        else:
+            row["place"] = "unsure"
 
 
 def cause(row, size) -> str:
@@ -152,6 +146,29 @@ def load_marks(game_dir, gj, only=None) -> list[dict]:
     return sorted(rows, key=lambda r: r["frame"])
 
 
+def cut(rows: list[dict], first: int, count: int) -> list[dict]:
+    """The rows of ``count`` frames from global frame ``first``, counted from there."""
+    kept = [
+        r | {"frame": r["frame"] - first}
+        for r in rows
+        if 0 <= r["frame"] - first < count
+    ]
+    if not any(r["state"] == "ball" for r in kept):
+        raise SystemExit("refused: no ball marks in this segment")
+    return kept
+
+
+def pick_segment(game_dir, gj, name: str) -> tuple[int, dict]:
+    """``(first global frame, the game cut down to this segment)``."""
+    found = [s for s in gj["segments"] if s["seg"] == name]
+    if len(found) != 1:
+        raise SystemExit(f"refused: the game has no segment {name}")
+    only = gj | {"segments": found}
+    with open(Path(game_dir) / f"{name}.mp4", "rb") as video:
+        only["filmed_sha256"] = hashlib.file_digest(video, "sha256").hexdigest()
+    return seg_offsets(gj["segments"])[name], only
+
+
 def compare_pictures(work, rows, view, count) -> list[dict]:
     """Rebuild evenly spread marked frames from the source and compare them with the film."""
     picks = {rows[i]["frame"] for i in np.linspace(0, len(rows) - 1, count, dtype=int)}
@@ -197,6 +214,10 @@ def load_run(work: Path, gj: dict):
         "the film and the game have different frame counts": len(counts) == 1,
         "the stabilization is of another video": motion.input_sha256
         == receipt["source_sha256"],
+        "the film is of another segment": gj.get(
+            "filmed_sha256", receipt["source_sha256"]
+        )
+        == receipt["source_sha256"],
         "picture sizes differ": size
         == tuple(motion.source_size)
         == (cam["src_w"], cam["src_h"]),
@@ -210,15 +231,27 @@ def load_run(work: Path, gj: dict):
     return receipt, cam, motion, size, used.reshape(-1, 2)
 
 
-def score(work, game_dir, *, only=None, return_s=2.0, answers=None, check=12) -> dict:
+def score(
+    work,
+    game_dir,
+    *,
+    only=None,
+    segment=None,
+    answers=None,
+    check=12,
+) -> dict:
     work, gj = Path(work), read(Path(game_dir) / "game.json")
+    rows, answers = load_marks(game_dir, gj, only), answers or {}
+    if segment:
+        first, gj = pick_segment(game_dir, gj, segment)
+        rows = cut(rows, first, int(gj["segments"][0]["frames"]))
+        answers = {t - first: v for t, v in answers.items()}
     receipt, cam, motion, size, used = load_run(work, gj)
     polygon = np.asarray(gj["field_polygon"], np.float32).reshape(-1, 2)
     view = RenderedView(used, *size, motion=Steadied(motion))
     view.cfg = config_for_camera_path(view.cfg, cam)
     tick, start = Fraction(*motion.time_base), motion.frames[0].pts
     track = read(work / "hare-track-evidence.json")
-    rows = load_marks(game_dir, gj, only)
     for row in rows:
         t = row["frame"]
         row["time_s"] = float((motion.frames[t].pts - start) * tick)
@@ -237,10 +270,11 @@ def score(work, game_dir, *, only=None, return_s=2.0, answers=None, check=12) ->
         row["in_frame"] = row["edge_source_px"] >= 0
         if not row["in_frame"]:
             row["cause"] = cause(row, size)
-    places(rows, polygon, return_s, answers or {})
+    places(rows, polygon, answers)
     halves = dict.fromkeys(r["half"] for r in rows)
     return {
         "game_id": gj["game_id"],
+        "segment": segment,
         "outline_source": gj.get("field_polygon_source"),
         "summary": {
             "source_sha256": receipt["source_sha256"],
@@ -263,8 +297,8 @@ def main(argv=None):
     ap.add_argument("--work", type=Path, required=True)
     ap.add_argument("--game-dir", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--segment", help="the film shows only this camera segment")
     ap.add_argument("--set", help="only marks of this label set")
-    ap.add_argument("--return-s", type=float, default=2.0)
     ap.add_argument("--returns", type=Path)
     ap.add_argument("--check", type=int, default=12)
     ap.add_argument("--require-clean", action="store_true")
@@ -279,13 +313,13 @@ def main(argv=None):
         a.work,
         a.game_dir,
         only=a.set,
-        return_s=a.return_s,
+        segment=a.segment,
         answers=answers,
         check=a.check,
     )
     if a.require_clean:
         run_version.check_unchanged(version)
-    rule = {"return_s": a.return_s, "set": a.set, "returns": len(answers)}
+    rule = {"set": a.set, "returns": len(answers)}
     doc = {"schema": SCHEMA, "version": version, "rule": rule, **result}
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps(doc, indent=1, allow_nan=False))

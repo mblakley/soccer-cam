@@ -11,12 +11,15 @@ import onnxruntime as ort
 
 from training.experiments.hare import follow
 from training.experiments.hare.exterior_hold import eligible
+from training.experiments.hare.field_score import FLOOR, field_strips, ranked
 from training.experiments.hare.recovery_schedule import (
     POLICY,
     RecoverySchedule,
     source_us,
 )
 from video_grouper.inference.detr_detector import TILE
+
+PEAK_FIELDS = ("last_crop", "last_peaks", "last_candidate_peaks", "last_ranked_peaks")
 
 
 def cpu_session(path):
@@ -55,45 +58,53 @@ class OnlineHare(follow.HareModel):
         self.affine[i, 2, :] = [0.0, 0.0, 1.0]
         self.inverse[i] = np.linalg.inv(self.affine[i])
 
-    def __call__(self, t, centre):
-        sp = self.spec
-        self.last_crop = None
-        self.last_peaks = self.last_candidate_peaks = self.last_ranked_peaks = []
-        if any(t + o not in self.frames for o in sp["offsets"]):
-            return None
-        c = sp["crop"]
-        h, w = self.frames[t].shape[:2]
-        x0 = int(np.clip(round(float(centre[0])) - c // 2, 0, w - c))
-        y0 = int(np.clip(round(float(centre[1])) - c // 2, 0, h - c))
-        self.last_crop = x0, y0, c
-        crops = {}
-        for o in sp["offsets"]:
-            raw = self.frames[t + o]
-            if o:
-                # Map the center frame's source pixels into the neighboring frame.
-                affine = (self.affine[t + o] @ self.inverse[t])[:2].copy()
-                affine[:, 2] += affine[:, :2] @ np.asarray([x0, y0])
-                crop = cv2.warpAffine(
-                    raw,
-                    affine,
-                    (c, c),
-                    flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
-                    borderMode=cv2.BORDER_REPLICATE,
-                )
-                self.aligned_crops += 1
-            else:
-                crop = np.ascontiguousarray(raw[y0 : y0 + c, x0 : x0 + c])
-            crops[o] = follow.preprocess(crop, sp.get("pre", []))
-        x = follow.build_input(
-            crops,
-            sp["offsets"],
-            sp["diff"],
-            sp["colour_all"],
-            (x0, y0, w, h) if sp["pos"] else None,
+    def _view(self, t, o, x0, y0, wide, high):
+        raw = self.frames[t + o]
+        if not o:
+            return raw[y0 : y0 + high, x0 : x0 + wide]
+        # Map the center frame's source pixels into the neighboring frame.
+        affine = (self.affine[t + o] @ self.inverse[t])[:2].copy()
+        affine[:, 2] += affine[:, :2] @ np.asarray([x0, y0])
+        self.aligned_crops += 1
+        return cv2.warpAffine(
+            raw,
+            affine,
+            (wide, high),
+            flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+            borderMode=cv2.BORDER_REPLICATE,
         )
-        x = follow.add_extra_channels(x, crops, sp.get("extra", []))
-        heat, off = self.session.run(["heat", "offset"], {"crops": x[None]})
-        return self._decode_crop(heat[0, 0], off[0], x0, y0, w, h)
+
+
+class FieldSearch:
+    """Answer a request for the ball with one pass of the hare over the whole field.
+
+    The follower asks only when it lost the ball or doubts it, so nothing here runs on a timer.
+    Detector B, through ``backup``, is asked only when the pass finds nothing."""
+
+    def __init__(self, hare, polygon, size, backup, margin=100.0):
+        self.hare, self.polygon, self.margin = hare, polygon, margin
+        self.strips = field_strips(*size, polygon, margin)
+        self.backup = backup
+        self.seconds, self.passes = 0.0, 0
+
+    def __call__(self, detector, frame, near, source_seconds):
+        hare, t = self.hare, self.hare.frames.selected
+        kept = {k: getattr(hare, k, None) for k in PEAK_FIELDS}
+        started = perf_counter()
+        peaks = []
+        for box in self.strips:
+            if hare.strip(t, box) is not None:
+                peaks += [p for p in hare.last_candidate_peaks if p[2] >= FLOOR]
+        rows = ranked(peaks, self.polygon, self.margin)
+        self.seconds += perf_counter() - started
+        self.passes += 1
+        # the follower still reads what its own crop showed, and which frame it asked about
+        for k, v in kept.items():
+            setattr(hare, k, v)
+        hare.frames.selected = t
+        if rows:
+            return rows, "field"
+        return self.backup(detector, frame, near, source_seconds)
 
 
 class RecoverySearch:

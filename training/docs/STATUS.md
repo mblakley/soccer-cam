@@ -28,7 +28,8 @@ that are on it, against 286. Running on the
 size (plan and rule in EXPERIMENTS). If the ball still shows at a small size, the next step is one pass
 over the whole field in place of about 300 crops. Then a test of where players look. Speed target:
 3.5 h for a game with built-in graphics. The last film spent 84% of its time measuring camera shake, so
-`shake_cost.py` compares cheaper ways. Smaller pictures failed; matching with a fixed anchor frame is next. The older training games hold few marks, so turf, extra
+`shake_cost.py` compares cheaper ways. Quarter size and a fixed
+anchor frame failed; half size is measured again after a fault in the measurement was fixed. The older training games hold few marks, so turf, extra
 lines and indoor light are barely covered yet.
 The goal and the steps for scoring, reviewing and retraining are in
 `training/experiments/hare/README.md`; work from there.

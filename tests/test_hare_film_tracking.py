@@ -78,6 +78,41 @@ def test_online_hare_registers_neighbors_and_preserves_native_pixels(
         film.OnlineHare(5, tmp_path)
 
 
+def test_a_lost_ball_is_searched_over_the_field_and_b_is_only_the_backup(monkeypatch):
+    field = np.array([[100, 300], [1800, 300], [1800, 900], [100, 900]], np.float32)
+    seen = {4: [(500.0, 600.0, 0.9), (505.0, 600.0, 0.4), (30.0, 20.0, 0.8)]}
+
+    class Hare:
+        frames = SimpleNamespace(selected=4)
+        last_crop = (1, 2, 256)
+        last_peaks = last_candidate_peaks = last_ranked_peaks = ["its own"]
+        boxes = []
+
+        def strip(self, t, box):
+            self.boxes.append((t, box))
+            self.frames.selected = t + 2
+            self.last_crop = None
+            self.last_peaks = self.last_candidate_peaks = seen.get(t, [])
+            return (0, 0, 0)
+
+    asked = []
+
+    def backup(detector, frame, near, seconds):
+        asked.append((near, seconds))
+        return [(7.0, 8.0, 0.5)], "local"
+
+    hare = Hare()
+    search = film.FieldSearch(hare, field, (1920, 1080), backup)
+    # one find per object, best first, and nothing far outside the field
+    assert search(None, "f", None, 0.2) == ([(500.0, 600.0, 0.9)], "field")
+    assert not asked and hare.frames.selected == 4
+    assert hare.last_crop == (1, 2, 256) and hare.last_peaks == ["its own"]
+    assert [b for _, b in hare.boxes] == search.strips
+    hare.frames.selected = 9
+    assert search("B", "f", (1, 2), 0.45) == ([(7.0, 8.0, 0.5)], "local")
+    assert asked == [((1, 2), 0.45)] and search.passes == 2
+
+
 def test_search_uses_native_index_and_records_all_attempts(monkeypatch):
     tile = film.TILE
     wall = 0.0

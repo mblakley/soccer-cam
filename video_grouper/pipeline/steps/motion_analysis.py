@@ -211,6 +211,9 @@ class MotionEstimator:
                 ).astype(np.float32, copy=False)
                 for patch in current
             ]
+        if self.fade_edges:
+            # Not cv2's own window: it can fade its input in place, so twice in the next pair.
+            current = [patch * self._fade(patch) for patch in current]
         self.deltas.append(self._delta(current))
         self.previous = current
 
@@ -229,14 +232,8 @@ class MotionEstimator:
             vectors, valid = [], []
             self.responses = []
             # At most one frame pair is queued. Preserve region order for the fit.
-            pairs = [self.previous, current]
-            if self.fade_edges:
-                pairs.append([self._fade(patch) for patch in current])
-            correlations = (
-                self._phase_pool.map(cv2.phaseCorrelate, *pairs)
-                if self._phase_pool is not None
-                else map(cv2.phaseCorrelate, *pairs)
-            )
+            match = map if self._phase_pool is None else self._phase_pool.map
+            correlations = match(cv2.phaseCorrelate, self.previous, current)
             for shift, response in correlations:
                 vectors.append((shift[0] / self.scale, shift[1] / self.scale))
                 self.responses.append(response)

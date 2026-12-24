@@ -2716,6 +2716,9 @@ class FrameStore:
         self._decoded.clear()
 
 
+STRIP_UNIT = 32  # the model halves its input this far down before growing it again
+
+
 class HareModel:
     def __init__(
         self, run: Path, session, keep: int, *, all_eligible_peaks: bool = False
@@ -2752,25 +2755,50 @@ class HareModel:
         sp = self.spec
         if sp.get("ball_px") and side is None:
             raise ValueError("this model needs crops sized to the ball")
-        self.last_crop = None  # (x0, y0, size) of the crop looked at, for the trace
-        self.last_peaks: list[tuple] = []
-        self.last_candidate_peaks: list[tuple] = []
-        self.last_ranked_peaks: list[tuple] = []
-        if any(t + o not in self.frames for o in sp["offsets"]):
+        if not self._ready(t):
             return None
         c = side or sp["crop"]
         h, w = self.frames[t].shape[:2]
         x0 = int(np.clip(round(float(centre[0])) - c // 2, 0, w - c))
         y0 = int(np.clip(round(float(centre[1])) - c // 2, 0, h - c))
         self.last_crop = (x0, y0, c)
+        views = {
+            o: shrink(self._view(t, o, x0, y0, c, c), sp["crop"]) for o in sp["offsets"]
+        }
+        return self._find(views, x0, y0, w, h, c / sp["crop"])
+
+    def strip(self, t, box):
+        """Search one large rectangle ``(x0, y0, width, height)`` in a single run. The model is all
+        convolutions, so away from the rectangle's edge it answers as it does for a crop."""
+        sp = self.spec
+        if sp.get("ball_px") or sp["pos"] or sp.get("pre") or sp.get("extra"):
+            raise ValueError("this model's input depends on the crop: no strips")
+        if any(v % STRIP_UNIT for v in box[2:]):
+            raise ValueError(f"strip sides must be multiples of {STRIP_UNIT}")
+        if not self._ready(t):
+            return None
+        h, w = self.frames[t].shape[:2]
+        x0, y0, wide, high = box
+        if min(x0, y0) < 0 or x0 + wide > w or y0 + high > h:
+            raise ValueError("strip outside the picture")
+        views = {o: self._view(t, o, *box) for o in sp["offsets"]}
+        return self._find(views, x0, y0, w, h)
+
+    def _view(self, t, o, x0, y0, wide, high):
+        return self.frames[t + o][y0 : y0 + high, x0 : x0 + wide]
+
+    def _ready(self, t) -> bool:
+        self.last_crop = None  # (x0, y0, size) of the crop looked at, for the trace
+        self.last_peaks: list[tuple] = []
+        self.last_candidate_peaks: list[tuple] = []
+        self.last_ranked_peaks: list[tuple] = []
+        return all(t + o in self.frames for o in self.spec["offsets"])
+
+    def _find(self, views, x0, y0, w, h, zoom=1.0):
+        sp = self.spec
         crops = {
-            o: preprocess(
-                np.ascontiguousarray(
-                    shrink(self.frames[t + o][y0 : y0 + c, x0 : x0 + c], sp["crop"])
-                ),
-                sp.get("pre", []),
-            )
-            for o in sp["offsets"]
+            o: preprocess(np.ascontiguousarray(v), sp.get("pre", []))
+            for o, v in views.items()
         }
         x = build_input(
             crops,
@@ -2781,7 +2809,7 @@ class HareModel:
         )
         x = add_extra_channels(x, crops, sp.get("extra", []))
         heat, off = self.session.run(["heat", "offset"], {"crops": x[None]})
-        return self._decode_crop(heat[0, 0], off[0], x0, y0, w, h, c / sp["crop"])
+        return self._decode_crop(heat[0, 0], off[0], x0, y0, w, h, zoom)
 
     def _decode_crop(self, heat, off, x0, y0, width, height, zoom=1.0):
         region = timestamp_region(width, height, self.video_rotation)

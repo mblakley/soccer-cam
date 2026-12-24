@@ -51,6 +51,53 @@ def test_the_grid_reaches_every_point_of_the_field_and_its_margin():
     assert len(grid) < 40 * 11
 
 
+def test_strips_reach_every_point_away_from_their_edges_and_search_less():
+    field = np.asarray([[900, 500], [6800, 500], [7600, 2100], [200, 2100]], np.float32)
+    strips = fs.field_strips(7680, 2160, field, 100)
+    rng = np.random.default_rng(0)
+    for x, y in rng.uniform((0, 0), (7680, 2160), (3000, 2)):
+        if fs.edge_px(field, (x, y)) < -100:
+            continue
+        assert any(
+            (x0 == 0 or x - x0 >= 32)
+            and (x0 + w == 7680 or x0 + w - x >= 32)
+            and (y0 == 0 or y - y0 >= 32)
+            and (y0 + h == 2160 or y0 + h - y >= 32)
+            for x0, y0, w, h in strips
+        ), (x, y)
+    for x0, y0, w, h in strips:
+        assert min(x0, y0) >= 0 and x0 + w <= 7680 and y0 + h <= 2160
+        assert w % follow.STRIP_UNIT == h % follow.STRIP_UNIT == 0
+    crops = len(fs.search_grid(7680, 2160, 256, field, 100)) * 256**2
+    assert sum(w * h for _, _, w, h in strips) < 0.75 * crops
+
+
+def test_a_strip_finds_the_ball_where_a_crop_does(tmp_path):
+    def run(names, feed):
+        light = feed["crops"][0, 0]
+        h, w = light.shape
+        heat = light.reshape(h // 4, 4, w // 4, 4).mean((1, 3)) / 4 + 0.5
+        return heat[None, None], np.zeros((1, 2, h // 4, w // 4), np.float32)
+
+    spec = {"offsets": [0], "crop": 256, "diff": False, "colour_all": False}
+    spec |= {"pos": False}
+    (tmp_path / "manifest.json").write_text(json.dumps({"input": spec}))
+    model = follow.HareModel(tmp_path, SimpleNamespace(run=run), 2)
+    picture = np.zeros((1080, 1920, 3), np.uint8)
+    picture[600:608, 1200:1208] = 255
+    model.add(0, picture)
+    crop, strip = model(0, (1152, 620)), model.strip(0, (0, 480, 1920, 384))
+    assert crop == strip and math.dist(strip[:2], (1204, 604)) < 4
+    with pytest.raises(ValueError, match="multiples"):
+        model.strip(0, (0, 480, 1000, 384))
+    with pytest.raises(ValueError, match="outside"):
+        model.strip(0, (0, 800, 1920, 384))
+    assert model.strip(5, (0, 480, 1920, 384)) is None
+    model.spec["ball_px"] = 10
+    with pytest.raises(ValueError, match="no strips"):
+        model.strip(0, (0, 480, 1920, 384))
+
+
 def test_crops_grow_where_the_ball_looks_large_and_still_cover_the_field():
     from tests.test_hare import PANO_FIELD
     from training.experiments.hare.common import crop_sides
@@ -185,6 +232,17 @@ class _WhiteSpots:
             (x, y, s)
             for (x, y), s in ((BALL, 0.8), (SHOE, 0.9), (OUTSIDE, 0.99))
             if math.dist((x, y), centre) < 200
+            and self.frames[t][int(y), int(x)].min() > 200
+        ]
+        return (0, 0, 0)
+
+    def strip(self, t, box):
+        x0, y0, wide, high = box
+        self.last_candidate_peaks = [
+            (x, y, s)
+            for (x, y), s in ((BALL, 0.8), (SHOE, 0.9), (OUTSIDE, 0.99))
+            if x0 <= x < x0 + wide
+            and y0 <= y < y0 + high
             and self.frames[t][int(y), int(x)].min() > 200
         ]
         return (0, 0, 0)
@@ -343,6 +401,18 @@ def test_a_held_game_is_scored_but_never_cut_for_training(scored):
     with pytest.raises(SystemExit, match="held out"):
         review_picks.main(wrong)
     assert not (tmp / "sheets").exists()
+
+
+def test_strips_give_the_same_score_as_crops(scored):
+    tmp, score, _ = scored
+    args, _, out = score(GAME)
+    fs.main(args)
+    crops = json.loads(out.read_text())
+    args[args.index("--out") + 1] = str(tmp / "strips")
+    fs.main([*args, "--strips"])
+    strips = json.loads((tmp / "strips" / f"{GAME}.json").read_text())
+    assert strips["strips"] and strips["crops_per_frame"] < crops["crops_per_frame"]
+    assert strips["summary"] == crops["summary"] and strips["rows"] == crops["rows"]
 
 
 def test_several_games_are_scored_in_turn_and_totalled(scored):

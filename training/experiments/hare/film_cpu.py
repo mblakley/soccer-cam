@@ -38,6 +38,7 @@ from training.experiments.hare import (
 )
 from training.experiments.hare.film_output import ParallelOutput, StreamOutput
 from training.experiments.hare.film_tracking import (
+    FieldSearch,
     OnlineHare,
     RecoverySearch,
     Search,
@@ -123,7 +124,7 @@ def run_stream(
     )
     people = TiledPersonDetector(cpu_session(args.person_model), poly, width, height)
     providers = {"person": people.session.get_providers()}
-    recovery = RecoverySearch()
+    recovery, field_pass = RecoverySearch(), None
     hare = detector = search = None
     if not args.players_only:
         hare = OnlineHare(n, args.hare_dir)
@@ -138,7 +139,9 @@ def run_stream(
         detector = DetrBoxDetector(
             engine, DetectorConfig(polygon=poly, src_w=width, src_h=height)
         )
-        search = Search(detector, clock, hare, recovery)
+        if args.field_search:
+            field_pass = FieldSearch(hare, poly, (width, height), recovery)
+        search = Search(detector, clock, hare, field_pass or recovery)
     require(all(p == [CPU] for p in providers.values()), "Non CPU provider")
     receipt.update(model_providers=providers, person_tiles=1 + len(people.origins))
     gj = {
@@ -385,6 +388,8 @@ def run_stream(
         b_counts=dict(Counter(s["search_mode"] for s in scans)),
         b_local_seconds=recovery.local_seconds,
         b_full_seconds=recovery.full_seconds,
+        field_passes=field_pass.passes if field_pass else 0,
+        field_pass_seconds=field_pass.seconds if field_pass else 0.0,
         person_seconds=worker.call_seconds,
         person_stall_seconds=worker.stall_seconds,
         person_samples=len(worker.rows),
@@ -442,6 +447,8 @@ def run(args):
         "global_player_check": False,
         "global_search_policy": "disabled"
         if args.players_only
+        else "field_when_lost/1"
+        if args.field_search
         else "source_time_calls/1",
         "recovery_policy": None
         if args.players_only
@@ -652,13 +659,18 @@ def arguments(argv=None):
         default="standard",
         help="Use light to estimate wind from half-resolution luma on every frame",
     )
+    parser.add_argument(
+        "--field-search",
+        action="store_true",
+        help="Search the field with the hare when the ball is lost; Detector B only if that fails",
+    )
     parser.add_argument("--b-threads", type=int, default=4)
     parser.add_argument("--commit", type=int, default=80)
     parser.add_argument("--lookahead", type=int, default=100)
     args = parser.parse_args(argv)
     if args.players_only:
-        if args.hold_exterior:
-            parser.error("--hold-exterior requires a ball tracker")
+        if args.hold_exterior or args.field_search:
+            parser.error("--hold-exterior and --field-search require a ball tracker")
         args.play_guide = True
     elif args.hare_dir is None or args.detector_b is None:
         parser.error("Supply --hare-dir and --detector-b or use --players-only")

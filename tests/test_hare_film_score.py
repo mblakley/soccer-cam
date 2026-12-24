@@ -17,27 +17,21 @@ def mark(t, xy, half="h1", seen=True, state="ball"):
 
 
 def placed(*rows, answers=None):
-    fs.places(list(rows), FIELD, 2.0, answers or {})
+    fs.places(list(rows), FIELD, answers or {})
     return [r.get("place") for r in rows]
 
 
-def test_a_ball_off_the_field_counts_only_just_before_it_returns():
-    assert placed(mark(0, OFF), mark(1, OFF), mark(1.5, ON)) == [
-        "returning",
+def test_a_person_says_whether_a_ball_off_the_field_is_being_put_back():
+    # however soon or late it is back, time does not decide
+    rows = [mark(0, OFF), mark(1, ON), mark(60, OFF), mark(180, ON)]
+    assert placed(*rows) == ["unsure", "field", "unsure", "field"]
+    assert placed(*rows, answers={0: False, 1200: True}) == [
+        "off",
+        "field",
         "returning",
         "field",
     ]
-    assert placed(mark(0, OFF), mark(1, OFF), mark(3, OFF))[0] == "off"
-
-
-def test_marks_that_cannot_tell_are_unsure():
-    assert placed(mark(0, OFF), mark(21, ON))[0] == "unsure"
-    assert placed(mark(0, OFF), mark(3, ON))[0] == "unsure"
-    assert placed(mark(0, OFF), mark(1, ON, half="h2"))[0] == "unsure"
-    hidden = mark(1, None, state="obscured")
-    assert placed(mark(0, OFF), hidden) == ["unsure", None]
-    assert placed(mark(0, OFF), answers={0: True}) == ["returning"]
-    assert placed(mark(0, OFF), answers={0: False}) == ["off"]
+    assert placed(mark(0, None, state="obscured")) == [None]
 
 
 def test_unsure_marks_are_taken_at_their_worst():
@@ -104,6 +98,25 @@ def run_dir(tmp_path, frames=3, **receipt):
     for name, doc in files.items():
         (tmp_path / name).write_text(json.dumps(doc))
     return game
+
+
+def test_one_segment_is_cut_out_and_must_be_the_filmed_file(tmp_path):
+    rows = [mark(1, ON) | {"frame": f} for f in (2, 3, 5, 6)]
+    assert [r["frame"] for r in fs.cut(rows, 3, 3)] == [0, 2]
+    with pytest.raises(SystemExit, match="no ball marks"):
+        fs.cut(rows, 7, 3)
+    segments = [
+        {"seg": "a", "frames": 3, "global_offset": 0},
+        {"seg": "b", "frames": 3, "global_offset": 3},
+    ]
+    (tmp_path / "b.mp4").write_bytes(b"video")
+    first, only = fs.pick_segment(tmp_path, {"segments": segments}, "b")
+    assert first == 3 and only["segments"] == segments[1:]
+    game = run_dir(tmp_path) | only
+    with pytest.raises(SystemExit, match="another segment"):
+        fs.load_run(tmp_path, game)
+    with pytest.raises(SystemExit, match="no segment"):
+        fs.pick_segment(tmp_path, {"segments": segments}, "c")
 
 
 def test_records_that_do_not_belong_together_are_refused(tmp_path):

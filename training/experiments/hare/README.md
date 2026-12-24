@@ -174,6 +174,9 @@ $heldArgs = '--holdout', 'training/holdouts/hare.json',
    practice game must not be in the build spec. Start it from a Git checkout on that PC, through its
    job queue (`training/docs/FLEET.md`, section 8).
 
+   `field_score.py --strips` searches the same field in a few wide pieces instead of a few hundred crops,
+   which is faster. The film does this when it loses the ball with `film_cpu.py --field-search`.
+
    With `-BallPx 10,6` it compares crop sizes instead: one arm per number, whose crops are shrunk where
    the ball should look larger than that many px, and a `plain` arm at full size. The build spec needs
    `"store": 768`, so the ball can sit anywhere in the widest crop. A model trained this way is searched

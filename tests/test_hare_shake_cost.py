@@ -61,6 +61,16 @@ def test_a_new_anchor_is_taken_when_the_picture_changes_and_the_path_goes_on():
     assert np.allclose(path[5:] - path[4], shifts[5:] - shifts[4], atol=0.3)
 
 
+@pytest.mark.parametrize("name", ["1fs4", "1fs16", "0.5", "0.5f", "0.25f"])
+def test_a_still_picture_is_measured_as_still(name):
+    """A patch 650 px wide once reported half a pixel of shake in every frame."""
+    field = np.asarray(PANO_FIELD, np.float32)
+    way = sc.Way(name, field, 1)
+    for i, frame in enumerate(clip(np.zeros((3, 2)), 7680, 2160)):
+        way.consume(frame, i)
+    assert np.abs(np.asarray(way.deltas)[:, :2]).max() < 0.01
+
+
 def test_an_unknown_way_and_a_missing_first_way_are_refused():
     field = np.asarray(PANO_FIELD, np.float32) / 4
     for ways, why in ((["1", "1s9"], "unknown"), (["1f"], "first way")):

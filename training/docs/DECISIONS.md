@@ -2,6 +2,28 @@
 
 Append-only. Never delete entries — if a decision is reversed, add a new entry explaining why.
 
+## 2026-12-24 — Where a ball that went out comes back
+
+**Rule (Mark).** Over a sideline, the ball is thrown in close to where it went out. Over an end line it is a
+goal, a corner or a goal kick.
+
+**Consequence.** Once the ball has gone out, the places to watch are few: the exit point, or that end's two
+corners, its goal area and the centre spot. `restart_places.py` lists them. They are to guide the search and
+the camera while the ball is out; the film does not use them yet.
+
+**Careful.** The outline lies on the ground. A high ball over the field is drawn above the far line, so a
+find outside the outline does not prove that the ball is out. In scoring, a person therefore answers one
+question for a mark drawn outside: is the ball in play or being put back into play?
+
+## 2026-12-24 — How long the ball was out does not decide whether a mark counts
+
+**Choice (Mark).** "It could be 2 seconds or 2 minutes." What counts is that the ball is being put back
+into play. This replaces the working value of 2 seconds in the entry below.
+
+**Consequence.** `film_score` has no return time any more. The person marking a frame says whether an
+off-field ball is being put back (`--returns`). Without an answer the mark is taken at its worst: out of
+the picture it counts, in it it does not.
+
 ## 2026-12-24 — Built-in graphics may be used, off-field balls count only as they return
 
 **Choices (Mark).**

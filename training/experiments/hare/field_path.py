@@ -239,6 +239,7 @@ def main(argv=None):
     p.add_argument("--step", type=int, default=50)
     p.add_argument("--reference", default="autocam_detections.jsonl")
     p.add_argument("--margin", type=float, default=100)
+    p.add_argument("--strips", action="store_true", help="as in field_score")
     p.add_argument("--provider", default="CPUExecutionProvider")
     p.add_argument("--threads", type=int, default=4)
     p.set_defaults(go=scan)

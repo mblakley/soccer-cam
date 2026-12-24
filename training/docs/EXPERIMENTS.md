@@ -2,6 +2,72 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-24 — Planned: search the whole field in wide strips, and do it when the ball is lost
+
+The hare is all convolutions, so it can read a picture of any size. The present field search cuts 210 to
+360 overlapping crops and runs the model on each; 4 to 7 strips cover the same field and margin with about
+a third less area. A search with crops took 1.1 to 3.3 s on most games, Detector B over the whole picture
+17.9 s.
+
+**Rule for strips, fixed before the run.** On the two practice games (Fairport 05.30, Pittsford 06.01),
+same model (v8 seed 1), same marks: strips replace crops if the best find is the ball on at least as many
+on-field marks, less 1% of them, and a search takes at most half the time.
+
+**Then the film.** `film_cpu --field-search` asks the hare for the whole field when the follower lost or
+doubts the ball, and Detector B only if that finds nothing. It replaces the timed allowance that Detector
+B had, as decided on 2026-12-24. It is tried on a development clip first. A held game follows only if the
+ball is in the picture on at least as many marks there as in the player-only film of the same clip.
+
+**The clip, chosen before any run.** Fairport 05.30 (a practice game), segment
+`RecM09_DST20260530_160639_161139_0_9D288300000000_2E78295D`: five minutes with 95 ball marks (60 on the
+field), 73 at most 0.65 s after the one before, so recovery can be measured. Of 5 development games it has
+the most such pairs in one segment. Two films from the same commit, one with `--field-search` and one with
+`--players-only`, are scored with `film_score --segment` and reviewed with `film_review` for wrong-object
+moves and recovery.
+
+## 2026-12-24 — Planned: after the ball goes out, look first where it can come back
+
+Follows the field search film above, as a separate change. **Question.** When the ball has gone out, does
+taking the search's finds at the restart places (`restart_places.py`) before others give fewer moves to a
+wrong object and a quicker return? **Rule, fixed before the run.** On the same development clip, against
+the film with `--field-search` alone: no fewer on-field marks in the picture, no more wrong-object moves,
+and a shorter median recovery. A clip with too few exits to tell is extended with a second development
+clip before any change is kept.
+
+## 2026-12-24 — A fixed anchor frame does not steady the picture better; half size was measured wrongly
+
+`shake_cost` at `518f7524`, clean tree, five clips, rule from the entry below. Time per frame, movement left
+after 20 frames, and movement between neighbouring frames of the corrected picture ("seen"):
+
+| | Fairport 05.30 | Pittsford 06.01 | Lakefront 06.07 | Irondequoit 06.04 | Western 05.30 |
+|---|---|---|---|---|---|
+| Nothing taken out, seen | 4.47 | 1.29 | 2.71 | 1.03 | 6.42 |
+| Present method | 14.9, **3.81** | 6.9, **1.33** | 8.3, **2.20** | 4.4, **0.94** | 14.0, **3.90** |
+| Middle sixteenth, faded | 14.8, 3.81 | 6.5, 1.35 | 9.8, 2.30 | 4.3, 0.93 | 15.5, 4.10 |
+| Anchor, whole patch, faded | 14.5, 3.81 | 5.4, 1.35 | 8.2, 2.55 | 4.3, 0.98 | 14.5, 4.85 |
+| Anchor, middle quarter | 14.5, 3.90 | 5.4, 1.37 | 8.1, 2.29 | 4.4, 1.05 | 14.8, 6.26 |
+| Anchor, middle sixteenth | 14.7, 3.96 | 5.4, 1.34 | 8.8, 3.25 | 4.4, 1.01 | 15.1, 6.70 |
+
+**Result: none passes.** An anchor drifts less over 20 frames on some clips, but a viewer sees more shake,
+most of all on the windy Western clip. The middle sixteenth without an anchor comes closest: about 19
+times faster, and up to 5% more seen shake. On Pittsford every method, the present one too, leaves
+slightly more than doing nothing.
+
+**Timings.** Other programs ran during clips 1 to 4, and one read the disk throughout, so only the ratios are
+used. The ways take turns on the same frame. The clean times are in the next entry but one.
+
+**Two measurement errors found.** (1) `cv2.phaseCorrelate` reports a shift of half a pixel for a picture
+matched with itself when it pads the width to an odd size, as it does for 650 px. The half-size rows of
+the entry below and the middle quarter without an anchor (left out above) had exactly that width, so
+**half size has not been tested fairly**; "every smaller size fails" holds only for quarter size.
+(2) With a window, the same function can fade its input in place, so the next match uses a picture faded
+twice. `shake_cost` now trims patches to safe sizes and fades them itself, and a test checks that a still
+picture is measured as still. The product's `light` stabilization is half size and has the first error: on
+7680-wide video the picture sits up to 3 source px sideways at the start and end. The standard setting
+does not.
+
+**Next, same rule.** Half size, half size faded, and the middle quarter, on the same five clips.
+
 ## 2026-12-24 — The player-only film again, scored by committed code: 102/118 with the ball on the field
 
 The score of the July 12 Niagara film (135/162, 2026-12-23) came from a script that was never committed.
@@ -12,16 +78,17 @@ the marks and the result are old, and the game stays spent.
 |---|---|---|
 | All | 135/162 | 83.3% |
 | Ball on the field | 102/118 | 86.4% |
-| Just before it returns | 0/1 | |
-| Off the field, not returning | 2/3 | |
-| Off the field, marks too far apart to tell | 31/40 | |
-| **Counted**, with the unknown ones at their worst | 102/128 | 79.7% |
+| Ball off the field | 33/44 | 75.0% |
+| **Counted**, with the off-field ones at their worst | 102/129 | 79.1% |
 
-All 26 counted misses are the camera without a ball position, since no ball model ran, so there could be
-no wrong-object move. **For the next final test:** a quarter of these marks could not be placed, because
-uniform marks are about 20 s apart. Have a person say for each ball outside the outline whether it was
-about to return, before the film is scored. The film's own field outline differs from the person's by up to
-about 150 px near the camera, so "on the field" is read from the person's.
+The first version of this table judged off-field marks by a 2-second return time and counted 102/128.
+Mark replaced that rule the same day (DECISIONS): only a ball being put back into play counts, however
+long it was out, and a person says which marks those are. Nobody has said so for these 44.
+
+All 27 counted misses are the camera without a ball position, since no ball model ran, so there could be
+no wrong-object move. **For the next final test:** ask with each off-field mark whether the ball is being
+put back into play, before the film is scored. The film's own field outline differs from the person's by
+up to about 150 px near the camera, so "on the field" is read from the person's.
 
 ## 2026-12-24 — Shrinking the patches does not hold the picture; an anchor comes next
 
@@ -37,7 +104,8 @@ Time per frame, and the grey-level movement left in the tree line after 20 frame
 | Quarter size | 10 ms, 23.0 | 12 ms, 10.7 | 11 ms, 12.1 |
 | Quarter size, faded | 10 ms, 20.0 | 12 ms, 9.8 | 11 ms, 11.2 |
 
-**Result: none passes the rule below.** Every smaller size leaves more movement on every clip. On
+**Result: none passes the rule below.** Every smaller size leaves more movement on every clip.
+(Corrected the same day: the half-size row is wrong, see the entry above.) On
 Pittsford the present method also leaves more than doing nothing: it matches each frame with the one
 before, so small errors add up. The film takes out only quick changes, so not all of this shows.
 The shake itself is small: the correction moves a point by about 1 source px at the median, and by up

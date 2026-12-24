@@ -7,6 +7,9 @@ mark; "found" means any find is. The reference is a detections file beside the v
 detection (``seg, f, x, y, conf``), read on the nearest frame it covers (at most two away) and ranked by
 its own confidence, with no margin applied. The marks decide; the reference is only the bar to beat.
 
+``--strips`` searches the same area in a few wide pieces, each in one run of the model, in place of a few
+hundred overlapping crops.
+
 This reads marks to score and writes no label or training sample. Final-check games are refused, and a
 video clip is copied to ``--stage`` before it is decoded, then deleted.
 
@@ -99,6 +102,33 @@ def sized_grid(width, height, crop, polygon, margin, ball_px) -> list[tuple]:
             near.append(at[np.abs(v[:, None] - at).argmin(1)])
         grid |= {(int(x), int(y), side) for x, y in zip(*near, strict=True)}
     return sorted(grid, key=lambda g: (g[1], g[0]))
+
+
+def field_strips(width, height, polygon, margin, high=384, overlap=64) -> list[tuple]:
+    """``(x0, y0, width, height)`` of wide strips that cover the field and ``margin`` px around it.
+    Every point of it lies ``overlap / 2`` px or more inside a strip, except at the picture's edge."""
+    unit, pad = 32, overlap // 2
+    points = np.array(
+        [
+            (x, y)
+            for y in range(0, height, 16)
+            for x in range(0, width, 16)
+            if edge_px(polygon, (x, y)) >= -margin - 16
+        ]
+    )
+    top = max(0, points[:, 1].min() - pad)
+    strips = []
+    while top < points[:, 1].max():
+        y0 = int(min(top, height - high))
+        rows = points[(points[:, 1] >= y0) & (points[:, 1] < y0 + high), 0]
+        left = max(0, int(rows.min()) - pad)
+        right = min(width, int(rows.max()) + 16 + pad)
+        wide = min(math.ceil((right - left) / unit) * unit, width // unit * unit)
+        strips.append((min(left, width - wide), y0, wide, high))
+        if y0 + high >= height:
+            break
+        top = y0 + high - overlap
+    return strips
 
 
 def ranked(peaks, polygon, margin) -> list[tuple]:
@@ -223,7 +253,10 @@ def search(a, game_dir, gj, segments, session, todo, polygon):
     shifts = model.spec["offsets"]
     where = (segments[0]["w"], segments[0]["h"], model.spec["crop"], polygon, a.margin)
     ball_px = model.spec.get("ball_px")
-    grid = sized_grid(*where, ball_px) if ball_px else search_grid(*where)
+    if a.strips:
+        grid = field_strips(where[0], where[1], polygon, a.margin)
+    else:
+        grid = sized_grid(*where, ball_px) if ball_px else search_grid(*where)
 
     def run():
         chosen = set(todo)
@@ -235,7 +268,12 @@ def search(a, game_dir, gj, segments, session, todo, polygon):
                 continue
             tick, peaks = time.time(), []
             for x, y, *side in grid:
-                if model(t, (x, y), *side) is not None:
+                looked = (
+                    model.strip(t, (x, y, *side))
+                    if a.strips
+                    else model(t, (x, y), *side)
+                )
+                if looked is not None:
                     peaks += [p for p in model.last_candidate_peaks if p[2] >= FLOOR]
             yield t, ranked(peaks, polygon, a.margin), time.time() - tick
 
@@ -275,6 +313,7 @@ def score_game(a, game_dir: Path, gj: dict, session) -> dict:
         raise SystemExit(f"refused: {len(missing)} frames not decoded: {missing[:5]}")
     return {
         "crops_per_frame": len(grid),
+        "strips": a.strips,
         "seconds_per_frame": busy / len(rows),
         "summary": summarize(rows, a.near_y, a.tolerance),
         "rows": rows,
@@ -290,6 +329,9 @@ def main(argv=None):
     ap.add_argument("--reference", default="autocam_detections.jsonl")
     ap.add_argument("--margin", type=float, default=100)
     ap.add_argument("--tolerance", type=float, default=30)
+    ap.add_argument(
+        "--strips", action="store_true", help="search wide strips, not crops"
+    )
     ap.add_argument("--near-y", type=float, default=1000)
     ap.add_argument("--far", type=int, default=40)
     ap.add_argument("--seed", type=int, default=20261223)

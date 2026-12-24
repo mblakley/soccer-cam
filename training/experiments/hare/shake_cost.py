@@ -3,7 +3,8 @@
 The film measures wind shake on every frame from nine patches of the full-size picture. This
 decodes the start of each clip once and gives the same frames to one estimator per ``--ways``: a size
 (1 is full size, what the film does today), with ``f`` added to fade the patch edges before matching,
-``s4`` or ``s16`` to match only the middle quarter or sixteenth of each patch, and ``a`` to match every
+``s4`` or ``s16`` to match only the middle quarter or sixteenth of each patch (smaller patches are
+trimmed to sizes that match without a half-pixel error, see ``even_size``), and ``a`` to match every
 frame with one earlier frame, the anchor, and not with the frame just before it. The camera is fixed,
 so an anchor cannot drift. It is replaced when the picture has changed too much to match it well.
 For each way it reports
@@ -46,6 +47,17 @@ from video_grouper.utils.video_rotation import refuse_rotated
 SCHEMA = "hare_shake_cost/1"
 
 
+def even_size(length: int, scale: float) -> int:
+    """The largest size up to ``length`` whose match at ``scale`` has no half-pixel error.
+
+    ``cv2.phaseCorrelate`` pads a picture to a fast size. When that is an odd number, it reports a
+    shift of half a pixel for a picture matched with itself (650 px becomes 675)."""
+    side = int(length * scale) // 2 * 2
+    while cv2.getOptimalDFTSize(side) != side:
+        side -= 2
+    return round(side / scale)
+
+
 class Way(MotionEstimator):
     """One way to measure: ``0.5f`` is half size with faded edges, ``1as4`` full size, anchored,
     on the middle quarter of each patch."""
@@ -72,10 +84,14 @@ class Way(MotionEstimator):
     def _set_geometry(self, width, height, time_base):
         super()._set_geometry(width, height, time_base)
         k = self.shrink
-        self.regions = [
-            (y + h * (k - 1) // (2 * k), x + w * (k - 1) // (2 * k), h // k, w // k)
-            for y, x, h, w in self.regions
-        ]
+        whole = self.regions
+        self.regions = []
+        for y, x, h, w in whole:
+            sides = h // k, w // k
+            if k > 1 or self.scale < 1:
+                sides = tuple(even_size(v, self.scale) for v in sides)
+            corner = y + (h - sides[0]) // 2, x + (w - sides[1]) // 2
+            self.regions.append((*corner, *sides))
         self.centers = np.asarray(
             [(x + w / 2, y + h / 2) for y, x, h, w in self.regions], np.float32
         )
@@ -262,9 +278,7 @@ def main(argv=None):
     ap.add_argument("--game-dir", type=Path, required=True, nargs="+")
     ap.add_argument("--stage", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument(
-        "--ways", nargs="+", default=["1", "1fs4", "1fs16", "1af", "1afs4", "1afs16"]
-    )
+    ap.add_argument("--ways", nargs="+", default=["1", "1fs4", "0.5", "0.5f"])
     ap.add_argument("--frames", type=int, default=600)
     ap.add_argument("--gap", type=int, default=20)
     ap.add_argument("--require-clean", action="store_true")
