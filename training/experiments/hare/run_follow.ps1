@@ -10,6 +10,8 @@
 #
 # It checks itself before the long part: small tests, then both ways on the first -TrialSeconds of
 # the segment. Every film has a time limit and is stopped, with its child processes, when it is over.
+# -PersonModel is for a PC whose Git has no large-file support: its checkout holds a small placeholder
+# instead of the player model. Its checksum is checked either way.
 # It refuses to start while a model is training. Development games only: a held-out game is refused.
 # Safe to run again: finished films are kept, an unfinished one is set aside.
 param(
@@ -20,6 +22,7 @@ param(
   [Parameter(Mandatory)][string]$HareDir,
   [Parameter(Mandatory)][string]$DetectorB,
   [Parameter(Mandatory)][string]$FieldModel,
+  [string]$PersonModel,
   [int]$TrialSeconds = 15,
   [int]$TrialLimitMinutes = 10,
   [int]$LimitMinutes = 60,
@@ -29,6 +32,7 @@ $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 Set-Location $repo
 if (-not $Python) { $Python = "$repo\.venv\Scripts\python.exe" }
+if (-not $PersonModel) { $PersonModel = "$repo\video_grouper\models\person.onnx" }
 
 function Say([string]$m) { Write-Output "$(Get-Date -Format 'MM-dd HH:mm:ss') $m" }
 function Stop-Run([string]$m) { Say $m; exit 2 }
@@ -46,6 +50,7 @@ function Film([string]$source, [string]$out, [string]$way, [int]$minutes) {
   if (Test-Path $out) { Rename-Item $out "$(Split-Path $out -Leaf).unfinished-$(Get-Date -Format HHmmss)" }
   $a = @('-u', '-m', 'training.experiments.hare.film_cpu', "`"$source`"", "`"$out`"",
          '--hare-dir', "`"$HareDir`"", '--detector-b', "`"$DetectorB`"", '--field-model', "`"$FieldModel`"",
+         '--person-model', "`"$PersonModel`"",
          '--hold-exterior', '--limit-camera-holds', '--play-guide', '--require-clean')
   if ($way -eq 'field') { $a += '--field-search' }
   Say "film $way, at most $minutes min: $out"
@@ -73,7 +78,7 @@ Say "code $(& git rev-parse HEAD)"
 if (Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -match 'hare\.train ' }) {
   Stop-Run 'refused: a model is training on this machine'
 }
-foreach ($f in "$HareDir\hare.onnx", "$HareDir\manifest.json", $DetectorB, $FieldModel) {
+foreach ($f in "$HareDir\hare.onnx", "$HareDir\manifest.json", $DetectorB, $FieldModel, $PersonModel) {
   if (-not (Test-Path $f)) { Stop-Run "refused: $f is missing" }
 }
 
@@ -81,6 +86,7 @@ $env:PYTHONPATH = $repo
 $env:PYTHONUNBUFFERED = '1'
 $env:PYTHONDONTWRITEBYTECODE = '1'
 New-Item -ItemType Directory -Force "$Work\game" | Out-Null
+Run @('-c', 'import sys; from pathlib import Path; from training.experiments.hare.film_cpu import WEIGHTS, digest; sys.exit(digest(Path(sys.argv[1])) != WEIGHTS[sys.argv[2]])', $PersonModel, 'person')
 
 Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest",
       'tests/test_hare_path_score.py', 'tests/test_hare_film_cpu.py',
