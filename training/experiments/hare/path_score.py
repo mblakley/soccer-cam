@@ -29,6 +29,7 @@ python -m training.experiments.hare.path_score --work RUN_DIR --marks REPORT.jso
 
 import argparse
 import json
+from functools import cache
 from pathlib import Path
 
 import numpy as np
@@ -274,10 +275,14 @@ def main(argv=None):
         np.asarray(field["polygon"], np.float32), image_size=size
     )
 
-    def diameter(p):
+    @cache  # a whole game asks for the same places millions of times
+    def size_at(x, y):
         return float(
-            np.clip(geometry.expected_ball_diameter_px(np.asarray([p]))[0], 3, 80)
+            np.clip(geometry.expected_ball_diameter_px(np.array([[x, y]]))[0], 3, 80)
         )
+
+    def diameter(p):
+        return size_at(float(p[0]), float(p[1]))
 
     result, raw = measure(track["final"], marks, n, fps, size, diameter, play)
     if a.require_clean:
