@@ -1,5 +1,11 @@
 # Current Status
 
+## 2026-12-24 — The first page waits for the service
+
+- After an install the tray opens setup when the service answers (`tray/first_page.py`) instead of
+  at once. After two minutes it opens a page saying that Soccer-Cam is still starting, and setup
+  follows by itself.
+
 ## 2026-12-24 — Saved passwords are private
 
 - `config.ini`, its backup, the TTT, YouTube and Google Drive sign-in files and the worker tokens are

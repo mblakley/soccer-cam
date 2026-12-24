@@ -22,6 +22,7 @@ from PyQt6.QtGui import QAction, QIcon
 from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from video_grouper.task_processors.register_tasks import register_tray_tasks
+from video_grouper.tray.first_page import open_when_ready
 from video_grouper.tray.service_control import restart_service
 from video_grouper.utils.config import Config, load_config
 from video_grouper.utils.logger import get_logger, setup_logging
@@ -774,6 +775,13 @@ class SystemTrayIcon(QSystemTrayIcon):
         QApplication.quit()
 
 
+def _configured_port(config_path: Path) -> int:
+    try:
+        return load_config(config_path).ttt.auth_server_port or 8765
+    except Exception:  # no config yet: the service is about to write one
+        return 8765
+
+
 async def main():
     """Main entry point for the tray application."""
     # Config path: use CLI arg if provided, otherwise default
@@ -806,11 +814,16 @@ async def main():
         from video_grouper.utils.config import config_needs_onboarding
 
         if config_needs_onboarding(config_path):
-            logger.info("Config needs onboarding; opening web wizard")
-            try:
-                webbrowser.open("http://localhost:8765/setup/welcome")
-            except Exception as e:
-                logger.error(f"Could not launch browser for setup: {e}")
+            logger.info("Config needs onboarding; opening web wizard when it answers")
+            threading.Thread(
+                target=open_when_ready,
+                args=(
+                    f"http://localhost:{_configured_port(config_path)}/setup/welcome",
+                    _bootstrap_log_dir().parent / "starting.html",
+                ),
+                name="open-setup",
+                daemon=True,
+            ).start()
 
         # Initialize the tray application. SystemTrayIcon's __init__
         # re-routes the log file from %LOCALAPPDATA%\SoccerCam\logs
