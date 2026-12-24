@@ -44,6 +44,7 @@ public final class MainActivity extends Activity {
         list.setPadding(gap, gap, gap, gap);
         camera = field(list, R.string.camera, InputType.TYPE_TEXT_VARIATION_URI);
         user = field(list, R.string.user, InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        user.setText("admin");
         password = field(list, R.string.password, InputType.TYPE_TEXT_VARIATION_PASSWORD);
         destination = field(list, R.string.destination, InputType.TYPE_TEXT_VARIATION_PASSWORD);
         cut = new CheckBox(this);
@@ -174,8 +175,8 @@ public final class MainActivity extends Activity {
             SendService.stop(this);
             return;
         }
-        String from = camera.getText().toString().trim();
-        String to = destination.getText().toString().trim();
+        String from = Addresses.camera(camera.getText().toString().trim(), cut.isChecked());
+        String to = Addresses.destination(destination.getText().toString().trim());
         if (from.isEmpty() || to.isEmpty()) {
             status.setText(R.string.missing);
             return;

@@ -34,6 +34,7 @@ final class Checks {
         score();
         finder();
         h265(samples.resolve("4096x1152.h265"));
+        addresses();
         routes(samples.resolve("4096x1152.h265"));
         dead(samples.resolve("4096x1152.h265"));
         System.out.println(passed + " checks passed");
@@ -238,6 +239,14 @@ final class Checks {
             }
             camera.join();
         }
+    }
+
+    private static void addresses() {
+        check(Addresses.camera("192.168.8.100", true).equals("rtsp://192.168.8.100:554/h264Preview_01_main"), "full picture");
+        check(Addresses.camera("192.168.8.100:8554", false).equals("rtsp://192.168.8.100:8554/h264Preview_01_sub"), "small stream");
+        check(Addresses.camera("rtsp://cam/x", true).equals("rtsp://cam/x") && Addresses.camera("", true).isEmpty(), "as typed");
+        check(Addresses.destination("abcd-efgh").equals("rtmps://a.rtmps.youtube.com:443/live2/abcd-efgh"), "stream key");
+        check(Addresses.destination("rtmp://s/app/k").equals("rtmp://s/app/k") && Addresses.destination("").isEmpty(), "as typed");
     }
 
     /** A route that can be recognised by the address it comes from, or that is missing. */

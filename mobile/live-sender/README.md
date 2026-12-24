@@ -17,7 +17,8 @@ part of a Soccer-Cam release.
   through, the app connects again. When the internet falls more than 4 seconds behind, pictures are left out up to the next
   complete one, so the stream stays close to live.
 - The camera's recording is not touched: the app only reads a stream and changes no camera setting.
-- The camera password and the stream key are typed on the phone and are not saved.
+- The camera password and the stream key are typed on the phone and are not saved. For a Reolink camera its number address is
+  enough, and for YouTube the stream key; other cameras and servers need the full address.
 
 ## Limits
 
