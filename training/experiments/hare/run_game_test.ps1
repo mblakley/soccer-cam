@@ -58,12 +58,12 @@ $env:PYTHONPATH = $repo
 $env:PYTHONUNBUFFERED = '1'
 $env:PYTHONDONTWRITEBYTECODE = '1'
 $env:PATH = "$(Split-Path (Split-Path $Python))\Lib\site-packages\torch\lib;$env:PATH"
+$seg = "$Work\segments"
+New-Item -ItemType Directory -Force $seg, "$Work\rows", "$Work\out" | Out-Null
 Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest",
       'tests/test_hare_clip_path.py', 'tests/test_hare_path_score.py', 'tests/test_hare_game_compare.py', 'tests/test_hare_field_score.py')
 
 $source = "\\$Server\video\$Game"
-$seg = "$Work\segments"
-New-Item -ItemType Directory -Force $seg, "$Work\rows", "$Work\out" | Out-Null
 foreach ($f in 'game.json', 'ball_labels.jsonl', 'autocam_detections.jsonl') { Copy-Item "$source\$f" "$seg\$f" -Force }
 $info = Get-Content "$seg\game.json" -Raw | ConvertFrom-Json
 $offset = @{}
