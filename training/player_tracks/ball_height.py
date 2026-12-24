@@ -689,6 +689,7 @@ def run(args):
     camera = FieldCamera.load(args.camera)
     proj = Projector(camera, rules.field_length_m)
     play = [tuple(int(v) for v in w.split(":")) for w in args.play]
+    commit = _commit()  # as the run starts: the checkout may move while it works
     windows, seconds = load_samples(args.candidates, camera, play, rules)
     frames = np.array(sorted(seconds))
     stamps = np.array([seconds[f] for f in frames])
@@ -757,7 +758,7 @@ def run(args):
         },
     }
     provenance = {
-        "git_commit": _commit(),
+        "git_commit": commit,
         "inputs": {
             str(p): _sha256(p) for p in (args.candidates, args.camera, args.game)
         },
