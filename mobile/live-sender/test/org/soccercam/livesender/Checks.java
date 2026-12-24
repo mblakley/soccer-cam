@@ -127,7 +127,7 @@ final class Checks {
 
     private static void finder() {
         Random random = new Random(2);
-        PlayFinder finder = new PlayFinder(480, 135, 0.5, null);
+        PlayFinder finder = new PlayFinder(480, 135, 0.5, null, new PlayFinder.Settings());
         long step = 0;
         for (int i = 0; i < 60; i++) {
             finder.picture(field(random, 0.2, false, 0, step), step++ * 250);
@@ -145,7 +145,7 @@ final class Checks {
         }
         check(!finder.sure() && Math.abs(finder.goal() - before) < 0.1, "an empty field: stays where it was: " + finder.sure() + " " + before + " " + finder.goal());
 
-        PlayFinder windy = new PlayFinder(480, 135, 0.5, null);
+        PlayFinder windy = new PlayFinder(480, 135, 0.5, null, new PlayFinder.Settings());
         for (int i = 0; i < 480; i++) {
             windy.picture(field(random, 0.2, true, 0, step), step++ * 250);
         }
@@ -154,7 +154,7 @@ final class Checks {
         for (int i = 0; i < left.length; i++) {
             left[i] = i % 480 < 430;
         }
-        PlayFinder outlined = new PlayFinder(480, 135, 0.5, left);
+        PlayFinder outlined = new PlayFinder(480, 135, 0.5, left, new PlayFinder.Settings());
         for (int i = 0; i < 20; i++) {
             outlined.picture(field(random, 0.2, true, 0, step), step++ * 250);
         }

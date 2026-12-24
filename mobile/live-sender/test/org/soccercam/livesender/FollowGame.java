@@ -10,7 +10,8 @@ import java.util.Locale;
 /**
  * Runs the follower over a recorded game, as the phone would. Reads small grey pictures (480x135, one
  * byte a pixel) and prints for each: seconds, left and right edge of the view, 1 when it had something
- * to follow. Arguments: file, pictures a second, and optionally a field mask of the same size.
+ * to follow. Arguments: file (or - for standard input), pictures a second, a field mask of the same
+ * size (or -), and any settings to change, such as memoryMs=3000.
  */
 final class FollowGame {
     public static void main(String[] args) throws Exception {
@@ -18,17 +19,23 @@ final class FollowGame {
         int height = 135;
         double rate = Double.parseDouble(args[1]);
         boolean[] field = null;
-        if (args.length > 2) {
+        if (args.length > 2 && !args[2].equals("-")) {
             byte[] mask = Files.readAllBytes(Path.of(args[2]));
             field = new boolean[width * height];
             for (int i = 0; i < field.length; i++) {
                 field[i] = mask[i] != 0;
             }
         }
-        PlayFinder finder = new PlayFinder(width, height, 0.5, field);
+        PlayFinder.Settings settings = new PlayFinder.Settings();
+        for (int i = 3; i < args.length; i++) {
+            String[] pair = args[i].split("=");
+            PlayFinder.Settings.class.getDeclaredField(pair[0]).setDouble(settings, Double.parseDouble(pair[1]));
+        }
+        PlayFinder finder = new PlayFinder(width, height, 0.5, field, settings);
         ViewPath path = new ViewPath(7680, 2160, 1920, 1080);
         StringBuilder out = new StringBuilder("seconds,left,right,sure\n");
-        try (DataInputStream in = new DataInputStream(new BufferedInputStream(Files.newInputStream(Path.of(args[0])), 1 << 20))) {
+        try (DataInputStream in = new DataInputStream(new BufferedInputStream(
+                args[0].equals("-") ? System.in : Files.newInputStream(Path.of(args[0])), 1 << 20))) {
             for (long i = 0; ; i++) {
                 byte[] grey = new byte[width * height];
                 try {

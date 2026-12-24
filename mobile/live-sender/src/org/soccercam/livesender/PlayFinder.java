@@ -7,13 +7,22 @@ import java.util.Arrays;
  * picture a few times a second and compares it with the one before. It only knows the past.
  */
 final class PlayFinder {
-    /** Grey levels; smaller changes are noise. */
-    private static final int NOISE = 14;
-    /** Places that always move (trees, flags) lose their weight over about this time. */
-    private static final double HABIT_MS = 60_000;
-    private static final double MEMORY_MS = 1_500;
-    /** The goal stays put until the play is this far off, as a part of the picture's width. */
-    private static final double STILL = 0.03;
+    /** What can be tuned on recorded games. */
+    static final class Settings {
+        /** Grey levels; smaller changes are noise. */
+        double noise = 14;
+        /** Places that always move (trees, flags) lose their weight over about this time. */
+        double habitMs = 60_000;
+        /** Movement is forgotten over about this time. */
+        double memoryMs = 1_500;
+        /** The goal stays put until the play is this far off, as a part of the picture's width. */
+        double still = 0.03;
+        /** Size of the farthest player next to the nearest one. 1 counts every pixel the same. */
+        double far = 0.3;
+        /** Pulls towards the middle of the field when little moves: 0 is not at all. */
+        double middle = 0;
+    }
+
     /** Below this share of moving pixels there is nothing to follow. */
     private static final double LEAST = 0.0002;
     /** A cloud or the camera changing its brightness moves everything at once. */
@@ -22,6 +31,7 @@ final class PlayFinder {
     private final int width;
     private final int height;
     private final double viewWidth;
+    private final Settings set;
     private final double[] weight;
     private final float[] habit;
     private final double[] columns;
@@ -35,10 +45,11 @@ final class PlayFinder {
      * viewWidth: the part of the picture's width that viewers see. field: true where the field is, or
      * null for the whole picture.
      */
-    PlayFinder(int width, int height, double viewWidth, boolean[] field) {
+    PlayFinder(int width, int height, double viewWidth, boolean[] field, Settings set) {
         this.width = width;
         this.height = height;
         this.viewWidth = viewWidth;
+        this.set = set;
         weight = new double[width * height];
         habit = new float[width * height];
         columns = new double[width];
@@ -55,7 +66,7 @@ final class PlayFinder {
             if (field == null || field[i]) {
                 // A far player covers fewer pixels than a near one: count players, not pixels.
                 double near = (i / width - top + 1.0) / (bottom - top + 1.0);
-                double size = 0.3 + 0.7 * near;
+                double size = set.far + (1 - set.far) * near;
                 weight[i] = 1 / (size * size);
             }
         }
@@ -81,8 +92,8 @@ final class PlayFinder {
         double dt = timeMs - last;
         last = timeMs;
         int shift = brightness(grey, before);
-        double habitShare = 1 - Math.exp(-dt / HABIT_MS);
-        double keep = Math.exp(-dt / MEMORY_MS);
+        double habitShare = 1 - Math.exp(-dt / set.habitMs);
+        double keep = Math.exp(-dt / set.memoryMs);
         Arrays.fill(now, 0);
         long moving = 0;
         long inside = 0;
@@ -92,7 +103,7 @@ final class PlayFinder {
             }
             inside++;
             int change = Math.abs((grey[i] & 255) - (before[i] & 255) - shift);
-            boolean moves = change > NOISE;
+            boolean moves = change > set.noise;
             if (moves) {
                 moving++;
                 // A place that moves in a third of all pictures counts for nothing.
@@ -112,8 +123,8 @@ final class PlayFinder {
         }
         sure = total > LEAST * inside;
         if (sure) {
-            double to = middle();
-            if (Math.abs(to - goal) > STILL) {
+            double to = middle() * (1 - set.middle) + 0.5 * set.middle;
+            if (Math.abs(to - goal) > set.still) {
                 goal = to;
             }
         }
