@@ -72,6 +72,28 @@ the time and on the right ball at least 85.8%.
   and held up the queue. The scorer is fixed (`c3ea3a3e`, same numbers), and the script now scores a finished
   path without choosing it again.
 
+## 2026-12-24 — Result: 28 degrees with no black passes; the closer two miss by one mark
+
+Job 3134ad, code `7f279d2c`, same clips, marks and ball paths as before. No look of the three has any black
+(now: every look, up to 4.7%). Two clips together, 227 marks:
+
+| Framing | Marked ball in the picture | Players far, Lakefront / Western | Recorded pixels across, median |
+|---|---:|---:|---:|
+| now | 210 | 75 / 88 px | 1,578 / 1,562 |
+| `close28` | 206 | 97 / 110 px | 1,416 / 1,237 |
+| `close22` | 205 | 117 / 141 px | 1,403 / 1,123 |
+| `tight22` | 205 | 124 / 141 px | 1,034 / 973 |
+
+- **By the rule** (at most 2% fewer marks than now, so at most 4) only `close28` stays in.
+- The newly lost marks are few and close together: frames 770 to 790 on Lakefront, and 315, 3155 and 3235 on
+  Western.
+- `tight22` is the only one that also makes the players near the camera larger (143 and 152 px, 111 and 102
+  now), so far and near players differ least in size.
+
+**Next, fixed before the run:** the same three on the Cuyahoga practice clip, 65 marks, which nobody has looked
+at for framing. `close28` is kept if it loses at most one mark there and has no look with more than 0.1% black.
+The other two are measured for information; they do not come back in by that clip alone.
+
 ## 2026-12-24 — Result: searching only around a few candidates loses the ball on Western; not adopted
 
 Job 3134ac, code `9d2377bf`, replayed on the saved finds, spare balls left out, gaps up to 1 s filled. Three
