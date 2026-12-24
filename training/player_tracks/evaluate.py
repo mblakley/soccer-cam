@@ -250,7 +250,12 @@ def build(cfg):
                 status=PASS
                 if tops and not bad and min(mpm) >= 60 and max(mpm) <= 140
                 else FAIL,
-                reason="Physics check only; no ground-truth distance exists for this game.",
+                reason="Physics check only; no ground-truth distance exists for this game."
+                + "".join(
+                    f" Outside the range: {r['player']} {r['metres_per_min']} m/min over {r['minutes_tracked']} min."
+                    for r in p
+                    if not 60 <= (num(r["metres_per_min"]) or 0) <= 140
+                ),
                 sources=[pl],
             )
         )
