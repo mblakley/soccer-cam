@@ -195,42 +195,53 @@ Camera detected --> Files downloaded --> Videos combined --> Game trimmed --> Up
 
 ---
 
-## Step 5: Identify the Game (Optional but Recommended)
+## Step 5: Tell Soccer-Cam Which Game It Was
 
-After the video is combined, soccer-cam needs to know when the actual game started and ended (since the camera records warm-ups too). There are three ways this happens:
+After a recording is downloaded and joined into one video, Soccer-Cam needs to know who played
+and where the game starts. Until then, it shows **Waiting for game details** on the Status page and
+stays on your computer. Soccer-Cam won't follow the ball or upload it yet.
 
-### Automatic (TeamSnap / PlayMetrics)
+### On the Status Page
 
-If you enable TeamSnap or PlayMetrics integration, soccer-cam looks up your team's schedule and auto-populates:
-- Your team name
-- Opponent team name
-- Game location
-- Approximate start/end times
+Soccer-Cam notifies you once when a recording is waiting for details. Click the notification, or open
+**Status** and choose **Process this game** beside the recording:
 
-Configure in your `config.ini` or via the tray app settings.
+1. Enter your team and the opponent, and choose Home or Away.
+2. Enter the kickoff time if you know it, using the time of day (for example, 10:00). The video
+   starts one minute before kickoff. Leave it empty to process the whole recording.
+3. Select **Process this game**.
 
-### Semi-Automatic (NTFY Push Notifications)
+Soccer-Cam keeps what you enter, even if a schedule or phone reply comes in later. For a camera test
+with no game, choose **Process as a test** instead.
 
-If you enable NTFY integration:
-1. You'll get a push notification on your phone with a screenshot from the video
-2. Tap "Yes" if the game has started, or "No" to skip ahead 5 minutes
-3. Once you confirm the start, the same process finds the end
-4. The video is automatically trimmed
+If several teams share the camera through Team Tech Tools, choose the game under **Choose game**
+instead (see Step 6).
 
-Set up NTFY:
-1. Install the [NTFY app](https://ntfy.sh) on your phone
-2. Subscribe to a unique topic (e.g., `my-soccer-team-2026`)
-3. Add to config: `[NTFY] enabled = true` and `topic = my-soccer-team-2026`
+### From Your Schedule
 
-### Manual
+**TeamSnap, PlayMetrics or a calendar** fills in your team, the opponent and the location. It
+doesn't say where the game starts in the video, so choose **Process this game** to enter the
+kickoff time or leave it empty. With phone notifications on, you can answer on your phone instead.
 
-Edit the `match_info.ini` file in the video's directory:
-```ini
-start_time_offset = 03:45
-my_team_name = Eagles
-opponent_team_name = Falcons
-location = home
-```
+**Team Tech Tools** doesn't need an answer from you: when phone notifications (NTFY) are off and the
+recording overlaps exactly one scheduled game, Soccer-Cam processes the whole recording as that game.
+
+Set up your schedule in **Settings** or in your `config.ini` file.
+
+### On Your Phone (NTFY Notifications)
+
+If you turn on NTFY notifications, Soccer-Cam asks you on your phone where the game starts:
+1. You get a notification with a picture from the video.
+2. Tap **Yes** if the game has started, or **No** to skip ahead 5 minutes.
+3. Once you confirm the start, Soccer-Cam trims and processes the video.
+
+With a Reolink camera, Soccer-Cam first listens for the kickoff whistle and asks only when it
+isn't sure.
+
+To set up NTFY:
+1. Install the [NTFY app](https://ntfy.sh) on your phone.
+2. Subscribe to a unique topic (for example, `my-soccer-team-2026`).
+3. Add `[NTFY] enabled = true` and `topic = my-soccer-team-2026` to your `config.ini` file.
 
 ---
 
@@ -242,7 +253,7 @@ Once the game is trimmed:
 - **Team Tech Tools** (if connected): Soccer Cam reports each registered recording's YouTube videos to its team. If Team Tech Tools is temporarily unavailable or you've signed out, Soccer Cam retries the saved report when the connection is back. The existing videos stay on YouTube throughout the retry.
   Open **Settings → TTT → Recording team** to change the team for new recordings. Recordings already registered with Team Tech Tools stay with their original team. Accounts with one managed team can use it automatically.
   If several teams share this installation, select their teams under **Share this camera across teams**. A recording uploads automatically when its footage overlaps one scheduled game across the selected teams. When several games fit, open **Choose game** beside the recording on the Soccer Cam status page. If a schedule is unavailable, the recording stays on the computer while Soccer Cam waits for all selected schedules.
-  When NTFY is off and the footage overlaps exactly one scheduled Team Tech Tools game, Soccer Cam keeps the full capture and uses that game. A playlist is optional for this workflow. Footage without a unique scheduled match stays on the computer.
+  When NTFY is off and the footage overlaps exactly one scheduled Team Tech Tools game, Soccer Cam keeps the full capture and uses that game. A playlist is optional for this workflow. Footage without a unique scheduled match waits for its details (see Step 5).
   If that game is canceled, postponed, or removed before the videos attach, open **Camera Manager → Recording History** in Team Tech Tools. Open the recording and choose the game to attach any available Tracked and Full field views.
 - **Local files**: Combined and trimmed videos are saved in your storage directory, organized by date.
 

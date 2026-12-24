@@ -15,11 +15,13 @@ import os
 from typing import Any
 
 from video_grouper.models import MatchInfo
+from video_grouper.models.match_info import details_entered
 from video_grouper.task_processors.services.match_info_service import MatchInfoService
 from video_grouper.utils.config import Config
 from video_grouper.utils.paths import get_combined_video_path
 
 from .base_queue_processor import QueueProcessor
+from .ntfy_answers import is_answered
 from .queue_type import QueueType
 from .services.ntfy_service import NtfyService
 from .tasks.ntfy import BaseNtfyTask, NtfyTaskFactory
@@ -104,8 +106,15 @@ class NtfyProcessor(QueueProcessor):
         if not item.metadata.get("config"):
             item.metadata["config"] = self.config
 
+        if self._answered_on_the_page(item):
+            return
+
         # Execute the task using its own execute method
         success = await item.execute()
+
+        # Answered while the question was being made or sent.
+        if self._answered_on_the_page(item):
+            return
 
         if success:
             logger.info(
@@ -144,6 +153,24 @@ class NtfyProcessor(QueueProcessor):
             )
             # Raise so the base class retry logic handles re-queuing or removal
             raise RuntimeError(f"Failed to send NTFY notification for {item}")
+
+    def _answered_on_the_page(self, item: BaseNtfyTask) -> bool:
+        if not is_answered(item.group_dir, item.get_task_type()):
+            return False
+        logger.info(f"NTFY: {item} was answered on the status page; not asking")
+        self.ntfy_service.mark_as_processed(item.group_dir)
+        return True
+
+    def cancel_questions(self, group_dir: str) -> None:
+        """The recording's details were given on the status page: drop its open
+        question, and go on with the next recording's."""
+        wanted = os.path.normcase(os.path.abspath(group_dir))
+        open_dirs = {*self.ntfy_service.get_pending_tasks(), *self._response_events}
+        for known in {
+            d for d in open_dirs if os.path.normcase(os.path.abspath(d)) == wanted
+        } | {group_dir}:
+            self.ntfy_service.mark_as_processed(known)
+            self._signal_response_event(known)
 
     def get_item_key(self, item: BaseNtfyTask) -> str:
         """Get a stable dedup key for a BaseNtfyTask.
@@ -458,6 +485,10 @@ class NtfyProcessor(QueueProcessor):
         start_handled = await maybe_resolve_phase_game_start(
             group_dir, combined_video_path, self.config, self.storage_path
         )
+        if details_entered(group_dir):
+            # Given on the status page while the detector ran.
+            self.ntfy_service.mark_as_processed(group_dir)
+            return False
         if start_handled:
             logger.info(
                 f"NTFY_QUEUE: phase detection set game start for {group_dir}; "

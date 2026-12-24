@@ -957,6 +957,9 @@ class SoccerCamApp:
                     node_role=self.config.node.role,
                     update_processor=self.update_check_processor,
                     resume_recording=self.video_processor._on_combine_complete,
+                    cancel_questions=self.ntfy_processor.cancel_questions
+                    if self.ntfy_processor
+                    else None,
                     on_local_action=self.remote_changes.request_check_in,
                 )
 

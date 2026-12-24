@@ -198,7 +198,7 @@ def _state(tmp_path: Path, status: str, name: str = GROUP) -> Path:
     [
         ("ball_tracking_complete", "Ready to upload"),
         ("pipeline_failed", "Processing failed"),
-        ("combined", "Waiting for game start and end"),
+        ("combined", "Waiting for game details"),
         ("complete", "Uploaded"),
     ],
 )
@@ -249,6 +249,7 @@ def test_process_as_a_test_fills_the_details_and_resumes(tmp_path):
         "opponent_team_name": "Practice",
         "location": "Home",
         "start_time_offset": "00:00",
+        "entered": "true",
     }
 
 

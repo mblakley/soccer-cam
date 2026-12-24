@@ -12,6 +12,7 @@ from datetime import datetime
 from typing import Any, TypedDict
 
 from video_grouper.models import MatchInfo
+from video_grouper.task_processors.ntfy_answers import is_answered, tag_answer
 from video_grouper.task_processors.queue_type import QueueType
 from video_grouper.task_processors.services.ntfy_service import NtfyService
 from video_grouper.task_processors.tasks.base_task import BaseTask
@@ -162,6 +163,10 @@ class BaseNtfyTask(BaseTask, ABC):
                 logger.warning(f"Task {self} returned empty question data")
                 return False
 
+            if is_answered(self.group_dir, self.get_task_type()):
+                logger.info(f"NTFY: {self} was answered on the status page")
+                return False
+
             # Send the notification via NTFY service (which ensures API is initialized)
             success = await self.ntfy_service.send_notification(
                 message=question_data["message"],
@@ -169,7 +174,12 @@ class BaseNtfyTask(BaseTask, ABC):
                 tags=question_data["tags"],
                 priority=question_data["priority"],
                 image_path=question_data.get("image_path"),
-                actions=question_data.get("actions", []),
+                actions=[
+                    {**action, "body": tag_answer(action["body"], self.group_dir)}
+                    if action.get("body")
+                    else action
+                    for action in question_data.get("actions") or []
+                ],
             )
 
             if success:
