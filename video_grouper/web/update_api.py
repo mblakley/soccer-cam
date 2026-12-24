@@ -9,10 +9,8 @@ Three endpoints, all under ``/api/update/``:
 - ``POST /check-now`` — pokes the processor's polling loop to run a
   check immediately instead of waiting up to an hour. Wired to a
   hidden dashboard button + used by E2E tests.
-- ``POST /apply`` — Phase 1 placeholder. Returns 202 ``not yet
-  available — Phase 2 wires this to spawn the NSIS installer``.
-  Existing today so the tray UI flow can be built and tested against
-  the real route shape.
+- ``POST /apply`` — install the staged update. Answers at once; the
+  result is in ``/status``, or the service stops as the installer runs.
 
 The router is mounted by ``video_grouper.web.auth_server.create_app``
 when an ``update_processor`` is supplied.
@@ -53,18 +51,17 @@ def build_router(processor: UpdateCheckProcessor) -> APIRouter:
 
     @router.post("/apply", status_code=status.HTTP_202_ACCEPTED)
     async def post_apply() -> JSONResponse:
-        """Drive the staged installer. Returns 202 on a successful
-        spawn (the service will shut down moments later as NSIS takes
-        over), 409 when nothing is staged, 503 when the pipeline is
-        currently busy. Idempotent only in the sense that a second
-        click while the first install is in flight is harmless --
-        the service may already be exiting."""
+        """Install the staged update. Returns 202 once it is under way
+        (the service will shut down moments later as NSIS takes over),
+        409 when nothing is staged, 503 when the pipeline is currently
+        busy. A second click while the first install is in flight is
+        harmless."""
         ok, message = await processor.apply_pending()
         if ok:
             return JSONResponse(
                 status_code=status.HTTP_202_ACCEPTED,
                 content={
-                    "status": "spawned",
+                    "status": message,
                     "pending_version": processor._pending_version,
                 },
             )

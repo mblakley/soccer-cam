@@ -92,5 +92,8 @@ never installed with Soccer Cam. To enable it:
    says how to turn it on, and what that exposes on your network.
 2. Clone the firmware repository and set `SOCCERCAM_CAMERA_ADDON` to that
    folder in the Soccer Cam service's environment, then restart the service.
+   The service's account must be able to read the folder; one inside your own
+   user folder needs
+   `icacls "<folder>" /grant "NT SERVICE\SoccerCamService:(OI)(CI)RX"`.
    In Docker, mount the checkout into the container and set
    `SOCCERCAM_CAMERA_ADDON` to its path inside the container.

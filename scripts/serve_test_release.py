@@ -7,16 +7,17 @@ Usage (a CI build's artifact: SoccerCamSetup.exe with its version.json):
         --exe path/to/artifact/SoccerCamSetup.exe \\
         --port 9876
 
-Then set Settings -> APP -> update_api_url on the dashboard to
+Then set SOCCER_CAM_UPDATE_API_URL in the environment of both Windows services
+(docs/DEVELOPMENT.md, "Testing an upgrade locally") to
 
     http://127.0.0.1:9876/repos/mblakley/soccer-cam/releases/latest
 
-(or the SOCCER_CAM_UPDATE_API_URL environment variable for the service).
+On 0.6.0 and older, set Settings -> APP -> update_api_url on the dashboard.
 
 The release is advertised under the installer's OWN version, read from the
 ``version.json`` CI writes beside it. Once the install has updated, it runs the
 version it is offered, so its next check finds nothing newer: no reinstall
-loop. ``--version`` may only repeat that version. Clear update_api_url when
+loop. ``--version`` may only repeat that version. Remove the address when
 done.
 
 ``--legacy-bootstrap`` is for an install from before dev builds carried their
@@ -25,9 +26,9 @@ a ``vX.Y.Z.devN`` release. This advertises the build as v0.0.1 instead, which
 that install takes once; the build it installs reports its real dev version,
 which is above 0.0.1, so it is not offered the build again.
 
-The service's UpdateCheckProcessor will hit this server next tick,
-download the .exe, verify its digest (which we compute fresh at
-startup), and spawn the installer.
+The service's UpdateCheckProcessor will hit this server next tick and
+have the updater download the .exe, verify its digest (which we compute
+fresh at startup), and spawn the installer.
 
 The server mimics the *real* GitHub Releases API surface (Content-
 Type, asset.digest, browser_download_url, streaming Content-Length

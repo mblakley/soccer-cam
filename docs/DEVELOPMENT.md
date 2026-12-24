@@ -61,7 +61,9 @@ five-second clip and runs the homegrown ball-tracking steps on it, from the seam
 correction to the finished video, with the packaged models and libraries. It
 downloads the public models, takes a few minutes on a processor without a
 graphics card, and fails the job if any step does. The same command works on an
-installed copy; its log is written beside the result file.
+installed copy; its log is written beside the result file. After the installer is built, the job
+installs v0.6.0, upgrades it with the new installer, and checks the service's account, its rights
+and that the updater refuses a release that does not match its checksum.
 
 Neither covers the installer, the tray, a real camera, or how the
 service shuts down.
@@ -184,6 +186,37 @@ loaded only when `SOCCERCAM_CAMERA_ADDON` names a firmware checkout
 a profile, and says how to enable applying. The contract with the firmware,
 including the `build.txt` manifest, is in `docs/CUSTOM_FIRMWARE.md`.
 
+## How the Windows app is installed
+
+| Part | Runs as | Can write |
+|---|---|---|
+| `SoccerCamService` | `NT SERVICE\SoccerCamService`, an account Windows makes for this one service; no password, no administrator rights, no `SeImpersonatePrivilege` | the data folder, the storage folder, `HKLM\Software\SoccerCam\ServiceState` |
+| `SoccerCamUpdater` | SYSTEM, only while the service has started it | everything |
+| `SoccerCamTray.exe` | the signed-in user | what that user can |
+
+The service reads a camera, a web page and videos it did not make, so assume it can be taken
+over. What keeps that from becoming control of the computer:
+
+- **Updates** (`video_grouper/update/updater.py`). All the service can do to the updater is start
+  it. The updater asks GitHub itself, downloads to `C:\Program Files\SoccerCam\update`, where only
+  administrators can write, requires the SHA-256 GitHub lists for the installer, checks it again
+  right before running it, and takes only a version above its own. It reads nothing the service can
+  write, so `config.ini`'s `github_repo` and `update_api_url` do not apply to the installed app.
+  Until releases are signed, whoever can publish a release in the repository can update every
+  install: the checksum comes from the same place as the file.
+- **The installer** (`installer.nsi`) always installs in Program Files, and does not touch files in
+  the data folder itself. `SoccerCamService.exe --allow-service-account` (`utils/service_access.py`)
+  and `--protect-files` (`utils/private_files.py`) do, through handles they check: never through a
+  link.
+- **Folders.** The installer gives the account the data folder. On the first upgrade from a version
+  that ran as SYSTEM it also gives it the storage and archive folders in `config.ini`; never later,
+  when the service could have written that file. If one of them is missing then, the service stays
+  SYSTEM, logs why at each start, and the next installer run tries again. A storage folder chosen
+  later is checked when it is saved, and the page shows the `icacls` command that opens it.
+
+Anything new that runs with administrator rights must follow the same rule: do not read, write or
+run what the service can write.
+
 ## Testing an upgrade locally
 
 Every CI build of `build-windows-service.yml` uploads an artifact,
@@ -194,18 +227,28 @@ patch release after the newest `vX.Y.Z` tag, numbered by its commit count, and r
 commit order between dev builds (`scripts/stamp_version.py`).
 
 To have an install update itself to such a build through its real updater (download,
-digest check, silent install as the service, so no administrator prompt):
+digest check, silent install by the updater service, so no administrator prompt):
 
 1. Download the artifact into an empty folder:
    `gh run download <run-id> -n SoccerCam-<VERSION>-<BUILD_NUMBER> -D <folder>`.
 2. Serve it: `uv run python scripts/serve_test_release.py --exe <folder>/SoccerCamSetup.exe`.
    It advertises the installer under its own version from `version.json`, and refuses a
    `--version` that differs.
-3. On the install's dashboard, Settings -> APP -> `update_api_url`:
-   `http://127.0.0.1:9876/repos/mblakley/soccer-cam/releases/latest`. With automatic
-   updates on, the next check installs it.
+3. As an administrator, set the address for both services, then restart `SoccerCamService`:
+
+   ```powershell
+   foreach ($name in "SoccerCamService", "SoccerCamUpdater") {
+     New-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$name" -Name Environment -PropertyType MultiString -Force `
+       -Value "SOCCER_CAM_UPDATE_API_URL=http://127.0.0.1:9876/repos/mblakley/soccer-cam/releases/latest"
+   }
+   Restart-Service SoccerCamService
+   ```
+
+   (On 0.6.0 and older: the dashboard's Settings -> APP -> `update_api_url` instead.) With
+   automatic updates on, the next check installs it.
 4. After it installs, its next check logs `No update needed`: it runs the version it is
-   offered. Clear `update_api_url` and stop the server.
+   offered. Remove both `Environment` values (or clear `update_api_url`) and stop the server.
+   The updater's own log is `C:\Program Files\SoccerCam\update\updater.log`.
 
 An install from before dev builds carried their own version reports `0.0.0` and reads only
 `vX.Y.Z` tags. Serve its first update with `--legacy-bootstrap`, which advertises the build as

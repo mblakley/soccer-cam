@@ -123,6 +123,10 @@ class SoccerCamService(win32serviceutil.ServiceFramework):
             config_path.parent.mkdir(parents=True, exist_ok=True)
             create_default_config(config_path, str(config_path.parent))
 
+        from video_grouper.utils import service_access
+
+        service_access.warn_if_unlimited()
+
         logger.info(f"Loading config from {config_path}")
         try:
             from video_grouper.utils.config_migrations import migrate_config_file
@@ -151,6 +155,13 @@ class SoccerCamService(win32serviceutil.ServiceFramework):
         # the config typically lives under %ProgramData%\SoccerCam but
         # the storage tree is usually on a separate drive.
         storage_dir = _resolve_storage_cwd(config)
+        problem = service_access.cannot_save_in(storage_dir)
+        if problem:
+            logger.error(
+                "%s To let the service use it, run as an administrator: %s",
+                problem,
+                service_access.allow_command(storage_dir),
+            )
         storage_dir.mkdir(parents=True, exist_ok=True)
         os.chdir(storage_dir)
         logger.info(f"Set working directory to {storage_dir}")
@@ -172,7 +183,29 @@ class SoccerCamService(win32serviceutil.ServiceFramework):
             self.loop.close()
 
 
+class SoccerCamUpdater(win32serviceutil.ServiceFramework):
+    """Installs updates, as SYSTEM; see update/updater.py. Started by the service
+    above, it takes one step and ends. What it is started with is ignored."""
+
+    _svc_name_ = "SoccerCamUpdater"
+    _svc_display_name_ = "Soccer-Cam Updater"
+
+    def SvcDoRun(self):
+        self.ReportServiceStatus(win32service.SERVICE_RUNNING)
+        from video_grouper.update import updater
+        from video_grouper.version import get_version
+
+        updater.set_up_logging()
+        updater.run(get_version())
+
+
 def main():
+    if sys.argv[1:] == ["--updater"]:
+        # What Windows starts for the updater service (installer.nsi).
+        servicemanager.Initialize()
+        servicemanager.PrepareToHostSingle(SoccerCamUpdater)
+        servicemanager.StartServiceCtrlDispatcher()
+        return
     if sys.argv[1:2] == ["--processing-worker"]:
         # The child process this service runs its video processing in.
         from video_grouper.pipeline import step_process
@@ -191,6 +224,14 @@ def main():
         from video_grouper.utils import private_files
 
         sys.exit(private_files.command())
+    if sys.argv[1:2] == ["--allow-service-account"]:
+        from video_grouper.utils import service_access
+
+        sys.exit(service_access.command())
+    if sys.argv[1:2] == ["--forget-service-account"]:
+        from video_grouper.utils import service_access
+
+        sys.exit(service_access.forget_account())
     if len(sys.argv) == 1:
         servicemanager.Initialize()
         servicemanager.PrepareToHostSingle(SoccerCamService)

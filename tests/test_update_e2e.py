@@ -9,9 +9,10 @@ streaming-response bugs that the unit-test mock layer would miss.
 
 What we verify:
 
-  - The processor resolves the env-var URL, hits the mock server,
-    parses GitHub-shaped JSON, downloads the .exe, verifies the
-    digest, and reaches the spawn stage.
+  - The processor resolves the env-var URL, hits the mock server and
+    parses GitHub-shaped JSON; the updater, run in this process instead
+    of as a Windows service, downloads the .exe, verifies the digest,
+    and reaches the spawn stage.
   - The ``--tamper`` mode (bit-flipped served bytes) refuses to
     spawn -- digest mismatch is the gate.
   - The journal records the full stage list per attempt.
@@ -19,7 +20,9 @@ What we verify:
 
 from __future__ import annotations
 
+import asyncio
 import socket
+import sys
 import threading
 import time
 from collections.abc import Generator
@@ -34,6 +37,7 @@ import uvicorn
 from scripts.serve_test_release import build_app
 from video_grouper.task_processors import update_check_processor
 from video_grouper.task_processors.update_check_processor import UpdateCheckProcessor
+from video_grouper.update import updater
 
 # The whole module needs a real port + background server; opt out of
 # the fast default run (`pytest -m "not integration and not e2e"`).
@@ -65,6 +69,18 @@ def installed_windows_app(monkeypatch):
     monkeypatch.setattr(
         update_check_processor, "installs_on_this_platform", lambda: True
     )
+
+
+@pytest.fixture(autouse=True)
+def updater_in_this_process(monkeypatch, tmp_path):
+    """The updater's own code, without the Windows service around it."""
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(updater, "folder", lambda: tmp_path / "update")
+
+    async def request():
+        return await asyncio.to_thread(updater.run, "0.3.6")
+
+    monkeypatch.setattr(updater, "request", request)
 
 
 def _free_port() -> int:
@@ -241,7 +257,7 @@ async def test_journal_records_full_stage_list(tmp_path, monkeypatch, release_se
         "verify",
         "spawn",
     ]
-    assert entry["digest_expected"] == entry["digest_actual"]
+    assert entry["digest_expected"].startswith("sha256:")
 
 
 @pytest.mark.asyncio

@@ -232,3 +232,5 @@ flowchart LR
 ```
 
 The service does all the work. The tray app is a window into what's happening and a way to change settings. They run independently -- you don't need the tray app for the pipeline to work.
+
+The service runs under a limited Windows account of its own, so it cannot install updates: it starts a third program, `SoccerCamUpdater`, that can. See [How the Windows app is installed](DEVELOPMENT.md#how-the-windows-app-is-installed).

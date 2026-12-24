@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -12,6 +13,7 @@ from video_grouper.task_processors.update_check_processor import (
     UpdateCheckProcessor,
     UpdateStatus,
 )
+from video_grouper.update import updater
 from video_grouper.web.update_api import build_router
 
 
@@ -123,8 +125,7 @@ def test_apply_when_pipeline_busy_returns_503(client, processor):
     queue to drain and click again, or rely on the polling loop's
     next quiescent tick."""
     processor._pending_version = "0.3.7"
-    processor._pending_installer_path = "C:/fake/setup.exe"
-    processor._pending_manager = MagicMock()
+    processor._pending_download_path = "C:/fake"
 
     async def busy():
         return False, "video_processor=1"
@@ -138,18 +139,25 @@ def test_apply_when_pipeline_busy_returns_503(client, processor):
     assert "video_processor" in body["reason"]
 
 
-def test_apply_happy_path_spawns_and_returns_202(client, processor):
-    """Pending + idle + apply -> processor spawns installer and
-    returns 202. The fake UpdateManager records the spawn call."""
-    fake_manager = MagicMock()
-    fake_manager.spawn_installer.return_value = 1234
-    processor._pending_version = "0.3.7"
-    processor._pending_installer_path = "C:/fake/setup.exe"
-    processor._pending_manager = fake_manager
+def test_apply_answers_before_the_updater_is_done(client, processor, monkeypatch):
+    """Pending + idle + apply -> 202 at once: the tray waits for the answer, and
+    checking the installer again can take a while."""
+    asked = []
 
-    resp = client.post("/api/update/apply")
-    assert resp.status_code == 202
-    body = resp.json()
-    assert body["status"] == "spawned"
-    assert body["pending_version"] == "0.3.7"
-    fake_manager.spawn_installer.assert_called_once_with("C:/fake/setup.exe")
+    async def request():
+        asked.append(True)
+        return {"outcome": "installing"}
+
+    monkeypatch.setattr(updater, "request", request)
+    processor._pending_version = "0.3.7"
+    processor._pending_download_path = "C:/fake"
+
+    with client:
+        resp = client.post("/api/update/apply")
+        assert resp.status_code == 202
+        assert resp.json() == {"status": "installing", "pending_version": "0.3.7"}
+        deadline = time.monotonic() + 5
+        while processor._last_check_outcome is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+    assert asked == [True]
+    assert processor._last_check_outcome == "spawned"

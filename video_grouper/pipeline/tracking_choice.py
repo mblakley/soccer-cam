@@ -5,8 +5,8 @@ Setup asks it and Settings changes it. Both read and write it here, as the
 setting that could disagree with them.
 """
 
-import glob
 import os
+import stat
 from collections.abc import Callable
 from pathlib import Path
 
@@ -57,19 +57,34 @@ def find_autocam() -> str:
     """The AutoCam program in its usual install folders, or "".
 
     The service runs as another Windows account, so every user's folder is
-    looked at.
+    looked at (it may not list what is in them, but can tell what is there).
     """
     folders = [
         os.path.join(os.environ.get("PROGRAMFILES", r"C:\Program Files"), "Autocam")
     ]
     users = Path(os.environ.get("PUBLIC", r"C:\Users\Public")).parent
-    folders += sorted(glob.glob(str(users / "*/AppData/Local/Programs/Autocam")))
+    try:
+        names = sorted(os.listdir(users))
+    except OSError:
+        names = []
+    folders += [str(users / n / "AppData/Local/Programs/Autocam") for n in names]
     for folder in folders:
         for program in _AUTOCAM_PROGRAMS:
             path = os.path.join(folder, program)
-            if os.path.isfile(path):
+            if _is_there(path):
                 return path
     return ""
+
+
+def _is_there(path: str) -> bool:
+    """Whether the file exists. In another user's folder Windows refuses to say
+    more about a file that is there, and says so of one that is not."""
+    try:
+        return stat.S_ISREG(os.stat(path).st_mode)
+    except PermissionError:
+        return True
+    except (OSError, ValueError):
+        return False
 
 
 def autocam_problem(executable: str | None) -> str:
@@ -82,7 +97,7 @@ def autocam_problem(executable: str | None) -> str:
             "AutoCam isn't installed on this computer. Install it, or enter where "
             "it is, or choose another option."
         )
-    if not os.path.isfile(path):
+    if not _is_there(path):
         return (
             f"AutoCam isn't installed at {path}. Install it, or correct the path, "
             "or choose another option."

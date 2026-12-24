@@ -31,6 +31,7 @@ _mocks = {
 _real = {name: sys.modules.get(name) for name in _mocks}
 sys.modules.update(_mocks)
 
+from video_grouper.service import main as service_main
 from video_grouper.service.main import SoccerCamService, _resolve_storage_cwd
 
 # The service module keeps the mocks; the other tests get the real modules.
@@ -111,3 +112,30 @@ class TestResolveStorageCwd:
         # The helper itself must not require the path to exist; that's
         # the caller's job via mkdir(parents=True, exist_ok=True).
         assert not result.exists()
+
+
+class TestUpdaterService:
+    @pytest.mark.parametrize(
+        ("arguments", "hosted"),
+        [(["--updater"], "SoccerCamUpdater"), ([], "SoccerCamService")],
+    )
+    def test_windows_starts_the_right_service(self, monkeypatch, arguments, hosted):
+        monkeypatch.setattr(sys, "argv", ["SoccerCamService.exe", *arguments])
+        mock_servicemanager.PrepareToHostSingle.reset_mock()
+        service_main.main()
+        (service,) = mock_servicemanager.PrepareToHostSingle.call_args.args
+        assert service.__name__ == service._svc_name_ == hosted
+
+    def test_what_it_is_started_with_is_ignored(self, monkeypatch):
+        """The service that may start it could pass anything along."""
+        from video_grouper.update import updater
+        from video_grouper.version import get_version
+
+        ran = []
+        monkeypatch.setattr(updater, "set_up_logging", lambda: None)
+        monkeypatch.setattr(updater, "run", lambda *given: ran.append(given))
+        service = service_main.SoccerCamUpdater(["SoccerCamUpdater", "--from", "evil"])
+        service.ReportServiceStatus = MagicMock()
+        service.SvcDoRun()
+        assert ran == [(get_version(),)]
+        assert not hasattr(service, "SvcStop")

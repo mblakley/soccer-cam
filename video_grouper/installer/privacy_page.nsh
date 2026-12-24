@@ -2,9 +2,8 @@
 ;
 ; The update check is an explicit choice with nothing preselected: Next stays
 ; disabled until one option is picked. The choice is written to
-; HKLM\Software\${APPNAME}\AutoUpdateChoice ("true" / "false") by the Install
-; section; the service copies it into [APP] auto_update in config.ini at its
-; next start and deletes the value (video_grouper/update/install_choice.py).
+; AutoUpdateChoice ("true" / "false") in ${STATE_KEY} by the Install section;
+; the service copies it into [APP] auto_update in config.ini at its next start and deletes the value (video_grouper/update/install_choice.py).
 ; "false" turns off the check itself, not only automatic installation.
 ;
 ; Silent runs (the auto-upgrade) never show pages, so an upgrade keeps the
@@ -26,10 +25,10 @@ Function PrivacyPageShow
         Abort
     ${EndIf}
 
-    ${NSD_CreateLabel} 0 0 100% 52u "${DISPLAYNAME} installs two things that run without you starting them:$\r$\n$\r$\n  -  a Windows service, SoccerCamService, which starts with Windows and runs in the background, even when nobody is signed in; and$\r$\n  -  a logon task, ${TRAY_TASK_NAME}, which starts the tray icon each time someone signs in.$\r$\n$\r$\nUninstalling removes both."
+    ${NSD_CreateLabel} 0 0 100% 52u "${DISPLAYNAME} installs two things that run without you starting them:$\r$\n$\r$\n  -  a Windows service, SoccerCamService, which starts with Windows and runs in the background, even when nobody is signed in; and$\r$\n  -  a logon task, ${TRAY_TASK_NAME}, which starts the tray icon each time someone signs in.$\r$\n$\r$\nUninstalling removes them."
     Pop $0
 
-    ${NSD_CreateLabel} 0 58u 100% 28u "Updates: ${DISPLAYNAME} can ask GitHub for a newer release at startup and every hour, then download and install it once no work is running. Each check sends GitHub your IP address and ordinary request headers, with no account or identifier."
+    ${NSD_CreateLabel} 0 56u 100% 30u "Updates: ${DISPLAYNAME} can ask GitHub for a newer release at startup and every hour, then download and install it once no work is running, using a second service, ${UPDATER_NAME}, that runs only for that. Each check sends GitHub your IP address and ordinary request headers, with no account or identifier."
     Pop $0
 
     ${NSD_CreateRadioButton} 8u 88u 95% 12u "Check for updates and install them automatically"
@@ -87,7 +86,7 @@ FunctionEnd
 !macro WriteUpdateChoice
     ${If} $UpdateChoice != ""
         ClearErrors
-        WriteRegStr HKLM "Software\${APPNAME}" "AutoUpdateChoice" "$UpdateChoice"
+        WriteRegStr HKLM "${STATE_KEY}" "AutoUpdateChoice" "$UpdateChoice"
         ${If} ${Errors}
             !insertmacro WritePhase "update-choice-write-failed"
             MessageBox MB_ICONSTOP|MB_OK "Could not record the update choice in the registry." /SD IDOK

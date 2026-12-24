@@ -1,8 +1,8 @@
 """Carry the installer's update-check choice into config.ini.
 
 The Windows installer's privacy page asks whether Soccer-Cam may check for
-updates and writes the answer to ``HKLM\\Software\\SoccerCam\\AutoUpdateChoice``
-("true" or "false"). config.ini may not exist yet at that point (the service
+updates and leaves the answer ("true" or "false") where the service can read and
+remove it (``utils/service_state.py``). config.ini may not exist yet at that point (the service
 writes it on first start), so the service applies the value here, at start,
 after the config is loaded, and then deletes it: later changes made in the
 dashboard win, and an upgrade does not reapply an old answer.
@@ -13,51 +13,19 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
+from video_grouper.utils import service_state
 from video_grouper.utils.config import Config, save_config
 
 logger = logging.getLogger(__name__)
 
-REGISTRY_KEY = r"Software\SoccerCam"
-REGISTRY_VALUE = "AutoUpdateChoice"
-
 
 def read_registry_choice() -> str | None:
     """The pending installer choice, or None (no value, or not Windows)."""
-    try:
-        import winreg
-    except ImportError:
-        return None
-    try:
-        with winreg.OpenKey(
-            winreg.HKEY_LOCAL_MACHINE,
-            REGISTRY_KEY,
-            0,
-            winreg.KEY_READ | winreg.KEY_WOW64_64KEY,
-        ) as key:
-            value, _ = winreg.QueryValueEx(key, REGISTRY_VALUE)
-            return str(value)
-    except FileNotFoundError:
-        return None  # no pending choice
-    except OSError as exc:
-        logger.error("could not read the installer's update choice: %s", exc)
-        return None
+    return service_state.read(service_state.UPDATE_CHOICE)
 
 
 def clear_registry_choice() -> None:
-    try:
-        import winreg
-    except ImportError:
-        return
-    try:
-        with winreg.OpenKey(
-            winreg.HKEY_LOCAL_MACHINE,
-            REGISTRY_KEY,
-            0,
-            winreg.KEY_SET_VALUE | winreg.KEY_WOW64_64KEY,
-        ) as key:
-            winreg.DeleteValue(key, REGISTRY_VALUE)
-    except OSError as exc:
-        logger.warning("could not clear the installer's update choice: %s", exc)
+    service_state.clear(service_state.UPDATE_CHOICE)
 
 
 def apply_choice(config: Config, config_path: Path, choice: str | None) -> bool:

@@ -460,6 +460,112 @@ jobs:
         uv run pytest tests/test_installer.py tests/test_update_e2e.py -q -rs
         if ($LASTEXITCODE -ne 0) { throw "installer or updater tests failed" }
 
+    # The real installer, over the last release whose service ran as SYSTEM: the
+    # service must come out of it under its own limited account, still able to
+    # use a video folder only administrators could write, and able to start the
+    # updater but nothing more. The updater is offered a release whose bytes do
+    # not match its checksum, so it downloads and refuses it.
+    - name: Upgrade a real install and check the service's account
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        $ErrorActionPreference = "Stop"
+        $new = Join-Path $PWD "video_grouper\dist\SoccerCamSetup.exe"
+        $data = Join-Path $env:ProgramData "SoccerCam"
+        $videos = "C:\soccer-cam-videos"
+        $update = "C:\Program Files\SoccerCam\update"
+        $base = "http://127.0.0.1:8765"
+        $server = $null
+        $ok = $false
+        function Install($exe) {
+          $proc = Start-Process -FilePath $exe -ArgumentList "/S" -PassThru
+          $null = $proc.Handle
+          if (-not $proc.WaitForExit(600000)) { throw "$exe did not finish in 10 minutes" }
+          if ($proc.ExitCode -ne 0) { throw "$exe failed with exit code $($proc.ExitCode)" }
+        }
+        function Wait-For($what, $seconds, $check) {
+          $deadline = (Get-Date).AddSeconds($seconds)
+          while ((Get-Date) -lt $deadline) {
+            try { $found = & $check; if ($found) { return $found } } catch { }
+            Start-Sleep -Seconds 2
+          }
+          throw "$what did not happen within ${seconds}s"
+        }
+        function Expect($text, $pattern, $what) {
+          $text = $text -join "`n"
+          if ($text -notmatch $pattern) { throw "$what`n$text" }
+          Write-Host "ok: $what"
+        }
+        try {
+          New-Item -ItemType Directory -Force -Path $data, $videos | Out-Null
+          icacls $videos /inheritance:r /grant "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+          uv run python -c "import sys, configparser; from pathlib import Path; from video_grouper.utils.config import create_default_config; p = Path(sys.argv[1]); create_default_config(p, sys.argv[2]); c = configparser.ConfigParser(); c.read(p, encoding='utf-8'); c['APP']['auto_update'] = 'false'; c.write(p.open('w', encoding='utf-8'))" (Join-Path $data "config.ini") $videos
+          if ($LASTEXITCODE -ne 0) { throw "could not write the config" }
+
+          gh release download v0.6.0 --pattern SoccerCamSetup.exe --dir (Join-Path $env:RUNNER_TEMP "v0.6.0")
+          if ($LASTEXITCODE -ne 0) { throw "could not download v0.6.0" }
+          Install (Join-Path $env:RUNNER_TEMP "v0.6.0\SoccerCamSetup.exe")
+          Expect (sc.exe qc SoccerCamService) "LocalSystem" "v0.6.0 runs as LocalSystem"
+          $null = Wait-For "the v0.6.0 dashboard" 180 { Invoke-WebRequest "$base/config" -TimeoutSec 5 }
+
+          Install $new
+          Expect (sc.exe qc SoccerCamService) "NT SERVICE\\SoccerCamService" "the service has its own account"
+          Expect (sc.exe qc SoccerCamUpdater) "(?s)DEMAND_START.*--updater.*LocalSystem" "the updater is registered"
+          $privileges = (sc.exe qprivs SoccerCamService) -join "`n"
+          Expect $privileges "SeChangeNotifyPrivilege" "the service keeps one privilege"
+          if ($privileges -match "SeImpersonatePrivilege") { throw "the service may impersonate" }
+          $null = Wait-For "the new dashboard" 180 { Invoke-WebRequest "$base/config" -TimeoutSec 5 }
+          $process = Get-CimInstance Win32_Process -Filter "Name='SoccerCamService.exe'" | Select-Object -First 1
+          $owner = Invoke-CimMethod -InputObject $process -MethodName GetOwner
+          Expect "$($owner.Domain)\$($owner.User)" "^NT SERVICE\\SoccerCamService$" "the running service is that account"
+          Expect (icacls $videos) "SoccerCamService:\(OI\)\(CI\)\(M\)" "the service may use the video folder"
+          $config = (icacls (Join-Path $data "config.ini")) -join "`n"
+          if ($config -match "BUILTIN\\Users|Everyone|Authenticated Users") { throw "config.ini is open to all`n$config" }
+          Expect $config "SoccerCamService" "the service may read config.ini"
+
+          # A service's own environment, which only administrators can set.
+          foreach ($name in "SoccerCamService", "SoccerCamUpdater") {
+            New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$name" -Name Environment -PropertyType MultiString `
+              -Value @("SOCCER_CAM_UPDATE_API_URL=http://127.0.0.1:9876/repos/mblakley/soccer-cam/releases/latest") -Force | Out-Null
+          }
+          $python = Join-Path $PWD ".venv\Scripts\python.exe"
+          $server = Start-Process -FilePath $python -PassThru -ArgumentList "scripts/serve_test_release.py", "--exe", "`"$new`"", "--version", "99.0.0", "--tamper"
+          $null = Wait-For "the test release" 60 { Invoke-WebRequest "http://127.0.0.1:9876/healthz" -TimeoutSec 5 }
+          Restart-Service SoccerCamService
+          $null = Wait-For "the dashboard after a restart" 180 { Invoke-WebRequest "$base/config" -TimeoutSec 5 }
+          $null = Invoke-WebRequest "$base/api/update/check-now" -Method Post -Headers @{ Origin = $base } -TimeoutSec 20
+          $status = Wait-For "the update check" 600 {
+            $now = Invoke-RestMethod "$base/api/update/status" -TimeoutSec 5
+            if ($now.last_check_outcome) { $now }
+          }
+          Expect "$($status.last_check_outcome) $($status.last_check_error)" "^failed digest_mismatch$" "the service started the updater, which refused the release"
+          if (Test-Path "$update\SoccerCamSetup.exe") { throw "the refused installer was kept" }
+
+          $ok = $true
+        } finally {
+          if ($server) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
+          if (-not $ok) {
+            foreach ($name in "SoccerCamService", "SoccerCamUpdater") { sc.exe query $name; sc.exe qc $name; sc.exe sdshow $name }
+            Get-ItemProperty "HKLM:\Software\SoccerCam\ServiceState" -ErrorAction SilentlyContinue | Format-List
+            Get-ChildItem $data, $videos, $update -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object {
+              Write-Host "::group::$($_.FullName)"
+              Get-Content $_.FullName -Tail 200
+              Write-Host "::endgroup::"
+            }
+          }
+          $uninstall = "C:\Program Files\SoccerCam\uninstall.exe"
+          if (Test-Path $uninstall) {
+            Start-Process -FilePath $uninstall -ArgumentList "/S", "_?=C:\Program Files\SoccerCam" -Wait
+          }
+        }
+        foreach ($name in "SoccerCamService", "SoccerCamUpdater") {
+          sc.exe query $name | Out-Null
+          if ($LASTEXITCODE -ne 1060) { throw "$name is still registered after uninstalling" }
+        }
+        if (Test-Path $update) { throw "uninstalling left $update" }
+        $global:LASTEXITCODE = 0
+
     # Signed in again: the tests above can outlast the first sign-in's token.
     - name: Sign in to Azure again for signing
       if: env.SIGNING == 'true'

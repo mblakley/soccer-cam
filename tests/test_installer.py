@@ -80,6 +80,7 @@ def test_the_nsi_exists_and_has_both_sections():
 def test_every_registry_key_written_is_deleted():
     """A leftover HKLM key means Add/Remove Programs still lists a ghost."""
     written = set(re.findall(r"WriteRegStr HKLM \"([^\"]+)\"", _install(), re.I))
+    written.add(r"Software\${APPNAME}\ServiceState")  # STATE_KEY, in the macros
     deleted = set(re.findall(r"DeleteRegKey HKLM \"([^\"]+)\"", _uninstall(), re.I))
 
     # A coverage check that matches nothing would pass while proving nothing.
@@ -144,14 +145,15 @@ def test_the_update_choice_is_written_before_the_service_is_registered():
     install = _install()
     choice = install.index("!insertmacro WriteUpdateChoice")
     assert choice < install.index("--startup delayed install")
-    assert choice < install.index("sc.exe config SoccerCamService start= delayed-auto")
+    assert choice < install.index("sc.exe config SoccerCamService binPath=")
 
 
 def test_the_privacy_page_is_shown_and_its_key_is_removed():
     src = _source()
     assert "Page custom PrivacyPageShow PrivacyPageLeave" in src
     page = (NSI.parent / "privacy_page.nsh").read_text(encoding="utf-8")
-    assert r'WriteRegStr HKLM "Software\${APPNAME}" "AutoUpdateChoice"' in page
+    assert 'WriteRegStr HKLM "${STATE_KEY}" "AutoUpdateChoice"' in page
+    assert r'!define STATE_KEY "Software\${APPNAME}\ServiceState"' in src
     assert r'DeleteRegKey HKLM "Software\${APPNAME}"' in _uninstall()
 
 
@@ -160,22 +162,58 @@ def test_the_uninstaller_removes_the_install_directory():
     assert 'RMDir "$INSTDIR"' in un or 'RMDir /r "$INSTDIR"' in un
 
 
-def test_install_dir_reg_key_reads_a_value_the_installer_writes():
-    """``InstallDirRegKey`` defaults $INSTDIR from the registry on re-run.
+def test_the_program_folder_is_always_the_protected_one():
+    """The updater runs what is in it with full rights, so only administrators
+    may be able to write there: Program Files, whatever /D or an earlier install
+    said."""
+    src, install = _source(), _install()
+    fixed = install.index(r'StrCpy $INSTDIR "$PROGRAMFILES64\${APPNAME}"')
+    assert fixed < install.index("sc.exe create")
+    assert fixed < install.index('SetOutPath "$INSTDIR"')
+    assert "MUI_PAGE_DIRECTORY" not in src
+    assert "InstallDirRegKey" not in src
 
-    It used to read ``Install_Dir``, which nothing wrote -- so an upgrade over
-    a custom location silently retargeted to the default and left the old
-    directory behind. The auto-updater runs the installer with no /D, so the
-    upgrade path is exactly the one that hit it.
-    """
-    src = _source()
-    read = re.search(r'InstallDirRegKey HKLM "([^"]+)" "([^"]+)"', src)
-    assert read, "InstallDirRegKey should be declared"
-    key, value = read.groups()
 
-    assert f'WriteRegStr HKLM "{key}" "{value}"' in _install(), (
-        f"InstallDirRegKey reads {key}\\{value}, which the installer never writes"
+def test_the_installer_writes_no_files_where_the_service_can():
+    """It has administrator rights and the service could have put a link there."""
+    code = "\n".join(
+        line for line in _source().splitlines() if not line.lstrip().startswith(";")
     )
+    touching = [
+        line.strip()
+        for line in code.splitlines()
+        if "${STORAGE_PATH}" in line or "$TEMP" in line
+    ]
+    # Shown, removed without following links, and named in the registry.
+    allowed = ("MessageBox", '"An existing', "nsExec::ExecToLog 'cmd.exe /c rd /s /q")
+    assert [
+        line
+        for line in touching
+        if not line.startswith(allowed) and '"StoragePath"' not in line
+    ] == []
+
+
+def test_the_service_runs_under_its_own_account():
+    install = _install()
+    allow = install.index('SoccerCamService.exe" --allow-service-account')
+    copied = install.index('WritePhase "files-copied"')
+    privileges = install.index("sc.exe privs SoccerCamService SeChangeNotifyPrivilege")
+    account = install.index('sc.exe config SoccerCamService obj= "${SERVICE_ACCOUNT}"')
+    start = install.index("sc.exe start SoccerCamService", account)
+    # Not before it can reach its files, and not started with more rights.
+    assert copied < allow < privileges < account < start
+    assert '--username "${SERVICE_ACCOUNT}"' in install
+
+
+def test_the_updater_is_there_before_anything_is_replaced():
+    """An interrupted upgrade must leave a version that can still update."""
+    install = _install()
+    at = install.index("sc.exe sdset ${UPDATER_NAME}")
+    assert install.index("sc.exe config ${UPDATER_NAME}") < at
+    assert at < install.index('RMDir /r "$INSTDIR\\_internal')
+    assert at < install.index("File /r")
+    assert "start= demand obj= LocalSystem" in _source()
+    assert "sc.exe delete ${UPDATER_NAME}" in _uninstall()
 
 
 @pytest.mark.parametrize(
@@ -717,11 +755,14 @@ def test_signed_in_users_may_restart_the_service_and_no_more():
     import win32security
     import win32service
 
+    source = _source()
+    (service,) = re.findall(r'!define SERVICE_SID "([^"]+)"', source)
     (sddl,) = re.findall(r'sc\.exe sdset SoccerCamService "([^"]+)"', _install())
+    (updater,) = re.findall(r'sc\.exe sdset \$\{UPDATER_NAME\} "([^"]+)"', _install())
 
     def rights(text):
         dacl = win32security.ConvertStringSecurityDescriptorToSecurityDescriptor(
-            text, win32security.SDDL_REVISION_1
+            text.replace("${SERVICE_SID}", service), win32security.SDDL_REVISION_1
         ).GetSecurityDescriptorDacl()
         listed = {}
         for i in range(dacl.GetAceCount()):
@@ -738,7 +779,10 @@ def test_signed_in_users_may_restart_the_service_and_no_more():
     )
     after = rights(sddl)
     added = win32service.SERVICE_START | win32service.SERVICE_STOP
-    assert after == {**before, users: before[users] | added}
+    start = win32service.SERVICE_START
+    assert after == {**before, users: before[users] | added, service: start}
+    # All the limited service can do to the updater is start it.
+    assert rights(updater) == {**before, service: start}
 
     from video_grouper.tray.service_control import RIGHTS
 

@@ -1,6 +1,6 @@
 # Privacy policy
 
-*Last updated: 2026-12-18*
+*Last updated: 2026-12-24*
 
 soccer-cam runs on your own computer. The project operates no analytics, usage
 statistics or crash reporting, and your recordings, configuration and logs stay
@@ -29,8 +29,13 @@ or checkout.
 
 The Windows installer installs a Windows service, `SoccerCamService`, that
 starts with Windows, and a logon task, `SoccerCamTrayLaunch`, that starts the
-tray icon when someone signs in. The installer says so before it installs.
-Uninstalling removes both.
+tray icon when someone signs in. A second service, `SoccerCamUpdater`, runs only
+while an update is downloaded or installed. The installer says so before it
+installs. Uninstalling removes all three.
+
+`SoccerCamService` runs under a Windows account of its own that can use only the
+folders it was given, not as an administrator. `SoccerCamUpdater` has full rights,
+because installing a program needs them.
 
 ## Things soccer-cam turns off
 
