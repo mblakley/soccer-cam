@@ -42,10 +42,10 @@ def test_pairs_score_joins_and_breaks_across_a_stride_change():
 
 
 def test_goals_without_confirmed_answers_are_not_scored(tmp_path):
-    (tmp_path / "goals.csv").write_text("goal_frame,scorer\n500,unknown\n")
+    (tmp_path / "goals.csv").write_text("goal_frame,scorer\n500,unknown\n,unknown\n")
     card = {s["id"]: s for s in build({"stats_dir": str(tmp_path)})}
     assert card[14]["status"] == card[16]["status"] == "not measured"
-    assert card[14]["value"] == {"found_by_software": 1}
+    assert card[14]["value"] == {"found_by_software": 2, "without_a_time": 1}
 
 
 def test_pair_answers_fill_the_identity_stage(tmp_path):

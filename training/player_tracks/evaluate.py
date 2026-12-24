@@ -357,10 +357,12 @@ def build(cfg):
     gl = stats / "goals.csv" if stats else None
     if gl and gl.exists():
         g = rows(gl)
-        found = {int(r["goal_frame"]) for r in g}
+        # A goal known only from its restart has no time of its own.
+        found = {int(r["goal_frame"]) for r in g if r["goal_frame"]}
+        untimed = sum(not r["goal_frame"] for r in g)
         want = set(truth.get("goals", []))
         hit = sum(any(abs(f - w) <= 40 for f in found) for w in want)
-        false = sum(not any(abs(f - w) <= 40 for w in want) for f in found)
+        false = untimed + sum(not any(abs(f - w) <= 40 for w in want) for f in found)
         out.append(
             stage(
                 14,
@@ -369,7 +371,7 @@ def build(cfg):
                 "all found, 0 false",
                 value={"found": hit, "of": len(want), "false": false}
                 if want
-                else {"found_by_software": len(found)},
+                else {"found_by_software": len(g), "without_a_time": untimed},
                 status=OPEN
                 if not want
                 else PASS
@@ -383,7 +385,11 @@ def build(cfg):
         )
         # 16. Scorer
         sc = truth.get("scorers", {})
-        named = {int(r["goal_frame"]): r.get("scorer", "unknown") for r in g}
+        named = {
+            int(r["goal_frame"]): r.get("scorer", "unknown")
+            for r in g
+            if r["goal_frame"]
+        }
         right = sum(
             1
             for f, n in sc.items()
