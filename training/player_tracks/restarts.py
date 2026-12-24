@@ -691,22 +691,12 @@ def sightings(detections, boxes, spot_px, rules=Rules()):
     return seen, centre_seen
 
 
-def field_outline(image_polygon, camera, rules=Rules(), per_side=24):
-    """The image-space field polygon on the ground, in metres."""
-    corners = np.asarray(image_polygon, float)
-    share = np.arange(per_side)[:, None] / per_side
-    points = np.vstack(
-        [
-            a + (b - a) * share
-            for a, b in zip(corners, np.roll(corners, -1, axis=0), strict=True)
-        ]
-    )
-    world = camera.image_to_world(points) * rules.field_length / camera.length_m
-    return world[np.isfinite(world).all(axis=1)]
-
-
 def camera_outline(camera, rules=Rules()):
-    """The field rectangle of the calibrated camera, in metres."""
+    """The field rectangle of the calibrated camera, in metres.
+
+    In and out are judged against this alone: a polygon drawn on the picture has straight
+    edges, and the real lines curve with the lens.
+    """
     width = camera.width_m * rules.field_length / camera.length_m
     length = rules.field_length
     return np.array([[0, 0], [length, 0], [length, width], [0, width]], float)
@@ -742,7 +732,6 @@ def main(argv=None):
     parser.add_argument("--camera", type=Path, required=True)
     parser.add_argument("--detections", type=Path, help="without --stats")
     parser.add_argument("--game", type=Path, required=True)
-    parser.add_argument("--field-game", type=Path, help="game.json with field_polygon")
     parser.add_argument("--tracks", type=Path, help="folder of segNN-tracks.json")
     parser.add_argument("--videos", type=Path, help="folder of <seg>.mp4, for kits")
     parser.add_argument("--play", nargs="+", required=True, help="first:last per half")
@@ -781,12 +770,7 @@ def main(argv=None):
         ball_inputs = [args.ballboxes, args.detections]
         with_ball = list(range(len(game["segments"])))
     polygon = camera_outline(camera, rules)
-    if args.field_game:
-        field_game = json.loads(args.field_game.read_text(encoding="utf-8"))
-        polygon = field_outline(field_game["field_polygon"], camera, rules)
-
     inputs = [*ball_inputs, args.camera, args.game]
-    inputs += [args.field_game] if args.field_game else []
     rows, tracked = {}, []
     for index, segment in enumerate(game["segments"]):
         path = args.tracks / f"seg{index:02d}-tracks.json" if args.tracks else None
