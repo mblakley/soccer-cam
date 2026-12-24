@@ -18,6 +18,7 @@ from video_grouper.integrations.recordings.sources.ttt import (
 )
 from video_grouper.integrations.registry import IntegrationContext
 from video_grouper.models import DirectoryState, RecordingFile
+from video_grouper.models.match_info import enter_match_info, fill_test_match_info
 from video_grouper.task_processors.upload_processor import UploadProcessor
 from video_grouper.task_processors.upload_recovery_processor import (
     UploadRecoveryProcessor,
@@ -392,6 +393,58 @@ async def test_published_attaches_to_the_matched_ttt_game(tmp_path):
         "full_field_video_url": None,
         "recording_group_dir": "2026.06.01-10.00.00",
     }
+
+
+def _type_details(group: Path) -> None:
+    enter_match_info(
+        str(group),
+        str(group.parent),
+        my_team_name="Hawks",
+        opponent_team_name="Tigers 100%",
+        location="Home",
+        start_time_offset="00:00:00",
+    )
+
+
+@pytest.mark.asyncio
+async def test_published_reports_the_opponent_someone_typed(tmp_path):
+    group = _group(tmp_path)
+    _type_details(group)
+    client = _client()
+    await TTTRecordingSink(client, "cam").published(
+        str(group), "https://youtu.be/v", datetime(2026, 6, 1, 10, 0)
+    )
+    assert client.auto_match_video.call_args.kwargs["entered_opponent"] == "Tigers 100%"
+
+
+@pytest.mark.asyncio
+async def test_a_typed_opponent_survives_a_retried_report(tmp_path):
+    group = _group(tmp_path)
+    _type_details(group)
+    client = _client(signed_in=False)
+    sink = TTTRecordingSink(client, "cam", storage_path=str(tmp_path))
+    await sink.published(str(group), "https://youtu.be/v", datetime(2026, 6, 1, 10, 0))
+    client.auto_match_video.assert_not_called()
+    client.ensure_signed_in.return_value = True
+    await sink.retry_publications()
+    assert client.auto_match_video.call_args.kwargs["entered_opponent"] == "Tigers 100%"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scheduled", [True, False])
+async def test_an_opponent_nobody_typed_is_not_reported_as_typed(tmp_path, scheduled):
+    group = _group(tmp_path)
+    if scheduled:
+        (group / "match_info.ini").write_text(
+            "[MATCH]\nmy_team_name = Hawks\nopponent_team_name = Falcons\n"
+        )
+    # Processed as a test: "Practice", or the schedule's name, stays in the details.
+    fill_test_match_info(str(group), str(tmp_path))
+    client = _client()
+    await TTTRecordingSink(client, "cam").published(
+        str(group), "https://youtu.be/v", datetime(2026, 6, 1, 10, 0)
+    )
+    assert "entered_opponent" not in client.auto_match_video.call_args.kwargs
 
 
 @pytest.mark.asyncio

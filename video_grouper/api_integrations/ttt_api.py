@@ -1340,6 +1340,7 @@ class TTTApiClient:
         recording_id: str | None = None,
         *,
         exact_game: bool = False,
+        entered_opponent: str | None = None,
     ) -> dict[str, Any]:
         """Attach a recording's uploaded videos to its TTT game.
 
@@ -1352,6 +1353,8 @@ class TTTApiClient:
         registered under). ``recording_id`` identifies that recording even if
         another camera uses the same folder name. Scheduled reports use
         ``exact_game`` to keep the upload for review if the selected game disappears.
+        ``entered_opponent`` is the opponent someone typed for this recording;
+        TTT then doesn't match on time to a game against another opponent.
 
         POST {api_base_url}/api/internal/device-link/auto-match-video
         """
@@ -1369,6 +1372,8 @@ class TTTApiClient:
             body["recording_group_dir"] = recording_group_dir
         if recording_id:
             body["recording_id"] = recording_id
+        if entered_opponent:
+            body["entered_opponent"] = entered_opponent
         if tracked_playback_timeline:
             body["tracked_playback_timeline"] = tracked_playback_timeline
         if full_field_playback_timeline:
