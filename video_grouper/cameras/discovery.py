@@ -596,6 +596,34 @@ async def identify_camera(
     return None
 
 
+#: How long an address typed into setup gets to accept a connection.
+_ANSWER_TIMEOUT = 5.0
+
+
+async def anything_answers(address: str) -> bool:
+    """Whether anything accepts a connection at ``host`` or ``host:port``."""
+    try:
+        target = urlparse(f"//{address}")
+        _, writer = await asyncio.wait_for(
+            asyncio.open_connection(target.hostname, target.port or _PROBE_PORT),
+            timeout=_ANSWER_TIMEOUT,
+        )
+    except (TimeoutError, OSError, ValueError):
+        return False
+    writer.close()
+    return True
+
+
+async def is_a_camera(address: str) -> bool:
+    """Whether a Reolink or Dahua answers at the address, asked without
+    signing in: once :func:`identify_camera` has found nothing, this tells a
+    refused sign-in from some other device."""
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(10.0, connect=_ANSWER_TIMEOUT)
+    ) as client:
+        return await _fingerprint(address, client) is not None
+
+
 async def configure_always_record(
     ip: str, username: str, password: str, channel: int = 0
 ) -> bool:

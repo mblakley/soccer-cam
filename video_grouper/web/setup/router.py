@@ -1591,12 +1591,14 @@ def build_router(
         whether it is Reolink or Dahua, and a successful authenticated probe
         is proof where an ONVIF scope was only a hint.
         """
-        from video_grouper.cameras.discovery import identify_camera
+        from video_grouper.cameras.discovery import anything_answers, identify_camera
 
         ip = camera_ip.strip()
         if not ip:
             return {"ok": False, "message": "Enter an address first."}
 
+        if not await anything_answers(ip):
+            return {"ok": False, "message": _nothing_answered(ip)}
         try:
             result = await identify_camera(ip, camera_username, camera_password)
         except Exception as exc:
@@ -1604,13 +1606,7 @@ def build_router(
             return {"ok": False, "message": f"Could not reach {ip}: {exc}"}
 
         if result is None:
-            return {
-                "ok": False,
-                "message": (
-                    f"Reached {ip}, but neither a Reolink nor a Dahua answered. "
-                    "Check the username and password."
-                ),
-            }
+            return {"ok": False, "message": await _no_camera_message(ip)}
 
         camera_type, info = result
         return {
@@ -1633,28 +1629,20 @@ def build_router(
     ) -> dict:
         """Probe the camera with the user's typed credentials.
 
-        TCP-connects to port 80 first so a typo / wrong subnet fails
-        fast with a clear message; then runs the camera class's
+        Checks that anything answers there first, so a typo / wrong subnet
+        gets a clear message; then runs the camera class's
         ``check_availability`` (HTTP Digest auth for Dahua, Reolink's
         login API for Reolink) for an end-to-end verdict.
         """
-        import socket
+        from video_grouper.cameras.discovery import anything_answers
 
         ip = camera_ip.strip()
         if not ip:
             return {"ok": False, "message": "IP address is empty."}
 
-        # Step 1: cheap TCP probe so unreachable IPs fail in <2s
-        # rather than hanging for the full HTTP timeout.
-        try:
-            with socket.create_connection((ip, 80), timeout=2):
-                pass
-        except OSError as exc:
-            return {
-                "ok": False,
-                "message": f"Cannot reach {ip}:80 — {exc}. "
-                "Check the camera is powered on and on the same network.",
-            }
+        # Step 1: is anything there at all?
+        if not await anything_answers(ip):
+            return {"ok": False, "message": _nothing_answered(ip)}
 
         # Step 2: real auth check.
         try:
@@ -1692,14 +1680,7 @@ def build_router(
             await cam.close()
         if ok:
             return {"ok": True, "message": f"Connected to {camera_type} at {ip}."}
-        return {
-            "ok": False,
-            "message": (
-                "TCP reached the device but auth check failed. "
-                "Verify username/password, and that this is a "
-                f"{camera_type} camera."
-            ),
-        }
+        return {"ok": False, "message": await _no_camera_message(ip)}
 
     @router.post("/camera", response_class=HTMLResponse)
     def camera_post(
@@ -2341,6 +2322,30 @@ def build_router(
         return resp
 
     return router
+
+
+def _nothing_answered(address: str) -> str:
+    return (
+        f"Nothing answered at {address}. Check the address, and that the camera "
+        "is on and connected to this network."
+    )
+
+
+async def _no_camera_message(address: str) -> str:
+    """Why no camera could be signed in to at an address."""
+    from video_grouper.cameras.discovery import anything_answers, is_a_camera
+
+    if await is_a_camera(address):
+        return (
+            f"The camera at {address} refused the sign-in. "
+            "Check the username and password."
+        )
+    if not await anything_answers(address):
+        return _nothing_answered(address)
+    return (
+        f"Something answered at {address}, but it is not a Reolink or Dahua "
+        "camera. Check the address."
+    )
 
 
 def _free_camera_name(taken: set[str]) -> str:

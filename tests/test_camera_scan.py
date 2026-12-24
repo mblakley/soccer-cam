@@ -6,9 +6,13 @@ before anyone types a password), and that the make is worked out by asking the
 camera rather than by asking the user.
 """
 
+import asyncio
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
+from fastapi import FastAPI
 
 from video_grouper.cameras.discovery import (
     DiscoveredCamera,
@@ -18,6 +22,7 @@ from video_grouper.cameras.discovery import (
     _sort_key,
     identify_camera,
 )
+from video_grouper.web.setup.router import build_router
 
 # A two-camera reply: a Reolink and a Dahua, each with its own scopes. Shaped
 # like the real thing -- one datagram can carry several ProbeMatch elements.
@@ -285,3 +290,79 @@ def test_sse_frames_are_well_formed():
     assert frame.startswith("event: progress\n")
     assert frame.endswith("\n\n")
     assert '"done": 5' in frame
+
+
+class TestSetupSaysWhatAnswered:
+    """Setup's Test button: a wrong address and a wrong password read differently."""
+
+    @pytest.fixture(autouse=True)
+    def mock_httpx(self):
+        """These tests talk to a real local socket; conftest fakes httpx."""
+        yield None
+
+    @staticmethod
+    async def _press_test(reply: bytes | None) -> dict:
+        """Press Test against a device that answers every request with
+        ``reply`` (None: nothing listens at the address)."""
+
+        async def answer(reader, writer):
+            try:
+                head = await reader.readuntil(b"\r\n\r\n")
+            except asyncio.IncompleteReadError:  # only checked for an answer
+                writer.close()
+                return
+            for line in head.lower().split(b"\r\n"):
+                if line.startswith(b"content-length:"):
+                    await reader.readexactly(int(line.split(b":")[1]))
+            writer.write(reply or b"")
+            await writer.drain()
+            writer.close()
+
+        server = await asyncio.start_server(answer, "127.0.0.1", 0)
+        address = f"127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        if reply is None:
+            server.close()
+            await server.wait_closed()
+        app = FastAPI()
+        app.include_router(build_router(Path("config.ini"), "."))
+        try:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                response = await client.post(
+                    "/setup/camera/identify",
+                    data={
+                        "camera_ip": address,
+                        "camera_username": "admin",
+                        "camera_password": "wrong",
+                    },
+                )
+        finally:
+            server.close()
+        result = response.json()
+        assert result["ok"] is False
+        assert address in result["message"]
+        return result["message"]
+
+    @pytest.mark.asyncio
+    async def test_nothing_at_the_address(self):
+        message = await self._press_test(None)
+        assert message.startswith("Nothing answered at ")
+        assert "password" not in message
+
+    @pytest.mark.asyncio
+    async def test_a_camera_that_refuses_the_password(self):
+        message = await self._press_test(
+            b'HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Digest realm="Login", '
+            b'nonce="1", qop="auth"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
+        )
+        assert "refused the sign-in" in message
+        assert "password" in message
+
+    @pytest.mark.asyncio
+    async def test_something_that_is_not_a_camera(self):
+        message = await self._press_test(
+            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        assert "not a Reolink or Dahua" in message
+        assert "password" not in message
