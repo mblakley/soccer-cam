@@ -1,15 +1,25 @@
 #!/usr/bin/env bash
 # Builds a debuggable test APK with the Android SDK tools alone (no Gradle, no downloads).
 # Usage: ANDROID_HOME=<sdk> ./build.sh   ->  build/live-sender-debug.apk
+# The phone test needs a clip: ffmpeg makes it once, in clips/. CLIP=4096x1152 makes a build for phones that stop at 4096.
 set -euo pipefail
 cd "$(dirname "$0")"
 : "${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK}"
 tools="$ANDROID_HOME/build-tools/35.0.0"
 jar="$ANDROID_HOME/platforms/android-35/android.jar"
 bat=""; [ -f "$tools/d8.bat" ] && bat=".bat"
-rm -rf build && mkdir -p build/gen build/classes build/dex
+clip="clips/${CLIP:-7680x2160}.h265"
+if [ ! -s "$clip" ]; then
+  mkdir -p clips
+  ffmpeg -v error -y -f lavfi -i "testsrc2=s=${CLIP:-7680x2160}:r=20:d=4" -vf noise=alls=12:allf=t -pix_fmt yuv420p -c:v libx265 \
+    -preset superfast -b:v 20M -maxrate 20M -bufsize 20M -bsf:v hevc_metadata=level=5 \
+    -x265-params log-level=error:keyint=40:min-keyint=40:scenecut=0:bframes=0:slices=1 "$clip.part.h265"
+  mv "$clip.part.h265" "$clip"
+fi
+rm -rf build && mkdir -p build/assets build/gen build/classes build/dex
 "$tools/aapt2" compile --dir res -o build/res.zip
-"$tools/aapt2" link --debug-mode -I "$jar" --manifest AndroidManifest.xml --java build/gen -o build/base.apk build/res.zip
+cp "$clip" build/assets/camera.h265
+"$tools/aapt2" link --debug-mode -A build/assets -I "$jar" --manifest AndroidManifest.xml --java build/gen -o build/base.apk build/res.zip
 javac -nowarn -source 17 -target 17 -XDstringConcat=inline -cp "$jar" -d build/classes \
   $(find src build/gen -name '*.java') 2> >(grep -v -E 'system modules|^1 warning|--release' >&2)
 "$tools/d8$bat" --min-api 26 --lib "$jar" --output build/dex $(find build/classes -name '*.class')

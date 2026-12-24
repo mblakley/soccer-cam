@@ -5,11 +5,15 @@
     <string name="user">Camera user name</string>
     <string name="password">Camera password</string>
     <string name="destination">Stream address with key</string>
+    <string name="stop_test">Stop the test</string>
     <string name="cut">Send a close-up of the full picture</string>
     <string name="pan">Look left or right</string>
     <string name="zoom">Zoom in</string>
     <string name="start">Start streaming</string>
     <string name="stop">Stop streaming</string>
+    <string name="test">Test this phone (100 minutes)</string>
+    <string name="testing">Testing this phone</string>
+    <string name="unreadable">The last test result can\'t be read.</string>
     <string name="sending">Streaming the camera</string>
     <string name="missing">Fill in the camera address and the stream address first.</string>
 </resources>

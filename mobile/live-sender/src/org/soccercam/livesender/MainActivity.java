@@ -29,6 +29,7 @@ public final class MainActivity extends Activity {
     private SeekBar pan;
     private SeekBar zoom;
     private Button button;
+    private Button test;
     private TextView status;
 
     @Override
@@ -51,7 +52,15 @@ public final class MainActivity extends Activity {
         button = new Button(this);
         button.setOnClickListener(v -> startOrStop());
         list.addView(button);
+        test = new Button(this);
+        test.setText(R.string.test);
+        test.setOnClickListener(v -> {
+            askForNotifications();
+            SendService.start(this, new PhoneTest(this, 60));
+        });
+        list.addView(test);
         status = new TextView(this);
+        status.setTextIsSelectable(true);
         status.setTextSize(16);
         status.setPadding(0, gap, 0, 0);
         list.addView(status);
@@ -82,8 +91,15 @@ public final class MainActivity extends Activity {
         if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0) {
             return;
         }
+        if (intent.getBooleanExtra("overLock", false) && Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(true);
+        }
         if (intent.getBooleanExtra("stop", false)) {
             SendService.stop(this);
+            return;
+        }
+        if (intent.hasExtra("testSeconds") && SendService.job == null) {
+            SendService.start(this, new PhoneTest(this, intent.getIntExtra("testSeconds", 60)));
             return;
         }
         if (intent.hasExtra("lookX")) {
@@ -93,7 +109,7 @@ public final class MainActivity extends Activity {
         String from = intent.getStringExtra("camera");
         String to = intent.getStringExtra("destination");
         int helper = intent.getIntExtra("loginHelper", 0);
-        if (from != null && to != null && helper > 0 && SendService.relay == null) {
+        if (from != null && to != null && helper > 0 && SendService.job == null) {
             SendService.start(this, SendService.relay(from, to, Logins.helper(helper), intent.getBooleanExtra("cut", false)));
         }
     }
@@ -139,8 +155,14 @@ public final class MainActivity extends Activity {
         return bar;
     }
 
+    private void askForNotifications() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 1);
+        }
+    }
+
     private void startOrStop() {
-        if (SendService.relay != null) {
+        if (SendService.job != null) {
             SendService.stop(this);
             return;
         }
@@ -150,9 +172,7 @@ public final class MainActivity extends Activity {
             status.setText(R.string.missing);
             return;
         }
-        if (Build.VERSION.SDK_INT >= 33) {
-            requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 1);
-        }
+        askForNotifications();
         SendService.start(this, SendService.relay(from, to,
                 Logins.password(user.getText().toString().trim(), password.getText().toString()), cut.isChecked()));
     }
@@ -170,11 +190,18 @@ public final class MainActivity extends Activity {
     }
 
     private void show() {
-        Relay relay = SendService.relay;
-        button.setText(relay == null ? R.string.start : R.string.stop);
-        if (relay != null) {
-            status.setText("Camera: " + relay.cameraState + "\nInternet: " + relay.internetState + "\nPictures sent: "
-                    + relay.framesSent + ", left out: " + relay.framesSkipped + "\nSent: " + relay.bytesSent / 1_000_000 + " MB");
+        Job job = SendService.job;
+        button.setText(job == null ? R.string.start : job instanceof PhoneTest ? R.string.stop_test : R.string.stop);
+        test.setEnabled(job == null);
+        if (job != null) {
+            status.setText(job.text());
+        } else if (status.length() == 0 && PhoneTest.file(this).exists()) {
+            try {
+                status.setText(new String(java.nio.file.Files.readAllBytes(PhoneTest.file(this).toPath()),
+                        java.nio.charset.StandardCharsets.UTF_8));
+            } catch (java.io.IOException e) {
+                status.setText(R.string.unreadable);
+            }
         }
         handler.postDelayed(this::show, 1_000);
     }

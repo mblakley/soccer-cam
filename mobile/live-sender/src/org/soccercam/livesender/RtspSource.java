@@ -40,11 +40,7 @@ final class RtspSource implements AutoCloseable {
     private String base;
     private long lastKeepAlive;
 
-    boolean hevc;
-    /** H.265 only. */
-    volatile byte[] vps;
-    volatile byte[] sps;
-    volatile byte[] pps;
+    final Relay.Headers headers = new Relay.Headers(false);
     /** AAC setup bytes, or null when the camera sends no sound. */
     byte[] aacConfig;
     int aacRate;
@@ -122,16 +118,16 @@ final class RtspSource implements AutoCloseable {
             String codec = map.group(1).toUpperCase(Locale.ROOT);
             int clock = Integer.parseInt(map.group(2));
             if (part.startsWith("video") && codec.equals("H265") && videoTrack == null) {
-                hevc = true;
-                vps = parameter(part, "vps");
-                sps = parameter(part, "sps");
-                pps = parameter(part, "pps");
+                headers.hevc = true;
+                headers.vps = parameter(part, "vps");
+                headers.sps = parameter(part, "sps");
+                headers.pps = parameter(part, "pps");
                 videoTrack = setup(control.group(1), clock, 0);
             } else if (part.startsWith("video") && codec.equals("H264") && videoTrack == null) {
                 Matcher sets = Pattern.compile("sprop-parameter-sets=([^,;\\s]+),([^,;\\s]+)").matcher(part);
                 if (sets.find()) {
-                    sps = Base64.getDecoder().decode(sets.group(1));
-                    pps = Base64.getDecoder().decode(sets.group(2));
+                    headers.sps = Base64.getDecoder().decode(sets.group(1));
+                    headers.pps = Base64.getDecoder().decode(sets.group(2));
                 }
                 videoTrack = setup(control.group(1), clock, 0);
             } else if (part.startsWith("audio") && codec.equals("MPEG4-GENERIC") && audioTrack == null) {
@@ -302,15 +298,15 @@ final class RtspSource implements AutoCloseable {
             pictureTime = rtp;
         }
         // H.265 has a 2-byte header in front of each unit, H.264 a 1-byte one (RFC 7798 and RFC 6184).
-        int head = hevc ? 2 : 1;
-        int type = hevc ? p[start] >> 1 & 63 : p[start] & 31;
-        if (type == (hevc ? 49 : 28) && end - start > head + 1) {
+        int head = headers.hevc ? 2 : 1;
+        int type = headers.hevc ? p[start] >> 1 & 63 : p[start] & 31;
+        if (type == (headers.hevc ? 49 : 28) && end - start > head + 1) {
             int piece = p[start + head];
             boolean first = (piece & 0x80) != 0;
             boolean last = (piece & 0x40) != 0;
             if (first) {
                 fragment = new ByteArrayOutputStream();
-                if (hevc) {
+                if (headers.hevc) {
                     fragment.write((p[start] & 0x81) | (piece & 63) << 1);
                     fragment.write(p[start + 1]);
                 } else {
@@ -325,7 +321,7 @@ final class RtspSource implements AutoCloseable {
                     nal(nal, 0, nal.length);
                 }
             }
-        } else if (type == (hevc ? 48 : 24)) {
+        } else if (type == (headers.hevc ? 48 : 24)) {
             int at = start + head;
             while (at + 2 <= end) {
                 int size = u16(p, at);
@@ -336,7 +332,7 @@ final class RtspSource implements AutoCloseable {
                 nal(p, at + 2, size);
                 at += 2 + size;
             }
-        } else if (type < (hevc ? 48 : 24)) {
+        } else if (type < (headers.hevc ? 48 : 24)) {
             nal(p, start, end - start);
         }
         if (marker) {
@@ -348,15 +344,15 @@ final class RtspSource implements AutoCloseable {
         if (size < 2) {
             return;
         }
-        int type = hevc ? b[from] >> 1 & 63 : b[from] & 31;
-        if (hevc && type == 32) {
-            vps = java.util.Arrays.copyOfRange(b, from, from + size);
-        } else if (type == (hevc ? 33 : 7)) {
-            sps = java.util.Arrays.copyOfRange(b, from, from + size);
-        } else if (type == (hevc ? 34 : 8)) {
-            pps = java.util.Arrays.copyOfRange(b, from, from + size);
-        } else if (hevc ? type < 32 : type >= 1 && type <= 5) {
-            pictureKey |= hevc ? type >= 16 && type <= 23 : type == 5;
+        int type = headers.hevc ? b[from] >> 1 & 63 : b[from] & 31;
+        if (headers.hevc && type == 32) {
+            headers.vps = java.util.Arrays.copyOfRange(b, from, from + size);
+        } else if (type == (headers.hevc ? 33 : 7)) {
+            headers.sps = java.util.Arrays.copyOfRange(b, from, from + size);
+        } else if (type == (headers.hevc ? 34 : 8)) {
+            headers.pps = java.util.Arrays.copyOfRange(b, from, from + size);
+        } else if (headers.hevc ? type < 32 : type >= 1 && type <= 5) {
+            pictureKey |= headers.hevc ? type >= 16 && type <= 23 : type == 5;
             picture.write(size >>> 24);
             picture.write(size >>> 16);
             picture.write(size >>> 8);

@@ -14,25 +14,25 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.util.Log;
 
-/** Keeps the relay running while the screen is off. */
+/** Keeps the relay or the phone test running while the screen is off. */
 public final class SendService extends Service {
     private static final String CHANNEL = "live";
     /** Handed over in memory, so that no address with a key or password is written down by Android. */
-    static volatile Relay relay;
+    static volatile Job job;
     /** What viewers get when the cut-out is on: 1080p at 5 Mbps. */
     static final Relay.CutSettings VIEW = new Relay.CutSettings(1920, 1080, 5_000_000);
 
     private PowerManager.WakeLock awake;
     private WifiManager.WifiLock wifi;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private Relay running;
+    private Job running;
 
     static Relay relay(String camera, String destination, RtspSource.Login login, boolean cut) {
         return new Relay(camera, destination, login, cut ? (from, out) -> new CutOut(from, VIEW, out) : null);
     }
 
-    static void start(Context context, Relay next) {
-        relay = next;
+    static void start(Context context, Job next) {
+        job = next;
         context.startForegroundService(new Intent(context, SendService.class));
     }
 
@@ -47,12 +47,12 @@ public final class SendService extends Service {
                 new NotificationChannel(CHANNEL, getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW));
         startForeground(1, new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.icon)
-                .setContentTitle(getString(R.string.sending))
+                .setContentTitle(getString(job instanceof PhoneTest ? R.string.testing : R.string.sending))
                 .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
                         PendingIntent.FLAG_IMMUTABLE))
                 .setOngoing(true)
                 .build());
-        if (relay == null) {
+        if (job == null) {
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -62,7 +62,7 @@ public final class SendService extends Service {
             wifi = ((WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE))
                     .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "soccercam:live");
             wifi.acquire();
-            running = relay;
+            running = job;
             running.start();
             handler.post(this::log);
         }
@@ -85,7 +85,7 @@ public final class SendService extends Service {
                 awake.release();
             }
         }
-        relay = null;
+        job = null;
     }
 
     @Override

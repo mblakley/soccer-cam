@@ -26,6 +26,7 @@ final class Checks {
         size(samples.resolve("1920x1080.h264"), false, 7, 1920, 1080);
         startCodes();
         view();
+        score();
         h265(samples.resolve("4096x1152.h265"));
         System.out.println(passed + " checks passed");
     }
@@ -99,6 +100,37 @@ final class Checks {
         }
     }
 
+    private static void minute(TestScore score, int in, int out, long delay, int heat) {
+        for (int i = 0; i < in; i++) {
+            score.in();
+        }
+        for (int i = 0; i < out; i++) {
+            score.out(delay);
+        }
+        score.minute(60, 80, 30, heat);
+    }
+
+    private static void score() {
+        TestScore good = new TestScore();
+        check(!good.good(), "no verdict before the first minute");
+        minute(good, 1200, 1185, 1500, 0);
+        minute(good, 1200, 1200, 200, 2);
+        check(good.good() && good.text().startsWith("PASS"), "good phone");
+        int[][] bad = {{1100, 200, 0}, {1200, 1500, 0}, {1200, 200, 3}};
+        String[] why = {"too slow", "too late", "too hot"};
+        for (int i = 0; i < bad.length; i++) {
+            TestScore score = new TestScore();
+            minute(score, 1200, 1200, 200, 0);
+            minute(score, 1200, bad[i][0], bad[i][1], bad[i][2]);
+            minute(score, 1200, 1200, 200, 0);
+            check(!score.good() && score.text().startsWith("FAIL: first problem in minute 2, " + why[i]), why[i]);
+        }
+        TestScore left = new TestScore();
+        left.skipped(1);
+        minute(left, 1200, 1200, 200, 0);
+        check(!left.good(), "left out");
+    }
+
     private static boolean near(double a, double b) {
         return Math.abs(a - b) < 1e-3;
     }
@@ -125,7 +157,7 @@ final class Checks {
             camera.start();
             try (RtspSource source = new RtspSource("rtsp://127.0.0.1:" + server.getLocalPort() + "/x", null)) {
                 source.open();
-                check(source.hevc && Arrays.equals(source.sps, sets[1]), "description");
+                check(source.headers.hevc && Arrays.equals(source.headers.sps, sets[1]), "description");
                 for (int i = 0; i < pictures.size(); ) {
                     for (Frame frame : source.read()) {
                         byte[] unit = pictures.get(i);
@@ -134,7 +166,7 @@ final class Checks {
                         i++;
                     }
                 }
-                check(Arrays.equals(source.vps, sets[0]) && Arrays.equals(source.pps, sets[2]), "headers in the stream");
+                check(Arrays.equals(source.headers.vps, sets[0]) && Arrays.equals(source.headers.pps, sets[2]), "headers in the stream");
             }
             camera.join();
         }

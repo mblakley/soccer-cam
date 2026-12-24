@@ -7,11 +7,24 @@ import java.util.ArrayDeque;
  * Passes the camera's stream on without opening it. Each side reconnects by itself. When the
  * internet is too slow, whole seconds are left out, so the stream never falls far behind.
  */
-final class Relay {
+final class Relay implements Job {
     private static final long MAX_BEHIND_MS = 4_000;
     /** Every AAC block holds this many samples. */
     private static final int AAC_SAMPLES = 1024;
     private static final long MAX_AUDIO_DRIFT_MS = 150;
+
+    /** How the camera describes its video. */
+    static final class Headers {
+        volatile boolean hevc;
+        /** H.265 only. */
+        volatile byte[] vps;
+        volatile byte[] sps;
+        volatile byte[] pps;
+
+        Headers(boolean hevc) {
+            this.hevc = hevc;
+        }
+    }
 
     /** Changes the camera's pictures before they are sent. */
     interface VideoStage {
@@ -31,7 +44,7 @@ final class Relay {
 
     /** Makes the stage for one camera connection. */
     interface StageMaker {
-        VideoStage make(RtspSource source, VideoOut out) throws IOException;
+        VideoStage make(Headers headers, VideoOut out) throws IOException;
     }
 
     /** What viewers get, and where they look. */
@@ -96,12 +109,14 @@ final class Relay {
         this.login = login;
     }
 
-    void start() {
+    @Override
+    public void start() {
         new Thread(this::readCamera, "camera").start();
         new Thread(this::sendOut, "internet").start();
     }
 
-    void stop() {
+    @Override
+    public void stop() {
         stopped = true;
         synchronized (queue) {
             queue.notifyAll();
@@ -129,7 +144,7 @@ final class Relay {
                     needKey = true;
                 }
                 cameraState = "Receiving";
-                if (from.hevc && maker == null) {
+                if (from.headers.hevc && maker == null) {
                     throw new IOException("The camera's full picture can only be sent with the cut-out on");
                 }
                 while (!stopped) {
@@ -140,17 +155,17 @@ final class Relay {
                         }
                         if (maker == null || !frame.video) {
                             if (frame.video) {
-                                sps = from.sps;
-                                pps = from.pps;
+                                sps = from.headers.sps;
+                                pps = from.headers.pps;
                             }
                             add(frame);
                         } else {
                             if (stage == null) {
-                                if (!frame.key || from.sps == null || from.pps == null) {
+                                if (!frame.key || from.headers.sps == null || from.headers.pps == null) {
                                     framesSkipped++;
                                     continue;
                                 }
-                                stage = maker.make(from, new StageOut());
+                                stage = maker.make(from.headers, new StageOut());
                             }
                             stage.accept(frame);
                         }
@@ -307,7 +322,14 @@ final class Relay {
         }
     }
 
-    String summary() {
+    @Override
+    public String text() {
+        return "Camera: " + cameraState + "\nInternet: " + internetState + "\nPictures sent: " + framesSent + ", left out: "
+                + framesSkipped + "\nSent: " + bytesSent / 1_000_000 + " MB";
+    }
+
+    @Override
+    public String summary() {
         return "camera=" + cameraState + " internet=" + internetState + " in=" + framesIn + " sent=" + framesSent
                 + " skipped=" + framesSkipped + " kB=" + bytesSent / 1000 + " cameraConnections=" + cameraConnections
                 + " internetConnections=" + internetConnections

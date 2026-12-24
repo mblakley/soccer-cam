@@ -37,6 +37,8 @@ final class CutOut implements Relay.VideoStage {
     private static final String FRAGMENT = "#extension GL_OES_EGL_image_external : require\n"
             + "precision highp float; uniform samplerExternalOES s; varying vec2 v; void main() { gl_FragColor = texture2D(s, v); }";
 
+    /** The chip and the sizes, for the test result. */
+    final String about;
     private final Relay.VideoOut out;
     private final ViewPath path;
     private final HandlerThread thread = new HandlerThread("cut-out");
@@ -63,7 +65,7 @@ final class CutOut implements Relay.VideoStage {
     private final FloatBuffer corners = floats(-1, -1, 1, -1, -1, 1, 1, 1);
     private final FloatBuffer cut = floats(0, 0, 0, 0, 0, 0, 0, 0);
 
-    CutOut(RtspSource source, Relay.CutSettings settings, Relay.VideoOut out) throws IOException {
+    CutOut(Relay.Headers source, Relay.CutSettings settings, Relay.VideoOut out) throws IOException {
         this.out = out;
         PictureSize size = PictureSize.of(source.sps, source.hevc);
         MediaFormat in = MediaFormat.createVideoFormat(source.hevc ? "video/hevc" : "video/avc", size.width, size.height);
@@ -71,6 +73,7 @@ final class CutOut implements Relay.VideoStage {
         if (name == null) {
             throw new IOException("This phone can't open a " + size.width + "x" + size.height + " picture");
         }
+        about = size.width + "x" + size.height + " to " + settings.width + "x" + settings.height + ", " + name;
         if (source.hevc) {
             in.setByteBuffer("csd-0", header(source.vps, source.sps, source.pps));
         } else {
