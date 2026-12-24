@@ -6,6 +6,7 @@ import logging
 import os
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 
 from video_grouper.task_processors.tasks.base_task import BaseTask
 from video_grouper.utils.config import Config
@@ -64,6 +65,9 @@ class QueueProcessor(ABC):
         self._in_progress_item: BaseTask | None = None  # Currently processing item
         self._sequence = 0
         self._items_by_key: dict[str, tuple[int, int, BaseTask]] = {}
+        # While True, the item in progress finishes but no other is started;
+        # everything queued stays queued. The app sets it.
+        self.hold_new_items: Callable[[], bool] = lambda: False
 
         logger.info(f"Initialized {self.__class__.__name__}")
 
@@ -198,6 +202,12 @@ class QueueProcessor(ABC):
                             f"{self.__class__.__name__}: Shutdown signaled, exiting processing loop"
                         )
                         break
+                    continue
+
+                if self.hold_new_items():
+                    self._queue.put_nowait((priority, seq, item))
+                    self._queue.task_done()
+                    await asyncio.sleep(self._queue_poll_timeout)
                     continue
 
                 # Generate a unique trace ID for this processing attempt

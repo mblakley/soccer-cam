@@ -2300,7 +2300,8 @@ def create_app(
         message = (
             f"Camera {name} is on. The service restarts to start it; give it a minute."
             if enabled
-            else f"Camera {name} is off. The service restarts to stop it."
+            else f"Camera {name} is off. A file being downloaded now is finished "
+            "first; the rest wait until you turn the camera on again."
         )
         token = _add_flash("ok", message)
         return RedirectResponse(url=f"/?flash={token}#cameras", status_code=303)

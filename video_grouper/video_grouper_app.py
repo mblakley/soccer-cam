@@ -708,6 +708,8 @@ class SoccerCamApp:
         for dl_proc in self.download_processors.values():
             dl_proc.recordings = recordings
             dl_proc.error_tracker = self.error_tracker
+            dl_proc.hold_new_items = self._config_changed
+        self.upload_processor.hold_new_items = self._config_changed
         self.video_processor.recordings = recordings
         self.upload_processor.recordings = recordings
 
@@ -1050,6 +1052,39 @@ class SoccerCamApp:
         uploading = getattr(upload, "_in_progress_item", None) is not None
         return uploading or self._has_active_download()
 
+    # The config file's mtime when the config watch began; None: not watching.
+    _config_mtime: float | None = None
+
+    def _config_changed(self) -> bool:
+        """The config file was saved and the restart that applies it is still
+        to come. No other download or upload starts until then, so a camera
+        turned off stops after the file in progress and new settings do not
+        wait for the whole queue."""
+        if self.config_path is None or self._config_mtime is None:
+            return False
+        try:
+            return self.config_path.stat().st_mtime > self._config_mtime + 0.5
+        except OSError:
+            return False
+
+    def _downloaded_bytes(self) -> int:
+        """What is on disk of the files being downloaded now, wherever the
+        camera class stages them (``<file>.partial`` and the like)."""
+        total = 0
+        for dl_proc in self.download_processors.values():
+            path = getattr(dl_proc._in_progress_item, "file_path", None)
+            if path is None:
+                continue
+            folder, name = os.path.split(path)
+            try:
+                with os.scandir(folder) as entries:
+                    total += sum(
+                        e.stat().st_size for e in entries if e.name.startswith(name)
+                    )
+            except OSError:
+                continue
+        return total
+
     def _shutdown_for_upgrade(self) -> None:
         """Called by the update-check processor after a successful
         installer spawn. Signals a clean shutdown so the FastAPI
@@ -1156,8 +1191,9 @@ class SoccerCamApp:
           2. Once changed, coalesce: wait 10s of stability before
              committing — back-to-back saves (wizard /finish + /config
              tweak) batch into one restart instead of three.
-          3. Defer: if a download is mid-flight, wait up to 30 min for
-             it to finish before restarting. The Reolink Baichuan
+          3. Defer: if a download or upload is mid-flight, wait for it
+             to finish before restarting (nothing new is started
+             meanwhile, see ``_config_changed``). The Reolink Baichuan
              stream isn't range-resumable, so a mid-download restart
              throws away the bytes already on disk.
 
@@ -1172,6 +1208,7 @@ class SoccerCamApp:
         except OSError as exc:
             logger.warning("config-watch: cannot stat %s: %s", self.config_path, exc)
             return
+        self._config_mtime = last_seen_mtime
 
         while True:
             try:
@@ -1244,12 +1281,13 @@ class SoccerCamApp:
         """Defer restart while any download is in-flight.
 
         Returns the (possibly updated) last_mtime, or None if
-        cancelled. Bails out at ``_CONFIG_DEFER_MAX`` even if downloads
-        are still running — the user's config change has to land
-        eventually. New mtime bumps during the defer reset the
+        cancelled. Bails out after ``_CONFIG_DEFER_MAX`` in which no
+        download received anything (or an upload was still running) —
+        the user's config change has to land eventually. New mtime bumps during the defer reset the
         coalesce window so we don't restart with a half-written file.
         """
         deferred = 0
+        downloaded = self._downloaded_bytes()
         while self._has_active_transfer() and deferred < self._CONFIG_DEFER_MAX:
             logger.info(
                 "Config-watch: deferring restart — download or upload in progress (%ds elapsed of %ds max).",
@@ -1261,6 +1299,9 @@ class SoccerCamApp:
             except asyncio.CancelledError:
                 return None
             deferred += self._CONFIG_DEFER_TICK
+            before, downloaded = downloaded, self._downloaded_bytes()
+            if downloaded > before:
+                deferred = 0  # still coming in: let the file finish
             # Catch a fresh edit during the defer so we don't fire
             # a restart with a still-mutating config file.
             try:
@@ -1277,7 +1318,7 @@ class SoccerCamApp:
         if self._has_active_download():
             logger.warning(
                 "Config-watch: deferral cap reached (%ds); restarting despite "
-                "active download — partial bytes will be re-fetched.",
+                "a stalled download — partial bytes will be re-fetched.",
                 self._CONFIG_DEFER_MAX,
             )
         return last_mtime

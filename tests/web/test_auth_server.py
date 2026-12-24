@@ -1672,7 +1672,8 @@ def test_turning_a_camera_off_and_on_again(tmp_path):
     origin = {"Origin": "http://localhost:8765"}
     with TestClient(app, base_url="http://localhost:8765") as c:
         assert 'action="/cameras/reolink/disable"' in c.get("/").text
-        c.post("/cameras/reolink/disable", headers=origin, follow_redirects=False)
+        page = c.post("/cameras/reolink/disable", headers=origin).text
+        assert "A file being downloaded now is finished first" in page
         assert load_config(config_path).cameras[0].enabled is False
         c.post("/cameras/reolink/enable", headers=origin, follow_redirects=False)
         assert load_config(config_path).cameras[0].enabled is True
