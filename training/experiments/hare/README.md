@@ -186,4 +186,6 @@ $heldArgs = '--holdout', 'training/holdouts/hare.json',
 
 7. **Score the film** against a person's marks with `film_score.py`: whether the ball is in the picture,
    which marks count, and why it was missed, including moves to a wrong object. For recovery times give the
-   report to `film_review.py`; that needs marks at most 0.65 s apart.
+   report to `film_review.py`; that needs marks at most 0.65 s apart. `follow_score.py` counts the tracker
+   itself: how often it was on the ball, and why not at every other mark. `run_follow.ps1` compares two ways
+   of searching for a lost ball on one camera segment, on the 4070 machine.

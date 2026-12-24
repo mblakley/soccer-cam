@@ -39,14 +39,18 @@ others a game. So 73% is a share of visible balls, not of game time.
 
 Replaces the plan first written today, which began with choosing and holding.
 
-**Step 1.** Replay the tracker, without making a film, on Fairport 05.30 segment `160639` (95 ball marks, 60
-on the field), twice from one commit: as in the films, and with `FieldSearch`, which answers every
-request with the hare over the whole field. Every mark is counted once: followed right, followed wrong
-(over 10 degrees away), or no position, and then why: no search was asked for, a search was refused, the
-ball was not among the finds, it was among them and not chosen, or it was chosen and lost again.
+**Step 1.** Follow the ball through Fairport 05.30 segment `160639` (95 ball marks, 60 on the field), twice
+from one commit: as in the films, and with `FieldSearch`, which answers every request with the hare over the
+whole field. `run_follow.ps1` does it on the 4070 machine's processor: small tests, both ways on the first
+15 s, then the segment, each film with a time limit. It uses the unchanged film runner, so two short films
+come with it. `follow_score.py` counts every mark once: right (within 30 px, the tolerance of the field
+searches), wrong (at least 10 degrees away), near (in between) or no position, and gives each mark that is
+not right one cause; the causes are listed in the tool. It also counts false positions at the frames where a
+person saw no ball, since more searches find more shoes too, and the search time per frame.
 
 **Rule, fixed before the run.** The field search stays if marks followed right, less marks followed wrong,
-rise by at least 15 of 95. Whatever the outcome, the largest cause in the second replay is worked on next.
+rise by at least 15 of 95. False positions at frames without a visible ball are reported beside it, and time
+is reported but not tuned. Whatever the outcome, the largest cause in the second replay is worked on next.
 
 **Step 2, aimed at that cause.** *Holding:* start at each on-field mark and follow ten frames each way; it
 passes at 90% still on the ball where a person marked it that close. *Choosing:* follow the five best finds
