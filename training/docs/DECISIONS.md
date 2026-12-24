@@ -6,6 +6,28 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-23: The full-field video uploads as soon as the game is trimmed
+
+**Context.** The upload was queued when processing ended, so a full game waited for hours of ball
+detection before anyone could watch it. The entry of 2026-12-06 already let the full-field video go
+up on its own when processing fails.
+
+**Decision.** A trimmed game's full-field video uploads and is published at once. The ball-following
+video joins the same game when processing finishes. `trimmed` counts as "tracked view pending"
+(`tracked_view_pending`), the same path a failed run uses, so the early upload never completes the
+game, archives it, or uploads a partial render, and processing still picks the game up.
+
+**How to apply.** Only an upload with the processed view may complete a group that has a processing
+stage. `UploadRecoveryProcessor` queues a group whose full-field video is not published yet, which
+covers a restart or a cancel. The upload step is reported as pending while the tracked video is to
+follow, and as complete with the full-field link once processing fails or is cancelled.
+
+A new full-field file (another trim, or a damaged video rebuilt) uploads in place of the one sent
+before, whose YouTube id is logged and which stays on YouTube. The receipt is kept when the trim
+gives the same file, or when the tracked video from the same cut is already up. The file is replaced
+under the game's own lock (`full_field_lock`), because Windows cannot replace a file that is being
+read; a game that is uploading is trimmed again once its upload has ended.
+
 ## 2026-12-21 (b): A lost flight is a gravity arc above the straight fill; only gaps with evidence are lifted
 
 **Choice.** A bridged gap that was a flight is filled with the straight fill plus a lift of

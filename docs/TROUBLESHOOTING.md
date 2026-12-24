@@ -99,8 +99,8 @@ soccer-cam asks YouTube whether each video plays, and only then marks the game
 
 When a processing step fails (field detection, ball detection or the render),
 the recording keeps the status `pipeline_failed` and Status shows the step that
-failed with its error. The full-field video still uploads to YouTube with your
-usual settings and is published on its own; the ball-following (Tracked) view
+failed with its error. The full-field video is already on YouTube, or still
+uploads with your usual settings, and is published on its own; the ball-following (Tracked) view
 is not uploaded, because a failed run can leave a partial render behind. The
 recording's source stays on disk, so you can fix the cause and use **Restart
 from** the failed step. When the retry finishes, only the Tracked video uploads,

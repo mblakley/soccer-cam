@@ -17,16 +17,18 @@ REACTIVE: when a pipeline decode step fails, :class:`PipelineProcessor` calls
    (:func:`detect_video_decode_corruption` — the one expensive decode, ONLY here).
 2. **Repairs** by re-combining the segments with the corrupt one cut at its last
    clean keyframe (:func:`combine_videos` ``corrupt_starts=`` — the proven path)
-   then re-trimming to the same ``-raw.mp4`` the pipeline reads.
+   then re-trimming to the same ``-raw.mp4`` the pipeline reads. That file may be
+   uploading, so it is replaced under the game's lock (:mod:`.full_field_lock`).
 3. **Surfaces** the loss: a durable ``video_loss`` flag on state.json + the NTFY
    warning, so the game isn't shipped as if perfect.
 4. **Invalidates** the pipeline manifest so the re-run starts fresh on the
    repaired input.
 
-The decode steps run BEFORE upload (upload is queued only on ``pipeline_complete``),
-so recovery yields a clean output pre-upload — no re-upload of a corrupt version is
-needed. :class:`PipelineProcessor` bounds this to a single attempt per game (a
-persisted marker) so a corruption the cut can't resolve fails terminally instead of
+The full-field video uploads as soon as the game is trimmed, so the damaged one may
+already be on YouTube. Replacing the file forgets that upload (its YouTube id is
+logged, and the video stays there), and :class:`PipelineProcessor` queues the
+repaired video's upload. It also bounds recovery to one attempt per game (a
+persisted marker), so a corruption the cut can't resolve fails terminally instead of
 looping (the original N=16 retry-storm symptom).
 """
 
@@ -36,6 +38,7 @@ import asyncio
 import logging
 import os
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -169,6 +172,7 @@ async def recover_pipeline_input(
     """
     from video_grouper.models import DirectoryState, MatchInfo
     from video_grouper.pipeline.manifest import PipelineManifest
+    from video_grouper.task_processors.full_field_lock import replacing_full_field
     from video_grouper.task_processors.tasks.video import TrimTask
     from video_grouper.utils.ffmpeg_utils import (
         combine_videos,
@@ -236,7 +240,13 @@ async def recover_pipeline_input(
         )
     trim_end = getattr(getattr(config, "processing", None), "trim_end_enabled", False)
     trim = TrimTask.from_match_info(group_dir, match_info, trim_end_enabled=trim_end)
-    ok = await trim_video(combined_path, input_path, trim.start_time, trim.end_time)
+    ok = await trim_video(
+        combined_path,
+        input_path,
+        trim.start_time,
+        trim.end_time,
+        replacing=partial(replacing_full_field, group_dir, storage_path, rebuilt=True),
+    )
     if not ok:
         return RecoveryOutcome(
             False, corruptions=corruptions, reason="re-trim of rebuilt combined failed"

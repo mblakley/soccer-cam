@@ -14,6 +14,7 @@ from video_grouper.utils.paths import (
 )
 
 from .base_queue_processor import QueueProcessor
+from .full_field_lock import full_field_lock
 from .queue_type import QueueType
 from .tasks.video import BaseFfmpegTask
 
@@ -87,13 +88,21 @@ class VideoProcessor(QueueProcessor):
 
         After successful completion, triggers event-driven transitions:
         - CombineTask → async match info gathering (APIs + NTFY)
-        - TrimTask → AutocamDiscoveryProcessor picks up "trimmed" status,
-          or if autocam is disabled, skips directly to upload
+        - TrimTask → the full-field video's upload; PipelineDiscoveryProcessor
+          picks up "trimmed" status, or without a pipeline the group is done
 
         Args:
             item: BaseFfmpegTask to process
         """
         try:
+            if (
+                item.task_type == "trim"
+                and full_field_lock(item.get_item_path(), self.storage_path).locked()
+            ):
+                # The game's current cut is uploading, which can take hours. Let
+                # other games go on: the state auditor queues this again.
+                logger.info(f"VIDEO: {item} waits until its game has uploaded")
+                return
             logger.info(f"VIDEO: Processing task: {item}")
 
             # Report stage start to TTT (best-effort)
@@ -170,14 +179,11 @@ class VideoProcessor(QueueProcessor):
                     # the video-corruption NTFY via _send_video_corruption_warning's
                     # shared notifier at that point.
                     asyncio.create_task(self._on_combine_complete(item.get_item_path()))
-                elif (
-                    item.task_type == "trim"
-                    and not self.config.post_trim_processing_active()
-                ):
-                    # No processing stage (the config-driven pipeline) owns this
-                    # group, so skip straight to upload. When the pipeline is
-                    # active, leave the group at ``trimmed`` for the pipeline
-                    # discovery to pick up.
+                elif item.task_type == "trim":
+                    # With a processing stage (the config-driven pipeline) the
+                    # group stays at ``trimmed`` for the pipeline discovery to
+                    # pick up, and only its full-field video uploads now.
+                    # Without one it skips straight to upload.
                     asyncio.create_task(self._on_trim_complete(item.get_item_path()))
             else:
                 logger.error(f"VIDEO: Task execution failed: {item}")
@@ -359,21 +365,32 @@ class VideoProcessor(QueueProcessor):
         await notify_video_corruption(self.ntfy_processor, group_dir, corruptions)
 
     async def _on_trim_complete(self, group_dir: str) -> None:
-        """Skip post-trim processing and transition directly to upload.
+        """Queue the trimmed game's upload.
 
-        Called when no post-trim processing stage (the config-driven pipeline)
-        is active. Writes the existing ``ball_tracking_complete`` sentinel
-        (kept for on-disk back-compat with in-flight groups) and queues upload.
+        With a post-trim processing stage (the config-driven pipeline) the
+        group keeps its status and the upload takes only the full-field video
+        (see ``tracked_view_pending``); the tracked one follows when processing
+        finishes. Without one, the group first gets the existing
+        ``ball_tracking_complete`` sentinel (kept for on-disk back-compat with
+        in-flight groups).
         """
         try:
             from video_grouper.models import DirectoryState
 
-            dir_state = DirectoryState(group_dir)
-            await dir_state.update_group_status("ball_tracking_complete")
-            logger.info(
-                f"VIDEO: No post-trim processing active, set {group_dir} to "
-                "ball_tracking_complete"
-            )
+            from .tasks.upload.youtube_upload_task import full_field_pending
+
+            if self.config.post_trim_processing_active():
+                if not full_field_pending(group_dir, self.storage_path):
+                    # Trimmed again after its videos were published: publishing
+                    # the full-field one alone would drop the tracked view.
+                    return
+            else:
+                dir_state = DirectoryState(group_dir)
+                await dir_state.update_group_status("ball_tracking_complete")
+                logger.info(
+                    f"VIDEO: No post-trim processing active, set {group_dir} to "
+                    "ball_tracking_complete"
+                )
 
             if self.config.youtube.enabled and self.upload_processor:
                 from video_grouper.task_processors.tasks.upload import YoutubeUploadTask

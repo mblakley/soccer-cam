@@ -5,6 +5,7 @@ Trim task for trimming combined videos based on match information.
 import logging
 import os
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 
 from video_grouper.models import DirectoryState
@@ -41,6 +42,7 @@ class TrimTask(BaseFfmpegTask):
             True if command succeeded, False otherwise
         """
         from video_grouper.models import MatchInfo
+        from video_grouper.task_processors.full_field_lock import replacing_full_field
 
         # Get match info to extract team names and location
         match_info, _ = MatchInfo.get_or_create(self.group_dir)
@@ -53,7 +55,11 @@ class TrimTask(BaseFfmpegTask):
         # Execute the FFmpeg command using the utility function
         # When end_time is None, trim_video omits the -t flag (no end trim)
         success = await trim_video(
-            input_path, output_path, self.start_time, self.end_time
+            input_path,
+            output_path,
+            self.start_time,
+            self.end_time,
+            replacing=partial(replacing_full_field, self.group_dir, self.storage_path),
         )
 
         if success:

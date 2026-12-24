@@ -119,7 +119,7 @@ topic = your-unique-soccer-cam-topic
 ```
 Install the [NTFY app](https://ntfy.sh) and subscribe to your topic.
 
-**YouTube** -- automatic upload after processing:
+**YouTube** -- automatic upload. The full-field video goes up as soon as the game is trimmed; the video that follows the ball joins it when processing finishes:
 ```ini
 [YOUTUBE]
 enabled = true

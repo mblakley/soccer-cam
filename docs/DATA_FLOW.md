@@ -59,10 +59,13 @@ stateDiagram-v2
     [*] --> pending: group directory created
     pending --> combined: all files downloaded + FFmpeg combine
     combined --> trimmed: match info populated + FFmpeg trim
-    trimmed --> autocam_complete: autocam processing (optional)
-    autocam_complete --> complete: uploaded to YouTube
-    trimmed --> complete: uploaded to YouTube (no autocam)
-    autocam_complete --> upload_blocked: uploaded, but YouTube will not play it
+    trimmed --> trimmed: full-field video uploaded while processing runs
+    trimmed --> pipeline_complete: ball tracking finished (optional)
+    trimmed --> pipeline_failed: a processing step failed (can be retried)
+    pipeline_failed --> pipeline_complete: retried
+    pipeline_complete --> complete: ball-following video uploaded beside it
+    trimmed --> complete: uploaded to YouTube (no ball tracking)
+    pipeline_complete --> upload_blocked: uploaded, but YouTube will not play it
     upload_blocked --> complete: YouTube plays it (claim released)
 
     combined --> not_a_game: user says no game in recording
@@ -122,6 +125,10 @@ sequenceDiagram
     YouTube-->>UploadProc: video ID
 ```
 
+With ball tracking on, that first upload is the full-field video only. The game
+stays `trimmed` until processing finishes, which queues a second upload for the
+ball-following video. Both belong to the same game.
+
 ## Crash Recovery Flow
 
 ```mermaid
@@ -147,7 +154,7 @@ flowchart TB
     CHK_TRIM -->|yes| RERUN_MATCH[Re-run match info lookup]
     CHK_TRIM -->|no| CHK_UPLOAD
 
-    SCAN --> CHK_UPLOAD{Status = trimmed or<br/>autocam_complete?}
+    SCAN --> CHK_UPLOAD{Status = pipeline_complete, or<br/>trimmed with its full-field<br/>video still to upload?}
     CHK_UPLOAD -->|yes| REQUEUE_UPLOAD[Queue upload task]
 
     subgraph QUEUE_RESTORE[Queue State Restoration]

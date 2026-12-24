@@ -442,24 +442,32 @@ class TestVideoProcessorTransitions:
             mock_upload.add_work.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_trim_success_does_not_skip_when_pipeline_active(
+    async def test_trim_success_uploads_and_keeps_its_status_when_pipeline_active(
         self, temp_storage, mock_config
     ):
-        """When the pipeline is active, trim success should NOT queue upload."""
+        """When the pipeline is active, trim success queues the upload (of the
+        full-field video) and leaves the status for processing to pick up."""
         mock_config.post_trim_processing_active.return_value = True
+        mock_config.youtube.enabled = True
         mock_upload = AsyncMock()
         mock_upload.add_work = AsyncMock()
 
         processor = VideoProcessor(temp_storage, mock_config, mock_upload)
 
-        trim_task = TrimTask(group_dir="/test/group", start_time="00:05:00")
-        with patch.object(
-            trim_task, "execute", new_callable=AsyncMock, return_value=True
+        trim_task = TrimTask(group_dir=temp_storage, start_time="00:05:00")
+        with (
+            patch.object(
+                trim_task, "execute", new_callable=AsyncMock, return_value=True
+            ),
+            patch(
+                "video_grouper.models.DirectoryState.update_group_status"
+            ) as set_status,
         ):
             await processor.process_item(trim_task)
             await asyncio.sleep(0.05)
 
-            mock_upload.add_work.assert_not_called()
+            set_status.assert_not_called()
+            mock_upload.add_work.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_combine_transition_without_services(self, temp_storage, mock_config):

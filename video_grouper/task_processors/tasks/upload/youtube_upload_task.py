@@ -34,11 +34,22 @@ YOUTUBE_BLOCKED_RECHECK_SECONDS = 6 * 60 * 60
 
 _KIND_LABELS = {"processed": "ball-following video", "raw": "full-field video"}
 
+#: Group statuses of a game waiting to be trimmed again (a restart from Trim or
+#: Combine). Trimming queues its upload; until then nothing on disk is current.
+BEFORE_TRIM_STATUSES = frozenset(
+    {"downloaded", "combined", "combine_failed", "trim_failed"}
+)
+#: Statuses whose processing is still to finish: the tracked video follows.
+TRACKED_FOLLOWS_STATUSES = frozenset({"trimmed", "pipeline_queued_reprocess"})
 #: Group statuses at which the processed (Tracked) video must not be uploaded:
-#: the run failed or was cancelled (a partial render may sit at its path), or
-#: a retry is queued and will replace it.
-_TRACKED_NOT_READY_STATUSES = frozenset(
-    {"pipeline_failed", "pipeline_cancelled", "pipeline_queued_reprocess"}
+#: processing has not finished yet ("trimmed", kept until it does), failed or
+#: was cancelled (a partial render may sit at its path), or a retry or a new
+#: trim is queued and will replace it. Without a processing stage a trimmed group moves on to
+#: "ball_tracking_complete" before its upload is queued.
+_TRACKED_NOT_READY_STATUSES = (
+    BEFORE_TRIM_STATUSES
+    | TRACKED_FOLLOWS_STATUSES
+    | {"pipeline_failed", "pipeline_cancelled"}
 )
 _TRACKED_DONE_STATUSES = frozenset(
     {"pipeline_complete", "ball_tracking_complete", "complete", "upload_blocked"}
@@ -48,10 +59,11 @@ _TRACKED_DONE_STATUSES = frozenset(
 def tracked_view_pending(status: str | None, group_dir: str) -> bool:
     """True when only the full-field video may be uploaded for the group now.
 
-    Processing failed, was cancelled, or a retry is queued or running: the
-    file at the processed video's path is not a finished render. The
+    Processing is still to run or running, failed, was cancelled, or a retry is
+    queued: the file at the processed video's path is not a finished render. The
     full-field video still uploads and is published on its own, and the group
-    keeps its status so it stays retryable (and is not archived).
+    keeps its status so its processing still runs or stays retryable (and it is
+    not archived).
     """
     if status in _TRACKED_NOT_READY_STATUSES:
         return True
@@ -74,6 +86,31 @@ def tracked_view_pending(status: str | None, group_dir: str) -> bool:
         return is_pipeline_running(Path(group_dir))
     except Exception:  # noqa: BLE001 -- unreadable run state: trust the status
         return False
+
+
+def full_field_pending(group_dir: str, storage_path: str) -> bool:
+    """Whether the full-field video of a group whose tracked view is pending
+    still needs uploading, a YouTube answer or publishing."""
+    try:
+        state = DirectoryState(group_dir, storage_path)
+        uploaded = state.get_uploaded_videos()
+        raw = uploaded.get("raw")
+        published = state.get_full_field_published()
+        if raw and uploaded.get("processed") and state.status != "pipeline_failed":
+            # Processed again after both views were published.
+            return False
+        if not raw and state.status in (
+            "pipeline_cancelled",
+            "pipeline_queued_reprocess",
+        ):
+            # Stopped or queued again before anything was uploaded: only a
+            # video whose file was replaced since is still to send.
+            return state.get_replaced_full_field() is not None
+        # Until it is published: a stop between YouTube's "it plays" and the
+        # publication must not leave the game page without it.
+        return not raw or published != raw
+    except Exception:  # noqa: BLE001 -- unreadable state: let the upload decide
+        return True
 
 
 def full_field_problem(path: str | None, where: str = "") -> str | None:
@@ -213,6 +250,11 @@ def youtube_recheck_not_due(group_dir: str, now: float | None = None) -> bool:
     return not tracked_waiting
 
 
+def youtube_answer_due(group_dir: str) -> bool:
+    """True when an uploaded video waits on YouTube and it is time to ask again."""
+    return _waiting_on_youtube(group_dir) and not youtube_recheck_not_due(group_dir)
+
+
 @dataclass(unsafe_hash=True)
 class YoutubeUploadTask(BaseUploadTask):
     """
@@ -258,9 +300,10 @@ class YoutubeUploadTask(BaseUploadTask):
     # When this pass's availability record was written (its ``checked_at``),
     # so the processor marks that record's result reported, not a later one.
     youtube_checked_at: float | None = field(default=None, compare=False, hash=False)
-    # Set by execute()/restore_completed_upload(): processing failed (or a
-    # retry is pending), so only the full-field video is uploaded and
-    # published, and the group keeps its status instead of completing.
+    # Set by execute()/restore_completed_upload(): processing has not finished
+    # (it is still to run, failed, or a retry is pending), so only the
+    # full-field video is uploaded and published, and the group keeps its
+    # status instead of completing.
     full_field_only: bool = field(default=False, compare=False, hash=False)
     # Why the upload could not run, for the step report and the dashboard
     # (e.g. the full-field video is missing). Empty when it ran.
@@ -359,8 +402,8 @@ class YoutubeUploadTask(BaseUploadTask):
         if self.full_field_only and state.get_full_field_published() == uploaded.get(
             "raw"
         ):
-            # Already published on its own: nothing to restore until a retry
-            # finishes the tracked video.
+            # Already published on its own: nothing to restore until
+            # processing finishes the tracked video.
             return False
         if isinstance(state.get_youtube_availability(), dict):
             # YouTube was still processing or blocking a video at the last
@@ -573,7 +616,7 @@ class YoutubeUploadTask(BaseUploadTask):
                 self.youtube_video_id = already["processed"]
             elif self.full_field_only:
                 logger.info(
-                    "Skipping processed video for %s: processing did not finish "
+                    "Skipping processed video for %s: processing has not finished "
                     "(status %s); uploading the full-field video only",
                     self.group_dir,
                     _state.status,
@@ -692,7 +735,7 @@ class YoutubeUploadTask(BaseUploadTask):
                 if self.full_field_only:
                     logger.info(
                         "YOUTUBE_UPLOAD: full-field video for %s plays; processing "
-                        "did not finish, so the group stays retryable",
+                        "has not finished, so the group keeps its status",
                         self.group_dir,
                     )
                 elif finalize_group:
@@ -969,8 +1012,9 @@ class YoutubeUploadTask(BaseUploadTask):
         self.youtube_outcome = outcome
         self.youtube_reason = reason
         if self.full_field_only:
-            # Processing did not finish: the group keeps its status (it stays
-            # retryable); the reason is shown beside it.
+            # Processing has not finished: the group keeps its status (its
+            # processing still runs or stays retryable); the reason is shown
+            # beside it.
             self.youtube_newly_blocked = outcome == "blocked" and (
                 previous.get("outcome") != "blocked"
             )
