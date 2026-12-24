@@ -110,6 +110,10 @@ def test_every_shortcut_created_is_deleted():
     assert not created - deleted, f"shortcuts left behind: {sorted(created - deleted)}"
 
 
+def test_soccer_cam_is_in_the_start_menu():
+    assert 'CreateShortCut "$SMPROGRAMS\\Soccer-Cam.lnk"' in _install()
+
+
 def test_the_service_is_deregistered_not_merely_stopped():
     """Stopping without removing leaves an auto-start service pointing at
     a path that no longer exists."""
