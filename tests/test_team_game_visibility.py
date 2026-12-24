@@ -38,7 +38,11 @@ from video_grouper.utils.config import (
 from video_grouper.utils.config_migrations import migrate, migrate_config_file
 from video_grouper.utils.youtube_upload import VideoAvailability
 from video_grouper.web.auth_server import create_app
-from video_grouper.web.setup.router import _render_ttt_body, team_sharing_note
+from video_grouper.web.setup.router import (
+    _render_publisher_youtube_body,
+    _render_ttt_body,
+    team_sharing_note,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -346,7 +350,7 @@ def test_the_notice_shows_once_and_dismissing_it_sticks(tmp_path):
     with client:
         page = client.get("/").text
         assert "Team games now upload to YouTube as Unlisted" in page
-        assert "Anyone who has the link can watch" in page
+        assert "anyone with the link can watch" in page
         assert "Videos already on YouTube keep their visibility" in page
         response = client.post(
             "/notices/team-game-privacy",
@@ -377,27 +381,33 @@ def test_the_notice_matches_a_private_choice(tmp_path):
     with client:
         page = client.get("/").text
     assert "Team games now upload to YouTube as Private" in page
-    assert "teammates can play" not in page
-    assert "can&#x27;t play the videos" in page or "can't play the videos" in page
+    assert "teammates can't play them" in page
 
 
-def test_signing_in_explains_how_team_games_are_shared():
+def test_the_youtube_step_explains_who_can_watch():
+    unlisted = team_sharing_note()
+    assert "Finished games upload by themselves." in unlisted
+    assert "Team games are Unlisted: anyone with the link can watch." in unlisted
+    assert "Others are Private." in unlisted
+    private = team_sharing_note("private", "private")
+    assert "Team games are Private" in private and "teammates can't" in private
+    assert "Unlisted" not in private
+    assert "Others are Public." in team_sharing_note("public", "public")
+    signed_out = {"connected": False, "quota_project": None}
+    page = _render_publisher_youtube_body(signed_out, "", sharing_note=unlisted)
+    assert unlisted in page
+    assert "Team Tech Tools" in page  # the name Google shows
+
+
+def test_signing_in_says_what_it_does():
     body = _render_ttt_body({"authenticated": False}, None, "")
-    assert "Unlisted" in body and "Anyone who has the link" in body
-    picked = _render_ttt_body(
-        {"authenticated": True, "identity": "coach@example.com"},
-        {"team-1": "Flash"},
-        "team-1",
-    )
-    assert "Unlisted" in picked and "goal clips" in picked
-    private = _render_ttt_body(
-        {"authenticated": False},
-        None,
-        "",
-        sharing_note=team_sharing_note("private", "private"),
-    )
-    assert "<strong>Private</strong>" in private
-    assert "teammates can play" not in private
+    assert "Signing in makes you camera manager for your teams." in body
+    assert "YouTube" not in body
+    # Changing the team later changes who can watch, so it is said there too.
+    choices = {"team-1": "Flash"}
+    signed_in = {"authenticated": True, "identity": "coach@example.com"}
+    assert "Unlisted" in _render_ttt_body(signed_in, choices, "team-1", manage=True)
+    assert "Unlisted" not in _render_ttt_body(signed_in, choices, "team-1")
 
 
 def test_settings_offer_team_game_privacy_but_not_the_notice_flag(tmp_path):

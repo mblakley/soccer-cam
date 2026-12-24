@@ -29,7 +29,7 @@ def _write_tray_log(storage, contents: str):
 def test_a_missing_log_is_explained_in_plain_words(storage, monkeypatch):
     monkeypatch.setattr("video_grouper.web.auth_server.sys.platform", "win32")
     out = _render_tray_section(storage)
-    assert "double-click Soccer-Cam" in out
+    assert "open Soccer-Cam from the Start menu" in out
     for jargon in ("[PIPELINE]", "LOCALAPPDATA", "bootstrap", ".log", "Docker"):
         assert jargon not in out
 

@@ -24,9 +24,8 @@ CUSTOM = "custom"
 CHOICES = (
     (
         HOMEGROWN,
-        "Homegrown",
-        "Soccer-Cam follows the ball itself, on this computer. Free, and no "
-        "account is needed.",
+        "Built in (free)",
+        "Soccer-Cam follows the ball itself, on this computer. No account is needed.",
     ),
     (
         AUTOCAM,

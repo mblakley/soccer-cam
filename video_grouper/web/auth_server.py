@@ -111,7 +111,7 @@ _DASHBOARD_BODY = """\
 <div class="page-header">
   <div>
     <h1>Status</h1>
-    <p class="lede">What the capture appliance is doing right now. Refreshes every 10s.</p>
+    <p class="lede">What Soccer-Cam is doing now. Refreshes every 10s.</p>
   </div>
 </div>
 
@@ -522,6 +522,8 @@ def _render_updates_section(snapshot: Any | None) -> str:
     elif snapshot.last_check_at:
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(snapshot.last_check_at))
         outcome = snapshot.last_check_outcome or "unknown"
+        if outcome == "skipped":  # there was nothing newer
+            outcome = "up to date"
         rows.append(
             f'<p class="muted">Last check: {html.escape(when)}, '
             f"{html.escape(outcome)}.</p>"
@@ -591,8 +593,8 @@ def _render_tray_section(storage: Path) -> str:
             '<p><span class="status-dot off"></span>The Soccer-Cam icon by the '
             "clock hasn't started yet.</p>"
             '<p class="muted">It starts when you sign in to Windows, and can take '
-            "a minute after setup. If you don't see it, double-click Soccer-Cam "
-            "on your desktop.</p>"
+            "a minute after setup. If you don't see it, open Soccer-Cam from the "
+            "Start menu.</p>"
         )
     try:
         # Last 20 lines is enough to spot recent activity / errors
@@ -661,7 +663,7 @@ def _render_team_game_notice(config_path: Path | None) -> str:
         "<strong>Team games now upload to YouTube as "
         f"{html.escape(youtube.team_game_privacy.capitalize())}.</strong> "
         + team_sharing_note(youtube.team_game_privacy, youtube.privacy_status)
-        .removeprefix('<p class="muted">')
+        .removeprefix("<p>")
         .removesuffix("</p>")
         + " Videos already on YouTube keep their visibility."
         '<form method="post" action="/notices/team-game-privacy" class="inline">'
@@ -789,7 +791,11 @@ def _render_youtube_section(storage: Path, config_path: Path | None = None) -> s
     primary action and the bring-your-own client sits behind a disclosure.
     Builds without it (source builds) show only the BYO flow.
     """
-    from video_grouper.web.youtube_connect import youtube_connection
+    from video_grouper.web.youtube_connect import (
+        FREE_PROJECT_HTML,
+        LAST_STEP_HTML,
+        youtube_connection,
+    )
 
     conn = youtube_connection(storage)
     if conn["connected"]:
@@ -801,8 +807,8 @@ def _render_youtube_section(storage: Path, config_path: Path | None = None) -> s
                     if conn["account"]
                     else ""
                 )
-                + f"; uploads billed to your project "
-                f"<code>{html.escape(conn['quota_project'])}</code>.</p>"
+                + ".</p>"
+                + FREE_PROJECT_HTML.format(html.escape(conn["quota_project"]))
             )
             if conn["no_channel"]:
                 from video_grouper.web.youtube_connect import NO_CHANNEL_HTML
@@ -810,15 +816,14 @@ def _render_youtube_section(storage: Path, config_path: Path | None = None) -> s
                 quota += NO_CHANNEL_HTML
         elif conn["provisioning"]:
             quota = (
-                '<p><span class="status-dot off"></span>Setting up your quota '
-                'project&hellip; <a href="/auth/youtube/quota">Show progress</a></p>'
+                '<p><span class="status-dot off"></span>Setting up your upload '
+                'allowance&hellip; <a href="/auth/youtube/quota">Show progress</a></p>'
             )
         else:
             quota = (
                 '<p class="warn"><span class="status-dot bad"></span>YouTube is '
-                "connected, but uploads are paused until your quota project is "
-                "set up.</p>"
-                '<p><a class="btn" href="/auth/youtube/quota">Set up YouTube quota</a></p>'
+                f"connected.</p>{LAST_STEP_HTML}"
+                '<p><a class="btn" href="/auth/youtube/quota">Set up my allowance</a></p>'
             )
             # Same checks as the BYO panel: usable credentials, and a channel
             # verified for full-length games (#145).

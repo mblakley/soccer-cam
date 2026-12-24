@@ -232,7 +232,7 @@ def test_finish_seeds_tracking_from_chosen_storage(
     )
     client.post("/setup/camera/skip", follow_redirects=False)
     summary = client.get("/setup/summary")
-    assert "Homegrown. Your videos follow the ball." in summary.text
+    assert "Built in. Your videos follow the ball." in summary.text
     response = client.post("/setup/finish", follow_redirects=False)
     assert response.status_code == 303
     saved = load_config(config_path)
@@ -285,7 +285,7 @@ def test_finish_preserves_existing_choices_but_enables_ttt_for_initial_tracking(
         assert providers.recordings.name == "none"
     else:
         assert response.headers["location"] == "/setup/getting-started"
-        assert "Homegrown. Your videos follow the ball." in summary.text
+        assert "Built in. Your videos follow the ball." in summary.text
         assert saved.pipeline.enabled
         assert saved.ttt.enabled
         assert providers.entitlements.name == "ttt"
@@ -1145,14 +1145,54 @@ def test_the_owner_can_opt_in_to_a_fixed_address(client, fake_reolink):
     assert "network" in calls[-1]["groups"]
 
 
-def test_a_camera_that_is_already_set_up_can_still_be_applied(client, fake_reolink):
+def test_a_camera_that_is_already_set_up_needs_no_apply(client, fake_reolink):
     _, plan = fake_reolink
+    plan["statuses"] = dict.fromkeys(
+        ("encoder", "recording", "time", "image", "network"), "already set"
+    )
+    _to_camera_step(client)
+    page = client.get("/setup/camera/configure").text
+    assert "Your camera is ready for games" in page
+    assert ">Apply</button>" not in page and ">Skip</a>" not in page
+    assert 'href="/setup/tracking">Continue' in page
+    assert "Video quality: already set" in client.get("/setup/summary").text
+
+
+@pytest.mark.parametrize(
+    ("skipped", "ready"), [("encoder", False), ("recording", True)]
+)
+def test_a_postponed_setting_is_not_ready(client, fake_reolink, skipped, ready):
+    """Quality waits while the camera records. Recording is only ever left to a
+    camera that switches it by itself."""
+    _, plan = fake_reolink
+    plan["statuses"] = dict.fromkeys(
+        ("encoder", "recording", "time", "image", "network"), "already set"
+    ) | {skipped: "skipped"}
+    _to_camera_step(client)
+    page = client.get("/setup/camera/configure").text
+    assert ("Your camera is ready for games" in page) is ready
+
+
+def test_a_ready_camera_can_still_get_a_fixed_address(client, fake_reolink):
+    calls, plan = fake_reolink
     plan["statuses"] = dict.fromkeys(
         ("encoder", "recording", "time", "image"), "already set"
     ) | {"network": "would apply"}
     _to_camera_step(client)
     page = client.get("/setup/camera/configure").text
-    assert ">Apply</button>" in page
+    assert "Your camera is ready for games" in page
+    assert 'name="network" value="1">' in page
+    assert ">Fix the address</button>" in page and ">Apply</button>" not in page
+    client.post("/setup/camera/configure", data={"network": "1"})
+    assert "network" in calls[-1]["groups"]
+
+
+def test_the_technical_values_are_folded_away(client, fake_reolink):
+    _to_camera_step(client)
+    page = client.get("/setup/camera/configure").text
+    for group in ("encoder", "recording", "time", "image"):
+        assert f"<summary>Details</summary><p>{group} summary</p>" in page
+    assert "The best quality your camera offers." in page
 
 
 def test_a_camera_that_stops_answering_at_apply_shows_the_banner(
@@ -1205,3 +1245,184 @@ def test_a_folder_the_service_cannot_use_is_refused(client, monkeypatch):
     assert resp.status_code == 422
     assert "No: E:" in resp.text and "Games &amp; more" in resp.text
     assert "icacls" in resp.text and r"NT SERVICE\SoccerCamService" in resp.text
+
+
+# ── The Test connection button, and the password it uses ──
+
+
+@pytest.fixture
+def camera_at(monkeypatch):
+    """A camera at every address that takes the password "right". ``tried``
+    holds what each address was sent."""
+    from video_grouper.cameras import discovery
+
+    tried: list[tuple[str, str, str]] = []
+
+    async def identify(ip, username, password):
+        tried.append((ip, username, password))
+        if password != "right":
+            return None
+        return "reolink", discovery.DiscoveredCamera(
+            ip=ip,
+            name="field",
+            model="Reolink Duo 3 PoE",
+            mac="",
+            firmware="",
+            serial="",
+            manufacturer="Reolink",
+        )
+
+    async def yes(address):
+        return True
+
+    monkeypatch.setattr(discovery, "identify_camera", identify)
+    monkeypatch.setattr(discovery, "anything_answers", yes)
+    monkeypatch.setattr(discovery, "is_a_camera", yes)
+    return tried
+
+
+def _press_test(client, ip="192.168.1.60", username="admin", password=""):
+    resp = client.post(
+        "/setup/camera/identify",
+        data={
+            "camera_ip": ip,
+            "camera_username": username,
+            "camera_password": password,
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.json()["message"]  # never a bare cross
+    return resp.json()
+
+
+def _enter_camera(client, ip="192.168.1.60", username="admin", password="right"):
+    client.get("/setup/welcome")
+    client.post("/setup/storage", data={"storage_path": "/data/games"})
+    return client.post(
+        "/setup/camera",
+        data={
+            "camera_type": "dahua",
+            "camera_name": "field",
+            "camera_ip": ip,
+            "camera_username": username,
+            "camera_password": password,
+        },
+        follow_redirects=False,
+    )
+
+
+def test_a_connected_camera_is_named_once(client, camera_at):
+    result = _press_test(client, password="right")
+    assert result["ok"] and result["camera_type"] == "reolink"
+    assert result["message"] == "Connected to Reolink Duo 3 PoE (field)"
+
+
+def test_testing_without_a_password_asks_for_it(client, camera_at):
+    result = _press_test(client)
+    assert result == {"ok": False, "message": "Enter the camera's password first."}
+    assert camera_at == []
+
+
+def test_testing_without_an_address_asks_for_it(client, camera_at):
+    assert "address" in _press_test(client, ip="", password="right")["message"]
+    assert camera_at == []
+
+
+def test_a_failure_nobody_foresaw_still_has_words(client, camera_at, monkeypatch):
+    from video_grouper.cameras import discovery
+
+    async def broken(*_):
+        raise RuntimeError
+
+    monkeypatch.setattr(discovery, "identify_camera", broken)
+    result = _press_test(client, password="right")
+    assert not result["ok"] and "192.168.1.60" in result["message"]
+
+
+def test_the_page_has_words_for_an_answer_without_any(client):
+    page = client.get("/setup/camera").text
+    assert "The test didn't finish. Try again." in page
+
+
+def test_going_back_keeps_the_password_and_never_shows_it(client, camera_at):
+    _enter_camera(client)
+    page = client.get("/setup/camera").text
+    assert "Password kept. Leave empty to use it." in page
+    assert "right" not in page.split('id="camera-password"')[1].split(">")[0]
+    assert _press_test(client)["ok"]
+    assert camera_at == [("192.168.1.60", "admin", "right")]
+    resp = _enter_camera(client, password="")
+    assert resp.headers["location"] == "/setup/tracking"
+    assert _press_test(client)["ok"]
+
+
+@pytest.mark.parametrize(
+    "changed", [{"ip": "192.168.1.99"}, {"username": "other"}], ids=["address", "user"]
+)
+def test_a_kept_password_is_never_sent_to_another_device(client, camera_at, changed):
+    _enter_camera(client)
+    assert "password first" in _press_test(client, **changed)["message"]
+    resp = _enter_camera(client, password="", **changed)
+    assert resp.status_code == 422
+    assert "Enter the camera&#x27;s password first." in resp.text
+    assert next(iter(changed.values())) in resp.text  # what was typed stays
+    assert "Password kept" not in resp.text
+    # A second try with the same new details is no way round it.
+    assert "password first" in _press_test(client, **changed)["message"]
+    assert _enter_camera(client, password="", **changed).status_code == 422
+    assert camera_at == []
+
+
+def test_the_result_is_logged_without_the_password(client, camera_at, caplog):
+    with caplog.at_level("INFO"):
+        _press_test(client, password="right")
+        _press_test(client, password="wrong-secret")
+    said = [
+        r.getMessage() for r in caplog.records if "onnection test" in r.getMessage()
+    ]
+    assert len(said) == 2
+    assert "Connected to" in said[0] and "refused the sign-in" in said[1]
+    assert "right" not in caplog.text and "wrong-secret" not in caplog.text
+
+
+# ── What setup says ──
+
+
+def test_setup_speaks_plainly(client, config_path):
+    welcome = client.get("/setup/welcome").text
+    assert "Choose where videos are saved and connect your camera." in welcome
+    storage = client.get("/setup/storage").text
+    assert "Games can take tens of GB." in storage and " GB free." in storage
+    camera = client.get("/setup/camera").text
+    assert "The password you set in the camera&#x27;s own app" in camera
+    assert "Team games are Unlisted" in client.get("/setup/youtube").text
+    tracking = client.get("/setup/tracking").text
+    assert "Built in (free)" in tracking and "Homegrown" not in tracking
+    for page in (welcome, storage, camera, tracking):
+        assert "config.ini" not in page
+
+
+def test_the_review_says_what_happens_next(client):
+    _to_camera_step(client)
+    page = client.get("/setup/summary").text
+    assert "Reolink camera at <code>192.168.1.60</code>" in page
+    assert "config.ini" not in page and "/config</a>" not in page
+    assert "After you save, Soccer-Cam looks for new recordings" in page
+
+
+@pytest.mark.parametrize(
+    ("connection", "says"),
+    [
+        ({"connected": True, "quota_project": "p"}, "Finished games upload"),
+        ({"connected": True, "quota_project": None}, "Uploads wait"),
+        ({"connected": False, "quota_project": None}, "Not set up"),
+    ],
+)
+def test_the_review_tells_the_true_youtube_state(client, monkeypatch, connection, says):
+    monkeypatch.setattr(
+        "video_grouper.web.youtube_connect.youtube_connection",
+        lambda storage: {"available": True, **connection},
+    )
+    _to_camera_step(client)
+    page = client.get("/setup/summary").text
+    assert says in page.split("<dt>YouTube</dt>")[1].split("</dd>")[0]

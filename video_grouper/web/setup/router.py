@@ -7,7 +7,9 @@ import html
 import json
 import logging
 import os
+import shutil
 import string
+from dataclasses import replace
 from pathlib import Path
 
 from fastapi import APIRouter, Form, HTTPException, Query, Request, UploadFile
@@ -122,7 +124,7 @@ __CHROME_HEAD__
 
 /* Each field in this wizard is a bare <label> wrapping its input. Labels are
    inline by default, so a trailing hint and the next label share a line --
-   which is how "Make" ended up printed after the config.ini note. */
+   which is how "Make" ended up printed after the hint before it. */
 form label {
   display: block;
   margin-bottom: 16px;
@@ -435,12 +437,13 @@ _CAMERA_TEST_JS = """
       const r = await fetch("/setup/camera/identify", { method: "POST", body: form });
       const data = await r.json();
       if (data.ok && data.camera_type) typeField.value = data.camera_type;
-      out.textContent = (data.ok ? "\\u2713 " : "\\u2717 ") + (data.message || "");
+      out.textContent = (data.ok ? "\\u2713 " : "\\u2717 ")
+        + (data.message || "The test didn't finish. Try again.");
       out.style.color = data.ok
         ? "var(--color-success)"
         : "var(--color-danger)";
     } catch (e) {
-      out.textContent = "\\u2717 " + e;
+      out.textContent = "\\u2717 Soccer-Cam didn't answer. Try again in a minute.";
       out.style.color = "var(--color-danger)";
     } finally {
       btn.disabled = false;
@@ -486,6 +489,19 @@ def storage_problem_html(path: str, problem: str) -> str:
         "Command Prompt (as an administrator if the folder isn't yours), run "
         f"<code>{html.escape(allow_command(path))}</code> and save again.</div>"
     )
+
+
+def _free_space(path: str) -> str:
+    """ "C: has 812 GB free." for the drive the folder is, or will be, on."""
+    folder = Path(path)
+    for there in (folder, *folder.parents):
+        try:
+            free = shutil.disk_usage(there).free
+        except OSError:
+            continue
+        drive = html.escape(folder.drive or str(there))
+        return f" {drive} has {free // 10**9} GB free."
+    return ""
 
 
 def _list_drives() -> list[str]:
@@ -718,25 +734,18 @@ def _render_youtube_body(
 
 
 def team_sharing_note(team_privacy: str = "unlisted", usual: str = "private") -> str:
-    """What signing in does to full-game sharing, for the current settings."""
+    """Who can watch the uploads, for the current settings."""
     team_privacy = (team_privacy or "unlisted").lower()
-    shared = {
-        "unlisted": "so your teammates can play both views from the game page. "
-        "Anyone who has the link can watch an Unlisted video.",
-        "public": "so anyone, including your teammates, can find and play them.",
-    }.get(
-        team_privacy,
-        "so only your YouTube account can play them: teammates see the game "
-        "page but can't play the videos.",
-    )
+    who = {
+        "unlisted": "anyone with the link can watch",
+        "public": "anyone can find and watch them",
+    }.get(team_privacy, "teammates can't play them")
     return (
-        '<p class="muted">Full-game videos of recordings linked to your '
-        "team&rsquo;s scheduled games upload to YouTube as "
-        f"<strong>{html.escape(team_privacy.capitalize())}</strong>, {shared} "
-        "Recordings not linked to a team game keep your usual visibility "
-        f"({html.escape((usual or 'private').capitalize())}), and goal clips "
-        "keep their own team setting. Change these in "
-        '<a href="/config#YOUTUBE">Settings</a> under YouTube.</p>'
+        "<p>Finished games upload by themselves. Team games are "
+        f"{html.escape(team_privacy.capitalize())}: {who}. Others are "
+        f"{html.escape((usual or 'private').capitalize())}. Goal clips follow your "
+        'team&rsquo;s own setting. Change this in <a href="/config#YOUTUBE">Settings'
+        "</a> under YouTube.</p>"
     )
 
 
@@ -816,14 +825,13 @@ def _render_ttt_body(
             )
         else:
             content += '<p class="warn">This account has no managed teams. Ask a team admin to give you camera access.</p>'
-        if choices:
+        if choices and manage:
             content += note
         return f"{content}{alert}<div class='row'>{nav}</div>"
     return (
         "<p>Sign in to <strong>Team Tech Tools</strong> to link this camera to "
-        "your team. That also lets soccer-cam upload to YouTube without you "
-        "setting up anything in Google Cloud yourself.</p>"
-        + note
+        "your team. Signing in makes you camera manager for your teams.</p>"
+        + (note if manage else "")
         + f'<p><a class="btn" href="/login?return_to={path}">'
         "Sign in to Team Tech Tools</a></p>"
         "<p class='muted'>Opens Team Tech Tools in your browser. Sign in there "
@@ -841,11 +849,20 @@ def _render_ttt_body(
 
 
 def _render_publisher_youtube_body(
-    conn: dict, byo_body: str, long_uploads_status: str | None = None
+    conn: dict,
+    byo_body: str,
+    long_uploads_status: str | None = None,
+    *,
+    sharing_note: str | None = None,
 ) -> str:
     """YouTube step when the build carries the publisher (TTT) client."""
-    from video_grouper.web.youtube_connect import NO_CHANNEL_HTML
+    from video_grouper.web.youtube_connect import (
+        FREE_PROJECT_HTML,
+        LAST_STEP_HTML,
+        NO_CHANNEL_HTML,
+    )
 
+    note = team_sharing_note() if sharing_note is None else sharing_note
     back = "/setup/youtube"
     nav_back = '<a class="btn-ghost btn" href="/setup/ttt">Back</a>'
     skip = (
@@ -860,9 +877,9 @@ def _render_publisher_youtube_body(
                 f'<div class="row" style="margin-top:18px;">{nav_back}{skip}</div>',
             )
         return (
-            "<p class='ok'>YouTube connected. Uploads are billed to your own "
-            "Google Cloud project "
-            f"<code>{html.escape(conn['quota_project'])}</code>.</p>"
+            "<p class='ok'>YouTube connected.</p>"
+            + note
+            + FREE_PROJECT_HTML.format(html.escape(conn["quota_project"]))
             + (NO_CHANNEL_HTML if conn["no_channel"] else "")
             + '<div class="row">'
             + nav_back
@@ -872,19 +889,17 @@ def _render_publisher_youtube_body(
             '<a class="btn" href="/setup/summary">Continue</a></div>'
         )
     if conn["connected"]:
-        label = "Show progress" if conn["provisioning"] else "Set up YouTube quota"
+        label = "Show progress" if conn["provisioning"] else "Set up my allowance"
         return (
-            "<p>YouTube is connected. One more step: soccer-cam sets up a free "
-            "Google Cloud project in your account so your uploads have their "
-            "own daily allowance. Uploads stay paused until this is done.</p>"
+            f"<p class='ok'>YouTube connected.</p>{LAST_STEP_HTML}"
             f'<div class="row">{nav_back}'
             f'<a class="btn" href="/auth/youtube/quota?return_to={back}">{label}</a>'
             f"{skip}</div>"
         )
     return (
-        "<p>Soccer-cam can upload your finished games to <strong>your</strong> "
-        "YouTube channel. Google will let you choose which account and "
-        "channel to use.</p>"
+        f"{note}"
+        "<p>Google asks which account and channel to use. It shows the name "
+        "<strong>Team Tech Tools</strong>: that is Soccer-Cam&rsquo;s sign-in.</p>"
         f'<p><a class="btn" href="/auth/youtube/connect?return_to={back}">'
         "Connect YouTube</a></p>"
         '<details class="auth-details"><summary>Use my own Google Cloud client '
@@ -1029,6 +1044,44 @@ def _network_opt_in(result) -> str:
     )
 
 
+# What each group's settings mean for the owner, once they are (to be) set. The
+# values themselves are folded away beneath.
+_GROUP_MEANINGS = {
+    "encoder": "The best quality your camera offers.",
+    "recording": "Records all the time, and makes room by deleting the oldest.",
+    "time": "Keeps the right time by itself.",
+    "image": "Colours and light for outdoor games.",
+}
+
+
+def _settings_text(result) -> str:
+    meaning = _GROUP_MEANINGS.get(result.group)
+    summary = html.escape(result.summary)
+    if not meaning or result.status not in ("would apply", "already set", "applied"):
+        return f"<p>{summary}</p>"
+    return (
+        f"<p>{meaning}</p><details><summary>Details</summary><p>{summary}</p></details>"
+    )
+
+
+def _nothing_to_set(results) -> bool:
+    """Whether the camera already has everything setup would set. The fixed
+    address is an extra, so an offer of it does not count; recording is skipped
+    only for a camera that switches it by itself."""
+    return bool(results) and all(
+        r.status == "already set"
+        or (r.group, r.status) in (("network", "would apply"), ("recording", "skipped"))
+        for r in results
+    )
+
+
+def _settings_outcome(results) -> list[dict]:
+    """What the review step says about each group."""
+    return [
+        {"group": r.group, "status": r.status, "summary": r.summary} for r in results
+    ]
+
+
 def _settings_card(result, *, plan: bool) -> str:
     """One setting group as a panel: name, status, what it sets, and why not."""
     label = _GROUP_LABELS.get(result.group, result.group.title())
@@ -1044,9 +1097,7 @@ def _settings_card(result, *, plan: bool) -> str:
         f"<h2>{html.escape(label)}</h2>",
         f'<span class="badge {badge}">{html.escape(text)}</span>',
         "</div>",
-        _network_opt_in(result)
-        if network_offer
-        else f"<p>{html.escape(result.summary)}</p>",
+        _network_opt_in(result) if network_offer else _settings_text(result),
     ]
     if result.group == "network" and result.status in ("would apply", "applied"):
         if network_offer:
@@ -1079,14 +1130,18 @@ def _camera_settings_body(results, *, plan: bool, known_as: str = "") -> str:
     outcome of applying it. ``known_as`` names the configured camera this one
     turned out to be."""
     # After Apply the page's own lede ("What the camera reports now.") says it.
-    lines = (
-        [
+    ready = plan and _nothing_to_set(results)
+    lines = []
+    if ready:
+        lines.append(
+            '<div class="banner banner--ok"><strong>Your camera is ready for games'
+            "</strong></div>"
+        )
+    elif plan:
+        lines.append(
             '<p class="muted">Setup reads the camera and sets what it can. Anything '
             "already right is left as it is.</p>"
-        ]
-        if plan
-        else []
-    )
+        )
     if known_as:
         lines.append(
             '<div class="banner banner--ok">This is your camera '
@@ -1100,9 +1155,7 @@ def _camera_settings_body(results, *, plan: bool, known_as: str = "") -> str:
             "later from the dashboard.</div>"
         )
     lines.extend(_settings_card(r, plan=plan) for r in results)
-    # Apply is offered whenever the camera answered: it also reads every group
-    # back, so a camera already set up still gets its per-group result.
-    to_apply = plan and any(r.status != "unreachable" for r in results)
+    to_apply = plan and not ready and any(r.status != "unreachable" for r in results)
     retry = (not plan) and any(not r.ok for r in results)
     buttons = ['<a class="btn-ghost btn" href="/setup/camera">Back</a>']
     # Trying again re-reads the camera first, so the owner sees what is there now.
@@ -1114,6 +1167,10 @@ def _camera_settings_body(results, *, plan: bool, known_as: str = "") -> str:
         buttons.append('<a class="btn-ghost btn" href="/setup/tracking">Skip</a>')
         buttons.append('<button class="btn" type="submit">Apply</button>')
     else:
+        if ready and any(r.status == "would apply" for r in results):
+            buttons.append(
+                '<button class="btn btn-secondary" type="submit">Fix the address</button>'
+            )
         buttons.append('<a class="btn" href="/setup/tracking">Continue</a>')
     lines.append(f'<div class="row">{"".join(buttons)}</div>')
     return (
@@ -1123,7 +1180,16 @@ def _camera_settings_body(results, *, plan: bool, known_as: str = "") -> str:
     )
 
 
-def _camera_body(state) -> str:
+def _camera_page(body: str) -> str:
+    return _page(
+        "camera",
+        "Camera",
+        "Find the camera on your network, or enter it yourself.",
+        body,
+    )
+
+
+def _camera_body(state, message: str = "") -> str:
     """Return the camera step's form markup for a wizard state.
 
     Split out from the route so it can be rendered without a request --
@@ -1134,7 +1200,15 @@ def _camera_body(state) -> str:
     # is still here, folded away, for a camera on another subnet or with
     # ONVIF discovery turned off.
     manual_open = " open" if state.camera_ip else ""
+    kept = bool(state.camera_password)
+    password_hint = (
+        '<span class="hint">Password kept. Leave empty to use it.</span>'
+        if kept
+        else ""
+    )
+    alert = f'<p class="warn">{html.escape(message)}</p>' if message else ""
     return (
+        f"{alert}"
         '<form method="post" action="/setup/camera" id="camera-form">'
         '<section class="panel">'
         '<div class="btn-row">'
@@ -1151,7 +1225,9 @@ def _camera_body(state) -> str:
         "<label>Username"
         f'<input name="camera_username" id="camera-username" type="text" value="{html.escape(state.camera_username)}" required></label>'
         "<label>Password"
-        '<input name="camera_password" id="camera-password" type="password" value="" placeholder="(set on save)" required>'
+        '<input name="camera_password" id="camera-password" type="password" value="" '
+        'placeholder="The password you set in the camera&#x27;s own app"'
+        f"{'' if kept else ' required'}>{password_hint}"
         "</label>"
         f'<details class="panel"{manual_open}>'
         "<summary>Enter the camera manually</summary>"
@@ -1162,8 +1238,8 @@ def _camera_body(state) -> str:
         "</label>"
         "<label>Name"
         f'<input name="camera_name" id="camera-name" type="text" value="{html.escape(state.camera_name)}" required>'
-        '<span class="hint">Names the [CAMERA.&lt;name&gt;] section in '
-        "config.ini. Anything you like, e.g. <code>field</code>.</span></label>"
+        '<span class="hint">Anything you like, such as <code>field</code>.</span>'
+        "</label>"
         "<label>Make"
         '<select name="camera_type" id="camera-type" required>'
         f'<option value="dahua" {"selected" if state.camera_type == "dahua" else ""}>Dahua</option>'
@@ -1255,11 +1331,8 @@ def build_router(
             else ""
         )
         body = (
-            "<p>This wizard walks through the minimum config to get "
-            "Soccer-Cam recording: where to store videos and one camera "
-            "to poll. After you finish, integrations (YouTube, NTFY, "
-            "PlayMetrics, TeamSnap) and any advanced settings live on "
-            '<a href="/config">Settings</a>.</p>'
+            "<p>Choose where videos are saved and connect your camera. You can "
+            "add phone notifications and team calendars later.</p>"
             '<p class="row"><a class="btn" href="/setup/storage">Get started</a>'
             f"{first_recording_link}</p>"
         )
@@ -1310,16 +1383,14 @@ def build_router(
         # no PyQt tray is running. The page-level JS picks the right one.
         if is_windows:
             help_html = (
-                '<span class="muted">Where game videos and per-game state are saved. '
-                "Pre-filled with a path the service can write to without "
-                "elevating; pick a different drive (e.g., a larger one) "
-                "if you want videos elsewhere.</span>"
+                '<span class="muted">Games can take tens of GB. If you choose a USB '
+                f"drive, keep it plugged in.{_free_space(path)}</span>"
             )
         else:
             help_html = (
-                '<span class="muted">Where game videos and per-game state are saved. '
-                "On a Linux/Docker host this is the path inside the container "
-                "(typically <code>/app/shared_data</code>).</span>"
+                '<span class="muted">Games can take tens of GB. In Docker this is '
+                "the folder inside the container (usually "
+                f"<code>/app/shared_data</code>).{_free_space(path)}</span>"
             )
         body = (
             problem_html
@@ -1487,15 +1558,7 @@ def build_router(
             if state.camera_name.lower() in taken:
                 state.camera_name = _free_camera_name(taken)
         # No password echo on render (sensitive)
-        body = _camera_body(state)
-        resp = HTMLResponse(
-            _page(
-                "camera",
-                "Camera",
-                "Find the camera on your network, or enter it yourself.",
-                body,
-            )
-        )
+        resp = HTMLResponse(_camera_page(_camera_body(state)))
         resp.set_cookie(
             key=cookie_name(),
             value=token,
@@ -1606,9 +1669,10 @@ def build_router(
 
     @router.post("/camera/identify")
     async def camera_identify(
-        camera_ip: str = Form(...),
-        camera_username: str = Form(...),
-        camera_password: str = Form(...),
+        request: Request,
+        camera_ip: str = Form(""),
+        camera_username: str = Form(""),
+        camera_password: str = Form(""),
     ) -> dict:
         """Confirm what the device at this address is, using credentials.
 
@@ -1616,34 +1680,18 @@ def build_router(
         whether it is Reolink or Dahua, and a successful authenticated probe
         is proof where an ONVIF scope was only a hint.
         """
-        from video_grouper.cameras.discovery import anything_answers, identify_camera
-
         ip = camera_ip.strip()
+        username = camera_username.strip() or "admin"
+        password = camera_password or _kept_password(
+            get(request.cookies.get(cookie_name())), ip, username
+        )
         if not ip:
-            return {"ok": False, "message": "Enter an address first."}
-
-        if not await anything_answers(ip):
-            return {"ok": False, "message": _nothing_answered(ip)}
-        try:
-            result = await identify_camera(ip, camera_username, camera_password)
-        except Exception as exc:
-            logger.warning("Identify failed for %s: %s", ip, exc)
-            return {"ok": False, "message": f"Could not reach {ip}: {exc}"}
-
-        if result is None:
-            return {"ok": False, "message": await _no_camera_message(ip)}
-
-        camera_type, info = result
-        return {
-            "ok": True,
-            "camera_type": camera_type,
-            "name": info.name,
-            "model": info.model,
-            "message": " ".join(
-                p for p in (info.manufacturer, info.model, info.name) if p
-            )
-            or f"{camera_type} at {ip}",
-        }
+            return {"ok": False, "message": "Enter the camera's address first."}
+        if not password:
+            return {"ok": False, "message": _PASSWORD_FIRST}
+        result = await _test_connection(ip, username, password)
+        logger.info("SETUP: connection test of %r: %s", ip, result["message"])
+        return result
 
     @router.post("/camera/test")
     async def camera_test(
@@ -1714,17 +1762,31 @@ def build_router(
         camera_name: str = Form(...),
         camera_ip: str = Form(...),
         camera_username: str = Form(...),
-        camera_password: str = Form(...),
-    ) -> RedirectResponse:
+        camera_password: str = Form(""),
+    ) -> Response:
         token = request.cookies.get(cookie_name())
         state = get(token)
         if state is None:
             return RedirectResponse(url="/setup/welcome", status_code=303)
-        state.camera_type = camera_type
-        state.camera_name = camera_name.strip() or "default"
-        state.camera_ip = camera_ip.strip()
-        state.camera_username = camera_username.strip() or "admin"
-        state.camera_password = camera_password
+        entered = {
+            "camera_type": camera_type,
+            "camera_name": camera_name.strip() or "default",
+            "camera_ip": camera_ip.strip(),
+            "camera_username": camera_username.strip() or "admin",
+        }
+        password = camera_password or _kept_password(
+            state, entered["camera_ip"], entered["camera_username"]
+        )
+        if not password:
+            # What was typed is shown again but not remembered: the kept password
+            # belongs to the address and user name it was entered with.
+            shown = replace(state, **entered, camera_password="")
+            return HTMLResponse(
+                _camera_page(_camera_body(shown, _PASSWORD_FIRST)), status_code=422
+            )
+        for name, value in entered.items():
+            setattr(state, name, value)
+        state.camera_password = password
         state.camera_skipped = False
         state.camera_settings = []
         # A Reolink is configured through its own API next; other makes go on.
@@ -1803,6 +1865,11 @@ def build_router(
         known_as = _recognise(state, state.camera_serial, state.camera_mac)
         if known_as:
             state.camera_name = known_as
+        if _nothing_to_set(results):
+            # There is no Apply to report on, so the review says this.
+            state.camera_settings = _settings_outcome(
+                [r for r in results if r.status != "would apply"]
+            )
         return HTMLResponse(
             _page(
                 "camera",
@@ -1854,10 +1921,7 @@ def build_router(
                 results.append(net)
         finally:
             await cam.close()
-        state.camera_settings = [
-            {"group": r.group, "status": r.status, "summary": r.summary}
-            for r in results
-        ]
+        state.camera_settings = _settings_outcome(results)
         return HTMLResponse(
             _page(
                 "camera",
@@ -2169,12 +2233,16 @@ def build_router(
                 if conn["connected"] and conn["quota_project"]
                 else None
             )
-            body = _render_publisher_youtube_body(conn, byo, long_uploads)
+            body = _render_publisher_youtube_body(
+                conn, byo, long_uploads, sharing_note=_sharing_note()
+            )
         else:
             long_uploads = (
                 _youtube_long_uploads_status(state.storage_path) if has_token else None
             )
-            body = _render_youtube_body(has_secret, has_token, long_uploads)
+            body = _sharing_note() + _render_youtube_body(
+                has_secret, has_token, long_uploads
+            )
         resp = HTMLResponse(
             _page(
                 "youtube",
@@ -2246,13 +2314,25 @@ def build_router(
         # source of truth for "did OAuth succeed". The /finish handler
         # uses the same check to decide whether to set
         # [YOUTUBE].enabled = true in config.ini.
+        from video_grouper.web.youtube_connect import youtube_connection
+
         yt_token = Path(state.storage_path) / "youtube" / "token.json"
-        yt_line = (
-            "<dt>YouTube</dt><dd><code class='ok'>Authorized</code></dd>"
-            if yt_token.exists()
-            else "<dt>YouTube</dt><dd><span class='muted'>Skipped &mdash; "
-            "set up later from the dashboard</span></dd>"
-        )
+        conn = youtube_connection(Path(state.storage_path))
+        uploads = False
+        if conn["connected"] and not conn["quota_project"]:
+            youtube = (
+                "Connected. Uploads wait until your "
+                '<a href="/setup/youtube">upload allowance</a> is set up'
+            )
+        elif conn["connected"] or yt_token.exists():
+            uploads = True
+            youtube = "Connected. Finished games upload by themselves"
+        else:
+            youtube = (
+                "<span class='muted'>Not set up &mdash; you can do it later from "
+                "the Status page</span>"
+            )
+        yt_line = f"<dt>YouTube</dt><dd>{youtube}</dd>"
         existing = _existing_config()
         if state.tracking:
             tracking = _tracking_summary(state.tracking)
@@ -2264,8 +2344,18 @@ def build_router(
             "<dt>Camera</dt><dd><span class='muted'>Skipped &mdash; add one "
             "later from the dashboard</span></dd>"
             if state.camera_skipped
-            else f"<dt>Camera</dt><dd>{html.escape(state.camera_type)} <code>{html.escape(state.camera_name)}</code> "
-            f"@ <code>{html.escape(state.camera_ip)}</code> (user <code>{html.escape(state.camera_username)}</code>)</dd>"
+            else f"<dt>Camera</dt><dd>{html.escape(state.camera_type.title())} camera "
+            f"at <code>{html.escape(state.camera_ip)}</code></dd>"
+        )
+        after_saving = (
+            "Soccer-Cam starts once you add a camera from the Status page."
+            if state.camera_skipped
+            else "After you save, Soccer-Cam looks for new recordings on the camera "
+            + (
+                "and uploads your finished games to YouTube."
+                if uploads
+                else "and makes your game videos."
+            )
         )
         settings_line = ""
         if state.camera_settings and not state.camera_skipped:
@@ -2282,7 +2372,7 @@ def build_router(
         )
         body = (
             '<div class="summary"><dl>'
-            f"<dt>Storage path</dt><dd><code>{html.escape(state.storage_path)}</code></dd>"
+            f"<dt>Videos are saved in</dt><dd><code>{html.escape(state.storage_path)}</code></dd>"
             f"{camera_line}"
             f"{settings_line}"
             f"{team_line}"
@@ -2290,12 +2380,11 @@ def build_router(
             f"{yt_line}"
             "</dl></div>"
             f'<form method="post" action="/setup/finish">'
-            f'<p class="muted">Saving will write <code>{html.escape(str(config_path))}</code> '
-            "with these values plus safe defaults for everything else. After save, "
-            'visit <a href="/config">/config</a> for NTFY, PlayMetrics, TeamSnap.</p>'
+            f'<p class="muted">{after_saving} Phone notifications and team calendars '
+            "are in Settings.</p>"
             '<div class="row">'
             '<a class="btn-ghost btn" href="/setup/youtube">Back</a>'
-            '<button class="btn" type="submit">Save configuration</button>'
+            '<button class="btn" type="submit">Save and start</button>'
             "</div></form>"
         )
         return HTMLResponse(_page("summary", "Review & save", "Almost done.", body))
@@ -2365,14 +2454,59 @@ def _nothing_answered(address: str) -> str:
     )
 
 
+_PASSWORD_FIRST = "Enter the camera's password first."
+
+
+def _kept_password(state, address: str, username: str) -> str:
+    """The password entered earlier in this setup, or "". Only for the address and
+    user name it was entered with, so it is never sent to another device."""
+    if state is None or (address, username) != (
+        state.camera_ip,
+        state.camera_username,
+    ):
+        return ""
+    return state.camera_password
+
+
+async def _test_connection(address: str, username: str, password: str) -> dict:
+    """Sign in to the camera and say how it went, always in words."""
+    from video_grouper.cameras.discovery import anything_answers, identify_camera
+
+    try:
+        if not await anything_answers(address):
+            return {"ok": False, "message": _nothing_answered(address)}
+        found = await identify_camera(address, username, password)
+        if found is None:
+            return {"ok": False, "message": await _no_camera_message(address)}
+    except Exception as exc:
+        logger.warning("SETUP: connection test failed (%s)", type(exc).__name__)
+        return {
+            "ok": False,
+            "message": f"The test of {address} didn't finish. Try again.",
+        }
+
+    camera_type, info = found
+    model = info.model or ""
+    if not model.lower().startswith(info.manufacturer.lower()):
+        model = f"{info.manufacturer} {model}".strip()
+    name = f" ({info.name})" if info.name and info.name != info.model else ""
+    return {
+        "ok": True,
+        "camera_type": camera_type,
+        "name": info.name,
+        "model": info.model,
+        "message": f"Connected to {model}{name}",
+    }
+
+
 async def _no_camera_message(address: str) -> str:
     """Why no camera could be signed in to at an address."""
     from video_grouper.cameras.discovery import anything_answers, is_a_camera
 
     if await is_a_camera(address):
         return (
-            f"The camera at {address} refused the sign-in. "
-            "Check the username and password."
+            "The camera refused the sign-in. Check the user name and password. "
+            "After several wrong tries, wait 5 minutes."
         )
     if not await anything_answers(address):
         return _nothing_answered(address)
@@ -2429,7 +2563,7 @@ def _tracking_body(choice: str, autocam_path: str, message: str = "") -> str:
             (
                 tracking_choice.CUSTOM,
                 "Keep my processing steps",
-                "Leaves the steps in config.ini as they are.",
+                "Keeps the steps you set up yourself.",
             )
         )
     rows = []
@@ -2466,7 +2600,7 @@ def _tracking_body(choice: str, autocam_path: str, message: str = "") -> str:
 
 def _tracking_summary(choice: str) -> str:
     return {
-        tracking_choice.HOMEGROWN: "Homegrown. Your videos follow the ball.",
+        tracking_choice.HOMEGROWN: "Built in. Your videos follow the ball.",
         tracking_choice.AUTOCAM: "AutoCam. Your videos follow the ball.",
         tracking_choice.NONE: "None. Only the full-field video.",
     }.get(choice, "Your own processing steps.")

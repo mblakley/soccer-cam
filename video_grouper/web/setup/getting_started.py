@@ -39,7 +39,7 @@ def _where_to_watch(config: Config) -> str:
     if youtube["connected"] and not youtube["quota_project"]:
         return (
             "YouTube uploads are paused until you "
-            '<a href="/auth/youtube/quota">set up your YouTube quota</a>. '
+            '<a href="/auth/youtube/quota">set up your upload allowance</a>. '
             + _ON_YOUTUBE
         )
     return _ON_YOUTUBE

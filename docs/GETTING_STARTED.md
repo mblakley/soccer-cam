@@ -81,10 +81,10 @@ On either make, **disable AI features** (motion detection, face detection, etc.)
 3. Setup opens in your browser (or right-click the tray icon and choose **Open Dashboard**). It asks for:
    - **Storage** -- where to save videos (the suggested folder is fine)
    - **Camera** -- click **Scan for cameras**, pick yours, and enter the camera's password
-   - **Camera settings** (Reolink) -- check what setup will set and click **Apply**
-   - **Ball tracking** -- who makes the video that follows the ball. **Homegrown** is already picked: it runs on this computer, is free, and needs no account. **AutoCam** uses the AutoCam app if you have it installed. **None** keeps only the full-field video. Change it any time under **Settings → Ball tracking**.
+   - **Camera settings** (Reolink) -- check what setup will set and click **Apply**; if the camera is ready for games, click **Continue**
+   - **Ball tracking** -- who makes the video that follows the ball. **Built in (free)** is already picked: it runs on this computer, is free, and needs no account. **AutoCam** uses the AutoCam app if you have it installed. **None** keeps only the full-field video. Change it any time under **Settings → Ball tracking**.
    - **Team Tech Tools** and **YouTube** -- optional; you can skip both and set them up later. If you manage several Team Tech Tools teams, select the team that should receive this installation's recordings and provide its game schedule.
-4. Click **Save configuration**. You'll see a soccer-cam icon in your system tray -- right-click it to open the dashboard and monitor progress.
+4. Click **Save and start**. You'll see a soccer-cam icon in your system tray -- right-click it to open the dashboard and monitor progress.
 
 ### Option B: From Source (for developers)
 
