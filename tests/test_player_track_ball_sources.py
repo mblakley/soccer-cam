@@ -56,12 +56,57 @@ def test_detections_keep_the_most_confident_candidate(tmp_path):
         ]
     }
 
-    track = ball_sources.from_detections(path, game)
+    track = ball_sources.from_detections(ball_sources.read_detections(path, game))
 
     assert [(f, e["x"], e["measured"]) for f, e in track.items()] == [
         (0, 2.0, True),
         (8, 3.0, False),
     ]
+
+
+def test_a_trimmed_render_log_is_shifted_to_global_frames(tmp_path):
+    path = tmp_path / "render.jsonl"
+    path.write_text('{"xy": [1, 2], "f": 1, "t": 0.0}\n', "utf-8")
+
+    track = ball_sources.from_target(ball_sources.read_aim(path, offset=1160))
+
+    assert list(track) == [1160]
+    assert (track[1160]["x"], track[1160]["measured"]) == (1.0, True)
+
+
+def test_a_spot_that_always_has_a_candidate_is_dropped():
+    spare = {"x": 500.0, "y": 100.0, "conf": 0.9}
+    # A look-alike that jitters across a cell boundary is still one spot.
+    frames = {
+        f: [
+            dict(spare, x=500.0 + 7 * (f % 2)),
+            {"x": 40.0 * f, "y": 900.0, "conf": 0.5},
+        ]
+        for f in range(100)
+    }
+    frames[100] = [spare]
+
+    kept = ball_sources.drop_static(frames, share=0.5)
+
+    assert 100 not in kept
+    assert [kept[f][0]["x"] for f in range(100)] == [40.0 * f for f in range(100)]
+
+
+def test_fill_gaps_takes_the_second_source_only_where_it_saw_a_ball():
+    def entry(x, measured):
+        return {"x": x, "y": 0.0, "measured": measured, "source": "s"}
+
+    first = {0: entry(1, True), 1: entry(2, False), 2: entry(3, False)}
+    second = {
+        0: entry(9, True),
+        1: entry(8, True),
+        2: entry(7, False),
+        3: entry(6, True),
+    }
+
+    track = ball_sources.fill_gaps(first, second)
+
+    assert [track[f]["x"] for f in range(4)] == [1, 8, 3, 6]
 
 
 def test_segment_track_keeps_filled_positions_unmeasured(tmp_path):

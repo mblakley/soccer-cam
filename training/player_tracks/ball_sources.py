@@ -2,11 +2,18 @@
 
 Sources:
 
-* ``autocam_gui``: a ball box per frame of ``combined.mp4`` (``x0 y0 x1 y1`` in source
-  pixels, line ``i`` = global frame ``i``) with the smoothed ball target (``f`` counted
-  from 1) as the fallback position.
-* ``autocam_gui_detections``: its raw ball candidates on every 4th frame; the most
-  confident one, if it reaches ``MIN_CONFIDENCE``, counts as measured.
+* ``autocam_gui``: the crop box its renderer follows, per frame (``x0 y0 x1 y1`` in
+  source pixels, line ``i`` = global frame ``i``), with the smoothed camera target (``f``
+  counted from 1) as the fallback. The box is centred on that target: neither is a ball
+  detection.
+* ``autocam_gui_target``: that camera target alone, from the log the app saves beside
+  every render. ``f`` counts frames of the video that was rendered, so a log of a trimmed
+  video needs ``--aim-offset`` (the trim, in frames) to reach global frames.
+* ``autocam_gui_detections``: the candidates of its ball detector, re-run by us on every
+  4th frame (the app saves none). The most confident one, if it reaches
+  ``MIN_CONFIDENCE``, counts as measured. The ``static_removed`` variant first drops
+  spots that hold a candidate in ``STATIC_SHARE`` or more of the frames: spare balls and
+  look-alikes, which otherwise outrank the ball.
 * ``segment_track``: our per-segment ``ball-track.json`` (global frames, stride 4).
 
 A frame of a ``ball_track/1`` file is ``{x, y, measured, source}``. ``measured`` means the
@@ -24,6 +31,8 @@ What makes an ``autocam_gui`` box measured (both chosen on Spencerport 2026-05-3
         --ballboxes boxes.txt --aim aim.jsonl --start 0 --end 81800 --output ball.json
     python -m training.player_tracks.ball_sources export --source autocam_gui_detections \
         --detections detections.jsonl --game game.json --output ball.json
+    python -m training.player_tracks.ball_sources export --source autocam_gui_target \
+        --aim render.mp4.jsonl --aim-offset 1160 --output ball.json
     python -m training.player_tracks.ball_sources export --source segment_track \
         --game game.json --stats stats/ --start 0 --end 81800 --output ball.json
     python -m training.player_tracks.ball_sources score --ballboxes boxes.txt \
@@ -47,20 +56,25 @@ TIGHT_BOX_PX = 150.0
 HELD_FRAMES = 5
 MIN_CONFIDENCE = 0.3
 MEASURED_CONFIDENCE = 0.999
+STATIC_CELL_PX = 12.0
+STATIC_SHARE = 0.05
 
 
 def read_ballboxes(path):
     return np.loadtxt(path, ndmin=2)
 
 
-def read_aim(path):
-    """``{global frame: (x, y)}``; the file also holds log lines, and counts from 1."""
+def read_aim(path, offset=0):
+    """``{global frame: (x, y)}``; the file also holds log lines, and counts from 1.
+
+    ``offset`` is the global frame of the logged video's first frame.
+    """
     aim = {}
     with open(path, encoding="utf-8-sig") as file:
         for line in file:
             if line.startswith('{"xy"'):
                 row = json.loads(line)
-                aim[row["f"] - 1] = tuple(row["xy"])
+                aim[row["f"] - 1 + offset] = tuple(row["xy"])
     return aim
 
 
@@ -92,25 +106,85 @@ def from_autocam(boxes, aim=None, tight_px=TIGHT_BOX_PX, held_frames=HELD_FRAMES
     return track
 
 
-def from_detections(path, game, min_confidence=MIN_CONFIDENCE):
-    """``{global frame: entry}`` from the most confident raw candidate of each frame."""
+def from_target(aim):
+    """``{global frame: entry}`` from the camera target alone.
+
+    ``measured`` only means the log has a position for the frame.
+    """
+    return {
+        frame: {
+            "x": float(x),
+            "y": float(y),
+            "measured": True,
+            "source": "autocam_gui:aim",
+        }
+        for frame, (x, y) in aim.items()
+    }
+
+
+def read_detections(path, game):
+    """``{global frame: [candidate row, ...]}``."""
     offsets = {s["seg"]: s["global_offset"] for s in game["segments"]}
-    best = {}
+    frames = {}
     with open(path, encoding="utf-8-sig") as file:
         for line in file:
             row = json.loads(line)
-            frame = offsets[row["seg"]] + row["f"]
-            if frame not in best or row["conf"] > best[frame]["conf"]:
-                best[frame] = row
-    return {
-        frame: {
+            frames.setdefault(offsets[row["seg"]] + row["f"], []).append(row)
+    return frames
+
+
+def _cell(row):
+    return round(row["x"] / STATIC_CELL_PX), round(row["y"] / STATIC_CELL_PX)
+
+
+def drop_static(frames, share=STATIC_SHARE):
+    """``frames`` without the candidates that sit where one nearly always sits.
+
+    A candidate is static when the 3x3 cells around it hold a candidate in ``share`` or
+    more of all the frames.
+    """
+    hits = {}
+    for frame, rows in frames.items():
+        for row in rows:
+            hits.setdefault(_cell(row), set()).add(frame)
+    static = {}
+
+    def is_static(cell):
+        if cell not in static:
+            x, y = cell
+            near = set().union(
+                *(hits.get((x + i, y + j), ()) for i in (-1, 0, 1) for j in (-1, 0, 1))
+            )
+            static[cell] = len(near) >= share * len(frames)
+        return static[cell]
+
+    kept = {
+        f: [r for r in rows if not is_static(_cell(r))] for f, rows in frames.items()
+    }
+    return {f: rows for f, rows in kept.items() if rows}
+
+
+def from_detections(frames, min_confidence=MIN_CONFIDENCE):
+    """``{global frame: entry}`` from the most confident candidate of each frame."""
+    track = {}
+    for frame, rows in frames.items():
+        row = max(rows, key=lambda r: r["conf"])
+        track[frame] = {
             "x": float(row["x"]),
             "y": float(row["y"]),
             "measured": row["conf"] >= min_confidence,
             "source": "autocam_gui_detections",
         }
-        for frame, row in best.items()
-    }
+    return track
+
+
+def fill_gaps(first, second):
+    """``first``, with ``second`` wherever ``first`` saw no ball and ``second`` did."""
+    track = dict(first)
+    for frame, entry in second.items():
+        if entry["measured"] and not track.get(frame, {}).get("measured"):
+            track[frame] = entry
+    return track
 
 
 def from_segment_tracks(paths):
@@ -260,6 +334,8 @@ def _provenance(inputs):
         "held_frames": HELD_FRAMES,
         "min_detection_confidence": MIN_CONFIDENCE,
         "measured_confidence": MEASURED_CONFIDENCE,
+        "static_cell_px": STATIC_CELL_PX,
+        "static_share": STATIC_SHARE,
     }
 
 
@@ -271,12 +347,16 @@ def _write(path, document):
 
 def _export(args):
     if args.source == "autocam_gui":
-        aim = read_aim(args.aim) if args.aim else None
+        aim = read_aim(args.aim, args.aim_offset) if args.aim else None
         track = from_autocam(read_ballboxes(args.ballboxes), aim)
         inputs = [p for p in (args.ballboxes, args.aim) if p]
+    elif args.source == "autocam_gui_target":
+        track = from_target(read_aim(args.aim, args.aim_offset))
+        inputs = [args.aim]
     elif args.source == "autocam_gui_detections":
         game = json.loads(args.game.read_text(encoding="utf-8"))
-        track = from_detections(args.detections, game)
+        frames = read_detections(args.detections, game)
+        track = from_detections(drop_static(frames) if args.drop_static else frames)
         inputs = [args.detections, args.game]
     else:
         game = json.loads(args.game.read_text(encoding="utf-8"))
@@ -295,6 +375,7 @@ def _score(args):
     labels = read_labels(args.labels, game)
     boxes = read_ballboxes(args.ballboxes)
     aim = read_aim(args.aim)
+    detections = read_detections(args.detections, game)
     ours_paths = segment_track_paths(game, args.stats)
     ours = from_segment_tracks(ours_paths.values())
 
@@ -314,9 +395,22 @@ def _score(args):
     providers = {
         "autocam_gui": from_autocam(boxes, aim),
         "autocam_gui_tight_only": from_autocam(boxes, aim, held_frames=0),
-        "autocam_gui_detections": from_detections(args.detections, game),
+        "autocam_gui_detections": from_detections(detections),
+        "autocam_gui_detections_static_removed": from_detections(
+            drop_static(detections)
+        ),
         "segment_track": ours,
     }
+    providers["segment_track+autocam_gui_detections"] = fill_gaps(
+        ours, providers["autocam_gui_detections"]
+    )
+    providers["segment_track+autocam_gui_detections_static_removed"] = fill_gaps(
+        ours, providers["autocam_gui_detections_static_removed"]
+    )
+    if args.target:
+        providers["autocam_gui_target"] = from_target(
+            read_aim(args.target, args.target_offset)
+        )
     frame_sets = {
         "whole_game": play,
         "our_segments": play & ours_segments,
@@ -326,7 +420,7 @@ def _score(args):
         name: {
             key: score(track, labels, frames, camera, scale)
             for key, frames in frame_sets.items()
-            # The other two have positions only every 4th frame.
+            # Detections and our track have positions only every 4th frame.
             if name.startswith("autocam_gui")
             and "detections" not in name
             or key == "like_for_like_stride4"
@@ -340,7 +434,7 @@ def _score(args):
         args.game,
         args.labels,
         args.camera,
-    ]
+    ] + ([args.target] if args.target else [])
     document = {
         "provenance": _provenance(inputs + list(ours_paths.values())),
         "play": args.play,
@@ -352,6 +446,7 @@ def _score(args):
         "human_labels_in_play": dict(
             Counter(a for f, (a, _) in labels.items() if f in play)
         ),
+        "target_offset_frames": args.target_offset,
         "our_segments": list(ours_paths),
         "scores": scores,
     }
@@ -363,14 +458,23 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
     export = commands.add_parser("export")
-    sources = ("autocam_gui", "autocam_gui_detections", "segment_track")
+    sources = (
+        "autocam_gui",
+        "autocam_gui_target",
+        "autocam_gui_detections",
+        "segment_track",
+    )
     export.add_argument("--source", choices=sources, required=True)
     export.add_argument("--start", type=int, default=0)
     export.add_argument("--end", type=int, default=10**9, help="exclusive")
+    export.add_argument("--aim-offset", type=int, default=0, help="frames")
+    export.add_argument("--drop-static", action="store_true")
     scoring = commands.add_parser("score")
     scoring.add_argument("--labels", type=Path, required=True)
     scoring.add_argument("--camera", type=Path, required=True)
     scoring.add_argument("--play", nargs="+", required=True, help="first:last")
+    scoring.add_argument("--target", type=Path, help="render log to score too")
+    scoring.add_argument("--target-offset", type=int, default=0, help="frames")
     scoring.add_argument("--field-length", type=float, help="known length, metres")
     for command in (export, scoring):
         command.add_argument("--ballboxes", type=Path)
