@@ -43,6 +43,8 @@ class ClipExtractionTask(BaseTask):
     render_plan: dict[str, Any] | None = field(default=None, hash=False)
     # YouTube privacy the server asked for this clip; None uses the configured default.
     privacy_status: str | None = None
+    # Cuts of this attempt that began and never returned: the program stopped.
+    interrupted_cuts: int = field(default=0, hash=False)
 
     def source_is_current(self) -> bool:
         from ...recording_locator import ready_broadcast_for, trimmed_raw_for
@@ -109,6 +111,7 @@ class ClipExtractionTask(BaseTask):
             "source_stamp": self.source_stamp,
             "render_plan": self.render_plan,
             "privacy_status": self.privacy_status,
+            "interrupted_cuts": self.interrupted_cuts,
         }
 
     @classmethod
@@ -129,6 +132,7 @@ class ClipExtractionTask(BaseTask):
             else None,
             render_plan=data.get("render_plan"),
             privacy_status=data.get("privacy_status"),
+            interrupted_cuts=int(data.get("interrupted_cuts") or 0),
         )
 
     def __str__(self) -> str:

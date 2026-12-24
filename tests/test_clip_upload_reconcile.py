@@ -537,3 +537,99 @@ class TestNoReelCompilationHere:
             "update_highlight",
         ):
             assert not hasattr(MomentApiClient, name), name
+
+
+class TestRestartDuringACut:
+    @staticmethod
+    async def _start(tmp_path, api, execute):
+        """Start the program on the saved queue and run what it restores."""
+        processor = _processor(tmp_path, _uploader_that_accepts("yt-1"), api)
+        ended = []
+        processor.on_clip_unfinished = ended.append
+        processor._queue = asyncio.PriorityQueue()
+        await processor.load_state()
+        _, _, task = processor._queue.get_nowait()
+        processor._in_progress_item = task
+        processor._items_by_key.clear()
+        with (
+            patch.object(ClipExtractionTask, "execute", execute),
+            patch.object(ClipExtractionTask, "source_is_current", return_value=True),
+        ):
+            await processor.process_item(task)
+        return ended
+
+    @pytest.fixture
+    def api(self):
+        api = MagicMock()
+        api.claim_clip = AsyncMock(
+            return_value={"clip_start_offset": 1, "clip_end_offset": 5}
+        )
+        api.finish_clip = AsyncMock(return_value={})
+        return api
+
+    async def _save_queue(self, tmp_path):
+        from video_grouper.task_processors.register_tasks import register_service_tasks
+
+        register_service_tasks()
+        task = _clip_task(tmp_path)
+        task.render_plan = {"attempt_id": "a-1"}
+        first = _processor(tmp_path, None)
+        first._in_progress_item = task
+        await first.save_state()
+
+    @pytest.mark.asyncio
+    async def test_the_cut_runs_again_and_finishes(self, tmp_path, api):
+        await self._save_queue(tmp_path)
+        with pytest.raises(Crash):
+            await self._start(tmp_path, api, AsyncMock(side_effect=Crash()))
+        api.finish_clip.assert_not_awaited()
+
+        ended = await self._start(tmp_path, api, AsyncMock(return_value=True))
+        api.finish_clip.assert_awaited_once_with("ccc-333", "a-1", "ready", "yt-1")
+        assert ended == []
+
+    @pytest.mark.asyncio
+    async def test_a_cut_that_keeps_ending_the_program_is_reported_failed(
+        self, tmp_path, api
+    ):
+        await self._save_queue(tmp_path)
+        crash = AsyncMock(side_effect=Crash())
+        for _ in range(ClipProcessor.max_interrupted_cuts):
+            with pytest.raises(Crash):
+                await self._start(tmp_path, api, crash)
+
+        ended = await self._start(tmp_path, api, crash)
+        assert crash.await_count == ClipProcessor.max_interrupted_cuts
+        api.finish_clip.assert_awaited_once_with("ccc-333", "a-1", "failed", None)
+        assert [task.clip_id for task in ended] == ["ccc-333"]
+
+    @pytest.mark.asyncio
+    async def test_ordinary_shutdowns_during_a_cut_never_fail_it(self, tmp_path, api):
+        await self._save_queue(tmp_path)
+        shutdown = AsyncMock(side_effect=asyncio.CancelledError())
+        for _ in range(ClipProcessor.max_interrupted_cuts + 2):
+            with pytest.raises(asyncio.CancelledError):
+                await self._start(tmp_path, api, shutdown)
+        assert shutdown.await_count == ClipProcessor.max_interrupted_cuts + 2
+        api.finish_clip.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_lapsed_attempt_is_looked_for_again(self, tmp_path, api):
+        """The program was off so long that the server took the clip back."""
+        await self._save_queue(tmp_path)
+        api.claim_clip = AsyncMock(return_value=None)
+        ended = await self._start(tmp_path, api, AsyncMock())
+        assert [task.clip_id for task in ended] == ["ccc-333"]
+
+    @pytest.mark.asyncio
+    async def test_ordinary_failures_do_not_count_as_interruptions(self, tmp_path, api):
+        task = _clip_task(tmp_path)
+        task.render_plan = {"attempt_id": "a-1"}
+        uploader = _uploader_that_accepts()
+        uploader.upload_video.side_effect = OSError("network")
+        processor = _processor(tmp_path, uploader, api)
+        with patch.object(ClipExtractionTask, "source_is_current", return_value=True):
+            for _ in range(5):
+                with pytest.raises(ClipUploadFailedError):
+                    await processor.process_item(task)
+        assert task.execute.await_count == 5

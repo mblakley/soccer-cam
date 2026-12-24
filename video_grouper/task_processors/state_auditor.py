@@ -134,6 +134,18 @@ class StateAuditor(PollingProcessor):
             return next(iter(self._download_processors.values()))
         return None
 
+    def _downloader_for(self, file_obj: RecordingFile) -> DownloadProcessor | None:
+        """The download processor of the camera that made this recording. None
+        while that camera is turned off: its files wait, and are not asked of
+        another camera, which does not have them. A file that names no
+        configured camera goes to the first one."""
+        owner = (file_obj.metadata or {}).get("camera_name")
+        if owner in self._download_processors:
+            return self._download_processors[owner]
+        if owner in {camera.name for camera in self.config.cameras}:
+            return None
+        return self.download_processor
+
     async def discover_work(self) -> None:
         """
         Audit all directories in storage_path and queue appropriate tasks.
@@ -265,7 +277,8 @@ class StateAuditor(PollingProcessor):
                         "download_failed",
                         "downloading",
                     ]:
-                        if self.download_processor:
+                        downloader = self._downloader_for(file_obj)
+                        if downloader:
                             recording_file = RecordingFile(
                                 start_time=file_obj.start_time,
                                 end_time=file_obj.end_time,
@@ -274,7 +287,7 @@ class StateAuditor(PollingProcessor):
                                 status=file_obj.status,
                                 skip=file_obj.skip,
                             )
-                            await self.download_processor.add_work(recording_file)
+                            await downloader.add_work(recording_file)
 
             # Check if ready for combining
             if (

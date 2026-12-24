@@ -147,6 +147,14 @@ itself to 1.0.0. Move over by hand:
 
 ## Step 4: Record a Game
 
+### Recordings Already on the Camera
+
+Soccer-Cam downloads what the camera records from the moment you finish setup, including a
+recording that is in progress then. Anything older stays on the camera. To get some of it, open
+**Choose which to download** under **Cameras** on the dashboard: it lists each older recording with
+its date, length and size, and downloads only the ones you pick. The list appears after Soccer-Cam
+has reached the camera. An install that was already downloading from a camera is not affected.
+
 ### Try a Test Recording First
 
 After the first setup save, Soccer-Cam opens an illustrated guide to making a short
@@ -292,4 +300,4 @@ See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for help with common issues like:
 - **Enable TeamSnap/PlayMetrics** -- auto-populate game info from your team schedule
 - **Enable NTFY notifications** -- get push notifications to identify game start/end times
 - **Set up for multiple cameras** -- add `[CAMERA.cam2]` sections to your config
-- **Run on Linux** -- use Docker: `docker compose up -d`
+- **Run on Linux** -- use Docker: `docker compose up -d`, then open `http://localhost:8765/setup` on the same computer

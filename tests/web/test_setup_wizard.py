@@ -890,18 +890,13 @@ def test_the_dashboard_link_opens_the_camera_step_to_add(tmp_path):
 def test_testing_a_camera_ends_its_session(client, monkeypatch):
     """The camera holds only a few API sessions, an abandoned one for an hour:
     the setup "Test" must log out whatever the result."""
-    import socket
-
+    from video_grouper.cameras import discovery
     from video_grouper.cameras.reolink import ReolinkCamera
 
-    class _Conn:
-        def __enter__(self):
-            return self
+    async def answers(address):
+        return True
 
-        def __exit__(self, *exc):
-            return False
-
-    monkeypatch.setattr(socket, "create_connection", lambda *a, **k: _Conn())
+    monkeypatch.setattr(discovery, "anything_answers", answers)
     calls: list[str] = []
 
     async def available(self):

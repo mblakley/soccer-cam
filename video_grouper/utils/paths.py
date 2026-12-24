@@ -221,6 +221,11 @@ def get_camera_state_path(storage_path: str) -> str:
     return os.path.join(storage_path, "camera_state.json")
 
 
+def get_older_recordings_path(storage_path: str) -> str:
+    """The list of recordings each camera held before it was set up here."""
+    return os.path.join(storage_path, "older_recordings.json")
+
+
 def get_match_info_dist_path() -> str:
     """Get the path to the match_info.ini.dist file.
 

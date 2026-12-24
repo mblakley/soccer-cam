@@ -11,6 +11,7 @@ import pytz
 
 from video_grouper.models import ConnectionEvent
 from video_grouper.utils.config import CameraConfig
+from video_grouper.utils.locking import FileLock
 from video_grouper.utils.paths import get_camera_state_path
 
 from . import register_camera
@@ -18,6 +19,9 @@ from .base import Camera, ConfigResult, DeviceInfo, describe_download_error
 
 # Default timeout for camera HTTP requests (30 seconds connect, 60 seconds read)
 CAMERA_HTTP_TIMEOUT = httpx.Timeout(60.0, connect=30.0)
+
+# How many files the camera is asked for at a time when listing recordings.
+FILES_PER_PAGE = 100
 
 logger = logging.getLogger(__name__)
 
@@ -101,18 +105,21 @@ class DahuaCamera(Camera):
     def _save_state(self):
         """Save this camera's state to the shared state file."""
         try:
-            # Load existing state for other cameras
-            all_state = {}
-            if os.path.exists(self._state_file):
-                with open(self._state_file) as f:
-                    all_state = json.load(f)
-            all_state[self.config.name] = {
-                "connection_events": self._connection_events,
-                "is_connected": self._is_connected,
-            }
+            # The poller keeps this camera's progress in the same file: keep
+            # every other field, and never leave a half-written file.
             os.makedirs(os.path.dirname(self._state_file), exist_ok=True)
-            with open(self._state_file, "w") as f:
-                json.dump(all_state, f, indent=4)
+            with FileLock(self._state_file):
+                all_state = {}
+                if os.path.exists(self._state_file):
+                    with open(self._state_file) as f:
+                        all_state = json.load(f)
+                cam_state = all_state.setdefault(self.config.name, {})
+                cam_state["connection_events"] = self._connection_events
+                cam_state["is_connected"] = self._is_connected
+                temp_path = self._state_file + ".tmp"
+                with open(temp_path, "w") as f:
+                    json.dump(all_state, f, indent=4)
+                os.replace(temp_path, self._state_file)
         except Exception as e:
             logger.error(f"Error saving camera state: {e}")
 
@@ -231,6 +238,26 @@ class DahuaCamera(Camera):
                 self._record_connection_event("disconnected", str(e))
             return False
 
+    async def get_clock(self) -> datetime | None:
+        """What the camera's own clock says now, or None if it can't be read."""
+        url = f"http://{self.device_ip}/cgi-bin/global.cgi?action=getCurrentTime"
+        auth = httpx.DigestAuth(self.username, self.password)
+        try:
+            if self._client:
+                response = await self._client.get(url, auth=auth)
+            else:
+                async with httpx.AsyncClient(timeout=CAMERA_HTTP_TIMEOUT) as client:
+                    response = await client.get(url, auth=auth)
+            if response.status_code != 200:
+                return None
+            # result=2026-12-23 21:02:32
+            return datetime.strptime(
+                response.text.split("=", 1)[1].strip(), "%Y-%m-%d %H:%M:%S"
+            )
+        except (httpx.HTTPError, IndexError, ValueError) as e:
+            logger.warning(f"Could not read the camera's clock: {e}")
+            return None
+
     async def get_file_list(
         self, start_time: datetime, end_time: datetime
     ) -> list[dict[str, Any]]:
@@ -276,16 +303,17 @@ class DahuaCamera(Camera):
                     logger.error(f"Failed to find media files: {response.status_code}")
                     return []
 
-                # Get the next files
-                nextfile_url = f"http://{self.device_ip}/cgi-bin/mediaFileFind.cgi?action=findNextFile&object={object_id}&count=100"
-                response = await client.get(nextfile_url, auth=auth)
-                await self._log_http_call(
-                    "get_file_list_next", response.request, response
-                )
-
-                if response.status_code == 200:
-                    current_file = {}
-                    raw_files = []
+                # Get the files, a page at a time
+                nextfile_url = f"http://{self.device_ip}/cgi-bin/mediaFileFind.cgi?action=findNextFile&object={object_id}&count={FILES_PER_PAGE}"
+                files: dict[str, dict[str, Any]] = {}  # by path
+                while True:
+                    response = await client.get(nextfile_url, auth=auth)
+                    await self._log_http_call(
+                        "get_file_list_next", response.request, response
+                    )
+                    if response.status_code != 200:
+                        break
+                    page: dict[str, dict[str, Any]] = {}
 
                     for line in response.text.strip().split("\n"):
                         if line.startswith("items["):
@@ -297,28 +325,27 @@ class DahuaCamera(Camera):
                             field = key.split(".")[1]
 
                             # Initialize dict for this file index if needed
-                            if file_index not in current_file:
-                                current_file[file_index] = {}
+                            file = page.setdefault(file_index, {})
 
                             # Map the fields to our expected output format
                             if field == "FilePath":
-                                current_file[file_index]["path"] = value
+                                file["path"] = value
                             elif field == "StartTime":
-                                current_file[file_index]["startTime"] = value
+                                file["startTime"] = value
                             elif field == "EndTime":
-                                current_file[file_index]["endTime"] = value
+                                file["endTime"] = value
+                            elif field == "Length" and value.isdigit():
+                                # Not "size", which a finished download is
+                                # checked against: this one is for showing.
+                                file["listed_size"] = int(value)
 
-                    # Convert our dict of dicts to a list of dicts
-                    for _, file_data in current_file.items():
-                        if (
-                            "path" in file_data
-                            and "startTime" in file_data
-                            and "endTime" in file_data
-                        ):
-                            raw_files.append(file_data)
-
-                    return raw_files
-                return []
+                    known = len(files)
+                    for file in page.values():
+                        if "path" in file and "startTime" in file and "endTime" in file:
+                            files.setdefault(file["path"], file)
+                    if len(page) < FILES_PER_PAGE or len(files) == known:
+                        break
+                return list(files.values())
             except (httpx.RequestError, httpx.HTTPStatusError) as e:
                 logger.error(f"Failed to get file list from camera: {e}")
                 return []

@@ -57,6 +57,20 @@ _STUCK = [
     }
 ]
 
+# Two recordings that were on a camera before setup, one of them chosen.
+_OLDER = {
+    "Field cam": [
+        {
+            "path": f"/{day}.mp4",
+            "startTime": f"{day} 10:00:00",
+            "endTime": f"{day} 11:35:00",
+            "size": 9_400_000_000,
+            "status": status,
+        }
+        for day, status in (("2026-08-08", "queued"), ("2026-08-15", "available"))
+    ]
+}
+
 # Games as _scan_games reports them: one finished, one whose pipeline failed
 # partway (so the per-step badges and the retry button show).
 _GAMES: list[dict[str, Any]] = [
@@ -209,7 +223,8 @@ def render_all() -> dict[str, str]:
         "Running &mdash; AutoCam parented.</p>",
         "__UPDATES_BLOCK__": auth_server._render_updates_section(update_status),
         "__QUEUES_BLOCK__": auth_server._render_queues_section(_STATUS),
-        "__CAMERAS_BLOCK__": auth_server._render_cameras_section(_STATUS),
+        "__CAMERAS_BLOCK__": auth_server._render_cameras_section(_STATUS)
+        + auth_server._render_older_recordings_link(_OLDER),
         "__GAMES_BLOCK__": auth_server._render_games_section(_GAMES),
     }.items():
         dash = dash.replace(placeholder, value)
@@ -258,6 +273,7 @@ def render_all() -> dict[str, str]:
         # leaks into the preview. Its JS finds no live feed here, but the
         # layout is real.
         "stitch.html": stitch_calibration._render_page({"errors": []}),
+        "older-recordings.html": auth_server._render_older_recordings_page(_OLDER),
         "skip-download.html": auth_server._render_skip_confirm_page(_STUCK[0]),
     }
 
@@ -389,6 +405,7 @@ _GROUPS: list[tuple[str, str, list[tuple[str, str, str]]]] = [
                 "Choose a game",
                 "/recordings/2026.08.22-09.30.00/game",
             ),
+            ("older-recordings.html", "Older recordings", "/older-recordings"),
             ("stitch.html", "Seam calibration", "/stitch"),
             ("signed-in.html", "Signed in", "after OAuth"),
         ],

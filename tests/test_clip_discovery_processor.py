@@ -1040,3 +1040,110 @@ async def test_another_account_with_an_equal_work_sum_is_asked_again(tmp_path):
     await processor.discover_work()
     assert api.calls[: 2 * len(first)] == first * 2
     assert [t.tag_id for t in clips.tasks] == ["tag-00000001"]
+
+
+class LeasingMomentApi(FakeMomentApi):
+    """A server that leases renders and offers a failed clip again, up to
+    three attempts in all. Its work counter does not move for that."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.retry_safe = True
+        self.attempts = 0
+
+    async def get_pending_tags(self, game_session_id: str):
+        self.calls.append(f"pending:{game_session_id}")
+        done = {c["moment_tag_id"] for c in self.clips if c["status"] != "pending"}
+        return [
+            dict(t, retry_safe_clip=True, render_leases=True)
+            for t in self.tags.values()
+            if t["id"] not in done
+        ]
+
+    async def claim_clip(self, clip_id, plan):
+        return {"clip_start_offset": plan["start"], "clip_end_offset": plan["end"]}
+
+    async def finish_clip(self, clip_id, attempt_id, status, youtube_video_id):
+        [clip] = self.clips
+        if status == "failed":
+            self.attempts += 1
+            status = "pending" if self.attempts < 3 else "failed"
+        clip["status"] = status
+        return clip
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failures", [1, 99])
+async def test_a_clip_offered_again_after_failing_is_cut_again(
+    tmp_path, monkeypatch, failures
+):
+    """No restart and no work-counter change needed: the app knows the clip
+    failed here, and looks for it a few minutes later. Once the server stops
+    offering it, the game is left alone again."""
+    _stage_group(tmp_path, "complete")
+    api = LeasingMomentApi()
+    api.add_tag("tag-00000001")
+    changes = RemoteChanges()
+    changes.note(work=4, schedule=1)
+    processor, _, clock = _processor(tmp_path, api, changes=changes)
+    config = MagicMock()
+    config.youtube.privacy_status = "unlisted"
+    uploader = MagicMock(upload_video=MagicMock(return_value="yt-1"))
+    clips = ClipProcessor(str(tmp_path), config, api, youtube_uploader=uploader)
+    processor = ClipDiscoveryProcessor(
+        str(tmp_path), processor.config, api, clips, changes=changes
+    )
+    processor._clock = clock
+    cuts = []
+
+    async def cut(self):
+        cuts.append(clock.now)
+        if len(cuts) <= failures:
+            return False
+        Path(self.clip_output_path).parent.mkdir(exist_ok=True)
+        Path(self.clip_output_path).write_bytes(b"clip")
+        return True
+
+    monkeypatch.setattr(
+        "video_grouper.task_processors.tasks.clips.clip_extraction_task."
+        "ClipExtractionTask.execute",
+        cut,
+    )
+
+    async def poll_for(hours: float) -> None:
+        for _ in range(int(hours * 60)):
+            await processor.discover_work()
+            while clips.get_queue_size():
+                _, _, task = clips._queue.get_nowait()
+                clips._items_by_key.clear()
+                await clips.process_item(task)
+                clips._queued_items.clear()
+            clock.now += 60
+
+    await poll_for(3)
+    if failures == 1:
+        assert [c["status"] for c in api.clips] == ["ready"]
+        assert cuts == [1000.0, 1000.0 + processor.unfinished_recheck_seconds]
+    else:
+        assert [c["status"] for c in api.clips] == ["failed"]
+        assert len(cuts) == 3
+    settled = list(api.calls)
+    await poll_for(24)
+    assert api.calls == settled  # nothing changed: nothing asked
+
+
+@pytest.mark.asyncio
+async def test_a_clip_that_never_finishes_is_not_looked_for_for_ever(tmp_path):
+    _stage_group(tmp_path, "complete")
+    api = LeasingMomentApi()
+    api.add_tag("tag-00000001")
+    changes = RemoteChanges()
+    changes.note(work=4, schedule=1)
+    processor, clips, clock = _processor(tmp_path, api, changes=changes)
+    for _ in range(48 * 60):
+        await processor.discover_work()
+        while clips.tasks:  # another program holds the clip, every time
+            clips.on_clip_unfinished(clips.tasks.pop())
+        clock.now += 60
+    asked = api.calls.count(f"pending:{SESSION}")
+    assert asked == 1 + processor.max_unfinished_rechecks

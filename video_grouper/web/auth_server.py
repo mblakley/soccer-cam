@@ -49,6 +49,7 @@ from video_grouper.models.directory_state import (
     list_stuck_downloads,
     skip_download,
 )
+from video_grouper.utils import older_recordings
 from video_grouper.utils.config import TTTConfig
 from video_grouper.utils.private_files import write_private
 from video_grouper.web import chrome as _chrome
@@ -1508,6 +1509,89 @@ def _render_skip_confirm_page(item: dict) -> str:
     return _chrome.page("Skip download", body, active="/", crumb="Skip download")
 
 
+def _older_recording_rows(files: list[dict]) -> str:
+    rows = []
+    for recording in reversed(older_recordings.recordings_of(files)):
+        first = recording[0]
+        start = older_recordings.parse_time(first["startTime"])
+        end = older_recordings.parse_time(recording[-1].get("endTime"))
+        known = start is not None and end is not None and end > start
+        when = _fmt_recorded(str(start), str(end) if known else None)
+        minutes = round((end - start).total_seconds() / 60) if known else 0
+        length = (
+            '<span class="faint">Unknown</span>'
+            if not known
+            else f"{minutes // 60} h {minutes % 60:02d} min"
+            if minutes >= 60
+            else f"{max(minutes, 1)} min"
+        )
+        sizes = [f.get("size") or f.get("listed_size") for f in recording]
+        size = (
+            f"{sum(sizes) / 1024**3:.1f} GB"
+            if all(sizes)
+            else '<span class="faint">Unknown</span>'
+        )
+        if any(f["status"] == older_recordings.AVAILABLE for f in recording):
+            when = (
+                '<label><input type="checkbox" name="recording" '
+                f'value="{html.escape(first["path"])}"> {when}</label>'
+            )
+        else:
+            when += '<div class="hint">Chosen</div>'
+        rows.append(f"<tr><td>{when}</td><td>{length}</td><td>{size}</td></tr>")
+    return "".join(rows)
+
+
+def _render_older_recordings_page(
+    listed: dict[str, list[dict]], flash_html: str = ""
+) -> str:
+    """What each camera held before it was set up here, to choose from."""
+    panels = []
+    for camera, files in listed.items():
+        if not files:
+            continue
+        panels.append(
+            f'<section class="panel"><h2>{html.escape(camera)}</h2>'
+            '<form method="post" action="/older-recordings">'
+            f'<input type="hidden" name="camera" value="{html.escape(camera)}">'
+            "<table><tr><th>Recorded</th><th>Length</th><th>Size</th></tr>"
+            f"{_older_recording_rows(files)}</table>"
+            '<p class="btn-row"><button type="submit" class="btn">'
+            'Download selected</button><a class="btn btn-secondary" '
+            'href="/#cameras">Back</a></p></form></section>'
+        )
+    body = (
+        '<main class="shell shell--narrow"><h1>Older recordings</h1>'
+        f"{flash_html}"
+        "<p>These were on the camera before it was set up here, so they are not "
+        "downloaded unless you choose them. New recordings download by "
+        "themselves.</p>"
+        + (
+            "".join(panels)
+            or '<section class="panel"><p class="muted">No older recordings are '
+            "listed. The list is read from the camera when it is connected.</p>"
+            "</section>"
+        )
+        + "</main>"
+    )
+    return _chrome.page("Older recordings", body, active="/", crumb="Older recordings")
+
+
+def _render_older_recordings_link(listed: dict[str, list[dict]]) -> str:
+    count = sum(
+        any(f["status"] == older_recordings.AVAILABLE for f in recording)
+        for files in listed.values()
+        for recording in older_recordings.recordings_of(files)
+    )
+    if not count:
+        return ""
+    what = "1 recording was" if count == 1 else f"{count} recordings were"
+    return (
+        f"<p>{what} already on the camera before setup and not downloaded. "
+        '<a href="/older-recordings">Choose which to download</a></p>'
+    )
+
+
 def create_app(
     ttt_config: TTTConfig,
     storage_path: str,
@@ -1780,7 +1864,10 @@ def create_app(
             .replace("__QUEUES_BLOCK__", _render_queues_section(status))
             .replace(
                 "__CAMERAS_BLOCK__",
-                _render_cameras_section(status, _configured_cameras(config_path)),
+                _render_cameras_section(status, _configured_cameras(config_path))
+                + _render_older_recordings_link(
+                    older_recordings.older_recordings(storage_path)
+                ),
             )
             .replace(
                 "__GAMES_BLOCK__",
@@ -1804,6 +1891,47 @@ def create_app(
                 refresh=10,
             )
         )
+
+    @app.get("/older-recordings")
+    def older_recordings_page(flash: str | None = None) -> Response:
+        return HTMLResponse(
+            _render_older_recordings_page(
+                older_recordings.older_recordings(storage_path), _render_flash(flash)
+            )
+        )
+
+    @app.post("/older-recordings")
+    def pick_older_recordings(
+        camera: str = Form(...), recording: list[str] = Form(default=[])
+    ) -> Response:
+        """Mark the chosen recordings (each named by its first file); the
+        camera's next poll queues them."""
+        files = older_recordings.older_recordings(storage_path).get(camera, [])
+        chosen = [
+            r
+            for r in older_recordings.recordings_of(files)
+            if r[0]["path"] in recording
+        ]
+        if not chosen:
+            token = _add_flash("bad", "Nothing was selected.")
+            return RedirectResponse(
+                url=f"/older-recordings?flash={token}", status_code=303
+            )
+        try:
+            older_recordings.set_status(
+                storage_path,
+                camera,
+                {f["path"] for r in chosen for f in r},
+                older_recordings.PICKED,
+            )
+        except OSError as exc:
+            token = _add_flash("bad", f"Could not save your choice: {exc}")
+        else:
+            what = "1 recording" if len(chosen) == 1 else f"{len(chosen)} recordings"
+            token = _add_flash(
+                "ok", f"{what} will download while the camera is connected."
+            )
+        return RedirectResponse(url=f"/older-recordings?flash={token}", status_code=303)
 
     @app.get("/login")
     def login(request: Request, return_to: str = "") -> Response:
@@ -2300,7 +2428,8 @@ def create_app(
         message = (
             f"Camera {name} is on. The service restarts to start it; give it a minute."
             if enabled
-            else f"Camera {name} is off. The service restarts to stop it."
+            else f"Camera {name} is off. A file being downloaded now is finished "
+            "first; the rest wait until you turn the camera on again."
         )
         token = _add_flash("ok", message)
         return RedirectResponse(url=f"/?flash={token}#cameras", status_code=303)

@@ -13,6 +13,7 @@ from video_grouper.utils.disk_space import check_disk_space
 
 from .base_queue_processor import QueueProcessor
 from .queue_type import QueueType
+from .tasks.base_task import BaseTask
 from .tasks.video import CombineTask
 
 logger = logging.getLogger(__name__)
@@ -88,6 +89,18 @@ class DownloadProcessor(QueueProcessor):
     def queue_type(self) -> QueueType:
         """Return the queue type for this processor."""
         return QueueType.DOWNLOAD
+
+    def _deserialize_task(self, item_data: dict[str, object]) -> BaseTask | None:
+        """The cameras share one saved queue: leave another camera's files in
+        it to that camera, or to when it is turned on again. The state auditor
+        queues them again from their group's state.json."""
+        item = super()._deserialize_task(item_data)
+        owner = (getattr(item, "metadata", None) or {}).get("camera_name")
+        if owner != self.camera.name and owner in {
+            camera.name for camera in self.config.cameras
+        }:
+            return None
+        return item
 
     def _get_priority(self, item) -> int:
         """Prioritize files for partially-downloaded groups."""

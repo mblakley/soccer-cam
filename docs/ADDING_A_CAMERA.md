@@ -163,6 +163,12 @@ If your camera needs additional config fields, add them to `CameraConfig` in `vi
 
 ## Key Contracts
 
+### Camera Clock (optional)
+
+`get_clock()` returns what the camera's own clock says now (naive, like the file times), or `None`.
+A new install downloads only what is recorded after setup; this is how it allows for a camera whose
+clock is behind.
+
 ### File List Format
 `get_file_list()` must return a list of dicts with at least:
 ```python

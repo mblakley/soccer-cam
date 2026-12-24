@@ -18,6 +18,29 @@ from video_grouper.utils.paths import (
 
 logger = logging.getLogger(__name__)
 
+# YouTube refuses a longer title.
+MAX_YOUTUBE_TITLE_CHARS = 100
+
+
+def _shorten(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def _group_dir_date(group_dir: str) -> datetime | None:
+    """The local date a recording folder (``YYYY.MM.DD-HH.MM.SS``) is named for."""
+    name = os.path.basename(os.path.abspath(group_dir))
+    try:
+        return datetime.strptime(name, "%Y.%m.%d-%H.%M.%S")
+    except ValueError:
+        return None
+
+
+def _match_date(value: str) -> datetime | None:
+    try:
+        return datetime.fromisoformat(value.strip())
+    except ValueError:
+        return None
+
 
 @dataclass  # Removed frozen=True to allow direct field assignment
 class MatchInfo:
@@ -87,6 +110,7 @@ class MatchInfo:
                 == "true",
                 ttt_team_id=config.get("MATCH", "ttt_team_id", fallback=""),
                 ttt_endpoint=config.get("MATCH", "ttt_endpoint", fallback=""),
+                date=_match_date(config.get("MATCH", "date", fallback="")),
             )
         except (configparser.Error, KeyError) as e:
             logger.error(f"Error creating MatchInfo from config: {e}")
@@ -113,7 +137,10 @@ class MatchInfo:
                 logger.error(f"Failed to read match info file: {file_path}")
                 return None
 
-            return cls.from_config(config)
+            match_info = cls.from_config(config)
+            if match_info is not None and match_info.date is None:
+                match_info.date = _group_dir_date(os.path.dirname(file_path))
+            return match_info
         except configparser.Error as e:
             logger.error(f"Error parsing match info file {file_path}: {e}")
             return None
@@ -382,14 +409,26 @@ class MatchInfo:
     def get_youtube_title(self, video_type: str) -> str:
         """Generate a YouTube title for the video.
 
+        ``<my team> vs <opponent> – <date> – Full Field``: the date is left
+        out when it is not known, and the suffix is only on the full-field
+        video. Too long for YouTube, the team names are shortened, never the
+        date or the suffix.
+
         Args:
             video_type: Type of video ("processed", "raw", etc.)
 
         Returns:
             YouTube title string
         """
-        suffix = " - Full Field" if video_type == "raw" else ""
-        return f"{self.my_team_name} vs {self.opponent_team_name}{suffix}"
+        tail = f" – {self.date:%Y-%m-%d}" if self.date else ""
+        if video_type == "raw":
+            tail += " – Full Field"
+        mine, theirs = self.my_team_name, self.opponent_team_name
+        room = MAX_YOUTUBE_TITLE_CHARS - len(tail) - len(" vs ")
+        if len(mine) + len(theirs) > room:
+            mine = _shorten(mine, max(room // 2, room - len(theirs)))
+            theirs = _shorten(theirs, room - len(mine))
+        return f"{mine} vs {theirs}{tail}"
 
     def get_youtube_description(self, video_type: str) -> str:
         """Generate a YouTube description for the video.

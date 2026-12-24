@@ -9,12 +9,19 @@ page for an answer every few seconds, and opens it again when none comes.
 
 import asyncio
 import logging
+import os
 import socket
 from typing import Any
 
 import uvicorn
 
 logger = logging.getLogger(__name__)
+
+
+def page_host(configured: str) -> str:
+    """The address the page listens on: the configured one, unless a container
+    names another (docker-compose.yaml says why)."""
+    return os.environ.get("SOCCER_CAM_PAGE_HOST") or configured
 
 
 class PageServer:

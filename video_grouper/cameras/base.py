@@ -108,6 +108,10 @@ class Camera(ABC):
         """This install stopped polling the camera: claim nothing about it."""
         self.reachable = None
 
+    async def get_clock(self) -> datetime | None:
+        """What the camera's own clock says now, or None if it can't be read."""
+        return None
+
     @abstractmethod
     async def get_file_list(
         self, start_time: datetime = None, end_time: datetime = None

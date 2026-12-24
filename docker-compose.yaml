@@ -15,10 +15,16 @@ services:
       - ./shared_data:/app/shared_data
     environment:
       - PYTHONUNBUFFERED=1
-    # Uncomment to expose the headless TTT auth server (also set
-    # [TTT] auth_server_enabled = true in config.ini):
-    # ports:
-    #   - "8765:8765"
+      # A published port does not arrive on the container's own 127.0.0.1, so
+      # the page listens on every address in there. The mapping below decides
+      # who reaches it. Leave this out with network_mode: host.
+      - SOCCER_CAM_PAGE_HOST=0.0.0.0
+    # The setup wizard and dashboard: http://localhost:8765, from this computer
+    # only. The page has no password, so keep the 127.0.0.1.
+    ports:
+      - "127.0.0.1:8765:8765"
+    # Saving settings stops the program so that it starts with the new ones.
+    restart: unless-stopped
 
   reolink-simulator:
     profiles:
