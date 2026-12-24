@@ -97,6 +97,10 @@ a wrong ball position. `middle22` is `tight22` with a far ball at mid-height (as
 allows) and a near one in the lower half. Same two clips, same rule: at least 206 marks, and no look with more than
 0.1% black.
 
+**Result of `middle22`: 205 marks, one too few,** and no black (job 3134af, code `5550ef40`). Its lost marks
+are those of `tight22`: the high kicks fly at the very top of the recording, and the rest are a wrong ball
+position. Players are as large as with `tight22`. So `close28` has to pass on Cuyahoga.
+
 **Then Cuyahoga, once.** Its 65 marks have not been looked at for framing. If `middle22` passes, it is measured
 there beside today's framing and is kept if it loses at most one mark and has no look with more than 0.1% black.
 If it does not pass, `close28` is the one that has to pass there. The others are measured for information.
