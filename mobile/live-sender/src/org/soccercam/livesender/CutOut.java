@@ -1,0 +1,392 @@
+package org.soccercam.livesender;
+
+import android.graphics.SurfaceTexture;
+import android.media.MediaCodec;
+import android.media.MediaCodecInfo;
+import android.media.MediaCodecList;
+import android.media.MediaFormat;
+import android.opengl.EGL14;
+import android.opengl.EGLConfig;
+import android.opengl.EGLContext;
+import android.opengl.EGLDisplay;
+import android.opengl.EGLExt;
+import android.opengl.EGLSurface;
+import android.opengl.GLES11Ext;
+import android.opengl.GLES20;
+import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.view.Surface;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+import java.util.ArrayDeque;
+
+/**
+ * Opens the camera's picture on the phone's video chip, cuts out the view and encodes it again as
+ * H.264. The picture stays in graphics memory all the way. Everything runs on one thread.
+ */
+final class CutOut implements Relay.VideoStage {
+    private static final int MAX_WAITING = 40;
+    /** The video chip can go silent without an error: give up on it after this long. */
+    private static final long MAX_SILENCE_MS = 5_000;
+    private static final String VERTEX = "attribute vec4 p; attribute vec2 t; uniform mat4 m; varying vec2 v;"
+            + "void main() { gl_Position = p; v = (m * vec4(t, 0.0, 1.0)).xy; }";
+    private static final String FRAGMENT = "#extension GL_OES_EGL_image_external : require\n"
+            + "precision highp float; uniform samplerExternalOES s; varying vec2 v; void main() { gl_FragColor = texture2D(s, v); }";
+
+    private final Relay.VideoOut out;
+    private final ViewPath path;
+    private final HandlerThread thread = new HandlerThread("cut-out");
+    private final Handler handler;
+    private final ArrayDeque<Frame> waiting = new ArrayDeque<>();
+    private final ArrayDeque<Integer> freeInputs = new ArrayDeque<>();
+    private final ArrayDeque<Integer> pictures = new ArrayDeque<>();
+    private boolean drawing;
+    private boolean needKey = true;
+    private boolean closed;
+    private volatile String failure;
+    private volatile long lastOut = System.nanoTime();
+
+    private MediaCodec decoder;
+    private MediaCodec encoder;
+    private EGLDisplay display;
+    private EGLContext context;
+    private EGLSurface target;
+    private Surface encoderSurface;
+    private Surface decoderSurface;
+    private SurfaceTexture texture;
+    private int program;
+    private final float[] matrix = new float[16];
+    private final FloatBuffer corners = floats(-1, -1, 1, -1, -1, 1, 1, 1);
+    private final FloatBuffer cut = floats(0, 0, 0, 0, 0, 0, 0, 0);
+
+    CutOut(RtspSource source, Relay.CutSettings settings, Relay.VideoOut out) throws IOException {
+        this.out = out;
+        PictureSize size = PictureSize.of(source.sps, source.hevc);
+        MediaFormat in = MediaFormat.createVideoFormat(source.hevc ? "video/hevc" : "video/avc", size.width, size.height);
+        String name = new MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(in);
+        if (name == null) {
+            throw new IOException("This phone can't open a " + size.width + "x" + size.height + " picture");
+        }
+        if (source.hevc) {
+            in.setByteBuffer("csd-0", header(source.vps, source.sps, source.pps));
+        } else {
+            in.setByteBuffer("csd-0", header(source.sps));
+            in.setByteBuffer("csd-1", header(source.pps));
+        }
+        in.setInteger(MediaFormat.KEY_PRIORITY, 0);
+        if (Build.VERSION.SDK_INT >= 30) {
+            in.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
+        }
+        MediaFormat to = MediaFormat.createVideoFormat("video/avc", settings.width, settings.height);
+        to.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+        to.setInteger(MediaFormat.KEY_BIT_RATE, settings.bitsPerSecond);
+        to.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR);
+        to.setInteger(MediaFormat.KEY_FRAME_RATE, 20);
+        to.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2);
+        to.setInteger(MediaFormat.KEY_PRIORITY, 0);
+
+        path = new ViewPath(size.width, size.height, settings.width, settings.height);
+        settings.path = path;
+        settings.apply();
+        thread.start();
+        handler = new Handler(thread.getLooper());
+        IOException[] problem = new IOException[1];
+        java.util.concurrent.CountDownLatch ready = new java.util.concurrent.CountDownLatch(1);
+        handler.post(() -> {
+            try {
+                start(name, in, to, settings.width, settings.height);
+            } catch (IOException | RuntimeException e) {
+                problem[0] = new IOException("The phone's video chip refused the picture", e);
+            }
+            ready.countDown();
+        });
+        try {
+            ready.await();
+        } catch (InterruptedException e) {
+            problem[0] = new IOException("Interrupted");
+        }
+        lastOut = System.nanoTime();
+        if (problem[0] != null) {
+            close();
+            throw problem[0];
+        }
+    }
+
+    private void start(String name, MediaFormat in, MediaFormat to, int width, int height) throws IOException {
+        encoder = MediaCodec.createEncoderByType("video/avc");
+        encoder.setCallback(new EncoderEvents(), handler);
+        encoder.configure(to, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+        encoderSurface = encoder.createInputSurface();
+        openGraphics(width, height);
+        decoderSurface = new Surface(texture);
+        decoder = MediaCodec.createByCodecName(name);
+        decoder.setCallback(new DecoderEvents(), handler);
+        decoder.configure(in, decoderSurface, null, 0);
+        encoder.start();
+        decoder.start();
+    }
+
+    private void openGraphics(int width, int height) {
+        display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
+        int[] version = new int[2];
+        EGL14.eglInitialize(display, version, 0, version, 1);
+        EGLConfig[] configs = new EGLConfig[1];
+        EGL14.eglChooseConfig(display, new int[] {EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8,
+                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGLExt.EGL_RECORDABLE_ANDROID, 1, EGL14.EGL_NONE},
+                0, configs, 0, 1, new int[1], 0);
+        context = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT,
+                new int[] {EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE}, 0);
+        target = EGL14.eglCreateWindowSurface(display, configs[0], encoderSurface, new int[] {EGL14.EGL_NONE}, 0);
+        if (!EGL14.eglMakeCurrent(display, target, target, context)) {
+            throw new IllegalStateException("No graphics");
+        }
+        program = GLES20.glCreateProgram();
+        attach(GLES20.GL_VERTEX_SHADER, VERTEX);
+        attach(GLES20.GL_FRAGMENT_SHADER, FRAGMENT);
+        GLES20.glLinkProgram(program);
+        int[] ok = new int[1];
+        GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, ok, 0);
+        if (ok[0] == 0) {
+            throw new IllegalStateException("No shader");
+        }
+        int[] id = new int[1];
+        GLES20.glGenTextures(1, id, 0);
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, id[0]);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+        texture = new SurfaceTexture(id[0]);
+        texture.setOnFrameAvailableListener(t -> draw(), handler);
+        GLES20.glViewport(0, 0, width, height);
+    }
+
+    private void attach(int type, String text) {
+        int shader = GLES20.glCreateShader(type);
+        GLES20.glShaderSource(shader, text);
+        GLES20.glCompileShader(shader);
+        GLES20.glAttachShader(program, shader);
+    }
+
+    @Override
+    public void accept(Frame frame) throws IOException {
+        if (failure != null) {
+            throw new IOException(failure);
+        }
+        if (System.nanoTime() - lastOut > MAX_SILENCE_MS * 1_000_000) {
+            throw new IOException("The phone's video chip went silent");
+        }
+        handler.post(() -> {
+            if (waiting.size() >= MAX_WAITING) {
+                out.skipped(waiting.size());
+                waiting.clear();
+                needKey = true;
+            }
+            if (needKey && !frame.key) {
+                out.skipped(1);
+                return;
+            }
+            needKey = false;
+            waiting.add(frame);
+            feed();
+        });
+    }
+
+    private void feed() {
+        while (!closed && !waiting.isEmpty() && !freeInputs.isEmpty()) {
+            Frame frame = waiting.poll();
+            int index = freeInputs.poll();
+            ByteBuffer buffer = decoder.getInputBuffer(index);
+            byte[] data = frame.data.clone();
+            // The 4-byte lengths become start codes, which is what the chip expects.
+            for (int at = 0; at + 4 <= data.length; ) {
+                int size = ByteBuffer.wrap(data, at, 4).getInt();
+                data[at] = 0;
+                data[at + 1] = 0;
+                data[at + 2] = 0;
+                data[at + 3] = 1;
+                at += 4 + size;
+            }
+            if (data.length > buffer.capacity()) {
+                fail("A picture was too large for the phone's video chip");
+                return;
+            }
+            buffer.clear();
+            buffer.put(data);
+            decoder.queueInputBuffer(index, 0, data.length, frame.timeMs * 1000, 0);
+        }
+    }
+
+    /** Hands over one picture at a time: a second one would replace the first before it is drawn. */
+    private void nextPicture() {
+        if (!closed && !drawing && !pictures.isEmpty()) {
+            drawing = true;
+            decoder.releaseOutputBuffer(pictures.poll(), true);
+        }
+    }
+
+    private void draw() {
+        if (closed) {
+            return;
+        }
+        texture.updateTexImage();
+        texture.getTransformMatrix(matrix);
+        long nanos = texture.getTimestamp();
+        ViewPath.Box box = path.at(nanos / 1_000_000);
+        float left = (float) box.left;
+        float right = (float) box.right;
+        float top = (float) (1 - box.top);
+        float bottom = (float) (1 - box.bottom);
+        cut.position(0);
+        cut.put(new float[] {left, bottom, right, bottom, left, top, right, top}).position(0);
+        GLES20.glUseProgram(program);
+        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "m"), 1, false, matrix, 0);
+        points("p", corners);
+        points("t", cut);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+        EGLExt.eglPresentationTimeANDROID(display, target, nanos);
+        if (!EGL14.eglSwapBuffers(display, target)) {
+            fail("The phone stopped drawing");
+            return;
+        }
+        drawing = false;
+        nextPicture();
+    }
+
+    private void points(String name, FloatBuffer values) {
+        int at = GLES20.glGetAttribLocation(program, name);
+        GLES20.glEnableVertexAttribArray(at);
+        GLES20.glVertexAttribPointer(at, 2, GLES20.GL_FLOAT, false, 0, values);
+    }
+
+    private void fail(String why) {
+        failure = why;
+    }
+
+    private final class DecoderEvents extends MediaCodec.Callback {
+        @Override
+        public void onInputBufferAvailable(MediaCodec codec, int index) {
+            freeInputs.add(index);
+            feed();
+        }
+
+        @Override
+        public void onOutputBufferAvailable(MediaCodec codec, int index, MediaCodec.BufferInfo info) {
+            if (!closed) {
+                pictures.add(index);
+                nextPicture();
+            }
+        }
+
+        @Override
+        public void onError(MediaCodec codec, MediaCodec.CodecException e) {
+            fail("The phone's video chip stopped opening the picture");
+        }
+
+        @Override
+        public void onOutputFormatChanged(MediaCodec codec, MediaFormat format) {}
+    }
+
+    private final class EncoderEvents extends MediaCodec.Callback {
+        @Override
+        public void onInputBufferAvailable(MediaCodec codec, int index) {}
+
+        @Override
+        public void onOutputBufferAvailable(MediaCodec codec, int index, MediaCodec.BufferInfo info) {
+            if (closed) {
+                return;
+            }
+            if ((info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && info.size > 0) {
+                lastOut = System.nanoTime();
+                byte[] data = new byte[info.size];
+                ByteBuffer buffer = codec.getOutputBuffer(index);
+                buffer.position(info.offset);
+                buffer.get(data);
+                out.video(new Frame(true, (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0,
+                        info.presentationTimeUs / 1000, StartCodes.toLengths(data)));
+            }
+            codec.releaseOutputBuffer(index, false);
+        }
+
+        @Override
+        public void onError(MediaCodec codec, MediaCodec.CodecException e) {
+            fail("The phone's video chip stopped encoding");
+        }
+
+        @Override
+        public void onOutputFormatChanged(MediaCodec codec, MediaFormat format) {
+            out.setup(StartCodes.first(bytes(format.getByteBuffer("csd-0"))), StartCodes.first(bytes(format.getByteBuffer("csd-1"))));
+        }
+    }
+
+    @Override
+    public void close() {
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        if (!handler.post(() -> {
+            closed = true;
+            for (MediaCodec codec : new MediaCodec[] {decoder, encoder}) {
+                if (codec != null) {
+                    try {
+                        codec.stop();
+                    } catch (IllegalStateException ignored) {
+                        // It had already failed.
+                    }
+                    codec.release();
+                }
+            }
+            if (texture != null) {
+                texture.release();
+            }
+            for (Surface surface : new Surface[] {decoderSurface, encoderSurface}) {
+                if (surface != null) {
+                    surface.release();
+                }
+            }
+            if (display != null) {
+                EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
+                if (target != null) {
+                    EGL14.eglDestroySurface(display, target);
+                }
+                if (context != null) {
+                    EGL14.eglDestroyContext(display, context);
+                }
+                EGL14.eglReleaseThread();
+            }
+            done.countDown();
+        })) {
+            return;
+        }
+        try {
+            done.await(3, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        thread.quitSafely();
+    }
+
+    private static ByteBuffer header(byte[]... parts) {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        for (byte[] part : parts) {
+            b.write(0);
+            b.write(0);
+            b.write(0);
+            b.write(1);
+            b.write(part, 0, part.length);
+        }
+        return ByteBuffer.wrap(b.toByteArray());
+    }
+
+    private static byte[] bytes(ByteBuffer buffer) {
+        byte[] b = new byte[buffer.remaining()];
+        buffer.duplicate().get(b);
+        return b;
+    }
+
+    private static FloatBuffer floats(float... values) {
+        FloatBuffer b = ByteBuffer.allocateDirect(values.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+        b.put(values).position(0);
+        return b;
+    }
+}

@@ -13,9 +13,65 @@ final class Relay {
     private static final int AAC_SAMPLES = 1024;
     private static final long MAX_AUDIO_DRIFT_MS = 150;
 
+    /** Changes the camera's pictures before they are sent. */
+    interface VideoStage {
+        void accept(Frame frame) throws IOException;
+
+        void close();
+    }
+
+    /** Where a stage puts its finished pictures. */
+    interface VideoOut {
+        void setup(byte[] sps, byte[] pps);
+
+        void video(Frame frame);
+
+        void skipped(int pictures);
+    }
+
+    /** Makes the stage for one camera connection. */
+    interface StageMaker {
+        VideoStage make(RtspSource source, VideoOut out) throws IOException;
+    }
+
+    /** What viewers get, and where they look. */
+    static final class CutSettings {
+        final int width;
+        final int height;
+        final int bitsPerSecond;
+        volatile ViewPath path;
+        private volatile double x = 0.5;
+        private volatile double y = 0.5;
+        private volatile double zoom;
+
+        CutSettings(int width, int height, int bitsPerSecond) {
+            this.width = width;
+            this.height = height;
+            this.bitsPerSecond = bitsPerSecond;
+        }
+
+        void lookAt(double toX, double toY, double toZoom) {
+            x = toX;
+            y = toY;
+            zoom = toZoom;
+            apply();
+        }
+
+        void apply() {
+            ViewPath to = path;
+            if (to != null) {
+                to.lookAt(x, y, zoom);
+            }
+        }
+    }
+
     private final String camera;
     private final String destination;
     private final RtspSource.Login login;
+    /** Null: pass the camera's video on unchanged. */
+    private final StageMaker maker;
+    private volatile byte[] sps;
+    private volatile byte[] pps;
     private final ArrayDeque<Frame> queue = new ArrayDeque<>();
     private volatile boolean stopped;
     private boolean needKey = true;
@@ -30,8 +86,11 @@ final class Relay {
     volatile long bytesSent;
     volatile int cameraConnections;
     volatile int internetConnections;
+    /** Time from a picture's arrival until it was ready to send; only with a stage. */
+    volatile long slowestStageMs;
 
-    Relay(String camera, String destination, RtspSource.Login login) {
+    Relay(String camera, String destination, RtspSource.Login login, StageMaker maker) {
+        this.maker = maker;
         this.camera = camera;
         this.destination = destination;
         this.login = login;
@@ -61,6 +120,7 @@ final class Relay {
         int failures = 0;
         while (!stopped) {
             cameraState = "Connecting";
+            VideoStage stage = null;
             try (RtspSource from = new RtspSource(camera, login)) {
                 source = from;
                 from.open();
@@ -69,25 +129,68 @@ final class Relay {
                     needKey = true;
                 }
                 cameraState = "Receiving";
+                if (from.hevc && maker == null) {
+                    throw new IOException("The camera's full picture can only be sent with the cut-out on");
+                }
                 while (!stopped) {
                     for (Frame frame : from.read()) {
                         failures = 0;
-                        add(frame);
+                        if (frame.video) {
+                            framesIn++;
+                        }
+                        if (maker == null || !frame.video) {
+                            if (frame.video) {
+                                sps = from.sps;
+                                pps = from.pps;
+                            }
+                            add(frame);
+                        } else {
+                            if (stage == null) {
+                                if (!frame.key || from.sps == null || from.pps == null) {
+                                    framesSkipped++;
+                                    continue;
+                                }
+                                stage = maker.make(from, new StageOut());
+                            }
+                            stage.accept(frame);
+                        }
                     }
                 }
             } catch (IOException | RuntimeException e) {
                 cameraState = "Lost: " + reason(e);
+            } finally {
+                if (stage != null) {
+                    stage.close();
+                }
             }
             pause(++failures);
         }
         cameraState = "Stopped";
     }
 
+    private final class StageOut implements VideoOut {
+        @Override
+        public void setup(byte[] newSps, byte[] newPps) {
+            sps = newSps;
+            pps = newPps;
+        }
+
+        @Override
+        public void video(Frame frame) {
+            slowestStageMs = Math.max(slowestStageMs, System.nanoTime() / 1_000_000 - frame.timeMs);
+            add(frame);
+        }
+
+        @Override
+        public void skipped(int pictures) {
+            synchronized (queue) {
+                framesSkipped += pictures;
+            }
+        }
+    }
+
     private void add(Frame frame) {
         synchronized (queue) {
-            if (frame.video) {
-                framesIn++;
-            }
             if (!queue.isEmpty() && frame.timeMs - queue.peekFirst().timeMs > MAX_BEHIND_MS) {
                 for (Frame old : queue) {
                     framesSkipped += old.video ? 1 : 0;
@@ -136,12 +239,12 @@ final class Relay {
                 internetConnections++;
                 internetState = "Sending";
                 RtspSource from = source;
-                byte[] sps = from.sps;
-                byte[] pps = from.pps;
-                if (sps == null || pps == null || sps.length < 4) {
+                byte[] sentSps = sps;
+                byte[] sentPps = pps;
+                if (sentSps == null || sentPps == null || sentSps.length < 4) {
                     throw new IOException("The camera did not describe its video");
                 }
-                to.videoSetup(sps, pps, 0);
+                to.videoSetup(sentSps, sentPps, 0);
                 if (from.aacConfig != null) {
                     to.audioSetup(from.aacConfig, 0);
                 }
@@ -154,12 +257,13 @@ final class Relay {
                     if (frame == null) {
                         continue;
                     }
-                    byte[] newSps = source.sps;
-                    byte[] newPps = source.pps;
-                    if (frame.key && !(java.util.Arrays.equals(sps, newSps) && java.util.Arrays.equals(pps, newPps))) {
-                        sps = newSps;
-                        pps = newPps;
-                        to.videoSetup(sps, pps, lastVideo);
+                    byte[] newSps = sps;
+                    byte[] newPps = pps;
+                    if (frame.video && frame.key
+                            && !(java.util.Arrays.equals(sentSps, newSps) && java.util.Arrays.equals(sentPps, newPps))) {
+                        sentSps = newSps;
+                        sentPps = newPps;
+                        to.videoSetup(sentSps, sentPps, lastVideo);
                     }
                     long time = frame.timeMs - start;
                     if (frame.video) {
@@ -206,6 +310,7 @@ final class Relay {
     String summary() {
         return "camera=" + cameraState + " internet=" + internetState + " in=" + framesIn + " sent=" + framesSent
                 + " skipped=" + framesSkipped + " kB=" + bytesSent / 1000 + " cameraConnections=" + cameraConnections
-                + " internetConnections=" + internetConnections;
+                + " internetConnections=" + internetConnections
+                + " slowestStageMs=" + slowestStageMs;
     }
 }

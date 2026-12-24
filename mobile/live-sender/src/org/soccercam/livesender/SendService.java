@@ -19,11 +19,17 @@ public final class SendService extends Service {
     private static final String CHANNEL = "live";
     /** Handed over in memory, so that no address with a key or password is written down by Android. */
     static volatile Relay relay;
+    /** What viewers get when the cut-out is on: 1080p at 5 Mbps. */
+    static final Relay.CutSettings VIEW = new Relay.CutSettings(1920, 1080, 5_000_000);
 
     private PowerManager.WakeLock awake;
     private WifiManager.WifiLock wifi;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private Relay running;
+
+    static Relay relay(String camera, String destination, RtspSource.Login login, boolean cut) {
+        return new Relay(camera, destination, login, cut ? (from, out) -> new CutOut(from, VIEW, out) : null);
+    }
 
     static void start(Context context, Relay next) {
         relay = next;

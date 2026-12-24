@@ -11,9 +11,11 @@ import android.text.InputType;
 import android.view.View;
 import android.view.WindowInsets;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
 /** One screen: where the camera is, where the stream goes, and Start or Stop. */
@@ -23,6 +25,9 @@ public final class MainActivity extends Activity {
     private EditText user;
     private EditText password;
     private EditText destination;
+    private CheckBox cut;
+    private SeekBar pan;
+    private SeekBar zoom;
     private Button button;
     private TextView status;
 
@@ -37,6 +42,12 @@ public final class MainActivity extends Activity {
         user = field(list, R.string.user, InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         password = field(list, R.string.password, InputType.TYPE_TEXT_VARIATION_PASSWORD);
         destination = field(list, R.string.destination, InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        cut = new CheckBox(this);
+        cut.setText(R.string.cut);
+        cut.setChecked(true);
+        list.addView(cut);
+        pan = slider(list, R.string.pan, 50);
+        zoom = slider(list, R.string.zoom, 0);
         button = new Button(this);
         button.setOnClickListener(v -> startOrStop());
         list.addView(button);
@@ -75,11 +86,15 @@ public final class MainActivity extends Activity {
             SendService.stop(this);
             return;
         }
+        if (intent.hasExtra("lookX")) {
+            SendService.VIEW.lookAt(intent.getFloatExtra("lookX", 0.5f), intent.getFloatExtra("lookY", 0.5f),
+                    intent.getFloatExtra("zoom", 0));
+        }
         String from = intent.getStringExtra("camera");
         String to = intent.getStringExtra("destination");
         int helper = intent.getIntExtra("loginHelper", 0);
         if (from != null && to != null && helper > 0 && SendService.relay == null) {
-            SendService.start(this, new Relay(from, to, Logins.helper(helper)));
+            SendService.start(this, SendService.relay(from, to, Logins.helper(helper), intent.getBooleanExtra("cut", false)));
         }
     }
 
@@ -96,6 +111,34 @@ public final class MainActivity extends Activity {
         return edit;
     }
 
+    private SeekBar slider(LinearLayout list, int label, int value) {
+        TextView text = new TextView(this);
+        text.setText(label);
+        SeekBar bar = new SeekBar(this);
+        bar.setId(View.generateViewId());
+        bar.setMax(100);
+        bar.setProgress(value);
+        bar.setSaveEnabled(false);
+        text.setLabelFor(bar.getId());
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar b, int now, boolean byHand) {
+                if (byHand) {
+                    SendService.VIEW.lookAt(pan.getProgress() / 100.0, 0.5, zoom.getProgress() / 100.0);
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar b) {}
+
+            @Override
+            public void onStopTrackingTouch(SeekBar b) {}
+        });
+        list.addView(text);
+        list.addView(bar);
+        return bar;
+    }
+
     private void startOrStop() {
         if (SendService.relay != null) {
             SendService.stop(this);
@@ -110,8 +153,8 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33) {
             requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 1);
         }
-        SendService.start(this, new Relay(from, to,
-                Logins.password(user.getText().toString().trim(), password.getText().toString())));
+        SendService.start(this, SendService.relay(from, to,
+                Logins.password(user.getText().toString().trim(), password.getText().toString()), cut.isChecked()));
     }
 
     @Override

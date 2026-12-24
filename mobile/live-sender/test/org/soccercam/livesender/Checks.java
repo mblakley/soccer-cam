@@ -1,0 +1,200 @@
+package org.soccercam.livesender;
+
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.List;
+import java.util.Random;
+
+/** Checks of the parts that need no phone. Run with test.sh, which also makes the sample videos. */
+final class Checks {
+    private static int passed;
+
+    public static void main(String[] args) throws Exception {
+        Path samples = Path.of(args[0]);
+        size(samples.resolve("7680x2160.h265"), true, 33, 7680, 2160);
+        size(samples.resolve("4096x1152.h265"), true, 33, 4096, 1152);
+        size(samples.resolve("1536x432.h264"), false, 7, 1536, 432);
+        size(samples.resolve("1920x1080.h264"), false, 7, 1920, 1080);
+        startCodes();
+        view();
+        h265(samples.resolve("4096x1152.h265"));
+        System.out.println(passed + " checks passed");
+    }
+
+    private static void check(boolean ok, String what) {
+        if (!ok) {
+            throw new AssertionError(what);
+        }
+        passed++;
+    }
+
+    private static int type(byte[] unit, boolean hevc) {
+        return hevc ? unit[0] >> 1 & 63 : unit[0] & 31;
+    }
+
+    private static void size(Path file, boolean hevc, int sps, int width, int height) throws Exception {
+        for (byte[] unit : StartCodes.split(Files.readAllBytes(file))) {
+            if (type(unit, hevc) == sps) {
+                PictureSize size = PictureSize.of(unit, hevc);
+                check(size.width == width && size.height == height, file + " read as " + size.width + "x" + size.height);
+                return;
+            }
+        }
+        throw new AssertionError("no header in " + file);
+    }
+
+    private static void startCodes() {
+        byte[] data = {0, 0, 0, 1, 0x67, 1, 2, 0, 0, 1, 0x68, 3, 0, 0, 0, 1, 0x65, 9, 0, 0, 3, 1, 8};
+        List<byte[]> units = StartCodes.split(data);
+        check(units.size() == 3 && Arrays.equals(units.get(0), new byte[] {0x67, 1, 2})
+                && Arrays.equals(units.get(1), new byte[] {0x68, 3}), "units");
+        check(Arrays.equals(StartCodes.toLengths(data), new byte[] {0, 0, 0, 7, 0x65, 9, 0, 0, 3, 1, 8}), "lengths");
+        check(StartCodes.split(new byte[] {0, 0}).isEmpty(), "nothing");
+    }
+
+    private static void view() {
+        ViewPath path = new ViewPath(7680, 2160, 1920, 1080);
+        ViewPath.Box box = path.at(0);
+        check(near(box.left, 0.25) && near(box.right, 0.75) && near(box.top, 0) && near(box.bottom, 1), "widest view");
+        path.lookAt(1, 1, 1);
+        long time = 0;
+        double before = 0.5;
+        for (int i = 0; i < 400; i++) {
+            box = path.at(time += 50);
+            double x = (box.left + box.right) / 2;
+            check(Math.abs(x - before) <= 0.25 * 0.05 + 1e-9, "moves too fast");
+            before = x;
+        }
+        check(near(box.right, 1) && near(box.bottom, 1) && near(box.right - box.left, 0.25)
+                && near(box.bottom - box.top, 0.5), "closest view in the corner is 1920x1080 of the camera's own pixels");
+        ViewPath.Box same = path.at(time - 1000);
+        check(near(same.left, box.left), "time going back moves nothing");
+        path.lookAt(Double.NaN, 0.5, 0);
+        check(near(path.at(time += 5000).left, box.left), "no number, no move");
+
+        Random random = new Random(1);
+        for (int[] in : new int[][] {{7680, 2160}, {1536, 432}, {1920, 1080}, {1080, 1920}}) {
+            ViewPath any = new ViewPath(in[0], in[1], 1920, 1080);
+            for (int i = 0; i < 3000; i++) {
+                if (i % 7 == 0) {
+                    any.lookAt(random.nextDouble() * 3 - 1, random.nextDouble() * 3 - 1, random.nextDouble() * 3 - 1);
+                }
+                ViewPath.Box b = any.at(i * (long) random.nextInt(200));
+                double shape = (b.right - b.left) * in[0] / ((b.bottom - b.top) * in[1]);
+                if (b.left < -1e-9 || b.top < -1e-9 || b.right > 1 + 1e-9 || b.bottom > 1 + 1e-9
+                        || Math.abs(shape - 16 / 9.0) > 1e-6) {
+                    throw new AssertionError("view leaves the picture or changes shape: " + b.left + " " + b.top);
+                }
+            }
+            check(true, "");
+        }
+    }
+
+    private static boolean near(double a, double b) {
+        return Math.abs(a - b) < 1e-3;
+    }
+
+    /** Sends an H.265 file as a camera would (single, joined and split units) and compares what is read. */
+    private static void h265(Path file) throws Exception {
+        List<byte[]> units = StartCodes.split(Files.readAllBytes(file));
+        byte[][] sets = new byte[3][];
+        for (byte[] unit : units) {
+            int type = type(unit, true);
+            if (type >= 32 && type <= 34) {
+                sets[type - 32] = unit;
+            }
+        }
+        List<byte[]> pictures = units.stream().filter(u -> type(u, true) < 32).toList();
+        try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            Thread camera = new Thread(() -> {
+                try (Socket socket = server.accept()) {
+                    play(socket, sets, pictures);
+                } catch (Exception e) {
+                    e.printStackTrace();
+                }
+            });
+            camera.start();
+            try (RtspSource source = new RtspSource("rtsp://127.0.0.1:" + server.getLocalPort() + "/x", null)) {
+                source.open();
+                check(source.hevc && Arrays.equals(source.sps, sets[1]), "description");
+                for (int i = 0; i < pictures.size(); ) {
+                    for (Frame frame : source.read()) {
+                        byte[] unit = pictures.get(i);
+                        check(frame.key == (type(unit, true) >= 16), "key picture " + i);
+                        check(Arrays.equals(Arrays.copyOfRange(frame.data, 4, frame.data.length), unit), "picture " + i);
+                        i++;
+                    }
+                }
+                check(Arrays.equals(source.vps, sets[0]) && Arrays.equals(source.pps, sets[2]), "headers in the stream");
+            }
+            camera.join();
+        }
+    }
+
+    private static void play(Socket socket, byte[][] sets, List<byte[]> pictures) throws Exception {
+        BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
+        OutputStream out = socket.getOutputStream();
+        String sdp = "v=0\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H265/90000\r\na=fmtp:96 sprop-vps=" + b64(sets[0]) + "; sprop-sps="
+                + b64(sets[1]) + "; sprop-pps=" + b64(sets[2]) + "\r\na=control:track1\r\n";
+        for (int step = 0; step < 3; step++) {
+            String cseq = "";
+            for (String line = in.readLine(); !line.isEmpty(); line = in.readLine()) {
+                cseq = line.startsWith("CSeq") ? line : cseq;
+            }
+            String more = step == 0 ? "Content-Length: " + sdp.length() + "\r\n\r\n" + sdp
+                    : "Session: 1\r\nTransport: RTP/AVP/TCP;interleaved=0-1\r\n\r\n";
+            out.write(("RTSP/1.0 200 OK\r\n" + cseq + "\r\n" + more).getBytes());
+        }
+        int seq = 0;
+        for (int i = 0; i < pictures.size(); i++) {
+            byte[] unit = pictures.get(i);
+            if (type(unit, true) >= 16) {
+                ByteArrayOutputStream joined = new ByteArrayOutputStream();
+                joined.write(new byte[] {48 << 1, 1});
+                for (byte[] set : sets) {
+                    joined.write(new byte[] {(byte) (set.length >> 8), (byte) set.length});
+                    joined.write(set);
+                }
+                packet(out, seq++, i, false, joined.toByteArray());
+            }
+            if (unit.length <= 1400) {
+                packet(out, seq++, i, true, unit);
+                continue;
+            }
+            for (int at = 2; at < unit.length; at += 1400) {
+                boolean last = at + 1400 >= unit.length;
+                ByteArrayOutputStream part = new ByteArrayOutputStream();
+                part.write(unit[0] & 0x81 | 49 << 1);
+                part.write(unit[1]);
+                part.write((at == 2 ? 0x80 : 0) | (last ? 0x40 : 0) | type(unit, true));
+                part.write(unit, at, Math.min(1400, unit.length - at));
+                packet(out, seq++, i, last, part.toByteArray());
+            }
+        }
+        out.flush();
+        while (in.read() >= 0) {
+            // Wait until the reader has everything and closes.
+        }
+    }
+
+    private static void packet(OutputStream out, int seq, int picture, boolean last, byte[] body) throws Exception {
+        int time = picture * 4500;
+        int size = body.length + 12;
+        out.write(new byte[] {'$', 0, (byte) (size >> 8), (byte) size, (byte) 0x80, (byte) (96 | (last ? 0x80 : 0)),
+                (byte) (seq >> 8), (byte) seq, (byte) (time >> 24), (byte) (time >> 16), (byte) (time >> 8), (byte) time, 0, 0, 0, 7});
+        out.write(body);
+    }
+
+    private static String b64(byte[] b) {
+        return Base64.getEncoder().encodeToString(b);
+    }
+}

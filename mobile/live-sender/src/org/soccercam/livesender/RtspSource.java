@@ -19,7 +19,7 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Reads H.264 video and AAC audio from a camera over RTSP, all on one TCP connection. */
+/** Reads H.264 or H.265 video and AAC audio from a camera over RTSP, all on one TCP connection. */
 final class RtspSource implements AutoCloseable {
     /** Answers the camera's login challenge, so that this class never holds the password. */
     interface Login {
@@ -40,6 +40,9 @@ final class RtspSource implements AutoCloseable {
     private String base;
     private long lastKeepAlive;
 
+    boolean hevc;
+    /** H.265 only. */
+    volatile byte[] vps;
     volatile byte[] sps;
     volatile byte[] pps;
     /** AAC setup bytes, or null when the camera sends no sound. */
@@ -103,7 +106,7 @@ final class RtspSource implements AutoCloseable {
         base = reply.headers.getOrDefault("content-base", url);
         readSdp(reply.body);
         if (videoTrack == null) {
-            throw new IOException("The camera's stream has no H.264 video");
+            throw new IOException("The camera's stream has no H.264 or H.265 video");
         }
         request("PLAY", base, "Range: npt=0.000-\r\n");
         lastKeepAlive = System.nanoTime();
@@ -118,7 +121,13 @@ final class RtspSource implements AutoCloseable {
             }
             String codec = map.group(1).toUpperCase(Locale.ROOT);
             int clock = Integer.parseInt(map.group(2));
-            if (part.startsWith("video") && codec.equals("H264") && videoTrack == null) {
+            if (part.startsWith("video") && codec.equals("H265") && videoTrack == null) {
+                hevc = true;
+                vps = parameter(part, "vps");
+                sps = parameter(part, "sps");
+                pps = parameter(part, "pps");
+                videoTrack = setup(control.group(1), clock, 0);
+            } else if (part.startsWith("video") && codec.equals("H264") && videoTrack == null) {
                 Matcher sets = Pattern.compile("sprop-parameter-sets=([^,;\\s]+),([^,;\\s]+)").matcher(part);
                 if (sets.find()) {
                     sps = Base64.getDecoder().decode(sets.group(1));
@@ -134,6 +143,11 @@ final class RtspSource implements AutoCloseable {
                 }
             }
         }
+    }
+
+    private static byte[] parameter(String part, String name) {
+        Matcher set = Pattern.compile("sprop-" + name + "=([^,;\\s]+)").matcher(part);
+        return set.find() ? Base64.getDecoder().decode(set.group(1)) : null;
     }
 
     private Track setup(String control, int clock, int channel) throws IOException {
@@ -287,24 +301,32 @@ final class RtspSource implements AutoCloseable {
             finishPicture(done);
             pictureTime = rtp;
         }
-        int type = p[start] & 31;
-        if (type == 28 && end - start > 2) {
-            boolean first = (p[start + 1] & 0x80) != 0;
-            boolean last = (p[start + 1] & 0x40) != 0;
+        // H.265 has a 2-byte header in front of each unit, H.264 a 1-byte one (RFC 7798 and RFC 6184).
+        int head = hevc ? 2 : 1;
+        int type = hevc ? p[start] >> 1 & 63 : p[start] & 31;
+        if (type == (hevc ? 49 : 28) && end - start > head + 1) {
+            int piece = p[start + head];
+            boolean first = (piece & 0x80) != 0;
+            boolean last = (piece & 0x40) != 0;
             if (first) {
                 fragment = new ByteArrayOutputStream();
-                fragment.write((p[start] & 0xe0) | (p[start + 1] & 31));
+                if (hevc) {
+                    fragment.write((p[start] & 0x81) | (piece & 63) << 1);
+                    fragment.write(p[start + 1]);
+                } else {
+                    fragment.write((p[start] & 0xe0) | (piece & 31));
+                }
             }
             if (fragment != null) {
-                fragment.write(p, start + 2, end - start - 2);
+                fragment.write(p, start + head + 1, end - start - head - 1);
                 if (last) {
                     byte[] nal = fragment.toByteArray();
                     fragment = null;
                     nal(nal, 0, nal.length);
                 }
             }
-        } else if (type == 24) {
-            int at = start + 1;
+        } else if (type == (hevc ? 48 : 24)) {
+            int at = start + head;
             while (at + 2 <= end) {
                 int size = u16(p, at);
                 if (at + 2 + size > end) {
@@ -314,7 +336,7 @@ final class RtspSource implements AutoCloseable {
                 nal(p, at + 2, size);
                 at += 2 + size;
             }
-        } else if (type >= 1 && type <= 23) {
+        } else if (type < (hevc ? 48 : 24)) {
             nal(p, start, end - start);
         }
         if (marker) {
@@ -323,16 +345,18 @@ final class RtspSource implements AutoCloseable {
     }
 
     private void nal(byte[] b, int from, int size) {
-        if (size < 1) {
+        if (size < 2) {
             return;
         }
-        int type = b[from] & 31;
-        if (type == 7) {
+        int type = hevc ? b[from] >> 1 & 63 : b[from] & 31;
+        if (hevc && type == 32) {
+            vps = java.util.Arrays.copyOfRange(b, from, from + size);
+        } else if (type == (hevc ? 33 : 7)) {
             sps = java.util.Arrays.copyOfRange(b, from, from + size);
-        } else if (type == 8) {
+        } else if (type == (hevc ? 34 : 8)) {
             pps = java.util.Arrays.copyOfRange(b, from, from + size);
-        } else if (type >= 1 && type <= 5) {
-            pictureKey |= type == 5;
+        } else if (hevc ? type < 32 : type >= 1 && type <= 5) {
+            pictureKey |= hevc ? type >= 16 && type <= 23 : type == 5;
             picture.write(size >>> 24);
             picture.write(size >>> 16);
             picture.write(size >>> 8);
