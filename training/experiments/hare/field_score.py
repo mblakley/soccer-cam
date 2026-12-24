@@ -244,8 +244,10 @@ def load_model(a):
     return session, want
 
 
-def search(a, game_dir, gj, segments, session, todo, polygon):
-    """The crop centres, and ``(t, ranked finds, seconds)`` for each wanted frame."""
+def search(a, game_dir, gj, segments, session, todo, polygon, pick=None):
+    """The crop centres, and ``(t, ranked finds, seconds)`` for each wanted frame.
+
+    ``pick(grid, t)`` may name the crops to search at ``t``; without it all are."""
     from training.experiments.hare.follow import HareModel  # noqa: PLC0415
 
     model = HareModel(a.run, session, 12)
@@ -267,7 +269,7 @@ def search(a, game_dir, gj, segments, session, todo, polygon):
             if t not in chosen:
                 continue
             tick, peaks = time.time(), []
-            for x, y, *side in grid:
+            for x, y, *side in pick(grid, t) if pick else grid:
                 looked = (
                     model.strip(t, (x, y, *side))
                     if a.strips

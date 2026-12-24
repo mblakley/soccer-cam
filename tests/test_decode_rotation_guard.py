@@ -63,6 +63,7 @@ DECODE_PATHS: dict[str, str] = {
     "training/experiments/tile_gate/infer_games.py": "refuses",
     "training/experiments/hare/film_output.py": "refuses",
     "training/experiments/hare/film_cpu.py": "refuses",
+    "training/experiments/hare/clip_film.py": "refuses",
     "video_grouper/pipeline/steps/stitch_preflight.py": "refuses",
     "video_grouper/web/stitch_calibration.py": "refuses",
     # refuses-inline: runs against a pinned older product checkout that has no refuse_rotated
@@ -72,7 +73,6 @@ DECODE_PATHS: dict[str, str] = {
     "training/data_prep/phase_detect.py": "autodetect",
     "training/experiments/hare/shake_cost.py": "refuses",
     # no-pixels
-    "training/experiments/hare/clip_film.py": "no-pixels",
     "video_grouper/task_processors/phase_game_start.py": "no-pixels",
     "video_grouper/task_processors/video_processor.py": "no-pixels",
     "video_grouper/utils/youtube_upload.py": "no-pixels",

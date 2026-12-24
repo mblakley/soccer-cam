@@ -35,6 +35,27 @@ search is asked for after 20 frames without the ball.
 five-minute Fairport clip below, 22 of 118 judged frames have no visible ball. All near marks are in, and 40
 others a game. So 73% is a share of visible balls, not of game time.
 
+## 2026-12-24 — Planned: a closer picture with no black
+
+**Why.** In the first films play far away is a thin band with small players, more than half the picture is
+often grass, and there is a black edge along the top. The camera shows at least 36 degrees and may show 4%
+outside the recording.
+
+**Test.** `run_clip_framing.ps1` on the Lakefront and Western practice clips: the same ball path with the
+present framing and with two others (`FRAMINGS` in `clip_path.py`), which may go down to 28 or 22 degrees,
+allow no black, and aim a little below the ball so it sits above the middle. The planner takes them as
+optional settings (`select_framer_path`, `tilt_aim`); without them it is unchanged. `clip_view.py` scores
+the pictures at the human marks, and each new film is stacked under the present one.
+
+**Rule, fixed before the run.** A framing stays in only if, over the two clips together, the marked ball is
+in the picture in at most 2% fewer marks than now, and no look has more than 0.1% black. Which of those
+looks best is decided by watching the films. Also reported: players' height far and near, recorded pixels
+across the picture (about 1,540 at 36 degrees, 1,195 at 28 and 940 at 22, for a 1,920-pixel picture), and
+how fast the camera turns.
+
+**Limits.** Both clips were used in development, and a wrong ball path stays wrong however it is framed. The
+camera widens toward the players only where the path has no position, which these paths always have.
+
 ## 2026-12-24 — Planned: search only around a few candidates
 
 **Question.** Can most of the whole-field search be left out without losing the ball? It takes 1.1 to 1.3 s a
@@ -52,7 +73,7 @@ chosen afterwards as before, with the settings kept after the test below.
 **Rule, fixed before the run.** At 8 frames, over the three clips together and against the same settings with
 the whole field searched: on the right ball at most 2 points less, on a wrong object at most 1 point more,
 and at most 25% of the crops with 5 candidates (40% with 12). The smaller number that passes is kept. Then it
-is built into the search itself and timed; the replay says nothing about seconds.
+is timed with the search itself (`clip_finds.py --watch`); the replay says nothing about seconds.
 
 **Limits.** The distances and scores in `watch.py` were set after the rough count on these same clips.
 

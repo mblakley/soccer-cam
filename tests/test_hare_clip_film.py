@@ -41,3 +41,17 @@ def test_a_path_of_another_video_is_refused(tmp_path, mock_file_system):
             ["--clip", str(tmp_path / "clip.mp4"), "--work", str(tmp_path)]
             + ["--out", str(tmp_path / "film.mp4")]
         )
+
+
+def test_two_films_are_stacked_picture_by_picture(tmp_path, mock_file_system):
+    video(tmp_path / "a.mp4", 20)
+    video(tmp_path / "b.mp4", 20)
+    out = tmp_path / "both.mp4"
+    assert clip_film.stack(tmp_path / "a.mp4", tmp_path / "b.mp4", out, (64, 64)) == 20
+    with av.open(str(out)) as src:
+        last = [f.to_ndarray(format="rgb24") for f in src.decode(video=0)][-1]
+    assert last.shape == (128, 64, 3)
+    assert abs(last[:64].mean() - 76) < 5 and abs(last[64:].mean() - 76) < 5
+    video(tmp_path / "short.mp4", 10)
+    with pytest.raises(ValueError):
+        clip_film.stack(tmp_path / "a.mp4", tmp_path / "short.mp4", out, (64, 64))

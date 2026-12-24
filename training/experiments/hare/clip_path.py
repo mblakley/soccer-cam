@@ -196,7 +196,19 @@ def doubt_heads(finds: dict, people: dict, weight: float) -> tuple[dict, int]:
     return out, count
 
 
-def choose(clip, field, finds, people, out: Path, field_format="11v11") -> dict:
+# Framings to compare; the ball path is the same in all. The product's own shows at least 36 degrees and
+# lets 4% of the picture lie outside the recording. These may come closer when play is far away, keep the
+# picture inside the recording, and hold the ball a little above the middle.
+CLOSER = {"max_blank": 0.0, "tilt_aim": 0.15, "tilt_dead_zone": 0.2}
+FRAMINGS = {
+    "zoom28": {"lens_min_deg": 28.0, **CLOSER},
+    "zoom22": {"lens_min_deg": 22.0, **CLOSER},
+}
+
+
+def choose(
+    clip, field, finds, people, out: Path, field_format="11v11", framing=None
+) -> dict:
     """Run the shared framer; returns ``{frame: [x, y, source]}``."""
     from video_grouper.pipeline.steps.clip_framer import (  # noqa: PLC0415
         ClipFramerSettings,
@@ -213,7 +225,9 @@ def choose(clip, field, finds, people, out: Path, field_format="11v11") -> dict:
         "observation_profile": "production",
     }
     settings = ClipFramerSettings(
-        select_clip_framer=True, select_framer_field_format=field_format
+        select_clip_framer=True,
+        select_framer_field_format=field_format,
+        select_framer_path=framing,
     )
     solve_clip_framer(art, str(field), out / "trajectory.json", settings)
     track = json.loads((out / "clip-framer-track.json").read_bytes())
@@ -252,6 +266,9 @@ def main(argv=None):
         "--watch",
         type=int,
         help="keep only finds a search around this many candidates would see",
+    )
+    ap.add_argument(
+        "--framing", choices=FRAMINGS, help="instead of the product's own framing"
     )
     ap.add_argument("--fps", type=float, help="instead of the clip's measured speed")
     ap.add_argument("--out", type=Path, required=True)
@@ -294,7 +311,8 @@ def main(argv=None):
     finds, people = thin(finds, people, a.every)
     a.out.mkdir(parents=True)
     tick = time.time()
-    path = choose(clip, a.field, finds, people, a.out, a.field_format)
+    framing = FRAMINGS.get(a.framing)
+    path = choose(clip, a.field, finds, people, a.out, a.field_format, framing)
     receipt = {
         "source_sha256": clip["source_sha256"],
         "frame_count": clip["n"],
@@ -303,6 +321,7 @@ def main(argv=None):
         "source_height": clip["size"][1],
         "looks": len(finds),
         "every": a.every,
+        "framing": a.framing,
         "spare_finds_left_out": spares,
         "head_finds_doubted": heads,
         "watched": watched,

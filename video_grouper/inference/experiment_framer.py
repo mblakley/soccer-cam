@@ -124,6 +124,8 @@ class PathConfig:
     pan_edge: float = 0.9
     tilt_dead_zone: float = 0.35
     tilt_edge: float = 0.85
+    # Aim this share of the half view below the ball, so the ball sits above the middle.
+    tilt_aim: float = 0.0
     pan_speed_deg_s: float = 30.0
     pan_accel_deg_s2: float = 40.0
     tilt_speed_deg_s: float = 8.0
@@ -1383,7 +1385,12 @@ def plan_clip(
     )
     tilt = solve_axis(
         [
-            (ball_pitch, path_cfg.tilt_dead_zone * half_v, w_ball, 0),
+            (
+                ball_pitch + path_cfg.tilt_aim * half_v,
+                path_cfg.tilt_dead_zone * half_v,
+                w_ball,
+                0,
+            ),
             (ball_pitch, path_cfg.tilt_edge * half_v, path_cfg.edge_weight * w_ball, 0),
             (crowd_pitch, path_cfg.tilt_dead_zone * half_v, w_lost, 0),
             # the blank-share range is soft: hard bounds that move faster than the

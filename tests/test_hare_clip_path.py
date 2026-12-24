@@ -90,7 +90,8 @@ def test_looks_are_thinned_and_the_best_finds_kept():
 def test_the_finder_keeps_every_find_and_its_time(clip, tmp_path, monkeypatch):
     seen = {}
 
-    def search(a, folder, gj, segments, session, todo, polygon):
+    def search(a, folder, gj, segments, session, todo, polygon, pick):
+        assert pick is None  # the whole field unless a watch is asked for
         seen.update(folder=folder, gj=gj, segments=segments, todo=todo, floor=a.floor)
         # the first look has no frame before it
         return [0] * 7, ((t, [(1.0, 2.0, 0.06)], 0.5) for t in todo[1:])
@@ -109,6 +110,50 @@ def test_the_finder_keeps_every_find_and_its_time(clip, tmp_path, monkeypatch):
     clip[0].write_bytes(b"other")
     with pytest.raises(SystemExit, match="not the one"):
         clip_finds.main([str(v) for v in args[:-1]] + [str(tmp_path / "p.json")])
+
+
+def test_the_live_search_sees_what_the_replay_says_it_would(
+    clip, tmp_path, monkeypatch
+):
+    from training.experiments.hare.watch import CROP, replay
+
+    grid = [(x, y) for y in range(128, 2000, 192) for x in range(128, 7600, 192)]
+    # on a crop centre each time, so one crop decides whether it is seen
+    ball = {t: (896.0 + 192 * (t // 8), 320.0, 0.9) for t in range(0, 20, 4)}
+    everything = {t: [ball[t], (6080.0, 320.0, 0.3)] for t in ball}
+
+    def search(a, folder, gj, segments, session, todo, polygon, pick):
+        def run():
+            for t in todo:
+                near = pick(grid, t)
+                yield (
+                    t,
+                    [
+                        f
+                        for f in everything[t]
+                        if any(
+                            max(abs(g[0] - f[0]), abs(g[1] - f[1])) <= CROP / 2
+                            for g in near
+                        )
+                    ],
+                    0.5,
+                )
+
+        return grid, run()
+
+    monkeypatch.setattr(clip_finds, "search", search)
+    monkeypatch.setattr(clip_finds, "load_model", lambda a: (None, "model"))
+    monkeypatch.setattr(clip_finds.run_version, "capture", lambda a: {})
+    args = ["--clip", clip[0], "--case", clip[1], "--frame-map", clip[2]]
+    args += ["--run", tmp_path, "--stage", tmp_path / "s", "--watch", 3]
+    args += ["--out", tmp_path / "o.json"]
+    clip_finds.main([str(v) for v in args])
+    got = json.loads((tmp_path / "o.json").read_text())
+    seen, cost = replay(everything, everything, grid, 20.0, 3)
+    assert got["frames"] == {str(t): [list(f) for f in seen[t]] for t in seen}
+    assert len(seen[0]) == 2 and all(len(seen[t]) == 1 for t in seen if t)
+    assert got["crops_per_look"] == pytest.approx(cost["crops_share"] * len(grid))
+    assert got["whole_field_share"] == cost["whole_field_share"] == 0.2
 
 
 def test_two_halves_are_joined_but_never_overlap(tmp_path, mock_file_system):

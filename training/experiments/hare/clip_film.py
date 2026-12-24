@@ -3,10 +3,12 @@
 ``--work`` is a folder ``clip_path`` left behind: its camera path and field outline are used. The product's
 own renderer draws the view, with the clip's stabilization and seam correction if they are given; both name
 the video they belong to, and so does the path, so another video is refused. The film is the first
-``--seconds`` of the clip, which is not a choice of a good or a bad part. Runs on the processor only.
+``--seconds`` of the clip, which is not a choice of a good or a bad part. ``--below FILM`` also puts the whole
+clip under an earlier film of it, to compare two framings. Runs on the processor only.
 
     python -m training.experiments.hare.clip_film --clip clip.mp4 --work PATH_DIR --out film.mp4
-        [--seconds 60] [--motion render-motion.json] [--stitch reviewed-native-stitch.json] --require-clean
+        [--seconds 60] [--motion render-motion.json] [--stitch reviewed-native-stitch.json]
+        [--below earlier-whole.mp4] --require-clean
 """
 
 import argparse
@@ -14,6 +16,8 @@ import hashlib
 import json
 import time
 from pathlib import Path
+
+import numpy as np
 
 from training.experiments.hare import run_version
 
@@ -38,6 +42,35 @@ def cut(whole: Path, out: Path, seconds: float) -> int:
     return kept
 
 
+def stack(top: Path, bottom: Path, out: Path, size=(1280, 720)) -> int:
+    """Both films in one picture, one above the other; refused if their pictures do not pair up."""
+    import av  # noqa: PLC0415
+
+    from video_grouper.utils.video_rotation import refuse_rotated  # noqa: PLC0415
+
+    count, part = 0, out.with_suffix(".partial.mp4")
+    with (
+        av.open(str(top)) as a,
+        av.open(str(bottom)) as b,
+        av.open(str(part), "w") as dst,
+    ):
+        stream = dst.add_stream("libx264", rate=a.streams.video[0].average_rate)
+        stream.width, stream.height, stream.pix_fmt = size[0], 2 * size[1], "yuv420p"
+        stream.options = {"crf": "20", "preset": "veryfast"}
+        for pair in zip(a.decode(video=0), b.decode(video=0), strict=True):
+            views = []
+            for frame, path in zip(pair, (top, bottom), strict=True):
+                refuse_rotated(frame, path)
+                views.append(frame.reformat(*size, format="rgb24").to_ndarray())
+            dst.mux(
+                stream.encode(av.VideoFrame.from_ndarray(np.vstack(views), "rgb24"))
+            )
+            count += 1
+        dst.mux(stream.encode())
+    part.replace(out)
+    return count
+
+
 def main(argv=None):
     from video_grouper.pipeline.steps.render import (  # noqa: PLC0415
         RenderStep,
@@ -52,6 +85,7 @@ def main(argv=None):
     ap.add_argument("--seconds", type=float, default=60.0)
     ap.add_argument("--motion", type=Path)
     ap.add_argument("--stitch", type=Path)
+    ap.add_argument("--below", type=Path, help="an earlier film of the whole clip")
     ap.add_argument("--require-clean", action="store_true")
     a = ap.parse_args(argv)
     if a.out.exists():
@@ -77,6 +111,8 @@ def main(argv=None):
     )
     took = time.time() - tick
     pictures = cut(whole, a.out, a.seconds)
+    if a.below:
+        stack(a.below, whole, a.out.with_name(f"{a.out.stem}-stacked.mp4"))
     if a.require_clean:
         run_version.check_unchanged(version)
     done = {

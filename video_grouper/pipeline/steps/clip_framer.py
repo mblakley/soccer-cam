@@ -32,6 +32,8 @@ class ClipFramerSettings(BaseModel):
     select_framer_end: int | None = Field(default=None, gt=0)
     select_framer_context_path: str | None = None
     select_framer_context_sha256: str | None = None
+    # PathConfig values that replace this step's own, to compare framings. None keeps them.
+    select_framer_path: dict[str, float] | None = None
 
 
 def field_size_for_clip(field: dict, field_format: str) -> FieldSize:
@@ -228,6 +230,7 @@ def solve_clip_framer(
                 "lens_dead_zone_deg": 1.0,
                 "lens_smooth": [2.0, 80.0, 800.0],
                 "relax_caps_on_failure": True,
+                **(settings.select_framer_path or {}),
             },
         }
     )

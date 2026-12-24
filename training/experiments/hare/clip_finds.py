@@ -4,10 +4,14 @@ The finds go to ``clip_path``, which chooses the ball's path from them. Everythi
 ``--floor`` or more is kept, best first, so nothing is decided here. The seconds per look are recorded
 too: they are the price of looking everywhere. Decoding is timed apart.
 
+``--watch K`` searches only around the K best candidates (``watch.py``), and the whole field when they
+fade. ``--players`` with ``--head-weight`` then lets finds on a player's head count for less as candidates.
+
 The clip is copied to ``--stage`` before it is decoded, then deleted. Marks are not read.
 
 Usage: python -m training.experiments.hare.clip_finds --clip CLIP.mp4 --case CASE.json --frame-map MAP.json
-       --run RUN_DIR --stage DIR --out FILE [--every 4] --require-clean
+       --run RUN_DIR --stage DIR --out FILE [--every 4]
+       [--watch K [--players FILE --head-weight W]] --require-clean
 """
 
 import argparse
@@ -19,9 +23,10 @@ from pathlib import Path
 import numpy as np
 
 from training.experiments.hare import run_version
-from training.experiments.hare.clip_path import read_case
+from training.experiments.hare.clip_path import doubt_heads, read_case, read_rows
 from training.experiments.hare.common import refuse_role
 from training.experiments.hare.field_score import load_model, search
+from training.experiments.hare.watch import Watch
 
 SCHEMA = "hare_clip_finds/1"
 
@@ -39,12 +44,19 @@ def main(argv=None):
     ap.add_argument("--margin", type=float, default=100)
     ap.add_argument("--floor", type=float, default=0.05)
     ap.add_argument("--strips", action="store_true")
+    ap.add_argument("--watch", type=int, help="search only around this many candidates")
+    ap.add_argument("--players", type=Path)
+    ap.add_argument("--head-weight", type=float)
     ap.add_argument("--provider", default="CPUExecutionProvider")
     ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--require-clean", action="store_true")
     a = ap.parse_args(argv)
     if a.out.exists():
         raise SystemExit(f"refused: {a.out} exists")
+    if a.watch and a.strips or bool(a.players) != (a.head_weight is not None):
+        raise SystemExit(
+            "refused: --watch needs crops; --players and --head-weight go together"
+        )
     version = run_version.capture(a)
     clip, _ = read_case(a.case, a.frame_map)
     refuse_role(clip["game_id"], "test")
@@ -63,10 +75,35 @@ def main(argv=None):
     todo = list(range(0, clip["n"], a.every))[: a.first]
     polygon = np.asarray(case["field_polygon"], np.float32)
     start, busy, frames = time.time(), 0.0, {str(t): [] for t in todo}
-    grid, found = search(a, a.clip.parent, gj, segments, session, todo, polygon)
+    people = read_rows(a.players)[1] if a.players else {}
+    watch, crops, whole = None, 0, 0
+
+    def pick(grid, t):
+        nonlocal watch, crops, whole
+        if watch is None:
+            watch = Watch(grid, clip["fps"], a.watch)
+        chosen = watch.crops(t)
+        crops, whole = crops + int(chosen.sum()), whole + watch.whole
+        return [g for g, c in zip(grid, chosen, strict=True) if c]
+
+    grid, found = search(
+        a,
+        a.clip.parent,
+        gj,
+        segments,
+        session,
+        todo,
+        polygon,
+        pick if a.watch else None,
+    )
     looked = 0
     for t, finds, seconds in found:
         frames[str(t)] = finds
+        if watch:  # before the next look is searched
+            tick = time.time()
+            weight = 1.0 if a.head_weight is None else a.head_weight
+            watch.update(t, doubt_heads({t: finds}, people, weight)[0][t])
+            seconds += time.time() - tick
         busy, looked = busy + seconds, looked + 1
         if looked % 50 == 0:
             print(f"{looked}/{len(todo)} {time.time() - start:.0f}s", flush=True)
@@ -80,7 +117,10 @@ def main(argv=None):
         "version": version,
         "source_sha256": digest,
         "onnx_sha256": onnx,
-        "crops_per_look": len(grid),
+        "crops_per_look": crops / looked if watch else len(grid),
+        "crops_whole_field": len(grid),
+        "whole_field_share": whole / looked if watch else 1.0,
+        "candidates": a.watch,
         "looks": looked,
         "seconds_per_look": busy / looked,
         "seconds": time.time() - start,
