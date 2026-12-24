@@ -215,8 +215,8 @@ def main(argv=None):
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--title", required=True)
     ap.add_argument("--count", type=int, default=100)
-    ap.add_argument("--segments", type=int, default=4, help="recordings read of each game")  # fmt: skip
-    ap.add_argument("--looks", type=int, default=60, help="moments tried in each game")
+    ap.add_argument("--segments", type=int, default=5, help="recordings read of each game")  # fmt: skip
+    ap.add_argument("--looks", type=int, default=100, help="moments tried in each game")
     ap.add_argument("--seed", type=int, default=20261224)
     ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--provider", default="CUDAExecutionProvider")
