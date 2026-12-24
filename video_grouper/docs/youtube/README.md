@@ -94,14 +94,16 @@ This authentication process only needs to be completed once. Subsequent uploads 
 ### Video Title Format
 
 Videos are automatically titled using the following format:
-- `<my_team_name> vs <opponent_team_name> (<location>) MM-DD-YYYY`
-- Raw videos have " raw" appended to the title
+- Tracked video (follows the ball): `<my_team_name> vs <opponent_team_name> – YYYY-MM-DD`
+- Full-field video: the same with ` – Full Field` at the end
 
 For example:
-- Processed video: "FC United vs City Kickers (Home Field) 04-15-2023"
-- Raw video: "FC United vs City Kickers (Home Field) 04-15-2023 raw"
+- Tracked video: "U12 Girls Blue vs Lakeside Rovers – 2026-12-23"
+- Full-field video: "U12 Girls Blue vs Lakeside Rovers – 2026-12-23 – Full Field"
 
-The date is extracted from the video group directory name.
+The date is the game's date in `match_info.ini` when it has one, otherwise the date in the
+recording folder's name. With neither, the title has no date. YouTube allows 100 characters,
+so very long team names are shortened. Playlist names do not include the date.
 
 ### Playlist Features
 

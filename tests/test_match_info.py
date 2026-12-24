@@ -1,6 +1,9 @@
 import configparser
 import os
 import tempfile
+from datetime import datetime
+
+import pytest
 
 from video_grouper.models import MatchInfo
 
@@ -349,3 +352,50 @@ class TestTTTGameIdSurvives:
         )
         MatchInfo.update_team_info(group_dir, {"location": "Away"})
         assert self._read(group_dir)["ttt_game_id"] == "g-1"
+
+
+class TestYouTubeTitle:
+    def _in_group(self, tmp_path, folder, extra=""):
+        group = tmp_path / folder
+        group.mkdir()
+        path = group / "match_info.ini"
+        path.write_text(
+            "[MATCH]\nmy_team_name = U12 Girls Blue\n"
+            f"opponent_team_name = Lakeside Rovers\nlocation = Home\n{extra}",
+            encoding="utf-8",
+        )
+        return MatchInfo.from_file(str(path))
+
+    def test_the_title_has_the_recording_folders_date(self, tmp_path):
+        info = self._in_group(tmp_path, "2026.12.23-23.40.00")
+        assert (
+            info.get_youtube_title("raw")
+            == "U12 Girls Blue vs Lakeside Rovers – 2026-12-23 – Full Field"
+        )
+        assert (
+            info.get_youtube_title("processed")
+            == "U12 Girls Blue vs Lakeside Rovers – 2026-12-23"
+        )
+
+    def test_a_date_in_match_info_wins(self, tmp_path):
+        info = self._in_group(tmp_path, "2026.12.23-10.00.00", "date = 2026-12-22\n")
+        assert info.get_youtube_title("processed").endswith(" – 2026-12-22")
+
+    def test_no_date_is_left_out(self, tmp_path):
+        info = self._in_group(tmp_path, "somewhere", "date = soon\n")
+        assert (
+            info.get_youtube_title("raw")
+            == "U12 Girls Blue vs Lakeside Rovers – Full Field"
+        )
+
+    @pytest.mark.parametrize(
+        ("mine", "theirs"), [("A" * 90, "B" * 90), ("A" * 90, "Reds"), ("Us", "B" * 99)]
+    )
+    def test_long_names_are_shortened_never_the_date_or_suffix(self, mine, theirs):
+        info = MatchInfo(mine, theirs, "Home", date=datetime(2026, 12, 23))
+        title = info.get_youtube_title("raw")
+        assert len(title) == 100
+        assert title.endswith(" – 2026-12-23 – Full Field")
+        assert " vs " in title
+        if len(theirs) < 10:
+            assert f" vs {theirs} – " in title
