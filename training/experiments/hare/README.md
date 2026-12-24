@@ -92,6 +92,12 @@ $heldArgs = '--holdout', 'training/holdouts/hare.json',
    (the best find is the marked ball) for `hare` against `reference`. Compare models with the same
    `--margin`, `--tolerance`, `--far` and `--seed`; the defaults are the standard ones.
 
+   To see the same scores without finds that never move, for both detectors:
+
+   ```powershell
+   uv run python -m training.experiments.hare.ignore_still --scores $work\score --out $work\score-still --require-clean
+   ```
+
 2. **Look at what it gets wrong**, on a game it may train on.
 
    ```powershell

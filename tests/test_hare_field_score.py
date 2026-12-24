@@ -9,7 +9,7 @@ import pytest
 
 from training.experiments.hare import common as hc
 from training.experiments.hare import field_score as fs
-from training.experiments.hare import follow, review_picks
+from training.experiments.hare import follow, ignore_still, review_picks
 
 W, H, N = 640, 384, 24
 FIELD = [[40, 40], [600, 40], [600, 340], [40, 340]]
@@ -359,3 +359,46 @@ def test_a_swipe_set_shows_both_spots_without_saying_whose_they_are(scored):
     rows.write_text(json.dumps([row | {"game_id": HELD}]))
     with pytest.raises(SystemExit, match="held out"):
         review_picks.main([*args, "--out", str(tmp / "set2")])
+
+
+def test_a_find_that_never_moves_is_ignored_and_a_ball_that_passes_is_kept():
+    still, ball = (100.0, 100.0, 0.9), (105.0, 100.0, 0.8)
+    rows = [
+        {"t": t, "xy": [500 + t, 300], "hare": [still, (500.0 + t, 300.0, 0.5)]}
+        for t in (0, 1000, 2000, 3000)
+    ]
+    rows.append({"t": 3010, "xy": [900, 900], "hare": [(900.0, 900.0, 0.7)]})
+    kept = ignore_still.drop_still(rows, "hare", radius=8, gap=600, seen=3)
+    assert [k[0][:2] for k in kept[:4]] == [(500.0 + r["t"], 300.0) for r in rows[:4]]
+    assert kept[4] == [(900.0, 900.0, 0.7)]
+    # frames close together say nothing about whether a thing moves
+    near = [{"t": t, "xy": [0, 0], "hare": [ball]} for t in (0, 100, 200, 300)]
+    assert ignore_still.drop_still(near, "hare", 8, 600, 3) == [[ball]] * 4
+
+
+def test_finished_scores_are_rescored_without_still_finds(scored, tmp_path):
+    _, score, _ = scored
+    args, _, out = score(GAME)
+    fs.main(args)
+    doc = json.loads(out.read_text())
+    truth = doc["rows"][0]["xy"]
+    doc["rows"] = [
+        {
+            "t": 1000 * i,
+            "xy": [truth[0] + 50 * i, 260],
+            "hare": [[40, 40, 0.9], [truth[0] + 50 * i, 260, 0.5]],
+            "reference": [[truth[0] + 50 * i, 260, 0.5]],
+        }
+        for i in range(4)
+    ]
+    out.write_text(json.dumps(doc))
+    ignore_still.main(["--scores", str(out.parent), "--out", str(tmp_path / "still")])
+    total = json.loads((tmp_path / "still" / "total.json").read_text())
+    assert total["before"]["all"]["hare"]["first"] == 0
+    assert total["summary"]["all"]["hare"]["first"] == 4
+    assert total["changes"]["hare"] == {"fixed": 4, "broken": 0}
+    assert total["changes"]["reference"] == {"fixed": 0, "broken": 0}
+    with pytest.raises(SystemExit, match="exists"):
+        ignore_still.main(
+            ["--scores", str(out.parent), "--out", str(tmp_path / "still")]
+        )
