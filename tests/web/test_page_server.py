@@ -6,12 +6,13 @@ import socket
 import sys
 import time
 import urllib.request
+from pathlib import Path
 
 import pytest
 
 from video_grouper.utils.config import TTTConfig
 from video_grouper.web.auth_server import create_app
-from video_grouper.web.page_server import PageServer
+from video_grouper.web.page_server import PageServer, page_host
 
 
 def on_the_service_loop(test):
@@ -155,3 +156,16 @@ async def test_silence_counts_only_when_it_lasts(page, monkeypatch):
         assert [bool(await page._problem()) for _ in range(3)] == [False, False, True]
     finally:
         await page.stop()
+
+
+def test_only_a_container_changes_where_the_page_listens(monkeypatch):
+    monkeypatch.delenv("SOCCER_CAM_PAGE_HOST", raising=False)
+    assert page_host("127.0.0.1") == "127.0.0.1"
+    monkeypatch.setenv("SOCCER_CAM_PAGE_HOST", "0.0.0.0")
+    assert page_host("127.0.0.1") == "0.0.0.0"
+
+
+def test_compose_publishes_the_page_to_this_computer_only():
+    compose = (Path(__file__).parents[2] / "docker-compose.yaml").read_text("utf-8")
+    assert "SOCCER_CAM_PAGE_HOST=0.0.0.0" in compose
+    assert '- "127.0.0.1:8765:8765"' in compose

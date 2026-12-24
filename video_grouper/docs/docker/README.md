@@ -24,10 +24,8 @@ mkdir -p shared_data
 docker compose build
 docker compose up -d
 
-# 3. Open the onboarding wizard. Map the UI port first if it's not already
-#    in your compose file (see "Headless sign-in via the in-container web
-#    server" below for the `ports: 8765:8765` snippet).
-#    Then in your browser: http://localhost:8765/setup
+# 3. On the same computer, open the onboarding wizard in your browser:
+#    http://localhost:8765/setup
 #
 #    The wizard walks through camera / storage / YouTube / NTFY / integration
 #    settings and writes /app/shared_data/config.ini. After setup, the same
@@ -160,22 +158,9 @@ auth_server_bind = 127.0.0.1
 auth_server_port = 8765
 ```
 
-In `docker-compose.yaml`, uncomment the port mapping for the `soccer-cam` service:
-
-```yaml
-    ports:
-      - "8765:8765"
-```
-
-Then:
-
-```bash
-docker compose up -d
-```
-
 Open `http://localhost:8765` and click **Sign in to Team Tech Tools**. On success `shared_data/ttt/tokens.json` appears; running parts of the pipeline pick it up on their next TTT call, no restart needed.
 
-**Security model.** The auth server is unauthenticated — anyone who can reach the port becomes the signed-in TTT user. The defaults keep that local: `bind = 127.0.0.1` inside the container, exposed only via the explicit Docker port mapping above. Don't change `auth_server_bind` to `0.0.0.0` or expose `8765` on a non-trusted network.
+**Security model.** The auth server is unauthenticated — anyone who can reach the port becomes the signed-in TTT user. `docker-compose.yaml` keeps that local by publishing the port to this computer only (`127.0.0.1:8765:8765`). With `docker run`, use `-p 127.0.0.1:8765:8765 -e SOCCER_CAM_PAGE_HOST=0.0.0.0` for the same: a published port doesn't arrive on the container's own loopback, so the page has to listen on every address inside it. Don't publish `8765` on a non-trusted network, and leave `SOCCER_CAM_PAGE_HOST` out with `--network host`.
 
 ### Run
 

@@ -927,7 +927,7 @@ class SoccerCamApp:
         if self.config.ttt.auth_server_enabled:
             try:
                 from video_grouper.web.auth_server import create_app
-                from video_grouper.web.page_server import PageServer
+                from video_grouper.web.page_server import PageServer, page_host
 
                 def _auth_status_provider() -> dict:
                     # get_queue_sizes() reports -1 for processors that aren't
@@ -962,7 +962,7 @@ class SoccerCamApp:
 
                 page_server = PageServer(
                     auth_app,
-                    self.config.ttt.auth_server_bind,
+                    page_host(self.config.ttt.auth_server_bind),
                     self.config.ttt.auth_server_port,
                 )
                 await page_server.start()

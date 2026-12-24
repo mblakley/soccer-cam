@@ -300,4 +300,4 @@ See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for help with common issues like:
 - **Enable TeamSnap/PlayMetrics** -- auto-populate game info from your team schedule
 - **Enable NTFY notifications** -- get push notifications to identify game start/end times
 - **Set up for multiple cameras** -- add `[CAMERA.cam2]` sections to your config
-- **Run on Linux** -- use Docker: `docker compose up -d`
+- **Run on Linux** -- use Docker: `docker compose up -d`, then open `http://localhost:8765/setup` on the same computer
