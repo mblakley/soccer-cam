@@ -12,8 +12,9 @@
 ## 2026-12-24 — Half times and an outline an AI read are saved as such
 
 - `python -m training.cli.save_ai_review --dir FOLDER --answers FILE` writes them to `game.json` with the
-  source `ai_review`, the outline as not verified, and the note and frames they rest on. It refuses to
-  replace anything a person set. First used on West Seneca 07.11, which stays excluded.
+  source `ai_review`, the outline as not verified, and the note and frames each rests on. It replaces only
+  a missing answer, an unchecked outline given with a new game, or its own earlier one.
+- The outline and halves pages now save under the same lock, so two writers cannot undo each other.
 
 ## 2026-12-24 — "Light" stabilization no longer shifts wide videos sideways
 

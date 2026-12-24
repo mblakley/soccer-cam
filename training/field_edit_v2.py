@@ -17,6 +17,8 @@ import av
 from fastapi import APIRouter, HTTPException, Request, Response
 from PIL import Image
 
+from video_grouper.utils.locking import FileLock
+
 router = APIRouter()
 
 REG = os.environ.get("GAME_REGISTRY", r"F:\training_data\game_registry.json")
@@ -26,6 +28,18 @@ DISP_W = 1280
 def _games():
     with open(REG, encoding="utf-8") as f:
         return json.load(f)
+
+
+def _change(gjp, change):
+    """Read, change and write one game.json under its lock, so no other writer's save is lost."""
+    with FileLock(gjp, timeout=30):
+        with open(gjp, encoding="utf-8") as f:
+            gj = json.load(f)
+        change(gj)
+        tmp = gjp + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(gj, f, indent=1)
+        os.replace(tmp, gjp)
 
 
 def _resolve(gid):
@@ -180,14 +194,15 @@ async def save(gid: str, request: Request):
         raise HTTPException(
             400, "need >= 4 points (got %s)" % (len(poly) if poly else 0)
         )
-    gj = json.load(open(gjp, encoding="utf-8"))
-    gj["field_polygon"] = [[round(float(x), 1), round(float(y), 1)] for x, y in poly]
-    gj["field_polygon_source"] = "human_field_edit"
-    gj["field_polygon_verified"] = True
-    gj.pop("field_polygon_note", None)
-    tmp = gjp + ".tmp"
-    json.dump(gj, open(tmp, "w", encoding="utf-8"), indent=1)
-    os.replace(tmp, gjp)
+    points = [[round(float(x), 1), round(float(y), 1)] for x, y in poly]
+
+    def change(gj):
+        gj["field_polygon"] = points
+        gj["field_polygon_source"] = "human_field_edit"
+        gj["field_polygon_verified"] = True
+        gj.pop("field_polygon_note", None)
+
+    _change(gjp, change)
     return {"ok": True, "game_id": gid, "points": len(poly)}
 
 
@@ -381,7 +396,7 @@ async def phases_save(gid: str, request: Request):
     def sf(g0):
         return _g2sf(g0, offs, names, frs)
 
-    gj["game_state"] = [
+    state = [
         {"phase": "pre_game", "start": [names[0], 0], "end": sf(kf), "source": "human"},
         {"phase": "first_half", "start": sf(kf), "end": sf(hs), "source": "human"},
         {"phase": "halftime", "start": sf(hs), "end": sf(he), "source": "human"},
@@ -393,7 +408,5 @@ async def phases_save(gid: str, request: Request):
             "source": "human",
         },
     ]
-    tmp = gjp + ".tmp"
-    json.dump(gj, open(tmp, "w", encoding="utf-8"), indent=1)
-    os.replace(tmp, gjp)
+    _change(gjp, lambda gj: gj.update(game_state=state))
     return {"ok": True, "game_id": gid, "phases": 5}

@@ -4,9 +4,12 @@ import json
 
 import pytest
 
+from training import field_edit_v2
 from training.cli import save_ai_review as review
 
-OUTLINE = [[10.0 * i, 20.0] for i in range(10)]
+NEAR = [[10.0 * i, 200.0] for i in range(5)]
+FAR = [[40.0 - 10 * i, 20.0] for i in range(5)]
+OUTLINE = NEAR + FAR
 
 
 @pytest.fixture
@@ -57,20 +60,37 @@ def test_times_and_outline_are_saved_as_the_ais(game, tmp_path):
     assert got["field_polygon"] == OUTLINE
     assert got["field_polygon_source"] == "ai_review"
     assert got["field_polygon_verified"] is False and got["exclude"] is True
-    assert got["ai_review"]["note"] == "two readers agreed"
+    assert got["ai_review"]["times"]["note"] == "two readers agreed"
     (backup,) = tmp_path.glob("game.json.bak_ai_review_*")
     assert json.loads(backup.read_text()) == game
+
+
+def test_a_later_save_keeps_the_basis_of_the_first(game, tmp_path):
+    first = answers()
+    del first["outline"]
+    run(tmp_path, first)
+    second = answers(note="flags seen")
+    del second["times"]
+    got = run(tmp_path, second)
+    assert got["ai_review"]["times"]["note"] == "two readers agreed"
+    assert got["ai_review"]["outline"]["note"] == "flags seen"
+    assert len(list(tmp_path.glob("game.json.bak_ai_review_*"))) == 2
 
 
 @pytest.mark.parametrize(
     "change, message",
     [
-        ({"game_state": [{"phase": "pre_game", "source": "human"}]}, "person set"),
-        ({"field_polygon_source": "human_field_edit"}, "person checked"),
-        ({"field_polygon_verified": True}, "person checked"),
+        ({"game_state": [{"phase": "pre_game", "source": "human"}]}, "has times"),
+        ({"game_state": [{"phase": "pre_game", "source": "whistle"}]}, "has times"),
+        ({"game_state": [{"phase": "pre_game"}]}, "has times"),
+        ({"field_polygon_source": "human_field_edit"}, "has an outline"),
+        ({"field_polygon_source": "v4_fields"}, "has an outline"),
+        ({"field_polygon_source": None}, "has an outline"),
+        ({"field_polygon_verified": True}, "has an outline"),
+        ({"field_polygon_verified": None}, "has an outline"),
     ],
 )
-def test_a_persons_answer_is_never_replaced(game, tmp_path, change, message):
+def test_what_may_be_a_persons_is_never_replaced(game, tmp_path, change, message):
     before = json.dumps(game | change)
     (tmp_path / "game.json").write_text(before)
     with pytest.raises(SystemExit, match=message):
@@ -95,6 +115,8 @@ def test_a_persons_answer_is_never_replaced(game, tmp_path, change, message):
         ),
         ({"outline": OUTLINE[:4]}, "ten"),
         ({"outline": [[9000, 1]] * 10}, "leaves the picture"),
+        ({"outline": FAR + NEAR}, "near side"),
+        ({"outline": NEAR[::-1] + FAR}, "near side"),
     ],
 )
 def test_answers_that_cannot_be_right_are_refused(game, tmp_path, change, message):
@@ -102,3 +124,20 @@ def test_answers_that_cannot_be_right_are_refused(game, tmp_path, change, messag
         run(tmp_path, answers(**change))
     assert json.loads((tmp_path / "game.json").read_text()) == game
     assert not list(tmp_path.glob("*.bak_*"))
+
+
+def test_a_persons_save_waits_for_the_lock(game, tmp_path, monkeypatch):
+    seen = []
+    replace = field_edit_v2.os.replace
+
+    def watched(src, dst):
+        seen.append((tmp_path / "game.json.lock").exists())
+        replace(src, dst)
+
+    monkeypatch.setattr(field_edit_v2.os, "replace", watched)
+    target = str(tmp_path / "game.json")
+    field_edit_v2._change(target, lambda gj: gj.update(field_polygon_verified=True))
+    assert seen == [True]
+    assert json.loads((tmp_path / "game.json").read_text()) == game | {
+        "field_polygon_verified": True
+    }
