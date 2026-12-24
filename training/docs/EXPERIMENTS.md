@@ -8,6 +8,36 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-TRACKS-03: whole game, ball sources, AI reviewers, restarts and ball height (2026-12-23/24)
+
+Spencerport 2026-05-31, all 14 clips, GTX 1060 server. Scorecard: `training/player_tracks/evaluate.py`;
+page: `report_page.py`. Commits 53538db7 to b9e16e0a on `feat/player-tracks-events`.
+
+- **Ball source.** Against 648 human ball positions and 171 human "not visible" frames (same frames, every
+  4th): our ball track has a median error of 0.43 m (near 0.17 m, far 0.76 m), 66% within 1 m, and 72% of play
+  measured. The `autocam_gui` captured box has a median error of 22.3 m, with 6% within 1 m. Its frames line up
+  exactly; the box is the provider's smoothed camera target, not the ball. Ball stats stay on our track. Not
+  checked: whether any of these human positions trained our detector.
+- **AI reviewers, blind, against existing human answers.** Sonnet: player box 18/19, shirt number 36/40,
+  goal strip 21/24, ball grid cell 39/50. Haiku: 8/19, 33/40, 10/24, 25/50. Same player from 4 crops a side:
+  no model is usable (Opus 17/30 on a subset). The 19 derived "one player" box answers are excluded, because
+  many of those boxes hold two people.
+- **Speed.** Number reading and looks ran on the CPU: the code never moved the model to the GPU, and
+  `--index-strategy unsafe-best-match` picked PyPI's CPU-only torch. On the cu126 index (torch 2.11, sm_61),
+  a clip takes about 15 min end to end, with 2 GB peak RAM.
+- **Shirt numbers over the game.** Joining tracks across clip cuts: named share 59.8% to 62.8%. Recognising a
+  player by DINOv2 look: right 23% of the time (rejected). A game-wide solve from weak reads, with one piece
+  per (team, number) at a time and Heat numbers on the roster: 70.6%, and 84% right on hidden strong pieces.
+  Of unnamed time, 77% has reads below the vote threshold and 9% none. Sonnet could read 5 of 40 unnamed pieces.
+- **One timeline.** Tracking the 14 clips as one: pieces per numbered player 9.0 to 1.8; named share 56.0% to
+  60.5% (72.6% with the game-wide solve). One (team, number) on two tracks at once: 21% to 27% of frames.
+  31 min and 2.0 GB on the 1060. The product step should track the trimmed game in one pass.
+- **Ball height (F1, first version).** 586 flights, 82 lofted. Lofted vs ground agrees with blind Sonnet
+  strips on 55 of 56; peak band 47 of 56. Bounce check 0 of 4. Size cross-check unusable.
+- **Restarts (F2).** Kickoffs 6 of 6 (v3). Blind review of zoomed strips: stoppage in 55% of candidates and
+  41% of decoys. Confirmed: corner 7/7, goal kick 22/36, throw-in 19/43, free kick 2/7. About a third of
+  measured ball positions fall outside the field, mostly airborne balls (players' feet rarely do).
+
 ## EXP-TRACKS-02: finding the kick before a goal (2026-12-18)
 
 **Question:** can the software work back from a goal to the kick, and name the player who took it?

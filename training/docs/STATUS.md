@@ -1,5 +1,13 @@
 # Current Status
 
+## 2026-12-24 — Player tracks: whole game analysed on the 1060
+
+All 14 clips of Spencerport 2026-05-31 have tracks and stats, and every stage has a scorecard
+(EXP-TRACKS-03). Our ball track beats the captured `autocam_gui` box by a wide margin, so ball stats stay
+on it. Tracking the game as one timeline keeps players in far fewer pieces. Next: remove duplicate numbers
+at the same moment, name scorers, make throw-ins and free kicks reliable, and port to a product step that
+tracks the trimmed game in one pass.
+
 ## 2026-12-18 — Player tracks and stats: paused
 
 Research on `feat/player-tracks-events`, not merged. Nine of fourteen 5-minute clips of Spencerport
