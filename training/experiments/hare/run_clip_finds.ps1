@@ -7,8 +7,8 @@
 # players.json, and marks.json if its marks were corrected after the case was written. Runs on the
 # processor only, from a clean Git checkout, as a job of the worker's queue (training/docs/FLEET.md).
 # -SpareSeconds also makes both finders' paths without balls lying still beside the field for that long
-# (clip_path.drop_spares), as <Work>\out\<hare or b>-<name>-<every>-spares. Detector B's finds are in
-# players.json, beside the players.
+# (clip_path.drop_spares), as <Work>\out\<hare or b>-<name>-<every>-spares. Detector B's finds are
+# then needed too, as <Work>\in\<name>\b.json: players.json may hold another detector's finds.
 # It first tries a few looks of each clip. It refuses to start while a model is training. Held-out
 # games are the caller's to leave out. Safe to run again: finished clips are kept.
 param(
@@ -45,6 +45,7 @@ foreach ($c in $Clips) {
   foreach ($f in 'clip.mp4', 'case.json', 'map.json', 'field_polygon.json', 'players.json') {
     if (-not (Test-Path "$Work\in\$c\$f")) { Stop-Run "refused: $Work\in\$c\$f is missing" }
   }
+  if ($SpareSeconds -gt 0 -and -not (Test-Path "$Work\in\$c\b.json")) { Stop-Run "refused: $Work\in\$c\b.json is missing" }
 }
 $env:PYTHONPATH = $repo
 $env:PYTHONUNBUFFERED = '1'
@@ -83,7 +84,7 @@ foreach ($c in $Clips) {
   if ($SpareSeconds -gt 0) {
     $without = @('--spare-seconds', "$SpareSeconds")
     Paths $c "$Work\finds\$c.json" "hare-$c-{0}-spares" $without
-    Paths $c "$Work\in\$c\players.json" "b-$c-{0}-spares" $without
+    Paths $c "$Work\in\$c\b.json" "b-$c-{0}-spares" $without
   }
 }
 Say 'DONE: every clip searched and scored'
