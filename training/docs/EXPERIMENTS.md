@@ -35,6 +35,24 @@ search is asked for after 20 frames without the ball.
 five-minute Fairport clip below, 22 of 118 judged frames have no visible ball. All near marks are in, and 40
 others a game. So 73% is a share of visible balls, not of game time.
 
+## 2026-12-24 — Result: counting finds on a player's head for less does not help; left out
+
+Job 3134aa, code `365cd908`, weight 0.3, every 8 frames, spare balls left out, gaps up to 1 s filled. Three
+clips together, 192 s judged. **The rule was not met:** the hare had to be on a wrong object at most 6.0% of
+the time and on the right ball at least 85.8%.
+
+| Finds | Heads count for less | On the right ball | On a wrong object |
+|---|---|---:|---:|
+| Hare | no | 86.8% | 9.0% |
+| Hare | yes | 85.5% | 9.6% |
+| Detector B | no | 82.1% | 9.9% |
+| Detector B | yes | 81.4% | 8.1% |
+
+- Western became a little better (109 marks within 5 degrees instead of 106), Lakefront worse (82 instead of
+  89 of 92, with a loss of 3.1 s). So a head is where a wrong path often ends up, but the place alone does not
+  tell a wrong find from a ball near a head.
+- The weight is not tuned further, as fixed before the run. The candidate search is replayed without it.
+
 ## 2026-12-24 — Result: the older path over a whole practice game (Detector B, Fairport 05.28)
 
 `run_game_path.ps1`, code `4d44e4b2`, on finds saved on 2026-12-13, every 8 frames, spare balls not left out.
