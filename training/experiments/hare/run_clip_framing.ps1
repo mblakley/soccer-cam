@@ -1,18 +1,18 @@
-# Show the same ball path with other framings: score the pictures, and film them under the present framing.
+# Show the same ball path with other framings: score the pictures, and film them under the earlier one.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File training\experiments\hare\run_clip_framing.ps1 `
-#       -Work <private folder of run_clip_finds.ps1> [-Clips p01,long01] [-Framings tight22,middle22]
+#       -Work <private folder of run_clip_finds.ps1> [-Clips p01,long01] [-Framings close28,default]
 #       [-Every 8] [-SpareSeconds 10] [-HeadWeight 0.3] [-NoFilms]
 #
-# The framings are those of clip_path.py (FRAMINGS). Paths go to <Work>\framing\<clip>-<framing>, "now" being
-# the product's own, scores to <Work>\framing\<clip>-view-<framings>.json, and films to <Work>\framing\films, each new
-# framing also below the present one (...-stacked.mp4). Runs on the processor only, from a clean Git
+# The framings are those of clip_path.py (FRAMINGS). Paths go to <Work>\framing\<clip>-<framing>, "default" being
+# the product's own and "wide45" the one before it, scores to <Work>\framing\<clip>-view-<framings>.json, and films to <Work>\framing\films, each
+# framing also below "wide45" (...-stacked.mp4). Runs on the processor only, from a clean Git
 # checkout, as a job of the worker's queue (training/docs/FLEET.md). Refuses to start while a model is
 # training. Safe to run again: finished parts are kept.
 param(
   [Parameter(Mandatory)][string]$Work,
   [string[]]$Clips = @('p01', 'long01'),
-  [string[]]$Framings = @('tight22', 'middle22'),
+  [string[]]$Framings = @('close28', 'default'),
   [int]$Every = 8,
   [double]$SpareSeconds = 10,
   [double]$HeadWeight = -1,
@@ -21,7 +21,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $Clips = $Clips -split ','   # a list given with -File arrives as one text
-$Framings = @('now') + ($Framings -split ',')
+$Framings = @('wide45') + ($Framings -split ',')
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 Set-Location $repo
 if (-not $Python) { $Python = "$repo\.venv\Scripts\python.exe" }
@@ -62,7 +62,7 @@ foreach ($c in $Clips) {
            '--field', "$i\field_polygon.json", '--players', "$i\players.json", '--finds', "$Work\finds\$c.json",
            '--every', "$Every", '--spare-seconds', "$SpareSeconds", '--out', $o, '--require-clean')
     if ($HeadWeight -ge 0) { $a += '--head-weight', "$HeadWeight" }
-    if ($f -ne 'now') { $a += '--framing', $f }
+    if ($f -ne 'default') { $a += '--framing', $f }
     Run $a
   }
   $view = "$to\$c-view-$($Framings -join '-').json"
@@ -85,7 +85,7 @@ foreach ($c in $Clips) {
     $a = @('-m', 'training.experiments.hare.clip_film', '--clip', "$i\clip.mp4", '--work', "$to\$c-$f",
            '--out', $film, '--require-clean')
     foreach ($m in 'motion', 'stitch') { if (Test-Path "$i\$m.json") { $a += "--$m", "$i\$m.json" } }
-    if ($f -ne 'now') { $a += '--below', "$to\films\$c-now-whole.mp4" }
+    if ($f -ne 'wide45') { $a += '--below', "$to\films\$c-wide45-whole.mp4" }
     Run $a
   }
 }

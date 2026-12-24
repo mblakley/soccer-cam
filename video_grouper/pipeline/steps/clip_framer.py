@@ -19,6 +19,22 @@ from video_grouper.inference.world_geometry import polygon_sha256
 from video_grouper.utils.atomic_json import write_json
 
 PLANNED_CLIP_KEY = "clip_framer_camera_path"
+SOURCE_HFOV_DEG = 180.0
+# The view of the film. The closer one shows 32 m of field around the ball, far play at mid-height, play near the
+# camera in the lower half with the players behind it in view, and nothing from outside the recording.
+CLOSER_VIEW = {
+    "view_width_m": 32.0,
+    "lens_min_deg": 22.0,
+    "lens_max_deg": 54.0,
+    "max_blank": 0.0,
+    "blank_margin_deg": 0.5,
+    "tilt_aim": 0.0,
+    "tilt_aim_near": -0.25,
+    "tilt_dead_zone": 0.1,
+}
+WIDER_VIEW = {"view_width_m": 45.0, "lens_min_deg": 36.0}
+# With fewer recorded pixels across the picture than this, the closer view is too soft.
+MIN_PIXELS_ACROSS = 900
 
 
 class ClipFramerSettings(BaseModel):
@@ -32,8 +48,18 @@ class ClipFramerSettings(BaseModel):
     select_framer_end: int | None = Field(default=None, gt=0)
     select_framer_context_path: str | None = None
     select_framer_context_sha256: str | None = None
-    # PathConfig values that replace this step's own, to compare framings. None keeps them.
+    # "auto" is the closer view when the recording has the pixels for it, else the wider one.
+    select_framer_view: Literal["auto", "closer", "wider"] = "auto"
+    # PathConfig values that replace those of the view, to compare framings. None keeps them.
     select_framer_path: dict[str, float] | None = None
+
+
+def view_for_recording(view: str, width: int) -> dict:
+    """The camera values of a view, for a recording ``width`` pixels wide."""
+    across = CLOSER_VIEW["lens_min_deg"] / SOURCE_HFOV_DEG * width
+    if view == "wider" or (view == "auto" and across < MIN_PIXELS_ACROSS):
+        return WIDER_VIEW
+    return CLOSER_VIEW
 
 
 def field_size_for_clip(field: dict, field_format: str) -> FieldSize:
@@ -207,6 +233,10 @@ def solve_clip_framer(
     context_sha256 = None
     if settings.select_framer_context_path:
         obs, near, context_sha256 = _read_context(art, field, settings, obs)
+    reference = art.get("observation_profile") == "legacy_reference"
+    view = WIDER_VIEW
+    if not reference:  # that profile repeats an older result exactly
+        view = view_for_recording(settings.select_framer_view, obs["width"])
     track_cfg, path_cfg = config_from_overrides(
         {
             "track": {
@@ -225,17 +255,15 @@ def solve_clip_framer(
                 "fixed_wide_pass": False,
             },
             "path": {
-                "view_width_m": 45.0,
-                "lens_min_deg": 36.0,
                 "lens_dead_zone_deg": 1.0,
                 "lens_smooth": [2.0, 80.0, 800.0],
                 "relax_caps_on_failure": True,
+                **view,
                 **(settings.select_framer_path or {}),
             },
         }
     )
     offset = settings.select_framer_global_offset
-    reference = art.get("observation_profile") == "legacy_reference"
     commands, diagnostics, track = plan_clip(
         obs,
         near,

@@ -226,7 +226,9 @@ CLOSER = {
     "tilt_aim": 0.15,
     "tilt_dead_zone": 0.2,
 }
+# each replaces values of the product's wider view; "wide45" is that view itself, the default until 2026-12-24
 FRAMINGS = {
+    "wide45": {},
     "close28": {"lens_min_deg": 28.0, **CLOSER},
     "close22": {"lens_min_deg": 22.0, **CLOSER},
     # 32 m of field around the ball in place of 45 m
@@ -261,6 +263,7 @@ def choose(
     settings = ClipFramerSettings(
         select_clip_framer=True,
         select_framer_field_format=field_format,
+        select_framer_view="auto" if framing is None else "wider",
         select_framer_path=framing,
     )
     solve_clip_framer(art, str(field), out / "trajectory.json", settings)
