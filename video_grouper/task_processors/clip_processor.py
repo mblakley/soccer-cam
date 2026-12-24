@@ -141,6 +141,10 @@ class ClipProcessor(QueueProcessor):
 
     ttt_retry_seconds = 15.0
     lease_renewal_seconds = 60.0
+    # A restart in the middle of a cut runs it again. After this many in a row
+    # the cut itself is taken to be what stops the program, and is reported
+    # failed instead of being run at every start for ever.
+    max_interrupted_cuts = 3
 
     def __init__(
         self,
@@ -153,6 +157,9 @@ class ClipProcessor(QueueProcessor):
         self.api_client = api_client
         self.youtube_uploader = youtube_uploader
         self.upload_ledger = UploadLedger(storage_path)
+        # Told about each clip that ended here without its video on the server,
+        # which may offer it again (ClipDiscoveryProcessor looks for that).
+        self.on_clip_unfinished: Callable[[ClipExtractionTask], None] = lambda t: None
 
     @property
     def queue_type(self) -> QueueType:
@@ -166,7 +173,19 @@ class ClipProcessor(QueueProcessor):
     async def process_item(self, item: BaseTask) -> None:
         """Route to the appropriate handler based on task type."""
         if isinstance(item, ClipExtractionTask):
-            await self._process_clip(item)
+            try:
+                ready = await self._process_clip(item)
+            except asyncio.CancelledError:  # an ordinary shutdown is no crash
+                if item.interrupted_cuts:
+                    item.interrupted_cuts = 0
+                    await self._checkpoint_clip()
+                raise
+            except Exception:
+                item.interrupted_cuts = 0
+                raise
+            item.interrupted_cuts = 0
+            if not ready:
+                self.on_clip_unfinished(item)
         elif isinstance(item, HighlightCompilationTask):
             # Left in a saved queue by an older version, which compiled reels here for a
             # moment-tagging service signed in with a service key. TTT never accepted that
@@ -178,11 +197,29 @@ class ClipProcessor(QueueProcessor):
         else:
             logger.warning("CLIP_PROC: Unknown task type: %s", type(item).__name__)
 
-    async def _process_clip(self, task: ClipExtractionTask) -> None:
-        """Finish or resume a clip, keeping its result until TTT acknowledges it."""
+    async def on_item_permanently_failed(self, item: BaseTask) -> None:
+        if isinstance(item, ClipExtractionTask):
+            self.on_clip_unfinished(item)
+
+    async def _cut(self, task: ClipExtractionTask) -> bool:
+        """Cut the clip, unless cutting it keeps ending the program."""
+        if task.interrupted_cuts >= self.max_interrupted_cuts:
+            logger.error(
+                "CLIP_PROC: Clip %s: the program stopped %d times in a row while "
+                "cutting it; giving up on this attempt",
+                task.clip_id[:8],
+                task.interrupted_cuts,
+            )
+            return False
+        task.interrupted_cuts += 1
+        await self._checkpoint_clip()
+        return await task.execute()
+
+    async def _process_clip(self, task: ClipExtractionTask) -> bool:
+        """Finish or resume a clip, keeping its result until TTT acknowledges it.
+        True when the server has the clip's video."""
         if task.render_plan is not None:
-            await self._process_leased_clip(task, task.render_plan)
-            return
+            return await self._process_leased_clip(task, task.render_plan)
 
         clip = await self._retry_clip_api(
             lambda: self.api_client.get_clip(task.clip_id)
@@ -191,7 +228,7 @@ class ClipProcessor(QueueProcessor):
             # Settled on the server (perhaps acknowledged just before a restart):
             # there is no upload left to reuse.
             self.upload_ledger.forget(f"clip:{task.clip_id}")
-            return
+            return clip is not None and clip["status"] == "ready"
 
         if task.status_to_report is None:
             generating = await self._retry_clip_api(
@@ -200,7 +237,7 @@ class ClipProcessor(QueueProcessor):
                 )
             )
             if generating is None:
-                return
+                return False
 
             # An earlier attempt's upload YouTube accepted but TTT never
             # recorded: reuse it instead of cutting and uploading again.
@@ -209,7 +246,7 @@ class ClipProcessor(QueueProcessor):
                 task.youtube_video_id = uploaded
                 success = True
             else:
-                success = await task.execute()
+                success = await self._cut(task)
                 if success:
                     task.youtube_video_id = await self._upload_clip(task)
             # A clip is watched on YouTube: without a video it is not ready.
@@ -242,10 +279,11 @@ class ClipProcessor(QueueProcessor):
             logger.info(
                 "CLIP_PROC: Clip %s %s", task.clip_id[:8], task.status_to_report
             )
+        return updated is not None and task.status_to_report == "ready"
 
     async def _process_leased_clip(
         self, task: ClipExtractionTask, plan: dict[str, Any]
-    ) -> None:
+    ) -> bool:
         attempt_id = plan["attempt_id"]
         current_key = self._clip_ledger_key(task)
 
@@ -267,7 +305,7 @@ class ClipProcessor(QueueProcessor):
                     task.clip_id, attempt_id, "pending", None
                 )
             )
-            return
+            return False
 
         async def claim() -> dict[str, Any] | None:
             return await self.api_client.claim_clip(task.clip_id, plan)
@@ -277,7 +315,7 @@ class ClipProcessor(QueueProcessor):
             # This attempt is no longer ours (or the clip is settled): an upload
             # saved for it can never be attached.
             self.upload_ledger.forget(current_key)
-            return
+            return False
         # Uploads saved under an earlier attempt are of another render. So is one
         # saved by a version before 2026-12-04 under the bare clip id: it can't be
         # told apart from an older cut's, so it is dropped too. In the rare
@@ -300,12 +338,12 @@ class ClipProcessor(QueueProcessor):
                     task.youtube_video_id = uploaded
                     task.status_to_report = "ready"
                 elif task.source_is_current():
-                    success = await task.execute()
+                    success = await self._cut(task)
                     if lost.is_set():
-                        return
+                        return False
                     if success and task.source_is_current():
                         if await self._retry_clip_api(claim) is None or lost.is_set():
-                            return
+                            return False
                         if task.source_is_current():
                             task.youtube_video_id = await self._upload_clip(task)
                             if not task.youtube_video_id:
@@ -346,8 +384,10 @@ class ClipProcessor(QueueProcessor):
                     task.clip_id, attempt_id, status, task.youtube_video_id
                 )
 
-            if await self._retry_clip_api(finish) is not None:
-                self.upload_ledger.forget(current_key)
+            if await self._retry_clip_api(finish) is None:
+                return False
+            self.upload_ledger.forget(current_key)
+            return task.status_to_report == "ready"
         finally:
             heartbeat.cancel()
             await asyncio.gather(heartbeat, return_exceptions=True)

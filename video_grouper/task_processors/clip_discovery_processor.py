@@ -162,11 +162,20 @@ class ClipDiscoveryProcessor(PollingProcessor):
     None: a moment-tagging service of its own), a finished game is asked about
     again every ``settled_recheck_seconds``. A check that failed is retried
     after ``retry_seconds``, doubling up to ``retry_max_seconds``.
+
+    A clip that ended here without its video may be offered again by the
+    server, which counts the attempts. Its recording is asked about once more
+    after ``unfinished_recheck_seconds``, doubling with each such end of the
+    same clip up to ``unfinished_recheck_max_seconds``, at most
+    ``max_unfinished_rechecks`` times.
     """
 
     settled_recheck_seconds: float = 15 * 60
     retry_seconds: float = 60.0
     retry_max_seconds: float = 600.0
+    unfinished_recheck_seconds: float = 5 * 60
+    unfinished_recheck_max_seconds: float = 60 * 60
+    max_unfinished_rechecks = 6
 
     def __init__(
         self,
@@ -182,6 +191,7 @@ class ClipDiscoveryProcessor(PollingProcessor):
         self.api_client = api_client
         self.changes = changes
         self.clip_processor = clip_processor
+        clip_processor.on_clip_unfinished = self.clip_unfinished
         # In-memory set of tag ids currently being processed. Discovery polls
         # can overlap (cycle 2 starts before cycle 1 finishes PATCHing all
         # offsets), so without this guard the same tag is processed twice and
@@ -190,6 +200,13 @@ class ClipDiscoveryProcessor(PollingProcessor):
         self._processing: set[str] = set()
         # Acknowledged tags can still appear until their clip starts.
         self._placed: set[str] = set()
+        # The placed tags of a server that would make a second clip record if
+        # their clip were registered again: never tried twice.
+        self._placed_once: set[str] = set()
+        # tag id -> how often its clip ended without a video.
+        self._unfinished: dict[str, int] = {}
+        # Group name -> monotonic time to ask about its tags again after that.
+        self._recheck_at: dict[str, float] = {}
         # Tags that cannot be placed on the trimmed video (outside the
         # recording, or before the trim start), with the recording version they
         # were judged at. They stay pending upstream; they are looked at again
@@ -279,15 +296,34 @@ class ClipDiscoveryProcessor(PollingProcessor):
     def _work_version(self) -> Version:
         return self.changes.version(WORK) if self.changes is not None else None
 
+    def clip_unfinished(self, task: ClipExtractionTask) -> None:
+        """A clip ended without its video on the server: look whether the
+        server offers it again (class docstring)."""
+        ended = self._unfinished.get(task.tag_id, 0) + 1
+        self._unfinished[task.tag_id] = ended
+        if ended > self.max_unfinished_rechecks:
+            return
+        if task.tag_id not in self._placed_once:
+            self._placed.discard(task.tag_id)
+        due = self._clock() + backoff_seconds(
+            self.unfinished_recheck_seconds, ended, self.unfinished_recheck_max_seconds
+        )
+        name = os.path.basename(task.group_dir)
+        self._recheck_at[name] = min(due, self._recheck_at.get(name, due))
+
     def _check_due(self, group_dir: str, recording_version: _RecordingVersion) -> bool:
         """This group's tags should be asked for now: never checked, changed
         since the last check, the work counter moved since (or, with no
-        counter, ``settled_recheck_seconds`` passed), and not waiting out a
-        failed check's retry."""
+        counter, ``settled_recheck_seconds`` passed), or a clip that ended
+        without its video is due another look; and not waiting out a failed
+        check's retry."""
         now = self._clock()
         retry = self._retry.get(group_dir)
         if retry is not None and now < retry[1]:
             return False
+        recheck = self._recheck_at.get(os.path.basename(group_dir))
+        if recheck is not None and now >= recheck:
+            return True
         last = self._checked.get(group_dir)
         if last is None or last[0] != recording_version:
             return True
@@ -356,6 +392,8 @@ class ClipDiscoveryProcessor(PollingProcessor):
         )
         if not self._check_due(group_dir, recording_version):
             return
+        if self._recheck_at.get(group_name, float("inf")) <= self._clock():
+            del self._recheck_at[group_name]
         # Taken before asking: a tag that arrives during the check moves the
         # counter past this, and is asked for next time.
         work_version = self._work_version()
@@ -556,6 +594,7 @@ class ClipDiscoveryProcessor(PollingProcessor):
             if updated is None:
                 return False
             self._placed.add(tag_id)
+            self._placed_once.add(tag_id)
 
         clip_start, clip_end = compute_clip_boundaries(
             center, buffer_seconds=15.0, video_duration=timeline.video_duration
