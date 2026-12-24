@@ -341,7 +341,7 @@ class TestSetupSaysWhatAnswered:
             server.close()
         result = response.json()
         assert result["ok"] is False
-        assert address in result["message"]
+        assert address in result["message"] or "refused" in result["message"]
         return result["message"]
 
     @pytest.mark.asyncio
@@ -356,8 +356,10 @@ class TestSetupSaysWhatAnswered:
             b'HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Digest realm="Login", '
             b'nonce="1", qop="auth"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
         )
-        assert "refused the sign-in" in message
-        assert "password" in message
+        assert message == (
+            "The camera refused the sign-in. Check the user name and password. "
+            "After several wrong tries, wait 5 minutes."
+        )
 
     @pytest.mark.asyncio
     async def test_something_that_is_not_a_camera(self):

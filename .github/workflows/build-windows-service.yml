@@ -475,6 +475,9 @@ jobs:
         $data = Join-Path $env:ProgramData "SoccerCam"
         $videos = "C:\soccer-cam-videos"
         $update = "C:\Program Files\SoccerCam\update"
+        $shortcuts = "CommonDesktopDirectory", "CommonPrograms" | ForEach-Object {
+          Join-Path ([Environment]::GetFolderPath($_)) "Soccer-Cam.lnk"
+        }
         $base = "http://127.0.0.1:8765"
         $server = $null
         $ok = $false
@@ -515,6 +518,9 @@ jobs:
           $privileges = (sc.exe qprivs SoccerCamService) -join "`n"
           Expect $privileges "SeChangeNotifyPrivilege" "the service keeps one privilege"
           if ($privileges -match "SeImpersonatePrivilege") { throw "the service may impersonate" }
+          foreach ($shortcut in $shortcuts) {
+            if (-not (Test-Path $shortcut)) { throw "$shortcut is missing after installing" }
+          }
           $null = Wait-For "the new dashboard" 180 { Invoke-WebRequest "$base/config" -TimeoutSec 5 }
           $process = Get-CimInstance Win32_Process -Filter "Name='SoccerCamService.exe'" | Select-Object -First 1
           $owner = Invoke-CimMethod -InputObject $process -MethodName GetOwner
@@ -564,7 +570,10 @@ jobs:
           sc.exe query $name | Out-Null
           if ($LASTEXITCODE -ne 1060) { throw "$name is still registered after uninstalling" }
         }
-        if (Test-Path $update) { throw "uninstalling left $update" }
+        # The service was running: its files go only once it has really ended.
+        foreach ($path in @($update, "C:\Program Files\SoccerCam\_internal") + $shortcuts) {
+          if (Test-Path $path) { throw "uninstalling left $path" }
+        }
         $global:LASTEXITCODE = 0
 
     # Signed in again: the tests above can outlast the first sign-in's token.

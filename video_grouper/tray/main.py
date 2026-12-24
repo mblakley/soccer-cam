@@ -58,6 +58,9 @@ setup_logging(
 )
 logger = get_logger(__name__)
 
+# How often the tray looks whether the settings were saved again.
+SETTINGS_CHECK_SECONDS = 5
+
 
 class UpdateStatusPoller(threading.Thread):
     """Polls the service's ``GET /api/update/status`` endpoint and
@@ -265,6 +268,11 @@ class SystemTrayIcon(QSystemTrayIcon):
         else:
             self.config_path = get_shared_data_path() / "config.ini"
 
+        # Set by Exit; main() then ends the program.
+        self.exited = False
+        self._settings_mtime = 0.0
+        # Saved settings the tray has not taken over yet.
+        self._new_config: Config | None = None
         self.config: Config | None = None
         if not can_read_config(self.config_path):
             # Its passwords are for the person who installed Soccer-Cam. This
@@ -282,42 +290,9 @@ class SystemTrayIcon(QSystemTrayIcon):
                     migrate_config_file(self.config_path)
             except Exception as exc:  # noqa: BLE001 — never block the tray
                 logger.warning("TRAY: config migration skipped: %s", exc)
+            self._settings_mtime = self._mtime()
             self.config = load_config(self.config_path)
-            # Switch logging from the bootstrap LOCALAPPDATA path to
-            # the configured storage path (<storage>/logs/...) so the
-            # tray's log lands alongside the service's, where the
-            # dashboard expects it. We call ``setup_logging`` directly
-            # (not ``setup_logging_from_config``) so we can pin
-            # ``app_name="video_grouper_tray"`` — otherwise we'd
-            # collide with the service's open handle on
-            # ``video_grouper.log`` and Windows would fail us with
-            # PermissionError. ``setup_logging`` removes existing
-            # handlers FIRST, so on failure we re-establish the
-            # bootstrap path so the tray never silently goes log-less.
-            storage_path = self.config and getattr(self.config.storage, "path", None)
-            if storage_path:
-                try:
-                    setup_logging(
-                        level="DEBUG",
-                        log_dir=Path(storage_path) / "logs",
-                        app_name="video_grouper_tray",
-                    )
-                    logger.info(
-                        "Tray logging re-routed to %s",
-                        Path(storage_path) / "logs" / "video_grouper_tray.log",
-                    )
-                except (PermissionError, OSError) as exc:
-                    setup_logging(
-                        level="DEBUG",
-                        log_dir=_bootstrap_log_dir(),
-                        app_name="video_grouper_tray",
-                    )
-                    logger.warning(
-                        "Could not switch tray log to storage path "
-                        "(%s); falling back to %s",
-                        exc,
-                        _bootstrap_log_dir(),
-                    )
+            self._log_to_storage()
 
         # No more in-tray GitHub poll -- the service owns that loop.
         # See ``UpdateStatusPoller`` below for the new client surface.
@@ -349,6 +324,10 @@ class SystemTrayIcon(QSystemTrayIcon):
         # import the ONNX/cv2/av chain here — get_step_meta only reads cheap
         # registry metadata, and the tray bundle's register_steps drops the
         # heavy steps that fail to import.
+        self._create_processors()
+
+    def _create_processors(self) -> None:
+        """The processors the current settings need, not started yet."""
         self.pipeline_processor = None
         self.pipeline_discovery_processor = None
         self.community_plugin_loader = None
@@ -392,6 +371,9 @@ class SystemTrayIcon(QSystemTrayIcon):
                     upload_processor=None,
                     runtime="tray",
                 )
+                self.pipeline_processor.hold_new_items = lambda: (
+                    self._new_config is not None
+                )
                 self.pipeline_discovery_processor = PipelineDiscoveryProcessor(
                     storage_path=self.config.storage.path,
                     config=self.config,
@@ -410,25 +392,100 @@ class SystemTrayIcon(QSystemTrayIcon):
         """True if this tray must run a pipeline processor (see ``tray_runs_pipeline``)."""
         return tray_runs_pipeline(self.config)
 
-    async def initialize(self):
-        """Initialize the tray app asynchronously."""
-        logger.info("Initializing SystemTrayIcon...")
+    def _log_to_storage(self) -> None:
+        # Switch logging from the bootstrap LOCALAPPDATA path to
+        # the configured storage path (<storage>/logs/...) so the
+        # tray's log lands alongside the service's, where the
+        # dashboard expects it. We call ``setup_logging`` directly
+        # (not ``setup_logging_from_config``) so we can pin
+        # ``app_name="video_grouper_tray"`` — otherwise we'd
+        # collide with the service's open handle on
+        # ``video_grouper.log`` and Windows would fail us with
+        # PermissionError. ``setup_logging`` removes existing
+        # handlers FIRST, so on failure we re-establish the
+        # bootstrap path so the tray never silently goes log-less.
+        storage_path = self.config and getattr(self.config.storage, "path", None)
+        if storage_path:
+            try:
+                setup_logging(
+                    level="DEBUG",
+                    log_dir=Path(storage_path) / "logs",
+                    app_name="video_grouper_tray",
+                )
+                logger.info(
+                    "Tray logging re-routed to %s",
+                    Path(storage_path) / "logs" / "video_grouper_tray.log",
+                )
+            except (PermissionError, OSError) as exc:
+                setup_logging(
+                    level="DEBUG",
+                    log_dir=_bootstrap_log_dir(),
+                    app_name="video_grouper_tray",
+                )
+                logger.warning(
+                    "Could not switch tray log to storage path "
+                    "(%s); falling back to %s",
+                    exc,
+                    _bootstrap_log_dir(),
+                )
+
+    def _mtime(self) -> float:
+        try:
+            return self.config_path.stat().st_mtime
+        except OSError:
+            return 0.0
+
+    async def follow_settings(self) -> None:
+        """Take over settings saved while the tray runs: setup saves the storage
+        folder, the port and the steps after the tray has started. A job that is
+        running is finished first, with the settings it started with."""
+        mtime = self._mtime()
+        if mtime != self._settings_mtime and can_read_config(self.config_path):
+            try:
+                config = load_config(self.config_path)
+            except Exception as exc:  # being written: read again next time
+                logger.debug("Could not read the new settings: %s", exc)
+                return
+            self._settings_mtime = mtime
+            self._new_config = config if config != self.config else None
+        if self._new_config is None:
+            return
+        processor = self.pipeline_processor
+        if processor is not None and processor._in_progress_item is not None:
+            return
+
+        logger.info("The settings changed; taking them over")
+        await self._stop_processors()
+        old_storage = self.config.storage.path if self.config else None
+        self.config, self._new_config = self._new_config, None
+        if self.config.storage.path != old_storage:
+            self._log_to_storage()
+        self.update_poller.status_url = self._web_url("/api/update/status")
+        self._create_processors()
+        await self._start_processors()
+
+    async def _start_processors(self) -> None:
         if self.pipeline_processor:
             await self.pipeline_processor.start()
         if self.pipeline_discovery_processor:
             await self.pipeline_discovery_processor.start()
+
+    async def _stop_processors(self) -> None:
+        if self.pipeline_discovery_processor:
+            await self.pipeline_discovery_processor.stop()
+        if self.pipeline_processor:
+            await self.pipeline_processor.stop()
+
+    async def initialize(self):
+        """Initialize the tray app asynchronously."""
+        logger.info("Initializing SystemTrayIcon...")
+        await self._start_processors()
         logger.info("SystemTrayIcon initialization complete")
 
     async def shutdown(self):
         """Shutdown the tray app asynchronously."""
         logger.info("Shutting down SystemTrayIcon...")
-        if (
-            hasattr(self, "pipeline_discovery_processor")
-            and self.pipeline_discovery_processor
-        ):
-            await self.pipeline_discovery_processor.stop()
-        if hasattr(self, "pipeline_processor") and self.pipeline_processor:
-            await self.pipeline_processor.stop()
+        await self._stop_processors()
         logger.info("SystemTrayIcon shutdown complete")
 
     def init_ui(self):
@@ -498,11 +555,6 @@ class SystemTrayIcon(QSystemTrayIcon):
         self.install_update_action.setVisible(False)
         menu.addAction(self.install_update_action)
 
-        # Retry uploads action
-        retry_uploads_action = QAction("Retry Uploads", self)
-        retry_uploads_action.triggered.connect(self.retry_uploads)
-        menu.addAction(retry_uploads_action)
-
         # Configuration action
         config_action = QAction("Configuration", self)
         config_action.triggered.connect(self.open_dashboard)
@@ -540,57 +592,6 @@ class SystemTrayIcon(QSystemTrayIcon):
         if self.config is not None:
             port = getattr(self.config.ttt, "auth_server_port", 8765) or 8765
         return f"http://localhost:{port}{path}"
-
-    def retry_uploads(self):
-        """Scan for ball_tracking_complete groups and re-queue YouTube uploads."""
-        if not self.upload_processor:
-            self.showMessage(
-                "Retry Uploads",
-                "Upload processor is not available.",
-                QSystemTrayIcon.MessageIcon.Warning,
-            )
-            return
-
-        import json
-        from pathlib import Path
-
-        from video_grouper.task_processors.tasks.upload import YoutubeUploadTask
-
-        storage = Path(self.config.storage.path)
-        queued = 0
-        for group_dir in storage.iterdir():
-            if not group_dir.is_dir():
-                continue
-            state_file = group_dir / "state.json"
-            if not state_file.exists():
-                continue
-            try:
-                with open(state_file) as f:
-                    status = json.load(f).get("status")
-            except (json.JSONDecodeError, OSError):
-                continue
-
-            if status == "ball_tracking_complete":
-                relative = str(group_dir.relative_to(storage))
-                task = YoutubeUploadTask(group_dir=relative)
-                import asyncio
-
-                asyncio.ensure_future(self.upload_processor.add_work(task))
-                queued += 1
-                logger.info("RETRY_UPLOADS: queued upload for %s", group_dir.name)
-
-        if queued:
-            self.showMessage(
-                "Retry Uploads",
-                f"Queued {queued} upload(s) for retry.",
-                QSystemTrayIcon.MessageIcon.Information,
-            )
-        else:
-            self.showMessage(
-                "Retry Uploads",
-                "No pending uploads found.",
-                QSystemTrayIcon.MessageIcon.Information,
-            )
 
     def open_dashboard(self):
         """Open the dashboard / status page in the default browser."""
@@ -781,9 +782,15 @@ class SystemTrayIcon(QSystemTrayIcon):
         if hasattr(self, "config_window") and self.config_window:
             self.config_window.close()
 
-        # Schedule shutdown in the event loop
-        asyncio.create_task(self.shutdown())
-        QApplication.quit()
+        # Kept in an attribute: asyncio itself holds a task only weakly.
+        self._exit_task = asyncio.create_task(self._exit())
+
+    async def _exit(self) -> None:
+        try:
+            await self.shutdown()
+        finally:
+            self.hide()
+            self.exited = True
 
 
 def _configured_port(config_path: Path) -> int:
@@ -847,10 +854,17 @@ async def main():
         await tray_app.initialize()
         tray_app.show()
 
-        # Keep the event loop running
-        while True:
+        # Keep the event loop running until Exit
+        next_look = 0.0
+        while not tray_app.exited:
             await asyncio.sleep(0.1)
             app.processEvents()
+            if time.monotonic() >= next_look:
+                try:
+                    await tray_app.follow_settings()
+                except Exception as exc:  # the icon stays, whatever happens
+                    logger.error("Could not take over the settings: %s", exc)
+                next_look = time.monotonic() + SETTINGS_CHECK_SECONDS
 
     except Exception as e:
         logger.error(f"Error in tray application: {e}")

@@ -1,3 +1,5 @@
+import asyncio
+import logging
 import sys
 import time
 from pathlib import Path
@@ -17,6 +19,7 @@ pytest.importorskip("PyQt6")
 from PyQt6.QtWidgets import QApplication, QSystemTrayIcon
 
 from video_grouper.pipeline.config import PipelineConfig
+from video_grouper.pipeline.tracking_choice import AUTOCAM, HOMEGROWN, set_choice
 from video_grouper.tray.main import SystemTrayIcon
 from video_grouper.tray.service_control import ServiceControlError
 from video_grouper.utils.config import (
@@ -247,3 +250,103 @@ def test_apply_pending_update_sends_same_origin_header():
     assert origin == "http://localhost:8765"
     tray_icon.showMessage.assert_called_once()
     assert "spawned" in tray_icon.showMessage.call_args[0][1]
+
+
+class TestNewSettings:
+    """Setup finishes while the tray is running."""
+
+    @pytest.fixture
+    def running(self, qapp, tmp_path, monkeypatch):
+        """The tray as it is before setup, and a function that saves settings."""
+        monkeypatch.setattr(SystemTrayIcon, "start_update_checker", lambda self: None)
+        handlers = logging.getLogger().handlers[:]
+        path = tmp_path / "config.ini"
+        config = create_default_config(path, str(tmp_path))
+        save_config(config, path)
+        tray = SystemTrayIcon(path)
+        tray.update_poller = MagicMock()
+
+        def finish_setup(storage="games", autocam=""):
+            config.storage.path = str(tmp_path / storage)
+            config.ttt.auth_server_port = 9000
+            set_choice(config, AUTOCAM if autocam else HOMEGROWN, autocam_path=autocam)
+            save_config(config, path)
+
+        yield tray, finish_setup
+        root = logging.getLogger()
+        for handler in root.handlers[:]:
+            root.removeHandler(handler)
+            if handler not in handlers:
+                handler.close()
+        for handler in handlers:
+            root.addHandler(handler)
+        tray.hide()
+        tray.deleteLater()
+
+    @pytest.mark.asyncio
+    async def test_the_log_and_the_port_follow(self, running, tmp_path):
+        tray, finish_setup = running
+        assert tray._web_url() == "http://localhost:8765/"
+        finish_setup()
+        await tray.follow_settings()
+        assert (tmp_path / "games" / "logs" / "video_grouper_tray.log").exists()
+        assert tray._web_url() == "http://localhost:9000/"
+        assert (
+            tray.update_poller.status_url == "http://localhost:9000/api/update/status"
+        )
+
+    @pytest.mark.asyncio
+    async def test_autocam_chosen_in_setup_runs_without_signing_in_again(self, running):
+        tray, finish_setup = running
+        assert tray.pipeline_processor is None
+        finish_setup(autocam="C:/AutoCam/AutoCam.exe")
+        await tray.follow_settings()
+        assert tray.pipeline_processor is not None
+        assert tray.pipeline_discovery_processor is not None
+        await tray.shutdown()
+
+    @pytest.mark.asyncio
+    async def test_a_running_job_is_finished_first(self, running, tmp_path):
+        tray, finish_setup = running
+        finish_setup(autocam="C:/AutoCam/AutoCam.exe")
+        await tray.follow_settings()
+        first = tray.pipeline_processor
+        first._in_progress_item = MagicMock()
+
+        finish_setup(storage="other", autocam="C:/AutoCam/AutoCam.exe")
+        await tray.follow_settings()
+        assert tray.pipeline_processor is first
+        assert not first._shutdown_event.is_set()
+        assert first.hold_new_items()  # nothing new starts meanwhile
+
+        first._in_progress_item = None
+        await tray.follow_settings()
+        assert tray.pipeline_processor is not first
+        assert tray.pipeline_processor.storage_path == str(tmp_path / "other")
+        await tray.shutdown()
+
+    @pytest.mark.asyncio
+    async def test_a_half_written_file_is_read_again(self, running, tmp_path):
+        tray, finish_setup = running
+        tray.config_path.write_text("not a config file", encoding="utf-8")
+        await tray.follow_settings()
+        finish_setup()
+        await tray.follow_settings()
+        assert tray.config.storage.path == str(tmp_path / "games")
+
+
+@pytest.mark.asyncio
+async def test_exit_ends_the_program(tray):
+    """It only asked Qt to quit, which the tray's own loop never noticed."""
+    exit_action = tray.contextMenu().actions()[-1]
+    assert exit_action.text() == "Exit"
+    exit_action.trigger()
+    async with asyncio.timeout(5):
+        while not tray.exited:
+            await asyncio.sleep(0.01)
+    assert not tray.isVisible()
+
+
+def test_every_menu_item_leads_somewhere(tray):
+    """Retry Uploads could only raise; the service retries uploads by itself."""
+    assert "Retry Uploads" not in [a.text() for a in tray.contextMenu().actions()]

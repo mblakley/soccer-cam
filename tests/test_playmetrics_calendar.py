@@ -68,7 +68,11 @@ class TestPlayMetricsConstruction:
         assert api.logged_in is False
 
     def test_login_returns_false_when_firebase_key_missing(self, monkeypatch):
-        monkeypatch.delenv("PLAYMETRICS_FIREBASE_WEB_API_KEY", raising=False)
+        # Not only the environment variable: the package carries a key too.
+        monkeypatch.setattr(
+            "video_grouper.api_integrations.playmetrics._get_firebase_api_key",
+            lambda: None,
+        )
         api = _make_api()
         assert api.login() is False
 

@@ -23,6 +23,7 @@ import json
 import logging
 import re
 import secrets
+import sys
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -52,6 +53,7 @@ from video_grouper.models.directory_state import (
 from video_grouper.utils import older_recordings
 from video_grouper.utils.config import TTTConfig
 from video_grouper.utils.private_files import write_private
+from video_grouper.utils.tray_presence import tray_is_running, tray_lock_path
 from video_grouper.web import chrome as _chrome
 from video_grouper.web.auth_status import clear_auth_needed, list_auth_needed
 
@@ -110,7 +112,7 @@ _DASHBOARD_BODY = """\
 <div class="page-header">
   <div>
     <h1>Status</h1>
-    <p class="lede">What the capture appliance is doing right now. Refreshes every 10s.</p>
+    <p class="lede">What Soccer-Cam is doing now. Refreshes every 10s.</p>
   </div>
 </div>
 
@@ -521,6 +523,8 @@ def _render_updates_section(snapshot: Any | None) -> str:
     elif snapshot.last_check_at:
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(snapshot.last_check_at))
         outcome = snapshot.last_check_outcome or "unknown"
+        if outcome == "skipped":  # there was nothing newer
+            outcome = "up to date"
         rows.append(
             f'<p class="muted">Last check: {html.escape(when)}, '
             f"{html.escape(outcome)}.</p>"
@@ -566,31 +570,42 @@ def _render_updates_section(snapshot: Any | None) -> str:
     return "\n".join(rows)
 
 
-def _render_tray_section(storage: Path) -> str:
+def _render_tray_section(storage: Path, running: bool | None) -> str:
     """Render a "Tray" status section on the dashboard.
 
-    The tray (after load_config) writes to
-    ``<storage>/logs/video_grouper_tray.log`` — same convention the
-    service uses for its own log. We just read it from there. No
-    marker-file lookup, no per-user-profile guesswork.
+    ``running`` is what ``tray_is_running`` says; None when it cannot tell. The
+    log is only shown: a tray with nothing to do writes nothing for hours, and
+    so may one that is busy with a long job.
 
-    If the file isn't present the tray either hasn't started since the
-    storage path was created OR couldn't write to it (older builds, or
-    a permission issue that pushed it back to its bootstrap
-    LOCALAPPDATA path).
+    The tray writes to ``<storage>/logs/video_grouper_tray.log``, beside the
+    service's own log. There is none before the tray has taken over the storage
+    folder, or if it could not write there (it then logs under LOCALAPPDATA).
     """
     log_path = storage / "logs" / "video_grouper_tray.log"
+    start_it = (
+        '<p class="muted">It starts when you sign in to Windows. To start it now, '
+        "open Soccer-Cam from the Start menu.</p>"
+    )
+    if running:
+        state = '<p><span class="status-dot on"></span>Running</p>'
+    elif running is None:
+        state = '<p><span class="status-dot off"></span>Last messages:</p>'
+    else:
+        state = (
+            '<p><span class="status-dot bad"></span>The Soccer-Cam icon by the clock '
+            f"isn't running.</p>{start_it}"
+        )
     if not log_path.exists():
+        if running:
+            return state
+        if sys.platform != "win32":
+            return (
+                '<p class="muted">The Soccer-Cam icon by the clock is only for '
+                "Windows. Nothing is missing here.</p>"
+            )
         return (
-            '<p><span class="status-dot off"></span>Tray log not found at '
-            f"<code>{html.escape(str(log_path))}</code>.</p>"
-            '<p class="muted">The tray writes its log here once it loads '
-            "the configured storage path. If the tray isn't expected to "
-            "run on this install (Linux/Docker, or the configured "
-            "<code>[PIPELINE]</code> has no tray step such as autocam), this "
-            "is normal. If the tray IS running on this box but the log "
-            "isn't here, check <code>%LOCALAPPDATA%\\SoccerCam\\logs\\"
-            "</code> for the bootstrap fallback.</p>"
+            '<p><span class="status-dot off"></span>The Soccer-Cam icon by the '
+            f"clock hasn't started yet.</p>{start_it}"
         )
     try:
         # Last 20 lines is enough to spot recent activity / errors
@@ -613,23 +628,9 @@ def _render_tray_section(storage: Path) -> str:
             '<p class="warn"><span class="status-dot bad"></span>Could not '
             f"read tray log: {html.escape(str(exc))}</p>"
         )
-    mtime = datetime.fromtimestamp(log_path.stat().st_mtime, tz=UTC)
-    age_seconds = (datetime.now(tz=UTC) - mtime).total_seconds()
-    if age_seconds < 120:
-        dot = "on"
-        age_label = f"active &mdash; last entry {int(age_seconds)}s ago"
-    elif age_seconds < 600:
-        dot = "on"
-        age_label = f"active &mdash; last entry {int(age_seconds // 60)} min ago"
-    else:
-        dot = "bad"
-        age_label = (
-            f"stale &mdash; last entry {int(age_seconds // 60)} min ago "
-            "(tray may be hung or stopped)"
-        )
     body = "\n".join(html.escape(line) for line in lines)
     return (
-        f'<p><span class="status-dot {dot}"></span>{age_label}</p>'
+        f"{state}"
         f'<p class="muted">Log: <code>{html.escape(str(log_path))}</code></p>'
         f'<pre style="background:var(--color-bg-tertiary);padding:12px;'
         f"overflow-x:auto;font-size:0.78rem;line-height:1.35;max-height:280px;"
@@ -659,7 +660,7 @@ def _render_team_game_notice(config_path: Path | None) -> str:
         "<strong>Team games now upload to YouTube as "
         f"{html.escape(youtube.team_game_privacy.capitalize())}.</strong> "
         + team_sharing_note(youtube.team_game_privacy, youtube.privacy_status)
-        .removeprefix('<p class="muted">')
+        .removeprefix("<p>")
         .removesuffix("</p>")
         + " Videos already on YouTube keep their visibility."
         '<form method="post" action="/notices/team-game-privacy" class="inline">'
@@ -787,7 +788,11 @@ def _render_youtube_section(storage: Path, config_path: Path | None = None) -> s
     primary action and the bring-your-own client sits behind a disclosure.
     Builds without it (source builds) show only the BYO flow.
     """
-    from video_grouper.web.youtube_connect import youtube_connection
+    from video_grouper.web.youtube_connect import (
+        FREE_PROJECT_HTML,
+        LAST_STEP_HTML,
+        youtube_connection,
+    )
 
     conn = youtube_connection(storage)
     if conn["connected"]:
@@ -799,8 +804,8 @@ def _render_youtube_section(storage: Path, config_path: Path | None = None) -> s
                     if conn["account"]
                     else ""
                 )
-                + f"; uploads billed to your project "
-                f"<code>{html.escape(conn['quota_project'])}</code>.</p>"
+                + ".</p>"
+                + FREE_PROJECT_HTML.format(html.escape(conn["quota_project"]))
             )
             if conn["no_channel"]:
                 from video_grouper.web.youtube_connect import NO_CHANNEL_HTML
@@ -808,15 +813,14 @@ def _render_youtube_section(storage: Path, config_path: Path | None = None) -> s
                 quota += NO_CHANNEL_HTML
         elif conn["provisioning"]:
             quota = (
-                '<p><span class="status-dot off"></span>Setting up your quota '
-                'project&hellip; <a href="/auth/youtube/quota">Show progress</a></p>'
+                '<p><span class="status-dot off"></span>Setting up your upload '
+                'allowance&hellip; <a href="/auth/youtube/quota">Show progress</a></p>'
             )
         else:
             quota = (
                 '<p class="warn"><span class="status-dot bad"></span>YouTube is '
-                "connected, but uploads are paused until your quota project is "
-                "set up.</p>"
-                '<p><a class="btn" href="/auth/youtube/quota">Set up YouTube quota</a></p>'
+                f"connected.</p>{LAST_STEP_HTML}"
+                '<p><a class="btn" href="/auth/youtube/quota">Set up my allowance</a></p>'
             )
             # Same checks as the BYO panel: usable credentials, and a channel
             # verified for full-length games (#145).
@@ -1859,7 +1863,15 @@ def create_app(
                 "__YOUTUBE_BLOCK__",
                 _render_youtube_section(storage, config_path),
             )
-            .replace("__TRAY_BLOCK__", _render_tray_section(storage))
+            .replace(
+                "__TRAY_BLOCK__",
+                _render_tray_section(
+                    storage,
+                    tray_is_running(tray_lock_path(config_path))
+                    if config_path
+                    else None,
+                ),
+            )
             .replace("__UPDATES_BLOCK__", _render_updates_section(_update_snapshot()))
             .replace("__QUEUES_BLOCK__", _render_queues_section(status))
             .replace(

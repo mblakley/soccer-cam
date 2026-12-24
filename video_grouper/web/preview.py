@@ -20,13 +20,14 @@ import shutil
 import socketserver
 import tempfile
 import webbrowser
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
 from video_grouper.utils.config import CameraConfig, Config
-from video_grouper.web import chrome
+from video_grouper.web import chrome, waiting_page
 from video_grouper.web.setup.getting_started import render_getting_started
 
 # Representative live state: one connected camera, work in flight, so the
@@ -113,6 +114,7 @@ class _CameraState:
     camera_name = ""
     camera_ip = ""
     camera_username = "admin"
+    camera_password = ""
 
 
 def _sample_config() -> Config:
@@ -316,6 +318,36 @@ def render_all() -> dict[str, str]:
         "What the camera reports now.",
         setup_router._camera_settings_body(done, plan=False),
     )
+
+    ready = [replace(r, status="already set") for r in plan]
+    pages["setup-camera-settings-ready.html"] = setup_router._page(
+        "camera",
+        "Camera settings",
+        "Set the camera up for recording games.",
+        setup_router._camera_settings_body(ready, plan=True),
+    )
+    pages["waiting-for-drive.html"] = waiting_page.render(Path("S:/Soccer-Cam"), "")
+
+    # The YouTube step: before connecting, the last step, and done.
+    for name, connected, project in (
+        ("setup-youtube.html", False, ""),
+        ("setup-youtube-last-step.html", True, ""),
+        ("setup-youtube-connected.html", True, "soccer-cam-example"),
+    ):
+        pages[name] = setup_router._page(
+            "youtube",
+            "YouTube uploads",
+            "Upload your finished games to your own channel.",
+            setup_router._render_publisher_youtube_body(
+                {
+                    "connected": connected,
+                    "quota_project": project,
+                    "no_channel": False,
+                    "provisioning": False,
+                },
+                setup_router._render_youtube_body(False, False, nav=False),
+            ),
+        )
 
     pages["setup-tracking.html"] = setup_router._page(
         "tracking",

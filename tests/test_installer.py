@@ -110,6 +110,10 @@ def test_every_shortcut_created_is_deleted():
     assert not created - deleted, f"shortcuts left behind: {sorted(created - deleted)}"
 
 
+def test_soccer_cam_is_in_the_start_menu():
+    assert 'CreateShortCut "$SMPROGRAMS\\Soccer-Cam.lnk"' in _install()
+
+
 def test_the_service_is_deregistered_not_merely_stopped():
     """Stopping without removing leaves an auto-start service pointing at
     a path that no longer exists."""
@@ -751,6 +755,17 @@ def test_an_upgrade_waits_for_the_processing_process_before_copying():
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="reads the list with Windows")
+def test_the_uninstaller_waits_for_programs_to_end_before_deleting():
+    """Windows keeps a running program's files: deleted too early, the DLLs the
+    tray still had loaded stayed behind in _internal."""
+    body = _uninstall()
+    delete = body.index('RMDir /r "$INSTDIR\\_internal"')
+    for program in ("SoccerCamService.exe", "SoccerCamTray.exe"):
+        kill = body.index(f"taskkill /F /IM {program}")
+        wait = body.find(f'ProcessGone "{program}"')
+        assert kill < wait < delete, f"does not wait for {program} to end"
+
+
 def test_signed_in_users_may_restart_the_service_and_no_more():
     import win32security
     import win32service

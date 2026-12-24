@@ -1,6 +1,7 @@
 """Windows Service wrapper for Soccer-Cam."""
 
 import asyncio
+import contextlib
 import logging
 import os
 import sys
@@ -14,7 +15,11 @@ import win32serviceutil
 import win32timezone  # noqa: F401 - required for pyinstaller
 
 if TYPE_CHECKING:
-    from video_grouper.utils.config import Config
+    from video_grouper.utils.config import Config, TTTConfig
+
+
+# How often a storage folder that cannot be used is looked at again.
+STORAGE_CHECK_SECONDS = 15
 
 
 def _resolve_storage_cwd(config: "Config") -> Path:
@@ -77,6 +82,48 @@ class SoccerCamService(win32serviceutil.ServiceFramework):
         self.ReportServiceStatus(win32service.SERVICE_RUNNING)
         self.running = True
         self.main()
+
+    def _wait_for_storage(
+        self, folder: Path, logger: logging.Logger, web: "TTTConfig | None" = None
+    ) -> bool:
+        """Wait until files can be saved in *folder*: it may be on a USB drive
+        that is not plugged in. A page says so meanwhile, where *web* puts the
+        app's own. False when the service is stopped before that."""
+        from video_grouper.utils import service_access
+
+        problem = service_access.cannot_save_in(folder)
+        if not problem:
+            return True
+        page: contextlib.AbstractContextManager = contextlib.nullcontext()
+        if web is not None and web.auth_server_enabled:
+            from video_grouper.web import page_server, waiting_page
+
+            page = waiting_page.shown(
+                folder,
+                lambda: problem,
+                page_server.page_host(web.auth_server_bind),
+                web.auth_server_port,
+            )
+        reported = ""
+        with page:
+            while problem:
+                if problem != reported:
+                    logger.error(
+                        "%s Waiting until it can: plug in the drive if it is not "
+                        "connected. To let the service use the folder, run as an "
+                        "administrator: %s",
+                        problem,
+                        service_access.allow_command(folder),
+                    )
+                    reported = problem
+                stopped = win32event.WaitForSingleObject(
+                    self.hWaitStop, STORAGE_CHECK_SECONDS * 1000
+                )
+                if stopped == win32event.WAIT_OBJECT_0:
+                    return False
+                problem = service_access.cannot_save_in(folder)
+        logger.info("Files can be saved in %s now", folder)
+        return True
 
     def main(self):
         from video_grouper.utils.config import load_config
@@ -155,13 +202,8 @@ class SoccerCamService(win32serviceutil.ServiceFramework):
         # the config typically lives under %ProgramData%\SoccerCam but
         # the storage tree is usually on a separate drive.
         storage_dir = _resolve_storage_cwd(config)
-        problem = service_access.cannot_save_in(storage_dir)
-        if problem:
-            logger.error(
-                "%s To let the service use it, run as an administrator: %s",
-                problem,
-                service_access.allow_command(storage_dir),
-            )
+        if not self._wait_for_storage(storage_dir, logger, config.ttt):
+            return
         storage_dir.mkdir(parents=True, exist_ok=True)
         os.chdir(storage_dir)
         logger.info(f"Set working directory to {storage_dir}")

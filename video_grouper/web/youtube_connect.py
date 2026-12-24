@@ -190,6 +190,14 @@ NO_CHANNEL_HTML = (
     'rel="noopener">Create a channel</a>, then you are set.</p>'
 )
 
+LAST_STEP_HTML = (
+    "<p>One last step: your own free upload allowance. Uploads wait until this is "
+    "done.</p>"
+)
+FREE_PROJECT_HTML = (
+    '<p class="muted">Uploads use your free Google project <code>{}</code>.</p>'
+)
+
 _STATUS_JS = """(function() {
   var box = document.getElementById('quota-status');
   var terms = document.getElementById('quota-terms');
@@ -489,8 +497,8 @@ def build_router(storage_path: str) -> APIRouter:
             js = _STATUS_JS
         elif conn["quota_project"]:
             body = (
-                '<p class="ok">Uploads are billed to your own Google Cloud '
-                f"project <code>{html.escape(conn['quota_project'])}</code>.</p>"
+                '<p class="ok">Your upload allowance is set up.</p>'
+                + FREE_PROJECT_HTML.format(html.escape(conn["quota_project"]))
                 + (NO_CHANNEL_HTML if conn["no_channel"] else "")
                 + ""
                 f'<p><a class="btn" href="{back}">Continue</a></p>'
@@ -498,22 +506,23 @@ def build_router(storage_path: str) -> APIRouter:
             js = ""
         else:
             body = (
-                "<p>YouTube limits how much each app can upload per day. So that "
-                "your uploads never compete with anyone else's, soccer-cam "
-                "keeps them on a free Google Cloud project in <em>your</em> "
-                "account. It creates and configures it for you.</p>"
+                f"{LAST_STEP_HTML}"
+                "<p>Soccer-Cam makes a free Google project in <em>your</em> account "
+                "for it.</p>"
                 "<p class='muted'>Google will ask once to let soccer-cam manage "
                 "your Cloud projects. Soccer-cam uses that only for this step and "
                 "never saves it; you can remove it any time under Third-party "
                 "access in your Google Account. A brand-new account may also be "
                 "asked to accept Google Cloud's Terms of Service.</p>"
                 f'<p><a class="btn" href="/auth/youtube/quota/start?return_to={back}">'
-                "Set up YouTube quota</a> "
+                "Set up my allowance</a> "
                 f'<a class="btn btn-ghost" href="{back}">Not now</a></p>'
             )
             js = ""
         return HTMLResponse(
-            _chrome.notice_page("YouTube quota", "YouTube quota", body, extra_js=js)
+            _chrome.notice_page(
+                "YouTube uploads", "Your upload allowance", body, extra_js=js
+            )
         )
 
     return router

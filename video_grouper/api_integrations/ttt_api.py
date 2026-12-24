@@ -317,6 +317,9 @@ class TTTApiClient:
     # is often offline at the field).
     REFRESH_BACKOFF_SECONDS = 60.0
     REFRESH_BACKOFF_MAX_SECONDS = 600.0
+    # When TTT refuses even the token a refresh just gave (nothing accepted in
+    # between), wait this long at most before asking again.
+    REFUSED_BACKOFF_MAX_SECONDS = 3600.0
     # The fields of the session's ``sync`` object, all required.
     SYNC_FIELDS = ("check_in_url", "token_url", "api_key")
 
@@ -344,6 +347,7 @@ class TTTApiClient:
         # refreshes in a row that set it.
         self._refresh_retry_at = 0.0
         self._refresh_failures = 0
+        self._refusals = 0  # tokens TTT refused in a row
         # {check_in_url, token_url, api_key} from the sign-in (None: none).
         self._sync: dict[str, str] | None = None
 
@@ -528,6 +532,7 @@ class TTTApiClient:
         self._token_file.parent.mkdir(parents=True, exist_ok=True)
         with FileLock(str(self._token_file), timeout=30):
             self._store_auth_response(resp.json())
+        self._refusals = 0
         logger.info("TTT sign-in complete")
 
     def refresh_token(self) -> None:
@@ -620,6 +625,27 @@ class TTTApiClient:
         )
         self._refresh_retry_at = time.monotonic() + wait
         return wait
+
+    def _token_refused(self) -> None:
+        """TTT answered 401 to the current token (the caller holds the locks): the
+        next call refreshes it first. Refused again after that, a refresh doesn't
+        help; without a wait every call would refresh and be refused, for ever.
+        Any accepted call starts the count again, so an address that refuses while
+        another accepts is still asked each time."""
+        self._expires_at = 1.0  # long expired; 0 would read as "no expiry known"
+        self._refusals += 1
+        if self._refusals < 2:
+            return
+        wait = min(
+            self.REFRESH_BACKOFF_SECONDS * 2 ** min(self._refusals - 2, 32),
+            self.REFUSED_BACKOFF_MAX_SECONDS,
+        )
+        self._refresh_retry_at = time.monotonic() + wait
+        logger.warning(
+            "TTT refused this install's sign-in %d times in a row (next try in %ds)",
+            self._refusals,
+            int(wait),
+        )
 
     def is_authenticated(self) -> bool:
         """True when the access token is present and unexpired (no refresh).
@@ -755,8 +781,7 @@ class TTTApiClient:
             rejected = headers["Authorization"].removeprefix("Bearer ")
             with self._auth_lock:
                 if rejected == self._access_token:
-                    # Long expired (0 would read as "no expiry known").
-                    self._expires_at = 1.0
+                    self._token_refused()
             self._mark_rejected_on_disk(rejected)
         if resp.status_code >= 400:
             # Not cut: callers read TTT's error detail from it.
@@ -768,6 +793,7 @@ class TTTApiClient:
                 status_code=resp.status_code,
                 response_body=body,
             )
+        self._refusals = 0
         if resp.status_code == 204:
             return None
         return resp.json()
@@ -805,7 +831,7 @@ class TTTApiClient:
         if resp.status_code == 401:
             with self._auth_lock, self._state_lock:
                 if token == self._access_token:
-                    self._expires_at = 1.0
+                    self._token_refused()
             self._mark_rejected_on_disk(token)
         if resp.status_code >= 400:
             text = _redacted_body(resp.text, (token, refresh, headers["apikey"]))
@@ -814,6 +840,7 @@ class TTTApiClient:
                 status_code=resp.status_code,
                 response_body=text,
             )
+        self._refusals = 0
         data = resp.json()
         if not isinstance(data, dict):
             raise TTTApiError("TTT check-in reply was not an object")

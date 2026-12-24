@@ -27,7 +27,9 @@ def tray_lock_path(config_path: Path) -> Path:
 def tray_is_running(lock_path: Path) -> bool | None:
     """True if the tray that wrote *lock_path* is still running; None if unknown.
 
-    The PID in the file must be a live process that started before the file
+    Windows refuses to read what another program has locked, and the tray's lock
+    may or may not cover the PID. A refusal is the lock itself, which ends with
+    the tray. Otherwise the PID in the file must be a live process that started before the file
     was written: a PID reused by a later process doesn't count.
     """
     try:
@@ -35,8 +37,12 @@ def tray_is_running(lock_path: Path) -> bool | None:
     except ImportError:
         return None
     try:
-        text = Path(lock_path).read_text().strip()
-        written = Path(lock_path).stat().st_mtime
+        with open(lock_path) as lock:
+            written = Path(lock_path).stat().st_mtime
+            try:
+                text = lock.read().strip()
+            except PermissionError:
+                return True
     except FileNotFoundError:
         return False
     except OSError as exc:

@@ -43,7 +43,7 @@ The pipeline is fully automatic after initial setup. It recovers from crashes, r
 ### Option 1: Windows Installer
 
 1. Download `SoccerCamSetup.exe` from the [Releases](https://github.com/mblakley/soccer-cam/releases) page (see the [Code signing policy](CODE_SIGNING_POLICY.md))
-2. Run the installer
+2. Run the installer. If Windows shows a blue box that says "Windows protected your PC", click **More info**, then **Run anyway**. Windows shows it for apps it does not recognize yet. Only do this for a file you downloaded from the Releases page above.
 3. The service starts automatically. Open `http://localhost:8765` in your browser, complete the onboarding wizard at `/setup`, and adjust settings later from `/config`. The tray icon's "Open Dashboard" item points at the same URL.
 
 ### Option 2: From Source

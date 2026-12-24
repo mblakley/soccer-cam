@@ -172,6 +172,43 @@ def test_tray_presence_follows_the_lock_file(tmp_path):
     assert tray_is_running(lock) is False
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows locks keep others from reading")
+@pytest.mark.parametrize("before", ["", "123\n"], ids=["new", "left-behind"])
+def test_the_lock_a_tray_holds_reads_as_running(tmp_path, before):
+    """Held by another process, as the tray does it, then killed."""
+    import subprocess
+    import sys
+
+    lock = tmp_path / "tray_agent.lock"
+    lock.write_text(before)
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import msvcrt, os, sys, time\n"
+            "f = open(sys.argv[1], 'a+')\n"
+            "msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)\n"
+            "f.seek(0); f.truncate(); f.write(f'{os.getpid()}\\n'); f.flush()\n"
+            "print('held', flush=True); time.sleep(60)",
+            str(lock),
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        assert tray_is_running(lock) is True
+    finally:
+        holder.kill()
+        holder.wait()
+        holder.stdout.close()
+    # A venv's python.exe starts the real one, which ends just after it.
+    deadline = time.monotonic() + 10
+    while tray_is_running(lock) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert tray_is_running(lock) is False
+
+
 def test_a_dead_tray_s_lock_file_reads_as_not_running(tmp_path):
     import subprocess
     import sys

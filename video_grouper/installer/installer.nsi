@@ -436,11 +436,12 @@ Section "Install" SecInstall
     nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\register-tray-task.ps1"'
     Delete "$PLUGINSDIR\register-tray-task.ps1"
 
-    ; Desktop shortcut so the user can manually launch the tray /
+    ; Desktop and Start menu shortcuts so the user can manually launch the tray /
     ; open the dashboard. We DON'T create $SMSTARTUP -- the
     ; scheduled task's logon trigger replaces it (avoiding a
     ; double-launch race).
     CreateShortCut "$DESKTOP\Soccer-Cam.lnk" "$INSTDIR\SoccerCamTray.exe" "" "$INSTDIR\icon.ico"
+    CreateShortCut "$SMPROGRAMS\Soccer-Cam.lnk" "$INSTDIR\SoccerCamTray.exe" "" "$INSTDIR\icon.ico"
 
     !insertmacro WritePhase "scheduled-task-registered"
 
@@ -515,6 +516,9 @@ Section "Uninstall"
 
     ; The updater, and whatever else still runs from this folder.
     nsExec::ExecToLog 'taskkill /F /IM SoccerCamService.exe'
+    ; Both waits: Windows keeps the files a program has loaded until it has
+    ; really ended, so RMDir would leave them behind.
+    !insertmacro WaitForProcessGone "SoccerCamService.exe" 60
     nsExec::ExecToLog 'sc.exe delete ${UPDATER_NAME}'
 
     ; The profile folder Windows made for the service's account.
@@ -522,6 +526,7 @@ Section "Uninstall"
 
     ; Kill tray if running
     nsExec::ExecToLog 'taskkill /F /IM SoccerCamTray.exe'
+    !insertmacro WaitForProcessGone "SoccerCamTray.exe" 60
 
     ; Drop the scheduled task. /F suppresses the "are you sure"
     ; prompt; missing-task error is harmless on a partial install
@@ -539,9 +544,10 @@ Section "Uninstall"
     Delete "$INSTDIR\uninstall.exe"
 
     ; Remove shortcuts (legacy $SMSTARTUP entry from pre-Phase-4
-    ; installs, plus the desktop one we still create).
+    ; installs, plus the ones we still create).
     Delete "$SMSTARTUP\Soccer-Cam Tray.lnk"
     Delete "$DESKTOP\Soccer-Cam.lnk"
+    Delete "$SMPROGRAMS\Soccer-Cam.lnk"
 
     ; Remove install directory
     RMDir "$INSTDIR"
