@@ -4,6 +4,9 @@
 numbered contact sheets. ``swipe`` builds a set for the labelling server's ball-pick page from stored
 training windows: the marked spot against another spot, unnamed. ``ask`` builds one for the same page
 from a ``field_score`` result: each wrong find that outranked the ball, to be named one by one.
+``moments`` builds the same kind of set from a finished track (a ``clip_path`` folder of a whole game with the
+``sightings.json`` of ``path_score``): the places it jumped to although no ball can fly that fast, and the last
+place before it lost the ball for more than a second, half of each, drawn by chance over the whole game.
 ``checked`` writes down what the person decided, in the form ``build_clips`` reads. All refuse held
 games, because what a person checks here goes into training. The pictures show players: keep them out
 of the repository.
@@ -14,6 +17,8 @@ Usage: python -m training.experiments.hare.review_picks wrong --score score.json
            --out DIR --title TEXT --holdout training/holdouts/hare.json
        python -m training.experiments.hare.review_picks ask --score score.json --game-dir DIR
            --stage DIR --out DIR --title TEXT --holdout training/holdouts/hare.json
+       python -m training.experiments.hare.review_picks moments --track DIR --game-dir DIR
+           --stage DIR --out DIR --title TEXT [--count 50] --holdout training/holdouts/hare.json
        python -m training.experiments.hare.review_picks checked --game-dir DIR --out FILE
            [--places places.json --except w001 ...] [--answers answers.json] [--picks labels.json]
            [--asked manifest.json --screened k001 ...]
@@ -24,6 +29,7 @@ import argparse
 import json
 import math
 import random
+from itertools import pairwise
 from pathlib import Path
 
 import cv2
@@ -44,6 +50,10 @@ COLUMNS, LINES = 8, 5
 MOTION = tuple(
     range(-8, 9, 2)
 )  # frames shown around the asked one, so that it can be played
+LOST_S, APART_S = (
+    1.0,
+    2.0,
+)  # a longer wait is a loss; two asked places are this far apart
 
 
 def wrong_places(rows, polygon, score: float, clear: float, same: float) -> list[dict]:
@@ -218,6 +228,60 @@ def ask(a, holdout):
     """One item per wrong find that outranked the ball, strongest first."""
     doc, gj, places = wrong_finds(a, holdout)
     places = [p for p in places if p["above_ball"]]
+    write_items(a, gj, places, {"onnx_sha256": doc["onnx_sha256"]})
+
+
+def track_moments(seen, fps, diameter, count, seed) -> list[dict]:
+    """Up to ``count`` places where a track went wrong, at least ``APART_S`` apart, in order of time."""
+    from training.experiments.hare.path_score import reachable  # noqa: PLC0415
+
+    jumps, losses = [], []
+    for a, b in pairwise(sorted(seen, key=lambda s: s["frame"])):
+        seconds = (b["frame"] - a["frame"]) / fps
+        if seconds > LOST_S:
+            losses.append({"t": a["frame"], "xy": a["xy"], "why": "lost after"})
+        elif not reachable(a["xy"], b["xy"], seconds, diameter):
+            jumps.append({"t": b["frame"], "xy": b["xy"], "why": "jumped to"})
+    rng = random.Random(seed)
+    rng.shuffle(jumps)
+    rng.shuffle(losses)
+    chosen: list[dict] = []
+
+    def take(places, most):
+        for p in places:
+            if len(chosen) >= most:
+                return
+            if all(abs(p["t"] - o["t"]) >= APART_S * fps for o in chosen):
+                chosen.append(p)
+
+    take(jumps, count // 2)
+    take(losses, count)
+    take(jumps, count)  # when there are too few losses
+    chosen.sort(key=lambda p: p["t"])
+    return [p | {"id": f"m{i:03d}"} for i, p in enumerate(chosen, 1)]
+
+
+def moments(a, holdout):
+    """One item per place where the track jumped or was about to lose the ball."""
+    from training.experiments.hare.path_score import ball_diameter  # noqa: PLC0415
+
+    gj = json.loads((a.game_dir / "game.json").read_bytes())
+    refuse_role(gj["game_id"], "train", holdout.games)
+    receipt = json.loads((a.track / "cpu-receipt.json").read_bytes())
+    if receipt["source_sha256"] != gj["game_id"]:
+        raise SystemExit("refused: the track is not of this game")
+    seen = json.loads((a.track / "sightings.json").read_bytes())
+    size = receipt["source_width"], receipt["source_height"]
+    fps = receipt["frame_count"] / receipt["source_seconds"]
+    diameter = ball_diameter(gj["field_polygon"], size)
+    places = track_moments(seen, fps, diameter, a.count, a.seed)
+    if not places:
+        raise SystemExit("refused: this track never jumps and never waits")
+    write_items(a, gj, places, {"track": receipt["version"]})
+
+
+def write_items(a, gj, places, source: dict):
+    """The set's pictures and manifest: one spot to name per place."""
     pictures, size = cut_pictures(a, gj, places, MOTION)
     offsets = seg_offsets(gj["segments"])
     images = a.out / "images"
@@ -244,14 +308,14 @@ def ask(a, holdout):
             "game_id": gj["game_id"],
             "seg": seg,
             "f": p["t"] - offsets[seg],
-        }
+        } | ({"why": p["why"]} if "why" in p else {})
         for name, k in zip(item["images"], steps, strict=True):
             big = cv2.resize(
                 pictures[p["id"], k], (768, 768), interpolation=cv2.INTER_CUBIC
             )
             cv2.imwrite(str(images / name), big, [cv2.IMWRITE_JPEG_QUALITY, 88])
         items.append(item)
-    record = {"title": a.title, "onnx_sha256": doc["onnx_sha256"], "side": SIDE}
+    record = {"title": a.title, "side": SIDE} | source
     (a.out / "manifest.json").write_text(
         json.dumps(record | {"items": items}, indent=1)
     )
@@ -368,6 +432,15 @@ def main(argv=None):
     k.add_argument("--title", required=True)
     k.add_argument("--min-score", type=float, default=0.5)
     add_holdout_args(k)
+    m = sub.add_parser("moments")
+    m.add_argument("--track", type=Path, required=True)
+    m.add_argument("--game-dir", type=Path, required=True)
+    m.add_argument("--stage", type=Path, required=True)
+    m.add_argument("--out", type=Path, required=True)
+    m.add_argument("--title", required=True)
+    m.add_argument("--count", type=int, default=50)
+    m.add_argument("--seed", type=int, default=20261224)
+    add_holdout_args(m)
     c = sub.add_parser("checked")
     c.add_argument("--game-dir", type=Path, required=True)
     c.add_argument("--places", type=Path)
@@ -382,6 +455,7 @@ def main(argv=None):
     if a.out.exists():
         raise SystemExit(f"refused: {a.out} exists")
     steps = {"wrong": wrong, "swipe": swipe, "ask": ask, "checked": checked}
+    steps["moments"] = moments
     steps[a.cmd](a, load_hare_holdout(a))
 
 

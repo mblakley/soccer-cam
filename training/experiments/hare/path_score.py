@@ -48,6 +48,19 @@ ROUGH_DEG, GROSS_DEG = 5.0, 10.0
 TRUTH_GAP_S, MIN_LOSS_S = 1.25, 0.5
 
 
+def ball_diameter(polygon, size):
+    """A function from a place to the ball's width there, in pixels, from the field outline."""
+    geometry = build_field_geometry(np.asarray(polygon, np.float32), image_size=size)
+
+    @cache  # a whole game asks for the same places millions of times
+    def size_at(x, y):
+        return float(
+            np.clip(geometry.expected_ball_diameter_px(np.array([[x, y]]))[0], 3, 80)
+        )
+
+    return lambda p: size_at(float(p[0]), float(p[1]))
+
+
 def reachable(a, b, seconds, diameter) -> bool:
     """Could the ball be at ``a`` and ``seconds`` later at ``b``? Metres from its size there."""
     size = (diameter(a) + diameter(b)) / 2
@@ -272,19 +285,7 @@ def main(argv=None):
         for r in report["samples"]
         if r["state"] == "ball" and any(s <= r["frame"] < e for s, e in play)
     }
-    geometry = build_field_geometry(
-        np.asarray(field["polygon"], np.float32), image_size=size
-    )
-
-    @cache  # a whole game asks for the same places millions of times
-    def size_at(x, y):
-        return float(
-            np.clip(geometry.expected_ball_diameter_px(np.array([[x, y]]))[0], 3, 80)
-        )
-
-    def diameter(p):
-        return size_at(float(p[0]), float(p[1]))
-
+    diameter = ball_diameter(field["polygon"], size)
     result, raw = measure(track["final"], marks, n, fps, size, diameter, play)
     if a.require_clean:
         run_version.check_unchanged(version)

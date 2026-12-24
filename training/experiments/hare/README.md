@@ -129,6 +129,15 @@ $heldArgs = '--holdout', 'training/holdouts/hare.json',
        --title '<title>' @heldArgs
    ```
 
+   To ask about the moments where a finished track goes wrong instead (it jumps, or loses the ball for more than
+   a second), give it the `out\hare` folder of `run_game_test.ps1`:
+
+   ```powershell
+   uv run python -m training.experiments.hare.review_picks moments --track $work\out\hare `
+       --game-dir $game --stage $work\stage --out "\\$server\training\ball_pick\<set>" `
+       --title '<title>' @heldArgs
+   ```
+
 3. **Ask about doubtful marks** with the swipe page when a stored training window has two candidate
    spots. `rows.json` is a list of `id`, `game_id`, `seg`, `f`, `window`, `marked`, `other` and
    `npz_sha256`, where `id` names the window file in `--data`.
