@@ -129,7 +129,9 @@ def main():
     wanted = np.concatenate(list(index.values())[:: args.every])
     crops = load_crops(args.crops)
     reader = torch.hub.load("baudm/parseq", "parseq", pretrained=True, trust_repo=True)
-    reader = reader.eval()
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    reader = reader.eval().to(device)
+    print(f"number reader on {device}", flush=True)
     h, w = crops.shape[1:3]
     top, bottom, left, right = (
         int(0.16 * h),
@@ -156,9 +158,11 @@ def main():
                 for i in batch
             ]
         )
-        x = torch.tensor(shirts.transpose(0, 3, 1, 2) / 127.5 - 1, dtype=torch.float32)
+        x = torch.tensor(
+            shirts.transpose(0, 3, 1, 2) / 127.5 - 1, dtype=torch.float32, device=device
+        )
         with torch.no_grad():
-            texts, scores = reader.tokenizer.decode(reader(x).softmax(-1))
+            texts, scores = reader.tokenizer.decode(reader(x).softmax(-1).cpu())
         new = {
             int(i): [text, round(float(score.prod()), 3)]
             for i, text, score in zip(batch, texts, scores, strict=True)

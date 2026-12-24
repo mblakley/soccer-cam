@@ -67,17 +67,20 @@ class Looks:
 
         if self.model is None:
             hub = torch.hub.load("facebookresearch/dinov2", "dinov2_vits14")
-            self.model = hub.eval()
+            self.device = "cuda" if torch.cuda.is_available() else "cpu"
+            self.model = hub.eval().to(self.device)
         with torch.no_grad():
             for start in range(0, len(rows), self.batch):
                 pick = rows[start : start + self.batch]
                 x = np.stack([cv2.resize(self.crops[i][..., ::-1], SIZE) for i in pick])
                 x = ((x / 255.0 - MEAN) / STD).transpose(0, 3, 1, 2)
-                out = self.model.forward_features(torch.tensor(x, dtype=torch.float32))
+                out = self.model.forward_features(
+                    torch.tensor(x, dtype=torch.float32, device=self.device)
+                )
                 both = torch.cat(
                     [out["x_norm_clstoken"], out["x_norm_patchtokens"].mean(1)], 1
                 )
-                for i, v in zip(pick, both.numpy(), strict=True):
+                for i, v in zip(pick, both.cpu().numpy(), strict=True):
                     self.cache[i] = v / np.linalg.norm(v)
 
     def whole(self, piece, count=8):
