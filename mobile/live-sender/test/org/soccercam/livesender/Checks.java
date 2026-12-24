@@ -35,6 +35,7 @@ final class Checks {
         finder();
         h265(samples.resolve("4096x1152.h265"));
         routes(samples.resolve("4096x1152.h265"));
+        dead(samples.resolve("4096x1152.h265"));
         System.out.println(passed + " checks passed");
     }
 
@@ -305,6 +306,81 @@ final class Checks {
                     && !alone.text().contains("Camera:"), "says what is missing: " + alone.text());
             check(toInternet.isEmpty() && toCamera.size() == 1, "nothing goes another way");
         }
+    }
+
+    /** A server that takes the stream and then stops reading, like a mobile connection that has died without a word. */
+    private static void dead(Path file) throws Exception {
+        List<byte[]> units = StartCodes.split(Files.readAllBytes(file));
+        byte[][] sets = {units.get(0), units.get(1), units.get(2)};
+        byte[] first = units.stream().filter(u -> type(u, true) >= 16 && type(u, true) < 32).findFirst().orElseThrow();
+        List<String> visits = Collections.synchronizedList(new ArrayList<>());
+        try (ServerSocket camera = new ServerSocket(0); ServerSocket internet = new ServerSocket(0)) {
+            accept(camera, new ArrayList<>(), socket -> play(socket, sets, List.of(first)));
+            Thread silent = new Thread(() -> {
+                List<Socket> kept = new ArrayList<>();
+                while (true) {
+                    try {
+                        Socket socket = internet.accept();
+                        kept.add(socket);
+                        visits.add("");
+                        OutputStream out = socket.getOutputStream();
+                        out.write(3);
+                        out.write(new byte[3072]);
+                        reply(out, new RtmpSink.Amf().text("_result").number(1).bytes());
+                        reply(out, new RtmpSink.Amf().text("_result").number(4).nothing().number(1).bytes());
+                        reply(out, new RtmpSink.Amf().text("onStatus").number(0).nothing().object().field("level").text("status").end().bytes());
+                    } catch (IOException e) {
+                        if (internet.isClosed()) {
+                            return;
+                        }
+                    }
+                }
+            });
+            silent.setDaemon(true);
+            silent.start();
+            Relay.StageMaker endless = (headers, out) -> new Relay.VideoStage() {
+                private final Thread pictures = new Thread(() -> {
+                    out.setup(new byte[] {0x67, 66, 0, 40}, new byte[] {0x68, 1});
+                    while (!Thread.interrupted()) {
+                        out.video(new Frame(true, true, System.nanoTime() / 1_000_000, new byte[1 << 20]));
+                        try {
+                            Thread.sleep(50);
+                        } catch (InterruptedException e) {
+                            return;
+                        }
+                    }
+                });
+
+                @Override
+                public void accept(Frame frame) {
+                    if (!pictures.isAlive()) {
+                        pictures.start();
+                    }
+                }
+
+                @Override
+                public void close() {
+                    pictures.interrupt();
+                }
+            };
+            Relay relay = new Relay("rtsp://127.0.0.1:" + camera.getLocalPort() + "/x",
+                    "rtmp://127.0.0.1:" + internet.getLocalPort() + "/live/key", null, endless, Route.ANY, Route.ANY);
+            relay.stuckMs = 500;
+            relay.start();
+            String lost = "";
+            for (int i = 0; i < 400 && visits.size() < 4; i++) {
+                Thread.sleep(20);
+                lost = relay.internetState.startsWith("Lost") ? relay.internetState : lost;
+            }
+            relay.stop();
+            check(visits.size() >= 4, "connects again after a dead connection: " + visits.size() + " " + relay.summary());
+            check(lost.contains("nothing got through"), "says why: " + lost);
+        }
+    }
+
+    private static void reply(OutputStream out, byte[] body) throws IOException {
+        out.write(new byte[] {3, 0, 0, 0, 0, 0, (byte) body.length, 20, 0, 0, 0, 0});
+        out.write(body);
     }
 
     private interface Visit {

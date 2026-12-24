@@ -88,6 +88,10 @@ final class Relay implements Job {
     /** Why the stream was not started; null when both sides answered. */
     private volatile String problem;
     private volatile long firstSentMs;
+    /** After this long without getting one picture out, the connection is dead, whatever Android says. */
+    long stuckMs = 6_000;
+    private volatile long writingSince;
+    private volatile boolean stuck;
     private volatile byte[] sps;
     private volatile byte[] pps;
     private final ArrayDeque<Frame> queue = new ArrayDeque<>();
@@ -129,6 +133,7 @@ final class Relay implements Job {
             if (wrong == null) {
                 new Thread(this::readCamera, "camera").start();
                 new Thread(this::sendOut, "internet").start();
+                new Thread(this::watch, "watch").start();
             }
         }, "check").start();
     }
@@ -175,7 +180,7 @@ final class Relay implements Job {
         }
         RtmpSink to = sink;
         if (to != null) {
-            to.close();
+            to.abort();
         }
         cameraRoute.close();
         internetRoute.close();
@@ -333,6 +338,7 @@ final class Relay implements Job {
                     long time = frame.timeMs - start;
                     if (frame.video) {
                         lastVideo = Math.max(lastVideo, time);
+                        writingSince = now();
                         to.send(frame, lastVideo);
                         framesSent++;
                     } else if (time >= 0) {
@@ -343,9 +349,11 @@ final class Relay implements Job {
                         } else if (nextAudio - time > MAX_AUDIO_DRIFT_MS) {
                             continue;
                         }
+                        writingSince = now();
                         to.send(frame, Math.round(nextAudio));
                         nextAudio += audioStep;
                     }
+                    writingSince = 0;
                     bytesSent = before + to.bytesSent;
                     if (firstSentMs == 0) {
                         firstSentMs = now();
@@ -353,11 +361,32 @@ final class Relay implements Job {
                     failures = 0;
                 }
             } catch (IOException | RuntimeException e) {
-                internetState = "Lost: " + reason(e);
+                internetState = "Lost: " + (stuck ? "nothing got through for " + stuckMs / 1000 + " seconds" : reason(e));
+            } finally {
+                writingSince = 0;
+                stuck = false;
             }
             pause(++failures);
         }
         internetState = "Stopped";
+    }
+
+    /** A dead mobile connection gives no error for many minutes: writing just waits. */
+    private void watch() {
+        while (!stopped) {
+            long since = writingSince;
+            RtmpSink to = sink;
+            if (since != 0 && now() - since > stuckMs && to != null) {
+                stuck = true;
+                writingSince = 0;
+                to.abort();
+            }
+            try {
+                Thread.sleep(200);
+            } catch (InterruptedException e) {
+                return;
+            }
+        }
     }
 
     private static String reason(Exception e) {

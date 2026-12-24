@@ -19,11 +19,14 @@ import javax.net.ssl.SSLSocketFactory;
 /** Sends H.264 and AAC to an RTMP or RTMPS address. Messages never contain the stream key. */
 final class RtmpSink implements AutoCloseable {
     private static final int CHUNK = 4096;
+    /** About a second of video. A larger one would hide for longer that nothing gets through. */
+    private static final int SEND_BUFFER = 512 * 1024;
     private static final String SHAPE = "The destination must look like rtmps://server/app/key";
 
     private final String app;
     private final String key;
     private final String tcUrl;
+    private final Socket raw;
     private final Socket socket;
     private final DataInputStream in;
     private final DataOutputStream out;
@@ -47,31 +50,41 @@ final class RtmpSink implements AutoCloseable {
         if (uri.getHost() == null) {
             throw new IOException(SHAPE);
         }
-        open(uri, tls, port(uri, tls), route).close();
+        try (Socket raw = connect(uri, tls, route)) {
+            secure(raw, uri, tls);
+        }
     }
 
     private static int port(URI uri, boolean tls) {
         return uri.getPort() > 0 ? uri.getPort() : tls ? 443 : 1935;
     }
 
-    private static Socket open(URI uri, boolean tls, int port, Route route) throws IOException {
-        Socket plain = route.connect(uri.getHost(), port, 8_000);
+    private static Socket connect(URI uri, boolean tls, Route route) throws IOException {
+        return route.connect(uri.getHost(), port(uri, tls), 8_000);
+    }
+
+    private static Socket secure(Socket raw, URI uri, boolean tls) throws IOException {
+        raw.setSoTimeout(15_000);
+        raw.setTcpNoDelay(true);
+        raw.setSendBufferSize(SEND_BUFFER);
+        if (!tls) {
+            return raw;
+        }
+        SSLSocket secure = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault())
+                .createSocket(raw, uri.getHost(), port(uri, tls), true);
+        secure.startHandshake();
+        if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(uri.getHost(), secure.getSession())) {
+            throw new IOException("The server's certificate is for another name");
+        }
+        return secure;
+    }
+
+    /** Ends the connection at once, also while a write is stuck. Closing an encrypted one normally would wait for that write. */
+    void abort() {
         try {
-            plain.setSoTimeout(15_000);
-            plain.setTcpNoDelay(true);
-            if (!tls) {
-                return plain;
-            }
-            SSLSocket secure = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault())
-                    .createSocket(plain, uri.getHost(), port, true);
-            secure.startHandshake();
-            if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(uri.getHost(), secure.getSession())) {
-                throw new IOException("The server's certificate is for another name");
-            }
-            return secure;
-        } catch (IOException e) {
-            plain.close();
-            throw e;
+            raw.close();
+        } catch (IOException ignored) {
+            // Nothing is left to release.
         }
     }
 
@@ -87,14 +100,14 @@ final class RtmpSink implements AutoCloseable {
         key = path.substring(slash + 1) + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery());
         int port = port(uri, tls);
         tcUrl = uri.getScheme() + "://" + uri.getHost() + ":" + port + "/" + app;
-        Socket plain = open(uri, tls, port, route);
+        raw = connect(uri, tls, route);
         try {
-            socket = plain;
+            socket = secure(raw, uri, tls);
             in = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
             out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream(), 1 << 16));
             start();
         } catch (IOException e) {
-            plain.close();
+            raw.close();
             throw e;
         }
     }
@@ -314,7 +327,7 @@ final class RtmpSink implements AutoCloseable {
     }
 
     /** Writes the few AMF0 values that RTMP commands need. */
-    private static final class Amf {
+    static final class Amf {
         private final ByteArrayOutputStream b = new ByteArrayOutputStream();
 
         Amf text(String s) {

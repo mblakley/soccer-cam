@@ -13,7 +13,8 @@ part of a Soccer-Cam release.
   `PhoneRoute` ties each connection to its own network. If one is missing, the connection fails and the app says why; it never
   switches to the other one. Before a stream starts, the app tries both sides and shows "NOT STREAMING" with the reason if one
   does not answer. The screen shows about how much mobile data the stream has used. Switch a VPN off first.
-- Each side reconnects by itself. When the internet falls more than 4 seconds behind, pictures are left out up to the next
+- Each side reconnects by itself, also when a mobile connection dies without an error: after 6 seconds without one picture getting
+  through, the app connects again. When the internet falls more than 4 seconds behind, pictures are left out up to the next
   complete one, so the stream stays close to live.
 - The camera's recording is not touched: the app only reads a stream and changes no camera setting.
 - The camera password and the stream key are typed on the phone and are not saved.
