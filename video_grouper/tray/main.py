@@ -5,6 +5,7 @@ import sys
 import threading
 import time
 import webbrowser
+from collections.abc import Callable
 from pathlib import Path
 
 from PyQt6.QtCore import (
@@ -25,6 +26,8 @@ from video_grouper.task_processors.register_tasks import register_tray_tasks
 from video_grouper.tray.first_page import open_when_ready
 from video_grouper.tray.service_control import restart_service
 from video_grouper.tray.video_folder import VideoFolderPoller, VideoFolderWindow
+from video_grouper.tray.waiting_games import WaitingGamesPoller
+from video_grouper.tray.waiting_games import message as waiting_message
 from video_grouper.utils.config import Config, load_config
 from video_grouper.utils.logger import get_logger, setup_logging
 from video_grouper.utils.paths import get_shared_data_path
@@ -257,6 +260,8 @@ class SystemTrayIcon(QSystemTrayIcon):
     service_restarted_signal = Signal(str)
     # What the service can't save to, for the user; empty when it can again.
     video_folder_signal = Signal(str)
+    # The recordings that wait for their game details.
+    waiting_games_signal = Signal(list)
 
     def __init__(self, config_path=None):
         super().__init__()
@@ -274,7 +279,7 @@ class SystemTrayIcon(QSystemTrayIcon):
         # Set by Exit; main() then ends the program.
         self.exited = False
         self.folder_window: VideoFolderWindow | None = None
-        self._message_opens_folder = False
+        self._message_action: Callable[[], None] | None = None
         self._settings_mtime = 0.0
         # Saved settings the tray has not taken over yet.
         self._new_config: Config | None = None
@@ -581,6 +586,7 @@ class SystemTrayIcon(QSystemTrayIcon):
         self.update_cleared_signal.connect(self.on_update_cleared)
         self.service_restarted_signal.connect(self.on_service_restarted)
         self.video_folder_signal.connect(self.on_video_folder_problem)
+        self.waiting_games_signal.connect(self.on_waiting_games)
         self.messageClicked.connect(self._message_clicked)
 
     def start_update_checker(self):
@@ -597,6 +603,11 @@ class SystemTrayIcon(QSystemTrayIcon):
             self.video_folder_signal.emit,
         )
         self.folder_poller.start()
+        self.waiting_poller = WaitingGamesPoller(
+            lambda: self._web_url("/api/waiting-games"),
+            self.waiting_games_signal.emit,
+        )
+        self.waiting_poller.start()
 
     def icon_activated(self, reason):
         if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
@@ -610,7 +621,7 @@ class SystemTrayIcon(QSystemTrayIcon):
         return f"http://localhost:{port}{path}"
 
     def showMessage(self, *args) -> None:  # noqa: N802 -- Qt's name
-        self._message_opens_folder = False
+        self._message_action = None
         super().showMessage(*args)
 
     def on_video_folder_problem(self, problem: str) -> None:
@@ -622,11 +633,19 @@ class SystemTrayIcon(QSystemTrayIcon):
                 problem,
                 QSystemTrayIcon.MessageIcon.Critical,
             )
-            self._message_opens_folder = True
+            self._message_action = self.open_video_folder
+
+    def on_waiting_games(self, names: list[str]) -> None:
+        title, text, page = waiting_message(names)
+        self.showMessage(title, text, QSystemTrayIcon.MessageIcon.Information)
+        self._message_action = lambda: self._open_page(page)
+
+    def _open_page(self, path: str) -> None:
+        webbrowser.open(self._web_url(path))
 
     def _message_clicked(self) -> None:
-        if self._message_opens_folder:
-            self.open_video_folder()
+        if self._message_action:
+            self._message_action()
 
     def open_video_folder(self) -> None:
         if self.config is None or not can_read_config(self.config_path):

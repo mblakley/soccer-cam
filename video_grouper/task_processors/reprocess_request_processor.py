@@ -268,6 +268,7 @@ class ReprocessRequestProcessor(QueueProcessor):
                     str(group_dir),
                     start_time_offset="00:00",
                     storage_path=self.storage_path,
+                    replace_entered=True,
                 )
             except Exception as exc:  # noqa: BLE001 — trim write is best-effort
                 logger.warning("truncated_start: could not set start offset (%s)", exc)

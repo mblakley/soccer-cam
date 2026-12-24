@@ -56,7 +56,7 @@ from video_grouper.utils.private_files import write_private
 from video_grouper.utils.service_access import cannot_save_in
 from video_grouper.utils.tray_presence import tray_is_running, tray_lock_path
 from video_grouper.web import chrome as _chrome
-from video_grouper.web import waiting_page
+from video_grouper.web import game_details, waiting_page
 from video_grouper.web.auth_status import clear_auth_needed, list_auth_needed
 
 logger = logging.getLogger(__name__)
@@ -1302,11 +1302,13 @@ def _render_games_section(
             and status == "combined"
             and not g.get("match_info_populated")
         ):
-            # No game was found for it: let a test recording go ahead.
+            # No game was found for it: ask who played, or take it as a test.
             actions = (
+                f'<a class="btn btn-sm" href="/recordings/{html.escape(g["name"])}'
+                '/details">Process this game</a>'
                 f'<form method="post" action="/recordings/{html.escape(g["name"])}'
                 '/test-recording" class="inline">'
-                '<button type="submit" class="btn btn-sm" title="No game was '
+                '<button type="submit" class="btn btn-sm btn-ghost" title="No game was '
                 "scheduled for this recording. Process it from its first frame "
                 'as a camera test.">Process as a test</button></form>' + actions
             )
@@ -1337,7 +1339,7 @@ GROUP_STATUS_LABELS = {
     "downloading": "Downloading",
     "downloaded": "Downloaded",
     "download_failed": "Download failed",
-    "combined": "Waiting for game start and end",
+    "combined": "Waiting for game details",
     "trimmed": "Trimmed, waiting to process",
     "pipeline_queued_reprocess": "Queued to process again",
     "pipeline_failed": "Processing failed",
@@ -1612,6 +1614,7 @@ def create_app(
     node_role: str = "standalone",
     update_processor: Any | None = None,
     resume_recording: Callable[[str], Awaitable[None]] | None = None,
+    cancel_questions: Callable[[str], None] | None = None,
     on_local_action: Callable[[], None] | None = None,
 ) -> FastAPI:
     """Build the FastAPI app for the headless auth server.
@@ -1626,6 +1629,9 @@ def create_app(
     ``queue_sizes`` (dict[str, int]) and ``cameras`` (list of
     ``{name, ip, connected}``). The dashboard renders ``—`` /
     "not available" when ``None`` (used by tests and standalone runs).
+
+    ``resume_recording`` goes on with a recording whose game details were just
+    given here; ``cancel_questions`` first drops the phone questions about it.
 
     ``on_local_action``: called after every change made here that went
     through (a state-changing request, or a completed TTT sign-in), so the
@@ -2310,51 +2316,166 @@ def create_app(
             await resume_recording(str(group))
         return RedirectResponse("/", status_code=303)
 
-    @app.post("/recordings/{name}/test-recording")
-    async def process_as_test(name: str) -> Response:
-        """Fill in game details for a recording no game was found for, so a
-        test recording processes from its first frame. Keeps any details
-        already set; only blank or Unknown ones are filled."""
-        if not _GAME_DIR_RE.match(name):
+    def _shares_teams() -> bool:
+        return bool(config_path and ttt_config.enabled and ttt_config.shared_team_ids)
+
+    def _recording(name: str) -> Path:
+        if not game_details.GROUP_NAME.fullmatch(name):
             raise HTTPException(status_code=400, detail="bad recording name")
         group_dir = (storage / name).resolve()
         if not group_dir.is_dir() or storage.resolve() not in group_dir.parents:
             raise HTTPException(status_code=404, detail="recording not found")
-        try:
-            status = json.loads((group_dir / "state.json").read_text("utf-8")).get(
-                "status"
-            )
-        except (OSError, json.JSONDecodeError, AttributeError):
-            status = None
-        shared_routing = bool(
-            config_path and ttt_config.enabled and ttt_config.shared_team_ids
-        )
-        if (
-            status != "combined"
-            or shared_routing
-            or _match_info_populated(group_dir, storage)
-        ):
-            raise HTTPException(
-                status_code=409,
-                detail="Only a recording waiting for game details can be "
-                "processed as a test.",
-            )
-        import asyncio
+        return group_dir
+
+    async def _go_on(group_dir: Path, save: Callable[[], None]) -> Response:
+        """Save the details of a waiting recording and process it. Saving and
+        dropping the phone question happen without a pause between them, so no
+        schedule or phone answer gets in."""
         import configparser
 
-        from video_grouper.models.match_info import fill_test_match_info
-
         try:
-            await asyncio.to_thread(fill_test_match_info, str(group_dir), str(storage))
+            save()
         except configparser.Error as exc:
             raise HTTPException(
                 status_code=422,
                 detail="This recording's match_info.ini could not be read "
                 f"({exc}). Fix or remove it, then try again.",
             ) from exc
+        if cancel_questions:
+            cancel_questions(str(group_dir))
         if resume_recording:
             await resume_recording(str(group_dir))
         return RedirectResponse("/#games", status_code=303)
+
+    @app.get("/api/waiting-games")
+    def waiting_games() -> dict[str, list[str]]:
+        """For the tray. With shared teams, "Choose game" is the way instead."""
+        return {
+            "waiting": [] if _shares_teams() else game_details.waiting_games(storage)
+        }
+
+    def _not_waiting() -> Response:
+        return HTMLResponse(
+            _chrome.notice_page(
+                "Soccer Cam",
+                "This recording isn't waiting for details",
+                "<p>Check the Status page to see its progress.</p>"
+                '<a class="btn" href="/#games">Back to Status</a>',
+            ),
+            status_code=409,
+        )
+
+    def _details_page(
+        group_dir: Path,
+        spans: list[game_details.Span],
+        values: dict[str, str],
+        error: str = "",
+    ) -> Response:
+        return HTMLResponse(
+            _chrome.notice_page(
+                "Soccer Cam",
+                "Process this game",
+                game_details.render_form(group_dir.name, spans, values, error),
+            ),
+            status_code=422 if error else 200,
+        )
+
+    async def _spans(group_dir: Path) -> list[game_details.Span]:
+        import asyncio
+
+        from video_grouper.utils.ffmpeg_utils import get_video_duration
+        from video_grouper.utils.paths import get_combined_video_path
+
+        spans = await asyncio.to_thread(game_details.recorded_spans, group_dir, storage)
+        if spans:
+            return spans
+        length = await get_video_duration(
+            get_combined_video_path(str(group_dir), str(storage))
+        )
+        return await asyncio.to_thread(
+            game_details.recorded_spans, group_dir, storage, length
+        )
+
+    @app.get("/recordings/{name}/details")
+    async def ask_for_details(name: str) -> Response:
+        group_dir = _recording(name)
+        if _shares_teams() or not game_details.is_waiting(group_dir, storage):
+            return _not_waiting()
+        return _details_page(
+            group_dir,
+            await _spans(group_dir),
+            game_details.known_details(group_dir, storage),
+        )
+
+    @app.post("/recordings/{name}/details")
+    async def process_game(
+        name: str,
+        my_team: str = Form(""),
+        opponent: str = Form(""),
+        location: str = Form("Home"),
+        kickoff: str = Form(""),
+    ) -> Response:
+        """Process a waiting recording as the game someone describes here."""
+        from video_grouper.models.match_info import enter_match_info
+
+        group_dir = _recording(name)
+        values = {
+            "my_team": " ".join(my_team.split())[:100],
+            "opponent": " ".join(opponent.split())[:100],
+            "location": " ".join(location.split())[:200] or "Home",
+            "kickoff": kickoff.strip(),
+        }
+        spans = await _spans(group_dir)
+        error, offset = "", "00:00:00"
+        if any(v.lower() in ("", "unknown") for v in list(values.values())[:2]):
+            error = "Enter your team and the opponent."
+        elif values["kickoff"]:
+            try:
+                at = datetime.strptime(values["kickoff"][:5], "%H:%M").time()
+            except ValueError:
+                error = "Enter the kickoff time like 10:00."
+            else:
+                found = game_details.start_offset(spans, at)
+                if found is None:
+                    error = (
+                        "That kickoff time isn't in this recording. Check the time, "
+                        "or leave it empty to process the whole recording."
+                    )
+                offset = found or offset
+        # Looked up last: from here to the saved details nothing else runs.
+        if _shares_teams() or not game_details.is_waiting(group_dir, storage):
+            return _not_waiting()
+        if error:
+            return _details_page(group_dir, spans, values, error)
+        return await _go_on(
+            group_dir,
+            lambda: enter_match_info(
+                str(group_dir),
+                str(storage),
+                my_team_name=values["my_team"],
+                opponent_team_name=values["opponent"],
+                location=values["location"],
+                start_time_offset=offset,
+            ),
+        )
+
+    @app.post("/recordings/{name}/test-recording")
+    async def process_as_test(name: str) -> Response:
+        """Fill in game details for a recording no game was found for, so a
+        test recording processes from its first frame. Keeps any details
+        already set; only blank or Unknown ones are filled."""
+        from video_grouper.models.match_info import fill_test_match_info
+
+        group_dir = _recording(name)
+        if _shares_teams() or not game_details.is_waiting(group_dir, storage):
+            raise HTTPException(
+                status_code=409,
+                detail="Only a recording waiting for game details can be "
+                "processed as a test.",
+            )
+        return await _go_on(
+            group_dir, lambda: fill_test_match_info(str(group_dir), str(storage))
+        )
 
     @app.post("/recordings/{name}/reprocess")
     async def reprocess_recording(name: str, request: Request) -> Response:

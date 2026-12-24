@@ -238,6 +238,14 @@ class TestTray:
         tray.messageClicked.emit()
         assert tray.folder_window is None
 
+    def test_a_waiting_game_opens_its_form(self, tray):
+        tray.on_waiting_games(["2026.10.03-09.41.00"])
+        tray.messageClicked.emit()
+        assert tray.opened == [
+            "http://localhost:8765/recordings/2026.10.03-09.41.00/details"
+        ]
+        assert tray.folder_window is None
+
     def test_setup_goes_on_with_the_new_folder(self, tray, config_path):
         tray._video_folder_changed()
         assert tray.opened == ["http://localhost:8765/setup/storage"]

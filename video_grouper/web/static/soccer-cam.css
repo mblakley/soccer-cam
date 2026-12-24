@@ -695,6 +695,7 @@ input[type='number'],
 input[type='email'],
 input[type='url'],
 input[type='search'],
+input[type='time'],
 select,
 textarea,
 .field-control {
@@ -717,6 +718,7 @@ input[type='number']:focus,
 input[type='email']:focus,
 input[type='url']:focus,
 input[type='search']:focus,
+input[type='time']:focus,
 select:focus,
 textarea:focus {
   outline: none;
@@ -1093,6 +1095,7 @@ pre code {
   input[type='number'],
   input[type='email'],
   input[type='url'],
+  input[type='time'],
   select,
   textarea {
     min-height: 44px;

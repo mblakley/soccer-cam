@@ -6,6 +6,7 @@ import configparser
 import logging
 import os
 import re
+import tempfile
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
@@ -42,6 +43,33 @@ def _match_date(value: str) -> datetime | None:
         return None
 
 
+def _read_config(path: str) -> configparser.ConfigParser:
+    """The file's contents, read as UTF-8 or, from an older version, in the
+    computer's own encoding."""
+    config = configparser.ConfigParser()
+    try:
+        config.read(path, encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        config = configparser.ConfigParser()
+        config.read(path)
+    return config
+
+
+def _write_config(path: str, config: configparser.ConfigParser) -> None:
+    """Replace the file in one step, so no reader sees half of it."""
+    fd, tmp = tempfile.mkstemp(
+        dir=os.path.dirname(path), prefix=".match_info.", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            config.write(f)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
+
+
 @dataclass  # Removed frozen=True to allow direct field assignment
 class MatchInfo:
     """Represents match information from match_info.ini file."""
@@ -58,6 +86,9 @@ class MatchInfo:
     full_capture: bool = False
     ttt_team_id: str = ""
     ttt_endpoint: str = ""
+    # Someone gave the details on the status page. They stand: no schedule, phone
+    # answer or whistle found later changes them, and the video keeps its end.
+    entered: bool = False
 
     def __hash__(self):
         """Make MatchInfo hashable so it can be used in sets and as dictionary keys."""
@@ -110,6 +141,7 @@ class MatchInfo:
                 == "true",
                 ttt_team_id=config.get("MATCH", "ttt_team_id", fallback=""),
                 ttt_endpoint=config.get("MATCH", "ttt_endpoint", fallback=""),
+                entered=config.get("MATCH", "entered", fallback="").lower() == "true",
                 date=_match_date(config.get("MATCH", "date", fallback="")),
             )
         except (configparser.Error, KeyError) as e:
@@ -130,13 +162,8 @@ class MatchInfo:
             logger.error(f"Match info file not found: {file_path}")
             return None
 
-        config = configparser.ConfigParser()
         try:
-            read_files = config.read(file_path)
-            if not read_files:
-                logger.error(f"Failed to read match info file: {file_path}")
-                return None
-
+            config = _read_config(file_path)
             match_info = cls.from_config(config)
             if match_info is not None and match_info.date is None:
                 match_info.date = _group_dir_date(os.path.dirname(file_path))
@@ -188,13 +215,12 @@ class MatchInfo:
                     config.write(f)
 
         # Read the config
-        config.read(match_info_path)
+        config = _read_config(match_info_path)
 
         # Ensure the MATCH section exists
         if "MATCH" not in config:
             config["MATCH"] = {}
-            with open(match_info_path, "w") as f:
-                config.write(f)
+            _write_config(match_info_path, config)
 
         # Create the MatchInfo object
         match_info = cls.from_config(config)
@@ -218,6 +244,9 @@ class MatchInfo:
 
         match_info_path = get_match_info_path(group_dir, storage_path)
         match_info, config = cls.get_or_create(group_dir, storage_path)
+        if match_info and match_info.entered:
+            logger.info("Keeping the game details entered for %s", group_dir)
+            return match_info
 
         # Update the config with team information
         if team_info:
@@ -269,8 +298,7 @@ class MatchInfo:
             config["MATCH"]["location"] = "Location"
 
         # Write the updated config back to the file
-        with open(match_info_path, "w") as f:
-            config.write(f)
+        _write_config(match_info_path, config)
 
         # Return the updated MatchInfo object
         return cls.from_config(config)
@@ -282,6 +310,8 @@ class MatchInfo:
         start_time_offset: str | None = None,
         total_duration: str | None = None,
         storage_path: str | None = None,
+        *,
+        replace_entered: bool = False,
     ) -> Optional["MatchInfo"]:
         """Update game timing information in the match_info.ini file.
 
@@ -289,6 +319,8 @@ class MatchInfo:
             group_dir: The group directory path
             start_time_offset: The start time offset string (e.g., "00:05:30")
             total_duration: The total duration string (e.g., "01:30:00")
+            replace_entered: Someone asked for this change, so it also applies to
+                details entered on the status page
 
         Returns:
             Updated MatchInfo object or None if the update failed
@@ -298,6 +330,9 @@ class MatchInfo:
 
         match_info_path = get_match_info_path(group_dir, storage_path)
         match_info, config = cls.get_or_create(group_dir, storage_path)
+        if match_info and match_info.entered and not replace_entered:
+            logger.info("Keeping the game details entered for %s", group_dir)
+            return match_info
 
         # Update the config with timing information
         if start_time_offset is not None:
@@ -313,8 +348,7 @@ class MatchInfo:
             logger.info(f"Updated match_info.ini with total_duration: {total_duration}")
 
         # Write the updated config back to the file
-        with open(match_info_path, "w") as f:
-            config.write(f)
+        _write_config(match_info_path, config)
 
         # Return the updated MatchInfo object
         return cls.from_config(config)
@@ -470,9 +504,12 @@ class MatchInfo:
         # fixed list silently dropped whatever the schedule match had written.
         config = configparser.ConfigParser()
         if os.path.exists(match_info_path):
-            config.read(match_info_path)
+            config = _read_config(match_info_path)
         if "MATCH" not in config:
             config["MATCH"] = {}
+        if config.getboolean("MATCH", "entered", fallback=False):
+            logger.info("Keeping the game details entered in %s", match_info_path)
+            return
         config["MATCH"].update(
             {
                 "my_team_name": self.my_team_name,
@@ -492,8 +529,7 @@ class MatchInfo:
             config["MATCH"]["ttt_team_id"] = self.ttt_team_id
             config["MATCH"]["ttt_endpoint"] = self.ttt_endpoint
 
-        with open(match_info_path, "w") as f:
-            config.write(f)
+        _write_config(match_info_path, config)
 
         logger.info(
             f"Saved match_info.ini with start_time_offset: {self.start_time_offset}"
@@ -514,9 +550,7 @@ def fill_test_match_info(group_dir: str, storage_path: str) -> None:
     """Fill the blank (or Unknown) game details of *group_dir* with
     :data:`TEST_MATCH_DETAILS`, keeping everything already set."""
     path = get_match_info_path(group_dir, storage_path)
-    config = configparser.ConfigParser()
-    if os.path.exists(path):
-        config.read(path, encoding="utf-8")
+    config = _read_config(path)
     if "MATCH" not in config:
         config["MATCH"] = {}
     match = config["MATCH"]
@@ -524,16 +558,42 @@ def fill_test_match_info(group_dir: str, storage_path: str) -> None:
         current = (match.get(key) or "").strip()
         if not current or current.lower() == "unknown":
             match[key] = value
-    import tempfile
+    match["entered"] = "true"
+    _write_config(path, config)
 
-    fd, tmp = tempfile.mkstemp(
-        dir=os.path.dirname(path), prefix=".match_info.", suffix=".tmp"
-    )
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            config.write(f)
-        os.replace(tmp, path)
-    except BaseException:
-        if os.path.exists(tmp):
-            os.remove(tmp)
-        raise
+
+def enter_match_info(
+    group_dir: str,
+    storage_path: str,
+    *,
+    my_team_name: str,
+    opponent_team_name: str,
+    location: str,
+    start_time_offset: str,
+) -> None:
+    """Save the details someone gave for a waiting recording."""
+    path = get_match_info_path(group_dir, storage_path)
+    config = _read_config(path)
+    if "MATCH" not in config:
+        config["MATCH"] = {}
+    match = config["MATCH"]
+    if (match.get("opponent_team_name") or "").strip() != opponent_team_name:
+        # Another game than the schedule named: don't attach the video to that one.
+        for key in ("ttt_game_id", "ttt_team_id", "ttt_endpoint"):
+            match.pop(key, None)
+    for key, value in {
+        "my_team_name": my_team_name,
+        "opponent_team_name": opponent_team_name,
+        "location": location,
+        "start_time_offset": start_time_offset,
+        "entered": "true",
+    }.items():
+        match[key] = value.replace("%", "%%")  # "%" is special in this format
+    _write_config(path, config)
+
+
+def details_entered(group_dir: str) -> bool:
+    """Whether someone gave this recording's details on the status page."""
+    path = os.path.join(group_dir, "match_info.ini")
+    info = MatchInfo.from_file(path) if os.path.isfile(path) else None
+    return bool(info and info.entered)
