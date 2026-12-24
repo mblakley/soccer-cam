@@ -1,10 +1,21 @@
 # Current Status
 
+## 2026-12-23 — Video processing runs in its own process
+
+- The service runs pipeline steps, and the game-start detector, in a child process, so opening a
+  model no longer stops the status page, camera polling or a stop request. See DECISIONS
+  2026-12-23 (c).
+- `--tracking-check` now runs its steps in a child process too, so the build workflow checks that
+  the installed program can start one.
+- The log records how long each model took to open (and how much of it was loading the graphics
+  libraries), and any time the service's event loop is held up for more than 5 seconds, with the
+  code it was in.
+
 ## 2026-12-23 — Ball detection shows percent done and time left
 
 - Status shows both under the recording's steps, from frames done and the speed of the last
   minutes (`inference/detection_progress.py`). Time left appears after 20 samples and 60 seconds. It is
-  held in memory, so a restarted service shows nothing from the interrupted run.
+  held in the service's memory (the process that detects sends it there), so a restarted service shows nothing from the interrupted run.
 
 ## 2026-12-23 — Ball tracking is a choice in setup
 

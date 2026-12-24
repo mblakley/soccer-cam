@@ -4,8 +4,10 @@ sessions run one at a time."""
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import threading
+import time
 from collections.abc import Callable, Sequence
 from functools import cache
 from typing import Any
@@ -54,6 +56,7 @@ def create_ort_session(
         )
         and _CUDA_PROVIDER in ort.get_available_providers()
     )
+    started = time.monotonic()
     if windows_cuda:
         preload = getattr(ort, "preload_dlls", None)
         if preload is not None:
@@ -62,7 +65,18 @@ def create_ort_session(
                 _preload_once(preload)
 
     providers = [_with_directml_device(p) for p in providers]
+    libraries_ready = time.monotonic()
     session = ort.InferenceSession(model, providers=providers, **kwargs)
+    logger.info(
+        "Opened model %s in %.1fs (graphics libraries %.1fs), running on %s",
+        # A licensed model is opened from memory; its step logs the name.
+        f"from memory ({len(model) / 1e6:.1f} MB)"
+        if isinstance(model, bytes)
+        else os.path.basename(model),
+        time.monotonic() - started,
+        libraries_ready - started,
+        ", ".join(_providers(session)) or "unknown",
+    )
     if windows_cuda and _CUDA_PROVIDER not in session.get_providers():
         logger.warning(
             "ONNX Runtime could not activate Windows CUDA. %s", _RUNTIME_HINT

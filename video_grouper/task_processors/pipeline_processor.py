@@ -31,6 +31,7 @@ import json
 import logging
 import os
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from video_grouper.utils.config import Config, sanitize_ttt_conn
 from video_grouper.utils.locking import FileLock
@@ -38,6 +39,9 @@ from video_grouper.utils.locking import FileLock
 from .base_queue_processor import QueueProcessor
 from .queue_type import QueueType
 from .tasks.pipeline import PipelineTask
+
+if TYPE_CHECKING:
+    from video_grouper.pipeline.step_process import StepProcess
 
 logger = logging.getLogger(__name__)
 
@@ -55,8 +59,13 @@ class PipelineProcessor(QueueProcessor):
         ntfy_processor=None,
         integrations=None,
         tray_lock: Path | None = None,
+        separate_process: bool = False,
     ):
         super().__init__(storage_path, config)
+        # Run the steps in a child process, one per game (the service does, so
+        # opening a model cannot freeze its web page). See pipeline/step_process.
+        self.separate_process = separate_process
+        self._step_process: StepProcess | None = None
         # The tray's lock file (beside config.ini): the service checks it to fail
         # a step handed to a tray that isn't running. None: never times out.
         self.tray_lock = tray_lock
@@ -101,7 +110,22 @@ class PipelineProcessor(QueueProcessor):
     async def process_item(self, item: PipelineTask) -> None:  # type: ignore[override]
         # See get_item_key: this processor's queue is homogeneous (PipelineTask).
         async with self._semaphore:
-            await self._process_one(item)
+            if not self.separate_process:
+                await self._process_one(item)
+                return
+            from video_grouper.pipeline.step_process import (
+                StepProcess,
+                plugin_settings,
+            )
+
+            # Leaving the block ends the child: when the game is done, and when
+            # this task is cancelled because the service is stopping.
+            plugins = plugin_settings(self.config, self.storage_path)
+            async with StepProcess(plugins) as self._step_process:
+                try:
+                    await self._process_one(item)
+                finally:
+                    self._step_process = None
 
     async def _process_one(self, item: PipelineTask) -> None:
         try:
@@ -191,6 +215,7 @@ class PipelineProcessor(QueueProcessor):
                 pipeline_preset=pipeline_preset,
                 step_defaults=self._step_defaults(),
                 runtime_running=self._runtime_running,
+                step_process=self._step_process,
             )
             result = await runner.run(item.input_path, item.output_path, ctx)
 

@@ -700,3 +700,13 @@ def test_an_upgrade_also_removes_the_old_addons_bytecode():
     payload = body.index(r'File /r "..\dist\SoccerCam\*"')
     line = r'Delete "$INSTDIR\_internal\runtime\__pycache__\camsh.*.pyc"'
     assert line in body and body.index(line) < payload
+
+
+def test_an_upgrade_waits_for_the_processing_process_before_copying():
+    """The service's child process is a second SoccerCamService.exe: it maps the
+    files an upgrade replaces."""
+    install = _install()
+    stopped = install.index("!insertmacro WaitForServiceStopped")
+    killed = install.index("taskkill /F /IM SoccerCamService.exe")
+    gone = install.index('WaitForProcessGone "SoccerCamService.exe"')
+    assert stopped < killed < gone < install.index("File /r")

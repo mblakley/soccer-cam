@@ -6,6 +6,29 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-23 (c): The service runs video processing in a child process
+
+**Context.** Opening a model in ONNX Runtime can keep Python's interpreter lock: over 9 minutes was
+measured on one computer. It already ran on a thread, which does not help, because no other thread
+of the process can run meanwhile. The status page, camera polling and a stop request all waited.
+
+**Decision.** `pipeline/step_process.py` starts one child process per game and runs that game's
+steps in it, one at a time. The service keeps the order of steps, the manifest, cancelling,
+recovery, step reports, the sign-in and the log file. The child sends log records and detection
+progress over a pipe, and asks the service whatever needs the account or the notification channel.
+What a licensed model hands a later step stays in the child's memory, as it stayed in the service's.
+The detector behind the automatic game start uses a child of its own. Children run below normal
+priority, so a step using every core leaves the service time to answer.
+
+**Rejected.** Opening models in a child and passing them back: a session cannot leave its process.
+Isolating only the steps known to open models: any step, or plugin, can hold the lock. One
+long-lived child: it would keep graphics memory between games, and one crash would end every job.
+
+**How to apply.** Nothing a step does may rely on the service's memory: use the manifest, the step
+context, or a message in `step_process.py`. DirectML's one-run-at-a-time lock covers one process;
+a game-start detection can now overlap ball detection in another. Steps for the tray (AutoCam)
+still run in the tray.
+
 ## 2026-12-23 (b): Setup asks who follows the ball, with homegrown picked
 
 **Context.** Setup turned tracking on only for people signed in to Team Tech Tools, so everyone

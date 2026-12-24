@@ -248,6 +248,10 @@ Section "Install" SecInstall
     ; unwind), 20 x 500ms = 10s for the force-killed tray.
     !insertmacro WaitForServiceStopped 60
     !insertmacro WaitForProcessGone "SoccerCamTray.exe" 20
+    ; The service runs video processing in a second SoccerCamService.exe,
+    ; which ends with it. Make sure neither still holds the files.
+    nsExec::ExecToLog 'taskkill /F /IM SoccerCamService.exe'
+    !insertmacro WaitForProcessGone "SoccerCamService.exe" 20
 
     ; Windows can hold the image section a moment past process exit.
     Sleep 500

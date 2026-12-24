@@ -663,7 +663,8 @@ def _log_status(status: dict) -> None:
         )
 
 
-# One alert per cause per process: a service that processes many recordings on a
+# One alert per cause per service start (pipeline/step_process.py carries this set
+# from one child process to the next): a service that processes many recordings on a
 # machine whose GPU cannot run says so once, not once per game. A send that fails
 # is forgotten, so a later run tries again.
 _alerted: set[tuple] = set()

@@ -21,6 +21,7 @@ from video_grouper.task_processors.update_check_processor import UpdateCheckProc
 from video_grouper.utils.config import Config
 from video_grouper.utils.error_tracker import ErrorTracker
 from video_grouper.utils.logger import get_logger, setup_logging_from_config
+from video_grouper.utils.loop_watch import LoopWatch
 from video_grouper.version import get_version
 
 # Configure logging will be done after config is loaded
@@ -210,6 +211,7 @@ class SoccerCamApp:
                     if self.config_path is not None
                     else None
                 ),
+                separate_process=True,
             )
             self.pipeline_discovery_processor = PipelineDiscoveryProcessor(
                 storage_path=self.storage_path,
@@ -894,7 +896,11 @@ class SoccerCamApp:
         logger.info("SoccerCamApp initialization complete")
 
     async def run(self):
-        """Run the application."""
+        """Run the application, logging any time its event loop is held up."""
+        with LoopWatch():
+            await self._run()
+
+    async def _run(self):
         logger.info("Running SoccerCamApp")
         await self.initialize()
 
