@@ -757,3 +757,13 @@ def test_the_service_rights_are_set_on_new_installs_and_upgrades():
     registered = install.index("--startup delayed install")
     assert install.index("${EndIf}", registered) < at
     assert at < install.index("sc.exe start SoccerCamService")
+
+
+def test_saved_passwords_are_limited_on_new_installs_and_upgrades():
+    install = _install()
+    at = install.index('SoccerCamService.exe" --protect-files')
+    registered = install.index("--startup delayed install")
+    assert install.index("${EndIf}", registered) < at
+    # Before the service or the tray can read or write them.
+    assert at < install.index("sc.exe start SoccerCamService")
+    assert install[:at].count("${If}") == install[:at].count("${EndIf}")

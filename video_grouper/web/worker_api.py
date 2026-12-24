@@ -24,6 +24,8 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from video_grouper.utils.private_files import write_private
+
 logger = logging.getLogger(__name__)
 
 
@@ -85,7 +87,7 @@ def _load_registry(storage_path: str | Path) -> dict:
 def _save_registry(storage_path: str | Path, registry: dict) -> None:
     p = _registry_path(storage_path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(registry, indent=2), encoding="utf-8")
+    write_private(p, json.dumps(registry, indent=2))
 
 
 # ---------------------------------------------------------------------------

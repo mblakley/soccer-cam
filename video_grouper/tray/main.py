@@ -26,6 +26,7 @@ from video_grouper.tray.service_control import restart_service
 from video_grouper.utils.config import Config, load_config
 from video_grouper.utils.logger import get_logger, setup_logging
 from video_grouper.utils.paths import get_shared_data_path
+from video_grouper.utils.private_files import can_read as can_read_config
 from video_grouper.utils.tray_presence import TRAY_LOCK_FILENAME, tray_runs_pipeline
 from video_grouper.utils.youtube_upload import authenticate_youtube
 from video_grouper.version import get_full_version, get_version
@@ -264,7 +265,11 @@ class SystemTrayIcon(QSystemTrayIcon):
             self.config_path = get_shared_data_path() / "config.ini"
 
         self.config: Config | None = None
-        if self.config_path.exists():
+        if not can_read_config(self.config_path):
+            # Its passwords are for the person who installed Soccer-Cam. This
+            # user still gets the dashboard and Restart Service.
+            logger.warning("%s belongs to another Windows user", self.config_path)
+        elif self.config_path.exists():
             # The tray shares the service's config.ini and can start first, so
             # it migrates too. Idempotent and lock-guarded, so whichever
             # process gets there first does the work and the other no-ops.

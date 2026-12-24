@@ -156,6 +156,7 @@ The app uses NTFY to send push notifications for game start/end confirmation and
 Common startup issues and their fixes:
 
 - **"Configuration file not found":** Create `config.ini` by copying the `config.ini.dist` template and filling in your values.
+- **"Access denied" opening `config.ini` on Windows:** It holds your camera's password, so only the Windows user who installed Soccer-Cam and administrators can open it. Change settings in the dashboard instead, or open the file as an administrator. To make another Windows user the owner, sign in as them and run the installer again.
 - **Check `config.ini` for common mistakes:**
   - Timezone must use an underscore, not a space: `America/New_York` (not `America/New York`).
   - The storage path must point to a directory that either exists or can be created by the app.

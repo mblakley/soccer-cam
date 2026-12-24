@@ -19,6 +19,7 @@ from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload
 
 from video_grouper.models import MatchInfo
+from video_grouper.utils.private_files import write_private
 
 logger = logging.getLogger(__name__)
 
@@ -700,8 +701,7 @@ def ensure_valid_token(credentials_file: str, token_file: str) -> tuple[bool, st
         try:
             creds.refresh(Request())
             # Save refreshed token
-            with open(token_file, "w") as f:
-                f.write(creds.to_json())
+            write_private(token_file, creds.to_json())
             return True, "Token refreshed successfully"
         except Exception as e:
             return (
@@ -818,8 +818,7 @@ def authenticate_youtube(credentials_file: str, token_file: str) -> tuple[bool, 
             # Save the credentials for the next run
             try:
                 os.makedirs(os.path.dirname(token_file), exist_ok=True)
-                with open(token_file, "w") as token:
-                    token.write(creds.to_json())
+                write_private(token_file, creds.to_json())
             except Exception as e:
                 logger.error(f"Error saving credentials to token file: {e}")
                 return False, f"Failed to save token: {str(e)}"
@@ -895,8 +894,7 @@ def authenticate_youtube_embedded(token_file: str) -> tuple[bool, str]:
             # Save the credentials
             try:
                 os.makedirs(os.path.dirname(token_file), exist_ok=True)
-                with open(token_file, "w") as f:
-                    f.write(creds.to_json())
+                write_private(token_file, creds.to_json())
             except Exception as e:
                 logger.error(f"Error saving token: {e}")
                 return False, f"Failed to save token: {str(e)}"

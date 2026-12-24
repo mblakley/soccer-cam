@@ -158,6 +158,18 @@ def test_a_failed_pause_shows_its_error(tray):
     assert tray.said[-1][2] == QSystemTrayIcon.MessageIcon.Critical
 
 
+def test_the_tray_starts_for_a_user_who_may_not_read_the_config(
+    qapp, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(SystemTrayIcon, "start_update_checker", lambda self: None)
+    (tmp_path / "config.ini").write_text("[APP]\n", encoding="utf-8")
+    monkeypatch.setattr("video_grouper.tray.main.can_read_config", lambda path: False)
+    tray = SystemTrayIcon(tmp_path / "config.ini")
+    assert tray.config is None
+    assert tray._web_url() == "http://localhost:8765/"
+    tray.deleteLater()
+
+
 def test_apply_pending_update_sends_same_origin_header():
     """Regression (2026-08-03): the service's rebinding/CSRF middleware
     rejects any state-changing request without Origin/Referer, and

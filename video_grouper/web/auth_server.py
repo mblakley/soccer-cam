@@ -50,6 +50,7 @@ from video_grouper.models.directory_state import (
     skip_download,
 )
 from video_grouper.utils.config import TTTConfig
+from video_grouper.utils.private_files import write_private
 from video_grouper.web import chrome as _chrome
 from video_grouper.web.auth_status import clear_auth_needed, list_auth_needed
 
@@ -1938,7 +1939,7 @@ def create_app(
             )
         target = storage / "youtube" / "client_secret.json"
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(raw)
+        write_private(target, raw)
         logger.info("YouTube client_secret.json uploaded to %s", target)
         # Send the user back to the dashboard so they can immediately
         # click Authorize next.
@@ -2061,7 +2062,7 @@ def create_app(
             )
         token_path = storage / "youtube" / "token.json"
         token_path.parent.mkdir(parents=True, exist_ok=True)
-        token_path.write_text(creds.to_json(), encoding="utf-8")
+        write_private(token_path, creds.to_json())
         clear_auth_needed(storage_path, "youtube")
         logger.info("YouTube OAuth complete, token saved to %s", token_path)
         return RedirectResponse(url=entry["return_to"], status_code=303)

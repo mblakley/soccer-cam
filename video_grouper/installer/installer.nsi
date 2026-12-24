@@ -335,6 +335,11 @@ Section "Install" SecInstall
     ; gains the right to change the service (DC) or this list (WD, WO).
     nsExec::ExecToLog 'sc.exe sdset SoccerCamService "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRPWPLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)"'
 
+    ; Record who is installing, and limit config.ini and the sign-in files an
+    ; earlier version left to them, SYSTEM and administrators. The service
+    ; keeps the files it writes that way (utils/private_files.py).
+    nsExec::ExecToLog '"$INSTDIR\SoccerCamService.exe" --protect-files'
+
     !insertmacro WritePhase "service-installed"
 
     ; Register the tray-launch scheduled task. /RU INTERACTIVE makes

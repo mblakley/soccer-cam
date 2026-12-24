@@ -24,11 +24,13 @@ destroys comments on every save, so this is not a new class of loss.)
 from __future__ import annotations
 
 import configparser
+import io
 import logging
-import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+
+from video_grouper.utils.private_files import write_private
 
 logger = logging.getLogger(__name__)
 
@@ -411,8 +413,9 @@ def _write_raw(config_path: Path, raw: dict[str, dict[str, str]]) -> None:
     parser = configparser.ConfigParser()
     for section, options in raw.items():
         parser[section] = {k: str(v) for k, v in options.items()}
-    with config_path.open("w", encoding="utf-8") as handle:
-        parser.write(handle)
+    text = io.StringIO()
+    parser.write(text)
+    write_private(config_path, text.getvalue())
 
 
 def migrate_config_file(config_path: Path) -> list[Migration]:
@@ -439,7 +442,7 @@ def migrate_config_file(config_path: Path) -> list[Migration]:
         return []
 
     backup = config_path.with_suffix(config_path.suffix + ".bak")
-    shutil.copy2(config_path, backup)
+    write_private(backup, config_path.read_bytes())
     logger.info(
         "CONFIG_MIGRATION: %s is at schema v%d; applying %d migration(s). "
         "Original saved as %s",

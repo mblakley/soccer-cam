@@ -523,12 +523,14 @@ def test_the_config_is_written_whole_and_atomically(tmp_path, monkeypatch):
     replaced = []
     real = _os.replace
     monkeypatch.setattr(
-        "video_grouper.utils.config.os.replace",
+        "video_grouper.utils.private_files.os.replace",
         lambda a, b: (replaced.append((str(a), str(b))), real(a, b)),
     )
     relocate.save_camera_address(path, "field", "192.168.1.55")
-    assert replaced == [(str(path) + ".tmp", str(path))]
-    assert not (tmp_path / "config.ini.tmp").exists()
+    ((written, target),) = replaced
+    assert written.startswith(str(path)) and written.endswith(".tmp")
+    assert target == str(path)
+    assert not list(tmp_path.glob("*.tmp"))
 
 
 def test_a_config_restart_waits_for_an_upload_too():
@@ -589,8 +591,8 @@ def test_a_config_held_open_elsewhere_is_still_saved(tmp_path, monkeypatch):
     def refuse(a, b):
         raise PermissionError("held open")
 
-    monkeypatch.setattr("video_grouper.utils.config.os.replace", refuse)
-    monkeypatch.setattr("video_grouper.utils.config.time.sleep", lambda s: None)
+    monkeypatch.setattr("video_grouper.utils.private_files.os.replace", refuse)
+    monkeypatch.setattr("video_grouper.utils.private_files.time.sleep", lambda s: None)
     relocate.save_camera_address(path, "field", "192.168.1.55")
     assert load_config(path).cameras[0].device_ip == "192.168.1.55"
-    assert not (tmp_path / "config.ini.tmp").exists()
+    assert not list(tmp_path.glob("*.tmp"))

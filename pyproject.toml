@@ -216,6 +216,7 @@ module = [
     "win32api",
     "win32process",
     "win32job",
+    "win32file",
     "winerror",
     "win32security",
     "win32ts",

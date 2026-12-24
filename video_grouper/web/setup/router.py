@@ -34,6 +34,7 @@ from video_grouper.utils.config import (
     load_config,
     save_config,
 )
+from video_grouper.utils.private_files import write_private
 from video_grouper.web import chrome
 from video_grouper.web.setup.getting_started import render_getting_started
 from video_grouper.web.setup.state import (
@@ -2219,7 +2220,7 @@ def build_router(
             )
         yt_dir = Path(state.storage_path) / "youtube"
         yt_dir.mkdir(parents=True, exist_ok=True)
-        (yt_dir / "client_secret.json").write_bytes(raw)
+        write_private(yt_dir / "client_secret.json", raw)
         return _redirect_with_cookie("/setup/youtube", token)
 
     @router.post("/youtube/skip")

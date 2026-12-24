@@ -6,6 +6,35 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-24: Files with passwords belong to the person who installed Soccer-Cam
+
+**Context.** `config.ini` holds the camera password as text, and under `C:\ProgramData` every Windows
+user of the computer can read a new file. The service runs as SYSTEM and the tray as an ordinary
+user, and both need these files.
+
+**Decision.** Only SYSTEM (or the account the service is set to run as), administrators and one
+person may read them. That person is whoever is signed in to the desktop the installer runs on, not
+the administrator account it may be run under; their SID is kept in `HKLM\Software\SoccerCam`,
+`WindowsUser`. An update runs without a desktop and keeps the recorded person. Where none is
+recorded, the service takes the owner of the tray's log, then whoever is signed in, and changes
+nothing until there is one: a tray locked out of its settings is worse than a short wait. The
+service looks again every minute, which also covers files copied in by hand.
+
+Every such file is written through `write_private`: a new file is created with its access list
+already on it and moved into place, so replacing a file cannot open it up. Access that someone gave
+on purpose (another user, a group mode) is kept; only a file everybody can read is changed. Files on
+network drives are left alone, because this computer's accounts mean nothing there.
+
+In a container, which runs as root, a file keeps its owner, and a new one goes to the owner of the
+folder it is in, so the person on the host can still read and edit it.
+
+**Rejected.** Limiting the whole folder: the tray's lock file and other shared files in it must stay
+open to every user's tray. Encrypting the values: the service and the tray are different users, and
+a machine-wide key can be used by everyone.
+
+**How to apply.** Write any new file that holds a password or token with `write_private`, and add it
+to `saved_files`.
+
 ## 2026-12-23 (c): The service runs video processing in a child process
 
 **Context.** Opening a model in ONNX Runtime can keep Python's interpreter lock: over 9 minutes was

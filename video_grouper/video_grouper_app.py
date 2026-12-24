@@ -22,6 +22,7 @@ from video_grouper.utils.config import Config
 from video_grouper.utils.error_tracker import ErrorTracker
 from video_grouper.utils.logger import get_logger, setup_logging_from_config
 from video_grouper.utils.loop_watch import LoopWatch
+from video_grouper.utils.private_files import protect_saved_files
 from video_grouper.version import get_version
 
 # Configure logging will be done after config is loaded
@@ -974,8 +975,10 @@ class SoccerCamApp:
         # so we tear down and let SCM bring us back up instead. Recovery
         # is configured in NSIS: 5s after stop, the service auto-starts.
         config_watch_task = None
+        protect_task = None
         if self.config_path is not None:
             config_watch_task = asyncio.create_task(self._watch_config_for_restart())
+            protect_task = asyncio.create_task(self._keep_saved_passwords_private())
 
         # All processors are already running their own loops
         # Just wait for shutdown event
@@ -985,6 +988,8 @@ class SoccerCamApp:
             status_task.cancel()
             if config_watch_task is not None:
                 config_watch_task.cancel()
+            if protect_task is not None:
+                protect_task.cancel()
 
             if page_server is not None:
                 try:
@@ -1001,6 +1006,22 @@ class SoccerCamApp:
                     logger.error(f"Error stopping NTFY response service: {e}")
 
             await self.shutdown()
+
+    _PROTECT_INTERVAL = 60  # seconds between looks at the saved passwords
+
+    async def _keep_saved_passwords_private(self) -> None:
+        """Limit who can read config.ini and the sign-in files: those left by an
+        earlier version, and any copied in by hand later. On Windows this waits
+        until it is known who uses Soccer-Cam (utils/private_files.py)."""
+        assert self.config_path is not None
+        while True:
+            try:
+                await asyncio.to_thread(
+                    protect_saved_files, self.config_path, self.storage_path
+                )
+            except Exception:
+                logger.exception("Could not check who can read the saved passwords")
+            await asyncio.sleep(self._PROTECT_INTERVAL)
 
     # Restart safety knobs. Tuned for the wizard-save-then-/config-edit
     # path the user actually walks during onboarding.

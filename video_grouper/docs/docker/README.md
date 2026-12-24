@@ -90,6 +90,8 @@ What lives where:
 
 **There is no separate "output" volume** — ball detection writes its `detections.json` and `trajectory.json` into the same per-game directory as the input video. Mount whatever directory tree holds your games; outputs land alongside inputs.
 
+The files that hold passwords and sign-ins (`config.ini` and the token files) are readable only by their owner. They keep the owner they have, and new ones get the owner of the mounted folder, so you can still edit them on the host.
+
 If your game videos live elsewhere (e.g., a NAS mount), change `STORAGE.path` in `config.ini` to wherever you mount it (e.g., `/mnt/games`) and add the matching volume to compose.
 
 ---

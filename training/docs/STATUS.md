@@ -1,5 +1,13 @@
 # Current Status
 
+## 2026-12-24 — Saved passwords are private
+
+- `config.ini`, its backup, the TTT, YouTube and Google Drive sign-in files and the worker tokens are
+  limited to SYSTEM (or the service's account), administrators and the Windows user who installed
+  Soccer-Cam; on Linux and in Docker to their owner (mode 0600). `utils/private_files.py` writes
+  them all, and the service limits whatever an earlier version or a copy left open. See DECISIONS
+  2026-12-24.
+
 ## 2026-12-24 — Signed-in users can restart the service from the tray
 
 - The installer adds start and stop to what signed-in Windows users may do with `SoccerCamService`

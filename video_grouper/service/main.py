@@ -187,6 +187,10 @@ def main():
         from video_grouper.pipeline import self_check
 
         sys.exit(self_check.command(sys.argv[1:]))
+    if sys.argv[1:2] == ["--protect-files"]:
+        from video_grouper.utils import private_files
+
+        sys.exit(private_files.command())
     if len(sys.argv) == 1:
         servicemanager.Initialize()
         servicemanager.PrepareToHostSingle(SoccerCamService)
