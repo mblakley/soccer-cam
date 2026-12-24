@@ -42,6 +42,8 @@ class Track:
     frames: np.ndarray  # global frames
     feet: np.ndarray  # metres on the field
     reads: list = field(default_factory=list)  # (number, weight, crowded, confidence)
+    crops: np.ndarray | None = None  # crop row behind each frame, -1 where none
+    read_rows: list = field(default_factory=list)  # crop row of each read
 
     @property
     def key(self):
@@ -334,8 +336,9 @@ def load_clip(folder, seg, camera, segment):
         )
         if not keep.any():
             continue
-        reads = []
-        for frame, box, ok in zip(frames, boxes, keep, strict=True):
+        reads, read_rows = [], []
+        crops = np.full(len(frames), -1)
+        for k, (frame, box, ok) in enumerate(zip(frames, boxes, keep, strict=True)):
             ids = at.get(int(frame))
             if not ok or not ids:
                 continue
@@ -345,6 +348,7 @@ def load_clip(folder, seg, camera, segment):
             if away.min() > 1.0:
                 continue
             matched += 1
+            crops[k] = i
             read = clean(*raw[str(i)], raw=True) if str(i) in raw else None
             if read:
                 crowded = any(
@@ -352,6 +356,7 @@ def load_clip(folder, seg, camera, segment):
                     for j in whole[int(frame)]
                 )
                 reads.append((read[0], read[1], crowded, read[2]))
+                read_rows.append(int(i))
         tracks.append(
             Track(
                 seg,
@@ -361,10 +366,35 @@ def load_clip(folder, seg, camera, segment):
                 frames[keep],
                 feet[keep],
                 reads,
+                crops[keep],
+                read_rows,
             )
         )
     stats = {"folder": str(folder), "boxes_matched": round(matched / max(wanted, 1), 3)}
     return tracks, stats
+
+
+def load_game(folders, camera, game):
+    """``(tracks, clips, sources)`` of every clip that some folder has complete."""
+    tracks, clips, sources = [], {}, {}
+    for seg, segment in enumerate(game["segments"]):
+        tag = f"seg{seg:02d}"
+        names = (
+            f"{tag}-tracks.json",
+            f"{tag}-numbers.json",
+            f"{tag}-crops.npz",
+            f"stats/{tag}/done.json",
+        )
+        folder = next(
+            (f for f in folders if all((f / n).exists() for n in names)), None
+        )
+        if folder is None:
+            continue
+        part, sources[tag] = load_clip(folder, seg, camera, segment)
+        tracks += part
+        first = segment["global_offset"]
+        clips[seg] = (first, first + segment["frames"], segment["fps"])
+    return tracks, clips, sources
 
 
 def main(argv=None):
@@ -384,24 +414,7 @@ def main(argv=None):
             roster = {
                 r["number"] for r in csv.DictReader(file) if r["number"].isdigit()
             }
-    tracks, clips, sources = [], {}, {}
-    for seg, segment in enumerate(game["segments"]):
-        tag = f"seg{seg:02d}"
-        names = (
-            f"{tag}-tracks.json",
-            f"{tag}-numbers.json",
-            f"{tag}-crops.npz",
-            f"stats/{tag}/done.json",
-        )
-        folder = next(
-            (f for f in args.folders if all((f / n).exists() for n in names)), None
-        )
-        if folder is None:
-            continue
-        part, sources[tag] = load_clip(folder, seg, camera, segment)
-        tracks += part
-        first = segment["global_offset"]
-        clips[seg] = (first, first + segment["frames"], segment["fps"])
+    tracks, clips, sources = load_game(args.folders, camera, game)
     cuts = cut_joins(tracks, clips)
     variants = {
         "no_joins": [],
