@@ -56,6 +56,7 @@ from video_grouper.inference.box_query_checkpoint import (
     BoxQueryCheckpointRequest,
     BoxQueryReplayInvalidated,
 )
+from video_grouper.inference.detection_progress import DetectionProgress
 from video_grouper.inference.detr_detector import is_box_query_model
 from video_grouper.inference.hybrid_ball_routing import route_hybrid_rows
 from video_grouper.inference.model_runtime import (
@@ -435,6 +436,7 @@ def _run_detection_with_session(
     on_status: Callable[[dict], None] | None = None,
     *,
     shared_motion_path: Path | None = None,
+    on_position: Callable[[int, int, int], None] | None = None,
 ) -> int:
     """Sync helper: detect against a pre-built session, write the candidates/2 artifact.
 
@@ -567,6 +569,7 @@ def _run_detection_with_session(
             hardware_decode=cfg.hardware_decode,
             bind_input=True,
             on_progress=progress,
+            on_position=on_position,
             on_native_frame=observer,
             on_sampled_frame=evidence.observe if evidence is not None else None,
             box_query_checkpoint=checkpoint,
@@ -779,18 +782,20 @@ class BallDetectStep(PipelineStep[BallDetectStepConfig]):
                 _send_alert(ctx, status, recording, key), loop
             )
 
-        count = await asyncio.to_thread(
-            _run_detection_with_session,
-            str(in_path),
-            str(detections_path),
-            session,
-            polygon,
-            cfg,
-            model_info,
-            use_gpu,
-            on_status,
-            **({"shared_motion_path": motion_path} if motion_path else {}),
-        )
+        with DetectionProgress(recording) as position:
+            count = await asyncio.to_thread(
+                _run_detection_with_session,
+                str(in_path),
+                str(detections_path),
+                session,
+                polygon,
+                cfg,
+                model_info,
+                use_gpu,
+                on_status,
+                on_position=position.update,
+                **({"shared_motion_path": motion_path} if motion_path else {}),
+            )
         logger.info("detect: wrote %d candidate frames to %s", count, detections_path)
         manifest.put("detections_path", str(detections_path))
         if motion_path is not None and motion_path.is_file():

@@ -1354,6 +1354,7 @@ def detect_video_candidates(
     hardware_decode: bool = False,
     bind_input: bool = False,
     on_progress: Callable[[int, float], None] | None = None,
+    on_position: Callable[[int, int, int], None] | None = None,
     on_native_frame: NativeFrameObserver | None = None,
     on_sampled_frame: Callable[[DetectorFrame], None] | None = None,
     box_query_checkpoint: BoxQueryCheckpointRequest | None = None,
@@ -1374,6 +1375,9 @@ def detect_video_candidates(
     the mean per sampled frame so far), so a caller can check where the model
     runs without waiting for the whole video. The returned info carries
     ``seconds_per_detected_frame`` (whole run, decode included).
+    ``on_position(frames_done, frames_total, replayed)`` is called after every
+    sampled frame: how far into the video it is (``frames_total`` is what the file
+    says, 0 when it does not) and how many samples a checkpoint supplied.
     ``hardware_decode`` decodes on the graphics chip (:data:`HARDWARE_DECODER`) when
     one is available and the source is 8-bit 4:2:0, with the same pixels and
     detections as the CPU (:class:`HardwareBgr`); otherwise, or if the chip cannot
@@ -1447,6 +1451,13 @@ def detect_video_candidates(
         if fps_assumed:
             logger.warning(
                 "detect: %s has no frame rate; assuming %.0f fps", video_path, fps
+            )
+        frames_total = int(vs.frames or 0)
+        if not frames_total and vs.duration and vs.time_base:
+            frames_total = round(float(vs.duration * vs.time_base) * fps)
+        if not frames_total:  # Matroska: only the file has a duration, in us
+            frames_total = round(
+                (getattr(container, "duration", None) or 0) * fps / 1e6
             )
         config = DetectorConfig(
             polygon,
@@ -1585,6 +1596,12 @@ def detect_video_candidates(
                         cands[idx] = rows
                         if on_sampled_frame is not None:
                             on_sampled_frame(frame)
+                        if on_position is not None:
+                            on_position(
+                                n_frames,
+                                frames_total,
+                                checkpoint.replayed if checkpoint is not None else 0,
+                            )
                         if on_progress is not None and len(cands) == 1:
                             on_progress(1, time.monotonic() - t_frame)
                         if len(cands) % 100 == 0:

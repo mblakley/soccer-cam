@@ -1,5 +1,11 @@
 # Current Status
 
+## 2026-12-23 — Ball detection shows percent done and time left
+
+- Status shows both under the recording's steps, from frames done and the speed of the last
+  minutes (`inference/detection_progress.py`). Time left appears after 20 samples and 60 seconds. It is
+  held in memory, so a restarted service shows nothing from the interrupted run.
+
 ## 2026-12-23 — Ball tracking is a choice in setup
 
 - Setup and Settings offer homegrown (picked), AutoCam or none. Homegrown needs no sign-in.
