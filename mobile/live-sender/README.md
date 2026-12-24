@@ -4,11 +4,15 @@ A small Android app that takes a camera's stream (RTSP) at the field and sends i
 YouTube Live. It either cuts a 1080p view out of the full picture, or passes an H.264 stream on unchanged. It is a test app, not
 part of a Soccer-Cam release.
 
-- `RtspSource` reads the camera, `RtmpSink` sends, `Relay` joins them. These three are plain Java and also run on a computer.
+- `RtspSource` reads the camera, `RtmpSink` sends, `Relay` joins them. These are plain Java and also run on a computer.
 - `CutOut` opens the picture on the phone's video chip (H.264 or H.265), cuts out the view on the graphics chip and encodes it as
   H.264 at 5 Mbps. `ViewPath` moves the view smoothly and keeps it inside the picture. For now a person points it with two sliders.
 - `PhoneTest` ("Test this phone") runs a generated 7680x2160 clip through the cut-out for 100 minutes and notes speed, delay,
   battery and heat every minute. It needs no camera and sends nothing, so it says nothing about Wi-Fi or mobile internet.
+- "Camera over Wi-Fi, stream over mobile data" is for a field: the phone is on a Wi-Fi that has the camera but no internet.
+  `PhoneRoute` ties each connection to its own network. If one is missing, the connection fails and the app says why; it never
+  switches to the other one. Before a stream starts, the app tries both sides and shows "NOT STREAMING" with the reason if one
+  does not answer. The screen shows about how much mobile data the stream has used. Switch a VPN off first.
 - Each side reconnects by itself. When the internet falls more than 4 seconds behind, pictures are left out up to the next
   complete one, so the stream stays close to live.
 - The camera's recording is not touched: the app only reads a stream and changes no camera setting.

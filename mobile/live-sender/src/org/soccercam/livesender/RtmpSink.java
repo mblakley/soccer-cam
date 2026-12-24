@@ -6,7 +6,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
-import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -20,6 +19,7 @@ import javax.net.ssl.SSLSocketFactory;
 /** Sends H.264 and AAC to an RTMP or RTMPS address. Messages never contain the stream key. */
 final class RtmpSink implements AutoCloseable {
     private static final int CHUNK = 4096;
+    private static final String SHAPE = "The destination must look like rtmps://server/app/key";
 
     private final String app;
     private final String key;
@@ -40,32 +40,55 @@ final class RtmpSink implements AutoCloseable {
         ByteArrayOutputStream body = new ByteArrayOutputStream();
     }
 
-    RtmpSink(String address) throws IOException {
+    /** Finds out whether the server answers. Sends no key and starts no stream. */
+    static void reach(String address, Route route) throws IOException {
+        URI uri = URI.create(address);
+        boolean tls = "rtmps".equals(uri.getScheme());
+        if (uri.getHost() == null) {
+            throw new IOException(SHAPE);
+        }
+        open(uri, tls, port(uri, tls), route).close();
+    }
+
+    private static int port(URI uri, boolean tls) {
+        return uri.getPort() > 0 ? uri.getPort() : tls ? 443 : 1935;
+    }
+
+    private static Socket open(URI uri, boolean tls, int port, Route route) throws IOException {
+        Socket plain = route.connect(uri.getHost(), port, 8_000);
+        try {
+            plain.setSoTimeout(15_000);
+            plain.setTcpNoDelay(true);
+            if (!tls) {
+                return plain;
+            }
+            SSLSocket secure = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault())
+                    .createSocket(plain, uri.getHost(), port, true);
+            secure.startHandshake();
+            if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(uri.getHost(), secure.getSession())) {
+                throw new IOException("The server's certificate is for another name");
+            }
+            return secure;
+        } catch (IOException e) {
+            plain.close();
+            throw e;
+        }
+    }
+
+    RtmpSink(String address, Route route) throws IOException {
         URI uri = URI.create(address);
         boolean tls = "rtmps".equals(uri.getScheme());
         String path = uri.getRawPath() == null ? "" : uri.getRawPath();
         int slash = path.lastIndexOf('/');
         if (!(tls || "rtmp".equals(uri.getScheme())) || uri.getHost() == null || slash < 2 || slash == path.length() - 1) {
-            throw new IOException("The destination must look like rtmps://server/app/key");
+            throw new IOException(SHAPE);
         }
         app = path.substring(1, slash);
         key = path.substring(slash + 1) + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery());
-        int port = uri.getPort() > 0 ? uri.getPort() : tls ? 443 : 1935;
+        int port = port(uri, tls);
         tcUrl = uri.getScheme() + "://" + uri.getHost() + ":" + port + "/" + app;
-        Socket plain = new Socket();
+        Socket plain = open(uri, tls, port, route);
         try {
-            plain.connect(new InetSocketAddress(uri.getHost(), port), 8_000);
-            plain.setSoTimeout(15_000);
-            plain.setTcpNoDelay(true);
-            if (tls) {
-                SSLSocket secure = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault())
-                        .createSocket(plain, uri.getHost(), port, true);
-                secure.startHandshake();
-                if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(uri.getHost(), secure.getSession())) {
-                    throw new IOException("The server's certificate is for another name");
-                }
-                plain = secure;
-            }
             socket = plain;
             in = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
             out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream(), 1 << 16));

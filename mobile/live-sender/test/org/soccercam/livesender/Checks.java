@@ -2,17 +2,22 @@ package org.soccercam.livesender;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.List;
 import java.util.Random;
+import java.util.Set;
 
 /** Checks of the parts that need no phone. Run with test.sh, which also makes the sample videos. */
 final class Checks {
@@ -29,6 +34,7 @@ final class Checks {
         score();
         finder();
         h265(samples.resolve("4096x1152.h265"));
+        routes(samples.resolve("4096x1152.h265"));
         System.out.println(passed + " checks passed");
     }
 
@@ -216,7 +222,7 @@ final class Checks {
                 }
             });
             camera.start();
-            try (RtspSource source = new RtspSource("rtsp://127.0.0.1:" + server.getLocalPort() + "/x", null)) {
+            try (RtspSource source = new RtspSource("rtsp://127.0.0.1:" + server.getLocalPort() + "/x", null, Route.ANY)) {
                 source.open();
                 check(source.headers.hevc && Arrays.equals(source.headers.sps, sets[1]), "description");
                 for (int i = 0; i < pictures.size(); ) {
@@ -231,6 +237,95 @@ final class Checks {
             }
             camera.join();
         }
+    }
+
+    /** A route that can be recognised by the address it comes from, or that is missing. */
+    private static Route from(String local) {
+        return (host, port, timeoutMs) -> {
+            if (local == null) {
+                throw new IOException("No mobile data");
+            }
+            Socket socket = new Socket();
+            socket.bind(new InetSocketAddress(local, 0));
+            socket.connect(new InetSocketAddress(host, port), timeoutMs);
+            return socket;
+        };
+    }
+
+    /** The camera must see only the camera's route, and the internet only the other one, also after a reconnect. */
+    private static void routes(Path file) throws Exception {
+        byte[][] sets = new byte[3][];
+        List<byte[]> pictures = new ArrayList<>();
+        for (byte[] unit : StartCodes.split(Files.readAllBytes(file))) {
+            int type = type(unit, true);
+            if (type >= 32 && type <= 34) {
+                sets[type - 32] = unit;
+            } else if (type < 32) {
+                pictures.add(unit);
+            }
+        }
+        List<String> toCamera = Collections.synchronizedList(new ArrayList<>());
+        List<String> toInternet = Collections.synchronizedList(new ArrayList<>());
+        try (ServerSocket camera = new ServerSocket(0); ServerSocket internet = new ServerSocket(0)) {
+            accept(camera, toCamera, socket -> play(socket, sets, pictures));
+            accept(internet, toInternet, socket -> {});
+            String cameraUrl = "rtsp://127.0.0.1:" + camera.getLocalPort() + "/x";
+            String destination = "rtmp://127.0.0.1:" + internet.getLocalPort() + "/live/key";
+            Relay.StageMaker same = (headers, out) -> new Relay.VideoStage() {
+                @Override
+                public void accept(Frame frame) {
+                    out.setup(headers.sps, headers.pps);
+                    out.video(frame);
+                }
+
+                @Override
+                public void close() {}
+            };
+            Relay relay = new Relay(cameraUrl, destination, null, same, from("127.0.0.2"), from("127.0.0.3"));
+            relay.start();
+            for (int i = 0; i < 100 && (toInternet.size() < 3 || toCamera.size() < 2); i++) {
+                Thread.sleep(100);
+            }
+            relay.stop();
+            check(toCamera.size() >= 2 && Set.copyOf(toCamera).equals(Set.of("127.0.0.2")), "camera reached from " + toCamera);
+            check(toInternet.size() >= 3 && Set.copyOf(toInternet).equals(Set.of("127.0.0.3")), "internet reached from " + toInternet);
+            check(!relay.finished(), "both sides answered");
+            Thread.sleep(500);
+
+            toCamera.clear();
+            toInternet.clear();
+            Relay alone = new Relay(cameraUrl, destination, null, same, from("127.0.0.2"), from(null));
+            alone.start();
+            for (int i = 0; i < 50 && !alone.finished(); i++) {
+                Thread.sleep(100);
+            }
+            Thread.sleep(500);
+            alone.stop();
+            check(alone.finished() && alone.text().startsWith("NOT STREAMING") && alone.text().contains("Internet: No mobile data")
+                    && !alone.text().contains("Camera:"), "says what is missing: " + alone.text());
+            check(toInternet.isEmpty() && toCamera.size() == 1, "nothing goes another way");
+        }
+    }
+
+    private interface Visit {
+        void with(Socket socket) throws Exception;
+    }
+
+    private static void accept(ServerSocket server, List<String> from, Visit visit) {
+        Thread thread = new Thread(() -> {
+            while (true) {
+                try (Socket socket = server.accept()) {
+                    from.add(socket.getInetAddress().getHostAddress());
+                    visit.with(socket);
+                } catch (Exception e) {
+                    if (server.isClosed()) {
+                        return;
+                    }
+                }
+            }
+        });
+        thread.setDaemon(true);
+        thread.start();
     }
 
     private static void play(Socket socket, byte[][] sets, List<byte[]> pictures) throws Exception {

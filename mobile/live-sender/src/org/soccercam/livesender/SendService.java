@@ -26,9 +26,12 @@ public final class SendService extends Service {
     private WifiManager.WifiLock wifi;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private Job running;
+    private int seconds;
 
-    static Relay relay(String camera, String destination, RtspSource.Login login, boolean cut) {
-        return new Relay(camera, destination, login, cut ? (from, out) -> new CutOut(from, VIEW, out) : null);
+    /** With `split`, the camera is reached only over Wi-Fi and the stream leaves only over mobile data. */
+    static Relay relay(Context context, String camera, String destination, RtspSource.Login login, boolean cut, boolean split) {
+        return new Relay(camera, destination, login, cut ? (from, out) -> new CutOut(from, VIEW, out) : null,
+                split ? new PhoneRoute(context, false) : Route.ANY, split ? new PhoneRoute(context, true) : Route.ANY);
     }
 
     static void start(Context context, Job next) {
@@ -70,12 +73,15 @@ public final class SendService extends Service {
     }
 
     private void log() {
-        Log.i("SoccerCamLive", running.summary());
-        if (running.finished()) {
+        boolean finished = running.finished();
+        if (finished || seconds++ % 5 == 0) {
+            Log.i("SoccerCamLive", running.summary());
+        }
+        if (finished) {
             stopSelf();
             return;
         }
-        handler.postDelayed(this::log, 5_000);
+        handler.postDelayed(this::log, 1_000);
     }
 
     @Override

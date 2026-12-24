@@ -28,6 +28,7 @@ public final class MainActivity extends Activity {
     private EditText password;
     private EditText destination;
     private CheckBox cut;
+    private CheckBox split;
     private SeekBar pan;
     private SeekBar zoom;
     private Button button;
@@ -49,6 +50,10 @@ public final class MainActivity extends Activity {
         cut.setText(R.string.cut);
         cut.setChecked(true);
         list.addView(cut);
+        split = new CheckBox(this);
+        split.setText(R.string.split);
+        split.setChecked(true);
+        list.addView(split);
         pan = slider(list, R.string.pan, 50);
         zoom = slider(list, R.string.zoom, 0);
         button = new Button(this);
@@ -112,7 +117,8 @@ public final class MainActivity extends Activity {
         String to = intent.getStringExtra("destination");
         int helper = intent.getIntExtra("loginHelper", 0);
         if (from != null && to != null && helper > 0 && SendService.job == null) {
-            SendService.start(this, SendService.relay(from, to, Logins.helper(helper), intent.getBooleanExtra("cut", false)));
+            SendService.start(this, SendService.relay(this, from, to, Logins.helper(helper), intent.getBooleanExtra("cut", false),
+                    intent.getBooleanExtra("split", false)));
         }
     }
 
@@ -175,8 +181,8 @@ public final class MainActivity extends Activity {
             return;
         }
         askForNotifications();
-        SendService.start(this, SendService.relay(from, to,
-                Logins.password(user.getText().toString().trim(), password.getText().toString()), cut.isChecked()));
+        SendService.start(this, SendService.relay(this, from, to,
+                Logins.password(user.getText().toString().trim(), password.getText().toString()), cut.isChecked(), split.isChecked()));
     }
 
     @Override
@@ -198,7 +204,7 @@ public final class MainActivity extends Activity {
         if (job != null) {
             shown = job;
             status.setText(job.text());
-        } else if (shown instanceof PhoneTest) {
+        } else if (shown != null) {
             status.setText(shown.text());
         } else if (status.length() == 0 && PhoneTest.file(this).exists()) {
             try {

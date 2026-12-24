@@ -83,6 +83,11 @@ final class Relay implements Job {
     private final RtspSource.Login login;
     /** Null: pass the camera's video on unchanged. */
     private final StageMaker maker;
+    private final Route cameraRoute;
+    private final Route internetRoute;
+    /** Why the stream was not started; null when both sides answered. */
+    private volatile String problem;
+    private volatile long firstSentMs;
     private volatile byte[] sps;
     private volatile byte[] pps;
     private final ArrayDeque<Frame> queue = new ArrayDeque<>();
@@ -102,7 +107,9 @@ final class Relay implements Job {
     /** Time from a picture's arrival until it was ready to send; only with a stage. */
     volatile long slowestStageMs;
 
-    Relay(String camera, String destination, RtspSource.Login login, StageMaker maker) {
+    Relay(String camera, String destination, RtspSource.Login login, StageMaker maker, Route cameraRoute, Route internetRoute) {
+        this.cameraRoute = cameraRoute;
+        this.internetRoute = internetRoute;
         this.maker = maker;
         this.camera = camera;
         this.destination = destination;
@@ -111,8 +118,49 @@ final class Relay implements Job {
 
     @Override
     public void start() {
-        new Thread(this::readCamera, "camera").start();
-        new Thread(this::sendOut, "internet").start();
+        new Thread(() -> {
+            String wrong = check();
+            if (stopped) {
+                cameraState = "Stopped";
+                internetState = "Stopped";
+                return;
+            }
+            problem = wrong;
+            if (wrong == null) {
+                new Thread(this::readCamera, "camera").start();
+                new Thread(this::sendOut, "internet").start();
+            }
+        }, "check").start();
+    }
+
+    /** Tries both sides before anything is sent, so that a wrong setup shows before the game and not during it. */
+    private String check() {
+        cameraState = "Checking";
+        internetState = "Checking";
+        StringBuilder wrong = new StringBuilder();
+        try (RtspSource from = new RtspSource(camera, login, cameraRoute)) {
+            source = from;
+            from.open();
+            cameraState = "Ready";
+        } catch (IOException | RuntimeException e) {
+            cameraState = "Not ready: " + reason(e);
+            wrong.append("\nCamera: ").append(reason(e));
+        }
+        try {
+            if (!stopped) {
+                RtmpSink.reach(destination, internetRoute);
+                internetState = "Ready";
+            }
+        } catch (IOException | RuntimeException e) {
+            internetState = "Not ready: " + reason(e);
+            wrong.append("\nInternet: ").append(reason(e));
+        }
+        return wrong.length() == 0 ? null : wrong.toString();
+    }
+
+    @Override
+    public boolean finished() {
+        return problem != null;
     }
 
     @Override
@@ -129,6 +177,8 @@ final class Relay implements Job {
         if (to != null) {
             to.close();
         }
+        cameraRoute.close();
+        internetRoute.close();
     }
 
     private void readCamera() {
@@ -136,7 +186,7 @@ final class Relay implements Job {
         while (!stopped) {
             cameraState = "Connecting";
             VideoStage stage = null;
-            try (RtspSource from = new RtspSource(camera, login)) {
+            try (RtspSource from = new RtspSource(camera, login, cameraRoute)) {
                 source = from;
                 from.open();
                 cameraConnections++;
@@ -249,7 +299,7 @@ final class Relay implements Job {
                 continue;
             }
             internetState = "Connecting";
-            try (RtmpSink to = new RtmpSink(destination)) {
+            try (RtmpSink to = new RtmpSink(destination, internetRoute)) {
                 sink = to;
                 internetConnections++;
                 internetState = "Sending";
@@ -297,6 +347,9 @@ final class Relay implements Job {
                         nextAudio += audioStep;
                     }
                     bytesSent = before + to.bytesSent;
+                    if (firstSentMs == 0) {
+                        firstSentMs = now();
+                    }
                     failures = 0;
                 }
             } catch (IOException | RuntimeException e) {
@@ -324,13 +377,27 @@ final class Relay implements Job {
 
     @Override
     public String text() {
-        return "Camera: " + cameraState + "\nInternet: " + internetState + "\nPictures sent: " + framesSent + ", left out: "
-                + framesSkipped + "\nSent: " + bytesSent / 1_000_000 + " MB";
+        if (problem != null) {
+            return "NOT STREAMING. Fix this, then tap Start again:" + problem;
+        }
+        return "Camera: " + cameraState + "\nInternet: " + internetState + (internetRoute.mobile() ? " (mobile data)" : "")
+                + "\nPictures sent: " + framesSent + ", left out: " + framesSkipped + "\n" + used(bytesSent, now() - firstSentMs);
+    }
+
+    /** What the stream has cost so far and, after a minute, what a whole game would. */
+    private String used(long bytes, long ms) {
+        String text = (internetRoute.mobile() ? "Mobile data used: about " : "Sent: ") + bytes / 1_000_000 + " MB";
+        return firstSentMs == 0 || ms < 60_000 ? text
+                : text + String.format(java.util.Locale.ROOT, " (%.1f GB in 100 minutes)", bytes / 1e9 * 6_000_000 / ms);
+    }
+
+    private static long now() {
+        return System.nanoTime() / 1_000_000;
     }
 
     @Override
     public String summary() {
-        return "camera=" + cameraState + " internet=" + internetState + " in=" + framesIn + " sent=" + framesSent
+        return (problem == null ? "" : "NOT STREAMING ") + "camera=" + cameraState + " internet=" + internetState + " in=" + framesIn + " sent=" + framesSent
                 + " skipped=" + framesSkipped + " kB=" + bytesSent / 1000 + " cameraConnections=" + cameraConnections
                 + " internetConnections=" + internetConnections
                 + " slowestStageMs=" + slowestStageMs;

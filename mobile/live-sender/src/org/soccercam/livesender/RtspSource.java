@@ -6,7 +6,6 @@ import java.io.DataInputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -31,7 +30,9 @@ final class RtspSource implements AutoCloseable {
 
     private final String url;
     private final Login login;
-    private final Socket socket = new Socket();
+    private final Route route;
+    private volatile Socket socket;
+    private volatile boolean closed;
     private DataInputStream in;
     private OutputStream out;
     private int cseq;
@@ -81,7 +82,8 @@ final class RtspSource implements AutoCloseable {
         }
     }
 
-    RtspSource(String url, Login login) {
+    RtspSource(String url, Login login, Route route) {
+        this.route = route;
         this.url = url;
         this.login = login;
     }
@@ -91,7 +93,10 @@ final class RtspSource implements AutoCloseable {
         if (!"rtsp".equals(uri.getScheme()) || uri.getHost() == null) {
             throw new IOException("The camera address must start with rtsp://");
         }
-        socket.connect(new InetSocketAddress(uri.getHost(), uri.getPort() < 0 ? 554 : uri.getPort()), 5_000);
+        socket = route.connect(uri.getHost(), uri.getPort() < 0 ? 554 : uri.getPort(), 5_000);
+        if (closed) {
+            close();
+        }
         socket.setSoTimeout(READ_TIMEOUT_MS);
         socket.setTcpNoDelay(true);
         in = new DataInputStream(new BufferedInputStream(socket.getInputStream(), 1 << 16));
@@ -402,8 +407,12 @@ final class RtspSource implements AutoCloseable {
 
     @Override
     public void close() {
+        closed = true;
+        Socket open = socket;
         try {
-            socket.close();
+            if (open != null) {
+                open.close();
+            }
         } catch (IOException ignored) {
             // Nothing is left to release.
         }
