@@ -27,6 +27,7 @@ final class PhoneTest implements Job {
     private final int seconds;
     private final TestScore score = new TestScore();
     private volatile boolean stopped;
+    private volatile boolean finished;
     private volatile String state = "Starting";
     private volatile String chip = "";
 
@@ -101,7 +102,13 @@ final class PhoneTest implements Job {
                 cut.close();
             }
             save();
+            finished = true;
         }
+    }
+
+    @Override
+    public boolean finished() {
+        return finished;
     }
 
     private void close(double length) {

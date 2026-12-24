@@ -11,4 +11,9 @@ interface Job {
 
     /** What the person sees. */
     String text();
+
+    /** True once nothing is left to do, so that the phone may sleep again. */
+    default boolean finished() {
+        return false;
+    }
 }

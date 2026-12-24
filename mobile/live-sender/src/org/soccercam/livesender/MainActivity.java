@@ -20,6 +20,8 @@ import android.widget.TextView;
 
 /** One screen: where the camera is, where the stream goes, and Start or Stop. */
 public final class MainActivity extends Activity {
+    /** The last job on the screen: its result stays there when it has ended. */
+    private Job shown;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private EditText camera;
     private EditText user;
@@ -194,7 +196,10 @@ public final class MainActivity extends Activity {
         button.setText(job == null ? R.string.start : job instanceof PhoneTest ? R.string.stop_test : R.string.stop);
         test.setEnabled(job == null);
         if (job != null) {
+            shown = job;
             status.setText(job.text());
+        } else if (shown instanceof PhoneTest) {
+            status.setText(shown.text());
         } else if (status.length() == 0 && PhoneTest.file(this).exists()) {
             try {
                 status.setText(new String(java.nio.file.Files.readAllBytes(PhoneTest.file(this).toPath()),

@@ -71,6 +71,10 @@ public final class SendService extends Service {
 
     private void log() {
         Log.i("SoccerCamLive", running.summary());
+        if (running.finished()) {
+            stopSelf();
+            return;
+        }
         handler.postDelayed(this::log, 5_000);
     }
 
