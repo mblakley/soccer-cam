@@ -24,14 +24,10 @@ import numpy as np
 
 from training.player_tracks.camera import FieldCamera
 from training.player_tracks.game_chains import (
-    BLANK,
     LEAD,
     SUPPORT,
-    Limits,
-    chains_of,
-    cut_joins,
+    fill_numbers,
     load_game,
-    name_chains,
     share,
     weights,
 )
@@ -362,12 +358,7 @@ def main(argv=None):
     fps = float(np.median([c[2] for c in clips.values()]))
 
     # Start from the cut joins: a track keeps its own number, the chain fills gaps.
-    chains = chains_of(len(tracks), cut_joins(tracks, clips, Limits()))
-    number = [None] * len(tracks)
-    for chain, name in zip(chains, name_chains(tracks, chains), strict=True):
-        for i in chain:
-            own = tracks[i].number
-            number[i] = own if own and own not in BLANK else name
+    number = fill_numbers(tracks, clips)
 
     vectors = {}
     for seg in clips:

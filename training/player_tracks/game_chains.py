@@ -44,6 +44,7 @@ class Track:
     reads: list = field(default_factory=list)  # (number, weight, crowded, confidence)
     crops: np.ndarray | None = None  # crop row behind each frame, -1 where none
     read_rows: list = field(default_factory=list)  # crop row of each read
+    raw: list = field(default_factory=list)  # every numeric read: (text, confidence)
 
     @property
     def key(self):
@@ -183,6 +184,17 @@ def name_chains(tracks, chains, sure=0.85, overlap=0.25, fps=19.48):
         if together <= overlap:
             names[k] = number
     return [None if n in BLANK else n for n in names]
+
+
+def fill_numbers(tracks, clips):
+    """Each track's own number, the cut-joined chain's vote where it has none."""
+    chains = chains_of(len(tracks), cut_joins(tracks, clips))
+    numbers = [None] * len(tracks)
+    for chain, name in zip(chains, name_chains(tracks, chains), strict=True):
+        for i in chain:
+            own = tracks[i].number
+            numbers[i] = own if own and own not in BLANK else name
+    return numbers
 
 
 def share(tracks, numbers):
@@ -336,7 +348,7 @@ def load_clip(folder, seg, camera, segment):
         )
         if not keep.any():
             continue
-        reads, read_rows = [], []
+        reads, read_rows, digits = [], [], []
         crops = np.full(len(frames), -1)
         for k, (frame, box, ok) in enumerate(zip(frames, boxes, keep, strict=True)):
             ids = at.get(int(frame))
@@ -349,6 +361,8 @@ def load_clip(folder, seg, camera, segment):
                 continue
             matched += 1
             crops[k] = i
+            if str(i) in raw:
+                digits.append(tuple(raw[str(i)]))
             read = clean(*raw[str(i)], raw=True) if str(i) in raw else None
             if read:
                 crowded = any(
@@ -368,6 +382,7 @@ def load_clip(folder, seg, camera, segment):
                 reads,
                 crops[keep],
                 read_rows,
+                digits,
             )
         )
     stats = {"folder": str(folder), "boxes_matched": round(matched / max(wanted, 1), 3)}
