@@ -317,3 +317,19 @@ memory guard is off here: killing a stack job's process tree would leave Docker 
     laptop, so re-pause or plan around it before then.
 - **Measured** (EXP-DEV-9): B's ONNX detection is CPU-bound here; propose at 008c's
   settings runs 0.60 s per frame (Balanced mode).
+
+## 9. The server: GPU reservation and the labelling checkout (2026-12-23)
+
+- **The server's GTX 1060 is reserved for one other job (Mark, 2026-12-23).** Run no GPU work there
+  from any other session, and pass `CPUExecutionProvider` explicitly if something must run on that
+  box. This overrides §2 until this line is removed.
+- **`G:\soccer-cam-annotation` runs the labelling server and stays an exact copy of `main`.** Update
+  it with `git pull --ff-only`, then restart the `AnnotationServer` task if server code changed
+  (pages under `training/static` need no restart). `git status` there must be empty: never add a
+  page, a backup or review pictures by hand. A new page goes through a pull request. Answer sets and
+  pictures go in the data folders listed in `LABELS.md`.
+- It is a linked worktree of the main clone on that box. If it is ever moved, run
+  `git worktree repair` inside it at once, or a later clean-up drops its link.
+- Git is Git for Windows, `C:\Program Files\Git\cmd\git.exe`. Use the full path in a remote session
+  until the server has restarted. The copy there before was 21 files without the https helper, which
+  is why updates used to arrive as hand-carried bundles.

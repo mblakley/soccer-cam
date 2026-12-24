@@ -14,7 +14,7 @@ read it as truth until it is merged. **derived**: rebuilt from other data.
 | `<game dir>/game.json` `game_state` | game phases | `field_edit_v2` (human), `data_prep/phase_detect` (detected; `source` says which) | `active_play_ranges` | truth where `source` is `human`, else derived |
 | `<game dir>/game.json` `field_polygon` | field outline | `field_edit_v2` (sets `field_polygon_source`, `field_polygon_verified`) | builders, evals, framer | truth when verified |
 | `<game dir>/game.json` truncation fields | cut-off recordings | `data_prep/trunc_flag` | pipeline | derived |
-| `D:/training_data/far_label/<set>/labels.json` | one labelling set's ball answers | labelling server, `/api/far-label` | `cli/merge_label_sets`; the exceptions below | inbox |
+| `D:/training_data/far_label/<set>/labels.json` | one labelling set's ball answers (`/static/far-label.html`; `ball-size.html` draws the size of the ball in `*__hare_size1` sets, `ball-clip.html` asks whether it can be seen moving in `*__hare_clip1` sets) | labelling server, `/api/far-label` | `cli/merge_label_sets`; the exceptions below | inbox |
 | `.../far_label/<set>/manifest.json` | the set's frames and numbering | set builders (outside this server), `cli/inject_set_candidates` (adds hints) | server, merge command, older trainers | set bookkeeping |
 | `.../far_label/<set>/MERGED.json` | merge receipt | `cli/merge_label_sets --write` | `--status` | record |
 | `D:/training_data/far_label_rejected/<set>/`, `far_label_retired/<set>/` | sets taken out of the queue (same layout) | no tool in this repo (moved by hand) | nothing; not merged | inbox, set aside |
