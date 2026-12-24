@@ -109,3 +109,34 @@ def test_the_finder_keeps_every_find_and_its_time(clip, tmp_path, monkeypatch):
     clip[0].write_bytes(b"other")
     with pytest.raises(SystemExit, match="not the one"):
         clip_finds.main([str(v) for v in args[:-1]] + [str(tmp_path / "p.json")])
+
+
+def test_two_halves_are_joined_but_never_overlap(tmp_path, mock_file_system):
+    one = write(tmp_path / "1.json", {"frames": {"0": []}, "people": {"0": [1]}})
+    two = write(tmp_path / "2.json", {"frames": {"4": []}, "people": {"4": [2]}})
+    assert clip_path.join([one, two]) == ({0: [], 4: []}, {0: [1], 4: [2]})
+    with pytest.raises(SystemExit, match="another file has"):
+        clip_path.join([one, one])
+
+
+def test_a_whole_game_counts_frames_over_its_segments(tmp_path, mock_file_system):
+    game = {
+        "game_id": "heat__2026.05.28_vs_X_away",
+        "segments": [
+            {"seg": s, "global_offset": 100 * i, "frames": 100, "fps": 20.0}
+            | {"w": 7680, "h": 2160}
+            for i, s in enumerate("ab")
+        ],
+        "game_state": [
+            {"phase": "first_half", "start": ["a", 0], "end": ["a", 99]},
+            {"phase": "second_half", "start": ["b", 0], "end": ["b", 99]},
+        ],
+    }
+    write(tmp_path / "game.json", game)
+    row = {"seg": "b", "f": 5, "a": "ball", "p": [7.0, 8.0], "src": "human", "ts": 1}
+    (tmp_path / "ball_labels.jsonl").write_text(json.dumps(row) + "\n")
+    clip, marks = clip_path.read_game(tmp_path)
+    assert (clip["n"], clip["fps"], clip["size"]) == (200, 20.0, SIZE)
+    assert marks["samples"] == [
+        {"frame": 105, "state": "ball", "source_xy": [7.0, 8.0]}
+    ]

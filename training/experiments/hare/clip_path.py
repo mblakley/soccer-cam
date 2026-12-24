@@ -12,7 +12,8 @@ No video is decoded and no model runs. The seconds in the receipt are for choosi
 finder's own seconds are in its finds file.
 
 Finds and players are read from a framer input (``frames`` and ``people`` in pixels), archived rows of a
-clip or of half a game (both normalised), or ``clip_finds`` output.
+clip or of half a game (both normalised), or ``clip_finds`` output. Several files, such as the two halves of
+a game, are joined. A whole game is given with ``--game-dir`` in place of ``--case`` and ``--frame-map``.
 
 Usage: python -m training.experiments.hare.clip_path --case CASE.json --frame-map MAP.json
        --field field_polygon.json --players ROWS.json --finds ROWS.json --every N --out DIR --require-clean
@@ -84,11 +85,46 @@ def read_case(case, frame_map) -> tuple[dict, dict]:
     }
 
 
+def read_game(folder) -> tuple[dict, dict]:
+    """The same for a whole recorded game, frames counted over all its segments."""
+    from training.experiments.hare.film_score import load_marks  # noqa: PLC0415
+
+    gj = json.loads((Path(folder) / "game.json").read_bytes())
+    segments = gj["segments"]
+    n = sum(int(s["frames"]) for s in segments)
+    clip = {
+        "game_id": gj["game_id"],
+        "source_sha256": gj["game_id"],  # many files, so the game stands for them
+        "size": (segments[0]["w"], segments[0]["h"]),
+        "n": n,
+        "fps": n / sum(int(s["frames"]) / float(s["fps"]) for s in segments),
+    }
+    marks = [
+        {k: r.get(k) for k in ("frame", "state", "source_xy")}
+        for r in load_marks(folder, gj)
+    ]
+    return clip, {"provenance": {"source_sha256": gj["game_id"]}, "samples": marks}
+
+
+def join(paths) -> tuple[dict, dict]:
+    """The rows of several files, which may not cover the same frame twice."""
+    finds: dict = {}
+    people: dict = {}
+    for path in paths:
+        f, p = read_rows(path)
+        if finds.keys() & f.keys():
+            raise SystemExit(f"refused: {path} covers frames another file has")
+        finds |= f
+        people |= p
+    return finds, people
+
+
 def thin(finds: dict, people: dict, every: int) -> tuple[dict, dict]:
     """The looks on every ``every``-th frame that both have, best finds first."""
     grid = sorted(t for t in finds.keys() & people.keys() if t % every == 0)
     steps = set(np.diff(grid).tolist())
-    if len(grid) < 2 or max(steps) > 2 * every:
+    # a game's halves may leave a hole between them
+    if len(grid) < 2 or min(steps) != every:
         raise SystemExit(f"refused: no look every {every} frames, but steps {steps}")
     return (
         {str(t): sorted(finds[t], key=lambda r: -r[2])[:TOP] for t in grid},
@@ -129,11 +165,12 @@ def choose(clip, field, finds, people, out: Path, field_format="11v11") -> dict:
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--case", type=Path, required=True)
-    ap.add_argument("--frame-map", type=Path, required=True)
+    ap.add_argument("--case", type=Path)
+    ap.add_argument("--frame-map", type=Path)
+    ap.add_argument("--game-dir", type=Path)
     ap.add_argument("--field", type=Path, required=True)
-    ap.add_argument("--players", type=Path, required=True)
-    ap.add_argument("--finds", type=Path, required=True)
+    ap.add_argument("--players", type=Path, nargs="+", required=True)
+    ap.add_argument("--finds", type=Path, nargs="+", required=True)
     ap.add_argument("--every", type=int, required=True)
     ap.add_argument("--field-format", default="11v11")
     ap.add_argument("--fps", type=float, help="instead of the clip's measured speed")
@@ -143,12 +180,18 @@ def main(argv=None):
     if a.out.exists():
         raise SystemExit(f"refused: {a.out} exists")
     version = run_version.capture(a)
-    clip, marks = read_case(a.case, a.frame_map)
+    if bool(a.game_dir) == bool(a.case and a.frame_map):
+        raise SystemExit("refused: give --game-dir, or --case and --frame-map")
+    clip, marks = (
+        read_game(a.game_dir) if a.game_dir else read_case(a.case, a.frame_map)
+    )
     clip["fps"] = a.fps or clip["fps"]
-    named = json.loads(a.finds.read_bytes()).get("source_sha256")
-    if named and named != clip["source_sha256"]:
-        raise SystemExit("refused: the finds are of another video")
-    finds, people = thin(read_rows(a.finds)[0], read_rows(a.players)[1], a.every)
+    for path in a.finds + a.players:
+        head = json.loads(path.read_bytes())
+        named = head.get("source_sha256") or head.get("game")
+        if named and named not in (clip["source_sha256"], clip["game_id"]):
+            raise SystemExit(f"refused: {path} is of another video")
+    finds, people = thin(join(a.finds)[0], join(a.players)[1], a.every)
     a.out.mkdir(parents=True)
     tick = time.time()
     path = choose(clip, a.field, finds, people, a.out, a.field_format)
