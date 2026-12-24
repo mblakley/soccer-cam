@@ -9,6 +9,13 @@
   those on the outline and halves pages. Rebuilding the whole registry with `game_registry` now keeps
   every excluded game excluded.
 
+## 2026-12-24 — Half times and an outline an AI read are saved as such
+
+- `python -m training.cli.save_ai_review --dir FOLDER --answers FILE` writes them to `game.json` with the
+  source `ai_review`, the outline as not verified, and the note and frames each rests on. It replaces only
+  a missing answer, an unchecked outline given with a new game, or its own earlier one.
+- The outline and halves pages now save under the same lock, so two writers cannot undo each other.
+
 ## 2026-12-24 — "Light" stabilization no longer shifts wide videos sideways
 
 - On videos 2,600 px wide or more, and at some smaller sizes, "light" measured about a pixel of

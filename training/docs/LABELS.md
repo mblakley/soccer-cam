@@ -11,8 +11,8 @@ read it as truth until it is merged. **derived**: rebuilt from other data.
 | Path | What | Written by | Read by | Status |
 |---|---|---|---|---|
 | `<game dir>/ball_labels.jsonl` | ball verdicts per frame | `cli/merge_label_sets` (`append_label_rows`) | `data_prep/game_sidecars` and, through it, every consumer | truth |
-| `<game dir>/game.json` `game_state` | game phases | `field_edit_v2` (human), `data_prep/phase_detect` (detected; `source` says which) | `active_play_ranges` | truth where `source` is `human`, else derived |
-| `<game dir>/game.json` `field_polygon` | field outline | `field_edit_v2` (sets `field_polygon_source`, `field_polygon_verified`) | builders, evals, framer | truth when verified |
+| `<game dir>/game.json` `game_state` | game phases | `field_edit_v2` (human), `data_prep/phase_detect` (detected), `cli/save_ai_review` (read by an AI from the pictures); `source` says which | `active_play_ranges` | truth where `source` is `human`, else derived |
+| `<game dir>/game.json` `field_polygon` | field outline | `field_edit_v2` (sets `field_polygon_source`, `field_polygon_verified`), `cli/add_game` and `cli/save_ai_review` (both not verified) | builders, evals, framer | truth when verified |
 | `<game dir>/game.json` truncation fields | cut-off recordings | `data_prep/trunc_flag` | pipeline | derived |
 | `D:/training_data/far_label/<set>/labels.json` | one labelling set's ball answers (`/static/far-label.html`; `ball-size.html` draws the size of the ball in `*__hare_size1` sets, `ball-clip.html` asks whether it can be seen moving in `*__hare_clip1` sets) | labelling server, `/api/far-label` | `cli/merge_label_sets`; the exceptions below | inbox |
 | `.../far_label/<set>/manifest.json` | the set's frames and numbering | set builders (outside this server), `cli/inject_set_candidates` (adds hints) | server, merge command, older trainers | set bookkeeping |
