@@ -1,5 +1,10 @@
 # Current Status
 
+## 2026-12-24 — Updating a worker's job runner works from Windows PowerShell
+
+- `deploy_worker.ps1 -Mode GateQueue` failed on a worker that already had its queue tasks, and
+  rolled back. It now sends the task names as plain text.
+
 ## 2026-12-24 — Pause Recording appears once a Reolink camera is added
 
 - The tray decides whether to show **Pause Recording** each time its menu opens, instead of once
