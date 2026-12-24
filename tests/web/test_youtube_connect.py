@@ -291,7 +291,7 @@ def test_dashboard_offers_connect_with_byo_behind_disclosure(tmp_path, publisher
 def test_dashboard_flags_missing_quota_project(tmp_path, publisher):
     _write_publisher_token(tmp_path)
     html = _render_youtube_section(tmp_path)
-    assert "Uploads wait until this is done." in html
+    assert "start until this is done." in html
     assert "/auth/youtube/quota" in html
 
 
@@ -313,7 +313,7 @@ def test_status_page_keeps_youtube_connection_optional(tmp_path, publisher):
 def test_quota_page_explains_before_asking(client, publisher, tmp_path):
     _write_publisher_token(tmp_path)
     resp = client.get("/auth/youtube/quota")
-    assert "One last step: your own free upload allowance." in resp.text
+    assert "One last step: set up your free upload allowance." in resp.text
     assert "never saves it" in resp.text
 
 

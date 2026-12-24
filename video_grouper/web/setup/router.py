@@ -439,12 +439,12 @@ _CAMERA_TEST_JS = """
       const data = await r.json();
       if (data.ok && data.camera_type) typeField.value = data.camera_type;
       out.textContent = (data.ok ? "\\u2713 " : "\\u2717 ")
-        + (data.message || "The test didn't finish. Try again.");
+        + (data.message || "Couldn't finish the test. Try again.");
       out.style.color = data.ok
         ? "var(--color-success)"
         : "var(--color-danger)";
     } catch (e) {
-      out.textContent = "\\u2717 Soccer-Cam didn't answer. Try again in a minute.";
+      out.textContent = "\\u2717 Soccer-Cam didn't respond. Try again in a minute.";
       out.style.color = "var(--color-danger)";
     } finally {
       btn.disabled = false;
@@ -739,12 +739,12 @@ def team_sharing_note(team_privacy: str = "unlisted", usual: str = "private") ->
     who = {
         "unlisted": "anyone with the link can watch",
         "public": "anyone can find and watch them",
-    }.get(team_privacy, "teammates can't play them")
+    }.get(team_privacy, "teammates can't watch them")
     return (
-        "<p>Finished games upload by themselves. Team games are "
+        "<p>Finished games upload automatically. Team games are "
         f"{html.escape(team_privacy.capitalize())}: {who}. Others are "
         f"{html.escape((usual or 'private').capitalize())}. Goal clips follow your "
-        'team&rsquo;s own setting. Change this in <a href="/config#YOUTUBE">Settings'
+        'team&rsquo;s setting. Change this in <a href="/config#YOUTUBE">Settings'
         "</a> under YouTube.</p>"
     )
 
@@ -830,7 +830,7 @@ def _render_ttt_body(
         return f"{content}{alert}<div class='row'>{nav}</div>"
     return (
         "<p>Sign in to <strong>Team Tech Tools</strong> to link this camera to "
-        "your team. Signing in makes you camera manager for your teams.</p>"
+        "your team. Signing in makes you a camera manager for your teams.</p>"
         + (note if manage else "")
         + f'<p><a class="btn" href="/login?return_to={path}">'
         "Sign in to Team Tech Tools</a></p>"
@@ -899,8 +899,8 @@ def _render_publisher_youtube_body(
         )
     return (
         f"{note}"
-        "<p>Google asks which account and channel to use. It shows the name "
-        "<strong>Team Tech Tools</strong>: that is Soccer-Cam&rsquo;s sign-in.</p>"
+        "<p>Google asks which account and channel to use. You&rsquo;ll see "
+        "<strong>Team Tech Tools</strong>, which is Soccer-Cam&rsquo;s sign-in.</p>"
         f"{AGREE_HTML}"
         f'<p><a class="btn" href="/auth/youtube/connect?return_to={back}">'
         "Connect YouTube</a></p>"
@@ -1012,9 +1012,9 @@ def _network_opt_in(result) -> str:
 # values themselves are folded away beneath.
 _GROUP_MEANINGS = {
     "encoder": "The best quality your camera offers.",
-    "recording": "Records all the time, and makes room by deleting the oldest.",
-    "time": "Keeps the right time by itself.",
-    "image": "Colours and light for outdoor games.",
+    "recording": "Records nonstop and deletes the oldest recordings to make room.",
+    "time": "Keeps the right time automatically.",
+    "image": "Colors and lighting for outdoor games.",
 }
 
 
@@ -1166,7 +1166,7 @@ def _camera_body(state, message: str = "") -> str:
     manual_open = " open" if state.camera_ip else ""
     kept = bool(state.camera_password)
     password_hint = (
-        '<span class="hint">Password kept. Leave empty to use it.</span>'
+        '<span class="hint">Password saved. Leave blank to keep it.</span>'
         if kept
         else ""
     )
@@ -1357,9 +1357,9 @@ def build_router(
         if is_windows:
             help_html = (
                 '<span class="muted">Games can take tens of GB. If you choose a USB '
-                f"drive, keep it plugged in.{_free_space(path)}<br>To pick the folder "
-                "in a Windows window instead, click the Soccer-Cam icon by the clock "
-                "and choose <strong>Video folder...</strong></span>"
+                f"drive, keep it plugged in.{_free_space(path)}<br>To browse for a "
+                "folder in Windows instead, click the Soccer-Cam icon by the clock and "
+                "choose <strong>Video folder...</strong></span>"
             )
         else:
             help_html = (
@@ -2296,12 +2296,12 @@ def build_router(
         uploads = False
         if conn["connected"] and not conn["quota_project"]:
             youtube = (
-                "Connected. Uploads wait until your "
-                '<a href="/setup/youtube">upload allowance</a> is set up'
+                "Connected. Uploads won&rsquo;t start until you set up your "
+                '<a href="/setup/youtube">upload allowance</a>'
             )
         elif conn["connected"] or yt_token.exists():
             uploads = True
-            youtube = "Connected. Finished games upload by themselves"
+            youtube = "Connected. Finished games upload automatically"
         else:
             youtube = (
                 "<span class='muted'>Not set up &mdash; you can do it later from "
@@ -2427,7 +2427,7 @@ def build_router(
 
 def _nothing_answered(address: str) -> str:
     return (
-        f"Nothing answered at {address}. Check the address, and that the camera "
+        f"No response from {address}. Check the address, and make sure the camera "
         "is on and connected to this network."
     )
 
@@ -2460,7 +2460,7 @@ async def _test_connection(address: str, username: str, password: str) -> dict:
         logger.warning("SETUP: connection test failed (%s)", type(exc).__name__)
         return {
             "ok": False,
-            "message": f"The test of {address} didn't finish. Try again.",
+            "message": f"Couldn't finish testing {address}. Try again.",
         }
 
     camera_type, info = found
@@ -2483,7 +2483,7 @@ async def _no_camera_message(address: str) -> str:
 
     if await is_a_camera(address):
         return (
-            "The camera refused the sign-in. Check the user name and password. "
+            "The camera rejected the sign-in. Check the username and password. "
             "After several wrong tries, wait 5 minutes."
         )
     if not await anything_answers(address):
