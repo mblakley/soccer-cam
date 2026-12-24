@@ -94,7 +94,7 @@ def test_finds_path_and_time_are_counted_by_the_nearest_player(
     f = write("f.json", {"frames": {str(t): [[1000, 1200, 0.8]] for t in looks}})
     boxes = [[3900, 1100, 4100, 1300]]
     p = write("p.json", {"frames": {}, "people": {str(t): boxes for t in looks}})
-    rows, timed = mg.by_player(tmp_path, m, f, p)
+    rows, timed = mg.by_player(mg.read_clip(tmp_path, m, f, p))
     assert [(r["t"], r["group"], r["first"], r["path"]) for r in rows] == [
         (0, "clear", True, "right"),
         (20, "clear", None, "right"),  # no look at that very frame
@@ -108,6 +108,45 @@ def test_finds_path_and_time_are_counted_by_the_nearest_player(
     one = [str(v) for v in ("--work", tmp_path, "--marks", m, "--finds", f)]
     mg.main(["players", *one, "--players", str(p), "--out", str(out)])
     assert json.loads(out.read_text())["all"]["clear"]["marks"] == 2
+
+
+ONE, TWO = [100, 100, 150, 250], [600, 100, 650, 250]
+
+
+def test_a_step_between_two_players_is_blocked_unless_something_connects_them():
+    path = {0: [125, 250], 8: [625, 250]}
+    people = {0: [ONE, TWO], 4: [ONE, TWO], 8: [ONE, TWO]}
+    assert mg.blocked(0, 8, path, {}, people)
+    assert mg.blocked(0, 8, path, {4: [[380, 250, 0.1]]}, people)
+    assert not mg.blocked(0, 8, path, {4: [[380, 250, 0.5]]}, people)  # a free ball
+    assert mg.blocked(0, 8, path, {4: [[600, 250, 0.5]]}, people)  # at the other one
+    touching = [160, 100, 210, 250]
+    assert not mg.blocked(0, 8, {0: [125, 250], 8: [185, 250]}, {}, dict.fromkeys(people, [ONE, touching]))  # fmt: skip
+    assert not mg.blocked(0, 8, {0: [125, 250], 8: [380, 250]}, {}, people)
+
+
+def test_the_same_player_running_is_no_change_of_holder():
+    people = {t: [[100 + 10 * t, 100, 150 + 10 * t, 250]] for t in (0, 4, 8)}
+    assert not mg.blocked(0, 8, {0: [125, 250], 8: [205, 250]}, {}, people)
+
+
+def test_blocked_steps_are_counted_by_what_they_lead_to():
+    steps = [
+        ("right", "right", True, False),
+        ("right", "wrong", True, True),
+        ("wrong", "wrong", True, True),
+        ("wrong", "right", True, True),
+        ("right", "wrong", False, False),
+    ]
+    got = mg.by_holder(steps)
+    assert got["near"] == {
+        "wrong_stretches": 1,
+        "wrong_stretches_blocked": 1,
+        "steps_to_the_right_ball": 2,
+        "right_steps_blocked": 1,
+        "returns_blocked": 1,
+    }
+    assert got["all"]["wrong_stretches"] == 2
 
 
 def test_the_looks_can_start_later_in_the_cycle():

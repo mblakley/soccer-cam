@@ -14,10 +14,16 @@ then averaged; its interval comes from drawing blocks of ``BLOCK`` frames again.
 ``close`` to one (``CLOSE_PX``) or ``clear`` of all, at the nearest look. Reported per group: the finds as
 above, and the path roughly on the ball or on a wrong object; and the same for the time between marks.
 
+``holders``: the same files. Would the path do better if the ball could not pass from one player to another
+unseen? A step of the path from a place at one player to a place at another is ``blocked`` unless the two
+are within ``CLOSE_PX`` of each other, or a find of ``SEEN`` or more lies clear of all players in between.
+Counted: the stretches on a wrong object, how many began with a blocked step, and the steps that end on
+the right ball and would be blocked too.
+
 Usage: python -m training.experiments.hare.mark_groups cycle --scores FILE [FILE ...]
        --teams DIR [DIR ...] --out FILE --require-clean
    or: ... mark_groups clips --clips FILE [FILE ...] --spacing 20     (refuses clips with other keyframes)
-   or: ... mark_groups players --work DIR [DIR ...] --marks FILE [FILE ...] --finds FILE [FILE ...]
+   or: ... mark_groups players|holders --work DIR [DIR ...] --marks FILE [FILE ...] --finds FILE [FILE ...]
        --players FILE [FILE ...] --out FILE --require-clean     (one of each for every clip)
 """
 
@@ -41,6 +47,7 @@ EARLY, LATE = (0, 3), (10, 19)
 BLOCK, DRAWS, SEED = 200, 2000, 20261224
 CLOSE_PX = 30
 BRIDGE_S = 1.0  # the gap in a path that is filled in, as in the clip tests
+SEEN = 0.2  # the score a find between two players needs
 LOOK_AWAY = 4  # frames between a mark and the look it is judged by
 
 
@@ -174,22 +181,69 @@ def by_cycle(files, roots) -> dict:
     return report
 
 
+def apart(a, b) -> float:
+    """Pixels between two boxes, or a box and a point given as a box."""
+    return math.hypot(max(a[0] - b[2], 0, b[0] - a[2]), max(a[1] - b[3], 0, b[1] - a[3]))  # fmt: skip
+
+
 def beside(xy, boxes) -> str:
     """``inside`` a player's box, ``close`` to one, or ``clear`` of all."""
-    gap = min(
-        (
-            math.hypot(
-                max(b[0] - xy[0], 0, xy[0] - b[2]), max(b[1] - xy[1], 0, xy[1] - b[3])
-            )
-            for b in boxes
-        ),
-        default=math.inf,
-    )
+    gap = min((apart(b, [*xy, *xy]) for b in boxes), default=math.inf)
     return "inside" if gap == 0 else "close" if gap <= CLOSE_PX else "clear"
 
 
-def by_player(work, marks, finds, players) -> tuple[list[dict], dict[int, tuple]]:
-    """One clip: every mark with its group, finds and path, and every judged frame with its group."""
+def holder(xy, boxes):
+    """The box of the player at ``xy``: the nearest within ``CLOSE_PX``, by its feet among several."""
+    near = [b for b in boxes if apart(b, [*xy, *xy]) <= CLOSE_PX]
+    return min(near, key=lambda b: math.dist(xy, ((b[0] + b[2]) / 2, b[3])), default=None)  # fmt: skip
+
+
+def carried_on(box, boxes):
+    """The same player one look later: the box whose feet are nearest, within one box height."""
+    feet = lambda b: ((b[0] + b[2]) / 2, b[3])  # noqa: E731
+    best = min(boxes, key=lambda b: math.dist(feet(b), feet(box)), default=None)
+    if best is None or math.dist(feet(best), feet(box)) > box[3] - box[1]:
+        return None
+    return best
+
+
+def blocked(t, u, path, finds, people) -> bool:
+    """Does the path go from one player to another between looks ``t`` and ``u`` with nothing seen?"""
+    one, two = holder(path[t], people[t]), holder(path[u], people[u])
+    if one is None or two is None:
+        return False
+    for k in sorted(k for k in people if t < k <= u):
+        one = carried_on(one, people[k])
+        if one is None:  # lost from sight, so nothing can be said
+            return False
+    if one == two or apart(one, two) <= CLOSE_PX:
+        return False
+    return not any(
+        f[2] >= SEEN and beside(f[:2], people[k]) == "clear"
+        for k in people
+        if t < k < u
+        for f in finds.get(k, ())
+    )
+
+
+def by_holder(steps) -> dict:
+    """``steps``: ``(state before, state after, near, blocked)`` along the path of each clip, in order."""
+    out = {}
+    for name, part in (("all", steps), ("near", [s for s in steps if s[2]])):
+        entries = [s for s in part if s[1] == "wrong" and s[0] != "wrong"]
+        right = [s for s in part if s[1] == "right"]
+        out[name] = {
+            "wrong_stretches": len(entries),
+            "wrong_stretches_blocked": sum(s[3] for s in entries),
+            "steps_to_the_right_ball": len(right),
+            "right_steps_blocked": sum(s[3] for s in right),
+            "returns_blocked": sum(s[3] for s in right if s[0] == "wrong"),
+        }
+    return out
+
+
+def read_clip(work, marks, finds, players) -> dict:
+    """One clip's path, what it is on in each judged frame, its marks, finds and players."""
     work = Path(work)
     receipt = json.loads((work / "cpu-receipt.json").read_bytes())
     report = json.loads(Path(marks).read_bytes())
@@ -208,6 +262,30 @@ def by_player(work, marks, finds, players) -> tuple[list[dict], dict[int, tuple]
     looks = np.array(sorted(found.keys() & people.keys()))
     if not len(looks):
         raise SystemExit(f"refused: {finds} and {players} have no look in common")
+    return {"path": seen, "state": state, "ball": ball, "found": found, "people": people, "looks": looks, "fps": fps}  # fmt: skip
+
+
+def path_steps(clip) -> list[tuple]:
+    """The steps between the path's looks at most ``BRIDGE_S`` apart whose ends can be judged."""
+    path, state, people = clip["path"], clip["state"], clip["people"]
+    frames = [t for t in sorted(path) if t in people]
+    return [
+        (
+            state[t],
+            state[u],
+            path[u][1] >= NEAR_Y,
+            blocked(t, u, path, clip["found"], people),
+        )  # fmt: skip
+        for t, u in zip(frames, frames[1:], strict=False)
+        if u - t <= BRIDGE_S * clip["fps"] and t in state and u in state
+    ]
+
+
+def by_player(clip) -> tuple[list[dict], dict[int, tuple]]:
+    """Every mark with its group, finds and path, and every judged frame with its group."""
+    state, ball, found, people, looks, fps = (
+        clip[k] for k in ("state", "ball", "found", "people", "looks", "fps")
+    )
 
     def look(t):
         near = int(looks[np.abs(looks - t).argmin()])
@@ -258,13 +336,14 @@ def main(argv=None):
     c = sub.add_parser("cycle")
     c.add_argument("--scores", type=Path, nargs="+", required=True)
     c.add_argument("--teams", type=Path, nargs="+", required=True)
-    p = sub.add_parser("players")
-    for name in ("--work", "--marks", "--finds", "--players"):
-        p.add_argument(name, type=Path, nargs="+", required=True)
+    p, h = sub.add_parser("players"), sub.add_parser("holders")
+    for s in (p, h):
+        for name in ("--work", "--marks", "--finds", "--players"):
+            s.add_argument(name, type=Path, nargs="+", required=True)
     k = sub.add_parser("clips")
     k.add_argument("--clips", type=Path, nargs="+", required=True)
     k.add_argument("--spacing", type=int, required=True)
-    for s in (c, p):
+    for s in (c, p, h):
         s.add_argument("--out", type=Path, required=True)
         s.add_argument("--require-clean", action="store_true")
     a = ap.parse_args(argv)
@@ -280,10 +359,17 @@ def main(argv=None):
     version = run_version.capture(a)
     if a.kind == "cycle":
         report = by_cycle(a.scores, a.teams)
+    elif a.kind == "holders":
+        steps, report = [], {}
+        for files in zip(a.work, a.marks, a.finds, a.players, strict=True):
+            mine = path_steps(read_clip(*files))
+            report[files[0].name] = by_holder(mine)
+            steps += mine
+        report["together"] = by_holder(steps)
     else:
         rows, timed, report = [], [], {}
         for clip in zip(a.work, a.marks, a.finds, a.players, strict=True):
-            r, t = by_player(*clip)
+            r, t = by_player(read_clip(*clip))
             report[clip[0].name] = grouped(r, t.values())
             rows, timed = rows + r, timed + list(t.values())
         report["all"] = grouped(rows, timed)

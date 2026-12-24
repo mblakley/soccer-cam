@@ -59,15 +59,15 @@ if (-not (Test-Path "$Work\cycle.json")) {
   $a = @('-m', 'training.experiments.hare.mark_groups', 'cycle', '--scores') + $scores + @('--teams') + $Teams
   Run ($a + @('--out', "$Work\cycle.json", '--require-clean'))
 }
-# 2. the marks by the nearest player, for both finders
-foreach ($who in 'hare', 'b') {
-  if (Test-Path "$Work\players-$who.json") { continue }
-  $a = @('-m', 'training.experiments.hare.mark_groups', 'players', '--work') + ($Clips | ForEach-Object { "$ClipWork\out\$who-$_-8-spares" })
+# 2. the marks by the nearest player, and the path's steps from player to player, for both finders
+foreach ($who in 'hare', 'b') { foreach ($kind in 'players', 'holders') {
+  if (Test-Path "$Work\$kind-$who.json") { continue }
+  $a = @('-m', 'training.experiments.hare.mark_groups', $kind, '--work') + ($Clips | ForEach-Object { "$ClipWork\out\$who-$_-8-spares" })
   $a += @('--marks') + ($Clips | ForEach-Object { Marks $_ })
   $a += @('--finds') + ($Clips | ForEach-Object { if ($who -eq 'b') { "$ClipWork\in\$_\b.json" } else { "$ClipWork\finds\$_.json" } })
   $a += @('--players') + ($Clips | ForEach-Object { "$ClipWork\in\$_\players.json" })
-  Run ($a + @('--out', "$Work\players-$who.json", '--require-clean'))
-}
+  Run ($a + @('--out', "$Work\$kind-$who.json", '--require-clean'))
+} }
 # 3. one look a cycle, at different places in it
 $a = @('-m', 'training.experiments.hare.mark_groups', 'clips', '--clips') + ($Clips | ForEach-Object { "$ClipWork\in\$_\clip.mp4" })
 Run ($a + @('--spacing', "$Cycle"))

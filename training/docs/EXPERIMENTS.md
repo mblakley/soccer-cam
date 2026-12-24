@@ -72,6 +72,15 @@ of one, or clear of all; the finds and the path of both finders for each group. 
 the path is right in 90% or more of the clear marks, the next work is on who has the ball, not on the finder.
 An early model on one game found 76%, 55% and 44% (clear, close, inside).
 
+**4. Could the ball be kept from passing unseen from one player to another?** A shoe of the player who has the ball
+does no harm: the camera is in the right place, and `path_score` counts it as right. A shoe of someone else
+does. So: a step of the path from a place at one player to a place at another is blocked unless the two are within
+30 px of each other, or a find of 0.2 or more lies clear of all players in between. Counted on the same paths,
+nothing is changed.
+*Rule:* it is worth building into the chooser if, near the camera (y of 1000 or more), it blocks the start of at
+least half of the stretches on a wrong object and at most 2% of the steps that end on the right ball. The finds
+are 4 frames apart, so a short pass between two looks can be missed, and that shows in the second number.
+
 ## 2026-12-24 — Why the films rarely had a ball position: most searches were refused by a timer
 
 **Question.** In a search of the whole field, the ball is the hare's first find in 113 of 155 marks. Why did
