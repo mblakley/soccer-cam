@@ -1,0 +1,89 @@
+package org.soccercam.livesender;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.net.wifi.WifiManager;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.util.Log;
+
+/** Keeps the relay running while the screen is off. */
+public final class SendService extends Service {
+    private static final String CHANNEL = "live";
+    /** Handed over in memory, so that no address with a key or password is written down by Android. */
+    static volatile Relay relay;
+
+    private PowerManager.WakeLock awake;
+    private WifiManager.WifiLock wifi;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private Relay running;
+
+    static void start(Context context, Relay next) {
+        relay = next;
+        context.startForegroundService(new Intent(context, SendService.class));
+    }
+
+    static void stop(Context context) {
+        context.stopService(new Intent(context, SendService.class));
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        getSystemService(NotificationManager.class).createNotificationChannel(
+                new NotificationChannel(CHANNEL, getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW));
+        startForeground(1, new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.icon)
+                .setContentTitle(getString(R.string.sending))
+                .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
+                        PendingIntent.FLAG_IMMUTABLE))
+                .setOngoing(true)
+                .build());
+        if (relay == null) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (running == null) {
+            awake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "soccercam:live");
+            awake.acquire(6 * 60 * 60 * 1000L);
+            wifi = ((WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE))
+                    .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "soccercam:live");
+            wifi.acquire();
+            running = relay;
+            running.start();
+            handler.post(this::log);
+        }
+        return START_NOT_STICKY;
+    }
+
+    private void log() {
+        Log.i("SoccerCamLive", running.summary());
+        handler.postDelayed(this::log, 5_000);
+    }
+
+    @Override
+    public void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
+        if (running != null) {
+            Log.i("SoccerCamLive", "stopping " + running.summary());
+            running.stop();
+            wifi.release();
+            if (awake.isHeld()) {
+                awake.release();
+            }
+        }
+        relay = null;
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+}

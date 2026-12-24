@@ -1,0 +1,138 @@
+package org.soccercam.livesender;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.view.View;
+import android.view.WindowInsets;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+/** One screen: where the camera is, where the stream goes, and Start or Stop. */
+public final class MainActivity extends Activity {
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private EditText camera;
+    private EditText user;
+    private EditText password;
+    private EditText destination;
+    private Button button;
+    private TextView status;
+
+    @Override
+    protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        int gap = (int) (16 * getResources().getDisplayMetrics().density);
+        list.setPadding(gap, gap, gap, gap);
+        camera = field(list, R.string.camera, InputType.TYPE_TEXT_VARIATION_URI);
+        user = field(list, R.string.user, InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        password = field(list, R.string.password, InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        destination = field(list, R.string.destination, InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        button = new Button(this);
+        button.setOnClickListener(v -> startOrStop());
+        list.addView(button);
+        status = new TextView(this);
+        status.setTextSize(16);
+        status.setPadding(0, gap, 0, 0);
+        list.addView(status);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(list);
+        if (Build.VERSION.SDK_INT >= 30) {
+            scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                return insets;
+            });
+        }
+        setContentView(scroll);
+        fromDeveloper(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        fromDeveloper(intent);
+    }
+
+    /**
+     * Test builds take their settings from the developer's computer. A release build ignores them,
+     * because any app on the phone could send them.
+     */
+    private void fromDeveloper(Intent intent) {
+        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0) {
+            return;
+        }
+        if (intent.getBooleanExtra("stop", false)) {
+            SendService.stop(this);
+            return;
+        }
+        String from = intent.getStringExtra("camera");
+        String to = intent.getStringExtra("destination");
+        int helper = intent.getIntExtra("loginHelper", 0);
+        if (from != null && to != null && helper > 0 && SendService.relay == null) {
+            SendService.start(this, new Relay(from, to, Logins.helper(helper)));
+        }
+    }
+
+    private EditText field(LinearLayout list, int label, int type) {
+        TextView text = new TextView(this);
+        text.setText(label);
+        EditText edit = new EditText(this);
+        edit.setId(View.generateViewId());
+        edit.setInputType(InputType.TYPE_CLASS_TEXT | type);
+        edit.setSaveEnabled(false);
+        text.setLabelFor(edit.getId());
+        list.addView(text);
+        list.addView(edit);
+        return edit;
+    }
+
+    private void startOrStop() {
+        if (SendService.relay != null) {
+            SendService.stop(this);
+            return;
+        }
+        String from = camera.getText().toString().trim();
+        String to = destination.getText().toString().trim();
+        if (from.isEmpty() || to.isEmpty()) {
+            status.setText(R.string.missing);
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 1);
+        }
+        SendService.start(this, new Relay(from, to,
+                Logins.password(user.getText().toString().trim(), password.getText().toString())));
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        handler.post(this::show);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        handler.removeCallbacksAndMessages(null);
+    }
+
+    private void show() {
+        Relay relay = SendService.relay;
+        button.setText(relay == null ? R.string.start : R.string.stop);
+        if (relay != null) {
+            status.setText("Camera: " + relay.cameraState + "\nInternet: " + relay.internetState + "\nPictures sent: "
+                    + relay.framesSent + ", left out: " + relay.framesSkipped + "\nSent: " + relay.bytesSent / 1_000_000 + " MB");
+        }
+        handler.postDelayed(this::show, 1_000);
+    }
+}
