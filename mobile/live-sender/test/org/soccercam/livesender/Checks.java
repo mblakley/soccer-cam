@@ -27,6 +27,7 @@ final class Checks {
         startCodes();
         view();
         score();
+        finder();
         h265(samples.resolve("4096x1152.h265"));
         System.out.println(passed + " checks passed");
     }
@@ -98,6 +99,66 @@ final class Checks {
             }
             check(true, "");
         }
+    }
+
+    /** A made-up field: noise everywhere, players around "play", a tree that always moves at the right. */
+    private static byte[] field(Random random, double play, boolean tree, int light, long step) {
+        byte[] grey = new byte[480 * 135];
+        for (int i = 0; i < grey.length; i++) {
+            grey[i] = (byte) (100 + light + random.nextInt(9) - 4);
+        }
+        for (int n = 0; n < 12 && play >= 0; n++) {
+            int x = (int) (play * 480 + (n * 5 % 12 - 5.5) * 9 + Math.sin(step * 0.9 + n) * 4);
+            int y = 30 + n * 7;
+            for (int dy = 0; dy < 5; dy++) {
+                for (int dx = 0; dx < 3; dx++) {
+                    int at = (y + dy) * 480 + Math.max(0, Math.min(479, x + dx));
+                    grey[at] = (byte) (200 + light);
+                }
+            }
+        }
+        for (int y = 5; tree && y < 60; y++) {
+            for (int x = 440; x < 480; x++) {
+                grey[y * 480 + x] = (byte) (60 + light + random.nextInt(120));
+            }
+        }
+        return grey;
+    }
+
+    private static void finder() {
+        Random random = new Random(2);
+        PlayFinder finder = new PlayFinder(480, 135, 0.5, null);
+        long step = 0;
+        for (int i = 0; i < 60; i++) {
+            finder.picture(field(random, 0.2, false, 0, step), step++ * 250);
+        }
+        check(finder.sure() && Math.abs(finder.goal() - 0.2) < 0.05, "finds the players: " + finder.goal());
+        for (int i = 0; i < 40; i++) {
+            finder.picture(field(random, 0.2 + i * 0.015, false, 0, step), step++ * 250);
+        }
+        check(Math.abs(finder.goal() - 0.785) < 0.1, "follows them: " + finder.goal());
+        double before = finder.goal();
+        finder.picture(field(random, 0.8, false, 60, step), step++ * 250);
+        check(Math.abs(finder.goal() - before) < 0.05, "a brighter picture is no movement");
+        for (int i = 0; i < 40; i++) {
+            finder.picture(field(random, -1, false, 60, step), step++ * 250);
+        }
+        check(!finder.sure() && Math.abs(finder.goal() - before) < 0.1, "an empty field: stays where it was: " + finder.sure() + " " + before + " " + finder.goal());
+
+        PlayFinder windy = new PlayFinder(480, 135, 0.5, null);
+        for (int i = 0; i < 480; i++) {
+            windy.picture(field(random, 0.2, true, 0, step), step++ * 250);
+        }
+        check(Math.abs(windy.goal() - 0.2) < 0.06, "a tree that always moves is ignored after a while: " + windy.goal());
+        boolean[] left = new boolean[480 * 135];
+        for (int i = 0; i < left.length; i++) {
+            left[i] = i % 480 < 430;
+        }
+        PlayFinder outlined = new PlayFinder(480, 135, 0.5, left);
+        for (int i = 0; i < 20; i++) {
+            outlined.picture(field(random, 0.2, true, 0, step), step++ * 250);
+        }
+        check(Math.abs(outlined.goal() - 0.2) < 0.06, "outside the field nothing counts: " + outlined.goal());
     }
 
     private static void minute(TestScore score, int in, int out, long delay, int heat) {
