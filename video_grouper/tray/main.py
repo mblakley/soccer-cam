@@ -7,7 +7,6 @@ import time
 import webbrowser
 from pathlib import Path
 
-import win32serviceutil
 from PyQt6.QtCore import (
     QObject,
     QRunnable,
@@ -23,6 +22,7 @@ from PyQt6.QtGui import QAction, QIcon
 from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from video_grouper.task_processors.register_tasks import register_tray_tasks
+from video_grouper.tray.service_control import restart_service
 from video_grouper.utils.config import Config, load_config
 from video_grouper.utils.logger import get_logger, setup_logging
 from video_grouper.utils.paths import get_shared_data_path
@@ -247,6 +247,8 @@ class SystemTrayIcon(QSystemTrayIcon):
     # thread; config reads do disk I/O).
     update_pending_signal = Signal(str, bool)
     update_cleared_signal = Signal()
+    # The error for the user; empty when the service restarted.
+    service_restarted_signal = Signal(str)
 
     def __init__(self, config_path=None):
         super().__init__()
@@ -464,9 +466,9 @@ class SystemTrayIcon(QSystemTrayIcon):
         dashboard_action.triggered.connect(self.open_dashboard)
         menu.addAction(dashboard_action)
 
-        restart_action = QAction("Restart Service", self)
-        restart_action.triggered.connect(self.restart_service)
-        menu.addAction(restart_action)
+        self.restart_action = QAction("Restart Service", self)
+        self.restart_action.triggered.connect(self.restart_service)
+        menu.addAction(self.restart_action)
 
         # Pause/resume recording. Only meaningful for cameras that
         # support it (Reolink); skip the menu item otherwise to keep
@@ -512,6 +514,7 @@ class SystemTrayIcon(QSystemTrayIcon):
         self.activated.connect(self.icon_activated)
         self.update_pending_signal.connect(self.on_update_pending)
         self.update_cleared_signal.connect(self.on_update_cleared)
+        self.service_restarted_signal.connect(self.on_service_restarted)
 
     def start_update_checker(self):
         """Start the background poller that mirrors the service's
@@ -638,20 +641,35 @@ class SystemTrayIcon(QSystemTrayIcon):
             self.showMessage(
                 "Recording",
                 f"Error: {str(e)}",
-                QSystemTrayIcon.MessageIcon.Critical.value,
+                QSystemTrayIcon.MessageIcon.Critical,
             )
 
     def restart_service(self):
-        try:
-            win32serviceutil.RestartService("SoccerCamService")
-            self.showMessage("Service", "Service restarted successfully")
-        except Exception as e:
-            logger.error(f"Error restarting service: {e}")
+        """Restart the service on a thread: stopping it can take a minute."""
+        self.restart_action.setEnabled(False)
+        self.showMessage("Service", "Restarting the service...")
+
+        def work():
+            try:
+                restart_service()
+                error = ""
+            except Exception as e:
+                logger.error("Error restarting service: %s", e, exc_info=True)
+                error = str(e) or type(e).__name__
+            self.service_restarted_signal.emit(error)
+
+        threading.Thread(target=work, name="restart-service", daemon=True).start()
+
+    def on_service_restarted(self, error: str) -> None:
+        self.restart_action.setEnabled(True)
+        if error:
             self.showMessage(
                 "Service",
-                f"Failed to restart service: {str(e)}",
-                QSystemTrayIcon.MessageIcon.Critical.value,
+                f"Could not restart the service. {error}",
+                QSystemTrayIcon.MessageIcon.Critical,
             )
+        else:
+            self.showMessage("Service", "Service restarted successfully")
 
     def on_update_pending(self, version: str, auto_update: bool) -> None:
         """Surface a notification when the service stages a new version.

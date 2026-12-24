@@ -1,4 +1,5 @@
 import sys
+import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -13,10 +14,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 # Windows service workflow always does.
 pytest.importorskip("PyQt6")
 
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QSystemTrayIcon
 
 from video_grouper.pipeline.config import PipelineConfig
 from video_grouper.tray.main import SystemTrayIcon
+from video_grouper.tray.service_control import ServiceControlError
 from video_grouper.utils.config import AppConfig, Config, StorageConfig
 
 
@@ -103,18 +105,57 @@ def test_system_tray_icon_initialization(
     mock_start_update_checker.assert_called_once()
 
 
-@patch("video_grouper.tray.main.win32serviceutil.RestartService")
-def test_restart_service_success(mock_restart_service):
-    """Restart Service is the only service-control item left in the slim
-    tray menu (Start/Stop were dropped)."""
-    with patch("video_grouper.tray.main.SystemTrayIcon.__init__", lambda x: None):
-        tray_icon = SystemTrayIcon()
-        tray_icon.showMessage = MagicMock()
-        tray_icon.restart_service()
-        mock_restart_service.assert_called_once_with("SoccerCamService")
-        tray_icon.showMessage.assert_called_once_with(
-            "Service", "Service restarted successfully"
-        )
+@pytest.fixture
+def tray(qapp, tmp_path, monkeypatch):
+    """A real tray icon and menu, with what it would tell the user in ``said``."""
+    monkeypatch.setattr(SystemTrayIcon, "start_update_checker", lambda self: None)
+    tray = SystemTrayIcon(tmp_path / "config.ini")
+    tray.said = []
+    real = tray.showMessage
+
+    def show(*args):
+        real(*args)  # Qt refuses a message whose icon has the wrong type
+        tray.said.append(args)
+
+    tray.showMessage = show
+    yield tray
+    tray.hide()
+    tray.deleteLater()
+
+
+def _until(qapp, condition):
+    deadline = time.monotonic() + 10
+    while not condition():
+        assert time.monotonic() < deadline
+        qapp.processEvents()
+        time.sleep(0.01)
+
+
+def test_restart_service_reports_success(tray, qapp, monkeypatch):
+    monkeypatch.setattr("video_grouper.tray.main.restart_service", lambda: None)
+    tray.restart_service()
+    assert not tray.restart_action.isEnabled()
+    _until(qapp, lambda: len(tray.said) == 2)
+    assert tray.said[-1] == ("Service", "Service restarted successfully")
+    assert tray.restart_action.isEnabled()
+
+
+def test_restart_service_shows_why_it_failed(tray, qapp, monkeypatch):
+    def refuse():
+        raise ServiceControlError("Windows did not allow it.")
+
+    monkeypatch.setattr("video_grouper.tray.main.restart_service", refuse)
+    tray.restart_service()
+    _until(qapp, lambda: len(tray.said) == 2)
+    assert "Windows did not allow it." in tray.said[-1][1]
+    assert tray.said[-1][2] == QSystemTrayIcon.MessageIcon.Critical
+    assert tray.restart_action.isEnabled()
+
+
+def test_a_failed_pause_shows_its_error(tray):
+    tray.config_path.write_text("not a config file", encoding="utf-8")
+    tray.toggle_recording()
+    assert tray.said[-1][2] == QSystemTrayIcon.MessageIcon.Critical
 
 
 def test_apply_pending_update_sends_same_origin_header():

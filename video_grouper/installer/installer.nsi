@@ -328,6 +328,13 @@ Section "Install" SecInstall
     ; needing a clean reinstall.
     nsExec::ExecToLog 'sc.exe failure SoccerCamService reset= 86400 actions= restart/5000/restart/30000/restart/60000'
 
+    ; Let signed-in users restart this one service from the tray. This is the
+    ; list Windows gives a new service, with start (RP) and stop (WP) added for
+    ; interactive users (IU); they could already read its status. SYSTEM (SY),
+    ; administrators (BA) and services (SU) keep what they had, and nobody
+    ; gains the right to change the service (DC) or this list (WD, WO).
+    nsExec::ExecToLog 'sc.exe sdset SoccerCamService "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRPWPLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)"'
+
     !insertmacro WritePhase "service-installed"
 
     ; Register the tray-launch scheduled task. /RU INTERACTIVE makes

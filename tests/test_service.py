@@ -22,12 +22,23 @@ mock_win32event = MagicMock()
 mock_servicemanager = MagicMock()
 mock_win32service = MagicMock()
 
-sys.modules["win32serviceutil"] = mock_win32serviceutil
-sys.modules["win32event"] = mock_win32event
-sys.modules["servicemanager"] = mock_servicemanager
-sys.modules["win32service"] = mock_win32service
+_mocks = {
+    "win32serviceutil": mock_win32serviceutil,
+    "win32event": mock_win32event,
+    "servicemanager": mock_servicemanager,
+    "win32service": mock_win32service,
+}
+_real = {name: sys.modules.get(name) for name in _mocks}
+sys.modules.update(_mocks)
 
 from video_grouper.service.main import SoccerCamService, _resolve_storage_cwd
+
+# The service module keeps the mocks; the other tests get the real modules.
+for _name, _module in _real.items():
+    if _module is None:
+        del sys.modules[_name]
+    else:
+        sys.modules[_name] = _module
 
 
 class TestSoccerCamService:

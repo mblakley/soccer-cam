@@ -1,5 +1,12 @@
 # Current Status
 
+## 2026-12-24 — Signed-in users can restart the service from the tray
+
+- The installer adds start and stop to what signed-in Windows users may do with `SoccerCamService`
+  (they could already read its state). Nothing else about who may control it changes.
+- The tray's **Restart Service** (`tray/service_control.py`) opens the service with only those
+  rights, waits on a thread for it to stop and start, and says why when it cannot.
+
 ## 2026-12-24 — The status page reopens itself
 
 - `web/page_server.py` serves the page and asks it for an answer every 15 seconds. If its listening
