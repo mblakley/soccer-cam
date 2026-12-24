@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from training.cli import add_game
+from training.data_prep import game_registry
 
 NAME = "2026.07.11 - vs West Seneca (away)"
 GAME = "heat__2026.07.11_vs_West_Seneca_away"
@@ -120,6 +121,81 @@ def test_a_record_written_while_measuring_is_kept(game, monkeypatch):
         add_game.main(args)
     assert (folder / "game.json").read_text() == "someone else's"
     assert registry.read_bytes() == before
+
+
+def test_games_added_while_measuring_are_seen(game, monkeypatch):
+    folder, registry, args = game
+    measure = add_game.measure_segment
+
+    def meanwhile(line):
+        def slow(path):
+            registry.write_text(json.dumps([line]))
+            return measure(path)
+
+        monkeypatch.setattr(add_game, "measure_segment", slow)
+
+    meanwhile({"game_id": GAME, "path": "x"})
+    with pytest.raises(SystemExit, match="added meanwhile"):
+        add_game.main(args)
+    assert not (folder / "game.json").exists()
+    registry.write_text("[]")
+    meanwhile({"game_id": "new", "path": "F:\\new"})
+    add_game.main(args)
+    assert [g["game_id"] for g in json.loads(registry.read_text())] == ["new", GAME]
+
+
+def test_the_registry_is_locked_while_it_changes(game, monkeypatch):
+    _, registry, args = game
+    write, seen = add_game.write_json, []
+
+    def watched(path, doc):
+        seen.append(registry.with_name("registry.json.lock").exists())
+        write(path, doc)
+
+    monkeypatch.setattr(add_game, "write_json", watched)
+    add_game.main(args)
+    assert seen == [True]
+
+
+def test_a_record_that_fails_halfway_is_removed(game, monkeypatch):
+    folder, registry, args = game
+    before = registry.read_bytes()
+
+    def broken(_, out, **__):
+        out.write("{")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(add_game.json, "dump", broken)
+    with pytest.raises(OSError, match="disk full"):
+        add_game.main(args)
+    assert not (folder / "game.json").exists() and registry.read_bytes() == before
+
+
+def test_a_rebuild_keeps_an_excluded_game_excluded(tmp_path, monkeypatch):
+    path = tmp_path / "registry.json"
+    monkeypatch.setattr(game_registry, "REGISTRY_PATH", path)
+    held = {"game_id": GAME, "exclude": True, "trainable": False}
+    path.write_text(json.dumps([held | {"exclude_reason": "kept"}]))
+    fresh = {"exclude": False, "trainable": True, "exclude_reason": None}
+    game_registry.save_registry([{"game_id": g, **fresh} for g in (GAME, "other")])
+    first, second = json.loads(path.read_text())
+    assert first == held | {"exclude_reason": "kept"}
+    assert second == {"game_id": "other", **fresh}
+
+
+def test_the_files_own_rotation_tag_is_used(game, monkeypatch):
+    folder, _, args = game
+    monkeypatch.setattr(add_game, "frame_rotation", lambda _: 180)
+    add_game.main(args)
+    record = json.loads((folder / "game.json").read_text())
+    assert record["video_rotation"] == -180 and record["orientation"] == "upside_down"
+
+
+def test_an_outline_outside_the_picture_is_refused(game):
+    folder, _, args = game
+    (folder.parent / "outline.json").write_text(json.dumps([*OUTLINE[:9], [99, 9]]))
+    with pytest.raises(SystemExit, match="leaves the picture"):
+        add_game.main(args)
 
 
 def test_a_registry_that_cannot_be_written_leaves_no_half_game(game, monkeypatch):

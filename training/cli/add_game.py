@@ -107,6 +107,7 @@ def build_record(
         "exclude": True,
         "exclude_reason": NOT_RELEASED,
         "video_source": "segments",
+        "orientation": "upside_down" if rotation else "right_side_up",
         "video_rotation": rotation,
         "game_state": [],
     }
@@ -129,7 +130,7 @@ def registry_line(record: dict, files: list[Path], kind: str) -> dict:
         "path": record["video_dir"],
         "segments": [f.name for f in files],
         "segment_count": len(files),
-        "orientation": "right_side_up",
+        "orientation": record["orientation"],
         "video_source": "segments",
         "video_format": kind,
         "corrected_video": None,
@@ -169,11 +170,12 @@ def save(target: Path, registry_path: Path, record: dict, line: dict) -> None:
         backup = registry_path.with_name(f"{registry_path.name}.bak_{game_id}")
         shutil.copy2(registry_path, backup)
         try:
-            with open(target, "x", encoding="utf-8") as out:
-                json.dump(record, out, indent=2)
+            out = open(target, "x", encoding="utf-8")
         except FileExistsError:
             raise SystemExit(f"refused: {target} was written meanwhile") from None
         try:
+            with out:
+                json.dump(record, out, indent=2)
             write_json(registry_path, [*registry, line])
         except BaseException:
             target.unlink()

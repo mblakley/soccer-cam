@@ -6,8 +6,8 @@
   `game.json` and its registry line. The earlier builder was a script on the server that was never
   committed. Checked on one Niagara Falls segment: frames, size, rate and rotation equal its record.
 - New games start excluded and not trainable, with an unverified outline and no halves. A person sets
-  those on the outline and halves pages. Rebuilding the whole registry with `game_registry` works those
-  two flags out again from the video format, so set them again after a rebuild.
+  those on the outline and halves pages. Rebuilding the whole registry with `game_registry` now keeps
+  every excluded game excluded.
 
 ## 2026-12-24 — "Light" stabilization no longer shifts wide videos sideways
 

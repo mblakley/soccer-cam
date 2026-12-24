@@ -7,6 +7,8 @@ The single source of truth for which games to include in training.
 import json
 from pathlib import Path
 
+from video_grouper.utils.locking import FileLock
+
 REGISTRY_PATH = Path("F:/training_data/game_registry.json")
 
 # Old game_id -> new game_id mapping for migration
@@ -325,10 +327,18 @@ def build_registry() -> list[dict]:
 
 
 def save_registry(games: list[dict]):
-    """Save registry to disk."""
+    """Save registry to disk. A game excluded in the registry on disk stays excluded: a person or a
+    tool did that for a reason the recording's format does not show."""
     REGISTRY_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with open(REGISTRY_PATH, "w") as f:
-        json.dump(games, f, indent=2)
+    with FileLock(str(REGISTRY_PATH), timeout=30):
+        kept = {g["game_id"]: g for g in load_registry() if g.get("exclude")}
+        for game in games:
+            old = kept.get(game["game_id"])
+            if old and not game["exclude"]:
+                game["exclude"], game["trainable"] = True, False
+                game["exclude_reason"] = old.get("exclude_reason")
+        with open(REGISTRY_PATH, "w") as f:
+            json.dump(games, f, indent=2)
 
 
 def load_registry() -> list[dict]:
