@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from training.player_tracks.appearance import kit_features, load_crops
+from training.player_tracks.holders import one_holder
 from training.player_tracks.long_join import join_pieces, splice_gaps
 from training.player_tracks.run import as_json, clip_samples, team_kits
 from training.player_tracks.tracking import track_clip
@@ -197,7 +198,7 @@ def track(clips, cfg, output, join=True, looks=False, dark_hues=True, camera=Non
     )
     if seen is not None and seen.cache:
         seen.save(saved)
-    result = as_json(pieces, joins, header, cfg)
+    result = as_json(one_holder(pieces), joins, header, cfg)
     result |= {"kit": header["kit"], "clips": header["clips"]}
     Path(output).write_text(json.dumps(result), encoding="utf-8")
     log("done")

@@ -156,10 +156,12 @@ def summary(pieces, joins):
 
 
 def track_entry(i, p):
+    # ``held`` and ``side`` come from holders.one_holder, which has the last word.
+    named = hasattr(p, "held")
     entry = {
         "id": i,
-        "team": p.team(),
-        "number": getattr(p, "known", None) or p.number(),
+        "team": p.side if named else p.team(),
+        "number": p.held if named else getattr(p, "known", None) or p.number(),
         "frames": [int(f) for f in p.frames],
         "boxes": [[round(float(v), 1) for v in b[:4]] for b in p.boxes],
     }
@@ -279,7 +281,9 @@ def main():
     )
     if looks is not None:
         looks.save(args.crops.with_suffix(".looks.npz"))
-    result = as_json(pieces, joins, header, cfg)
+    from training.player_tracks.holders import one_holder
+
+    result = as_json(one_holder(pieces), joins, header, cfg)
     args.output.write_text(json.dumps(result), encoding="utf-8")
     print(json.dumps(result["summary"]))
 

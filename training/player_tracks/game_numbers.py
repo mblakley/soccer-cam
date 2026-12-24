@@ -63,11 +63,22 @@ def strong(track):
     return None if got in BLANK else got
 
 
-def solve(tracks, fps, roster, roster_team, floor=CUTS[0]):
-    """``{track index: (number, evidence)}``, strongest evidence first."""
+def solve(tracks, fps, roster, roster_team, floor=CUTS[0], held=None):
+    """``{track index: (number, evidence)}``, strongest evidence first.
+
+    ``held`` gives numbers already handed out, one or ``None`` per track: those tracks
+    are left alone and their numbers are not given to anyone on the field with them.
+    """
     known = {(t.team, strong(t)) for t in tracks} | {(roster_team, n) for n in roster}
+    held = held or [None] * len(tracks)
+    players = defaultdict(Player)
+    for i, (t, number) in enumerate(zip(tracks, held, strict=True)):
+        if number:
+            players[t.team, number].add(i, t, [])
     wanted = []
     for i, t in enumerate(tracks):
+        if held[i]:
+            continue
         got = evidence(t.raw)
         if not got or got[1] < floor:
             continue
@@ -77,7 +88,6 @@ def solve(tracks, fps, roster, roster_team, floor=CUTS[0]):
             allowed = (t.team, got[0]) in known
         if allowed:
             wanted.append((-got[1], i, got[0]))
-    players = defaultdict(Player)
     out = {}
     for lead, i, number in sorted(wanted):
         player = players[tracks[i].team, number]
@@ -213,6 +223,7 @@ def main(argv=None):
     )
     solved = solve(tracks, fps, roster, args.roster_team)
     shares, union = {}, {}
+    filled = solve(tracks, fps, roster, args.roster_team, held=today)
     for cut in CUTS:
         names = [
             solved[i][0] if i in solved and solved[i][1] >= cut else None
@@ -221,9 +232,11 @@ def main(argv=None):
         key = f"evidence>={cut}"
         shares[key] = round(share(tracks, names), 3)
         # Today's names kept, the game-wide solve filling only what they leave.
-        union[key] = round(
-            share(tracks, [a or b for a, b in zip(today, names, strict=True)]), 3
-        )
+        more = [
+            a or (filled[i][0] if i in filled and filled[i][1] >= cut else None)
+            for i, a in enumerate(today)
+        ]
+        union[key] = round(share(tracks, more), 3)
     result = {
         "schema": "game_numbers/1",
         "clips": sources,
