@@ -132,6 +132,41 @@ def thin(finds: dict, people: dict, every: int) -> tuple[dict, dict]:
     )
 
 
+def drop_spares(finds: dict, polygon, fps: float, seconds: float, edge: float) -> dict:
+    """``finds`` without balls that lie still beside the field.
+
+    A ball at rest on the field is the game ball; one that rests for ``seconds`` at the line or outside
+    it is a spare (owner's rule, DECISIONS 2026-12-24). ``edge`` px inside the outline still count as the
+    line, because outlines are drawn by hand. Still means finds of 0.2 or more within 8 px, never more
+    than 2 s apart. A game ball waiting that long at the line is dropped too: the path then has a gap
+    there and goes on when the ball is played.
+    """
+    from scipy.spatial import cKDTree  # noqa: PLC0415
+
+    from training.experiments.hare.field_score import edge_px  # noqa: PLC0415
+
+    seen = [(int(t), *f[:2]) for t, rows in finds.items() for f in rows if f[2] >= 0.2]
+    if not seen:
+        return finds
+    when = np.array([f[0] for f in seen]) / fps
+    tree = cKDTree(np.array([f[1:] for f in seen], float))
+    outline = np.asarray(polygon, np.float32)
+
+    def spare(t: float, f) -> bool:
+        if edge_px(outline, f) >= edge:
+            return False
+        times = np.unique(when[tree.query_ball_point(f[:2], 8)])
+        runs = np.split(times, np.flatnonzero(np.diff(times) > 2) + 1)
+        return any(
+            len(run) and run[0] - 2 <= t <= run[-1] + 2 and run[-1] - run[0] >= seconds
+            for run in runs
+        )
+
+    return {
+        t: [f for f in rows if not spare(int(t) / fps, f)] for t, rows in finds.items()
+    }
+
+
 def choose(clip, field, finds, people, out: Path, field_format="11v11") -> dict:
     """Run the shared framer; returns ``{frame: [x, y, source]}``."""
     from video_grouper.pipeline.steps.clip_framer import (  # noqa: PLC0415
@@ -173,6 +208,12 @@ def main(argv=None):
     ap.add_argument("--finds", type=Path, nargs="+", required=True)
     ap.add_argument("--every", type=int, required=True)
     ap.add_argument("--field-format", default="11v11")
+    ap.add_argument(
+        "--spare-seconds",
+        type=float,
+        help="leave out balls that lie still this long at or outside the line",
+    )
+    ap.add_argument("--spare-edge", type=float, default=25)
     ap.add_argument("--fps", type=float, help="instead of the clip's measured speed")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--require-clean", action="store_true")
@@ -191,7 +232,13 @@ def main(argv=None):
         named = head.get("source_sha256") or head.get("game")
         if named and named not in (clip["source_sha256"], clip["game_id"]):
             raise SystemExit(f"refused: {path} is of another video")
-    finds, people = thin(join(a.finds)[0], join(a.players)[1], a.every)
+    finds, people = join(a.finds)[0], join(a.players)[1]
+    count = sum(map(len, finds.values()))
+    if a.spare_seconds:
+        outline = json.loads(a.field.read_bytes())["polygon"]
+        finds = drop_spares(finds, outline, clip["fps"], a.spare_seconds, a.spare_edge)
+    spares = count - sum(map(len, finds.values()))
+    finds, people = thin(finds, people, a.every)
     a.out.mkdir(parents=True)
     tick = time.time()
     path = choose(clip, a.field, finds, people, a.out, a.field_format)
@@ -203,6 +250,7 @@ def main(argv=None):
         "source_height": clip["size"][1],
         "looks": len(finds),
         "every": a.every,
+        "spare_finds_left_out": spares,
         "choose_seconds": time.time() - tick,
         "version": version,
     }

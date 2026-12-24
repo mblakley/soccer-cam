@@ -140,3 +140,20 @@ def test_a_whole_game_counts_frames_over_its_segments(tmp_path, mock_file_system
     assert marks["samples"] == [
         {"frame": 105, "state": "ball", "source_xy": [7.0, 8.0]}
     ]
+
+
+def test_only_a_ball_lying_still_beside_the_field_is_left_out():
+    field = [[100, 100], [1100, 100], [1100, 600], [100, 600]]
+    finds = {}
+    for t in range(0, 400, 4):  # 20 s at 20 frames a second
+        finds[t] = [
+            [500 + t % 3, 110, 0.9],  # rests at the line all the time
+            [500, 80, 0.1],  # a weak find elsewhere
+            [600, 300, 0.8],  # rests on the field: the game ball
+            [100 + 2 * t, 95, 0.7],  # rolls along the line
+        ]
+        if t < 160:
+            finds[t].append([900, 90, 0.9])  # waits 8 s for a throw-in
+    kept = clip_path.drop_spares(finds, field, 20.0, 10, 25)
+    assert all(rows == finds[t][1:] for t, rows in kept.items())
+    assert clip_path.drop_spares({0: []}, field, 20.0, 10, 25) == {0: []}

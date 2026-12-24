@@ -35,6 +35,53 @@ search is asked for after 20 frames without the ball.
 five-minute Fairport clip below, 22 of 118 judged frames have no visible ball. All near marks are in, and 40
 others a game. So 73% is a share of visible balls, not of game time.
 
+## 2026-12-24 — Planned: leave out balls that lie still beside the field
+
+**Question.** Does the path stay on the game ball if a ball that lies still at or outside the line is left
+out? In Western (entry below) the hare's path went to a second ball lying near the far line for about
+20 seconds, while play was elsewhere. Both finders see that ball; the hare scores it higher.
+
+**Test.** `clip_path.py --spare-seconds 10`: a find is left out if finds of 0.2 or more stay within 8 px of
+it for 10 s or longer, never more than 2 s apart, and it lies outside the outline or less than 25 px
+inside it. A ball at rest further in stays: that is the game ball (DECISIONS 2026-12-24). The same saved
+finds, players, clips and framer as the entry below, for both finders, at 8 and 16 frames.
+
+**Rule, fixed before the run.** The one below, with the filter on for both finders: at 8 frames, over the
+judged time of the three clips together, the hare's path is on the right ball at most 5 points less than
+Detector B's, and on a wrong object no more than Detector B's. The settings are not changed afterwards.
+
+**Limits.** The filter was written after looking at Western, and its numbers were chosen knowing that ball,
+so a pass here only allows the test on the unseen game. It looks at finds before and after each moment, as a
+film made after the game can. A game ball waiting 10 s or longer at the line is left out too.
+
+## 2026-12-24 — The hare in the shared path chooser: better on two clips, but on a wrong ball too often
+
+**Answer.** It does not pass the rule fixed below. The path is far better than in the hare's films, so how it
+followed was a large part of the trouble. But it is on a wrong object more than Detector B's path is.
+
+At 8 frames between looks, same framer and players, code `4fea74f8`:
+
+| Clip | Finder | Marks within 5 degrees | On the right ball | On a wrong object | Worst loss |
+|---|---|---:|---:|---:|---:|
+| Lakefront 06.10 | hare | 86/92 | 93% | 5% | 2.1 s |
+| | Detector B | 90/92 | 97% | 2% | 1.5 s |
+| Cuyahoga 03.21 | hare | 60/65 | 96% | 1% | 0.6 s |
+| | Detector B | 46/65 | 73% | 12% | 4.3 s |
+| Western 05.30 | hare | 89/135 | 68% | 26% | 10.0 s |
+| | Detector B | 108/135 | 78% | 12% | 9.6 s |
+| Together, 192 s | hare | | 79% | 17% | |
+| | Detector B | | 82% | 9% | |
+
+- **The rule:** right 79% against at least 77%, met; wrong 17% against at most 9%, not met.
+- **How often to look:** every 4 frames 80% right and 16% wrong, every 16 frames 76% and 17%. The hare loses
+  less than Detector B when it looks less often (82% to 63% for Detector B from 8 to 16).
+- **Where it goes wrong:** in Western the path sits on a second ball near the far line for about 20 s, and
+  later follows players' heads while the real ball is close to the camera and mostly not among the finds.
+- **Speed:** 1.1 to 1.3 s per look on the 4070 machine's processor, 268 to 318 crops each. A look every 8
+  frames of a 90-minute game would take 4 to 5 hours for the search alone.
+- **Limits:** three short clips, one run, and the hare has trained on all three games. Fairport 05.28 was
+  still running when this was written.
+
 ## 2026-12-24 — Planned: the hare's finds in the shared path chooser
 
 **Question.** Is the hare's film weak because of the hare, or because of how it follows? Detector B with the
