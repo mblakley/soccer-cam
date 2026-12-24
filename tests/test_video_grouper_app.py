@@ -699,6 +699,8 @@ class TestPipelinePlacement:
             assert app.pipeline_discovery_processor in app.processors
             # The service runs the pipeline with a direct upload chain.
             assert app.pipeline_processor.upload_processor is app.upload_processor
+            # In a child process, so a step cannot freeze the web page.
+            assert app.pipeline_processor.separate_process
         finally:
             shutdown_app(app)
 

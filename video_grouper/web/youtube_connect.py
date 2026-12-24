@@ -32,6 +32,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from video_grouper.api_integrations.ttt_api import _decode_jwt_payload
+from video_grouper.utils.private_files import write_private
 from video_grouper.web import chrome as _chrome
 from video_grouper.web.auth_status import clear_auth_needed
 
@@ -123,7 +124,7 @@ def _raw_youtube_credentials(token_file: Path):
     creds = google.oauth2.credentials.Credentials.from_authorized_user_info(data)
     if not creds.valid:
         creds.refresh(GRequest())
-        token_file.write_text(creds.to_json(), encoding="utf-8")
+        write_private(token_file, creds.to_json())
     return creds
 
 
@@ -310,7 +311,7 @@ def build_router(storage_path: str) -> APIRouter:
         email = _id_token_email(creds)
         yt_dir = entry["storage"] / "youtube"
         yt_dir.mkdir(parents=True, exist_ok=True)
-        (yt_dir / "token.json").write_text(creds.to_json(), encoding="utf-8")
+        write_private(yt_dir / "token.json", creds.to_json())
         clear_auth_needed(str(entry["storage"]), "youtube")
         # An earlier provisioning run belongs to the previous connection; its
         # "ready" must not be shown for this one.

@@ -233,28 +233,24 @@ async def _run_detector(
     truncated_end: bool = False,
     anchors: dict | None = None,
 ) -> dict | None:
-    """Load the polygon and run the detector off the event loop.
+    """Load the polygon and run the detector in a process of its own (opening its
+    model can hold up every thread of the process it is in).
 
     ``anchors`` (optional) is the {boundary: Anchor} map of parent event-tap
     priors the caller fetched from TTT (see maybe_resolve_phase_game_start)."""
-    import asyncio
-    from functools import partial
-
-    from video_grouper.inference.phase_detector import detect_phases
+    from video_grouper.pipeline.step_process import StepProcess
 
     polygon = _load_field_polygon(group_dir, combined_video_path)
     if not polygon:
         return None
-    return await asyncio.to_thread(
-        partial(
-            detect_phases,
+    async with StepProcess() as process:
+        return await process.detect_phases(
             combined_video_path,
             polygon,
             truncated_start=truncated_start,
             truncated_end=truncated_end,
             anchors=anchors,
         )
-    )
 
 
 def _group_recording_start(group_dir: str, storage_path: str | None):

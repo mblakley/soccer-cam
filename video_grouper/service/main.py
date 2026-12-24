@@ -173,6 +173,11 @@ class SoccerCamService(win32serviceutil.ServiceFramework):
 
 
 def main():
+    if sys.argv[1:2] == ["--processing-worker"]:
+        # The child process this service runs its video processing in.
+        from video_grouper.pipeline import step_process
+
+        sys.exit(step_process.command(sys.argv[1:]))
     if sys.argv[1:2] in (["--probe-cuda-runtime"], ["--runtime-report"]):
         # Child-process and diagnostic modes, before any service handling.
         from video_grouper.inference import runtime_select
@@ -182,6 +187,10 @@ def main():
         from video_grouper.pipeline import self_check
 
         sys.exit(self_check.command(sys.argv[1:]))
+    if sys.argv[1:2] == ["--protect-files"]:
+        from video_grouper.utils import private_files
+
+        sys.exit(private_files.command())
     if len(sys.argv) == 1:
         servicemanager.Initialize()
         servicemanager.PrepareToHostSingle(SoccerCamService)

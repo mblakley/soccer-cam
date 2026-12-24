@@ -248,6 +248,10 @@ Section "Install" SecInstall
     ; unwind), 20 x 500ms = 10s for the force-killed tray.
     !insertmacro WaitForServiceStopped 60
     !insertmacro WaitForProcessGone "SoccerCamTray.exe" 20
+    ; The service runs video processing in a second SoccerCamService.exe,
+    ; which ends with it. Make sure neither still holds the files.
+    nsExec::ExecToLog 'taskkill /F /IM SoccerCamService.exe'
+    !insertmacro WaitForProcessGone "SoccerCamService.exe" 20
 
     ; Windows can hold the image section a moment past process exit.
     Sleep 500
@@ -323,6 +327,18 @@ Section "Install" SecInstall
     ; it lets us tighten the retry policy in later releases without
     ; needing a clean reinstall.
     nsExec::ExecToLog 'sc.exe failure SoccerCamService reset= 86400 actions= restart/5000/restart/30000/restart/60000'
+
+    ; Let signed-in users restart this one service from the tray. This is the
+    ; list Windows gives a new service, with start (RP) and stop (WP) added for
+    ; interactive users (IU); they could already read its status. SYSTEM (SY),
+    ; administrators (BA) and services (SU) keep what they had, and nobody
+    ; gains the right to change the service (DC) or this list (WD, WO).
+    nsExec::ExecToLog 'sc.exe sdset SoccerCamService "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRPWPLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)"'
+
+    ; Record who is installing, and limit config.ini and the sign-in files an
+    ; earlier version left to them, SYSTEM and administrators. The service
+    ; keeps the files it writes that way (utils/private_files.py).
+    nsExec::ExecToLog '"$INSTDIR\SoccerCamService.exe" --protect-files'
 
     !insertmacro WritePhase "service-installed"
 

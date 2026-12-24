@@ -1,13 +1,15 @@
 """How far a running ball detection is, for the status page.
 
-Held in memory: detection and the web app run in the same process, so a page
-reload finds it, and a restarted service starts with none instead of showing
-where an interrupted run had been.
+Held in the memory of the process that serves the web app, so a page reload finds
+it, and a restarted service starts with none instead of showing where an
+interrupted run had been. Detection runs in a child process
+(``pipeline/step_process.py``), which forwards its progress there.
 """
 
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 
 #: Time left is shown once this much of the run has been measured.
@@ -21,6 +23,14 @@ STALE_SECONDS = 600.0
 
 _lock = threading.Lock()
 _running: dict[str, "DetectionProgress"] = {}
+_forward: Callable[[str, str, tuple], None] | None = None
+
+
+def forward_to(send: Callable[[str, str, tuple], None]) -> None:
+    """Also hand every run's start, updates and end to ``send(event, recording,
+    values)``: the child process's way to the process that serves the web app."""
+    global _forward
+    _forward = send
 
 
 @dataclass(frozen=True)
@@ -44,16 +54,22 @@ class DetectionProgress:
     def __enter__(self) -> "DetectionProgress":
         with _lock:
             _running[self._recording] = self
+        if _forward is not None:
+            _forward("start", self._recording, ())
         return self
 
     def __exit__(self, *exc: object) -> None:
         with _lock:
             if _running.get(self._recording) is self:
                 del _running[self._recording]
+        if _forward is not None:
+            _forward("end", self._recording, ())
 
     def update(self, done: int, total: int, replayed: int = 0) -> None:
         """``done`` of ``total`` video frames; ``replayed`` samples so far came
         from an earlier run's checkpoint, which says nothing about the speed."""
+        if _forward is not None:
+            _forward("update", self._recording, (done, total, replayed))
         now = self._clock()
         with _lock:
             if replayed > self._replayed:

@@ -27,6 +27,7 @@ import httpx
 from video_grouper.utils.config import load_config
 from video_grouper.utils.logger import get_logger, setup_logging_from_config
 from video_grouper.utils.paths import get_shared_data_path
+from video_grouper.utils.private_files import write_private
 
 logger = get_logger(__name__)
 
@@ -48,7 +49,7 @@ def _load_state(storage_path: str | Path) -> dict:
 def _save_state(storage_path: str | Path, data: dict) -> None:
     p = _state_path(storage_path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    write_private(p, json.dumps(data, indent=2))
 
 
 def _master_client(

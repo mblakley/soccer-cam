@@ -240,6 +240,16 @@ def select_onnx_runtime() -> Selection:
         return _selection
 
 
+def adopt(choice: Selection) -> None:
+    """Use the choice the parent process made, instead of choosing again."""
+    global _selection
+    with _lock:
+        if _selection is None:
+            if choice.build == "directml" and choice.path:
+                _use_directml(Path(choice.path))
+            _selection = choice
+
+
 def loaded_build(module: ModuleType | None = None) -> str:
     """Which build the imported ``onnxruntime`` really is, from where it loaded."""
     module = module or sys.modules.get(PACKAGE)

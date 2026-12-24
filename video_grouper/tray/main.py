@@ -7,7 +7,6 @@ import time
 import webbrowser
 from pathlib import Path
 
-import win32serviceutil
 from PyQt6.QtCore import (
     QObject,
     QRunnable,
@@ -23,9 +22,12 @@ from PyQt6.QtGui import QAction, QIcon
 from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from video_grouper.task_processors.register_tasks import register_tray_tasks
+from video_grouper.tray.first_page import open_when_ready
+from video_grouper.tray.service_control import restart_service
 from video_grouper.utils.config import Config, load_config
 from video_grouper.utils.logger import get_logger, setup_logging
 from video_grouper.utils.paths import get_shared_data_path
+from video_grouper.utils.private_files import can_read as can_read_config
 from video_grouper.utils.tray_presence import TRAY_LOCK_FILENAME, tray_runs_pipeline
 from video_grouper.utils.youtube_upload import authenticate_youtube
 from video_grouper.version import get_full_version, get_version
@@ -247,6 +249,8 @@ class SystemTrayIcon(QSystemTrayIcon):
     # thread; config reads do disk I/O).
     update_pending_signal = Signal(str, bool)
     update_cleared_signal = Signal()
+    # The error for the user; empty when the service restarted.
+    service_restarted_signal = Signal(str)
 
     def __init__(self, config_path=None):
         super().__init__()
@@ -262,7 +266,11 @@ class SystemTrayIcon(QSystemTrayIcon):
             self.config_path = get_shared_data_path() / "config.ini"
 
         self.config: Config | None = None
-        if self.config_path.exists():
+        if not can_read_config(self.config_path):
+            # Its passwords are for the person who installed Soccer-Cam. This
+            # user still gets the dashboard and Restart Service.
+            logger.warning("%s belongs to another Windows user", self.config_path)
+        elif self.config_path.exists():
             # The tray shares the service's config.ini and can start first, so
             # it migrates too. Idempotent and lock-guarded, so whichever
             # process gets there first does the work and the other no-ops.
@@ -464,21 +472,19 @@ class SystemTrayIcon(QSystemTrayIcon):
         dashboard_action.triggered.connect(self.open_dashboard)
         menu.addAction(dashboard_action)
 
-        restart_action = QAction("Restart Service", self)
-        restart_action.triggered.connect(self.restart_service)
-        menu.addAction(restart_action)
+        self.restart_action = QAction("Restart Service", self)
+        self.restart_action.triggered.connect(self.restart_service)
+        menu.addAction(self.restart_action)
 
-        # Pause/resume recording. Only meaningful for cameras that
-        # support it (Reolink); skip the menu item otherwise to keep
-        # the menu under the 4-item budget.
-        has_reolink_camera = bool(
-            self.config and any(c.type == "reolink" for c in self.config.cameras)
-        )
-        if has_reolink_camera:
-            self.recording_action = QAction("Pause Recording", self)
-            self.recording_action.triggered.connect(self.toggle_recording)
-            menu.addAction(self.recording_action)
-            self._recording_enabled = True
+        # Pause/resume recording. Only cameras that support it (Reolink)
+        # have it, and the camera is usually added after the tray starts,
+        # so whether to show it is decided each time the menu opens.
+        self.recording_action = QAction("Pause Recording", self)
+        self.recording_action.triggered.connect(self.toggle_recording)
+        menu.addAction(self.recording_action)
+        self._recording_enabled = True
+        self._show_recording_action()
+        menu.aboutToShow.connect(self._show_recording_action)
 
         menu.addSeparator()
 
@@ -512,6 +518,7 @@ class SystemTrayIcon(QSystemTrayIcon):
         self.activated.connect(self.icon_activated)
         self.update_pending_signal.connect(self.on_update_pending)
         self.update_cleared_signal.connect(self.on_update_cleared)
+        self.service_restarted_signal.connect(self.on_service_restarted)
 
     def start_update_checker(self):
         """Start the background poller that mirrors the service's
@@ -603,6 +610,19 @@ class SystemTrayIcon(QSystemTrayIcon):
         self.config = load_config(self.config_path)
         logger.info("Configuration saved.")
 
+    @staticmethod
+    def _reolink_camera(config: Config):
+        """The camera Pause Recording is for; None without one."""
+        return next((c for c in config.cameras if c.type == "reolink"), None)
+
+    def _show_recording_action(self) -> None:
+        try:
+            camera = self._reolink_camera(load_config(self.config_path))
+        except Exception as e:  # being written, or another user's
+            logger.debug("Could not read the cameras for the menu: %s", e)
+            return
+        self.recording_action.setVisible(camera is not None)
+
     def toggle_recording(self):
         """Toggle camera recording on/off via the Reolink API."""
         import asyncio
@@ -612,8 +632,8 @@ class SystemTrayIcon(QSystemTrayIcon):
 
         try:
             config = load_config(self.config_path)
-            cam_config = config.cameras[0] if config.cameras else None
-            if not cam_config or cam_config.type != "reolink":
+            cam_config = self._reolink_camera(config)
+            if cam_config is None:
                 self.showMessage("Recording", "No Reolink camera configured")
                 return
 
@@ -638,20 +658,35 @@ class SystemTrayIcon(QSystemTrayIcon):
             self.showMessage(
                 "Recording",
                 f"Error: {str(e)}",
-                QSystemTrayIcon.MessageIcon.Critical.value,
+                QSystemTrayIcon.MessageIcon.Critical,
             )
 
     def restart_service(self):
-        try:
-            win32serviceutil.RestartService("SoccerCamService")
-            self.showMessage("Service", "Service restarted successfully")
-        except Exception as e:
-            logger.error(f"Error restarting service: {e}")
+        """Restart the service on a thread: stopping it can take a minute."""
+        self.restart_action.setEnabled(False)
+        self.showMessage("Service", "Restarting the service...")
+
+        def work():
+            try:
+                restart_service()
+                error = ""
+            except Exception as e:
+                logger.error("Error restarting service: %s", e, exc_info=True)
+                error = str(e) or type(e).__name__
+            self.service_restarted_signal.emit(error)
+
+        threading.Thread(target=work, name="restart-service", daemon=True).start()
+
+    def on_service_restarted(self, error: str) -> None:
+        self.restart_action.setEnabled(True)
+        if error:
             self.showMessage(
                 "Service",
-                f"Failed to restart service: {str(e)}",
-                QSystemTrayIcon.MessageIcon.Critical.value,
+                f"Could not restart the service. {error}",
+                QSystemTrayIcon.MessageIcon.Critical,
             )
+        else:
+            self.showMessage("Service", "Service restarted successfully")
 
     def on_update_pending(self, version: str, auto_update: bool) -> None:
         """Surface a notification when the service stages a new version.
@@ -751,6 +786,13 @@ class SystemTrayIcon(QSystemTrayIcon):
         QApplication.quit()
 
 
+def _configured_port(config_path: Path) -> int:
+    try:
+        return load_config(config_path).ttt.auth_server_port or 8765
+    except Exception:  # no config yet: the service is about to write one
+        return 8765
+
+
 async def main():
     """Main entry point for the tray application."""
     # Config path: use CLI arg if provided, otherwise default
@@ -783,11 +825,16 @@ async def main():
         from video_grouper.utils.config import config_needs_onboarding
 
         if config_needs_onboarding(config_path):
-            logger.info("Config needs onboarding; opening web wizard")
-            try:
-                webbrowser.open("http://localhost:8765/setup/welcome")
-            except Exception as e:
-                logger.error(f"Could not launch browser for setup: {e}")
+            logger.info("Config needs onboarding; opening web wizard when it answers")
+            threading.Thread(
+                target=open_when_ready,
+                args=(
+                    f"http://localhost:{_configured_port(config_path)}/setup/welcome",
+                    _bootstrap_log_dir().parent / "starting.html",
+                ),
+                name="open-setup",
+                daemon=True,
+            ).start()
 
         # Initialize the tray application. SystemTrayIcon's __init__
         # re-routes the log file from %LOCALAPPDATA%\SoccerCam\logs

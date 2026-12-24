@@ -24,6 +24,8 @@ from urllib.parse import urlencode, urlsplit
 import certifi
 import httpx
 
+from video_grouper.utils.private_files import write_private
+
 logger = logging.getLogger(__name__)
 
 
@@ -383,7 +385,7 @@ class TTTApiClient:
             "expires_at": self._expires_at,
             "sync": self._sync,
         }
-        self._token_file.write_text(json.dumps(data), encoding="utf-8")
+        write_private(self._token_file, json.dumps(data))
         self._token_mtime = self._token_file.stat().st_mtime
         logger.debug("Saved TTT tokens to %s", self._token_file)
 
@@ -451,7 +453,7 @@ class TTTApiClient:
                 if not saved or saved.get("access_token") != access_token:
                     return  # already refreshed (or signed out) meanwhile
                 saved["expires_at"] = 1.0
-                self._token_file.write_text(json.dumps(saved), encoding="utf-8")
+                write_private(self._token_file, json.dumps(saved))
                 self._token_mtime = self._token_file.stat().st_mtime
         except (OSError, TimeoutError, ValueError) as exc:
             logger.debug("TTT: could not save the rejected token state: %s", exc)

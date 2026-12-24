@@ -21,6 +21,8 @@ from video_grouper.task_processors.update_check_processor import UpdateCheckProc
 from video_grouper.utils.config import Config
 from video_grouper.utils.error_tracker import ErrorTracker
 from video_grouper.utils.logger import get_logger, setup_logging_from_config
+from video_grouper.utils.loop_watch import LoopWatch
+from video_grouper.utils.private_files import protect_saved_files
 from video_grouper.version import get_version
 
 # Configure logging will be done after config is loaded
@@ -210,6 +212,7 @@ class SoccerCamApp:
                     if self.config_path is not None
                     else None
                 ),
+                separate_process=True,
             )
             self.pipeline_discovery_processor = PipelineDiscoveryProcessor(
                 storage_path=self.storage_path,
@@ -894,7 +897,11 @@ class SoccerCamApp:
         logger.info("SoccerCamApp initialization complete")
 
     async def run(self):
-        """Run the application."""
+        """Run the application, logging any time its event loop is held up."""
+        with LoopWatch():
+            await self._run()
+
+    async def _run(self):
         logger.info("Running SoccerCamApp")
         await self.initialize()
 
@@ -914,13 +921,11 @@ class SoccerCamApp:
         status_task = asyncio.create_task(self._periodic_status_report())
 
         # Start the headless TTT auth web server when enabled
-        auth_server = None
-        auth_task = None
+        page_server = None
         if self.config.ttt.auth_server_enabled:
             try:
-                import uvicorn
-
                 from video_grouper.web.auth_server import create_app
+                from video_grouper.web.page_server import PageServer
 
                 def _auth_status_provider() -> dict:
                     # get_queue_sizes() reports -1 for processors that aren't
@@ -953,59 +958,12 @@ class SoccerCamApp:
                     on_local_action=self.remote_changes.request_check_in,
                 )
 
-                # Pre-create the listening socket with SO_REUSEADDR so
-                # SCM Stop->Start cycles (config-watch restart,
-                # auto-upgrade handoff, manual Restart-Service) don't
-                # block on Windows TIME_WAIT. Windows defaults to
-                # SO_EXCLUSIVEADDRUSE-ish behavior: until every prior
-                # connection on the port has cleared TIME_WAIT
-                # (~30-240s), bind(8765) returns WSAEADDRINUSE and
-                # uvicorn's loop.create_server raises -> SystemExit(1).
-                # We set SO_REUSEADDR and hand the bound socket to
-                # uvicorn via Server.serve(sockets=[...]). See
-                # uvicorn/server.py:130-146 for the supported branch.
-                import socket as _socket
-
-                _listen_sock = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
-                _listen_sock.setsockopt(_socket.SOL_SOCKET, _socket.SO_REUSEADDR, 1)
-                _listen_sock.bind(
-                    (
-                        self.config.ttt.auth_server_bind,
-                        self.config.ttt.auth_server_port,
-                    )
-                )
-                _listen_sock.listen(2048)
-                _listen_sock.setblocking(False)
-
-                uv_config = uvicorn.Config(
+                page_server = PageServer(
                     auth_app,
-                    # host/port still set for uvicorn's own logging,
-                    # but `sockets=` below overrides where it actually
-                    # listens.
-                    host=self.config.ttt.auth_server_bind,
-                    port=self.config.ttt.auth_server_port,
-                    log_level="info",
-                    access_log=False,
-                    # log_config=None tells uvicorn to leave Python logging alone.
-                    # The default LOGGING_CONFIG references uvicorn.logging.DefaultFormatter
-                    # by string name, which fails to resolve inside frozen
-                    # PyInstaller bundles ("Unable to configure formatter 'default'").
-                    # The app already configured logging via setup_logging().
-                    log_config=None,
-                )
-                auth_server = uvicorn.Server(uv_config)
-                # Keep a reference on self so the socket isn't
-                # garbage-collected (and closed) while uvicorn is
-                # still using its fd.
-                self._auth_listen_sock = _listen_sock
-                auth_task = asyncio.create_task(
-                    auth_server.serve(sockets=[_listen_sock])
-                )
-                logger.info(
-                    "Headless TTT auth server listening on http://%s:%d",
                     self.config.ttt.auth_server_bind,
                     self.config.ttt.auth_server_port,
                 )
+                await page_server.start()
             except Exception as e:
                 logger.error(f"Failed to start headless TTT auth server: {e}")
 
@@ -1017,8 +975,10 @@ class SoccerCamApp:
         # so we tear down and let SCM bring us back up instead. Recovery
         # is configured in NSIS: 5s after stop, the service auto-starts.
         config_watch_task = None
+        protect_task = None
         if self.config_path is not None:
             config_watch_task = asyncio.create_task(self._watch_config_for_restart())
+            protect_task = asyncio.create_task(self._keep_saved_passwords_private())
 
         # All processors are already running their own loops
         # Just wait for shutdown event
@@ -1028,14 +988,14 @@ class SoccerCamApp:
             status_task.cancel()
             if config_watch_task is not None:
                 config_watch_task.cancel()
+            if protect_task is not None:
+                protect_task.cancel()
 
-            if auth_server is not None:
-                auth_server.should_exit = True
-                if auth_task is not None:
-                    try:
-                        await auth_task
-                    except Exception as e:
-                        logger.error(f"Error stopping auth server: {e}")
+            if page_server is not None:
+                try:
+                    await page_server.stop()
+                except Exception as e:
+                    logger.error(f"Error stopping auth server: {e}")
 
             # Stop NTFY response service if it was started
             if ntfy_response_service:
@@ -1046,6 +1006,22 @@ class SoccerCamApp:
                     logger.error(f"Error stopping NTFY response service: {e}")
 
             await self.shutdown()
+
+    _PROTECT_INTERVAL = 60  # seconds between looks at the saved passwords
+
+    async def _keep_saved_passwords_private(self) -> None:
+        """Limit who can read config.ini and the sign-in files: those left by an
+        earlier version, and any copied in by hand later. On Windows this waits
+        until it is known who uses Soccer-Cam (utils/private_files.py)."""
+        assert self.config_path is not None
+        while True:
+            try:
+                await asyncio.to_thread(
+                    protect_saved_files, self.config_path, self.storage_path
+                )
+            except Exception:
+                logger.exception("Could not check who can read the saved passwords")
+            await asyncio.sleep(self._PROTECT_INTERVAL)
 
     # Restart safety knobs. Tuned for the wizard-save-then-/config-edit
     # path the user actually walks during onboarding.

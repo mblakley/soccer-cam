@@ -20,6 +20,8 @@ from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
+from video_grouper.utils.private_files import write_private
+
 logger = logging.getLogger(__name__)
 
 SCOPES = ["https://www.googleapis.com/auth/drive.file"]
@@ -117,8 +119,7 @@ class GoogleDriveUploader:
     def _save_token(self, creds: Credentials) -> None:
         """Save OAuth token to disk."""
         Path(self.token_dir).mkdir(parents=True, exist_ok=True)
-        with open(self.token_path, "w") as f:
-            f.write(creds.to_json())
+        write_private(self.token_path, creds.to_json())
         logger.info("Google Drive token saved to %s", self.token_path)
 
     def upload_file(

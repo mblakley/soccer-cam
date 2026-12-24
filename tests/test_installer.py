@@ -700,3 +700,70 @@ def test_an_upgrade_also_removes_the_old_addons_bytecode():
     payload = body.index(r'File /r "..\dist\SoccerCam\*"')
     line = r'Delete "$INSTDIR\_internal\runtime\__pycache__\camsh.*.pyc"'
     assert line in body and body.index(line) < payload
+
+
+def test_an_upgrade_waits_for_the_processing_process_before_copying():
+    """The service's child process is a second SoccerCamService.exe: it maps the
+    files an upgrade replaces."""
+    install = _install()
+    stopped = install.index("!insertmacro WaitForServiceStopped")
+    killed = install.index("taskkill /F /IM SoccerCamService.exe")
+    gone = install.index('WaitForProcessGone "SoccerCamService.exe"')
+    assert stopped < killed < gone < install.index("File /r")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="reads the list with Windows")
+def test_signed_in_users_may_restart_the_service_and_no_more():
+    import win32security
+    import win32service
+
+    (sddl,) = re.findall(r'sc\.exe sdset SoccerCamService "([^"]+)"', _install())
+
+    def rights(text):
+        dacl = win32security.ConvertStringSecurityDescriptorToSecurityDescriptor(
+            text, win32security.SDDL_REVISION_1
+        ).GetSecurityDescriptorDacl()
+        listed = {}
+        for i in range(dacl.GetAceCount()):
+            (kind, _flags), mask, sid = dacl.GetAce(i)
+            assert kind == win32security.ACCESS_ALLOWED_ACE_TYPE
+            listed[win32security.ConvertSidToStringSid(sid)] = mask
+        return listed
+
+    users = "S-1-5-4"  # INTERACTIVE
+    # What Windows gives a new service ("sc sdshow" of a fresh one).
+    before = rights(
+        "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)"
+        "(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)"
+    )
+    after = rights(sddl)
+    added = win32service.SERVICE_START | win32service.SERVICE_STOP
+    assert after == {**before, users: before[users] | added}
+
+    from video_grouper.tray.service_control import RIGHTS
+
+    assert after[users] & RIGHTS == RIGHTS
+    assert not after[users] & (
+        win32service.SERVICE_CHANGE_CONFIG
+        | 0x00010000  # DELETE
+        | 0x00040000  # WRITE_DAC
+        | 0x00080000  # WRITE_OWNER
+    )
+
+
+def test_the_service_rights_are_set_on_new_installs_and_upgrades():
+    install = _install()
+    at = install.index("sc.exe sdset SoccerCamService")
+    registered = install.index("--startup delayed install")
+    assert install.index("${EndIf}", registered) < at
+    assert at < install.index("sc.exe start SoccerCamService")
+
+
+def test_saved_passwords_are_limited_on_new_installs_and_upgrades():
+    install = _install()
+    at = install.index('SoccerCamService.exe" --protect-files')
+    registered = install.index("--startup delayed install")
+    assert install.index("${EndIf}", registered) < at
+    # Before the service or the tray can read or write them.
+    assert at < install.index("sc.exe start SoccerCamService")
+    assert install[:at].count("${If}") == install[:at].count("${EndIf}")

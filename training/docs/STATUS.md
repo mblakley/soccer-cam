@@ -1,10 +1,54 @@
 # Current Status
 
+## 2026-12-24 — Pause Recording appears once a Reolink camera is added
+
+- The tray decides whether to show **Pause Recording** each time its menu opens, instead of once
+  when it starts, and uses the Reolink camera when other cameras are configured too.
+
+## 2026-12-24 — The first page waits for the service
+
+- After an install the tray opens setup when the service answers (`tray/first_page.py`) instead of
+  at once. After two minutes it opens a page saying that Soccer-Cam is still starting, and setup
+  follows by itself.
+
+## 2026-12-24 — Saved passwords are private
+
+- `config.ini`, its backup, the TTT, YouTube and Google Drive sign-in files and the worker tokens are
+  limited to SYSTEM (or the service's account), administrators and the Windows user who installed
+  Soccer-Cam; on Linux and in Docker to their owner (mode 0600). `utils/private_files.py` writes
+  them all, and the service limits whatever an earlier version or a copy left open. See DECISIONS
+  2026-12-24.
+
+## 2026-12-24 — Signed-in users can restart the service from the tray
+
+- The installer adds start and stop to what signed-in Windows users may do with `SoccerCamService`
+  (they could already read its state). Nothing else about who may control it changes.
+- The tray's **Restart Service** (`tray/service_control.py`) opens the service with only those
+  rights, waits on a thread for it to stop and start, and says why when it cannot.
+
+## 2026-12-24 — The status page reopens itself
+
+- `web/page_server.py` serves the page and asks it for an answer every 15 seconds. If its listening
+  socket was closed (Windows' asyncio does that after one failed incoming connection), its server
+  stopped, or it stays silent for three checks, the page is opened again. A port that is taken at
+  start is tried again too.
+
+## 2026-12-23 — Video processing runs in its own process
+
+- The service runs pipeline steps, and the game-start detector, in a child process, so opening a
+  model no longer stops the status page, camera polling or a stop request. See DECISIONS
+  2026-12-23 (c).
+- `--tracking-check` now runs its steps in a child process too, so the build workflow checks that
+  the installed program can start one.
+- The log records how long each model took to open (and how much of it was loading the graphics
+  libraries), and any time the service's event loop is held up for more than 5 seconds, with the
+  code it was in.
+
 ## 2026-12-23 — Ball detection shows percent done and time left
 
 - Status shows both under the recording's steps, from frames done and the speed of the last
   minutes (`inference/detection_progress.py`). Time left appears after 20 samples and 60 seconds. It is
-  held in memory, so a restarted service shows nothing from the interrupted run.
+  held in the service's memory (the process that detects sends it there), so a restarted service shows nothing from the interrupted run.
 
 ## 2026-12-23 — Ball tracking is a choice in setup
 

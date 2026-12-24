@@ -41,6 +41,7 @@ from video_grouper.pipeline.manifest import PipelineManifest
 if TYPE_CHECKING:
     from video_grouper.integrations.recordings import IRecordingSink
     from video_grouper.pipeline.resources import ResourceManager
+    from video_grouper.pipeline.step_process import StepProcess
 
 logger = logging.getLogger(__name__)
 
@@ -134,9 +135,13 @@ class PipelineRunner:
         pipeline_preset: str | None = None,
         step_defaults: dict[str, dict[str, Any]] | None = None,
         runtime_running: Callable[[str], bool | None] | None = None,
+        step_process: StepProcess | None = None,
     ):
         self.specs = list(specs)
         self.runtime = runtime
+        # Where steps run: a child process, so a step cannot freeze this one.
+        # None runs them here.
+        self._step_process = step_process
         self.resource_manager = resource_manager
         # Install-level settings for a step type ([AUTOCAM]'s path and licence),
         # filled into a step a reprocess preset swaps in (see apply_overrides).
@@ -306,14 +311,17 @@ class PipelineRunner:
             manifest.mark_running(spec.step_id, spec.type, fp, self.runtime)
             await self._report_step(spec.step_id, spec.type, "running")
             try:
-                ok = await self._run_step(step, manifest, ctx)
+                ok = await self._run_step(spec, step, manifest, ctx)
             except Exception as e:  # noqa: BLE001 — surface as a failed step
                 logger.exception("pipeline: step %s raised", spec.step_id)
                 # Classify a libav decode failure so the pipeline_processor can
                 # fire reactive corruption recovery instead of a terminal fail.
                 from video_grouper.utils.ffmpeg_utils import is_decode_corruption_error
 
-                kind = "decode_corruption" if is_decode_corruption_error(e) else None
+                # A step run in the child process was classified there.
+                kind = getattr(e, "error_kind", None) or (
+                    "decode_corruption" if is_decode_corruption_error(e) else None
+                )
                 await self._report_step(
                     spec.step_id, spec.type, "failed", error=f"exception: {e}"
                 )
@@ -388,17 +396,23 @@ class PipelineRunner:
     # ------------------------------------------------------------------
 
     async def _run_step(
-        self, step, manifest: PipelineManifest, ctx: StepContext
+        self, spec: StepSpec, step, manifest: PipelineManifest, ctx: StepContext
     ) -> bool:
         """Run *step*, serialized on its declared resources when a manager is set.
 
         With no resource manager — or a step that declares no resources — this is
         a transparent passthrough, so the pure-sequencing tests stay unaffected.
         """
+
+        async def run() -> bool:
+            if self._step_process is not None:
+                return await self._step_process.run_step(spec, manifest, ctx)
+            return await step.run(manifest, ctx)
+
         if self.resource_manager is not None and step.resources:
             async with self.resource_manager.acquire(step.resources):
-                return await step.run(manifest, ctx)
-        return await step.run(manifest, ctx)
+                return await run()
+        return await run()
 
     def _recorded_outputs_valid(self, manifest: PipelineManifest, step_id: str) -> bool:
         return all(_nonempty_file(p) for p in manifest.produced_paths(step_id).values())

@@ -85,6 +85,7 @@ async def run_check(work: Path) -> dict:
     from video_grouper.pipeline.base import StepContext, StepSpec
     from video_grouper.pipeline.presets import get_preset
     from video_grouper.pipeline.runner import PipelineRunner
+    from video_grouper.pipeline.step_process import StepProcess
 
     group = work / "clip"
     shutil.rmtree(group, ignore_errors=True)
@@ -105,11 +106,14 @@ async def run_check(work: Path) -> dict:
         elif step_type == "ball_detect":
             config["detect_frame_interval"] = 10  # seconds per frame without a GPU
         specs.append(StepSpec(step_id, step_type, config))
-    result = await PipelineRunner(specs).run(
-        str(source),
-        str(output),
-        StepContext(group_dir=group, team_name=None, storage_path=work),
-    )
+    # In a child process, as the service runs it, so this also checks that the
+    # built program can start one.
+    async with StepProcess() as step_process:
+        result = await PipelineRunner(specs, step_process=step_process).run(
+            str(source),
+            str(output),
+            StepContext(group_dir=group, team_name=None, storage_path=work),
+        )
     report: dict = {
         "runtime": runtime.as_dict(),
         "status": result.status,

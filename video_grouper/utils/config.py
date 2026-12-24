@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import configparser
+import io
 import logging
-import os
-import time
 from pathlib import Path
 from typing import Literal
 
@@ -16,6 +15,7 @@ from pydantic import (
 
 from video_grouper.pipeline.config import PipelineConfig
 from video_grouper.utils.config_migrations import current_schema_version
+from video_grouper.utils.private_files import can_read, write_private
 
 logger = logging.getLogger(__name__)
 
@@ -1092,25 +1092,9 @@ def save_config(config: Config, config_path: Path):
             if section_items:
                 parser[alias] = section_items
 
-    # Written to a temporary file beside it and moved into place, so a crash or
-    # a concurrent reader never sees a half-written config. Windows refuses to
-    # replace a file another handle has open; after a few short retries the
-    # file is written in place, as it always was before.
-    tmp = config_path.with_name(config_path.name + ".tmp")
-    with tmp.open("w", encoding="utf-8") as f:
-        parser.write(f)
-    for _ in range(5):
-        try:
-            os.replace(tmp, config_path)
-            return
-        except PermissionError:
-            time.sleep(0.1)
-    logger.warning(
-        "config: %s is held open elsewhere; writing it in place", config_path
-    )
-    with config_path.open("w", encoding="utf-8") as f:
-        parser.write(f)
-    tmp.unlink(missing_ok=True)
+    text = io.StringIO()
+    parser.write(text)
+    write_private(config_path, text.getvalue())
 
 
 def create_default_config(config_path: Path, storage_path: str) -> Config:
@@ -1134,6 +1118,8 @@ def config_needs_onboarding(config_path: Path) -> bool:
     """Check if the config file exists but onboarding hasn't been completed."""
     if not config_path.exists():
         return True
+    if not can_read(config_path):
+        return False  # set up by another Windows user
     try:
         config = load_config(config_path)
         return not config.setup.onboarding_completed
