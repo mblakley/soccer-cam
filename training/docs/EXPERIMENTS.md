@@ -2,6 +2,35 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-24 — Ignoring finds that never move closes most of the gap on unseen games
+
+**Question.** Set in the entry below before this was run: does dropping finds that keep returning to one
+place help on the four unseen games, with the setting taken from the training games?
+
+**Method.** `ignore_still` at `a485d3b2`, clean tree, on the saved finds: 8 px, at least three other
+marked frames, each 600 or more frames away. The same rule is applied to both detectors. One run.
+
+**Result.** Best find is the ball:
+
+| Marks | v8 seed 1 | with the rule | Reference | with the rule |
+|---|---|---|---|---|
+| Near the camera, 316 | 168 | 213 | 262 | 264 |
+| Others, 160 | 63 | 92 | 75 | 77 |
+| All, 476 | 231 | 305 | 337 | 341 |
+
+- 78 marks fixed and 4 broken for v8 seed 1. All four games gain. Still short of the reference.
+- The best model of the wrong-find round goes from 191 to 291, so v8 seed 1 stays ahead of it.
+- The training games repeat the earlier 769 to 797 of 1,277. The gain is larger on unseen games, where
+  the model has not learned the objects standing around the field.
+
+**Limits.** The rule was applied after these games had shown that a still object mattered, so this is
+not a clean test. It sees only marked frames, and uses later frames as well as earlier ones, which a
+film made after the game can do too. A ball resting on one spot in several distant restarts would be
+dropped. It has not been tried inside the film pipeline.
+
+**Next.** The remaining gap is near the camera, 213 against 264. Put the rule in the film's ball search,
+and test it on a game that has not been scored.
+
 ## 2026-12-24 — Checked wrong finds help on practice games but not on unseen ones
 
 **Question, fixed before any score.** Trained on the same data, does the hare put the game ball first
