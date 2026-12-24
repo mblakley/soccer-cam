@@ -1,12 +1,14 @@
-# Compare the ball's path from the hare's finds with Detector B's over a whole recorded game.
+# Compare the ball's path from the hare's finds with Detector B's and the reference's over a recorded game.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File training\experiments\hare\run_game_test.ps1 `
 #       -Work <private folder> -Server <GPU server> -Game '<team folder>\<game folder>' `
 #       -HareDir <the kept hare's run> -BModel <B.onnx> -PersonModel <person.onnx> [-Every 8]
 #
 # Searches the two halves with both finders, looks for players, chooses both paths with balls lying still beside
-# the field left out, and scores them on the game's human marks: <Work>\out\{hare,b}\path.json. The game's
-# recordings are copied to <Work>\segments first and deleted again at the end. For a held-out game this is a
+# the field left out, and scores them on the game's human marks: <Work>\out\{hare,b,reference}\path.json. The
+# reference detector's saved finds lie beside the game and go through the same path chooser. Then it counts
+# how often the ball is in the hare film's picture, and game_compare.py applies the rules: <Work>\compare.json.
+# The game's recordings are copied to <Work>\segments first and deleted again at the end. For a held-out game this is a
 # measurement, never a setting: fix every setting before. Runs from a clean Git checkout, as a job of the
 # worker's queue (training/docs/FLEET.md); its account must be able to open the server's shares. Refuses
 # to start while a model is training. Safe to run again: finished parts are kept.
@@ -53,12 +55,12 @@ $env:PYTHONUNBUFFERED = '1'
 $env:PYTHONDONTWRITEBYTECODE = '1'
 $env:PATH = "$(Split-Path (Split-Path $Python))\Lib\site-packages\torch\lib;$env:PATH"
 Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest",
-      'tests/test_hare_clip_path.py', 'tests/test_hare_path_score.py', 'tests/test_hare_field_score.py')
+      'tests/test_hare_clip_path.py', 'tests/test_hare_path_score.py', 'tests/test_hare_game_compare.py', 'tests/test_hare_field_score.py')
 
 $source = "\\$Server\video\$Game"
 $seg = "$Work\segments"
 New-Item -ItemType Directory -Force $seg, "$Work\rows", "$Work\out" | Out-Null
-foreach ($f in 'game.json', 'ball_labels.jsonl') { Copy-Item "$source\$f" "$seg\$f" -Force }
+foreach ($f in 'game.json', 'ball_labels.jsonl', 'autocam_detections.jsonl') { Copy-Item "$source\$f" "$seg\$f" -Force }
 $info = Get-Content "$seg\game.json" -Raw | ConvertFrom-Json
 $offset = @{}
 foreach ($s in $info.segments) { $offset[$s.seg] = $s.global_offset }
@@ -102,18 +104,29 @@ foreach ($h in $halves) {
   }
 }
 $play = ($halves | ForEach-Object { "$($_[0]):$($_[1])" }) -join ','
-foreach ($finder in 'hare', 'b') {
+foreach ($finder in 'hare', 'b', 'reference') {
+  $finds = if ($finder -eq 'reference') { @("$seg\autocam_detections.jsonl") }
+           else { @("$Work\rows\$finder-h1.json", "$Work\rows\$finder-h2.json") }
   $o = "$Work\out\$finder"
   if (Test-Path "$o\path.json") { Say "kept: $o"; continue }
   if (-not (Test-Path "$o\marks.json")) {   # clip_path writes it last
     if (Test-Path $o) { Rename-Item $o "$finder.unfinished-$(Get-Date -Format HHmmss)" }
-    Run @('-m', 'training.experiments.hare.clip_path', '--game-dir', $seg, '--field', "$Work\field_polygon.json",
-          '--players', "$Work\rows\b-h1.json", "$Work\rows\b-h2.json",
-          '--finds', "$Work\rows\$finder-h1.json", "$Work\rows\$finder-h2.json",
-          '--every', "$Every", '--spare-seconds', "$SpareSeconds", '--out', $o, '--require-clean')
+    $call = @('-m', 'training.experiments.hare.clip_path', '--game-dir', $seg, '--field', "$Work\field_polygon.json",
+              '--players', "$Work\rows\b-h1.json", "$Work\rows\b-h2.json", '--every', "$Every",
+              '--spare-seconds', "$SpareSeconds", '--out', $o, '--require-clean', '--finds') + $finds
+    Run $call
   }
   Run @('-m', 'training.experiments.hare.path_score', '--work', $o, '--marks', "$o\marks.json", '--play', $play,
         '--out', "$o\path.json", '--sightings', "$o\sightings.json", '--require-clean')
 }
+if (-not (Test-Path "$Work\view.json")) {
+  Run @('-m', 'training.experiments.hare.clip_view', '--work', "$Work\out\hare", '--players', "$Work\rows\b-h1.json",
+        "$Work\rows\b-h2.json", '--out', "$Work\view.json", '--require-clean')
+}
+if (-not (Test-Path "$Work\compare.json")) {
+  Run @('-m', 'training.experiments.hare.game_compare', '--game-dir', $seg, '--out-dirs', "$Work\out",
+        '--reference', "$seg\autocam_detections.jsonl", '--view', "$Work\view.json",
+        '--out', "$Work\compare.json", '--require-clean')
+}
 foreach ($f in $copied) { Remove-Item -LiteralPath $f }
-Say 'DONE: both paths chosen and scored; the copied recordings are deleted'
+Say 'DONE: every path chosen and scored; the copied recordings are deleted'

@@ -6,7 +6,7 @@ inside it or not. Over the whole clip it reports the share of black, how many re
 width of the picture (fewer is softer), how tall the players near the ball are in it, and how fast the
 camera turns. Reads no video.
 
-Usage: python -m training.experiments.hare.clip_view --work DIR [DIR ...] --players PLAYERS.json
+Usage: python -m training.experiments.hare.clip_view --work DIR [DIR ...] --players PLAYERS.json [...]
        --out FILE [--marks FILE] [--motion render-motion.json] --require-clean
 """
 
@@ -18,7 +18,7 @@ import numpy as np
 
 from training.cli.cohort_measure import RenderedView, clip_command, motion_report
 from training.experiments.hare import run_version
-from training.experiments.hare.clip_path import read_rows
+from training.experiments.hare.clip_path import join
 
 SCHEMA = "hare_clip_view/1"
 NEAR_BALL_DEG = 12.0
@@ -95,7 +95,7 @@ def main(argv=None):
 
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--work", type=Path, nargs="+", required=True)
-    ap.add_argument("--players", type=Path, required=True)
+    ap.add_argument("--players", type=Path, nargs="+", required=True)
     ap.add_argument("--marks", type=Path)
     ap.add_argument("--motion", type=Path)
     ap.add_argument("--out", type=Path, required=True)
@@ -116,7 +116,7 @@ def main(argv=None):
         if saved.input_sha256 not in sources:
             raise SystemExit("refused: the stabilization is of another video")
         motion = Steadied(saved)
-    people = read_rows(a.players)[1]
+    people = join(a.players)[1]
     rows = []
     for i, work in enumerate(a.work):
         run_version.progress(f"path {i + 1} of {len(a.work)}")

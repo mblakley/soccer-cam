@@ -121,6 +121,23 @@ def join(paths) -> tuple[dict, dict]:
     return finds, people
 
 
+def reference_finds(path, folder, frames) -> dict[int, list]:
+    """The reference detector's saved finds of a game at ``frames``, or up to two frames beside them."""
+    from training.data_prep.game_sidecars import seg_offsets  # noqa: PLC0415
+    from training.experiments.hare.field_score import read_reference  # noqa: PLC0415
+
+    gj = json.loads((Path(folder) / "game.json").read_bytes())
+    if gj.get("video_rotation"):
+        raise SystemExit("refused: reference finds of a rotated game are not checked")
+    finds = read_reference(path, seg_offsets(gj["segments"]), sorted(frames))
+    empty = sum(not f for f in finds.values())
+    if empty > len(finds) / 2:
+        raise SystemExit(
+            f"refused: {path} has no find at {empty} of {len(finds)} looks"
+        )
+    return {t: [list(f) for f in rows] for t, rows in finds.items()}
+
+
 def thin(finds: dict, people: dict, every: int) -> tuple[dict, dict]:
     """The looks on every ``every``-th frame that both have, best finds first."""
     grid = sorted(t for t in finds.keys() & people.keys() if t % every == 0)
@@ -300,12 +317,20 @@ def main(argv=None):
         read_game(a.game_dir) if a.game_dir else read_case(a.case, a.frame_map)
     )
     clip["fps"] = a.fps or clip["fps"]
-    for path in a.finds + a.players:
+    saved = [p for p in a.finds if p.suffix == ".jsonl"]  # the reference detector's
+    if saved and (len(a.finds) > 1 or not a.game_dir):
+        raise SystemExit("refused: a .jsonl of finds goes alone, with --game-dir")
+    for path in a.players if saved else a.finds + a.players:
         head = json.loads(path.read_bytes())
         named = head.get("source_sha256") or head.get("game")
         if named and named not in (clip["source_sha256"], clip["game_id"]):
             raise SystemExit(f"refused: {path} is of another video")
-    finds, people = join(a.finds)[0], join(a.players)[1]
+    people = join(a.players)[1]
+    if saved:
+        looks = [t for t in people if t % a.every == 0]
+        finds = reference_finds(saved[0], a.game_dir, looks)
+    else:
+        finds = join(a.finds)[0]
     watched = None
     if a.watch:
         from training.experiments.hare.field_score import search_grid  # noqa: PLC0415

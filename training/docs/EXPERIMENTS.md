@@ -331,8 +331,19 @@ ball in play, spread over the game, too far apart to time losses. So the rule th
 between looks: the hare passes if its path is within 5 degrees of the ball in at least as many marks as
 Detector B's less 9 (5%), and 10 degrees or more off in no more marks than Detector B's.
 
-`run_game_test.ps1` does that in one job: both finders over the two halves, both paths, both scores. The
+`run_game_test.ps1` does that in one job: both finders over the two halves, their paths, the scores. The
 search does not open the marks. It runs once, after the search and framing settings are fixed.
+
+**Two more rules for the same run, fixed before it (2026-12-24).** They are the first two points of the goal.
+
+- **Against the reference detector:** its saved finds go through the same path chooser, and its best single
+  find at each marked frame is counted too. The hare passes if its path is within 5 degrees in at least as many
+  marks as the better of those two. Closer than 30 px is reported beside it.
+- **In the picture:** the ball is in the picture of the hare's film in at least 90% of the marks.
+
+Limits known beforehand: finder scores on this game were read before (the hare's best find lost to the
+reference's), and its marks were picked for labelling, not evenly over time. So a pass here allows the
+final test on an untouched game; it does not replace it.
 
 ## 2026-12-24 — Yes, we had a better ball path: Detector B with the shared framer
 
