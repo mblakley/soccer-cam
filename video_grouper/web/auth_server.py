@@ -23,6 +23,7 @@ import json
 import logging
 import re
 import secrets
+import sys
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -581,16 +582,17 @@ def _render_tray_section(storage: Path) -> str:
     """
     log_path = storage / "logs" / "video_grouper_tray.log"
     if not log_path.exists():
+        if sys.platform != "win32":
+            return (
+                '<p class="muted">The Soccer-Cam icon by the clock is only for '
+                "Windows. Nothing is missing here.</p>"
+            )
         return (
-            '<p><span class="status-dot off"></span>Tray log not found at '
-            f"<code>{html.escape(str(log_path))}</code>.</p>"
-            '<p class="muted">The tray writes its log here once it loads '
-            "the configured storage path. If the tray isn't expected to "
-            "run on this install (Linux/Docker, or the configured "
-            "<code>[PIPELINE]</code> has no tray step such as autocam), this "
-            "is normal. If the tray IS running on this box but the log "
-            "isn't here, check <code>%LOCALAPPDATA%\\SoccerCam\\logs\\"
-            "</code> for the bootstrap fallback.</p>"
+            '<p><span class="status-dot off"></span>The Soccer-Cam icon by the '
+            "clock hasn't started yet.</p>"
+            '<p class="muted">It starts when you sign in to Windows, and can take '
+            "a minute after setup. If you don't see it, double-click Soccer-Cam "
+            "on your desktop.</p>"
         )
     try:
         # Last 20 lines is enough to spot recent activity / errors

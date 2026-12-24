@@ -26,11 +26,12 @@ def _write_tray_log(storage, contents: str):
     return log
 
 
-def test_render_no_log_file(storage):
-    """Tray log doesn't exist yet → 'Tray log not found' explainer."""
+def test_a_missing_log_is_explained_in_plain_words(storage, monkeypatch):
+    monkeypatch.setattr("video_grouper.web.auth_server.sys.platform", "win32")
     out = _render_tray_section(storage)
-    assert "Tray log not found" in out
-    assert "video_grouper_tray.log" in out
+    assert "double-click Soccer-Cam" in out
+    for jargon in ("[PIPELINE]", "LOCALAPPDATA", "bootstrap", ".log", "Docker"):
+        assert jargon not in out
 
 
 def test_render_fresh_log_shows_recent_activity(storage):
