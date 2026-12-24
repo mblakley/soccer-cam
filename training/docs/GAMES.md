@@ -4,6 +4,13 @@ Per-game observations about quality, orientation, and quirks. Machine-readable m
 
 ---
 
+## 2026-07-11 West Seneca and Kenmore — kept for a final test
+
+Neither game has been used for training, mining, tuning or scoring (docs, code and hold-out lists
+searched 2026-12-24). Do not train on them, mine them or look at their results during development.
+West Seneca has its camera segments. Kenmore has only joined video in its folder. Both still need a
+person to check the outline and set the halves.
+
 ## 2026-12-10 — TODO: recordings that show a room interior (clean up)
 
 The venue check for the camera-geometry work (BALL_GEOMETRY_PHYSICS.md) found median frames showing

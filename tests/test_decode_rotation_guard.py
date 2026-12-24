@@ -50,6 +50,7 @@ DECODE_PATHS: dict[str, str] = {
     "training/cli/render_camera_path.py": "handles",
     "training/cli/clip_render.py": "handles",
     "training/cli/generate_field_outline_labels.py": "handles",
+    "training/cli/add_game.py": "handles",
     "training/field_edit_v2.py": "handles",
     # refuses
     "video_grouper/inference/ball_detector.py": "refuses",
