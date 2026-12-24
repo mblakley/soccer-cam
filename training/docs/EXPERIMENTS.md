@@ -8,6 +8,37 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-TRACKS-05: a better shirt-number reader (2026-12-24)
+
+Spencerport 2026-05-31, GTX 1060. 552 tracks (124,136 crops) held out from training; "coverage" is the
+share of their track time that gets a number. Truth: (eye) 52 of them labelled by an AI from ten crops
+each, 32 with a readable number and 20 without; (T4) 103 benchmark crops, chosen partly by the published
+reader's own reads, so they favour it; (halves) the published reader's vote on one half of a track
+against the other half, which also favours it and counts two-player tracks as errors.
+
+| Reader and rule | Coverage | Eye right / wrong | Named of 20 unreadable | Halves wrong | T4 right / wrong at 0.95 |
+| --- | --- | --- | --- | --- | --- |
+| Published, track vote (today) | 64.9% | 26 / 0 | 0 | 2 of 94 | 50 / 0 |
+| Published, digits held to the roster, vote | 64.9% | 26 / 0 | 0 | 1 of 94 | 50 / 0 |
+| Published, tight torso crop, vote | 70.1% | 29 / 1 | 0 | 2 of 93 | 52 / 0 |
+| Published, five test-time views, roster, vote | 65.4% | 26 / 0 | 0 | 0 of 86 | 7 / 0 |
+| Open soccer-trained reader, three views, vote | 54.2% | 17 / 5 | 4 | 23 of 83 | 35 / 1 |
+| Tuned on our reads, same vote | 84.3% | 29 / 1 | 10 | 13 of 107 | 78 / 0 |
+| **Tuned, two reads at 0.95 (`sure_number`)** | **75.9%** | **31 / 0** | **0** | 6 of 99 | 78 / 0 |
+
+- **Adopt the tuned reader with `sure_number`, not with the old vote.** It names 35% of the time today's
+  vote leaves unnamed. Of 30 names it added with one read at 0.95 or better, checked blind by eye, the 20
+  with two or more such reads were all right; the other 10 held 7 where no number could be seen.
+- All 6 "halves" disagreements under that rule, checked by eye: the reader was right every time. Five
+  are tracks that change player, one is a published-reader misread ("6" read as "76").
+- Fine-tune: 9,042 crops of 23 numbers from other tracks (benchmark frames excluded), 4 epochs, about
+  7 minutes. With three numbers never shown in training it read them 25 right, 0 wrong (published 24, 0).
+  Only this game's shirts were tested.
+- The soccer-trained reader is licensed CC BY-NC 3.0, so it could not be shipped in any case.
+
+**Not done.** Nothing calls `sure_number` yet, and the game has not been re-read with the tuned weights,
+so named share on the scorecard is unchanged. No second game or kit has been tried.
+
 ## EXP-TRACKS-04: what keeps on-field time unnamed, and naming by one clear read (2026-12-24)
 
 Spencerport 2026-05-31 as one timeline. Input: `game-tracks.json` and `game-tracks_nodup.json` (code

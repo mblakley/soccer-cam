@@ -1,10 +1,16 @@
-"""Number reading: resuming an interrupted run, and shirts on leaning players."""
+"""Number reading: resuming a run, leaning shirts, sure reads and training examples."""
 
 import cv2
 import numpy as np
 import pytest
 
-from training.player_tracks.numbers import leaning_shirt, saved_reads
+from training.player_tracks.finetune_numbers import augment, examples
+from training.player_tracks.numbers import (
+    leaning_shirt,
+    saved_reads,
+    shirt,
+    sure_number,
+)
 
 JOB = {"crops": 10, "wanted": 200}
 
@@ -57,3 +63,34 @@ def test_a_leaning_shirt_is_cut_upright(degrees):
     rows = [10, 16, 22]
     centres = [(shirt[r] * np.arange(128)).sum() / shirt[r].sum() for r in rows]
     assert np.allclose(centres, 64, atol=8)
+
+
+def test_two_very_confident_reads_name_a_track():
+    assert sure_number([("17", 0.99), ("17", 0.96), ("7", 0.6)]) == "17"
+
+
+def test_one_confident_read_or_many_weak_ones_do_not():
+    assert sure_number([("7", 0.999)]) is None
+    assert sure_number([("7", 0.9)] * 20) is None
+    assert sure_number([("1", 0.99)] * 3) is None
+
+
+def test_two_players_in_one_track_stay_unnamed():
+    assert sure_number([("6", 0.99)] * 3 + [("12", 0.98)] * 2) is None
+    # "4" from a half hidden "47" is not a rival
+    assert sure_number([("47", 0.99)] * 2 + [("4", 0.99)] * 2) == "47"
+
+
+def test_training_examples_are_the_reads_and_their_neighbours():
+    raw = [None] * 20
+    raw[5:8] = [("19", 0.99)] * 3
+    number, positions = examples(raw, np.random.default_rng(0))
+    assert (number, positions) == ("19", list(range(2, 11)))
+    assert examples(raw, np.random.default_rng(0), allowed={"7"}) is None
+    assert examples([None] * 5, np.random.default_rng(0)) is None
+
+
+def test_a_training_view_is_the_readers_input_size():
+    crop = np.full((192, 96, 3), 128, np.uint8)
+    rng = np.random.default_rng(0)
+    assert augment(crop, rng).shape == shirt(crop).shape == (32, 128, 3)
