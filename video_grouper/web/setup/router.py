@@ -620,7 +620,6 @@ def _render_youtube_body(
         "screen</strong>, configure as <em>External</em>, and add these "
         "scopes:"
         '<pre style="margin:0.4rem 0;font-size:11px;">'
-        "https://www.googleapis.com/auth/youtube.upload\n"
         "https://www.googleapis.com/auth/youtube"
         "</pre>"
         "Add your own Google account as a Test user.</li>"
@@ -858,6 +857,7 @@ def _render_publisher_youtube_body(
 ) -> str:
     """YouTube step when the build carries the publisher (TTT) client."""
     from video_grouper.web.youtube_connect import (
+        AGREE_HTML,
         FREE_PROJECT_HTML,
         LAST_STEP_HTML,
         NO_CHANNEL_HTML,
@@ -901,6 +901,7 @@ def _render_publisher_youtube_body(
         f"{note}"
         "<p>Google asks which account and channel to use. It shows the name "
         "<strong>Team Tech Tools</strong>: that is Soccer-Cam&rsquo;s sign-in.</p>"
+        f"{AGREE_HTML}"
         f'<p><a class="btn" href="/auth/youtube/connect?return_to={back}">'
         "Connect YouTube</a></p>"
         '<details class="auth-details"><summary>Use my own Google Cloud client '

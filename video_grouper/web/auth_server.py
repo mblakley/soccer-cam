@@ -791,6 +791,7 @@ def _render_youtube_section(storage: Path, config_path: Path | None = None) -> s
     Builds without it (source builds) show only the BYO flow.
     """
     from video_grouper.web.youtube_connect import (
+        AGREE_HTML,
         FREE_PROJECT_HTML,
         LAST_STEP_HTML,
         youtube_connection,
@@ -846,6 +847,7 @@ def _render_youtube_section(storage: Path, config_path: Path | None = None) -> s
         return byo
     return (
         '<p><span class="status-dot off"></span>YouTube not connected.</p>'
+        f"{AGREE_HTML}"
         '<p><a class="btn" href="/auth/youtube/connect">Connect YouTube</a></p>'
         '<details class="auth-details"><summary>Use my own Google Cloud client '
         f"instead</summary>{byo}</details>"
@@ -2139,7 +2141,10 @@ def create_app(
             flow = make_youtube_flow(str(secret_file), callback_uri)
             authorize_url, state = flow.authorization_url(
                 access_type="offline",
-                include_granted_scopes="true",
+                # Exactly what is asked for: a client that once also had
+                # ``youtube.upload`` would get it back, and the sign-in library
+                # refuses an answer with other permissions than it asked for.
+                include_granted_scopes="false",
                 prompt="consent",
             )
         except Exception as exc:

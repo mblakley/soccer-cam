@@ -32,9 +32,8 @@ This document explains how to set up YouTube API credentials for automatic video
    - App name: "Soccer Camera YouTube Uploader" (or your preferred name)
    - User support email: Your email address
    - Developer contact information: Your email address
-   - Add the following scopes:
-     - `https://www.googleapis.com/auth/youtube.upload`
-     - `https://www.googleapis.com/auth/youtube` (required for playlist operations)
+   - Add this scope:
+     - `https://www.googleapis.com/auth/youtube` (uploads and playlists)
    - Add your email as a test user
    - Under **Audience**, click **Publish app** to move it from *Testing* to *In production*.
      While it is in Testing, Google ends the sign-in after 7 days and uploads stop until you
@@ -127,8 +126,7 @@ You can customize the playlist naming format in the configuration UI under Setti
   - `http://127.0.0.1:8080/` (with trailing slash)
   - `http://127.0.0.1:8080` (without trailing slash)
 
-- **Error: "insufficientPermissions"**: Make sure you've added all required scopes to your OAuth consent screen:
-  - `https://www.googleapis.com/auth/youtube.upload`
+- **Error: "insufficientPermissions"**: Make sure you've added the required scope to your OAuth consent screen:
   - `https://www.googleapis.com/auth/youtube`
   
   You may need to delete your existing `token.json` file and re-authenticate if you've updated the scopes.

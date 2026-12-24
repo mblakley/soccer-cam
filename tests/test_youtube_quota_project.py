@@ -423,6 +423,41 @@ def test_publisher_token_gets_quota_header(tmp_path, publisher):
     assert ok
 
 
+@pytest.mark.parametrize("own_client", [False, True])
+def test_a_connection_that_also_has_the_upload_permission_keeps_working(
+    tmp_path, publisher, monkeypatch, own_client
+):
+    """Made before only ``youtube`` was asked for. Refreshing it asks Google for
+    nothing it was not given."""
+    client_id = "own" if own_client else PUBLISHER_ID
+    token = _token(tmp_path / "youtube" / "token.json", client_id)
+    given = {
+        "https://www.googleapis.com/auth/youtube.upload",
+        *youtube_upload.PUBLISHER_SCOPES,
+    }
+    saved = json.loads(token.read_text())
+    saved.update(scopes=sorted(given), expiry="2020-01-01T00:00:00Z")
+    token.write_text(json.dumps(saved))
+    if own_client:
+        _secret(token.parent, client_id)
+    else:
+        write_quota_project(token.parent, "soccer-cam-abc12345", None)
+    asked = []
+
+    def refresh_grant(request, uri, refresh, *args, scopes=None, **kwargs):
+        asked.append(set(scopes))
+        now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+        later = now + datetime.timedelta(hours=1)
+        return "new", refresh, later, {"scope": " ".join(scopes)}, None
+
+    monkeypatch.setattr("google.oauth2.reauth.refresh_grant", refresh_grant)
+    ok, message = youtube_upload.ensure_valid_token(
+        str(token.parent / "client_secret.json"), str(token)
+    )
+    assert ok, message
+    assert asked and all(scopes <= given for scopes in asked)
+
+
 def _secret(youtube_dir, client_id):
     (youtube_dir / "client_secret.json").write_text(
         json.dumps({"installed": {"client_id": client_id, "client_secret": "s"}})

@@ -133,7 +133,10 @@ def test_connect_redirects_with_account_chooser(client, publisher):
     assert q["client_id"] == [PUBLISHER_ID]
     assert q["prompt"] == ["select_account consent"]
     assert q["access_type"] == ["offline"]
-    assert "youtube.upload" in q["scope"][0] and "email" in q["scope"][0]
+    asked = q["scope"][0].split()
+    assert "https://www.googleapis.com/auth/youtube" in asked
+    assert "https://www.googleapis.com/auth/userinfo.email" in asked
+    assert not any("youtube.upload" in scope for scope in asked)
     assert q["redirect_uri"] == ["http://localhost:8765/auth/youtube/connect/callback"]
 
 
@@ -454,6 +457,39 @@ def test_connect_requires_the_youtube_upload_permission(
     resp = client.get(f"/auth/youtube/connect/callback?code=the-code&state={state}")
     assert resp.status_code == 400 and "every" in resp.text
     assert not (tmp_path / "youtube" / "token.json").exists()
+
+
+def test_the_youtube_permission_alone_is_enough(
+    client, publisher, tmp_path, monkeypatch
+):
+    resp = client.get("/auth/youtube/connect", follow_redirects=False)
+    state = parse_qs(urlparse(resp.headers["location"]).query)["state"][0]
+    monkeypatch.setattr(
+        youtube_upload,
+        "make_publisher_flow",
+        lambda *a, **k: _FakeFlow(
+            "a@x.com", scope="openid https://www.googleapis.com/auth/youtube"
+        ),
+    )
+    resp = client.get(
+        f"/auth/youtube/connect/callback?code=the-code&state={state}",
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303
+    assert (tmp_path / "youtube" / "token.json").exists()
+
+
+def test_the_terms_are_linked_above_every_connect_button(client, publisher, tmp_path):
+    client.get("/setup/welcome")
+    for page in (
+        client.get("/setup/youtube").text,
+        client.get("/auth/youtube/quota").text,
+        _render_youtube_section(tmp_path),
+    ):
+        button = page.index('href="/auth/youtube/connect')
+        terms = page.index('href="https://www.youtube.com/t/terms"')
+        assert terms < button
+        assert page.index('href="https://www.teamtechtools.com/privacy"') < button
 
 
 def test_quota_start_with_revoked_token_asks_to_reconnect(
