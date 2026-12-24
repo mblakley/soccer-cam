@@ -1,5 +1,5 @@
 {
-  "note": "Never train the hare on these. Test games: Pittsford 05.07, Fairport 06.06, Sullivan 06.06, West Seneca 05.31, Fairport 2025.07.22 (the last two from v8; v7 trained on them). Gate games and Cleveland: evaluation only. Irondequoit 06.15: frame offsets unresolved. Sets: held out on games the hare trains on.",
+  "note": "Never train the hare on these. Test games: Pittsford 05.07, Fairport 06.06, Sullivan 06.06, West Seneca 05.31, Fairport 2025.07.22 (the last two from v8; v7 trained on them). Gate games and Cleveland: evaluation only. Irondequoit 06.15: frame offsets unresolved. West Seneca and Kenmore 07.11: untouched, kept for the final test. Sets: held out on games the hare trains on.",
   "sets": [
     "framer-gufc-dense-blind-clock-20261208",
     "framer-lakefront-20250702-blind-clock-20261208",
@@ -15,6 +15,8 @@
     "heat__2026.07.06_vs_Chili_Vortex_away",
     "heat__2026.07.12_vs_Niagara_Falls_Soccer_Club_away",
     "flash__2026.05.09_vs_Cleveland_Force_SC_White_home",
-    "heat__2026.06.15_vs_Irondequoit_away"
+    "heat__2026.06.15_vs_Irondequoit_away",
+    "heat__2026.07.11_vs_West_Seneca_away",
+    "heat__2026.07.11_vs_Kenmore_Soccer_Club_away"
   ]
 }

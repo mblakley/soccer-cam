@@ -143,6 +143,11 @@ the same five clips its correction stays within 0.01 px of today's at every fram
 70% of the time on each clip. **Not measured:** the run was stopped when work on the laptop ended
 (DECISIONS). The code is in `6323dbdf` with a test that both give the same answer on made-up pictures.
 
+**Open question for when this resumes.** On a made-up picture, today's method (1300 px patches, no fade at
+the edges) measured a real 6 px shift as about 0.3 px. A review of another change found that; it is not
+checked on real video. If it holds there, today's method is a poor yardstick on shaky clips, and the table
+above compares against the wrong thing. Check it on one shaky real clip first.
+
 ## 2026-12-24 — A fixed anchor frame does not steady the picture better; half size was measured wrongly
 
 `shake_cost` at `518f7524`, clean tree, five clips, rule from the entry below. Time per frame, movement left
