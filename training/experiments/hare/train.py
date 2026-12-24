@@ -25,6 +25,7 @@ Usage: python -m training.experiments.hare.train --data DIR --out DIR
 
 import argparse
 import json
+import shutil
 import time
 from pathlib import Path
 
@@ -350,18 +351,60 @@ def gain_bias(crops: dict, gain: np.ndarray, bias: float) -> dict:
     return {o: cv2.LUT(np.ascontiguousarray(f), lut) for o, f in crops.items()}
 
 
+def unpacked_dir(folder, root: Path, items, spec: dict) -> Path:
+    """Where this dataset's unpacked windows are kept. Refuses if they would not fit on the disk."""
+    used = "_".join(str(o) for o in spec["offsets"])
+    place = (
+        Path(folder)
+        / f"{sha256_bytes((root / 'manifest.json').read_bytes())[:12]}_{used}"
+    )
+    place.mkdir(parents=True, exist_ok=True)
+    kept = len(list(place.glob("*/*.npy")))
+    size = len(spec["offsets"]) * spec["store"] ** 2 * 3
+    need = max(0, len(items) - kept) * size + 10 * 2**30
+    if shutil.disk_usage(place).free < need:
+        raise SystemExit(f"refused: {place} needs {need / 2**30:.0f} GB free")
+    return place
+
+
 class Crops(torch.utils.data.Dataset):
     """One sample = (input C x crop x crop, heat 1 x n x n, offset 2 x n x n, mask 1 x n x n,
-    present, taught cells n x n, ball crop px (-1, -1 when empty))."""
+    present, taught cells n x n, ball crop px (-1, -1 when empty)). With ``unpacked``, a window's
+    pictures are written there as plain pixels the first time, and later only the crop is read."""
 
     def __init__(
-        self, root: Path, items, spec: dict, augment: bool, seed: int = 0, off=()
+        self,
+        root: Path,
+        items,
+        spec: dict,
+        augment: bool,
+        seed: int = 0,
+        off=(),
+        unpacked: Path | None = None,
     ):
         self.root, self.items, self.spec, self.off = root, items, spec, off
+        self.unpacked = unpacked
         self.augment, self.seed = augment, seed
 
     def __len__(self):
         return len(self.items)
+
+    def frames(self, it) -> dict:
+        sp = self.spec
+        plain = self.unpacked and self.unpacked / it["game"] / f"{it['i']}.npy"
+        if plain and plain.is_file():
+            return dict(zip(sp["offsets"], np.load(plain, mmap_mode="r"), strict=True))
+        with np.load(self.root / it["game"] / "samples" / f"{it['i']}.npz") as z:
+            frames = {
+                o: unjpeg(z[f"f{o + sp['radius']}"], False) for o in sp["offsets"]
+            }
+        if plain:
+            plain.parent.mkdir(exist_ok=True)
+            part = plain.with_suffix(".tmp")
+            with open(part, "wb") as f:
+                np.save(f, np.stack([frames[o] for o in sp["offsets"]]))
+            part.replace(plain)
+        return frames
 
     def __getitem__(self, i):
         it, sp = self.items[i], self.spec
@@ -369,11 +412,10 @@ class Crops(torch.utils.data.Dataset):
         # is seeded by the run (in each loader worker, from the loader's own seeded generator)
         draw = [int(torch.randint(0, 2**31, (1,)))] if self.augment else []
         rng = np.random.default_rng([self.seed, i, *draw])
-        c, r = sp["crop"], sp["radius"]
+        c = sp["crop"]
         side = it.get("side", c)  # source px the crop covers; shrunk to c
         k = c / side
-        with np.load(self.root / it["game"] / "samples" / f"{it['i']}.npz") as z:
-            frames = {o: unjpeg(z[f"f{o + r}"], False) for o in sp["offsets"]}
+        frames = self.frames(it)
         ball = it["ball_store"]
         ox, oy = crop_origin(rng, ball, sp["store"], side)
         # Keep the ordinary random view on half of the draws. A stored example
@@ -583,6 +625,11 @@ def parse(argv=None):
     ap.add_argument("--batch", type=int, default=32)
     ap.add_argument("--lr", type=float, default=2e-3)
     ap.add_argument("--workers", type=int, default=6)
+    ap.add_argument(
+        "--unpacked",
+        help="folder for the windows as plain pixels, so that they are unpacked only once "
+        "(same training, less waiting; about 5 MB a sample for three 768 px pictures)",
+    )
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--max-items", type=int, default=0, help="cap training samples")
@@ -627,6 +674,7 @@ def main(argv=None):
         raise SystemExit("refused: no training samples")
     if a.ball_px:
         items = size_crops(items, man, spec)
+    unpacked = a.unpacked and unpacked_dir(a.unpacked, root, items, spec)
     out.mkdir(parents=True, exist_ok=True)
     torch.manual_seed(a.seed)
     dev = torch.device(a.device)
@@ -636,7 +684,7 @@ def main(argv=None):
         torch.backends.cudnn.benchmark = True
     augment = not a.overfit
     dl = torch.utils.data.DataLoader(
-        Crops(root, items, spec, augment, a.seed),
+        Crops(root, items, spec, augment, a.seed, unpacked=unpacked),
         a.batch,
         shuffle=True,
         num_workers=a.workers,

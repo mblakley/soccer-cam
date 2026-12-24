@@ -1708,6 +1708,37 @@ def test_augmentation_repeats_for_a_seed_and_differs_between_epochs(tmp_path):
     assert not np.array_equal(a[0], a[1])
 
 
+def test_windows_unpacked_once_give_the_same_training_samples(tmp_path):
+    torch = pytest.importorskip("torch")
+    from training.experiments.hare.train import Crops, unpacked_dir
+    from training.experiments.tile_gate.common import jpeg, save_npz
+
+    rng = np.random.default_rng(0)
+    (tmp_path / "g" / "samples").mkdir(parents=True)
+    pictures = [jpeg(rng.integers(0, 256, (64, 64, 3), np.uint8)) for _ in range(3)]
+    save_npz(
+        tmp_path / "g" / "samples" / "0.npz",
+        {f"f{i}": p for i, p in enumerate(pictures)},
+    )
+    (tmp_path / "manifest.json").write_text("{}")
+    item = {"game": "g", "i": 0, "ball_store": [32.0, 32.0], "frame_wh": [640, 480]}
+    item |= {"window": [0, 0], "side": 40}
+    spec = {"offsets": [-1, 0, 1], "crop": 32, "radius": 1, "store": 64, "diff": True}
+    spec |= {"colour_all": True, "pos": False}
+    plain = unpacked_dir(tmp_path / "plain", tmp_path, [item], spec)
+
+    def epochs(folder):
+        torch.manual_seed(7)
+        data = Crops(tmp_path, [item], spec, True, 7, unpacked=folder)
+        return [data[0] for _ in range(4)]
+
+    expected = epochs(None)
+    for got in epochs(plain), epochs(plain):  # written the first time, then read
+        for a, b in zip(expected, got, strict=True):
+            assert all(torch.equal(x, y) for x, y in zip(a, b, strict=True))
+    assert [p.name for p in plain.rglob("*.*")] == ["0.npy"]
+
+
 def test_a_shrunk_crop_keeps_the_ball_and_the_taught_area_in_place(tmp_path):
     pytest.importorskip("torch")
     from training.experiments.hare.train import Crops
