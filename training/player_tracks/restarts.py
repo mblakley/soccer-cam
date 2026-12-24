@@ -10,13 +10,21 @@ interpolated here). A rest counts only where the track measured the ball, not wh
 filled the position in. Without ``--stats`` the ``autocam_gui`` box is read instead; that
 box is a smoothed camera target that often sits on empty grass, so there a rest counts
 only where its raw per-frame detections see a ball in the box. Kickoffs are also searched for without the box: both teams standing in their own halves,
-or a ball detected on the centre spot while they nearly are.
+or a ball detected on the centre spot while they nearly are. A half also starts with a
+kickoff where the raw candidates (``--candidates``) show a ball lying on the spot up to
+the start and then leaving.
+
+A ball in the air looks farther away than it is, so it can seem to be off the field. With
+``--flights`` (``ball_height``) the ball is out only if it comes to rest beyond the line or
+crosses it low. A high crossing also needs the restart to be seen. Where no flight covers
+the moment the ground position is trusted and the restart says ``height: unknown``.
+Candidates also show the spare balls lying beyond the lines; they are dropped.
 
 All positions are field metres: x along the near touchline, y away from the camera.
 
     python -m training.player_tracks.restarts --stats stats/ --camera camera.json \
         --game game.json --tracks tracks/ --videos source/ --play 3385:38398 \
-        --output restarts.json
+        --flights height/flights.json --candidates detections.json --output restarts.json
 """
 
 import argparse
@@ -27,6 +35,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from training.player_tracks.ball_height import RADIUS, simulate
 from training.player_tracks.ball_sources import (
     TIGHT_BOX_PX,
     from_segment_tracks,
@@ -34,6 +43,8 @@ from training.player_tracks.ball_sources import (
     segment_track_paths,
 )
 from training.player_tracks.camera import FieldCamera
+from training.player_tracks.flights import fixed_spots
+from training.player_tracks.observations import Observations
 
 SCHEMA = "restarts/1"
 # Width of the box drawn around a measured ball-track position, for the review strips.
@@ -85,6 +96,15 @@ class Rules:
     same_kickoff: float = 15.0
     centre_rest: float = 2.0
     stale_box: float = 1.5  # a box leaving this long after the last sighting is late
+    low_height: float = 0.5  # metres off the ground: a lower ball counts as on it
+    flight_match_px: float = 40.0  # a flight this far from the track is something else
+    flight_reach: float = 1.0  # a ground roll still speaks this long after it ends
+    seen_again: float = 3.0  # the restart must show this soon after the ball is back
+    spare_px: float = 20.0
+    start_before: float = 5.0  # half start: the ball lies on the spot this long
+    start_after: float = 3.0  # and leaves no later than this after the given start
+    start_spot_px: float = 40.0
+    start_share: float = 0.6
 
 
 def runs(mask, gap=0):
@@ -189,6 +209,185 @@ class Players:
         return self.rows[nearest] if abs(nearest - frame) <= reach else []
 
 
+class Heights:
+    """What the ``ball_height`` flights say about the ball leaving the field."""
+
+    def __init__(self, records, track, polygon, seconds_per_frame, rules=Rules()):
+        self.records = records
+        self.track = track
+        self.polygon = polygon
+        self.spf = seconds_per_frame
+        self.rules = rules
+
+    def _same_ball(self, record):
+        frames = [f for f in record["frames"] if f in self.track]
+        if not frames:
+            return False
+        seen = np.array(record["observations"], float)
+        apart = [
+            np.hypot(
+                self.track[f]["x"] - np.interp(f, record["frames"], seen[:, 0]),
+                self.track[f]["y"] - np.interp(f, record["frames"], seen[:, 1]),
+            )
+            for f in frames
+        ]
+        return float(np.median(apart)) <= self.rules.flight_match_px
+
+    def covering(self, frame, reach=0):
+        """The flight or roll of the tracked ball at ``frame``, or None.
+
+        A roll also counts for ``reach`` frames after its last sighting.
+        """
+        slack = self.rules.sample_stride
+        best = None
+        for record in self.records:
+            late = slack if record["lofted"] else max(slack, reach)
+            if record["start"] - slack <= frame <= record["end"] + late:
+                if self._same_ball(record) and (
+                    best is None or record["start"] > best["start"]
+                ):
+                    best = record
+        return best
+
+    def judge(self, first, last):
+        """``(verdict, fitted position or None)`` for a ball seen beyond the line.
+
+        ``ground``: it was low out there. ``airborne``: the fit puts it out only while
+        high, or cannot follow it. ``inside``: the fit never leaves the field. None: no
+        flight covers the moment.
+        """
+        record = self.covering(first, int(self.rules.flight_reach / self.spf))
+        if record is None:
+            return None, None
+        if not record["lofted"]:
+            return "ground", None
+        stride = self.rules.sample_stride
+        begin = max(record["start"], first - stride)
+        frames = np.arange(begin, max(begin, min(record["end"], last)) + 1)
+        points = simulate(
+            record["start_pos_m"],
+            record["start_vel_mps"],
+            (frames - record["start"]) * self.spf,
+        )
+        outside = outside_distance(points[:, :2], self.polygon) > 0
+        low = outside & (points[:, 2] - RADIUS < self.rules.low_height)
+        if low.any():
+            return "ground", points[np.argmax(low), :2]
+        if outside.any():
+            return "airborne", points[np.argmax(outside), :2]
+        if last <= record["end"] + stride:
+            return "inside", None
+        return "airborne", None
+
+
+def judge_out(xy, still, beyond, first, last, heights, fps, rules=Rules()):
+    """``(verdict, position)`` of one stretch beyond the line; verdict as ``judge``.
+
+    ``rest`` (it stopped out there) and a later roll out there also put it out.
+    """
+    lying = still[first : last + 1] & (beyond[first : last + 1] > rules.out_margin)
+    verdict, position = heights.judge(first, last)
+    if lying.sum() >= rules.min_rest * fps:
+        return "rest", position
+    if verdict in ("airborne", "inside"):
+        for f in range(first + rules.sample_stride, last + 1, rules.sample_stride):
+            record = heights.covering(f)
+            if record and not record["lofted"] and beyond[f] > rules.out_margin:
+                return "ground", xy[f].copy()
+    return verdict, position
+
+
+def drop_spare_balls(track, observations, play, camera, polygon, rules=Rules()):
+    """``(track, dropped)`` without samples on a ball that lies beyond the lines.
+
+    A spot beyond the field where candidates are found again and again through a half is
+    a spare ball (or a fixture), not the match ball.
+    """
+    frames = observations.ball_frames
+    spots = {}
+    for first, last in play:
+        for i in np.flatnonzero(fixed_spots(observations, first, last + 1)):
+            spots.setdefault(int(frames[i]), []).append(observations.balls[i, :2])
+    on_spot = [
+        f
+        for f, e in track.items()
+        if any(
+            np.hypot(*(spot - (e["x"], e["y"]))) <= rules.spare_px
+            for spot in spots.get(f, ())
+        )
+    ]
+    if not on_spot:
+        return track, 0
+    pixels = np.array([(track[f]["x"], track[f]["y"]) for f in on_spot])
+    ground = camera.image_to_world(pixels) * rules.field_length / camera.length_m
+    away = outside_distance(ground, polygon) > rules.out_margin
+    gone = {f for f, out in zip(on_spot, away, strict=True) if out}
+    return {f: e for f, e in track.items() if f not in gone}, len(gone)
+
+
+def start_kickoffs(observations, spot_px, starts, players, fps, rules=Rules()):
+    """A kickoff per half start where a ball lay on the centre spot and then left."""
+    found = []
+    stride = rules.sample_stride
+    centre = (rules.field_length / 2, rules.field_width / 2)
+    for start in starts:
+        lo, hi = np.searchsorted(
+            observations.frames,
+            [start - int(rules.start_before * fps), start + int(8 * fps)],
+        )
+        frames = observations.frames[lo:hi]
+        on = np.zeros(len(frames), bool)
+        for n, i in enumerate(range(lo, hi)):
+            a, b = observations.ball_start[i], observations.ball_start[i + 1]
+            balls = observations.balls[a:b]
+            on[n] = bool(
+                (
+                    (balls[:, 2] >= rules.centre_confidence)
+                    & (np.hypot(*(balls[:, :2] - spot_px).T) <= rules.start_spot_px)
+                ).any()
+            )
+        limit = start + rules.start_after * fps
+        leaving = [
+            int(frames[n])
+            for n in np.flatnonzero(on & (frames <= limit))
+            if not on[(frames > frames[n]) & (frames <= frames[n] + 2 * fps)].any()
+        ]
+        if not leaving:
+            continue
+        last = leaving[-1]
+        before = (frames >= last - rules.start_before * fps) & (frames <= last)
+        if last < start - rules.start_after * fps or on[before].mean() < (
+            rules.start_share
+        ):
+            continue
+        share = players.formation(start - int(fps), start + int(3 * fps), rules)
+        if share is not None and share < rules.formation_with_ball:
+            continue
+        restart = last + stride
+        taking, nearest, tracked = _taking(players, restart, centre, fps)
+        found.append(
+            {
+                "frame_stop": int(frames[np.argmax(on)]),
+                "frame_restart": int(restart),
+                "type": "kickoff",
+                "x_m": round(float(centre[0]), 1),
+                "y_m": round(float(centre[1]), 1),
+                "team_taking": taking,
+                "confidence": 0.9,
+                "evidence": {
+                    "kickoff_from": ["half_start"],
+                    "teams_in_own_half": None if share is None else round(share, 2),
+                    "ball_on_centre_spot": True,
+                    "nearest_opponent_m": None
+                    if nearest is None
+                    else round(nearest, 1),
+                    "player_tracks": tracked,
+                },
+            }
+        )
+    return found
+
+
 def _departure(xy, start, position, radius, limit):
     """First frame after a rest at which the ball has left ``position`` for good."""
     gone = max(1.0, 2 * radius)
@@ -218,18 +417,30 @@ def sighted_stretches(frames, fps, shortest, rules=Rules()):
 
 
 def find_halts(
-    xy, radius, players, polygon, fps, rules=Rules(), seen=None, centre_seen=()
+    xy,
+    radius,
+    players,
+    polygon,
+    fps,
+    rules=Rules(),
+    seen=None,
+    centre_seen=(),
+    heights=None,
+    dropped=None,
 ):
     """Single stretches of rest or out of the field, in frame order.
 
     ``seen`` marks the sampled frames where a detection confirms the ball box (None:
-    trust every box). ``centre_seen`` lists frames with a ball on the centre spot.
+    trust every box). ``centre_seen`` lists frames with a ball on the centre spot. With
+    ``heights`` a stretch whose fitted path never leaves the field is not a halt, and is
+    counted in ``dropped``.
     """
     beyond = outside_distance(xy, polygon)
     centre = np.array([rules.field_length / 2, rules.field_width / 2])
     halts = []
     second = int(round(fps))
-    stills = runs(still_frames(xy, radius, fps, rules), gap=5)
+    still = still_frames(xy, radius, fps, rules)
+    stills = runs(still, gap=5)
     if seen is not None:
         stills = [
             stretch
@@ -290,16 +501,27 @@ def find_halts(
         if len(lead) > 1:
             speed = float(np.hypot(*(lead[-1] - lead[0])) / (second / 2))
         airborne = speed > rules.airborne_speed
-        if airborne and length < rules.airborne_out:
+        verdict, position = None, None
+        if heights is not None:
+            verdict, position = judge_out(
+                xy, still, beyond, first, last, heights, fps, rules
+            )
+        if verdict == "inside":
+            if dropped is not None:
+                key = "ball_stayed_inside"
+                dropped[key] = dropped.get(key, 0) + 1
+            continue
+        if verdict is None and airborne and length < rules.airborne_out:
             continue
         halts.append(
             {
                 "kind": "out",
                 "first": first,
                 "last": last,
-                "position": xy[first].copy(),
+                "position": xy[first].copy() if position is None else position,
                 "seconds": length,
-                "airborne": airborne,
+                "airborne": airborne if verdict is None else verdict == "airborne",
+                "height": verdict or "unknown",
             }
         )
     return sorted(halts, key=lambda h: (h["first"], h["last"]))
@@ -368,7 +590,40 @@ def _taking(players, restart, position, fps):
     return taking, min(others) if others else None, bool(before)
 
 
-def classify(group, xy, radius, players, polygon, fps, rules=Rules()):
+def restart_seen(xy, seen, side, after, limit, fps, rules=Rules()):
+    """``(type, frame)`` of the restart the returning ball shows, or ``(None, None)``.
+
+    Looks at the measured samples of the first seconds after the ball is back inside.
+    """
+    length, width = rules.field_length, rules.field_width
+    part = xy[after : limit + 1]
+    x, y = part[:, 0], part[:, 1]
+    inside = (x >= -rules.out_margin) & (x <= length + rules.out_margin)
+    inside &= (y >= -rules.out_margin) & (y <= width + rules.out_margin)
+    if seen is not None:
+        inside &= seen[after : limit + 1]
+    back = np.flatnonzero(inside)
+    if not len(back):
+        return None, None
+    back = back[back <= back[0] + rules.seen_again * fps]
+    x, y = x[back], y[back]
+    if side in ("near", "far"):
+        gap = y if side == "near" else width - y
+        hits = [("throw_in", gap <= rules.touchline_band + 1.5)]
+    else:
+        to_end = x if side == "left" else length - x
+        corner = np.hypot(to_end, np.minimum(y, width - y)) <= rules.corner_radius
+        area = (to_end <= rules.goal_area_depth) & (
+            np.abs(y - width / 2) <= rules.goal_area_half_width
+        )
+        hits = [("corner", corner), ("goal_kick", area)]
+    for kind, mask in hits:
+        if mask.any():
+            return kind, int(after + back[np.argmax(mask)])
+    return None, None
+
+
+def classify(group, xy, radius, players, polygon, fps, rules=Rules(), seen=None):
     """One restart from a group of halts, or ``(None, reason)``."""
     length, width = rules.field_length, rules.field_width
     stop = min(h["first"] for h in group)
@@ -397,16 +652,19 @@ def classify(group, xy, radius, players, polygon, fps, rules=Rules()):
         restart = int(out["last"] + 1 + after[0])
         position = out["position"]
         side = _side(position, length, width)
+        shown, _ = restart_seen(xy, seen, side, out["last"] + 1, limit, fps, rules)
+        on_ground = out["height"] in ("ground", "rest")
+        if out["height"] == "airborne" and shown is None:
+            return None, "airborne_not_confirmed"
         if side in ("near", "far"):
             kind, confidence = "throw_in", 0.5
+        elif shown:
+            kind, confidence = shown, 0.45
+        elif on_ground:
+            kind, confidence = "goal_kick", 0.25
         else:
-            back = xy[restart]
-            corner = np.hypot(
-                min(back[0], length - back[0]), min(back[1], width - back[1])
-            )
-            kind = "corner" if corner <= rules.corner_radius else "goal_kick"
-            confidence = 0.3
-        if out.get("airborne"):
+            return None, "end_line_restart_not_seen"
+        if out["height"] == "unknown" and out["airborne"]:
             confidence -= 0.15
     if restart is None:
         return None, "restart_not_seen"
@@ -430,6 +688,7 @@ def classify(group, xy, radius, players, polygon, fps, rules=Rules()):
         "out_seconds": round(sum(h["seconds"] for h in outs), 1) if outs else None,
         "exit_side": _side(outs[0]["position"], length, width) if outs else None,
         "maybe_airborne": any(h.get("airborne") for h in outs),
+        "height": max(outs, key=lambda h: h["last"])["height"] if outs else None,
         "slowest_median_player_speed": None if slow is None else round(slow, 2),
         "nearest_opponent_m": None if nearest is None else round(nearest, 1),
         "player_tracks": tracked,
@@ -566,19 +825,37 @@ def absorb_goals(restarts, halts, fps, rules=Rules()):
     return [r for i, r in enumerate(restarts) if i not in dropped]
 
 
-def detect(xy, radius, players, polygon, fps, rules=Rules(), seen=None, centre_seen=()):
-    """``(restarts, dropped reasons)`` for ball positions indexed by global frame."""
-    halts = find_halts(xy, radius, players, polygon, fps, rules, seen, centre_seen)
+def detect(
+    xy,
+    radius,
+    players,
+    polygon,
+    fps,
+    rules=Rules(),
+    seen=None,
+    centre_seen=(),
+    heights=None,
+    starts=(),
+):
+    """``(restarts, dropped reasons)`` for ball positions indexed by global frame.
+
+    ``starts`` are the ``start_kickoffs``.
+    """
     found, dropped = [], {}
+    halts = find_halts(
+        xy, radius, players, polygon, fps, rules, seen, centre_seen, heights, dropped
+    )
     for group in merge_halts(halts, xy, polygon, fps, rules):
-        restart, reason = classify(group, xy, radius, players, polygon, fps, rules)
+        restart, reason = classify(
+            group, xy, radius, players, polygon, fps, rules, seen
+        )
         if restart:
             found.append(restart)
         else:
             dropped[reason] = dropped.get(reason, 0) + 1
     found, off_formation = add_kickoffs(
         found,
-        find_kickoffs(xy, players, fps, centre_seen, rules),
+        [*find_kickoffs(xy, players, fps, centre_seen, rules), *starts],
         players,
         fps,
         rules,
@@ -723,6 +1000,14 @@ def player_rows(tracks, camera, names, rules=Rules()):
     return rows
 
 
+def _tally(values):
+    counts = {}
+    for value in values:
+        if value:
+            counts[value] = counts.get(value, 0) + 1
+    return counts
+
+
 def main(argv=None):
     from training.player_tracks import restart_strips
 
@@ -732,6 +1017,8 @@ def main(argv=None):
     parser.add_argument("--camera", type=Path, required=True)
     parser.add_argument("--detections", type=Path, help="without --stats")
     parser.add_argument("--game", type=Path, required=True)
+    parser.add_argument("--flights", type=Path, help="ball_height flights.json")
+    parser.add_argument("--candidates", type=Path, help="candidates/2 detections")
     parser.add_argument("--tracks", type=Path, help="folder of segNN-tracks.json")
     parser.add_argument("--videos", type=Path, help="folder of <seg>.mp4, for kits")
     parser.add_argument("--play", nargs="+", required=True, help="first:last per half")
@@ -751,26 +1038,35 @@ def main(argv=None):
     )
     game = json.loads(args.game.read_text(encoding="utf-8"))
     fps = float(np.median([s["fps"] for s in game["segments"]]))
+    polygon = camera_outline(camera, rules)
+    windows = [tuple(int(v) for v in w.split(":")) for w in args.play]
+    spot = camera.world_to_image([[camera.length_m / 2, camera.width_m / 2]])[0]
+    observations = Observations.load(args.candidates) if args.candidates else None
+    track, spares = {}, 0
     if args.stats:
         paths = segment_track_paths(game, args.stats)
         if not paths:
             parser.error(f"no segNN/ball-track.json under {args.stats}")
+        track = from_segment_tracks(paths.values())
+        if observations:
+            track, spares = drop_spare_balls(
+                track, observations, windows, camera, polygon, rules
+            )
         xy, radius, boxes, seen, centre_seen = ball_track_ground(
-            from_segment_tracks(paths.values()), game["total_frames"], camera, rules
+            track, game["total_frames"], camera, rules
         )
         ball_inputs = list(paths.values())
         with_ball = [i for i, s in enumerate(game["segments"]) if s["seg"] in paths]
     else:
         boxes = read_ballboxes(args.ballboxes)
         xy, radius = ball_ground(boxes, camera, rules)
-        spot = camera.world_to_image([[camera.length_m / 2, camera.width_m / 2]])[0]
         seen, centre_seen = sightings(
             read_detections(args.detections, game), boxes, spot, rules
         )
         ball_inputs = [args.ballboxes, args.detections]
         with_ball = list(range(len(game["segments"])))
-    polygon = camera_outline(camera, rules)
     inputs = [*ball_inputs, args.camera, args.game]
+    inputs += [p for p in (args.candidates, args.flights) if p]
     rows, tracked = {}, []
     for index, segment in enumerate(game["segments"]):
         path = args.tracks / f"seg{index:02d}-tracks.json" if args.tracks else None
@@ -791,10 +1087,24 @@ def main(argv=None):
         tracked.append(index)
     players = Players(rows, fps)
 
+    heights = None
+    if args.flights:
+        document = json.loads(args.flights.read_text(encoding="utf-8"))
+        provenance = document["provenance"]
+        heights = Heights(
+            document["flights"],
+            track,
+            polygon,
+            provenance["seconds_per_frame"],
+            rules,
+        )
+    starts = []
+    if observations:
+        firsts = [first for first, _ in windows]
+        starts = start_kickoffs(observations, spot, firsts, players, fps, rules)
     everything, dropped = detect(
-        xy, radius, players, polygon, fps, rules, seen, centre_seen
+        xy, radius, players, polygon, fps, rules, seen, centre_seen, heights, starts
     )
-    windows = [tuple(int(v) for v in w.split(":")) for w in args.play]
     pad = int(10 * fps)
     restarts = []
     for r in everything:
@@ -813,6 +1123,8 @@ def main(argv=None):
     report = restart_strips.run_report(restarts, windows, args.goals, fps)
     report.update(
         dropped_stoppages=dropped,
+        spare_ball_samples_dropped=spares,
+        out_of_field_height=_tally(r["evidence"].get("height") for r in restarts),
         ball_source="segment_track" if args.stats else "autocam_gui",
         segments_with_ball=with_ball,
         segments_with_tracks=tracked,

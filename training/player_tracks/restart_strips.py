@@ -14,9 +14,12 @@ import av
 import cv2
 import numpy as np
 
+from training.player_tracks.ball_height import _decode
 from video_grouper.utils.video_rotation import refuse_rotated
 
-STRIP_OFFSETS = np.linspace(-4.0, 2.0, 8)
+STRIP_OFFSETS = np.linspace(-2.5, 1.5, 8)
+CROP = (960, 540)  # native panorama pixels around the ball
+TILE = (640, 360)
 WINDOW_SECONDS = 30.0
 WINDOW_STEP = 2.5
 
@@ -33,7 +36,13 @@ def provenance(inputs, parameters):
             ["git", *command], cwd=repo, capture_output=True, text=True, check=True
         ).stdout.strip()
 
-    code = ("restarts.py", "restart_strips.py", "ball_sources.py")
+    code = (
+        "restarts.py",
+        "restart_strips.py",
+        "ball_sources.py",
+        "ball_height.py",
+        "flights.py",
+    )
     try:
         commit = git("rev-parse", "HEAD")
         uncommitted = bool(git("status", "--porcelain", "--", *code))
@@ -173,21 +182,23 @@ def _decoys(restarts, windows, fps, boxes, count, rng):
     return chosen
 
 
-def _crop(boxes, frame, camera, fps):
-    """A 4:3 window on the ball's place just before ``frame``, wider when nearer."""
-    part = boxes[max(0, frame - int(fps)) : frame + 1]
-    part = part[part[:, 2] - part[:, 0] <= 150]
-    if not len(part):
-        part = boxes[: frame + 1]
-        part = part[part[:, 2] - part[:, 0] <= 150][-1:]
-    x, y = np.median((part[:, :2] + part[:, 2:]) / 2, axis=0)
-    a, b = camera.image_to_world([[x, y], [x + 100, y]])
-    metres = np.hypot(*(b - a)) / 100
-    width = 1600 if not np.isfinite(metres) else int(np.clip(22 / metres, 1100, 2400))
-    height = width * 3 // 4
-    left = int(np.clip(x - width / 2, 0, 7680 - width))
-    top = int(np.clip(y - height / 2, 0, 2160 - height))
-    return left, top, width, height
+def _crop(boxes, frame, fallback):
+    """The fixed window around the ball as last seen at ``frame``.
+
+    ``boxes`` is NaN where the ball was not measured; with no sighting within 3 s the
+    window goes on ``fallback`` pixels.
+    """
+    first = max(0, frame - 60)
+    part = boxes[first : frame + 61]
+    seen = np.flatnonzero(part[:, 2] - part[:, 0] <= 150)
+    x, y = fallback
+    if len(seen):
+        best = seen[np.argmin(np.abs(seen + first - frame))]
+        x, y = (part[best, :2] + part[best, 2:]) / 2
+    left, top = int(round(x - CROP[0] / 2)), int(round(y - CROP[1] / 2))
+    left = int(np.clip(left, 0, 7680 - CROP[0]))
+    top = int(np.clip(top, 0, 2160 - CROP[1]))
+    return left, top, left + CROP[0], top + CROP[1]
 
 
 def _tile(images, columns):
@@ -209,7 +220,10 @@ def _save(path, image):
 def write_strips(
     out, key_path, restarts, windows, game, videos, boxes, camera, seed=20260531
 ):
-    """Restart, decoy and first-half window images, their item lists and the key."""
+    """Restart, decoy and first-half window images, their item lists and the key.
+
+    A restart or decoy strip is eight views of one fixed window around the ball.
+    """
     out = Path(out)
     if out.exists():
         shutil.rmtree(out)
@@ -223,15 +237,21 @@ def write_strips(
         (f, None) for f, _ in _decoys(restarts, windows, fps, boxes, len(items), rng)
     ]
     items = [items[i] for i in rng.permutation(len(items))]
-    strips, wanted, crops = [], {}, {}
+    strips, wanted, zoomed = [], {}, {}
+    scale = camera.length_m / 85.0
     for number, (frame, answer) in enumerate(items, 1):
         name = f"s{number:03d}"
         frames = [
             int(np.clip(frame + round(t * fps), 0, total - 1)) for t in STRIP_OFFSETS
         ]
-        crops[name] = _crop(boxes, frame, camera, fps)
+        fallback = (3840.0, 1080.0)
+        if answer:
+            spot = [[answer["x_m"] * scale, answer["y_m"] * scale]]
+            fallback = camera.world_to_image(spot)[0]
+        box = _crop(boxes, frame, fallback)
         strips.append((name, frames, answer, frame))
-        wanted.update({(name, i): f for i, f in enumerate(frames)})
+        for f in set(frames):
+            zoomed.setdefault(f, []).append((name, box))
 
     first, last = windows[0]
     length = int(round(WINDOW_SECONDS * fps))
@@ -245,22 +265,22 @@ def write_strips(
         wanted.update({(name, i): f for i, f in enumerate(frames)})
 
     def prepare(key, image):
-        name, i = key
-        if name.startswith("s"):
-            left, top, width, height = crops[name]
-            tile = image[top : top + height, left : left + width]
-            tile = cv2.resize(tile, (300, 225), interpolation=cv2.INTER_AREA)
-            return _label(tile, str(i + 1))
         tile = cv2.resize(image[120:1620], (700, 137), interpolation=cv2.INTER_AREA)
-        return _label(tile, f"+{i * WINDOW_STEP:.1f}s")
+        return _label(tile, f"+{key[1] * WINDOW_STEP:.1f}s")
 
     tiles = read_frames(videos, game, wanted, prepare)
+    crops = _decode(game, videos, zoomed)
 
     lists = {"candidates": [], "decoys": [], "review": [], "windows": []}
     key = {}
     for name, frames, answer, frame in strips:
         folder = "candidates" if answer else "decoys"
-        image = _tile([tiles[name, i] for i in range(8)], 4)
+        views = []
+        for i, f in enumerate(frames):
+            view = cv2.cvtColor(np.asarray(crops[name, f]), cv2.COLOR_RGB2BGR)
+            view = cv2.resize(view, TILE, interpolation=cv2.INTER_AREA)
+            views.append(_label(view, str(i + 1)))
+        image = _tile(views, 2)
         row = {"id": name, "image": f"{name}.jpg", "frames": [frames[0], frames[-1]]}
         for where in (folder, "review"):
             _save(out / where / row["image"], image)

@@ -2,7 +2,10 @@
 
 import numpy as np
 
+from training.player_tracks import restart_strips
+from training.player_tracks.observations import Observations
 from training.player_tracks.restarts import (
+    Heights,
     Players,
     Rules,
     ball_track_ground,
@@ -12,6 +15,7 @@ from training.player_tracks.restarts import (
     segment_kits,
     sighted_stretches,
     sightings,
+    start_kickoffs,
 )
 
 FPS = 20.0
@@ -199,3 +203,93 @@ def test_kit_names_come_from_beside_the_ball_track(tmp_path):
     (tmp_path / "seg03" / "done.json").write_text('{"kit": {"A": "white"}}')
     assert segment_kits(tmp_path, 3) == {"A": "white"}
     assert segment_kits(tmp_path, 4) == {} and segment_kits(None, 3) == {}
+
+
+def over_the_touchline():
+    """Seen beyond the near line for three seconds, then back in mid field."""
+    return ball(
+        (3, (40, 10), (44, -4)), (3, (44, -4), (50, -3)), (3, (50, 30), (50, 40))
+    )
+
+
+def flight(xy, start, end, height, velocity=(0.0, 0.0, 0.0), at=None):
+    """A ``ball_height`` record whose sightings are the track's (ten pixels a metre)."""
+    frames = list(range(start, end + 1, 4))
+    return {
+        "start": frames[0],
+        "end": frames[-1],
+        "frames": frames,
+        "observations": [(xy[f] * 10).tolist() for f in frames],
+        "lofted": height is not None,
+        "start_pos_m": [*(xy[start] if at is None else at), height or 0.11],
+        "start_vel_mps": list(velocity),
+    }
+
+
+def judged(xy, records):
+    track = samples(*[(f, *(xy[f] * 10), True) for f in range(0, len(xy), 4)])
+    heights = Heights(records, track, FIELD, 1 / FPS)
+    who = players(len(xy), lambda f: not 3 * FPS <= f <= 6 * FPS)
+    found, dropped = detect(xy, np.full(len(xy), 0.5), who, FIELD, FPS, heights=heights)
+    return [(r["type"], r["evidence"]["height"]) for r in found], dropped
+
+
+def test_without_a_flight_the_ground_position_is_trusted():
+    xy, _ = over_the_touchline()
+    assert judged(xy, [])[0] == [("throw_in", "unknown")]
+
+
+def test_a_ball_rolling_over_the_line_is_out():
+    xy, _ = over_the_touchline()
+    assert judged(xy, [flight(xy, 36, 56, None)])[0] == [("throw_in", "ground")]
+
+
+def test_a_flight_that_stays_inside_is_not_out():
+    xy, _ = over_the_touchline()
+    # Seen "beyond" the line only because it is high above a spot inside the field.
+    lofted = flight(xy, 36, 176, 30.0, at=(45.0, 20.0))
+    assert judged(xy, [lofted]) == ([], {"ball_stayed_inside": 1})
+
+
+def test_a_high_crossing_needs_the_restart_to_be_seen():
+    xy, _ = over_the_touchline()
+    high = flight(xy, 36, 56, 20.0, at=(45.0, -2.0))
+    assert judged(xy, [high]) == ([], {"airborne_not_confirmed": 1})
+
+
+def test_end_line_exit_is_a_goal_kick_only_from_the_goal_area():
+    for back, expected in (((80, 30), ["goal_kick"]), ((45, 30), [])):
+        xy, radius = ball(
+            (3, (70, 30), (90, 20)),
+            (3, (90, 20), (92, 40)),
+            (3, back, (back[0] - 20, 30)),
+        )
+        found, _ = one_stop(xy, radius, (3, 6))
+        assert [r["type"] for r in found] == expected
+
+
+def observed(balls):
+    """``balls``: ``{frame: (x, y)}`` candidates, sampled every 4th frame to 600."""
+    frames = list(range(0, 600, 4))
+    rows = [[[*balls[f], 0.6]] if f in balls else [] for f in frames]
+    return Observations.build(frames, rows, [[] for _ in frames], FPS)
+
+
+def test_half_start_kickoff_from_a_ball_leaving_the_spot():
+    spot = np.array([1000.0, 500.0])
+    on = {f: tuple(spot) for f in range(100, 300, 4)}
+    away = {f: (1000.0 + 20 * (f - 296), 500.0) for f in range(300, 400, 4)}
+    nobody = Players({}, FPS)
+    found = start_kickoffs(observed(on | away), spot, [300], nobody, FPS)
+    assert [k["frame_restart"] for k in found] == [300]
+    # A painted mark never leaves, and a ball that was never there is no kickoff.
+    painted = {f: tuple(spot) for f in range(0, 600, 4)}
+    assert start_kickoffs(observed(painted), spot, [300], nobody, FPS) == []
+    assert start_kickoffs(observed(away), spot, [300], nobody, FPS) == []
+
+
+def test_strip_window_is_fixed_on_the_ball_and_stays_on_the_picture():
+    boxes = np.full((200, 4), np.nan)
+    boxes[100] = 955, 455, 1045, 545
+    assert restart_strips._crop(boxes, 104, (0, 0)) == (520, 230, 1480, 770)
+    assert restart_strips._crop(boxes, 190, (10, 2150)) == (0, 1620, 960, 2160)
