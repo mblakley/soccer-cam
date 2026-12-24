@@ -72,6 +72,29 @@ the time and on the right ball at least 85.8%.
   and held up the queue. The scorer is fixed (`c3ea3a3e`, same numbers), and the script now scores a finished
   path without choosing it again.
 
+## 2026-12-24 — First closer framings: the ball stays in the picture, but there is still some black
+
+Job 3134ab, code `9d2377bf`, same clips, marks and ball paths (`zoom28`, `zoom22`, as planned below). Heights are
+the median in pixels of a 1920 x 1080 picture; far and near are the farthest and nearest third of the looks.
+
+| Clip | Framing | Marked ball in the picture | Looks with black | Most black | Players far | Players near |
+|---|---|---:|---:|---:|---:|---:|
+| Lakefront | now | 92/92 | 100% | 4.1% | 75 | 111 |
+| | 28 degrees | 90/92 | 0% | 0% | 97 | 111 |
+| | 22 degrees | 90/92 | 0% | 0% | 117 | 111 |
+| Western | now | 118/135 | 100% | 4.7% | 88 | 102 |
+| | 28 degrees | 119/135 | 3% | 2.1% | 110 | 109 |
+| | 22 degrees | 117/135 | 3% | 2.1% | 141 | 109 |
+
+**The rule was not met:** the ball is in the picture often enough (209 and 207 marks, 210 now), but some looks
+on Western have more than 0.1% black. Nearly all are one stretch of 6 s near the end of the field, where the picture is at its
+widest, 66 degrees, and does not fit in the recording. Two more have 0.12%, because stabilization moves the
+picture after it is planned.
+
+**Next, same rule:** `close28` and `close22` are the same but never wider than 54 degrees, which shows no black
+wherever the camera points on these two fields, and keep half a degree away from the edge. The camera turns a
+little more with the closer framings (Western: 7 and 8 degrees a second at the 95th percentile, 6 now).
+
 ## 2026-12-24 — Planned: a closer picture with no black
 
 **Why.** In the first films play far away is a thin band with small players, more than half the picture is

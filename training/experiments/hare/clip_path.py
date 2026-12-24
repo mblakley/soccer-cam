@@ -196,13 +196,20 @@ def doubt_heads(finds: dict, people: dict, weight: float) -> tuple[dict, int]:
     return out, count
 
 
-# Framings to compare; the ball path is the same in all. The product's own shows at least 36 degrees and
-# lets 4% of the picture lie outside the recording. These may come closer when play is far away, keep the
-# picture inside the recording, and hold the ball a little above the middle.
-CLOSER = {"max_blank": 0.0, "tilt_aim": 0.15, "tilt_dead_zone": 0.2}
+# Framings to compare; the ball path is the same in all. The product's own shows 36 to 66 degrees and lets
+# 4% of the picture lie outside the recording. These may come closer when play is far away, keep the picture
+# inside the recording (wider than 54 degrees does not fit in it near the ends of a field), and hold the ball
+# a little above the middle.
+CLOSER = {
+    "lens_max_deg": 54.0,
+    "max_blank": 0.0,
+    "blank_margin_deg": 0.5,
+    "tilt_aim": 0.15,
+    "tilt_dead_zone": 0.2,
+}
 FRAMINGS = {
-    "zoom28": {"lens_min_deg": 28.0, **CLOSER},
-    "zoom22": {"lens_min_deg": 22.0, **CLOSER},
+    "close28": {"lens_min_deg": 28.0, **CLOSER},
+    "close22": {"lens_min_deg": 22.0, **CLOSER},
 }
 
 

@@ -1,18 +1,18 @@
 # Show the same ball path with other framings: score the pictures, and film them under the present framing.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File training\experiments\hare\run_clip_framing.ps1 `
-#       -Work <private folder of run_clip_finds.ps1> [-Clips p01,long01] [-Framings zoom28,zoom22]
+#       -Work <private folder of run_clip_finds.ps1> [-Clips p01,long01] [-Framings close28,close22]
 #       [-Every 8] [-SpareSeconds 10] [-HeadWeight 0.3] [-NoFilms]
 #
 # The framings are those of clip_path.py (FRAMINGS). Paths go to <Work>\framing\<clip>-<framing>, "now" being
-# the product's own, scores to <Work>\framing\<clip>-view.json, and films to <Work>\framing\films, each new
+# the product's own, scores to <Work>\framing\<clip>-view-<framings>.json, and films to <Work>\framing\films, each new
 # framing also below the present one (...-stacked.mp4). Runs on the processor only, from a clean Git
 # checkout, as a job of the worker's queue (training/docs/FLEET.md). Refuses to start while a model is
 # training. Safe to run again: finished parts are kept.
 param(
   [Parameter(Mandatory)][string]$Work,
   [string[]]$Clips = @('p01', 'long01'),
-  [string[]]$Framings = @('zoom28', 'zoom22'),
+  [string[]]$Framings = @('close28', 'close22'),
   [int]$Every = 8,
   [double]$SpareSeconds = 10,
   [double]$HeadWeight = -1,
@@ -65,9 +65,10 @@ foreach ($c in $Clips) {
     if ($f -ne 'now') { $a += '--framing', $f }
     Run $a
   }
-  if (-not (Test-Path "$to\$c-view.json")) {
+  $view = "$to\$c-view-$($Framings -join '-').json"
+  if (-not (Test-Path $view)) {
     $a = @('-m', 'training.experiments.hare.clip_view', '--work') + ($Framings | ForEach-Object { "$to\$c-$_" }) +
-         @('--players', "$i\players.json", '--out', "$to\$c-view.json", '--require-clean')
+         @('--players', "$i\players.json", '--out', $view, '--require-clean')
     if (Test-Path "$i\marks.json") { $a += '--marks', "$i\marks.json" }
     if (Test-Path "$i\motion.json") { $a += '--motion', "$i\motion.json" }
     Run $a

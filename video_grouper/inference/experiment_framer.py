@@ -135,6 +135,8 @@ class PathConfig:
     lens_smooth: tuple = (4.0, 200.0, 2000.0)
     lens_dead_zone_deg: float = 2.5
     max_blank: float = 0.04  # planning margin under the 0.05 limit
+    # Stay this far inside that range: stabilization moves the picture a little afterwards.
+    blank_margin_deg: float = 0.0
     # Aim the camera at the ball track's flight arcs instead of their straight fill. Off: the
     # camera only has to keep a flight in view, and the arc would make it bob.
     camera_follows_flight_arc: bool = False
@@ -1383,6 +1385,9 @@ def plan_clip(
         reference_projection=reference_projection,
         geometry_cache=geometry_cache,
     )
+    if path_cfg.blank_margin_deg:
+        spare = np.clip((tilt_hi - tilt_lo) / 2, 0.0, path_cfg.blank_margin_deg)
+        tilt_lo, tilt_hi = tilt_lo + spare, tilt_hi - spare
     tilt = solve_axis(
         [
             (
