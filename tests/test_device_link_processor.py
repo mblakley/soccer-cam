@@ -724,6 +724,8 @@ def clock(monkeypatch):
 
     now = [1000.0]
     monkeypatch.setattr(dlp.time, "monotonic", lambda: now[0])
+    # Each check-in measures the processor for 0.1 s: minutes over a day of them.
+    monkeypatch.setattr("psutil.cpu_percent", lambda interval=None: 0.0)
     return now
 
 
