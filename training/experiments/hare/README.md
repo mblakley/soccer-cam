@@ -138,6 +138,11 @@ $heldArgs = '--holdout', 'training/holdouts/hare.json',
        --title '<title>' @heldArgs
    ```
 
+   To ask about new moments near the camera, at a player's feet, where the hare is wrong or unsure, run
+   `run_near_feet.ps1` (its first lines say how). It takes the likely place from the reference detector's
+   saved finds, never at a moment a person has marked. Look through the finished set, then copy it to
+   `\\$server\training\ball_pick\<set>`. The page lists sets by folder name, so the name decides the order.
+
 3. **Ask about doubtful marks** with the swipe page when a stored training window has two candidate
    spots. `rows.json` is a list of `id`, `game_id`, `seg`, `f`, `window`, `marked`, `other` and
    `npz_sha256`, where `id` names the window file in `--data`.
