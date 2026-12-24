@@ -1,5 +1,14 @@
 # Current Status
 
+## 2026-12-24 — A new game gets its record from a committed tool
+
+- `python -m training.cli.add_game --dir FOLDER --team heat --outline FILE` writes a game's
+  `game.json` and its registry line. The earlier builder was a script on the server that was never
+  committed. Checked on one Niagara Falls segment: frames, size, rate and rotation equal its record.
+- New games start excluded and not trainable, with an unverified outline and no halves. A person sets
+  those on the outline and halves pages. Rebuilding the whole registry with `game_registry` works those
+  two flags out again from the video format, so set them again after a rebuild.
+
 ## 2026-12-24 — "Light" stabilization no longer shifts wide videos sideways
 
 - On videos 2,600 px wide or more, and at some smaller sizes, "light" measured about a pixel of
