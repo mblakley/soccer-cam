@@ -57,6 +57,8 @@ LABEL_PATHS: dict[str, str] = {
     "training/experiments/hare/label_sets.py": "reader",
     "training/experiments/hare/loop_dev.py": "reader",
     "training/experiments/hare/reference_labels.py": "trainer",
+    # swipe answers say what one marked spot is; they are never written as ball labels
+    "training/experiments/hare/review_picks.py": "other-store",
     # names a set's labels.json only to refuse overwriting an answered set
     "training/cli/build_label_review_set.py": "names-only",
     "training/train_v4_heatmap.py": "trainer",
