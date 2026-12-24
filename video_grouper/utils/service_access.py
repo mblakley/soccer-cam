@@ -11,7 +11,8 @@ service can write. A service that was taken over must not be able to point it at
 Windows' own files, so:
 
 * folders named in config.ini, which the service can write, are looked at only
-  before the service has this account;
+  before the service has this account; later only those an administrator recorded
+  (``video_folder.py``);
 * every change is made through an open handle, after checking that the handle is
   the file it was meant to be: not a link, not reached through one, and without a
   second name elsewhere (``opened_in_place``).
@@ -86,11 +87,23 @@ def cannot_save_in(folder: str | Path) -> str:
     return f"Soccer-Cam can't save files in {path} ({reason})."
 
 
-def allow_command(folder: str | Path) -> str:
-    """What the folder's owner or an administrator can run to let the service in."""
-    # A backslash before the closing quote would escape it ("D:\").
-    path = str(folder).rstrip("\\")
-    return f'icacls "{path}" /grant "{ACCOUNT}:(OI)(CI)M"'
+def account_may_save_in(folder: Path) -> bool:
+    """Whether the service's account can use *folder*, seen from another account
+    (the tray's). True for a drive that keeps no access lists."""
+    import pywintypes
+    import win32security
+
+    if not keeps_access_lists(folder):
+        return True
+    try:
+        descriptor = win32security.GetNamedSecurityInfo(
+            str(folder),
+            win32security.SE_FILE_OBJECT,
+            win32security.DACL_SECURITY_INFORMATION,
+        )
+    except pywintypes.error:
+        return False
+    return _list_allows(descriptor.GetSecurityDescriptorDacl(), is_folder=True)
 
 
 # ---- The installer's command --------------------------------------------------
@@ -100,6 +113,7 @@ def command() -> int:
     """``SoccerCamService.exe --allow-service-account``, run by the installer before
     the service gets its account. Not 0 when the service must keep the account it
     has, because it could not reach its files under the limited one."""
+    from video_grouper.utils import video_folder
     from video_grouper.utils.paths import get_shared_data_path
 
     service_state.clear(service_state.ACCOUNT_NOTE)
@@ -108,6 +122,7 @@ def command() -> int:
         account = _account_now()
         if account is not None and account.lower() == ACCOUNT.lower():
             print(f"The service already runs as {ACCOUNT}")
+            video_folder.allow_recorded()
             return 0
         data = get_shared_data_path()
         # A link in place of the folder itself could have been put there by any
@@ -119,6 +134,7 @@ def command() -> int:
         if account is not None:
             for folder in _configured_folders(data / "config.ini"):
                 problems += allow(Path(os.path.realpath(folder)))
+        video_folder.allow_recorded()
     except Exception as exc:  # pywin32 raises its own error type
         problems = [str(exc)]
     for problem in problems:
@@ -215,7 +231,7 @@ def allow(folder: Path) -> list[str]:
     reported. *folder* must have its links resolved."""
     import pywintypes
 
-    if not _keeps_access_lists(folder):
+    if not keeps_access_lists(folder):
         return []  # a network drive or exFAT: the account changes nothing there
     if not folder.exists():
         return [f"{folder} is not there."]
@@ -224,14 +240,14 @@ def allow(folder: Path) -> list[str]:
             if _allows(handle, is_folder=True):
                 may_change = True
             else:
-                may_change = not _belongs_to_windows(folder)
+                may_change = not belongs_to_windows(folder)
                 if may_change:
                     _add_account(handle, is_folder=True)
     except (OSError, pywintypes.error) as exc:
         return [f"{folder}: {exc}"]
     if not may_change:
         return [f"{folder} is not a folder to open to the service."]
-    if not _belongs_to_windows(folder):
+    if not belongs_to_windows(folder):
         _allow_inside(folder)
     return []
 
@@ -306,7 +322,7 @@ def _plain(path: str) -> str:
     return os.path.normcase(os.path.normpath(path))
 
 
-def _keeps_access_lists(folder: Path) -> bool:
+def keeps_access_lists(folder: Path) -> bool:
     import pywintypes
     import win32api
     import win32file
@@ -323,7 +339,7 @@ def _keeps_access_lists(folder: Path) -> bool:
     return bool(flags & 0x8)  # FILE_PERSISTENT_ACLS
 
 
-def _belongs_to_windows(folder: Path) -> bool:
+def belongs_to_windows(folder: Path) -> bool:
     """A drive's top folder, a folder shared by all programs or users, or one with
     programs in it: never opened up, however it came to be configured."""
     folder = Path(os.path.normcase(folder))
@@ -352,7 +368,10 @@ def _allows(handle: Any, is_folder: bool) -> bool:
     descriptor = win32security.GetKernelObjectSecurity(
         handle, win32security.DACL_SECURITY_INFORMATION
     )
-    dacl = descriptor.GetSecurityDescriptorDacl()
+    return _list_allows(descriptor.GetSecurityDescriptorDacl(), is_folder)
+
+
+def _list_allows(dacl: Any, is_folder: bool) -> bool:
     if dacl is None:  # no list: open to all
         return True
     aces = [dacl.GetAce(i) for i in range(dacl.GetAceCount())]

@@ -53,8 +53,10 @@ from video_grouper.models.directory_state import (
 from video_grouper.utils import older_recordings
 from video_grouper.utils.config import TTTConfig
 from video_grouper.utils.private_files import write_private
+from video_grouper.utils.service_access import cannot_save_in
 from video_grouper.utils.tray_presence import tray_is_running, tray_lock_path
 from video_grouper.web import chrome as _chrome
+from video_grouper.web import waiting_page
 from video_grouper.web.auth_status import clear_auth_needed, list_auth_needed
 
 logger = logging.getLogger(__name__)
@@ -1567,9 +1569,9 @@ def _render_older_recordings_page(
     body = (
         '<main class="shell shell--narrow"><h1>Older recordings</h1>'
         f"{flash_html}"
-        "<p>These were on the camera before it was set up here, so they are not "
-        "downloaded unless you choose them. New recordings download by "
-        "themselves.</p>"
+        "<p>These were on the camera before it was set up here, or before an "
+        "earlier video folder was lost, so they are not downloaded unless you "
+        "choose them. New recordings download by themselves.</p>"
         + (
             "".join(panels)
             or '<section class="panel"><p class="muted">No older recordings are '
@@ -1589,9 +1591,9 @@ def _render_older_recordings_link(listed: dict[str, list[dict]]) -> str:
     )
     if not count:
         return ""
-    what = "1 recording was" if count == 1 else f"{count} recordings were"
+    what = "1 older recording is" if count == 1 else f"{count} older recordings are"
     return (
-        f"<p>{what} already on the camera before setup and not downloaded. "
+        f"<p>{what} on the camera. They are not downloaded by themselves. "
         '<a href="/older-recordings">Choose which to download</a></p>'
     )
 
@@ -1824,6 +1826,11 @@ def create_app(
             "ok", "Checking for updates. The result shows here in a few seconds."
         )
         return RedirectResponse(url=f"/?flash={token}#updates", status_code=303)
+
+    @app.get(waiting_page.STATUS_PATH)
+    def video_folder_status() -> dict[str, str]:
+        """For the tray, which tells the person when nothing can be saved."""
+        return waiting_page.status(storage, cannot_save_in(storage))
 
     @app.get("/")
     def dashboard(flash: str | None = None) -> Response:

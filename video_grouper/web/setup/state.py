@@ -20,6 +20,9 @@ _STATE_COOKIE = "soccer_cam_wizard"
 @dataclass
 class WizardState:
     storage_path: str = ""
+    # The folder the settings named when the storage step was last answered. One
+    # chosen in the tray's "Video folder..." since then goes before the answer.
+    storage_in_settings: str = ""
     ttt_team_id: str = ""
     ttt_team_name: str = ""
     camera_type: str = "dahua"  # 'dahua' | 'reolink'

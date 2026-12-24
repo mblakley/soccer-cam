@@ -14,13 +14,13 @@ from fastapi.testclient import TestClient
 from video_grouper.api_integrations.ttt_api import saved_session_path
 from video_grouper.utils import youtube_upload
 from video_grouper.utils.config import TTTConfig
+from video_grouper.utils.storage_move import move_ttt_session
 from video_grouper.utils.youtube_quota_project import write_quota_project
 from video_grouper.web import youtube_connect
 from video_grouper.web.auth_server import (
     _render_youtube_section,
     create_app,
 )
-from video_grouper.web.setup.router import _carry_ttt_tokens
 
 PUBLISHER_ID = "publisher.apps.googleusercontent.com"
 _SAME_ORIGIN = {"origin": "http://localhost:8765"}
@@ -381,7 +381,7 @@ def test_wizard_ttt_step_offers_sign_in_with_return(client):
     assert 'href="/login?return_to=/setup/ttt"' in resp.text
 
 
-def test_carry_ttt_tokens(tmp_path):
+def test_move_ttt_session(tmp_path):
     svc, wiz = tmp_path / "svc", tmp_path / "wiz"
     endpoint = "https://ttt.example"
     (svc / "ttt").mkdir(parents=True)
@@ -390,22 +390,22 @@ def test_carry_ttt_tokens(tmp_path):
     other_endpoint = "https://other.example"
     session = {"api_base_url": endpoint, "access_token": "current"}
     source.write_text(json.dumps(session), encoding="utf-8")
-    _carry_ttt_tokens(str(svc), str(wiz), other_endpoint)
+    move_ttt_session(str(svc), str(wiz), other_endpoint)
     assert not destination.exists()
 
-    _carry_ttt_tokens(str(svc), str(wiz), endpoint)
+    move_ttt_session(str(svc), str(wiz), endpoint)
     assert json.loads(destination.read_text()) == session
     source.write_text(
         json.dumps({**session, "access_token": "later"}), encoding="utf-8"
     )
-    _carry_ttt_tokens(str(svc), str(wiz), endpoint)
+    move_ttt_session(str(svc), str(wiz), endpoint)
     assert json.loads(destination.read_text()) == session
 
     other_session = saved_session_path(wiz, other_endpoint)
     other_session.write_text(
         json.dumps({"api_base_url": other_endpoint}), encoding="utf-8"
     )
-    _carry_ttt_tokens(str(svc), str(wiz), endpoint)
+    move_ttt_session(str(svc), str(wiz), endpoint)
     assert json.loads(other_session.read_text())["api_base_url"] == other_endpoint
 
 

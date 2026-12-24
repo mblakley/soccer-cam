@@ -211,8 +211,16 @@ over. What keeps that from becoming control of the computer:
 - **Folders.** The installer gives the account the data folder. On the first upgrade from a version
   that ran as SYSTEM it also gives it the storage and archive folders in `config.ini`; never later,
   when the service could have written that file. If one of them is missing then, the service stays
-  SYSTEM, logs why at each start, and the next installer run tries again. A storage folder chosen
-  later is checked when it is saved, and the page shows the `icacls` command that opens it.
+  SYSTEM, logs why at each start, and the next installer run tries again.
+- **Choosing a folder.** The installer asks where videos go, and the tray's "Video folder..." changes
+  it. Both run `SoccerCamService.exe --allow-folder` (`utils/video_folder.py`) with administrator
+  rights: the installer has them, the tray has Windows ask, and only when the service can't use the
+  folder yet. The command takes one full local path, refuses links, network folders and folders of
+  Windows or other programs, and records the folder in `HKLM\Software\SoccerCam`, which only
+  administrators can write. An update gives access again to recorded folders only. Web pages never
+  start the command; they say how to open the tray's window.
+- **What moves along.** The first start with another video folder takes over the sign-ins and what is
+  known about each camera's recordings (`utils/storage_move.py`). Videos stay where they are.
 
 Anything new that runs with administrator rights must follow the same rule: do not read, write or
 run what the service can write.

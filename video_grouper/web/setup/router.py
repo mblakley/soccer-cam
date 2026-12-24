@@ -23,12 +23,12 @@ from fastapi.responses import (
 from video_grouper.api_integrations.ttt_api import (
     TTTApiClient,
     managed_team_choices,
-    read_saved_session,
     resolve_api_base_url,
     saved_session_path,
     select_recording_team,
 )
 from video_grouper.pipeline import tracking_choice
+from video_grouper.utils import video_folder
 from video_grouper.utils.config import (
     CameraConfig,
     Config,
@@ -38,7 +38,8 @@ from video_grouper.utils.config import (
 )
 from video_grouper.utils.older_recordings import remember_setup
 from video_grouper.utils.private_files import write_private
-from video_grouper.utils.service_access import allow_command, cannot_save_in
+from video_grouper.utils.service_access import cannot_save_in
+from video_grouper.utils.storage_move import move_ttt_session
 from video_grouper.web import chrome
 from video_grouper.web.setup.getting_started import render_getting_started
 from video_grouper.web.setup.state import (
@@ -468,13 +469,16 @@ _STEP_LABELS = {
 def _default_storage_path() -> str:
     """Return an OS-appropriate default for the storage path field.
 
-    Windows: a path under %ProgramData%, which the installer opened to the
+    Windows: the folder chosen in the installer, else a path under %ProgramData%, which the installer opened to the
     service's limited account.
     Other platforms (Linux/Docker mostly) keep the historical
     /shared_data convention since that's the documented in-container
     mount point.
     """
     if os.name == "nt":
+        chosen = video_folder.recorded(video_folder.VIDEOS)
+        if chosen:
+            return chosen
         program_data = os.environ.get("ProgramData", r"C:\ProgramData")
         return os.path.join(program_data, "SoccerCam", "storage")
     return "/shared_data"
@@ -483,11 +487,8 @@ def _default_storage_path() -> str:
 def storage_problem_html(path: str, problem: str) -> str:
     """Say why the service cannot use *path*, and how to let it."""
     return (
-        '<div class="banner banner--bad"><strong>'
-        f"{html.escape(problem)}</strong> Choose another folder. Or let the "
-        "Soccer-Cam service use this one: create the folder if it isn't there, open "
-        "Command Prompt (as an administrator if the folder isn't yours), run "
-        f"<code>{html.escape(allow_command(path))}</code> and save again.</div>"
+        '<div class="banner banner--bad">'
+        f"{html.escape(video_folder.advice(path, problem))}</div>"
     )
 
 
@@ -908,44 +909,6 @@ def _render_publisher_youtube_body(
     )
 
 
-def _carry_ttt_tokens(
-    service_storage: str | None, wizard_storage: str, api_base_url: str
-) -> None:
-    """Move the TTT sign-in to the storage folder the wizard just configured.
-
-    The TTT step signs in through the running service, which writes
-    ``ttt/tokens.json`` under *its* storage folder. When the wizard picked a
-    different folder, the restarted service would otherwise come up signed
-    out. An existing file for the selected endpoint takes precedence.
-
-    A move, not a copy, under the session's refresh lock: TTT rotates refresh
-    tokens, so two copies would let one install spend the token the other
-    still holds and be signed out on its next refresh. Called once the config
-    is saved, so the service switches to the new folder right after.
-    """
-    if not service_storage or not wizard_storage:
-        return
-    from video_grouper.utils.locking import FileLock
-
-    src = saved_session_path(service_storage, api_base_url)
-    dst = saved_session_path(wizard_storage, api_base_url)
-    if dst.exists() or src.resolve() == dst.resolve():
-        return
-    try:
-        with FileLock(str(src), timeout=30):
-            session = read_saved_session(src, api_base_url)
-            if session is None:
-                return
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            with dst.open("x", encoding="utf-8") as output:
-                json.dump(session, output)
-            src.unlink(missing_ok=True)
-    except FileExistsError:
-        return
-    except (OSError, TimeoutError) as exc:
-        logger.warning("SETUP: could not move TTT sign-in to %s: %s", dst, exc)
-
-
 def _render_steps(active: str) -> str:
     parts = []
     for step in _STEPS:
@@ -1363,9 +1326,12 @@ def build_router(
     @router.get("/storage", response_class=HTMLResponse)
     def storage_get(request: Request) -> HTMLResponse:
         token, state = _get_or_create(request)
-        resp = HTMLResponse(
-            _storage_page(state.storage_path or _default_storage_path())
-        )
+        named = _folder_in_settings()
+        if named and named != state.storage_in_settings:
+            path = named
+        else:
+            path = state.storage_path or _default_storage_path()
+        resp = HTMLResponse(_storage_page(path))
         resp.set_cookie(
             key=cookie_name(),
             value=token,
@@ -1375,16 +1341,24 @@ def build_router(
         )
         return resp
 
+    def _folder_in_settings() -> str:
+        """The folder chosen in the tray before setup was finished, or ""."""
+        existing = _existing_config()
+        if existing is None or existing.setup.onboarding_completed:
+            return ""
+        folder = existing.storage.path
+        # What a new install starts with is nobody's choice.
+        return "" if folder == str(config_path.parent) else folder
+
     def _storage_page(path: str, problem_html: str = "") -> str:
         path_val = html.escape(path)
         is_windows = os.name == "nt"
-        # On Windows, prefer the native tray-mediated picker (QFileDialog).
-        # On Linux/Docker, the server-side browser is the only option since
-        # no PyQt tray is running. The page-level JS picks the right one.
         if is_windows:
             help_html = (
                 '<span class="muted">Games can take tens of GB. If you choose a USB '
-                f"drive, keep it plugged in.{_free_space(path)}</span>"
+                f"drive, keep it plugged in.{_free_space(path)}<br>To pick the folder "
+                "in a Windows window instead, click the Soccer-Cam icon by the clock "
+                "and choose <strong>Video folder...</strong></span>"
             )
         else:
             help_html = (
@@ -1531,10 +1505,9 @@ def build_router(
 
     @router.post("/storage", response_class=HTMLResponse)
     def storage_post(request: Request, storage_path: str = Form(...)) -> Response:
-        token = request.cookies.get(cookie_name())
-        state = get(token)
-        if state is None:
-            return RedirectResponse(url="/setup/welcome", status_code=303)
+        # Nothing comes before this step, so a restart of the service (which
+        # follows a folder chosen in the tray) does not send anyone back.
+        token, state = _get_or_create(request)
         chosen = storage_path.strip()
         if os.name == "nt" and chosen:
             problem = cannot_save_in(chosen)
@@ -1544,6 +1517,7 @@ def build_router(
                     status_code=422,
                 )
         state.storage_path = chosen
+        state.storage_in_settings = _folder_in_settings()
         return _redirect_with_cookie("/setup/camera", token)
 
     @router.get("/camera", response_class=HTMLResponse)
@@ -2432,7 +2406,10 @@ def build_router(
                 status_code=500,
                 detail=f"Could not write {config_path}: {exc}",
             ) from exc
-        _carry_ttt_tokens(service_storage, state.storage_path, api_base_url)
+        if service_storage and state.storage_path:
+            # The TTT step signed in through the running service, which keeps the
+            # session under its own storage folder.
+            move_ttt_session(service_storage, state.storage_path, api_base_url)
 
         discard(token)
         target = (

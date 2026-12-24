@@ -24,6 +24,7 @@ from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 from video_grouper.task_processors.register_tasks import register_tray_tasks
 from video_grouper.tray.first_page import open_when_ready
 from video_grouper.tray.service_control import restart_service
+from video_grouper.tray.video_folder import VideoFolderPoller, VideoFolderWindow
 from video_grouper.utils.config import Config, load_config
 from video_grouper.utils.logger import get_logger, setup_logging
 from video_grouper.utils.paths import get_shared_data_path
@@ -254,6 +255,8 @@ class SystemTrayIcon(QSystemTrayIcon):
     update_cleared_signal = Signal()
     # The error for the user; empty when the service restarted.
     service_restarted_signal = Signal(str)
+    # What the service can't save to, for the user; empty when it can again.
+    video_folder_signal = Signal(str)
 
     def __init__(self, config_path=None):
         super().__init__()
@@ -270,6 +273,8 @@ class SystemTrayIcon(QSystemTrayIcon):
 
         # Set by Exit; main() then ends the program.
         self.exited = False
+        self.folder_window: VideoFolderWindow | None = None
+        self._message_opens_folder = False
         self._settings_mtime = 0.0
         # Saved settings the tray has not taken over yet.
         self._new_config: Config | None = None
@@ -533,6 +538,10 @@ class SystemTrayIcon(QSystemTrayIcon):
         self.restart_action.triggered.connect(self.restart_service)
         menu.addAction(self.restart_action)
 
+        folder_action = QAction("Video folder...", self)
+        folder_action.triggered.connect(self.open_video_folder)
+        menu.addAction(folder_action)
+
         # Pause/resume recording. Only cameras that support it (Reolink)
         # have it, and the camera is usually added after the tray starts,
         # so whether to show it is decided each time the menu opens.
@@ -571,6 +580,8 @@ class SystemTrayIcon(QSystemTrayIcon):
         self.update_pending_signal.connect(self.on_update_pending)
         self.update_cleared_signal.connect(self.on_update_cleared)
         self.service_restarted_signal.connect(self.on_service_restarted)
+        self.video_folder_signal.connect(self.on_video_folder_problem)
+        self.messageClicked.connect(self._message_clicked)
 
     def start_update_checker(self):
         """Start the background poller that mirrors the service's
@@ -581,6 +592,11 @@ class SystemTrayIcon(QSystemTrayIcon):
             on_cleared=lambda: self.update_cleared_signal.emit(),
         )
         self.update_poller.start()
+        self.folder_poller = VideoFolderPoller(
+            lambda: self._web_url("/api/video-folder"),
+            self.video_folder_signal.emit,
+        )
+        self.folder_poller.start()
 
     def icon_activated(self, reason):
         if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
@@ -592,6 +608,51 @@ class SystemTrayIcon(QSystemTrayIcon):
         if self.config is not None:
             port = getattr(self.config.ttt, "auth_server_port", 8765) or 8765
         return f"http://localhost:{port}{path}"
+
+    def showMessage(self, *args) -> None:  # noqa: N802 -- Qt's name
+        self._message_opens_folder = False
+        super().showMessage(*args)
+
+    def on_video_folder_problem(self, problem: str) -> None:
+        """A game would be lost: say so at once. Clicking it opens the window."""
+        self.setToolTip(problem or f"Soccer-Cam v{self.full_version}")
+        if problem:
+            self.showMessage(
+                "Soccer-Cam can't save games",
+                problem,
+                QSystemTrayIcon.MessageIcon.Critical,
+            )
+            self._message_opens_folder = True
+
+    def _message_clicked(self) -> None:
+        if self._message_opens_folder:
+            self.open_video_folder()
+
+    def open_video_folder(self) -> None:
+        if self.config is None or not can_read_config(self.config_path):
+            self.showMessage(
+                "Video folder",
+                "Only the Windows user who set up Soccer-Cam can change the folder.",
+            )
+            return
+        try:
+            if self.folder_window is None:
+                self.folder_window = VideoFolderWindow(self.config_path)
+                self.folder_window.changed.connect(self._video_folder_changed)
+            else:
+                self.folder_window.refresh()
+        except Exception as exc:
+            logger.error("Could not show the video folder: %s", exc, exc_info=True)
+            self.showMessage("Video folder", f"Could not read the settings: {exc}")
+            return
+        self.folder_window.show()
+        self.folder_window.raise_()
+        self.folder_window.activateWindow()
+
+    def _video_folder_changed(self) -> None:
+        """During setup, go on there with the new folder."""
+        if not load_config(self.config_path).setup.onboarding_completed:
+            webbrowser.open(self._web_url("/setup/storage"))
 
     def open_dashboard(self):
         """Open the dashboard / status page in the default browser."""

@@ -27,13 +27,14 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, ValidationError
 
 from video_grouper.pipeline import tracking_choice
+from video_grouper.utils import video_folder
 from video_grouper.utils.config import (
     Config,
     config_needs_onboarding,
     load_config,
     save_config,
 )
-from video_grouper.utils.service_access import allow_command, cannot_save_in
+from video_grouper.utils.service_access import cannot_save_in
 from video_grouper.web import chrome
 
 logger = logging.getLogger(__name__)
@@ -669,10 +670,7 @@ def _unusable_folders(current: Config, new: Config) -> list[str]:
         (current.archive.path, new.archive.path),
     ):
         if now.strip() and now != was and (problem := cannot_save_in(now.strip())):
-            problems.append(
-                f"{problem} Choose another folder, or let the Soccer-Cam service use "
-                f"it: {allow_command(now.strip())}"
-            )
+            problems.append(video_folder.advice(now.strip(), problem))
     return problems
 
 

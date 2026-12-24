@@ -162,7 +162,7 @@ Common startup issues and their fixes:
   - The storage path must point to a directory that either exists or can be created by the app.
   - The camera IP must be a valid, reachable address.
 - The app validates the storage path on startup and logs a clear error if it cannot write to the configured location.
-- **"Soccer-Cam can't save files in ..." on Windows:** the service runs under an account of its own, `NT SERVICE\SoccerCamService`, which can use only folders it was given. Most folders on a second drive work as they are; one inside your own user folder does not. Choose another folder, or open Command Prompt (as an administrator if the folder isn't yours) and run `icacls "D:\Games" /grant "NT SERVICE\SoccerCamService:(OI)(CI)M"` with your folder's path.
+- **"Soccer-Cam can't save files in ..." on Windows:** click the Soccer-Cam icon by the clock, choose **Video folder...** and pick the folder again, or another one. Windows may ask once whether Soccer-Cam may make changes: choose Yes. The service runs under a Windows account of its own, which can use only folders it was given. Network folders usually don't work; choose a drive in or plugged into the computer.
 - If the app closes immediately with no visible error, try running it from a terminal (`uv run python run.py`) to see the full error output.
 
 

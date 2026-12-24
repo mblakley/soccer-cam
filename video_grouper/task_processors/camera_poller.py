@@ -21,6 +21,7 @@ from video_grouper.utils import older_recordings
 from video_grouper.utils.config import Config
 from video_grouper.utils.locking import FileLock
 from video_grouper.utils.paths import get_camera_state_path, get_home_cleanup_state_path
+from video_grouper.utils.storage_move import note_progress
 
 from .base_polling_processor import PollingProcessor
 
@@ -1476,6 +1477,7 @@ class CameraPoller(PollingProcessor):
                 with open(temp_path, "w") as f:
                     json.dump(all_state, f, indent=4)
                 os.replace(temp_path, state_path)
+            note_progress(self.storage_path)
             logger.debug(
                 f"CAMERA_POLLER: Updated latest processed time to: {timestamp}"
             )

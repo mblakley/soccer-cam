@@ -111,10 +111,6 @@ def test_a_folder_that_cannot_be_used_is_named(tmp_path):
     assert str(tmp_path / "file" / "games") in problem
 
 
-def test_the_command_shown_does_not_escape_its_own_quote():
-    assert service_access.allow_command("E:\\").startswith('icacls "E:" /grant')
-
-
 @windows
 def test_a_folder_windows_refuses_is_named(folder):
     _set(folder, "D:P(A;OICI;0x1200a9;;;WD)(A;OICI;WDRC;;;OW)")
@@ -216,7 +212,7 @@ def test_a_link_does_not_lead_the_password_step_elsewhere(folder, tmp_path):
     ],
 )
 def test_shared_and_program_folders_are_never_opened(path):
-    assert service_access._belongs_to_windows(Path(path))
+    assert service_access.belongs_to_windows(Path(path))
 
 
 @windows
@@ -224,7 +220,7 @@ def test_shared_and_program_folders_are_never_opened(path):
     "path", [r"C:\ProgramData\SoccerCam", r"D:\Games", r"C:\Users\someone\Videos"]
 )
 def test_a_folder_for_videos_may_be_opened(path):
-    assert not service_access._belongs_to_windows(Path(path))
+    assert not service_access.belongs_to_windows(Path(path))
 
 
 @windows
