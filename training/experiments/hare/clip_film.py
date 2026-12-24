@@ -1,0 +1,95 @@
+"""Make a film of the start of a clip from a path that was chosen earlier.
+
+``--work`` is a folder ``clip_path`` left behind: its camera path and field outline are used. The product's
+own renderer draws the view, with the clip's stabilization and seam correction if they are given; both name
+the video they belong to, and so does the path, so another video is refused. The film is the first
+``--seconds`` of the clip, which is not a choice of a good or a bad part. Runs on the processor only.
+
+    python -m training.experiments.hare.clip_film --clip clip.mp4 --work PATH_DIR --out film.mp4
+        [--seconds 60] [--motion render-motion.json] [--stitch reviewed-native-stitch.json] --require-clean
+"""
+
+import argparse
+import hashlib
+import json
+import time
+from pathlib import Path
+
+from training.experiments.hare import run_version
+
+
+def cut(whole: Path, out: Path, seconds: float) -> int:
+    """Copy the first ``seconds`` without encoding again; returns the number of pictures."""
+    import av  # noqa: PLC0415
+
+    kept = 0
+    with av.open(str(whole)) as src, av.open(str(out), "w") as dst:
+        video = src.streams.video[0]
+        to = dst.add_stream_from_template(video)
+        for packet in src.demux(video):
+            # packets come in decoding order, so any first part of them can be played
+            if packet.size == 0:
+                break
+            if packet.dts is not None and packet.dts * packet.time_base >= seconds:
+                break
+            packet.stream = to
+            dst.mux(packet)
+            kept += 1
+    return kept
+
+
+def main(argv=None):
+    from video_grouper.pipeline.steps.render import (  # noqa: PLC0415
+        RenderStep,
+        RenderStepConfig,
+        config_for_camera_path,
+    )
+
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--clip", type=Path, required=True)
+    ap.add_argument("--work", type=Path, required=True)
+    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--seconds", type=float, default=60.0)
+    ap.add_argument("--motion", type=Path)
+    ap.add_argument("--stitch", type=Path)
+    ap.add_argument("--require-clean", action="store_true")
+    a = ap.parse_args(argv)
+    if a.out.exists():
+        raise SystemExit(f"refused: {a.out} exists")
+    version = run_version.capture(a)
+    with open(a.clip, "rb") as f:
+        sha = hashlib.file_digest(f, "sha256").hexdigest()
+    receipt = json.loads((a.work / "cpu-receipt.json").read_bytes())
+    if receipt["source_sha256"] != sha:
+        raise SystemExit("refused: the path is of another video")
+    camera = a.work / "clip-framer-camera-path.json"
+    config = config_for_camera_path(RenderStepConfig(), json.loads(camera.read_bytes()))
+    a.out.parent.mkdir(parents=True, exist_ok=True)
+    whole = a.out.with_name(f"{a.out.stem}-whole.mp4")
+    tick = time.time()
+    RenderStep(config)._render_with_motion(
+        a.clip,
+        whole,
+        str(camera),
+        str(a.work / "field_polygon.json"),
+        str(a.motion) if a.motion else None,
+        a.stitch,
+    )
+    took = time.time() - tick
+    pictures = cut(whole, a.out, a.seconds)
+    if a.require_clean:
+        run_version.check_unchanged(version)
+    done = {
+        "source_sha256": sha,
+        "path_version": receipt["version"],
+        "every": receipt["every"],
+        "pictures": pictures,
+        "render_seconds": took,
+        "version": version,
+    }
+    a.out.with_suffix(".json").write_text(json.dumps(done))
+    print(f"{a.out}: {pictures} pictures, the whole clip drawn in {took:.0f} s")
+
+
+if __name__ == "__main__":
+    main()
