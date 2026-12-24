@@ -515,6 +515,9 @@ Section "Uninstall"
 
     ; The updater, and whatever else still runs from this folder.
     nsExec::ExecToLog 'taskkill /F /IM SoccerCamService.exe'
+    ; Both waits: Windows keeps the files a program has loaded until it has
+    ; really ended, so RMDir would leave them behind.
+    !insertmacro WaitForProcessGone "SoccerCamService.exe" 60
     nsExec::ExecToLog 'sc.exe delete ${UPDATER_NAME}'
 
     ; The profile folder Windows made for the service's account.
@@ -522,6 +525,7 @@ Section "Uninstall"
 
     ; Kill tray if running
     nsExec::ExecToLog 'taskkill /F /IM SoccerCamTray.exe'
+    !insertmacro WaitForProcessGone "SoccerCamTray.exe" 60
 
     ; Drop the scheduled task. /F suppresses the "are you sure"
     ; prompt; missing-task error is harmless on a partial install

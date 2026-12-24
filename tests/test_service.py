@@ -114,6 +114,51 @@ class TestResolveStorageCwd:
         assert not result.exists()
 
 
+class TestMissingStorageDrive:
+    """The storage folder is on a drive that is not plugged in."""
+
+    def test_the_service_does_not_crash(self, tmp_path, monkeypatch):
+        import string
+
+        from video_grouper.utils.config import (
+            create_default_config,
+            load_config,
+            save_config,
+        )
+
+        free = next(
+            f"{c}:\\"
+            for c in reversed(string.ascii_uppercase)
+            if not Path(f"{c}:\\").exists()
+        )
+        config_path = tmp_path / "config.ini"
+        create_default_config(config_path, str(tmp_path))
+        config = load_config(config_path)
+        config.storage.path = free + "Soccer-Cam"
+        save_config(config, config_path)
+        monkeypatch.setenv("VIDEOGROUPER_CONFIG", str(config_path))
+        monkeypatch.chdir(tmp_path)
+
+        service = SoccerCamService(args=())
+        # Stopped while it waits for the drive.
+        mock_win32event.WaitForSingleObject.return_value = mock_win32event.WAIT_OBJECT_0
+        service.main()
+
+    def test_it_goes_on_once_the_drive_is_back(self, monkeypatch):
+        from video_grouper.utils import service_access
+
+        answers = ["can't save", "can't save", ""]
+        monkeypatch.setattr(
+            service_access, "cannot_save_in", lambda folder: answers.pop(0)
+        )
+        mock_win32event.WaitForSingleObject.return_value = mock_win32event.WAIT_TIMEOUT
+        logger = MagicMock()
+        service = SoccerCamService(args=())
+        assert service._wait_for_storage(Path("S:/Soccer-Cam"), logger) is True
+        assert not answers
+        logger.error.assert_called_once()  # not once per look
+
+
 class TestUpdaterService:
     @pytest.mark.parametrize(
         ("arguments", "hosted"),
