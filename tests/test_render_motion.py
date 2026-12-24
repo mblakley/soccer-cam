@@ -18,6 +18,7 @@ import pytest
 from training.cli import clip_render_motion
 from video_grouper.pipeline.steps.motion_analysis import (
     MotionAnalysisConfig,
+    MotionEstimator,
     analyze_motion,
 )
 from video_grouper.pipeline.steps.render import (
@@ -201,6 +202,25 @@ def test_a_steady_clip_needs_no_correction(tmp_path):
         (a, b, dx), (c, d, dy) = frame.sampling_affine
         assert (a, b, c, d) == pytest.approx((1, 0, 0, 1), abs=1e-4)
         assert (dx, dy) == pytest.approx((0, 0), abs=0.05)
+
+
+@pytest.mark.parametrize("strength", ["light", "standard"])
+@pytest.mark.parametrize("size", [(7680, 2160), (4096, 1800), (1920, 1080)])
+def test_a_picture_matched_with_itself_has_not_moved(tmp_path, size, strength):
+    outline = json.loads(_field(tmp_path / "field.json").read_bytes())["polygon"]
+    polygon = np.asarray(outline, np.float32) * (size[0] / W, size[1] / H)
+    config = MotionAnalysisConfig(stabilization_strength=strength)
+    motion = MotionEstimator(polygon, config, "still")
+    motion._set_geometry(*size, Fraction(1, 20))
+    rng = np.random.default_rng(7)
+    still = [
+        rng.integers(0, 255, (round(h * motion.scale), round(w * motion.scale))).astype(
+            np.float32
+        )
+        for _, _, h, w in motion.regions
+    ]
+    motion.previous = still
+    assert motion._delta(still) == pytest.approx((0, 0, 0, 0), abs=1e-3)
 
 
 def test_analysis_requires_a_field_outline(tmp_path):
