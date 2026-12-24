@@ -790,8 +790,14 @@ def run(args):
 
 
 def _decode(game, videos, wanted):
-    """``{global frame: rgb}``, frames counted in presentation order per segment."""
+    """``{(flight, frame): crop}``, frames counted in presentation order per segment.
+
+    ``wanted`` is ``{global frame: [(flight, (left, top, right, bottom))]}``. A decoded
+    frame is 50 MB, so only the crops are kept. A box past the picture edge is padded
+    with black.
+    """
     import av  # noqa: PLC0415
+    from PIL import Image  # noqa: PLC0415
 
     from video_grouper.utils.video_rotation import refuse_rotated  # noqa: PLC0415
 
@@ -810,6 +816,7 @@ def _decode(game, videos, wanted):
         with av.open(str(path)) as container:
             stream = container.streams.video[0]
             stream.thread_type = "AUTO"
+            stream.thread_count = 4  # every thread holds frames of its own
             decoder, last = None, 0
             for n in mine:
                 if decoder is None or n - last > 60:
@@ -818,16 +825,16 @@ def _decode(game, videos, wanted):
                 for frame in decoder:
                     if frame.pts >= stamps[n]:
                         refuse_rotated(frame, path)
-                        found[first + n] = frame.to_ndarray(format="rgb24")
+                        image = Image.fromarray(frame.to_ndarray(format="rgb24"))
+                        for flight, box in wanted[first + n]:
+                            found[flight, first + n] = image.crop(box).copy()
                         last = n
                         break
     return found
 
 
-def strip(record, images):
-    """4 x 2 tiles of eight frames; ticks beside the observed ball, no fitted answer."""
-    from PIL import Image, ImageDraw  # noqa: PLC0415
-
+def view(record):
+    """``(frames, ball spots, crop boxes, view name)`` of a flight's eight tiles."""
     frames = np.linspace(record["start"], record["end"], 8).round().astype(int)
     seen = np.array(record["observations"])
     spots = np.c_[
@@ -837,31 +844,38 @@ def strip(record, images):
     side = float(max(high - low)) + 240
     fixed = side <= 700
     side = max(side, 400) if fixed else 400
-    sheet = Image.new("RGB", (1200, 600))
-    for i, (frame, spot) in enumerate(zip(frames, spots, strict=True)):
+    boxes = []
+    for spot in spots:
         if fixed:
             left, top = (low + high) / 2 - side / 2
         else:
             left, top = spot - (side / 2, side * 0.45)
-        image = Image.fromarray(images[int(frame)])
-        tile = image.crop(
-            (int(left), int(top), int(left + side), int(top + side))
-        ).resize((300, 300), Image.LANCZOS)
+        left, top = int(left), int(top)
+        boxes.append((left, top, left + int(side), top + int(side)))
+    return [int(f) for f in frames], spots, boxes, "fixed" if fixed else "follow"
+
+
+def strip(record, crops):
+    """4 x 2 tiles of eight frames; ticks beside the observed ball, no fitted answer."""
+    from PIL import Image, ImageDraw  # noqa: PLC0415
+
+    frames, spots, boxes, _ = view(record)
+    sheet = Image.new("RGB", (1200, 600))
+    for i, (frame, spot, box) in enumerate(zip(frames, spots, boxes, strict=True)):
+        side = box[2] - box[0]
+        tile = crops[record["id"], frame].resize((300, 300), Image.LANCZOS)
         draw = ImageDraw.Draw(tile)
-        x, y = (spot - (left, top)) * 300 / side
+        x, y = (spot - box[:2]) * 300 / side
         for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
             draw.line(
                 [(x + 10 * dx, y + 10 * dy), (x + 18 * dx, y + 18 * dy)],
                 fill=(255, 0, 255),
             )
-        draw.text(
-            (4, 4),
-            f"{i + 1}  +{(frame - record['start']) / 20:.2f}s",
-            fill=(255, 255, 0),
-        )
+        label = f"{i + 1}  +{(frame - record['start']) / 20:.2f}s"
+        draw.text((4, 4), label, fill=(255, 255, 0))
         draw.rectangle([0, 0, 299, 299], outline=(40, 40, 40))
         sheet.paste(tile, ((i % 4) * 300, (i // 4) * 300))
-    return sheet, [int(f) for f in frames], "fixed" if fixed else "follow"
+    return sheet
 
 
 def strips(args):
@@ -874,19 +888,21 @@ def strips(args):
         size = min(args.count // 2, len(pool))
         chosen += [pool[i] for i in rng.choice(len(pool), size, replace=False)]
     chosen = [chosen[i] for i in rng.permutation(len(chosen))]
-    wanted = {
-        int(f) for r in chosen for f in np.linspace(r["start"], r["end"], 8).round()
-    }
-    images = _decode(game, args.videos, wanted)
+    wanted = {}
+    for record in chosen:
+        frames, _, boxes, _ = view(record)
+        for frame, box in zip(frames, boxes, strict=True):
+            wanted.setdefault(frame, []).append((record["id"], box))
+    crops = _decode(game, args.videos, wanted)
     folder = args.output / "strips"
     folder.mkdir(parents=True, exist_ok=True)
     items, key = [], []
     for number, record in enumerate(chosen):
         name = f"item{number:03d}"
-        sheet, frames, view = strip(record, images)
-        sheet.save(folder / f"{name}.jpg", quality=92)
+        frames, _, _, kind = view(record)
+        strip(record, crops).save(folder / f"{name}.jpg", quality=92)
         items.append(
-            {"id": name, "strip": f"{name}.jpg", "frames": frames, "view": view}
+            {"id": name, "strip": f"{name}.jpg", "frames": frames, "view": kind}
         )
         key.append(
             {"id": name, "flight": record["id"]}

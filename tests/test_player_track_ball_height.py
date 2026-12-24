@@ -1,9 +1,11 @@
+import av
 import numpy as np
 import pytest
 
 from training.player_tracks.ball_height import (
     RADIUS,
     Projector,
+    _decode,
     chains,
     fit_air,
     fit_ground,
@@ -12,9 +14,13 @@ from training.player_tracks.ball_height import (
     roll,
     simulate,
     split,
+    strip,
     top_height,
+    view,
 )
 from training.player_tracks.camera import FieldCamera
+
+REAL_AV_OPEN = av.open  # conftest mocks av.open for every test
 
 
 @pytest.fixture(scope="module")
@@ -89,3 +95,37 @@ def test_chains_follow_an_arc_and_split_at_a_touch(proj):
     segments = split(proj, 4 * np.arange(16), times, pixels)
     assert len(segments) >= 2
     assert all(min(s.air.rms, s.ground.rms) <= 5 for s in segments)
+
+
+def test_strip_decode_keeps_crops_not_frames(tmp_path, monkeypatch):
+    monkeypatch.setattr(av, "open", REAL_AV_OPEN)
+    with av.open(str(tmp_path / "a.mp4"), "w") as container:
+        stream = container.add_stream("mpeg4", rate=20)
+        stream.width, stream.height, stream.pix_fmt = 640, 480, "yuv420p"
+        for i in range(24):
+            frame = av.VideoFrame.from_ndarray(np.full((480, 640, 3), 255, np.uint8))
+            frame.pts = i
+            for packet in stream.encode(frame):
+                container.mux(packet)
+        for packet in stream.encode():
+            container.mux(packet)
+    game = {"segments": [{"seg": "a", "global_offset": 100, "frames": 24}]}
+    record = {
+        "id": 7,
+        "start": 100,
+        "end": 116,
+        "frames": [100, 116],
+        "observations": [[20.0, 20.0], [60.0, 30.0]],  # by the corner
+    }
+    frames, _, boxes, _ = view(record)
+    wanted = {f: [(7, box), (8, box)] for f, box in zip(frames, boxes, strict=True)}
+
+    crops = _decode(game, tmp_path, wanted)
+
+    assert set(crops) == {(flight, f) for flight in (7, 8) for f in frames}
+    side = boxes[0][2] - boxes[0][0]
+    assert {c.size for c in crops.values()} == {(side, side)}  # not 640 x 480
+    first = crops[7, frames[0]]
+    assert first.getpixel((0, 0)) == (0, 0, 0)  # past the edge
+    assert min(first.getpixel((side // 2, side // 2))) > 240
+    assert strip(record, crops).size == (1200, 600)
