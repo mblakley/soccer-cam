@@ -2,6 +2,25 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-24 — Planned: judge a find over nine frames instead of one
+
+**Question.** On the field the ball is among the hare's finds in 328 of 349 marks but best in 267. One picture may
+not tell a ball from a shoe; does following each find for a few frames?
+
+**Method.** `tubes.py` (`run_tubes.ps1`). For the marks on the field of the two practice games (Fairport 05.30,
+Pittsford 06.01), the five best finds are followed four frames each way with the hare itself. They are ranked again
+in two ways: by the plain average of the score along those nine frames, and by the hare's score on a picture
+averaged along the find's path, five frames at a time. No training. Three models that never saw these games:
+`plain` seed 0 of the size round and `without` seeds 0 and 1 of the wrong-find round.
+
+**Rule, fixed before the run.** A way passes if, averaged over the three models, it puts the ball first in at least
+5% more of the marks than the hare's own score, and neither the near nor the far marks get worse. If one
+passes, it is tried next in the path chooser on the three clips. If none does, a small model trained on such
+followed finds has to show its worth on the paths saved here before any search uses it.
+
+**Expected.** Near the camera the look-alikes are shoes, shirts and heads, which are as sharp as the ball, so an
+averaged picture should help more on the far side, where the hare is already ahead. This is reported apart.
+
 ## 2026-12-24 — Planned: does the keyframe cycle matter, and are the losses at players?
 
 The recording has a full picture every 20 frames and codes only changes in between. Nothing so far relates
