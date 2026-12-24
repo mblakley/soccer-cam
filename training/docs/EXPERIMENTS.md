@@ -5,8 +5,8 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 ## 2026-12-24 — Planned: can a short look at each candidate pick the ball, and can the hare hold on to it?
 
 **Where following stands.** Two saved films with the ball model give the share of frames that had any
-ball position: Western 05.30 332 of 4,220 (8%), Chili 07.06 41,388 of 115,500 (36%). On Western's 135
-marks, 107 had none and 19 were at least 10 degrees wrong. The network itself sees more: in a search of
+ball position: Western 05.30 332 of 4,220 (8%), Chili 07.06 41,388 of 115,500 (36%). In an earlier film of the
+Western clip, 107 of its 135 marks had none and 19 were at least 10 degrees wrong. The network itself sees more: in a search of
 the whole field the ball is among the first three finds in 140 of 155 marks and first in 113 (reference
 detector: first in 121). So the loss is in choosing the ball and in staying on it.
 
