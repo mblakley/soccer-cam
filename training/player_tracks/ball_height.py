@@ -608,7 +608,7 @@ def out_of_field_check(proj, segments, lofted, play, margin=1.0):
         if not beyond.any() or not any(a <= segment.frames[0] <= b for a, b in play):
             continue
         counts["any_sighting_beyond"][0] += 1
-        counts["any_sighting_beyond"][1] += lofted[i]
+        counts["any_sighting_beyond"][1] += bool(lofted[i])
         # started on the field, and the ball is back on it within 5 s
         back = any(
             0 < other.times[0] - segment.times[-1] <= 5 and inside_after[j].any()
@@ -616,7 +616,7 @@ def out_of_field_check(proj, segments, lofted, play, margin=1.0):
         )
         if inside_after[i][0] and back:
             counts["left_and_play_continued"][0] += 1
-            counts["left_and_play_continued"][1] += lofted[i]
+            counts["left_and_play_continued"][1] += bool(lofted[i])
     return {
         name: {"flights": n, "fitted_airborne": k, "pass_rate": _share(k, n)}
         for name, (n, k) in counts.items()

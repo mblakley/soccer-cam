@@ -1,3 +1,6 @@
+import json
+from types import SimpleNamespace
+
 import av
 import numpy as np
 import pytest
@@ -11,6 +14,7 @@ from training.player_tracks.ball_height import (
     fit_ground,
     is_lofted,
     landing,
+    out_of_field_check,
     roll,
     simulate,
     split,
@@ -129,3 +133,19 @@ def test_strip_decode_keeps_crops_not_frames(tmp_path, monkeypatch):
     assert first.getpixel((0, 0)) == (0, 0, 0)  # past the edge
     assert min(first.getpixel((side // 2, side // 2))) > 240
     assert strip(record, crops).size == (1200, 600)
+
+
+def test_out_of_field_counts_can_be_saved_as_json():
+    class Field:
+        length, width = 80.0, 55.0
+
+        def ground(self, pixels):
+            return np.asarray(pixels, float)
+
+    flight = SimpleNamespace(
+        pixels=np.array([[10.0, 10.0], [10.0, 70.0]]),
+        frames=np.array([4, 8]),
+        times=np.array([0.0, 0.2]),
+    )
+    found = out_of_field_check(Field(), [flight], [np.True_], [(0, 100)])
+    assert json.loads(json.dumps(found))["any_sighting_beyond"]["fitted_airborne"] == 1
