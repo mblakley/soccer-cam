@@ -1,5 +1,12 @@
 # Current Status
 
+## 2026-12-24 — The status page reopens itself
+
+- `web/page_server.py` serves the page and asks it for an answer every 15 seconds. If its listening
+  socket was closed (Windows' asyncio does that after one failed incoming connection), its server
+  stopped, or it stays silent for three checks, the page is opened again. A port that is taken at
+  start is tried again too.
+
 ## 2026-12-23 — Video processing runs in its own process
 
 - The service runs pipeline steps, and the game-start detector, in a child process, so opening a
