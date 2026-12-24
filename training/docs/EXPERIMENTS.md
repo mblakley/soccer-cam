@@ -2,6 +2,55 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-24 — The player-only film again, scored by committed code: 102/118 with the ball on the field
+
+The score of the July 12 Niagara film (135/162, 2026-12-23) came from a script that was never committed.
+`film_score.py` replaces it and gives the same answer on all 162 marks. This is not a new test: the film,
+the marks and the result are old, and the game stays spent.
+
+| Marks | In picture | |
+|---|---|---|
+| All | 135/162 | 83.3% |
+| Ball on the field | 102/118 | 86.4% |
+| Just before it returns | 0/1 | |
+| Off the field, not returning | 2/3 | |
+| Off the field, marks too far apart to tell | 31/40 | |
+| **Counted**, with the unknown ones at their worst | 102/128 | 79.7% |
+
+All 26 counted misses are the camera without a ball position, since no ball model ran, so there could be
+no wrong-object move. **For the next final test:** a quarter of these marks could not be placed, because
+uniform marks are about 20 s apart. Have a person say for each ball outside the outline whether it was
+about to return, before the film is scored. The film's own field outline differs from the person's by up to
+about 150 px near the camera, so "on the field" is read from the person's.
+
+## 2026-12-24 — Shrinking the patches does not hold the picture; an anchor comes next
+
+`shake_cost` at `b081ef21`, clean tree, idle laptop, 600 frames from the middle clip of three games.
+Time per frame, and the grey-level movement left in the tree line after 20 frames:
+
+| | Fairport 05.30 | Pittsford 06.01 | Lakefront 06.07 |
+|---|---|---|---|
+| Nothing taken out | 17.9 | 5.9 | 10.3 |
+| Present method | 52 ms, 14.9 | 59 ms, 6.9 | 57 ms, 8.3 |
+| Edges faded | 56 ms, 14.8 | 63 ms, 6.7 | 61 ms, 8.4 |
+| Half size, faded | 18 ms, 39.7 | 20 ms, 14.7 | 19 ms, 18.7 |
+| Quarter size | 10 ms, 23.0 | 12 ms, 10.7 | 11 ms, 12.1 |
+| Quarter size, faded | 10 ms, 20.0 | 12 ms, 9.8 | 11 ms, 11.2 |
+
+**Result: none passes the rule below.** Every smaller size leaves more movement on every clip. On
+Pittsford the present method also leaves more than doing nothing: it matches each frame with the one
+before, so small errors add up. The film takes out only quick changes, so not all of this shows.
+The shake itself is small: the correction moves a point by about 1 source px at the median, and by up
+to 9 px on Lakefront. An idle laptop needs 52 to 59 ms a frame where the film took 140, because the
+film shares the cores with finding players and reading the video.
+
+**Next, rule fixed before the run.** Match each frame with one earlier frame, the anchor, using faded
+full-size patches or only their middle quarter or sixteenth. The camera is fixed, so an anchor cannot
+drift. On made-up shake it leaves 0.7 where the present method leaves 6.1. The run uses the same three
+clips and two new ones (Irondequoit 06.04, Western NY Flash 05.30). A new way replaces the present one if on every
+clip it takes at most a third of the time and leaves no more movement, both over 20 frames and between
+neighbouring frames of the corrected picture, which is what a viewer sees.
+
 ## 2026-12-24 — Where the film's time goes: 84% is measuring camera shake
 
 The player-only film of Niagara (82,320 frames, 13,760 s, 4.91 h/90 min) kept its own step timers:

@@ -141,6 +141,7 @@ class MotionEstimator:
         self.fade_edges = False
         self._fades: dict[tuple[int, int], np.ndarray] = {}
         self.previous: list[np.ndarray] = []
+        self.responses: list[float] = []  # how well each patch of the last pair matched
         self.size = (0, 0)
         self.time_base: Fraction | None = None
         self._phase_pool = (
@@ -226,6 +227,7 @@ class MotionEstimator:
 
         if self.previous:
             vectors, valid = [], []
+            self.responses = []
             # At most one frame pair is queued. Preserve region order for the fit.
             pairs = [self.previous, current]
             if self.fade_edges:
@@ -237,6 +239,7 @@ class MotionEstimator:
             )
             for shift, response in correlations:
                 vectors.append((shift[0] / self.scale, shift[1] / self.scale))
+                self.responses.append(response)
                 valid.append(response >= 0.05 and bool(np.isfinite(shift).all()))
             if sum(valid) >= 3:
                 mask = np.asarray(valid, dtype=np.bool_)

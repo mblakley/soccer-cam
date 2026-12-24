@@ -2,12 +2,17 @@
 
 The film measures wind shake on every frame from nine patches of the full-size picture. This
 decodes the start of each clip once and gives the same frames to one estimator per ``--ways``: a size
-(1 is full size, what the film does today), with ``f`` added to fade the patch edges before matching.
+(1 is full size, what the film does today), with ``f`` added to fade the patch edges before matching,
+``s4`` or ``s16`` to match only the middle quarter or sixteenth of each patch, and ``a`` to match every
+frame with one earlier frame, the anchor, and not with the frame just before it. The camera is fixed,
+so an anchor cannot drift. It is replaced when the picture has changed too much to match it well.
 For each way it reports
 
 - ``ms``: time per frame spent measuring, one way after another on the same frame;
 - ``left``: how much the far patches (tree line) still differ from ``--gap`` frames earlier after the
   measured shake is taken out, in grey levels. ``none`` is the same with nothing taken out;
+- ``seen``: how much the far patches differ between neighbouring frames of the corrected picture, which
+  is the shake a viewer would see, in grey levels. ``seen_none`` is the same without correction;
 - ``off_px``: how far the correction it would apply lands from the full-size one, in source px, as
   the largest distance over the nine patch centres: median, 99th percentile and maximum.
 
@@ -20,6 +25,7 @@ Usage: python -m training.experiments.hare.shake_cost --game-dir DIR [DIR ...] -
 import argparse
 import json
 import math
+import re
 import shutil
 import tempfile
 import time
@@ -40,10 +46,90 @@ from video_grouper.utils.video_rotation import refuse_rotated
 SCHEMA = "hare_shake_cost/1"
 
 
+class Way(MotionEstimator):
+    """One way to measure: ``0.5f`` is half size with faded edges, ``1as4`` full size, anchored,
+    on the middle quarter of each patch."""
+
+    def __init__(self, name, polygon, workers):
+        super().__init__(
+            polygon,
+            MotionAnalysisConfig(),
+            "clip",
+            phase_workers=workers,
+            native_luma=True,
+        )
+        parts = re.fullmatch(r"([\d.]+)(a?)(f?)(?:s(4|16))?", name)
+        if not parts:
+            raise SystemExit(f"refused: unknown way {name!r}")
+        self.scale = float(parts[1])
+        self.anchored, self.fade_edges = bool(parts[2]), bool(parts[3])
+        self.shrink = int(math.sqrt(int(parts[4] or 1)))
+        self.anchor: list[np.ndarray] = []
+        self.anchors = 0
+        self.good = 0.0  # how well the anchor matched the frame right after it
+        self.base = self.last = np.zeros(4)
+
+    def _set_geometry(self, width, height, time_base):
+        super()._set_geometry(width, height, time_base)
+        k = self.shrink
+        self.regions = [
+            (y + h * (k - 1) // (2 * k), x + w * (k - 1) // (2 * k), h // k, w // k)
+            for y, x, h, w in self.regions
+        ]
+        self.centers = np.asarray(
+            [(x + w / 2, y + h / 2) for y, x, h, w in self.regions], np.float32
+        )
+
+    def _delta(self, current):
+        if not self.anchored:
+            return super()._delta(current)
+        if not self.anchor:
+            self.anchor, self.anchors = current, 1
+            return (0.0, 0.0, 0.0, 0.0)
+        self.previous = self.anchor
+        step = np.asarray(super()._delta(current))
+        match = float(np.median(self.responses))
+        self.good = self.good or match
+        now = self.base + step if step.any() else self.last
+        if not step.any() or match < self.good / 2:
+            self.anchor, self.base, self.good = current, now, 0.0
+            self.anchors += 1
+        delta, self.last = now - self.last, now
+        return tuple(float(v) for v in delta)
+
+
 def luma_of(frame) -> np.ndarray:
     plane = frame.planes[0]
     rows = np.frombuffer(plane, np.uint8).reshape(plane.height, plane.line_size)
     return rows[: frame.height, : frame.width]
+
+
+def cut(luma, regions, pad=40) -> list[tuple]:
+    """Copies of the regions with room around them: ``(x0, y0, pixels)``."""
+    out = []
+    for y, x, h, w in regions:
+        y0, x0 = max(0, y - pad), max(0, x - pad)
+        out.append((x0, y0, luma[y0 : y + h + pad, x0 : x + w + pad].copy()))
+    return out
+
+
+def patch(luma, matrix, region, corner=(0, 0)) -> np.ndarray:
+    """What ``region`` shows when each of its points is read at ``matrix`` of that point.
+    ``corner``: where ``luma`` starts in the full picture."""
+    y, x, h, w = region
+    local = np.array(matrix, float)
+    local[:, 2] += local[:, :2] @ (x, y) - np.asarray(corner)
+    return cv2.warpAffine(
+        luma,
+        local,
+        (w, h),
+        flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+        borderMode=cv2.BORDER_REPLICATE,
+    )
+
+
+def differ(a, b) -> float:
+    return float(cv2.absdiff(a[8:-8, 8:-8], b[8:-8, 8:-8]).mean())
 
 
 def moved(step) -> np.ndarray:
@@ -56,42 +142,58 @@ def moved(step) -> np.ndarray:
 
 def left_over(before, now, regions, step) -> float:
     """Mean grey-level difference of the patches once ``step`` is taken out."""
-    m = moved(step)
-    diffs = []
-    for y, x, h, w in regions:
-        local = m.copy()
-        local[:, 2] += m[:, :2] @ (x, y)
-        view = cv2.warpAffine(
-            now, local, (w, h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP
+    still = moved((0, 0, 0, 0))
+    return float(
+        np.mean(
+            [
+                differ(patch(before, still, r), patch(now, moved(step), r))
+                for r in regions
+            ]
         )
-        inner = (slice(8, h - 8), slice(8, w - 8))
-        old = before[y : y + h, x : x + w]
-        diffs.append(cv2.absdiff(old[inner], view[inner]).mean())
-    return float(np.mean(diffs))
+    )
+
+
+def seen_shake(pairs, matrices, regions) -> float:
+    """Mean difference between neighbouring corrected frames; ``pairs`` is ``{i: (cuts of
+    frame i, cuts of the next)}``."""
+    return float(
+        np.mean(
+            [
+                differ(
+                    patch(a[2], matrices[i], r, a[:2]),
+                    patch(b[2], matrices[i + 1], r, b[:2]),
+                )
+                for i, (now, then) in pairs.items()
+                for a, b, r in zip(now, then, regions, strict=True)
+            ]
+        )
+    )
 
 
 def corrections(estimator) -> np.ndarray:
-    """Per frame, where the applied correction puts each patch centre."""
-    rows = estimator.finish("0" * 64).frames
-    ones = np.column_stack([estimator.centers, np.ones(len(estimator.centers))])
-    return np.stack([ones @ np.asarray(r.sampling_affine).T for r in rows])
+    """Per frame, the 2x3 matrix the film would apply."""
+    return np.stack(
+        [np.asarray(r.sampling_affine) for r in estimator.finish("0" * 64).frames]
+    )
+
+
+def lands(matrices, points) -> np.ndarray:
+    """``[frame, point, xy]``: where each frame's matrix puts the points."""
+    ones = np.column_stack([points, np.ones(len(points))])
+    return np.einsum("pk,fxk->fpx", ones, matrices)
 
 
 def compare(frames, polygon, ways, gap, workers=MOTION_WORKERS) -> dict:
     """``frames``: decoded pictures in order. The first way is the one compared against."""
-    config = MotionAnalysisConfig()
-    tools = {
-        s: MotionEstimator(
-            polygon, config, "clip", phase_workers=workers, native_luma=True
-        )
-        for s in ways
-    }
+    if ways[0] != "1":
+        raise SystemExit("refused: the first way must be 1, today's method")
+    tools = {s: Way(s, polygon, workers) for s in ways}
+    pairs: dict[int, tuple] = {}
+    held: dict[int, list] = {}
+    far: list[tuple] = []
     busy, left, none = dict.fromkeys(ways, 0.0), {s: [] for s in ways}, []
     before = None
     try:
-        for s, tool in tools.items():
-            tool.scale = float(s.rstrip("f"))
-            tool.fade_edges = s.endswith("f")
         for i, frame in enumerate(frames):
             # a different one goes first each time, so none always finds the picture in cache
             order = ways[i % len(ways) :] + ways[: i % len(ways)]
@@ -99,11 +201,14 @@ def compare(frames, polygon, ways, gap, workers=MOTION_WORKERS) -> dict:
                 tick = time.perf_counter()
                 tools[s].consume(frame, i)
                 busy[s] += time.perf_counter() - tick
+            if i % gap == 1:
+                pairs[i - 1] = held.pop(i - 1), cut(luma_of(frame), far)
             if i % gap:
                 continue
             now = luma_of(frame).copy()
+            far = list(tools["1"].regions[:3])
+            held[i] = cut(now, far)
             if before is not None:
-                far = tools[ways[0]].regions[:3]
                 none.append(left_over(before, now, far, (0, 0, 0, 0)))
                 for s in ways:
                     step = np.sum(tools[s].deltas[-gap:], axis=0)
@@ -112,19 +217,25 @@ def compare(frames, polygon, ways, gap, workers=MOTION_WORKERS) -> dict:
         count = len(tools[ways[0]].points)
         if count <= gap:
             raise SystemExit(f"refused: only {count} frames")
-        want = corrections(tools[ways[0]])
+        centers = tools["1"].centers
+        made = {s: corrections(tools[s]) for s in ways}
+        want = lands(made["1"], centers)
+        still = np.repeat(moved((0, 0, 0, 0))[None], count, axis=0)
         out = {}
         for s in ways:
-            off = np.linalg.norm(corrections(tools[s]) - want, axis=2).max(axis=1)
+            off = np.linalg.norm(lands(made[s], centers) - want, axis=2).max(axis=1)
             out[s] = {
                 "ms": 1000 * busy[s] / count,
                 "left": float(np.mean(left[s])),
+                "seen": seen_shake(pairs, made[s], far),
+                "anchors": tools[s].anchors,
                 "off_px": [float(v) for v in (*np.percentile(off, (50, 99)), off.max())],
             }  # fmt: skip
-        shake = np.linalg.norm(want - tools[ways[0]].centers, axis=2).max(axis=1)
+        shake = np.linalg.norm(want - centers, axis=2).max(axis=1)
         return {
             "frames": count,
             "none": float(np.mean(none)),
+            "seen_none": seen_shake(pairs, still, far),
             "shake_px": [float(v) for v in (*np.percentile(shake, (50, 99)), shake.max())],
             "ways": out,
         }  # fmt: skip
@@ -151,7 +262,9 @@ def main(argv=None):
     ap.add_argument("--game-dir", type=Path, required=True, nargs="+")
     ap.add_argument("--stage", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--ways", nargs="+", default=["1", "1f", "0.5f", "0.25", "0.25f"])
+    ap.add_argument(
+        "--ways", nargs="+", default=["1", "1fs4", "1fs16", "1af", "1afs4", "1afs16"]
+    )
     ap.add_argument("--frames", type=int, default=600)
     ap.add_argument("--gap", type=int, default=20)
     ap.add_argument("--require-clean", action="store_true")

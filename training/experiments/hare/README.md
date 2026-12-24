@@ -180,3 +180,7 @@ $heldArgs = '--holdout', 'training/holdouts/hare.json',
    the same way: its size is in its manifest, and `field_score` picks the crops from it.
 
 6. **Score again** with step 1 on the held-out games, then make a film (`FILM_CPU.md`).
+
+7. **Score the film** against a person's marks with `film_score.py`: whether the ball is in the picture,
+   which marks count, and why it was missed, including moves to a wrong object. For recovery times give the
+   report to `film_review.py`; that needs marks at most 0.65 s apart.

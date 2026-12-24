@@ -10,7 +10,7 @@ from tests.test_hare import PANO_FIELD
 from training.experiments.hare import shake_cost as sc
 
 
-def clip(shifts, width=1920, height=540):
+def clip(shifts, width=1920, height=540, change_at=None):
     av = pytest.importorskip("av")
     rng = np.random.default_rng(0)
     scene = cv2.GaussianBlur(
@@ -18,6 +18,8 @@ def clip(shifts, width=1920, height=540):
     )
     scene = cv2.normalize(scene, None, 0, 255, cv2.NORM_MINMAX)
     for i, (dx, dy) in enumerate(shifts):
+        if i == change_at:
+            scene = scene[::-1, ::-1]
         view = cv2.warpAffine(
             scene,
             np.float32([[1, 0, 20 - dx], [0, 1, 20 - dy]]),
@@ -34,12 +36,36 @@ def test_a_known_shake_is_taken_out_each_way():
     rng = np.random.default_rng(1)
     shifts = rng.uniform(-4, 4, (30, 2))
     field = np.asarray(PANO_FIELD, np.float32) / 4
-    got = sc.compare(clip(shifts), field, ["1", "1f", "0.5"], gap=5, workers=1)
+    got = sc.compare(
+        clip(shifts), field, ["1", "1f", "0.5", "1af", "1afs4"], gap=5, workers=1
+    )
     ways = got["ways"]
     assert got["frames"] == 30 and got["none"] > 10 and got["shake_px"][2] > 2
     assert all(way["left"] < got["none"] / 2 and way["ms"] > 0 for way in ways.values())
     assert ways["1f"]["left"] < ways["1"]["left"] / 2
+    assert ways["1af"]["left"] < ways["1f"]["left"] / 2 and ways["1"]["anchors"] == 0
+    assert all(way["seen"] < got["seen_none"] for way in ways.values())
     assert ways["1"]["off_px"] == [0, 0, 0] and ways["0.5"]["off_px"][0] > 0
+
+
+def test_a_new_anchor_is_taken_when_the_picture_changes_and_the_path_goes_on():
+    field = np.asarray(PANO_FIELD, np.float32) / 4
+    way = sc.Way("1af", field, 1)
+    shifts = np.array([[0, 0], [2, 1], [3, 1], [1, 0], [2, 2], [0, 1], [1, 1], [2, 0]])
+    for i, frame in enumerate(clip(shifts, change_at=4)):
+        way.consume(frame, i)
+    assert way.anchors == 2
+    path = np.cumsum(way.deltas, axis=0)[:, :2]
+    assert np.allclose(path[:4], shifts[:4], atol=0.3)
+    # the changed frame cannot be measured: the path holds there and goes on from it
+    assert np.allclose(path[5:] - path[4], shifts[5:] - shifts[4], atol=0.3)
+
+
+def test_an_unknown_way_and_a_missing_first_way_are_refused():
+    field = np.asarray(PANO_FIELD, np.float32) / 4
+    for ways, why in ((["1", "1s9"], "unknown"), (["1f"], "first way")):
+        with pytest.raises(SystemExit, match=why):
+            sc.compare([], field, ways, gap=5, workers=1)
 
 
 def test_a_clip_shorter_than_the_gap_is_refused():

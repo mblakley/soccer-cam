@@ -15,8 +15,13 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 - **Training games.** Most games are in full sun or good light. Turf or extra lines, low sun and shadows,
   night or indoor, and busy sidelines look different and need to be covered.
 
-**Open.** How long before the ball is back on the field counts as its return has to be fixed before the
-next film is scored.
+**Open, answered below.** How long before the ball is back on the field counts as its return has to be
+fixed before the next film is scored.
+
+**Return time (2026-12-24, working value, not yet confirmed by Mark).** `film_score` counts the last 2
+seconds before the ball is back on the field. Where the marks are too far apart to tell, a mark out of the
+picture counts and one in it does not, so the result can only be too low. A person can settle those marks
+in a file. This was fixed before any new film was scored.
 
 ## 2026-12-24 — A ball at rest on the field during play is the game ball
 
