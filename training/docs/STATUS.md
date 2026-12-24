@@ -1,5 +1,12 @@
 # Current Status
 
+## 2026-12-24 — Player tracks: shirt numbers, what limits them
+
+Named pieces per player fell from 10.1 to 5.3 with the named share unchanged at 57.1% (EXP-TRACKS-04).
+The limit is weak and conflicting number reads, then adults counted as players and mixed tracks. Naming a
+track by one clear read gains about 1 point and is less accurate, so it is off. No goal scorer is named.
+Next: keep non-players out, try a better number reader, track the goal mouth at every frame.
+
 ## 2026-12-24 — Player tracks: whole game analysed on the 1060
 
 All 14 clips of Spencerport 2026-05-31 have tracks and stats, and every stage has a scorecard

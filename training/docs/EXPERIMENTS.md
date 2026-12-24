@@ -8,6 +8,69 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-TRACKS-04: what keeps on-field time unnamed, and naming by one clear read (2026-12-24)
+
+Spencerport 2026-05-31 as one timeline. Input: `game-tracks.json` and `game-tracks_nodup.json` (code
+`52132e2c`). "Play" below means the two play windows with bystanders removed.
+
+**Unnamed on-field time** (33.8% of play time), by the piece's reads:
+
+| Why | Share of unnamed |
+| --- | --- |
+| Reads conflict (no number twice as strong as the next) | 54% |
+| Reads agree but below the vote threshold | 24% |
+| No read at all | 9% |
+| Number held by another track at that moment | 8% |
+| Voted a number but not named | 5% |
+| Piece under 2 s | 1% |
+
+88% of unnamed time is on pieces with no read at 0.95 confidence or better, so the conflicts are weak
+misreads, not two clear numbers. Some are on plainly visible digits (an 8 read as "18" and "1").
+Checked by eye on 24 unnamed pieces drawn by duration: about 60% are one player, 20% two or more people,
+and 20% adults or bench in the black kit, who count as on-field time and can never be named.
+
+**Changes.** A contested number is taken only for stretches of 1 s or more, and a piece under 2 s joins
+the one neighbour of its team it runs into (`holders.py`).
+
+| | Before | After | After + one-read rule (0.95) |
+| --- | --- | --- | --- |
+| Named share, all team time (scorecard) | 57.1% | 57.1% | 58.0% |
+| Named share, play | 66.2% | 66.1% | 67.3% |
+| Play, with the game-wide solve | 74.6% | 74.3% | 74.8% |
+| Pieces per numbered player | 10.1 | 5.3 | 5.9 |
+| Named pieces under 2 s | 237 | 9 | 12 |
+
+**One clear read names a track** (`HolderRules.sure`, off by default). The read must be from an
+uncrowded box at least 70 px tall, of a number the team is voted to wear, with no other clear number on
+the piece and not outweighed by its weaker reads. Held out (name from one half of a piece, check against
+the other half's vote): 58 of 62 right at 0.95, 70 of 70 at 0.99. At 0.99 it adds only 0.2 points.
+By eye the names it adds are worse than voted names: of 24 pieces (before the last filter), 5 were
+clearly wrong and 9 could not be confirmed. Without the height filter it named adults on the sideline.
+So it stays off.
+
+**The automatic wrong-name measures miss most errors.** Heat numbers off the roster are 0.5% of named
+white time and no number is on two tracks at once, both unchanged by any variant. The roster holds most
+small numbers, so a wrong read usually lands on it. By eye, about 4 of 24 voted names from before this
+change were wrong or mostly another person (an adult on the sideline carried one for 593 s).
+
+**Half-time was never processed.** Person detection covered only the play windows, so the return to the
+field was not tested as a naming point. Unnamed time on tracks already alive at the kick-off, the most
+it could name directly, is 1.1% of the first half and 3.1% of the second.
+
+**Scorers: 0 of 4 named** (known 19, 21, 21, 21). The every-frame trace with these tracks:
+
+| Goal frame | Result | Known |
+| --- | --- | --- |
+| 13472 | kick found at 13460, the kicker has no box there; 19's track is beside the goal | 19 |
+| 21804 | striker is a track from 2 s before, which has no read at all | 21 |
+| 28676 | striker hidden | 21 |
+| 31892 | striker has no track | 21 |
+
+**Next.** Keep adults and the bench out of the team tracks, read numbers with a better reader (most
+unnamed time has only weak reads), and track the goal mouth at every frame.
+
+---
+
 ## EXP-TRACKS-03: whole game, ball sources, AI reviewers, restarts and ball height (2026-12-23/24)
 
 Spencerport 2026-05-31, all 14 clips, GTX 1060 server. Scorecard: `training/player_tracks/evaluate.py`;
