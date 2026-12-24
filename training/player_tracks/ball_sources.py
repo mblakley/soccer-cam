@@ -324,10 +324,13 @@ def code_commit(folder=Path(__file__).resolve().parent):
     A code export on a worker has no git history: it names its commit in a ``COMMIT``
     file at the top of the export.
     """
-    found = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=folder, capture_output=True, text=True
-    )
-    if found.returncode == 0:
+    try:
+        found = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=folder, capture_output=True, text=True
+        )
+    except FileNotFoundError:  # a worker without git installed
+        found = None
+    if found is not None and found.returncode == 0:
         return found.stdout.strip()
     for parent in (Path(folder), *Path(folder).parents):
         if (parent / "COMMIT").is_file():

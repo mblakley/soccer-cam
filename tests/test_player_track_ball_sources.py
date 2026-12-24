@@ -189,3 +189,12 @@ def test_a_code_export_names_its_commit(tmp_path):
     package = tmp_path / "training"
     package.mkdir()
     assert ball_sources.code_commit(package) == "abc123"
+
+
+def test_a_code_export_names_its_commit_without_git(tmp_path, monkeypatch):
+    def missing(*args, **kwargs):
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(ball_sources.subprocess, "run", missing)
+    (tmp_path / "COMMIT").write_text("abc123\n")
+    assert ball_sources.code_commit(tmp_path) == "abc123"
