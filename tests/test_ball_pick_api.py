@@ -63,10 +63,52 @@ def test_an_answer_without_a_ball_stores_no_position(pick_set, answer):
         {"item": "k001", "answer": ["a"]},
         {"item": "k001", "answer": "skip", "other_is_ball": True},
         {"item": "k001", "answer": "a", "other_is_ball": "yes"},
+        {"item": "k001", "answer": "not_ball"},
+        {"item": "k001", "answer": "a", "another_ball": True},
     ],
 )
 def test_malformed_answers_are_refused_and_nothing_is_written(pick_set, body):
     d, c = pick_set
+    assert c.post(URL, json=body).status_code == 400
+    assert not (d / "labels.json").exists()
+
+
+@pytest.fixture
+def one_spot(pick_set):
+    d, c = pick_set
+    doc = json.loads((d / "manifest.json").read_text())
+    del doc["items"][0]["b"]
+    (d / "manifest.json").write_text(json.dumps(doc))
+    return d, c
+
+
+@pytest.mark.parametrize("answer", ["ball", "spare", "not_ball", "skip"])
+def test_one_spot_is_named_and_kept_as_a_spot_not_a_ball_position(one_spot, answer):
+    d, c = one_spot
+    (item,) = c.get("/api/ball-pick/s").json()["items"]
+    assert item["a"] == {"at": [0.2, 0.5]} and "b" not in item
+    body = {"item": "k001", "answer": answer, "another_ball": True}
+    assert c.post(URL, json=body).status_code == 200
+    (row,) = _rows(d)
+    assert (row["answer"], row["spot"], row["another_ball"]) == (
+        answer,
+        [10.5, 20.0],
+        True,
+    )
+    assert "xy" not in row and "other_is_ball" not in row
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"item": "k001", "answer": "a"},
+        {"item": "k001", "answer": "neither"},
+        {"item": "k001", "answer": "ball", "another_ball": "yes"},
+        {"item": "k001", "answer": "ball", "other_is_ball": True},
+    ],
+)
+def test_answers_for_two_spots_are_refused_for_one(one_spot, body):
+    d, c = one_spot
     assert c.post(URL, json=body).status_code == 400
     assert not (d / "labels.json").exists()
 

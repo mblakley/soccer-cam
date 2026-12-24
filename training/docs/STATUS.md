@@ -7,6 +7,9 @@
   does not say where each spot came from.
 - Answers land in `D:/training_data/ball_pick/<set>/labels.json`. They are an inbox: no tool
   merges them into the game files yet.
+- A set can also mark one spot and ask what is there: right for the game ball, left for not a ball,
+  up for a spare ball, down when it is not clear. "Another ball in view" records that the picture
+  holds a ball somewhere else, so it is not empty even when the marked spot is not a ball.
 
 ## 2026-12-21 — A lost flight is filled with a gravity arc, not a straight line
 
