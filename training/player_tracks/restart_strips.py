@@ -33,11 +33,17 @@ def provenance(inputs, parameters):
             ["git", *command], cwd=repo, capture_output=True, text=True, check=True
         ).stdout.strip()
 
+    code = ("restarts.py", "restart_strips.py", "ball_sources.py")
+    try:
+        commit = git("rev-parse", "HEAD")
+        uncommitted = bool(git("status", "--porcelain", "--", *code))
+    except (OSError, subprocess.CalledProcessError):
+        # A deployed copy of the code is not a checkout: the digests identify it.
+        commit, uncommitted = None, None
     return {
-        "git_commit": git("rev-parse", "HEAD"),
-        "uncommitted_code": bool(
-            git("status", "--porcelain", "--", "restarts.py", "restart_strips.py")
-        ),
+        "git_commit": commit,
+        "uncommitted_code": uncommitted,
+        "code": {name: digest(repo / name) for name in code},
         "inputs": {str(p): digest(p) for p in inputs},
         "parameters": parameters,
     }

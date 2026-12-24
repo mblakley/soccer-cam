@@ -5,15 +5,18 @@ slow down. The restart type comes from where the ball rests and how play resumes
 kickoff idea (ball resting on the centre spot, then moving off) is the one in
 ``video_grouper.inference.phase_detector``, here in field metres.
 
-The ``autocam_gui`` box often sits on empty grass after it loses the ball, so a rest
-counts only where its raw per-frame detections (every 4th frame) see a ball in the box.
-Kickoffs are also searched for without the box: both teams standing in their own halves,
+The ball comes from our per-segment ball tracks (``--stats``, every 4th frame,
+interpolated here). A rest counts only where the track measured the ball, not where it
+filled the position in. Without ``--stats`` the ``autocam_gui`` box is read instead; that
+box is a smoothed camera target that often sits on empty grass, so there a rest counts
+only where its raw per-frame detections see a ball in the box. Kickoffs are also searched for without the box: both teams standing in their own halves,
 or a ball detected on the centre spot while they nearly are.
 
 All positions are field metres: x along the near touchline, y away from the camera.
 
-    python -m training.player_tracks.restarts --ballboxes boxes.txt --camera camera.json \
-        --game game.json --detections detections.jsonl --tracks tracks/ --videos source/ --output restarts.json
+    python -m training.player_tracks.restarts --stats stats/ --camera camera.json \
+        --game game.json --tracks tracks/ --videos source/ --play 3385:38398 \
+        --output restarts.json
 """
 
 import argparse
@@ -24,10 +27,17 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from training.player_tracks.ball_sources import TIGHT_BOX_PX, read_ballboxes
+from training.player_tracks.ball_sources import (
+    TIGHT_BOX_PX,
+    from_segment_tracks,
+    read_ballboxes,
+    segment_track_paths,
+)
 from training.player_tracks.camera import FieldCamera
 
 SCHEMA = "restarts/1"
+# Width of the box drawn around a measured ball-track position, for the review strips.
+BALL_BOX_PX = 90.0
 TYPES = ("kickoff", "penalty", "corner", "goal_kick", "throw_in", "free_kick")
 
 
@@ -588,17 +598,63 @@ def ball_ground(boxes, camera, rules=Rules()):
     seen = (boxes[:, 2] - boxes[:, 0]) <= TIGHT_BOX_PX
     xy = np.full((len(boxes), 2), np.nan)
     xy[seen] = camera.image_to_world(centre[seen]) * scale
-    step = np.full(len(boxes), np.nan)
+    return smooth_ball(xy), _still_radius(centre, camera, rules)
+
+
+def _still_radius(centre, camera, rules):
+    """Metres a resting ball may jitter at each image position."""
+    scale = rules.field_length / camera.length_m
+    step = np.full(len(centre), np.nan)
     for offset in ((1, 0), (0, 1)):
         moved = camera.image_to_world(centre + offset) * scale
         here = camera.image_to_world(centre) * scale
         step = np.fmax(step, np.hypot(*(moved - here).T))
-    radius = np.clip(
+    return np.clip(
         rules.still_radius_px * np.nan_to_num(step),
         rules.still_radius,
         rules.still_radius_max,
     )
-    return smooth_ball(xy), radius
+
+
+def ball_track_ground(track, total, camera, rules=Rules()):
+    """``(xy, still radius, boxes, seen, centre_seen)`` from a stride-4 ball track.
+
+    ``track`` is ``{global frame: entry}`` as ``ball_sources`` returns it. Positions are
+    interpolated between samples one stride apart and stay NaN across longer holes.
+    ``seen`` and ``centre_seen`` mark measured samples only. ``boxes`` stands in for the
+    ball box of the review strips and is NaN away from a measured sample.
+    """
+    pixels = np.full((total, 2), np.nan)
+    seen = np.zeros(total, bool)
+    frames = sorted(f for f in track if 0 <= f < total)
+    for f in frames:
+        pixels[f] = track[f]["x"], track[f]["y"]
+        seen[f] = track[f]["measured"]
+    for a, b in zip(frames, frames[1:], strict=False):
+        if b - a <= rules.sample_stride:
+            share = np.arange(1, b - a)[:, None] / (b - a)
+            pixels[a + 1 : b] = pixels[a] + share * (pixels[b] - pixels[a])
+    ground = camera.image_to_world(pixels) * rules.field_length / camera.length_m
+    centre = np.array([rules.field_length / 2, rules.field_width / 2])
+    on_spot = np.hypot(*(ground - centre).T) <= rules.centre_radius
+    boxes = np.full((total, 4), np.nan)
+    half = BALL_BOX_PX / 2
+    boxes[seen] = np.c_[pixels[seen] - half, pixels[seen] + half]
+    return (
+        smooth_ball(ground),
+        _still_radius(pixels, camera, rules),
+        boxes,
+        seen,
+        np.flatnonzero(seen & on_spot).tolist(),
+    )
+
+
+def segment_kits(stats, index):
+    """``{"A": "black" or "white", ...}`` recorded beside a segment's ball track."""
+    path = Path(stats) / f"seg{index:02d}" / "done.json" if stats else None
+    if not path or not path.exists():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))["kit"]
 
 
 def read_detections(path, game):
@@ -681,9 +737,10 @@ def main(argv=None):
     from training.player_tracks import restart_strips
 
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--ballboxes", type=Path, required=True)
+    parser.add_argument("--stats", type=Path, help="folder of segNN/ball-track.json")
+    parser.add_argument("--ballboxes", type=Path, help="without --stats")
     parser.add_argument("--camera", type=Path, required=True)
-    parser.add_argument("--detections", type=Path, required=True)
+    parser.add_argument("--detections", type=Path, help="without --stats")
     parser.add_argument("--game", type=Path, required=True)
     parser.add_argument("--field-game", type=Path, help="game.json with field_polygon")
     parser.add_argument("--tracks", type=Path, help="folder of segNN-tracks.json")
@@ -696,6 +753,8 @@ def main(argv=None):
     parser.add_argument("--key", type=Path, help="answers, kept away from reviewers")
     parser.add_argument("--seed", type=int, default=20260531)
     args = parser.parse_args(argv)
+    if not args.stats and not (args.ballboxes and args.detections):
+        parser.error("give --stats, or both --ballboxes and --detections")
     camera = FieldCamera.load(args.camera)
     rules = Rules()
     rules = replace(
@@ -703,14 +762,30 @@ def main(argv=None):
     )
     game = json.loads(args.game.read_text(encoding="utf-8"))
     fps = float(np.median([s["fps"] for s in game["segments"]]))
-    boxes = read_ballboxes(args.ballboxes)
-    xy, radius = ball_ground(boxes, camera, rules)
+    if args.stats:
+        paths = segment_track_paths(game, args.stats)
+        if not paths:
+            parser.error(f"no segNN/ball-track.json under {args.stats}")
+        xy, radius, boxes, seen, centre_seen = ball_track_ground(
+            from_segment_tracks(paths.values()), game["total_frames"], camera, rules
+        )
+        ball_inputs = list(paths.values())
+        with_ball = [i for i, s in enumerate(game["segments"]) if s["seg"] in paths]
+    else:
+        boxes = read_ballboxes(args.ballboxes)
+        xy, radius = ball_ground(boxes, camera, rules)
+        spot = camera.world_to_image([[camera.length_m / 2, camera.width_m / 2]])[0]
+        seen, centre_seen = sightings(
+            read_detections(args.detections, game), boxes, spot, rules
+        )
+        ball_inputs = [args.ballboxes, args.detections]
+        with_ball = list(range(len(game["segments"])))
     polygon = camera_outline(camera, rules)
     if args.field_game:
         field_game = json.loads(args.field_game.read_text(encoding="utf-8"))
         polygon = field_outline(field_game["field_polygon"], camera, rules)
 
-    inputs = [args.ballboxes, args.detections, args.camera, args.game]
+    inputs = [*ball_inputs, args.camera, args.game]
     inputs += [args.field_game] if args.field_game else []
     rows, tracked = {}, []
     for index, segment in enumerate(game["segments"]):
@@ -718,8 +793,10 @@ def main(argv=None):
         if not path or not path.exists():
             continue
         document = json.loads(path.read_text(encoding="utf-8"))
-        names = {}
-        if args.videos:
+        names = segment_kits(args.stats, index)
+        if names:
+            inputs.append(args.stats / f"seg{index:02d}" / "done.json")
+        elif args.videos:
             names = restart_strips.kit_names(
                 args.videos / f"{segment['seg']}.mp4",
                 segment["global_offset"],
@@ -730,10 +807,6 @@ def main(argv=None):
         tracked.append(index)
     players = Players(rows, fps)
 
-    spot = camera.world_to_image([[camera.length_m / 2, camera.width_m / 2]])[0]
-    seen, centre_seen = sightings(
-        read_detections(args.detections, game), boxes, spot, rules
-    )
     everything, dropped = detect(
         xy, radius, players, polygon, fps, rules, seen, centre_seen
     )
@@ -756,6 +829,8 @@ def main(argv=None):
     report = restart_strips.run_report(restarts, windows, args.goals, fps)
     report.update(
         dropped_stoppages=dropped,
+        ball_source="segment_track" if args.stats else "autocam_gui",
+        segments_with_ball=with_ball,
         segments_with_tracks=tracked,
         segments=len(game["segments"]),
         provenance=provenance,

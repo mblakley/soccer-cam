@@ -5,9 +5,11 @@ import numpy as np
 from training.player_tracks.restarts import (
     Players,
     Rules,
+    ball_track_ground,
     detect,
     find_kickoffs,
     rest_type,
+    segment_kits,
     sighted_stretches,
     sightings,
 )
@@ -141,3 +143,59 @@ def test_sightings_need_a_detection_in_the_box():
         {0: [(150, 150, 0.5)], 4: [(900, 900, 0.9)]}, boxes, (900, 900), Rules()
     )
     assert np.flatnonzero(seen).tolist() == [0] and centre == [4]
+
+
+class FlatCamera:
+    """Ten pixels to the metre, straight down."""
+
+    length_m, width_m = LENGTH, WIDTH
+
+    def image_to_world(self, points):
+        return np.asarray(points, float) / 10
+
+
+def samples(*rows):
+    return {f: {"x": x, "y": y, "measured": m} for f, x, y, m in rows}
+
+
+def test_ball_track_is_interpolated_only_between_neighbouring_samples():
+    track = samples((0, 100, 100, True), (4, 140, 100, False), (16, 200, 100, True))
+    xy, radius, boxes, seen, _ = ball_track_ground(
+        track, 20, FlatCamera(), Rules(field_width=WIDTH)
+    )
+    assert np.isfinite(xy[:5, 0]).all() and not np.isfinite(xy[5:16, 0]).any()
+    assert np.flatnonzero(seen).tolist() == [0, 16]
+    assert np.flatnonzero(np.isfinite(boxes[:, 0])).tolist() == [0, 16]
+    assert boxes[16].tolist() == [155, 55, 245, 145]
+    assert len(radius) == 20
+
+
+def test_centre_sightings_are_measured_samples_near_the_spot():
+    spot = (LENGTH * 5, WIDTH * 5)
+    track = samples(
+        (0, *spot, True),
+        (4, spot[0] + 35, spot[1], True),
+        (8, spot[0] + 45, spot[1], True),
+        (12, *spot, False),
+    )
+    centre = ball_track_ground(track, 16, FlatCamera(), Rules(field_width=WIDTH))[4]
+    assert centre == [0, 4]
+
+
+def test_corner_from_a_resting_ball_track():
+    xy, _ = ball((4, (50, 30), (83, 3)), (5, (84, 1), (84, 1)), (3, (84, 1), (60, 30)))
+    track = samples(*[(f, *(xy[f] * 10), True) for f in range(0, len(xy), 4)])
+    ground, radius, _, seen, centre = ball_track_ground(
+        track, len(xy), FlatCamera(), Rules(field_width=WIDTH)
+    )
+    who = players(len(xy), lambda f: not 4 * FPS <= f <= 9 * FPS)
+    found, _ = detect(ground, radius, who, FIELD, FPS, seen=seen, centre_seen=centre)
+    assert [r["type"] for r in found] == ["corner"]
+    assert abs(found[0]["frame_restart"] - 9 * FPS) <= 0.5 * FPS
+
+
+def test_kit_names_come_from_beside_the_ball_track(tmp_path):
+    (tmp_path / "seg03").mkdir()
+    (tmp_path / "seg03" / "done.json").write_text('{"kit": {"A": "white"}}')
+    assert segment_kits(tmp_path, 3) == {"A": "white"}
+    assert segment_kits(tmp_path, 4) == {} and segment_kits(None, 3) == {}
