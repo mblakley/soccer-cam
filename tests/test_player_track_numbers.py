@@ -6,11 +6,15 @@ import pytest
 
 from training.player_tracks.finetune_numbers import augment, examples
 from training.player_tracks.numbers import (
+    Reader,
     leaning_shirt,
     saved_reads,
     shirt,
     sure_number,
+    vote,
 )
+from training.player_tracks.run import reading_settings
+from training.player_tracks.tracking import Settings
 
 JOB = {"crops": 10, "wanted": 200}
 
@@ -94,3 +98,55 @@ def test_a_training_view_is_the_readers_input_size():
     crop = np.full((192, 96, 3), 128, np.uint8)
     rng = np.random.default_rng(0)
     assert augment(crop, rng).shape == shirt(crop).shape == (32, 128, 3)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        [("17", 0.99), ("17", 0.96), ("7", 0.6)],
+        [("7", 0.999)],
+        [("7", 0.9)] * 20,
+        [("1", 0.99)] * 3,
+        [("6", 0.99)] * 3 + [("12", 0.98)] * 2,
+        [("47", 0.99)] * 2 + [("4", 0.99)] * 2,
+        [("17", 0.95)] * 2,
+    ],
+)
+def test_the_vote_over_two_read_rule_reads_names_as_sure_number_does(raw):
+    reader = Reader(sure=0.95)
+    reads = [reader.read(*r) for r in raw]
+    assert vote(reads) == sure_number(raw)
+
+
+def test_without_a_rule_reads_are_taken_as_before():
+    assert Reader().read("21", 0.8) == ("21", 0.8, 0.8)
+
+
+def test_the_roster_holds_only_its_own_teams_reads():
+    reader = Reader(sure=0.95, roster=frozenset({"6"}), roster_kit="white")
+    assert reader.read("76", 0.99, on_roster_team=True) is None
+    assert reader.read("76", 0.99)[0] == "76"
+    assert reader.read("6", 0.99, on_roster_team=True)[0] == "6"
+
+
+def test_a_reader_config_is_read_from_its_folder(tmp_path):
+    (tmp_path / "roster.csv").write_text("number,name\n6,a\n?,b\n", encoding="utf-8")
+    config = tmp_path / "reader.json"
+    config.write_text(
+        '{"weights": "w.pt", "sure": 0.95, "roster": "roster.csv",'
+        ' "roster_kit": "colour"}',
+        encoding="utf-8",
+    )
+    reader = Reader.load(config)
+    assert reader.weights == tmp_path / "w.pt"
+    assert reader.roster == {"6"}
+
+
+def test_a_roster_without_its_kit_is_refused():
+    with pytest.raises(ValueError):
+        Reader(roster=frozenset({"6"}))
+
+
+def test_under_the_two_read_rule_no_single_read_names_a_track():
+    assert reading_settings(Settings(), Reader(sure=0.95)).lone_read == 0
+    assert reading_settings(Settings(), Reader()) == Settings()

@@ -66,7 +66,7 @@ class GameCrops:
         return np.array(self.maps[clip][i - self.bases[clip]])
 
 
-def load_game_samples(clips, cfg, dark_hues=True):
+def load_game_samples(clips, cfg, dark_hues=True, reader=None):
     """``(samples, header, rows, crops)`` of the clips in the order they were recorded."""
     loaded = []
     for clip in clips:
@@ -114,6 +114,21 @@ def load_game_samples(clips, cfg, dark_hues=True):
     bright = max(light, key=light.get)
     header["kit"] = {n: "white" if n == bright else "black" for n in "AB"}
     header["kit_brightness"] = light
+    roster_side = None
+    if reader and reader.roster:
+        if reader.roster_kit == "colour":
+            vivid = {
+                name: float(np.median(features[[t == name for t in teams], 3]))
+                for name in "AB"
+            }
+            roster_side = max(vivid, key=vivid.get)
+        else:
+            roster_side = next(
+                n for n, kit in header["kit"].items() if kit == reader.roster_kit
+            )
+        log(f"roster held to kit {roster_side}")
+    if reader and (reader.sure or roster_side):
+        header["reader"] = {"sure": reader.sure, "roster_side": roster_side}
     samples, parts, begin, base = [], [], 0.0, 0
     for n, (own, part, colours, clip) in enumerate(loaded):
         if n:
@@ -131,6 +146,8 @@ def load_game_samples(clips, cfg, dark_hues=True):
             ),
             clip["numbers"],
             cfg,
+            reader,
+            roster_side,
         )
         samples += here
         parts.append(
@@ -157,8 +174,10 @@ def log(message):
     print(f"{time.strftime('%H:%M:%S')} {message}", flush=True)
 
 
-def track(clips, cfg, output, join=True, looks=False, dark_hues=True, camera=None):
-    samples, header, rows, crops = load_game_samples(clips, cfg, dark_hues)
+def track(
+    clips, cfg, output, join=True, looks=False, dark_hues=True, camera=None, reader=None
+):
+    samples, header, rows, crops = load_game_samples(clips, cfg, dark_hues, reader)
     if camera:
         from training.player_tracks.camera import FieldCamera
 
@@ -200,6 +219,8 @@ def track(clips, cfg, output, join=True, looks=False, dark_hues=True, camera=Non
         seen.save(saved)
     result = as_json(one_holder(pieces), joins, header, cfg)
     result |= {"kit": header["kit"], "clips": header["clips"]}
+    if "reader" in header:
+        result["reader"] = header["reader"]
     Path(output).write_text(json.dumps(result), encoding="utf-8")
     log("done")
     return result

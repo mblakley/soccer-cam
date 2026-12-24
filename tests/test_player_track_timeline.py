@@ -6,6 +6,8 @@ import numpy as np
 import pytest
 
 from training.player_tracks import game_chains, game_compare, long_join, timeline
+from training.player_tracks.numbers import Reader
+from training.player_tracks.run import reading_settings
 from training.player_tracks.tracking import Piece, Settings, join_cost, track_clip
 
 FIELD = [[0, 0], [4000, 0], [4000, 2000], [0, 2000]]
@@ -186,3 +188,26 @@ def test_a_number_still_joins_across_a_long_break(gap):
 
     cost = join_cost(piece(0.0), piece(1.9 + gap), Settings())
     assert -1.0 < cost < 0
+
+
+@pytest.mark.parametrize(
+    "roster_kit, roster, numbers",
+    [
+        ("white", "12", ["", "12"]),
+        ("white", "9", ["", ""]),  # the lighter team's "12" is not on its list
+        ("black", "9", ["", "12"]),  # only the other team is held to the list
+    ],
+)
+def test_a_readers_roster_holds_one_kit(tmp_path, roster_kit, roster, numbers):
+    clip = write_clip(tmp_path, "seg00", 0, 0, 100, (300, 300))
+    listed = tmp_path / "clips.json"
+    listed.write_text(json.dumps([clip]))
+    reader = Reader(sure=0.95, roster=frozenset({roster}), roster_kit=roster_kit)
+    result = timeline.track(
+        timeline.read_clips(listed),
+        reading_settings(Settings(), reader),
+        tmp_path / "game-tracks.json",
+        reader=reader,
+    )
+    assert sorted(t["number"] or "" for t in result["tracks"]) == numbers
+    assert result["reader"]["sure"] == 0.95

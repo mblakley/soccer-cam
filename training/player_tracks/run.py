@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from training.player_tracks.appearance import Kits, kit_features, load_crops
-from training.player_tracks.numbers import clean
+from training.player_tracks.numbers import Reader
 from training.player_tracks.shape import (
     ExpectedHeight,
     box_iou,
@@ -20,7 +20,7 @@ from training.player_tracks.shape import (
 from training.player_tracks.tracking import Settings, track_clip
 
 
-def load_samples(path, fps, numbers=None, dark_hues=True, cfg=None):
+def load_samples(path, fps, numbers=None, dark_hues=True, cfg=None, reader=None):
     """``(samples, header, index)``; ``index[frame]`` gives each box's crop row.
 
     ``cfg`` (tracking :class:`Settings`) picks how boxes inside other boxes are kept.
@@ -39,6 +39,7 @@ def load_samples(path, fps, numbers=None, dark_hues=True, cfg=None):
         lambda frame: (frame - header["start"]) / fps,
         numbers,
         cfg,
+        reader,
     )
     return samples, header, index
 
@@ -61,8 +62,23 @@ def team_kits(features, rows, header, cfg):
     return kits, teams, scaled
 
 
-def clip_samples(header, rows, colours, teams, scaled, time_of, numbers=None, cfg=None):
-    """One clip's ``(samples, index)``; ``time_of(frame)`` is the time on the timeline."""
+def clip_samples(
+    header,
+    rows,
+    colours,
+    teams,
+    scaled,
+    time_of,
+    numbers=None,
+    cfg=None,
+    reader=None,
+    roster_side=None,
+):
+    """One clip's ``(samples, index)``; ``time_of(frame)`` is the time on the timeline.
+
+    ``reader`` sets which reads count; its roster holds those of boxes of the team
+    ``roster_side`` (``"A"`` or ``"B"``).
+    """
     known = ~np.isnan(colours[:, 0])
     height = ExpectedHeight(rows[rows[:, 5] >= 0.5, 1:], tuple(header["size"]))
     ratio = height.ratio(rows[:, 1:])
@@ -80,7 +96,12 @@ def clip_samples(header, rows, colours, teams, scaled, time_of, numbers=None, cf
     if numbers:
         raw = json.loads(Path(numbers).read_text(encoding="utf-8"))
         scale = cfg is None or not cfg.vote_raw
-        reads = {int(i): clean(*read, scale=scale, raw=True) for i, read in raw.items()}
+        reader = reader or Reader()
+        for i, read in raw.items():
+            mine = (
+                bool(roster_side) and (teams[int(i)] or "").lstrip("~") == roster_side
+            )
+            reads[int(i)] = reader.read(*read, on_roster_team=mine, scale=scale)
     samples, index = [], {}
     for frame in range(header["start"], header["end"], header["stride"]):
         pick = np.flatnonzero(rows[:, 0] == frame)
@@ -187,6 +208,12 @@ def as_json(pieces, joins, header, cfg):
     }
 
 
+def reading_settings(cfg, reader):
+    """Settings that fit how ``reader`` names: under its two-read rule, no single read
+    names a track."""
+    return replace(cfg, lone_read=0.0, lone_raw=0.0) if reader.sure else cfg
+
+
 def settings_from(pairs):
     """Settings with ``NAME=VALUE`` overrides, each parsed to the field's type."""
     cfg = Settings()
@@ -206,6 +233,11 @@ def main():
     parser.add_argument("--crops", type=Path, help="one clip")
     parser.add_argument("--fps", type=float)
     parser.add_argument("--numbers", type=Path, help="Output of the numbers step")
+    parser.add_argument(
+        "--reader",
+        type=Path,
+        help="Reader config JSON: the naming rule and roster the reads are taken by",
+    )
     parser.add_argument(
         "--clips",
         type=Path,
@@ -239,6 +271,10 @@ def main():
     )
     args = parser.parse_args()
     cfg = settings_from(args.set)
+    reader = Reader.load(args.reader) if args.reader else Reader()
+    cfg = reading_settings(cfg, reader)
+    if reader.roster and not args.clips:
+        parser.error("a roster needs --clips, which tells the teams' kits apart")
     if bool(args.clips) == bool(args.crops) or bool(args.crops) != bool(args.fps):
         parser.error("give --crops with --fps for one clip, or --clips")
     if args.clips:
@@ -254,11 +290,12 @@ def main():
             looks=args.looks,
             dark_hues=args.dark_hues,
             camera=args.camera,
+            reader=reader,
         )
         print(json.dumps(result["summary"]))
         return
     samples, header, _ = load_samples(
-        args.crops, args.fps, args.numbers, args.dark_hues, cfg
+        args.crops, args.fps, args.numbers, args.dark_hues, cfg, reader
     )
     if args.camera:
         from training.player_tracks.camera import FieldCamera
