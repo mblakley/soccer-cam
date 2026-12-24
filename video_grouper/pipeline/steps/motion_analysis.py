@@ -74,6 +74,19 @@ def _regions(width: int, height: int, polygon: np.ndarray):
     ]
 
 
+def _matchable(side: int, scale: float) -> int:
+    """The largest patch side up to ``side`` that matches without a half-pixel error at ``scale``.
+
+    ``cv2.phaseCorrelate`` pads each side to a fast size. When that is an odd number, it reports a
+    shift of half a pixel for a picture matched with itself: 1300 px at half size is 650, padded to
+    675."""
+    import cv2
+
+    while side > 1 and cv2.getOptimalDFTSize(round(side * scale)) % 2:
+        side -= 1
+    return side
+
+
 def _smooth_residual(
     timestamps: np.ndarray, path: np.ndarray, budgets: np.ndarray, smooth_seconds: float
 ):
@@ -133,7 +146,10 @@ class MotionEstimator:
             raise ValueError("motion analysis: invalid stream geometry or time base")
         self.size = width, height
         self.time_base = time_base
-        self.regions = _regions(width, height, self.polygon)
+        self.regions = [
+            (y, x, _matchable(h, self.scale), _matchable(w, self.scale))
+            for y, x, h, w in _regions(width, height, self.polygon)
+        ]
         self.centers = np.asarray(
             [(x + w / 2.0, y + h / 2.0) for y, x, h, w in self.regions],
             dtype=np.float32,

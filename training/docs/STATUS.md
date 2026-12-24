@@ -1,5 +1,13 @@
 # Current Status
 
+## 2026-12-24 — "Light" stabilization no longer shifts wide videos sideways
+
+- On videos 2,600 px wide or more, and at some smaller sizes, "light" measured about a pixel of
+  sideways movement in every frame of a still picture. The smoothing hid it except in the first and
+  last second, where the picture sat up to a few pixels to one side. The measured patches are now
+  trimmed to a size without that error.
+  "Standard", the default, had the error only at some widths that common cameras do not record.
+
 ## 2026-12-24 — Updating a worker's job runner works from Windows PowerShell
 
 - `deploy_worker.ps1 -Mode GateQueue` failed on a worker that already had its queue tasks, and
