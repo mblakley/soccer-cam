@@ -26,13 +26,18 @@ final class FollowGame {
                 field[i] = mask[i] != 0;
             }
         }
+        double settle = ViewPath.FOLLOW_SETTLE_MS;
         PlayFinder.Settings settings = new PlayFinder.Settings();
         for (int i = 3; i < args.length; i++) {
             String[] pair = args[i].split("=");
+            if (pair[0].equals("settleMs")) {
+                settle = Double.parseDouble(pair[1]);
+                continue;
+            }
             PlayFinder.Settings.class.getDeclaredField(pair[0]).setDouble(settings, Double.parseDouble(pair[1]));
         }
         PlayFinder finder = new PlayFinder(width, height, 0.5, field, settings);
-        ViewPath path = new ViewPath(7680, 2160, 1920, 1080);
+        ViewPath path = new ViewPath(7680, 2160, 1920, 1080, settle);
         StringBuilder out = new StringBuilder("seconds,left,right,sure\n");
         try (DataInputStream in = new DataInputStream(new BufferedInputStream(
                 args[0].equals("-") ? System.in : Files.newInputStream(Path.of(args[0])), 1 << 20))) {

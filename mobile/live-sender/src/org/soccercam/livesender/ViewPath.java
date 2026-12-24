@@ -6,10 +6,13 @@ package org.soccercam.livesender;
  */
 final class ViewPath {
     /** The view reaches most of the way to its goal in about this time. */
-    private static final double SETTLE_MS = 600;
+    static final double SETTLE_MS = 600;
+    /** Slower when the app points the view itself: calmer to watch. */
+    static final double FOLLOW_SETTLE_MS = 1_500;
     /** Fastest pan, in picture widths a second, so that a wrong goal can't throw the view across the field. */
     private static final double MAX_SPEED = 0.25;
 
+    private final double settleMs;
     private final double shape;
     private final double widest;
     private final double narrowest;
@@ -37,6 +40,11 @@ final class ViewPath {
     }
 
     ViewPath(int pictureWidth, int pictureHeight, int outWidth, int outHeight) {
+        this(pictureWidth, pictureHeight, outWidth, outHeight, SETTLE_MS);
+    }
+
+    ViewPath(int pictureWidth, int pictureHeight, int outWidth, int outHeight, double settleMs) {
+        this.settleMs = settleMs;
         // Height of the view as a part of the picture's height, for each part of its width.
         shape = (double) pictureWidth / pictureHeight * outHeight / outWidth;
         widest = Math.min(1, 1 / shape);
@@ -59,7 +67,7 @@ final class ViewPath {
     Box at(long timeMs) {
         double dt = last < 0 ? 0 : Math.max(0, Math.min(500, timeMs - last));
         last = Math.max(last, timeMs);
-        double share = 1 - Math.exp(-dt / SETTLE_MS);
+        double share = 1 - Math.exp(-dt / settleMs);
         double limit = MAX_SPEED * dt / 1000;
         width += clamp((goalWidth - width) * share, -limit, limit);
         double height = width * shape;

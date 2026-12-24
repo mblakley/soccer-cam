@@ -132,11 +132,11 @@ final class Checks {
         for (int i = 0; i < 60; i++) {
             finder.picture(field(random, 0.2, false, 0, step), step++ * 250);
         }
-        check(finder.sure() && Math.abs(finder.goal() - 0.2) < 0.05, "finds the players: " + finder.goal());
+        check(finder.sure() && Math.abs(finder.goal() - 0.25) < 0.05, "finds the players: " + finder.goal());
         for (int i = 0; i < 40; i++) {
             finder.picture(field(random, 0.2 + i * 0.015, false, 0, step), step++ * 250);
         }
-        check(Math.abs(finder.goal() - 0.785) < 0.1, "follows them: " + finder.goal());
+        check(Math.abs(finder.goal() - 0.75) < 0.05, "follows them: " + finder.goal());
         double before = finder.goal();
         finder.picture(field(random, 0.8, false, 60, step), step++ * 250);
         check(Math.abs(finder.goal() - before) < 0.05, "a brighter picture is no movement");
@@ -149,7 +149,7 @@ final class Checks {
         for (int i = 0; i < 480; i++) {
             windy.picture(field(random, 0.2, true, 0, step), step++ * 250);
         }
-        check(Math.abs(windy.goal() - 0.2) < 0.06, "a tree that always moves is ignored after a while: " + windy.goal());
+        check(Math.abs(windy.goal() - 0.25) < 0.06, "a tree that always moves is ignored after a while: " + windy.goal());
         boolean[] left = new boolean[480 * 135];
         for (int i = 0; i < left.length; i++) {
             left[i] = i % 480 < 430;
@@ -158,7 +158,7 @@ final class Checks {
         for (int i = 0; i < 20; i++) {
             outlined.picture(field(random, 0.2, true, 0, step), step++ * 250);
         }
-        check(Math.abs(outlined.goal() - 0.2) < 0.06, "outside the field nothing counts: " + outlined.goal());
+        check(Math.abs(outlined.goal() - 0.25) < 0.06, "outside the field nothing counts: " + outlined.goal());
     }
 
     private static void minute(TestScore score, int in, int out, long delay, int heat) {

@@ -34,6 +34,22 @@ def spread(balls, gap=5.0):
     return kept
 
 
+def turns(middles, least=0.05):
+    """How often the view goes back the other way by at least `least` of the width."""
+    count = 0
+    way = 0
+    edge = middles[0]
+    for m in middles:
+        if way == 0:
+            way = (m > edge + least) - (m < edge - least)
+            edge = m if way else edge
+        elif (m - edge) * way > 0:
+            edge = m
+        elif (edge - m) * way > least:
+            way, edge, count = -way, m, count + 1
+    return count
+
+
 def score(views, balls, offset=0.0):
     times = [v[0] for v in views]
     hits = []
@@ -60,10 +76,6 @@ def score(views, balls, offset=0.0):
     middles = [(a + b) / 2 for _, a, b in views]
     steps = [abs(b - a) for a, b in zip(middles, middles[1:], strict=False)]
     seconds = times[-1] - times[0]
-    moves = [
-        b - a for a, b in zip(middles, middles[1:], strict=False) if abs(b - a) > 1e-4
-    ]
-    turns = sum(1 for a, b in zip(moves, moves[1:], strict=False) if a * b < 0)
     per_second = [
         abs(middles[min(i + 4, len(middles) - 1)] - m) for i, m in enumerate(middles)
     ]
@@ -75,7 +87,7 @@ def score(views, balls, offset=0.0):
         "longest without ball, s": round(longest, 1),
         "moves per second, % of width": round(100 * sum(steps) / seconds, 2),
         "fastest second, % of width": round(100 * max(per_second), 1),
-        "turns per minute": round(60 * turns / seconds, 1),
+        "turns per minute": round(60 * turns(middles) / seconds, 1),
     }
 
 

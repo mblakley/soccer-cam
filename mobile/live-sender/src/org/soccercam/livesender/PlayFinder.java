@@ -16,11 +16,14 @@ final class PlayFinder {
         /** Movement is forgotten over about this time. */
         double memoryMs = 1_500;
         /** The goal stays put until the play is this far off, as a part of the picture's width. */
-        double still = 0.03;
+        double still = 0.01;
         /** Size of the farthest player next to the nearest one. 1 counts every pixel the same. */
-        double far = 0.3;
-        /** Pulls towards the middle of the field when little moves: 0 is not at all. */
-        double middle = 0;
+        double far = 0.5;
+        /**
+         * How far the view leans towards the side of the play. Near a goal most players still stand
+         * further back than the ball, so the middle of the movement (1) is too central.
+         */
+        double lean = 2;
     }
 
     /** Below this share of moving pixels there is nothing to follow. */
@@ -123,7 +126,8 @@ final class PlayFinder {
         }
         sure = total > LEAST * inside;
         if (sure) {
-            double to = middle() * (1 - set.middle) + 0.5 * set.middle;
+            double to = 0.5 + (middle() - 0.5) * set.lean;
+            to = Math.max(viewWidth / 2, Math.min(1 - viewWidth / 2, to));
             if (Math.abs(to - goal) > set.still) {
                 goal = to;
             }
