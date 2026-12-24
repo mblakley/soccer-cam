@@ -35,6 +35,25 @@ search is asked for after 20 frames without the ball.
 five-minute Fairport clip below, 22 of 118 judged frames have no visible ball. All near marks are in, and 40
 others a game. So 73% is a share of visible balls, not of game time.
 
+## 2026-12-24 — Result: the older path over a whole practice game (Detector B, Fairport 05.28)
+
+`run_game_path.ps1`, code `4d44e4b2`, on finds saved on 2026-12-13, every 8 frames, spare balls not left out.
+96 marks of a visible ball lie in the two halves. A practice game, so this is a base to compare with only.
+
+| Gaps filled up to | Play with a position | Marks within 5 degrees | 10 degrees or more off | No position |
+|---|---:|---:|---:|---:|
+| 0.5 s | 80% | 75/96 | 7 | 14 |
+| 1 s | 90% | 77/96 | 9 | 9 |
+| 2 s | 99% | 78/96 | 16 | 0 |
+
+- Filling gaps longer than 1 s adds wrong positions and only one right one. 10% of the play lies in waits
+  longer than 1 s; the longest is 12 s.
+- Time on the ball could be judged for only 21 s, too little to report recovery times.
+- Joining only finds the ball could have reached changes nothing at 1 s.
+- Every 16 and every 4 frames were left out: the job was stopped after this one, because its scorer was slow
+  and held up the queue. The scorer is fixed (`c3ea3a3e`, same numbers), and the script now scores a finished
+  path without choosing it again.
+
 ## 2026-12-24 — Planned: a closer picture with no black
 
 **Why.** In the first films play far away is a thin band with small players, more than half the picture is

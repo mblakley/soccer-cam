@@ -55,9 +55,12 @@ if (@($halves).Count -ne 2) { Stop-Run 'refused: the game has no two halves' }
 foreach ($e in $Every) {
   $o = "$Work\out\every-$e"
   if (Test-Path "$o\path.json") { Say "kept: $o"; continue }
-  if (Test-Path $o) { Rename-Item $o "every-$e.unfinished-$(Get-Date -Format HHmmss)" }
-  Run (@('-m', 'training.experiments.hare.clip_path', '--game-dir', $in, '--field', $field, '--players') + $rows +
-       @('--finds') + $rows + @('--every', $e, '--out', $o, '--require-clean'))
+  if (Test-Path "$o\marks.json") { Say "kept, only to be scored: $o" }   # clip_path writes it last
+  else {
+    if (Test-Path $o) { Rename-Item $o "every-$e.unfinished-$(Get-Date -Format HHmmss)" }
+    Run (@('-m', 'training.experiments.hare.clip_path', '--game-dir', $in, '--field', $field, '--players') + $rows +
+         @('--finds') + $rows + @('--every', $e, '--out', $o, '--require-clean'))
+  }
   Run @('-m', 'training.experiments.hare.path_score', '--work', $o, '--marks', "$o\marks.json",
         '--play', ($halves -join ','), '--out', "$o\path.json", '--sightings', "$o\sightings.json", '--require-clean')
 }
