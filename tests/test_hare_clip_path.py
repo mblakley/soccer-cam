@@ -1,0 +1,111 @@
+"""Finds from any finder go through the shared path chooser on the same looks and players."""
+
+import hashlib
+import json
+
+import pytest
+
+from training.experiments.hare import clip_finds, clip_path
+
+SIZE = (7680, 2160)
+
+
+def write(path, doc):
+    path.write_text(json.dumps(doc))
+    return path
+
+
+@pytest.fixture
+def clip(tmp_path, mock_file_system):
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"video")
+    sha = hashlib.sha256(b"video").hexdigest()
+    case = {
+        "game_id": "heat__2026.06.10_vs_X_away",
+        "source_frame_size": SIZE,
+        "field_polygon": [[0, 1000], [7680, 1000], [7680, 300], [0, 300]],
+        "labels": [
+            {"g": 102, "state": "ball", "x": 5.0, "y": 6.0},
+            {"g": 104, "state": "not_visible"},
+            {"g": 999, "state": "ball", "x": 1.0, "y": 1.0},
+        ],
+    }
+    frames = [{"g": 100 + i, "pts": 500 + 50 * i} for i in range(20)]
+    frame_map = {"source_sha256": sha, "time_base": [1, 1000], "frames": frames}
+    return (
+        video,
+        write(tmp_path / "case.json", case),
+        write(tmp_path / "map.json", frame_map),
+    )
+
+
+def test_marks_come_out_in_clip_frames_at_the_measured_speed(clip):
+    got, marks = clip_path.read_case(*clip[1:])
+    assert (got["n"], got["fps"]) == (20, pytest.approx(20))
+    assert marks["samples"] == [
+        {"frame": 2, "state": "ball", "source_xy": [5.0, 6.0]},
+        {"frame": 4, "state": "not_visible", "source_xy": None},
+    ]
+
+
+def test_every_kind_of_rows_is_read_in_pixels(tmp_path, mock_file_system):
+    ball, box = [0.5, 0.5, 0.9, 0.01, 0.0], [0.1, 0.1, 0.2, 0.5, 0.8]
+    kinds = {
+        "clip": {
+            "source_size": SIZE,
+            "samples": [
+                {"native_frame": 4, "ball_candidates": [ball], "player_boxes": [box]}
+            ],
+        },
+        "half": {
+            "width": 7680,
+            "height": 2160,
+            "frames": [4],
+            "balls": [[ball]],
+            "player_boxes": [[box]],
+        },
+        "framer": {
+            "frames": {"4": [[3840, 1080, 0.9, 21.6]]},
+            "people": {"4": [[768, 216, 1536, 1080]]},
+        },
+    }
+    for name, doc in kinds.items():
+        finds, people = clip_path.read_rows(write(tmp_path / f"{name}.json", doc))
+        assert finds[4][0] == pytest.approx([3840, 1080, 0.9, 21.6])
+        assert people[4][0] == pytest.approx([768, 216, 1536, 1080])
+    only_finds = write(tmp_path / "f.json", {"frames": {"0": []}})
+    assert clip_path.read_rows(only_finds) == ({0: []}, {})
+
+
+def test_looks_are_thinned_and_the_best_finds_kept():
+    finds = {t: [[t, 0, s / 20] for s in range(20)] for t in range(0, 64, 4)}
+    people = {t: [[0, 0, 1, 1]] for t in range(0, 64, 4)}
+    got, players = clip_path.thin(finds, people, 16)
+    assert list(got) == list(players) == ["0", "16", "32", "48"]
+    assert len(got["0"]) == clip_path.TOP and got["0"][0][2] == 0.95
+    with pytest.raises(SystemExit, match="no look every"):
+        clip_path.thin({0: [], 32: []}, {0: [], 32: []}, 4)
+
+
+def test_the_finder_keeps_every_find_and_its_time(clip, tmp_path, monkeypatch):
+    seen = {}
+
+    def search(a, folder, gj, segments, session, todo, polygon):
+        seen.update(folder=folder, gj=gj, segments=segments, todo=todo, floor=a.floor)
+        # the first look has no frame before it
+        return [0] * 7, ((t, [(1.0, 2.0, 0.06)], 0.5) for t in todo[1:])
+
+    monkeypatch.setattr(clip_finds, "search", search)
+    monkeypatch.setattr(clip_finds, "load_model", lambda a: (None, "model"))
+    monkeypatch.setattr(clip_finds.run_version, "capture", lambda a: {})
+    args = ["--clip", clip[0], "--case", clip[1], "--frame-map", clip[2]]
+    args += ["--run", tmp_path, "--stage", tmp_path / "s", "--out", tmp_path / "o.json"]
+    clip_finds.main([str(v) for v in args])
+    got = json.loads((tmp_path / "o.json").read_text())
+    assert seen["todo"] == [0, 4, 8, 12, 16] and seen["floor"] == 0.05
+    assert seen["segments"][0]["seg"] == "clip" and seen["folder"] == tmp_path
+    assert (got["looks"], got["seconds_per_look"], got["crops_per_look"]) == (4, 0.5, 7)
+    assert got["frames"]["0"] == [] and got["frames"]["4"] == [[1.0, 2.0, 0.06]]
+    clip[0].write_bytes(b"other")
+    with pytest.raises(SystemExit, match="not the one"):
+        clip_finds.main([str(v) for v in args[:-1]] + [str(tmp_path / "p.json")])

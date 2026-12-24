@@ -250,7 +250,7 @@ def search(a, game_dir, gj, segments, session, todo, polygon):
 
     model = HareModel(a.run, session, 12)
     model.video_rotation = rotation = int(gj.get("video_rotation", 0) or 0)
-    shifts = model.spec["offsets"]
+    shifts, floor = model.spec["offsets"], getattr(a, "floor", FLOOR)
     where = (segments[0]["w"], segments[0]["h"], model.spec["crop"], polygon, a.margin)
     ball_px = model.spec.get("ball_px")
     if a.strips:
@@ -274,7 +274,7 @@ def search(a, game_dir, gj, segments, session, todo, polygon):
                     else model(t, (x, y), *side)
                 )
                 if looked is not None:
-                    peaks += [p for p in model.last_candidate_peaks if p[2] >= FLOOR]
+                    peaks += [p for p in model.last_candidate_peaks if p[2] >= floor]
             yield t, ranked(peaks, polygon, a.margin), time.time() - tick
 
     return grid, run()
