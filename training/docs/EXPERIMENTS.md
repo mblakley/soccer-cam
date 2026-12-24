@@ -54,6 +54,13 @@ marks within 5 degrees are reported. If it passes, the shared framer is the only
 is its finder: no second tracker is kept. Both detectors may have trained on some of these games, so a pass
 must be repeated on a game neither has seen.
 
+**The game for that, chosen before any result: Lakefront SC Sullivan 06.06.** It is on the hare's held-out
+list, and DECISIONS 2026-12-10 (h) names it as outside Detector B's training. Finder scores on it were read
+before, so it is unseen in training but not untouched; it is measured only. It has 183 marks of a visible
+ball in play, spread over the game, too far apart to time losses. So the rule there counts marks, at 8 frames
+between looks: the hare passes if its path is within 5 degrees of the ball in at least as many marks as
+Detector B's less 9 (5%), and 10 degrees or more off in no more marks than Detector B's.
+
 ## 2026-12-24 — Yes, we had a better ball path: Detector B with the shared framer
 
 **Answer.** The version of 2026-12-15 (Detector B over the whole field, then the shared clip framer) followed
