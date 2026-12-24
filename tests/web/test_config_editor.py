@@ -5,7 +5,8 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from video_grouper.utils.config import TTTConfig, load_config
+from video_grouper.pipeline.config import PipelineStepSpec
+from video_grouper.utils.config import TTTConfig, load_config, save_config
 from video_grouper.web.auth_server import create_app
 
 # Same-origin header so auth_server's middleware accepts the editor's
@@ -292,6 +293,177 @@ def test_post_config_preserves_pipeline_section(pipeline_client, pipeline_config
     by_id = {s.step_id: s for s in ordered}
     assert by_id["stitch"].config["stitch_profile_path"] == "/calib/flash.json"
     assert by_id["ball_detect"].config["model_path"] == "/m/model.onnx"
+
+
+def _choose(client, tracking, **fields):
+    return client.post(
+        "/config", data={"tracking": tracking, **fields}, follow_redirects=False
+    )
+
+
+def test_the_tracking_choice_switches_and_keeps_step_settings(
+    pipeline_client, pipeline_config_path, tmp_path, monkeypatch
+):
+    """Homegrown -> none -> AutoCam -> homegrown, from Settings."""
+    from video_grouper.pipeline import tracking_choice
+
+    monkeypatch.setattr(tracking_choice, "ON_WINDOWS", True)
+    page = pipeline_client.get("/config").text
+    assert 'value="homegrown" selected' in page
+    assert 'name="PIPELINE.enabled"' not in page, "one switch, not two"
+
+    assert _choose(pipeline_client, "none").status_code == 303
+    assert not load_config(pipeline_config_path).post_trim_processing_active()
+
+    program = tmp_path / "AutocamGUI.exe"
+    program.write_bytes(b"")
+    fields = {"AUTOCAM.executable": str(program)}
+    assert _choose(pipeline_client, "autocam", **fields).status_code == 303
+    pipeline = load_config(pipeline_config_path).pipeline
+    assert pipeline.enabled and pipeline.steps == ["autocam"]
+    assert pipeline.step_specs["autocam"].config["executable"] == str(program)
+
+    # A new path under AUTOCAM reaches the step too.
+    moved = tmp_path / "GUI.exe"
+    moved.write_bytes(b"")
+    _choose(pipeline_client, "autocam", **{"AUTOCAM.executable": str(moved)})
+    pipeline = load_config(pipeline_config_path).pipeline
+    assert pipeline.step_specs["autocam"].config["executable"] == str(moved)
+
+    assert _choose(pipeline_client, "homegrown").status_code == 303
+    pipeline = load_config(pipeline_config_path).pipeline
+    assert pipeline.enabled
+    assert pipeline.steps == ["stitch", "ball_detect", "track", "render"]
+    assert pipeline.step_specs["ball_detect"].config["model_path"] == "/m/model.onnx"
+
+
+def test_choosing_autocam_without_it_installed_changes_nothing(
+    pipeline_client, pipeline_config_path, monkeypatch
+):
+    from video_grouper.pipeline import tracking_choice
+
+    monkeypatch.setattr(tracking_choice, "ON_WINDOWS", True)
+    monkeypatch.setattr(tracking_choice, "find_autocam", lambda: "")
+    before = pipeline_config_path.read_text(encoding="utf-8")
+    resp = _choose(pipeline_client, "autocam")
+    assert resp.status_code == 422
+    assert "AutoCam isn&#x27;t installed on this computer" in resp.text
+    assert pipeline_config_path.read_text(encoding="utf-8") == before
+
+
+def _optimized_profile(config_path):
+    """An install running the optimized homegrown steps, with one taken out."""
+    from video_grouper.pipeline.presets import apply_optimized_homegrown
+
+    config = load_config(config_path)
+    config.pipeline = apply_optimized_homegrown(
+        model_path="/m/ball.onnx", person_model_path="/m/person.onnx"
+    )
+    config.pipeline.steps.remove("phase_detect")
+    save_config(config, config_path)
+    return config.pipeline.steps
+
+
+def test_autocam_and_back_restores_the_same_steps_in_the_same_order(
+    pipeline_client, pipeline_config_path, tmp_path, monkeypatch
+):
+    from video_grouper.pipeline import tracking_choice
+
+    monkeypatch.setattr(tracking_choice, "ON_WINDOWS", True)
+    program = tmp_path / "AutocamGUI.exe"
+    program.write_bytes(b"")
+    fields = {"AUTOCAM.executable": str(program)}
+    steps = _optimized_profile(pipeline_config_path)
+    assert steps.index("motion_analysis") < steps.index("render")
+
+    for _ in range(2):
+        assert _choose(pipeline_client, "autocam", **fields).status_code == 303
+        assert load_config(pipeline_config_path).pipeline.steps == ["autocam"]
+        assert _choose(pipeline_client, "none", **fields).status_code == 303
+        assert _choose(pipeline_client, "homegrown", **fields).status_code == 303
+        assert load_config(pipeline_config_path).pipeline.steps == steps
+
+
+def test_homegrown_without_a_remembered_list_runs_in_the_working_order(
+    pipeline_client, pipeline_config_path
+):
+    """Already on AutoCam, with homegrown sections left in the file."""
+    from video_grouper.pipeline.presets import apply_preset
+
+    _optimized_profile(pipeline_config_path)
+    config = load_config(pipeline_config_path)
+    config.pipeline.steps = ["autocam"]
+    config.pipeline.step_specs["autocam"] = PipelineStepSpec(
+        step_id="autocam", type="autocam"
+    )
+    save_config(config, pipeline_config_path)
+    assert _choose(pipeline_client, "homegrown").status_code == 303
+    pipeline = load_config(pipeline_config_path).pipeline
+    expected = apply_preset("homegrown").steps
+    expected.insert(expected.index("ball_detect") + 1, "motion_analysis")
+    assert pipeline.steps == expected
+    assert pipeline.step_specs["ball_detect"].config["model_path"] == "/m/ball.onnx"
+
+
+@pytest.fixture
+def step_only_autocam(pipeline_config_path, tmp_path, monkeypatch):
+    """AutoCam whose path is only in its step, as the old migration wrote it."""
+    from video_grouper.pipeline import tracking_choice
+
+    monkeypatch.setattr(tracking_choice, "ON_WINDOWS", True)
+    monkeypatch.setattr(tracking_choice, "find_autocam", lambda: "")
+    program = tmp_path / "mine" / "GUI.exe"
+    program.parent.mkdir()
+    program.write_bytes(b"")
+    pipeline_config_path.write_text(
+        "[STORAGE]\npath = /data\n[PIPELINE]\nenabled = true\nsteps = autocam\n"
+        f"[PIPELINE.autocam]\ntype = autocam\nexecutable = {program}\n",
+        encoding="utf-8",
+    )
+    return program
+
+
+def _autocam_step_path(config_path):
+    return load_config(config_path).pipeline.step_specs["autocam"].config["executable"]
+
+
+def test_an_autocam_path_kept_in_its_step_counts_as_installed(
+    pipeline_client, pipeline_config_path, step_only_autocam
+):
+    path = str(step_only_autocam)
+    assert "AutoCam isn&#x27;t installed" not in pipeline_client.get("/config").text
+    assert _choose(pipeline_client, "none").status_code == 303
+    assert _choose(pipeline_client, "autocam").status_code == 303
+    assert _autocam_step_path(pipeline_config_path) == path
+
+
+def test_an_empty_path_in_the_step_uses_the_autocam_section(pipeline_config_path):
+    pipeline_config_path.write_text(
+        "[STORAGE]\npath = /data\n[AUTOCAM]\nexecutable = C:/A/GUI.exe\n"
+        "[PIPELINE]\nenabled = true\nsteps = autocam\n"
+        "[PIPELINE.autocam]\ntype = autocam\nexecutable =\n",
+        encoding="utf-8",
+    )
+    assert _autocam_step_path(pipeline_config_path) == "C:/A/GUI.exe"
+
+
+def test_only_a_changed_autocam_path_reaches_the_step(
+    pipeline_client, pipeline_config_path, step_only_autocam, tmp_path
+):
+    other = tmp_path / "other.exe"
+    other.write_bytes(b"")
+    config = load_config(pipeline_config_path)
+    config.autocam.executable = str(other)
+    save_config(config, pipeline_config_path)
+
+    same = {"AUTOCAM.executable": str(other)}
+    assert _choose(pipeline_client, "autocam", **same).status_code == 303
+    assert _autocam_step_path(pipeline_config_path) == str(step_only_autocam)
+
+    moved = tmp_path / "moved.exe"
+    moved.write_bytes(b"")
+    _choose(pipeline_client, "autocam", **{"AUTOCAM.executable": str(moved)})
+    assert _autocam_step_path(pipeline_config_path) == str(moved)
 
 
 def test_autocam_license_key_is_editable_and_masked(client, config_path):

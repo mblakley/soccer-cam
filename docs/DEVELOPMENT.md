@@ -56,7 +56,14 @@ that `/`, `/config` and `/static/soccer-cam.css` answer 200 and that the served
 stylesheet matches the checkout, then stops and removes the service. On failure
 it prints the service state, the service logs and recent Application event-log
 errors. This catches what unit tests cannot: things PyInstaller left out of the
-bundle. It does not cover the installer, the tray, a real camera, or how the
+bundle. Before that, `SoccerCamService.exe --tracking-check result.json` makes a
+five-second clip and runs the homegrown ball-tracking steps on it, from the seam
+correction to the finished video, with the packaged models and libraries. It
+downloads the public models, takes a few minutes on a processor without a
+graphics card, and fails the job if any step does. The same command works on an
+installed copy; its log is written beside the result file.
+
+Neither covers the installer, the tray, a real camera, or how the
 service shuts down.
 
 To reproduce locally, fetch the bundled DirectML runtime with `uv run python

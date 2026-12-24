@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import os
@@ -138,6 +139,14 @@ def skipped_file_names(
 # The availability record of a group whose latest upload YouTube hasn't been asked
 # about yet (see DirectoryState.record_uploaded_video). Due at once.
 UNCHECKED_AVAILABILITY = {"outcome": "unchecked", "next_check": 0, "videos": {}}
+#: Everything recorded about the uploaded full-field video (receipts first).
+_FULL_FIELD_FIELDS = (
+    "uploaded_videos",
+    "youtube_availability",
+    "full_field_published",
+    "full_field_replaced",
+    "upload_step_waits",
+)
 
 
 class DirectoryState:
@@ -848,6 +857,52 @@ class DirectoryState:
             state_data["youtube_availability"] = None
 
         self._update_state("uploaded_videos", drop, strict=True)
+
+    def forget_replaced_full_field(self, *, keep_beside_tracked: bool) -> dict | None:
+        """The full-field file is being replaced: drop its upload receipt and
+        everything recorded about that upload, so the new file uploads. Kept
+        with *keep_beside_tracked* when the tracked video is uploaded too.
+        Returns the dropped fields for :meth:`restore_full_field`, or None when
+        nothing was dropped."""
+
+        def drop(state_data: dict) -> dict | None:
+            uploaded = state_data.get("uploaded_videos")
+            if not isinstance(uploaded, dict) or not uploaded.get("raw"):
+                return None
+            if keep_beside_tracked and uploaded.get("processed"):
+                return None
+            before = {
+                key: copy.deepcopy(state_data.get(key)) for key in _FULL_FIELD_FIELDS
+            }
+            for key in _FULL_FIELD_FIELDS[1:]:
+                state_data.pop(key, None)
+            state_data["full_field_replaced"] = uploaded.pop("raw")
+            return before
+
+        result = self._update_state("uploaded_videos", drop, strict=True)
+        return result if isinstance(result, dict) else None
+
+    def restore_full_field(self, fields: dict) -> None:
+        """Put back what :meth:`forget_replaced_full_field` dropped."""
+
+        def put_back(state_data: dict) -> None:
+            for key, value in fields.items():
+                if value is None:
+                    state_data.pop(key, None)
+                else:
+                    state_data[key] = value
+
+        self._update_state("uploaded_videos", put_back, strict=True)
+
+    def get_replaced_full_field(self) -> str | None:
+        """The last uploaded full-field video whose file was replaced since."""
+        return self._load_state().get("full_field_replaced")
+
+    def set_upload_step_waits(self, video_id: str | None) -> None:
+        """Record that the upload step was reported unfinished because the
+        tracked video was to follow full-field video *video_id* (None: it has
+        been reported finished)."""
+        self._update_state_field("upload_step_waits", video_id)
 
     def set_youtube_availability(self, value: dict | None) -> None:
         """Store (or with None, clear) the YouTube availability record."""

@@ -2,6 +2,8 @@ import asyncio
 import logging
 import os
 import shutil
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager, nullcontext
 from fractions import Fraction
 from math import ceil
 
@@ -783,12 +785,18 @@ def _trim_video_sync(
 
 
 async def trim_video(
-    input_path: str, output_path: str, start_offset: str, duration: str | None = None
+    input_path: str,
+    output_path: str,
+    start_offset: str,
+    duration: str | None = None,
+    *,
+    replacing: Callable[[str, str], AbstractAsyncContextManager] | None = None,
 ) -> bool:
     """Trims a video file using stream copy via PyAV.
 
     Writes to a temp file first, then renames on success so a crash
-    never leaves a partial MP4 at the final path.
+    never leaves a partial MP4 at the final path. The rename runs inside
+    ``replacing(temp file, output_path)`` when given.
     """
     logger.info(
         f"Trimming {os.path.basename(input_path)} to {os.path.basename(output_path)}"
@@ -805,13 +813,18 @@ async def trim_video(
             timeline_bounds,
         )
         if result:
-            os.replace(temp_output, output_path)
-            if len(timeline_bounds) == 3:
-                origin, start, end = timeline_bounds
-                save_media_spans(
-                    output_path,
-                    trim_media_spans(read_media_spans(input_path), origin, start, end),
-                )
+            async with (
+                replacing(temp_output, output_path) if replacing else nullcontext()
+            ):
+                os.replace(temp_output, output_path)
+                if len(timeline_bounds) == 3:
+                    origin, start, end = timeline_bounds
+                    save_media_spans(
+                        output_path,
+                        trim_media_spans(
+                            read_media_spans(input_path), origin, start, end
+                        ),
+                    )
             logger.info(
                 f"Successfully trimmed {os.path.basename(input_path)} to {os.path.basename(output_path)}"
             )

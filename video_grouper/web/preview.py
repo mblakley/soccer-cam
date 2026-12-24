@@ -301,6 +301,21 @@ def render_all() -> dict[str, str]:
         setup_router._camera_settings_body(done, plan=False),
     )
 
+    pages["setup-tracking.html"] = setup_router._page(
+        "tracking",
+        "Ball tracking",
+        "Make a video that follows the ball, beside the full-field one.",
+        setup_router._tracking_body("homegrown", ""),
+    )
+    pages["setup-tracking-autocam.html"] = setup_router._page(
+        "tracking",
+        "Ball tracking",
+        "Make a video that follows the ball, beside the full-field one.",
+        setup_router._tracking_body(
+            "autocam", "", setup_router.tracking_choice.autocam_problem("")
+        ),
+    )
+
     ttt_status = {"authenticated": True, "identity": "operator@example.test"}
     teams = {"team-1": "Northside U12", "team-2": "Northside U14"}
     pages["setup-team.html"] = setup_router._page(
@@ -365,6 +380,7 @@ _GROUPS: list[tuple[str, str, list[tuple[str, str, str]]]] = [
             ("dashboard.html", "Status", "/"),
             ("config.html", "Settings", "/config"),
             ("setup.html", "Setup wizard — camera step", "/setup/camera"),
+            ("setup-tracking.html", "Setup wizard — ball tracking", "/setup/tracking"),
             ("setup-getting-started.html", "Getting started", "/setup/getting-started"),
             ("setup-team.html", "Setup wizard — recording team", "/setup/ttt"),
             ("recording-team.html", "Recording team settings", "/setup/ttt/team"),
@@ -390,6 +406,7 @@ _GROUPS: list[tuple[str, str, list[tuple[str, str, str]]]] = [
                 "Camera settings — after Apply, one refused",
                 "",
             ),
+            ("setup-tracking-autocam.html", "Ball tracking — AutoCam missing", ""),
             ("skip-download.html", "Skip a failing download — confirm", ""),
         ],
     ),

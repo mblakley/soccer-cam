@@ -1,4 +1,7 @@
-"""The full-field video when processing fails.
+"""The full-field video while processing runs, and when it fails.
+
+It uploads as soon as the game is trimmed; the tracked video joins it once
+processing finishes.
 
 A failed processing step (a detection or render failure) must not hold back
 the full-field video: it uploads through the ordinary upload path and is
@@ -12,8 +15,10 @@ availability answers are scripted. Nothing here calls Google or TTT.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+import threading
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -192,7 +197,7 @@ class _Harness:
         return PipelineTask(
             group_dir=self.group,
             input_path=str(self.raw),
-            output_path=str(self.raw.with_name("g.mp4")),
+            output_path=str(self.raw).removesuffix("-raw.mp4") + ".mp4",
             storage_path=str(self.storage),
         )
 
@@ -358,6 +363,535 @@ async def test_a_retry_finishing_during_the_full_field_upload_uploads_tracked(
 
 
 # ---------------------------------------------------------------------------
+# The full-field video uploads first
+# ---------------------------------------------------------------------------
+
+
+def _video_processor(h: _Harness):
+    from video_grouper.task_processors.video_processor import VideoProcessor
+
+    h.config.post_trim_processing_active.return_value = True
+    return VideoProcessor(str(h.storage), h.config, upload_processor=h.upload)
+
+
+@pytest.mark.asyncio
+async def test_full_field_uploads_after_the_trim_and_tracked_joins_the_game(tmp_path):
+    storage, group, raw = await _trimmed_group(tmp_path)
+    h = _Harness(storage, group, raw)
+    RENDER["fail"] = False
+
+    await _video_processor(h)._on_trim_complete(str(group))
+    assert h.state().status == "trimmed", "processing still picks it up"
+    await h.drain_uploads()
+    assert h.youtube.uploads == [("g-raw.mp4", "unlisted")]
+    assert h.sink.published_videos[-1][1] is None
+    assert h.sink.full_field_videos[-1] == "https://youtu.be/yt-g-raw"
+    assert h.state().status == "trimmed", "the upload never completes the game"
+    assert h.sink.step_statuses()[-1] == ("upload", "pending")
+    assert ("upload", "complete") not in h.sink.step_statuses()
+    h.archive.add_work.assert_not_awaited()
+
+    # Processing is not skipped, and its upload adds only the tracked video.
+    await h.pipeline.process_item(h.task())
+    assert h.state().status == "pipeline_complete"
+    await h.drain_uploads()
+    assert [name for name, _ in h.youtube.uploads] == ["g-raw.mp4", "g.mp4"]
+    assert {g for g, *_ in h.sink.published_videos} == {str(group)}
+    assert h.sink.published_videos[-1][1] == "https://youtu.be/yt-g"
+    assert h.sink.full_field_videos[-1] == "https://youtu.be/yt-g-raw"
+    assert h.state().status == "complete"
+    assert h.sink.step_statuses()[-1] == ("upload", "complete")
+    h.archive.add_work.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_restart_during_processing_keeps_both_uploads(tmp_path):
+    """The service stops after the full-field upload, mid-render. A new process
+    still tracks the game and never sends the full-field video again."""
+    storage, group, raw = await _trimmed_group(tmp_path)
+    before = _Harness(storage, group, raw)
+    await _video_processor(before)._on_trim_complete(str(group))
+    await before.drain_uploads()
+    raw.with_name("g.mp4").write_bytes(b"partial")
+    _manifest(group, "running")
+
+    after = _Harness(storage, group, raw)
+    recovery = UploadRecoveryProcessor(str(storage), after.config, after.upload)
+    after.config.post_trim_processing_active.return_value = True
+    await recovery.discover_work()
+    assert after.queued == [], "the full-field video is already published"
+    # An upload task restored from the queue file does not send it again either.
+    after.queued.append(YoutubeUploadTask(group_dir=group.name))
+    await after.drain_uploads()
+    assert after.youtube.uploads == []
+    assert after.state().status == "trimmed"
+
+    RENDER["fail"] = False
+    await after.pipeline.process_item(after.task())
+    await after.drain_uploads()
+    assert [name for name, _ in after.youtube.uploads] == ["g.mp4"]
+    assert after.sink.full_field_videos[-1] == "https://youtu.be/yt-g-raw"
+    assert after.state().status == "complete"
+
+
+@pytest.mark.asyncio
+async def test_recovery_queues_a_trimmed_group_missed_by_a_restart(tmp_path):
+    group = tmp_path / "2026.07.11-10.56.44"
+    group.mkdir()
+    _write_status(group, "trimmed")
+    recovery, upload = _recovery(tmp_path)
+    recovery.config.post_trim_processing_active.return_value = False
+    await recovery.discover_work()
+    upload.add_work.assert_not_awaited()  # the state auditor moves it on first
+
+    recovery.config.post_trim_processing_active.return_value = True
+    await recovery.discover_work()
+    assert upload.add_work.await_count == 1
+
+    # Uploaded; YouTube is asked again when its check is due, not 30 min later.
+    availability = {"outcome": "waiting", "videos": {}, "next_check": 9e12}
+    _write_status(
+        group,
+        "trimmed",
+        uploaded_videos={"raw": "R"},
+        youtube_availability=availability,
+    )
+    await recovery.discover_work()
+    assert upload.add_work.await_count == 1
+    _write_status(
+        group,
+        "trimmed",
+        uploaded_videos={"raw": "R"},
+        youtube_availability=availability | {"next_check": 0},
+    )
+    await recovery.discover_work()
+    assert upload.add_work.await_count == 2
+
+    # Trimmed again after both views were published: nothing to send.
+    _write_status(group, "trimmed", uploaded_videos={"raw": "R", "processed": "T"})
+    recovery.RETRY_AFTER_SEC = 0
+    await recovery.discover_work()
+    assert upload.add_work.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_trimming_a_published_game_again_keeps_its_tracked_view(tmp_path):
+    storage, group, raw = await _trimmed_group(tmp_path)
+    h = _Harness(storage, group, raw)
+    state = json.loads((group / "state.json").read_text())
+    _write_status(group, **{**state, "uploaded_videos": {"raw": "R", "processed": "T"}})
+    await _video_processor(h)._on_trim_complete(str(group))
+    assert h.queued == []
+
+
+@pytest.mark.asyncio
+async def test_a_failure_after_the_early_upload_publishes_nothing_twice(tmp_path):
+    storage, group, raw = await _trimmed_group(tmp_path)
+    h = _Harness(storage, group, raw)
+    await _video_processor(h)._on_trim_complete(str(group))
+    await h.drain_uploads()
+    RENDER["fail"] = True
+    await h.pipeline.process_item(h.task())
+    assert h.state().status == "pipeline_failed"
+    assert h.queued == []
+
+
+@pytest.mark.asyncio
+async def test_a_requested_render_follows_the_early_full_field_upload(tmp_path):
+    """A stabilized render requested before processing ran: the full-field video
+    still goes first, and the requested render's own publication adds the
+    tracked view to the same game."""
+    from video_grouper.pipeline.stabilization_publication import (
+        read_publication,
+        render_identity_and_stat,
+    )
+
+    storage, group, raw = await _trimmed_group(tmp_path)
+    (group / "reprocess_request.json").write_text(
+        json.dumps({"request_id": "req-1", "config_preset": "homegrown"})
+    )
+    h = _Harness(storage, group, raw)
+    await _video_processor(h)._on_trim_complete(str(group))
+    await h.drain_uploads()
+    assert h.youtube.uploads == [("g-raw.mp4", "unlisted")]
+    assert read_publication(group) is None
+
+    output = raw.with_name("g.mp4")
+    output.write_bytes(b"tracked")
+    assert render_identity_and_stat(output)
+    await h.pipeline._handle_successful_completion(h.task(), "req-1")
+    await h.drain_uploads()
+    assert [name for name, _ in h.youtube.uploads] == ["g-raw.mp4", "g.mp4"]
+    assert read_publication(group)["status"] == "published"
+    assert h.sink.published_videos[-1][1] == "https://youtu.be/yt-g"
+    assert h.sink.full_field_videos[-1] == "https://youtu.be/yt-g-raw"
+    assert h.state().status == "complete"
+
+
+class _NumberedYouTube(_YouTube):
+    """Gives each upload its own id and keeps what was sent."""
+
+    def __init__(self):
+        super().__init__()
+        self.sent: dict[str, bytes] = {}
+
+    def upload_video(self, path, title, description, privacy_status=None, **k):
+        super().upload_video(path, title, description, privacy_status, **k)
+        kind = "raw" if path.endswith("-raw.mp4") else "tracked"
+        vid = f"{kind}-{len(self.uploads)}"
+        self.sent[vid] = Path(path).read_bytes()
+        return vid
+
+
+async def _settle() -> None:
+    """Let the tasks a processor started in the background finish."""
+    others = asyncio.all_tasks() - {asyncio.current_task()}
+    await asyncio.gather(*others)
+
+
+async def _combined_game(tmp_path: Path) -> tuple[_Harness, Path]:
+    """A game with a real combined.mp4, before its trim."""
+    from tests.test_corrupt_recovery import _write_decodable_clip
+
+    storage, group, raw = await _trimmed_group(tmp_path)
+    raw.unlink()
+    raw.parent.rmdir()
+    _write_decodable_clip(group / "combined.mp4", video_seconds=6.0)
+    await DirectoryState(str(group), str(storage)).update_group_status("combined")
+    h = _Harness(storage, group, raw)
+    h.youtube = _NumberedYouTube()
+    return h, group
+
+
+async def _trim(h: _Harness, start: str) -> Path:
+    from video_grouper.task_processors.tasks.video import TrimTask
+
+    task = TrimTask(group_dir=str(h.group), start_time=start)
+    task.storage_path = str(h.storage)
+    await _video_processor(h).process_item(task)
+    await _settle()
+    return Path(task.get_output_path())
+
+
+@pytest.mark.asyncio
+async def test_a_new_cut_replaces_the_full_field_video_sent_before(tmp_path, caplog):
+    """Restart from Trim before tracking finished: the tracked video will come
+    from the new cut, so the full-field one beside it must too."""
+    from video_grouper.pipeline.reprocess import apply_restart
+
+    h, group = await _combined_game(tmp_path)
+    await _trim(h, "00:00:00")
+    await h.drain_uploads()
+    assert h.state().get_uploaded_videos() == {"raw": "raw-1"}
+
+    apply_restart(group, "trim", None, storage_path=h.storage, requested_by="test")
+    raw = await _trim(h, "00:00:03")
+    await h.drain_uploads()
+    assert h.state().get_uploaded_videos() == {"raw": "raw-2"}
+    assert h.youtube.sent["raw-2"] == raw.read_bytes() != h.youtube.sent["raw-1"]
+    assert "raw-1" in caplog.text, "the replaced YouTube id is logged"
+    assert h.sink.full_field_videos[-1] == "https://youtu.be/raw-2"
+
+
+@pytest.mark.asyncio
+async def test_the_same_cut_again_is_not_uploaded_again(tmp_path):
+    from video_grouper.pipeline.reprocess import apply_restart
+
+    h, group = await _combined_game(tmp_path)
+    await _trim(h, "00:00:00")
+    await h.drain_uploads()
+    apply_restart(group, "trim", None, storage_path=h.storage, requested_by="test")
+    await _trim(h, "00:00:00")
+    await h.drain_uploads()
+    assert len(h.youtube.uploads) == 1
+    assert h.state().get_uploaded_videos() == {"raw": "raw-1"}
+
+
+@pytest.mark.asyncio
+async def test_a_new_cut_keeps_the_pair_already_published(tmp_path):
+    h, group = await _combined_game(tmp_path)
+    await _trim(h, "00:00:00")
+    state = json.loads((group / "state.json").read_text())
+    videos = {"raw": "R", "processed": "T"}
+    _write_status(group, **{**state, "status": "combined", "uploaded_videos": videos})
+    h.queued.clear()
+    await _trim(h, "00:00:03")
+    assert h.state().get_uploaded_videos() == videos
+    assert h.queued == []
+
+
+@pytest.mark.asyncio
+async def test_trimming_waits_while_the_game_is_uploading(tmp_path):
+    """Windows cannot replace a file that is being read. The trim is left for
+    the state auditor to queue again, so other games are not held up."""
+    from video_grouper.pipeline.reprocess import apply_restart
+
+    h, group = await _combined_game(tmp_path)
+    raw = await _trim(h, "00:00:00")
+    before = raw.read_bytes()
+    uploading, go_on = threading.Event(), threading.Event()
+    send = h.youtube.upload_video
+
+    def slow_upload(path, *a, **k):
+        with open(path, "rb"):
+            uploading.set()
+            assert go_on.wait(30)
+        return send(path, *a, **k)
+
+    h.youtube.upload_video = slow_upload  # type: ignore[method-assign]
+    upload = asyncio.create_task(h.drain_uploads())
+    try:
+        assert await asyncio.to_thread(uploading.wait, 30)
+        apply_restart(group, "trim", None, storage_path=h.storage, requested_by="t")
+        from video_grouper.task_processors.tasks.video import TrimTask
+
+        task = TrimTask(group_dir=str(group), start_time="00:00:03")
+        task.storage_path = str(h.storage)
+        await _video_processor(h).process_item(task)
+        assert h.state().status == "combined", "not trim_failed"
+        assert raw.read_bytes() == before
+    finally:
+        go_on.set()
+        await upload
+    assert h.state().status == "combined", "the old upload does not complete the game"
+
+    await _trim(h, "00:00:03")
+    assert h.state().status == "trimmed"
+    await h.drain_uploads()
+    assert h.state().get_uploaded_videos() == {"raw": "raw-2"}
+
+
+@pytest.mark.asyncio
+async def test_an_upload_queued_before_a_restart_from_trim_waits_for_the_new_cut(
+    tmp_path,
+):
+    """The old cut, and a tracked video a cancelled run left half written, are
+    not sent while the game waits to be trimmed again."""
+    h, group = await _combined_game(tmp_path)
+    raw = await _trim(h, "00:00:00")
+    raw.with_name(raw.name.replace("-raw.mp4", ".mp4")).write_bytes(b"partial")
+    await h.state().update_group_status("combined")
+    await h.drain_uploads()
+    assert h.youtube.uploads == []
+    assert h.state().status == "combined"
+
+
+async def _corrupt_game(tmp_path: Path) -> _Harness:
+    """A real trimmed game whose second camera file has a damaged stretch."""
+    from tests.test_corrupt_recovery import _build_corrupt_pipeline_input
+
+    storage, group, raw = await _trimmed_group(tmp_path)
+    raw.unlink()
+    raw.parent.rmdir()
+    raw = Path(await _build_corrupt_pipeline_input(group))
+    h = _Harness(storage, group, raw)
+    h.youtube = _NumberedYouTube()
+    h.config.processing.trim_end_enabled = False
+    h.queued.append(YoutubeUploadTask(group_dir=group.name))
+    return h
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", ["ready", "blocked"])
+async def test_a_rebuilt_video_replaces_the_damaged_one_sent_before(
+    tmp_path, caplog, answer
+):
+    h = await _corrupt_game(tmp_path)
+    h.youtube.answers["raw-1"] = VideoAvailability(answer, "rejected")
+    await h.drain_uploads()
+    assert h.state().get_uploaded_videos() == {"raw": "raw-1"}
+
+    assert await h.pipeline._attempt_corruption_recovery(h.task()) is True
+    assert len(h.queued) == 1, "uploaded again without waiting for tracking"
+    await h.drain_uploads()
+    assert h.state().get_uploaded_videos() == {"raw": "raw-2"}
+    assert h.youtube.sent["raw-2"] == h.raw.read_bytes() != h.youtube.sent["raw-1"]
+    assert "raw-1" in caplog.text, "the replaced YouTube id is logged"
+    assert h.sink.full_field_videos[-1] == "https://youtu.be/raw-2"
+
+    # Tracking finishes on the rebuilt video; the first answer has no say.
+    RENDER["fail"] = False
+    await h.pipeline.process_item(h.task())
+    await h.drain_uploads()
+    assert h.state().status == "complete"
+    assert len(h.youtube.uploads) == 3
+
+
+@pytest.mark.asyncio
+async def test_a_rebuild_that_cannot_replace_the_file_keeps_its_upload(
+    tmp_path, monkeypatch
+):
+    from video_grouper.utils import ffmpeg_utils
+
+    h = await _corrupt_game(tmp_path)
+    await h.drain_uploads()
+    before = h.state()._load_state()
+    replace = os.replace
+
+    def held_open(src, dst):
+        if str(dst) == str(h.raw):
+            raise PermissionError("in use")
+        replace(src, dst)
+
+    monkeypatch.setattr(ffmpeg_utils.os, "replace", held_open)
+    assert await h.pipeline._attempt_corruption_recovery(h.task()) is False
+    monkeypatch.undo()
+    after = h.state()._load_state()
+    for field in ("uploaded_videos", "full_field_published"):
+        assert after[field] == before[field]
+
+
+@pytest.mark.asyncio
+async def test_a_rebuild_waits_only_for_its_own_game_and_only_to_replace_the_file(
+    tmp_path, monkeypatch
+):
+    from video_grouper.task_processors.full_field_lock import full_field_lock
+    from video_grouper.utils import ffmpeg_utils
+
+    h = await _corrupt_game(tmp_path)
+    other = str(h.storage / "2026.07.12-10.00.00")
+    scan = ffmpeg_utils.detect_video_decode_corruption
+    held_during_scan: list[bool] = []
+
+    def scanning(paths):
+        held_during_scan.append(lock.locked())
+        return scan(paths)
+
+    monkeypatch.setattr(ffmpeg_utils, "detect_video_decode_corruption", scanning)
+    lock = full_field_lock(str(h.group), str(h.storage))
+    assert full_field_lock(h.group.name, str(h.storage)) is lock
+    async with full_field_lock(other, str(h.storage)):
+        assert await h.pipeline._attempt_corruption_recovery(h.task()) is True
+    assert held_during_scan == [False]
+
+    # While its own game uploads, the rebuilt file waits.
+    before = h.raw.read_bytes()
+    state = h.state()._load_state()
+    state.pop("corrupt_recovery_attempted")
+    _write_status(h.group, **state)
+    async with lock:
+        rebuild = asyncio.create_task(h.pipeline._attempt_corruption_recovery(h.task()))
+        while not (h.raw.with_name(h.raw.name + ".tmp")).exists():
+            assert not rebuild.done()
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.3)
+        assert not rebuild.done()
+        assert h.raw.read_bytes() == before
+    assert await rebuild is True
+
+
+@pytest.mark.asyncio
+async def test_a_game_uploading_does_not_hold_up_another_games_rebuild(tmp_path):
+    h = await _corrupt_game(tmp_path)
+    h.queued.clear()
+    other = h.storage / "2026.07.12-10.00.00"
+    other.mkdir()
+    started, go_on = asyncio.Event(), asyncio.Event()
+
+    async def upload(item):
+        started.set()
+        await go_on.wait()
+        return False
+
+    h.upload._upload_to_youtube = upload  # type: ignore[method-assign]
+    running = asyncio.create_task(
+        h.upload.process_item(YoutubeUploadTask(group_dir=other.name))
+    )
+    await started.wait()
+    try:
+        recovered = await asyncio.wait_for(
+            h.pipeline._attempt_corruption_recovery(h.task()), 60
+        )
+        assert recovered is True
+    finally:
+        go_on.set()
+        await running
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["pipeline_cancelled", "pipeline_queued_reprocess"])
+async def test_recovery_finishes_an_early_upload_after_a_cancel(tmp_path, status):
+    """YouTube was still processing the early upload when tracking stopped."""
+    storage, group, raw = await _trimmed_group(tmp_path)
+    h = _Harness(storage, group, raw)
+    h.youtube.answers["yt-g-raw"] = VideoAvailability("processing", "processing")
+    await _video_processor(h)._on_trim_complete(str(group))
+    await h.drain_uploads()
+    assert h.sink.full_field_videos == []
+
+    state = h.state()
+    await state.update_group_status(status)
+    state.set_youtube_availability(
+        {**state.get_youtube_availability(), "next_check": 0}
+    )
+    h.youtube.answers.clear()
+    recovery = UploadRecoveryProcessor(str(storage), h.config, h.upload)
+    await recovery.discover_work()
+    await h.drain_uploads()
+    assert h.sink.full_field_videos == ["https://youtu.be/yt-g-raw"]
+    assert len(h.youtube.uploads) == 1
+    assert h.state().status == status
+    await recovery.discover_work()
+    assert h.queued == [], "published: nothing left to do"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["pipeline_cancelled", "pipeline_queued_reprocess"])
+@pytest.mark.parametrize(
+    ("videos", "queued"),
+    [({}, 0), ({"raw": "R", "processed": "T"}, 0), ({"raw": "R"}, 1)],
+)
+async def test_recovery_leaves_other_cancelled_games_alone(
+    tmp_path, status, videos, queued
+):
+    group = tmp_path / "2026.07.11-10.56.44"
+    group.mkdir()
+    _write_status(group, status, uploaded_videos=videos)
+    recovery, upload = _recovery(tmp_path)
+    await recovery.discover_work()
+    assert upload.add_work.await_count == queued
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("end", ["pipeline_failed", "pipeline_cancelled"])
+async def test_the_upload_step_completes_once_tracking_will_not_follow(tmp_path, end):
+    storage, group, raw = await _trimmed_group(tmp_path)
+    h = _Harness(storage, group, raw)
+    recovery = UploadRecoveryProcessor(str(storage), h.config, h.upload)
+    await _video_processor(h)._on_trim_complete(str(group))
+    await h.drain_uploads()
+    await recovery.discover_work()
+    assert h.sink.step_statuses()[-1] == ("upload", "pending")
+
+    await h.state().update_group_status(end)
+    h.sink.progress_delivered = False
+    await recovery.discover_work()
+    h.sink.progress_delivered = True
+    recovery.RETRY_AFTER_SEC = 0
+    await recovery.discover_work()  # not delivered: sent again
+    await recovery.discover_work()
+    done = [r for _, r in h.sink.steps if r.status == "complete"]
+    assert [r.step_id for r in done] == ["upload", "upload"]
+    assert done[-1].artifacts["youtube_url"] == "https://youtu.be/yt-g-raw"
+    assert len(h.youtube.uploads) == 1
+    assert len(h.sink.full_field_videos) == 1
+
+    # A retry still adds the tracked video, and reports it.
+    RENDER["fail"] = False
+    await h.state().update_group_status("pipeline_queued_reprocess")
+    await h.pipeline.process_item(h.task())
+    await h.drain_uploads()
+    assert h.state().status == "complete"
+    assert h.sink.steps[-1][1].artifacts["youtube_url"] == "https://youtu.be/yt-g"
+
+    # Processed again later and failed: the tracked video is still the result.
+    await h.state().update_group_status(end)
+    reports = len(h.sink.steps)
+    await recovery.discover_work()
+    assert len(h.sink.steps) == reports
+
+
+# ---------------------------------------------------------------------------
 # Units
 # ---------------------------------------------------------------------------
 
@@ -365,6 +899,7 @@ async def test_a_retry_finishing_during_the_full_field_upload_uploads_tracked(
 @pytest.mark.parametrize(
     ("status", "pending"),
     [
+        ("trimmed", True),
         ("pipeline_failed", True),
         ("pipeline_cancelled", True),
         ("pipeline_queued_reprocess", True),

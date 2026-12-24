@@ -243,8 +243,13 @@ class PipelineProcessor(QueueProcessor):
                 # stays at pipeline_failed so it can be retried (see
                 # YoutubeUploadTask.full_field_only). Mark's decision:
                 # training/docs/DECISIONS.md, 2026-12-06, "The full-field video
-                # always uploads, even when processing fails".
-                if self.config.youtube.enabled:
+                # always uploads, even when processing fails". Usually it went
+                # up when the game was trimmed, and there is nothing to queue.
+                from .tasks.upload.youtube_upload_task import full_field_pending
+
+                if self.config.youtube.enabled and full_field_pending(
+                    str(item.group_dir), self.storage_path
+                ):
                     logger.info(
                         "PIPELINE: queuing the full-field upload for %s despite "
                         "the processing failure",
@@ -332,6 +337,10 @@ class PipelineProcessor(QueueProcessor):
                 name,
                 outcome.lost_seconds,
             )
+            # The damaged full-field video may be on YouTube already; the
+            # repaired one goes up now, not when tracking finishes.
+            if self.config.youtube.enabled and self.upload_processor:
+                await self._add_to_youtube_queue(item.group_dir)
             return True
         logger.error(
             "PIPELINE: could not recover %s from corruption: %s", name, outcome.reason

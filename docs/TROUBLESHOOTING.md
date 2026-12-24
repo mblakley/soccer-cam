@@ -95,12 +95,21 @@ soccer-cam asks YouTube whether each video plays, and only then marks the game
   being checked until it plays again; when the claim is released, soccer-cam tells
   Team Tech Tools it plays again and the game page shows the player again.
 
+### Ball tracking is taking a long time
+
+Finding the ball is the slow part, and can take many hours without a graphics
+card. While it runs, Status shows how much is done under the recording's steps
+and, after the first minutes, about how long is left, from the speed of the last
+minutes. That covers finding the ball only; making the video comes after it. The full-field
+video uploads without waiting. If the computer or the service restarts, the
+percentage starts again.
+
 ### Processing failed, but the full-field video uploaded
 
 When a processing step fails (field detection, ball detection or the render),
 the recording keeps the status `pipeline_failed` and Status shows the step that
-failed with its error. The full-field video still uploads to YouTube with your
-usual settings and is published on its own; the ball-following (Tracked) view
+failed with its error. The full-field video is already on YouTube, or still
+uploads with your usual settings, and is published on its own; the ball-following (Tracked) view
 is not uploaded, because a failed run can leave a partial render behind. The
 recording's source stays on disk, so you can fix the cause and use **Restart
 from** the failed step. When the retry finishes, only the Tracked video uploads,

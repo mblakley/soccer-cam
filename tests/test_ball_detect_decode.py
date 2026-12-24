@@ -126,6 +126,23 @@ def test_decode_matches_serial_loop(
 
 
 @DECODE_MODES
+def test_position_in_the_video_is_reported_after_every_sample(
+    moving_ball_video, decode_threads
+):
+    seen: list[tuple[int, int, int]] = []
+    ball_detector.detect_video_candidates(
+        moving_ball_video,
+        TemporalSession(),
+        FIELD,
+        stride=4,
+        target_width=480,
+        decode_threads=decode_threads,
+        on_position=lambda *position: seen.append(position),
+    )
+    assert seen == [(n, 17, 0) for n in (1, 5, 9, 13, 17)]
+
+
+@DECODE_MODES
 def test_nonzero_sample_phase_keeps_native_frames_on_the_reference_grid(
     moving_ball_video, decode_threads
 ):

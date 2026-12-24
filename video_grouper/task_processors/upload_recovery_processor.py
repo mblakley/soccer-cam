@@ -2,10 +2,11 @@
 
 Scans the storage tree on an interval for groups at a completion status —
 ``ball_tracking_complete`` (legacy path) or ``pipeline_complete`` (the
-config-driven pipeline) — or at ``pipeline_failed`` whose full-field video
-is not yet uploaded and confirmed playable — and enqueues a
-``YoutubeUploadTask`` to the
-shared ``UploadProcessor``. This is the cross-app handoff point for
+config-driven pipeline) — or whose processing has not finished, failed or was
+cancelled and whose full-field video is not yet published — and enqueues a
+``YoutubeUploadTask`` to the shared ``UploadProcessor``. When processing failed or
+was cancelled after that video was published, it reports the upload step finished,
+since no tracked video follows. This is the cross-app handoff point for
 tray-driven setups (autocam), where processing runs in the tray (which has
 no ``UploadProcessor``) and only flips state.json.
 
@@ -26,15 +27,20 @@ from pathlib import Path
 from video_grouper.utils.config import Config
 
 from .base_polling_processor import PollingProcessor
+from .tasks.upload.youtube_upload_task import full_field_pending, youtube_answer_due
 from .upload_processor import UploadProcessor
 
 logger = logging.getLogger(__name__)
 
 
+#: Processing ended without a tracked video, until someone retries it.
+_STOPPED_STATUSES = ("pipeline_failed", "pipeline_cancelled")
+
+
 class UploadRecoveryProcessor(PollingProcessor):
-    #: How long before a failed-processing group this processor queued, whose
-    #: full-field video is still not up, is queued again (an upload that fails
-    #: without raising leaves the group as it was).
+    #: How long before a group with unfinished processing this processor
+    #: queued, whose full-field video is still not up, is queued again (an
+    #: upload that fails without raising leaves the group as it was).
     RETRY_AFTER_SEC = 30 * 60
 
     def __init__(
@@ -46,7 +52,7 @@ class UploadRecoveryProcessor(PollingProcessor):
     ):
         super().__init__(storage_path, config, poll_interval)
         self.upload_processor = upload_processor
-        # key -> when this processor last queued it (time.monotonic()).
+        # key -> when this processor last queued or reported it (monotonic).
         self._recovered: dict[str, float] = {}
 
     async def discover_work(self) -> None:
@@ -63,7 +69,8 @@ class UploadRecoveryProcessor(PollingProcessor):
                 continue
             try:
                 with open(state_file) as f:
-                    status = json.load(f).get("status")
+                    data = json.load(f)
+                status = data.get("status")
             except (json.JSONDecodeError, OSError) as e:
                 logger.error(
                     "UPLOAD_RECOVERY: error reading state.json for %s: %s",
@@ -76,18 +83,39 @@ class UploadRecoveryProcessor(PollingProcessor):
             if status in ("ball_tracking_complete", "pipeline_complete"):
                 await self._recover_upload(group_dir, status)
             elif (
-                status == "pipeline_failed"
+                (
+                    status in ("pipeline_queued_reprocess", *_STOPPED_STATUSES)
+                    or (
+                        status == "trimmed"
+                        and self.config.post_trim_processing_active()
+                    )
+                )
                 and self.config.youtube.enabled
-                and _full_field_pending(group_dir, self.storage_path)
+                and full_field_pending(str(group_dir), self.storage_path)
             ):
-                # Processing failed, but the full-field video still uploads.
+                # The full-field video does not wait for processing.
                 await self._recover_upload(group_dir, status, retry=True)
+            elif status in _STOPPED_STATUSES:
+                await self._finish_upload_step(group_dir, data)
+
+    async def _finish_upload_step(self, group_dir: Path, state: dict) -> None:
+        videos = state.get("uploaded_videos") or {}
+        raw = videos.get("raw")
+        if not raw or raw != state.get("upload_step_waits") or videos.get("processed"):
+            return
+        key = f"{group_dir}|step"
+        last = self._recovered.get(key)
+        if last is not None and time.monotonic() - last < self.RETRY_AFTER_SEC:
+            return
+        self._recovered[key] = time.monotonic()
+        if await self.upload_processor.finish_full_field_step(str(group_dir), raw):
+            del self._recovered[key]
 
     async def _recover_upload(
         self, group_dir: Path, status: str, *, retry: bool = False
     ) -> None:
-        # Keyed by status too: a group recovered while ``pipeline_failed``
-        # (full-field only) is queued again once a retry completes it.
+        # Keyed by status too: a group recovered while its processing had not
+        # finished (full-field only) is queued again once it has.
         key = f"{group_dir}|{status}"
         from .tasks.upload import YoutubeUploadTask
 
@@ -103,7 +131,10 @@ class UploadRecoveryProcessor(PollingProcessor):
         if (
             retry
             and last is not None
-            and time.monotonic() - last >= self.RETRY_AFTER_SEC
+            and (
+                time.monotonic() - last >= self.RETRY_AFTER_SEC
+                or await asyncio.to_thread(youtube_answer_due, str(group_dir))
+            )
         ):
             last = None
         if last is not None or not self.config.youtube.enabled:
@@ -122,18 +153,3 @@ class UploadRecoveryProcessor(PollingProcessor):
         await self.upload_processor.add_work(task)
         self._recovered[key] = time.monotonic()
         logger.info("UPLOAD_RECOVERY: queued YouTube upload for %s", group_dir.name)
-
-
-def _full_field_pending(group_dir: Path, storage_path: str) -> bool:
-    """Whether a failed group's full-field video still needs uploading or a
-    YouTube answer (not yet confirmed playable)."""
-    from video_grouper.models import DirectoryState
-
-    try:
-        state = DirectoryState(str(group_dir), storage_path)
-        raw = state.get_uploaded_videos().get("raw")
-        # Until it is published: a stop between YouTube's "it plays" and the
-        # publication must not leave the game page without it.
-        return not raw or state.get_full_field_published() != raw
-    except Exception:  # noqa: BLE001 -- unreadable state: let the upload decide
-        return True

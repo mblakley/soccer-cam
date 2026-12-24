@@ -25,6 +25,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, ValidationError
 
+from video_grouper.pipeline import tracking_choice
 from video_grouper.utils.config import (
     Config,
     config_needs_onboarding,
@@ -78,7 +79,12 @@ _CHOICE_FIELDS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
 }
 
 _SEPARATE_EDITOR_FIELDS = frozenset(
-    {("TTT", "team_id"), ("YOUTUBE", "team_game_notice")}
+    {
+        ("TTT", "team_id"),
+        ("YOUTUBE", "team_game_notice"),
+        # Switched by the ball-tracking choice (see _render_tracking).
+        ("PIPELINE", "enabled"),
+    }
 )
 
 
@@ -458,11 +464,79 @@ def _render_section(section_alias: str, model: BaseModel) -> str:
     )
 
 
+def _render_tracking(config: Config) -> str:
+    """The ball-tracking choice setup asked about, as one setting."""
+    current = tracking_choice.current_choice(config.pipeline)
+    choices = [(value, name) for value, name, _ in tracking_choice.CHOICES]
+    if current == tracking_choice.CUSTOM:
+        choices.append((current, "Your own processing steps"))
+    options = "".join(
+        f'<option value="{value}"{" selected" if value == current else ""}>'
+        f"{html.escape(name)}</option>"
+        for value, name in choices
+    )
+    meanings = "".join(
+        f'<p class="hint">{html.escape(name)}: {html.escape(meaning)}</p>'
+        for _, name, meaning in tracking_choice.CHOICES
+    )
+    warning = ""
+    if current == tracking_choice.AUTOCAM:
+        problem = tracking_choice.autocam_problem(
+            tracking_choice.configured_autocam(config)
+        )
+        if problem:
+            warning = f'<p class="warn">{html.escape(problem)}</p>'
+    return (
+        '<section class="cfg" id="sec-tracking">'
+        '<header class="sec-head"><h2 class="sec-title">Ball tracking</h2></header>'
+        '<div class="cfg-field">'
+        '<label class="cfg-field-label" for="tracking">follow the ball with</label>'
+        '<div class="cfg-field-control">'
+        f'<select id="tracking" name="tracking">{options}</select>'
+        f"{meanings}{warning}"
+        '<p class="hint">AutoCam is started from the path under '
+        '<a href="#sec-autocam">AUTOCAM</a>. After choosing it, sign out of Windows '
+        "and back in once so the Soccer-Cam tray icon picks it up.</p>"
+        "</div></div></section>"
+    )
+
+
+def _apply_tracking(current: Config, new: Config, choice: str | None) -> str:
+    """Apply the ball-tracking choice to ``new``; returns why it cannot be."""
+    if choice is None:
+        return ""  # a form without the field changes nothing
+    if choice not in (
+        *(value for value, _, _ in tracking_choice.CHOICES),
+        tracking_choice.CUSTOM,
+    ):
+        return "Ball tracking: choose one of the options."
+    changed = choice != tracking_choice.current_choice(current.pipeline)
+    if choice == tracking_choice.AUTOCAM:
+        path = (new.autocam.executable or "").strip()
+        if path == (current.autocam.executable or "").strip():
+            path = ""  # not edited: the step keeps the path it has
+        if changed:
+            path = (
+                path
+                or tracking_choice.configured_autocam(new)
+                or tracking_choice.find_autocam()
+            )
+            problem = tracking_choice.autocam_problem(path)
+            if problem:
+                return f"Ball tracking: {problem}"
+        tracking_choice.set_choice(new, choice, autocam_path=path)
+    elif changed:
+        tracking_choice.set_choice(new, choice)
+    return ""
+
+
 def _render_page(
     config: Config, flash: str = "", onboarding_complete: bool = True
 ) -> str:
-    sections: list[str] = []
-    rail: list[str] = []
+    sections: list[str] = [_render_tracking(config)]
+    rail: list[str] = [
+        '<li><a data-anchor="sec-tracking" href="#sec-tracking">Ball tracking</a></li>'
+    ]
     for field_name, field_info in Config.model_fields.items():
         section_value = getattr(config, field_name)
         if not isinstance(section_value, BaseModel):
@@ -630,6 +704,9 @@ def build_router(config_path: Path) -> APIRouter:
                 detail=f"Could not load config from {config_path}",
             )
         new_config, errors = _apply_form(config, form_data)
+        if not errors:
+            problem = _apply_tracking(config, new_config, form_data.get("tracking"))
+            errors = [problem] if problem else []
         if errors:
             err_items = "".join(f"<li>{html.escape(e)}</li>" for e in errors)
             flash = (

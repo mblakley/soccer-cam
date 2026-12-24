@@ -157,6 +157,28 @@ jobs:
         if ($report.execution.runtime.build -ne "directml") { throw "the DirectML build was not the one imported" }
         if ($report.available_providers -notcontains "DmlExecutionProvider") { throw "the imported build has no DirectML provider" }
 
+    # The built service tracks a short generated clip from the field outline to
+    # the finished video. The build once left out a SciPy module the clip framer
+    # needs, and tracking failed on every install while the source tests passed.
+    # Downloads the public ball model; without a GPU this takes a few minutes.
+    - name: Check the built service can track the ball
+      shell: pwsh
+      run: |
+        $exe = Join-Path $PWD "video_grouper\dist\SoccerCam\SoccerCamService.exe"
+        $file = Join-Path $env:RUNNER_TEMP "tracking-check.json"
+        $log = Join-Path $env:RUNNER_TEMP "tracking-check.log"
+        $proc = Start-Process -FilePath $exe -ArgumentList "--tracking-check", "`"$file`"" -PassThru
+        $null = $proc.Handle  # keeps the exit code readable after exit
+        $finished = $proc.WaitForExit(1200000)
+        if (-not $finished) { Stop-Process -Id $proc.Id -Force }
+        $code = if ($finished) { $proc.ExitCode } else { -1 }
+        if (Test-Path $file) { Write-Host (Get-Content $file -Raw) }
+        if ($code -ne 0) {
+          if (Test-Path $log) { Get-Content $log -Tail 80 }
+          if (-not $finished) { throw "the tracking check did not finish in 20 minutes" }
+          throw "the built service could not track the test clip (exit code $code)"
+        }
+
     - name: Check the native model loader is in the bundle
       shell: pwsh
       run: |

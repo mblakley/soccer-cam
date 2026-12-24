@@ -191,7 +191,7 @@ def test_wizard_claims_camera_manager_when_sign_in_claim_failed(
 
 
 @pytest.mark.parametrize(
-    "changed_folder, service_signed_in, chosen_refresh, enabled",
+    "changed_folder, service_signed_in, chosen_refresh, signed_in",
     [
         pytest.param(False, True, None, True, id="signed-in"),
         pytest.param(False, False, None, False, id="skipped"),
@@ -207,7 +207,7 @@ def test_finish_seeds_tracking_from_chosen_storage(
     changed_folder,
     service_signed_in,
     chosen_refresh,
-    enabled,
+    signed_in,
 ):
     from video_grouper.pipeline.presets import apply_preset
 
@@ -223,16 +223,13 @@ def test_finish_seeds_tracking_from_chosen_storage(
     )
     client.post("/setup/camera/skip", follow_redirects=False)
     summary = client.get("/setup/summary")
-    expected = (
-        "Your videos will automatically follow the ball because you signed in to Team Tech Tools."
-        if enabled
-        else "Ball tracking is off. You can sign in to Team Tech Tools and turn it on later in Settings."
-    )
-    assert expected in summary.text
+    assert "Homegrown. Your videos follow the ball." in summary.text
     response = client.post("/setup/finish", follow_redirects=False)
     assert response.status_code == 303
-    pipeline = load_config(config_path).pipeline
-    assert pipeline.enabled is enabled
+    saved = load_config(config_path)
+    pipeline = saved.pipeline
+    assert pipeline.enabled is True, "tracking needs no sign-in"
+    assert saved.ttt.enabled is signed_in
     assert pipeline.steps == apply_preset("homegrown").steps
     assert all("model_path" not in spec.config for spec in pipeline.step_specs.values())
     if changed_folder and service_signed_in and chosen_refresh is None:
@@ -279,11 +276,115 @@ def test_finish_preserves_existing_choices_but_enables_ttt_for_initial_tracking(
         assert providers.recordings.name == "none"
     else:
         assert response.headers["location"] == "/setup/getting-started"
-        assert "Your videos will automatically follow the ball" in summary.text
+        assert "Homegrown. Your videos follow the ball." in summary.text
         assert saved.pipeline.enabled
         assert saved.ttt.enabled
         assert providers.entitlements.name == "ttt"
         assert providers.recordings.name == "ttt"
+
+
+def _finish_with(client, storage, **tracking):
+    client.get("/setup/welcome")
+    client.post("/setup/storage", data={"storage_path": str(storage)})
+    client.post("/setup/camera/skip")
+    answer = client.post("/setup/tracking", data=tracking, follow_redirects=False)
+    client.post("/setup/finish")
+    return answer
+
+
+@pytest.mark.parametrize("signed_in", [False, True])
+@pytest.mark.parametrize("choice", ["homegrown", "autocam", "none"])
+def test_each_tracking_choice_is_what_the_pipeline_runs(
+    client, config_path, tmp_path, monkeypatch, choice, signed_in
+):
+    from video_grouper.pipeline import tracking_choice
+
+    monkeypatch.setattr(tracking_choice, "ON_WINDOWS", True)
+    if signed_in:
+        _write_test_sign_in(tmp_path)
+    program = tmp_path / "AutocamGUI.exe"
+    program.write_bytes(b"")
+    answer = _finish_with(client, tmp_path, tracking=choice, autocam_path=str(program))
+    assert answer.headers["location"] == "/setup/ttt"
+    saved = load_config(config_path)
+    assert saved.ttt.enabled is signed_in
+    steps = [spec.type for spec in saved.pipeline.ordered_steps()]
+    if choice == "none":
+        assert not saved.post_trim_processing_active()
+    elif choice == "autocam":
+        assert saved.pipeline.enabled and steps == ["autocam"]
+        spec = saved.pipeline.step_specs["autocam"]
+        assert spec.config["executable"] == str(program)
+    else:
+        assert saved.pipeline.enabled and "ball_detect" in steps
+
+
+def test_autocam_that_is_not_installed_is_said_plainly(
+    client, config_path, tmp_path, monkeypatch
+):
+    from video_grouper.pipeline import tracking_choice
+
+    monkeypatch.setattr(tracking_choice, "ON_WINDOWS", True)
+    monkeypatch.setattr(tracking_choice, "find_autocam", lambda: "")
+    answer = _finish_with(client, tmp_path, tracking="autocam", autocam_path="")
+    assert answer.status_code == 422
+    assert "AutoCam isn&#x27;t installed on this computer" in answer.text
+    assert 'value="autocam" checked' in answer.text
+    # Not accepted, so a first setup keeps the default.
+    saved = load_config(config_path)
+    assert "ball_detect" in saved.pipeline.steps
+
+
+def test_autocam_is_refused_where_the_service_could_not_start_with_it(
+    client, config_path, tmp_path, monkeypatch
+):
+    from video_grouper.pipeline import tracking_choice
+
+    monkeypatch.setattr(tracking_choice, "ON_WINDOWS", False)
+    program = tmp_path / "AutocamGUI.exe"
+    program.write_bytes(b"")
+    answer = _finish_with(
+        client, tmp_path, tracking="autocam", autocam_path=str(program)
+    )
+    assert answer.status_code == 422
+    assert "AutoCam runs only on Windows" in answer.text
+    assert "autocam" not in load_config(config_path).pipeline.steps
+
+
+def test_setup_again_keeps_an_autocam_path_that_is_only_in_its_step(
+    client, config_path, tmp_path, monkeypatch
+):
+    from video_grouper.pipeline import tracking_choice
+
+    monkeypatch.setattr(tracking_choice, "ON_WINDOWS", True)
+    monkeypatch.setattr(tracking_choice, "find_autocam", lambda: r"C:\found\GUI.exe")
+    program = tmp_path / "GUI.exe"
+    program.write_bytes(b"")
+    config_path.write_text(
+        f"[STORAGE]\npath = {tmp_path}\n[SETUP]\nonboarding_completed = true\n"
+        "[PIPELINE]\nenabled = true\nsteps = autocam\n"
+        f"[PIPELINE.autocam]\ntype = autocam\nexecutable = {program}\n",
+        encoding="utf-8",
+    )
+    client.get("/setup/welcome")
+    page = client.get("/setup/tracking").text
+    assert f'value="{program}"' in page and "AutoCam is installed" in page
+    answer = _finish_with(
+        client, tmp_path, tracking="autocam", autocam_path=str(program)
+    )
+    assert answer.headers["location"] == "/setup/ttt"
+    saved = load_config(config_path)
+    step = saved.pipeline.step_specs["autocam"]
+    assert step.config["executable"] == str(program)
+    assert not saved.autocam.executable, "nothing changed, so nothing is written"
+
+
+def test_a_finished_setup_offers_the_choice_it_already_has(
+    client, config_path, tmp_path
+):
+    _finish_with(client, tmp_path, tracking="none")
+    client.cookies.clear()
+    assert 'value="none" checked' in client.get("/setup/tracking").text
 
 
 def test_setup_root_redirects_to_welcome(client):
@@ -326,6 +427,15 @@ def test_full_flow_persists_config(client, config_path):
         follow_redirects=False,
     )
     assert resp.status_code == 303
+    assert resp.headers["location"] == "/setup/tracking"
+
+    # Ball tracking: homegrown is already picked, and needs no account.
+    resp = client.get("/setup/tracking")
+    assert resp.status_code == 200
+    assert 'value="homegrown" checked' in resp.text
+    resp = client.post(
+        "/setup/tracking", data={"tracking": "homegrown"}, follow_redirects=False
+    )
     assert resp.headers["location"] == "/setup/ttt"
 
     # Team Tech Tools step — optional; it renders and offers a way past it.
@@ -629,7 +739,7 @@ def test_skipping_the_camera_finishes_with_no_camera(client, config_path):
 
     resp = client.post("/setup/camera/skip", follow_redirects=False)
     assert resp.status_code == 303
-    assert resp.headers["location"] == "/setup/ttt"
+    assert resp.headers["location"] == "/setup/tracking"
 
     client.post("/setup/youtube/skip")
     resp = client.get("/setup/summary", follow_redirects=False)
@@ -894,7 +1004,7 @@ def test_a_reolink_goes_on_to_the_camera_settings_step(client):
 
 def test_a_dahua_skips_the_camera_settings_step(client):
     resp = _to_camera_step(client, camera_type="dahua")
-    assert resp.headers["location"] == "/setup/ttt"
+    assert resp.headers["location"] == "/setup/tracking"
 
 
 def test_the_plan_shows_each_group_and_writes_nothing(client, fake_reolink):
@@ -938,7 +1048,7 @@ def test_applying_reports_each_group_and_feeds_the_summary(
     # still read (not written), to report what the camera has
     assert calls[-1] == {"apply": False, "groups": ("network",), "ip": "192.168.1.60"}
     assert "Left as is" in page and "soccer-cam finds the camera again" in page
-    assert 'href="/setup/ttt">Continue' in page
+    assert 'href="/setup/tracking">Continue' in page
 
     summary = client.get("/setup/summary").text
     assert "Camera settings" in summary and "Video quality: done" in summary
@@ -983,7 +1093,7 @@ def test_an_unreachable_camera_can_be_retried_or_left_for_later(client, fake_reo
     page = client.get("/setup/camera/configure").text
     assert "Could not reach the camera" in page
     assert 'href="/setup/camera/configure">Try again' in page
-    assert 'href="/setup/ttt">Continue' in page
+    assert 'href="/setup/tracking">Continue' in page
     assert ">Apply</button>" not in page
 
 

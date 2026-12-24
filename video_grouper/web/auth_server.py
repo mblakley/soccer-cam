@@ -1173,6 +1173,30 @@ def _render_pipeline_steps(steps: list[dict]) -> str:
     return f'<div class="row hint">{"".join(badges)}</div>{err_html}'
 
 
+def _time_left(seconds: float) -> str:
+    minutes = round(seconds / 60)
+    if minutes <= 1:
+        return "about a minute left"
+    if minutes < 60:
+        return f"about {minutes} min left"
+    hours, rest = divmod(5 * round(minutes / 5), 60)
+    return f"about {hours} h {rest} min left" if rest else f"about {hours} h left"
+
+
+def _render_detection_progress(recording: str) -> str:
+    """How far a running ball detection is; empty when none runs."""
+    from video_grouper.inference import detection_progress
+
+    progress = detection_progress.read(recording)
+    if progress is None:
+        return ""
+    left = progress.seconds_left
+    text = f"Finding the ball: {progress.percent}% done"
+    if left is not None:
+        text += f", {_time_left(left)}"
+    return f'<div class="hint">{text}</div>'
+
+
 def _render_restart_controls(
     game_name: str, status: str, manifest_steps: list[dict], configured: list[str]
 ) -> str:
@@ -1284,7 +1308,8 @@ def _render_games_section(
             "<tr>"
             f"<td><code>{html.escape(g['name'])}</code></td>"
             f"<td>{_render_group_status(status)}"
-            f"{_render_pipeline_steps(manifest_steps)}</td>"
+            f"{_render_pipeline_steps(manifest_steps)}"
+            f"{_render_detection_progress(g['name'])}</td>"
             f"<td>{g['files_count']} files{err_html}</td>"
             f'<td><div class="col">{actions}</div></td>'
             "</tr>"

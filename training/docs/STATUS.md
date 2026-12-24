@@ -1,5 +1,24 @@
 # Current Status
 
+## 2026-12-23 — Ball detection shows percent done and time left
+
+- Status shows both under the recording's steps, from frames done and the speed of the last
+  minutes (`inference/detection_progress.py`). Time left appears after 20 samples and 60 seconds. It is
+  held in memory, so a restarted service shows nothing from the interrupted run.
+
+## 2026-12-23 — Ball tracking is a choice in setup
+
+- Setup and Settings offer homegrown (picked), AutoCam or none. Homegrown needs no sign-in.
+  See DECISIONS 2026-12-23 (b).
+
+## 2026-12-23 — The full-field video uploads first
+
+- With processing on, the full-field video uploads right after the trim. The ball-following video
+  is added to the same game when processing finishes. See DECISIONS 2026-12-23.
+- Checked with the simulated YouTube and game page in `tests/test_full_field_fallback.py`: early
+  upload, restart in between, failure or cancel after the early upload, a new trim, a rebuilt
+  damaged video, and a requested render. Not yet run against a real channel.
+
 ## 2026-12-23 — Swipe page for choosing the game ball
 
 - `/static/ball-pick.html` on the labelling server shows two marked spots on one frame. Swipe

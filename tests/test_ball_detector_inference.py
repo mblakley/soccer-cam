@@ -813,7 +813,7 @@ _FALLBACK = {
 }
 
 
-def _fallback_run(video, out, session, polygon, cfg, info, use_gpu, on_status):
+def _fallback_run(video, out, session, polygon, cfg, info, use_gpu, on_status, **_):
     on_status(dict(_FALLBACK, seconds_per_detected_frame=23.0))
     on_status(dict(_FALLBACK, seconds_per_detected_frame=8.7))
     return 1
@@ -849,7 +849,7 @@ async def test_step_records_and_alerts_once_per_cause(tmp_path, monkeypatch):
 async def test_failed_alert_is_tried_again_next_run(tmp_path, monkeypatch):
     from video_grouper.pipeline.steps import ball_detect
 
-    def one_status(video, out, session, polygon, cfg, info, use_gpu, on_status):
+    def one_status(video, out, session, polygon, cfg, info, use_gpu, on_status, **_):
         on_status(dict(_FALLBACK))
         return 1
 
@@ -899,7 +899,7 @@ async def test_cpu_device_is_not_profiled(tmp_path, monkeypatch):
         seen.append(opts)
         return object(), {"source": "path", "path": "m.onnx"}
 
-    def run(video, out, session, polygon, cfg, info, use_gpu, on_status):
+    def run(video, out, session, polygon, cfg, info, use_gpu, on_status, **_):
         seen.append(use_gpu)
         return 0
 

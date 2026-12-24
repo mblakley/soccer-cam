@@ -82,6 +82,7 @@ On either make, **disable AI features** (motion detection, face detection, etc.)
    - **Storage** -- where to save videos (the suggested folder is fine)
    - **Camera** -- click **Scan for cameras**, pick yours, and enter the camera's password
    - **Camera settings** (Reolink) -- check what setup will set and click **Apply**
+   - **Ball tracking** -- who makes the video that follows the ball. **Homegrown** is already picked: it runs on this computer, is free, and needs no account. **AutoCam** uses the AutoCam app if you have it installed. **None** keeps only the full-field video. Change it any time under **Settings → Ball tracking**.
    - **Team Tech Tools** and **YouTube** -- optional; you can skip both and set them up later. If you manage several Team Tech Tools teams, select the team that should receive this installation's recordings and provide its game schedule.
 4. Click **Save configuration**. You'll see a soccer-cam icon in your system tray -- right-click it to open the dashboard and monitor progress.
 
@@ -221,9 +222,9 @@ location = home
 
 ## Step 6: Watch Your Video
 
-Once processing completes:
+Once the game is trimmed:
 
-- **YouTube** (if enabled): Videos are uploaded automatically. Check your YouTube Studio for the new uploads.
+- **YouTube** (if enabled): Videos are uploaded automatically. The full-field video goes up first; with ball tracking on, the video that follows the ball is added when processing finishes. Check your YouTube Studio for the new uploads.
 - **Team Tech Tools** (if connected): Soccer Cam reports each registered recording's YouTube videos to its team. If Team Tech Tools is temporarily unavailable or you've signed out, Soccer Cam retries the saved report when the connection is back. The existing videos stay on YouTube throughout the retry.
   Open **Settings → TTT → Recording team** to change the team for new recordings. Recordings already registered with Team Tech Tools stay with their original team. Accounts with one managed team can use it automatically.
   If several teams share this installation, select their teams under **Share this camera across teams**. A recording uploads automatically when its footage overlaps one scheduled game across the selected teams. When several games fit, open **Choose game** beside the recording on the Soccer Cam status page. If a schedule is unavailable, the recording stays on the computer while Soccer Cam waits for all selected schedules.

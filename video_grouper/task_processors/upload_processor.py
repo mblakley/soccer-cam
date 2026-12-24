@@ -30,9 +30,14 @@ from video_grouper.pipeline.stabilization_publication import (
 from video_grouper.utils.config import Config
 
 from .base_queue_processor import QueueProcessor
+from .full_field_lock import full_field_lock
 from .queue_type import QueueType
 from .tasks.upload import BaseUploadTask, YoutubeUploadTask
-from .tasks.upload.youtube_upload_task import _KIND_LABELS
+from .tasks.upload.youtube_upload_task import (
+    _KIND_LABELS,
+    BEFORE_TRIM_STATUSES,
+    TRACKED_FOLLOWS_STATUSES,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +107,12 @@ class UploadProcessor(QueueProcessor):
             if isinstance(item, YoutubeUploadTask):
                 # A retried task is the same object: start from nothing.
                 item.begin_pass()
+                if DirectoryState(group_dir).status in BEFORE_TRIM_STATUSES:
+                    logger.info(
+                        "UPLOAD: %s waits to be trimmed again; that queues its upload",
+                        item.get_item_path(),
+                    )
+                    return
                 gate = await self._requested_publication(item, Path(group_dir))
                 if gate is _HOLD:
                     return
@@ -158,7 +169,12 @@ class UploadProcessor(QueueProcessor):
                 ) from e
             if not restored and not self.config.youtube.enabled:
                 return
-            success = restored or await self._upload_to_youtube(item)
+            if restored:
+                success = True
+            else:
+                # Held while the game's videos are read (see full_field_lock).
+                async with full_field_lock(group_dir, self.storage_path):
+                    success = await self._upload_to_youtube(item)
             uploaded_id = getattr(item, "youtube_video_id", None)
             if publication and uploaded_id:
                 # Only this attempt's own upload (bound to it when its receipt
@@ -206,12 +222,20 @@ class UploadProcessor(QueueProcessor):
                 # A pass that only sends the game's publication again does not
                 # report the upload step's completion again (a re-check whose
                 # upload now plays does: that is new).
+                # The tracked video is still to come: a "complete" upload would
+                # show the whole recording as finished.
+                tracked_follows = (
+                    getattr(item, "full_field_only", False)
+                    and DirectoryState(group_dir, self.storage_path).status
+                    in TRACKED_FOLLOWS_STATUSES
+                )
                 recorded_at, sent = await self._publish(
                     group_dir,
                     yt_video_id,
                     raw_video_id,
                     item.playback_spans,
                     report_step=not getattr(item, "resend_only", False),
+                    step_status="pending" if tracked_follows else "complete",
                 )
                 if (
                     yt_video_id
@@ -233,15 +257,18 @@ class UploadProcessor(QueueProcessor):
                     return
 
                 if not publication and getattr(item, "full_field_only", False):
-                    # Processing did not finish: the full-field video is
+                    # Processing has not finished: the full-field video is
                     # published on its own, and the group keeps its status so
-                    # it stays retryable and its source is not archived.
+                    # its processing still runs (or stays retryable) and its
+                    # source is not archived.
                     if raw_video_id and recorded_at is not None:
+                        state = DirectoryState(group_dir, self.storage_path)
+                        if tracked_follows:
+                            await asyncio.to_thread(
+                                state.set_upload_step_waits, raw_video_id
+                            )
                         await asyncio.to_thread(
-                            DirectoryState(
-                                group_dir, self.storage_path
-                            ).mark_full_field_published,
-                            raw_video_id,
+                            state.mark_full_field_published, raw_video_id
                         )
                     await self._after_full_field_only(item, group_dir)
                     return
@@ -466,6 +493,7 @@ class UploadProcessor(QueueProcessor):
         spans: dict,
         *,
         report_step: bool = True,
+        step_status: str = "complete",
     ) -> tuple[Any, bool | None]:
         """Report the playable videos: the upload step (linked to the processed
         video, else the full-field one; not with *report_step* False, when it
@@ -484,7 +512,7 @@ class UploadProcessor(QueueProcessor):
                     step_id="upload",
                     step_type="upload",
                     label="YouTube Upload",
-                    status="complete",
+                    status=step_status,
                     artifacts=(
                         {
                             "youtube_url": tracked_url or raw_url,
@@ -647,11 +675,33 @@ class UploadProcessor(QueueProcessor):
             ),
         )
 
+    async def finish_full_field_step(self, group_dir: str, video_id: str) -> bool:
+        """Report the upload step finished with the published full-field video:
+        processing failed or was cancelled, so no tracked video follows.
+        Returns False when the report did not reach the destination."""
+        url = f"https://youtu.be/{video_id}"
+        delivered = await self.recordings.progress(
+            group_dir,
+            StepReport(
+                step_id="upload",
+                step_type="upload",
+                label="YouTube Upload",
+                status="complete",
+                artifacts={"youtube_url": url, "youtube_video_id": video_id},
+            ),
+        )
+        if delivered is False:
+            return False
+        await asyncio.to_thread(
+            DirectoryState(group_dir, self.storage_path).set_upload_step_waits, None
+        )
+        return True
+
     async def _after_full_field_only(
         self, item: YoutubeUploadTask, group_dir: str
     ) -> None:
-        """A retry may have finished while the full-field video uploaded (that
-        takes an hour or more). Its own upload request was dropped then,
+        """Processing may have finished while the full-field video uploaded
+        (that takes an hour or more). Its own upload request was dropped then,
         because this task held the group's queue slot: upload the processed
         video now, once."""
         from .tasks.upload.youtube_upload_task import tracked_view_pending
@@ -664,7 +714,7 @@ class UploadProcessor(QueueProcessor):
         if tracked_view_pending(status, group_dir):
             logger.info(
                 "UPLOAD: published the full-field video of %s; processing "
-                "did not finish (status %s), so it stays retryable",
+                "has not finished (status %s), so the group keeps its status",
                 item.get_item_path(),
                 status,
             )

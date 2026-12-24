@@ -178,6 +178,10 @@ def main():
         from video_grouper.inference import runtime_select
 
         sys.exit(runtime_select.command(sys.argv[1:]))
+    if sys.argv[1:2] == ["--tracking-check"]:
+        from video_grouper.pipeline import self_check
+
+        sys.exit(self_check.command(sys.argv[1:]))
     if len(sys.argv) == 1:
         servicemanager.Initialize()
         servicemanager.PrepareToHostSingle(SoccerCamService)
