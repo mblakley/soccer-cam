@@ -20,8 +20,10 @@ score Detector B the same way, then train on those checked mistakes.
 2026-12-24: training on 193 checked wrong finds helped a little on two practice games (mean 107 against
 101 of 181) but the best such model scored 191 of 476 on the four unseen games. v8 seed 1 stays. Most
 of the loss is one still object in one game. Ignoring finds that never move (`ignore_still`) takes v8
-seed 1 from 231 to 305 of 476 on those games, against 341 for the reference with the same rule. Next:
-use the rule in the film's ball search, and close the rest near the camera (213 against 264).
+seed 1 from 231 to 305 of 476 on those games, against 341 for the reference with the same rule. Joining
+whole-field searches 2.5 s apart does not follow the ball. Next: let movement between neighbouring
+frames pick the crops to search, started by a signal and not a timer, and close the gap near the
+camera (213 against 264).
 The goal and the steps for scoring, reviewing and retraining are in
 `training/experiments/hare/README.md`; work from there.
 

@@ -2,6 +2,35 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-24 — Joining whole-field finds taken 2.5 s apart does not follow the ball
+
+**Question.** If the hare searches the whole field at a steady rate and its moving finds are joined into
+the cheapest route, does the ball stay near the route?
+
+**Method.** `field_path scan` at `7ea3f301` on Fairport 05.30, a practice game this model never saw:
+1,375 searches 50 frames apart, `with` seed 1 of the wrong-find round. A mark counts when it is within
+1,000 px sideways of the position glided between finds. All 320 human ball marks in the halves. This
+is a stand-in for "in the picture", not a film score. The reference detector gets the same treatment.
+
+**Result: joining makes both worse.** Still finds are dropped when ten other searches repeat them:
+
+| Of 320 marks | Hare | Reference |
+|---|---|---|
+| Best find of each search | 203 | 295 |
+| Best find that is not still | 237 (74%) | 302 (94%) |
+| Joined route | 187 | 258 |
+
+- There are 37 hare finds a search. In 2.5 s the ball typically moves about 250 px, and a chain of
+  slower wrong finds, such as a walking player's boots, is cheaper than the ball. Other limits on what
+  counts as still (3, 30, 80) gave the same picture.
+- The first version also passed over weak finds that fitted. Fixing that changed the hare's route from
+  200 to 187 and the reference's from 219 to 258.
+- One search of 260 crops took 1.05 s on the worker's CPU.
+
+**Conclusion.** Do not join sparse searches. Following needs neighbouring frames, and the search should
+start from a signal (DECISIONS 2026-12-24). Next: measure whether movement between neighbouring frames
+can pick the few crops worth searching without losing the ball.
+
 ## 2026-12-24 — Ignoring finds that never move closes most of the gap on unseen games
 
 **Question.** Set in the entry below before this was run: does dropping finds that keep returning to one

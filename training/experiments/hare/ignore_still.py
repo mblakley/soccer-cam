@@ -17,6 +17,7 @@ import math
 from pathlib import Path
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 from training.experiments.hare import run_version
 from training.experiments.hare.common import refuse_role, sha256_bytes
@@ -26,18 +27,18 @@ from training.experiments.hare.field_score import SCHEMA, summarize
 def drop_still(rows, who: str, radius: float, gap: int, seen: int) -> list[list]:
     """``who``'s finds for each row without those that recur in one place."""
     finds = [(r["t"], *p[:2]) for r in rows for p in r[who]]
-    t, x, y = np.array(finds, float).reshape(-1, 3).T
+    if not finds:
+        return [[] for _ in rows]
+    t, places = np.array([f[0] for f in finds]), np.array([f[1:] for f in finds], float)
+    tree = cKDTree(places)
+    close = iter(tree.query_ball_point(places, radius))
     kept = []
     for r in rows:
-        far = np.abs(t - r["t"]) >= gap
-        kept.append(
-            [
-                p
-                for p in r[who]
-                if len(np.unique(t[far & (np.hypot(x - p[0], y - p[1]) <= radius)]))
-                < seen
-            ]
-        )
+        kept.append([])
+        for p in r[who]:
+            others = t[next(close)]
+            if len(np.unique(others[np.abs(others - r["t"]) >= gap])) < seen:
+                kept[-1].append(p)
     return kept
 
 

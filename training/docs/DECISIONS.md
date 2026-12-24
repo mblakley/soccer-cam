@@ -2,6 +2,19 @@
 
 Append-only. Never delete entries — if a decision is reversed, add a new entry explaining why.
 
+## 2026-12-24 — The product searches for the ball when a signal asks for it, not on a timer
+
+**Choice (Mark).** No "every N frames" or "every N seconds" ball search in the product. A search starts
+because something was observed: the followed ball became doubtful or was lost, players moved away from
+it, or something ball-sized moved where nothing was being followed. A search of the whole field has to
+be very fast. Experiments may still sample at a fixed step, because that makes runs comparable.
+
+**Why.** A fixed step spends most of its time on quiet frames and still misses the ball between them.
+
+**Consequence.** `field_path scan` is a measuring tool and does not go into the film. The film's
+existing timed parts (Detector B's allowance, the person detector's step) are to be reviewed against
+this rule when the search is replaced.
+
 ## 2026-12-23 — Base Detector B recovery on the film clock
 
 In the single-pass laptop experiment, spending the measured duration of a

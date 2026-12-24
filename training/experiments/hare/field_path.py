@@ -37,7 +37,7 @@ SCHEMA = "hare_field_path/1"
 BALL_M = 0.22
 FAST = 15.0  # m/s; a ball rarely averages more between two searched frames
 JUMP = 2.0  # the most a move can cost, so a wrong stretch can be left
-SKIP = 0.6  # passing over one searched frame
+SKIP = 1.0  # passing over one searched frame: never cheaper than a find that fits
 REACH = 8  # searched frames a move may span before it costs a jump
 
 

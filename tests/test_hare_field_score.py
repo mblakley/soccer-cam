@@ -425,6 +425,11 @@ def test_the_path_leaves_a_wrong_start_when_the_ball_is_elsewhere():
     assert field_path.link([0, 50], [[], []], 20, _metre) == {}
 
 
+def test_a_weak_find_that_fits_is_better_than_none():
+    finds = [[(100.0 + 20 * i, 200.0, 0.25)] for i in range(6)]
+    assert len(field_path.link([50 * i for i in range(6)], finds, 20, _metre)) == 6
+
+
 def test_marks_are_checked_against_the_glide_between_finds():
     route = {0: (0.0, 0.0, 0.9), 100: (1000.0, 0.0, 0.9)}
     marks = {50: (560.0, 300.0), 90: (0.0, 100.0)}
