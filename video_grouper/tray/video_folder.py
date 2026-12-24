@@ -40,7 +40,14 @@ STAYS = (
     "Videos you already have stay where they are. Only new games are saved in the "
     "new folder."
 )
-NOT_ALLOWED = "Windows permission wasn't granted, so nothing changed."
+ASKING = (
+    "Waiting for Windows. If it asks for permission, click Yes. Don't see a pop-up? "
+    "Click the flashing shield icon on the taskbar."
+)
+NOT_ALLOWED = (
+    "Windows permission wasn't granted, so nothing changed. To try again, click "
+    '"Use this folder," then click Yes when Windows asks.'
+)
 _FAILED = {
     video_folder.REFUSED: (
         "Soccer-Cam can't save games in {folder}. Choose another folder, like one "
@@ -78,9 +85,9 @@ def choice(picked: str, in_use: str) -> Choice:
     return Choice(folder, note=video_folder.space_note(folder))
 
 
-def open_to_service(kind: str, folder: Path) -> str:
+def open_to_service(kind: str, folder: Path, window: int = 0) -> str:
     """Let the service save in *folder*, asking Windows only when it can't yet.
-    Returns the problem, or "". Blocks while Windows asks."""
+    Returns the problem, or "". Blocks while Windows asks, in front of *window*."""
     made = _make(folder)
     if folder.is_dir() and service_access.account_may_save_in(folder):
         if service_access.keeps_access_lists(folder):
@@ -88,7 +95,7 @@ def open_to_service(kind: str, folder: Path) -> str:
         # A USB drive without access lists: one that is locked refuses everybody.
         return service_access.cannot_save_in(folder)
     code = _run_as_administrator(
-        [str(_service_program()), video_folder.COMMAND, kind, str(folder)]
+        [str(_service_program()), video_folder.COMMAND, kind, str(folder)], window
     )
     if code == video_folder.DONE:
         return ""
@@ -144,9 +151,10 @@ class _Execute(ctypes.Structure):  # SHELLEXECUTEINFOW
     ]
 
 
-def _run_as_administrator(command: list[str]) -> int | None:
+def _run_as_administrator(command: list[str], window: int) -> int | None:
     """Run it after Windows asked, and wait. Its exit code; None when the person
-    said no."""
+    said no or didn't answer. Without the handle of the *window* that asks, Windows
+    may show the question only as an icon in the taskbar."""
     import win32con
     import win32event
     import win32process
@@ -156,6 +164,7 @@ def _run_as_administrator(command: list[str]) -> int | None:
     info = _Execute()
     info.cbSize = ctypes.sizeof(info)
     info.fMask = see_mask_nocloseprocess
+    info.hwnd = window
     info.lpVerb = "runas"
     info.lpFile = command[0]
     info.lpParameters = subprocess.list2cmdline(command[1:])
@@ -305,11 +314,12 @@ class VideoFolderWindow(QDialog):
         if chosen is None:
             return
         self.use.setEnabled(False)
-        self.outcome.setText("Just a moment. Windows may ask for permission.")
+        self.outcome.setText(ASKING)
+        handle = int(self.winId())  # here: Qt's windows belong to this thread
 
         def work() -> None:
             try:
-                problem = open_to_service(kind, chosen.folder)
+                problem = open_to_service(kind, chosen.folder, handle)
                 if not problem:
                     save(self._config_path, kind, chosen.folder)
             except Exception as exc:  # shown to the person, whatever it is
