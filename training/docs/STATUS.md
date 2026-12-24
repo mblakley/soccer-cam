@@ -23,8 +23,12 @@ of the loss is one still object in one game. Ignoring finds that never move (`ig
 seed 1 from 231 to 305 of 476 on those games, against 341 for the reference with the same rule. Joining
 whole-field searches 2.5 s apart does not follow the ball. Movement
 between frames does not narrow the search either. Searching only the field gives 267 of the 349 marks
-that are on it, against 286. Next: one pass over the field with each part scaled to the expected ball
-size, then a test of where players look. Speed target: 3.5 h for a game with built-in graphics.
+that are on it, against 286. Running on the
+4070 as job 3131 since 08:10: training with crops shrunk to one ball size, 10 and 6 px, against full
+size (plan and rule in EXPERIMENTS). If the ball still shows at a small size, the next step is one pass
+over the whole field in place of about 300 crops. Then a test of where players look. Speed target:
+3.5 h for a game with built-in graphics. The older training games hold few marks, so turf, extra
+lines and indoor light are barely covered yet.
 The goal and the steps for scoring, reviewing and retraining are in
 `training/experiments/hare/README.md`; work from there.
 
