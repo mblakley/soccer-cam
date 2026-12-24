@@ -317,7 +317,10 @@ memory guard is off here: killing a stack job's process tree would leave Docker 
   box. This overrides §2 until this line is removed.
 - **`G:\soccer-cam-annotation` runs the labelling server and stays an exact copy of `main`.** Update
   it with `git pull --ff-only`, then restart the `AnnotationServer` task if server code changed
-  (pages under `training/static` need no restart). `git status` there must be empty: never add a
+  (pages under `training/static` need no restart). Stopping the task ends only its outer `cmd`: the
+  old server keeps port 8642 and the new one exits with code 1. So stop the task, end the processes
+  whose command line holds `training.annotation_server:app`, start the task, and check that the
+  process listening on 8642 started just now. `git status` there must be empty: never add a
   page, a backup or review pictures by hand. A new page goes through a pull request. Answer sets and
   pictures go in the data folders listed in `LABELS.md`.
 - It is a linked worktree of the main clone on that box. If it is ever moved, run
