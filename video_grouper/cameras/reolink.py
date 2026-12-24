@@ -664,6 +664,24 @@ class ReolinkCamera(Camera):
                 self._record_connection_event("disconnected", str(e))
             return False
 
+    async def get_clock(self) -> datetime | None:
+        """What the camera's own clock says now, or None if it can't be read."""
+        client, close_client = self._get_client()
+        try:
+            data = await self._api_call(client, "GetTime", {}, log_name="get_clock")
+            if not data or data[0].get("code") != 0:
+                return None
+            now = data[0]["value"]["Time"]
+            return datetime(
+                *(int(now[k]) for k in ("year", "mon", "day", "hour", "min", "sec"))
+            )
+        except (httpx.HTTPError, KeyError, TypeError, ValueError) as e:
+            logger.warning(f"Could not read the camera's clock: {e}")
+            return None
+        finally:
+            if close_client:
+                await client.aclose()
+
     async def get_file_list(
         self, start_time: datetime, end_time: datetime
     ) -> list[dict[str, Any]]:

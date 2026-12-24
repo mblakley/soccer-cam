@@ -34,6 +34,7 @@ from video_grouper.utils.config import (
     load_config,
     save_config,
 )
+from video_grouper.utils.older_recordings import remember_setup
 from video_grouper.utils.private_files import write_private
 from video_grouper.web import chrome
 from video_grouper.web.setup.getting_started import render_getting_started
@@ -2301,6 +2302,15 @@ def build_router(
             if choices is None or state.ttt_team_id not in choices:
                 return RedirectResponse(url="/setup/ttt", status_code=303)
         config = _build_config(state, existing, signed_in=signed_in)
+        if not state.camera_skipped:
+            # Before the config: saving that restarts the service, whose first
+            # poll must already know to leave out what the camera held.
+            remember_setup(
+                state.storage_path,
+                config,
+                state.camera_name,
+                configured=list(existing.cameras) if existing is not None else [],
+            )
         try:
             save_config(config, config_path)
         except OSError as exc:

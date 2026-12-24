@@ -17,6 +17,7 @@ from video_grouper.models.directory_state import (
     SETTLED_GROUP_STATUSES,
 )
 from video_grouper.task_processors.download_processor import DownloadProcessor
+from video_grouper.utils import older_recordings
 from video_grouper.utils.config import Config
 from video_grouper.utils.locking import FileLock
 from video_grouper.utils.paths import get_camera_state_path, get_home_cleanup_state_path
@@ -51,6 +52,15 @@ OPEN_CONNECTED_SESSION_HORIZON_HOURS = 12
 # The cost is one Search per *active recording day* found (Reolink walks the
 # status bitmap), not per calendar day, so an empty year is nearly free.
 FIRST_RUN_SCAN_DAYS = 365
+# How often the list of recordings made before setup is read from the camera
+# again (it overwrites the oldest), and how soon after it listed nothing, which
+# is also how both backends report an error.
+OLDER_LISTING_SECONDS = 24 * 3600
+OLDER_LISTING_RETRY_SECONDS = 3600
+# On a file the person picked from the recordings made before setup. It says
+# nothing about how far this camera has been followed, so the watermark
+# ignores it.
+PICKED_BY_USER = "picked_by_user"
 # SETTLED_FILE_STATUSES / SETTLED_GROUP_STATUSES decide what the watermark may
 # pass. They live with the state model (video_grouper/models/directory_state.py)
 # so the download processor and the dashboard can share them without importing
@@ -259,6 +269,7 @@ class CameraPoller(PollingProcessor):
         self._searches = 0  # fruitless searches in a row: sets the backoff
         self._identity_known = False
         self._next_identity_at = 0.0
+        self._next_older_listing_at = 0.0
 
     async def discover_work(self) -> None:
         """
@@ -294,6 +305,8 @@ class CameraPoller(PollingProcessor):
             self._failed_polls = 0
             self._searches = 0
 
+            await self._compare_camera_clock()
+            await self._queue_picked_recordings()
             await self._sync_files_from_camera()
 
             # Self-healing reconciliation. When the download queue is idle,
@@ -305,11 +318,112 @@ class CameraPoller(PollingProcessor):
             if self._should_reconcile():
                 await self._reconcile_files_from_camera()
 
+            await self._list_older_recordings()
+
             # Check if all downloads are complete and notify to unplug
             await self._check_downloads_complete()
 
         except Exception as e:
             logger.error(f"CAMERA_POLLER: Error during camera polling: {e}")
+
+    # ── Recordings made before this camera was set up here ────────────
+    # (utils/older_recordings.py)
+
+    async def _compare_camera_clock(self) -> None:
+        """Once, before anything is left out as older than setup."""
+        name = self.camera.name
+        if not older_recordings.needs_camera_clock(self.storage_path, name):
+            return
+        camera_now = await self.camera.get_clock()
+        if camera_now is not None:
+            older_recordings.compare_camera_clock(
+                self.storage_path,
+                name,
+                camera_now,
+                furthest=timedelta(days=FIRST_RUN_SCAN_DAYS),
+            )
+
+    async def _list_older_recordings(self) -> None:
+        """List for the dashboard what was on the camera before setup."""
+        try:
+            first = older_recordings.first_recording_time(
+                self.storage_path, self.camera.name
+            )
+            if first is None or time.monotonic() < self._next_older_listing_at:
+                return
+            self._next_older_listing_at = time.monotonic() + OLDER_LISTING_RETRY_SECONDS
+            files = await self.camera.get_file_list(
+                start_time=first - timedelta(days=FIRST_RUN_SCAN_DAYS),
+                # A little past it, to see which recording was in progress.
+                end_time=first + older_recordings.IN_PROGRESS_REACH,
+            )
+            if not files:
+                return
+            older = older_recordings.older_than(files, first)
+            runts = _identify_runt_recordings(older, [])
+            older_recordings.save_listing(
+                self.storage_path,
+                self.camera.name,
+                [f for f in older if f["path"] not in runts],
+            )
+            self._next_older_listing_at = time.monotonic() + OLDER_LISTING_SECONDS
+        except Exception as e:
+            logger.error(f"CAMERA_POLLER: Could not list older recordings: {e}")
+
+    async def _queue_picked_recordings(self) -> None:
+        """Take up the older recordings picked on the dashboard. From here on
+        their group's state.json carries them, like any other download."""
+        name = self.camera.name
+        try:
+            listed = older_recordings.older_recordings(self.storage_path).get(name, [])
+            picked = [f for f in listed if f["status"] == older_recordings.PICKED]
+            for files in older_recordings.recordings_of(picked):
+                await self._queue_picked_recording(files)
+                older_recordings.set_status(
+                    self.storage_path,
+                    name,
+                    {f["path"] for f in files},
+                    older_recordings.QUEUED,
+                )
+        except Exception as e:
+            logger.error(f"CAMERA_POLLER: Could not queue picked recordings: {e}")
+
+    async def _queue_picked_recording(self, files: list[dict]) -> None:
+        existing_dirs = self._group_directories_for_camera()
+        start, _ = _parse_recording_times(files[0])
+        assert start is not None  # recordings_of left out any other
+        group_dir = find_group_directory(start, self.storage_path, existing_dirs)
+        dir_state = DirectoryState(group_dir)
+        added = []
+        for file in files:
+            start, end = _parse_recording_times(file)
+            assert start is not None
+            local_path = os.path.join(group_dir, os.path.basename(file["path"]))
+            if dir_state.is_file_in_state(local_path):
+                continue  # queued before a restart, or fetched since
+            metadata = {k: v for k, v in file.items() if k != "status"}
+            recording_file = RecordingFile(
+                start_time=start,
+                end_time=end if end is not None and end > start else start,
+                file_path=local_path,
+                metadata={
+                    **metadata,
+                    "camera_name": self.camera.name,
+                    "camera_type": self.camera.config.type,
+                    PICKED_BY_USER: True,
+                },
+            )
+            await dir_state.add_file(local_path, recording_file)
+            added.append(recording_file)
+        # Queued only once the group is whole, so a first file that finishes
+        # quickly is not combined on its own.
+        for recording_file in added:
+            await self.download_processor.add_work(recording_file)
+        if added:
+            self._last_poll_found_files = True
+            await self.recordings.recording_found(
+                group_dir, added, camera=self.camera.name
+            )
 
     async def _is_this_camera(self) -> bool:
         """Whether what answers at the camera's address is this camera.
@@ -444,7 +558,17 @@ class CameraPoller(PollingProcessor):
         # and that runs after this loop, so it cannot move underneath us.
         watermark = await self._get_latest_processed_time()
         start_time = watermark
-        if start_time is None:
+        # Until there is a watermark, a camera set up here takes only what was
+        # recorded since. None: set up by a version that took everything.
+        first = None
+        if watermark is None:
+            first = older_recordings.first_recording_time(
+                self.storage_path, self.camera.name
+            )
+        if first is not None:
+            start_time = first - older_recordings.IN_PROGRESS_REACH
+            logger.info("CAMERA_POLLER: Nothing settled yet since setup at %s", first)
+        elif start_time is None:
             # No watermark yet, so this install has never ingested anything:
             # scan the whole card. Both backends require an explicit range
             # (get_file_list(start, end) is mandatory on Dahua and Reolink,
@@ -486,6 +610,7 @@ class CameraPoller(PollingProcessor):
         files = await self.camera.get_file_list(
             start_time=start_time, end_time=end_time
         )
+        files = self._without_older(files, first)
 
         if not files:
             self._last_poll_found_files = False
@@ -583,7 +708,10 @@ class CameraPoller(PollingProcessor):
 
                 # Check if the file overlaps with any connected timeframe
                 should_skip = False
-                if connected_timeframes:
+                # Setup is done with the camera connected, so the recording in
+                # progress then always overlaps; it is wanted all the same.
+                in_progress_at_setup = first is not None and file_start_time <= first
+                if connected_timeframes and not in_progress_at_setup:
                     # Convert file timestamps from local time to UTC for comparison with connected timeframes
                     # File timestamps from camera are in local time, connection events are stored in UTC
                     file_start_local = local_tz.localize(file_start_time)
@@ -775,6 +903,14 @@ class CameraPoller(PollingProcessor):
         # never queried again (the 2026-06-15 loss).
         await self._advance_completion_watermark(ceiling=oldest_deferred_end)
 
+    @staticmethod
+    def _without_older(files: list[dict], first: datetime | None) -> list[dict]:
+        """The files, less those made before setup finished at ``first``."""
+        if first is None or not files:
+            return files
+        older = {f["path"] for f in older_recordings.older_than(files, first)}
+        return [f for f in files if f["path"] not in older]
+
     async def _file_needs_download(
         self, local_path: str, dir_state: DirectoryState, expected_size: int | None
     ) -> bool:
@@ -837,6 +973,11 @@ class CameraPoller(PollingProcessor):
         watermark = await self._get_latest_processed_time()
         if watermark is not None and watermark > start_time:
             start_time = watermark
+        first = None
+        if watermark is None:
+            first = older_recordings.first_recording_time(
+                self.storage_path, self.camera.name
+            )
 
         if start_time >= end_time:
             logger.debug(
@@ -855,6 +996,7 @@ class CameraPoller(PollingProcessor):
         files = await self.camera.get_file_list(
             start_time=start_time, end_time=end_time
         )
+        files = self._without_older(files, first)
         if not files:
             logger.debug("CAMERA_POLLER: Reconcile found no files on the camera.")
             return
@@ -1013,6 +1155,8 @@ class CameraPoller(PollingProcessor):
         existed) is this camera's when it is the only camera configured. With
         several, it could be anyone's, so it is counted only when it is
         unsettled: it may hold this watermark back, never push it forward.
+
+        One the person picked from before setup counts for neither.
         """
         configured = getattr(self.config, "cameras", None) or []
         single_camera = len(configured) <= 1
@@ -1044,6 +1188,8 @@ class CameraPoller(PollingProcessor):
                     or getattr(rec, "status", None) in SETTLED_FILE_STATUSES
                 )
                 metadata = getattr(rec, "metadata", None) or {}
+                if isinstance(metadata, dict) and metadata.get(PICKED_BY_USER):
+                    continue
                 owner = (
                     metadata.get("camera_name") if isinstance(metadata, dict) else None
                 )
