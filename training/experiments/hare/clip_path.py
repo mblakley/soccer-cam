@@ -248,6 +248,11 @@ def main(argv=None):
         type=float,
         help="multiply the score of finds on a player's head by this",
     )
+    ap.add_argument(
+        "--watch",
+        type=int,
+        help="keep only finds a search around this many candidates would see",
+    )
     ap.add_argument("--fps", type=float, help="instead of the clip's measured speed")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--require-clean", action="store_true")
@@ -267,6 +272,17 @@ def main(argv=None):
         if named and named not in (clip["source_sha256"], clip["game_id"]):
             raise SystemExit(f"refused: {path} is of another video")
     finds, people = join(a.finds)[0], join(a.players)[1]
+    watched = None
+    if a.watch:
+        from training.experiments.hare.field_score import search_grid  # noqa: PLC0415
+        from training.experiments.hare.watch import CROP, replay  # noqa: PLC0415
+
+        outline = np.asarray(json.loads(a.field.read_bytes())["polygon"], np.float32)
+        finds = {t: f for t, f in finds.items() if int(t) % a.every == 0}
+        weight = 1.0 if a.head_weight is None else a.head_weight
+        scores, _ = doubt_heads(finds, people, weight)
+        grid = search_grid(*clip["size"], CROP, outline, 100)
+        finds, watched = replay(finds, scores, grid, clip["fps"], a.watch)
     count = sum(map(len, finds.values()))
     if a.spare_seconds:
         outline = json.loads(a.field.read_bytes())["polygon"]
@@ -289,6 +305,7 @@ def main(argv=None):
         "every": a.every,
         "spare_finds_left_out": spares,
         "head_finds_doubted": heads,
+        "watched": watched,
         "choose_seconds": time.time() - tick,
         "version": version,
     }

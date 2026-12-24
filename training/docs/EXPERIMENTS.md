@@ -35,6 +35,27 @@ search is asked for after 20 frames without the ball.
 five-minute Fairport clip below, 22 of 118 judged frames have no visible ball. All near marks are in, and 40
 others a game. So 73% is a share of visible balls, not of game time.
 
+## 2026-12-24 — Planned: search only around a few candidates
+
+**Question.** Can most of the whole-field search be left out without losing the ball? It takes 1.1 to 1.3 s a
+look on the 4070 machine's processor, 4 to 5 hours for a 90-minute game.
+
+**Before the test.** A rough count on the saved finds: with the ball's place known, it could not be found
+near there for more than half a second in only about 4% of the looks. Following one candidate is not enough,
+because the search stays on a wrong object without noticing.
+
+**Test.** `watch.py`, replayed on the saved finds by `clip_path.py --watch`: up to 5 candidates, or 12, each
+searched within 350 px of where it should be now. The whole field is searched at the start, when no
+candidate is left, and when the best has been weak for half a second; nothing runs on a timer. The path is
+chosen afterwards as before, with the settings kept after the test below.
+
+**Rule, fixed before the run.** At 8 frames, over the three clips together and against the same settings with
+the whole field searched: on the right ball at most 2 points less, on a wrong object at most 1 point more,
+and at most 25% of the crops with 5 candidates (40% with 12). The smaller number that passes is kept. Then it
+is built into the search itself and timed; the replay says nothing about seconds.
+
+**Limits.** The distances and scores in `watch.py` were set after the rough count on these same clips.
+
 ## 2026-12-24 — Planned: count finds on a player's head for less
 
 **Question.** Does the path stay off players' heads if a find there counts for less?

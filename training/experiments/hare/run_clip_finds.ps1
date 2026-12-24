@@ -1,7 +1,7 @@
 # Search the whole field of short clips with the hare, and choose the ball's path from the finds.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File training\experiments\hare\run_clip_finds.ps1 `
-#       -Work <private folder> -HareDir <run folder> [-Clips p01,p03] [-Every 8,16] [-SpareSeconds 10] [-HeadWeight 0.3]
+#       -Work <private folder> -HareDir <run folder> [-Clips p01,p03] [-Every 8,16] [-SpareSeconds 10] [-HeadWeight 0.3] [-Watch 5,12]
 #
 # Every clip has a folder <Work>\in\<name> with clip.mp4, case.json, map.json, field_polygon.json and
 # players.json, and marks.json if its marks were corrected after the case was written. Runs on the
@@ -11,6 +11,8 @@
 # then needed too, as <Work>\in\<name>\b.json: players.json may hold another detector's finds.
 # -HeadWeight adds paths that also count finds on a player's head for less (clip_path.doubt_heads),
 # as ...-heads. It needs -SpareSeconds.
+# -Watch adds the hare's paths from only what a search around that many candidates would have seen
+# (watch.py), as ...-watch<number>, with the other two settings as given.
 # It first tries a few looks of each clip. It refuses to start while a model is training. Held-out
 # games are the caller's to leave out. Safe to run again: finished clips are kept.
 param(
@@ -20,11 +22,13 @@ param(
   [string[]]$Every = @('4', '8', '16'),
   [double]$SpareSeconds = 0,
   [double]$HeadWeight = -1,
+  [string[]]$Watch = @(),
   [string]$Python
 )
 $ErrorActionPreference = 'Stop'
 $Clips = $Clips -split ','   # a list given with -File arrives as one text
 $Every = $Every -split ','
+$Watch = @($Watch -split ',' | Where-Object { $_ })
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 Set-Location $repo
 if (-not $Python) { $Python = "$repo\.venv\Scripts\python.exe" }
@@ -44,7 +48,7 @@ Say "code $(& git rev-parse HEAD)"
 if (Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -match 'hare\.train ' }) {
   Stop-Run 'refused: a model is training on this machine'
 }
-if ($HeadWeight -ge 0 -and $SpareSeconds -le 0) { Stop-Run 'refused: -HeadWeight needs -SpareSeconds' }
+if (($HeadWeight -ge 0 -or $Watch) -and $SpareSeconds -le 0) { Stop-Run 'refused: -HeadWeight and -Watch need -SpareSeconds' }
 foreach ($c in $Clips) {
   foreach ($f in 'clip.mp4', 'case.json', 'map.json', 'field_polygon.json', 'players.json') {
     if (-not (Test-Path "$Work\in\$c\$f")) { Stop-Run "refused: $Work\in\$c\$f is missing" }
@@ -56,7 +60,7 @@ $env:PYTHONUNBUFFERED = '1'
 $env:PYTHONDONTWRITEBYTECODE = '1'
 
 Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest",
-      'tests/test_hare_clip_path.py', 'tests/test_hare_path_score.py', 'tests/test_hare_field_score.py')
+      'tests/test_hare_watch.py', 'tests/test_hare_clip_path.py', 'tests/test_hare_path_score.py', 'tests/test_hare_field_score.py')
 
 function Finds([string]$c, [string]$out, [string[]]$more) {
   if (Test-Path $out) { Say "kept: $out"; return }
@@ -93,6 +97,10 @@ foreach ($c in $Clips) {
       $less = $without + @('--head-weight', "$HeadWeight")
       Paths $c "$Work\finds\$c.json" "hare-$c-{0}-heads" $less
       Paths $c "$Work\in\$c\b.json" "b-$c-{0}-heads" $less
+      $without = $less
+    }
+    foreach ($k in $Watch) {
+      Paths $c "$Work\finds\$c.json" "hare-$c-{0}-watch$k" ($without + @('--watch', "$k"))
     }
   }
 }
