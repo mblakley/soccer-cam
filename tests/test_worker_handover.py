@@ -505,6 +505,40 @@ def test_exit_75_from_a_job_that_is_not_resumable_fails_it(tmp_path):
     assert not (pending / "001_once.json").exists()
 
 
+def test_a_job_that_is_gone_at_once_keeps_its_exit_code_and_the_queue_goes_on(tmp_path):
+    """The runner is slowed right after a job starts, so every job has ended before it is looked at."""
+    scripts = tmp_path / "runner"
+    scripts.mkdir()
+    for script in WORKER.glob("*.ps1"):
+        shutil.copy(script, scripts)
+    runner = scripts / "queue_runner.ps1"
+    text = runner.read_text(encoding="utf-8")
+    lines = text.splitlines()
+    (start,) = [i for i, line in enumerate(lines) if line.startswith("  $p = ")]
+    lines.insert(start + 1, "  Start-Sleep -Milliseconds 1500")
+    runner.write_text("\n".join(lines), encoding="utf-8")
+    queue = tmp_path / "queue"
+    pending = queue / "pending"
+    pending.mkdir(parents=True)
+    config = tmp_path / "worker.json"
+    write_json(config, worker_config(tmp_path))
+    write_json(pending / "001_fails.json", {"cmd": "exit 7"})
+    quoted = 'set "WORD=a b!" && cmd /v:off /c "echo %OS% & echo oops 1>&2" && exit 0'
+    write_json(pending / "002_quotes.json", {"cmd": quoted})
+    process = launch_runner(runner, config)
+    try:
+        wait_for_file(queue / "done" / "002_quotes.json", process)
+    finally:
+        stop_process(process)
+    result = json.loads(
+        (queue / "failed" / "001_fails.result.json").read_text(encoding="utf-8-sig")
+    )
+    assert result["rc"] == 7
+    logs = tmp_path / "logs"
+    assert (logs / "002_quotes.log").read_text().strip() == "Windows_NT"
+    assert (logs / "002_quotes.log.err").read_text().strip() == "oops"
+
+
 def test_startable_query_applies_the_dispatch_rules(tmp_path):
     if datetime.now().strftime("%H:%M") >= "23:54":
         pytest.skip("Window fixtures need five minutes before midnight")

@@ -316,15 +316,21 @@ while ($true) {
     if (Test-Path $f) { Move-Item $f ($f -replace '\.log', ".$((Get-Item $f).LastWriteTime.ToString('yyyyMMdd-HHmmss')).log") -Force }
   }
   Note "run: $($item.Name): $($job.desc)"
-  # Streaming: child Python flushes per line, and Start-Process hands the log files to the child
-  # as its own stdout/stderr handles (no PowerShell buffering in between), so the log grows live.
+  # Streaming: child Python flushes per line, and cmd.exe hands the log files to the child as its own
+  # stdout/stderr (no PowerShell buffering in between), so the log grows live.
   $env:PYTHONUNBUFFERED = '1'; $env:PYTHONIOENCODING = 'utf-8'
   # What a job needs to ask this runner's -Startable query (see the header).
   $env:SC_QUEUE_RUNNER = $PSCommandPath; $env:SC_QUEUE_NAME = $Name
   $env:SC_QUEUE_CONFIG = [IO.Path]::GetFullPath($Config); $env:SC_QUEUE_JOB = $item.BaseName
-  $p = Start-Process -FilePath cmd.exe -ArgumentList '/c', $job.cmd -RedirectStandardOutput $log `
-    -RedirectStandardError "$log.err" -NoNewWindow -PassThru
-  $null = $p.Handle  # without this, ExitCode is $null after the process exits
+  # Not Start-Process: it opens the process only after it runs, so a job that ends at once lost its start
+  # time and exit code and stopped the runner. Process.Start keeps the handle it was created with. The command
+  # and the log names travel as variables that the outer cmd.exe expands after parsing (/v:on), so the
+  # inner one gets the job's text unchanged.
+  $env:SC_QUEUE_CMD = $job.cmd; $env:SC_QUEUE_OUT = $log; $env:SC_QUEUE_ERR = "$log.err"
+  $startInfo = New-Object Diagnostics.ProcessStartInfo $env:ComSpec,
+    '/d /v:on /c cmd.exe /c !SC_QUEUE_CMD! 1>"!SC_QUEUE_OUT!" 2>"!SC_QUEUE_ERR!"'
+  $startInfo.UseShellExecute = $false
+  $p = [Diagnostics.Process]::Start($startInfo)
   # Win32_Process stores process creation time at microsecond precision.
   $ticks = $p.StartTime.ToUniversalTime().Ticks
   $owner = [pscustomobject]@{ pid = $p.Id; created = ($ticks - $ticks % 10).ToString() }
