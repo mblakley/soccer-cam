@@ -292,9 +292,9 @@ def main():
 
         sys.exit(service_access.command())
     if sys.argv[1:2] in (["--allow-folder"], ["--allow-folder-inside"]):
-        from video_grouper.utils import video_folder
+        from video_grouper.utils import folder_try
 
-        sys.exit(video_folder.command(sys.argv[1:]))
+        sys.exit(folder_try.command(sys.argv[1:]))
     if sys.argv[1:2] == ["--forget-service-account"]:
         from video_grouper.utils import service_access
 
