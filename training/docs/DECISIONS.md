@@ -2,6 +2,21 @@
 
 Append-only. Never delete entries — if a decision is reversed, add a new entry explaining why.
 
+## 2026-12-24 — A ball at rest on the field during play is the game ball
+
+**Choice (Mark).** During play, a ball that stays on the field for more than a few seconds is the game
+ball: players, coaches and spectators do not let a spare ball stay there. Spare balls are off the field.
+
+**Consequence.** The tracker may not refuse a ball on the field because it is still; it should hold on
+to it until play restarts. This says which ball it is, not that a still white object is a ball: a find
+in the same place for much of the game is a fixed object, and a ball is not. Off the field, a still ball
+is a spare unless the game ball was just followed there. Warm-up, half time and after the game are
+excluded.
+
+**Also (Mark).** A ball off the field matters less until it comes back into play. When it goes out, the
+place where it left is where to look for its return. Players' bodies and where several of them look
+point to the ball; that has not been tested here (EXP-RAY-03 tested only where they run).
+
 ## 2026-12-24 — The product searches for the ball when a signal asks for it, not on a timer
 
 **Choice (Mark).** No "every N frames" or "every N seconds" ball search in the product. A search starts
