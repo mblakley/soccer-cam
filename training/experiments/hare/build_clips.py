@@ -16,7 +16,8 @@ For each game in the spec (``{"seed", "games": [{"game_id", "role", "game_dir", 
   the frame) of frames t-R..t+R as colour JPEGs.
 
 A training game may name a ``"checked"`` file (``review_picks checked``): wrong finds a person looked
-at become empty samples taught only inside the picture that was checked; frames the person skipped are
+at become empty samples taught only inside the picture that was checked (label ``checked``, or
+``screened`` where an AI assistant looked instead of a person); frames the person skipped are
 left out; spare balls are never taught as background near the time they were seen.
 
 Frames are decoded from the raw segment clips beside ``game.json`` (``<seg>.mp4``) with the game's
@@ -134,7 +135,7 @@ def read_checked(path, gid: str, gj_sha: str) -> dict:
 
 
 def checked_windows(doc, segs, ball_at, size, store, rng, copies: int):
-    """``(seg, f, x, y, window, taught)``: ``copies`` windows around each wrong find, each shifted a
+    """``(seg, f, x, y, window, taught, label)``: ``copies`` windows around each wrong find, each shifted a
     little. ``taught`` is the checked picture in window px; a picture that also holds the marked
     ball is left to the ball's own sample."""
     w, h = size
@@ -160,7 +161,8 @@ def checked_windows(doc, segs, ball_at, size, store, rng, copies: int):
                 min(store, px + side - x0),
                 min(store, py + side - y0),
             ]
-            out.append((s["seg"], f, e["x"], e["y"], [x0, y0], taught))
+            label = "screened" if e.get("by") == "assistant" else "checked"
+            out.append((s["seg"], f, e["x"], e["y"], [x0, y0], taught, label))
     return out
 
 
@@ -387,7 +389,7 @@ def plan_game(g: dict, spec: dict, smoke: int, holdout: HoldOut):
             checked | {"not_ball": usable}, segs, every, (w, h), store, rng, copies
         )
         skipped["checked_dropped"] = copies * len(checked["not_ball"]) - len(rows)
-        for seg, f, x, y, window, taught in rows:
+        for seg, f, x, y, window, taught, label in rows:
             samples.append(
                 {
                     "game": gid,
@@ -401,7 +403,7 @@ def plan_game(g: dict, spec: dict, smoke: int, holdout: HoldOut):
                     "kind": "empty",
                     "window": window,
                     "ball_store": None,
-                    "label": "checked",
+                    "label": label,
                     "d_px": None,
                     "taught": taught,
                 }

@@ -198,13 +198,14 @@ experiment step that runs here declares the device string **and the Lenovo power
 
 | Path | What |
 |---|---|
-| `code\<sha8>\` | The code: `git archive` of one commit, with a `REVISION` file holding the full sha. The laptop has no git. |
+| `code\<sha8>\` | The code: `git archive` of one commit, with a `REVISION` file holding the full sha. |
+| `hare\` | Git checkout for Hare training (2026-12-23), updated with `git fetch` and `git checkout --detach <commit>`. Never edited there. |
 | `venv\` | The GPU environment: the server's cleanlab venv pins exactly (102 packages: torch 2.14.1+cu126, onnxruntime-gpu 1.24.4, rfdetr 1.12.1, av 19.0.2), less `sam2` (an sdist that compiles here; propose with rfdetr never imports it). **Read-only to everyone**: 008c and BIF declare it. It has no pytest. |
 | `venvs\<sha8>\` | Per-checkout test venvs: `UV_PROJECT_ENVIRONMENT=C:\sc-worker\venvs\<sha8>` + `uv sync --frozen --extra ml` in the checkout; delete when done. |
 | `uvcache\` | The shared uv cache (`UV_CACHE_DIR`). uv is `C:\Users\training\.local\bin\uv.exe`. |
 | `games\`, `inputs\` | Staged video (the two fit games, whole) and models, each copied with its sha256 checked. |
 | `queue\`, `logs\`, `runner\`, `results\` | The job queue (§8.2). |
-| `tools\` | `gpu_stage_bench.py`, Supabase CLI 3.5.0, portable Node 20.20.2, py-spy. |
+| `tools\` | Portable Git (`mingit\cmd\git.exe`, MinGit from the Git for Windows release, sha256 checked), `gpu_stage_bench.py`, Supabase CLI 3.5.0, portable Node 20.20.2, py-spy. |
 
 ORT's CUDA provider finds cuDNN only through PATH: a job puts
 `C:\sc-worker\venv\Lib\site-packages\torch\lib` first, or the session silently falls back to

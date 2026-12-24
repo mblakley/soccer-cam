@@ -236,6 +236,68 @@ def test_score_then_cut_the_wrong_finds(scored):
         review_picks.main([*args, "--except", "w9", "--out", str(tmp / "c.json")])
 
 
+def test_wrong_finds_are_asked_about_and_only_clear_answers_are_taught(scored):
+    tmp, score, held = scored
+    args, game, out = score(GAME)
+    fs.main(args)
+    ask = ["ask", "--score", str(out), "--game-dir", str(game), "--title", "t"]
+    ask += ["--stage", str(tmp / "stage"), "--out", str(tmp / "set"), *held]
+    review_picks.main(ask)
+    (item,) = json.loads((tmp / "set" / "manifest.json").read_text())["items"]
+    assert "b" not in item and (item["seg"], item["f"]) == ("s0", 6)
+    assert item["a"]["xy"] == list(SHOE)
+    # the clip starts six frames before: the frames before it are left off, not made up
+    assert (len(item["images"]), item["center"]) == (8, 3)
+    middle = cv2.imread(str(tmp / "set" / "images" / item["images"][item["center"]]))
+    x, y = (int(v * 768) for v in item["a"]["at"])
+    assert middle[y, x].min() > 200
+
+    def told(name, **answer):
+        row = {"game_id": GAME, "seg": "s0", "f": 6, "spot": list(SHOE)}
+        (tmp / "labels.json").write_text(json.dumps([row | answer]))
+        review_picks.main(
+            ["checked", "--game-dir", str(game), "--picks", str(tmp / "labels.json")]
+            + ["--out", str(tmp / name), *held]
+        )
+        doc = json.loads((tmp / name).read_text())
+        return doc["not_ball"], doc["spare"], doc["leave_out"]
+
+    spot = [{"t": 6, "x": SHOE[0], "y": SHOE[1]}]
+    assert told("a", answer="not_ball", another_ball=False) == (spot, [], [])
+    assert told("b", answer="not_ball", another_ball=True) == ([], [], [])
+    assert told("c", answer="spare", another_ball=False) == ([], spot, [])
+    assert told("d", answer="ball", another_ball=False) == ([], [], [6])
+    assert told("e", answer="skip", another_ball=False) == ([], [], [])
+    with pytest.raises(SystemExit, match="not one-spot answers"):
+        told("f", game_id="another", answer="not_ball", another_ball=False)
+
+    def screened(name, *ids, picks=()):
+        review_picks.main(
+            [
+                "checked",
+                "--game-dir",
+                str(game),
+                "--out",
+                str(tmp / name),
+                *held,
+                *picks,
+            ]
+            + ["--asked", str(tmp / "set" / "manifest.json"), "--screened", *ids]
+        )
+        doc = json.loads((tmp / name).read_text())
+        return doc["not_ball"], doc["spare"]
+
+    # what the assistant screened is marked as its own, and a person's answer replaces it
+    assert screened("g", item["id"]) == ([spot[0] | {"by": "assistant"}], [])
+    told("h", answer="spare", another_ball=False)
+    picks = ["--picks", str(tmp / "labels.json")]
+    assert screened("i", item["id"], picks=picks) == ([], spot)
+    told("j", answer="not_ball", another_ball=False)
+    assert screened("k", item["id"], picks=picks) == (spot, [])
+    with pytest.raises(SystemExit, match="no such item"):
+        screened("l", "k999")
+
+
 def test_a_held_game_is_scored_but_never_cut_for_training(scored):
     tmp, score, held = scored
     args, game, out = score(HELD)

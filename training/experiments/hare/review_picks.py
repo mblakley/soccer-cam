@@ -2,16 +2,21 @@
 
 ``wrong`` cuts the hare's strongest wrong finds out of a ``field_score`` result, one per place, into
 numbered contact sheets. ``swipe`` builds a set for the labelling server's ball-pick page from stored
-training windows: the marked spot against another spot, unnamed. ``checked`` writes down what the person
-decided, in the form ``build_clips`` reads. All refuse held games, because what a person checks here goes
-into training. The pictures show players: keep them out of the repository.
+training windows: the marked spot against another spot, unnamed. ``ask`` builds one for the same page
+from a ``field_score`` result: each wrong find that outranked the ball, to be named one by one.
+``checked`` writes down what the person decided, in the form ``build_clips`` reads. All refuse held
+games, because what a person checks here goes into training. The pictures show players: keep them out
+of the repository.
 
 Usage: python -m training.experiments.hare.review_picks wrong --score score.json --game-dir DIR
            --stage DIR --out DIR --holdout training/holdouts/hare.json
        python -m training.experiments.hare.review_picks swipe --rows rows.json --data DIR
            --out DIR --title TEXT --holdout training/holdouts/hare.json
+       python -m training.experiments.hare.review_picks ask --score score.json --game-dir DIR
+           --stage DIR --out DIR --title TEXT --holdout training/holdouts/hare.json
        python -m training.experiments.hare.review_picks checked --game-dir DIR --out FILE
-           [--places places.json --except w001 ...] [--answers answers.json]
+           [--places places.json --except w001 ...] [--answers answers.json] [--picks labels.json]
+           [--asked manifest.json --screened k001 ...]
            --holdout training/holdouts/hare.json
 """
 
@@ -36,6 +41,9 @@ from training.experiments.hare.field_score import SCHEMA, edge_px, staged_frames
 SIDE = 192  # source px of one picture
 TILE = 230
 COLUMNS, LINES = 8, 5
+MOTION = tuple(
+    range(-8, 9, 2)
+)  # frames shown around the asked one, so that it can be played
 
 
 def wrong_places(rows, polygon, score: float, clear: float, same: float) -> list[dict]:
@@ -98,29 +106,46 @@ def draw_sheets(places, pictures, size, out: Path) -> list[Path]:
     return paths
 
 
-def wrong(a, holdout):
+def wrong_finds(a, holdout) -> tuple[dict, dict, list[dict]]:
+    """The score file, its game and the wrong finds in it, refusing a held or another game."""
     doc = json.loads(a.score.read_bytes())
     gj = json.loads((a.game_dir / "game.json").read_bytes())
     if doc.get("schema") != SCHEMA or doc["game_id"] != gj["game_id"]:
         raise SystemExit("refused: the score file is not for this game")
     refuse_role(gj["game_id"], "train", holdout.games)
     polygon = np.asarray(gj["field_polygon"], np.float32)
-    places = wrong_places(doc["rows"], polygon, a.min_score, 60, 40)
+    return doc, gj, wrong_places(doc["rows"], polygon, a.min_score, 60, 40)
+
+
+def cut_pictures(a, gj, places, steps=(0,)) -> tuple[dict, tuple[int, int]]:
+    """``{(place id, step): picture}`` around each place, for the steps inside its own clip, and the
+    frame size."""
     segments = sorted(gj["segments"], key=lambda s: int(s["global_offset"]))
     size = segments[0]["w"], segments[0]["h"]
-    a.out.mkdir(parents=True)
+    spans = [(int(s["global_offset"]), int(s["frames"])) for s in segments]
+    wanted: dict[int, list] = {}
+    for p in places:
+        lo, n = next(s for s in spans if s[0] <= p["t"] < s[0] + s[1])
+        for k in steps:
+            if lo <= p["t"] + k < lo + n:
+                wanted.setdefault(p["t"] + k, []).append((p, k))
     a.stage.mkdir(parents=True, exist_ok=True)
-    pictures = {}
     rotation = int(gj.get("video_rotation", 0) or 0)
-    for t, img in staged_frames(
-        a.game_dir, segments, {p["t"] for p in places}, rotation, a.stage
-    ):
-        for p in places:
-            if p["t"] == t:
-                x0, y0 = corner(p["xy"], *size)
-                pictures[p["id"]] = img[y0 : y0 + SIDE, x0 : x0 + SIDE].copy()
-    if len(pictures) != len(places):
+    pictures = {}
+    for t, img in staged_frames(a.game_dir, segments, set(wanted), rotation, a.stage):
+        for p, k in wanted[t]:
+            x0, y0 = corner(p["xy"], *size)
+            pictures[p["id"], k] = img[y0 : y0 + SIDE, x0 : x0 + SIDE].copy()
+    if len(pictures) != sum(map(len, wanted.values())):
         raise SystemExit("refused: some frames could not be decoded")
+    return pictures, size
+
+
+def wrong(a, holdout):
+    doc, gj, places = wrong_finds(a, holdout)
+    a.out.mkdir(parents=True)
+    cut, size = cut_pictures(a, gj, places)
+    pictures = {name: picture for (name, _), picture in cut.items()}
     sheets = draw_sheets(places, pictures, size, a.out)
     record = {
         "game_id": gj["game_id"],
@@ -189,9 +214,58 @@ def swipe(a, holdout):
     print(f"{len(items)} items in {a.out}")
 
 
+def ask(a, holdout):
+    """One item per wrong find that outranked the ball, strongest first."""
+    doc, gj, places = wrong_finds(a, holdout)
+    places = [p for p in places if p["above_ball"]]
+    pictures, size = cut_pictures(a, gj, places, MOTION)
+    offsets = seg_offsets(gj["segments"])
+    images = a.out / "images"
+    images.mkdir(parents=True)
+    items = []
+    for n, p in enumerate(places, 1):
+        seg = max((s for s in offsets if offsets[s] <= p["t"]), key=offsets.get)
+        x0, y0 = corner(p["xy"], *size)
+        steps = [k for k in MOTION if (p["id"], k) in pictures]
+        item = {
+            "id": f"k{n:03d}",
+            "caption": gj["game_id"].split("__")[1].replace("_", " "),
+            "images": [f"k{n:03d}-{i}.jpg" for i in range(len(steps))],
+            "center": steps.index(0),
+            "a": {
+                "at": [
+                    round((v - o) / SIDE, 4)
+                    for v, o in zip(p["xy"], (x0, y0), strict=True)
+                ],
+                "xy": [round(v, 1) for v in p["xy"]],
+                "origin": "detector",
+            },
+            "case": p["id"],
+            "game_id": gj["game_id"],
+            "seg": seg,
+            "f": p["t"] - offsets[seg],
+        }
+        for name, k in zip(item["images"], steps, strict=True):
+            big = cv2.resize(
+                pictures[p["id"], k], (768, 768), interpolation=cv2.INTER_CUBIC
+            )
+            cv2.imwrite(str(images / name), big, [cv2.IMWRITE_JPEG_QUALITY, 88])
+        items.append(item)
+    record = {"title": a.title, "onnx_sha256": doc["onnx_sha256"], "side": SIDE}
+    (a.out / "manifest.json").write_text(
+        json.dumps(record | {"items": items}, indent=1)
+    )
+    print(f"{len(items)} items in {a.out}")
+
+
 def checked(a, holdout):
     """Every place on the sheets is "not a ball" except the ones named; answers add skipped frames
-    (``"use": "leave_out"``) and spare balls (``"use": "spare"``, with ``xy``)."""
+    (``"use": "leave_out"``) and spare balls (``"use": "spare"``, with ``xy``). ``--picks`` is the
+    ``labels.json`` of an ``ask`` set: "not a ball" counts when no other ball is in the picture, and
+    "game ball" leaves the frame out, because its mark is somewhere else. ``--screened`` names items of
+    an ``ask`` set (``--asked`` is its manifest) that an AI assistant, not a person, looked at and
+    found plainly not a ball. They are written with ``"by": "assistant"``, become samples with their
+    own label, and give way to any answer a person gave to the same item."""
     raw = (a.game_dir / "game.json").read_bytes()
     gj = json.loads(raw)
     gid = gj["game_id"]
@@ -217,6 +291,35 @@ def checked(a, holdout):
             spare.append({"t": t, "x": r["xy"][0], "y": r["xy"][1]})
         else:
             raise SystemExit(f"refused: unknown use {r['use']!r}")
+    named, answered = [], set()
+    for r in json.loads(a.picks.read_bytes()) if a.picks else []:
+        if r["game_id"] != gid or "spot" not in r:
+            raise SystemExit(
+                "refused: the picks are not one-spot answers for this game"
+            )
+        at = {"t": offsets[r["seg"]] + int(r["f"]), "x": r["spot"][0], "y": r["spot"][1]}  # fmt: skip
+        answered.add((at["t"], at["x"], at["y"]))
+        if r["answer"] == "not_ball" and not r["another_ball"]:
+            named.append(at)
+        elif r["answer"] == "spare":
+            spare.append(at)
+        elif r["answer"] == "ball":
+            leave_out.add(at["t"])
+    if bool(a.asked) != bool(a.screened):
+        raise SystemExit("refused: --asked and --screened go together")
+    if a.asked:
+        asked = json.loads(a.asked.read_bytes())
+        items = {i["id"]: i for i in asked["items"]}
+        unknown = set(a.screened) - set(items)
+        if unknown:
+            raise SystemExit(f"refused: no such item: {sorted(unknown)}")
+        if asked["side"] != side or {i["game_id"] for i in items.values()} != {gid}:
+            raise SystemExit("refused: the asked set is not this game's")
+        for i in (items[k] for k in sorted(set(a.screened))):
+            x, y = i["a"]["xy"]
+            t = offsets[i["seg"]] + int(i["f"])
+            if (t, x, y) not in answered:
+                named.append({"t": t, "x": x, "y": y, "by": "assistant"})
     record = {
         "schema": "hare_checked/1",
         "game": gid,
@@ -226,14 +329,16 @@ def checked(a, holdout):
             {"t": p["t"], "x": p["xy"][0], "y": p["xy"][1]}
             for p in places
             if p["id"] not in a.keep_out
-        ],
+        ]
+        + named,
         "leave_out": sorted(leave_out),
         "spare": spare,
     }
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps(record, indent=1))
     print(
-        f"{gid}: {len(record['not_ball'])} not a ball, {len(leave_out)} frames left out, "
+        f"{gid}: {len(record['not_ball'])} not a ball "
+        f"({sum('by' in p for p in named)} by the assistant), {len(leave_out)} frames left out, "
         f"{len(spare)} spare balls"
     )
 
@@ -255,17 +360,29 @@ def main(argv=None):
     s.add_argument("--title", required=True)
     s.add_argument("--seed", type=int, default=20261223)
     add_holdout_args(s)
+    k = sub.add_parser("ask")
+    k.add_argument("--score", type=Path, required=True)
+    k.add_argument("--game-dir", type=Path, required=True)
+    k.add_argument("--stage", type=Path, required=True)
+    k.add_argument("--out", type=Path, required=True)
+    k.add_argument("--title", required=True)
+    k.add_argument("--min-score", type=float, default=0.5)
+    add_holdout_args(k)
     c = sub.add_parser("checked")
     c.add_argument("--game-dir", type=Path, required=True)
     c.add_argument("--places", type=Path)
     c.add_argument("--except", dest="keep_out", nargs="*", default=[])
     c.add_argument("--answers", type=Path)
+    c.add_argument("--picks", type=Path)
+    c.add_argument("--asked", type=Path)
+    c.add_argument("--screened", nargs="*", default=[])
     c.add_argument("--out", type=Path, required=True)
     add_holdout_args(c)
     a = ap.parse_args(argv)
     if a.out.exists():
         raise SystemExit(f"refused: {a.out} exists")
-    {"wrong": wrong, "swipe": swipe, "checked": checked}[a.cmd](a, load_hare_holdout(a))
+    steps = {"wrong": wrong, "swipe": swipe, "ask": ask, "checked": checked}
+    steps[a.cmd](a, load_hare_holdout(a))
 
 
 if __name__ == "__main__":

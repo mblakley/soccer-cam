@@ -103,6 +103,15 @@ $heldArgs = '--holdout', 'training/holdouts/hare.json',
    the ball; `+12` means the same place fired in 12 more frames. A person checks them. Anything that
    could be a spare ball, or that nobody can name, is left out: it is neither a ball nor "not a ball".
 
+   To ask on a phone instead, one picture at a time, make a set for the swipe page. It holds only the
+   finds that beat the ball, and the answers go straight into step 4:
+
+   ```powershell
+   uv run python -m training.experiments.hare.review_picks ask --score "$work\score\<game id>.json" `
+       --game-dir $game --stage $work\stage --out "\\$server\training\ball_pick\<set>" `
+       --title '<title>' @heldArgs
+   ```
+
 3. **Ask about doubtful marks** with the swipe page when a stored training window has two candidate
    spots. `rows.json` is a list of `id`, `game_id`, `seg`, `f`, `window`, `marked`, `other` and
    `npz_sha256`, where `id` names the window file in `--data`.
@@ -128,12 +137,24 @@ $heldArgs = '--holdout', 'training/holdouts/hare.json',
 
    `--except` names every place that could be a ball or that nobody could name. `answers.json` is a
    list of `game_id`, `seg`, `f` and `use`: `leave_out` for a frame that was unclear, or `spare` with
-   the `xy` of a ball that is not the game ball. Either input may be left out.
+   the `xy` of a ball that is not the game ball. `--picks <labels.json>` reads the answers to an `ask`
+   set: "not a ball" counts unless another ball is in the picture, "spare ball" is taught as neither,
+   and "game ball" leaves the frame out, because its mark is somewhere else. Any input may be left out.
+
+   Before a person has answered, an AI assistant may name the items of an `ask` set that are plainly
+   not a ball, with nothing else in the picture that could be one:
+   `--asked <set>\manifest.json --screened k003 k007`. They are kept apart from a person's answers
+   (sample label `screened`, not `checked`), and a person's answer to the same item replaces them.
 
 5. **Build and train**: `build_clips.py`, then `train.py --require-clean` for three seeds. Both
    print their usage with `--help`. Name each game's checked file as `"checked"` in the build spec, so
    that wrong finds go in together with ball examples from the same games. A wrong find is taught only
    inside the picture that was checked, and a spare ball as neither ball nor background. Train the same
-   data once more with `--drop-label checked` to see what the wrong finds changed.
+   data once more with `--drop-label checked,screened` to see what the wrong finds changed.
+
+   `run_round.ps1` does all of this as one job on a GPU worker: it builds the data, trains three seeds
+   with and without the checked wrong finds, and scores each model on the practice games you name. A
+   practice game must not be in the build spec. Start it from a Git checkout on that PC, through its
+   job queue (`training/docs/FLEET.md`, section 8).
 
 6. **Score again** with step 1 on the held-out games, then make a film (`FILM_CPU.md`).

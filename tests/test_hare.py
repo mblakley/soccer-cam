@@ -848,6 +848,12 @@ def test_checked_finds_are_taught_only_where_a_person_looked(tmp_path):
     assert (cells == 0).sum() == pytest.approx(np.pi * (r / 4) ** 2, rel=0.05)
     with pytest.raises(SystemExit, match="training games only"):
         plan_game(g | {"role": "test"}, spec, 0, HoldOut())
+    # what an assistant looked at instead of a person keeps its own label
+    by = [e | {"by": "assistant"} for e in doc["not_ball"]]
+    path.write_text(json.dumps(doc | {"not_ball": by}))
+    *_, samples, _ = plan_game(g, spec, 0, HoldOut())
+    assert [s["t"] for s in samples if s["label"] == "screened"] == [100, 100]
+    assert not any(s["label"] == "checked" for s in samples)
     path.write_text(json.dumps(doc | {"game_json_sha256": "old"}))
     with pytest.raises(SystemExit, match="changed since"):
         plan_game(g, spec, 0, HoldOut())
