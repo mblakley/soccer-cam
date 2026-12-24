@@ -1171,6 +1171,41 @@ def test_a_401_is_not_replayed_and_the_next_call_refreshes(tmp_path):
     )
 
 
+def test_a_sign_in_ttt_keeps_refusing_is_asked_about_less_and_less(
+    tmp_path, monkeypatch
+):
+    """Refreshing works but every new token is refused: without a wait, each call
+    would refresh and be refused again, for ever."""
+    clock = [1000.0]
+    monkeypatch.setattr(
+        "video_grouper.api_integrations.ttt_api.time.monotonic", lambda: clock[0]
+    )
+    c = _signed_in(tmp_path)
+    c._http.request.return_value = _mock_response(401, text='{"detail":"no"}')
+
+    def new_token():
+        c._store_auth_response(
+            {
+                "access_token": f"token-{c._http.request.call_count}",
+                "refresh_token": "next",
+                "expires_in": 3600,
+            }
+        )
+
+    monkeypatch.setattr(c, "refresh_token", new_token)
+    for _ in range(24 * 60):  # a call a minute, for a day
+        with pytest.raises(TTTApiError):
+            c.get_team_assignments()
+        clock[0] += 60
+    assert c._http.request.call_count <= 32
+
+    # Accepted again: back to normal at once.
+    c._http.request.return_value = _mock_response(200, [])
+    clock[0] += 3600
+    assert c.get_team_assignments() == []
+    assert c._refusals == 0
+
+
 def test_a_401_makes_every_client_sharing_the_session_refresh(tmp_path):
     """Review (2026-12-04): the setup wizard uses a short-lived client per request.
     A 401 marked the token stale only in that client, so the next one sent the same
