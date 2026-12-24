@@ -5,6 +5,27 @@ improvement loop. Every step is a command in this folder, run from a clean check
 something that is not written here, add it here first. `PLAN.md` holds the design and its history,
 `FILM_CPU.md` the full film run, `training/docs/LABELS.md` the label rules.
 
+## Goal
+
+Automatically make a soccer video a parent or coach would enjoy, with no camera operator. The ball
+tracker is one part of that: it helps the camera follow play, copes with not knowing, and recovers
+gracefully.
+
+| Measure | Required | Ideal |
+|---|---|---|
+| Visible game ball in the picture, on a game never used for development | at least 90% | at least 99% |
+| Finding the ball, on the same human-marked frames | as often right as the reference detector, or more | |
+| 90 minutes of a new game on a laptop CPU, nothing cached | 8 h or less | under 4 h |
+| Camera moves to the wrong object | as few as possible | none |
+| Recovery after losing play | measured | not noticeable |
+| Camera motion | stable and purposeful | natural |
+
+- Ball and player detection both stay in the product, because who touches the ball matters. They
+  share one clock, and an unknown ball position stays unknown.
+- Any PC makes the same decisions from the same video, using committed code.
+
+Set 2026-12-22; the ball-finding bar was added 2026-12-23. Change it here, not in a chat.
+
 ## Rules
 
 - Commit before a run that counts, and pass `--require-clean`. The result file then records the

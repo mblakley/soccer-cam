@@ -2,6 +2,44 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-23 — Hare over the whole field on unseen games: behind the reference detector
+
+**Question, fixed before the run.** When the hare searches the whole field, is its best find the game
+ball as often as the reference detector's? The 100 px margin, 30 px tolerance and sampling were fixed
+before these games were scored; the margin was chosen on Fairport 05.28.
+
+**Method.** `field_score` at `a047d980`, clean tree, v8 seed 1 (ONNX `ac3bf5d1`), laptop CPU. Four games
+the model never trained on: Pittsford 05.07, West Seneca 05.31, Lakefront Sullivan 06.06 and Fairport
+06.06. Every human mark in the two halves with y >= 1000 (near the camera), plus 40 seeded others a
+game. Finds more than 100 px outside the field outline are dropped.
+
+**Result: not met.**
+
+| Marks | Hare first | Hare in top 3 | Hare found | Reference first | in top 3 | found |
+|---|---|---|---|---|---|---|
+| Near the camera, 316 | 168 (53%) | 241 | 287 | 262 (83%) | 276 | 295 |
+| Others, 160 | 63 (39%) | 98 | 129 | 75 (47%) | 100 | 135 |
+| All, 476 | 231 (49%) | 339 | 416 | 337 (71%) | 376 | 430 |
+
+- The hare sees the ball about as often (416 against 430) and ranks something else first.
+- Its score does not separate right from wrong: at 0.9 or more the best find is right in 163 of 273.
+- The errors differ: only the hare was right first in 35 frames, only the reference in 141.
+- On Fairport 05.28, a game the model trained on, it was first in 43 of 67 near marks against 59.
+- Wrong finds on or near the field there are mostly shoes, shirt numbers, badges, a referee's collar
+  and corner flags (104 places looked at; four small objects could not be named and stay out).
+
+**A wrong turn.** An uncommitted script had reported 60 of 67 against 59 on Fairport 05.28. It searched
+only y >= 832 for the hare while the reference covered the whole field. Disregard it.
+
+**Limits.** The marks were picked for labelling, not sampled evenly, so these are not rates over a
+game, and frames a few apart are not independent. One frame is judged alone; no tracking is used.
+Re-ranking the reference's finds with the hare's score gave about 368 of 476, but that mix was tried
+on these same frames, so it is a hint and not a result.
+
+**Conclusion.** Rejecting look-alikes is the job, not seeing the ball. Next: score Detector B the same
+way, choose a mix of B and the hare on training games only, and train the hare on checked wrong finds
+together with real balls. These four games stay for scoring.
+
 ## 2026-12-23 — Player-only film of a full held-out game: 135/162, below the bar
 
 **Question, fixed before the run.** Does the player-led camera, with no ball

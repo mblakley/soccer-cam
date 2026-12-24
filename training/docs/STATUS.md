@@ -13,8 +13,12 @@ On the held-out July 12 game the player-only film kept 135/162 (83.3%) at
 restarts near the camera, with the ball plainly visible and the camera on a
 larger group. Next: find such losses in development games and test whether
 looking for the ball fixes them. July 12 is spent; keep it out of development.
-The steps for scoring, reviewing and retraining are in
-`training/experiments/hare/README.md`; run them from there.
+Over the whole field of four unseen games the hare's best find is the ball in
+231 of 476 marked frames, against 337 for the reference detector. It sees the
+ball about as often but ranks shoes, badges and shirt numbers above it. Next:
+score Detector B the same way, then train on those checked mistakes.
+The goal and the steps for scoring, reviewing and retraining are in
+`training/experiments/hare/README.md`; work from there.
 
 ## 2026-12-23 — Swipe page for choosing the game ball
 
