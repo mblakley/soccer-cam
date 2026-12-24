@@ -54,8 +54,11 @@ $heldArgs = '--holdout', 'training/holdouts/hare.json',
 
    ```powershell
    uv run python -m training.experiments.hare.field_score --game-dir $game --run $run `
-       --stage $work\stage --out $work\<game>-score.json --require-clean
+       --stage $work\stage --out $work\score --require-clean
    ```
+
+   `--game-dir` takes several folders. Each game is written to `score\<game id>.json` as it finishes,
+   and the totals to `score\total.json`.
 
    It scores every marked frame with the ball near the camera and 40 seeded others. Read `first`
    (the best find is the marked ball) for `hare` against `reference`. Compare models with the same
@@ -64,7 +67,7 @@ $heldArgs = '--holdout', 'training/holdouts/hare.json',
 2. **Look at what it gets wrong**, on a game it may train on.
 
    ```powershell
-   uv run python -m training.experiments.hare.review_picks wrong --score $work\<game>-score.json `
+   uv run python -m training.experiments.hare.review_picks wrong --score "$work\score\<game id>.json" `
        --game-dir $game --stage $work\stage --out $work\<game>-wrong @heldArgs
    ```
 

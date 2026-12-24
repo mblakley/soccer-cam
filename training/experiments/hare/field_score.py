@@ -10,8 +10,11 @@ its own confidence, with no margin applied. The marks decide; the reference is o
 This reads marks to score and writes no label or training sample. Final-check games are refused, and a
 video clip is copied to ``--stage`` before it is decoded, then deleted.
 
-Usage: python -m training.experiments.hare.field_score --game-dir DIR --run RUN_DIR --stage DIR
-       --out score.json --require-clean
+Several games run one after another. Each finished game is written at once to ``OUT/<game id>.json``,
+and the totals over all of them to ``OUT/total.json``.
+
+Usage: python -m training.experiments.hare.field_score --game-dir DIR [DIR ...] --run RUN_DIR
+       --stage DIR --out DIR --require-clean
 """
 
 import argparse
@@ -113,8 +116,8 @@ def summarize(rows, near_y: float, tolerance: float) -> dict:
     def first(finds, xy):
         return bool(finds) and math.dist(finds[0][:2], xy) <= tolerance
 
-    def found(finds, xy):
-        return any(math.dist(p[:2], xy) <= tolerance for p in finds)
+    def found(finds, xy, top=None):
+        return any(math.dist(p[:2], xy) <= tolerance for p in finds[:top])
 
     out = {}
     for name, part in (
@@ -128,6 +131,7 @@ def summarize(rows, near_y: float, tolerance: float) -> dict:
                 continue
             d[who] = {
                 "first": sum(first(r[who], r["xy"]) for r in part),
+                "in_top_3": sum(found(r[who], r["xy"], 3) for r in part),
                 "found": sum(found(r[who], r["xy"]) for r in part),
                 "silent": sum(not r[who] for r in part),
             }
@@ -160,68 +164,48 @@ def staged_frames(game_dir, segments, wanted, rotation, stage):
             )
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--game-dir", type=Path, required=True)
-    ap.add_argument("--run", type=Path, required=True)
-    ap.add_argument("--stage", type=Path, required=True)
-    ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--reference", default="autocam_detections.jsonl")
-    ap.add_argument("--margin", type=float, default=100)
-    ap.add_argument("--tolerance", type=float, default=30)
-    ap.add_argument("--near-y", type=float, default=1000)
-    ap.add_argument("--far", type=int, default=40)
-    ap.add_argument("--seed", type=int, default=20261223)
-    ap.add_argument("--provider", default="CPUExecutionProvider")
-    ap.add_argument("--threads", type=int, default=4)
-    ap.add_argument("--require-clean", action="store_true")
-    a = ap.parse_args(argv)
-    if a.out.exists():
-        raise SystemExit(f"refused: {a.out} exists")
-    version = run_version.capture(a)
+def load_model(a):
+    """The run's model on the asked provider, with the digest its manifest names."""
     import onnxruntime as ort  # noqa: PLC0415
 
-    from training.experiments.hare.follow import HareModel  # noqa: PLC0415
-
-    gj = json.loads((a.game_dir / "game.json").read_bytes())
-    refuse_role(gj["game_id"], "test")
     onnx = (a.run / "hare.onnx").read_bytes()
-    want_sha = json.loads((a.run / "manifest.json").read_bytes())["onnx_sha256"]
-    if sha256_bytes(onnx) != want_sha:
+    want = json.loads((a.run / "manifest.json").read_bytes())["onnx_sha256"]
+    if sha256_bytes(onnx) != want:
         raise SystemExit("refused: hare.onnx does not match its run manifest")
-    segments = sorted(gj["segments"], key=lambda s: int(s["global_offset"]))
-    offsets = seg_offsets(segments)
-    verdicts = verdict_tuples(label_verdicts(a.game_dir / "ball_labels.jsonl"))
-    active = keep_active(verdicts, offsets, active_ranges(gj))
-    marks = {offsets[k[0]] + k[1]: v[1] for k, v in active.items() if v[0] == "ball"}
-    todo = pick_marks(marks, a.near_y, a.far, a.seed)
-    if not todo:
-        raise SystemExit("refused: no human ball marks inside the two halves")
-    reference_path = a.game_dir / a.reference
-    reference = (
-        read_reference(reference_path, offsets, todo)
-        if reference_path.exists()
-        else None
-    )
-    polygon = np.asarray(gj["field_polygon"], np.float32)
     options = ort.SessionOptions()
     options.intra_op_num_threads = a.threads
     session = ort.InferenceSession(onnx, options, providers=[a.provider])
     if session.get_providers()[0] != a.provider:
         raise SystemExit(f"refused: the model did not load on {a.provider}")
+    return session, want
+
+
+def score_game(a, game_dir: Path, gj: dict, session) -> dict:
+    from training.experiments.hare.follow import HareModel  # noqa: PLC0415
+
+    segments = sorted(gj["segments"], key=lambda s: int(s["global_offset"]))
+    offsets = seg_offsets(segments)
+    verdicts = verdict_tuples(label_verdicts(game_dir / "ball_labels.jsonl"))
+    active = keep_active(verdicts, offsets, active_ranges(gj))
+    marks = {offsets[k[0]] + k[1]: v[1] for k, v in active.items() if v[0] == "ball"}
+    todo = pick_marks(marks, a.near_y, a.far, a.seed)
+    if not todo:
+        raise SystemExit("refused: no human ball marks inside the two halves")
+    path = game_dir / a.reference
+    reference = read_reference(path, offsets, todo) if path.exists() else None
+    polygon = np.asarray(gj["field_polygon"], np.float32)
     model = HareModel(a.run, session, 12)
     model.video_rotation = rotation = int(gj.get("video_rotation", 0) or 0)
     shifts = model.spec["offsets"]
     grid = search_grid(
         segments[0]["w"], segments[0]["h"], model.spec["crop"], polygon, a.margin
     )
-    a.stage.mkdir(parents=True, exist_ok=True)
-    rows, busy, start = [], 0.0, time.time()
+    rows, busy, start, chosen = [], 0.0, time.time(), set(todo)
     wanted = {t + o for t in todo for o in shifts}
-    for g, img in staged_frames(a.game_dir, segments, wanted, rotation, a.stage):
+    for g, img in staged_frames(game_dir, segments, wanted, rotation, a.stage):
         model.add(g, img)
         t = g - max(shifts)
-        if t not in marks or t not in todo:
+        if t not in chosen:
             continue
         tick, peaks = time.time(), []
         for centre in grid:
@@ -239,26 +223,59 @@ def main(argv=None):
         )
         if len(rows) % 20 == 0:
             print(f"{len(rows)}/{len(todo)} {time.time() - start:.0f}s", flush=True)
-    missing = sorted(set(todo) - {r["t"] for r in rows})
+    missing = sorted(chosen - {r["t"] for r in rows})
     # every mark counts, so a frame that could not be decoded fails the run instead of shrinking it
     if missing:
         raise SystemExit(f"refused: {len(missing)} frames not decoded: {missing[:5]}")
-    if a.require_clean:
-        run_version.check_unchanged(version)
-    summary = summarize(rows, a.near_y, a.tolerance)
-    doc = {
-        "schema": SCHEMA,
-        "game_id": gj["game_id"],
-        "onnx_sha256": want_sha,
-        "version": version,
+    return {
         "crops_per_frame": len(grid),
         "seconds_per_frame": busy / len(rows),
-        "summary": summary,
+        "summary": summarize(rows, a.near_y, a.tolerance),
         "rows": rows,
     }
-    a.out.parent.mkdir(parents=True, exist_ok=True)
-    a.out.write_text(json.dumps(doc))
-    print(json.dumps({"game_id": gj["game_id"], **summary}))
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--game-dir", type=Path, required=True, nargs="+")
+    ap.add_argument("--run", type=Path, required=True)
+    ap.add_argument("--stage", type=Path, required=True)
+    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--reference", default="autocam_detections.jsonl")
+    ap.add_argument("--margin", type=float, default=100)
+    ap.add_argument("--tolerance", type=float, default=30)
+    ap.add_argument("--near-y", type=float, default=1000)
+    ap.add_argument("--far", type=int, default=40)
+    ap.add_argument("--seed", type=int, default=20261223)
+    ap.add_argument("--provider", default="CPUExecutionProvider")
+    ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--require-clean", action="store_true")
+    a = ap.parse_args(argv)
+    if a.out.exists():
+        raise SystemExit(f"refused: {a.out} exists")
+    version = run_version.capture(a)
+    # every game is read and allowed before the first one is scored
+    games = [(d, json.loads((d / "game.json").read_bytes())) for d in a.game_dir]
+    for _, gj in games:
+        refuse_role(gj["game_id"], "test")
+    session, digest = load_model(a)
+    a.stage.mkdir(parents=True, exist_ok=True)
+    a.out.mkdir(parents=True)
+    pooled: list[dict] = []
+
+    def write(name, doc):
+        if a.require_clean:
+            run_version.check_unchanged(version)
+        head = {"schema": SCHEMA, "onnx_sha256": digest, "version": version}
+        (a.out / f"{name}.json").write_text(json.dumps(head | doc))
+        print(json.dumps({"game": name, **doc["summary"]}), flush=True)
+
+    for game_dir, gj in games:
+        doc = score_game(a, game_dir, gj, session)
+        write(gj["game_id"], {"game_id": gj["game_id"]} | doc)
+        pooled += doc["rows"]
+    ids = [gj["game_id"] for _, gj in games]
+    write("total", {"games": ids, "summary": summarize(pooled, a.near_y, a.tolerance)})
 
 
 if __name__ == "__main__":

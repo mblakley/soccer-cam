@@ -75,9 +75,14 @@ def test_summary_counts_first_found_silent_and_who_won():
         {"xy": (0, 0), "hare": [wrong, ball], "reference": [ball]},
     ]
     got = fs.summarize(rows, 1000, 30)
-    assert got["near"]["hare"] == {"first": 1, "found": 1, "silent": 0}
+    assert got["near"]["hare"] == {
+        "first": 1,
+        "in_top_3": 1,
+        "found": 1,
+        "silent": 0,
+    }
     assert got["near"]["reference"]["silent"] == 1
-    assert got["far"]["hare"] == {"first": 0, "found": 1, "silent": 0}
+    assert (got["far"]["hare"]["first"], got["far"]["hare"]["in_top_3"]) == (0, 1)
     assert (got["all"]["only_hare_first"], got["all"]["only_reference_first"]) == (1, 1)
     rows[0]["reference"] = None
     assert "reference" not in fs.summarize(rows, 1000, 30)["all"]
@@ -170,8 +175,8 @@ def scored(tmp_path, monkeypatch):
     held += ["--holdout-sets-dir", str(tmp_path / "sets")]
 
     def score(game_id):
-        game, out = _game(tmp_path, game_id), tmp_path / f"{game_id}.json"
-        args = ["--game-dir", str(game), "--run", str(run), "--out", str(out)]
+        game, folder = _game(tmp_path, game_id), tmp_path / f"out-{game_id}"
+        args = ["--game-dir", str(game), "--run", str(run), "--out", str(folder)]
         args += [
             "--stage",
             str(tmp_path / "stage"),
@@ -180,7 +185,7 @@ def scored(tmp_path, monkeypatch):
             "--margin",
             "20",
         ]
-        return args, game, out
+        return args, game, folder / f"{game_id}.json"
 
     return tmp_path, score, held
 
@@ -193,8 +198,8 @@ def test_score_then_cut_the_wrong_finds(scored):
     near = doc["summary"]["near"]
     assert near["marks"] == 2
     # the shoe outranks the ball; the spot far outside the field is never a find
-    assert near["hare"] == {"first": 0, "found": 2, "silent": 0}
-    assert near["reference"] == {"first": 1, "found": 1, "silent": 1}
+    assert near["hare"] == {"first": 0, "in_top_3": 2, "found": 2, "silent": 0}
+    assert near["reference"] == {"first": 1, "in_top_3": 1, "found": 1, "silent": 1}
     assert all(len(r["hare"]) == 2 for r in doc["rows"])
     assert not list((tmp / "stage").iterdir())
     with pytest.raises(SystemExit, match="exists"):
@@ -217,6 +222,26 @@ def test_a_held_game_is_scored_but_never_cut_for_training(scored):
     with pytest.raises(SystemExit, match="held out"):
         review_picks.main(wrong)
     assert not (tmp / "sheets").exists()
+
+
+def test_several_games_are_scored_in_turn_and_totalled(scored):
+    tmp, score, _ = scored
+    args, _, out = score(GAME)
+    second = _game(tmp, HELD)
+    fs.main([args[0], str(second), *args[1:]])
+    assert json.loads(out.read_text())["summary"]["all"]["marks"] == 2
+    total = json.loads((out.parent / "total.json").read_text())
+    assert total["games"] == [HELD, GAME]
+    assert total["summary"]["all"]["marks"] == 4
+
+
+def test_a_final_check_game_is_refused_before_anything_is_scored(scored):
+    tmp, score, _ = scored
+    args, _, out = score(GAME)
+    gate = _game(tmp, sorted(hc.GATE_GAMES)[0])
+    with pytest.raises(SystemExit, match="gate game"):
+        fs.main([args[0], args[1], str(gate), *args[2:]])
+    assert not out.parent.exists()
 
 
 def test_a_frame_that_cannot_be_decoded_fails_the_run(scored, monkeypatch):
