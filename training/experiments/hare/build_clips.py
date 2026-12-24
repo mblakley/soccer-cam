@@ -15,6 +15,10 @@ For each game in the spec (``{"seed", "games": [{"game_id", "role", "game_dir", 
 - each sample stores the ``store`` x ``store`` window (positives: centred on the ball, kept inside
   the frame) of frames t-R..t+R as colour JPEGs.
 
+A training game may name a ``"checked"`` file (``review_picks checked``): wrong finds a person looked
+at become empty samples taught only inside the picture that was checked; frames the person skipped are
+left out; spare balls are never taught as background near the time they were seen.
+
 Frames are decoded from the raw segment clips beside ``game.json`` (``<seg>.mp4``) with the game's
 display rotation applied (``segment_decode.iter_frames_from_clip``), one segment and one frame at a
 time: each decoded frame is cut into every window that needs it and dropped, and a sample is written
@@ -116,6 +120,50 @@ def mined_windows(empties, segs, known, store, radius, rng, copies: int = 1):
     return out
 
 
+SPARE_PX = 40  # taught as neither ball nor background this close to a spare ball
+SPARE_FRAMES = 60  # and this long before and after it was seen
+
+
+def read_checked(path, gid: str, gj_sha: str) -> dict:
+    doc = json.loads(Path(path).read_bytes())
+    if doc["schema"] != "hare_checked/1" or doc["game"] != gid:
+        raise SystemExit(f"refused: {path} is not {gid}'s checked finds")
+    if doc["game_json_sha256"] != gj_sha:
+        raise SystemExit(f"refused: {gid} game.json changed since the finds")
+    return doc
+
+
+def checked_windows(doc, segs, ball_at, size, store, rng, copies: int):
+    """``(seg, f, x, y, window, taught)``: ``copies`` windows around each wrong find, each shifted a
+    little. ``taught`` is the checked picture in window px; a picture that also holds the marked
+    ball is left to the ball's own sample."""
+    w, h = size
+    side = int(doc["side"])
+    out = []
+    for e in doc["not_ball"]:
+        for s in segs:
+            f = int(e["t"]) - int(s["global_offset"])
+            if 0 <= f < int(s["frames"]):
+                break
+        else:
+            continue
+        px, py = store_window(e["x"], e["y"], w, h, side)
+        ball = ball_at.get((s["seg"], f))
+        if ball and px <= ball[0] < px + side and py <= ball[1] < py + side:
+            continue
+        for _ in range(copies):
+            shift = rng.uniform(-40, 40, 2)
+            x0, y0 = store_window(e["x"] + shift[0], e["y"] + shift[1], w, h, store)
+            taught = [
+                max(0, px - x0),
+                max(0, py - y0),
+                min(store, px + side - x0),
+                min(store, py + side - y0),
+            ]
+            out.append((s["seg"], f, e["x"], e["y"], [x0, y0], taught))
+    return out
+
+
 def plan_game(g: dict, spec: dict, smoke: int, holdout: HoldOut):
     """(game.json, label bytes, segments, samples) for one game; samples carry no pixels."""
     gid, role = g["game_id"], g["role"]
@@ -156,6 +204,15 @@ def plan_game(g: dict, spec: dict, smoke: int, holdout: HoldOut):
         read |= label_verdicts(path, holdout=used, game_id=gid)
     halves = active_ranges(gj)
     verdicts = keep_active(verdict_tuples(read), offs, halves)
+    checked = None
+    if g.get("checked"):
+        if role != "train":
+            raise SystemExit(
+                f"refused: {gid} checked finds are for training games only"
+            )
+        checked = read_checked(g["checked"], gid, sha256_bytes(gj_bytes))
+    left_out = set(checked["leave_out"]) if checked else set()
+    verdicts = {k: v for k, v in verdicts.items() if offs[k[0]] + k[1] not in left_out}
     clips = dense_clips(verdicts)
 
     # positives: (seg, f, x, y, label kind, clip id); "known" = positions near each frame
@@ -213,6 +270,9 @@ def plan_game(g: dict, spec: dict, smoke: int, holdout: HoldOut):
         # reference finds come from the whole recording
         if not in_ranges(t, halves):
             skipped["outside_play"] = skipped.get("outside_play", 0) + 1
+            continue
+        if t in left_out:
+            skipped["left_out"] = skipped.get("left_out", 0) + 1
             continue
         # interpolation between two free labels can cross a held frame
         if near_held(held, t, clear):
@@ -312,6 +372,51 @@ def plan_game(g: dict, spec: dict, smoke: int, holdout: HoldOut):
                     "d_px": None,
                 }
             )
+    if checked:
+        copies = int(g.get("checked_copies", 3))
+        usable = [
+            e
+            for e in checked["not_ball"]
+            if in_ranges(int(e["t"]), halves)
+            and not near_held(held, int(e["t"]), clear)
+            and int(e["t"]) not in left_out
+            and radius <= int(e["t"]) < n_total - radius
+        ]
+        every = {k: v[1] for k, v in verdicts.items() if v[0] == "ball"} | known
+        rows = checked_windows(
+            checked | {"not_ball": usable}, segs, every, (w, h), store, rng, copies
+        )
+        skipped["checked_dropped"] = copies * len(checked["not_ball"]) - len(rows)
+        for seg, f, x, y, window, taught in rows:
+            samples.append(
+                {
+                    "game": gid,
+                    "role": role,
+                    "clip": None,
+                    "t": offs[seg] + f,
+                    "seg": seg,
+                    "f": f,
+                    "frame_wh": [w, h],
+                    "band": depth_band(y, polygon),
+                    "kind": "empty",
+                    "window": window,
+                    "ball_store": None,
+                    "label": "checked",
+                    "d_px": None,
+                    "taught": taught,
+                }
+            )
+        for s in samples:
+            x0, y0 = s["window"]
+            near = [
+                [round(b["x"] - x0, 1), round(b["y"] - y0, 1), SPARE_PX]
+                for b in checked["spare"]
+                if abs(int(b["t"]) - s["t"]) <= SPARE_FRAMES
+                and -SPARE_PX < b["x"] - x0 < store + SPARE_PX
+                and -SPARE_PX < b["y"] - y0 < store + SPARE_PX
+            ]
+            if near:
+                s["ignore"] = near
     for i, s in enumerate(samples):
         s["i"] = i
     info = {
@@ -325,6 +430,9 @@ def plan_game(g: dict, spec: dict, smoke: int, holdout: HoldOut):
         "rotation": int(gj.get("video_rotation", 0) or 0),
         "src_size": [w, h],
         "held_frames": sorted(held),
+        "checked_sha256": sha256_bytes(Path(g["checked"]).read_bytes())
+        if checked
+        else None,
     }
     return gj, gj_bytes, lab_bytes, segs, samples, info
 
@@ -521,7 +629,9 @@ def main() -> None:
         gj, gj_bytes, lab_bytes, segs, samples, info = plan_game(
             g, spec, a.smoke, holdout
         )
-        game_identity = sha256_json([identity, info["held_frames"]])
+        game_identity = sha256_json(
+            [identity, info["held_frames"], info["checked_sha256"]]
+        )
         segs_used = sorted({s["seg"] for s in samples})
         seg_bytes = sum(
             (Path(g["game_dir"]) / f"{s}.mp4").stat().st_size for s in segs_used

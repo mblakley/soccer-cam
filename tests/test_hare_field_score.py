@@ -212,6 +212,29 @@ def test_score_then_cut_the_wrong_finds(scored):
     assert (place["xy"], place["above_ball"], place["also"]) == (list(SHOE), True, [12])
     assert (tmp / "sheets" / "wrong-1.jpg").stat().st_size > 1000
 
+    answers = tmp / "answers.json"
+    said = {"game_id": GAME, "seg": "s0"}
+    answers.write_text(
+        json.dumps(
+            [
+                said | {"f": 12, "use": "leave_out"},
+                said | {"f": 6, "use": "spare", "xy": [500.0, 200.0]},
+                said | {"game_id": "another", "f": 1, "use": "leave_out"},
+            ]
+        )
+    )
+    args = ["checked", "--game-dir", str(game), "--answers", str(answers), *held]
+    args += ["--places", str(tmp / "sheets" / "places.json")]
+    review_picks.main([*args, "--out", str(tmp / "a.json")])
+    got = json.loads((tmp / "a.json").read_text())
+    assert got["not_ball"] == [{"t": 6, "x": SHOE[0], "y": SHOE[1]}]
+    assert (got["leave_out"], got["side"]) == ([12], 192)
+    assert got["spare"] == [{"t": 6, "x": 500.0, "y": 200.0}]
+    review_picks.main([*args, "--except", "w001", "--out", str(tmp / "b.json")])
+    assert json.loads((tmp / "b.json").read_text())["not_ball"] == []
+    with pytest.raises(SystemExit, match="no such place"):
+        review_picks.main([*args, "--except", "w9", "--out", str(tmp / "c.json")])
+
 
 def test_a_held_game_is_scored_but_never_cut_for_training(scored):
     tmp, score, held = scored

@@ -8,7 +8,8 @@ heat's maximum) for "no ball in this crop".
 
 The ball sits at a random position in the crop (``common.crop_origin``); many crops hold no ball.
 Augmentation: horizontal flip (mirrors the position channels) and colour/brightness, the same on
-every frame of a sample. Training games only; held-out and gate games are refused at load. ``--holdout``
+every frame of a sample. Where a sample names the area a person checked (``taught``) or spare balls
+(``ignore``), the loss leaves the rest of the crop out. Training games only; held-out and gate games are refused at load. ``--holdout``
 (``training/holdouts/hare.json``) is required: the dataset must have been built under the same
 lists, no training sample may lie on or beside a held frame, and the manifest records what applied.
 
@@ -56,6 +57,7 @@ from training.experiments.hare.common import (
     refuse_role,
     score_predictions,
     sha256_bytes,
+    taught_cells,
 )
 from training.experiments.tile_gate.common import unjpeg
 
@@ -306,7 +308,7 @@ def gain_bias(crops: dict, gain: np.ndarray, bias: float) -> dict:
 
 class Crops(torch.utils.data.Dataset):
     """One sample = (input C x crop x crop, heat 1 x n x n, offset 2 x n x n, mask 1 x n x n,
-    present, ball crop px (-1, -1 when empty))."""
+    present, taught cells n x n, ball crop px (-1, -1 when empty))."""
 
     def __init__(
         self, root: Path, items, spec: dict, augment: bool, seed: int = 0, off=()
@@ -339,6 +341,7 @@ class Crops(torch.utils.data.Dataset):
                 ox, oy = view[1]
         crops = {o: f[oy : oy + c, ox : ox + c] for o, f in frames.items()}
         bc = None if ball is None else (ball[0] - ox, ball[1] - oy)
+        taught = taught_cells(it.get("taught"), it.get("ignore"), (ox, oy), c)
         fw, fh = it["frame_wh"]
         x0, y0 = it["window"][0] + ox, it["window"][1] + oy
         if self.augment:
@@ -346,6 +349,7 @@ class Crops(torch.utils.data.Dataset):
                 crops = {o: f[:, ::-1] for o, f in crops.items()}
                 bc = None if bc is None else (c - bc[0], bc[1])
                 x0 = fw - x0 - c
+                taught = taught[:, ::-1].copy()
             gain = rng.uniform(0.75, 1.3) * rng.uniform(0.9, 1.1, 3)
             bias = rng.uniform(-20, 20)
             crops = gain_bias(crops, gain, bias)
@@ -376,6 +380,7 @@ class Crops(torch.utils.data.Dataset):
             torch.from_numpy(off),
             torch.from_numpy(mask)[None],
             torch.tensor(0.0 if bc is None else 1.0),
+            torch.from_numpy(taught)[None],
             torch.tensor([-1.0, -1.0] if bc is None else list(bc), dtype=torch.float32),
         )
 
@@ -383,14 +388,16 @@ class Crops(torch.utils.data.Dataset):
 # ---------------------------------------------------------------- loss and evaluation
 
 
-def losses(heat_logit, off, heat_t, off_t, mask, present):
+def losses(heat_logit, off, heat_t, off_t, mask, present, taught):
+    # the ball's own cell always counts
+    use = torch.maximum(taught, mask)
     p = torch.sigmoid(heat_logit).clamp(1e-6, 1 - 1e-6)
     peak = mask > 0
     pos = -((1 - p) ** 2) * torch.log(p) * peak
-    neg = -((1 - heat_t) ** 4) * p**2 * torch.log(1 - p) * (~peak)
+    neg = -((1 - heat_t) ** 4) * p**2 * torch.log(1 - p) * (~peak) * use
     l_heat = (pos.sum() + neg.sum()) / peak.sum().clamp(min=1)
     l_present = F.binary_cross_entropy_with_logits(
-        heat_logit.flatten(1).amax(1), present
+        heat_logit.masked_fill(use == 0, -20.0).flatten(1).amax(1), present
     )
     l_off = (F.l1_loss(off, off_t, reduction="none") * mask).sum() / mask.sum().clamp(
         min=1
@@ -595,13 +602,11 @@ def main(argv=None):
     for ep in range(a.epochs):
         model.train()
         tot, n = 0.0, 0
-        for x, heat_t, off_t, mask, present, _ in dl:
-            x, heat_t, off_t, mask, present = (
-                v.to(dev, non_blocking=True) for v in (x, heat_t, off_t, mask, present)
-            )
+        for batch in dl:
+            x, *targets = (v.to(dev, non_blocking=True) for v in batch[:-1])
             with torch.autocast(dev.type, enabled=amp):
                 h, o = model(x)
-            loss = losses(h.float(), o.float(), heat_t, off_t, mask, present)
+            loss = losses(h.float(), o.float(), *targets)
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             scaler.unscale_(opt)
@@ -622,10 +627,12 @@ def main(argv=None):
     torch.save(model.state_dict(), out / "last.pt")
     # the training samples at fixed seeded offsets, no augmentation (the overfit check's numbers)
     del dl
+    # a checked wrong find may have the ball elsewhere in its crop, so it is not an empty crop
+    whole = [it for it in items if not it.get("taught")]
     fixed = torch.utils.data.DataLoader(
-        Crops(root, items, spec, False, a.seed), a.batch, num_workers=min(4, a.workers)
+        Crops(root, whole, spec, False, a.seed), a.batch, num_workers=min(4, a.workers)
     )
-    train_fit = evaluate(*predict(model, fixed, dev), items)
+    train_fit = evaluate(*predict(model, fixed, dev), whole)
     print("train (fixed offsets):", json.dumps(train_fit), flush=True)
     diff = export(model, spec, out / "hare.onnx")
     if diff > 1e-3:

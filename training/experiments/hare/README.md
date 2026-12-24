@@ -32,6 +32,8 @@ Set 2026-12-22; the ball-finding bar was added 2026-12-23. Change it here, not i
   revision, arguments and package versions. Never score with a script that is not committed.
 - Never copy code to another machine by hand. Use a Git checkout there, or run here and read the
   videos over the network.
+- A long run needs an unchanged checkout. Give it one of its own, and keep editing in yours:
+  `git worktree add --detach ..\soccer-cam-hare-run <commit>`, then `uv sync` there.
 - The games in `training/holdouts/hare.json` are for scoring only. `review_picks` and `build_clips`
   refuse them. A final-check game is refused by `field_score` too.
 - A person's marks decide what is right. The reference detector is the bar to beat, not the truth.
@@ -111,8 +113,22 @@ $heldArgs = '--holdout', 'training/holdouts/hare.json',
 4. **Apply answers** through `training/data_prep/game_sidecars.py`, after showing the person who made
    the marks what would change. Skipped frames stay out of training.
 
+   Then write down, per game, what the person decided about the sheets and the doubtful marks:
+
+   ```powershell
+   uv run python -m training.experiments.hare.review_picks checked --game-dir $game `
+       --places "$work\<game>-wrong\places.json" --except w001 w017 `
+       --answers $work\answers.json --out "$work\checked\<game id>.json" @heldArgs
+   ```
+
+   `--except` names every place that could be a ball or that nobody could name. `answers.json` is a
+   list of `game_id`, `seg`, `f` and `use`: `leave_out` for a frame that was unclear, or `spare` with
+   the `xy` of a ball that is not the game ball. Either input may be left out.
+
 5. **Build and train**: `build_clips.py`, then `train.py --require-clean` for three seeds. Both
-   print their usage with `--help`. Add checked wrong finds together with ball examples from the same
-   games.
+   print their usage with `--help`. Name each game's checked file as `"checked"` in the build spec, so
+   that wrong finds go in together with ball examples from the same games. A wrong find is taught only
+   inside the picture that was checked, and a spare ball as neither ball nor background. Train the same
+   data once more with `--drop-label checked` to see what the wrong finds changed.
 
 6. **Score again** with step 1 on the held-out games, then make a film (`FILM_CPU.md`).

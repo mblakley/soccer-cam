@@ -783,6 +783,107 @@ def test_wrong_claims_become_empty_windows_unless_the_ball_is_in_them():
     assert abs(kept[0][2] - 3000.0) <= 40
 
 
+def test_checked_finds_are_taught_only_where_a_person_looked(tmp_path):
+    from training.data_prep.game_sidecars import HoldOut
+    from training.experiments.hare.build_clips import plan_game
+
+    gid = "heat__2030.01.01_vs_Train_home"
+    game = {
+        "game_id": gid,
+        "segments": [
+            {"seg": "s0", "frames": 900, "global_offset": 0, "w": 2000, "h": 1000}
+        ],
+        "field_polygon": [[100, 100], [1900, 100], [1900, 900], [100, 900]],
+        "game_state": [{"phase": "first_half", "start": ["s0", 0], "end": ["s0", 800]}],
+    }
+    (tmp_path / "game.json").write_text(json.dumps(game))
+    marks = [
+        {"seg": "s0", "f": f, "a": "ball", "p": [600.0, 500.0], "src": "human"}
+        for f in (100, 300, 500)
+    ]
+    (tmp_path / "ball_labels.jsonl").write_text("\n".join(map(json.dumps, marks)))
+    doc = {
+        "schema": "hare_checked/1",
+        "game": gid,
+        "game_json_sha256": hc.sha256_bytes((tmp_path / "game.json").read_bytes()),
+        "side": 192,
+        "not_ball": [
+            {
+                "t": 100,
+                "x": 760.0,
+                "y": 500.0,
+            },  # ball in the window, not in the picture
+            {"t": 100, "x": 670.0, "y": 500.0},  # ball in the picture: dropped
+            {
+                "t": 300,
+                "x": 1500.0,
+                "y": 500.0,
+            },  # the person skipped this frame: dropped
+            {"t": 850, "x": 1500.0, "y": 500.0},  # outside play: dropped
+        ],
+        "leave_out": [300],
+        "spare": [{"t": 510, "x": 700.0, "y": 520.0}],
+    }
+    path = tmp_path / "checked.json"
+    path.write_text(json.dumps(doc))
+    g = {"game_id": gid, "role": "train", "labels": "all", "game_dir": str(tmp_path)}
+    g |= {"checked": str(path), "checked_copies": 2}
+    spec = {"seed": 0, "store": 512, "radius": 4, "neg_per_pos": 0.0, "neg_margin": 8}
+    *_, samples, info = plan_game(g, spec, 0, HoldOut())
+    wrong = [s for s in samples if s["label"] == "checked"]
+    assert [s["t"] for s in samples if s["kind"] == "ball"] == [100, 500]
+    assert [s["t"] for s in wrong] == [100, 100]
+    assert info["skipped"]["checked_dropped"] == 6
+    for s in wrong:
+        x0, y0, x1, y1 = np.add(s["taught"], s["window"] * 2)
+        assert (x0, y0, x1, y1) == (664, 404, 856, 596)
+        cells = hc.taught_cells(s["taught"], (), (0, 0), 512)
+        assert cells.sum() == pytest.approx((192 / 4) ** 2, rel=0.05)
+    # the spare ball is ignored in the sample taken near it, not in the one long before
+    near = {s["t"]: s.get("ignore") for s in samples if s["kind"] == "ball"}
+    assert near[100] is None
+    ((x, y, r),) = near[500]
+    cells = hc.taught_cells(None, near[500], (0, 0), 512)
+    assert cells[int(y / 4), int(x / 4)] == 0 and cells[0, 0] == 1
+    assert (cells == 0).sum() == pytest.approx(np.pi * (r / 4) ** 2, rel=0.05)
+    with pytest.raises(SystemExit, match="training games only"):
+        plan_game(g | {"role": "test"}, spec, 0, HoldOut())
+    path.write_text(json.dumps(doc | {"game_json_sha256": "old"}))
+    with pytest.raises(SystemExit, match="changed since"):
+        plan_game(g, spec, 0, HoldOut())
+
+
+def test_cells_nobody_checked_do_not_change_the_loss():
+    torch = pytest.importorskip("torch")
+    from training.experiments.hare.train import losses
+
+    heat, off, mask = (torch.from_numpy(v)[None] for v in hc.heat_target(None, 64))
+    taught = torch.zeros(1, 1, 16, 16)
+    taught[..., :8, :] = 1
+    quiet = torch.full((1, 1, 16, 16), -4.0)
+
+    def loss(row):
+        h = quiet.clone()
+        h[0, 0, row, 3] = 5.0
+        return float(
+            losses(h, off, heat[None], off, mask[None], torch.zeros(1), taught)
+        )
+
+    base = float(
+        losses(quiet, off, heat[None], off, mask[None], torch.zeros(1), taught)
+    )
+    assert loss(12) == pytest.approx(base)
+    assert loss(2) > base + 1
+    # a ball inside an ignored circle is still taught
+    heat, off, mask = (
+        torch.from_numpy(v)[None] for v in hc.heat_target((30.0, 50.0), 64)
+    )
+    args = (off, heat[None], off, mask[None], torch.ones(1), taught)
+    seen = quiet.clone()
+    seen[0, 0, 12, 7] = 5.0
+    assert float(losses(seen, *args)) < float(losses(quiet, *args)) - 1
+
+
 def test_mined_claims_skip_filled_in_frames_and_cap_a_still_spot(tmp_path):
     from training.experiments.hare.follow import write_mined
 

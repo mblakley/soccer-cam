@@ -2,13 +2,17 @@
 
 ``wrong`` cuts the hare's strongest wrong finds out of a ``field_score`` result, one per place, into
 numbered contact sheets. ``swipe`` builds a set for the labelling server's ball-pick page from stored
-training windows: the marked spot against another spot, unnamed. Both refuse held games, because what
-a person checks here goes into training. The pictures show players: keep them out of the repository.
+training windows: the marked spot against another spot, unnamed. ``checked`` writes down what the person
+decided, in the form ``build_clips`` reads. All refuse held games, because what a person checks here goes
+into training. The pictures show players: keep them out of the repository.
 
 Usage: python -m training.experiments.hare.review_picks wrong --score score.json --game-dir DIR
            --stage DIR --out DIR --holdout training/holdouts/hare.json
        python -m training.experiments.hare.review_picks swipe --rows rows.json --data DIR
            --out DIR --title TEXT --holdout training/holdouts/hare.json
+       python -m training.experiments.hare.review_picks checked --game-dir DIR --out FILE
+           [--places places.json --except w001 ...] [--answers answers.json]
+           --holdout training/holdouts/hare.json
 """
 
 import argparse
@@ -20,6 +24,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from training.data_prep.game_sidecars import seg_offsets
 from training.data_prep.holdout_args import add_holdout_args
 from training.experiments.hare.common import (
     load_hare_holdout,
@@ -120,6 +125,7 @@ def wrong(a, holdout):
     record = {
         "game_id": gj["game_id"],
         "onnx_sha256": doc["onnx_sha256"],
+        "side": SIDE,
         "places": places,
     }
     (a.out / "places.json").write_text(json.dumps(record, indent=1))
@@ -183,6 +189,55 @@ def swipe(a, holdout):
     print(f"{len(items)} items in {a.out}")
 
 
+def checked(a, holdout):
+    """Every place on the sheets is "not a ball" except the ones named; answers add skipped frames
+    (``"use": "leave_out"``) and spare balls (``"use": "spare"``, with ``xy``)."""
+    raw = (a.game_dir / "game.json").read_bytes()
+    gj = json.loads(raw)
+    gid = gj["game_id"]
+    refuse_role(gid, "train", holdout.games)
+    offsets = seg_offsets(gj["segments"])
+    places, side = [], SIDE
+    if a.places:
+        doc = json.loads(a.places.read_bytes())
+        if doc["game_id"] != gid:
+            raise SystemExit("refused: the places are not from this game")
+        places, side = doc["places"], doc["side"]
+    unknown = set(a.keep_out) - {p["id"] for p in places}
+    if unknown:
+        raise SystemExit(f"refused: no such place: {sorted(unknown)}")
+    leave_out, spare = set(), []
+    for r in json.loads(a.answers.read_bytes()) if a.answers else []:
+        if r["game_id"] != gid:
+            continue
+        t = offsets[r["seg"]] + int(r["f"])
+        if r["use"] == "leave_out":
+            leave_out.add(t)
+        elif r["use"] == "spare":
+            spare.append({"t": t, "x": r["xy"][0], "y": r["xy"][1]})
+        else:
+            raise SystemExit(f"refused: unknown use {r['use']!r}")
+    record = {
+        "schema": "hare_checked/1",
+        "game": gid,
+        "game_json_sha256": sha256_bytes(raw),
+        "side": side,
+        "not_ball": [
+            {"t": p["t"], "x": p["xy"][0], "y": p["xy"][1]}
+            for p in places
+            if p["id"] not in a.keep_out
+        ],
+        "leave_out": sorted(leave_out),
+        "spare": spare,
+    }
+    a.out.parent.mkdir(parents=True, exist_ok=True)
+    a.out.write_text(json.dumps(record, indent=1))
+    print(
+        f"{gid}: {len(record['not_ball'])} not a ball, {len(leave_out)} frames left out, "
+        f"{len(spare)} spare balls"
+    )
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -200,10 +255,17 @@ def main(argv=None):
     s.add_argument("--title", required=True)
     s.add_argument("--seed", type=int, default=20261223)
     add_holdout_args(s)
+    c = sub.add_parser("checked")
+    c.add_argument("--game-dir", type=Path, required=True)
+    c.add_argument("--places", type=Path)
+    c.add_argument("--except", dest="keep_out", nargs="*", default=[])
+    c.add_argument("--answers", type=Path)
+    c.add_argument("--out", type=Path, required=True)
+    add_holdout_args(c)
     a = ap.parse_args(argv)
     if a.out.exists():
         raise SystemExit(f"refused: {a.out} exists")
-    {"wrong": wrong, "swipe": swipe}[a.cmd](a, load_hare_holdout(a))
+    {"wrong": wrong, "swipe": swipe, "checked": checked}[a.cmd](a, load_hare_holdout(a))
 
 
 if __name__ == "__main__":

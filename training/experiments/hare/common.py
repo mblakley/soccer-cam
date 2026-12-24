@@ -449,6 +449,23 @@ def heat_target(ball, crop: int, sigma: float = 1.0):
     return heat, off, mask
 
 
+def taught_cells(taught, ignore, origin, crop: int) -> np.ndarray:
+    """[n, n]: 1 on the heat cells that training may judge, 0 where nobody has looked.
+
+    ``taught`` is the one box a person checked (x0, y0, x1, y1), or None for the whole crop;
+    ``ignore`` holds circles (x, y, radius) around spare balls. Both in stored-window px."""
+    n = crop // STRIDE
+    yy, xx = (np.mgrid[0:n, 0:n] + 0.5) * STRIDE
+    xx, yy = xx + origin[0], yy + origin[1]
+    use = np.ones((n, n), bool)
+    if taught is not None:
+        x0, y0, x1, y1 = taught
+        use &= (x0 <= xx) & (xx < x1) & (y0 <= yy) & (yy < y1)
+    for x, y, r in ignore or ():
+        use &= np.hypot(xx - x, yy - y) > r
+    return use.astype(np.float32)
+
+
 def decode_top(heat: np.ndarray, off: np.ndarray) -> tuple[float, float, float]:
     """Best cell of one crop's heat (sigmoid, [n, n]) -> (x, y, score) in crop px."""
     i = int(np.argmax(heat))
