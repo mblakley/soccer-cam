@@ -54,6 +54,37 @@ marks within 5 degrees are reported. If it passes, the shared framer is the only
 is its finder: no second tracker is kept. Both detectors may have trained on some of these games, so a pass
 must be repeated on a game neither has seen.
 
+## 2026-12-24 — Yes, we had a better ball path: Detector B with the shared framer
+
+**Answer.** The version of 2026-12-15 (Detector B over the whole field, then the shared clip framer) followed
+the ball itself on the short clips. The hare's films did not. Their picture was good (532 of 551 marks)
+because the camera followed the players.
+
+Scored with `path_score.py`: gaps up to 1 s filled, rough is within 5 degrees, wrong is 10 degrees or more
+away. The time columns judge only stretches where marks are at most 1.25 s apart.
+
+| Clip | Path | Marks rough | On the right ball | On a wrong object | Median ended loss |
+|---|---|---:|---:|---:|---:|
+| Lakefront 06.10 | Detector B, every 8 frames | 90/92 | 97% | 2% | 1.5 s (one loss) |
+| | hare film, two runs | 47/92, 39/92 | 51%, 44% | 6%, 2% | 4.4 s, 3.3 s |
+| Cuyahoga 03.21 | Detector B, every 8 frames | 46/65 | 73% | 12% | 0.6 s |
+| | hare film | 0/65 | 0% | 0% | never back |
+| Western 05.30 | Detector B, every 8 frames | 108/135 | 78% | 12% | 1.0 s |
+| | hare film, two runs | 13/135, 11/135 | 10%, 9% | 4%, 16% | 5.1 s, 1.7 s (few ended) |
+| Fairport 05.28 | Detector B, every 8 frames | 21/28 | marks too far apart | | |
+
+- **How often to look,** three dense clips together: every 8 frames 82% right and 9% wrong, every 16 frames
+  63% and 18%. Every 4 frames was no better than 8 on Western (80% and 11%, against 78% and 12%).
+- **The hare's full Chili film** (spent test game, measured only): at 62 of 162 marks the path had a position,
+  and 42 of those were 10 degrees or more off.
+- **Filling longer gaps does not help the hare's films.** Limits of 0.5, 1 and 2 s cover almost the same
+  share of the play, because the gaps are long. Throwing out unreachable finds changes little too.
+- **Full games in the picture,** scored in December: Fairport 05.30 179/183, Fairport 05.28 92/96. Following
+  players only got 65/96 on the second.
+- **Check.** `clip_path.py` ran the framer again on the saved finds. It gave the saved paths back, except for
+  at most 14 looks per run that moved more than 5 px; the clips' measured speed is used now.
+- **Why, not proven yet:** see the planned test above.
+
 ## 2026-12-24 — Planned: how good is the filled-in path in the films we have, and with more searching?
 
 The goal changed today (DECISIONS): a smooth path that is roughly right. `path_score.py` measures it. It

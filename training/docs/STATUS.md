@@ -33,7 +33,9 @@ the first three finds of a whole-field search in 90% of the marks. The main reas
 refused about 80% of the searches the tracker asked for. Next: the plan at the top of EXPERIMENTS,
 answering every request with the hare and counting where marks are lost, once job 3131 has finished. **The goal
 since 2026-12-24 (Mark) is a smooth path that is roughly right,** not a find in every frame (DECISIONS);
-`path_score.py` measures it. The older training
+`path_score.py` measures it. **Base to beat:** Detector B with the
+shared framer, looking every 8 frames: on the right ball 82% of the judged time, on a wrong object 9%. Next:
+the hare's finds in that same framer (job 3133), then one path chooser is kept. The older training
 games hold few marks, so turf, extra lines and indoor light are barely covered yet.
 The goal and the steps for scoring, reviewing and retraining are in
 `training/experiments/hare/README.md`; work from there.
