@@ -2,6 +2,31 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-24 — Planned: does the keyframe cycle matter, and are the losses at players?
+
+The recording has a full picture every 20 frames and codes only changes in between. Nothing so far relates
+the finds to that cycle. And the finder may fail mostly when a player has the ball, which no better finder
+would cure. All three questions use saved finds; `run_mark_groups.ps1` answers them in one job.
+
+**1. Is the ball found better near a keyframe?** 1,277 marks of eleven practice games, finds of v8 seed 1 and of
+the reference detector. Early is 0 to 3 frames after a keyframe, late is 10 to 19. The two are compared inside
+each game, near and far marks apart, because games differ in difficulty and in where their marks sit.
+*Rule:* the cycle matters if the hare's best find is the ball more often early by at least 5 points and the 95%
+interval, over blocks of 10 s, leaves out zero. Otherwise nothing is planned around keyframes. An effect under
+about 8 points may be missed with this many marks. The hare trained on these games.
+
+**2. Does it matter which frame of the cycle is searched?** One look every 20 frames through the shared path
+chooser, spare balls left out, on Lakefront 06.10, Cuyahoga and Western, starting 0, 8 and 16 frames after a
+keyframe; 4 and 12 are run too, to show how much chance does.
+*Rule:* searching on keyframes is better if it is on the right ball more than each of the other four. It is good
+enough to replace a look every 8 frames (86.8% right, 9.0% on a wrong object) if it is on the right ball at
+most 2 points less and on a wrong object at most 1 point more. Three clips, so a pass asks for another test.
+
+**3. Where are the losses?** The marks of the same clips, split by the ball being inside a player's box, within 30 px
+of one, or clear of all; the finds and the path of both finders for each group. No rule: this is a count. If
+the path is right in 90% or more of the clear marks, the next work is on who has the ball, not on the finder.
+An early model on one game found 76%, 55% and 44% (clear, close, inside).
+
 ## 2026-12-24 — Why the films rarely had a ball position: most searches were refused by a timer
 
 **Question.** In a search of the whole field, the ball is the hare's first find in 113 of 155 marks. Why did

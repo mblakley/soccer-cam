@@ -138,9 +138,9 @@ def reference_finds(path, folder, frames) -> dict[int, list]:
     return {t: [list(f) for f in rows] for t, rows in finds.items()}
 
 
-def thin(finds: dict, people: dict, every: int) -> tuple[dict, dict]:
-    """The looks on every ``every``-th frame that both have, best finds first."""
-    grid = sorted(t for t in finds.keys() & people.keys() if t % every == 0)
+def thin(finds: dict, people: dict, every: int, start: int = 0) -> tuple[dict, dict]:
+    """The looks on every ``every``-th frame from ``start`` that both have, best finds first."""
+    grid = sorted(t for t in finds.keys() & people.keys() if t % every == start)
     steps = set(np.diff(grid).tolist())
     # a game's halves may leave a hole between them
     if len(grid) < 2 or min(steps) != every:
@@ -287,6 +287,7 @@ def main(argv=None):
     ap.add_argument("--players", type=Path, nargs="+", required=True)
     ap.add_argument("--finds", type=Path, nargs="+", required=True)
     ap.add_argument("--every", type=int, required=True)
+    ap.add_argument("--start", type=int, default=0, help="the first look's frame")
     ap.add_argument("--field-format", default="11v11")
     ap.add_argument(
         "--spare-seconds",
@@ -314,6 +315,8 @@ def main(argv=None):
     if a.out.exists():
         raise SystemExit(f"refused: {a.out} exists")
     version = run_version.capture(a)
+    if not 0 <= a.start < a.every or (a.start and (a.watch or a.game_dir)):
+        raise SystemExit("refused: --start is below --every, and only for a clip")
     if bool(a.game_dir) == bool(a.case and a.frame_map):
         raise SystemExit("refused: give --game-dir, or --case and --frame-map")
     clip, marks = (
@@ -353,7 +356,7 @@ def main(argv=None):
     heads = 0
     if a.head_weight is not None:
         finds, heads = doubt_heads(finds, people, a.head_weight)
-    finds, people = thin(finds, people, a.every)
+    finds, people = thin(finds, people, a.every, a.start)
     a.out.mkdir(parents=True)
     tick = time.time()
     framing = FRAMINGS.get(a.framing)
@@ -366,6 +369,7 @@ def main(argv=None):
         "source_height": clip["size"][1],
         "looks": len(finds),
         "every": a.every,
+        "start": a.start,
         "framing": a.framing,
         "spare_finds_left_out": spares,
         "head_finds_doubted": heads,
