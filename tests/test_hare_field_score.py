@@ -392,7 +392,8 @@ def test_finished_scores_are_rescored_without_still_finds(scored, tmp_path):
         {
             "t": 1000 * i,
             "xy": [truth[0] + 50 * i, 260],
-            "hare": [[40, 40, 0.9], [truth[0] + 50 * i, 260, 0.5]],
+            "edge": 50.0,
+            "hare": [[20, 20, 0.9], [truth[0] + 50 * i, 260, 0.5]],
             "reference": [[truth[0] + 50 * i, 260, 0.5]],
         }
         for i in range(4)
@@ -404,6 +405,14 @@ def test_finished_scores_are_rescored_without_still_finds(scored, tmp_path):
     assert total["summary"]["all"]["hare"]["first"] == 4
     assert total["changes"]["hare"] == {"fixed": 4, "broken": 0}
     assert total["changes"]["reference"] == {"fixed": 0, "broken": 0}
+    # still finds on the field stay; finds outside its outline go
+    assert total["summary"]["on_field"]["marks"] == 4
+    argv = ["--scores", str(out.parent), "--field-only", "--out", str(tmp_path / "in")]
+    with pytest.raises(SystemExit, match="game-dir is missing"):
+        ignore_still.main(argv)
+    ignore_still.main([*argv, "--game-dir", args[1]])
+    total = json.loads((tmp_path / "in" / "total.json").read_text())
+    assert total["summary"]["on_field"]["hare"]["first"] == 4
     with pytest.raises(SystemExit, match="exists"):
         ignore_still.main(
             ["--scores", str(out.parent), "--out", str(tmp_path / "still")]

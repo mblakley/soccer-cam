@@ -111,7 +111,7 @@ def read_reference(path, offsets: dict, wanted) -> dict[int, list]:
 
 
 def summarize(rows, near_y: float, tolerance: float) -> dict:
-    """Counts over all, near and far marks."""
+    """Counts over all, near and far marks, and those on the field or off it."""
 
     def first(finds, xy):
         return bool(finds) and math.dist(finds[0][:2], xy) <= tolerance
@@ -124,6 +124,8 @@ def summarize(rows, near_y: float, tolerance: float) -> dict:
         ("all", rows),
         ("near", [r for r in rows if r["xy"][1] >= near_y]),
         ("far", [r for r in rows if r["xy"][1] < near_y]),
+        ("on_field", [r for r in rows if r.get("edge", 0) >= 0]),
+        ("off_field", [r for r in rows if r.get("edge", 0) < 0]),
     ):
         d: dict = {"marks": len(part)}
         for who in ("hare", "reference"):

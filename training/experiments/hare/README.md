@@ -98,6 +98,9 @@ $heldArgs = '--holdout', 'training/holdouts/hare.json',
    uv run python -m training.experiments.hare.ignore_still --scores $work\score --out $work\score-still --require-clean
    ```
 
+   Add `--field-only --game-dir $game` (every scored game's folder) to drop finds outside the field
+   outline instead, and read `on_field`: marks with the ball on the field.
+
    To search a whole game at a steady rate and see whether the joined finds stay near the ball:
 
    ```powershell

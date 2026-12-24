@@ -2,6 +2,22 @@
 
 Append-only. Never delete entries — if a decision is reversed, add a new entry explaining why.
 
+## 2026-12-24 — Built-in graphics may be used, off-field balls count only as they return
+
+**Choices (Mark).**
+
+- **Speed.** Aim for 3.5 hours for a full game on the reference laptop, using its built-in graphics when
+  there. A laptop where only the processor can be used must still finish within 8 hours.
+- **Ball in the picture.** Marks with the ball on the field count, and marks as it comes back into play,
+  such as a throw-in. Other marks off the field do not count toward the 90%. They are still reported.
+- **Long balls.** Players look at the ball itself, so the place several of them look at is where to
+  search, not ahead of it.
+- **Training games.** Most games are in full sun or good light. Turf or extra lines, low sun and shadows,
+  night or indoor, and busy sidelines look different and need to be covered.
+
+**Open.** How long before the ball is back on the field counts as its return has to be fixed before the
+next film is scored.
+
 ## 2026-12-24 — A ball at rest on the field during play is the game ball
 
 **Choice (Mark).** During play, a ball that stays on the field for more than a few seconds is the game
