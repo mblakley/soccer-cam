@@ -17,7 +17,7 @@ from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from video_grouper.utils.service_access import allow_command
+from video_grouper.utils import video_folder
 from video_grouper.web import chrome
 from video_grouper.web.page_server import PageServer
 
@@ -45,6 +45,18 @@ _JS = """
 """
 
 
+STATUS_PATH = "/api/video-folder"
+
+
+def status(folder: Path, problem: str) -> dict[str, str]:
+    """What the tray asks for, here and in the running app: ``problem`` is "" when
+    files can be saved in ``folder``."""
+    missing = ""
+    if problem and folder.drive.endswith(":") and not _is_there(folder.anchor):
+        missing = folder.drive
+    return {"folder": str(folder), "problem": problem, "missing_drive": missing}
+
+
 def _is_there(anchor: str) -> bool:
     try:
         return Path(anchor).exists()
@@ -52,15 +64,20 @@ def _is_there(anchor: str) -> bool:
         return False
 
 
-def render(folder: Path, problem: str) -> str:
+def render(folder: Path, problem: str, *, connected: bool | None = None) -> str:
+    """*connected*: whether the folder's drive is there, when not to be looked up."""
+    if connected is None:
+        connected = not folder.anchor or _is_there(folder.anchor)
     where = f"<code>{html.escape(str(folder))}</code>"
     goes_on = "<p>Soccer-Cam goes on by itself as soon as it can save there.</p>"
-    if folder.anchor and not _is_there(folder.anchor):
+    if not connected:
         if folder.drive.endswith(":"):
             heading = "Plug in your drive"
             body = (
                 f"<p>Your videos are saved in {where}. Plug in drive "
                 f"<strong>{html.escape(folder.drive)}</strong>.</p>"
+                "<p>To save somewhere else, click the Soccer-Cam icon by the clock "
+                "and choose <strong>Video folder...</strong></p>"
             )
         else:
             heading = "Soccer-Cam can&#x27;t reach your video folder"
@@ -70,33 +87,32 @@ def render(folder: Path, problem: str) -> str:
             )
     else:
         heading = "Soccer-Cam can&#x27;t save videos"
-        body = (
-            f"<p>{html.escape(problem)}</p>"
-            "<details><summary>Let Soccer-Cam use this folder</summary>"
-            "<p>Run this in a Terminal opened as administrator:</p>"
-            f"<p><code>{html.escape(allow_command(folder))}</code></p></details>"
-        )
+        body = f"<p>{html.escape(video_folder.advice(folder, problem))}</p>"
     return chrome.notice_page(
         "Waiting for your drive", heading, body + goes_on, tone="bad", extra_js=_JS
     )
 
 
-def create_app(folder: Path, problem: Callable[[], str]) -> FastAPI:
-    """Every address shows the page. It answers 503, so that nothing takes it for
-    the real one."""
+def create_app(folder: Callable[[], Path], problem: Callable[[], str]) -> FastAPI:
+    """Every address but the tray's shows the page. It answers 503, so that nothing
+    takes it for the real one."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=str(chrome.STATIC_DIR)), name="static")
 
+    @app.get(STATUS_PATH)
+    def video_folder_status() -> dict[str, str]:
+        return status(folder(), problem())
+
     @app.get("/{path:path}", response_class=HTMLResponse)
     def waiting(path: str) -> HTMLResponse:
-        return HTMLResponse(render(folder, problem()), status_code=503)
+        return HTMLResponse(render(folder(), problem()), status_code=503)
 
     return app
 
 
 @contextlib.contextmanager
 def shown(
-    folder: Path, problem: Callable[[], str], host: str, port: int
+    folder: Callable[[], Path], problem: Callable[[], str], host: str, port: int
 ) -> Iterator[None]:
     """Serve the page from a thread of its own until the block ends; the port is
     free again then. A page that cannot be served is logged, never raised."""

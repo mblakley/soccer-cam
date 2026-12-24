@@ -161,6 +161,37 @@ def test_the_privacy_page_is_shown_and_its_key_is_removed():
     assert r'DeleteRegKey HKLM "Software\${APPNAME}"' in _uninstall()
 
 
+def test_the_folder_for_videos_is_ready_before_the_service_starts():
+    src, install = _source(), _install()
+    assert "Page custom VideoFolderPageShow VideoFolderPageLeave" in src
+    allowed = install.index("!insertmacro AllowVideoFolder")
+    assert install.index("--allow-service-account") < allowed
+    assert allowed < install.index("--startup delayed install")
+    assert allowed < install.index("sc.exe start SoccerCamService")
+
+
+def test_the_video_folder_page_leaves_an_existing_install_alone():
+    """And a silent run never waits there: no page is shown, and the one message
+    about a folder that can't be used answers itself."""
+    page = (NSI.parent / "video_folder_page.nsh").read_text(encoding="utf-8")
+    show = page[page.index("Function VideoFolderPageShow") :]
+    skip = show[: show.index("Abort")]
+    assert '"Install_Dir"' in skip and "config.ini" in skip
+    macro = page[page.index("!macro AllowVideoFolder") :]
+    boxes = [line for line in macro.splitlines() if "MessageBox" in line]
+    assert boxes and all("/SD IDOK" in line for line in boxes)
+    assert "Abort" not in macro
+
+
+def test_the_video_folder_page_and_the_tray_say_the_same_about_room():
+    from video_grouper.utils import video_folder
+
+    page = (NSI.parent / "video_folder_page.nsh").read_text(encoding="utf-8")
+    assert f"roughly {video_folder.GAME_GB} GB" in page
+    assert f"$0 < {video_folder.LOW_SPACE_GB}" in page
+    assert video_folder.COMMAND_INSIDE + " videos" in page
+
+
 def test_the_uninstaller_removes_the_install_directory():
     un = _uninstall()
     assert 'RMDir "$INSTDIR"' in un or 'RMDir /r "$INSTDIR"' in un

@@ -152,6 +152,25 @@ def remember_setup(
         logger.error("Could not store when %s was set up: %s", name, exc)
 
 
+def go_on_from(storage_path: str, config: Config, reached: dict[str, str]) -> None:
+    """The folder with the earlier recordings is gone. Take up each camera where it
+    was (*reached*: name -> latest_video_time), or from now when that is not known.
+    What came before may already be online, so it is only offered on the dashboard.
+    Cameras this folder already knows keep what is stored."""
+    known = _read(get_camera_state_path(storage_path))
+    for camera in config.cameras:
+        entry = known.get(camera.name) or {}
+        if entry.get("latest_video_time") or entry.get("first_recording_time"):
+            continue
+        values: dict[str, Any] = dict(_moment_now(config))
+        if parse_time(reached.get(camera.name)):
+            # In the camera's own clock already.
+            values["latest_video_time"] = reached[camera.name]
+            values["first_recording_time"] = reached[camera.name]
+            values["clock_compared"] = True
+        _update_camera_state(storage_path, camera.name, **values)
+
+
 def first_recording_time(storage_path: str, camera: str) -> datetime | None:
     """Recordings that ended by this are left on the camera. None: no limit.
     Raises when the state could not be looked at, so that a poll is missed

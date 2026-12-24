@@ -337,7 +337,7 @@ async def test_a_picked_recording_is_downloaded_and_only_that_one(tmp_path, dash
     await poller.discover_work()
     assert _queued(poller) == []
 
-    assert "2 recordings were already on the camera" in dashboard.get("/").text
+    assert "2 older recordings are on the camera" in dashboard.get("/").text
     page = dashboard.get("/older-recordings").text
     assert page.count('type="checkbox"') == 2
     assert start.strftime("%Y-%m-%d") in page and "1 h 10 min" in page

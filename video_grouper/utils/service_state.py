@@ -19,6 +19,9 @@ INSTALL_PHASE = "InstallPhase"  # how far the last installer run got
 UPDATE_CHOICE = "AutoUpdateChoice"  # the answer from the installer's privacy page
 WINDOWS_USER = "WindowsUser"  # who uses Soccer-Cam, when the service found out
 ACCOUNT_NOTE = "AccountNote"  # why the service could not get its limited account
+STORAGE_IN_USE = "StorageInUse"  # the video folder the service used last
+# How far each camera was downloaded, for when the video folder's drive is gone.
+CAMERA_PROGRESS = "CameraProgress"
 
 
 def read(name: str) -> str | None:

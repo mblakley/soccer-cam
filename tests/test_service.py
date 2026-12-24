@@ -155,9 +155,28 @@ class TestMissingStorageDrive:
         mock_win32event.WaitForSingleObject.return_value = mock_win32event.WAIT_TIMEOUT
         logger = MagicMock()
         service = SoccerCamService(args=())
-        assert service._wait_for_storage(Path("S:/Soccer-Cam"), logger) is True
+        assert service._wait_for_storage(Path("S:/Soccer-Cam"), logger) == Path(
+            "S:/Soccer-Cam"
+        )
         assert not answers
         logger.error.assert_called_once()  # not once per look
+
+    def test_a_folder_chosen_meanwhile_is_used(self, monkeypatch):
+        """The tray saves it in the settings while the service waits."""
+        from video_grouper.utils import service_access
+
+        monkeypatch.setattr(
+            service_access,
+            "cannot_save_in",
+            lambda folder: "can't save" if folder == Path("S:/x") else "",
+        )
+        mock_win32event.WaitForSingleObject.return_value = mock_win32event.WAIT_TIMEOUT
+        answers = [None, Path("D:/Games")]  # None: the settings are being written
+        service = SoccerCamService(args=())
+        used = service._wait_for_storage(
+            Path("S:/x"), MagicMock(), None, lambda: answers.pop(0)
+        )
+        assert used == Path("D:/Games")
 
     def test_a_page_says_so_until_the_drive_is_back(self, monkeypatch):
         """Then the page makes room for the real one, on the same port."""
@@ -167,7 +186,9 @@ class TestMissingStorageDrive:
 
         from video_grouper.utils import service_access
         from video_grouper.utils.config import TTTConfig
+        from video_grouper.web import waiting_page
 
+        monkeypatch.setattr(waiting_page, "_is_there", lambda anchor: False)
         with socket.socket() as free:
             free.bind(("127.0.0.1", 0))
             port = free.getsockname()[1]

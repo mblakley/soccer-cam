@@ -79,6 +79,8 @@ VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 ${COMPANYNAME}"
 !insertmacro MUI_PAGE_LICENSE "..\..\LICENSE"
 !include "privacy_page.nsh"
 Page custom PrivacyPageShow PrivacyPageLeave
+!include "video_folder_page.nsh"
+Page custom VideoFolderPageShow VideoFolderPageLeave
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 
@@ -348,6 +350,9 @@ Section "Install" SecInstall
     ; Not 0: it could not reach its files under that account.
     nsExec::ExecToLog '"$INSTDIR\SoccerCamService.exe" --allow-service-account'
     Pop $1
+
+    ; The folder chosen for videos, before anything is saved in it.
+    !insertmacro AllowVideoFolder
 
     ; Register the Windows service with delayed-auto-start so it
     ; survives reboots without slowing boot. pywin32's

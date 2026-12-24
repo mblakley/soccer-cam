@@ -474,6 +474,7 @@ jobs:
         $new = Join-Path $PWD "video_grouper\dist\SoccerCamSetup.exe"
         $data = Join-Path $env:ProgramData "SoccerCam"
         $videos = "C:\soccer-cam-videos"
+        $locked = "C:\soccer-cam-locked"
         $update = "C:\Program Files\SoccerCam\update"
         $shortcuts = "CommonDesktopDirectory", "CommonPrograms" | ForEach-Object {
           Join-Path ([Environment]::GetFolderPath($_)) "Soccer-Cam.lnk"
@@ -530,6 +531,37 @@ jobs:
           if ($config -match "BUILTIN\\Users|Everyone|Authenticated Users") { throw "config.ini is open to all`n$config" }
           Expect $config "SoccerCamService" "the service may read config.ini"
 
+          # A video folder the service can't write: it says so and waits, and goes
+          # on by itself once an administrator lets it in. What it remembers about
+          # the camera comes along, and an update gives the access again.
+          $service = "C:\Program Files\SoccerCam\SoccerCamService.exe"
+          function Allow-Folder($folder) {
+            $proc = Start-Process -FilePath $service -ArgumentList "--allow-folder", "videos", "`"$folder`"" -PassThru
+            $null = $proc.Handle
+            if (-not $proc.WaitForExit(60000)) { throw "--allow-folder did not finish" }
+            $proc.ExitCode
+          }
+          '{"field": {"latest_video_time": "2026-12-01 10:00:00"}}' | Set-Content (Join-Path $videos "camera_state.json") -Encoding ascii
+          New-Item -ItemType Directory -Force -Path $locked | Out-Null
+          icacls $locked /inheritance:r /grant "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+          uv run python -c "import sys; from pathlib import Path; from video_grouper.utils.config import load_config, save_config; p = Path(sys.argv[1]); c = load_config(p); c.storage.path = sys.argv[2]; save_config(c, p)" (Join-Path $data "config.ini") $locked
+          if ($LASTEXITCODE -ne 0) { throw "could not change the video folder" }
+          $null = Wait-For "word that the video folder can't be used" 240 {
+            (Invoke-RestMethod "$base/api/video-folder" -TimeoutSec 5) | Where-Object { $_.folder -eq $locked -and $_.problem }
+          }
+          $page = Invoke-WebRequest "$base/" -SkipHttpErrorCheck -TimeoutSec 5
+          Expect "$($page.StatusCode) $($page.Content)" "(?s)^503 .*Video folder\.\.\." "the page says what to do"
+          if ($page.Content -match "icacls|Terminal") { throw "the page shows a command" }
+          if ((Allow-Folder "C:\Windows\soccer-cam") -ne 3) { throw "a folder in Windows was not refused" }
+          if (Test-Path "C:\Windows\soccer-cam") { throw "a refused folder was made" }
+          if ((Allow-Folder $locked) -ne 0) { throw "the video folder was not opened to the service" }
+          $null = Wait-For "the dashboard after the folder was opened" 180 { Invoke-WebRequest "$base/config" -TimeoutSec 5 }
+          Expect (Get-Content (Join-Path $locked "camera_state.json") -Raw) "2026-12-01 10:00:00" "what was already downloaded is still known"
+          icacls $locked /remove:g "NT SERVICE\SoccerCamService" | Out-Null
+          Install $new
+          Expect (icacls $locked) "SoccerCamService:\(OI\)\(CI\)\(M\)" "an update gives access to the chosen folder again"
+          $null = Wait-For "the dashboard after the update" 180 { Invoke-WebRequest "$base/config" -TimeoutSec 5 }
+
           # A service's own environment, which only administrators can set.
           foreach ($name in "SoccerCamService", "SoccerCamUpdater") {
             New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$name" -Name Environment -PropertyType MultiString `
@@ -555,7 +587,7 @@ jobs:
           if (-not $ok) {
             foreach ($name in "SoccerCamService", "SoccerCamUpdater") { sc.exe query $name; sc.exe qc $name; sc.exe sdshow $name }
             Get-ItemProperty "HKLM:\Software\SoccerCam\ServiceState" -ErrorAction SilentlyContinue | Format-List
-            Get-ChildItem $data, $videos, $update -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object {
+            Get-ChildItem $data, $videos, $locked, $update -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object {
               Write-Host "::group::$($_.FullName)"
               Get-Content $_.FullName -Tail 200
               Write-Host "::endgroup::"

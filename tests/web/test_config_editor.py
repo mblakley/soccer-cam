@@ -775,5 +775,6 @@ def test_only_a_changed_folder_is_checked(client, config_path, monkeypatch):
     fields["STORAGE.path"] = "/data/elsewhere"
     resp = client.post("/config", data=fields)
     assert resp.status_code == 422
-    assert "No: /data/elsewhere" in resp.text and "icacls" in resp.text
+    assert "No: /data/elsewhere" in resp.text and "Video folder..." in resp.text
+    assert "icacls" not in resp.text
     assert load_config(config_path).storage.path == before
