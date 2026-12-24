@@ -328,6 +328,27 @@ def render_all() -> dict[str, str]:
     )
     pages["waiting-for-drive.html"] = waiting_page.render(Path("S:/Soccer-Cam"), "")
 
+    # The YouTube step: before connecting, the last step, and done.
+    for name, connected, project in (
+        ("setup-youtube.html", False, ""),
+        ("setup-youtube-last-step.html", True, ""),
+        ("setup-youtube-connected.html", True, "soccer-cam-example"),
+    ):
+        pages[name] = setup_router._page(
+            "youtube",
+            "YouTube uploads",
+            "Upload your finished games to your own channel.",
+            setup_router._render_publisher_youtube_body(
+                {
+                    "connected": connected,
+                    "quota_project": project,
+                    "no_channel": False,
+                    "provisioning": False,
+                },
+                setup_router._render_youtube_body(False, False, nav=False),
+            ),
+        )
+
     pages["setup-tracking.html"] = setup_router._page(
         "tracking",
         "Ball tracking",
