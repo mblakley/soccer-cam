@@ -1,5 +1,10 @@
 # Current Status
 
+## 2026-12-23 — Ball tracking is a choice in setup
+
+- Setup and Settings offer homegrown (picked), AutoCam or none. Homegrown needs no sign-in.
+  See DECISIONS 2026-12-23 (b).
+
 ## 2026-12-23 — The full-field video uploads first
 
 - With processing on, the full-field video uploads right after the trim. The ball-following video

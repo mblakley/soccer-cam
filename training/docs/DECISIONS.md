@@ -6,6 +6,23 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-23 (b): Setup asks who follows the ball, with homegrown picked
+
+**Context.** Setup turned tracking on only for people signed in to Team Tech Tools, so everyone
+else got no tracked video and no question about it. The homegrown models need no sign-in: the field
+and ball models are public release files, checked by SHA-256, and the person model ships with the
+program. Only a step with a licensed `model_key` needs an account.
+
+**Decision.** Setup has a Ball tracking step: homegrown (picked), AutoCam or none, signed in or
+not. Settings has the same choice, in place of the `[PIPELINE] enabled` toggle. A choice is stored
+as the pipeline's steps (`pipeline/tracking_choice.py`), not as a setting of its own. Choosing
+AutoCam is refused, with the reason, when its program is not on the computer.
+
+**How to apply.** An installation that finished setup keeps what it has until someone changes it.
+Switching away keeps each step's settings and remembers the step list (`previous_steps`), so
+switching back runs the same steps in the same order. An AutoCam step keeps its own path until
+someone changes the choice or the path; older installs have the path only there.
+
 ## 2026-12-23: The full-field video uploads as soon as the game is trimmed
 
 **Context.** The upload was queued when processing ended, so a full game waited for hours of ball

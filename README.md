@@ -27,7 +27,7 @@ The pipeline is fully automatic after initial setup. It recovers from crashes, r
 ## Features
 
 - **Multi-camera support** -- Dahua and Reolink panoramic cameras (180-degree field of view)
-- **Built-in ball tracking and virtual camera** -- optional local pipeline using openly published GPL-3.0 field and ball models plus a bundled person detector to render a 1080p broadcast-style view following play (no account required)
+- **Built-in ball tracking and virtual camera** -- optional local pipeline using openly published GPL-3.0 field and ball models plus a bundled person detector to render a 1080p broadcast-style view following play (no account required). On by default; setup and Settings let you choose AutoCam or none instead
 - **Automatic file grouping** -- clips recorded within 5 seconds of each other are combined
 - **Smart game detection** -- TeamSnap and PlayMetrics integration auto-populates match info
 - **NTFY push notifications** -- asks you to identify game start/end times from your phone

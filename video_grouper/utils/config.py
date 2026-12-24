@@ -973,7 +973,8 @@ def _merge_autocam_section(config_dict: dict) -> None:
             continue
         step_cfg = spec.setdefault("config", {})
         for key, value in shared.items():
-            step_cfg.setdefault(key, value)
+            if not step_cfg.get(key):  # an empty setting is not a value
+                step_cfg[key] = value
 
 
 def save_config(config: Config, config_path: Path):
@@ -1051,6 +1052,8 @@ def save_config(config: Config, config_path: Path):
             }
             if value.steps:
                 main["steps"] = ", ".join(value.steps)
+            if value.previous_steps:
+                main["previous_steps"] = ", ".join(value.previous_steps)
             parser["PIPELINE"] = main
             for step_id, spec in value.step_specs.items():
                 section_items = {"type": spec.type}

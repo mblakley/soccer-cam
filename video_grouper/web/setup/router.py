@@ -26,7 +26,7 @@ from video_grouper.api_integrations.ttt_api import (
     saved_session_path,
     select_recording_team,
 )
-from video_grouper.pipeline.presets import apply_preset
+from video_grouper.pipeline import tracking_choice
 from video_grouper.utils.config import (
     CameraConfig,
     Config,
@@ -136,6 +136,9 @@ form label input,
 form label select {
   margin-top: 6px;
 }
+form label input[type='radio'] { margin: 0 8px 0 0; vertical-align: -2px; }
+.autocam-only { display: none; padding-left: 24px; }
+form:has(input[value='autocam']:checked) .autocam-only { display: block; }
 
 .path-list { max-height: 280px; overflow-y: auto; }
 .path-chip {
@@ -444,11 +447,12 @@ _CAMERA_TEST_JS = """
 </script>
 """
 
-_STEPS = ("welcome", "storage", "camera", "ttt", "youtube", "summary")
+_STEPS = ("welcome", "storage", "camera", "tracking", "ttt", "youtube", "summary")
 _STEP_LABELS = {
     "welcome": "Welcome",
     "storage": "Storage",
     "camera": "Camera",
+    "tracking": "Ball tracking",
     "ttt": "Team Tech Tools",
     "youtube": "YouTube",
     "summary": "Review & save",
@@ -737,7 +741,7 @@ def _render_ttt_body(
     nav = (
         '<a class="btn-ghost btn" href="/">Back to status</a>'
         if manage
-        else '<a class="btn-ghost btn" href="/setup/camera">Back</a>'
+        else '<a class="btn-ghost btn" href="/setup/tracking">Back</a>'
         '<form method="post" action="/setup/ttt/skip" class="inline">'
         '<button type="submit" class="btn-ghost btn">Choose a team later</button></form>'
     )
@@ -815,7 +819,7 @@ def _render_ttt_body(
         + (
             nav
             if manage
-            else '<a class="btn-ghost btn" href="/setup/camera">Back</a>'
+            else '<a class="btn-ghost btn" href="/setup/tracking">Back</a>'
             '<a class="btn-ghost btn" href="/setup/youtube">Skip &mdash; sign in later</a>'
         )
         + "</div>"
@@ -1093,10 +1097,10 @@ def _camera_settings_body(results, *, plan: bool, known_as: str = "") -> str:
             '<a class="btn btn-secondary" href="/setup/camera/configure">Try again</a>'
         )
     if to_apply:
-        buttons.append('<a class="btn-ghost btn" href="/setup/ttt">Skip</a>')
+        buttons.append('<a class="btn-ghost btn" href="/setup/tracking">Skip</a>')
         buttons.append('<button class="btn" type="submit">Apply</button>')
     else:
-        buttons.append('<a class="btn" href="/setup/ttt">Continue</a>')
+        buttons.append('<a class="btn" href="/setup/tracking">Continue</a>')
     lines.append(f'<div class="row">{"".join(buttons)}</div>')
     return (
         '<form method="post" action="/setup/camera/configure">'
@@ -1717,7 +1721,9 @@ def build_router(
         state.camera_skipped = False
         state.camera_settings = []
         # A Reolink is configured through its own API next; other makes go on.
-        nxt = "/setup/camera/configure" if camera_type == "reolink" else "/setup/ttt"
+        nxt = (
+            "/setup/camera/configure" if camera_type == "reolink" else "/setup/tracking"
+        )
         return _redirect_with_cookie(nxt, token)
 
     def _reolink_for(state):
@@ -1769,7 +1775,7 @@ def build_router(
         if state is None:
             return RedirectResponse(url="/setup/welcome", status_code=303)
         if _settings_step(state) is None:
-            return RedirectResponse(url="/setup/ttt", status_code=303)
+            return RedirectResponse(url="/setup/tracking", status_code=303)
 
         cam = _reolink_for(state)
         try:
@@ -1818,7 +1824,7 @@ def build_router(
         if state is None:
             return RedirectResponse(url="/setup/welcome", status_code=303)
         if _settings_step(state) is None:
-            return RedirectResponse(url="/setup/ttt", status_code=303)
+            return RedirectResponse(url="/setup/tracking", status_code=303)
 
         # The picture profile is on unless its box was offered and unticked
         # (no box: it was already set, and Apply still reads it back); the
@@ -1865,6 +1871,67 @@ def build_router(
         state.camera_skipped = True
         state.camera_ip = ""
         state.camera_password = ""
+        return _redirect_with_cookie("/setup/tracking", token)
+
+    def _tracking_page(state, message: str = "", status_code: int = 200):
+        existing = _existing_config()
+        choice = state.tracking or (
+            tracking_choice.HOMEGROWN
+            if _should_seed_pipeline(existing)
+            else tracking_choice.current_choice(existing.pipeline)
+        )
+        path = (
+            state.autocam_path
+            or (tracking_choice.configured_autocam(existing) if existing else "")
+            or tracking_choice.find_autocam()
+        )
+        return HTMLResponse(
+            _page(
+                "tracking",
+                "Ball tracking",
+                "Make a video that follows the ball, beside the full-field one.",
+                _tracking_body(choice, path or "", message),
+            ),
+            status_code=status_code,
+        )
+
+    @router.get("/tracking", response_class=HTMLResponse)
+    def tracking_get(request: Request) -> HTMLResponse:
+        token, state = _get_or_create(request)
+        resp = _tracking_page(state)
+        resp.set_cookie(
+            key=cookie_name(),
+            value=token,
+            max_age=3600,
+            httponly=True,
+            samesite="lax",
+        )
+        return resp
+
+    @router.post("/tracking", response_class=HTMLResponse)
+    def tracking_post(
+        request: Request,
+        tracking: str = Form(...),
+        autocam_path: str = Form(""),
+    ) -> Response:
+        token = request.cookies.get(cookie_name())
+        state = get(token)
+        if state is None:
+            return RedirectResponse(url="/setup/welcome", status_code=303)
+        if tracking not in (
+            *(value for value, _, _ in tracking_choice.CHOICES),
+            tracking_choice.CUSTOM,
+        ):
+            return _tracking_page(state, "Choose one of the options.", 422)
+        state.tracking = tracking
+        state.autocam_path = autocam_path.strip()
+        if tracking == tracking_choice.AUTOCAM:
+            problem = tracking_choice.autocam_problem(state.autocam_path)
+            if problem:
+                page = _tracking_page(state, problem, 422)
+                # Not accepted: the wizard keeps its default until it is.
+                state.tracking = ""
+                return page
         return _redirect_with_cookie("/setup/ttt", token)
 
     def _ttt_status(storage: str | None) -> dict:
@@ -2180,23 +2247,12 @@ def build_router(
             "set up later from the dashboard</span></dd>"
         )
         existing = _existing_config()
-        if not _should_seed_pipeline(existing):
-            tracking = "Setup will keep your current video processing settings."
+        if state.tracking:
+            tracking = _tracking_summary(state.tracking)
+        elif _should_seed_pipeline(existing):
+            tracking = _tracking_summary(tracking_choice.HOMEGROWN)
         else:
-            # Preview the same endpoint-specific session that Finish will use.
-            storage: str | None = state.storage_path
-            if not saved_session_path(state.storage_path, api_base_url).exists():
-                storage = service_storage
-            if _ttt_status(storage).get("authenticated"):
-                tracking = (
-                    "Your videos will automatically follow the ball because you "
-                    "signed in to Team Tech Tools."
-                )
-            else:
-                tracking = (
-                    "Ball tracking is off. You can sign in to Team Tech Tools "
-                    "and turn it on later in Settings."
-                )
+            tracking = "Setup will keep your current video processing settings."
         camera_line = (
             "<dt>Camera</dt><dd><span class='muted'>Skipped &mdash; add one "
             "later from the dashboard</span></dd>"
@@ -2325,6 +2381,57 @@ def _upsert_camera(cameras: list[dict], state) -> list[dict]:
     return merged
 
 
+def _tracking_body(choice: str, autocam_path: str, message: str = "") -> str:
+    """The ball-tracking step: one choice, plus where AutoCam is."""
+    options = list(tracking_choice.CHOICES)
+    if choice == tracking_choice.CUSTOM:
+        options.append(
+            (
+                tracking_choice.CUSTOM,
+                "Keep my processing steps",
+                "Leaves the steps in config.ini as they are.",
+            )
+        )
+    rows = []
+    for value, name, meaning in options:
+        rows.append(
+            f'<label><input type="radio" name="tracking" value="{value}"'
+            f"{' checked' if value == choice else ''}> {html.escape(name)}"
+            f'<span class="hint">{html.escape(meaning)}</span></label>'
+        )
+        if value == tracking_choice.AUTOCAM:
+            problem = tracking_choice.autocam_problem(autocam_path)
+            status = "" if message else "AutoCam isn't installed on this computer. "
+            if not problem:
+                status = "AutoCam is installed. "
+            elif not message and not tracking_choice.ON_WINDOWS:
+                status = f"{problem} "
+            rows.append(
+                '<div class="autocam-only"><label>Where AutoCam is'
+                '<input type="text" class="mono" name="autocam_path" '
+                f'value="{html.escape(autocam_path)}">'
+                f'<span class="hint">{html.escape(status)}After choosing AutoCam, '
+                "sign out of Windows and back in once so the Soccer-Cam tray icon "
+                "picks it up.</span></label></div>"
+            )
+    alert = f'<p class="warn">{html.escape(message)}</p>' if message else ""
+    return (
+        f'{alert}<form method="post" action="/setup/tracking">{"".join(rows)}'
+        '<p class="muted">You can change this later in '
+        '<a href="/config#sec-tracking">Settings</a>.</p>'
+        '<div class="row"><a class="btn-ghost btn" href="/setup/camera">Back</a>'
+        '<button class="btn" type="submit">Continue</button></div></form>'
+    )
+
+
+def _tracking_summary(choice: str) -> str:
+    return {
+        tracking_choice.HOMEGROWN: "Homegrown. Your videos follow the ball.",
+        tracking_choice.AUTOCAM: "AutoCam. Your videos follow the ball.",
+        tracking_choice.NONE: "None. Only the full-field video.",
+    }.get(choice, "Your own processing steps.")
+
+
 def _should_seed_pipeline(existing: Config | None) -> bool:
     return existing is None or (
         not existing.setup.onboarding_completed and not existing.pipeline.steps
@@ -2345,8 +2452,10 @@ def _build_config(
                                        alone when the camera step was skipped
       * ``YOUTUBE.enabled``         -- not the section, so playlists survive
       * ``SETUP.onboarding_completed``
-      * ``PIPELINE``                -- seeded on initial setup if empty
-      * ``TTT.enabled``             -- turned on with tracking on initial setup
+      * ``PIPELINE``                -- the ball-tracking answer; homegrown on
+                                       initial setup when the step was not
+                                       reached, else left alone
+      * ``TTT.enabled``             -- turned on when signed in on initial setup
     """
     if existing is not None:
         data = existing.model_dump(by_alias=True)
@@ -2360,11 +2469,9 @@ def _build_config(
             by_alias=True
         )
 
-    if _should_seed_pipeline(existing):
-        data["PIPELINE"] = apply_preset("homegrown", enabled=signed_in).model_dump()
-        if signed_in:
-            # The service selects the licence and recording providers from this flag.
-            data["TTT"]["enabled"] = True
+    if signed_in and _should_seed_pipeline(existing):
+        # The service selects the licence and recording providers from this flag.
+        data["TTT"]["enabled"] = True
     team_id = getattr(state, "ttt_team_id", "")
     if team_id:
         data["TTT"]["team_id"] = team_id
@@ -2391,7 +2498,20 @@ def _build_config(
     setup["onboarding_completed"] = True
     data["SETUP"] = setup
 
-    return Config.model_validate(data, by_alias=True, by_name=True)
+    config = Config.model_validate(data, by_alias=True, by_name=True)
+    tracking = getattr(state, "tracking", "")
+    if not tracking and _should_seed_pipeline(existing):
+        tracking = tracking_choice.HOMEGROWN
+    path = getattr(state, "autocam_path", "")
+    if tracking and (
+        tracking != tracking_choice.current_choice(config.pipeline)
+        or (
+            tracking == tracking_choice.AUTOCAM
+            and path != tracking_choice.configured_autocam(config)
+        )
+    ):
+        tracking_choice.set_choice(config, tracking, autocam_path=path)
+    return config
 
 
 # Optional helper used by the dashboard to detect "no config yet" and

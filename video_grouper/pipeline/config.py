@@ -41,11 +41,13 @@ class PipelineConfig(BaseModel):
     gpu_concurrency: int = 1
     ram_heavy_concurrency: int = 1
     steps: list[str] = Field(default_factory=list)
+    # The steps the ball-tracking choice replaced last, for switching back.
+    previous_steps: list[str] = Field(default_factory=list)
     step_specs: dict[str, PipelineStepSpec] = Field(default_factory=dict)
 
     model_config = {"populate_by_name": True}
 
-    @field_validator("steps", mode="before")
+    @field_validator("steps", "previous_steps", mode="before")
     @classmethod
     def _split_csv(cls, v: Any) -> Any:
         """Accept a CSV string from INI as well as a list."""

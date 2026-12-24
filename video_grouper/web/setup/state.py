@@ -36,6 +36,11 @@ class WizardState:
     # updates that camera instead of adding another).
     camera_serial: str = ""
     camera_mac: str = ""
+    # The ball-tracking answer (see pipeline/tracking_choice.py). Empty: the step
+    # was not reached, so a first setup gets homegrown and a finished one keeps
+    # what it has.
+    tracking: str = ""
+    autocam_path: str = ""
     # The camera-settings step's outcome, one {"group", "status", "summary"}
     # per group, for the summary page. Empty: not run (or not a Reolink).
     camera_settings: list[dict] = field(default_factory=list)
