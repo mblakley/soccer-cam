@@ -24,10 +24,22 @@ uv sync              # scoring, films and pictures
 uv sync --extra ml   # adds PyTorch, for training and for score.py
 ```
 
-The commands below use these. The shares are the ones the GPU server publishes.
+Run everything in one PowerShell window. Sign in to the GPU server's shares first, and keep the window
+open: closing it signs out. Never rely on a share that already opens, because another program's
+sign-in ends when that program does (on 2026-12-23 that stopped five runs partway).
 
 ```powershell
-$server   = '<GPU server>'
+$server = '<GPU server>'
+$cred   = Import-Clixml '<saved credential for the server>'
+foreach ($share in 'video', 'training') {
+    New-PSDrive -Name "hare-$share" -PSProvider FileSystem -Root "\\$server\$share" `
+        -Credential $cred -ErrorAction Stop
+}
+```
+
+The commands below use these:
+
+```powershell
 $game     = "\\$server\video\<team folder>\<game folder>"   # holds game.json and the marks
 $run      = '<folder with manifest.json and hare.onnx>'
 $work     = '<a private folder outside the checkout>'
