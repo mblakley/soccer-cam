@@ -58,7 +58,12 @@ foreach ($share in 'video', 'training') {
     New-PSDrive -Name "hare-$share" -PSProvider FileSystem -Root "\\$server\$share" `
         -Credential $cred -ErrorAction Stop
 }
+# the game registry and build specs name videos as F:\..., the server's own drive letter
+New-PSDrive -Name F -PSProvider FileSystem -Root "\\$server\video" -Credential $cred -Persist `
+    -ErrorAction Stop
 ```
+
+End with `Remove-PSDrive F`.
 
 The commands below use these:
 
