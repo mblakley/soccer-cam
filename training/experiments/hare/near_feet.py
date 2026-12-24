@@ -49,7 +49,7 @@ REFERENCE = "autocam_detections.jsonl"
 NEAR_Y, SAME_PX = 1000, 30
 LIKELY, WEAK, RIVAL = 0.4, 0.6, 0.75
 APART_S, SHOWN = 3.0, 768
-WIDEST = 480  # source px of the widest picture: two spots further apart are not shown together
+WIDEST = 640  # source px of the widest picture: two spots further apart are not shown together
 
 
 def at_feet(xy, boxes) -> bool:
