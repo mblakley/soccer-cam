@@ -318,15 +318,25 @@ def _sha256(path):
     return digest.hexdigest()
 
 
+def code_commit(folder=Path(__file__).resolve().parent):
+    """The commit this code is at.
+
+    A code export on a worker has no git history: it names its commit in a ``COMMIT``
+    file at the top of the export.
+    """
+    found = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=folder, capture_output=True, text=True
+    )
+    if found.returncode == 0:
+        return found.stdout.strip()
+    for parent in (Path(folder), *Path(folder).parents):
+        if (parent / "COMMIT").is_file():
+            return (parent / "COMMIT").read_text(encoding="utf-8-sig").strip()
+    raise RuntimeError(f"{folder} is neither a git checkout nor a code export")
+
+
 def _provenance(inputs):
-    repo = Path(__file__).resolve().parent
-    commit = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
+    commit = code_commit()
     return {
         "git_commit": commit,
         "inputs": {str(p): _sha256(p) for p in inputs},

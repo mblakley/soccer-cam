@@ -25,7 +25,6 @@ import argparse
 import hashlib
 import json
 import math
-import subprocess
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from itertools import repeat
@@ -34,6 +33,7 @@ from pathlib import Path
 import numpy as np
 from scipy.optimize import least_squares
 
+from training.player_tracks.ball_sources import code_commit
 from training.player_tracks.camera import FieldCamera
 from training.player_tracks.flights import fixed_spots
 from training.player_tracks.observations import Observations
@@ -674,22 +674,12 @@ def _sha256(path):
     return digest.hexdigest()
 
 
-def _commit():
-    return subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=Path(__file__).resolve().parent,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-
-
 def run(args):
     rules = Rules(field_length_m=args.field_length)
     camera = FieldCamera.load(args.camera)
     proj = Projector(camera, rules.field_length_m)
     play = [tuple(int(v) for v in w.split(":")) for w in args.play]
-    commit = _commit()  # as the run starts: the checkout may move while it works
+    commit = code_commit()  # as the run starts: the checkout may move while it works
     windows, seconds = load_samples(args.candidates, camera, play, rules)
     frames = np.array(sorted(seconds))
     stamps = np.array([seconds[f] for f in frames])

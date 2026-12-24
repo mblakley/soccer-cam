@@ -182,3 +182,10 @@ def test_a_game_without_the_other_renderer_scores_our_track_alone(tmp_path):
     assert (
         scores["segment_track"]["like_for_like_stride4"]["all"]["measured_share"] == 1
     )
+
+
+def test_a_code_export_names_its_commit(tmp_path):
+    (tmp_path / "COMMIT").write_text("abc123\n")
+    package = tmp_path / "training"
+    package.mkdir()
+    assert ball_sources.code_commit(package) == "abc123"
