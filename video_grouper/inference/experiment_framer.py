@@ -126,6 +126,9 @@ class PathConfig:
     tilt_edge: float = 0.85
     # Aim this share of the half view below the ball, so the ball sits above the middle.
     tilt_aim: float = 0.0
+    # The same for play near the camera, reached where the view is 1.5 times its narrowest and
+    # wider; negative aims above the ball, so that players behind it show. None: as far away.
+    tilt_aim_near: float | None = None
     pan_speed_deg_s: float = 30.0
     pan_accel_deg_s2: float = 40.0
     tilt_speed_deg_s: float = 8.0
@@ -1385,13 +1388,21 @@ def plan_clip(
         reference_projection=reference_projection,
         geometry_cache=geometry_cache,
     )
+    aim = np.full(n, path_cfg.tilt_aim)
+    if path_cfg.tilt_aim_near is not None:
+        narrowest = path_cfg.lens_min_deg
+        aim = np.interp(
+            lens_path,
+            [narrowest, 1.5 * narrowest],
+            [path_cfg.tilt_aim, path_cfg.tilt_aim_near],
+        )
     if path_cfg.blank_margin_deg:
         spare = np.clip((tilt_hi - tilt_lo) / 2, 0.0, path_cfg.blank_margin_deg)
         tilt_lo, tilt_hi = tilt_lo + spare, tilt_hi - spare
     tilt = solve_axis(
         [
             (
-                ball_pitch + path_cfg.tilt_aim * half_v,
+                ball_pitch + aim * half_v,
                 path_cfg.tilt_dead_zone * half_v,
                 w_ball,
                 0,

@@ -213,6 +213,12 @@ FRAMINGS = {
     # 32 m of field around the ball in place of 45 m
     "tight22": {"lens_min_deg": 22.0, "view_width_m": 32.0, **CLOSER},
 }
+# The same, with a far ball at mid-height and a near one in the lower half, players behind it in view.
+FRAMINGS["middle22"] = FRAMINGS["tight22"] | {
+    "tilt_aim": 0.0,
+    "tilt_aim_near": -0.25,
+    "tilt_dead_zone": 0.1,
+}
 
 
 def choose(

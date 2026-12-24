@@ -1,7 +1,7 @@
 # Show the same ball path with other framings: score the pictures, and film them under the present framing.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File training\experiments\hare\run_clip_framing.ps1 `
-#       -Work <private folder of run_clip_finds.ps1> [-Clips p01,long01] [-Framings close28,close22,tight22]
+#       -Work <private folder of run_clip_finds.ps1> [-Clips p01,long01] [-Framings tight22,middle22]
 #       [-Every 8] [-SpareSeconds 10] [-HeadWeight 0.3] [-NoFilms]
 #
 # The framings are those of clip_path.py (FRAMINGS). Paths go to <Work>\framing\<clip>-<framing>, "now" being
@@ -12,7 +12,7 @@
 param(
   [Parameter(Mandatory)][string]$Work,
   [string[]]$Clips = @('p01', 'long01'),
-  [string[]]$Framings = @('close28', 'close22', 'tight22'),
+  [string[]]$Framings = @('tight22', 'middle22'),
   [int]$Every = 8,
   [double]$SpareSeconds = 10,
   [double]$HeadWeight = -1,

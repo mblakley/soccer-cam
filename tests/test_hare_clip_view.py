@@ -22,7 +22,7 @@ def paths(tmp_path, mock_file_system):
     finds = {str(t): [[3600 + t, 260, 0.9]] for t in range(0, 200, 8)}
     boxes = [[3500 + 40 * i, 215, 3520 + 40 * i, 270] for i in range(12)]
     people = dict.fromkeys(finds, boxes)
-    for name in ("now", "tight22"):
+    for name in ("now", "tight22", "middle22"):
         out = tmp_path / name
         out.mkdir()
         framing = clip_path.FRAMINGS.get(name)
@@ -51,6 +51,20 @@ def test_a_closer_framing_shows_bigger_players_no_black_and_the_same_ball(paths)
     assert near["player_height"]["far"][1] > 1.2 * now["player_height"]["far"][1]
     assert near["black_most"] < 0.001
     assert np.isfinite(near["turning"]["p95_deg_s"]).all()
+
+
+def height_of(folder, frame=80):
+    """Where the ball stands in the picture: -1 is the top edge, 1 the bottom."""
+    cam = json.loads((folder / "clip-framer-camera-path.json").read_text())
+    ball = json.loads((folder / "hare-track-evidence.json").read_text())["final"]
+    row = cam["frames"][frame]
+    _, y, lens = clip_view.clip_command(row)
+    return (ball[str(frame)][1] - y) / (cam["src_w"] / 180) / (lens * 9 / 32)
+
+
+def test_a_far_ball_can_be_held_lower_in_the_picture(paths):
+    folder, _ = paths
+    assert height_of(folder / "middle22") > height_of(folder / "tight22") + 0.02
 
 
 def test_an_unknown_setting_is_refused(paths):

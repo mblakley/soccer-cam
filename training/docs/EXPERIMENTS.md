@@ -90,9 +90,17 @@ Job 3134ad, code `7f279d2c`, same clips, marks and ball paths as before. No look
 - `tight22` is the only one that also makes the players near the camera larger (143 and 152 px, 111 and 102
   now), so far and near players differ least in size.
 
-**Next, fixed before the run:** the same three on the Cuyahoga practice clip, 65 marks, which nobody has looked
-at for framing. `close28` is kept if it loses at most one mark there and has no look with more than 0.1% black.
-The other two are measured for information; they do not come back in by that clip alone.
+**One more version, fixed before the run.** The Lakefront stills show the play in the upper third with empty
+grass below. `close28`, `close22` and `tight22` aim below the ball, and without black that only pushes play up. The marks newly lost on
+Lakefront, and one on Western, are high kicks that leave through the top; the other new losses on Western are
+a wrong ball position. `middle22` is `tight22` with a far ball at mid-height (as far as the recording
+allows) and a near one in the lower half. Same two clips, same rule: at least 206 marks, and no look with more than
+0.1% black.
+
+**Then Cuyahoga, once.** Its 65 marks have not been looked at for framing. If `middle22` passes, it is measured
+there beside today's framing and is kept if it loses at most one mark and has no look with more than 0.1% black.
+If it does not pass, `close28` is the one that has to pass there. The others are measured for information.
+Whether a closer picture is worth a few lost marks is decided by watching.
 
 ## 2026-12-24 — Result: searching only around a few candidates loses the ball on Western; not adopted
 
