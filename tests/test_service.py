@@ -1,4 +1,5 @@
 import sys
+import time
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -157,6 +158,61 @@ class TestMissingStorageDrive:
         assert service._wait_for_storage(Path("S:/Soccer-Cam"), logger) is True
         assert not answers
         logger.error.assert_called_once()  # not once per look
+
+    def test_a_page_says_so_until_the_drive_is_back(self, monkeypatch):
+        """Then the page makes room for the real one, on the same port."""
+        import socket
+        import urllib.error
+        import urllib.request
+
+        from video_grouper.utils import service_access
+        from video_grouper.utils.config import TTTConfig
+
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            port = free.getsockname()[1]
+        seen = []
+
+        def look(folder):
+            return "" if seen else "can't save"
+
+        def wait(event, milliseconds):
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                try:
+                    urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5)
+                except urllib.error.HTTPError as answer:
+                    seen.append((answer.code, answer.read().decode()))
+                    break
+                except OSError:
+                    time.sleep(0.1)
+            return mock_win32event.WAIT_TIMEOUT
+
+        monkeypatch.setattr(service_access, "cannot_save_in", look)
+        monkeypatch.setattr(mock_win32event.WaitForSingleObject, "side_effect", wait)
+        service = SoccerCamService(args=())
+        web = TTTConfig(auth_server_port=port)
+        assert service._wait_for_storage(Path("S:/Soccer-Cam"), MagicMock(), web)
+        ((code, page),) = seen
+        assert code == 503 and "S:" in page
+        with socket.socket() as again:
+            assert again.connect_ex(("127.0.0.1", port)) != 0
+
+    def test_a_page_that_cannot_open_does_not_stop_the_wait(self, monkeypatch):
+        from video_grouper.utils import service_access
+        from video_grouper.utils.config import TTTConfig
+        from video_grouper.web import waiting_page
+
+        monkeypatch.setattr(
+            waiting_page, "create_app", MagicMock(side_effect=RuntimeError("no"))
+        )
+        answers = ["can't save", ""]
+        monkeypatch.setattr(
+            service_access, "cannot_save_in", lambda folder: answers.pop(0)
+        )
+        mock_win32event.WaitForSingleObject.return_value = mock_win32event.WAIT_TIMEOUT
+        service = SoccerCamService(args=())
+        assert service._wait_for_storage(Path("S:/x"), MagicMock(), TTTConfig())
 
 
 class TestUpdaterService:
