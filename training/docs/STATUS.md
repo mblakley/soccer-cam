@@ -17,33 +17,26 @@ Over the whole field of four unseen games the hare's best find is the ball in
 231 of 476 marked frames, against 337 for the reference detector. It sees the
 ball about as often but ranks shoes, badges and shirt numbers above it. Next:
 score Detector B the same way, then train on those checked mistakes.
-2026-12-24: training on 193 checked wrong finds helped a little on two practice games (mean 107 against
-101 of 181) but the best such model scored 191 of 476 on the four unseen games. v8 seed 1 stays. Most
-of the loss is one still object in one game. Ignoring finds that never move (`ignore_still`) takes v8
-seed 1 from 231 to 305 of 476 on those games, against 341 for the reference with the same rule. Joining
-whole-field searches 2.5 s apart does not follow the ball. Movement
-between frames does not narrow the search either. Searching only the field gives 267 of the 349 marks
-that are on it, against 286. Running on the
-4070 as job 3131 since 08:10: training with crops shrunk to one ball size, 10 and 6 px, against full
-size (plan and rule in EXPERIMENTS). If the ball still shows at a small size, the next step is one pass
-over the whole field in place of about 300 crops. Then a test of where players look. **Order of work since
-2026-12-24 (Mark):** follow the ball well first, on the 4070; then speed on its processor; the laptop only
-after that. Films so far had a ball position in only 8% and 36% of their frames, while the ball is among
-the first three finds of a whole-field search in 90% of the marks. The main reason: a time allowance
-refused about 80% of the searches the tracker asked for. Next: the plan at the top of EXPERIMENTS,
-answering every request with the hare and counting where marks are lost, once job 3131 has finished. **The goal
-since 2026-12-24 (Mark) is a smooth path that is roughly right,** not a find in every frame (DECISIONS);
-`path_score.py` measures it. **Base to beat:** Detector B with the
-shared framer, looking every 8 frames: on the right ball 82% of the judged time, on a wrong object 9%. The
-hare's finds in that same framer, with balls lying still beside the field left out, are now at 87% and 9%
-on the same practice clips. Counting finds on a player's head for less did not help (86% and 10%) and is
-left out. **Framing:** `close28` (28 degrees, no black) passed its rule on three practice clips; `middle22`
-(closer still) missed by one mark on two of them and waits for a choice by watching. The test on an unseen
-game is built (`run_game_test.ps1`) and waits for that choice. Searching only around 5 or 12 candidates loses the ball on Western (83% and 85% on the right ball,
-12% and 11% on a wrong object) and is not adopted; the whole-field search alone takes an estimated 4 to 5
-hours a game on the 4070 machine's processor. Next: a closer picture with no black, then one test on the
-unseen Lakefront SC Sullivan 06.06. Round 3131 is paused after three of nine trainings; the rest is queued. The older training
-games hold few marks, so turf, extra lines and indoor light are barely covered yet.
+**2026-12-24, where it stands.** Order of work (Mark): follow the ball well on the 4070 first, then speed on its
+processor, a laptop only after that. The aim is a smooth path that is roughly right, measured by
+`path_score.py`, not a find in every frame. Details are in EXPERIMENTS under the same date.
+
+- **Finder:** v8 seed 1 stays. On four unseen games its best find is the ball in 231 of 476 marks, 305 when finds that
+  never move are ignored (reference 341), and 267 of the 349 marks on the field (reference 286). The ball is among
+  its finds in 328 of those 349, so the limit is choosing.
+- **Path:** the shared path chooser with a look over the whole field every 8 frames, balls lying still beside the field
+  left out: 86.8% of the time on the right ball and 9.0% on a wrong object on three practice clips (Detector B 82.1%
+  and 9.9%). The hare's own tracking loop is dropped: 6 of 95 marks right even with every search it asked for.
+- **Tried and left out:** training on 193 checked wrong finds, joining looks 2.5 s apart, movement between frames,
+  a short list of candidates, counting finds on heads for less.
+- **Framing:** the closer view is the default, chosen by Mark by watching (DECISIONS). It missed its rule by one
+  mark (205 of 227; before 210). It is measured again after the trainings, with `close28` beside it.
+- **Next, in this order:** the marks by keyframe cycle and by nearest player; a find judged over nine frames; the six
+  trainings left of the size round; the whole-game test on Fairport 05.28 (practice); then once on the unseen
+  Lakefront SC Sullivan 06.06, whose finder scores were read before.
+- **Open:** a look every 8 frames is a timer. That is fine for tests; what starts a search in the product is
+  not decided. The older training games hold few marks, so turf, extra lines and indoor light are barely covered.
+
 The goal and the steps for scoring, reviewing and retraining are in
 `training/experiments/hare/README.md`; work from there.
 

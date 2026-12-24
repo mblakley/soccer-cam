@@ -2,6 +2,32 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-24 — Result: more searching does not rescue the hare's own tracking loop; the loop is dropped
+
+**Answer.** The rule planned below ("let the hare search whenever the tracker asks") is failed clearly. One
+practice segment, Fairport 05.30, 95 ball marks, code `16d7c056`, one run each:
+
+| Of 95 marks | As in the films | Whole field searched whenever asked |
+|---|---:|---:|
+| On the ball | 0 | 6 |
+| On a wrong object | 1 | 43 |
+| No position | 94 | 46 |
+| Right less wrong | -1 | -37 (needed: +14 or more) |
+
+- The searches were made: 344 over the whole field, none refused. In 44 of the 89 marks that were not right, a search
+  had found the ball and the loop did not stay on it.
+- At the 23 moments without a visible ball it had a position in 14, against 1.
+- With the shared path chooser the same finder is on the right ball 86.8% of the time on three other practice
+  clips (entry "Leaving out balls that lie still beside the field"). So choosing over the whole clip works and
+  deciding frame by frame does not.
+
+**Decision.** The loop in `follow.py` gets no more work, and step 2 of its plan is not run. Settings from here:
+the shared path chooser, the whole field every 8 frames, balls lying still beside the field left out, no short list of
+candidates, nothing special for heads.
+
+**Time.** 5.2 hours per 90 minutes on the 4070 machine's processor for the film with these searches, camera shake
+included. The machine was short of memory, so this is not a firm number.
+
 ## 2026-12-24 — Planned: judge a find over nine frames instead of one
 
 **Question.** On the field the ball is among the hare's finds in 328 of 349 marks but best in 267. One picture may
