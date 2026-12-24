@@ -46,7 +46,6 @@ $env:PYTHONDONTWRITEBYTECODE = '1'
 $env:PATH = "$(Split-Path (Split-Path $Python))\Lib\site-packages\torch\lib;$env:PATH"
 
 # everything a later step needs, checked before the first long one
-Run @('training.experiments.hare.train', '--help') | Select-Object -First 1
 & $Python -c "import av, cv2, onnx, onnxruntime, torch; assert torch.cuda.is_available(), 'no CUDA'; print('torch', torch.__version__, 'onnx', onnx.__version__)"
 if ($LASTEXITCODE -ne 0) { Say 'refused: the Python environment cannot train and export a model'; exit 2 }
 
