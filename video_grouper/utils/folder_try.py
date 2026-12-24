@@ -39,6 +39,8 @@ def powershell(script: str) -> str:
         text=True,
         timeout=60,
         stdin=subprocess.DEVNULL,
+        # Not another PowerShell's modules, from whoever started this program.
+        env={k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"},
         creationflags=subprocess.CREATE_NO_WINDOW,
     )
     if done.returncode:
@@ -103,7 +105,15 @@ def put_back(name: str, before: tuple[Any, int] | None) -> None:
 
 
 def owner(path: Path) -> str:
-    return powershell(f"(Get-Acl -LiteralPath '{path}').Owner")
+    import win32security
+
+    descriptor = win32security.GetFileSecurity(
+        str(path), win32security.OWNER_SECURITY_INFORMATION
+    )
+    name, domain, _ = win32security.LookupAccountSid(
+        None, descriptor.GetSecurityDescriptorOwner()
+    )
+    return f"{domain}\\{name}"
 
 
 def probe(opened: Path, closed: Path) -> dict[str, object]:
