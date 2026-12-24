@@ -4,7 +4,8 @@
 #       -Spec <spec.json> -Work <private folder> -Server <GPU server> `
 #       -Practice '<team folder>\<game folder>','...'
 #
-# Run it from a clean Git checkout, as a job of the worker's queue (training/docs/FLEET.md). The
+# Run it from a clean Git checkout set up with `uv sync --frozen --extra ml`, as a job of the
+# worker's queue (training/docs/FLEET.md). The
 # account must be able to open the server's shares. Two arms are trained on the same data:
 # "with" the checked wrong finds, and "without" them (-Drop). Each finished model is scored on the
 # practice games, which must not be in the spec; held-out games are never scored here.
@@ -16,13 +17,14 @@ param(
   [Parameter(Mandatory)][string[]]$Practice,
   [int[]]$Seeds = @(0, 1, 2),
   [string]$Drop = 'checked,screened',
-  [string]$Python = 'C:\sc-worker\venv\Scripts\python.exe',
+  [string]$Python,
   [int]$Workers = 8,
   [switch]$BuildOnly
 )
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 Set-Location $repo
+if (-not $Python) { $Python = "$repo\.venv\Scripts\python.exe" }
 # `powershell -File` hands over a comma list as one string
 $Practice = @($Practice | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 
@@ -42,6 +44,11 @@ $env:PYTHONPATH = $repo
 $env:PYTHONUNBUFFERED = '1'
 $env:PYTHONDONTWRITEBYTECODE = '1'
 $env:PATH = "$(Split-Path (Split-Path $Python))\Lib\site-packages\torch\lib;$env:PATH"
+
+# everything a later step needs, checked before the first long one
+Run @('training.experiments.hare.train', '--help') | Select-Object -First 1
+& $Python -c "import av, cv2, onnx, onnxruntime, torch; assert torch.cuda.is_available(), 'no CUDA'; print('torch', torch.__version__, 'onnx', onnx.__version__)"
+if ($LASTEXITCODE -ne 0) { Say 'refused: the Python environment cannot train and export a model'; exit 2 }
 
 # the game registry and build specs name videos as F:\..., the server's own drive letter
 $mapped = $false
