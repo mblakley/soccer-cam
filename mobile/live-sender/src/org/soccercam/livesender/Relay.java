@@ -9,6 +9,9 @@ import java.util.ArrayDeque;
  */
 final class Relay {
     private static final long MAX_BEHIND_MS = 4_000;
+    /** Every AAC block holds this many samples. */
+    private static final int AAC_SAMPLES = 1024;
+    private static final long MAX_AUDIO_DRIFT_MS = 150;
 
     private final String camera;
     private final String destination;
@@ -144,7 +147,8 @@ final class Relay {
                 }
                 long start = first.timeMs;
                 long lastVideo = 0;
-                long lastAudio = 0;
+                double nextAudio = -1;
+                double audioStep = from.aacRate > 0 ? AAC_SAMPLES * 1000.0 / from.aacRate : 0;
                 long before = bytesSent;
                 for (Frame frame = first; !stopped; frame = next()) {
                     if (frame == null) {
@@ -163,8 +167,15 @@ final class Relay {
                         to.send(frame, lastVideo);
                         framesSent++;
                     } else if (time >= 0) {
-                        lastAudio = Math.max(lastAudio, time);
-                        to.send(frame, lastAudio);
+                        // The camera's own sound times jitter and sometimes repeat: space the blocks evenly,
+                        // and go back to the camera's time only after a gap or real drift.
+                        if (nextAudio < 0 || time - nextAudio > MAX_AUDIO_DRIFT_MS) {
+                            nextAudio = time;
+                        } else if (nextAudio - time > MAX_AUDIO_DRIFT_MS) {
+                            continue;
+                        }
+                        to.send(frame, Math.round(nextAudio));
+                        nextAudio += audioStep;
                     }
                     bytesSent = before + to.bytesSent;
                     failures = 0;
