@@ -36,7 +36,7 @@ Function VideoFolderPageShow
         Abort
     ${EndIf}
 
-    ${NSD_CreateLabel} 0 0 100% 20u "${DISPLAYNAME} saves your games in this folder. In a folder that holds other things, or on a whole drive, it makes a folder of its own."
+    ${NSD_CreateLabel} 0 0 100% 20u "${DISPLAYNAME} saves your games here. If you pick a whole drive or a folder with other files, it creates its own folder inside."
     Pop $0
     ${NSD_CreateDirRequest} 0 26u 76% 13u "$VideoFolder"
     Pop $VideoFolderText
@@ -88,14 +88,14 @@ Function VideoFolderPageLeave
     StrCpy $1 $VideoFolder 1 2
     ${If} $0 != ":"
     ${OrIf} $1 != "\"
-        MessageBox MB_ICONEXCLAMATION|MB_OK "Choose a folder on a drive in or plugged into this computer."
+        MessageBox MB_ICONEXCLAMATION|MB_OK "Choose a folder on a drive inside or plugged into this computer."
         Abort
     ${EndIf}
     StrCpy $0 $VideoFolder 3
     ClearErrors
     ${DriveSpace} "$0" "/D=T /S=M" $1
     ${If} ${Errors}
-        MessageBox MB_ICONEXCLAMATION|MB_OK "The drive $0 is not there. Plug it in, or choose another folder."
+        MessageBox MB_ICONEXCLAMATION|MB_OK "Drive $0 isn't connected. Plug it in, or choose another folder."
         Abort
     ${EndIf}
 FunctionEnd
@@ -108,7 +108,7 @@ FunctionEnd
         nsExec::ExecToLog '"$INSTDIR\SoccerCamService.exe" --allow-folder-inside videos "$VideoFolder\."'
         Pop $0
         ${If} $0 != "0"
-            MessageBox MB_ICONEXCLAMATION|MB_OK "${DISPLAYNAME} can't save videos in $VideoFolder. For now they go to ${VIDEO_FOLDER_DEFAULT}. To choose another folder, click the ${DISPLAYNAME} icon by the clock after the installation and choose Video folder..." /SD IDOK
+            MessageBox MB_ICONEXCLAMATION|MB_OK "${DISPLAYNAME} can't save videos in $VideoFolder, so they'll go to ${VIDEO_FOLDER_DEFAULT} for now. To pick another folder after installing, click the ${DISPLAYNAME} icon by the clock and choose Video folder..." /SD IDOK
         ${EndIf}
     ${EndIf}
 !macroend

@@ -1571,9 +1571,9 @@ def _render_older_recordings_page(
     body = (
         '<main class="shell shell--narrow"><h1>Older recordings</h1>'
         f"{flash_html}"
-        "<p>These were on the camera before it was set up here, or before an "
-        "earlier video folder was lost, so they are not downloaded unless you "
-        "choose them. New recordings download by themselves.</p>"
+        "<p>These were on the camera before you set it up here, or before an "
+        "earlier video folder was lost. They won&rsquo;t download unless you "
+        "choose them. New recordings download automatically.</p>"
         + (
             "".join(panels)
             or '<section class="panel"><p class="muted">No older recordings are '
@@ -1593,9 +1593,13 @@ def _render_older_recordings_link(listed: dict[str, list[dict]]) -> str:
     )
     if not count:
         return ""
-    what = "1 older recording is" if count == 1 else f"{count} older recordings are"
+    what, they = (
+        ("1 older recording is", "It")
+        if count == 1
+        else (f"{count} older recordings are", "They")
+    )
     return (
-        f"<p>{what} on the camera. They are not downloaded by themselves. "
+        f"<p>{what} on the camera. {they} won&rsquo;t download automatically. "
         '<a href="/older-recordings">Choose which to download</a></p>'
     )
 

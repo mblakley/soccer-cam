@@ -1380,13 +1380,13 @@ def test_a_failure_nobody_foresaw_still_has_words(client, camera_at, monkeypatch
 
 def test_the_page_has_words_for_an_answer_without_any(client):
     page = client.get("/setup/camera").text
-    assert "The test didn't finish. Try again." in page
+    assert "Couldn't finish the test. Try again." in page
 
 
 def test_going_back_keeps_the_password_and_never_shows_it(client, camera_at):
     _enter_camera(client)
     page = client.get("/setup/camera").text
-    assert "Password kept. Leave empty to use it." in page
+    assert "Password saved. Leave blank to keep it." in page
     assert "right" not in page.split('id="camera-password"')[1].split(">")[0]
     assert _press_test(client)["ok"]
     assert camera_at == [("192.168.1.60", "admin", "right")]
@@ -1405,7 +1405,7 @@ def test_a_kept_password_is_never_sent_to_another_device(client, camera_at, chan
     assert resp.status_code == 422
     assert "Enter the camera&#x27;s password first." in resp.text
     assert next(iter(changed.values())) in resp.text  # what was typed stays
-    assert "Password kept" not in resp.text
+    assert "Password saved" not in resp.text
     # A second try with the same new details is no way round it.
     assert "password first" in _press_test(client, **changed)["message"]
     assert _enter_camera(client, password="", **changed).status_code == 422
@@ -1420,7 +1420,7 @@ def test_the_result_is_logged_without_the_password(client, camera_at, caplog):
         r.getMessage() for r in caplog.records if "onnection test" in r.getMessage()
     ]
     assert len(said) == 2
-    assert "Connected to" in said[0] and "refused the sign-in" in said[1]
+    assert "Connected to" in said[0] and "rejected the sign-in" in said[1]
     assert "right" not in caplog.text and "wrong-secret" not in caplog.text
 
 
@@ -1453,7 +1453,7 @@ def test_the_review_says_what_happens_next(client):
     ("connection", "says"),
     [
         ({"connected": True, "quota_project": "p"}, "Finished games upload"),
-        ({"connected": True, "quota_project": None}, "Uploads wait"),
+        ({"connected": True, "quota_project": None}, "Uploads won&rsquo;t start"),
         ({"connected": False, "quota_project": None}, "Not set up"),
     ],
 )

@@ -85,9 +85,9 @@ def test_else_windows_is_asked_once_for_exactly_that_folder(tmp_path, asked, usa
 @pytest.mark.parametrize(
     ("answer", "words"),
     [
-        (None, "nothing was changed"),
+        (None, "nothing changed"),
         (video_folder.REFUSED, "Choose another folder"),
-        (video_folder.NOT_THERE, "not connected"),
+        (video_folder.NOT_THERE, "isn't connected"),
         (video_folder.FAILED, "did not let Soccer-Cam use"),
     ],
 )
@@ -149,7 +149,7 @@ def test_a_no_leaves_the_settings(app, tmp_path, config_path, usable, asked):
     dialog = window.VideoFolderWindow(config_path)
     dialog.picked("videos", str(tmp_path / "new"))
     dialog.use.click()
-    _until(app, lambda: "nothing was changed" in dialog.outcome.text())
+    _until(app, lambda: "nothing changed" in dialog.outcome.text())
     assert load_config(config_path).storage.path == str(tmp_path / "old")
     assert dialog.use.isEnabled()
 
@@ -172,7 +172,9 @@ def test_unfinished_games_are_counted(tmp_path, config_path):
     assert window.unfinished_games(config) == 1
     config.youtube.enabled = True
     assert window.unfinished_games(config) == 2
-    assert window.unfinished_note(2).startswith("2 games are")
+    assert window.unfinished_note(2).startswith(
+        "2 games aren't finished yet. Wait until they're"
+    )
     assert window.unfinished_note(0) == ""
 
 

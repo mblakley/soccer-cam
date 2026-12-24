@@ -197,8 +197,8 @@ AGREE_HTML = (
 )
 
 LAST_STEP_HTML = (
-    "<p>One last step: your own free upload allowance. Uploads wait until this is "
-    "done.</p>"
+    "<p>One last step: set up your free upload allowance. Uploads won&rsquo;t "
+    "start until this is done.</p>"
 )
 FREE_PROJECT_HTML = (
     '<p class="muted">Uploads use your free Google project <code>{}</code>.</p>'
@@ -512,8 +512,8 @@ def build_router(storage_path: str) -> APIRouter:
         else:
             body = (
                 f"{LAST_STEP_HTML}"
-                "<p>Soccer-Cam makes a free Google project in <em>your</em> account "
-                "for it.</p>"
+                "<p>Soccer-Cam creates a free Google project in <em>your</em> account "
+                "for this.</p>"
                 "<p class='muted'>Google will ask once to let soccer-cam manage "
                 "your Cloud projects. Soccer-cam uses that only for this step and "
                 "never saves it; you can remove it any time under Third-party "

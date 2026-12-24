@@ -267,8 +267,8 @@ async def configure_recording(
         return GroupResult(
             "recording",
             "skipped",
-            "This camera switches recording by itself: on when it is away from home, "
-            "off at home. Setup leaves that as it is.",
+            "This camera turns recording on when it's away from home and off at home "
+            "automatically. Setup leaves that alone.",
         )
     ch = camera.channel
     rec = (await _read(camera, client, "GetRecV20", {"channel": ch}))["value"]["Rec"]

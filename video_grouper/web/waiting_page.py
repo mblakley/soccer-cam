@@ -69,7 +69,7 @@ def render(folder: Path, problem: str, *, connected: bool | None = None) -> str:
     if connected is None:
         connected = not folder.anchor or _is_there(folder.anchor)
     where = f"<code>{html.escape(str(folder))}</code>"
-    goes_on = "<p>Soccer-Cam goes on by itself as soon as it can save there.</p>"
+    goes_on = "<p>Soccer-Cam resumes automatically as soon as it can save there.</p>"
     if not connected:
         if folder.drive.endswith(":"):
             heading = "Plug in your drive"
@@ -82,8 +82,8 @@ def render(folder: Path, problem: str, *, connected: bool | None = None) -> str:
         else:
             heading = "Soccer-Cam can&#x27;t reach your video folder"
             body = (
-                f"<p>Your videos are saved in {where}. Check that the computer "
-                "or network drive it is on is switched on and connected.</p>"
+                f"<p>Your videos are saved in {where}. Make sure the "
+                "computer or network drive is turned on and connected.</p>"
             )
     else:
         heading = "Soccer-Cam can&#x27;t save videos"

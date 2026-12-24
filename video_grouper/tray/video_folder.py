@@ -40,13 +40,13 @@ STAYS = (
     "Videos you already have stay where they are. Only new games are saved in the "
     "new folder."
 )
-NOT_ALLOWED = "Windows was not given permission, so nothing was changed."
+NOT_ALLOWED = "Windows permission wasn't granted, so nothing changed."
 _FAILED = {
     video_folder.REFUSED: (
-        "Soccer-Cam can't save games in {folder}. Choose another folder, for example "
-        "one on a drive you use for videos."
+        "Soccer-Cam can't save games in {folder}. Choose another folder, like one "
+        "on a drive you use for videos."
     ),
-    video_folder.NOT_THERE: "The drive {drive} is not connected. Plug it in and try again.",
+    video_folder.NOT_THERE: "Drive {drive} isn't connected. Plug it in and try again.",
 }
 _FAILED_OTHERWISE = (
     "Windows did not let Soccer-Cam use {folder}. Choose another folder."
@@ -203,10 +203,12 @@ def unfinished_games(config: Config) -> int:
 def unfinished_note(count: int) -> str:
     if not count:
         return ""
-    games = "1 game is" if count == 1 else f"{count} games are"
+    games, they = (
+        ("1 game isn't", "it's") if count == 1 else (f"{count} games aren't", "they're")
+    )
     return (
-        f"{games} not finished yet. Soccer-Cam finishes a game only in the folder it "
-        "was saved in, so change the folder when they are done."
+        f"{games} finished yet. Wait until {they} done to change folders. Soccer-Cam "
+        "can only finish a game in the folder where it was saved."
     )
 
 

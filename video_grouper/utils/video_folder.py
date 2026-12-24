@@ -37,13 +37,13 @@ REFUSED = 3  # not a folder to open to the service
 NOT_THERE = 4  # the drive is not there
 
 NETWORK = (
-    "Soccer-Cam can't save in this network folder. Choose a drive in or plugged "
-    "into this computer."
+    "Soccer-Cam can't save to a network folder. Choose a drive inside or "
+    "plugged into this computer."
 )
 HOW_TO_CHOOSE = (
-    'Click the Soccer-Cam icon by the clock and choose "Video folder...". There '
-    "you can choose this folder again, or another one. If Windows asks whether "
-    "Soccer-Cam may make changes, choose Yes."
+    'Click the Soccer-Cam icon by the clock and choose "Video folder...". Pick '
+    "this folder again or choose another. If Windows asks if Soccer-Cam can make "
+    "changes, click Yes."
 )
 
 # docs/HARDWARE_SETUP.md: the raw footage of a 90-minute game, and the finished

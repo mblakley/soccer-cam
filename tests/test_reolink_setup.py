@@ -345,7 +345,7 @@ async def test_custom_firmware_that_switches_recording_is_left_alone(tmp_path):
     cam, client = _camera(fake, tmp_path)
     r = await configure_recording(cam, client, CUSTOM_NETSTATE, apply=True)
     assert r.status == "skipped" and r.ok
-    assert "off at home. Setup leaves that as it is." in r.summary
+    assert "Setup leaves that alone." in r.summary
     assert not any(c.startswith("SetRec") or c == "GetRecV20" for c, _ in fake.sent)
 
 
