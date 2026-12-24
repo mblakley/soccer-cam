@@ -181,12 +181,15 @@ def test_names_are_kept_as_typed(tmp_path):
     assert info.opponent_team_name == '<b>"São"</b>'
 
 
-def test_a_file_from_an_older_version_is_still_read(tmp_path):
+@pytest.mark.parametrize(
+    ("encoding", "name"), [("cp1252", "São"), ("utf-8", "S\ufffdo")]
+)
+def test_a_file_from_an_older_version_is_still_read(tmp_path, encoding, name):
     path = tmp_path / "match_info.ini"
     path.write_bytes("[MATCH]\nmy_team_name = São\n".encode("cp1252"))
-    with patch("locale.getencoding", return_value="cp1252"):
+    with patch("locale.getencoding", return_value=encoding):
         info = MatchInfo.from_file(str(path))
-    assert info and info.my_team_name.startswith("S")
+    assert info and info.my_team_name == name
 
 
 # ---- The kickoff time -----------------------------------------------------------

@@ -3,6 +3,7 @@ Match information model for soccer game metadata.
 """
 
 import configparser
+import locale
 import logging
 import os
 import re
@@ -51,7 +52,8 @@ def _read_config(path: str) -> configparser.ConfigParser:
         config.read(path, encoding="utf-8-sig")
     except UnicodeDecodeError:
         config = configparser.ConfigParser()
-        config.read(path)
+        with open(path, encoding=locale.getencoding(), errors="replace") as f:
+            config.read_file(f)
     return config
 
 
