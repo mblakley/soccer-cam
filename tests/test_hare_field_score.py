@@ -8,7 +8,13 @@ import numpy as np
 import pytest
 
 from training.experiments.hare import common as hc
-from training.experiments.hare import field_path, follow, ignore_still, review_picks
+from training.experiments.hare import (
+    field_path,
+    follow,
+    ignore_still,
+    motion_gate,
+    review_picks,
+)
 from training.experiments.hare import field_score as fs
 
 W, H, N = 640, 384, 24
@@ -455,3 +461,48 @@ def test_a_whole_game_is_searched_without_the_marks_and_then_joined(scored):
     assert game["hare"]["path"]["all"]["marks"] == 2
     with pytest.raises(SystemExit, match="exists"):
         field_path.main(["path", "--scans", str(scans), "--out", str(out)])
+
+
+def _moving(x, size=6, still=None):
+    img = np.full((600, 1200), 90, np.uint8)
+    cv2.circle(img, (x, 300), size, 255, -1)
+    if still:
+        cv2.circle(img, still, 6, 255, -1)
+    return img
+
+
+def test_only_what_moved_is_searched_and_a_big_thing_is_not_ball_sized():
+    field = np.full((600, 1200), 255, np.uint8)
+    three = [_moving(x, still=(900, 100)) for x in (400, 430, 460)]
+    mask = motion_gate.moved(*three, 12, field)
+    centres, small = motion_gate.blobs(mask, lambda p: np.full(len(p), 13.0))
+    assert small.all() and np.allclose(centres, [[430, 300]], atol=1)
+    crops = motion_gate.cover(centres[small], 1200, 600)
+    assert len(crops) == 1 and motion_gate.covered(crops, (430, 300))
+    assert not motion_gate.covered(crops, (900, 100))
+    player = [_moving(x, size=40) for x in (300, 400, 500)]
+    centres, small = motion_gate.blobs(
+        motion_gate.moved(*player, 12, field), lambda p: np.full(len(p), 13.0)
+    )
+    assert len(centres) and not small.any()
+
+
+def test_the_crops_cover_every_point_and_stay_inside_the_picture():
+    rng = np.random.default_rng(3)
+    points = rng.uniform((30, 30), (1170, 570), (80, 2))
+    crops = motion_gate.cover(points, 1200, 600)
+    assert all(motion_gate.covered(crops, p) for p in points)
+    assert all(128 <= x <= 1072 and 128 <= y <= 472 for x, y in crops)
+    assert len(crops) < 40 and motion_gate.cover([], 1200, 600) == []
+
+
+def test_a_ball_at_rest_is_reported_as_not_covered(scored):
+    tmp, score, _ = scored
+    args, game, _ = score(GAME)
+    out = tmp / "gate.json"
+    argv = ["--game-dir", str(game), "--stage", str(tmp / "stage"), "--out", str(out)]
+    motion_gate.main([*argv, "--levels", "40"])
+    total = json.loads(out.read_text())["total"]["all"]
+    assert total["marks"] == 2 and total["40"]["any"]["covered"] == 0
+    with pytest.raises(SystemExit, match="exists"):
+        motion_gate.main(argv)
