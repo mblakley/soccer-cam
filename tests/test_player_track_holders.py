@@ -2,7 +2,7 @@
 
 from collections import Counter
 
-from training.player_tracks.holders import one_holder, stretches
+from training.player_tracks.holders import HolderRules, one_holder, stretches
 from training.player_tracks.run import track_entry
 from training.player_tracks.tracking import Piece
 
@@ -81,3 +81,63 @@ def test_jump_and_gap_cut_a_track():
     one.spots[10:] = [(30.0, 0.0)] * 10
     one.times[15:] = [t + 5 for t in one.times[15:]]
     assert stretches(one) == [(0, 10), (10, 15), (15, 20)]
+
+
+RULE = HolderRules(sure=0.95)
+
+
+def tall(*args, **kwargs):
+    out = piece(*args, **kwargs)
+    out.boxes = [(b[0], 0.0, b[2], 100.0) for b in out.boxes]
+    return out
+
+
+def clear(number, frames):
+    return dict.fromkeys(frames, (number, 0.97, False, 0.97))
+
+
+def worn_nine():
+    return tall(500, 550, reads=shows("9", range(500, 550, 5)), known="9")
+
+
+def test_one_clear_read_names_a_track_no_vote_names():
+    lone = tall(0, 50, x=20, reads=clear("9", [10]))
+    assert [p.held for p in one_holder([lone, worn_nine()], RULE)] == ["9", "9"]
+    assert [p.held for p in one_holder([lone, worn_nine()])] == [None, "9"]
+
+
+def test_clear_reads_that_disagree_name_nothing():
+    seven = tall(600, 650, reads=shows("7", range(600, 650, 5)), known="7")
+    mixed = tall(0, 50, x=20, reads=clear("9", [10]) | clear("7", [40]))
+    out = one_holder([mixed, seven, worn_nine()], RULE)
+    assert out[0].held is None
+
+
+def test_far_or_outweighed_read_does_not_name():
+    far = piece(0, 50, x=20, reads=clear("9", [10]))
+    outweighed = tall(100, 150, x=40, reads=clear("9", [110]) | shows("90", [120, 130]))
+    out = one_holder([far, outweighed, worn_nine()], RULE)
+    assert [p.held for p in out] == [None, None, "9"]
+
+
+def test_sliver_joins_the_track_it_runs_on_from():
+    long = piece(0, 50, reads=shows("7", range(0, 50, 5)), known="7")
+    end = piece(52, 56, x=1.0)
+    out = one_holder([long, end])
+    assert [(p.held, p.frames[0], p.frames[-1]) for p in out] == [("7", 0, 55)]
+
+
+def test_sliver_between_two_alike_neighbours_stays_alone():
+    one = piece(0, 50, x=0.0, reads=shows("7", range(0, 50, 5)), known="7")
+    two = piece(0, 50, x=2.0, reads=shows("9", range(0, 50, 5)), known="9")
+    sliver = piece(52, 56, x=1.0)
+    assert len(one_holder([one, two, sliver])) == 3
+
+
+def test_sliver_does_not_take_a_number_held_elsewhere():
+    long = piece(0, 50, reads=shows("7", range(0, 50, 5)), known="7")
+    other = piece(51, 100, x=30, reads=shows("7", range(51, 100, 5)), known="7")
+    end = piece(52, 56, x=1.0)
+    out = one_holder([long, other, end])
+    assert_one_holder(out)
+    assert sorted(len(p.frames) for p in out) == [4, 49, 50]
