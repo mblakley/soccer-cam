@@ -2,6 +2,42 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-24 — Do checked wrong finds teach the Hare to reject look-alikes? (running)
+
+**Question, fixed before any score.** Trained on the same data, does the hare put the game ball first
+more often over the whole field when it is also shown its own wrong finds?
+
+**Data.** 25 training games, 13,651 samples: 3,780 from human marks (2,575 marked, 1,205 interpolated),
+7,439 labels from a reference model, 1,856 empty field windows and 576 windows on 193 wrong finds.
+The wrong finds outranked the ball for v8 seed 1 on five of these games. An AI assistant picked them
+by eye out of 542 as plainly not a ball (badges, numbers, heads, hands, flags, boots) and skipped
+anything round near a foot. No person has checked them; they carry the label `screened`.
+
+**Method.** `run_round.ps1` at `f4cffd59` on the RTX 4070 laptop; the data was built at `ffcba4d9` with
+the same Python code. Seeds 0, 1 and 2, 30 epochs, 256 px crops, with and without the wrong finds.
+Each model is scored by `field_score` on Fairport 05.30 (110 marks) and Pittsford 06.01 (71 marks),
+which are in neither arm.
+
+**How it is judged.** Marks where the best find is the ball, both games together, averaged over the
+three seeds. The wrong finds help only if that average is higher with them and at least two of the
+three seeds agree. The reference detector has 128 of 181. The better arm's best seed is then scored
+once on the four unseen games of the entry below, where the bar is the reference's 337 of 476.
+
+**Where v8 seed 1 goes wrong on eleven games** (it trained on all of them, so this is not a fair
+comparison with the reference detector):
+
+| Marks | Hare first | Reference first |
+|---|---|---|
+| Near the camera, 850 | 523 (62%) | 642 (76%) |
+| Others, 427 | 246 (58%) | 175 (41%) |
+| All, 1,277 | 769 (60%) | 817 (64%) |
+
+It is ahead far from the camera and behind near it, where shirts, boots and heads are ball-sized.
+
+**A failed start.** The first run trained one model and could not export it, because the worker's shared
+Python environment has no `onnx`. The script now uses the checkout's locked environment and checks it
+before the first long step. That model was discarded and trained again.
+
 ## 2026-12-23 — Hare over the whole field on unseen games: behind the reference detector
 
 **Question, fixed before the run.** When the hare searches the whole field, is its best find the game
