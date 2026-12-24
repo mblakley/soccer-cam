@@ -2,6 +2,36 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-24 — Planned: can a short look at each candidate pick the ball, and can the hare hold on to it?
+
+**Where following stands.** Two saved films with the ball model give the share of frames that had any
+ball position: Western 05.30 332 of 4,220 (8%), Chili 07.06 41,388 of 115,500 (36%). On Western's 135
+marks, 107 had none and 19 were at least 10 degrees wrong. The network itself sees more: in a search of
+the whole field the ball is among the first three finds in 140 of 155 marks and first in 113 (reference
+detector: first in 121). So the loss is in choosing the ball and in staying on it.
+
+**Two questions, one run.** At the 155 on-field marks of the practice games (Fairport 05.30, Pittsford
+06.01), take the five best finds of the saved strip search, and also start once at the marked ball.
+Follow each start with ordinary crops for ten frames before and ten after.
+- **Hold:** started at the marked ball, how often is the track still on it after ten frames, wherever a
+  person marked the ball that close? Fairport has 73 such pairs in one segment alone.
+- **Choose:** drop starts that sit at a spot which came back in the searches of at least three other
+  marks 600 or more frames away. Of the rest, take the best-scoring one that moves relative to the
+  nearest player box, or lies still on the field. If none does, keep the first find.
+
+**Rule, fixed before the run.** Choosing passes with the ball chosen in at least 125 of 155, and at most 3
+marks lost that the first find had right. Holding passes at 90% of the pairs. What fails decides the next
+step: if holding fails, train or change the follower before any more work on searching. If only choosing
+fails, try the find nearest the players' centre, on the saved finds, before training anything.
+
+**After a pass:** put it in the follower and measure the share of marks followed on whole development
+clips, against the reference detector on the same marks. No held-out game before that.
+
+**Source of the idea.** Tracking the look-alikes as well as the target raised a general tracker from 63.1
+to 67.1 on a public benchmark (KeepTrack, arXiv 2103.16556). The gain here is a guess until measured.
+Closest attempts so far: joining sparse searches (chains 2.5 s apart, which fail) and ignoring finds that
+never move (position only).
+
 ## 2026-12-24 — Strips find the ball as often as crops; the first version was not faster
 
 Commit `eb90bec3`, the rule of the entry below. Marks with the ball on the field:
@@ -19,7 +49,8 @@ Commit `eb90bec3`, the rule of the entry below. Marks with the ball on the field
 the pictures into its input took longer than on small crops: new memory for tens of MB each time.
 `build_strip_input` gives the same numbers (within 1e-6) with one table look-up a channel, into memory that
 is kept: 14 ms a strip in place of 95. On one made-up picture, in turns, a search took 0.60 s against 1.21 s
-for crops with 4 threads. **Next:** the same rule again, both ways, from the new commit.
+for crops with 4 threads. The same rule was to be run again from `6323dbdf`; it was stopped at its start
+when work on the laptop ended (DECISIONS). So the speed on real games is not confirmed.
 
 **Also.** The ball is among the first three finds in 90% of the marks and first in 73%, so most of what is
 missing is choosing between finds, not seeing the ball.
@@ -35,7 +66,7 @@ a third less area. A search with crops took 1.1 to 3.3 s on most games, Detector
 same model (v8 seed 1), same marks: strips replace crops if the best find is the ball on at least as many
 on-field marks, less 1% of them, and a search takes at most half the time.
 
-**Then the film.** `film_cpu --field-search` asks the hare for the whole field when the follower lost or
+**Then the film** (on hold, see the plan at the top). `film_cpu --field-search` asks the hare for the whole field when the follower lost or
 doubts the ball, and Detector B only if that finds nothing. It replaces the timed allowance that Detector
 B had, as decided on 2026-12-24. It is tried on a development clip first. A held game follows only if the
 ball is in the picture on at least as many marks there as in the player-only film of the same clip.
@@ -74,7 +105,8 @@ quarter comes closest. Today's method took 52 to 56 ms a frame on three clips, a
 **Next: the same answer for less work.** Matching two frames needs a transform of each, and today every
 frame is transformed twice, once with each neighbour. `1r` keeps it. **Rule, fixed before the run:** on
 the same five clips its correction stays within 0.01 px of today's at every frame, and it takes at most
-70% of the time on each clip.
+70% of the time on each clip. **Not measured:** the run was stopped when work on the laptop ended
+(DECISIONS). The code is in `6323dbdf` with a test that both give the same answer on made-up pictures.
 
 ## 2026-12-24 — A fixed anchor frame does not steady the picture better; half size was measured wrongly
 

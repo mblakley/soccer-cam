@@ -26,11 +26,12 @@ between frames does not narrow the search either. Searching only the field gives
 that are on it, against 286. Running on the
 4070 as job 3131 since 08:10: training with crops shrunk to one ball size, 10 and 6 px, against full
 size (plan and rule in EXPERIMENTS). If the ball still shows at a small size, the next step is one pass
-over the whole field in place of about 300 crops. Then a test of where players look. Speed target:
-3.5 h for a game with built-in graphics. The last film spent 84% of its time measuring camera shake, so
-`shake_cost.py` compares cheaper ways. Quarter size and a fixed
-anchor frame failed; half size is measured again after a fault in the measurement was fixed. The older training games hold few marks, so turf, extra
-lines and indoor light are barely covered yet.
+over the whole field in place of about 300 crops. Then a test of where players look. **Order of work since
+2026-12-24 (Mark):** follow the ball well first, on the 4070; then speed on its processor; the laptop only
+after that. Films so far had a ball position in only 8% and 36% of their frames, while the ball is among
+the first three finds of a whole-field search in 90% of the marks. Next: the plan at the top of
+EXPERIMENTS, on choosing the ball and holding on to it, once job 3131 has finished. The older training
+games hold few marks, so turf, extra lines and indoor light are barely covered yet.
 The goal and the steps for scoring, reviewing and retraining are in
 `training/experiments/hare/README.md`; work from there.
 

@@ -2,6 +2,17 @@
 
 Append-only. Never delete entries — if a decision is reversed, add a new entry explaining why.
 
+## 2026-12-24 — Follow the ball well first, on the 4070; laptop speed comes last
+
+**Choice (Mark).** Nothing of the hare runs on the reference laptop for now: no timing, no test films, no
+full test runs. The order is: (1) follow the ball well, judged on real games, on the 4070; (2) work at a
+decent speed on the 4070 machine's processor; (3) only then try the laptop and its built-in graphics
+again, when Mark says so.
+
+**Consequence.** Work on the cost of measuring camera shake and on faster searches stops where it is; the
+measurements are in EXPERIMENTS. The speed targets of the entry on built-in graphics below stay the goal,
+but they are not worked on before step 3.
+
 ## 2026-12-24 — Where a ball that went out comes back
 
 **Rule (Mark).** Over a sideline, the ball is thrown in close to where it went out. Over an end line it is a
