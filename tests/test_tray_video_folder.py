@@ -1,5 +1,6 @@
 """The tray's "Video folder..." window. Nothing here asks Windows for rights."""
 
+import ctypes
 import sys
 import time
 from pathlib import Path
@@ -24,12 +25,15 @@ def mock_file_system():
     yield None
 
 
+run_as_administrator = window._run_as_administrator
+
+
 @pytest.fixture(autouse=True)
 def asked(monkeypatch):
     """The commands Windows would have been asked about; each one answers 0."""
     commands: list[list[str]] = []
 
-    def run(command):
+    def run(command, window):
         commands.append(command)
         return asked_answer[0]
 
@@ -149,9 +153,39 @@ def test_a_no_leaves_the_settings(app, tmp_path, config_path, usable, asked):
     dialog = window.VideoFolderWindow(config_path)
     dialog.picked("videos", str(tmp_path / "new"))
     dialog.use.click()
+    assert "click Yes" in dialog.outcome.text() and "shield" in dialog.outcome.text()
     _until(app, lambda: "nothing changed" in dialog.outcome.text())
     assert load_config(config_path).storage.path == str(tmp_path / "old")
-    assert dialog.use.isEnabled()
+
+    # The same button asks again, for the same folder.
+    assert f'click "{dialog.use.text()},"' in dialog.outcome.text()
+    asked[1][0] = 0
+    dialog.use.click()
+    _until(app, lambda: "Done." in dialog.outcome.text())
+    assert asked[0][0] == asked[0][1]
+
+
+def test_windows_asks_in_front_of_the_window(
+    app, tmp_path, config_path, usable, monkeypatch
+):
+    """Else the question may only flash in the taskbar, and closes by itself."""
+    usable[0] = False
+    handles = []
+
+    class Shell:
+        @staticmethod
+        def ShellExecuteExW(info):
+            handles.append(info._obj.hwnd)
+            return False
+
+    monkeypatch.setattr(window, "_run_as_administrator", run_as_administrator)
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *a, **k: Shell)
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: 1223)  # ERROR_CANCELLED
+    dialog = window.VideoFolderWindow(config_path)
+    dialog.picked("videos", str(tmp_path / "new"))
+    dialog.use.click()
+    _until(app, lambda: "nothing changed" in dialog.outcome.text())
+    assert handles == [int(dialog.winId())]
 
 
 def test_the_same_folder_again_does_not_touch_the_settings(tmp_path, config_path):
