@@ -373,9 +373,10 @@ def _score(args):
     camera = FieldCamera.load(args.camera)
     scale = args.field_length / camera.length_m if args.field_length else 1.0
     labels = read_labels(args.labels, game)
-    boxes = read_ballboxes(args.ballboxes)
-    aim = read_aim(args.aim)
-    detections = read_detections(args.detections, game)
+    # A game never rendered by the other application has our track only.
+    boxes = read_ballboxes(args.ballboxes) if args.ballboxes else None
+    aim = read_aim(args.aim) if args.aim else None
+    detections = read_detections(args.detections, game) if args.detections else None
     ours_paths = segment_track_paths(game, args.stats)
     ours = from_segment_tracks(ours_paths.values())
 
@@ -392,21 +393,19 @@ def _score(args):
     # Our track samples every 4th frame: compare on exactly those frames.
     grid = {f for f in play & ours_segments if f % 4 == 0}
 
-    providers = {
-        "autocam_gui": from_autocam(boxes, aim),
-        "autocam_gui_tight_only": from_autocam(boxes, aim, held_frames=0),
-        "autocam_gui_detections": from_detections(detections),
-        "autocam_gui_detections_static_removed": from_detections(
-            drop_static(detections)
-        ),
-        "segment_track": ours,
-    }
-    providers["segment_track+autocam_gui_detections"] = fill_gaps(
-        ours, providers["autocam_gui_detections"]
-    )
-    providers["segment_track+autocam_gui_detections_static_removed"] = fill_gaps(
-        ours, providers["autocam_gui_detections_static_removed"]
-    )
+    providers = {"segment_track": ours}
+    if boxes is not None:
+        providers["autocam_gui"] = from_autocam(boxes, aim)
+        providers["autocam_gui_tight_only"] = from_autocam(boxes, aim, held_frames=0)
+    if detections is not None:
+        seen = from_detections(detections)
+        steady = from_detections(drop_static(detections))
+        providers["autocam_gui_detections"] = seen
+        providers["autocam_gui_detections_static_removed"] = steady
+        providers["segment_track+autocam_gui_detections"] = fill_gaps(ours, seen)
+        providers["segment_track+autocam_gui_detections_static_removed"] = fill_gaps(
+            ours, steady
+        )
     if args.target:
         providers["autocam_gui_target"] = from_target(
             read_aim(args.target, args.target_offset)
@@ -427,21 +426,15 @@ def _score(args):
         }
         for name, track in providers.items()
     }
-    inputs = [
-        args.ballboxes,
-        args.aim,
-        args.detections,
-        args.game,
-        args.labels,
-        args.camera,
-    ] + ([args.target] if args.target else [])
+    optional = (args.ballboxes, args.aim, args.detections, args.target)
+    inputs = [args.game, args.labels, args.camera] + [p for p in optional if p]
     document = {
         "provenance": _provenance(inputs + list(ours_paths.values())),
         "play": args.play,
         "field_length_m": args.field_length,
         "camera_length_m": camera.length_m,
         "metre_scale": scale,
-        "ballbox_lines": len(boxes),
+        "ballbox_lines": None if boxes is None else len(boxes),
         "total_frames": game["total_frames"],
         "human_labels_in_play": dict(
             Counter(a for f, (a, _) in labels.items() if f in play)

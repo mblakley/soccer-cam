@@ -17,6 +17,8 @@ from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 
+from training.player_tracks.scoring import score_pairs
+
 PASS, FAIL, OPEN = "pass", "fail", "not measured"
 
 
@@ -91,6 +93,31 @@ def numbers_and_pieces(cfg, fps=19.48, stride=4):
     }
 
 
+def pair_stage(cfg):
+    """Stage 3 from a person's same-or-different answers about pairs of track ends.
+
+    They count right and wrong joins on one clip, not IDF1, so the stage can fail
+    on them but cannot pass.
+    """
+    items = json.loads(Path(cfg["manifest"]).read_text(encoding="utf-8"))["items"]
+    answers = json.loads(Path(cfg["labels"]).read_text(encoding="utf-8"))
+    tracks = json.loads(Path(cfg["tracks"]).read_text(encoding="utf-8"))["tracks"]
+    value = score_pairs(tracks, items, {a["item"]: a["answer"] for a in answers})
+    value["clip_minutes"] = cfg["clip_minutes"]
+    wrong = value["wrong_joins"] / cfg["clip_minutes"]
+    return stage(
+        3,
+        "Track identity",
+        "IDF1, tracks per player, wrong joins per minute",
+        "≥ 0.85, ≤ 1.5, ≤ 2",
+        value=value,
+        status=FAIL if wrong > 2 else OPEN,
+        reason="Human same-or-different answers about pairs of track ends: they give "
+        "wrong joins, not IDF1 or tracks per player.",
+        sources=[cfg["labels"], cfg["tracks"]],
+    )
+
+
 def build(cfg):
     out = []
     truth = cfg.get("answers", {})
@@ -118,7 +145,10 @@ def build(cfg):
     )
     # 3. Identity
     rec = cfg.get("recorded", {}).get("identity")
-    if rec:
+    pairs = cfg.get("pair_answers")
+    if pairs:
+        out.append(pair_stage(pairs))
+    elif rec:
         ok = all(
             r["idf1"] >= 0.85
             and r["tracks_per_player"] <= 1.5
@@ -337,9 +367,17 @@ def build(cfg):
                 "Goals",
                 "Goals found and false goals, against the user's confirmed goals",
                 "all found, 0 false",
-                value={"found": hit, "of": len(want), "false": false},
-                status=PASS if hit == len(want) and not false else FAIL,
-                reason="Covers the segments analysed so far; the score may have more goals in unanalysed time.",
+                value={"found": hit, "of": len(want), "false": false}
+                if want
+                else {"found_by_software": len(found)},
+                status=OPEN
+                if not want
+                else PASS
+                if hit == len(want) and not false
+                else FAIL,
+                reason="Covers the segments analysed so far; the score may have more goals in unanalysed time."
+                if want
+                else "Nobody has confirmed this game's goals, so none can be scored.",
                 sources=[gl],
             )
         )
@@ -362,8 +400,10 @@ def build(cfg):
                     "of": len(sc),
                     "named": sum(1 for v in named.values() if v not in ("", "unknown")),
                 },
-                status=PASS if right >= 3 else FAIL,
-                reason="The kick and the striker's track are found, but no shirt number is read on the striker's track yet.",
+                status=OPEN if not sc else PASS if right >= 3 else FAIL,
+                reason="The kick and the striker's track are found, but no shirt number is read on the striker's track yet."
+                if sc
+                else "Nobody has confirmed this game's scorers.",
                 sources=[gl],
             )
         )

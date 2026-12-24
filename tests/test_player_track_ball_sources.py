@@ -3,6 +3,7 @@ import json
 import numpy as np
 
 from training.player_tracks import ball_sources
+from training.player_tracks.camera import FieldCamera
 
 
 def _box(x, y, width=80):
@@ -151,3 +152,33 @@ def test_score_splits_halves_and_counts_claims():
     assert result["far_half"]["within_1m_of_measured"] == 0.0
     assert result["far_half"]["within_3m_of_all"] == 1.0
     assert result["not_visible_claims"] == 1
+
+
+def test_a_game_without_the_other_renderer_scores_our_track_alone(tmp_path):
+    camera = FieldCamera(
+        80, 55, (40, -6, 3.9), (0, 0.4, 0), 2665, 1.07, (3840, 1075), (0, 0, 0)
+    )
+    camera.save(tmp_path / "camera.json", {})
+    game = {
+        "total_frames": 8,
+        "segments": [{"seg": "a", "frames": 8, "global_offset": 0}],
+    }
+    (tmp_path / "game.json").write_text(json.dumps(game))
+    (tmp_path / "seg00").mkdir()
+    (tmp_path / "seg00" / "ball-track.json").write_text(
+        json.dumps({"frames": [4], "ball_xy": [[3840, 1500]], "confidence": [1.0]})
+    )
+    (tmp_path / "labels.jsonl").write_text(
+        json.dumps({"seg": "a", "f": 4, "a": "ball", "p": [3840, 1500], "src": "human"})
+    )
+    ball_sources.main(
+        ["score", "--game", str(tmp_path / "game.json"), "--stats", str(tmp_path)]
+        + ["--labels", str(tmp_path / "labels.jsonl"), "--play", "0:7"]
+        + ["--camera", str(tmp_path / "camera.json")]
+        + ["--output", str(tmp_path / "out.json")]
+    )
+    scores = json.loads((tmp_path / "out.json").read_text())["scores"]
+    assert list(scores) == ["segment_track"]
+    assert (
+        scores["segment_track"]["like_for_like_stride4"]["all"]["measured_share"] == 1
+    )

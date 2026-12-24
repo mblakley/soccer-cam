@@ -97,6 +97,46 @@ def keyed_boxes(track):
     ]
 
 
+def track_at(tracks, key, frames=2, pixels=30.0):
+    """The id of the track holding the box nearest ``(frame, x1, y1)``, else None.
+
+    Answers can come from another detector run, at another stride: the box may be
+    a frame or two away and a little moved.
+    """
+    frame, x, y = key
+    best = None
+    for track in tracks:
+        for f, bx, by in keyed_boxes(track):
+            miss = (abs(f - frame), float(np.hypot(bx - x, by - y)))
+            if miss[0] <= frames and miss[1] <= pixels:
+                if best is None or miss < best[0]:
+                    best = (miss, track["id"])
+    return None if best is None else best[1]
+
+
+def score_pairs(tracks, items, answers):
+    """Right, broken and wrong joins against ``answers[item] = "same" | "different"``.
+
+    Other answers (two players in one box, not a player) are left out. A pair with
+    an end no track holds is counted as ``not_found``.
+    """
+    out = dict.fromkeys(
+        ("same_joined", "same_broken", "different_apart", "wrong_joins", "not_found"), 0
+    )
+    for item in items:
+        answer = answers.get(item["id"])
+        if item.get("kind") != "pair" or answer not in ("same", "different"):
+            continue
+        a, b = track_at(tracks, item["a"]), track_at(tracks, item["b"])
+        if a is None or b is None:
+            out["not_found"] += 1
+        elif answer == "same":
+            out["same_joined" if a == b else "same_broken"] += 1
+        else:
+            out["wrong_joins" if a == b else "different_apart"] += 1
+    return out
+
+
 def box_labels(tracks, labels):
     """Labels per box, ``{(frame, x1, y1): person}``, from per-track segments.
 
