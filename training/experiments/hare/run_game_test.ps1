@@ -9,7 +9,9 @@
 # reference detector's saved finds lie beside the game and go through the same path chooser. Then it counts
 # how often the ball is in the hare film's picture, and game_compare.py applies the rules: <Work>\compare.json.
 # The game's recordings are copied to <Work>\segments first and deleted again at the end. For a held-out game this is a
-# measurement, never a setting: fix every setting before. Runs from a clean Git checkout, as a job of the
+# measurement, never a setting: fix every setting before. -Framing names one of clip_path.FRAMINGS for the
+# hare's film. -TrialMinutes 2 searches only the first two minutes of each half, to try the script on a practice
+# game; its scores mean nothing. Runs from a clean Git checkout, as a job of the
 # worker's queue (training/docs/FLEET.md); its account must be able to open the server's shares. Refuses
 # to start while a model is training. Safe to run again: finished parts are kept.
 param(
@@ -23,6 +25,8 @@ param(
   [Parameter(Mandatory)][string]$PersonSha,
   [int]$Every = 8,
   [double]$SpareSeconds = 10,
+  [string]$Framing,
+  [double]$TrialMinutes = 0,
   [string]$Provider = 'CUDAExecutionProvider',
   [double]$KeepFreeGB = 60,
   [string]$Python
@@ -68,6 +72,11 @@ $halves = @(foreach ($p in $info.game_state) {
   if ($p.phase -match '_half$') { , @(($offset[$p.start[0]] + $p.start[1]), ($offset[$p.end[0]] + $p.end[1])) }
 })
 if ($halves.Count -ne 2) { Stop-Run 'refused: the game has no two halves' }
+if ($TrialMinutes -gt 0) {
+  Say "a trial of $TrialMinutes minutes a half: the scores mean nothing"
+  $part = [int]($TrialMinutes * 60 * $info.segments[0].fps)
+  foreach ($h in $halves) { $h[1] = [math]::Min($h[1], $h[0] + $part) }
+}
 @{ polygon = $info.field_polygon } | ConvertTo-Json -Depth 5 | Set-Content "$Work\field_polygon.json" -Encoding Ascii
 
 $copied = @()
@@ -114,6 +123,7 @@ foreach ($finder in 'hare', 'b', 'reference') {
     $call = @('-m', 'training.experiments.hare.clip_path', '--game-dir', $seg, '--field', "$Work\field_polygon.json",
               '--players', "$Work\rows\b-h1.json", "$Work\rows\b-h2.json", '--every', "$Every",
               '--spare-seconds', "$SpareSeconds", '--out', $o, '--require-clean', '--finds') + $finds
+    if ($Framing) { $call += '--framing', $Framing }
     Run $call
   }
   Run @('-m', 'training.experiments.hare.path_score', '--work', $o, '--marks', "$o\marks.json", '--play', $play,
