@@ -35,6 +35,43 @@ search is asked for after 20 frames without the ball.
 five-minute Fairport clip below, 22 of 118 judged frames have no visible ball. All near marks are in, and 40
 others a game. So 73% is a share of visible balls, not of game time.
 
+## 2026-12-24 — Leaving out balls that lie still beside the field: the hare passes on the practice clips
+
+**Answer.** With the filter planned below, the hare's path meets the rule: it is on the right ball more than
+Detector B's and on a wrong object no more. Lakefront 06.10, Cuyahoga and Western together, 192 s:
+
+| Looks | Finder | On the right ball | On a wrong object |
+|---|---|---:|---:|
+| Every 8 frames | hare, before | 79% | 17% |
+| | hare | 86.8% | 9.0% |
+| | Detector B, before | 82.0% | 9.4% |
+| | Detector B | 82.1% | 9.9% |
+| Every 16 frames | hare | 83.3% | 8.7% |
+| | Detector B | 70.2% | 10.4% |
+
+Per clip at 8 frames, with the filter:
+
+| Clip | Finder | Marks within 5 degrees | On the right ball | On a wrong object | Worst loss |
+|---|---|---:|---:|---:|---:|
+| Lakefront 06.10 | hare | 89/92 | 97% | 0% | 0.6 s |
+| | Detector B | 90/92 | 97% | 2% | 1.5 s |
+| Cuyahoga 03.21 | hare | 60/65 | 96% | 1% | 0.6 s |
+| | Detector B | 46/65 | 73% | 12% | 4.3 s |
+| Western 05.30 | hare | 106/135 | 80% | 15% | 9.5 s |
+| | Detector B | 107/135 | 78% | 13% | 9.6 s |
+| Fairport 05.28 | hare | 24/28 | too far apart | | |
+| | Detector B | 21/28 | too far apart | | |
+
+- **Correction on the way.** Detector B's first filtered paths for Lakefront and Cuyahoga were made from a
+  file that holds another detector's finds. They were set aside and made again from Detector B's own finds
+  (code `5586aab9`; the hare's paths are of `66e43383`).
+- **Limits.** One run. The hare has trained on all these games, and the filter was written after seeing
+  Western. The gain is mostly that one clip. The margin on wrong objects is small: 17.3 s against 19.1 s.
+- **Still wrong:** in Western the path follows players' heads for up to 9.5 s while the ball is close to the
+  camera.
+- **Next.** The unseen game (Lakefront SC Sullivan 06.06) stays unread until the settings are fixed: first
+  whether a gap can replace a jump to a head, then searching only around a few candidates.
+
 ## 2026-12-24 — Planned: leave out balls that lie still beside the field
 
 **Question.** Does the path stay on the game ball if a ball that lies still at or outside the line is left
@@ -77,10 +114,10 @@ At 8 frames between looks, same framer and players, code `4fea74f8`:
   less than Detector B when it looks less often (82% to 63% for Detector B from 8 to 16).
 - **Where it goes wrong:** in Western the path sits on a second ball near the far line for about 20 s, and
   later follows players' heads while the real ball is close to the camera and mostly not among the finds.
+- **Fairport 05.28:** within 5 degrees in 23 of 28 marks and 10 degrees or more off in 5; Detector B 21 and 3.
 - **Speed:** 1.1 to 1.3 s per look on the 4070 machine's processor, 268 to 318 crops each. A look every 8
   frames of a 90-minute game would take 4 to 5 hours for the search alone.
-- **Limits:** three short clips, one run, and the hare has trained on all three games. Fairport 05.28 was
-  still running when this was written.
+- **Limits:** three short clips, one run, and the hare has trained on all three games.
 
 ## 2026-12-24 — Planned: the hare's finds in the shared path chooser
 
