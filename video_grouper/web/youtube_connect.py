@@ -150,10 +150,7 @@ def _account_email(creds) -> str | None:
     return None
 
 
-_YOUTUBE_SCOPES = (
-    "https://www.googleapis.com/auth/youtube.upload",
-    "https://www.googleapis.com/auth/youtube",
-)
+_YOUTUBE_SCOPE = "https://www.googleapis.com/auth/youtube"
 
 _CLOUD_SCOPES = (
     "https://www.googleapis.com/auth/cloudplatformprojects",
@@ -188,6 +185,15 @@ NO_CHANNEL_HTML = (
     '<p class="warn">This Google account has no YouTube channel yet, so uploads '
     'will fail. <a href="https://www.youtube.com/create_channel" target="_blank" '
     'rel="noopener">Create a channel</a>, then you are set.</p>'
+)
+
+# YouTube's rules: said, with both links, before the button that connects.
+AGREE_HTML = (
+    '<p class="muted">By connecting YouTube you agree to the '
+    '<a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener">'
+    "YouTube Terms of Service</a> and the "
+    '<a href="https://www.teamtechtools.com/privacy" target="_blank" '
+    'rel="noopener">Team Tech Tools Privacy Policy</a>.</p>'
 )
 
 LAST_STEP_HTML = (
@@ -307,10 +313,9 @@ def build_router(storage_path: str) -> APIRouter:
             return _error(f"Token exchange failed: {html.escape(str(exc))}")
         creds = flow.credentials
         granted = _granted_scopes(flow)
-        missing_yt = [s for s in _YOUTUBE_SCOPES if s not in granted]
-        if missing_yt:
+        if _YOUTUBE_SCOPE not in granted:
             return _error(
-                "Google didn't grant all the YouTube permissions soccer-cam needs "
+                "Google didn't grant the YouTube permission Soccer-Cam needs "
                 "to upload. On Google's screen, tick <strong>every</strong> box "
                 "(or <em>Select all</em>). "
                 f"<a href='/auth/youtube/connect?return_to={entry['return_to']}'>"
@@ -476,7 +481,7 @@ def build_router(storage_path: str) -> APIRouter:
         prov = _job["provisioner"]
         if not conn["connected"]:
             body = (
-                "<p>Connect a YouTube account first.</p>"
+                f"<p>Connect a YouTube account first.</p>{AGREE_HTML}"
                 f'<p><a class="btn" href="/auth/youtube/connect?return_to={back}">'
                 "Connect YouTube</a></p>"
             )

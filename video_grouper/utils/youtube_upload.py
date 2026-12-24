@@ -489,12 +489,10 @@ def availability_from_item(item: dict[str, Any] | None) -> VideoAvailability:
 
 
 # If modifying these scopes, delete the token.json file.
-# ``youtube`` already includes read access, so ``youtube.readonly`` is not
-# requested: Google's sensitive-scope review asks for the narrowest set.
-SCOPES = [
-    "https://www.googleapis.com/auth/youtube.upload",
-    "https://www.googleapis.com/auth/youtube",  # Required for playlist operations
-]
+# ``youtube`` covers uploads, playlists and reading, so ``youtube.upload`` and
+# ``youtube.readonly`` are not requested: Google's sensitive-scope review asks for
+# the narrowest set. A connection that was given them too keeps working.
+SCOPES = ["https://www.googleapis.com/auth/youtube"]
 API_SERVICE_NAME = "youtube"
 API_VERSION = "v3"
 
