@@ -238,7 +238,9 @@ are built and signed.
 The Windows installer asks whether soccer-cam should check GitHub for updates.
 Docker, source and silent (`/S`) installs check by default; set
 `[APP] auto_update = false` to stop it. With it off, the dashboard's **Check
-for updates now** button still runs one check when you press it. The
+for updates now** button still runs one check when you press it. On Windows the
+service runs under a limited account of its own; see
+[How the Windows app is installed](docs/DEVELOPMENT.md#how-the-windows-app-is-installed). The
 [privacy policy](PRIVACY.md) lists every network connection it makes and which
 ones you can turn off.
 

@@ -217,6 +217,8 @@ module = [
     "win32process",
     "win32job",
     "win32file",
+    "win32profile",
+    "ntsecuritycon",
     "winerror",
     "win32security",
     "win32ts",

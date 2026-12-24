@@ -7,24 +7,25 @@ closed) still update.
 
 Flow:
 
-  check → quiescence → download → verify_digest → (spawn → shutdown)
+  check → quiescence → download + verify → (install → shutdown)
+
+This service runs under a limited account, so it only checks and decides when.
+Downloading, verifying and installing are done by a second service with
+administrator rights, which this one can start and tell nothing else
+(``update/updater.py``).
 
 The terminal step is gated by ``config.app.auto_update``:
 
-  - ``true`` (default, Chrome-style): once the digest verifies, the
-    processor spawns ``SoccerCamSetup.exe /S`` detached and
+  - ``true`` (default, Chrome-style): once the updater holds a verified
+    installer, the processor has it run ``SoccerCamSetup.exe /S`` and
     triggers a clean service shutdown. NSIS takes over and brings
     the new service + tray back up.
   - ``false``: no scheduled check at all (no request to GitHub) until
     the user asks for one (``POST /api/update/check-now``). A requested
-    check stops after verify. The artifact stays on disk under
-    ``pending_download_path``; the tray polls
+    check stops after verify. The artifact stays with the updater; the tray polls
     ``/api/update/status``, surfaces "Install v...", and the user's
     click drives ``POST /api/update/apply`` which calls
     ``apply_pending()`` here.
-
-The legacy ``UpdateManager.install_update`` exe-swap path is gone --
-``spawn_installer`` is the only install entry point.
 
 Only the installed Windows app can install a release (the asset is the
 NSIS installer). Elsewhere (Docker, a source checkout) a check stops at
@@ -40,8 +41,10 @@ import sys
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from video_grouper.task_processors.base_polling_processor import PollingProcessor
+from video_grouper.update import updater
 from video_grouper.update.journal import (
     UpdateJournalEntry,
     UpdateLoggerAdapter,
@@ -52,8 +55,8 @@ from video_grouper.update.nsis_marker import read_and_clear_marker
 from video_grouper.update.update_manager import (
     NetworkError,
     UpdateCheckError,
+    UpdateError,
     UpdateManager,
-    VersionInfo,
     resolve_api_url,
 )
 from video_grouper.utils.config import Config
@@ -124,7 +127,7 @@ class UpdateCheckProcessor(PollingProcessor):
         )
         self.current_version = current_version
         self.quiescence_check = quiescence_check
-        # Called after a successful spawn so the service can exit
+        # Called once the installer runs so the service can exit
         # cleanly. NSIS will SCM-stop us anyway, but exiting first
         # avoids a forced termination mid-coroutine.
         self.shutdown_callback = shutdown_callback
@@ -145,11 +148,7 @@ class UpdateCheckProcessor(PollingProcessor):
         self._pending_version: str | None = None
         self._pending_digest: str | None = None
         self._pending_download_path: str | None = None
-        self._pending_installer_path: str | None = None
-        # The UpdateManager that owns the temp dir between download
-        # and apply -- kept alive across loop iterations only when
-        # we're holding a staged artifact for the user.
-        self._pending_manager: UpdateManager | None = None
+        self._applying: asyncio.Task | None = None
         self._currently_checking = False
         # NSIS leaves a phase marker at each install boundary. On
         # startup we read the marker, journal it as the previous
@@ -217,12 +216,19 @@ class UpdateCheckProcessor(PollingProcessor):
         self._check_off_logged = False
         await self._run_one_check()
 
+    def _source(self) -> tuple[str, str]:
+        """The address asked for the latest release, and who set it. The installed
+        app asks what its updater asks, which does not go by config.ini."""
+        if installs_on_this_platform():
+            return resolve_api_url(updater.GITHUB_REPO)
+        return resolve_api_url(
+            self.config.app.github_repo, self.config.app.update_api_url
+        )
+
     async def _run_one_check(self) -> None:
         update_id = new_update_id()
         adapter = UpdateLoggerAdapter(logger, {"update_id": update_id})
-        source_url, source = resolve_api_url(
-            self.config.app.github_repo, self.config.app.update_api_url
-        )
+        source_url, source = self._source()
 
         entry = UpdateJournalEntry(
             id=update_id,
@@ -254,10 +260,13 @@ class UpdateCheckProcessor(PollingProcessor):
     async def _check_and_stage(
         self, adapter: UpdateLoggerAdapter, entry: UpdateJournalEntry
     ) -> None:
+        installed = installs_on_this_platform()
         manager = UpdateManager(
             current_version=self.current_version,
-            github_repo=self.config.app.github_repo,
-            api_url_override=self.config.app.update_api_url,
+            github_repo=updater.GITHUB_REPO
+            if installed
+            else self.config.app.github_repo,
+            api_url_override=None if installed else self.config.app.update_api_url,
         )
 
         # ---------- check ----------
@@ -266,31 +275,29 @@ class UpdateCheckProcessor(PollingProcessor):
         except (NetworkError, UpdateCheckError) as exc:
             adapter.warning("check failed: %s", exc)
             entry.finalize("failed", error=str(exc))
-            manager.cleanup()
             return
+        finally:
+            manager.cleanup()
         entry.stages_completed.append("check")
 
         if not has_update or version_info is None:
             adapter.info("no update available")
-            if self._pending_installer_path is None:
-                # A version reported earlier (not staged) is no longer newer.
-                self._pending_version = None
+            # One reported or staged earlier is no longer offered.
+            self._pending_version = self._pending_download_path = None
             entry.finalize("skipped")
-            manager.cleanup()
             return
 
         remote_version = version_info.get("version")
         entry.to_version = remote_version
         adapter.info("update available: %s -> %s", self.current_version, remote_version)
 
-        if not installs_on_this_platform():
+        if not installed:
             # The release asset is the Windows installer: never download or
             # run it here. Report the version; the user updates the image or
             # checkout.
             adapter.info("not installing here. %s", UPDATE_ELSEWHERE_HINT)
             entry.finalize("available")
             self._pending_version = remote_version
-            manager.cleanup()
             return
 
         # ---------- quiescence ----------
@@ -301,53 +308,28 @@ class UpdateCheckProcessor(PollingProcessor):
             entry.finalize("deferred", deferred_reason=busy_reason)
             # Surface the pending version so the dashboard shows
             # "0.3.7 detected, deferred until idle" between ticks -- unless
-            # an installer is already staged: _pending_version names that
-            # artifact, and /apply launches it.
-            if self._pending_installer_path is None:
+            # an installer is already staged: _pending_version names that one.
+            if self._pending_download_path is None:
                 self._pending_version = remote_version
-            manager.cleanup()
             return
 
-        # ---------- download ----------
-        adapter.info("downloading installer")
-        downloaded = await manager.download_update(version_info)
-        if not downloaded:
-            adapter.error("download failed")
-            entry.finalize("failed", error="download_failed")
-            manager.cleanup()
-            return
-        entry.stages_completed.append("download")
-        entry.download_bytes = self._sum_downloaded_bytes(version_info)
+        # ---------- download and verify, in the updater ----------
+        if not updater.is_staged(remote_version):
+            adapter.info("asking the updater to download %s", remote_version)
+            result = await self._ask_updater()
+            entry.digest_expected = result.get("digest")
+            if result.get("outcome") != updater.STAGED:
+                error = result.get("error") or f"updater: {result.get('outcome')}"
+                adapter.error("the updater did not download it: %s", error)
+                entry.finalize("failed", error=error)
+                return
+            remote_version = result.get("version")
+            entry.to_version = remote_version
+            entry.stages_completed += ["download", "verify"]
 
-        # ---------- digest verify ----------
-        installer_path = manager.installer_path()
-        digest = self._extract_digest(version_info)
-        entry.digest_expected = digest
-        try:
-            entry.digest_actual = manager.compute_sha256(installer_path)
-        except OSError as exc:
-            adapter.error("digest read failed: %s", exc)
-            entry.finalize("failed", error=f"digest_read: {exc}")
-            manager.cleanup()
-            return
-        if not manager.verify_digest(installer_path, digest):
-            adapter.error(
-                "digest verify failed: expected=%s actual=%s",
-                digest,
-                entry.digest_actual,
-            )
-            entry.finalize("failed", error="digest_mismatch")
-            manager.cleanup()
-            return
-        entry.stages_completed.append("verify")
-
-        # Past this point the artifact is safe to launch. Stash it
-        # for either the auto-install branch or a later /apply.
         self._pending_version = remote_version
-        self._pending_digest = digest
-        self._pending_download_path = manager.temp_dir
-        self._pending_installer_path = installer_path
-        self._pending_manager = manager  # keeps the temp dir alive
+        self._pending_digest = updater.last_result().get("digest")
+        self._pending_download_path = str(updater.folder())
 
         if not self.config.app.auto_update:
             adapter.info(
@@ -357,27 +339,42 @@ class UpdateCheckProcessor(PollingProcessor):
             entry.finalize("pending_user_approval")
             return
 
-        # ---------- spawn ----------
-        self._spawn_and_shutdown(adapter, entry)
+        # The download can take long enough for work to have started.
+        is_idle, busy_reason = await self.quiescence_check()
+        if not is_idle:
+            adapter.info("deferred -- pipeline busy: %s", busy_reason)
+            entry.finalize("deferred", deferred_reason=busy_reason)
+            return
 
-    def _spawn_and_shutdown(
+        # ---------- install, in the updater ----------
+        await self._install(adapter, entry)
+
+    @staticmethod
+    async def _ask_updater() -> dict[str, Any]:
+        """One run of the updater; a run that could not happen is a failed one."""
+        try:
+            return await updater.request()
+        except UpdateError as exc:
+            return {"outcome": updater.FAILED, "error": str(exc)}
+
+    async def _install(
         self, adapter: UpdateLoggerAdapter, entry: UpdateJournalEntry
     ) -> None:
-        """Drive the staged artifact: spawn NSIS detached, then
-        signal a clean shutdown. Shared by the auto_update=true
-        branch above and the user-driven ``apply_pending`` path."""
-        assert self._pending_manager is not None
-        try:
-            pid = self._pending_manager.spawn_installer(self._pending_installer_path)
-        except Exception as exc:
-            adapter.error("installer spawn failed: %s", exc)
-            entry.finalize("failed", error=f"spawn_failed: {exc}")
+        """Have the updater run the installer it holds, then stop this service.
+        Shared by the auto_update=true branch above and ``apply_pending``."""
+        result = await self._ask_updater()
+        if result.get("outcome") == updater.STAGED:
+            # A newer release came out since: that one is downloaded now.
+            entry.to_version = self._pending_version = result.get("version")
+            result = await self._ask_updater()
+        if result.get("outcome") != updater.INSTALLING:
+            error = result.get("error") or f"updater: {result.get('outcome')}"
+            adapter.error("the updater did not start the installer: %s", error)
+            entry.finalize("failed", error=error)
+            self._pending_download_path = None
             return
         entry.stages_completed.append("spawn")
-        adapter.info(
-            "installer spawned pid=%d -- service shutting down for NSIS handoff",
-            pid,
-        )
+        adapter.info("installer started -- service shutting down for NSIS handoff")
         entry.finalize("spawned")
         # Best-effort: trigger clean exit. NSIS would SCM-stop us
         # anyway, but exiting first means no half-cancelled tasks.
@@ -398,20 +395,22 @@ class UpdateCheckProcessor(PollingProcessor):
         """
         if not installs_on_this_platform():
             return False, f"Updates are not installed here. {UPDATE_ELSEWHERE_HINT}"
-        if not self._pending_version or not self._pending_installer_path:
+        if not self._pending_version or not self._pending_download_path:
             return False, "No update pending."
-        if self._pending_manager is None:
-            return False, "Pending artifact missing manager state."
+        if self._applying is not None and not self._applying.done():
+            return True, "installing"
 
         is_idle, busy_reason = await self.quiescence_check()
         if not is_idle:
             return False, f"Pipeline busy: {busy_reason}"
 
+        self._applying = asyncio.create_task(self._apply())
+        return True, "installing"
+
+    async def _apply(self) -> None:
         update_id = new_update_id()
         adapter = UpdateLoggerAdapter(logger, {"update_id": update_id})
-        source_url, _ = resolve_api_url(
-            self.config.app.github_repo, self.config.app.update_api_url
-        )
+        source_url, _ = self._source()
         entry = UpdateJournalEntry(
             id=update_id,
             started_at=time.time(),
@@ -424,30 +423,11 @@ class UpdateCheckProcessor(PollingProcessor):
             user_action="clicked_install",
         )
         try:
-            self._spawn_and_shutdown(adapter, entry)
-            return entry.outcome == "spawned", entry.outcome
+            await self._install(adapter, entry)
         finally:
+            self._last_check_outcome = entry.outcome
+            self._last_check_error = entry.error
             append_entry(self.storage_path, entry)
-
-    @staticmethod
-    def _extract_digest(version_info: VersionInfo) -> str | None:
-        """Pull GitHub's per-asset ``digest`` field for the installer
-        artifact (Phase 2 prefers SoccerCamSetup.exe; Phase 1 falls
-        back to the service exe so something lands in the journal)."""
-        wanted = ("SoccerCamSetup.exe", "SoccerCamService.exe")
-        assets_by_name = {a.get("name"): a for a in version_info.get("assets", [])}
-        for name in wanted:
-            asset = assets_by_name.get(name)
-            if asset and asset.get("digest"):
-                return asset["digest"]
-        return None
-
-    @staticmethod
-    def _sum_downloaded_bytes(version_info: VersionInfo) -> int | None:
-        try:
-            return sum(int(a.get("size", 0)) for a in version_info.get("assets", []))
-        except (TypeError, ValueError):
-            return None
 
     def request_immediate_check(self) -> None:
         """Bump the polling loop so the next iteration happens now.
@@ -497,9 +477,7 @@ class UpdateCheckProcessor(PollingProcessor):
         Reads from the in-memory mirror so the endpoint stays fast
         even when the polling loop is mid-download.
         """
-        source_url, source = resolve_api_url(
-            self.config.app.github_repo, self.config.app.update_api_url
-        )
+        source_url, source = self._source()
         next_check_at = (
             (self._last_check_at + self.poll_interval)
             if self._last_check_at

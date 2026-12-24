@@ -130,12 +130,14 @@ class UpdateManager:
         github_repo: str,
         service_name: str = "SoccerCamService",
         api_url_override: str | None = None,
+        folder: str | None = None,
     ):
         self.current_version = current_version
         self.github_repo = github_repo
         self.service_name = service_name
         self.api_url_override = api_url_override
-        self.temp_dir = tempfile.mkdtemp()
+        # Where the installer goes: a new temporary folder, unless one is given.
+        self.temp_dir = folder or tempfile.mkdtemp()
         self.timeout = httpx.Timeout(
             300.0, connect=10.0
         )  # 300s read timeout, 10s connect
@@ -355,8 +357,9 @@ class UpdateManager:
         return True
 
     def spawn_installer(self, installer_path: str | None = None) -> int:
-        """Launch ``SoccerCamSetup.exe /S`` detached from the
-        service process and return its PID.
+        """Launch ``SoccerCamSetup.exe /S`` detached from this
+        process (the updater service, update/updater.py) and
+        return its PID.
 
         The installer is the single source of deployment truth -- it
         stops the service, kills the tray, swaps service.exe +
@@ -366,11 +369,14 @@ class UpdateManager:
         auto-upgrade install is bit-identical to a fresh install.
 
         The detached flags matter: NSIS calls ``sc stop
-        SoccerCamService`` early in its install, which would
-        SIGTERM our process if we were the parent. By the time NSIS
-        runs the service has already exited cleanly (see
-        ``SoccerCamApp._shutdown_event``), and the helper survives
-        as an orphaned process group.
+        SoccerCamService`` early in its install and ends every
+        ``SoccerCamService.exe``, the updater included, to replace
+        that file; the installer survives as an orphaned process
+        group.
+
+        It runs in, and keeps its temporary files in, the folder it
+        was downloaded to: the usual one for SYSTEM is
+        ``C:\\Windows\\Temp``, where any user can put files.
         """
         path = installer_path or self.installer_path()
         if not os.path.exists(path):
@@ -388,8 +394,11 @@ class UpdateManager:
             creationflags = 0
 
         logger.info("Spawning installer: %s /S", path)
+        folder = os.path.dirname(path)
         proc = subprocess.Popen(
             [path, "/S"],
+            cwd=folder,
+            env={**os.environ, "TEMP": folder, "TMP": folder},
             creationflags=creationflags,
             close_fds=True,
         )

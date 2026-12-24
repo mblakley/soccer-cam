@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -20,6 +21,14 @@ from video_grouper.web.auth_server import create_app
 # wizard's POSTs (host_and_origin_check rejects state-changing requests
 # with no Origin/Referer).
 _SAME_ORIGIN = {"origin": "http://localhost:8765"}
+
+
+@pytest.fixture(autouse=True)
+def usable_folders(monkeypatch):
+    """The tests' folders ("/data/games") count as usable, and are not made."""
+    monkeypatch.setattr(
+        "video_grouper.web.setup.router.cannot_save_in", lambda path: ""
+    )
 
 
 @pytest.fixture
@@ -1184,3 +1193,15 @@ def test_a_picture_already_set_still_gets_its_card_after_apply(client, fake_reol
     page = client.post("/setup/camera/configure", data={}).text
     assert "image" in [c for c in calls if c["apply"]][-1]["groups"]
     assert "Picture" in page
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the Windows service's account")
+def test_a_folder_the_service_cannot_use_is_refused(client, monkeypatch):
+    monkeypatch.setattr(
+        "video_grouper.web.setup.router.cannot_save_in", lambda path: f"No: {path}"
+    )
+    client.get("/setup/welcome")
+    resp = client.post("/setup/storage", data={"storage_path": r"E:\Games & more"})
+    assert resp.status_code == 422
+    assert "No: E:" in resp.text and "Games &amp; more" in resp.text
+    assert "icacls" in resp.text and r"NT SERVICE\SoccerCamService" in resp.text

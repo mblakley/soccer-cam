@@ -352,8 +352,11 @@ class AppConfig(BaseModel):
     # asks for one (POST /api/update/check-now), which then stops after
     # download+verify and waits for POST /api/update/apply. The Windows
     # installer asks for this on its privacy page.
-    # update_api_url overrides the GitHub Releases endpoint for E2E testing;
-    # the SOCCER_CAM_UPDATE_API_URL env var wins over both.
+    # update_api_url overrides the GitHub Releases endpoint that Docker and
+    # source installs check; the SOCCER_CAM_UPDATE_API_URL env var wins over it.
+    # The installed Windows app ignores it, and github_repo: its updates are
+    # installed with administrator rights, so this file, which the service can
+    # write, must not say where they come from (update/updater.py).
     auto_update: bool = True
     update_api_url: str | None = None
 
@@ -450,7 +453,7 @@ class AutocamConfig(BaseModel):
     # AutoCam stores its activation per Windows profile, under
     # %LOCALAPPDATA%\Once\licence.txt. That makes the licence invisible to
     # any other account: a render driven from a different user (notably the
-    # LocalSystem service) is unlicensed and comes out watermarked even
+    # Windows service) is unlicensed and comes out watermarked even
     # though the desktop user is fully licensed. Setting this lets the
     # pipeline activate the profile it actually renders under, instead of
     # asking the operator to log in as that account and activate by hand.

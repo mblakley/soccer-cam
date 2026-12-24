@@ -77,7 +77,7 @@ On either make, **disable AI features** (motion detection, face detection, etc.)
 ### Option A: Windows Installer (Recommended)
 
 1. Download `SoccerCamSetup.exe` from the [Releases page](https://github.com/mblakley/soccer-cam/releases)
-2. Run the installer. It installs the background service (starts automatically) and the system tray app (starts on login).
+2. Run the installer. It installs the background service (starts automatically) and the system tray app (starts on login), always in `C:\Program Files\SoccerCam`. If an earlier version was in another folder, delete that folder afterwards.
 3. Setup opens in your browser (or right-click the tray icon and choose **Open Dashboard**). It asks for:
    - **Storage** -- where to save videos (the suggested folder is fine)
    - **Camera** -- click **Scan for cameras**, pick yours, and enter the camera's password
@@ -142,6 +142,12 @@ itself to 1.0.0. Move over by hand:
    default. To tidy up, stop the Soccer-Cam service, move the storage folder, update
    `[STORAGE] path` to match, start the service and check the dashboard. Only then delete the
    old folder.
+
+### Going back to an older version (Windows)
+
+Uninstall Soccer-Cam from *Settings → Apps*, then run the older `SoccerCamSetup.exe`. Your
+settings and videos stay. Installing 0.6.0 or older over a newer version leaves it unable to
+update or restart itself.
 
 ---
 

@@ -6,7 +6,9 @@ Windows user, and on Linux a new file is usually readable by everyone.
 
 On Windows these files are limited to SYSTEM, administrators, the account the
 service runs as and the person who installed Soccer-Cam (the tray runs as them).
-The installer has that person recorded (``--protect-files``, ``command`` below).
+The installer has that person recorded (``--protect-files``, ``command`` below); it
+runs with administrator rights in folders the service can write, so there each file
+is changed only where it really is (``service_access.opened_in_place``).
 On Linux they get mode 0600 and keep their owner.
 
 Access someone gave on purpose is kept: only a file that everybody can read is
@@ -22,6 +24,8 @@ import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+
+from video_grouper.utils import service_state
 
 logger = logging.getLogger(__name__)
 
@@ -335,11 +339,27 @@ def _create_private_windows(temporary: Path, target: Path) -> None:
 
 
 def _restrict_windows(path: Path, installing: bool) -> bool:
-    import win32security
-
     if not path.exists() or not _on_this_computer(path):
         return True
-    current = _current(path)
+    if not installing:
+        return _limit(path, _current(path), installing)
+    import win32security
+
+    from video_grouper.utils.service_access import opened_in_place
+
+    with opened_in_place(path, path) as handle:
+        current = win32security.GetSecurityInfo(
+            handle,
+            win32security.SE_FILE_OBJECT,
+            win32security.DACL_SECURITY_INFORMATION,
+        )
+        return _limit(path, current, installing, handle)
+
+
+def _limit(path: Path, current: Any, installing: bool, handle: Any = None) -> bool:
+    """Set the access list of *handle*, or of *path* without one, when it has to be."""
+    import win32security
+
     if not installing and not _everybody_reads(current):
         return True
     allowed = _allowed()
@@ -347,8 +367,11 @@ def _restrict_windows(path: Path, installing: bool) -> bool:
         return False
     if not _everybody_reads(current) and _readers(current).issuperset(allowed):
         return True
-    win32security.SetNamedSecurityInfo(
-        str(path),
+    change: Any = win32security.SetNamedSecurityInfo
+    if handle is not None:
+        change = win32security.SetSecurityInfo
+    change(
+        str(path) if handle is None else handle,
         win32security.SE_FILE_OBJECT,
         win32security.DACL_SECURITY_INFORMATION
         | win32security.PROTECTED_DACL_SECURITY_INFORMATION,
@@ -422,8 +445,13 @@ def _recorded_user() -> str | None:
         ) as key:
             sid = str(winreg.QueryValueEx(key, REGISTRY_VALUE)[0])
     except OSError:
-        return None
-    return sid if _is_person(sid) else None
+        sid = ""
+    if _is_person(sid):
+        return sid
+    # Found out by the service. It may read the files anyway, so naming someone
+    # who may too gives it nothing.
+    noted = service_state.read(service_state.WINDOWS_USER)
+    return noted if _is_person(noted) else None
 
 
 def _record_user(sid: str) -> None:
@@ -437,6 +465,14 @@ def _record_user(sid: str) -> None:
             winreg.KEY_SET_VALUE | winreg.KEY_WOW64_64KEY,
         ) as key:
             winreg.SetValueEx(key, REGISTRY_VALUE, 0, winreg.REG_SZ, sid)
+        return
+    except PermissionError:
+        pass  # the service's own account may only leave a note
+    except OSError as exc:
+        _say_once(f"Could not record who uses Soccer-Cam on this computer: {exc}")
+        return
+    try:
+        service_state.write(service_state.WINDOWS_USER, sid)
     except OSError as exc:
         _say_once(f"Could not record who uses Soccer-Cam on this computer: {exc}")
 

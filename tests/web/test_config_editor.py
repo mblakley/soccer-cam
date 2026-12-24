@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -61,6 +63,14 @@ enabled = false
 auth_server_enabled = false
 auth_server_port = 8765
 """
+
+
+@pytest.fixture(autouse=True)
+def usable_folders(monkeypatch):
+    """The tests' folders ("/data/games") count as usable, and are not made."""
+    monkeypatch.setattr(
+        "video_grouper.web.config_editor.cannot_save_in", lambda path: ""
+    )
 
 
 @pytest.fixture
@@ -751,3 +761,19 @@ def test_no_scalar_or_optional_scalar_field_is_left_off_the_form(client):
                 missing.append(f"{alias}.{name}")
     assert checked > 0
     assert missing == []
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the Windows service's account")
+def test_only_a_changed_folder_is_checked(client, config_path, monkeypatch):
+    monkeypatch.setattr(
+        "video_grouper.web.config_editor.cannot_save_in", lambda path: f"No: {path}"
+    )
+    before = load_config(config_path).storage.path
+    fields = {"STORAGE.path": before, "CAMERA.device_ip": "192.168.1.9"}
+    assert "No: " not in client.post("/config", data=fields).text
+
+    fields["STORAGE.path"] = "/data/elsewhere"
+    resp = client.post("/config", data=fields)
+    assert resp.status_code == 422
+    assert "No: /data/elsewhere" in resp.text and "icacls" in resp.text
+    assert load_config(config_path).storage.path == before

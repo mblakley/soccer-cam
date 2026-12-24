@@ -20,11 +20,26 @@
 !define DESCRIPTION "Soccer-Cam Service and Tray Agent"
 !define TRAY_TASK_NAME "SoccerCamTrayLaunch"
 ; Per-machine state path. Service main.py falls back here when
-; HKLM\Software\SoccerCam\StoragePath is unset, and the
-; auto-upgrade phase marker lives here so the post-upgrade service
-; can read what NSIS reached on its way through.
+; HKLM\Software\SoccerCam\StoragePath is unset.
+;
+; The service, which has a limited account, can write this folder. This script
+; has administrator rights, also when the updater runs it with nobody watching,
+; so it must not create, write or delete files in there: a link the service put
+; in place of one would send that to any file on the computer. What has to
+; change there goes through SoccerCamService.exe, which checks for that.
 !define STORAGE_PATH "$APPDATA\${APPNAME}"
-!define NSIS_PHASE_FILE "${STORAGE_PATH}\update\nsis-phase.txt"
+; Notes for the service, in the one key it may write (utils/service_state.py).
+!define STATE_KEY "Software\${APPNAME}\ServiceState"
+
+; The service runs under an account Windows makes for it alone, with the rights
+; of an ordinary user. SERVICE_SID is that account ("sc showsid SoccerCamService":
+; it follows from the name). utils/service_access.py names both too.
+!define SERVICE_ACCOUNT "NT SERVICE\SoccerCamService"
+!define SERVICE_SID "S-1-5-80-481381018-2484195316-2484281963-1208054232-3188436020"
+; Updates are installed by a second service, with full rights, that runs only
+; when it is started (update/updater.py).
+!define UPDATER_NAME "SoccerCamUpdater"
+!define UPDATER_SETTINGS 'binPath= "\"$INSTDIR\SoccerCamService.exe\" --updater" start= demand obj= LocalSystem DisplayName= "Soccer-Cam Updater"'
 
 ; Code signing needs the uninstaller as a file before the installer that
 ; carries it is built, so a signed release compiles this script twice:
@@ -39,8 +54,8 @@
 ; General settings
 Name "${DISPLAYNAME}"
 OutFile "..\dist\SoccerCamSetup.exe"
+; Always here, on upgrades too (see the start of the Install section).
 InstallDir "$PROGRAMFILES64\${APPNAME}"
-InstallDirRegKey HKLM "Software\${APPNAME}" "Install_Dir"
 RequestExecutionLevel admin
 
 ; Version information for installer properties
@@ -64,7 +79,6 @@ VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 ${COMPANYNAME}"
 !insertmacro MUI_PAGE_LICENSE "..\..\LICENSE"
 !include "privacy_page.nsh"
 Page custom PrivacyPageShow PrivacyPageLeave
-!insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 
@@ -95,7 +109,7 @@ Function .onInit
         Return
     ${EndIf}
     ${If} ${Silent}
-        ; Auto-upgrade (service spawned us with /S). Always upgrade in
+        ; Auto-upgrade (the updater spawned us with /S). Always upgrade in
         ; place; never prompt, never wipe user data.
         Return
     ${EndIf}
@@ -114,23 +128,32 @@ Function .onInit
         ExecWait '"$0\uninstall.exe" /S _?=$0'
     ${EndIf}
     ; Drop per-machine state too -- config.ini, queue state, journal,
-    ; the lot. The user explicitly chose "clean reinstall".
-    RMDir /r "${STORAGE_PATH}"
+    ; the lot. The user explicitly chose "clean reinstall". Not RMDir /r, which
+    ; goes into a link and deletes what is there; rd deletes the link.
+    nsExec::ExecToLog 'cmd.exe /c rd /s /q "${STORAGE_PATH}"'
     _proceed:
 FunctionEnd
 
-; Write the current install phase to disk so a failed/interrupted
-; install leaves a breadcrumb. The post-upgrade service reads this
-; file on startup and appends it to update_history.jsonl as the
+; Note the current install phase so a failed/interrupted
+; install leaves a breadcrumb. The post-upgrade service reads it
+; on startup and appends it to update_history.jsonl as the
 ; previous attempt's terminal state. See
 ; ``video_grouper.update.nsis_marker``.
 !macro WritePhase Phase
-    Push $0
-    CreateDirectory "${STORAGE_PATH}\update"
-    FileOpen $0 "${NSIS_PHASE_FILE}" w
-    FileWrite $0 "${Phase}"
-    FileClose $0
+    WriteRegStr HKLM "${STATE_KEY}" "InstallPhase" "${Phase}"
+!macroend
+
+; Run a command that has to work. If it does not, note the phase, start the
+; service again as it is now, and stop.
+!macro RunOrFail Phase Command
+    nsExec::ExecToLog '${Command}'
     Pop $0
+    ${If} $0 != "0"
+        !insertmacro WritePhase "${Phase}"
+        nsExec::ExecToLog 'sc.exe start SoccerCamService'
+        SetErrorLevel 2
+        Abort
+    ${EndIf}
 !macroend
 
 ; Block until SoccerCamService actually reaches STOPPED.
@@ -224,6 +247,12 @@ Section "Install" SecInstall
     ; where we drop the NSIS phase marker.
     SetShellVarContext all
 
+    ; The updater runs programs from $INSTDIR with full rights, so nobody but an
+    ; administrator may be able to change them. That is so under Program Files
+    ; and seldom elsewhere: on other drives every user may write by default. An
+    ; install in another folder moves here; its old folder is left as it is.
+    StrCpy $INSTDIR "$PROGRAMFILES64\${APPNAME}"
+
     !insertmacro WritePhase "started"
 
     ; Tear down any prior install BEFORE replacing files. The
@@ -255,6 +284,17 @@ Section "Install" SecInstall
 
     ; Windows can hold the image section a moment past process exit.
     Sleep 500
+
+    ; Register the updater, before anything is replaced: whatever interrupts
+    ; this run, the version it leaves behind can still update itself.
+    ; "create" fails when it is there already; "config" then brings it up to date.
+    nsExec::ExecToLog 'sc.exe create ${UPDATER_NAME} ${UPDATER_SETTINGS}'
+    !insertmacro RunOrFail "updater-register-failed" 'sc.exe config ${UPDATER_NAME} ${UPDATER_SETTINGS}'
+    nsExec::ExecToLog 'sc.exe description ${UPDATER_NAME} "Installs Soccer-Cam updates. Runs only when there is one."'
+    ; What Windows gives a new service, plus start (RP) for the Soccer-Cam
+    ; service's account. Nobody else gains anything.
+    !insertmacro RunOrFail "updater-register-failed" 'sc.exe sdset ${UPDATER_NAME} "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)(A;;RP;;;${SERVICE_SID})"'
+    !insertmacro WritePhase "updater-registered"
 
     ; Copy the merged onedir output (service + tray + shared _internal/).
     ; The multi-target spec at video_grouper/installer/SoccerCam.spec
@@ -304,23 +344,42 @@ Section "Install" SecInstall
     ; write fails, the install stops before an auto-start service exists.
     !insertmacro WriteUpdateChoice
 
+    ; Let the service's account use Soccer-Cam's folders, before it gets it.
+    ; Not 0: it could not reach its files under that account.
+    nsExec::ExecToLog '"$INSTDIR\SoccerCamService.exe" --allow-service-account'
+    Pop $1
+
     ; Register the Windows service with delayed-auto-start so it
     ; survives reboots without slowing boot. pywin32's
     ; HandleCommandLine "install" verb FAILS when the service already
-    ; exists -- so on upgrade-in-place we skip it (the existing
-    ; registration already points binPath at this very exe, which
-    ; File /r above just replaced). `sc query` returns 0 when the
-    ; service is registered, non-zero (typically 1060) when it isn't.
+    ; exists -- so on upgrade-in-place we skip it. `sc query` returns 0
+    ; when the service is registered, non-zero (typically 1060) when it isn't.
     nsExec::ExecToLog 'sc.exe query SoccerCamService'
     Pop $0
     ${If} $0 != "0"
-        ; Fresh install: register the service.
-        nsExec::ExecToLog '"$INSTDIR\SoccerCamService.exe" --startup delayed install'
+        ${If} $1 != "0"
+            !insertmacro WritePhase "data-access-failed"
+            MessageBox MB_ICONSTOP|MB_OK "Could not let the ${DISPLAYNAME} service use ${STORAGE_PATH}." /SD IDOK
+            SetErrorLevel 2
+            Abort
+        ${EndIf}
+        ; Fresh install: register the service, under its own account at once.
+        nsExec::ExecToLog '"$INSTDIR\SoccerCamService.exe" --username "${SERVICE_ACCOUNT}" --startup delayed install'
+    ${EndIf}
+    ; An upgrade: the program may have moved, and the prior version
+    ; may have been registered with a different start type.
+    !insertmacro RunOrFail "service-account-failed" 'sc.exe config SoccerCamService binPath= "\"$INSTDIR\SoccerCamService.exe\"" start= delayed-auto'
+    ${If} $1 == "0"
+        ; Every service may act as whoever connects to it (SeImpersonate), a
+        ; common way from a service to full control of the computer. This one
+        ; needs no such right, so it keeps only the one every user has.
+        !insertmacro RunOrFail "service-account-failed" 'sc.exe privs SoccerCamService SeChangeNotifyPrivilege'
+        !insertmacro RunOrFail "service-account-failed" 'sc.exe config SoccerCamService obj= "${SERVICE_ACCOUNT}"'
     ${Else}
-        ; Upgrade in place: leave registration alone, but force the
-        ; start type to delayed-auto-start in case the prior version
-        ; was registered with a different setting.
-        nsExec::ExecToLog 'sc.exe config SoccerCamService start= delayed-auto'
+        ; An upgrade from a version whose service ran as SYSTEM, with a video
+        ; folder that is not there now, for example. Recording goes on as before;
+        ; the service logs why, and the next installer run tries again.
+        DetailPrint "The service keeps its account: it could not be given access to its folders."
     ${EndIf}
 
     ; Always (re-)apply recovery actions. Idempotent and quick, and
@@ -332,8 +391,9 @@ Section "Install" SecInstall
     ; list Windows gives a new service, with start (RP) and stop (WP) added for
     ; interactive users (IU); they could already read its status. SYSTEM (SY),
     ; administrators (BA) and services (SU) keep what they had, and nobody
-    ; gains the right to change the service (DC) or this list (WD, WO).
-    nsExec::ExecToLog 'sc.exe sdset SoccerCamService "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRPWPLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)"'
+    ; gains the right to change the service (DC) or this list (WD, WO). The
+    ; service's own account may start it: it does after a settings change.
+    nsExec::ExecToLog 'sc.exe sdset SoccerCamService "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRPWPLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)(A;;RP;;;${SERVICE_SID})"'
 
     ; Record who is installing, and limit config.ini and the sign-in files an
     ; earlier version left to them, SYSTEM and administrators. The service
@@ -344,7 +404,7 @@ Section "Install" SecInstall
 
     ; Register the tray-launch scheduled task. /RU INTERACTIVE makes
     ; the task run as whoever is currently logged on -- the only
-    ; reliable way for a LocalSystem service (or NSIS spawned by it
+    ; reliable way for a LocalSystem service (as NSIS is spawned by one
     ; during auto-upgrade) to land the tray in the active desktop
     ; session. Plain subprocess.Popen("SoccerCamTray.exe") from a
     ; LocalSystem context drops the tray into session 0 where the
@@ -364,14 +424,17 @@ Section "Install" SecInstall
     ; (file not found). Confirmed empirically on Win11 in Phase 6
     ; verification. PowerShell's Register-ScheduledTask has a real
     ; Execute/Arguments split, so we go through it instead.
-    FileOpen $0 "$TEMP\vg-register-tray-task.ps1" w
+    ; $PLUGINSDIR is this run's own folder. $TEMP, for SYSTEM, is one where any
+    ; user could put the script first and change it before it runs.
+    InitPluginsDir
+    FileOpen $0 "$PLUGINSDIR\register-tray-task.ps1" w
     FileWrite $0 "$$action = New-ScheduledTaskAction -Execute '$INSTDIR\SoccerCamTray.exe'$\r$\n"
     FileWrite $0 "$$trigger = New-ScheduledTaskTrigger -AtLogOn$\r$\n"
     FileWrite $0 "$$principal = New-ScheduledTaskPrincipal -GroupId 'INTERACTIVE' -RunLevel Limited$\r$\n"
     FileWrite $0 "Register-ScheduledTask -TaskName '${TRAY_TASK_NAME}' -Action $$action -Trigger $$trigger -Principal $$principal -Force | Out-Null$\r$\n"
     FileClose $0
-    nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$TEMP\vg-register-tray-task.ps1"'
-    Delete "$TEMP\vg-register-tray-task.ps1"
+    nsExec::ExecToLog 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PLUGINSDIR\register-tray-task.ps1"'
+    Delete "$PLUGINSDIR\register-tray-task.ps1"
 
     ; Desktop shortcut so the user can manually launch the tray /
     ; open the dashboard. We DON'T create $SMSTARTUP -- the
@@ -384,7 +447,7 @@ Section "Install" SecInstall
     ; Start the service so the FastAPI wizard at :8765 is reachable
     ; before the tray opens the browser. Skip in silent mode so /S
     ; CI runs stay headless. (Silent installs also happen during
-    ; auto-upgrade: the service spawns us with /S and exits; we
+    ; auto-upgrade: the updater spawns us with /S and exits; we
     ; come up cleanly when the service's StartService below fires.)
     ; Both branches do the same thing -- WaitForServiceStopped above
     ; guarantees the old service is gone and the payload landed, so
@@ -398,7 +461,7 @@ Section "Install" SecInstall
     ; Launch tray in the interactive session. Going through the
     ; scheduled task (rather than NSIS's Exec) is what makes this
     ; work both at first-install (NSIS run by a user) AND at
-    ; auto-upgrade (NSIS run by the LocalSystem service, where a
+    ; auto-upgrade (NSIS run by the updater service, where a
     ; direct Exec would land in session 0).
     ${IfNot} ${Silent}
         nsExec::ExecToLog 'schtasks /Run /TN "${TRAY_TASK_NAME}"'
@@ -436,11 +499,7 @@ Section "Install" SecInstall
     ; later if the user picks a different storage path.
     WriteRegStr HKLM "Software\${APPNAME}" "StoragePath" "${STORAGE_PATH}"
 
-    ; Record where we installed, because InstallDirRegKey (top of this file)
-    ; reads it back to default $INSTDIR on the next run. Without it an
-    ; upgrade over a custom location silently retargets to $PROGRAMFILES64
-    ; and leaves the old directory behind -- and the auto-updater runs the
-    ; installer with no /D, so it is the upgrade path that hits this.
+    ; Record where we installed: .onInit looks here for an existing install.
     WriteRegStr HKLM "Software\${APPNAME}" "Install_Dir" "$INSTDIR"
     !insertmacro WritePhase "complete"
 SectionEnd
@@ -454,6 +513,13 @@ Section "Uninstall"
     nsExec::ExecToLog '"$INSTDIR\SoccerCamService.exe" stop'
     nsExec::ExecToLog '"$INSTDIR\SoccerCamService.exe" remove'
 
+    ; The updater, and whatever else still runs from this folder.
+    nsExec::ExecToLog 'taskkill /F /IM SoccerCamService.exe'
+    nsExec::ExecToLog 'sc.exe delete ${UPDATER_NAME}'
+
+    ; The profile folder Windows made for the service's account.
+    nsExec::ExecToLog '"$INSTDIR\SoccerCamService.exe" --forget-service-account'
+
     ; Kill tray if running
     nsExec::ExecToLog 'taskkill /F /IM SoccerCamTray.exe'
 
@@ -462,21 +528,11 @@ Section "Uninstall"
     ; that never got this far.
     nsExec::ExecToLog 'schtasks /Delete /F /TN "${TRAY_TASK_NAME}"'
 
-    ; Remove the tray lock file from the storage path so a leftover
-    ; lock from a forced-kill doesn't block the next install's tray.
-    ; StoragePath is set by the installer in HKLM\Software\SoccerCam.
-    ReadRegStr $0 HKLM "Software\${APPNAME}" "StoragePath"
-    ${If} $0 != ""
-        Delete "$0\tray_agent.lock"
-    ${EndIf}
-
-    ; Drop the NSIS phase marker (best-effort, may not exist).
-    Delete "${NSIS_PHASE_FILE}"
-    RMDir "${STORAGE_PATH}\update"
-
     ; Recursively remove everything we shipped: the merged spec drops
     ; both exes + a shared _internal/ directly under $INSTDIR.
     RMDir /r "$INSTDIR\_internal"
+    ; The updater's downloads and log.
+    RMDir /r "$INSTDIR\update"
     Delete "$INSTDIR\SoccerCamService.exe"
     Delete "$INSTDIR\SoccerCamTray.exe"
     Delete "$INSTDIR\icon.ico"

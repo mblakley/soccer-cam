@@ -36,6 +36,7 @@ from video_grouper.utils.config import (
 )
 from video_grouper.utils.older_recordings import remember_setup
 from video_grouper.utils.private_files import write_private
+from video_grouper.utils.service_access import allow_command, cannot_save_in
 from video_grouper.web import chrome
 from video_grouper.web.setup.getting_started import render_getting_started
 from video_grouper.web.setup.state import (
@@ -464,8 +465,8 @@ _STEP_LABELS = {
 def _default_storage_path() -> str:
     """Return an OS-appropriate default for the storage path field.
 
-    Windows: a path under %ProgramData% the LocalSystem service can
-    write to without bumping into Program Files' admin-only ACLs.
+    Windows: a path under %ProgramData%, which the installer opened to the
+    service's limited account.
     Other platforms (Linux/Docker mostly) keep the historical
     /shared_data convention since that's the documented in-container
     mount point.
@@ -474,6 +475,17 @@ def _default_storage_path() -> str:
         program_data = os.environ.get("ProgramData", r"C:\ProgramData")
         return os.path.join(program_data, "SoccerCam", "storage")
     return "/shared_data"
+
+
+def storage_problem_html(path: str, problem: str) -> str:
+    """Say why the service cannot use *path*, and how to let it."""
+    return (
+        '<div class="banner banner--bad"><strong>'
+        f"{html.escape(problem)}</strong> Choose another folder. Or let the "
+        "Soccer-Cam service use this one: create the folder if it isn't there, open "
+        "Command Prompt (as an administrator if the folder isn't yours), run "
+        f"<code>{html.escape(allow_command(path))}</code> and save again.</div>"
+    )
 
 
 def _list_drives() -> list[str]:
@@ -1278,7 +1290,20 @@ def build_router(
     @router.get("/storage", response_class=HTMLResponse)
     def storage_get(request: Request) -> HTMLResponse:
         token, state = _get_or_create(request)
-        path_val = html.escape(state.storage_path or _default_storage_path())
+        resp = HTMLResponse(
+            _storage_page(state.storage_path or _default_storage_path())
+        )
+        resp.set_cookie(
+            key=cookie_name(),
+            value=token,
+            max_age=3600,
+            httponly=True,
+            samesite="lax",
+        )
+        return resp
+
+    def _storage_page(path: str, problem_html: str = "") -> str:
+        path_val = html.escape(path)
         is_windows = os.name == "nt"
         # On Windows, prefer the native tray-mediated picker (QFileDialog).
         # On Linux/Docker, the server-side browser is the only option since
@@ -1297,7 +1322,8 @@ def build_router(
                 "(typically <code>/app/shared_data</code>).</span>"
             )
         body = (
-            '<form method="post" action="/setup/storage" id="storage-form">'
+            problem_html
+            + '<form method="post" action="/setup/storage" id="storage-form">'
             "<label>Storage path"
             f'<input name="storage_path" id="storage-input" type="text" '
             f'value="{path_val}" required spellcheck="false" '
@@ -1316,15 +1342,7 @@ def build_router(
             '<button class="btn" type="submit">Next</button>'
             "</div></form>" + _STORAGE_PICKER_JS
         )
-        resp = HTMLResponse(_page("storage", "Storage", "Where do videos go?", body))
-        resp.set_cookie(
-            key=cookie_name(),
-            value=token,
-            max_age=3600,
-            httponly=True,
-            samesite="lax",
-        )
-        return resp
+        return _page("storage", "Storage", "Where do videos go?", body)
 
     @router.get("/storage/browse", response_class=HTMLResponse)
     def storage_browse(at: str | None = Query(None)) -> HTMLResponse:
@@ -1363,7 +1381,7 @@ def build_router(
                     "Network share? Type the UNC path "
                     "(<code>\\\\server\\share</code>) into the box above "
                     "and click Go. Per-user mapped letter drives won't "
-                    "appear here — the service runs as <code>LocalSystem</code> "
+                    "appear here — the service runs under an account of its own "
                     "and doesn't see your session's drive mappings."
                     "</div>"
                 )
@@ -1441,14 +1459,20 @@ def build_router(
         )
 
     @router.post("/storage", response_class=HTMLResponse)
-    def storage_post(
-        request: Request, storage_path: str = Form(...)
-    ) -> RedirectResponse:
+    def storage_post(request: Request, storage_path: str = Form(...)) -> Response:
         token = request.cookies.get(cookie_name())
         state = get(token)
         if state is None:
             return RedirectResponse(url="/setup/welcome", status_code=303)
-        state.storage_path = storage_path.strip()
+        chosen = storage_path.strip()
+        if os.name == "nt" and chosen:
+            problem = cannot_save_in(chosen)
+            if problem:
+                return HTMLResponse(
+                    _storage_page(chosen, storage_problem_html(chosen, problem)),
+                    status_code=422,
+                )
+        state.storage_path = chosen
         return _redirect_with_cookie("/setup/camera", token)
 
     @router.get("/camera", response_class=HTMLResponse)

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import html
 import logging
+import os
 import types
 import typing
 from pathlib import Path
@@ -32,6 +33,7 @@ from video_grouper.utils.config import (
     load_config,
     save_config,
 )
+from video_grouper.utils.service_access import allow_command, cannot_save_in
 from video_grouper.web import chrome
 
 logger = logging.getLogger(__name__)
@@ -657,6 +659,23 @@ def _apply_form(current: Config, form_data: dict[str, str]) -> tuple[Config, lis
 # ---------------------------------------------------------------------------
 
 
+def _unusable_folders(current: Config, new: Config) -> list[str]:
+    """Folders just changed in ``new`` that the Windows service cannot save in."""
+    if os.name != "nt":
+        return []
+    problems = []
+    for was, now in (
+        (current.storage.path, new.storage.path),
+        (current.archive.path, new.archive.path),
+    ):
+        if now.strip() and now != was and (problem := cannot_save_in(now.strip())):
+            problems.append(
+                f"{problem} Choose another folder, or let the Soccer-Cam service use "
+                f"it: {allow_command(now.strip())}"
+            )
+    return problems
+
+
 def build_router(config_path: Path) -> APIRouter:
     """Build the FastAPI router for the config editor.
 
@@ -707,6 +726,8 @@ def build_router(config_path: Path) -> APIRouter:
         if not errors:
             problem = _apply_tracking(config, new_config, form_data.get("tracking"))
             errors = [problem] if problem else []
+        if not errors:
+            errors = _unusable_folders(config, new_config)
         if errors:
             err_items = "".join(f"<li>{html.escape(e)}</li>" for e in errors)
             flash = (
