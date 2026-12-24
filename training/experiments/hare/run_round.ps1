@@ -10,6 +10,8 @@
 # "with" the checked wrong finds, and "without" them (-Drop). With -BallPx 10,6 the arms are "sized10",
 # "sized6" (crops shrunk until the expected ball is about that wide) and "plain" instead. Each finished model is scored on the
 # practice games, which must not be in the spec; held-out games are never scored here.
+# -Unpacked keeps the training windows as plain pixels in <Work>\unpacked (about 5 MB a sample): the same
+# training, but they are unpacked only once. Delete that folder after the round.
 # Safe to run again: finished models and scores are kept, an unfinished one is set aside.
 param(
   [Parameter(Mandatory)][string]$Spec,
@@ -21,6 +23,7 @@ param(
   [string[]]$BallPx = @(),
   [string]$Python,
   [int]$Workers = 8,
+  [switch]$Unpacked,
   [switch]$BuildOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -83,6 +86,7 @@ try {
         $a = @('training.experiments.hare.train', '--data', $data, '--out', $out,
                '--holdout', 'training/holdouts/hare.json', '--epochs', '30', '--crop', '256',
                '--workers', "$Workers", '--seed', "$seed", '--require-clean')
+        if ($Unpacked) { $a += '--unpacked', (Join-Path $Work 'unpacked') }
         if ($arm -eq 'without') { $a += '--drop-label', $Drop }
         if ($arm -match '^sized(.+)$') { $a += '--ball-px', $Matches[1] }
         Run $a
