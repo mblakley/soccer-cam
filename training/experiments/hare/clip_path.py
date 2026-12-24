@@ -85,8 +85,10 @@ def read_case(case, frame_map) -> tuple[dict, dict]:
     }
 
 
-def read_game(folder) -> tuple[dict, dict]:
-    """The same for a whole recorded game, frames counted over all its segments."""
+def read_game(folder, with_marks: bool = True) -> tuple[dict, dict]:
+    """The same for a whole recorded game, frames counted over all its segments.
+
+    A search needs no marks, and a new game has none: ``with_marks=False`` does not open them."""
     from training.experiments.hare.film_score import load_marks  # noqa: PLC0415
 
     gj = json.loads((Path(folder) / "game.json").read_bytes())
@@ -101,7 +103,7 @@ def read_game(folder) -> tuple[dict, dict]:
     }
     marks = [
         {k: r.get(k) for k in ("frame", "state", "source_xy")}
-        for r in load_marks(folder, gj)
+        for r in (load_marks(folder, gj) if with_marks else ())
     ]
     return clip, {"provenance": {"source_sha256": gj["game_id"]}, "samples": marks}
 

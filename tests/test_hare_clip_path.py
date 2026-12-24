@@ -112,6 +112,51 @@ def test_the_finder_keeps_every_find_and_its_time(clip, tmp_path, monkeypatch):
         clip_finds.main([str(v) for v in args[:-1]] + [str(tmp_path / "p.json")])
 
 
+def test_a_whole_game_is_searched_in_its_halves_only(
+    tmp_path, monkeypatch, mock_file_system
+):
+    segment = {"frames": 100, "fps": 20.0, "w": 7680, "h": 2160}
+    game = {
+        "game_id": "heat__2026.05.28_vs_X_away",
+        "video_rotation": -180,
+        "field_polygon": [[0, 1000], [7680, 1000], [7680, 300], [0, 300]],
+        "segments": [
+            {"seg": s, "global_offset": 100 * i} | segment for i, s in enumerate("ab")
+        ],
+        "game_state": [
+            {"phase": "first_half", "start": ["a", 10], "end": ["a", 30]},
+            {"phase": "second_half", "start": ["b", 0], "end": ["b", 17]},
+        ],
+    }
+    write(tmp_path / "game.json", game)
+    seen = {}
+
+    def search(a, folder, gj, segments, session, todo, polygon, pick):
+        seen.update(folder=folder, todo=todo, rotation=gj["video_rotation"])
+        seen["segments"] = [s["seg"] for s in segments]
+        return [0] * 7, ((t, [(1.0, 2.0, 0.6)], 0.5) for t in todo)
+
+    monkeypatch.setattr(clip_finds, "search", search)
+    monkeypatch.setattr(clip_finds, "load_model", lambda a: (None, "model"))
+    monkeypatch.setattr(clip_finds.run_version, "capture", lambda a: {})
+    args = ["--game-dir", tmp_path, "--run", tmp_path, "--stage", tmp_path / "s"]
+    args += ["--every", 8, "--out"]
+    clip_finds.main([str(v) for v in [*args, tmp_path / "o.json"]])
+    assert seen["todo"] == [16, 24, 104, 112] and seen["rotation"] == -180
+    assert seen["segments"] == ["a", "b"] and seen["folder"] == tmp_path
+    # the path chooser takes the file as this game's
+    got = json.loads((tmp_path / "o.json").read_text())
+    named = clip_path.read_game(tmp_path, with_marks=False)[0]["source_sha256"]
+    assert got["source_sha256"] == named
+    part = [*args, tmp_path / "p.json", "--play", "100:117"]
+    clip_finds.main([str(v) for v in part])
+    assert seen["todo"] == [104, 112]
+    with pytest.raises(SystemExit, match="leaves the game"):
+        clip_finds.main(
+            [str(v) for v in [*part[:-3], tmp_path / "q.json", "--play", "0:999"]]
+        )
+
+
 def test_the_live_search_sees_what_the_replay_says_it_would(
     clip, tmp_path, monkeypatch
 ):

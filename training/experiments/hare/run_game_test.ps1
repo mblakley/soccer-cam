@@ -1,0 +1,119 @@
+# Compare the ball's path from the hare's finds with Detector B's over a whole recorded game.
+#
+#   powershell -NoProfile -ExecutionPolicy Bypass -File training\experiments\hare\run_game_test.ps1 `
+#       -Work <private folder> -Server <GPU server> -Game '<team folder>\<game folder>' `
+#       -HareDir <the kept hare's run> -BModel <B.onnx> -PersonModel <person.onnx> [-Every 8]
+#
+# Searches the two halves with both finders, looks for players, chooses both paths with balls lying still beside
+# the field left out, and scores them on the game's human marks: <Work>\out\{hare,b}\path.json. The game's
+# recordings are copied to <Work>\segments first and deleted again at the end. For a held-out game this is a
+# measurement, never a setting: fix every setting before. Runs from a clean Git checkout, as a job of the
+# worker's queue (training/docs/FLEET.md); its account must be able to open the server's shares. Refuses
+# to start while a model is training. Safe to run again: finished parts are kept.
+param(
+  [Parameter(Mandatory)][string]$Work,
+  [Parameter(Mandatory)][string]$Server,
+  [Parameter(Mandatory)][string]$Game,
+  [Parameter(Mandatory)][string]$HareDir,
+  [Parameter(Mandatory)][string]$BModel,
+  [Parameter(Mandatory)][string]$PersonModel,
+  [string]$BSha = '0207b0c170c69efb44c5a5179f52cf92db1bb3f7cc86777b816c4f0dadf8ce30',
+  [Parameter(Mandatory)][string]$PersonSha,
+  [int]$Every = 8,
+  [double]$SpareSeconds = 10,
+  [string]$Provider = 'CUDAExecutionProvider',
+  [double]$KeepFreeGB = 60,
+  [string]$Python
+)
+$ErrorActionPreference = 'Stop'
+$repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
+Set-Location $repo
+if (-not $Python) { $Python = "$repo\.venv\Scripts\python.exe" }
+
+function Say([string]$m) { Write-Output "$(Get-Date -Format 'MM-dd HH:mm:ss') $m" }
+function Stop-Run([string]$m) { Say $m; exit 2 }
+function Run([string[]]$a) {
+  Say "run: $($a -join ' ')"
+  $ErrorActionPreference = 'Continue'   # a warning on stderr is not a failure; the exit code is
+  & $Python -u @a 2>&1 | ForEach-Object { "$_" }
+  if ($LASTEXITCODE -ne 0) { Say "FAILED: exit code $LASTEXITCODE"; exit $LASTEXITCODE }
+}
+
+$dirty = & git status --porcelain
+if ($LASTEXITCODE -ne 0 -or $dirty) { Stop-Run 'refused: not a clean Git checkout' }
+Say "code $(& git rev-parse HEAD)"
+if (Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -match 'hare\.train ' }) {
+  Stop-Run 'refused: a model is training on this machine'
+}
+foreach ($f in "$HareDir\hare.onnx", "$HareDir\manifest.json", $BModel, $PersonModel) {
+  if (-not (Test-Path $f)) { Stop-Run "refused: $f is missing" }
+}
+$env:PYTHONPATH = $repo
+$env:PYTHONUNBUFFERED = '1'
+$env:PYTHONDONTWRITEBYTECODE = '1'
+$env:PATH = "$(Split-Path (Split-Path $Python))\Lib\site-packages\torch\lib;$env:PATH"
+Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest",
+      'tests/test_hare_clip_path.py', 'tests/test_hare_path_score.py', 'tests/test_hare_field_score.py')
+
+$source = "\\$Server\video\$Game"
+$seg = "$Work\segments"
+New-Item -ItemType Directory -Force $seg, "$Work\rows", "$Work\out" | Out-Null
+foreach ($f in 'game.json', 'ball_labels.jsonl') { Copy-Item "$source\$f" "$seg\$f" -Force }
+$info = Get-Content "$seg\game.json" -Raw | ConvertFrom-Json
+$offset = @{}
+foreach ($s in $info.segments) { $offset[$s.seg] = $s.global_offset }
+$halves = @(foreach ($p in $info.game_state) {
+  if ($p.phase -match '_half$') { , @(($offset[$p.start[0]] + $p.start[1]), ($offset[$p.end[0]] + $p.end[1])) }
+})
+if ($halves.Count -ne 2) { Stop-Run 'refused: the game has no two halves' }
+@{ polygon = $info.field_polygon } | ConvertTo-Json -Depth 5 | Set-Content "$Work\field_polygon.json" -Encoding Ascii
+
+$copied = @()
+foreach ($s in $info.segments) {
+  $a = $s.global_offset; $b = $a + $s.frames
+  if (-not ($halves | Where-Object { $_[0] - 8 -lt $b -and $_[1] + 8 -gt $a })) { continue }
+  $from = Get-Item "$source\$($s.seg).mp4"; $to = "$seg\$($s.seg).mp4"
+  if (-not (Test-Path $to) -or (Get-Item $to).Length -ne $from.Length) {
+    # a second copy of a segment lies beside it while the hare searches it
+    if ((Get-PSDrive $Work.Substring(0, 1)).Free - 2 * $from.Length -lt $KeepFreeGB * 1GB) {
+      Stop-Run "refused: less than $KeepFreeGB GB would stay free"
+    }
+    Copy-Item $from.FullName $to
+    if ((Get-Item $to).Length -ne $from.Length) { Stop-Run "refused: $($s.seg) was not copied whole" }
+  }
+  $copied += $to
+}
+Say "$($copied.Count) segments are here"
+
+$n = 0
+foreach ($h in $halves) {
+  $n++
+  if (-not (Test-Path "$Work\rows\hare-h$n.json")) {
+    Run @('-m', 'training.experiments.hare.clip_finds', '--game-dir', $seg, '--play', "$($h[0]):$($h[1])",
+          '--run', $HareDir, '--stage', "$Work\stage", '--every', "$Every", '--provider', $Provider,
+          '--out', "$Work\rows\hare-h$n.json", '--require-clean')
+  }
+  if (-not (Test-Path "$Work\rows\b-h$n.json")) {
+    $first = [math]::Ceiling($h[0] / $Every) * $Every
+    Run @('-m', 'training.cli.b_person_rows', '--game-json', "$seg\game.json", '--segments-dir', $seg,
+          '--b-model', $BModel, '--b-sha256', $BSha, '--person-model', $PersonModel, '--person-sha256', $PersonSha,
+          '--start', "$first", '--end', "$($h[1])", '--stride', "$Every", '--provider', $Provider,
+          '--output', "$Work\rows\b-h$n.json")
+  }
+}
+$play = ($halves | ForEach-Object { "$($_[0]):$($_[1])" }) -join ','
+foreach ($finder in 'hare', 'b') {
+  $o = "$Work\out\$finder"
+  if (Test-Path "$o\path.json") { Say "kept: $o"; continue }
+  if (-not (Test-Path "$o\marks.json")) {   # clip_path writes it last
+    if (Test-Path $o) { Rename-Item $o "$finder.unfinished-$(Get-Date -Format HHmmss)" }
+    Run @('-m', 'training.experiments.hare.clip_path', '--game-dir', $seg, '--field', "$Work\field_polygon.json",
+          '--players', "$Work\rows\b-h1.json", "$Work\rows\b-h2.json",
+          '--finds', "$Work\rows\$finder-h1.json", "$Work\rows\$finder-h2.json",
+          '--every', "$Every", '--spare-seconds', "$SpareSeconds", '--out', $o, '--require-clean')
+  }
+  Run @('-m', 'training.experiments.hare.path_score', '--work', $o, '--marks', "$o\marks.json", '--play', $play,
+        '--out', "$o\path.json", '--sightings', "$o\sightings.json", '--require-clean')
+}
+foreach ($f in $copied) { Remove-Item -LiteralPath $f }
+Say 'DONE: both paths chosen and scored; the copied recordings are deleted'

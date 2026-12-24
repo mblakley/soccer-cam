@@ -331,6 +331,9 @@ ball in play, spread over the game, too far apart to time losses. So the rule th
 between looks: the hare passes if its path is within 5 degrees of the ball in at least as many marks as
 Detector B's less 9 (5%), and 10 degrees or more off in no more marks than Detector B's.
 
+`run_game_test.ps1` does that in one job: both finders over the two halves, both paths, both scores. The
+search does not open the marks. It runs once, after the search and framing settings are fixed.
+
 ## 2026-12-24 — Yes, we had a better ball path: Detector B with the shared framer
 
 **Answer.** The version of 2026-12-15 (Detector B over the whole field, then the shared clip framer) followed
