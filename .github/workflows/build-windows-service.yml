@@ -557,6 +557,7 @@ jobs:
           if ((Allow-Folder $locked) -ne 0) { throw "the video folder was not opened to the service" }
           $null = Wait-For "the dashboard after the folder was opened" 180 { Invoke-WebRequest "$base/config" -TimeoutSec 5 }
           Expect (Get-Content (Join-Path $locked "camera_state.json") -Raw) "2026-12-01 10:00:00" "what was already downloaded is still known"
+          Expect (Get-Acl (Join-Path $locked "camera_state.json")).Owner "^NT SERVICE\\SoccerCamService$" "the service itself saved in the chosen folder"
           icacls $locked /remove:g "NT SERVICE\SoccerCamService" | Out-Null
           Install $new
           Expect (icacls $locked) "SoccerCamService:\(OI\)\(CI\)\(M\)" "an update gives access to the chosen folder again"
