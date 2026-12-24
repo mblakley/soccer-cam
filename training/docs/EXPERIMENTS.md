@@ -110,6 +110,21 @@ first mark only today's framing shows, the farthest play, the nearest play and t
 the closer one is preferred, that is a choice made by watching; it did not pass the rule. Both are
 measured again after the next training round.
 
+**Result on Cuyahoga: `close28` passes.** Job 3134ag, code `56c22204`, 65 marks, run once:
+
+| Framing | Marked ball in the picture | Look with the most black | Players far / near, median | Pan, 95th percentile | Pan reversals a minute |
+|---|---:|---:|---:|---:|---:|
+| now | 65 | 4.0% | 77 / 128 px | 7.2 deg/s | 5.9 |
+| `close28` | 65 | 0 | 97 / 136 px | 7.7 deg/s | 7.2 |
+| `tight22` | 65 | 0 | 127 / 189 px | 8.8 deg/s | 8.5 |
+| `middle22` | 65 | 0 | 127 / 189 px | 8.8 deg/s | 8.5 |
+
+- By the rules fixed before, `close28` is the closer framing that may be used. `middle22` lost nothing here, but
+  it missed on the other two clips, so only a choice by watching can bring it in.
+- **An easy clip:** earlier cameras also kept 65 of 65 on it, so it says little about lost marks. All three clips
+  are practice games.
+- The closer the picture, the faster the camera turns and the more often it turns back.
+
 ## 2026-12-24 — Result: searching only around a few candidates loses the ball on Western; not adopted
 
 Job 3134ac, code `9d2377bf`, replayed on the saved finds, spare balls left out, gaps up to 1 s filled. Three
