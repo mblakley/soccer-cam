@@ -72,6 +72,7 @@ DECODE_PATHS: dict[str, str] = {
     "video_grouper/utils/youtube_upload.py": "no-pixels",
     "video_grouper/utils/ffmpeg_utils.py": "no-pixels",
     "video_grouper/pipeline/steps/plan_camera.py": "no-pixels",
+    "video_grouper/pipeline/self_check.py": "no-pixels",
     "training/cli/concat_video_parts.py": "no-pixels",
 }
 VALID = {"handles", "refuses", "refuses-inline", "autodetect", "no-pixels"}

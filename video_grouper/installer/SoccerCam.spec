@@ -230,6 +230,16 @@ CAMERA_ADDON_STDLIB = [
 # pure Python, so name it here; the build workflow fails if it is not bundled.
 NATIVE_LOADER = ["video_grouper.ball_tracking._secure_loader_native"]
 
+# SciPy's compiled modules import each other from C (most of them import
+# ``scipy._cyutility``), which PyInstaller's import graph cannot see, and its
+# SciPy hook names only some of them. Without the rest, the clip framer fails to
+# import and ball tracking stops at ball_select. Collect the whole package, less
+# its tests; ``--tracking-check`` in the build workflow runs the result.
+SCIPY_MODULES = collect_submodules(
+    "scipy",
+    filter=lambda name: ".tests" not in name and not name.endswith(".conftest"),
+)
+
 # The TTT endpoint override is generated before building and imported by name.
 # Omit it in source-only builds where the default endpoint is used.
 TTT_BUILD_CONFIG = (
@@ -267,6 +277,7 @@ a_service = Analysis(
     + STITCH_MODULES
     + CAMERA_ADDON_STDLIB
     + NATIVE_LOADER
+    + SCIPY_MODULES
     + TTT_BUILD_CONFIG,
     hookspath=[],
     hooksconfig={},

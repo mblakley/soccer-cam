@@ -21,10 +21,13 @@ Each guard exists because the thing it checks once shipped broken:
 from __future__ import annotations
 
 import builtins
+import importlib.machinery
+import importlib.util
 import io
 import os
 import re
 import runpy
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -33,6 +36,7 @@ from types import SimpleNamespace
 import pytest
 
 from build_ttt_config import write_build_config
+from video_grouper.pipeline import self_check
 
 _ROOT = Path(__file__).resolve().parent.parent
 _PACKAGE = _ROOT / "video_grouper"
@@ -61,6 +65,18 @@ def _module_names(package_dir: Path) -> set[str]:
     return names
 
 
+def _compiled_scipy_modules() -> list[str]:
+    """Names of the installed SciPy's extension modules, tests included."""
+    root = Path(importlib.util.find_spec("scipy").origin).parent
+    return sorted(
+        ".".join(
+            ("scipy", *path.relative_to(root).parent.parts, path.name.split(".")[0])
+        )
+        for path in root.rglob("*")
+        if path.name.endswith(tuple(importlib.machinery.EXTENSION_SUFFIXES))
+    )
+
+
 def _record_build():
     """Run SoccerCam.spec against a recording PyInstaller; return what it asked for."""
     # The DirectML runtime is fetched only for real builds.
@@ -83,7 +99,9 @@ def _record_build():
 
         return record
 
-    def collect_submodules(package):
+    def collect_submodules(package, filter=lambda name: True):
+        if package == "scipy":
+            return [name for name in _compiled_scipy_modules() if filter(name)]
         return sorted(_module_names(_ROOT.joinpath(*package.split("."))))
 
     real_open = builtins.open
@@ -287,6 +305,39 @@ def test_tray_spec_excludes_inference_stack(build, module):
 def test_service_spec_retains_inference_stack(build, module):
     """The service runs detect/render in Session 0."""
     assert module not in build.service.kwargs["excludes"]
+
+
+def test_service_bundles_every_scipy_module_the_clip_framer_loads():
+    """SciPy's compiled modules import each other from C, which PyInstaller cannot
+    see. The service shipped without ``scipy._cyutility`` and every tracked game
+    failed at ball_select, where the clip framer is imported."""
+    script = (
+        "import sys; import video_grouper.inference.experiment_framer; "
+        "from scipy.optimize import least_squares; "
+        "print(*sorted(m for m in sys.modules if m.startswith('scipy.') and "
+        "str(getattr(sys.modules[m], '__file__', '')).endswith(('.pyd', '.so'))))"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    # Some extension modules register submodules of their own, with no file.
+    loaded = set(done.stdout.split()) & set(_compiled_scipy_modules())
+    assert "scipy._cyutility" in loaded
+    collected = set(_record_build().service.kwargs["hiddenimports"])
+    assert loaded <= collected, sorted(loaded - collected)
+    assert not {m for m in collected if m.startswith("scipy.") and ".tests" in m}
+
+
+def test_the_build_tracks_a_clip_with_the_built_program():
+    workflow = (_ROOT / ".github/workflows/build-windows-service.yml").read_text(
+        encoding="utf-8"
+    )
+    assert workflow.index("Build service + tray executables") < workflow.index(
+        self_check.CHECK_ARG
+    )
 
 
 @pytest.mark.parametrize("module", _HEAVY_ML_LIBS)
