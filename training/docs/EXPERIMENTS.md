@@ -2,7 +2,7 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
-## 2026-12-24 — Do checked wrong finds teach the Hare to reject look-alikes? (running)
+## 2026-12-24 — Checked wrong finds help on practice games but not on unseen ones
 
 **Question, fixed before any score.** Trained on the same data, does the hare put the game ball first
 more often over the whole field when it is also shown its own wrong finds?
@@ -22,6 +22,40 @@ which are in neither arm.
 three seeds. The wrong finds help only if that average is higher with them and at least two of the
 three seeds agree. The reference detector has 128 of 181. The better arm's best seed is then scored
 once on the four unseen games of the entry below, where the bar is the reference's 337 of 476.
+
+**Result on the two practice games: the rule passes, narrowly.** Best find is the ball, of 181 marks:
+
+| Seed | With wrong finds | Without | Reference |
+|---|---|---|---|
+| 0 | 108 | 95 | |
+| 1 | 114 | 102 | |
+| 2 | 100 | 107 | |
+| Mean | 107.3 | 101.3 | 128 |
+
+Two of three seeds agree. The spread between seeds is as large as the gain, so this is weak support.
+
+**Result on the four unseen games: worse, and not met.** `with` seed 1, scored once, the same 476 marks:
+
+| Game | Marks | This model | v8 seed 1 | Reference |
+|---|---|---|---|---|
+| Pittsford 05.07 | 207 | 57 | 104 | 160 |
+| West Seneca 05.31 | 79 | 33 | 23 | 49 |
+| Fairport 06.06 | 69 | 38 | 36 | 50 |
+| Lakefront Sullivan 06.06 | 121 | 63 | 68 | 78 |
+| All | 476 | 191 | 231 | 337 |
+
+It still finds the ball as often (419 against 416). On Pittsford, 133 of its 150 wrong best finds are
+within 25 px of one spot, so one thing that does not move accounts for most of the loss. What it is
+was not looked at. The two models also differ in training games: v8 had trained on Fairport 05.30 and
+Pittsford 06.01, which this round holds out, so the drop is not evidence about the wrong finds alone.
+Keep v8 seed 1.
+
+**Next, fixed before it is run.** Ignore finds that keep returning to the same place. On the eleven
+games below, dropping a find seen within 8 px in at least three other marked frames, each 600 or more
+frames away, moved v8 seed 1 from 769 to 797 of 1,277 (42 fixed, 14 broken) and the reference from 817
+to 818. That was the best of 12 settings, from an uncommitted script. Commit the rule with that
+setting, then apply it to the unseen games' saved finds for both detectors. Those games have now shown
+that a still object matters, so a gain there supports the rule but is not a clean test of it.
 
 **Where v8 seed 1 goes wrong on eleven games** (it trained on all of them, so this is not a fair
 comparison with the reference detector):
