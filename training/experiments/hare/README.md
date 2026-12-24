@@ -1,0 +1,82 @@
+# Working on the hare
+
+The hare is the small model that finds the ball in a crop of the panorama. This page is the whole
+improvement loop. Every step is a command in this folder, run from a clean checkout. If a step needs
+something that is not written here, add it here first. `PLAN.md` holds the design and its history,
+`FILM_CPU.md` the full film run, `training/docs/LABELS.md` the label rules.
+
+## Rules
+
+- Commit before a run that counts, and pass `--require-clean`. The result file then records the
+  revision, arguments and package versions. Never score with a script that is not committed.
+- Never copy code to another machine by hand. Use a Git checkout there, or run here and read the
+  videos over the network.
+- The games in `training/holdouts/hare.json` are for scoring only. `review_picks` and `build_clips`
+  refuse them. A final-check game is refused by `field_score` too.
+- A person's marks decide what is right. The reference detector is the bar to beat, not the truth.
+- Pictures and result files show players and private paths. Keep them outside the repository.
+- Write what was measured in `training/docs/EXPERIMENTS.md`, in the same commit as the change.
+
+## Setup
+
+```powershell
+uv sync              # scoring, films and pictures
+uv sync --extra ml   # adds PyTorch, for training and for score.py
+```
+
+The commands below use these. The shares are the ones the GPU server publishes.
+
+```powershell
+$server   = '<GPU server>'
+$game     = "\\$server\video\<team folder>\<game folder>"   # holds game.json and the marks
+$run      = '<folder with manifest.json and hare.onnx>'
+$work     = '<a private folder outside the checkout>'
+$heldArgs = '--holdout', 'training/holdouts/hare.json',
+            '--registry', "\\$server\video\training_data\game_registry.json",
+            '--holdout-sets-dir', "\\$server\training\far_label"
+```
+
+## The loop
+
+1. **Score** the current model on the whole field, beside the reference detector.
+
+   ```powershell
+   uv run python -m training.experiments.hare.field_score --game-dir $game --run $run `
+       --stage $work\stage --out $work\<game>-score.json --require-clean
+   ```
+
+   It scores every marked frame with the ball near the camera and 40 seeded others. Read `first`
+   (the best find is the marked ball) for `hare` against `reference`. Compare models with the same
+   `--margin`, `--tolerance`, `--far` and `--seed`; the defaults are the standard ones.
+
+2. **Look at what it gets wrong**, on a game it may train on.
+
+   ```powershell
+   uv run python -m training.experiments.hare.review_picks wrong --score $work\<game>-score.json `
+       --game-dir $game --stage $work\stage --out $work\<game>-wrong @heldArgs
+   ```
+
+   This writes numbered sheets, one picture per place, and `places.json`. `*` marks a find that beat
+   the ball; `+12` means the same place fired in 12 more frames. A person checks them. Anything that
+   could be a spare ball, or that nobody can name, is left out: it is neither a ball nor "not a ball".
+
+3. **Ask about doubtful marks** with the swipe page when a stored training window has two candidate
+   spots. `rows.json` is a list of `id`, `game_id`, `seg`, `f`, `window`, `marked`, `other` and
+   `npz_sha256`, where `id` names the window file in `--data`.
+
+   ```powershell
+   uv run python -m training.experiments.hare.review_picks swipe --rows $work\rows.json `
+       --data <windows folder> --out "\\$server\training\ball_pick\<set>" --title '<title>' @heldArgs
+   ```
+
+   The labelling server picks the set up at once, at `/static/ball-pick.html?set=<set>`. Answers land
+   in `labels.json` in the same folder.
+
+4. **Apply answers** through `training/data_prep/game_sidecars.py`, after showing the person who made
+   the marks what would change. Skipped frames stay out of training.
+
+5. **Build and train**: `build_clips.py`, then `train.py --require-clean` for three seeds. Both
+   print their usage with `--help`. Add checked wrong finds together with ball examples from the same
+   games.
+
+6. **Score again** with step 1 on the held-out games, then make a film (`FILM_CPU.md`).

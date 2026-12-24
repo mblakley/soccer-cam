@@ -1,0 +1,251 @@
+import json
+import math
+import sys
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+import pytest
+
+from training.experiments.hare import common as hc
+from training.experiments.hare import field_score as fs
+from training.experiments.hare import follow, review_picks
+
+W, H, N = 640, 384, 24
+FIELD = [[40, 40], [600, 40], [600, 340], [40, 340]]
+POLYGON = np.asarray(FIELD, np.float32)
+GAME = "heat__2030.01.02_vs_Test_home"
+HELD = "heat__2030.01.03_vs_Held_home"
+BALL, SHOE, OUTSIDE = (300.0, 300.0), (120.0, 100.0), (630.0, 10.0)
+
+
+@pytest.fixture(autouse=True)
+def mock_file_system():
+    """These tests need the real file system."""
+
+
+@pytest.fixture(autouse=True)
+def mock_ffmpeg():
+    """These tests write and read a real clip."""
+
+
+def test_finds_far_outside_the_field_are_dropped_and_one_object_counts_once():
+    peaks = [(100, 100, 0.5), (110, 100, 0.9), (20, 100, 0.7), (639, 380, 0.99)]
+    assert fs.ranked(peaks, POLYGON, 30) == [(110.0, 100.0, 0.9), (20.0, 100.0, 0.7)]
+    assert fs.ranked(peaks, POLYGON, 0) == [(110.0, 100.0, 0.9)]
+
+
+def test_the_grid_reaches_every_point_of_the_field_and_its_margin():
+    field = np.asarray([[900, 500], [6800, 500], [7600, 2100], [200, 2100]], np.float32)
+    grid = fs.search_grid(7680, 2160, 256, field, 100)
+    rng = np.random.default_rng(0)
+    for x, y in rng.uniform((0, 0), (7680, 2160), (3000, 2)):
+        if fs.edge_px(field, (x, y)) >= -100:
+            assert any(abs(x - cx) <= 128 and abs(y - cy) <= 128 for cx, cy in grid)
+    assert len(grid) < 40 * 11
+
+
+def test_every_near_mark_is_scored_and_the_far_sample_is_repeatable():
+    marks = {t: (0.0, 1100.0 if t % 5 == 0 else 500.0) for t in range(50)}
+    picked = fs.pick_marks(marks, 1000, 7, 1)
+    assert set(range(0, 50, 5)) <= set(picked) and len(picked) == 17
+    assert (
+        picked == fs.pick_marks(marks, 1000, 7, 1) != fs.pick_marks(marks, 1000, 7, 2)
+    )
+
+
+def test_the_reference_is_read_on_the_nearest_covered_frame(tmp_path):
+    path = tmp_path / "ref.jsonl"
+    rows = [
+        {"_meta": {}},
+        {"seg": "s", "f": 9, "x": 1, "y": 1, "conf": 0.9},
+        {"seg": "s", "f": 12, "x": 2, "y": 2, "conf": 0.3},
+        {"seg": "s", "f": 9, "x": 3, "y": 3, "conf": 0.95},
+        {"seg": "other", "f": 10, "x": 4, "y": 4, "conf": 0.99},
+    ]
+    path.write_text("\n".join(map(json.dumps, rows)))
+    got = fs.read_reference(path, {"s": 100}, [110, 120])
+    assert got == {110: [(3, 3, 0.95), (1, 1, 0.9)], 120: []}
+
+
+def test_summary_counts_first_found_silent_and_who_won():
+    ball, wrong = (0, 0, 0.5), (500, 500, 0.9)
+    rows = [
+        {"xy": (0, 1200), "hare": [(0, 1200, 0.9)], "reference": []},
+        {"xy": (0, 0), "hare": [wrong, ball], "reference": [ball]},
+    ]
+    got = fs.summarize(rows, 1000, 30)
+    assert got["near"]["hare"] == {"first": 1, "found": 1, "silent": 0}
+    assert got["near"]["reference"]["silent"] == 1
+    assert got["far"]["hare"] == {"first": 0, "found": 1, "silent": 0}
+    assert (got["all"]["only_hare_first"], got["all"]["only_reference_first"]) == (1, 1)
+    rows[0]["reference"] = None
+    assert "reference" not in fs.summarize(rows, 1000, 30)["all"]
+
+
+def test_wrong_finds_are_grouped_by_place_with_those_above_the_ball_first():
+    rows = [
+        {"t": 1, "xy": BALL, "hare": [(*BALL, 0.8), (*SHOE, 0.7)]},
+        {"t": 9, "xy": BALL, "hare": [(*BALL, 0.8), (125.0, 100.0, 0.6)]},
+        {"t": 17, "xy": BALL, "hare": [(500.0, 200.0, 0.55), (310.0, 300.0, 0.5)]},
+    ]
+    got = review_picks.wrong_places(rows, POLYGON, 0.5, 60, 40)
+    assert [(p["id"], p["t"], p["above_ball"], p["also"]) for p in got] == [
+        ("w001", 17, True, []),
+        ("w002", 1, False, [9]),
+    ]
+
+
+def _game(root, game_id):
+    av = pytest.importorskip("av")
+    d = root / game_id
+    d.mkdir()
+    with av.open(str(d / "s0.mp4"), "w") as c:
+        st = c.add_stream("mpeg4", rate=20)
+        st.width, st.height, st.pix_fmt, st.bit_rate = W, H, "yuv420p", 4_000_000
+        img = np.full((H, W, 3), (40, 120, 40), np.uint8)
+        for x, y in (BALL, SHOE, OUTSIDE):
+            cv2.circle(img, (int(x), int(y)), 5, (255, 255, 255), -1)
+        for _ in range(N):
+            c.mux(st.encode(av.VideoFrame.from_ndarray(img, format="bgr24")))
+        c.mux(st.encode())
+    segment = {"seg": "s0", "frames": N, "global_offset": 0, "w": W, "h": H}
+    phase = {"phase": "first_half", "start": ["s0", 0], "end": ["s0", N]}
+    doc = {
+        "game_id": game_id,
+        "video_rotation": 0,
+        "segments": [segment],
+        "field_polygon": FIELD,
+        "game_state": [phase],
+    }
+    (d / "game.json").write_text(json.dumps(doc))
+    marks = [
+        {"seg": "s0", "f": f, "a": "ball", "p": BALL, "src": "human", "ts": "t"}
+        for f in (6, 12)
+    ]
+    (d / "ball_labels.jsonl").write_text("\n".join(map(json.dumps, marks)))
+    seen = {"seg": "s0", "f": 6, "x": BALL[0], "y": BALL[1], "conf": 0.9}
+    (d / "autocam_detections.jsonl").write_text(json.dumps(seen) + "\n")
+    return d
+
+
+class _WhiteSpots:
+    """Stands in for the model: every white spot is a find, the shoe the strongest."""
+
+    def __init__(self, run, session, keep):
+        self.spec, self.frames = {"offsets": [-2, 0, 2], "crop": 256}, {}
+
+    def add(self, t, img):
+        self.frames[t] = img
+
+    def __call__(self, t, centre):
+        assert all(t + o in self.frames for o in self.spec["offsets"])
+        self.last_candidate_peaks = [
+            (x, y, s)
+            for (x, y), s in ((BALL, 0.8), (SHOE, 0.9), (OUTSIDE, 0.99))
+            if math.dist((x, y), centre) < 200
+            and self.frames[t][int(y), int(x)].min() > 200
+        ]
+        return (0, 0, 0)
+
+
+@pytest.fixture
+def scored(tmp_path, monkeypatch):
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "hare.onnx").write_bytes(b"model")
+    manifest = {"onnx_sha256": hc.sha256_bytes(b"model")}
+    (run / "manifest.json").write_text(json.dumps(manifest))
+    session = SimpleNamespace(get_providers=lambda: ["CPUExecutionProvider"])
+    ort = SimpleNamespace(
+        SessionOptions=SimpleNamespace, InferenceSession=lambda *a, **k: session
+    )
+    monkeypatch.setitem(sys.modules, "onnxruntime", ort)
+    monkeypatch.setattr(follow, "HareModel", _WhiteSpots)
+    (tmp_path / "holdout.json").write_text(json.dumps({"sets": [], "games": [HELD]}))
+    (tmp_path / "registry.json").write_text(json.dumps([{"game_id": HELD}]))
+    monkeypatch.setattr(hc, "HOLDOUT_FILE", tmp_path / "holdout.json")
+    held = ["--holdout", str(tmp_path / "holdout.json")]
+    held += ["--registry", str(tmp_path / "registry.json")]
+    held += ["--holdout-sets-dir", str(tmp_path / "sets")]
+
+    def score(game_id):
+        game, out = _game(tmp_path, game_id), tmp_path / f"{game_id}.json"
+        args = ["--game-dir", str(game), "--run", str(run), "--out", str(out)]
+        args += [
+            "--stage",
+            str(tmp_path / "stage"),
+            "--near-y",
+            "250",
+            "--margin",
+            "20",
+        ]
+        return args, game, out
+
+    return tmp_path, score, held
+
+
+def test_score_then_cut_the_wrong_finds(scored):
+    tmp, score, held = scored
+    args, game, out = score(GAME)
+    fs.main(args)
+    doc = json.loads(out.read_text())
+    near = doc["summary"]["near"]
+    assert near["marks"] == 2
+    # the shoe outranks the ball; the spot far outside the field is never a find
+    assert near["hare"] == {"first": 0, "found": 2, "silent": 0}
+    assert near["reference"] == {"first": 1, "found": 1, "silent": 1}
+    assert all(len(r["hare"]) == 2 for r in doc["rows"])
+    assert not list((tmp / "stage").iterdir())
+    with pytest.raises(SystemExit, match="exists"):
+        fs.main(args)
+
+    wrong = ["wrong", "--score", str(out), "--game-dir", str(game)]
+    wrong += ["--stage", str(tmp / "stage"), "--out", str(tmp / "sheets"), *held]
+    review_picks.main(wrong)
+    (place,) = json.loads((tmp / "sheets" / "places.json").read_text())["places"]
+    assert (place["xy"], place["above_ball"], place["also"]) == (list(SHOE), True, [12])
+    assert (tmp / "sheets" / "wrong-1.jpg").stat().st_size > 1000
+
+
+def test_a_held_game_is_scored_but_never_cut_for_training(scored):
+    tmp, score, held = scored
+    args, game, out = score(HELD)
+    fs.main(args)
+    wrong = ["wrong", "--score", str(out), "--game-dir", str(game)]
+    wrong += ["--stage", str(tmp / "stage"), "--out", str(tmp / "sheets"), *held]
+    with pytest.raises(SystemExit, match="held out"):
+        review_picks.main(wrong)
+    assert not (tmp / "sheets").exists()
+
+
+def test_a_frame_that_cannot_be_decoded_fails_the_run(scored, monkeypatch):
+    _, score, _ = scored
+    args, _, out = score(GAME)
+    monkeypatch.setattr(fs, "staged_frames", lambda *a: iter(()))
+    with pytest.raises(SystemExit, match="not decoded"):
+        fs.main(args)
+    assert not out.exists()
+
+
+def test_a_swipe_set_shows_both_spots_without_saying_whose_they_are(scored):
+    tmp, _, held = scored
+    data = tmp / "data"
+    data.mkdir()
+    img = np.full((512, 512, 3), 90, np.uint8)
+    frame = cv2.imencode(".jpg", img)[1]
+    np.savez(data / "case1.npz", **{f"f{k}": frame for k in range(9)})
+    row = {"id": "case1", "game_id": GAME, "seg": "s0", "f": 6, "window": [1000, 200]}
+    row |= {"marked": [1300.0, 400.0], "other": [1200.0, 420.0]}
+    row["npz_sha256"] = hc.sha256_bytes((data / "case1.npz").read_bytes())
+    rows = tmp / "rows.json"
+    rows.write_text(json.dumps([row]))
+    args = ["swipe", "--rows", str(rows), "--data", str(data), "--title", "t", *held]
+    review_picks.main([*args, "--out", str(tmp / "set")])
+    (item,) = json.loads((tmp / "set" / "manifest.json").read_text())["items"]
+    assert (item["a"]["origin"], item["b"]["origin"]) == ("detector", "human")
+    assert item["a"]["at"][0] < 0.5 < item["b"]["at"][0]
+    assert all((tmp / "set" / "images" / n).exists() for n in item["images"])
+    rows.write_text(json.dumps([row | {"game_id": HELD}]))
+    with pytest.raises(SystemExit, match="held out"):
+        review_picks.main([*args, "--out", str(tmp / "set2")])

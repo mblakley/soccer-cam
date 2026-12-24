@@ -1,0 +1,210 @@
+"""Pictures for a person to check before the hare trains on them.
+
+``wrong`` cuts the hare's strongest wrong finds out of a ``field_score`` result, one per place, into
+numbered contact sheets. ``swipe`` builds a set for the labelling server's ball-pick page from stored
+training windows: the marked spot against another spot, unnamed. Both refuse held games, because what
+a person checks here goes into training. The pictures show players: keep them out of the repository.
+
+Usage: python -m training.experiments.hare.review_picks wrong --score score.json --game-dir DIR
+           --stage DIR --out DIR --holdout training/holdouts/hare.json
+       python -m training.experiments.hare.review_picks swipe --rows rows.json --data DIR
+           --out DIR --title TEXT --holdout training/holdouts/hare.json
+"""
+
+import argparse
+import json
+import math
+import random
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from training.data_prep.holdout_args import add_holdout_args
+from training.experiments.hare.common import (
+    load_hare_holdout,
+    refuse_role,
+    sha256_bytes,
+)
+from training.experiments.hare.field_score import SCHEMA, edge_px, staged_frames
+
+SIDE = 192  # source px of one picture
+TILE = 230
+COLUMNS, LINES = 8, 5
+
+
+def wrong_places(rows, polygon, score: float, clear: float, same: float) -> list[dict]:
+    """Finds at least ``clear`` px from the mark, one per place, those above the ball first."""
+    finds = []
+    for r in rows:
+        ball = max(
+            (p[2] for p in r["hare"] if math.dist(p[:2], r["xy"]) <= clear), default=0
+        )
+        for x, y, s in r["hare"]:
+            if s >= score and math.dist((x, y), r["xy"]) > clear:
+                finds.append(
+                    {"t": r["t"], "xy": [x, y], "score": s, "above_ball": s > ball}
+                )
+    places: list[dict] = []
+    for f in sorted(finds, key=lambda f: (-f["above_ball"], -f["score"], f["t"])):
+        for p in places:
+            if math.dist(p["xy"], f["xy"]) < same:
+                p["also"].append(f["t"])
+                break
+        else:
+            places.append(f | {"also": [], "edge": round(edge_px(polygon, f["xy"]))})
+    for n, p in enumerate(places, 1):
+        p["id"] = f"w{n:03d}"
+    return places
+
+
+def corner(xy, width, height, side=SIDE) -> tuple[int, int]:
+    x, y = (
+        int(np.clip(v - side / 2, 0, n - side))
+        for v, n in zip(xy, (width, height), strict=True)
+    )
+    return x, y
+
+
+def draw_sheets(places, pictures, size, out: Path) -> list[Path]:
+    paths = []
+    per = COLUMNS * LINES
+    for first in range(0, len(places), per):
+        sheet = np.zeros((LINES * (TILE + 22), COLUMNS * TILE, 3), np.uint8)
+        for i, p in enumerate(places[first : first + per]):
+            row, col = divmod(i, COLUMNS)
+            top, left = row * (TILE + 22) + 22, col * TILE
+            tile = cv2.resize(
+                pictures[p["id"]], (TILE, TILE), interpolation=cv2.INTER_CUBIC
+            )
+            x0, y0 = corner(p["xy"], *size)
+            x, y = (
+                int((v - o) / SIDE * TILE)
+                for v, o in zip(p["xy"], (x0, y0), strict=True)
+            )
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                cv2.line(tile, (x + 18 * dx, y + 18 * dy), (x + 32 * dx, y + 32 * dy), (0, 235, 255), 2)  # fmt: skip
+            sheet[top : top + TILE, left : left + TILE] = tile
+            text = f"{p['id']} {p['score']:.2f}{' *' if p['above_ball'] else ''} +{len(p['also'])}"
+            cv2.putText(sheet, text, (left + 3, top - 6), 0, 0.45, (255, 255, 255), 1)
+        path = out / f"wrong-{first // per + 1}.jpg"
+        cv2.imwrite(str(path), sheet, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        paths.append(path)
+    return paths
+
+
+def wrong(a, holdout):
+    doc = json.loads(a.score.read_bytes())
+    gj = json.loads((a.game_dir / "game.json").read_bytes())
+    if doc.get("schema") != SCHEMA or doc["game_id"] != gj["game_id"]:
+        raise SystemExit("refused: the score file is not for this game")
+    refuse_role(gj["game_id"], "train", holdout.games)
+    polygon = np.asarray(gj["field_polygon"], np.float32)
+    places = wrong_places(doc["rows"], polygon, a.min_score, 60, 40)
+    segments = sorted(gj["segments"], key=lambda s: int(s["global_offset"]))
+    size = segments[0]["w"], segments[0]["h"]
+    a.out.mkdir(parents=True)
+    a.stage.mkdir(parents=True, exist_ok=True)
+    pictures = {}
+    rotation = int(gj.get("video_rotation", 0) or 0)
+    for t, img in staged_frames(
+        a.game_dir, segments, {p["t"] for p in places}, rotation, a.stage
+    ):
+        for p in places:
+            if p["t"] == t:
+                x0, y0 = corner(p["xy"], *size)
+                pictures[p["id"]] = img[y0 : y0 + SIDE, x0 : x0 + SIDE].copy()
+    if len(pictures) != len(places):
+        raise SystemExit("refused: some frames could not be decoded")
+    sheets = draw_sheets(places, pictures, size, a.out)
+    record = {
+        "game_id": gj["game_id"],
+        "onnx_sha256": doc["onnx_sha256"],
+        "places": places,
+    }
+    (a.out / "places.json").write_text(json.dumps(record, indent=1))
+    print(f"{len(places)} places on {len(sheets)} sheets in {a.out}")
+
+
+def swipe_item(n: int, r: dict, window: np.lib.npyio.NpzFile, images: Path) -> dict:
+    """One ball-pick item: nine frames of the window cut around both spots."""
+    wx, wy = r["window"]
+    store = cv2.imdecode(window["f0"], cv2.IMREAD_COLOR).shape[0]
+    (first, a), (second, b) = sorted(
+        (("human", r["marked"]), ("detector", r["other"])), key=lambda s: s[1][0]
+    )
+    apart = max(abs(a[0] - b[0]), abs(a[1] - b[1]))
+    side = int(min(store, max(SIDE, 2 * apart)))
+    x0, y0 = (
+        int(min(max((p + q) / 2 - side / 2, w), w + store - side))
+        for p, q, w in zip(a, b, (wx, wy), strict=True)
+    )
+
+    def spot(origin, xy):
+        at = [round((xy[0] - x0) / side, 4), round((xy[1] - y0) / side, 4)]
+        if not all(0 <= v <= 1 for v in at):
+            raise SystemExit(f"refused: {r['id']} has a spot outside its window")
+        return {"at": at, "xy": [round(v, 1) for v in xy], "origin": origin}
+
+    item = {
+        "id": f"k{n:03d}",
+        "caption": r["game_id"].split("__")[1].replace("_", " "),
+        "images": [f"k{n:03d}-{k}.jpg" for k in range(9)],
+        "center": 4,
+        "a": spot(first, a),
+        "b": spot(second, b),
+        "case": r["id"],
+        **{k: r[k] for k in ("game_id", "seg", "f", "npz_sha256")},
+    }
+    for k, name in enumerate(item["images"]):
+        img = cv2.imdecode(window[f"f{k}"], cv2.IMREAD_COLOR)
+        cut = img[y0 - wy : y0 - wy + side, x0 - wx : x0 - wx + side]
+        cut = cv2.resize(cut, (768, 768), interpolation=cv2.INTER_CUBIC)
+        cv2.imwrite(str(images / name), cut, [cv2.IMWRITE_JPEG_QUALITY, 88])
+    return item
+
+
+def swipe(a, holdout):
+    rows = json.loads(a.rows.read_bytes())
+    for r in rows:
+        refuse_role(r["game_id"], "train", holdout.games)
+    random.Random(a.seed).shuffle(rows)
+    images = a.out / "images"
+    images.mkdir(parents=True)
+    items = []
+    for n, r in enumerate(rows, 1):
+        path = a.data / f"{r['id']}.npz"
+        if sha256_bytes(path.read_bytes()) != r["npz_sha256"]:
+            raise SystemExit(f"refused: {path.name} changed since it was picked")
+        with np.load(path, allow_pickle=False) as window:
+            items.append(swipe_item(n, r, window, images))
+    doc = {"title": a.title, "items": items}
+    (a.out / "manifest.json").write_text(json.dumps(doc, indent=1))
+    print(f"{len(items)} items in {a.out}")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    w = sub.add_parser("wrong")
+    w.add_argument("--score", type=Path, required=True)
+    w.add_argument("--game-dir", type=Path, required=True)
+    w.add_argument("--stage", type=Path, required=True)
+    w.add_argument("--out", type=Path, required=True)
+    w.add_argument("--min-score", type=float, default=0.5)
+    add_holdout_args(w)
+    s = sub.add_parser("swipe")
+    s.add_argument("--rows", type=Path, required=True)
+    s.add_argument("--data", type=Path, required=True)
+    s.add_argument("--out", type=Path, required=True)
+    s.add_argument("--title", required=True)
+    s.add_argument("--seed", type=int, default=20261223)
+    add_holdout_args(s)
+    a = ap.parse_args(argv)
+    if a.out.exists():
+        raise SystemExit(f"refused: {a.out} exists")
+    {"wrong": wrong, "swipe": swipe}[a.cmd](a, load_hare_holdout(a))
+
+
+if __name__ == "__main__":
+    main()

@@ -22,6 +22,20 @@ def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8-sig")
 
 
+def read_when_free(path, timeout=10):
+    """The file's text once its writer has let go: Windows refuses a read mid-write, and a file
+    that was just created can still be empty."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            text = path.read_text()
+        except PermissionError:
+            text = ""
+        if text or time.monotonic() > deadline:
+            return text
+        time.sleep(0.05)
+
+
 def wait_for_file(file, process, timeout=50):
     deadline = time.monotonic() + timeout
     while not file.exists() and process.poll() is None and time.monotonic() < deadline:
@@ -385,7 +399,7 @@ def test_runner_refreshes_game_guard_before_launch(tmp_path):
     process = launch_runner(tmp_path / "queue_runner.ps1", config)
     try:
         wait_for_file(queue / "runner.status", process)
-        assert "paused: game (fixture game)" in (queue / "runner.status").read_text()
+        assert "paused: game (fixture game)" in read_when_free(queue / "runner.status")
         assert job.exists()
         assert not (tmp_path / "logs" / "001_blocked.log").exists()
     finally:

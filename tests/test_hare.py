@@ -187,6 +187,7 @@ def test_near_held():
 
 
 def test_held_frames_stay_out_of_every_kind_of_training_sample(tmp_path):
+    pytest.importorskip("torch")
     from training.data_prep.game_sidecars import HoldOut
     from training.experiments.hare.build_clips import plan_game
     from training.experiments.hare.train import check_holdout
@@ -1035,6 +1036,7 @@ def test_an_unsaved_sample_with_no_missing_frame_aborts():
 
 
 def test_gain_bias_lookup_matches_the_per_pixel_arithmetic():
+    pytest.importorskip("torch")
     from training.experiments.hare.train import gain_bias
 
     rng = np.random.default_rng(7)

@@ -13,6 +13,30 @@ On the held-out July 12 game the player-only film kept 135/162 (83.3%) at
 restarts near the camera, with the ball plainly visible and the camera on a
 larger group. Next: find such losses in development games and test whether
 looking for the ball fixes them. July 12 is spent; keep it out of development.
+The steps for scoring, reviewing and retraining are in
+`training/experiments/hare/README.md`; run them from there.
+
+## 2026-12-23 — Swipe page for choosing the game ball
+
+- `/static/ball-pick.html` on the labelling server shows two marked spots on one frame. Swipe
+  toward the game ball, up for neither, down when the ball is not clear in that frame. The page
+  does not say where each spot came from.
+- Answers land in `D:/training_data/ball_pick/<set>/labels.json`. They are an inbox: no tool
+  merges them into the game files yet.
+
+## 2026-12-21 — A lost flight is filled with a gravity arc, not a straight line
+
+- When the framer bridges a gap between two linked ball rows and the gap's own weak detector
+  candidates sit on the arc, the ball track now follows a gravity arc (`g t (T - t) / 2` above the
+  straight fill, from real frame times) instead of the straight line. Other gaps (a ball hidden by
+  a player, or rolling) keep the straight fill. The camera still plans from the straight fill.
+- The aerial look-ahead bridge in `ball_tracker` (off in every configuration) keeps its straight
+  fill: its output is smoothed as ground points and planned as the camera's path, and a lifted
+  point read as a ground point lands far off the field.
+- Measured in EXPERIMENTS EXP-ARC-01: closer than the straight line on 10 of 11 eye-confirmed
+  flights (median 37 against 57 px) and 9 of 12 held-out human-labelled airborne runs; on the
+  framer's own gaps it changed 3 flights (all closer) and 2 of 17 ground gaps (1 closer, 1 worse).
+  The arc's height is still off: too low on most far flights, too high on the two near ones.
 
 ## 2026-12-21 — Ball labels read and written one way
 

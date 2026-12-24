@@ -20,6 +20,7 @@ read it as truth until it is merged. **derived**: rebuilt from other data.
 | `D:/training_data/far_label_rejected/<set>/`, `far_label_retired/<set>/` | sets taken out of the queue (same layout) | no tool in this repo (moved by hand) | nothing; not merged | inbox, set aside |
 | `D:/training_data/viewport_label/<set>/labels.json` | where the broadcast view should look (not ball labels) | labelling server, `/api/viewport-label`; manifests by `cli/build_viewport_label_queue`, `cli/extend_viewport_label_queue` | viewport benchmark | truth |
 | `G:/player_label/<set>/labels.json` (`PLAYER_LABEL_DIR`) | same-player and who-has-the-ball answers | labelling server, `/api/player-label` (the set builder is not on `main`) | player-tracking scoring | truth |
+| `D:/training_data/ball_pick/<set>/labels.json` (`BALL_PICK_DIR`) | which of two marked spots is the game ball, answered by swiping on a phone (`/static/ball-pick.html`; sets are built by `training/experiments/hare/review_picks.py swipe`: each manifest item has `images`, `center`, `game_id`, `seg`, `f`, and `a`/`b` with `at` as a fraction of the picture, `xy` in source px and `origin`); `skip` means the ball is not clear in that frame, `other_is_ball` that the other spot is a spare ball | labelling server, `/api/ball-pick` | nothing yet; not merged | inbox |
 | `D:/training_data/v4_fields/<game>/polygon.json` and its `canonical_paths` | field outline, warp pipeline | labelling server, `/api/field-boundary` | warp and field mask | truth |
 | `D:/training_data/games/<game>/` manifest database | older field outlines and phases | labelling server, `/api/field-boundary`, `/api/game-phases` | the same editors | legacy |
 | `D:/training_data/review_packets/<id>/annotation_results.json` | review-packet and gap answers | labelling server, `/api/packets`, `/api/gap-reviews` | packet ingestion | inbox, legacy |
@@ -73,6 +74,8 @@ Use `training/data_prep/game_sidecars.py`. Never parse the file yourself
 
 Rows listed in `data_prep/known_wrong_rows.json` are left out unless the caller names their list in
 `include_known_wrong=`; a row since corrected in place (`label_fix`) counts again.
+A mark its author later says is not on the ball, without saying where the ball is, goes there under
+`marked_spot_is_not_the_ball`: `not_visible` would claim more than was judged.
 
 Rules: only the named sources count (people by default); among those, **the last row of a frame in
 the file wins**, so a later "not visible" removes an earlier ball. To drop warm-up, halftime and

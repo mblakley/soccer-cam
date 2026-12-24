@@ -110,6 +110,14 @@ machines on first contact — this doc describes roles and patterns, not live st
    is lazy via PEP 562); no worker needs the full app dependency tree.
 7. **Archive when an arc closes** (e.g. F:\archive\geodet_phase2): stores, pkls,
    checkpoints, labels, logs — then the working dirs are disposable.
+8. **Never copy code to a machine by hand (2026-12-23).** A zip of one worktree lacked a tracked
+   file and ran only after someone patched it in place, and nothing recorded what had run. Use a Git
+   checkout at a pushed revision, or run on a box that has one and read the inputs over SMB.
+9. **File copies must use the wired network (2026-12-23).** SMB Multichannel picks the path that
+   claims the highest speed, and a VPN adapter on both ends claimed more than the 1 Gbps cable, so
+   copies ran under 2 MB/s through a relay. It is off on the server
+   (`Set-SmbServerConfiguration -EnableMultiChannel $false`), and copies run at about 90 MB/s. If
+   they are slow again, `Get-NetTCPConnection -RemotePort 445` must show a LAN address.
 
 ## 5. Etiquette for shared machines
 
