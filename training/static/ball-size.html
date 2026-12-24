@@ -1,0 +1,94 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ball sizer</title>
+<link rel="stylesheet" href="/shared/soccer-cam.css">
+<body style="text-align:center">
+<h3><span id="count">loading</span></h3>
+<p><b>Press on the ball's centre, drag to its edge, release.</b> It saves and moves on.
+  <kbd>S</kbd> can't tell &middot; <kbd>Backspace</kbd> back</p>
+<canvas id="c" width="576" height="576" style="max-width:100%;touch-action:none;cursor:crosshair"></canvas>
+<p><button id="back">Back</button> <button id="skip">Can't tell</button></p>
+<script>
+"use strict";
+const ctx = c.getContext("2d");
+const img = new Image();
+let items = [], i = 0, start = null, busy = false;
+
+async function load() {
+  const all = await (await fetch("/api/far-label")).json();
+  const names = (all.sets || all).map(s => s.set || s.set_id || s.id || s.name).filter(n => n.endsWith("__hare_size1"));
+  for (const name of names) {
+    const m = await (await fetch(`/api/far-label/${encodeURIComponent(name)}`)).json();
+    const done = new Set((m.labels || []).map(l => l.frame_idx));
+    for (const f of m.frames) items.push({ set: name, f, done: done.has(f.frame_idx) });
+  }
+  i = items.findIndex(x => !x.done);
+  if (i < 0) i = items.length;
+  show();
+}
+
+function show() {
+  const left = items.filter(x => !x.done).length;
+  count.textContent = i < items.length ? `${items.length - left} of ${items.length} done` : `All ${items.length} done`;
+  if (i >= items.length) { ctx.clearRect(0, 0, c.width, c.height); return; }
+  const { set, f } = items[i];
+  img.src = `/api/far-label/${encodeURIComponent(set)}/strip/${f.frame_idx}`;
+}
+
+function draw(circle) {
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+  if (!circle) return;
+  ctx.strokeStyle = "cyan";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(circle.x, circle.y, circle.r, 0, 2 * Math.PI);
+  ctx.stroke();
+}
+img.onload = () => { busy = false; draw(); };
+
+function at(e) {
+  const b = c.getBoundingClientRect();
+  return { x: (e.clientX - b.left) * c.width / b.width, y: (e.clientY - b.top) * c.height / b.height };
+}
+
+async function save(x, y, d) {
+  const { set, f } = items[i];
+  busy = true;
+  const body = { frame_idx: f.frame_idx, action: "ball", x, y, source: "human" };
+  Object.assign(body, d ? { size_source: "human", d_px: d } : { size_source: "none" });
+  const r = await fetch(`/api/far-label/${encodeURIComponent(set)}/result`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) { busy = false; count.textContent = `not saved (${r.status}), try again`; return; }
+  items[i].done = true;
+  i += 1;
+  while (i < items.length && items[i].done) i += 1;
+  show();
+}
+
+c.onpointerdown = e => { if (busy || i >= items.length) return; start = at(e); c.setPointerCapture(e.pointerId); };
+c.onpointermove = e => {
+  if (!start) return;
+  const p = at(e);
+  draw({ x: start.x, y: start.y, r: Math.hypot(p.x - start.x, p.y - start.y) });
+};
+c.onpointerup = e => {
+  if (!start) return;
+  const p = at(e), f = items[i].f, k = f.crop_w / c.width;
+  const d = 2 * Math.hypot(p.x - start.x, p.y - start.y) * k;
+  const x = f.crop_x0 + start.x * k, y = f.crop_y0 + start.y * k;
+  start = null;
+  if (d < 2) { draw(); return; }  // a click without a drag
+  save(x, y, d);
+};
+function goSkip() { if (!busy && i < items.length) save(items[i].f.hint_x, items[i].f.hint_y, null); }
+function goBack() { if (!busy && i > 0) { i -= 1; show(); } }
+skip.onclick = goSkip;
+back.onclick = goBack;
+document.onkeydown = e => {
+  if (e.key === "s" || e.key === "S") goSkip();
+  if (e.key === "Backspace") { e.preventDefault(); goBack(); }
+};
+load();
+</script>

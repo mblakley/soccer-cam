@@ -1,0 +1,118 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ball in motion</title>
+<link rel="stylesheet" href="/shared/soccer-cam.css">
+<body style="text-align:center">
+<h3><span id="count">loading</span></h3>
+<p><b>Watch the clip. If you can see the ball, press on it and drag to its edge</b> (on any frame).<br>
+  <kbd>space</kbd> play/pause &middot; <kbd>,</kbd> <kbd>.</kbd> step &middot; <kbd>M</kbd> marker on/off &middot;
+  <kbd>N</kbd> can't see it &middot; <kbd>Backspace</kbd> back</p>
+<canvas id="c" width="640" height="640" style="max-width:100%;touch-action:none;cursor:crosshair"></canvas>
+<p><span id="pos"></span></p>
+<p><button id="back">Back</button> <button id="play">Play / pause</button> <button id="no">Can't see it</button></p>
+<script>
+"use strict";
+const ctx = c.getContext("2d");
+let items = [], i = 0, frames = [], j = 0, playing = true, marker = true, start = null, ready = false;
+
+async function load() {
+  const all = await (await fetch("/api/far-label")).json();
+  const names = (all.sets || all).map(s => s.set || s.set_id || s.id || s.name).filter(n => n.endsWith("__hare_clip1"));
+  for (const name of names) {
+    const m = await (await fetch(`/api/far-label/${encodeURIComponent(name)}`)).json();
+    const done = new Set((m.labels || []).map(l => l.frame_idx));
+    for (const f of m.frames) items.push({ set: name, f, done: done.has(f.frame_idx) });
+  }
+  i = items.findIndex(x => !x.done);
+  if (i < 0) i = items.length;
+  show();
+}
+
+function show() {
+  ready = false;
+  const left = items.filter(x => !x.done).length;
+  count.textContent = i < items.length ? `${items.length - left} of ${items.length} done` : `All ${items.length} done`;
+  if (i >= items.length) { frames = []; ctx.clearRect(0, 0, c.width, c.height); return; }
+  const { set, f } = items[i], at0 = i, first = f.frame_idx - f.radius;
+  frames = Array.from({ length: 2 * f.radius + 1 }, (_, k) => {
+    const img = new Image();
+    img.src = `/api/far-label/${encodeURIComponent(set)}/strip/${first + k}`;
+    return img;
+  });
+  Promise.allSettled(frames.map(x => x.decode())).then(() => {
+    if (at0 !== i) return;
+    ready = true; j = 0; playing = true; draw();
+  });
+}
+
+function draw(circle) {
+  if (!ready) return;
+  const f = items[i].f, k = c.width / f.crop_w;
+  ctx.imageSmoothingEnabled = false;
+  if (frames[j].naturalWidth) ctx.drawImage(frames[j], 0, 0, c.width, c.height);
+  ctx.lineWidth = 1;
+  if (marker) {  // where the stored label is, in its own frame
+    const x = (f.hint_x - f.crop_x0) * k, y = (f.hint_y - f.crop_y0) * k;
+    ctx.strokeStyle = "yellow";
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      ctx.beginPath(); ctx.moveTo(x + 18 * dx, y + 18 * dy); ctx.lineTo(x + 34 * dx, y + 34 * dy); ctx.stroke();
+    }
+  }
+  if (circle) { ctx.strokeStyle = "cyan"; ctx.beginPath(); ctx.arc(circle.x, circle.y, circle.r, 0, 2 * Math.PI); ctx.stroke(); }
+  const off = j - f.radius;
+  pos.textContent = off === 0 ? "labelled frame" : `${off > 0 ? "+" : ""}${off} frames`;
+}
+
+setInterval(() => { if (ready && playing && !start) { j = (j + 1) % frames.length; draw(); } }, 50);  // 20 fps
+
+function at(e) {
+  const b = c.getBoundingClientRect();
+  return { x: (e.clientX - b.left) * c.width / b.width, y: (e.clientY - b.top) * c.height / b.height };
+}
+
+async function save(body) {
+  const { set, f } = items[i];
+  ready = false;
+  const r = await fetch(`/api/far-label/${encodeURIComponent(set)}/result`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ frame_idx: f.frame_idx, source: "human", ...body }) });
+  if (!r.ok) { ready = true; count.textContent = `not saved (${r.status}), try again`; return; }
+  items[i].done = true;
+  i += 1;
+  while (i < items.length && items[i].done) i += 1;
+  show();
+}
+
+c.onpointerdown = e => { if (!ready) return; playing = false; start = at(e); c.setPointerCapture(e.pointerId); };
+c.onpointermove = e => {
+  if (!start) return;
+  const p = at(e);
+  draw({ x: start.x, y: start.y, r: Math.hypot(p.x - start.x, p.y - start.y) });
+};
+c.onpointerup = e => {
+  if (!start) return;
+  const p = at(e), f = items[i].f, k = f.crop_w / c.width, off = j - f.radius;
+  const d = 2 * Math.hypot(p.x - start.x, p.y - start.y) * k;
+  const x = f.crop_x0 + start.x * k, y = f.crop_y0 + start.y * k;
+  start = null;
+  if (d < 2) { draw(); return; }  // a click without a drag only pauses
+  save({ action: `seen${off}`, x, y, size_source: "human", d_px: d });
+};
+function unseen() { if (ready) save({ action: "unseen", x: null, y: null, size_source: "none" }); }
+function goBack() { if (i > 0) { i -= 1; show(); } }
+function toggle() { playing = !playing; }
+function step(d) { if (!ready) return; playing = false; j = (j + d + frames.length) % frames.length; draw(); }
+no.onclick = unseen;
+back.onclick = goBack;
+play.onclick = toggle;
+document.onkeydown = e => {
+  if (e.key === " ") { e.preventDefault(); toggle(); }
+  if (e.key === ",") step(-1);
+  if (e.key === ".") step(1);
+  if (e.key === "m" || e.key === "M") { marker = !marker; draw(); }
+  if (e.key === "n" || e.key === "N") unseen();
+  if (e.key === "Backspace") { e.preventDefault(); goBack(); }
+};
+load();
+</script>
