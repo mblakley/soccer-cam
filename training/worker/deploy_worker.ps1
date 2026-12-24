@@ -111,6 +111,9 @@ if ($Mode -eq "GateQueue") {
             New-Item -ItemType Directory -Path $Staging | Out-Null
             $found
         } -ArgumentList $queueNames, $stage, $queuePaths, $taskUser, (@($OldTasks)), ([bool]$KillMatch))
+        # Remoting tags each returned name with the computer it came from, and Windows PowerShell's
+        # ConvertTo-Json then writes an object in place of the name. "$_" is the plain string.
+        $existing = @($existing | ForEach-Object { "$_" })
         $old = @(@($OldTasks) + $existing | Select-Object -Unique)
 
         $files = @('queue_runner.ps1', 'game_detect.ps1', 'process_tree.ps1', 'handover.ps1', 'docker_up.ps1' |

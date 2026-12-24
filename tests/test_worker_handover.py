@@ -128,7 +128,9 @@ def test_handover_transaction(tmp_path, scenario):
     assert f"PASS {scenario}" in result.stdout, diagnostics
 
 
-@pytest.mark.parametrize("scenario", ("remote-drive", "local", "no-killmatch"))
+@pytest.mark.parametrize(
+    "scenario", ("remote-drive", "local", "redeploy", "no-killmatch")
+)
 def test_deploy_dry_run_plan(tmp_path, scenario):
     """A worker root on a drive only the worker has (the server's G:) deploys from this PC; a
     first install's dry run creates the new queue's empty dirs so the handover can read them,
