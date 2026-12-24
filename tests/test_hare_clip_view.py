@@ -22,7 +22,7 @@ def paths(tmp_path, mock_file_system):
     finds = {str(t): [[3600 + t, 260, 0.9]] for t in range(0, 200, 8)}
     boxes = [[3500 + 40 * i, 215, 3520 + 40 * i, 270] for i in range(12)]
     people = dict.fromkeys(finds, boxes)
-    for name in ("now", "close22"):
+    for name in ("now", "tight22"):
         out = tmp_path / name
         out.mkdir()
         framing = clip_path.FRAMINGS.get(name)
@@ -40,10 +40,10 @@ def test_a_closer_framing_shows_bigger_players_no_black_and_the_same_ball(paths)
     folder, people = paths
     marks = [{"frame": 80, "source_xy": [3680, 260]}]
     marks += [{"frame": 80, "source_xy": [900, 1000]}]  # far outside the picture
-    now, near = (clip_view.score(folder / n, marks, people) for n in ("now", "close22"))
+    now, near = (clip_view.score(folder / n, marks, people) for n in ("now", "tight22"))
     tracks = [
         json.loads((folder / n / "hare-track-evidence.json").read_text())
-        for n in ("now", "close22")
+        for n in ("now", "tight22")
     ]
     assert tracks[0] == tracks[1]
     assert (now["in_picture"], near["in_picture"], near["marks"]) == (1, 1, 2)

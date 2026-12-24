@@ -92,7 +92,10 @@ widest, 66 degrees, and does not fit in the recording. Two more have 0.12%, beca
 picture after it is planned.
 
 **Next, same rule:** `close28` and `close22` are the same but never wider than 54 degrees, which shows no black
-wherever the camera points on these two fields, and keep half a degree away from the edge. The camera turns a
+wherever the camera points on these two fields, and keep half a degree away from the edge. A third one,
+`tight22`, also shows 32 m of field around the ball in place of 45 m: in the first Lakefront films the lower
+zoom limit was often not what held the picture back, and without black the camera only tilted down, onto more
+grass. It was added after seeing those films, before any score of it. The camera turns a
 little more with the closer framings (Western: 7 and 8 degrees a second at the 95th percentile, 6 now).
 
 ## 2026-12-24 — Planned: a closer picture with no black

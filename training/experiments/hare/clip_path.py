@@ -210,6 +210,8 @@ CLOSER = {
 FRAMINGS = {
     "close28": {"lens_min_deg": 28.0, **CLOSER},
     "close22": {"lens_min_deg": 22.0, **CLOSER},
+    # 32 m of field around the ball in place of 45 m
+    "tight22": {"lens_min_deg": 22.0, "view_width_m": 32.0, **CLOSER},
 }
 
 
