@@ -30,7 +30,10 @@ except ImportError:
 
 import asyncio  # noqa: E402
 import configparser  # noqa: E402
+import ipaddress  # noqa: E402
+import socket  # noqa: E402
 import tempfile  # noqa: E402
+import traceback  # noqa: E402
 
 import pytest  # noqa: E402
 import pytest_asyncio  # noqa: E402
@@ -71,6 +74,84 @@ def pytest_configure(config):
         )
     except (OSError, subprocess.SubprocessError):
         pass  # optional / not importable here: nothing to warm
+
+
+class NetworkBlocked(ConnectionError):
+    """A test tried to reach another computer."""
+
+
+# Every attempt since the last test ended, as (where to, the stack).
+_network_attempts: list[tuple[str, str]] = []
+_network_allowed = False
+
+
+def _is_this_computer(host) -> bool:
+    if isinstance(host, bytes):
+        host = host.decode("ascii", "replace")
+    if not host or host.lower() in ("localhost", socket.gethostname().lower()):
+        return True
+    try:
+        address = ipaddress.ip_address(host.split("%")[0])
+    except ValueError:
+        return False
+    return address.is_loopback or address.is_unspecified
+
+
+def _guard_network(owner, name, host_of):
+    """Make ``owner.name`` refuse any other computer. Sync and async clients of
+    every library end up in one of these calls."""
+    real = getattr(owner, name)
+
+    def guarded(*args, **kwargs):
+        host = host_of(args, kwargs)
+        if not _network_allowed and not _is_this_computer(host):
+            stack = "".join(traceback.format_stack(limit=25)[:-1])
+            _network_attempts.append((f"{name} to {host}", stack))
+            raise NetworkBlocked(
+                f"Tests must not use the network ({name} to {host}). Give the code "
+                "under test a stub instead."
+            )
+        return real(*args, **kwargs)
+
+    setattr(owner, name, guarded)
+
+
+def _host_in_address(args, kwargs):
+    # (socket, ..., address); a Unix socket's address is a path.
+    address = args[-1]
+    return address[0] if isinstance(address, tuple) else None
+
+
+# For the whole run, not per test: a thread a test left behind is caught too.
+for _name in ("connect", "connect_ex", "sendto"):
+    _guard_network(socket.socket, _name, _host_in_address)
+# Windows' event loop connects without socket.connect.
+if sys.platform == "win32":
+    _guard_network(asyncio.ProactorEventLoop, "sock_connect", _host_in_address)
+_guard_network(
+    socket, "getaddrinfo", lambda args, kwargs: args[0] if args else kwargs.get("host")
+)
+
+
+@pytest.fixture(autouse=True)
+def no_network(request):
+    """Fail a test that tried to reach another computer, also when the code under
+    test took the refusal for being offline. Only e2e and integration tests may."""
+    global _network_allowed
+    _network_allowed = any(
+        request.node.get_closest_marker(name) for name in ("e2e", "integration")
+    )
+    _network_attempts.clear()
+    yield
+    _network_allowed = False
+    if _network_attempts:
+        (where, stack), count = _network_attempts[0], len(_network_attempts)
+        _network_attempts.clear()
+        pytest.fail(
+            f"This test tried to use the network {count} time(s); first: {where}. "
+            f"Give the code under test a stub instead.\n{stack}",
+            pytrace=False,
+        )
 
 
 @pytest.fixture

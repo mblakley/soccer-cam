@@ -161,6 +161,10 @@ def test_wizard_sign_in_replaces_expired_session_in_the_chosen_storage(
         "get_team_assignments",
         lambda _: [{"team_id": "team-1", "team_name": "Authorized Team"}],
     )
+    claims = []
+    monkeypatch.setattr(
+        TTTApiClient, "register_as_camera_manager", lambda _: claims.append(1) or []
+    )
     client.get("/setup/welcome")
     client.post("/setup/storage", data={"storage_path": str(chosen_area)})
     client.post("/setup/camera/skip")
@@ -169,6 +173,7 @@ def test_wizard_sign_in_replaces_expired_session_in_the_chosen_storage(
     callback = client.get("/ttt/callback", params={"state": state, "code": "test-code"})
     assert callback.status_code == 200
     assert requests == ["test-code"]
+    assert claims == [1]
     assert json.loads(chosen_session.read_text())["refresh_token"] == "new-refresh"
     assert not service_session.is_file()
     assert "Authorized Team" in client.get("/setup/ttt").text
