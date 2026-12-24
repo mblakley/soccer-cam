@@ -2109,16 +2109,18 @@ async def submit_player_label(set_id: str, result: dict):
 
 
 # ------------------------------------------------------------------
-# Ball-pick API: which of two marked spots is the game ball?
+# Ball-pick API: which of two marked spots is the game ball, or what is at one spot?
 # ------------------------------------------------------------------
 # Each set is a folder of BALL_PICK_DIR: manifest.json + images/ + labels.json.
-# An item shows two spots, "a" (further left in the picture) and "b". The page is
-# answered blind: where each spot came from stays in the manifest's "origin" and
-# is not sent to the browser. Answers are an inbox; nothing reads them as truth.
+# An item shows two spots, "a" (further left in the picture) and "b", or only "a".
+# The page is answered blind: where each spot came from stays in the manifest's
+# "origin" and is not sent to the browser. Answers are an inbox; nothing reads them
+# as truth.
 
 BALL_PICK_DIR = Path(os.environ.get("BALL_PICK_DIR", "D:/training_data/ball_pick"))
 # skip: the ball is not clear in this frame (use the next clear one instead)
 PICK_ANSWERS = {"a", "b", "neither", "skip"}
+SPOT_ANSWERS = {"ball", "spare", "not_ball", "skip"}
 
 
 def _pick_set_dir(set_id: str) -> Path:
@@ -2170,7 +2172,11 @@ async def get_pick_set(set_id: str):
     return {
         "title": m.get("title", set_id),
         "items": [
-            {k: ({"at": i[k]["at"]} if k in ("a", "b") else i.get(k)) for k in shown}
+            {
+                k: ({"at": i[k]["at"]} if k in ("a", "b") else i[k])
+                for k in shown
+                if k in i
+            }
             for i in m["items"]
         ],
         "labels": _load_pick_labels(set_id),
@@ -2192,6 +2198,11 @@ async def submit_pick(set_id: str, result: dict):
 
     ``other_is_ball`` goes with "a" or "b": the spot not picked is a real ball
     too (a spare), so it must never be taught as "not a ball".
+
+    An item with one spot takes "ball"|"spare"|"not_ball"|"skip" and, with any of
+    them, ``another_ball``: a ball is somewhere else in the picture, so the picture
+    must not be taught as empty. The answer keeps the marked place as ``spot``, not
+    ``xy``, because it need not be a ball.
     """
     d = _pick_set_dir(set_id)
     items = {i["id"]: i for i in _load_pick_manifest(set_id)["items"]}
@@ -2203,8 +2214,13 @@ async def submit_pick(set_id: str, result: dict):
     if not answer:
         labels.pop(item["id"], None)
     else:
-        if not isinstance(answer, str) or answer not in PICK_ANSWERS:
-            raise HTTPException(400, f"answer must be one of {sorted(PICK_ANSWERS)}")
+        two = "b" in item
+        allowed = PICK_ANSWERS if two else SPOT_ANSWERS
+        if not isinstance(answer, str) or answer not in allowed:
+            raise HTTPException(400, f"answer must be one of {sorted(allowed)}")
+        another = result.get("another_ball", False)
+        if not isinstance(another, bool) or (another and two):
+            raise HTTPException(400, "another_ball goes with an item of one spot")
         spare = result.get("other_is_ball", False)
         if not isinstance(spare, bool) or (spare and answer not in ("a", "b")):
             raise HTTPException(400, "other_is_ball goes with an answer of a or b")
@@ -2219,6 +2235,9 @@ async def submit_pick(set_id: str, result: dict):
         if answer in ("a", "b"):
             row["xy"] = item[answer]["xy"]  # source pixels
             row["other_is_ball"] = spare
+        if not two:
+            row["spot"] = item["a"]["xy"]  # source pixels
+            row["another_ball"] = another
         labels[item["id"]] = row
     tmp = d / "labels.json.tmp"
     tmp.write_text(
