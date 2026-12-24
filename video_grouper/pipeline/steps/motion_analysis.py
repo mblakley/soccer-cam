@@ -137,6 +137,9 @@ class MotionEstimator:
         self.points: list[int] = []
         self.deltas: list[tuple[float, float, float, float]] = []
         self.scale = 0.5 if cfg.stabilization_strength == "light" else 1.0
+        # Fade each patch to nothing at its edges before matching. Off in the product.
+        self.fade_edges = False
+        self._fades: dict[tuple[int, int], np.ndarray] = {}
         self.previous: list[np.ndarray] = []
         self.size = (0, 0)
         self.time_base: Fraction | None = None
@@ -210,19 +213,27 @@ class MotionEstimator:
         self.deltas.append(self._delta(current))
         self.previous = current
 
+    def _fade(self, patch: np.ndarray) -> np.ndarray:
+        import cv2
+
+        h, w = patch.shape
+        if (h, w) not in self._fades:
+            self._fades[h, w] = cv2.createHanningWindow((w, h), cv2.CV_32F)
+        return self._fades[h, w]
+
     def _delta(self, current: list[np.ndarray]) -> tuple[float, float, float, float]:
         import cv2
 
         if self.previous:
             vectors, valid = [], []
             # At most one frame pair is queued. Preserve region order for the fit.
+            pairs = [self.previous, current]
+            if self.fade_edges:
+                pairs.append([self._fade(patch) for patch in current])
             correlations = (
-                self._phase_pool.map(cv2.phaseCorrelate, self.previous, current)
+                self._phase_pool.map(cv2.phaseCorrelate, *pairs)
                 if self._phase_pool is not None
-                else (
-                    cv2.phaseCorrelate(old, new)
-                    for old, new in zip(self.previous, current, strict=True)
-                )
+                else map(cv2.phaseCorrelate, *pairs)
             )
             for shift, response in correlations:
                 vectors.append((shift[0] / self.scale, shift[1] / self.scale))

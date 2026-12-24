@@ -27,7 +27,8 @@ that are on it, against 286. Running on the
 4070 as job 3131 since 08:10: training with crops shrunk to one ball size, 10 and 6 px, against full
 size (plan and rule in EXPERIMENTS). If the ball still shows at a small size, the next step is one pass
 over the whole field in place of about 300 crops. Then a test of where players look. Speed target:
-3.5 h for a game with built-in graphics. The older training games hold few marks, so turf, extra
+3.5 h for a game with built-in graphics. The last film spent 84% of its time measuring camera shake, so
+`shake_cost.py` compares cheaper ways next. The older training games hold few marks, so turf, extra
 lines and indoor light are barely covered yet.
 The goal and the steps for scoring, reviewing and retraining are in
 `training/experiments/hare/README.md`; work from there.

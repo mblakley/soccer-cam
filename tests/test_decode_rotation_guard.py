@@ -70,6 +70,7 @@ DECODE_PATHS: dict[str, str] = {
     # autodetect
     "video_grouper/inference/phase_detector.py": "autodetect",
     "training/data_prep/phase_detect.py": "autodetect",
+    "training/experiments/hare/shake_cost.py": "refuses",
     # no-pixels
     "video_grouper/task_processors/phase_game_start.py": "no-pixels",
     "video_grouper/task_processors/video_processor.py": "no-pixels",

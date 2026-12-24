@@ -2,6 +2,29 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-24 — Where the film's time goes: 84% is measuring camera shake
+
+The player-only film of Niagara (82,320 frames, 13,760 s, 4.91 h/90 min) kept its own step timers:
+
+| Step | Seconds | |
+|---|---|---|
+| Measuring camera shake, every frame at full size | 11,538 | 140 ms a frame, on the thread that hands out pictures |
+| Finding players | 9,912 | beside it on other cores; the film waited 1,499 s for it |
+| Planning the camera | 487 | |
+| Reading the video | 267 | time on that thread; more cores work ahead of it |
+| Writing the film | 30 | waited for |
+
+A separate check on the same laptop, idle, read an 8K clip at 20 to 22 frames a second on the processor
+and 33 to 36 with the built-in graphics (`d3d11va`), copied back to memory. So neither reading nor the
+models set the film's time. The shake measurement does.
+
+**Planned.** `shake_cost.py` gives the same frames to the present method and to cheaper ones: patches at
+half and quarter size, and patch edges faded before matching. On made-up shake that is known, fading
+leaves 2.2 grey levels of movement where the present method leaves 6.1, and quarter size fails.
+It will be run on real clips from training games. **Rule, fixed before the run:** a cheaper way replaces
+the present one if it takes at most a third of the time and leaves no more movement on every clip. If
+none does, the film's speed has to come from moving the measurement off that thread.
+
 ## 2026-12-24 — Planned: crops shrunk until the ball looks the same size everywhere
 
 **Question.** The expected ball is about 4 px wide at the far line and 20 px near the camera. Does
