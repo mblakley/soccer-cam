@@ -35,6 +35,25 @@ search is asked for after 20 frames without the ball.
 five-minute Fairport clip below, 22 of 118 judged frames have no visible ball. All near marks are in, and 40
 others a game. So 73% is a share of visible balls, not of game time.
 
+## 2026-12-24 — Planned: the hare's finds in the shared path chooser
+
+**Question.** Is the hare's film weak because of the hare, or because of how it follows? Detector B with the
+shared clip framer had a good ball path (next entry). That framer sees every find of the whole field at each
+look and picks the path afterwards. The hare's film follows one small crop and decides as it goes.
+
+**Test.** `clip_finds.py` searches the whole field of four development clips with the kept hare (v8 seed 1),
+every 4 frames, and keeps every find. `clip_path.py` puts them through the same framer, with the same
+players, at 4, 8 and 16 frames between looks. Detector B's saved finds go through the same code. Clips:
+Lakefront 06.10, Cuyahoga 2026.03.21, Western 05.30 and Fairport 05.28. On the processor of the 4070
+machine, so the seconds per look are measured too.
+
+**Rule, fixed before the run.** At 8 frames between looks, over the judged time of the first three clips
+together, the hare passes if its path is on the right ball at most 5 percentage points less than Detector
+B's, and on a wrong object no more than Detector B's. Fairport's marks are too far apart to judge time; its
+marks within 5 degrees are reported. If it passes, the shared framer is the only path chooser and the hare
+is its finder: no second tracker is kept. Both detectors may have trained on some of these games, so a pass
+must be repeated on a game neither has seen.
+
 ## 2026-12-24 — Planned: how good is the filled-in path in the films we have, and with more searching?
 
 The goal changed today (DECISIONS): a smooth path that is roughly right. `path_score.py` measures it. It

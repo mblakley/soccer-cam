@@ -1,0 +1,76 @@
+# Search the whole field of short clips with the hare, and choose the ball's path from the finds.
+#
+#   powershell -NoProfile -ExecutionPolicy Bypass -File training\experiments\hare\run_clip_finds.ps1 `
+#       -Work <private folder> -HareDir <run folder> [-Clips p01,p03]
+#
+# Every clip has a folder <Work>\in\<name> with clip.mp4, case.json, map.json, field_polygon.json and
+# players.json, and marks.json if its marks were corrected after the case was written. Runs on the
+# processor only, from a clean Git checkout, as a job of the worker's queue (training/docs/FLEET.md).
+# It first tries a few looks of each clip. It refuses to start while a model is training. Held-out
+# games are the caller's to leave out. Safe to run again: finished clips are kept.
+param(
+  [Parameter(Mandatory)][string]$Work,
+  [Parameter(Mandatory)][string]$HareDir,
+  [string[]]$Clips = @('p01', 'p03', 'long01', 'fresh1'),
+  [int[]]$Every = @(4, 8, 16),
+  [string]$Python
+)
+$ErrorActionPreference = 'Stop'
+$Clips = $Clips -split ','   # a list given with -File arrives as one text
+$repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
+Set-Location $repo
+if (-not $Python) { $Python = "$repo\.venv\Scripts\python.exe" }
+
+function Say([string]$m) { Write-Output "$(Get-Date -Format 'MM-dd HH:mm:ss') $m" }
+function Stop-Run([string]$m) { Say $m; exit 2 }
+function Run([string[]]$a) {
+  Say "run: $($a -join ' ')"
+  $ErrorActionPreference = 'Continue'   # a warning on stderr is not a failure; the exit code is
+  & $Python -u @a 2>&1 | ForEach-Object { "$_" }
+  if ($LASTEXITCODE -ne 0) { Say "FAILED: exit code $LASTEXITCODE"; exit $LASTEXITCODE }
+}
+
+$dirty = & git status --porcelain
+if ($LASTEXITCODE -ne 0 -or $dirty) { Stop-Run 'refused: not a clean Git checkout' }
+Say "code $(& git rev-parse HEAD)"
+if (Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -match 'hare\.train ' }) {
+  Stop-Run 'refused: a model is training on this machine'
+}
+foreach ($c in $Clips) {
+  foreach ($f in 'clip.mp4', 'case.json', 'map.json', 'field_polygon.json', 'players.json') {
+    if (-not (Test-Path "$Work\in\$c\$f")) { Stop-Run "refused: $Work\in\$c\$f is missing" }
+  }
+}
+$env:PYTHONPATH = $repo
+$env:PYTHONUNBUFFERED = '1'
+$env:PYTHONDONTWRITEBYTECODE = '1'
+
+Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest",
+      'tests/test_hare_clip_path.py', 'tests/test_hare_path_score.py', 'tests/test_hare_field_score.py')
+
+function Finds([string]$c, [string]$out, [string[]]$more) {
+  if (Test-Path $out) { Say "kept: $out"; return }
+  $i = "$Work\in\$c"
+  Run (@('-m', 'training.experiments.hare.clip_finds', '--clip', "$i\clip.mp4", '--case', "$i\case.json",
+         '--frame-map', "$i\map.json", '--run', $HareDir, '--stage', "$Work\stage", '--out', $out,
+         '--every', "$($Every[0])", '--require-clean') + $more)
+}
+foreach ($c in $Clips) { Finds $c "$Work\trial\$c.json" @('--first', '5') }
+Say 'the trial is fine; now the whole clips'
+foreach ($c in $Clips) {
+  Finds $c "$Work\finds\$c.json" @()
+  $i = "$Work\in\$c"
+  foreach ($e in $Every) {
+    $o = "$Work\out\hare-$c-$e"
+    if (Test-Path "$o\path.json") { Say "kept: $o"; continue }
+    if (Test-Path $o) { Rename-Item $o "hare-$c-$e.unfinished-$(Get-Date -Format HHmmss)" }
+    Run @('-m', 'training.experiments.hare.clip_path', '--case', "$i\case.json", '--frame-map', "$i\map.json",
+          '--field', "$i\field_polygon.json", '--players', "$i\players.json", '--finds', "$Work\finds\$c.json",
+          '--every', "$e", '--out', $o, '--require-clean')
+    $m = "$i\marks.json"
+    if (-not (Test-Path $m)) { $m = "$o\marks.json" }
+    Run @('-m', 'training.experiments.hare.path_score', '--work', $o, '--marks', $m, '--out', "$o\path.json",
+          '--sightings', "$o\sightings.json", '--require-clean')
+  }
+}
+Say 'DONE: every clip searched and scored'
