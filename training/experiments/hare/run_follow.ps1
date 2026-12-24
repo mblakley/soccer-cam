@@ -83,6 +83,7 @@ $env:PYTHONDONTWRITEBYTECODE = '1'
 New-Item -ItemType Directory -Force "$Work\game" | Out-Null
 
 Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest",
+      'tests/test_hare_path_score.py', 'tests/test_hare_film_cpu.py',
       'tests/test_hare_follow_score.py', 'tests/test_hare_film_tracking.py',
       'tests/test_hare_film_score.py', 'tests/test_hare_field_score.py')
 
@@ -109,5 +110,11 @@ foreach ($way in 'before', 'field') {
   if (Test-Path $out) { Say "kept: $out"; continue }
   Run @('-m', 'training.experiments.hare.follow_score', '--work', "$Work\$way", '--game-dir', "$Work\game",
         '--segment', $Segment, '--out', $out, '--require-clean')
+}
+foreach ($way in 'before', 'field') {
+  $out = "$Work\$way-path.json"
+  if (Test-Path $out) { Say "kept: $out"; continue }
+  Run @('-m', 'training.experiments.hare.path_score', '--work', "$Work\$way", '--marks', "$Work\$way-score.json",
+        '--out', $out, '--sightings', "$Work\$way-sightings.json", '--require-clean')
 }
 Say 'DONE: both ways counted'

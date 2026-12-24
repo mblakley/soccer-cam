@@ -136,7 +136,7 @@ def test_a_film_is_counted_mark_by_mark(film, marks):
         "wrong": 1,
         "none": 1,
         "right_less_wrong": 0,
-        "causes": {"not_kept": 1, "cannot_tell": 1},
+        "causes": {"not_kept": 2},
     }
     assert got["field"]["marks"] == 2
     assert got["searches"] == {"field": 1} and got["frames_with_position"] == 3

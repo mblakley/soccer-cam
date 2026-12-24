@@ -59,6 +59,40 @@ def test_measure_counts_play_marks_and_keeps_every_raw_sighting():
     assert joined["right_sighting_near"] == 2
 
 
+def test_every_frame_between_close_marks_is_judged():
+    path = np.full((60, 2), np.nan)
+    path[:20], path[20:25], path[25:30] = [1000, 900], [1300, 900], [5000, 900]
+    marks = {5: [1000, 900], 30: [1000, 900], 59: [1000, 900]}
+    state = ps.judge(path, marks, SIZE, FPS)
+    assert sorted(state) == [
+        *range(5, 31),
+        59,
+    ]  # the last mark is too far from the others
+    assert [state[t] for t in (5, 22, 27, 30, 59)] == [
+        "right",
+        "near",
+        "wrong",
+        "none",
+        "none",
+    ]
+
+
+def test_losses_are_timed_and_the_unfinished_kept_apart():
+    kinds = ["right"] * 10 + ["none"] * 40 + ["right"] * 5 + ["wrong"] * 5
+    kinds += ["right"] * 10 + ["wrong"] * 30
+    state = dict(enumerate(kinds)) | {200 + i: "none" for i in range(100)}
+    got = ps.recovery(state, FPS)
+    # 5 frames are too short to count; two losses run into the end of the marks
+    assert got["losses"] == {
+        "ended": 1,
+        "unfinished": 2,
+        "median_ended_s": 2.0,
+        "longest_s": [5.0, 2.0, 1.5],
+    }
+    assert got["time"]["wrong"] == pytest.approx(35 / 200)
+    assert ps.recovery({}, FPS)["losses"]["longest_s"] == []
+
+
 def test_waits_are_counted_inside_the_play():
     got = ps.gaps([10, 11, 51], [(10, 60)], FPS)
     assert got["count"] == 2 and got["longest_s"] == 2.0

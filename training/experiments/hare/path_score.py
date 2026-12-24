@@ -12,6 +12,12 @@ not fitted to any game. The film is made afterwards, so a gap is filled from bot
 For each gap limit: the share of the play the path covers; of the marks, how many it covers, how many are
 within ``ROUGH_DEG`` of the ball and how many at least ``GROSS_DEG`` away; and the middle error.
 
+Where marks are at most ``TRUTH_GAP_S`` apart, the ball in between is taken on a straight line, so every
+frame there can be judged: ``time`` is the share of it on the right ball, on a wrong object and without a
+path, and ``losses`` is how long each loss took until the path was on the ball again. A loss shorter than
+``MIN_LOSS_S`` does not count. A loss that had not ended when the marks did is ``unfinished``, and its
+length is a lower limit; so is one that was already running when they began.
+
 ``--sightings`` also saves every raw position with whether the joined path used it. Keep that file with
 the path: other work needs the exact moments, not the smooth line.
 
@@ -38,6 +44,7 @@ BALL_M = 0.22
 PIECE_S = 0.25  # sightings this close in time that fit are one piece
 LOOK_BACK = 300  # pieces; the field is crossed in under 3 s, so far fewer matter
 ROUGH_DEG, GROSS_DEG = 5.0, 10.0
+TRUTH_GAP_S, MIN_LOSS_S = 1.25, 0.5
 
 
 def reachable(a, b, seconds, diameter) -> bool:
@@ -131,6 +138,62 @@ def compare(path, marks, size) -> dict:
     }
 
 
+def judge(path, marks, size, fps) -> dict[int, str]:
+    """``right``, ``near``, ``wrong`` or ``none`` for every frame where the marks tell the ball's place."""
+    known = np.full_like(path, np.nan)
+    order = sorted(marks)
+    for t in order:
+        known[t] = marks[t]
+    for a, b in zip(order, order[1:], strict=False):
+        if b - a <= TRUTH_GAP_S * fps:
+            w = np.linspace(0, 1, b - a + 1)[:, None]
+            known[a : b + 1] = (1 - w) * known[a] + w * known[b]
+    state = {}
+    for t in np.flatnonzero(np.isfinite(known[:, 0])):
+        if np.isnan(path[t, 0]):
+            state[int(t)] = "none"
+            continue
+        at, ball = track_angles([path[t], known[t]], *size)
+        off = float(angle_distance([at], [ball], True)[0, 0])
+        state[int(t)] = (
+            "right" if off <= ROUGH_DEG else "wrong" if off >= GROSS_DEG else "near"
+        )
+    return state
+
+
+def recovery(state: dict[int, str], fps) -> dict:
+    """Time on the right ball and on a wrong one, and how long each loss lasted."""
+    ended, unfinished = [], []
+    lost, last = 0, None
+    for t in sorted(state):
+        if last is not None and t != last + 1:
+            unfinished.append(lost)
+            lost = 0
+        if state[t] == "right":
+            ended.append(lost)
+            lost = 0
+        else:
+            lost += 1
+        last = t
+    unfinished.append(lost)
+    ended = [v / fps for v in ended if v >= MIN_LOSS_S * fps]
+    unfinished = [v / fps for v in unfinished if v >= MIN_LOSS_S * fps]
+    kinds = list(state.values())
+    return {
+        "judged_s": len(state) / fps,
+        "time": {
+            k: kinds.count(k) / len(kinds) if kinds else None
+            for k in ("right", "near", "wrong", "none")
+        },
+        "losses": {
+            "ended": len(ended),
+            "unfinished": len(unfinished),
+            "median_ended_s": float(np.median(ended)) if ended else None,
+            "longest_s": sorted(ended + unfinished, reverse=True)[:5],
+        },
+    }
+
+
 def near_right(frames, xy, marks, size, limit) -> int:
     """Marks with a sighting at most ``limit`` frames away that is roughly where the ball is."""
     hits = 0
@@ -162,6 +225,7 @@ def measure(final, marks, n, fps, size, diameter, play) -> tuple[dict, list[dict
                 "play_covered": float(np.isfinite(path[inside, 0]).mean()),
                 "right_sighting_near": near_right(f, p, marks, size, limit),
                 **compare(path, marks, size),
+                **recovery(judge(path, marks, size, fps), fps),
             }
     used = {frames[i] for i in kept}
     raw = [
