@@ -37,8 +37,10 @@ since 2026-12-24 (Mark) is a smooth path that is roughly right,** not a find in 
 shared framer, looking every 8 frames: on the right ball 82% of the judged time, on a wrong object 9%. The
 hare's finds in that same framer, with balls lying still beside the field left out, are now at 87% and 9%
 on the same practice clips. Counting finds on a player's head for less did not help (86% and 10%) and is
-left out. Next: a closer picture with no black, searching only around a few candidates (the whole-field search alone would take 4 to 5 hours a game), then one test on the unseen
-Lakefront SC Sullivan 06.06. Round 3131 is paused after three of nine trainings; the rest is queued. The older training
+left out. Searching only around 5 or 12 candidates loses the ball on Western (83% and 85% on the right ball,
+12% and 11% on a wrong object) and is not adopted; the whole-field search alone takes an estimated 4 to 5
+hours a game on the 4070 machine's processor. Next: a closer picture with no black, then one test on the
+unseen Lakefront SC Sullivan 06.06. Round 3131 is paused after three of nine trainings; the rest is queued. The older training
 games hold few marks, so turf, extra lines and indoor light are barely covered yet.
 The goal and the steps for scoring, reviewing and retraining are in
 `training/experiments/hare/README.md`; work from there.

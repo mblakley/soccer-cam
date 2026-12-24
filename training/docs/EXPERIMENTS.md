@@ -72,6 +72,29 @@ the time and on the right ball at least 85.8%.
   and held up the queue. The scorer is fixed (`c3ea3a3e`, same numbers), and the script now scores a finished
   path without choosing it again.
 
+## 2026-12-24 — Result: searching only around a few candidates loses the ball on Western; not adopted
+
+Job 3134ac, code `9d2377bf`, replayed on the saved finds, spare balls left out, gaps up to 1 s filled. Three
+clips together, 192 s judged. **The rule was not met** by either number at 8 frames: the right ball at most
+2 points less often, a wrong object at most 1 point more.
+
+| Look every | Search | Right ball | Wrong object | Crops searched | Looks over the whole field |
+|---|---|---:|---:|---:|---:|
+| 8 frames | whole field | 86.8% | 9.0% | 100% | 100% |
+| | 12 candidates | 84.8% | 10.7% | 34% | 0.6% |
+| | 5 candidates | 83.1% | 11.8% | 18% | 0.6% |
+| 16 frames | whole field | 83.3% | 8.7% | 100% | 100% |
+| | 12 candidates | 82.5% | 9.0% | 34% | 1.4% |
+| | 5 candidates | 70.2% | 22.3% | 20% | 1.4% |
+
+- Lakefront and Cuyahoga are the same with 5 candidates as with the whole field. All of the loss at 8 frames
+  is on Western (80% on the right ball, then 74% and 76%).
+- The search almost never went back to the whole field, because wrong finds there score as high as the ball:
+  the best candidate stays strong while it is wrong. So the scores cannot say when to look again.
+- Not tuned further on these clips. Two ways to save time are left: a look every 16 frames costs half as much
+  and is on a wrong object no more often, but on the right ball 3.5 points less; and a pass over the whole
+  field at a smaller size, if round 3131/3136 shows that the ball still shows there.
+
 ## 2026-12-24 — First closer framings: the ball stays in the picture, but there is still some black
 
 Job 3134ab, code `9d2377bf`, same clips, marks and ball paths (`zoom28`, `zoom22`, as planned below). Heights are
