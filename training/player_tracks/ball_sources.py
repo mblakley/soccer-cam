@@ -1,0 +1,387 @@
+"""One ``ball_track/1`` structure from two ball-position sources, and their scores.
+
+Sources:
+
+* ``autocam_gui``: a ball box per frame of ``combined.mp4`` (``x0 y0 x1 y1`` in source
+  pixels, line ``i`` = global frame ``i``) with the smoothed ball target (``f`` counted
+  from 1) as the fallback position.
+* ``autocam_gui_detections``: its raw ball candidates on every 4th frame; the most
+  confident one, if it reaches ``MIN_CONFIDENCE``, counts as measured.
+* ``segment_track``: our per-segment ``ball-track.json`` (global frames, stride 4).
+
+A frame of a ``ball_track/1`` file is ``{x, y, measured, source}``. ``measured`` means the
+source saw the ball there; otherwise the position is filled in or held.
+
+What makes an ``autocam_gui`` box measured (both chosen on Spencerport 2026-05-31):
+
+* it is tight: at most ``TIGHT_BOX_PX`` wide. 99.7% of boxes are 55-135 px wide; the rest
+  are spread from 150 to 7095 px, the whole field.
+* it is moving: not part of ``HELD_FRAMES`` or more identical boxes in a row. A lost ball
+  leaves the box tight but parked, and parked boxes miss the human label by about three
+  times as much as moving ones.
+
+    python -m training.player_tracks.ball_sources export --source autocam_gui \
+        --ballboxes boxes.txt --aim aim.jsonl --start 0 --end 81800 --output ball.json
+    python -m training.player_tracks.ball_sources export --source autocam_gui_detections \
+        --detections detections.jsonl --game game.json --output ball.json
+    python -m training.player_tracks.ball_sources export --source segment_track \
+        --game game.json --stats stats/ --start 0 --end 81800 --output ball.json
+    python -m training.player_tracks.ball_sources score --ballboxes boxes.txt \
+        --aim aim.jsonl --game game.json --stats stats/ --labels ball_labels.jsonl \
+        --camera camera.json --play 3385:38398 44912:79689 --output scores.json
+"""
+
+import argparse
+import hashlib
+import json
+import subprocess
+from collections import Counter
+from pathlib import Path
+
+import numpy as np
+
+from training.player_tracks.camera import FieldCamera
+
+SCHEMA = "ball_track/1"
+TIGHT_BOX_PX = 150.0
+HELD_FRAMES = 5
+MIN_CONFIDENCE = 0.3
+MEASURED_CONFIDENCE = 0.999
+
+
+def read_ballboxes(path):
+    return np.loadtxt(path, ndmin=2)
+
+
+def read_aim(path):
+    """``{global frame: (x, y)}``; the file also holds log lines, and counts from 1."""
+    aim = {}
+    with open(path, encoding="utf-8-sig") as file:
+        for line in file:
+            if line.startswith('{"xy"'):
+                row = json.loads(line)
+                aim[row["f"] - 1] = tuple(row["xy"])
+    return aim
+
+
+def held(boxes, frames=HELD_FRAMES):
+    """True where a box belongs to a run of ``frames`` or more identical boxes."""
+    changed = np.any(boxes[1:] != boxes[:-1], axis=1)
+    run = np.r_[0, np.cumsum(changed)]
+    return np.bincount(run)[run] >= frames
+
+
+def from_autocam(boxes, aim=None, tight_px=TIGHT_BOX_PX, held_frames=HELD_FRAMES):
+    """``{global frame: entry}`` from the ball boxes, the aim standing in for big ones."""
+    tight = (boxes[:, 2] - boxes[:, 0]) <= tight_px
+    parked = held(boxes, held_frames) if held_frames else np.zeros(len(boxes), bool)
+    centre = (boxes[:, :2] + boxes[:, 2:]) / 2
+    track = {}
+    for frame in range(len(boxes)):
+        x, y = centre[frame]
+        source = "autocam_gui:box"
+        if not tight[frame] and aim and frame in aim:
+            x, y = aim[frame]
+            source = "autocam_gui:aim"
+        track[frame] = {
+            "x": float(x),
+            "y": float(y),
+            "measured": bool(tight[frame] and not parked[frame]),
+            "source": source,
+        }
+    return track
+
+
+def from_detections(path, game, min_confidence=MIN_CONFIDENCE):
+    """``{global frame: entry}`` from the most confident raw candidate of each frame."""
+    offsets = {s["seg"]: s["global_offset"] for s in game["segments"]}
+    best = {}
+    with open(path, encoding="utf-8-sig") as file:
+        for line in file:
+            row = json.loads(line)
+            frame = offsets[row["seg"]] + row["f"]
+            if frame not in best or row["conf"] > best[frame]["conf"]:
+                best[frame] = row
+    return {
+        frame: {
+            "x": float(row["x"]),
+            "y": float(row["y"]),
+            "measured": row["conf"] >= min_confidence,
+            "source": "autocam_gui_detections",
+        }
+        for frame, row in best.items()
+    }
+
+
+def from_segment_tracks(paths):
+    """``{global frame: entry}`` from ``ball-track.json`` files."""
+    track = {}
+    for path in paths:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        for frame, xy, confidence in zip(
+            data["frames"], data["ball_xy"], data["confidence"], strict=True
+        ):
+            if xy is None:
+                continue
+            track[int(frame)] = {
+                "x": float(xy[0]),
+                "y": float(xy[1]),
+                "measured": confidence >= MEASURED_CONFIDENCE,
+                "source": "segment_track",
+            }
+    return track
+
+
+def segment_track_paths(game, stats):
+    """``stats/segNN/ball-track.json`` for each segment of ``game`` that has one."""
+    found = {}
+    for index, segment in enumerate(game["segments"]):
+        path = Path(stats) / f"seg{index:02d}" / "ball-track.json"
+        if path.exists():
+            found[segment["seg"]] = path
+    return found
+
+
+def payload(track, start, end, provenance):
+    """The ``ball_track/1`` document for global frames ``start`` <= f < ``end``."""
+    return {
+        "schema": SCHEMA,
+        "units": "source_px",
+        "provenance": provenance,
+        "frames": {str(f): track[f] for f in sorted(track) if start <= f < end},
+    }
+
+
+def read_labels(path, game):
+    """Latest human label per global frame."""
+    offsets = {s["seg"]: s["global_offset"] for s in game["segments"]}
+    rows = []
+    with open(path, encoding="utf-8-sig") as file:
+        for line in file:
+            row = json.loads(line)
+            if "_meta" not in row and row.get("src") == "human":
+                rows.append(row)
+    rows.sort(key=lambda r: r.get("ts", ""))
+    return {offsets[r["seg"]] + r["f"]: (r["a"], r.get("p")) for r in rows}
+
+
+def score(track, labels, frames, camera, scale):
+    """Score one provider over the in-play ``frames`` it is judged on.
+
+    ``scale`` turns the camera's metres into the field's known metres.
+    """
+    measured = sum(1 for f in frames if f in track and track[f]["measured"])
+    balls = [(f, p) for f, (a, p) in sorted(labels.items()) if a == "ball"]
+    balls = [(f, p) for f, p in balls if f in frames]
+    hidden = [f for f, (a, _) in labels.items() if a == "not_visible" and f in frames]
+
+    truth = np.array([p for _, p in balls], float).reshape(-1, 2)
+    found = np.array([f in track and track[f]["measured"] for f, _ in balls], bool)
+    guess = np.array(
+        [
+            (track[f]["x"], track[f]["y"]) if f in track else (np.nan, np.nan)
+            for f, _ in balls
+        ],
+        float,
+    ).reshape(-1, 2)
+    world = camera.image_to_world(truth) if len(truth) else truth
+    pixels = np.hypot(*(guess - truth).T)
+    metres = (
+        np.hypot(*(camera.image_to_world(guess) - world).T) * scale
+        if len(truth)
+        else pixels
+    )
+    far = world[:, 1] > camera.width_m / 2
+
+    def part(mask):
+        hit = mask & found
+        error_px = pixels[hit]
+        error_m = metres[hit]
+        error_m = np.where(np.isfinite(error_m), error_m, np.inf)
+        total = int(mask.sum())
+        return {
+            "human_ball_frames": total,
+            "measured_frames": int(hit.sum()),
+            "measured_share": _share(hit.sum(), total),
+            "median_error_px": _median(error_px),
+            "median_error_m": _median(error_m),
+            "within_1m_of_measured": _share((error_m <= 1).sum(), hit.sum()),
+            "within_3m_of_measured": _share((error_m <= 3).sum(), hit.sum()),
+            "within_1m_of_all": _share((error_m <= 1).sum(), total),
+            "within_3m_of_all": _share((error_m <= 3).sum(), total),
+        }
+
+    claims = sum(1 for f in hidden if f in track and track[f]["measured"])
+    return {
+        "in_play_frames": len(frames),
+        "measured_frames": measured,
+        "coverage": _share(measured, len(frames)),
+        "all": part(np.ones(len(balls), bool)),
+        "near_half": part(~far),
+        "far_half": part(far),
+        "not_visible_frames": len(hidden),
+        "not_visible_claims": claims,
+        "not_visible_claim_share": _share(claims, len(hidden)),
+    }
+
+
+def _share(part, whole):
+    return round(float(part) / float(whole), 4) if whole else None
+
+
+def _median(values):
+    if not len(values):
+        return None
+    value = float(np.median(values))
+    return round(value, 2) if np.isfinite(value) else None
+
+
+def _sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as file:
+        for block in iter(lambda: file.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _provenance(inputs):
+    repo = Path(__file__).resolve().parent
+    commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    return {
+        "git_commit": commit,
+        "inputs": {str(p): _sha256(p) for p in inputs},
+        "tight_box_px": TIGHT_BOX_PX,
+        "held_frames": HELD_FRAMES,
+        "min_detection_confidence": MIN_CONFIDENCE,
+        "measured_confidence": MEASURED_CONFIDENCE,
+    }
+
+
+def _write(path, document):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+
+def _export(args):
+    if args.source == "autocam_gui":
+        aim = read_aim(args.aim) if args.aim else None
+        track = from_autocam(read_ballboxes(args.ballboxes), aim)
+        inputs = [p for p in (args.ballboxes, args.aim) if p]
+    elif args.source == "autocam_gui_detections":
+        game = json.loads(args.game.read_text(encoding="utf-8"))
+        track = from_detections(args.detections, game)
+        inputs = [args.detections, args.game]
+    else:
+        game = json.loads(args.game.read_text(encoding="utf-8"))
+        inputs = list(segment_track_paths(game, args.stats).values())
+        track = from_segment_tracks(inputs)
+    document = payload(track, args.start, args.end, _provenance(inputs))
+    _write(args.output, document)
+    measured = Counter(e["measured"] for e in document["frames"].values())
+    print(f"{args.output}: {len(document['frames'])} frames, {measured[True]} measured")
+
+
+def _score(args):
+    game = json.loads(args.game.read_text(encoding="utf-8"))
+    camera = FieldCamera.load(args.camera)
+    scale = args.field_length / camera.length_m if args.field_length else 1.0
+    labels = read_labels(args.labels, game)
+    boxes = read_ballboxes(args.ballboxes)
+    aim = read_aim(args.aim)
+    ours_paths = segment_track_paths(game, args.stats)
+    ours = from_segment_tracks(ours_paths.values())
+
+    play = set()
+    for window in args.play:
+        first, last = (int(v) for v in window.split(":"))
+        play.update(range(first, last + 1))
+    ours_segments = {
+        f
+        for s in game["segments"]
+        if s["seg"] in ours_paths
+        for f in range(s["global_offset"], s["global_offset"] + s["frames"])
+    }
+    # Our track samples every 4th frame: compare on exactly those frames.
+    grid = {f for f in play & ours_segments if f % 4 == 0}
+
+    providers = {
+        "autocam_gui": from_autocam(boxes, aim),
+        "autocam_gui_tight_only": from_autocam(boxes, aim, held_frames=0),
+        "autocam_gui_detections": from_detections(args.detections, game),
+        "segment_track": ours,
+    }
+    frame_sets = {
+        "whole_game": play,
+        "our_segments": play & ours_segments,
+        "like_for_like_stride4": grid,
+    }
+    scores = {
+        name: {
+            key: score(track, labels, frames, camera, scale)
+            for key, frames in frame_sets.items()
+            # The other two have positions only every 4th frame.
+            if name.startswith("autocam_gui")
+            and "detections" not in name
+            or key == "like_for_like_stride4"
+        }
+        for name, track in providers.items()
+    }
+    inputs = [
+        args.ballboxes,
+        args.aim,
+        args.detections,
+        args.game,
+        args.labels,
+        args.camera,
+    ]
+    document = {
+        "provenance": _provenance(inputs + list(ours_paths.values())),
+        "play": args.play,
+        "field_length_m": args.field_length,
+        "camera_length_m": camera.length_m,
+        "metre_scale": scale,
+        "ballbox_lines": len(boxes),
+        "total_frames": game["total_frames"],
+        "human_labels_in_play": dict(
+            Counter(a for f, (a, _) in labels.items() if f in play)
+        ),
+        "our_segments": list(ours_paths),
+        "scores": scores,
+    }
+    _write(args.output, document)
+    print(json.dumps({k: document[k] for k in ("human_labels_in_play", "scores")}))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    export = commands.add_parser("export")
+    sources = ("autocam_gui", "autocam_gui_detections", "segment_track")
+    export.add_argument("--source", choices=sources, required=True)
+    export.add_argument("--start", type=int, default=0)
+    export.add_argument("--end", type=int, default=10**9, help="exclusive")
+    scoring = commands.add_parser("score")
+    scoring.add_argument("--labels", type=Path, required=True)
+    scoring.add_argument("--camera", type=Path, required=True)
+    scoring.add_argument("--play", nargs="+", required=True, help="first:last")
+    scoring.add_argument("--field-length", type=float, help="known length, metres")
+    for command in (export, scoring):
+        command.add_argument("--ballboxes", type=Path)
+        command.add_argument("--aim", type=Path)
+        command.add_argument("--detections", type=Path)
+        command.add_argument("--game", type=Path)
+        command.add_argument("--stats", type=Path)
+        command.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args(argv)
+    (_export if args.command == "export" else _score)(args)
+
+
+if __name__ == "__main__":
+    main()
