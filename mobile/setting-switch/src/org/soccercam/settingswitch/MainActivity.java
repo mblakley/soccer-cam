@@ -275,6 +275,9 @@ public final class MainActivity extends Activity {
         keepPlan();
         prefs().edit().putBoolean("back", false).remove("why").commit();
         note("Start");
+        // They would push the buttons off the screen after the game.
+        shots.removeAllViews();
+        scroll.scrollTo(0, 0);
         show();
     }
 
