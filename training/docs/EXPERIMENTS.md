@@ -2,6 +2,16 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-24 — The swipe answers are read by one command; 13 doubtful marks leave the scores
+
+`run_swipe_answers.ps1` read all 52 answers given so far, on 11 practice games. 36 agree with the game's own mark, 15 say it cannot be told
+or it is neither spot, 1 disputes the mark. That is 16 frames to leave out, 4 spare balls and 32 places that are not a ball; the
+first two are exactly what had been worked out by hand for the running trainings.
+
+**Scores change a little from here on:** 13 of the 16 frames still have a ball mark (3 each on Cuyahoga and Fairport 05.30, 2 on Chili
+05.27, 1 each on GUFC, Western, Irondequoit 06.04, Lakefront 06.07 and Hilton). They are in `doubtful_marks.json`, and `field_score`,
+`clip_path`, `film_score` and `follow_score` leave them out. Figures above and below this entry still count them. Held-out games have none.
+
 ## 2026-12-24 — Plan: more training games with labels from a reference model, if "not seen" is what costs most
 
 **Why.** 15 of the hare's 25 training games hold only 2 to 15 labels from a reference model (Detector B's confident, moving
