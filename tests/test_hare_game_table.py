@@ -115,10 +115,14 @@ def folder(out, name, pan, ball, marks):
         (work / file).write_text(json.dumps(doc))
 
 
-def test_only_a_ball_on_the_field_that_nobody_called_out_is_in_play():
-    places = {0: (100, 500), 100: (100, 1500), 200: (100, 500), 300: (100, 500)}
-    said = [{"frame": 210, "state": "out_of_play"}, {"frame": 290, "state": "ball"}]
-    assert game_table.in_play(places, said, FIELD, FPS) == {0, 300}
+def test_a_long_run_outside_is_out_of_play_and_a_high_ball_is_not():
+    on, off = (100, 500), (100, 1500)
+    marks = {0: on, 100: off, 140: off, 200: on, 300: off, 340: off, 400: off, 500: on}
+    said = [{"frame": 510, "state": "out_of_play"}, {"frame": 20, "state": "ball"}]
+    got = game_table.in_play(marks, marks, said, FIELD, FPS)
+    assert got == ({0, 100, 140, 200}, {100, 140})
+    # judged frames between two marks of a long run are out with them
+    assert game_table.in_play({350: off, 250: on}, marks, said, FIELD, FPS)[0] == {250}
 
 
 def test_marks_of_one_passage_count_as_one_when_drawn_again():
@@ -133,6 +137,29 @@ def test_marks_of_one_passage_count_as_one_when_drawn_again():
     many = game_table.right_against(more, wide, wide, FPS)
     assert many["passages"] == 100
     assert 35 <= many["interval"][0] < 45 and 55 < many["interval"][1] <= 65
+
+
+def test_long_passages_beside_the_field_are_held_against_the_marks():
+    n = 1000
+    path = np.full((n, 2), [3000.0, 600.0])
+    path[200:601, 1] = 1200  # 20 s beside the field
+    struck = {"first": 700, "last": 740, "seconds": 2.0}
+    struck["path"] = [[700, 3000.0, 1200.0], [740, 3000.0, 1200.0]]
+    way = {"fps": FPS, "size": SIZE, "polygon": FIELD, "path": path}
+    way |= {"frames": list(range(0, n, 8)), "struck": [struck]}
+    way |= {"strike_rounds": 1, "strike_settled": True}
+    marks = {300: [6000, 600], 400: [6000, 600], 500: [3000, 1200]}
+    marks |= {710: [3000, 1200], 720: [6000, 600]}
+    state = {t: "right" if t == 500 else "wrong" for t in marks}
+    got = game_table.beside_field(way, state, marks)
+    assert got["passages"] == [
+        {"at_s": 10.0, "seconds": 20.0, "marks": 3, "right": 1, "elsewhere": True}
+    ]
+    assert (got["count"], got["seconds"]) == (1, 20)
+    assert (got["struck"][0]["marks"], got["struck"][0]["game_ball_was_there"]) == (
+        2,
+        1,
+    )
 
 
 def test_the_search_is_counted_in_looks_and_pictures():

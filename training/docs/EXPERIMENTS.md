@@ -137,16 +137,19 @@ B's 16 training games. Unseen by both are only games of the older camera at abou
 
 ## Planned 2026-12-25 — the next job on saved finds, rules fixed before the run
 
-It follows the repeat of Lakefront 06.07 and uses the processor only, on the practice material whose players come from both searches. Every table gets a second column, *play only*, in which stretches the marks call out of play do not
-count as lost. Every difference in right marks is given with its 95% interval, drawn again by passage (marks at most 10 s apart are one passage), because neighbouring marks repeat each other.
+It follows the repeat of Lakefront 06.07 and uses the processor only, on the practice material whose players come from both searches. Every table gets a second column, *play only*. Left out are marks at most 1.25 s from a moment that a person called out
+of play, and marks in a run of marks outside the outline longer than 4 s (at most 10 s apart, none inside between them). A shorter run may be a high ball or play along the line: it stays, is counted, and one line shows the marks without it. Every difference in right marks is given with its 95% interval, drawn again by passage (marks at most 10 s apart are one passage), because neighbouring marks repeat each other.
 1. **The released path without the charge for lying far from the players** (`release-off` against `release`), first. It passes with more right marks on the whole game and in total, and no more time on a wrong object on any game or
    passage, the two of Fairport 05.30 with a spare ball included. Detector B trained on these games, and a spare ball, which the charge is there for, hardly occurs in them. Both are said with the result.
 2. **Detector B's finds near the camera and the hare's far away,** split where the marks are split. This is the most that scoring the hare's near finds with Detector B could give. If it does not come near `release`, that plan is dropped.
 3. **How long instead of a charge at each look:** a passage of the path outside the outline that lasts longer than **16 s**, with twelve or more players on the field at half or more of its looks, is struck out, and the path is chosen again
-   without those finds, up to four times. No charge for lying far from the players. Two sightings outside belong to one passage if they are at most 10 s apart with none inside between them.
+   without those finds, again and again until none is left, at most five times. The path can go back to the same ball a second later, so the number of rounds is reported, and a path that has not settled after five fails. No charge for lying far from the players. Two sightings outside belong to one passage if they are at most 10 s apart with none inside between them.
    - *Where 16 s comes from:* the longest stretch of marks with the game ball outside, joined the same way, is 16.0 s on the Western clip, 15.5 on Cuyahoga, 15.0 on Fairport 05.28 and 8.0 on Lakefront 06.10. Lakefront 06.07 has one of 43.9 s; it
      is left out of the choice because that game tests the rule.
-   - *It passes with* no passage of 10 s or more beside the field while the marks put the ball elsewhere, and no fewer right marks than without any charge, the interval beside it.
+   - *It passes with all of these on Lakefront 06.07:* no passage of 10 s or more beside the field while the marks put the ball elsewhere; over the whole play, marks or not, no more such passages and no more seconds in them than the released path
+     has; and no fewer right marks in play than without any charge, the interval beside it. All marks stand beside that and do not decide, because the 43.9 s are stopped play and striking them is right. The two passages of 44 and 38 s that
+     gave the first warning held no marks at all.
+   - *The clips can only show that it does no harm,* since 16 s was read from them. Lakefront is its only test.
    - *Beside the result* stands every struck passage and whether the marks had the game ball there. 16 s is the longest real stretch of four clips, so a slightly longer one in another game would be struck.
    - *The first version, of the same day and never run, contradicted itself:* the limit was the longest stretch of all marks, which is 44 s and strikes almost nothing, and it allowed no passage of 10 s beside the field at all, which even a
      perfect path would break, because play along the far line lies 2 to 60 px outside the drawn outline for up to 16 s.

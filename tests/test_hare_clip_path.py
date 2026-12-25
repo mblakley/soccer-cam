@@ -325,3 +325,79 @@ def test_a_new_start_weighs_the_same_at_every_step_of_the_search():
         "restart_cost": 3.0,
         "restart_deg_cost": 0.125,
     }
+
+
+FIELD = [[0, 1000], [7680, 1000], [7680, 300], [0, 300]]
+
+
+def outside_path(first, last, step=8):
+    """A path on the field that is beside it, at y = 1100, from ``first`` to ``last``."""
+    return {
+        str(t): [3000.0, 1100.0 if first <= t <= last else 600.0, "chosen"]
+        for t in range(0, 1200, step)
+    }
+
+
+def test_a_passage_beside_the_field_ends_with_a_sighting_on_it():
+    path = outside_path(200, 600)
+    (passage,) = clip_path.passages_outside(path, FIELD, 20)
+    assert (passage[0][0], passage[-1][0]) == (200, 600)
+    path["400"] = [3000.0, 600.0, "interp"]  # bridged, not seen
+    assert len(clip_path.passages_outside(path, FIELD, 20)) == 1
+    path["400"] = [3000.0, 600.0, "chosen"]
+    assert len(clip_path.passages_outside(path, FIELD, 20)) == 2
+    apart = {t: p for t, p in outside_path(0, 1200).items() if not 300 < int(t) < 520}
+    assert len(clip_path.passages_outside(apart, FIELD, 20)) == 2
+
+
+def test_only_a_long_passage_in_play_is_struck_and_only_what_was_followed():
+    path = outside_path(200, 600)
+    finds = {
+        t: [[p[0], p[1], 0.9], [5000.0, 1100.0, 0.5], [3000.0, 990.0, 0.4]]
+        for t, p in path.items()
+    }
+    everyone = set(map(int, path))
+    left, struck = clip_path.strike(finds, path, everyone, FIELD, 20, 16)
+    assert [(s["first"], s["last"], s["seconds"]) for s in struck] == [(200, 600, 20)]
+    assert left["400"] == finds["400"][1:]  # the find on the field stays, too
+    assert left["8"] == finds["8"] and len(finds["400"]) == 3
+    assert clip_path.strike(finds, path, everyone, FIELD, 20, 20)[1] == []
+    # hardly anybody on the field: play has stopped
+    assert clip_path.strike(finds, path, {200, 208}, FIELD, 20, 16)[1] == []
+
+
+@pytest.mark.parametrize(("again", "rounds", "settled"), [(2, 2, True), (99, 5, False)])
+def test_striking_goes_on_until_the_path_settles_or_five_rounds_are_over(
+    tmp_path, mock_file_system, monkeypatch, again, rounds, settled
+):
+    """The path returns to a ball beside the field ``again`` times, each time to another find."""
+    n = 1200
+    game = {"game_id": "g", "source_sha256": "g", "size": SIZE, "n": n, "fps": 20.0}
+    monkeypatch.setattr(clip_path, "read_game", lambda folder: (game, {"samples": []}))
+    monkeypatch.setattr(
+        "training.experiments.hare.release_check.on_field_counts",
+        lambda people, outline, size: dict.fromkeys(people, 22),
+    )
+    spots = [1100.0 + 100 * k for k in range(8)]
+    finds = {
+        str(t): [[3000.0, y, 0.9] for y in spots] + [[3000.0, 600.0, 0.2]]
+        for t in range(0, n, 8)
+    }
+    rows = write(tmp_path / "rows.json", {"frames": finds, "people": finds})
+    field = write(tmp_path / "field.json", {"polygon": FIELD})
+    calls = []
+
+    def choose(clip, field, finds, *more):
+        beside = len(calls) < again
+        calls.append(finds)
+        return {
+            t: [*(f[0] if beside else f[-1])[:2], "chosen"] for t, f in finds.items()
+        }
+
+    monkeypatch.setattr(clip_path, "choose", choose)
+    args = ["--game-dir", tmp_path, "--field", field, "--players", rows, "--finds"]
+    args += [rows, "--every", 8, "--strike-outside", 16, "--out", tmp_path / "out"]
+    clip_path.main([str(a) for a in args])
+    receipt = json.loads((tmp_path / "out" / "cpu-receipt.json").read_text())
+    assert (receipt["strike_rounds"], receipt["strike_settled"]) == (rounds, settled)
+    assert len(receipt["struck"]) == rounds and len(calls) == rounds + 1

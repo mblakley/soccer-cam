@@ -37,7 +37,8 @@ Say "code $(& git rev-parse HEAD)"
 $env:PYTHONPATH = $repo
 $env:PYTHONUNBUFFERED = '1'
 $env:PYTHONDONTWRITEBYTECODE = '1'
-$code = Get-Exit @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest", 'tests/test_hare_instrument_check.py')
+$code = Get-Exit @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest", 'tests/test_hare_instrument_check.py',
+                   'tests/test_hare_clip_path.py', 'tests/test_hare_game_table.py', 'tests/test_hare_loss_causes.py', 'tests/test_hare_release_check.py')
 if ($code -ne 0) { Stop-Run "FAILED: the tests, exit code $code" }
 $module = 'training.experiments.hare.instrument_check'
 if ($MinuteFrom) {

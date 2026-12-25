@@ -64,6 +64,9 @@ $ways = [ordered]@{
   'release-off'    = @('b', 4, @('--crowd', 'off'))
   'release-off-out1' = @('b', 4, @('--crowd', 'off', '--outside-weight', '0.37'))
   'hare-every4'    = @('hare', 4, $spare)
+  # no charge for being far from the players: a passage beside the field of over 16 s is struck, the path chosen again
+  'release-strike' = @('b', 4, @('--crowd', 'off', '--strike-outside', '16'))
+  'hare-strike'    = @('hare', 8, ($spare + @('--crowd', 'off', '--strike-outside', '16')))
   # a new start costs a fixed sum, everything else is charged by the look; these keep the balance of every 4 frames
   'hare-timed'     = @('hare', 8, ($spare + @('--restart-by-time')))
   'b-timed'        = @('b', 8, ($spare + @('--restart-by-time')))

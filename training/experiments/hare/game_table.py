@@ -11,9 +11,13 @@ paths are measured on their raw sightings with gaps of up to ``BRIDGE_S`` filled
   ``SWING_S``. Real play can do that too, so of the swings that touch the judged time it says how many had the
   position on a wrong object.
 
-*Play only* leaves out what is out of play: a ball outside the outline, and marks at most 1.25 s from a moment that a
-person called out of play. Stopped play counts from the restart only (DECISIONS 2026-12-24). A high ball over the
-far line is drawn outside the outline too and is left out with it, so both columns are shown.
+*Play only* leaves out what is out of play: marks at most 1.25 s from a moment that a person called so, and runs of
+marks outside the outline longer than 4 s. Stopped play counts from the restart only (DECISIONS 2026-12-24). A high ball
+over the far line is drawn outside the outline too, so a shorter run stays in play and is counted (``outside_brief``);
+one line shows the marks without those as well.
+
+*Beside the field* needs no marks: how many passages of 10 s or more the path spends outside the outline, and their
+seconds, over the whole play.
 
 ``--against`` compares every path with one of them: the difference in right marks with its 95% interval. Marks at most
 ``PASSAGE_GAP_S`` apart repeat each other, so whole passages of marks are drawn again, not single marks.
@@ -44,6 +48,7 @@ from pathlib import Path
 import numpy as np
 
 from training.experiments.hare import run_version
+from training.experiments.hare.clip_path import passages_outside
 from training.experiments.hare.field_score import edge_px
 from training.experiments.hare.path_score import (
     TRUTH_GAP_S,
@@ -58,6 +63,8 @@ SCHEMA = "hare_game_table/1"
 BRIDGE_S = 1.0
 SWING_DEG, SWING_S = (15.0, 10.0), 4.0  # fixed before the first run
 PASSAGE_S, TURN_DEG = 60.0, 5.0
+OUT_S = 4.0  # marks outside the outline for longer than this: out of play
+LONG_S = 10.0  # beside the field, the ball elsewhere: too long
 PASSAGE_GAP_S, DRAWS, SEED = 10.0, 10_000, 0
 SIDES = {"near": lambda y: y >= 1000, "far": lambda y: y < 1000}
 
@@ -139,6 +146,9 @@ def load(work: Path) -> dict:
         "settings": {k: receipt.get(k) for k in ("every", "looks", "framing", "crowd")},
         "fps": fps,
         "size": (receipt["source_width"], receipt["source_height"]),
+        "struck": receipt.get("struck") or [],
+        "strike_rounds": receipt.get("strike_rounds", 0),
+        "strike_settled": receipt.get("strike_settled", True),
         "frames": frames,
         "path": fill(frames, xy, n, round(BRIDGE_S * fps)),
         "camera": camera["frames"],
@@ -150,17 +160,32 @@ def load(work: Path) -> dict:
     }
 
 
-def in_play(places: dict, samples, polygon, fps) -> set[int]:
-    """The frames of ``places`` (``{frame: ball}``) whose ball is on the field and not called out of play."""
+def in_play(places: dict, marks: dict, samples, polygon, fps) -> tuple[set, set]:
+    """The frames of ``places`` whose ball is in play, and those of them that lie outside the outline all the same.
+
+    Out of play is what a person called so at most ``TRUTH_GAP_S`` away, and a run of marks outside the outline longer
+    than ``OUT_S``. A shorter run is a high ball or play along the line. Marks outside belong to one run if they are
+    at most ``PASSAGE_GAP_S`` apart with none inside between them."""
     outline = np.asarray(polygon, np.float32)
+    runs: list[list[int]] = []
+    was_outside = False
+    for t in sorted(marks):
+        outside = edge_px(outline, marks[t]) < 0
+        if outside:
+            if was_outside and t - runs[-1][-1] <= PASSAGE_GAP_S * fps:
+                runs[-1].append(t)
+            else:
+                runs.append([t])
+        was_outside = outside
+    long = [(r[0], r[-1]) for r in runs if r[-1] - r[0] > OUT_S * fps]
     called = np.array([r["frame"] for r in samples if r["state"] == "out_of_play"])
-    reach = TRUTH_GAP_S * fps
-    return {
+    on = {
         t
-        for t, xy in places.items()
-        if edge_px(outline, xy) >= 0
-        and not (len(called) and np.abs(called - t).min() <= reach)
+        for t in places
+        if not any(a <= t <= b for a, b in long)
+        and not (len(called) and np.abs(called - t).min() <= TRUTH_GAP_S * fps)
     }
+    return on, {t for t in on if edge_px(outline, places[t]) < 0}
 
 
 def right_against(state: dict, base: dict, frames, fps) -> dict:
@@ -181,12 +206,63 @@ def right_against(state: dict, base: dict, frames, fps) -> dict:
     }
 
 
+def beside_field(way: dict, state: dict, marks: dict) -> dict:
+    """The path's passages of ``LONG_S`` or more beside the field, and those struck from it, with what the marks say.
+
+    ``elsewhere``: at more than half of the marks in the passage the ball is not where the path is."""
+    fps = way["fps"]
+    path = {
+        str(t): [*map(float, way["path"][t]), "chosen"]
+        for t in way["frames"]
+        if np.isfinite(way["path"][t]).all()
+    }
+    held = []
+    for p in passages_outside(path, way["polygon"], fps):
+        first, last = p[0][0], p[-1][0]
+        if last - first < LONG_S * fps:
+            continue
+        told = [state[t] == "right" for t in marks if first <= t <= last]
+        held.append(
+            {
+                "at_s": round(first / fps, 1),
+                "seconds": (last - first) / fps,
+                "marks": len(told),
+                "right": sum(told),
+                "elsewhere": bool(told) and 2 * sum(told) < len(told),
+            }
+        )
+    struck = []
+    for s in way["struck"]:
+        t, x, y = map(np.array, zip(*s["path"], strict=True))
+        inside = {m: xy for m, xy in marks.items() if s["first"] <= m <= s["last"]}
+        was = np.full((len(way["path"]), 2), np.nan)
+        span = np.arange(s["first"], s["last"] + 1)
+        was[span] = np.column_stack([np.interp(span, t, x), np.interp(span, t, y)])
+        struck.append(
+            {
+                "at_s": round(s["first"] / fps, 1),
+                "seconds": s["seconds"],
+                "marks": len(inside),
+                "game_ball_was_there": compare(was, inside, way["size"])["rough"],
+            }
+        )
+    return {
+        "passages": held,
+        "count": len(held),
+        "seconds": sum(p["seconds"] for p in held),
+        "struck": struck,
+        "strike_rounds": way["strike_rounds"],
+        "strike_settled": way["strike_settled"],
+    }
+
+
 def column(way: dict, marks: dict, play, contains) -> tuple[dict, dict[int, str]]:
     """Everything the table says of one path, and the judged frames."""
     fps, size = way["fps"], way["size"]
     state = judge(way["path"], marks, size, fps)
     known = known_places(marks, len(way["path"]), fps)
-    on = in_play({t: known[t] for t in state}, way["samples"], way["polygon"], fps)
+    places = {t: known[t] for t in state}
+    on, brief = in_play(places, marks, way["samples"], way["polygon"], fps)
     played = {t: xy for t, xy in marks.items() if t in on}
     waits = [(b - a) / fps for a, b in empty(way["frames"], play)]
     picture = {t: contains(way, t, xy) for t, xy in marks.items()}
@@ -226,7 +302,11 @@ def column(way: dict, marks: dict, play, contains) -> tuple[dict, dict[int, str]
                 for name, test in SIDES.items()
             },
             **recovery({t: s for t, s in state.items() if t in on}, fps),
+            "without_brief": compare(
+                way["path"], {t: v for t, v in played.items() if t not in brief}, size
+            ),
         },
+        "beside_the_field": beside_field(way, state, marks),
         "without_a_position": {
             "longest_s": max(waits),
             "longer_than": {str(s): sum(w > s for w in waits) for s in (2, 5, 10)},
@@ -346,8 +426,25 @@ def lines(columns: dict, against: dict | None = None, pictures=None) -> str:
             f"whole play: jumps of {d:g} degrees (judged, on a wrong object)": jumps(d)
             for d in SWING_DEG
         },
+        "passages of 10 s or more beside the field (the ball elsewhere)": lambda c: (
+            f"{len(c['beside_the_field']['passages'])} "
+            f"({sum(p['elsewhere'] for p in c['beside_the_field']['passages'])})"
+        ),
+        "seconds of these passages": lambda c: (
+            f"{c['beside_the_field']['seconds']:.0f}"
+        ),
+        "passages struck in how many rounds (marks in them, game ball there)": lambda c: (
+            f"{len(c['beside_the_field']['struck'])} in {c['beside_the_field']['strike_rounds']}"
+            f"{'' if c['beside_the_field']['strike_settled'] else ', NOT SETTLED'} "
+            f"({sum(p['marks'] for p in c['beside_the_field']['struck'])}, "
+            f"{sum(p['game_ball_was_there'] for p in c['beside_the_field']['struck'])})"
+        ),
         "play only: marks with the position right": lambda c: share(
             c["play_only"]["marks"]["rough"], c["play_only"]["marks"]["marks"]
+        ),
+        "play only, without brief moments outside: marks right": lambda c: share(
+            c["play_only"]["without_brief"]["rough"],
+            c["play_only"]["without_brief"]["marks"],
         ),
         **{
             f"play only: {side} marks": lambda c, side=side: share(
@@ -419,10 +516,7 @@ def table(a) -> None:
     for name, way in ways.items():
         run_version.progress(f"measuring {name}")
         columns[name], states[name] = column(way, marks, play, in_picture)
-    known = known_places(marks, len(head["path"]), head["fps"])
-    on = in_play(
-        {t: known[t] for t in marks}, head["samples"], head["polygon"], head["fps"]
-    )
+    on, brief = in_play(marks, marks, head["samples"], head["polygon"], head["fps"])
     against = None
     if a.against:
         base = states[a.against]
@@ -455,6 +549,7 @@ def table(a) -> None:
         "columns": columns,
         "against": against,
         "marks_in_play": {str(t): int(t in on) for t in sorted(marks)},
+        "marks_outside_brief": {str(t): int(t in brief) for t in sorted(marks)},
         "pictures": pictures,
         "film": a.film,
         "passages": shown,

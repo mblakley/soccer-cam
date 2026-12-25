@@ -120,15 +120,21 @@ def apart(ours: dict, theirs: dict) -> dict:
     return counts | {"largest_difference_of_the_same": float(worst)}
 
 
-def on_field(people: dict, outline, size) -> dict:
-    """Players on the field a look, counted as the path chooser counts them; it charges nothing below twelve."""
+def on_field_counts(people: dict, outline, size) -> dict:
+    """Players on the field at each look, counted as the path chooser counts them."""
     from video_grouper.inference.experiment_framer import (  # noqa: PLC0415
         infield_player_feet,
     )
 
     scale = np.array([*size, *size], float)
     boxes = [(np.asarray(b, float).reshape(-1, 4) / scale) for b in people.values()]
-    counts = [len(f) for f in infield_player_feet(boxes, *size, outline)]
+    feet = infield_player_feet(boxes, *size, outline)
+    return {t: len(f) for t, f in zip(people, feet, strict=True)}
+
+
+def on_field(people: dict, outline, size) -> dict:
+    """The same over all looks; the path chooser charges nothing below twelve."""
+    counts = list(on_field_counts(people, outline, size).values())
     return {
         "median": float(np.median(counts)),
         "looks_with_twelve": float(np.mean(np.asarray(counts) >= 12)),

@@ -31,6 +31,8 @@ from training.experiments.hare.common import doubtful_frames
 
 TOP = 12  # finds a look keeps, as the shared framer does
 SAME = 12  # px between two finders' finds of one thing
+OUTSIDE_GAP_S = 10.0  # sightings beside the field this close in time are one passage
+STRIKE_PX, STRIKE_ROUNDS, PLAYING = 60, 5, 12
 # The path chooser charges a find that lies far from the players (against spare balls). "off" charges nothing. "metres"
 # has the limits the degrees have in the middle of an 11v11 field, but the same everywhere on it.
 CROWD: dict[str, dict | None] = {
@@ -260,6 +262,71 @@ def charge_outside(
     return out, count
 
 
+def passages_outside(path: dict, polygon, fps: float) -> list[list[tuple]]:
+    """The passages of a path beside the field, as lists of its sightings ``(frame, x, y)``.
+
+    Two sightings outside the outline belong to one if they are at most ``OUTSIDE_GAP_S`` apart, with none inside
+    between them. ``path`` is what ``choose`` returns; places it bridged itself are no sightings."""
+    from training.experiments.hare.field_score import edge_px  # noqa: PLC0415
+
+    outline = np.asarray(polygon, np.float32)
+    out: list[list[tuple]] = []
+    was_outside = False
+    for t in sorted(map(int, path)):
+        x, y, source = path[str(t)]
+        if source == "interp":
+            continue
+        outside = edge_px(outline, (x, y)) < 0
+        if outside:
+            if was_outside and t - out[-1][-1][0] <= OUTSIDE_GAP_S * fps:
+                out[-1].append((t, x, y))
+            else:
+                out.append([(t, x, y)])
+        was_outside = outside
+    return out
+
+
+def strike(finds: dict, path: dict, playing: set[int], polygon, fps, seconds):
+    """``finds`` without those the path followed beside the field for longer than ``seconds``, and these passages.
+
+    Only while the game goes on: ``playing`` are the looks with twelve or more players on the field, and at least half
+    of a passage's sightings must be among them. A find is what the path followed if it lies outside the outline within
+    ``STRIKE_PX`` of the passage, taken straight from sighting to sighting.
+    """
+    from training.experiments.hare.field_score import edge_px  # noqa: PLC0415
+
+    outline = np.asarray(polygon, np.float32)
+    struck, left = [], dict(finds)
+    for passage in passages_outside(path, polygon, fps):
+        when, x, y = map(np.array, zip(*passage, strict=True))
+        if when[-1] - when[0] <= seconds * fps:
+            continue
+        if 2 * sum(int(t) in playing for t in when) < len(when):
+            continue
+        count = 0
+        for t in (t for t in finds if when[0] <= int(t) <= when[-1]):
+            at = np.interp(int(t), when, x), np.interp(int(t), when, y)
+            keep = [
+                f
+                for f in left[t]
+                if np.hypot(f[0] - at[0], f[1] - at[1]) > STRIKE_PX
+                or edge_px(outline, f) >= 0
+            ]
+            count += len(left[t]) - len(keep)
+            left[t] = keep
+        if count:
+            struck.append(
+                {
+                    "first": int(when[0]),
+                    "last": int(when[-1]),
+                    "seconds": float(when[-1] - when[0]) / fps,
+                    "finds": count,
+                    "path": [[int(t), float(u), float(v)] for t, u, v in passage],
+                }
+            )
+    return left, struck
+
+
 def together(first: dict, second: dict) -> dict:
     """The finds of two finders. Two within ``SAME`` px are one, at the place of the surer finder, with the
     score 1 - (1 - a)(1 - b). A frame that only one of them searched has that one's finds."""
@@ -394,6 +461,12 @@ def main(argv=None):
     )
     ap.add_argument("--outside-edge", type=float, default=25)
     ap.add_argument(
+        "--strike-outside",
+        type=float,
+        metavar="SECONDS",
+        help="choose again without what the path followed beside the field for longer",
+    )
+    ap.add_argument(
         "--also", type=Path, nargs="+", help="a second finder's finds, used together"
     )
     ap.add_argument(
@@ -486,18 +559,42 @@ def main(argv=None):
     tick = time.time()
     framing = FRAMINGS.get(a.framing)
     restart = restart_costs(a.every) if a.restart_by_time else None
-    path = choose(
-        clip,
-        a.field,
-        finds,
-        people,
-        a.out,
-        a.field_format,
-        framing,
-        only,
-        a.crowd,
-        restart,
-    )
+
+    def chosen():
+        return choose(
+            clip,
+            a.field,
+            finds,
+            people,
+            a.out,
+            a.field_format,
+            framing,
+            only,
+            a.crowd,
+            restart,
+        )
+
+    path = chosen()
+    struck: list[dict] = []
+    rounds, settled = 0, True
+    if a.strike_outside:
+        from training.experiments.hare.release_check import (
+            on_field_counts,  # noqa: PLC0415
+        )
+
+        outline = json.loads(a.field.read_bytes())["polygon"]
+        counts = on_field_counts(people, outline, clip["size"])
+        playing = {int(t) for t, n in counts.items() if n >= PLAYING}
+        # the path can go back to the same ball a second later, so it is looked at again after every round
+        while True:
+            left, more = strike(
+                finds, path, playing, outline, clip["fps"], a.strike_outside
+            )
+            settled = not more
+            if settled or rounds == STRIKE_ROUNDS:
+                break
+            finds, struck, rounds = left, struck + more, rounds + 1
+            path = chosen()
     receipt = {
         "source_sha256": clip["source_sha256"],
         "frame_count": clip["n"],
@@ -516,6 +613,10 @@ def main(argv=None):
         "two_finders": bool(also),
         "outside_weight": a.outside_weight,
         "outside_finds_charged": outside,
+        "strike_outside_s": a.strike_outside,
+        "struck": struck,
+        "strike_rounds": rounds,
+        "strike_settled": settled,
         "watched": watched,
         "choose_seconds": time.time() - tick,
         "version": version,
