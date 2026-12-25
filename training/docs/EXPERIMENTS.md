@@ -52,6 +52,15 @@ Conclusion: the marks separate the trackers, and the biggest loss for player sta
 lost exactly while a player has it, not the ball put at the wrong player. Spencerport is a held-out
 game for ball-tracker work, so these results are kept from that work.
 
+**Filling tracker gaps for owner, possession and involvement** (`--fill-s`, straight line between
+the measured positions around a gap, written as `<track>_filled`; touches stay on measured
+positions). Ours on the 209 stable owner marks, measured only / gaps up to 0.5 s / up to 1 s:
+same owner 147 / 159 / 168; different player 3 / 4 / 4; no ball 45 / 27 / 13; a player named where
+the marked ball is free 30 / 34 / 45 of 636; a ball claimed on not-visible marks 103 / 112 / 153 of
+221. Fused: 153 / 163 / 167; 5 / 6 / 6; 33 / 17 / 4; 52 / 58 / 66; 132 / 153 / 174. Agreement rises
+but so do wrong names, so filling stays off by default (rule: keep only if agreement rises
+without more wrong names). Not yet checked by a blind second reader.
+
 **Not run: AI touch labels from video.** Kept as the design if the marks do not carry far enough.
 - Blind question on a 2-3 s strip at every frame, zoomed on the ball, player ids drawn, no answer
   shown: which id plays the ball, at which frame, or nobody / can't tell. A confirm-this question

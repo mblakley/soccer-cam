@@ -43,6 +43,7 @@ import argparse
 import csv
 import json
 import sys
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -462,6 +463,7 @@ def mark_owners(
     rules=PassRules(),
     click_px=3.0,
     click_bh=0.05,
+    fill_s=0.0,
 ):
     """``(rows, skipped)`` for human marks ``{frame: (action, point)}``; see the module text.
 
@@ -469,6 +471,10 @@ def mark_owners(
     frames}``, judged on the same frames.
     """
     tracks = tracks or {}
+    sure = {
+        name: sorted(int(g) for g, e in frames.items() if e.get("measured"))
+        for name, frames in tracks.items()
+    }
     measured = sorted(g for g, (a, p) in marks.items() if a == "ball" and p)
     seq = [
         {
@@ -517,9 +523,14 @@ def mark_owners(
         for name, frames in tracks.items():
             entry = frames.get(str(g))
             claims = bool(entry and entry.get("measured"))
+            point_xy = (entry["x"], entry["y"]) if claims else None
+            if not claims and fill_s > 0:
+                point_xy = filled_position(frames, sure[name], g, fill_s * fps)
+                claims = point_xy is not None
+                row[f"{name}_filled"] = claims
             row[f"{name}_claims"] = claims
             if claims:
-                answer = nearest_in_reach((entry["x"], entry["y"]), players[g], rules)
+                answer = nearest_in_reach(point_xy, players[g], rules)
                 row[f"{name}_owner"], row[f"{name}_reason"] = answer[:2]
             if action in ("ball", "obscured") and point:
                 row[f"{name}_agrees"] = claims and (
@@ -530,6 +541,23 @@ def mark_owners(
                 row[f"{name}_agrees"] = not claims
         rows.append(row)
     return rows, skipped
+
+
+def filled_position(frames, sure, g, longest):
+    """Straight-line position at ``g`` between the measured frames around it, or None.
+
+    Only for gaps of at most ``longest`` frames from one measured position to the next. A filled
+    position may say who is near the ball, never that the ball was played.
+    """
+    i = bisect_left(sure, g)
+    if i == 0 or i == len(sure):
+        return None
+    a, b = sure[i - 1], sure[i]
+    if b - a > longest:
+        return None
+    ea, eb = frames[str(a)], frames[str(b)]
+    w = (g - a) / (b - a)
+    return (ea["x"] + w * (eb["x"] - ea["x"]), ea["y"] + w * (eb["y"] - ea["y"]))
 
 
 def owner_summary(rows, names):
@@ -603,6 +631,12 @@ def owners_main(argv):
     parser.add_argument("--fps", type=float, required=True)
     parser.add_argument("--click-px", type=float, default=3.0)
     parser.add_argument("--click-bh", type=float, default=0.05)
+    parser.add_argument(
+        "--fill-s",
+        type=float,
+        default=0.0,
+        help="fill tracker gaps up to this long from both sides, marked filled",
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     camera = FieldCamera.load(args.camera)
@@ -621,18 +655,20 @@ def owners_main(argv):
         tracks,
         click_px=args.click_px,
         click_bh=args.click_bh,
+        fill_s=args.fill_s,
     )
     args.output.mkdir(parents=True, exist_ok=True)
     fields = list(OWNER_FIELDS) + [
         f"{name}_{part}"
         for name in tracks
-        for part in ("claims", "owner", "reason", "agrees")
+        for part in ("claims", "filled", "owner", "reason", "agrees")
     ]
     write_rows(args.output / "owners.csv", rows, fields)
     summary = {
         "rule": "nearest in reach (reach and margin of the touch rule); not a touch",
         "rules": vars(PassRules()),
         "click_error": {"px": args.click_px, "body_heights": args.click_bh},
+        "fill_s": args.fill_s,
         "skipped": {f"{a}:{why}": n for (a, why), n in skipped.items()},
         "by_mark": owner_summary(rows, list(tracks)),
     }

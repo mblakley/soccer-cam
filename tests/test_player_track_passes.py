@@ -188,3 +188,20 @@ def test_both_ball_track_formats_read_the_same():
     assert track_frames(old) == {"0": {"x": 1.0, "y": 2.0, "measured": True}}
     new = {"frames": {"0": {"x": 1.0, "y": 2.0, "measured": True}}}
     assert track_frames(new) == new["frames"]
+
+
+def test_short_gaps_are_filled_and_marked_filled():
+    from training.player_tracks.passes import mark_owners
+
+    track = {
+        "0": {"x": 200.0, "y": 495.0, "measured": True},
+        "8": {"x": 400.0, "y": 495.0, "measured": True},
+        "40": {"x": 400.0, "y": 495.0, "measured": True},
+    }
+    marks = {4: ("ball", [300.0, 495.0]), 24: ("ball", [300.0, 495.0])}
+    on = {g: [player(1, 300)] for g in marks}
+    rows, _ = mark_owners(marks, on, TEAMS, fps=20.0, tracks={"t": track}, fill_s=1.0)
+    first, second = rows
+    assert first["t_filled"] and first["t_owner"] == 1 and first["t_agrees"]
+    # 32 frames between measured positions is 1.6 s: too long to fill.
+    assert second["t_filled"] is False and second["t_claims"] is False
