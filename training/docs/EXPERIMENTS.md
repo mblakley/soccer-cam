@@ -168,6 +168,9 @@ That holds for the clips too: the saved players of `fresh1` are of the whole pic
 - **It passes for a side** if it picks the marked spot in at least 95% of its answers near the camera and 90% far away, and says "can't tell" at most 10% of the time. A side that fails is not judged by the panel.
 - The 58 answers about the ball at the feet are a second check, reported apart, with "neither" allowed.
 - No detector that is being judged, or that made the marks being checked, is part of the panel.
+- The panel is three different models, a small, a middle and a large one, so that they do not share every mistake. The majority counts; without one it is "can't tell". Reported are how often each is wrong and how often they are wrong
+  together, near and far apart; that also shows whether the small one is good enough alone. The pictures go to no other service.
+- **It has to be tested by 2027-01-02,** because the marks of the game on 2027-01-03 depend on it; earlier if two ways come out too close to tell apart. First it is counted whether four games give 100 near pairs, before a picture is cut.
 - For stretches of a whole game the question is "which spot is the ball, or neither". A stretch with only "can't tell" counts for neither version.
 
 ## 2026-12-25 — 58 answers about the ball at a player's feet near the camera
