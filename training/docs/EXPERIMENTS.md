@@ -2,6 +2,27 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-25 — Result: Detector B only where the hare has its best finds does not pass; the fast ways lose far balls
+
+Lakefront 06.07, 577 marks, from saved finds, against Detector B on every tile at every 8 frames with the released chooser (480 right). Plan and rule are in the next entry
+and were not changed. Hours are the search of 90 minutes on an i7-1270P under the rule's assumptions (the hare 0.6 s a look, players at every 4th look). The film adds 2.9.
+
+| Detector B only at the tiles with | right | points, lower end (at least -2, -4) | near / far (at least -4) | wrong / without a position | search | |
+|---|---|---|---|---|---|---|
+| the hare's best 3 | 439 | -7.1, -14.6 | +6.9 / -10.1 | 1.7% / 21.0% | 4.8 h | fails |
+| best 3 and the tile of the last find | 462 | -3.1, -9.7 | +8.8 / -5.7 | 1.9% / 16.2% | 5.0 h | fails |
+| best 6 | 469 | -1.9, -6.2 | +3.9 / -3.2 | 4.0% / 12.5% | 6.2 h | fails |
+| best 6 and the last | 473 | -1.2, -5.0 | +2.9 / -2.1 | 3.7% / 12.4% | 6.4 h | fails |
+| best 12 | 473 | -1.2, -4.7 | +2.0 / -1.9 | 5.4% / 8.3% | 8.4 h | fails |
+| best 12 and the last | 476 | -0.7, -3.1 | +2.9 / -1.5 | 5.8% / 7.3% | 8.4 h | good enough, too slow |
+| its own last 3, 6 or 12, without the hare | 380 to 385 | -16.5 to -17.3 | far -20 to -22 | 8 to 10% / 21% | 6.7 h | fails |
+| every tile, players at every 4th look | 461 | -3.3, -5.9 | -12.7 / -1.3 | 6.5% / 7.8% | 38 h | fails |
+| every tile | 480 | | | 5.7% / 6.2% | 40 h | |
+
+- **The narrow ways do not follow wrong objects more often, they have no position more often:** the far ball is not among the hare's best 3 or 6.
+- **The hare trained on this game,** so an unseen game would be worse. The newer hare is not tried on this, and nothing of it goes to a held-out game.
+- **Fewer looks for players cost near marks** while the charge far from the players is on. If that charge falls, this is counted once more without it, by the same rule.
+
 ## 2026-12-25 — Planned: the hare looks at the whole field, Detector B only where the hare has its best finds
 
 **Why.** Release 0.6.1 needs 10.7 s a look on an i7-1270P with Iris Xe (DirectML, 60 tiles 9.87 s, players 0.85 s, 208 frames of one 8K recording). That is about 79 hours for 90 minutes at every 4 frames and 41 at every 8; the limit is 8 hours for

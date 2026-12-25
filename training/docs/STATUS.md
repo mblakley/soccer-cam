@@ -27,6 +27,8 @@ film itself took about 4.5 hours in one run and has to get quicker too. Rules in
 **2026-12-25, Lakefront 06.07 with the right players:** release 498 of 577 marks right (529 with too few players), hare 435 (403), Detector B every
 8 frames 480 (505). The charge far from the players, now in force, hits the game ball near the camera. Next: the release with and without it (`charge_rule.py`);
 the deciding game, Fairport 05.30, is being searched whole. No change to the product before that and Sullivan 06.06 agree.
+Without the charge the release has 527 of 577 right on Lakefront, but 7 long gaps in place of 4. Detector B only at the hare's best finds does not pass: 5 hours of
+search lose too many far balls, and the way that keeps them needs 8.4.
 
 **2026-12-24, where it stands.** Order of work (Mark): follow the ball well on the 4070 first, then speed on its
 processor, a laptop only after that. The aim is a smooth path that is roughly right, measured by
