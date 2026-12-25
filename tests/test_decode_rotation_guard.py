@@ -82,6 +82,8 @@ DECODE_PATHS: dict[str, str] = {
     "training/cli/concat_video_parts.py": "no-pixels",
     "training/experiments/hare/mark_groups.py": "no-pixels",
     "training/experiments/hare/game_table.py": "no-pixels",
+    # reads packet times; refuses a rotated game by its game.json
+    "training/experiments/hare/release_check.py": "no-pixels",
 }
 VALID = {"handles", "refuses", "refuses-inline", "autodetect", "no-pixels"}
 

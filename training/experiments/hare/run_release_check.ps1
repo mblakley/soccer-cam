@@ -67,7 +67,8 @@ $env:PYTHONDONTWRITEBYTECODE = '1'
 $env:PATH = "$(Split-Path (Split-Path $Python))\Lib\site-packages\torch\lib;$env:PATH"
 $env:PYTHONPATH = $repo
 Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest", 'tests/test_hare_release_check.py',
-      'tests/test_far_person_rows.py', 'tests/test_hare_clip_path.py', 'tests/test_homegrown_clip_framer.py')
+      'tests/test_far_person_rows.py', 'tests/test_hare_clip_path.py', 'tests/test_homegrown_clip_framer.py',
+      'tests/test_decode_rotation_guard.py')
 $check = 'training.experiments.hare.release_check'
 
 # the released steps on <folder>\clip.mp4
