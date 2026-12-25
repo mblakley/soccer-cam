@@ -550,7 +550,7 @@ jobs:
             (Invoke-RestMethod "$base/api/video-folder" -TimeoutSec 5) | Where-Object { $_.folder -eq $locked -and $_.problem }
           }
           $page = Invoke-WebRequest "$base/" -SkipHttpErrorCheck -TimeoutSec 5
-          Expect "$($page.StatusCode) $($page.Content)" "(?s)^503 .*Video folder\.\.\." "the page says what to do"
+          Expect "$($page.StatusCode) $($page.Content)" "(?s)^503 .*name=""STORAGE\.path""" "the page offers another folder"
           if ($page.Content -match "icacls|Terminal") { throw "the page shows a command" }
           if ((Allow-Folder "C:\Windows\soccer-cam") -ne 3) { throw "a folder in Windows was not refused" }
           if (Test-Path "C:\Windows\soccer-cam") { throw "a refused folder was made" }
@@ -562,6 +562,31 @@ jobs:
           Install $new
           Expect (icacls $locked) "SoccerCamService:\(OI\)\(CI\)\(M\)" "an update gives access to the chosen folder again"
           $null = Wait-For "the dashboard after the update" 180 { Invoke-WebRequest "$base/config" -TimeoutSec 5 }
+
+          # Settings, as in the browser: in the person's Videos the service makes its
+          # own folder and saves there. What is already in Videos stays closed to it.
+          $person = [Environment]::GetFolderPath("MyVideos")
+          $entry = (icacls $person) -join "`n"
+          Expect $entry "SoccerCamService:\((?!OI|CI|M|F)" "the service may make folders in Videos"
+          $theirs = Join-Path $person "holiday"
+          New-Item -ItemType Directory -Force -Path $theirs | Out-Null
+          Expect (Invoke-WebRequest "$base/api/folders" -TimeoutSec 20).Content "<span>Videos</span>" "the list shows Videos"
+          function Choose-Folder($folder) {
+            Invoke-WebRequest "$base/config" -Method Post -Headers @{ Origin = $base } -Body @{ "STORAGE.path" = $folder } -SkipHttpErrorCheck -MaximumRedirection 0 -ErrorAction SilentlyContinue -TimeoutSec 30
+          }
+          $answer = Choose-Folder $theirs
+          Expect "$($answer.StatusCode) $($answer.Content)" "(?s)^422 .*STORAGE\.path-problem" "a folder that can't be used is refused next to the field"
+          if (Get-ChildItem $theirs) { throw "something was left in the person's own folder" }
+          $answer = Choose-Folder "C:\Windows"
+          Expect "$($answer.StatusCode)" "^422$" "a folder of Windows is refused"
+          $answer = Choose-Folder $person
+          Expect "$($answer.StatusCode)" "^303$" "Videos is accepted"
+          $own = Join-Path $person "Soccer-Cam"
+          $null = Wait-For "a file saved by the service in Videos" 240 { Test-Path (Join-Path $own "camera_state.json") }
+          Expect (Get-Acl (Join-Path $own "camera_state.json")).Owner "^NT SERVICE\\SoccerCamService$" "the service itself saved in Videos"
+          $null = Wait-For "the dashboard after the change" 180 {
+            (Invoke-RestMethod "$base/api/video-folder" -TimeoutSec 5) | Where-Object { $_.folder -eq $own -and -not $_.problem }
+          }
 
           # A service's own environment, which only administrators can set.
           foreach ($name in "SoccerCamService", "SoccerCamUpdater") {
@@ -603,6 +628,7 @@ jobs:
           sc.exe query $name | Out-Null
           if ($LASTEXITCODE -ne 1060) { throw "$name is still registered after uninstalling" }
         }
+        if (((icacls ([Environment]::GetFolderPath("MyVideos"))) -join "`n") -match "SoccerCamService|S-1-5-80") { throw "uninstalling left the entry on Videos" }
         # The service was running: its files go only once it has really ended.
         foreach ($path in @($update, "C:\Program Files\SoccerCam\_internal") + $shortcuts) {
           if (Test-Path $path) { throw "uninstalling left $path" }

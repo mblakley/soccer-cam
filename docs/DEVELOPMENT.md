@@ -212,13 +212,19 @@ over. What keeps that from becoming control of the computer:
   that ran as SYSTEM it also gives it the storage and archive folders in `config.ini`; never later,
   when the service could have written that file. If one of them is missing then, the service stays
   SYSTEM, logs why at each start, and the next installer run tries again.
-- **Choosing a folder.** The installer asks where videos go, and the tray's "Video folder..." changes
-  it. Both run `SoccerCamService.exe --allow-folder` (`utils/video_folder.py`) with administrator
-  rights: the installer has them, the tray has Windows ask, and only when the service can't use the
-  folder yet. The command takes one full local path, refuses links, network folders and folders of
-  Windows or other programs, and records the folder in `HKLM\Software\SoccerCam`, which only
-  administrators can write. An update gives access again to recorded folders only. Web pages never
-  start the command; they say how to open the tray's window.
+- **Choosing a folder.** The installer asks where new games go, and whether finished ones move to
+  another folder. It runs `SoccerCamService.exe --allow-folder-inside` (`utils/video_folder.py`) with
+  its administrator rights. The command takes one full local path, refuses links, network folders and
+  folders of Windows or other programs, and records the folder in `HKLM\Software\SoccerCam`, which
+  only administrators can write. An update gives access again to recorded folders only.
+- **Changing it later** is a setting like the others ("Video folders" in Settings, where the tray's
+  "Video folder..." leads). It never needs administrator rights: the service makes the folder with
+  what its account may do. On a drive's top folder that is what any user may do. In the Videos folder
+  of the person who installed Soccer-Cam, the installer (`--allow-new-folders`) adds one entry, for
+  that folder alone: list names and make folders. The service then adds itself to the folder it made,
+  as its owner. It can't open, change or delete anything else in Videos. Uninstalling takes the entry
+  away. An automatic update runs as SYSTEM and doesn't know the person, so an existing install gets
+  the entry when someone runs the installer.
 - **What moves along.** The first start with another video folder takes over the sign-ins and what is
   known about each camera's recordings (`utils/storage_move.py`). Videos stay where they are.
 
@@ -273,16 +279,16 @@ which is above `0.0.1`.
   (see "Upgrading from 0.5.x" in `docs/GETTING_STARTED.md`).
 - Model releases (`field-outline-vX.Y.Z`, ...) are published with `--latest=false`.
 
-### Video folder: check on a Windows install of the release
+### Video folders: check on a Windows install of the release
 
-The install job in CI covers the folder permission and a file saved by the service. Check
-these by hand with the signed installer, using an empty folder outside Soccer-Cam's own:
+The install job in CI covers the permissions, a folder the service makes in Videos, and a file it
+saves there. Check these by hand with the signed installer:
 
-- [ ] Windows' question names the signed publisher and opens in front of the folder window.
-- [ ] **No** (and leaving the question until it closes) changes nothing: same folder
-      permissions, same setting, and the window says how to try again.
-- [ ] **Yes** adds one entry to the folder, `NT SERVICE\SoccerCamService` with Modify.
-- [ ] The installed service saves in that folder itself, and a finished game is moved there
-      completely and still opens from the dashboard.
-- [ ] The same for a folder on a second drive.
-- [ ] A network folder is refused with a clear message.
+- [ ] The installer's page asks for the folder for new games and, when ticked, the one for finished
+      games. After setup, Settings shows both.
+- [ ] Videos has one new entry, `NT SERVICE\SoccerCamService`, for that folder only.
+- [ ] Settings, Video folders: choose Videos, then a second drive. Each time Soccer-Cam makes its own
+      folder there and the next game is saved in it.
+- [ ] A finished game is moved to its folder completely and still opens from the dashboard.
+- [ ] A folder that can't be used, and a network folder, are refused with a message next to the field.
+- [ ] Unplug the drive in use: the tray says so, and another folder can be chosen on the page it opens.
