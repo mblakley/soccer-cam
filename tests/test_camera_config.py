@@ -186,6 +186,36 @@ class TestDahuaSound:
         assert await cam.match_sound() == "done"
 
 
+class TestDahuaReadSettings:
+    @pytest.mark.asyncio
+    async def test_keeps_the_recorded_stream_and_what_else_there_is(self, tmp_path):
+        main = "Encode[0].MainFormat[0]"
+        cam = _dahua_camera(
+            tmp_path,
+            {
+                "name=Encode": MockResponse(
+                    text=(
+                        f"table.{main}.Video.FPS=25\n"
+                        f"table.{main}.AudioEnable=true\n"
+                        "table.Encode[0].ExtraFormat[0].Video.FPS=10\n"
+                    )
+                ),
+                "name=VideoColor": MockResponse(
+                    text="table.VideoColor[0][0].Brightness=50\n"
+                ),
+            },
+        )
+        assert await cam.read_settings() == {
+            "Encode": {f"{main}.Video.FPS": "25", f"{main}.AudioEnable": "true"},
+            "VideoColor": {"VideoColor[0][0].Brightness": "50"},
+        }
+
+    @pytest.mark.asyncio
+    async def test_no_answer_is_an_error(self, tmp_path):
+        with pytest.raises(ConnectionError):
+            await _dahua_camera(tmp_path).read_settings()
+
+
 class TestDahuaApplySettings:
     @pytest.mark.asyncio
     async def test_applies_all_settings(self, tmp_path):

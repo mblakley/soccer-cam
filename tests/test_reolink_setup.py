@@ -720,3 +720,36 @@ async def test_sound_waits_while_the_camera_may_be_recording_a_game(tmp_path):
     result = await configure_sound(cam, client, STOCK, apply=True)
     assert result.status == "applied"
     await client.aclose()
+
+
+# ── the settings kept with each recording ────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_the_picture_and_sound_settings_are_read_as_the_camera_gives_them(
+    tmp_path,
+):
+    fake = FakeReolink()
+    cam, client = _camera(fake, tmp_path)
+    fake.refuse["GetStitch"] = {"code": 1, "error": {"rspCode": -9}}  # one lens
+    blocks = {"Enc": fake.enc, "Image": fake.image, "Isp": fake.isp}
+    assert await cam.read_settings() == blocks
+    seam = {"distance": 8.5, "stitchXMove": -3, "stitchYMove": 2}
+    fake.refuse["GetStitch"] = {
+        "code": 0,
+        "value": {"stitch": seam},
+        "initial": {"stitch": {"distance": 8.0, "stitchXMove": 0, "stitchYMove": 0}},
+    }
+    assert await cam.read_settings() == {**blocks, "stitch": seam}
+    assert fake.set_cmds() == []
+    # Nothing but these is even asked for: no users, network or serial number.
+    assert {cmd for cmd, _ in fake.sent} == {
+        "Login",
+        "GetEnc",
+        "GetImage",
+        "GetIsp",
+        "GetStitch",
+    }
+    assert fake.logins == 1
+    await cam.close()
+    assert fake.logouts == 1

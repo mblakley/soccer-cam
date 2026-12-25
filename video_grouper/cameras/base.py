@@ -235,6 +235,15 @@ class Camera(ABC):
         """
         return None
 
+    async def read_settings(self) -> dict[str, dict[str, Any]]:
+        """The settings that shape picture and sound, as the camera gives them.
+
+        Blocks are picked by name, so nothing else is ever kept: no user names,
+        passwords, network settings or serial number. A block the camera doesn't
+        have is left out. Raises when the camera can't be read.
+        """
+        return {}
+
     async def get_current_settings(self) -> list["ConfigResult"]:
         """Read current camera configuration for display.
 

@@ -5,7 +5,7 @@ Recording file model for camera file tracking.
 import logging
 import os
 from datetime import datetime
-from typing import TypedDict
+from typing import Any, TypedDict
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +20,10 @@ class Metadata(TypedDict, total=False):
     duration: str
     frame_rate: str
     resolution: str
+
+    # The camera's settings when the recording was fetched, as the poller read
+    # them: {version, source, read_at, model, firmware, blocks}.
+    camera_settings: dict[str, Any]
 
     # Custom metadata fields
     custom_fields: dict[str, str | int | float | bool]

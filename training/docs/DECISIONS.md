@@ -5248,3 +5248,23 @@ mis-read copies are not rewritten: those still wrong are in a committed list tha
 reader leaves out ([LABELS.md](LABELS.md)). Frames in doubt are held from the merge by the same
 file that lists never-merged sets.
 
+## 2026-12-25: Each recording keeps the camera's settings, in state.json and then game.json
+
+**Context.** Picture, sound and the lining-up of a two-lens camera can differ from game to game, and
+nothing recorded what a game was made with. Ball tracking and rendering need it.
+
+**Decision.** The poller reads the settings once each time the camera connects, before Soccer-Cam
+changes anything (the sound), and keeps them with every recording it fetches then:
+
+    {"version": 1, "source": "read_when_fetched", "read_at": UTC time, "model", "firmware",
+     "blocks": {"Enc", "Image", "Isp", "stitch"}}          Dahua: "Encode", "VideoColor", "VideoInSharpness"
+
+- **Where.** `files[].metadata.camera_settings` in the recording's `state.json`: the app's own
+  per-recording record, beside the video. The app does not write `game.json`; `add_game` makes it, and
+  copies the settings in as `camera_settings`, one entry per read with its `segments`. No new file.
+- **Blocks are taken by name, untranslated.** User names, passwords, network settings, addresses and the
+  serial number are never read into it. A block the camera refuses is left out (`stitch` with one lens).
+- **`source` says how far to trust it.** `read_when_fetched` is what the camera was set to when it came
+  home, which can differ from the moment it recorded. Settings carried by the recording itself can later
+  replace it under another `source`.
+- A failed read never stops a fetch. A recording fetched again keeps its first settings.

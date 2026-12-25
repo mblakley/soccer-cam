@@ -30,6 +30,15 @@ from .reolink_download import (
     summarize_failure_notes,
 )
 
+# What read_settings keeps: the command, and the block taken from its answer.
+# GetStitch lines up the two pictures; a camera with one lens refuses it.
+SETTINGS_BLOCKS = {
+    "GetEnc": "Enc",
+    "GetImage": "Image",
+    "GetIsp": "Isp",
+    "GetStitch": "stitch",
+}
+
 # Default timeout for camera HTTP requests (30 seconds connect, 60 seconds read)
 CAMERA_HTTP_TIMEOUT = httpx.Timeout(60.0, connect=30.0)
 
@@ -1642,6 +1651,24 @@ class ReolinkCamera(Camera):
         except Exception as e:
             logger.error(f"Error changing password: {e}")
             return False
+
+    async def read_settings(self) -> dict[str, dict[str, Any]]:
+        client, close_client = self._get_client()
+        blocks = {}
+        try:
+            for cmd, name in SETTINGS_BLOCKS.items():
+                data = await self._api_call(
+                    client, cmd, {"channel": self.channel}, action=1
+                )
+                if not data:
+                    raise ConnectionError(f"no reply to {cmd}")
+                value = data[0].get("value") or {}
+                if data[0].get("code") == 0 and name in value:
+                    blocks[name] = value[name]
+        finally:
+            if close_client:
+                await client.aclose()
+        return blocks
 
     async def match_sound(self) -> SoundOutcome:
         from .reolink_setup import match_sound

@@ -3,8 +3,9 @@ import logging
 import os
 import time
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytz
 
@@ -272,6 +273,8 @@ class CameraPoller(PollingProcessor):
         self._next_identity_at = 0.0
         self._next_older_listing_at = 0.0
         self._sound_matched = False  # since the camera was last connected
+        # As the camera arrived with them; None: not read since it connected.
+        self._camera_settings: dict[str, Any] | None = None
 
     async def discover_work(self) -> None:
         """
@@ -302,12 +305,15 @@ class CameraPoller(PollingProcessor):
                 self._identity_known = False
                 self._next_identity_at = 0.0
                 self._sound_matched = False
+                self._camera_settings = None
                 logger.debug("CAMERA_POLLER: Camera not available, skipping file sync")
                 await self._maybe_find_camera_again()
                 return
             self._failed_polls = 0
             self._searches = 0
 
+            # Before the sound is changed: recordings keep what they were made with.
+            await self._read_camera_settings()
             await self._match_sound()
             await self._compare_camera_clock()
             await self._queue_picked_recordings()
@@ -347,6 +353,37 @@ class CameraPoller(PollingProcessor):
                 "CAMERA_POLLER: %s did not accept the sound setting", self.camera.name
             )
         self.camera.sound_failed = failed
+
+    def _settings_for(self, known: RecordingFile | None) -> dict[str, Any]:
+        """The camera's settings, to keep with a recording fetched now. One that
+        was fetched before (*known*) keeps the settings read then."""
+        kept = (known.metadata or {}).get("camera_settings") if known else None
+        kept = kept or self._camera_settings
+        return {"camera_settings": kept} if kept else {}
+
+    async def _read_camera_settings(self) -> None:
+        """Once each time the camera connects. If that fails, the recordings are
+        fetched all the same, and the next poll tries again."""
+        if self._camera_settings is not None:
+            return
+        try:
+            blocks = await self.camera.read_settings()
+            info = await self.camera.get_device_info()
+            self._camera_settings = blocks and {
+                "version": 1,
+                # Where they came from: asked of the camera, which may have been
+                # set differently when it recorded.
+                "source": "read_when_fetched",
+                "read_at": datetime.now(UTC).isoformat(timespec="seconds"),
+                "model": info["model"],
+                "firmware": info["firmware_version"],
+                "blocks": blocks,
+            }
+        except Exception as e:
+            logger.warning(
+                "CAMERA_POLLER: Could not read the camera's settings: %s",
+                type(e).__name__,
+            )
 
     # ── Recordings made before this camera was set up here ────────────
     # (utils/older_recordings.py)
@@ -433,6 +470,7 @@ class CameraPoller(PollingProcessor):
                     "camera_name": self.camera.name,
                     "camera_type": self.camera.config.type,
                     PICKED_BY_USER: True,
+                    **self._settings_for(None),
                 },
             )
             await dir_state.add_file(local_path, recording_file)
@@ -841,6 +879,7 @@ class CameraPoller(PollingProcessor):
 
                 # Preserve skip status if file already existed in some state
                 existing_file_obj = dir_state.get_file_by_path(local_path)
+                recording_file.metadata |= self._settings_for(existing_file_obj)
                 if existing_file_obj:
                     recording_file.skip = existing_file_obj.skip
 
@@ -1107,6 +1146,7 @@ class CameraPoller(PollingProcessor):
                 )
 
                 existing_file_obj = dir_state.get_file_by_path(local_path)
+                recording_file.metadata |= self._settings_for(existing_file_obj)
                 if existing_file_obj:
                     recording_file.skip = existing_file_obj.skip
 
