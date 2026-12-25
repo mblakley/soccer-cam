@@ -54,7 +54,10 @@ processor, a laptop only after that. The aim is a smooth path that is roughly ri
 - **From the whole game on, one turn at a time:** `loss_causes.py` lists every stretch off the ball with its cause, the costliest
   first. The next change is about the top cause, and every turn reports the same numbers: time on the right ball, seconds lost,
   jumps, hours per game.
-- **Next, in this order:** a whole
+- **2026-12-25, the whole game:** on Lakefront SC 06.07 the hare is right at 71% of the marks and release 0.6.1 at 93%, though the hare trained on that
+  game. It sees the ball (6% of the lost time is "not seen") but follows others, above all a ball kicked about behind the goal line. The
+  trainings wait. Now tried from saved finds: other choosers, both finders together, a charge on finds beside the field (`run_chooser.ps1`).
+- **Order before 2026-12-25:** a whole
   game beside release 0.6.1 on Lakefront SC 06.07 (practice); the six trainings left of the size round; then once on the unseen
   Lakefront SC Sullivan 06.06, whose finder scores were read before. A swipe set of 58 pictures of the ball at near players' feet is ready.
 - **Open:** a look every 8 frames is a timer. That is fine for tests; what starts a search in the product is

@@ -147,8 +147,9 @@ def read_way(work, marks, play) -> dict:
     xy = np.array([path[t] for t in frames], float).reshape(-1, 2)
     filled = fill(frames, xy, n, round(BRIDGE_S * fps))
     given = {int(t): f for t, f in read("looks.json")["frames"].items()}
+    charge = receipt.get("outside_weight")
     return {
-        "crowd": receipt["crowd"],
+        "crowd": receipt["crowd"] + (f"-outside{charge:g}" if charge else ""),
         "n": n,
         "fps": fps,
         "size": size,
@@ -403,7 +404,8 @@ def main(argv=None):
         if len(others) != 1 or len({c["first"] for c in clips.values()}) != 1:
             raise SystemExit("refused: the reports compare different ways")
         report = {way: verdict(clips, way) for way in others.pop()}
-        report["take"] = chosen(report, next(iter(clips.values()))["first"])
+        if report.keys() >= {"metres", "off"}:
+            report["take"] = chosen(report, next(iter(clips.values()))["first"])
         doc = report
     if a.require_clean:
         run_version.check_unchanged(version)

@@ -22,6 +22,7 @@ seam correction, for both alike.
 
 Usage: python -m training.experiments.hare.game_table table --out-dirs OUT --ways hare release b reference
        --film hare release --game-json game.json --play FIRST:LAST,FIRST:LAST --out table.json --require-clean
+   or: ... game_table table without --film and --game-json: the numbers alone, also for a clip
    or: ... game_table films --table table.json --out-dirs OUT --game-dir DIR --out FOLDER --require-clean
 """
 
@@ -274,7 +275,9 @@ def lines(columns: dict) -> str:
 def table(a) -> None:
     if a.out.exists():
         raise SystemExit(f"refused: {a.out} exists")
-    if not set(a.film) <= set(a.ways):
+    if bool(a.film) != bool(a.game_json):
+        raise SystemExit("refused: --film and --game-json go together")
+    if not set(a.film or ()) <= set(a.ways):
         raise SystemExit("refused: --film names paths that --ways does not")
     version = run_version.capture(a)
     ways = {w: load(a.out_dirs / w) for w in a.ways}
@@ -296,14 +299,15 @@ def table(a) -> None:
     for name, way in ways.items():
         run_version.progress(f"measuring {name}")
         columns[name], states[name] = column(way, marks, play, in_picture)
-    segments = json.loads(a.game_json.read_bytes())["segments"]
-    shown = passages(
-        ways[a.film[0]],
-        states[a.film[0]],
-        [ways[w] for w in a.film],
-        segments,
-        play,
-    )
+    shown = {}
+    if a.film:
+        shown = passages(
+            ways[a.film[0]],
+            states[a.film[0]],
+            [ways[w] for w in a.film],
+            json.loads(a.game_json.read_bytes())["segments"],
+            play,
+        )
     if a.require_clean:
         run_version.check_unchanged(version)
     doc = {
@@ -418,8 +422,8 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="what", required=True)
     t = sub.add_parser("table")
     t.add_argument("--ways", nargs="+", required=True)
-    t.add_argument("--film", nargs=2, required=True, metavar=("OURS", "RELEASED"))
-    t.add_argument("--game-json", type=Path, required=True)
+    t.add_argument("--film", nargs=2, metavar=("OURS", "RELEASED"))
+    t.add_argument("--game-json", type=Path, help="with --film, to pick passages")
     t.add_argument("--play", required=True)
     f = sub.add_parser("films")
     f.add_argument("--table", type=Path, required=True)

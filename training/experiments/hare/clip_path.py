@@ -30,6 +30,7 @@ from training.experiments.hare import run_version
 from training.experiments.hare.common import doubtful_frames
 
 TOP = 12  # finds a look keeps, as the shared framer does
+SAME = 12  # px between two finders' finds of one thing
 # The path chooser charges a find that lies far from the players (against spare balls). "off" charges nothing. "metres"
 # has the limits the degrees have in the middle of an 11v11 field, but the same everywhere on it.
 CROWD: dict[str, dict | None] = {
@@ -224,6 +225,56 @@ def doubt_heads(finds: dict, people: dict, weight: float) -> tuple[dict, int]:
     return out, count
 
 
+def charge_outside(
+    finds: dict, polygon, weight: float, edge: float
+) -> tuple[dict, int]:
+    """``finds`` with the score of those more than ``edge`` px outside the field times ``weight``, and their number.
+
+    The path chooser pays minus the logarithm of a score, so this is a charge of ``-log(weight)`` a look: a second
+    ball that people play with beside the field costs more than the game ball. It is not a ban, because a high ball
+    over the far line is drawn outside the outline too, and a ball that went out is followed to where it lies.
+    """
+    from training.experiments.hare.field_score import edge_px  # noqa: PLC0415
+
+    outline = np.asarray(polygon, np.float32)
+    out, count = {}, 0
+    for t, rows in finds.items():
+        beyond = [edge_px(outline, f) < -edge for f in rows]
+        count += sum(beyond)
+        out[t] = [
+            [*f[:2], f[2] * weight, *f[3:]] if b else f
+            for f, b in zip(rows, beyond, strict=True)
+        ]
+    return out, count
+
+
+def together(first: dict, second: dict) -> dict:
+    """The finds of two finders. Two within ``SAME`` px are one, at the place of the surer finder, with the
+    score 1 - (1 - a)(1 - b). A frame that only one of them searched has that one's finds."""
+    out = {}
+    for t in first.keys() | second.keys():
+        rows = [list(f) for f in first.get(t, [])]
+        own = len(rows)
+        used = set()
+        for f in sorted(second.get(t, []), key=lambda r: -r[2]):
+            near = [
+                (np.hypot(r[0] - f[0], r[1] - f[1]), i)
+                for i, r in enumerate(rows[:own])
+                if i not in used
+            ]
+            gap, i = min(near, default=(np.inf, -1))
+            if gap > SAME:
+                rows.append(list(f))
+                continue
+            used.add(i)
+            score = 1 - (1 - rows[i][2]) * (1 - f[2])
+            surer, other = (rows[i], f) if rows[i][2] >= f[2] else (f, rows[i])
+            size = surer[3:] or other[3:]  # one finder does not say how large it is
+            rows[i] = [*surer[:2], score, *size]
+        out[t] = rows
+    return out
+
+
 # Framings to compare; the ball path is the same in all. The product's own shows 36 to 66 degrees and lets
 # 4% of the picture lie outside the recording. These may come closer when play is far away, keep the picture
 # inside the recording (wider than 54 degrees does not fit in it near the ends of a field), and hold the ball
@@ -324,6 +375,15 @@ def main(argv=None):
         help="multiply the score of finds on a player's head by this",
     )
     ap.add_argument(
+        "--outside-weight",
+        type=float,
+        help="multiply the score of finds beside the field by this",
+    )
+    ap.add_argument("--outside-edge", type=float, default=25)
+    ap.add_argument(
+        "--also", type=Path, nargs="+", help="a second finder's finds, used together"
+    )
+    ap.add_argument(
         "--watch",
         type=int,
         help="keep only finds a search around this many candidates would see",
@@ -356,7 +416,12 @@ def main(argv=None):
     saved = [p for p in a.finds if p.suffix == ".jsonl"]  # the reference detector's
     if saved and (len(a.finds) > 1 or not a.game_dir):
         raise SystemExit("refused: a .jsonl of finds goes alone, with --game-dir")
-    for path in a.players if saved else a.finds + a.players:
+    if a.also and (saved or a.watch):
+        raise SystemExit("refused: --also goes with files of finds, without --watch")
+    if a.outside_weight is not None and not 0 < a.outside_weight <= 1:
+        raise SystemExit("refused: --outside-weight is above 0 and at most 1")
+    also = a.also or []
+    for path in a.players if saved else a.finds + also + a.players:
         head = json.loads(path.read_bytes())
         named = head.get("source_sha256") or head.get("game")
         if named and named not in (clip["source_sha256"], clip["game_id"]):
@@ -367,6 +432,12 @@ def main(argv=None):
         finds = reference_finds(saved[0], a.game_dir, looks)
     else:
         finds = join(a.finds)[0]
+        if also:
+            finds = {t: f for t, f in finds.items() if t % a.every == a.start}
+            other = {t: f for t, f in join(also)[0].items() if t % a.every == a.start}
+            if len(finds.keys() & other.keys()) < 2:
+                raise SystemExit("refused: the two finders share no looks")
+            finds = together(finds, other)
     watched = None
     if a.watch:
         from training.experiments.hare.field_score import search_grid  # noqa: PLC0415
@@ -386,6 +457,12 @@ def main(argv=None):
     heads = 0
     if a.head_weight is not None:
         finds, heads = doubt_heads(finds, people, a.head_weight)
+    outside = 0
+    if a.outside_weight is not None:
+        outline = json.loads(a.field.read_bytes())["polygon"]
+        finds, outside = charge_outside(
+            finds, outline, a.outside_weight, a.outside_edge
+        )
     finds, people = thin(finds, people, a.every, a.start)
     a.out.mkdir(parents=True)
     tick = time.time()
@@ -407,6 +484,9 @@ def main(argv=None):
         "crowd": a.crowd,
         "spare_finds_left_out": spares,
         "head_finds_doubted": heads,
+        "two_finders": bool(also),
+        "outside_weight": a.outside_weight,
+        "outside_finds_charged": outside,
         "watched": watched,
         "choose_seconds": time.time() - tick,
         "version": version,

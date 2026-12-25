@@ -290,3 +290,25 @@ def test_a_find_on_a_head_counts_less_unless_it_is_at_another_players_feet():
     assert count == 1
     assert out[0] == [[120, 30, 0.2, 9], *finds[0][1:]]
     assert out[8] == finds[8]
+
+
+def test_a_find_beside_the_field_is_charged_and_not_dropped():
+    field = [[0, 1000], [7680, 1000], [7680, 300], [0, 300]]
+    finds = {0: [[100, 250, 0.9, 9], [100, 280, 0.9], [100, 500, 0.4, 9]], 8: []}
+    out, count = clip_path.charge_outside(finds, field, 0.5, 25)
+    assert count == 1
+    # 50 px outside; 20 px outside is still the line, which is drawn by hand; inside
+    assert out == {0: [[100, 250, 0.45, 9], *finds[0][1:]], 8: []}
+
+
+def test_two_finders_that_see_one_thing_are_surer_together():
+    first = {0: [[100, 100, 0.5, 9], [400, 100, 0.3, 7]], 4: [[1, 1, 0.2, 5]]}
+    second = {0: [[105, 100, 0.8], [408, 100, 0.2], [402, 100, 0.1], [900, 100, 0.7]]}
+    out = clip_path.together(first, second)
+    # at the place of the surer one, with the size of the one that knows it
+    assert out[0][0] == [105, 100, pytest.approx(0.9), 9]
+    # each find joins one other at most
+    assert out[0][1] == [400, 100, pytest.approx(0.44), 7]
+    assert out[0][2:] == [[900, 100, 0.7], [402, 100, 0.1]]
+    assert out[4] == first[4] and len(out) == 2
+    assert first[0][0] == [100, 100, 0.5, 9]

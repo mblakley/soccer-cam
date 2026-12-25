@@ -1,0 +1,145 @@
+# Which finds and which way of choosing give the better path? Everything from saved finds, no model runs.
+# (plan, expectation and rule in EXPERIMENTS.md, "The same finds with different choosers")
+#
+#   powershell -NoProfile -ExecutionPolicy Bypass -File training\experiments\hare\run_chooser.ps1 `
+#       -Work <private folder> -GameWork <finished folder of run_game_test.ps1 -Release> `
+#       [-ClipWork <work folder of run_clip_finds.ps1>] [-Only <way,way>]
+#
+# Paths already in <GameWork>\out are scored as they are. Writes <Work>\out\<material>\<way>, one table for each clip
+# and for the game (<Work>\table-<material>.json), and for the hare with a charge on finds beside the field the
+# marks regained and lost against the hare as it is (<Work>\reports, <Work>\outside.json). Runs on the processor, from a
+# clean Git checkout, as a job of the worker's queue (training/docs/FLEET.md). Refuses to start while a model is
+# training. Safe to run again: finished parts are kept.
+param(
+  [Parameter(Mandatory)][string]$Work,
+  [Parameter(Mandatory)][string]$GameWork,
+  [string]$ClipWork,
+  [string[]]$Clips = @('p01', 'p03', 'long01', 'fresh1'),
+  [string[]]$Only = @(),
+  [string]$Python
+)
+$ErrorActionPreference = 'Stop'
+$Clips = @($Clips -split ',')   # a list given with -File arrives as one text
+$Only = @($Only -split ',' | Where-Object { $_ })
+$repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
+Set-Location $repo
+if (-not $Python) { $Python = "$repo\.venv\Scripts\python.exe" }
+
+function Say([string]$m) { Write-Output "$(Get-Date -Format 'MM-dd HH:mm:ss') $m" }
+function Stop-Run([string]$m) { Say $m; exit 2 }
+function Run([string[]]$a) {
+  Say "run: $($a -join ' ')"
+  $ErrorActionPreference = 'Continue'   # a warning on stderr is not a failure; the exit code is
+  & $Python -u @a 2>&1 | ForEach-Object { "$_" }
+  if ($LASTEXITCODE -ne 0) { Say "FAILED: exit code $LASTEXITCODE"; exit $LASTEXITCODE }
+}
+. "$PSScriptRoot\run_together.ps1"
+
+# way = finder(s), looks every so many frames, the options. "hare", "b" and "release" are the three of
+# run_game_test.ps1; "plain" chooses as the release does: no rule against balls that lie still.
+$spare = @('--spare-seconds', '10')
+$ways = [ordered]@{
+  'hare'           = @('hare', 8, $spare)
+  'b'              = @('b', 8, $spare)
+  'release'        = @('b', 4, @())
+  'hare-plain'     = @('hare', 8, @())
+  'b-plain'        = @('b', 8, @())
+  'both-plain'     = @('both', 4, @())
+  'both8-plain'    = @('both', 8, @())
+  'hare-out1'      = @('hare', 8, ($spare + @('--outside-weight', '0.37')))
+  'hare-out2'      = @('hare', 8, ($spare + @('--outside-weight', '0.135')))
+  'both8-out1'     = @('both', 8, ($spare + @('--outside-weight', '0.37')))
+  'release-closer' = @('b', 4, @())
+}
+foreach ($o in $Only) { if (-not $ways.Contains($o)) { Stop-Run "refused: no way is called $o" } }
+$names = @($ways.Keys | Where-Object { -not $Only -or $_ -in $Only })
+if ('hare' -notin $names) { Stop-Run 'refused: every way is compared with hare' }
+
+$dirty = & git status --porcelain
+if ($LASTEXITCODE -ne 0 -or $dirty) { Stop-Run 'refused: not a clean Git checkout' }
+Say "code $(& git rev-parse HEAD); ways: $($names -join ', ')"
+if (Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -match 'hare\.train ' }) {
+  Stop-Run 'refused: a model is training on this machine'
+}
+$env:PYTHONPATH = $repo
+$env:PYTHONUNBUFFERED = '1'
+$env:PYTHONDONTWRITEBYTECODE = '1'
+Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest", 'tests/test_hare_clip_path.py',
+      'tests/test_hare_lost_ball.py', 'tests/test_hare_game_table.py', 'tests/test_hare_path_score.py',
+      'tests/test_clip_framer.py', 'tests/test_homegrown_clip_framer.py')
+
+# every way for one clip or game, side by side in threes, then scores and one table
+function Measure-Ways([string]$name, [string[]]$video, [string[]]$players, [hashtable]$finds, [string]$marks, [string]$play) {
+  $here = "$Work\out\$name"
+  $calls = @()
+  foreach ($w in $names) {
+    $o = "$here\$w"
+    if (Test-Path "$o\marks.json") { continue }   # clip_path writes it last
+    if (Test-Path $o) { Rename-Item $o "$w.unfinished-$(Get-Date -Format HHmmss)" }
+    $finder, $every, $more = $ways[$w]
+    $from = if ($finder -eq 'both') { @('--finds') + $finds['b'] + @('--also') + $finds['hare'] } else { @('--finds') + $finds[$finder] }
+    $view = if ($w -eq 'release') { 'wide45' } else { 'middle22' }
+    $calls += , (@('-m', 'training.experiments.hare.clip_path') + $video + @('--players') + $players + $from +
+      @('--every', "$every") + $more + @('--framing', $view, '--out', $o, '--require-clean'))
+  }
+  for ($i = 0; $i -lt $calls.Count; $i += 3) {   # a whole game's path takes over 2 GB
+    Run-Together @($calls[$i..([math]::Min($i + 2, $calls.Count - 1))]) "$Work\logs\$name-$i"
+  }
+  foreach ($w in $names) {
+    $o = "$here\$w"
+    # the clips of old have their marks in a file of their own
+    if ($marks -and (Get-FileHash $marks).Hash -ne (Get-FileHash "$o\marks.json").Hash) { Copy-Item $marks "$o\marks.json" -Force }
+    if (Test-Path "$o\path.json") { continue }
+    Run @('-m', 'training.experiments.hare.path_score', '--work', $o, '--marks', "$o\marks.json", '--play', $play,
+          '--out', "$o\path.json", '--sightings', "$o\sightings.json", '--require-clean')
+  }
+  if (-not (Test-Path "$Work\table-$name.json")) {
+    Run (@('-m', 'training.experiments.hare.game_table', 'table', '--out-dirs', $here, '--play', $play,
+           '--out', "$Work\table-$name.json", '--require-clean', '--ways') + $names)
+  }
+  $out = @($names | Where-Object { $_ -like 'hare-out*' })
+  if ($out -and -not (Test-Path "$Work\reports\$name.json")) {
+    Run (@('-m', 'training.experiments.hare.lost_ball', 'one', '--work', "$here\hare") + @($out | ForEach-Object { "$here\$_" }) +
+      @('--marks', "$here\hare\marks.json", '--players') + $players + @('--finds') + $finds['hare'] +
+      @('--play', $play, '--out', "$Work\reports\$name.json", '--require-clean'))
+  }
+}
+
+if ($ClipWork) {
+  foreach ($c in $Clips) {
+    $i = "$ClipWork\in\$c"
+    $marks = if (Test-Path "$i\marks.json") { "$i\marks.json" } else { '' }
+    $n = (Get-Content "$i\map.json" -Raw | ConvertFrom-Json).frames.Count
+    # two clips have Detector B's finds on every 8th frame only
+    $rows = @((Get-Content "$i\b.json" -Raw | ConvertFrom-Json).samples | Select-Object -First 2)
+    $all = $names
+    if ($rows[1].native_frame - $rows[0].native_frame -gt 4) {
+      $names = @($names | Where-Object { $ways[$_][1] -eq 8 })
+      Say "$c has no finds of Detector B every 4 frames: only $($names -join ', ')"
+    }
+    Measure-Ways $c @('--case', "$i\case.json", '--frame-map', "$i\map.json", '--field', "$i\field_polygon.json") `
+      @("$i\players.json") @{ hare = @("$ClipWork\finds\$c.json"); b = @("$i\b.json") } $marks "0:$n"
+    $names = $all
+  }
+}
+$seg = "$GameWork\segments"
+$info = Get-Content "$seg\game.json" -Raw | ConvertFrom-Json
+$offset = @{}
+foreach ($s in $info.segments) { $offset[$s.seg] = $s.global_offset }
+$play = @(foreach ($p in $info.game_state) {
+  if ($p.phase -match '_half$') { "$($offset[$p.start[0]] + $p.start[1]):$($offset[$p.end[0]] + $p.end[1])" }
+}) -join ','
+New-Item -ItemType Directory -Force "$Work\out\game" | Out-Null
+foreach ($w in $names) {
+  if ((Test-Path "$GameWork\out\$w\path.json") -and -not (Test-Path "$Work\out\game\$w")) {
+    Copy-Item "$GameWork\out\$w" "$Work\out\game\$w" -Recurse
+  }
+}
+$rows = @("$GameWork\rows\b-h1.json", "$GameWork\rows\b-h2.json")
+Measure-Ways 'game' @('--game-dir', $seg, '--field', "$GameWork\field_polygon.json") $rows `
+  @{ hare = @("$GameWork\rows\hare-h1.json", "$GameWork\rows\hare-h2.json"); b = $rows } '' $play
+$reports = @(Get-ChildItem "$Work\reports" -Filter *.json -ErrorAction SilentlyContinue | ForEach-Object FullName)
+if ($reports -and -not (Test-Path "$Work\outside.json")) {
+  Run (@('-m', 'training.experiments.hare.lost_ball', 'total', '--reports') + $reports + @('--out', "$Work\outside.json", '--require-clean'))
+}
+Say 'DONE: every way chosen and scored'

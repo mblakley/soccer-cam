@@ -2,6 +2,77 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-25 — Plan: the same finds with different choosers, and different finds with the same chooser
+
+**Why.** On the whole game below, the hare is right at 71% of the marks and release 0.6.1 at 93%. Is that the finds or the
+choosing? `run_chooser.ps1`, from saved finds only; no model runs and nothing is trained.
+
+| way | finds | looks every | rule for balls lying still | view |
+|---|---|---:|---|---|
+| `hare` | hare | 8 | yes | closer |
+| `hare-plain` | hare | 8 | no, as in the release | closer |
+| `b`, `b-plain` | Detector B | 8 | yes, no | closer |
+| `release` | Detector B | 4 | no | wide |
+| `release-closer` | Detector B | 4 | no | closer |
+| `both-plain` | both together | 4 (the hare 8 on the whole game) | no | closer |
+| `both8-plain` | both together | 8 | no | closer |
+| `hare-out1`, `hare-out2` | hare, finds beside the field charged 1 or 2 | 8 | yes | closer |
+| `both8-out1` | both, the same charge of 1 | 8 | yes | closer |
+
+- **Both together** (`clip_path.together`): two finds within 12 px are one, at the place of the surer finder, with the score 1 - (1 - a)(1 - b).
+- **The charge:** the score of a find more than 25 px outside the outline is multiplied by 0.37 (or 0.135). To the chooser that is a cost of 1
+  (or 2) a look, against 2.1 for a look without a find. It is not a ban, because high balls over the far line are drawn outside too.
+
+**Material.** Lakefront SC 06.07 whole, and the four practice clips. The hare trained on all five games. Two clips have Detector B's
+finds only every 8th frame, so there the ways that look every 4 frames are left out and `b-plain` stands in for the release.
+
+**What is expected.** The release has the same path chooser. It differs only in the rule for balls lying still and in how often it looks. So
+`hare-plain` should not come near it: 65 to 72% on the whole game. `both-plain` should come within a few points of it. The charge
+should win back part of the 21 s lost to a ball beside the field, and `hare-out1` should reach 75 to 80%.
+
+**What decides, fixed before the run.** A way *reaches the release* if its share of right marks on the whole game is at most 2 points
+below, its share of judged time on a wrong object at most 2 points above, and both hold again over the judged time of the three
+timed clips together.
+- `hare-plain` reaches it: the finder was never the problem, and the hare goes on with that chooser.
+- Only a way with both finders reaches it: the hare adds nothing to position unless that way also beats the release by 2 points of right marks. It
+  needs Detector B's search as well, so its time is the release's or more.
+- None reaches it: the hare's finds are what is missing. What it still has is speed: 87 minutes of searching against 6.5 hours.
+- **The charge** is judged by itself, with the rule of `lost_ball.py` against `hare`. If both strengths pass, the smaller is taken unless
+  the larger regains at least 3 marks more both near and far.
+
+**The unseen game.** Every game with marks that is not held out is in the hare's training, so there is no free one. Lakefront SC Sullivan 06.06 is
+outside both finders' training and was named for this on 2026-12-24. It is held out: whatever is chosen here is
+measured there once, with `hare`, `release` and the chosen way only, and nothing is chosen from it.
+
+## 2026-12-25 — Result: on a whole practice game the hare follows clearly worse than release 0.6.1
+
+The plan is below ("a whole game beside the released version"). Lakefront SC 06.07, 577 marks, 186 s of judged time out of about 68 minutes of play.
+**The hare trained on this game, so this is its best case.**
+
+| | hare | release 0.6.1 | Detector B every 8 | reference detector |
+|---|---:|---:|---:|---:|
+| marks with the position right | 71% | 93% | 88% | 78% |
+| judged time on a wrong object | 23.9% | 4.6% | 3.1% | 10.8% |
+| judged time without a position | 0.9% | 0.2% | 5.5% | 4.9% |
+| marks with the ball in the picture | 438 | 551 | 526 | 514 |
+| judged losses over 2 s / over 5 s | 6 / 0 | 1 / 0 | 1 / 0 | 4 / 1 |
+| jumps of 15 / 10 degrees | 10 / 37 | 16 / 26 | 18 / 37 | 17 / 39 |
+| time to search | 87 min | 6 h 27 min, with players | | |
+
+- **What costs the hare most** (`loss_causes.py`, 53.5 s judged as lost): out of play 21.0 s; seen but not chosen 18.4 s; hidden 4.1 s;
+  not seen 3.2 s; losses too short to list 6.8 s. "Not seen" is 6%, far under the 40% fixed for more labels, so
+  the plan for more labelled games does not run.
+- **Looked at:** people behind the far goal line kick a second ball about. The hare scores it 0.9 and the game ball, on the far side, 0.35. The
+  ball moves, so the rule for balls lying still does not see it.
+- **"Far from the players" hardly ever acts,** in the release neither: it needs 12 players on the field, and the detector finds a median of 4 to 5
+  there (12 or more on about a tenth of the looks). None of the wrong seconds was charged.
+- **Are the marks fair?** 286 of the 577 come from two whole files marked throughout, so no finder chose those moments (the suggestions shown were the
+  reference detector's). There the release is right at 97%, Detector B 93%, the hare 79%, the reference 77%. The other sets were picked at hard
+  moments with suggestions from an earlier detector, or where finders disagreed; the release leads in every larger one except the near set (87%
+  against the reference's 94%). So how the marks were chosen does not explain the gap. The marks do not sit closer to Detector B's finds than to the hare's.
+- **Three passages were filmed.** In the quiet one both follow well. In the other two the hare looks at the wrong part of the field several times.
+- The first run left out the two other ways of charging far finds, because the launch command lacked the option. They run from the saved finds.
+
 ## 2026-12-24 — The swipe answers are read by one command; 13 doubtful marks leave the scores
 
 `run_swipe_answers.ps1` read all 52 answers given so far, on 11 practice games. 36 agree with the game's own mark, 15 say it cannot be told
