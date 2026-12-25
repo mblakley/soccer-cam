@@ -12,7 +12,7 @@ and not their sum, but only if they do not get in each other's way. This measure
 Every part is a process of its own below normal priority. All parts of a run start together, once each is loaded, and
 stop by themselves after ``--seconds``; what hangs is ended. Nothing is installed, no marks are read, nothing is scored,
 and the films are deleted. The least free memory of every run is written down, and a run that would start with less than
-``--least-gb`` free is refused. The hours for 90 minutes are worked out from the pace, not run.
+``--least-gb`` free is refused. Below ``--stop-gb`` everything is ended at once and no further run is started. The hours for 90 minutes are worked out from the pace, not run.
 
 Usage: python -m training.experiments.hare.laptop_load --clip CLIP.mp4 --field FIELD.json --hare RUN_DIR
        --detector-b B.onnx --stage NEW_DIR --out FILE [--seconds 120] [--any-chip] --require-clean
@@ -260,6 +260,10 @@ def work(a):
     )
 
 
+class LowMemory(RuntimeError):
+    pass
+
+
 def one_run(a, parts, command) -> dict:
     """Starts the parts, lets them go together, and reads what they wrote."""
     import psutil  # noqa: PLC0415
@@ -289,7 +293,9 @@ def one_run(a, parts, command) -> dict:
             nonlocal least
             end = time.monotonic() + limit
             while not done():
-                least = min(least, free())
+                least = min(least, now := free())
+                if now < a.stop_gb:
+                    raise LowMemory(f"stopped: only {now:.1f} GB of memory were free")
                 load.append(psutil.cpu_percent())
                 if any(p.poll() not in (None, 0) for p in pool):
                     raise RuntimeError("a part failed")
@@ -323,7 +329,8 @@ def one_run(a, parts, command) -> dict:
         tails = {
             p: (folder / f"{p}.log").read_text(errors="replace")[-600:] for p in parts
         }
-        return {"together": list(parts), "failed": str(fault), "logs": tails}
+        out = {"together": list(parts), "failed": str(fault), "logs": tails}
+        return out | {"low_memory": isinstance(fault, LowMemory)}
     finally:
         for p in pool:
             with contextlib.suppress(OSError):
@@ -344,6 +351,7 @@ def main(argv=None):
     ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--batch", type=int, default=8)
     ap.add_argument("--least-gb", type=float, default=6)
+    ap.add_argument("--stop-gb", type=float, default=4)
     ap.add_argument("--any-chip", action="store_true", help="a trial on an NVIDIA card")
     ap.add_argument("--part", help=argparse.SUPPRESS)
     ap.add_argument("--require-clean", action="store_true")
@@ -367,6 +375,8 @@ def main(argv=None):
         for parts in RUNS:
             rows.append(one_run(a, parts, command))
             print(json.dumps(rows[-1]), flush=True)
+            if rows[-1].get("low_memory"):
+                break
             time.sleep(PAUSE_S)
     finally:
         shutil.rmtree(a.stage, ignore_errors=True)
