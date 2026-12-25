@@ -34,7 +34,9 @@ processor, a laptop only after that. The aim is a smooth path that is roughly ri
 - **Time:** a path over a whole game takes 15 minutes. With 8 crops at once and a quicker input, looking for the ball works
   out to about 2 hours a game on a graphics chip (6 before) and 3 on the 4070 machine's processor, with the same finds. The
   aim is 3.5 hours for the whole film on a processor. Wide strips are tried after the proof run and the trainings.
-- **Next, in this order:** the marks by keyframe cycle and by nearest player; a find scored on several frames, on four unseen games; the six
+- **2026-12-24, keyframes and players:** a look every 20 frames, even on keyframes, does not replace one every 8 (80.9% right
+  against 86.8%). The hare's long losses do not start as unseen jumps between players, so no rule for that is built.
+- **Next, in this order:** a set of pictures of the ball at near players' feet; a find scored on several frames, on four unseen games; the six
   trainings left of the size round; the whole-game test on Fairport 05.28 (practice); then once on the unseen
   Lakefront SC Sullivan 06.06, whose finder scores were read before.
 - **Open:** a look every 8 frames is a timer. That is fine for tests; what starts a search in the product is

@@ -61,7 +61,52 @@ a keyframe every 20 frames. **No effect of the size asked for (5 points or more)
 | Hare, ball among the finds | 0.0 points | -4.0 to +3.4 |
 | Reference detector, first find is the ball | +1.5 points | -5.3 to +7.9 |
 
-So nothing is planned around keyframes from this. Questions 2 to 4 follow.
+So nothing is planned around keyframes from this.
+
+## 2026-12-24 — Result: looks on keyframes are the best of five, but too few; the long losses are not jumps between players
+
+Questions 2 to 4 of "does the keyframe cycle matter" below. Job 3134i, code `b42c3ccb`, Lakefront 06.10, Cuyahoga and Western
+05.30, v8 seed 1, spare balls left out. **192 s could be judged** of about 397 s of video, and 113 s of those are Western.
+
+**2. One look every 20 frames, starting at different places after a keyframe**
+
+| Looks | Right ball | Near it | Wrong object | Lost for over 2 / 5 / 10 s | Longest |
+|---|---:|---:|---:|---|---:|
+| every 8 frames, as now | 86.8% | 4.2% | 9.0% | 4 / 1 / 0 | 9.5 s |
+| every 20, on the keyframe | 80.9% | 7.7% | 11.4% | 4 / 1 / 0 | 9.9 s |
+| every 20, 4 after | 76.6% | 9.5% | 13.9% | 5 / 2 / 0 | 9.8 s |
+| every 20, 8 after | 74.0% | 7.9% | 18.0% | 7 / 3 / 0 | 9.5 s |
+| every 20, 12 after | 77.7% | 9.2% | 13.1% | 6 / 1 / 0 | 9.8 s |
+| every 20, 16 after | 78.7% | 8.9% | 12.4% | 4 / 2 / 1 | 10.1 s |
+
+- On the keyframe is ahead of the other four, so the first rule is met and asks for another test. It is weak: one of five is
+  best by chance in one case of five, it is not ahead on Western, and question 1 found no effect on 1,277 marks.
+- The second rule fails: 5.9 points less on the right ball (2 allowed) and 2.4 more on a wrong object (1 allowed). **A look every
+  20 frames does not replace one every 8.**
+- Gaps up to 2 s are filled here. With 1 s, as in the rule's figure, the looks of Western lie a hair more than 1 s apart, so
+  that clip drops out nearly whole. The order at the top is the same and the second rule fails there too.
+- A stretch counts as lost from leaving the right ball until it is back, "near it" included.
+
+**3. Where the ball is, against the players**
+
+| Ball | Marks | Hare's path right | Detector B's path right | Hare, share of time right / wrong |
+|---|---:|---:|---:|---:|
+| clear of all players | 121 | 87% | 89% | 86% / 9% |
+| within 30 px of one | 97 | 94% | 74% | 95% / 3% |
+| inside a player's box | 74 | 80% | 86% | 80% / 15% |
+
+Under 90% in the clear, so the work is not only on who has the ball. (Detector B: 122, 98 and 72 marks.)
+
+**4. Passing unseen from one player to another.** None of the 4 stretches on a wrong object starts that way with the hare, 3 of 9
+with Detector B, and there the rule would also have blocked 27 of 339 steps that end on the right ball. No stretch was near
+the camera. The rule cannot be met; **it is not built.**
+
+**Read afterwards, not planned: the longest loss.** All 13 marks near the camera are from one passage of 19 s in Western, and the
+path is wrong in all 13. A long pass goes to the near left corner. In 4 of the 13 the ball is the hare's best find at the
+look beside the mark, in 2 more its second, with scores of 0.6 to 0.98; in the other 7 it is out of play or not found. The path follows
+something slow on the far side instead. So this loss is made by the choosing. A suspect: the path chooser adds a cost to
+finds far from most players and waives it only where two finders agree. The hare works alone, so it is never waived.
+That is not shown yet.
 
 ## 2026-12-24 — The product's default view gives the camera path of the view Mark chose
 
