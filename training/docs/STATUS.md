@@ -1,5 +1,15 @@
 # Current Status
 
+## 2026-12-24 — Clips from a tag file
+
+- **Status → Clips from a tag file** opens a file of tags from Moment Tagger, finds the recording, asks once
+  where one tag happened, and cuts a clip of each tag into the recording's `clips` folder. It needs no
+  account and nothing leaves the computer.
+- These clips are at most 3840 wide and 14 Mbit/s. Measured on a laptop: 30 seconds from a 7680x2160 H.265
+  recording is 54 MB and takes 40 to 95 seconds; 29 seconds of 1920x1080 is 52 MB in 16 seconds. Other
+  clips are cut as before.
+- Not tried yet with a file from a real game.
+
 ## 2026-12-24 — PlayMetrics sign-in works again
 
 - The public PlayMetrics web key that Soccer-Cam carries had expired, so no PlayMetrics login could work.

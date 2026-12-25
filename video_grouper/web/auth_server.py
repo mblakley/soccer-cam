@@ -1687,6 +1687,7 @@ def create_app(
     resume_recording: Callable[[str], Awaitable[None]] | None = None,
     cancel_questions: Callable[[str], None] | None = None,
     on_local_action: Callable[[], None] | None = None,
+    tag_clips: Any | None = None,
 ) -> FastAPI:
     """Build the FastAPI app for the headless auth server.
 
@@ -1753,6 +1754,12 @@ def create_app(
         app.include_router(_build_stitch(config_path, storage))
 
     app.include_router(folder_list.build_router())
+
+    if tag_clips is not None:
+        from video_grouper.web import tag_clips as tag_pages
+
+        app.include_router(tag_pages.build_router(tag_clips))
+        app.add_exception_handler(tag_pages.Gone, tag_pages.gone)
 
     # Connect YouTube through the publisher (TTT) client + a quota project
     # the user owns. Routes explain themselves when the build has no client.
@@ -1931,7 +1938,8 @@ def create_app(
             + _render_older_recordings_link(
                 older_recordings.older_recordings(storage_path)
             ),
-            "GAMES_LIST": overview.games_list(games, GROUP_STATUS_LABELS, waiting),
+            "GAMES_LIST": overview.games_list(games, GROUP_STATUS_LABELS, waiting)
+            + (overview.TAG_FILE_LINK if tag_clips is not None else ""),
             "GAMES_BLOCK": _render_games_section(
                 games,
                 _configured_pipeline_steps(config_path),

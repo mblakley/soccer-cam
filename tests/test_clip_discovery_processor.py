@@ -25,6 +25,7 @@ from video_grouper.task_processors.clip_discovery_processor import (
 )
 from video_grouper.task_processors.clip_processor import ClipProcessor
 from video_grouper.task_processors.register_tasks import register_service_tasks
+from video_grouper.task_processors.services.clip_timeline import recording_files_of
 from video_grouper.utils.ffmpeg_utils import combine_videos, trim_video
 from video_grouper.utils.paths import get_trimmed_video_path
 from video_grouper.utils.recording_timeline import (
@@ -61,7 +62,7 @@ def mock_ffmpeg(request, monkeypatch):
             return 0.0, 5100.0
 
         monkeypatch.setattr(
-            "video_grouper.task_processors.clip_discovery_processor.get_video_stream_timing",
+            "video_grouper.task_processors.services.clip_timeline.get_video_stream_timing",
             video_timing,
         )
     yield None
@@ -306,7 +307,7 @@ async def test_late_clip_uses_the_published_timeline_and_ends_with_the_video(tmp
     await processor.discover_work()
 
     [task] = clips.tasks
-    files = processor._get_recording_files(state)
+    files = recording_files_of(state)
     spans = playback_spans(camera_spans(str(raw), files), "America/New_York")
     match = match_playback_span(datetime(2026, 7, 1, 14, 0, 28, tzinfo=UTC), spans)
     assert match is not None

@@ -194,6 +194,44 @@ def _camera_settings_samples():
     return plan, done
 
 
+def _tag_pages() -> dict[str, str]:
+    from datetime import UTC, datetime
+
+    from video_grouper.task_processors.tag_clip_processor import NOT_READY, Recording
+    from video_grouper.utils.tag_file import Tag, TagFile
+    from video_grouper.web import tag_clips
+
+    at = datetime(2026, 8, 22, 14, 0, tzinfo=UTC)
+    tags = [
+        Tag("a" * 10, at, "Goal", "Sam", True),
+        Tag("b" * 10, at, "Save", "", False),
+        Tag("c" * 10, at, "", "Alex", False),
+    ]
+    end = datetime(2026, 8, 22, 11, 5)
+    folder = r"D:\Soccer-Cam\2026.08.22-09.30.00\clips"
+    return {
+        "tags.html": tag_clips.render_open(),
+        "tags-recording.html": tag_clips.render_recordings(
+            "/tags/x",
+            TagFile("vs Rovers", tags),
+            [
+                Recording("2026.08.22-09.30.00", end, 3, ""),
+                Recording("2026.08.22-11.10.00", end, 1, NOT_READY),
+            ],
+        ),
+        "tags-when.html": tag_clips.render_when("/tags/x", tags[0], 0, 3, 0),
+        "tags-clips.html": tag_clips.render_clips(
+            "/tags/x",
+            [(tags[0], 761.0, False), (tags[1], 1502.0, False), (tags[2], 90.0, True)],
+            1,
+            folder,
+            60.0,
+            120.0,
+        ),
+        "tags-making.html": tag_clips.render_open("", 2, 1, folder),
+    }
+
+
 def render_all() -> dict[str, str]:
     """Return ``{filename: html}``: every served page, plus notable states
     and the four tally swatches. See ``_GROUPS`` for which is which."""
@@ -296,6 +334,7 @@ def render_all() -> dict[str, str]:
         # layout is real.
         "stitch.html": stitch_calibration._render_page({"errors": []}),
         "older-recordings.html": auth_server._render_older_recordings_page(_OLDER),
+        **_tag_pages(),
         "skip-download.html": auth_server._render_skip_confirm_page(_STUCK[0]),
     }
 
@@ -465,6 +504,7 @@ _GROUPS: list[tuple[str, str, list[tuple[str, str, str]]]] = [
             ),
             ("older-recordings.html", "Older recordings", "/older-recordings"),
             ("stitch.html", "Line up the picture", "/stitch"),
+            ("tags.html", "Clips from a tag file", "/tags"),
             ("signed-in.html", "Signed in", "after OAuth"),
         ],
     ),
@@ -483,6 +523,10 @@ _GROUPS: list[tuple[str, str, list[tuple[str, str, str]]]] = [
             ),
             ("setup-tracking-autocam.html", "Ball tracking — AutoCam missing", ""),
             ("skip-download.html", "Skip a failing download — confirm", ""),
+            ("tags-recording.html", "Tag file — which recording", ""),
+            ("tags-when.html", "Tag file — where it happened", ""),
+            ("tags-clips.html", "Tag file — which clips", ""),
+            ("tags-making.html", "Tag file — making the clips", ""),
         ],
     ),
     (

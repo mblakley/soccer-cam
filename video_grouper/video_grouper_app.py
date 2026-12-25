@@ -17,6 +17,7 @@ from video_grouper.task_processors import (
     VideoProcessor,
 )
 from video_grouper.task_processors.register_tasks import register_service_tasks
+from video_grouper.task_processors.tag_clip_processor import TagClipProcessor
 from video_grouper.task_processors.update_check_processor import UpdateCheckProcessor
 from video_grouper.utils.config import Config
 from video_grouper.utils.error_tracker import ErrorTracker
@@ -608,6 +609,11 @@ class SoccerCamApp:
                 changes=self.remote_changes if use_shared_session else None,
             )
 
+        # Clips from a tag file someone opens on the web page. Needs no account.
+        self.tag_clip_processor = TagClipProcessor(
+            self.storage_path, self.config, self.resource_manager
+        )
+
         # TTT job handler (optional) + single TTTPoller.
         self.ttt_job_processor = None
         self.ttt_poller = None
@@ -764,6 +770,7 @@ class SoccerCamApp:
                 self.video_processor,
                 self.upload_processor,
                 self.archive_processor,
+                self.tag_clip_processor,
             ]
         )
         if self.ntfy_processor:
@@ -961,6 +968,7 @@ class SoccerCamApp:
                     if self.ntfy_processor
                     else None,
                     on_local_action=self.remote_changes.request_check_in,
+                    tag_clips=self.tag_clip_processor,
                 )
 
                 page_server = PageServer(
@@ -1444,6 +1452,9 @@ class SoccerCamApp:
         }
         if self.clip_processor:
             sizes["clips"] = self.clip_processor.get_queue_size()
+        tag_clips = getattr(self, "tag_clip_processor", None)
+        if tag_clips is not None:
+            sizes["tag_clips"] = tag_clips.get_queue_size()
         return sizes
 
     def get_queue_status_summary(self):
@@ -1496,6 +1507,7 @@ class SoccerCamApp:
                 getattr(self, "reprocess_request_processor", None),
             ),
             ("clips", self.clip_processor),
+            ("tag_clips", getattr(self, "tag_clip_processor", None)),
             # The config-driven pipeline (AutoCam render) runs the
             # longest task in the whole app -- tens of minutes per
             # game. It was missing here, so the upgrade quiescence

@@ -17,6 +17,7 @@ class QueueType(Enum):
     PIPELINE = "pipeline"
     CLIP_REQUEST = "clip_request"
     CLIPS = "clips"
+    TAG_CLIPS = "tag_clips"  # from a tag file someone opened here
     ARCHIVE = "archive"
     # TTT cloud features — each polled into a QueueProcessor by TTTPoller.
     TTT_HIGHLIGHT_REEL = "ttt_highlight_reel"

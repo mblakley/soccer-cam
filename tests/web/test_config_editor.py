@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -817,6 +819,10 @@ def test_the_list_shows_videos_and_the_drives(client, tmp_path, monkeypatch):
     (videos / "film.mp4").touch()
     monkeypatch.setattr(
         "video_grouper.utils.video_folder.recorded", lambda kind: str(videos)
+    )
+    monkeypatch.setattr(
+        "video_grouper.web.folder_list.shutil.disk_usage",
+        lambda _: SimpleNamespace(free=812 * 10**9),
     )
     top = client.get("/api/folders").text
     assert "<span>Videos</span>" in top and "GB free" in top
