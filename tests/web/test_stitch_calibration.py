@@ -18,6 +18,7 @@ import copy
 import functools
 import hashlib
 import json
+import re
 import sys
 import types
 from pathlib import Path
@@ -292,6 +293,19 @@ def test_page_renders_and_states_the_constraints_it_must_state(client):
     assert "does not have this limitation" in low
 
 
+def _words(body: str) -> str:
+    """The page's own text, without its script, styles and tags."""
+    body = re.sub(r"(?s)<(script|style).*?</\1>", " ", body)
+    return " ".join(re.sub(r"<[^>]+>", " ", body).split())
+
+
+def test_the_page_says_to_use_the_soccer_cam_computer(client):
+    body = client.get("/stitch").text
+    assert "Do this on the computer that runs Soccer-Cam." in body
+    for advice in ("auth_server_bind", "config.ini", "0.0.0.0", "LAN"):
+        assert advice not in _words(body)
+
+
 def test_the_page_is_built_for_the_phone_that_will_actually_run_it(client):
     """The client is a phone held at the pitch side, and that is structural.
 
@@ -325,8 +339,6 @@ def test_the_page_is_built_for_the_phone_that_will_actually_run_it(client):
     assert "AbortController" in body and "MEASURE_TIMEOUT_MS = 9000" in body
     # The dock is fixed to the bottom of a phone viewport, in thumb reach.
     assert ".dock { position:fixed" in body
-    # And the way in from a phone at all, which is a config fact, not a wish.
-    assert "auth_server_bind" in body
 
 
 def test_the_page_makes_standing_in_the_seam_a_step_rather_than_a_tip(client):

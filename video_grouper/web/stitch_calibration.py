@@ -17,10 +17,8 @@ zoom and an axis-locked drag, a thumb-sized roll control, everything else
 folded away, every score request bounded by a timeout, and numbers that are
 visibly stale the instant the curve moves rather than silently wrong.
 
-Reaching it from a phone at all needs ``[TTT].auth_server_bind`` set to the
-machine's LAN address -- the app's host allowlist is loopback plus that value
-(``web/auth_server.py``), and ``0.0.0.0`` deliberately does *not* widen it. The
-page says so where an operator will read it.
+By default the page answers only on the computer that runs Soccer-Cam, and it
+says so.
 
 **The live `Snap` is the primary door.** The field loop is: tripod, snap,
 adjust, apply, re-snap to confirm. Opening a frame from an archived game stays,
@@ -3403,6 +3401,7 @@ __CHROME_TOPBAR__
 
 <main class="shell">
 <h1 class="headline">Stitch seam calibration</h1>
+<p>Do this on the computer that runs Soccer-Cam.</p>
 <p class="lede">Built for a phone at the touchline: aim, put someone in the seam, snap,
 judge the seam by eye, send the geometry back. The curve you author <em>is</em> the
 calibration artifact &mdash; there is no separate export. This is a <b>check</b>-and-correct
@@ -3723,17 +3722,6 @@ __BANNER__
       <button class="btn btn-sm" id="open">Open frame</button>
     </div>
     <p class="mono faint" id="openstate"></p>
-  </details>
-
-  <details class="panel">
-    <summary>Reaching this <span class="accent">from a phone</span></summary>
-    <p class="faint">The app answers on loopback by default and rejects any other
-      <span class="mono">Host</span> header, which is a deliberate DNS-rebinding defence. To use it
-      from a phone on the same network, set <span class="mono">[TTT] auth_server_bind</span> in
-      <span class="mono">config.ini</span> to this machine's LAN address and browse to
-      <span class="mono">http://&lt;that address&gt;:8765/stitch</span>. Setting it to
-      <span class="mono">0.0.0.0</span> binds everywhere but does <em>not</em> widen the allowlist,
-      so it will still refuse &mdash; name the address.</p>
   </details>
 
 </div>
