@@ -102,7 +102,8 @@ expected. The two games: Fairport 05.28 15 of 117 (12.8%); Lakefront 06.07 9 of 
 moments both of B's errors scored above 0.7), so the 20 and 20 are looked at as well.
 
 **The arms, three seeds each,** everything else the same. First `asis`, `cleaned` and `none`, about 5 hours with the count; `with` only afterwards:
-- `asis`: the training data as it is;
+- `asis`: the training data as it is, without the 576 windows on checked wrong finds. That is v8's recipe less the two practice games, the `without` arm of the round of 2026-12-24. Its three seeds exist and are used
+  again if the training code has not changed since. (Until 2026-12-25 the plan built on the arm `with`; that arm was 191 against v8's 231 on the unseen games, 47 of the difference on Pittsford 05.07 alone.);
 - `none`: without all 1,646 machine-made positions near the camera;
 - `cleaned`: without the machine-made positions near the camera at which Detector B has no find of 0.3 or more within 30 px;
 - `with`: `cleaned` and the new moments, those in doubt and as many where the hare was right.
@@ -125,6 +126,25 @@ these moments, not new games. 26 balls are few, so a gain of 1 to 3 says nothing
 B's 16 training games. Unseen by both are only games of the older camera at about half the resolution, without marks. The held-out games are not used for this choice.
 **What a fresh game needs:** about 150 near marks in at least 50 passages, for an 80% chance to see a gain of 10 points (15 of 100 won, 5 lost) with a 95% interval above 0; about 80 marks for a gain of 15.
 **Proposed rule for 150 marks:** at least 10 more with the ball first, the interval above 0, neither half loses more than 2, far marks unchanged, less than 20 minutes added per game on the 4070 (10 to 15 expected: 18 ms a crop, 10,000 looks, 3 to 5 near finds).
+
+**The next new game (2027-01-03) is indoors:** a smaller field, fewer players, other light. It is a first look and cannot stand for outdoor games. Written down before it is recorded:
+- **It passes:** the way works where the ball is large and near. It is built as an option that is off, and waits for the next outdoor game. No setting changes.
+- **It fails:** first it is asked why. If the ball is not among the hare's near finds, or Detector B does not rank it first in the whole picture either, both finders are strange to indoor pictures (the hare trained on one indoor game, Detector B on none that is known),
+  and this says nothing about outdoor games. If the ball is among the hare's finds and B ranks it first in the whole picture but not on the crops, the way itself is at fault and is dropped.
+- The charge for lying far from the players needs twelve on the field, so with a smaller team it is off. Its results do not carry over either.
+- The recording changes its picture profile every 6:15 (four profiles). The near marks are drawn evenly from the four by the recording's list of blocks, leaving out the seconds around each change. All marks decide;
+  beside them stand the blocks with the normal profile alone and the recording's seam values. The marks also serve the comparison of the profiles (15 a block), so nobody marks twice.
+
+## Planned 2026-12-25 — the next job on saved finds, rules fixed before the run
+
+It follows the repeat of Lakefront 06.07 and uses the processor only, on the practice material whose players come from both searches. Every table gets a second column, *play only*, in which stretches the marks call out of play do not
+count as lost. Every difference in right marks is given with its 95% interval, drawn again by passage (marks at most 10 s apart are one passage), because neighbouring marks repeat each other.
+1. **The released path without the charge for lying far from the players** (`release-off` against `release`), first. It passes with more right marks on the whole game and in total, and no more time on a wrong object on any game or
+   passage, the two of Fairport 05.30 with a spare ball included. Detector B trained on these games, and a spare ball, which the charge is there for, hardly occurs in them. Both are said with the result.
+2. **Detector B's finds near the camera and the hare's far away,** split where the marks are split. This is the most that scoring the hare's near finds with Detector B could give. If it does not come near `release`, that plan is dropped.
+3. **How long instead of a charge at each look:** a passage outside the outline for longer than N seconds, with twelve or more players on the field, is struck out and chosen again without those finds. N comes from the marks alone, before
+   the run: the longest run of marks with the game ball outside, rounded up. It passes with no passage of 10 s or more beside the field and no fewer right marks than without any charge.
+4. **Detector B every 8 frames** stays in the table beside every 4: half the search time.
 
 ## Planned 2026-12-25 — a panel of assistants in a person's place, only if it is needed
 
