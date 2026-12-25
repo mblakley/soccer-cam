@@ -2,6 +2,10 @@
 
 ## 2026-12-25 — Player tracks: shirt numbers from chosen views
 
+**First thing to do for whoever continues:** run `view_names.py read` end to end on one game. That step
+(video to reads) has never been run. The numbers below come from reads made by a separate run script with
+the same views, cut and weights; only `choose` and `name` were checked, against those stored reads.
+
 Reading the tuned reader only on views at least 90 px tall (running away from the camera, plus one every
 2 s) and naming a piece on 3 agreeing confident reads takes named time from 62.3% to 66.7% on Pittsford and
 62.9% to 65.8% on Niagara, with no names on pieces whose number a person cannot read (EXP-TRACKS-08).
