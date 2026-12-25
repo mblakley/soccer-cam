@@ -1,0 +1,56 @@
+# A one-off check on this branch only; not for main.
+name: Check which folders the service's account can use
+on:
+  push:
+    branches: [check-service-folder-rights]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        lfs: false
+    - uses: actions/setup-python@v7
+      with:
+        python-version: '3.13'
+    - shell: pwsh
+      run: |
+        $ErrorActionPreference = "Stop"
+        New-Item -ItemType Directory C:\try, C:\try\repo, C:\try\out | Out-Null
+        Copy-Item video_grouper C:\try\repo -Recurse
+        python -m venv C:\try\venv
+        C:\try\venv\Scripts\python.exe -m pip install -q pywin32 pydantic
+        icacls C:\try\out /grant "*S-1-1-0:(OI)(CI)M" | Out-Null
+        $n = 0
+        foreach ($d in @("N","NTFS"), @("X","EXFAT")) {
+          $n++
+          "create vdisk file=C:\try\d$n.vhd maximum=600 type=expandable`nselect vdisk file=C:\try\d$n.vhd`nattach vdisk`ncreate partition primary`nformat fs=$($d[1]) quick`nassign letter=$($d[0])" | Set-Content C:\try\dp.txt -Encoding ascii
+          diskpart /s C:\try\dp.txt | Select-Object -Last 4
+        }
+        icacls N:\
+        New-Item -ItemType Directory "N:\Made by the user" | Out-Null
+        $videos = "$env:USERPROFILE\Videos"; $docs = "$env:USERPROFILE\Documents"
+        New-Item -ItemType Directory $videos, $docs, "$videos\Family" -Force | Out-Null
+        "secret" | Set-Content "$videos\private.mp4"
+        icacls $videos
+        sc.exe create SoccerCamService binPath= "C:\Windows\System32\cmd.exe" obj= "NT SERVICE\SoccerCamService"
+        sc.exe privs SoccerCamService SeChangeNotifyPrivilege
+        function Try-As-Service($name, $use) {
+          @{ use = $use; videos = $videos } | ConvertTo-Json | Set-Content C:\try\job.json -Encoding utf8
+          $a = New-ScheduledTaskAction -Execute C:\try\venv\Scripts\python.exe -Argument "C:\try\probe.py C:\try\out\$name.json"
+          $p = New-ScheduledTaskPrincipal -UserId "NT SERVICE\SoccerCamService" -LogonType ServiceAccount -RunLevel Limited
+          Register-ScheduledTask -TaskName Probe -Action $a -Principal $p -Force | Out-Null
+          Start-ScheduledTask Probe
+          foreach ($i in 1..60) { Start-Sleep 1; if ((Get-ScheduledTask Probe).State -ne "Running") { break } }
+          Write-Host "=== $name, result $((Get-ScheduledTaskInfo Probe).LastTaskResult)"
+          Get-Content "C:\try\out\$name.json" -Raw
+        }
+        Copy-Item .github\check\probe.py C:\try
+        Try-As-Service "before" @{ "NTFS drive, new folder" = "N:\Soccer-Cam"; "NTFS drive, the user's folder" = "N:\Made by the user"; "exFAT drive" = "X:\Soccer-Cam"; "C:, new folder" = "C:\Soccer Videos"; "Public Videos" = "C:\Users\Public\Videos\Soccer-Cam"; "Videos" = "$videos\Soccer-Cam"; "Windows" = "C:\Windows\Soccer-Cam"; "Program Files" = "C:\Program Files\Soccer-Cam" }
+        # Look at the names, and make folders; this folder only.
+        foreach ($f in $videos, $docs) { icacls $f /grant "NT SERVICE\SoccerCamService:(RD,AD,RA,REA,RC,S)" }
+        Try-As-Service "after" @{ "Videos" = "$videos\Soccer-Cam"; "Documents" = "$docs\Soccer-Cam"; "Videos, the user's folder" = "$videos\Family" }
+        icacls $videos; icacls "$videos\Soccer-Cam"; icacls "$videos\Soccer-Cam\kept.txt"; icacls "$videos\Family"
