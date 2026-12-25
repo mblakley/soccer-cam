@@ -124,6 +124,11 @@ class PathConfig:
     pan_edge: float = 0.9
     tilt_dead_zone: float = 0.35
     tilt_edge: float = 0.85
+    # Aim this share of the half view below the ball, so the ball sits above the middle.
+    tilt_aim: float = 0.0
+    # The same for play near the camera, reached where the view is 1.5 times its narrowest and
+    # wider; negative aims above the ball, so that players behind it show. None: as far away.
+    tilt_aim_near: float | None = None
     pan_speed_deg_s: float = 30.0
     pan_accel_deg_s2: float = 40.0
     tilt_speed_deg_s: float = 8.0
@@ -133,6 +138,8 @@ class PathConfig:
     lens_smooth: tuple = (4.0, 200.0, 2000.0)
     lens_dead_zone_deg: float = 2.5
     max_blank: float = 0.04  # planning margin under the 0.05 limit
+    # Stay this far inside that range: stabilization moves the picture a little afterwards.
+    blank_margin_deg: float = 0.0
     # Aim the camera at the ball track's flight arcs instead of their straight fill. Off: the
     # camera only has to keep a flight in view, and the arc would make it bob.
     camera_follows_flight_arc: bool = False
@@ -1339,9 +1346,25 @@ def plan_clip(
         path_cfg.max_blank,
         reference_projection=reference_projection,
     )
+    aim = np.full(n, path_cfg.tilt_aim)
+    if path_cfg.tilt_aim_near is not None:
+        narrowest = path_cfg.lens_min_deg
+        aim = np.interp(
+            lens_path,
+            [narrowest, 1.5 * narrowest],
+            [path_cfg.tilt_aim, path_cfg.tilt_aim_near],
+        )
+    if path_cfg.blank_margin_deg:
+        spare = np.clip((tilt_hi - tilt_lo) / 2, 0.0, path_cfg.blank_margin_deg)
+        tilt_lo, tilt_hi = tilt_lo + spare, tilt_hi - spare
     tilt = l1_path_chunked(
         [
-            (ball_pitch, path_cfg.tilt_dead_zone * half_v, w_ball, 0),
+            (
+                ball_pitch + aim * half_v,
+                path_cfg.tilt_dead_zone * half_v,
+                w_ball,
+                0,
+            ),
             (ball_pitch, path_cfg.tilt_edge * half_v, path_cfg.edge_weight * w_ball, 0),
             (crowd_pitch, path_cfg.tilt_dead_zone * half_v, w_lost, 0),
             # the blank-share range is soft: hard bounds that move faster than the

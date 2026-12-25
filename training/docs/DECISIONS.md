@@ -6,6 +6,30 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-24: The film shows a closer view, chosen by watching
+
+**Context.** The film showed about 45 m of field around the ball. Players on the far side were small, and a black
+corner from outside the recording was often in the picture. Several closer views were measured on three
+practice clips, by a rule fixed before: the ball may leave the picture in at most 2% more of the human-marked
+moments than before, with no black.
+
+**Decision (Mark).** The closest view is the default: 32 m of field around the ball, far play at mid-height, play near
+the camera in the lower half with the players behind it in view, and no black. Mark chose it after watching
+one minute of both views, one above the other. **It did not pass the rule:** on two clips with 227 marked
+moments the ball is in the picture 205 times, before 210, and 206 were needed. On a third clip both keep 65 of 65.
+
+| On the third clip | Before | Closer view |
+|---|---:|---:|
+| Players far / near, median height in the film | 77 / 128 px | 127 / 189 px |
+| Pan speed, 95th percentile | 7.2 deg/s | 8.8 deg/s |
+| Pan reversals a minute | 5.9 | 8.5 |
+
+- Most of the lost moments are high kicks at the top edge of the recording, or a wrong ball position. Both views are
+  measured again when the ball finding improves, with a 28 degree view beside them that did pass the rule.
+- A recording with fewer than 900 pixels across the closest picture keeps the earlier view, because the closer one
+  would be too soft: at 4096 pixels wide it has about 500.
+- `select_framer_view` (`auto`, `closer`, `wider`) sets it by hand.
+
 ## 2026-12-24: Files with passwords belong to the person who installed Soccer-Cam
 
 **Context.** `config.ini` holds the camera password as text, and under `C:\ProgramData` every Windows
