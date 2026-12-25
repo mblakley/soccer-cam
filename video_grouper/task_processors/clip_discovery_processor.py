@@ -30,6 +30,7 @@ from .services.clip_timeline import (
     read_clip_timeline,
     recording_files_of,
 )
+from .services.sync_tunes import SyncTunes
 from .services.timestamp_matcher import compute_clip_boundaries
 from .tasks.clips.clip_extraction_task import ClipExtractionTask, source_version
 
@@ -157,6 +158,7 @@ class ClipDiscoveryProcessor(PollingProcessor):
         super().__init__(storage_path, config, poll_interval)
         self.api_client = api_client
         self.changes = changes
+        self.sync_tunes = SyncTunes(api_client, config.app.timezone)
         self.clip_processor = clip_processor
         clip_processor.on_clip_unfinished = self.clip_unfinished
         # In-memory set of tag ids currently being processed. Discovery polls
@@ -337,6 +339,11 @@ class ClipDiscoveryProcessor(PollingProcessor):
 
         # Look up the game session via API
         game_session = await self.api_client.get_game_session_by_dir(group_name)
+        if game_session:
+            # First: the server times the tags by the tunes found here.
+            await self.sync_tunes.report(
+                game_session["id"], group_dir, recording_files_of(state_data)
+            )
         pending_tags = (
             await self.api_client.get_pending_tags(game_session["id"])
             if game_session

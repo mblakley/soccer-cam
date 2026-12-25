@@ -83,6 +83,8 @@ class FakeMomentApi:
         self.retry_safe = False
         self.error_count = 0  # MomentApiClient.error_count
         self.fail_lookups = 0  # this many session lookups fail (an error)
+        self.sync_presses: list[dict] = []
+        self.fail_sync_presses = 0  # this many lookups of them fail (an error)
 
     def add_tag(self, tag_id: str, tagged_at: str = TAG_AT_10_10) -> None:
         self.tags[tag_id] = {
@@ -99,6 +101,17 @@ class FakeMomentApi:
             self.error_count += 1
             return None  # what the client returns on an HTTP error
         return self.sessions.get(recording_group_dir)
+
+    async def get_sync_presses(self, game_session_id: str):
+        if self.fail_sync_presses > 0:
+            self.fail_sync_presses -= 1
+            self.error_count += 1
+            return []  # what the client returns on an HTTP error
+        return self.sync_presses
+
+    async def update_sync_press(self, anchor_id, **result):
+        self.calls.append(f"press:{anchor_id}:{result['status']}")
+        return True
 
     async def get_pending_tags(self, game_session_id: str):
         self.calls.append(f"pending:{game_session_id}")
@@ -734,6 +747,59 @@ async def test_a_failed_check_is_retried_after_a_growing_wait(tmp_path):
     await processor.discover_work()  # works
 
     assert [t.tag_id for t in clips.tasks] == ["tag-00000001"]
+
+
+@pytest.mark.asyncio
+async def test_sync_tunes_are_reported_before_the_tags_are_asked_for(
+    tmp_path, monkeypatch
+):
+    """The server times the tags by the tunes, and a tag is cut only once."""
+    _stage_group(tmp_path, "complete")
+    api = _api_with_tag()
+    api.sync_presses = [
+        {
+            "id": "press-1",
+            "chirp_pattern": "v2-G6-E7-B6-C7-D7",
+            "device_timestamp": "2026-07-01T14:01:00+00:00",
+            "status": "pending",
+        }
+    ]
+    module = "video_grouper.task_processors.services.sync_tunes"
+    monkeypatch.setattr(f"{module}.camera_spans", lambda *a: ["span"])
+    monkeypatch.setattr(f"{module}.playback_spans", lambda *a: ["span"])
+    monkeypatch.setattr(f"{module}._listen", lambda *a: [(60.0, 1782914500.0)])
+    processor, clips, _ = _processor(tmp_path, api)
+
+    await processor.discover_work()
+
+    assert api.calls.index("press:press-1:detected") < api.calls.index(
+        f"pending:{SESSION}"
+    )
+    assert len(clips.tasks) == 1
+
+
+@pytest.mark.asyncio
+async def test_tags_wait_when_the_sync_presses_cannot_be_asked_for(tmp_path):
+    _stage_group(tmp_path, "complete")
+    api = _api_with_tag()
+    api.fail_sync_presses = 1
+    processor, clips, clock = _processor(tmp_path, api)
+
+    await processor.discover_work()
+    assert clips.tasks == []
+    clock.now += processor.retry_seconds
+    await processor.discover_work()
+    assert len(clips.tasks) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_failure_to_listen_leaves_the_tags_as_they_are(tmp_path):
+    _stage_group(tmp_path, "complete")
+    api = _api_with_tag()
+    api.sync_presses = [{"chirp_pattern": "v2-G6-E7-B6-C7-D7"}]  # no time in it
+    processor, clips, _ = _processor(tmp_path, api)
+    await processor.discover_work()
+    assert len(clips.tasks) == 1
 
 
 @pytest.mark.asyncio
