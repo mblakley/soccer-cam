@@ -6,8 +6,8 @@
   times have no time zone. They are now placed in the combined video by the camera's zone and the video's
   timeline, with the phone's clock error taken off. How much a tap counts is unchanged. See DECISIONS, same
   date.
-- Only the taps of the tagging session tied to the recording are asked for; other sessions of the same game
-  are not. Not tried with taps from a real game yet.
+- The taps of everyone tagging the recording are asked for. An older server gives only those of one tagging
+  session. Not tried with taps from a real game yet.
 
 ## 2026-12-25 — Tags are timed by the tune each phone played next to the camera
 

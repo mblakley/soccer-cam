@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from video_grouper.api_integrations.ttt_api import TTTApiError
 from video_grouper.integrations.phase_hints.sources.null import NullPhaseHintSource
 from video_grouper.integrations.phase_hints.sources.ttt import TTTPhaseHintSource
 from video_grouper.integrations.registry import IntegrationContext
@@ -22,8 +23,30 @@ def _client(signed_in=True, session=None):
     c.get_game_session_by_dir.return_value = (
         {"id": "sess-1"} if session is None else session
     )
+    c.get_whistle_taps.side_effect = TTTApiError("no such route", status_code=404)
     c.get_sync_anchors.return_value = TAPS
     return c
+
+
+@pytest.mark.asyncio
+async def test_ttt_returns_the_taps_of_everyone_tagging_the_recording():
+    client = _client()
+    everyones = [
+        {"label": "kickoff", "device_timestamp": f"2026-06-01T14:05:0{second}Z"}
+        for second in (1, 3)
+    ]
+    client.get_whistle_taps.side_effect = [everyones]
+    assert await TTTPhaseHintSource(client).event_taps("/storage/grp-1/") == everyones
+    client.get_whistle_taps.assert_called_once_with("sess-1")
+    client.get_sync_anchors.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [403, 404, 405])
+async def test_ttt_asks_an_older_server_for_its_one_session(status):
+    client = _client()
+    client.get_whistle_taps.side_effect = TTTApiError("no", status_code=status)
+    assert await TTTPhaseHintSource(client).event_taps("grp-1") == [TAPS[0]]
 
 
 @pytest.mark.asyncio

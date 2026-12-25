@@ -16,6 +16,6 @@ from video_grouper.integrations.registry import Provider
 class IPhaseHintSource(Provider, ABC):
     @abstractmethod
     async def event_taps(self, group_dir: str) -> list[dict[str, Any]]:
-        """Event taps for the game recorded in ``group_dir``: dicts with at
-        least ``label`` and ``video_time_seconds`` (and ``anchor_type ==
-        "event_tap"``). Empty when there are none or nobody to ask."""
+        """Event taps for the game recorded in ``group_dir``: dicts with ``label``
+        and ``video_time_seconds``, or ``device_timestamp`` and
+        ``device_clock_offset_ms``. Empty when there are none or nobody to ask."""

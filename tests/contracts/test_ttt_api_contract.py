@@ -56,6 +56,10 @@ KNOWN_MISSING: dict[tuple[str, str], str] = {
     ("POST", "/api/pipeline-questions"): _PIPELINE_QUESTIONS,
     ("GET", "/api/pipeline-questions/{}"): _PIPELINE_QUESTIONS,
     ("PATCH", "/api/pipeline-questions/{}/respond"): _PIPELINE_QUESTIONS,
+    ("GET", "/api/internal/sync-anchors/whistles"): (
+        "newer than ttt_api_subset.json; without it the client asks "
+        "GET /api/sync-anchors instead (TTTPhaseHintSource)"
+    ),
 }
 
 # (METHOD, normalized path, body key) -> why TTT does not accept the key.
