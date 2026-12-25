@@ -56,6 +56,8 @@ public final class MainActivity extends Activity {
     private static final int TRY_MS = 15_000;
     private static long lastTry;
     private static long wrongSince;
+    private static Plan.Call called = Plan.Call.NONE;
+    private static long lastBuzz;
     private static long lastPress;
     private static boolean ticking;
     private static long lastRing;
@@ -263,7 +265,7 @@ public final class MainActivity extends Activity {
 
     private void start() {
         if (plan.running()) {
-            plan.startSecondHalf(System.currentTimeMillis());
+            plan.startSecondHalf(System.currentTimeMillis(), true);
             keepPlan();
             note("Second half");
             show();
@@ -301,7 +303,8 @@ public final class MainActivity extends Activity {
         long s = (next - now + 999) / 1000;
         String why = plan.running() ? "" : prefs().getString("why", "");
         clock.setTextColor(why.isEmpty() ? value.getCurrentTextColor() : RED);
-        clock.setText(!why.isEmpty() ? why : !plan.running() ? getString(prefs().getBoolean("back", false) ? R.string.going_back : R.string.not_started)
+        Plan.Call call = plan.call(now);
+        clock.setText(!why.isEmpty() ? why : call == Plan.Call.HALF_OVER ? getString(R.string.half_over) : call == Plan.Call.TAP_NOW ? getString(R.string.tap_now) : !plan.running() ? getString(prefs().getBoolean("back", false) ? R.string.going_back : R.string.not_started)
                 : next == Long.MAX_VALUE ? getString(R.string.no_more)
                 : String.format(java.util.Locale.ROOT, "Running by itself. %s in %d:%02d", plan.wanted(next), s / 60, s % 60));
     }
@@ -313,12 +316,37 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /** Buzzes when the half is over and when the second one should start, and starts it when nobody taps. */
+    private static void call(long now) {
+        Plan.Call call = plan.call(now);
+        if (call == Plan.Call.START_ITSELF) {
+            plan.startSecondHalf(now, false);
+            keepPlan();
+            note("Second half, started by itself without a tap");
+        } else if (call != called || call == Plan.Call.TAP_NOW && now - lastBuzz > 10_000) {
+            if (call != Plan.Call.NONE) {
+                lastBuzz = now;
+                buzz();
+                note(call == Plan.Call.HALF_OVER ? "Buzz: the half is over" : "Buzz: tap Second half");
+            }
+        }
+        called = call;
+    }
+
+    /** Strong, for a pocket. The sound is kept for when something is wrong. */
+    private static void buzz() {
+        app.getSystemService(android.os.Vibrator.class).vibrate(android.os.VibrationEffect.createWaveform(
+                new long[] {0, 1_200, 300, 1_200, 300, 1_200, 300, 1_200}, new int[] {0, 255, 0, 255, 0, 255, 0, 255}, -1),
+                new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ALARM).build());
+    }
+
     /** Compares what the clock wants with what the camera last said, and sends a change when they differ. */
     private static void everySecond() {
         long now = System.currentTimeMillis();
         if (plan.over(now)) {
             stop("The plan is finished");
         }
+        call(now);
         String wanted = wanted(now);
         if (wanted == null || wanted.equals(current())) {
             wrongSince = 0;

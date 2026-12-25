@@ -184,12 +184,24 @@ final class Checks {
         check(g.nextChange(1_000) == 1_000 + 375_000, "blocks of 6:15 for halves of 25 minutes");
         check(!g.canStartSecondHalf(1_000 + 10 * min) && g.canStartSecondHalf(1_000 + 25 * min), "no second half after ten minutes");
         long half = 1_000 + 34 * min;
-        g.startSecondHalf(half);
+        check(g.call(1_000 + 25 * min - 1) == Plan.Call.NONE && g.call(1_000 + 25 * min) == Plan.Call.HALF_OVER, "a call when the half is over");
+        check(g.call(1_000 + 27 * min - 1) == Plan.Call.HALF_OVER && g.call(1_000 + 27 * min) == Plan.Call.TAP_NOW, "and two minutes later");
+        check(g.call(1_000 + 28 * min) == Plan.Call.START_ITSELF, "after another minute the app does it");
+        Plan alone = new Plan(Setting.PROFILE, 375_000).from(g.saved());
+        alone.startSecondHalf(1_000 + 28 * min, false);
+        check(alone.call(1_000 + 29 * min) == Plan.Call.NONE && alone.wanted(1_000 + 29 * min).equals("C"), "started by itself, on C");
+        alone = new Plan(Setting.PROFILE, 1_000).from(alone.saved());
+        check(alone.canStartSecondHalf(1_000 + 30 * min) && !alone.canStartSecondHalf(1_000 + 36 * min), "a late tap still counts, for one block");
+        alone.startSecondHalf(1_000 + 30 * min, true);
+        check(!alone.canStartSecondHalf(1_000 + 31 * min) && alone.wanted(1_000 + 37 * min).equals("D"), "and moves the clock once");
+        g.startSecondHalf(half, true);
+        check(g.call(half) == Plan.Call.NONE, "no call after the tap");
         check(!g.canStartSecondHalf(half + 24 * min), "no third half");
         StringBuilder seen = new StringBuilder();
         for (int i = 0; i < 4; i++) {
             seen.append(g.wanted(half + i * 375_000 + 1_000));
         }
+        check(new Plan(Setting.SHARPENING, 180_000).from("1;180000;1;").call(60 * min) == Plan.Call.NONE, "no calls outdoors");
         check(seen.toString().equals("CDBA"), "second half: " + seen);
         check(g.wanted(half + 26 * min).equals("A") && g.over(half + 25 * min) && !g.over(half + 24 * min), "ends on A after the second half");
         g = new Plan(Setting.PROFILE, Plan.blockMs(Setting.PROFILE, 30)).from(g.saved());

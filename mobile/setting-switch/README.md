@@ -7,8 +7,8 @@ measuring tool, not part of the live sender. The occasion is chosen at the start
 - **Game:** four profiles of exposure (Auto or Anti-Smearing) and noise reduction (on or off), A B D C in the first half and C D B A in the
   second. The length of a half is chosen before; a block is a quarter of it.
 
-"Start" is the only tap outdoors. In a game there is a second one, "Second half"; without it the clock runs on through the break. From
-then on the app compares what the clock wants (`Plan`) with what the camera last said and sends a change
+"Start" is the only tap outdoors. In a game there is a second one, "Second half": the phone buzzes when the first half is
+over and again two minutes later, and after another minute the app starts the second half by itself. A late tap still counts. From then on the app compares what the clock wants (`Plan`) with what the camera last said and sends a change
 when they differ, also with the screen off. The order starts again until "Stop", and ends by itself on normal: after the second half, or after two rounds. When the
 camera can't be reached it tries again every 15 seconds, and rings after a minute. "Try all four", before a game, sets each profile once
 for 15 seconds and shows a picture of it; one that looks wrong can be left out, and its blocks stay on A.
