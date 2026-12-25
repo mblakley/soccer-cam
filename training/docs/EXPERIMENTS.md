@@ -37,6 +37,23 @@ whole game is run until the reason is known. A second path with the old players 
 **The practice clips.** The released steps also search the four clips, and their players are put beside the saved ones. Players on the field, median a look, from
 the saved files: 23, 25 and 26 on Lakefront 06.10, Cuyahoga and Western, but **8 on Fairport 05.28**, with 12 or more on 21% of the looks.
 
+## 2026-12-25 — 58 answers about the ball at a player's feet near the camera
+
+**The set** (`near_feet.py`): 58 moments of six practice games where the reference detector has a find at a player's feet near the camera and the hare
+is unsure or looks elsewhere. A person said of every marked spot whether it is the game ball. The answers are in `judged_near_feet.json`, for judging
+only, never for training. The hare trained on other moments of all six games.
+
+- **26 of the 58 show the ball, in 31 no marked spot is it, 1 cannot be told.**
+- Where the ball is one of the spots, the hare's best find is on it in 13 of 26 and the reference detector's in 22. **This comparison is not fair:** every
+  picture began with a find of the reference detector where the hare was in doubt. With both spots in one picture it is 4 to 5.
+- **The reference detector's own finds are wrong in 35 of the 57 that can be judged.** With one spot in the picture: below a score of 0.6 wrong in 12 of 14, from 0.8 right in 12 of 16.
+  So finds at the feet near the camera must not become training positions without a person looking.
+
+**Still to measure, planned before it runs** (`run_judged_spots.ps1`): Detector B's best find at the same frames, and whether the charge for lying far from the
+players hits these spots, with the product's player search. Rule: near the camera the charge *holds* if it hits at most 1 of the 26 balls and a larger share of the
+spots that are not the ball. If it hits 2 or more balls, that speaks for dropping it; the whole game decides. If it hits next to nothing, this set says nothing about it.
+The release's path at these moments needs the seconds around each and is not measured here.
+
 ## 2026-12-25 — Counted again from the finds alone: near the camera the hare ranks the ball first less often
 
 Lakefront SC 06.07, 577 marks, a look every 8 frames. Only the finds are counted, so the missing players of the whole-game test do not matter. The hare trained on this game.

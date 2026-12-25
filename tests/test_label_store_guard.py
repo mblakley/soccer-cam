@@ -56,6 +56,8 @@ LABEL_PATHS: dict[str, str] = {
     "training/experiments/hare/film_score.py": "reader",
     "training/experiments/hare/motion_gate.py": "reader",
     "training/experiments/hare/follow.py": "trainer",
+    # keeps one answered swipe set for judging; opens no far_label set and no game file
+    "training/experiments/hare/judged_spots.py": "other-store",
     "training/experiments/hare/label_frames.py": "reader",
     "training/experiments/hare/label_sets.py": "reader",
     "training/experiments/hare/loop_dev.py": "reader",

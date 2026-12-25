@@ -28,6 +28,8 @@ from training.experiments.tile_gate.common import GATE_GAMES
 HOLDOUT_FILE = Path(__file__).resolve().parents[2] / "holdouts" / "hare.json"
 # {game: [[seg, f, global frame]]}: marks a person later called unclear or wrong; written by swipe_answers
 DOUBTFUL = Path(__file__).with_name("doubtful_marks.json")
+# answers of a swipe set kept for judging finders, never for training; written by judged_spots
+JUDGED = Path(__file__).with_name("judged_near_feet.json")
 # no training sample, reference find or mined claim this close to a held frame: the frames beside
 # a held one show the same ball, and a sample stores the frames around its own
 HELD_CLEAR = 8

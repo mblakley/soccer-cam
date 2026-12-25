@@ -113,6 +113,8 @@ def test_every_set_is_read_and_split_by_game(
     )
     picks(tmp_path, "two", ("g1", "s1", 9, ONE, {"answer": "not_ball"}))
     picks(tmp_path, "three", ("g9", "s0", 1, ONE, None))
+    judged = json.loads(common.JUDGED.read_text())["set"]
+    picks(tmp_path, judged, ("g9", "s0", 1, ONE, {"answer": "ball"}))  # not training
     listed = tmp_path / "doubtful.json"
     root = ["--root", str(tmp_path / "picks"), *held]
     swipe_answers.main(

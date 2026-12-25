@@ -1,6 +1,6 @@
 """Turn the answers given on the swipe page into what a training set and the practice scores read.
 
-Reads every set under ``--root`` that has answers, with one spot or two in a picture and any number of games in a set,
+Reads every set under ``--root`` that has answers, except the one kept for judging (``judged_spots.py``), with one spot or two in a picture and any number of games in a set,
 and each game's own marks. For every game with answers it writes
 
 - ``<game>.answers.json`` for ``review_picks checked --answers``: frames to leave out, spare balls, places that are
@@ -33,16 +33,19 @@ from pathlib import Path
 
 from training.data_prep.game_sidecars import label_verdicts, seg_offsets
 from training.data_prep.holdout_args import add_holdout_args
-from training.experiments.hare.common import load_hare_holdout, refuse_role
+from training.experiments.hare.common import JUDGED, load_hare_holdout, refuse_role
 from training.experiments.hare.path_score import ball_diameter
 
 SAME_PX = 12.0  # a small ball is marked no more exactly than this
 
 
 def read_sets(root: Path) -> list[dict]:
-    """Every answer of every set, with its item's spots; ``[{set, answer, item}]``."""
+    """Every answer of every set, with its item's spots; ``[{set, answer, item}]``. The set kept for judging is left out."""
     out = []
     for folder in sorted(p.parent for p in root.glob("*/labels.json")):
+        if folder.name == json.loads(JUDGED.read_bytes())["set"]:
+            print(f"left out, kept for judging: {folder.name}")
+            continue
         items = json.loads((folder / "manifest.json").read_bytes())["items"]
         known = {i["id"]: i for i in items}
         for row in json.loads((folder / "labels.json").read_bytes()):
