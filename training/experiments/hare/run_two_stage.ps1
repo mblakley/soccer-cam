@@ -2,10 +2,14 @@
 # release's chooser follow? Counted from saved finds, no model runs. (rule in two_stage_finds.py and EXPERIMENTS.md)
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File training\experiments\hare\run_two_stage.ps1 `
-#       -Work <private folder> -GameWork <finished folder of run_game_test.ps1 -Release> [-HareRows <file,file>]
+#       -Work <private folder> -GameWork <finished folder of run_game_test.ps1 -Release> [-HareRows <file,file>] `
+#       [-Still] [-Crowd off] [-ReleaseOut <folder of the released version's path>]
 #
 # -HareRows takes another hare's finds of the same game. One more path, b-players4, has Detector B on every tile and
 # players at every 4th look only. Writes <Work>\finds (one file a way, tiles.csv), <Work>\out\<way>, <Work>\table.json,
+# -Still counts the ways whose standing finds take no place, for the best 3 and 6, and judges the marks in play. -Crowd is
+# how the chooser charges finds far from the players (clip_path.CROWD), for every path. -ReleaseOut is for a game that was
+# only searched (run_game_test.ps1 -SearchOnly) and whose released path run_chooser.ps1 chose.
 # <Work>\rows (marks.csv, stretches_off_the_ball.csv and others), <Work>\at-marks and <Work>\verdict.txt. Runs on the
 # processor, from a clean Git checkout, as a job of the worker's queue (training/docs/FLEET.md). Refuses to start while
 # a model is training. Safe to run again: finished parts are kept.
@@ -13,10 +17,14 @@ param(
   [Parameter(Mandatory)][string]$Work,
   [Parameter(Mandatory)][string]$GameWork,
   [string[]]$HareRows = @(),
+  [switch]$Still,
+  [string]$Crowd = 'degrees',
+  [string]$ReleaseOut,
   [string]$Python
 )
 $ErrorActionPreference = 'Stop'
 $HareRows = @($HareRows -split ',' | Where-Object { $_ })   # a list given with -File arrives as one text
+if (-not $ReleaseOut) { $ReleaseOut = "$GameWork\out\release" }
 if (-not $HareRows) { $HareRows = @("$GameWork\rows\hare-h1.json", "$GameWork\rows\hare-h2.json") }
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 Set-Location $repo
@@ -44,7 +52,7 @@ $env:PYTHONDONTWRITEBYTECODE = '1'
 $seg = "$GameWork\segments"
 $field = "$GameWork\field_polygon.json"
 $players = @("$GameWork\rows\b-h1.json", "$GameWork\rows\b-h2.json")
-foreach ($f in @("$seg\game.json", $field, "$GameWork\out\release\path.json") + $players + $HareRows) {
+foreach ($f in @("$seg\game.json", "$seg\ball_labels.jsonl", $field, "$ReleaseOut\path.json") + $players + $HareRows) {
   if (-not (Test-Path $f)) { Stop-Run "refused: $f is missing" }
 }
 New-Item -ItemType Directory -Force "$Work\out" | Out-Null
@@ -65,9 +73,14 @@ $play = @(foreach ($p in $info.game_state) {
   if ($p.phase -match '_half$') { "$($offset[$p.start[0]] + $p.start[1]):$($offset[$p.end[0]] + $p.end[1])" }
 }) -join ','
 $count = @('-m', 'training.experiments.hare.two_stage_finds', '--b') + $players + @('--hare') + $HareRows + @('--field', $field, '--every', '8')
+if ($Still) {
+  $fps = ($info.segments | ForEach-Object { [double]$_.fps } | Measure-Object -Average).Average
+  $count += '--still', '--top', '3', '6', '--fps', $fps.ToString([Globalization.CultureInfo]::InvariantCulture)
+}
 if (-not (Test-Path "$Work\finds\tiles.csv")) { Run ($count + @('--out', "$Work\finds")) }
 $tiles = Import-Csv "$Work\finds\tiles.csv"
-$ways = @($tiles.way) + 'b-players4'
+$ways = @($tiles.way)
+if (-not $Still) { $ways += 'b-players4' }
 $calls = @()
 foreach ($w in $ways) {
   $o = "$Work\out\$w"
@@ -75,12 +88,12 @@ foreach ($w in $ways) {
   if (Test-Path $o) { Rename-Item $o "$w.unfinished-$(Get-Date -Format HHmmss)" }
   $call = @('-m', 'training.experiments.hare.clip_path', '--game-dir', $seg, '--field', $field, '--players') + $players
   $call += if ($w -eq 'b-players4') { @('--finds', "$Work\finds\b.json", '--players-every', '4') } else { @('--finds', "$Work\finds\$w.json") }
-  $calls += , ($call + @('--every', '8', '--framing', 'wide45', '--out', $o, '--require-clean'))
+  $calls += , ($call + @('--every', '8', '--crowd', $Crowd, '--framing', 'wide45', '--out', $o, '--require-clean'))
 }
 for ($i = 0; $i -lt $calls.Count; $i += 3) {   # a whole game's path takes over 2 GB
   Run-Together @($calls[$i..([math]::Min($i + 2, $calls.Count - 1))]) "$Work\logs\$i"
 }
-if (-not (Test-Path "$Work\out\release")) { Copy-Item "$GameWork\out\release" "$Work\out\release" -Recurse }
+if (-not (Test-Path "$Work\out\release")) { Copy-Item $ReleaseOut "$Work\out\release" -Recurse }
 foreach ($w in @($ways) + 'release') {
   $o = "$Work\out\$w"
   if (-not (Test-Path "$o\path.json")) {
@@ -105,6 +118,8 @@ if (-not (Test-Path "$Work\rows")) {
 }
 if (-not (Test-Path "$Work\at-marks\at_marks.csv")) { Run ($count + @('--marks', "$Work\rows\marks.csv", '--out', "$Work\at-marks")) }
 # b-players4 stands in no tiles.csv, so of its line only the first three points count
-Run @('-m', 'training.experiments.hare.two_stage_finds', '--verdict', "$Work\rows\marks.csv",
-      "$Work\rows\stretches_off_the_ball.csv", '--tiles', "$Work\finds\tiles.csv") | Tee-Object "$Work\verdict.txt"
+$judge = @('-m', 'training.experiments.hare.two_stage_finds', '--verdict', "$Work\rows\marks.csv",
+           "$Work\rows\stretches_off_the_ball.csv", '--tiles', "$Work\finds\tiles.csv")
+if ($Still) { $judge += '--in-play' }
+Run $judge | Tee-Object "$Work\verdict.txt"
 Say 'DONE: every way chosen, scored and judged'

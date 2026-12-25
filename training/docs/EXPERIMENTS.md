@@ -9,7 +9,7 @@ hare's best 3 at 82% of the far marks, best 6 at 91%, best 12 at 98%. Things tha
 best 12 today; 121 in the best 3 or standing still, if standing things take no place and Detector B's earlier answer there is carried on. That is an upper limit, it assumes that every carried answer was right.
 
 **Ways,** in this order; the first that passes counts: `b-hare3-still` with the tile of the last find, then `b-hare6-still`.
-- **Game:** Fairport 05.30, which did not give the idea, with the newer hare (v9), which did not train on it. The same hare on Lakefront 06.07 beside it as information, so that version and game do not change together.
+- **Game:** Fairport 05.30, which did not give the idea, with the newer hare (v9, `with` seed 1, ONNX sha256 `dd76dd18af15...`), which did not train on it. The same hare on Lakefront 06.07 beside it as information, so that version and game do not change together.
 - **Chooser:** as the verdict on the charge leaves it, the same for the way and for Detector B on every tile. If the charge stays, this does not run until the search for players has another answer.
 - **Standing:** a find of the hare within 24 px of the same place at 80% or more of the looks of the last 4 s.
 - **Tiles for standing spots:** one when a spot becomes standing, unless its tile is looked at anyway. Detector B's answer there is carried on. A spot that was away for under 4 s keeps its answer.
@@ -34,6 +34,22 @@ A pass goes to Sullivan 06.06, opened once with everything else that is ready.
 
 **The time.** `laptop_load.py` measures on an i7-1270P, 2 minutes each: the hare on the processor and on the graphics chip, 6 and 12 tiles with the search's own decoding, the film, and them together. If the hare on the processor and
 the tiles on the graphics chip do not get in each other's way, the slower one sets the pace, not their sum.
+
+## 2026-12-25 — Result: today's way of measuring camera shake reports real movements at 93 to 102% of their size
+
+`shake_check.py`, code `26514279`, 1,797 pairs of frames of each of five recordings, the tree line. **By the rule fixed before the run it is not sound: two of five clips miss it.** What had raised the doubt, 6 px reported as 0.3 on a made-up
+picture, does not happen on real recordings.
+
+| Recording | a known shift of 1 to 10 px is reported as | slope against tracked points (0.9 to 1.1) | rule |
+|---|---|---|---|
+| Fairport 05.30 | 97 to 102% | 0.97 | holds |
+| Lakefront 06.07 | 94 to 101% | 0.94 | holds |
+| Irondequoit 06.04 | 95 to 101% | 0.93 | holds |
+| Western 05.30, the windiest | 97 to 102% | 0.8997 | fails |
+| Pittsford 06.01, calm | 93 to 100% | 0.77, only 73 pairs that move | fails, also at 2 px: 67 to 79% of the reports within a tenth |
+
+- Errors are about 0.1 px, most at 0.5 and 2 px. The middle difference from the tracked points is 0.04 to 0.09 px.
+- **We go on all the same,** because errors of this size are no reason to change the film; the verdict stays as it came out. The cheaper ways are judged against today's method with the limits fixed before.
 
 ## 2026-12-25 — Result: Detector B only where the hare has its best finds does not pass; the fast ways lose far balls
 
