@@ -41,9 +41,19 @@ Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytes
       'tests/test_hare_swipe_answers.py', 'tests/test_hare_field_score.py', 'tests/test_hare_clip_path.py',
       'tests/test_hare_film_score.py', 'tests/test_hare_follow_score.py', 'tests/test_label_store_guard.py',
       'tests/test_decode_rotation_guard.py')
-Run (@('-m', 'training.experiments.hare.swipe_answers', '--root', "\\$Server\training\ball_pick",
-       '--out', "$Work\answers", '--doubtful', "$Work\doubtful_marks.json",
-       '--holdout', 'training/holdouts/hare.json', '--registry', "\\$Server\video\training_data\game_registry.json",
-       '--holdout-sets-dir', "\\$Server\training\far_label", '--game-dir') +
-     @($Games | ForEach-Object { "\\$Server\video\$_" }))
+# the game registry names the games as F:\..., the server's own drive letter; the held sets are found through it
+$mapped = $false
+if (-not (Test-Path 'F:\')) {
+  New-PSDrive -Name F -PSProvider FileSystem -Root "\\$Server\video" -Persist -Scope Global | Out-Null
+  $mapped = $true
+}
+try {
+  Run (@('-m', 'training.experiments.hare.swipe_answers', '--root', "\\$Server\training\ball_pick",
+         '--out', "$Work\answers", '--doubtful', "$Work\doubtful_marks.json",
+         '--holdout', 'training/holdouts/hare.json', '--registry', "\\$Server\video\training_data\game_registry.json",
+         '--holdout-sets-dir', "\\$Server\training\far_label", '--game-dir') +
+       @($Games | ForEach-Object { "\\$Server\video\$_" }))
+} finally {
+  if ($mapped) { Remove-PSDrive F -Force -ErrorAction SilentlyContinue }
+}
 Say 'DONE: every answer read'
