@@ -464,7 +464,7 @@ _GROUPS: list[tuple[str, str, list[tuple[str, str, str]]]] = [
                 "/recordings/2026.08.22-09.30.00/game",
             ),
             ("older-recordings.html", "Older recordings", "/older-recordings"),
-            ("stitch.html", "Seam calibration", "/stitch"),
+            ("stitch.html", "Line up the picture", "/stitch"),
             ("signed-in.html", "Signed in", "after OAuth"),
         ],
     ),
