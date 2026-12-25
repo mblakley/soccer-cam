@@ -2,6 +2,36 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-25 — Planned: the hare looks at the whole field, Detector B only where the hare has its best finds
+
+**Why.** Release 0.6.1 needs 10.7 s a look on an i7-1270P with Iris Xe (DirectML, 60 tiles 9.87 s, players 0.85 s, 208 frames of one 8K recording). That is about 79 hours for 90 minutes at every 4 frames and 41 at every 8; the limit is 8 hours for
+the whole film. Fewer pictures a look are needed, not a faster graphics card.
+
+**Idea.** The hare has the ball among its finds more often than first. Detector B chooses better. So Detector B looks only at the tiles that hold the hare's best 3, 6 or 12 finds, with and without the tile of its own best find at the look before.
+Its model takes one tile at a time, so this is counted from saved finds with the other tiles struck; nothing is searched again.
+
+**Rule, fixed before any count,** against Detector B on every tile, every 8 frames, same path chooser, Lakefront 06.07:
+1. at most 2 points fewer marks right, lower end of the 95% interval (resampled by passage) not below -4 points;
+2. near and far each at most 4 points down;
+3. no new stretch off the ball longer than 5 s;
+4. at most 8 tiles a look on average.
+
+**What a look costs on that computer, as far as known** (looks at every 8 frames, 13,180 in 90 minutes; worked out, not run):
+
+| Way | s a look | hours, search alone |
+|---|---:|---:|
+| 60 tiles, players at every look | 10.8 | 39 |
+| hare 1.2 s, 8 tiles, players at every look | 3.4 | 12.3 |
+| hare 0.6 s, 3 tiles, players at every look | 1.9 | 7.1 |
+| hare 0.6 s, 3 tiles, players at every 4th look | 1.3 | 4.8 |
+| hare 0.6 s alone, players at every 4th look | 0.8 | 3.0 |
+
+- The hare with crops took 1.0 to 1.4 s a look there on six practice games (processor, 4 or 10 threads, 2026-12-23 and 24). Other games took 1.7 to 20 s; what else was running was not recorded. The 0.6 s is for wide strips on one made-up picture;
+  on real games the quicker strip code has not been timed.
+- **So point 4 alone does not mean that a game fits.** About 5 hours for the search, 1.4 s a look, leaves 3 for the film.
+- Detector B's saved lists end at 12 finds and are full at every look. The twelfth scores 0.081 at the median and never above 0.2 (first half), so what could move up after striking is weak.
+- The kept hare trained on this game and on the four clips. A pass has to hold on a game it did not train on.
+
 ## 2026-12-25 — The release path beside the release itself: the whole-game test left out most of the players
 
 **What was wrong.** Release 0.6.1 looks for players twice: once in the whole shrunk picture, and again in tiles over the far side (EXP-HYB-04).
