@@ -144,7 +144,14 @@ count as lost. Every difference in right marks is given with its 95% interval, d
 2. **Detector B's finds near the camera and the hare's far away,** split where the marks are split. This is the most that scoring the hare's near finds with Detector B could give. If it does not come near `release`, that plan is dropped.
 3. **How long instead of a charge at each look:** a passage outside the outline for longer than N seconds, with twelve or more players on the field, is struck out and chosen again without those finds. N comes from the marks alone, before
    the run: the longest run of marks with the game ball outside, rounded up. It passes with no passage of 10 s or more beside the field and no fewer right marks than without any charge.
-4. **Detector B every 8 frames** stays in the table beside every 4: half the search time.
+4. **Detector B every 8 frames** beside every 4: half the search. On a computer without a strong graphics card the search is most of the time, so this line matters more than a faster model on the test machine. The lines so
+   far (`b`, `hare`, `b-plain`) use the costs set for every 4 frames. The chooser charges a missed look 2.1 and a find minus the logarithm of its score, look by look, but a new start a fixed 6.0 and 0.25 a degree. With half the looks a
+   new start weighs twice as much. So `b-timed`, `b-plain-timed` and `hare-timed` halve these two sums (3.0 and 0.125), which is the same as doubling everything charged by the look. It follows from the step alone and is not tuned.
+   `b-plain-timed` differs from `release` only in the step. A way every 8 frames can take the place of every 4 if the whole 95% interval of the difference in right marks lies above minus 2 in 100 marks and no game has more time on a wrong object.
+5. **The search of each way is given in looks and in pictures the model sees** (60 tiles a look for Detector B, 281 crops for the hare), beside minutes on the test machine, because only the first two hold for other computers.
+
+**Before any path is chosen** `instrument_check.py` refuses saved inputs with fewer than 14 players on the field a look, missing marks, a wrong speed or recording, or a path chooser that no longer gives the stored path of a fixed minute.
+That holds for the clips too: the saved players of `fresh1` are of the whole picture alone (median 8, the release has 23).
 
 ## Planned 2026-12-25 — a panel of assistants in a person's place, only if it is needed
 

@@ -60,6 +60,10 @@ $ways = [ordered]@{
   'release-off'    = @('b', 4, @('--crowd', 'off'))
   'release-off-out1' = @('b', 4, @('--crowd', 'off', '--outside-weight', '0.37'))
   'hare-every4'    = @('hare', 4, $spare)
+  # a new start costs a fixed sum, everything else is charged by the look; these keep the balance of every 4 frames
+  'hare-timed'     = @('hare', 8, ($spare + @('--restart-by-time')))
+  'b-timed'        = @('b', 8, ($spare + @('--restart-by-time')))
+  'b-plain-timed'  = @('b', 8, @('--restart-by-time'))
   'both8-off-out1' = @('both', 8, ($spare + @('--crowd', 'off', '--outside-weight', '0.37')))
 }
 foreach ($o in $Only) { if (-not $ways.Contains($o)) { Stop-Run "refused: no way is called $o" } }

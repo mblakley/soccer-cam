@@ -40,6 +40,18 @@ CROWD: dict[str, dict | None] = {
 }
 
 
+# The path chooser adds up its charges look by look (a missed look 2.1, a find -log(score)), but a new start costs a
+# fixed 6.0 and 0.25 a degree. With half the looks a new start weighs twice as much. These are the released values
+# for a look every 4 frames; ``restart_costs`` keeps the balance they have there at any other step.
+RELEASED_EVERY = 4
+RESTART = {"restart_cost": 6.0, "restart_deg_cost": 0.25}
+
+
+def restart_costs(every: int) -> dict[str, float]:
+    """The charges for a new start that weigh as much against the looks as in a search every 4 frames."""
+    return {k: v * RELEASED_EVERY / every for k, v in RESTART.items()}
+
+
 def read_rows(path) -> tuple[dict, dict]:
     """``({frame: finds}, {frame: player boxes})`` in source pixels; a finder's file has no players."""
     d = json.loads(Path(path).read_bytes())
@@ -312,6 +324,7 @@ def choose(
     framing=None,
     only=None,
     crowd="degrees",
+    restart=None,
 ) -> dict:
     """Run the shared framer; returns ``{frame: [x, y, source]}``. ``only`` = (first, last) plans that part."""
     from video_grouper.pipeline.steps.clip_framer import (  # noqa: PLC0415
@@ -334,7 +347,7 @@ def choose(
         select_framer_field_format=field_format,
         select_framer_view="auto" if framing is None else "wider",
         select_framer_path=framing,
-        select_framer_track=CROWD[crowd],
+        select_framer_track={**(CROWD[crowd] or {}), **(restart or {})} or None,
         select_framer_start=first,
         select_framer_end=last,
         select_framer_observation_start=first,
@@ -393,6 +406,11 @@ def main(argv=None):
     )
     ap.add_argument(
         "--crowd", choices=CROWD, default="degrees", help="how far from the players"
+    )
+    ap.add_argument(
+        "--restart-by-time",
+        action="store_true",
+        help="a new start weighs as much as in a search every 4 frames",
     )
     ap.add_argument("--only", help="first:last frame, for a trial: plan nothing else")
     ap.add_argument("--fps", type=float, help="instead of the clip's measured speed")
@@ -467,8 +485,18 @@ def main(argv=None):
     a.out.mkdir(parents=True)
     tick = time.time()
     framing = FRAMINGS.get(a.framing)
+    restart = restart_costs(a.every) if a.restart_by_time else None
     path = choose(
-        clip, a.field, finds, people, a.out, a.field_format, framing, only, a.crowd
+        clip,
+        a.field,
+        finds,
+        people,
+        a.out,
+        a.field_format,
+        framing,
+        only,
+        a.crowd,
+        restart,
     )
     receipt = {
         "source_sha256": clip["source_sha256"],
@@ -482,6 +510,7 @@ def main(argv=None):
         "only": only,
         "framing": a.framing,
         "crowd": a.crowd,
+        "restart_costs": restart or RESTART,
         "spare_finds_left_out": spares,
         "head_finds_doubted": heads,
         "two_finders": bool(also),

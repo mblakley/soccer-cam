@@ -312,3 +312,16 @@ def test_two_finders_that_see_one_thing_are_surer_together():
     assert out[0][2:] == [[900, 100, 0.7], [402, 100, 0.1]]
     assert out[4] == first[4] and len(out) == 2
     assert first[0][0] == [100, 100, 0.5, 9]
+
+
+def test_a_new_start_weighs_the_same_at_every_step_of_the_search():
+    from video_grouper.inference.experiment_framer import TrackConfig
+
+    released = clip_path.restart_costs(4)
+    assert released == clip_path.RESTART
+    assert released["restart_cost"] == TrackConfig().restart_cost
+    # twice as long between looks: half the looks, so half the fixed charge
+    assert clip_path.restart_costs(8) == {
+        "restart_cost": 3.0,
+        "restart_deg_cost": 0.125,
+    }

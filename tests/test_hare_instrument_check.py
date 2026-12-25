@@ -21,6 +21,7 @@ def rows(path, players, looks=range(0, 400, 8), **more):
         "height": SIZE[1],
         "polygon_px": OUTLINE,
         "b_sha256": "b",
+        "tiles_per_frame": 60,
         "game_json_sha256": "g",
         "frames": looks,
         "balls": [[[0.5, 0.5, 0.9, 0.01]] for _ in looks],
@@ -62,6 +63,7 @@ def test_a_sound_instrument_passes_and_says_what_it_measured(work):
     assert doc["wrong"] == []
     assert doc["players"]["files"][str(work / "rows.json")]["median"] == 22
     assert doc["fps"] == 20
+    assert doc["search"] == {"looks": 50, "pictures_a_look": 60, "pictures": 3000}
 
 
 def test_five_players_a_look_are_refused_and_the_numbers_kept(work):

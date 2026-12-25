@@ -70,6 +70,18 @@ def check_marks(marks: list[dict], size, expected) -> tuple[dict, list[str]]:
     return {"ball": len(balls), "all": len(marks)}, wrong
 
 
+def search_work(files, looks: int) -> dict:
+    """How much the finder searched: ``looks`` and the pictures its model saw at each, which hold on any computer."""
+    heads = [json.loads(Path(p).read_bytes()) for p in files]
+    each = {h.get("tiles_per_frame") or h.get("crops_per_look") for h in heads}
+    n = each.pop() if len(each) == 1 else None
+    return {
+        "looks": looks,
+        "pictures_a_look": n,
+        "pictures": n and n * looks,
+    }
+
+
 def check_speed(fps: float, segments: list[float], looks, every) -> list[str]:
     wrong = []
     if not 10 <= fps <= 61:
@@ -162,7 +174,7 @@ def check(a) -> tuple[dict, list[str]]:
     out = {
         "game_id": clip["game_id"],
         "fps": clip["fps"],
-        "looks": len(looks),
+        "search": search_work(a.finds, len(looks)),
         "players": players,
     }
     if not a.no_marks:
