@@ -2,6 +2,31 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-24 — Plan: more training games with labels from a reference model, if "not seen" is what costs most
+
+**Why.** 15 of the hare's 25 training games hold only 2 to 15 labels from a reference model (Detector B's confident, moving
+finds, `reference_labels.py`). Nearly all of the 7,439 come from ten games.
+
+**When, fixed before the first cause list exists.** The list of `loss_causes.py` for the hare's path on the whole game (the entry
+below) decides. The labels come next only if "not seen" holds at least 40% of the lost seconds that the marks can judge, and more
+than "seen, not chosen" and "seen, left out" together. Otherwise choosing is worked on first, because labels do not mend it.
+
+**Games.** Those 15 (none on the hold-out list; the held frames of two of them stay out) and five new ones: NY Rush
+2024.06.19, Pittsford 2024.06.27, Fairport 2024.07.17, Chili 2024.09.30, RNY 2025.05.07. About 300 labels a game. Passages are taken where
+the hare's best find and the finds saved with the game disagree, because places where both agree teach little.
+100 random labels are looked at before training; more than 5 wrong ones stop it.
+
+**Trainings.** Three, seeds 0 to 2, equal to the plain arm of the size round but for the added labels.
+
+**Rule,** on the 181 marks of Fairport 05.30 and Pittsford 06.01 against those three: at least 12 more marks on average whose best find is the
+ball, at least two of three seeds better, and neither near nor far worse on average. Otherwise the labels are dropped.
+
+**Weak point.** All 20 games have pictures 4096 px wide, the games that count are 7680 wide, and no other wide game is free. An earlier
+detector gained nothing from more games (DECISIONS 2026-06-25).
+
+**Time.** Detector B's model takes one tile at a time, so searching in groups does not help it: 60 tiles take 1.06 s a look on a
+7680 px game on the RTX 4070 laptop, 94% of its time. A 4096 px game has fewer tiles.
+
 ## 2026-12-24 — Result: "far from the players" in metres passes its rule; its gain comes from Detector B's finds
 
 The plan and its rule are below ("is it right to charge a find for lying far from the players?"). Together: three clips
