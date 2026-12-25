@@ -46,6 +46,10 @@ final class Seam {
         }
     }
 
+    /** Measured on a Duo 3: how far one step of `x` brings the halves together, and one step of `y` lifts the right one against the left. */
+    static final double COLUMNS_PER_STEP = 1.7;
+    static final double ROWS_PER_STEP = 2.5;
+
     private static final String[] NAMES = {"distance", "stitchXMove", "stitchYMove"};
 
     private final Reolink camera;

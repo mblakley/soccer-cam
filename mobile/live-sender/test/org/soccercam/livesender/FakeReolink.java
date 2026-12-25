@@ -35,6 +35,10 @@ final class FakeReolink implements AutoCloseable {
     volatile boolean oneLens;
     /** Whether the picture shows the values; a plain one is enough for the checks. */
     volatile boolean draws;
+    /** Nothing to line up by: plain sky and grass. */
+    volatile boolean empty;
+    /** Of the real 7680 columns, so many around the middle. */
+    volatile int columns = 7680;
     final Set<String> logins = new HashSet<>();
     final List<String> requests = java.util.Collections.synchronizedList(new ArrayList<>());
     private final ServerSocket server;
@@ -142,22 +146,37 @@ final class FakeReolink implements AutoCloseable {
         return "{\"stitch\":{\"distance\":" + v[0] + ",\"stitchXMove\":" + v[1] + ",\"stitchYMove\":" + v[2] + "}}";
     }
 
-    /** A field with a person where the halves meet. They fit at up/down 9, sideways -6 and distance 20. */
+    /** A field with a person where the halves meet. They fit at up/down 9, sideways -6 and distance 20. One step moves as on a Duo 3. */
     private byte[] picture() throws IOException {
         Seam.Values v = Seam.Values.of(stitch);
-        BufferedImage all = new BufferedImage(7680, 2160, BufferedImage.TYPE_INT_RGB);
+        BufferedImage all = new BufferedImage(columns, 2160, BufferedImage.TYPE_INT_RGB);
         for (int half = -1; half <= 1; half += 2) {
+            java.util.Random random = new java.util.Random(4);
             Graphics2D g = all.createGraphics();
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.translate(columns / 2 - 3840, 0);
             g.setClip(half < 0 ? 0 : 3840, 0, 3840, 2160);
             double apart = v.x + 6 + 61 * (1 / v.distance - 1 / 20.0);
-            g.translate(-half * apart, -half * (v.y - 9));
+            g.translate(-half * apart * Seam.COLUMNS_PER_STEP / 2, -half * (v.y - 9) * Seam.ROWS_PER_STEP / 2);
             g.setColor(new Color(0x9db8d0));
             g.fillRect(-200, -200, 8080, 700);
             g.setColor(new Color(0x3c5a34));
             g.fillRect(-200, 420, 8080, 130);
             g.setColor(new Color(0x4e8a3f));
             g.fillRect(-200, 550, 8080, 1900);
+            if (empty) {
+                g.dispose();
+                continue;
+            }
+            // Trees, and grass that isn't even.
+            for (int i = 0; i < 1500; i++) {
+                int x = 3300 + random.nextInt(1080);
+                int y = random.nextInt(1800);
+                int size = 6 + random.nextInt(20 + y / 20);
+                int dark = random.nextInt(50) - 25;
+                g.setColor(y < 550 ? new Color(60 + dark, 90 + dark, 52 + dark) : new Color(78 + dark, 138 + dark, 63 + dark));
+                g.fillOval(x, y < 550 ? 400 + y / 4 : y, size, size / 2 + 3);
+            }
             g.setColor(Color.WHITE);
             g.setStroke(new BasicStroke(7));
             g.drawLine(-200, 600, 7880, 600);

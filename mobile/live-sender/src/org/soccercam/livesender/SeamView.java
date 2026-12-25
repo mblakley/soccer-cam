@@ -11,8 +11,19 @@ import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
 
-/** The strip where the two pictures meet. One finger moves it, two fingers zoom. */
+/** The strip where the two pictures meet. One finger moves the right half against the left one, two fingers zoom and move the view. */
 final class SeamView extends View {
+    /** Told, in the picture's own columns and rows, how far the right half was moved. */
+    interface Moved {
+        void by(float right, float down);
+    }
+
+    private final Moved moved;
+    /** How far the right half is drawn from where the camera shows it, until the camera has caught up. */
+    private float right;
+    private float down;
+    private boolean dragging;
+    private boolean locked = true;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final ScaleGestureDetector pinch;
     private Bitmap picture;
@@ -24,8 +35,9 @@ final class SeamView extends View {
     private float lastY;
     private int fingers;
 
-    SeamView(Context context) {
+    SeamView(Context context, Moved moved) {
         super(context);
+        this.moved = moved;
         setContentDescription(context.getString(R.string.seam_picture));
         pinch = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override
@@ -35,6 +47,24 @@ final class SeamView extends View {
                 return true;
             }
         });
+    }
+
+    /** While locked, a finger doesn't move the right half. */
+    void lock(boolean on) {
+        locked = on;
+        if (on && dragging) {
+            dragging = false;
+            settle();
+        }
+    }
+
+    /** The camera shows what was wanted, or won't: draw its picture as it is. */
+    void settle() {
+        if (!dragging) {
+            right = 0;
+            down = 0;
+            invalidate();
+        }
     }
 
     void show(Bitmap strip) {
@@ -61,29 +91,65 @@ final class SeamView extends View {
         middleY = rows >= shown.getHeight() ? shown.getHeight() / 2f : Math.max(rows / 2, Math.min(shown.getHeight() - rows / 2, middleY));
         float left = getWidth() / 2f - middleX * scale;
         float top = getHeight() / 2f - middleY * scale;
-        canvas.drawBitmap(shown, new Rect(0, 0, shown.getWidth(), shown.getHeight()),
-                new RectF(left, top, left + shown.getWidth() * scale, top + shown.getHeight() * scale), paint);
+        float seam = left + shown.getWidth() / 2f * scale;
+        half(canvas, shown, 0, left, top, scale);
+        canvas.save();
+        canvas.clipRect(seam, 0, getWidth(), getHeight());
+        canvas.drawColor(Color.BLACK);
+        half(canvas, shown, right < 0 ? shown.getWidth() / 2 : 0, left + right * scale, top + down * scale, scale);
+        canvas.restore();
         // Two marks at the edges show where the pictures meet, without covering it.
         float mark = 14 * getResources().getDisplayMetrics().density;
-        float seam = left + shown.getWidth() / 2f * scale;
         paint.setColor(Color.YELLOW);
         paint.setStrokeWidth(mark / 4);
         canvas.drawLine(seam, 0, seam, mark, paint);
         canvas.drawLine(seam, getHeight() - mark, seam, getHeight(), paint);
     }
 
+    /** Draws the picture from this column on. Moved to the left, the right half may cover the left one no further than the seam. */
+    private void half(Canvas canvas, Bitmap shown, int from, float left, float top, float scale) {
+        canvas.drawBitmap(shown, new Rect(from, 0, shown.getWidth(), shown.getHeight()),
+                new RectF(left + from * scale, top, left + shown.getWidth() * scale, top + shown.getHeight() * scale), paint);
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         pinch.onTouchEvent(event);
-        if (event.getActionMasked() == MotionEvent.ACTION_MOVE && fingers == event.getPointerCount() && fingers == 1) {
-            middleX -= (event.getX() - lastX) * columns / getWidth();
-            middleY -= (event.getY() - lastY) * columns / getWidth();
+        float x = 0;
+        float y = 0;
+        for (int i = 0; i < event.getPointerCount(); i++) {
+            x += event.getX(i) / event.getPointerCount();
+            y += event.getY(i) / event.getPointerCount();
+        }
+        float toRight = (x - lastX) * columns / getWidth();
+        float toBottom = (y - lastY) * columns / getWidth();
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            dragging = !locked && picture != null;
+        } else if (action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_CANCEL) {
+            // It was meant for the view: nothing is moved.
+            boolean was = dragging;
+            dragging = false;
+            if (was) {
+                settle();
+            }
+        } else if (action == MotionEvent.ACTION_MOVE && fingers == event.getPointerCount()) {
+            if (fingers > 1) {
+                middleX -= toRight;
+                middleY -= toBottom;
+            } else if (dragging) {
+                right += toRight;
+                down += toBottom;
+            }
             invalidate();
+        } else if (action == MotionEvent.ACTION_UP && dragging) {
+            dragging = false;
+            moved.by(right, down);
         }
         // After a finger has left or come, the place jumps: start again from there.
-        fingers = event.getActionMasked() == MotionEvent.ACTION_POINTER_UP ? 0 : event.getPointerCount();
-        lastX = event.getX();
-        lastY = event.getY();
+        fingers = action == MotionEvent.ACTION_POINTER_UP ? 0 : event.getPointerCount();
+        lastX = x;
+        lastY = y;
         if (event.getActionMasked() == MotionEvent.ACTION_UP) {
             performClick();
         }

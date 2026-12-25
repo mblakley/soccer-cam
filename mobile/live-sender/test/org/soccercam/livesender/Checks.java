@@ -37,6 +37,7 @@ final class Checks {
         h265(samples.resolve("4096x1152.h265"));
         addresses();
         seam();
+        seamByItself();
         rate();
         routes(samples.resolve("4096x1152.h265"));
         dead(samples.resolve("4096x1152.h265"));
@@ -110,6 +111,56 @@ final class Checks {
         }
     }
 
+    /** Lining up by itself. */
+    private static void seamByItself() throws Exception {
+        try (FakeReolink c = new FakeReolink(0)) {
+            c.draws = true;
+            c.columns = 1_000;
+            c.stitch = "20.0 4 -3";
+            SeamTry t = new SeamTry(c, FakeReolink.PASSWORD, null);
+            check(t.until(() -> t.work.state == SeamWork.State.READY), "ready");
+            t.work.lineUp();
+            t.work.move(0, 5, 5);
+            check(t.until(() -> t.work.auto != SeamWork.Auto.RUNNING, 60), "it comes to an end");
+            Seam.Values v = t.work.now();
+            check(t.work.auto == SeamWork.Auto.DONE && v.distance == 20 && Math.abs(v.x + 6) <= 1 && Math.abs(v.y - 9) <= 1,
+                    "lined up by itself: " + t.work.auto + " " + v.text());
+            check(c.stitch.equals(v.text()) && t.unfinished.isEmpty() && t.work.before.text().equals("20.0 4 -3"), "and the way back is kept");
+            t.work.lineUp();
+            check(t.until(() -> t.work.auto != SeamWork.Auto.RUNNING, 60) && t.work.auto == SeamWork.Auto.FITS && c.stitch.equals(v.text()),
+                    "a second time changes nothing: " + t.work.auto + " " + c.stitch);
+            c.empty = true;
+            t.work.lineUp();
+            check(t.until(() -> t.work.auto != SeamWork.Auto.RUNNING, 60) && t.work.auto == SeamWork.Auto.UNSURE && c.stitch.equals(v.text()),
+                    "nothing to see: says so and goes back: " + t.work.auto + " " + c.stitch);
+            c.empty = false;
+            // The connection goes while the halves are apart, and comes back.
+            c.fault = command -> command.equals("Snap") && c.stitch.contains(" -100 ") ? "lost" : c.stitch.contains(" -100 ") ? "lost" : "";
+            t.work.lineUp();
+            check(t.until(() -> t.work.state == SeamWork.State.LOST, 60) && t.unfinished.equals(v.text()), "cut off: it knows where to go back to");
+            c.fault = command -> "";
+            check(t.until(() -> t.work.state == SeamWork.State.READY, 60) && c.stitch.equals(v.text()) && t.unfinished.isEmpty()
+                    && t.work.auto == SeamWork.Auto.UNSURE, "and goes back as soon as it can: " + c.stitch);
+            // The person leaves in the middle.
+            c.fault = command -> {
+                if (command.equals("Snap") && c.stitch.contains(" -100 ")) {
+                    t.work.stop();
+                }
+                return "";
+            };
+            t.work.lineUp();
+            t.thread.join(60_000);
+            check(!t.thread.isAlive() && c.stitch.equals(v.text()) && c.logins.isEmpty() && t.unfinished.isEmpty(), "leaving puts it back first: " + c.stitch);
+            c.fault = command -> "";
+            // The app was killed in the middle: the next time it starts, it cleans up.
+            c.stitch = "20.0 -100 0";
+            SeamTry later = new SeamTry(c, FakeReolink.PASSWORD, v, Seam.Values.of("20.0 1 2"));
+            check(later.until(() -> later.pictures > 0, 60) && c.stitch.equals("20.0 1 2"), "killed in the middle: put back at the next start");
+            later.work.stop();
+            later.thread.join(3_000);
+        }
+    }
+
     private static final class SeamTry implements SeamWork.Screen {
         final SeamWork work;
         final Thread thread;
@@ -117,8 +168,37 @@ final class Checks {
         final java.util.List<String> wrongs = new java.util.concurrent.CopyOnWriteArrayList<>();
         volatile int pictures;
 
+        volatile String unfinished = "";
+
         SeamTry(FakeReolink camera, String password, Seam.Values remembered) {
-            work = new SeamWork(new Reolink(Route.ANY, "127.0.0.1", camera.port(), "admin", password, 1_000), remembered, this, 50);
+            this(camera, password, remembered, null);
+        }
+
+        @Override
+        public SeamAuto.Strip strip(byte[] jpeg) {
+            try {
+                java.awt.image.BufferedImage all = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(jpeg));
+                int half = 400;
+                byte[] grey = new byte[2 * half * all.getHeight()];
+                for (int y = 0; y < all.getHeight(); y++) {
+                    for (int x = 0; x < 2 * half; x++) {
+                        int c = all.getRGB(all.getWidth() / 2 - half + x, y);
+                        grey[y * 2 * half + x] = (byte) (((c >> 16 & 255) + 2 * (c >> 8 & 255) + (c & 255)) / 4);
+                    }
+                }
+                return new SeamAuto.Strip(grey, 2 * half, all.getHeight());
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
+        @Override
+        public void unfinished(Seam.Values backTo) {
+            unfinished = backTo == null ? "" : backTo.text();
+        }
+
+        SeamTry(FakeReolink camera, String password, Seam.Values remembered, Seam.Values unfinished) {
+            work = new SeamWork(new Reolink(Route.ANY, "127.0.0.1", camera.port(), "admin", password, camera.draws ? 10_000 : 1_000), remembered, unfinished, this, 50, 0);
             thread = new Thread(work);
             thread.start();
         }
@@ -148,7 +228,11 @@ final class Checks {
         }
 
         boolean until(java.util.function.BooleanSupplier done) throws InterruptedException {
-            for (int i = 0; i < 300; i++) {
+            return until(done, 6);
+        }
+
+        boolean until(java.util.function.BooleanSupplier done, int seconds) throws InterruptedException {
+            for (int i = 0; i < 50 * seconds; i++) {
                 if (done.getAsBoolean()) {
                     return true;
                 }

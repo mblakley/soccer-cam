@@ -45,11 +45,18 @@ part of a Soccer-Cam release.
 ## Lining up the camera's two pictures
 
 A camera with two lenses, such as the Reolink Duo 3, puts two pictures side by side. "Line up the camera's two pictures" shows the
-strip where they meet, with a fresh picture about every second, and moves the halves with big buttons. It reads and writes the
+strip where they meet, with a fresh picture about every second. The halves are moved by the app itself, by dragging the right half
+with one finger, or with buttons. It needs the camera's Wi-Fi, no internet. It reads and writes the
 camera's own setting for this (`GetStitch`, `SetStitch`: distance, sideways, up/down) and nothing else. The camera keeps the values
 when it is switched off. "Back to before" restores what it had when the first change was made, also after the app was closed;
 "Factory" restores what it came with.
 
+- "Line up by itself" pushes the halves apart for a moment, so that the strip where they meet is in the picture twice, measures how
+  far apart the two are, checks that at a second setting, and sets the values that fit. If the pictures don't say it clearly, it
+  says so and puts back what the camera had, also after a lost connection or when the app was closed in the middle. The recording
+  shows the jumps, so do it before the game. Tried with a made-up camera and with field pictures split by a computer, not yet with a
+  real one: always look at the result before the game.
+- "Keep" (or "Looks good") adds the time and the values to `lined-up.txt` in the app's own files.
 - One setting fits one distance: line up at the distance where most of the game happens.
 - Measured on a Duo 3: one step of up/down moves the halves about 2.5 rows against each other (the right one goes up), one step of
   "sideways +" brings them about 1.7 columns closer together. A change is confirmed after about a quarter of a second.
