@@ -197,6 +197,17 @@ final class CutOut implements Relay.VideoStage {
         });
     }
 
+    @Override
+    public void rate(int bitsPerSecond) {
+        handler.post(() -> {
+            if (!closed) {
+                android.os.Bundle change = new android.os.Bundle();
+                change.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitsPerSecond);
+                encoder.setParameters(change);
+            }
+        });
+    }
+
     private void feed() {
         while (!closed && !waiting.isEmpty() && !freeInputs.isEmpty()) {
             Frame frame = waiting.poll();

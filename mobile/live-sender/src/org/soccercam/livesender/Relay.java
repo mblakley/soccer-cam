@@ -5,7 +5,8 @@ import java.util.ArrayDeque;
 
 /**
  * Passes the camera's stream on without opening it. Each side reconnects by itself. When the
- * internet is too slow, whole seconds are left out, so the stream never falls far behind.
+ * internet is slow, a stage makes a softer picture; if that is not enough, whole seconds are left out, so the stream never falls
+ * far behind.
  */
 final class Relay implements Job {
     private static final long MAX_BEHIND_MS = 4_000;
@@ -30,6 +31,9 @@ final class Relay implements Job {
     interface VideoStage {
         void accept(Frame frame) throws IOException;
 
+        /** From now on make about this many bits a second. */
+        default void rate(int bitsPerSecond) {}
+
         void close();
     }
 
@@ -51,6 +55,7 @@ final class Relay implements Job {
     static final class CutSettings {
         final int width;
         final int height;
+        static final int BITS_PER_SECOND = 5_000_000;
         final int bitsPerSecond;
         volatile ViewPath path;
         private volatile double x = 0.5;
@@ -97,6 +102,8 @@ final class Relay implements Job {
     private final ArrayDeque<Frame> queue = new ArrayDeque<>();
     private volatile boolean stopped;
     private boolean needKey = true;
+    private final SendRate rate = new SendRate(CutSettings.BITS_PER_SECOND);
+    private volatile VideoStage making;
     private volatile RtspSource source;
     private volatile RtmpSink sink;
 
@@ -221,6 +228,8 @@ final class Relay implements Job {
                                     continue;
                                 }
                                 stage = maker.make(from.headers, new StageOut());
+                                stage.rate(rate.bitsPerSecond());
+                                making = stage;
                             }
                             stage.accept(frame);
                         }
@@ -229,6 +238,7 @@ final class Relay implements Job {
             } catch (IOException | RuntimeException e) {
                 cameraState = "Lost: " + reason(e);
             } finally {
+                making = null;
                 if (stage != null) {
                     stage.close();
                 }
@@ -260,6 +270,16 @@ final class Relay implements Job {
     }
 
     private void add(Frame frame) {
+        boolean changed = false;
+        synchronized (queue) {
+            if (frame.video && maker != null) {
+                changed = rate.update(now(), queue.isEmpty() ? 0 : frame.timeMs - queue.peekFirst().timeMs, bytesSent);
+            }
+        }
+        VideoStage stage = making;
+        if (changed && stage != null) {
+            stage.rate(rate.bitsPerSecond());
+        }
         synchronized (queue) {
             if (!queue.isEmpty() && frame.timeMs - queue.peekFirst().timeMs > MAX_BEHIND_MS) {
                 for (Frame old : queue) {
@@ -410,7 +430,8 @@ final class Relay implements Job {
             return "NOT STREAMING. Fix this, then tap Start again:" + problem;
         }
         return "Camera: " + cameraState + "\nInternet: " + internetState + (internetRoute.mobile() ? " (mobile data)" : "")
-                + "\nPictures sent: " + framesSent + ", left out: " + framesSkipped + "\n" + used(bytesSent, now() - firstSentMs);
+                + "\nPictures sent: " + framesSent + ", left out: " + framesSkipped
+                + (rate.lowered() ? "\nSlow connection: the picture is softer for now" : "") + "\n" + used(bytesSent, now() - firstSentMs);
     }
 
     /** What the stream has cost so far and, after a minute, what a whole game would. */
@@ -429,6 +450,6 @@ final class Relay implements Job {
         return (problem == null ? "" : "NOT STREAMING ") + "camera=" + cameraState + " internet=" + internetState + " in=" + framesIn + " sent=" + framesSent
                 + " skipped=" + framesSkipped + " kB=" + bytesSent / 1000 + " cameraConnections=" + cameraConnections
                 + " internetConnections=" + internetConnections
-                + " slowestStageMs=" + slowestStageMs;
+                + " slowestStageMs=" + slowestStageMs + " rate=" + rate.bitsPerSecond() / 1000;
     }
 }

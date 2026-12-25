@@ -14,8 +14,11 @@ part of a Soccer-Cam release.
   switches to the other one. Before a stream starts, the app tries both sides and shows "NOT STREAMING" with the reason if one
   does not answer. The screen shows about how much mobile data the stream has used. Switch a VPN off first.
 - Each side reconnects by itself, also when a mobile connection dies without an error: after 6 seconds without one picture getting
-  through, the app connects again. When the internet falls more than 4 seconds behind, pictures are left out up to the next
-  complete one, so the stream stays close to live.
+  through, the app connects again.
+- When the mobile connection gets slow, the cut-out drops straight to what gets through (5, 3, 1.75, 1 or 0.6 Mbps) and tries higher
+  again after 10 seconds, later if that fails: a softer picture that keeps moving (`SendRate`). If even that is too much and it
+  falls more than 4 seconds behind, pictures are left out up to the next complete one, so the stream stays close to live. Passed on
+  unchanged, a stream can only leave pictures out.
 - The camera's recording is not touched: the app only reads a stream and changes no camera setting.
 - The camera password and the stream key are typed on the phone and are not saved. For a Reolink camera its number address is
   enough, and for YouTube the stream key; other cameras and servers need the full address.
@@ -24,12 +27,17 @@ part of a Soccer-Cam release.
 
 - H.264 or H.265 video and AAC sound. The full picture of a Reolink Duo 3 (7680x2160, H.265) needs a phone whose video chip opens
   it; many stop at 4096 pixels wide, and the app then says so. Its small stream is 1536x432 H.264.
+- When the camera's Wi-Fi or the phone's video chip is too slow, pictures are left out up to the next complete one. The app does not
+  switch to the camera's small stream by itself.
+- A camera may send more than its settings say, for example up to 35 Mbps with a raised limit. A Pixel 5a kept up with a made-up
+  4096x1152 clip of 36 Mbps for two minutes. 7680x2160 at that rate, and the same over Wi-Fi, have not been tried.
 - Sound and picture are lined up by when they arrive, not by the camera's own clock report.
 
 ## Build
 
 `ANDROID_HOME=<sdk> ./build.sh` makes `build/live-sender-debug.apk` (needs platform 35, build-tools 35.0.0, a JDK 17 or later, and
-ffmpeg for the test clip). `CLIP=4096x1152 ./build.sh` makes a build for trying the phone test on phones that stop at 4096.
+ffmpeg for the test clip). `CLIP=4096x1152 ./build.sh` makes a build for trying the phone test on phones that stop at 4096,
+and `RATE=35` a clip of about that many Mbps instead of 20.
 
 `./test.sh` checks the parts that need no phone.
 

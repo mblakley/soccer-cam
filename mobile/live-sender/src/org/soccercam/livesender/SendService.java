@@ -20,7 +20,7 @@ public final class SendService extends Service {
     /** Handed over in memory, so that no address with a key or password is written down by Android. */
     static volatile Job job;
     /** What viewers get when the cut-out is on: 1080p at 5 Mbps. */
-    static final Relay.CutSettings VIEW = new Relay.CutSettings(1920, 1080, 5_000_000);
+    static final Relay.CutSettings VIEW = new Relay.CutSettings(1920, 1080, Relay.CutSettings.BITS_PER_SECOND);
 
     private PowerManager.WakeLock awake;
     private WifiManager.WifiLock wifi;

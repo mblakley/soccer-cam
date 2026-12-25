@@ -35,6 +35,7 @@ final class Checks {
         finder();
         h265(samples.resolve("4096x1152.h265"));
         addresses();
+        rate();
         routes(samples.resolve("4096x1152.h265"));
         dead(samples.resolve("4096x1152.h265"));
         System.out.println(passed + " checks passed");
@@ -241,6 +242,44 @@ final class Checks {
             }
             camera.join();
         }
+    }
+
+    /** Sends over a connection of a given speed: what waits grows when more is made than gets through. */
+    private static void rate() {
+        SendRate rate = new SendRate(5_000_000);
+        java.util.ArrayDeque<Double> made = new java.util.ArrayDeque<>();
+        double buffer = 0;
+        double sent = 0;
+        double worst = 0;
+        int tooMuch = 0;
+        int changes = 0;
+        // Two good minutes, five slow ones at 2.2 Mbit/s, then good again.
+        for (int ms = 0; ms < 900_000; ms += 50) {
+            double speed = ms > 120_000 && ms < 420_000 ? 2.2e6 : 9e6;
+            made.add(rate.bitsPerSecond() * 0.05);
+            // The phone's own buffer takes 4 Mbit before anything has to wait here.
+            buffer = Math.max(0, buffer - speed * 0.05);
+            while (!made.isEmpty() && buffer + made.peek() < 4e6) {
+                buffer += made.peek();
+                sent += made.poll() / 8;
+            }
+            long behind = made.size() * 50L;
+            worst = Math.max(worst, behind);
+            changes += rate.update(ms, behind, (long) sent) ? 1 : 0;
+            if (ms == 119_000) {
+                check(!rate.lowered(), "full while it is good");
+            } else if (ms > 125_000 && ms < 420_000) {
+                tooMuch += rate.bitsPerSecond() > 2_200_000 ? 50 : 0;
+            }
+        }
+        check(tooMuch < 30_000, "low enough when it is slow, apart from short tries: " + tooMuch + " ms");
+        check(worst < 4_000, "never so far behind that seconds are left out: " + worst);
+        check(!rate.lowered() && changes < 18, "back to full, without much back and forth: " + changes);
+        SendRate dead = new SendRate(5_000_000);
+        for (int ms = 0; ms < 60_000; ms += 50) {
+            dead.update(ms, 5_000, 0);
+        }
+        check(dead.bitsPerSecond() == 600_000, "never below the lowest step: " + dead.bitsPerSecond());
     }
 
     private static void addresses() {
