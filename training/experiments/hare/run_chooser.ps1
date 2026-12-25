@@ -9,6 +9,11 @@
 # (<Released>\<clip>\detections.json, a look every 4 frames), in place of <ClipWork>\in\<clip>\{b,players}.json: some of
 # these come from the search of the whole picture alone. Saved inputs that instrument_check.py finds broken stop the job.
 # A way that looks more often than a finder's saved finds is left out for that clip or game, and named.
+# -MoreGames name;folder[;where its marks lie][,...] adds whole games with Detector B's finds alone, for the ways that need
+# no others: <folder> is that of run_game_test.ps1 -SearchOnly b (rows\b-h?.json, segments\game.json) or of
+# run_game_path.ps1 (in\rows-h?.json, in\game.json). The third part is the game's own folder; its marks are copied from there.
+# With release and release-off chosen, charge_rule.py says for every whole game whether the path without the charge wins
+# (<Work>\charge-<game>.json): -Proof names games where a tie passes, -Corner name;first:last a stretch that needs players.
 # Paths already in <GameWork>\out are scored as they are. Writes <Work>\out\<material>\<way>, one table for each clip
 # and for the game (<Work>\table-<material>.json), and for the hare with a charge on finds beside the field the
 # marks regained and lost against the hare as it is (<Work>\reports, <Work>\outside.json); the same for the release's
@@ -23,11 +28,16 @@ param(
   [string[]]$Clips = @('p01', 'p03', 'long01', 'fresh1'),
   [string[]]$Only = @(),
   [int]$HareEvery = 8,   # how often the hare searched the game
+  [string[]]$MoreGames = @(),
+  [string[]]$Proof = @(),
+  [string]$Corner,
   [string]$Python
 )
 $ErrorActionPreference = 'Stop'
 $Clips = @($Clips -split ',')   # a list given with -File arrives as one text
 $Only = @($Only -split ',' | Where-Object { $_ })
+$MoreGames = @($MoreGames -split ',' | Where-Object { $_ })
+$Proof = @($Proof -split ',' | Where-Object { $_ })
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 Set-Location $repo
 if (-not $Python) { $Python = "$repo\.venv\Scripts\python.exe" }
@@ -62,6 +72,7 @@ $ways = [ordered]@{
   'hare-off-out1'  = @('hare', 8, ($spare + @('--crowd', 'off', '--outside-weight', '0.37')))
   'hare-off-out2'  = @('hare', 8, ($spare + @('--crowd', 'off', '--outside-weight', '0.135')))
   'release-off'    = @('b', 4, @('--crowd', 'off'))
+  'release-metres' = @('b', 4, @('--crowd', 'metres'))
   'release-off-out1' = @('b', 4, @('--crowd', 'off', '--outside-weight', '0.37'))
   'hare-every4'    = @('hare', 4, $spare)
   # Detector B's finds near the camera, the hare's beyond: the most that B scoring the hare's near finds could give
@@ -93,15 +104,19 @@ $env:PYTHONUNBUFFERED = '1'
 $env:PYTHONDONTWRITEBYTECODE = '1'
 Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest", 'tests/test_hare_clip_path.py',
       'tests/test_hare_lost_ball.py', 'tests/test_hare_game_table.py', 'tests/test_hare_path_score.py',
-      'tests/test_clip_framer.py', 'tests/test_homegrown_clip_framer.py', 'tests/test_hare_instrument_check.py')
+      'tests/test_clip_framer.py', 'tests/test_homegrown_clip_framer.py', 'tests/test_hare_instrument_check.py',
+      'tests/test_hare_charge_rule.py')
 
 # every way for one clip or game, side by side in threes, then scores and one table
 function Measure-Ways([string]$name, [string[]]$video, [string[]]$players, [hashtable]$finds, [string]$marks, [string]$play, [hashtable]$step) {
   $here = "$Work\out\$name"
   $all = $names
-  $names = @($all | Where-Object { $f = if ($ways[$_][0] -eq 'both') { 'b' } else { $ways[$_][0] }; $ways[$_][1] % $step[$f] -eq 0 })
+  $names = @($all | Where-Object {
+    $need = @(if ($ways[$_][0] -eq 'both') { 'b', 'hare' } else { $ways[$_][0] })
+    -not ($need | Where-Object { -not $finds[$_] }) -and $ways[$_][1] % $step[$need[0]] -eq 0 })
   $not = @($all | Where-Object { $_ -notin $names })
-  if ($not) { Say "$name is searched too rarely for: $($not -join ', ')" }
+  if ($not) { Say "$name is searched too rarely, or not at all, for: $($not -join ', ')" }
+  if (-not $names) { Stop-Run "refused: nothing to choose for $name" }
   foreach ($f in @($names | ForEach-Object { if ($ways[$_][0] -eq 'both') { 'hare', 'b' } else { $ways[$_][0] } } | Sort-Object -Unique)) {
     Run (@('-m', 'training.experiments.hare.instrument_check', 'check') + $video + @('--players') + $players + @('--finds') + $finds[$f] +
       @('--every', "$($step[$f])", '--out', "$Work\instrument-$name-$f.json", '--require-clean'))   # refuses a broken search
@@ -154,6 +169,26 @@ function Measure-Ways([string]$name, [string[]]$video, [string[]]$players, [hash
   }
 }
 
+function Get-Play($info) {
+  $offset = @{}
+  foreach ($s in $info.segments) { $offset[$s.seg] = $s.global_offset }
+  $halves = @(foreach ($p in $info.game_state) {
+    if ($p.phase -match '_half$') { "$($offset[$p.start[0]] + $p.start[1]):$($offset[$p.end[0]] + $p.end[1])" }
+  })
+  if ($halves.Count -ne 2) { Stop-Run 'refused: the game has no two halves' }
+  $halves -join ','
+}
+
+# the rule for dropping the charge far from the players (charge_rule.py)
+function Test-Charge([string]$name, [string[]]$players) {
+  if ('release' -notin $names -or 'release-off' -notin $names -or (Test-Path "$Work\charge-$name.json")) { return }
+  $a = @('-m', 'training.experiments.hare.charge_rule', '--table', "$Work\table-$name.json", '--out-dirs', "$Work\out\$name",
+         '--players') + $players
+  if ($name -in $Proof) { $a += '--tie-passes' }
+  if ($Corner -and ($Corner -split ';')[0] -eq $name) { $a += '--stretch', ($Corner -split ';')[1] }
+  Run ($a + @('--out', "$Work\charge-$name.json", '--require-clean'))
+}
+
 if ($ClipWork) {
   foreach ($c in $Clips) {
     $i = "$ClipWork\in\$c"
@@ -171,11 +206,7 @@ if ($ClipWork) {
 }
 $seg = "$GameWork\segments"
 $info = Get-Content "$seg\game.json" -Raw | ConvertFrom-Json
-$offset = @{}
-foreach ($s in $info.segments) { $offset[$s.seg] = $s.global_offset }
-$play = @(foreach ($p in $info.game_state) {
-  if ($p.phase -match '_half$') { "$($offset[$p.start[0]] + $p.start[1]):$($offset[$p.end[0]] + $p.end[1])" }
-}) -join ','
+$play = Get-Play $info
 New-Item -ItemType Directory -Force "$Work\out\game" | Out-Null
 foreach ($w in $names) {
   if ((Test-Path "$GameWork\out\$w\path.json") -and -not (Test-Path "$Work\out\game\$w")) {
@@ -185,6 +216,19 @@ foreach ($w in $names) {
 $rows = @("$GameWork\rows\b-h1.json", "$GameWork\rows\b-h2.json")
 Measure-Ways 'game' @('--game-dir', $seg, '--field', "$GameWork\field_polygon.json") $rows `
   @{ hare = @("$GameWork\rows\hare-h1.json", "$GameWork\rows\hare-h2.json"); b = $rows } '' $play @{ hare = $HareEvery; b = 4 }
+Test-Charge 'game' $rows
+foreach ($g in $MoreGames) {
+  $name, $folder, $from = $g -split ';'
+  $in = if (Test-Path "$folder\segments\game.json") { "$folder\segments" } else { "$folder\in" }
+  $rows = @(foreach ($h in 1, 2) { if ($in -like '*segments') { "$folder\rows\b-h$h.json" } else { "$in\rows-h$h.json" } })
+  foreach ($f in $rows + "$in\game.json") { if (-not (Test-Path -LiteralPath $f)) { Stop-Run "refused: $f is missing" } }
+  if ($from) { Copy-Item -LiteralPath "$from\ball_labels.jsonl" "$in\ball_labels.jsonl" -Force }
+  $info = Get-Content "$in\game.json" -Raw | ConvertFrom-Json
+  New-Item -ItemType Directory -Force "$Work\fields" | Out-Null
+  [IO.File]::WriteAllText("$Work\fields\$name.json", (@{ polygon = $info.field_polygon } | ConvertTo-Json -Compress -Depth 5))
+  Measure-Ways $name @('--game-dir', $in, '--field', "$Work\fields\$name.json") $rows @{ b = $rows } '' (Get-Play $info) @{ b = 4 }
+  Test-Charge $name $rows
+}
 foreach ($part in '', '-release') {
   $reports = @(Get-ChildItem "$Work\reports$part" -Filter *.json -ErrorAction SilentlyContinue | ForEach-Object FullName)
   if ($reports -and -not (Test-Path "$Work\outside$part.json")) {

@@ -24,6 +24,10 @@ again with the right players (running), the fixed minute for the check of inputs
 for being far from the players, this count (`run_two_stage.ps1`), the other choosers, then Sullivan 06.06 once. The
 film itself took about 4.5 hours in one run and has to get quicker too. Rules in EXPERIMENTS.
 
+**2026-12-25, Lakefront 06.07 with the right players:** release 498 of 577 marks right (529 with too few players), hare 435 (403), Detector B every
+8 frames 480 (505). The charge far from the players, now in force, hits the game ball near the camera. Next: the release with and without it (`charge_rule.py`);
+the deciding game, Fairport 05.30, is being searched whole. No change to the product before that and Sullivan 06.06 agree.
+
 **2026-12-24, where it stands.** Order of work (Mark): follow the ball well on the 4070 first, then speed on its
 processor, a laptop only after that. The aim is a smooth path that is roughly right, measured by
 `path_score.py`, not a find in every frame. Details are in EXPERIMENTS under the same date.

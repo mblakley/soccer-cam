@@ -41,6 +41,70 @@ imports and layout are adapted), job `run_two_stage.ps1`. Ideas that cannot get 
   other losses were only tried for a few steps that afternoon. The gate that says which tiles can be skipped would skip 44% of them while keeping 99.5% of the tiles with a find, or 35% at 99.9%: about 34 of 60
   tiles are left, far too many. It was run on four evaluation games, but no result was counted. No work on either since.
 
+## 2026-12-25 — Plan: the charge far from the players on the release's path, rule fixed before the run
+
+**Why.** With the right players the released path got worse on Lakefront 06.07 (next entry), most of all near the camera.
+The charge for finds far from the players needs twelve of them. On December 24 it could apply at about one look in ten, now at 96%.
+
+**Compared:** Detector B every 4 frames and the released chooser, with the charge (`release`) and without (`release-off`). Nothing else
+differs. `release-metres` (the same limits on the ground) stands beside them for information and decides nothing.
+
+**Dropping it wins on a game if all of these hold** (`charge_rule.py`; "in play" as in the next-job plan below):
+1. more marks right in play, and not fewer over all marks;
+2. in play, near the camera not fewer right, far away at most 1 in 100 marks fewer;
+3. in play, the ball in the picture at not fewer marks;
+4. in play, the share of time on a wrong object not higher;
+5. in play, not more stretches over 5 s with a lost ball, wrong or without a position;
+6. not more passages of 10 s or more beside the field while the marks put the ball elsewhere;
+7. passages of 10 s or more in which one path is beside the field while the other is on it: without the charge at most 1 more and at most
+   30 s more than with it. The marks cannot see this danger: they hardly cover stopped play, and the hare without the charge once
+   followed something beside the field for 44 s where nobody had marked. The plain total does not decide, because the game ball itself is often out there.
+
+**A game counts only with the charge in force:** twelve or more players at 80% of the looks or more, on Fairport 05.30 also in the corner with the
+spare ball (frames 16280 to 17304).
+
+**What each game decides**
+- *Lakefront 06.07* gave the idea. A pass there only means that it goes on.
+- *Fairport 05.28, whole* (96 marks, 67 near): a second look. The charge was compared there on December 24 with a look every 8 frames, so it is not fresh.
+- *Fairport 05.30, whole,* is the proof. It is searched anew, with the same rule and nothing changed in between. Here a tie in point 1 passes, because without the
+  charge the chooser is simpler; for that, the lower end of the 95% interval must be at least -2 in 100 marks.
+- *Sullivan 06.06* is held out and stays closed. If the charge falls on Lakefront and Fairport 05.30, it must hold there too, by the rule of the proof game and
+  with the same condition for the players, before the product changes. It is opened once, for everything that is ready by then, and nothing is tuned on it afterwards.
+
+**What a pass covers:** Detector B with a look every 4 frames, on games it trained on; only Sullivan is unseen. It says nothing for the hare: with the hare's finds
+dropping the charge costs 30 far marks on Lakefront and breaks point 2. This rule takes the place of point 1 of the next-job plan below.
+
+**If it fails on point 7 alone,** the next thing to try is named now and not built: the old charge only for finds outside the outline. It would need the same games again.
+
+**Who needs the players.** The chooser uses them for this charge and nothing else. The film's camera also turns to the middle of the players while the ball is
+lost. Without the charge the search for players could be much rarer, but not dropped.
+
+## 2026-12-25 — Result: Lakefront 06.07 again with the right players; the release gets worse, the hare better
+
+**Players on the field, median a look:** 19 in both halves, twelve or more at 96% and 97% of the looks. On December 24 it was 4 and 5, and 11% and 9%.
+All paths were chosen again from the same finds. The kept hare and Detector B trained on this game, so this is their best case. A customer gets
+today's column: release 0.6.1 searches the far side in tiles too, and has 21 on the field a look at the start of this game.
+
+| 577 marks, 101 passages | Hare, every 8 | Hare, metres | Hare, no charge | Detector B, every 8 | Release, every 4 | Reference |
+|---|---|---|---|---|---|---|
+| right, December 24 | 403 | - | - | 505 | 529 | 459 |
+| **right, now** | 435 | 450 | 433 | 480 | **498** | 448 |
+| near, of 102 (Dec 24) | 40 (50) | 67 | 68 | 54 (69) | 59 (78) | 62 (75) |
+| far, of 475 (Dec 24) | 395 (353) | 383 | 365 | 426 (436) | 439 (451) | 386 (384) |
+| in the picture | 476 | 487 | 458 | 503 | 538 | 503 |
+| right in play, of 504 | 379 | 389 | 382 | 416 | 436 | 417 |
+| against the release in play, 95% interval | -57 (-91 to -28) | -47 (-95 to -10) | -54 (-99 to -11) | -20 (-35 to -7) | | -19 (-54 to 12) |
+| time on a wrong object | 16.1% | 15.3% | 19.2% | 6.3% | 7.3% | 10.2% |
+| lost over 2 s / over 5 s | 2 / 0 | 4 / 0 | 5 / 0 | 1 / 0 | 1 / 0 | 3 / 1 |
+| beside the field 10 s or more: passages, seconds | 17, 243 | 25, 391 | 36, 771 | 22, 303 | 24, 343 | 23, 294 |
+| hours for 90 minutes on an i7-1270P: search (with the film), estimated | 8 (12) | 8 (12) | 8 (12) | 40 (45) | 81 (85) | - |
+
+- **The hare stays clearly behind the release,** by 57 marks in play. The gap is smaller than on December 24, because the hare won and the release lost.
+- **Near the camera the charge hits the game ball.** Without it the hare has 68 of 102 near marks in place of 40. Far away it helps the hare: 395 against 365.
+- **Beside the field the charge does its work:** without it the hare spends 771 s there in place of 243.
+- **What the seconds off the ball are,** in the marked stretches: for the release 17.8 s, of which 8.7 s with the ball as its best or another find that was not chosen, 7.0 s out of play,
+  1.7 s hidden and 0.6 s not seen. The hare: 32.4 s, of which 14.9 s out of play, 12.9 s found and not chosen, 3.9 s hidden, 0.7 s not seen. So choosing, not finding, costs most in play.
+
 ## 2026-12-25 — The release path beside the release itself: the whole-game test left out most of the players
 
 **What was wrong.** Release 0.6.1 looks for players twice: once in the whole shrunk picture, and again in tiles over the far side (EXP-HYB-04).
@@ -187,7 +251,7 @@ B's 16 training games. Unseen by both are only games of the older camera at abou
 
 It follows the repeat of Lakefront 06.07 and uses the processor only, on the practice material whose players come from both searches. Every table gets a second column, *play only*. Left out are marks at most 1.25 s from a moment that a person called out
 of play, and marks in a run of marks outside the outline longer than 4 s (at most 10 s apart, none inside between them). A shorter run may be a high ball or play along the line: it stays, is counted, and one line shows the marks without it. Every difference in right marks is given with its 95% interval, drawn again by passage (marks at most 10 s apart are one passage), because neighbouring marks repeat each other.
-1. **The released path without the charge for lying far from the players** (`release-off` against `release`), first. It passes with more right marks on the whole game and in total, and no more time on a wrong object on any game or
+1. *(Replaced before it ran by the plan at the top, "the charge far from the players on the release's path".)* **The released path without the charge for lying far from the players** (`release-off` against `release`), first. It passes with more right marks on the whole game and in total, and no more time on a wrong object on any game or
    passage, the two of Fairport 05.30 with a spare ball included. Detector B trained on these games, and a spare ball, which the charge is there for, hardly occurs in them. Both are said with the result.
 2. **Detector B's finds near the camera and the hare's far away** (`both8-near-far`), split where the marks are split, 1000 of 2160 px from the top. Scores are taken as they are, though 0.5 does not mean the same for both. This is the most that scoring the hare's near finds with Detector B could give. If it does not come near `release`, that plan is dropped.
 3. **How long instead of a charge at each look:** a passage of the path outside the outline that lasts longer than **16 s**, with twelve or more players on the field at half or more of its looks, is struck out, and the path is chosen again
