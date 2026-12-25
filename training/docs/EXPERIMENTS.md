@@ -55,7 +55,11 @@ The hare's training games of 2026 have 2,751 usable ball marks from people, 814 
 - In Fairport 05.28, where all of them come from the reference detector, Detector B's best find is at 92 of 117 near the camera, another find of it at 8, and it sees nothing at 17 (15%). In Lakefront 06.07, where most
   come from Detector B itself, it sees nothing at 25 of 305. Detector B is not the truth either, so this counts doubts, not mistakes.
 
-So these positions are cleaned first, and that is an arm of its own.
+Far from the camera the training set holds 5,793 such unchecked positions, beside 1,778 marked and 880 filled-in balls from people. They are only counted here; nothing about them changes.
+
+So the near ones are cleaned first, and that is an arm of its own. **Before that, 20 removed and 20 kept positions, drawn by chance,** are looked at by the assistant that runs this and by a second one that starts fresh, neither
+knowing which is which. Where the two differ, it counts as not the ball. How many of each group are the ball is written down. If more than half of the removed ones are the ball, or no smaller share than of the
+kept ones, the cleaning is wrong and is not used.
 
 **Which games.** Chili Vortex 05.27, Fairport 05.28, Western 05.30, Irondequoit 06.04, BU15 06.07, Lakefront 06.07, Hilton 06.08, Lakefront 06.10, Cuyahoga 03.21, Upper 90 05.10. All
 are training games already. No held-out game, and neither practice game (Fairport 05.30, Pittsford 06.01).
@@ -74,7 +78,9 @@ Then 40 of the taken moments, drawn by chance, are looked at twice: by the assis
 - `cleaned`: without the machine-made positions near the camera at which Detector B has no find of 0.3 or more within 30 px;
 - `with`: `cleaned` and the new moments, those in doubt and as many where the hare was right.
 
-**Time on the 4070, about 9 hours, a long night:** Detector B over eight games, a look every 3 s, about 25 minutes each (two games are saved): 3.3 h. Detector B at the machine-made positions near the camera: about
+**Order:** `asis` against `cleaned` first, about 3.5 hours. The new moments only afterwards.
+
+**Time on the 4070 for all of it, about 9 hours:** Detector B over eight games, a look every 3 s, about 25 minutes each (two games are saved): 3.3 h. Detector B at the machine-made positions near the camera: about
 20 minutes. Nine models at 20 minutes of training and 10 of scoring, as in the last full round: 4.5 h. The hare at the new moments and at the 58: about half an hour. Before that, the code that makes such labels has to be written and tested.
 
 **What counts as success, all three, for `cleaned` and for `with`, each against `asis`; if both pass, `with` is kept only if it also beats `cleaned` by rule 1:**
