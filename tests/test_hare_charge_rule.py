@@ -109,3 +109,14 @@ def test_the_charge_is_in_force_only_with_twelve_players():
     people = {t: feet if t < 80 else feet[:5] for t in range(100)}
     got = cr.in_force(people, FIELD, (7680, 2160), (70, 90))
     assert got == {"all": pytest.approx(0.8), "stretch": pytest.approx(0.5)}
+
+
+def test_nothing_but_the_charge_may_differ():
+    old = {"every": 4, "players_every": None, "framing": "wide45", "crowd": "degrees"}
+    base = {"source": "a", "settings": old}
+    new = {"source": "a", "settings": old | {"players_every": 1, "crowd": "off"}}
+    assert cr.only_the_charge_differs(base, new)
+    for change in ({"every": 8}, {"players_every": 8}, {"framing": "middle22"}):
+        other = new | {"settings": new["settings"] | change}
+        assert not cr.only_the_charge_differs(base, other)
+    assert not cr.only_the_charge_differs(base, new | {"source": "b"})

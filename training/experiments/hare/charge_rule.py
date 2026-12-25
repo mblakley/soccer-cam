@@ -64,6 +64,17 @@ def beside_alone(way: dict, other: dict) -> list[dict]:
     ]
 
 
+def only_the_charge_differs(base: dict, way: dict) -> bool:
+    """The same recording and settings but for the charge. A receipt from before 2026-12-25 does not say how often
+    players were looked for; it was at every look."""
+
+    def rest(settings):
+        return settings | {"crowd": 0, "players_every": settings["players_every"] or 1}
+
+    same = rest(base["settings"]) == rest(way["settings"])
+    return same and base["source"] == way["source"]
+
+
 def in_force(people: dict, outline, size, stretch) -> dict:
     """At which share of the looks the charge can apply, over all and in ``stretch``."""
     counts = on_field_counts(people, outline, size)
@@ -147,9 +158,7 @@ def main(argv=None):
         raise SystemExit(f"refused: the table does not compare with {a.base}")
     paths = {w: load(a.out_dirs / w) for w in (a.base, a.way)}
     base, way = paths[a.base], paths[a.way]
-    if base["source"] != way["source"] or base["settings"] | {"crowd": 0} != way[
-        "settings"
-    ] | {"crowd": 0}:
+    if not only_the_charge_differs(base, way):
         raise SystemExit("refused: the two paths differ in more than the charge")
     people: dict = {}
     for f in a.players:
