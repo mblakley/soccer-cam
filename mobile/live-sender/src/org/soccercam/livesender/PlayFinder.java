@@ -15,9 +15,18 @@ final class PlayFinder {
          * How many of the 9 pixels around and including a moving one must move for it to count. A player
          * is a blob; grass, lines and leaves that flicker when wind shakes the camera are loose dots.
          */
-        double blob = 3;
+        double blob = 4;
         /** Places that always move (trees, flags) lose their weight over about this time. */
         double habitMs = 60_000;
+        /**
+         * How much the size of a moving patch matters: 1 counts pixels, 0 counts patches. A coach near the camera
+         * covers more pixels than all the players in front of a far goal.
+         */
+        double size = 0;
+        /** Smaller patches, in pixels, are flicker. */
+        double smallest = 4;
+        /** Moving pixels this close belong to the same patch. */
+        double join = 1;
         /** Movement is forgotten over about this time. */
         double memoryMs = 4_500;
         /** The goal stays put until the play is this far off, as a part of the picture's width. */
@@ -28,7 +37,7 @@ final class PlayFinder {
          * How far the view leans towards the side of the play. Near a goal most players still stand
          * further back than the ball, so the middle of the movement (1) is too central.
          */
-        double lean = 3;
+        double lean = 4;
     }
 
     /** Below this share of moving pixels there is nothing to follow. */
@@ -45,6 +54,8 @@ final class PlayFinder {
     private final double[] columns;
     private final double[] now;
     private final boolean[] moved;
+    private final int[] patch;
+    private final int[] stack;
     private byte[] before;
     private long last;
     private double goal = 0.5;
@@ -64,6 +75,8 @@ final class PlayFinder {
         columns = new double[width];
         now = new double[width];
         moved = new boolean[width * height];
+        patch = new int[width * height];
+        stack = new int[width * height];
         int top = height;
         int bottom = -1;
         for (int i = 0; i < weight.length; i++) {
@@ -122,9 +135,16 @@ final class PlayFinder {
             if (weight[i] == 0) {
                 continue;
             }
-            if (moved[i] && (set.blob <= 1 || around(i) >= set.blob)) {
-                // A place that moves in a third of all pictures counts for nothing.
-                now[i % width] += weight[i] * Math.max(0, 1 - 3 * habit[i]);
+            patch[i] = moved[i] && (set.blob <= 1 || around(i) >= set.blob) ? 1 : 0;
+        }
+        for (int i = 0; i < weight.length; i++) {
+            if (patch[i] == 1) {
+                count(i);
+            }
+        }
+        for (int i = 0; i < weight.length; i++) {
+            if (weight[i] == 0) {
+                continue;
             }
             habit[i] += (float) (((moved[i] ? 1 : 0) - habit[i]) * habitShare);
         }
@@ -138,13 +158,42 @@ final class PlayFinder {
             columns[x] = columns[x] * keep + now[x] * (1 - keep);
             total += columns[x];
         }
-        sure = total > LEAST * inside;
+        sure = total > (set.size < 1 ? 1 : LEAST * inside);
         if (sure) {
             double to = 0.5 + (middle() - 0.5) * set.lean;
             to = Math.max(viewWidth / 2, Math.min(1 - viewWidth / 2, to));
             if (Math.abs(to - goal) > set.still) {
                 goal = to;
             }
+        }
+    }
+
+    /** Adds the whole patch that this pixel belongs to, and marks it as done. */
+    private void count(int first) {
+        int n = 1;
+        stack[0] = first;
+        patch[first] = 2;
+        int join = (int) set.join;
+        for (int at = 0; at < n; at++) {
+            int x = stack[at] % width;
+            int y = stack[at] / width;
+            for (int v = Math.max(0, y - join); v <= Math.min(height - 1, y + join); v++) {
+                for (int u = Math.max(0, x - join); u <= Math.min(width - 1, x + join); u++) {
+                    if (patch[v * width + u] == 1) {
+                        patch[v * width + u] = 2;
+                        stack[n++] = v * width + u;
+                    }
+                }
+            }
+        }
+        if (n < set.smallest) {
+            return;
+        }
+        double each = Math.pow(n, set.size - 1);
+        for (int at = 0; at < n; at++) {
+            int i = stack[at];
+            // A place that moves in a third of all pictures counts for nothing.
+            now[i % width] += each * weight[i] * Math.max(0, 1 - 3 * habit[i]);
         }
     }
 

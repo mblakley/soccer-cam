@@ -176,6 +176,23 @@ final class Checks {
             found[way] = shaken.goal();
         }
         check(Math.abs(found[0] - 0.75) < 0.05 && found[1] < 0.6, "loose dots don't count: " + found[0] + " " + found[1]);
+        // Small players in front of the left goal, one coach near the camera at the right.
+        for (int way = 0; way < 2; way++) {
+            PlayFinder.Settings settings = new PlayFinder.Settings();
+            settings.size = way == 0 ? settings.size : 1;
+            PlayFinder end = new PlayFinder(480, 135, 0.5, null, settings);
+            for (int i = 0; i < 60; i++) {
+                byte[] grey = field(random, 0.15, false, 0, step);
+                for (int y = 60; y < 110; y++) {
+                    for (int x = 0; x < 22; x++) {
+                        grey[y * 480 + 350 + x + (int) (step % 2) * 14] = (byte) 220;
+                    }
+                }
+                end.picture(grey, step++ * 250);
+            }
+            found[way] = end.goal();
+        }
+        check(Math.abs(found[0] - 0.25) < 0.05 && found[1] > 0.5, "people count, not pixels: " + found[0] + " " + found[1]);
         boolean[] left = new boolean[480 * 135];
         for (int i = 0; i < left.length; i++) {
             left[i] = i % 480 < 430;
