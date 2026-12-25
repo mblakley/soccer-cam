@@ -47,13 +47,16 @@ in the 80 pieces judged, removed 5.9% of Pittsford's on-field track time and not
   1 wrong (57 as 67). With 2 reads, 4 of the 25 got a name.
 - The tuned reader reads a true 1 as 11 and never names a 1 under this rule; on a team with an 11 that is
   safer than a wrong name.
-- Where the unnamed time goes (Pittsford / Niagara, share of on-field time): back never seen though big
-  enough 11.5% / 21.9%; always under 90 px 10.6% / 2.3%; some confident reads but fewer than 3 agree
+- Where the unnamed time goes (Pittsford / Niagara, share of on-field time), per track piece, not per
+  player: big enough but no confident read 11.5% / 21.9%; always under 90 px 10.6% / 2.3%; some confident reads but fewer than 3 agree
   7.5% / 7.5%; piece under 10 s 3.8% / 2.6%; hidden in a crowd most of the time 0 / 0.
+- "No confident read" does not mean the back was never seen. On Pittsford those are 308 pieces, median
+  26 s, and of the 19 that were judged by eye (all over 60 s) 9 had a number a person could read.
 
 **Conclusion.** Reading alone stops at about two thirds, with almost no wrong names, on a game nothing was
-chosen on as well. The largest remaining part is players whose back is never seen, which no reader can
-fix; linking pieces by appearance across gaps would be the next thing to try. Two thirds is enough for
+chosen on as well. The largest remaining part is pieces with no confident read. About half of those
+judged by eye were readable, so a better reader could still gain there; linking pieces by appearance across
+gaps is the other thing to try. Two thirds is enough for
 rates (top speed, distance per minute played, share of a team's touches), not for totals or per-player
 pass completion. Open: the person detector is a published COCO model under AGPL-3.0; its licence needs a
 decision before any product use.

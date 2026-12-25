@@ -5,8 +5,8 @@
 Reading the tuned reader only on views at least 90 px tall (running away from the camera, plus one every
 2 s) and naming a piece on 3 agreeing confident reads takes named time from 62.3% to 66.7% on Pittsford and
 62.9% to 65.8% on Niagara, with no names on pieces whose number a person cannot read (EXP-TRACKS-08).
-The rest is mostly players whose back is never seen. Rules in `training/player_tracks/view_names.py`;
-not wired into `run`. Next, if anything: linking pieces by appearance across gaps.
+The largest remaining part is track pieces with no confident read; about half of those judged by eye were readable. Rules in `training/player_tracks/view_names.py`;
+not wired into `run`. Next, if anything: a better reader, or linking pieces by appearance across gaps.
 
 ## 2026-12-24 — Player tracks: shirt numbers, what limits them
 
