@@ -39,6 +39,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from collections.abc import Callable
+from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
@@ -253,22 +255,36 @@ async def _run_detector(
         )
 
 
-def _group_recording_start(group_dir: str, storage_path: str | None):
-    """Wall-clock of the recording's first file (video time 0), or None.
+def _video_time(
+    group_dir: str, combined_video_path: str, storage_path: str | None, timezone: str
+) -> Callable[[datetime], float | None]:
+    """Where a time of day is in the combined video, as clips are placed: the camera's
+    clock has no time zone of its own, and there can be holes between its files."""
+    from video_grouper.integrations.ttt_recording_time import playback_spans
+    from video_grouper.models import DirectoryState
+    from video_grouper.task_processors.services.timestamp_matcher import (
+        compute_combined_offset,
+    )
+    from video_grouper.utils.recording_timeline import (
+        camera_spans,
+        match_playback_span,
+    )
 
-    Best-effort: parent taps prefer a TTT-computed ``video_time_seconds`` anyway,
-    so this only feeds the wall-clock fallback in build_anchors."""
-    try:
-        from video_grouper.models import DirectoryState
+    files = list(DirectoryState(group_dir, storage_path).files.values())
+    spans = playback_spans(camera_spans(combined_video_path, files), timezone)
 
-        state = DirectoryState(group_dir, storage_path)
-        first = state.get_first_file()
-        return first.start_time if first is not None else None
-    except Exception:  # noqa: BLE001 — best-effort
-        return None
+    def at(moment: datetime) -> float | None:
+        if not spans:  # combined without its timeline: go by the files' times
+            return compute_combined_offset(moment, files, timezone)
+        match = match_playback_span(moment, spans)
+        return match[1] if match else None
+
+    return at
 
 
-async def _fetch_event_tap_anchors(group_dir: str, storage_path: str | None) -> dict:
+async def _fetch_event_tap_anchors(
+    group_dir: str, combined_video_path: str, storage_path: str | None, timezone: str
+) -> dict:
     """Parent event-tap phase anchors for this recording's game, or {}.
 
     The taps come from the phase-hint port (TTT when this install is signed in;
@@ -281,8 +297,9 @@ async def _fetch_event_tap_anchors(group_dir: str, storage_path: str | None) -> 
         taps = await active().phase_hints.event_taps(group_dir)
         if not taps:
             return {}
-        recording_start = _group_recording_start(group_dir, storage_path)
-        anchors = build_anchors(taps, recording_start)
+        anchors = build_anchors(
+            taps, _video_time(group_dir, combined_video_path, storage_path, timezone)
+        )
         if anchors:
             logger.info(
                 "phase anchors: %d parent event-taps -> %s",
@@ -495,7 +512,9 @@ async def _detect_and_resolve(
     # hold the single-flight run open.
     try:
         anchors = await asyncio.wait_for(
-            _fetch_event_tap_anchors(group_dir, storage_path),
+            _fetch_event_tap_anchors(
+                group_dir, combined_video_path, storage_path, config.app.timezone
+            ),
             timeout=ANCHOR_FETCH_TIMEOUT_SECONDS,
         )
     except TimeoutError:
