@@ -12,7 +12,7 @@ and not their sum, but only if they do not get in each other's way. This measure
 Every part is a process of its own below normal priority. All parts of a run start together, once each is loaded, and
 stop by themselves after ``--seconds``; what hangs is ended. Nothing is installed, no marks are read, nothing is scored,
 and the films are deleted. The least free memory of every run is written down, and a run that would start with less than
-``--least-gb`` free is refused. Below ``--stop-gb`` everything is ended at once and no further run is started. The hours for 90 minutes are worked out from the pace, not run.
+``--least-gb`` free waits a minute and is then refused. Every result is on disk before the next run starts. Below ``--stop-gb`` everything is ended at once and no further run is started. The hours for 90 minutes are worked out from the pace, not run.
 
 Usage: python -m training.experiments.hare.laptop_load --clip CLIP.mp4 --field FIELD.json --hare RUN_DIR
        --detector-b B.onnx --stage NEW_DIR --out FILE [--seconds 120] [--any-chip] --require-clean
@@ -42,6 +42,7 @@ RUNS = (
 EVERY, TILE = 8, 512
 FRAMES = 108_000  # 90 minutes at 20 a second
 LOADING_S, STOPPING_S, PAUSE_S = 240, 60, 10
+MEMORY_S = 60  # so long a run waits for enough free memory
 
 
 def hours(part: str, done: int, seconds: float) -> float | None:
@@ -271,6 +272,9 @@ def one_run(a, parts, command) -> dict:
     def free() -> float:
         return psutil.virtual_memory().available / 1e9
 
+    end = time.monotonic() + MEMORY_S
+    while free() < a.least_gb and time.monotonic() < end:
+        time.sleep(1)
     if free() < a.least_gb:
         raise SystemExit(f"refused: only {free():.1f} GB of memory are free")
     folder = a.stage / "-".join(parts)
@@ -370,18 +374,25 @@ def main(argv=None):
         command += [f"--{name.replace('_', '-')}", str(getattr(a, name).resolve())]
     command += ["--seconds", str(a.seconds), "--threads", str(a.threads)]
     command += ["--batch", str(a.batch)] + (["--any-chip"] if a.any_chip else [])
-    rows = []
+    rows: list[dict] = []
+
+    def save():
+        doc = {"schema": "hare_laptop_load/1", "version": version, "runs": rows}
+        part = a.out.with_suffix(".tmp")
+        part.write_text(json.dumps(doc, allow_nan=False, indent=1))
+        part.replace(a.out)
+
+    save()
     try:
         for parts in RUNS:
             rows.append(one_run(a, parts, command))
+            save()
             print(json.dumps(rows[-1]), flush=True)
             if rows[-1].get("low_memory"):
                 break
             time.sleep(PAUSE_S)
     finally:
         shutil.rmtree(a.stage, ignore_errors=True)
-        doc = {"schema": "hare_laptop_load/1", "version": version, "runs": rows}
-        a.out.write_text(json.dumps(doc, allow_nan=False, indent=1))
     if a.require_clean:
         run_version.check_unchanged(version)
     if any("failed" in r for r in rows):

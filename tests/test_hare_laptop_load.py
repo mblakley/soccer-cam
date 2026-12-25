@@ -1,6 +1,7 @@
 """The timing of the hare, Detector B's tiles and the film together: sums, and that nothing is left running."""
 
 import argparse
+import json
 import sys
 
 import pytest
@@ -55,8 +56,27 @@ def test_too_little_memory_during_a_run_ends_it(tmp_path):
     assert out["low_memory"] and "GB of memory were free" in out["failed"]
 
 
-def test_too_little_free_memory_is_refused(tmp_path):
+def test_too_little_free_memory_is_refused_after_a_wait(tmp_path, monkeypatch):
     pytest.importorskip("psutil")
+    monkeypatch.setattr(ll, "MEMORY_S", 0)
     a = argparse.Namespace(stage=tmp_path, least_gb=1e6, stop_gb=0, seconds=1)
     with pytest.raises(SystemExit, match="GB of memory"):
         ll.one_run(a, ("hare",), [])
+
+
+def test_every_result_is_on_disk_before_the_next_run(tmp_path, monkeypatch):
+    out, seen = tmp_path / "out.json", []
+
+    def run(a, parts, command):
+        seen.append(len(json.loads(out.read_bytes())["runs"]))
+        if len(seen) == 3:
+            raise SystemExit("refused: only 1.0 GB of memory are free")
+        return {"together": list(parts)}
+
+    monkeypatch.setattr(ll, "one_run", run)
+    monkeypatch.setattr(ll, "PAUSE_S", 0)
+    args = [f"--{n}={tmp_path / n}" for n in ("clip", "field", "hare", "detector-b")]
+    with pytest.raises(SystemExit, match="GB of memory"):
+        ll.main([*args, f"--stage={tmp_path / 'stage'}", f"--out={out}"])
+    assert seen == [0, 1, 2]
+    assert len(json.loads(out.read_bytes())["runs"]) == 2
