@@ -142,8 +142,14 @@ count as lost. Every difference in right marks is given with its 95% interval, d
 1. **The released path without the charge for lying far from the players** (`release-off` against `release`), first. It passes with more right marks on the whole game and in total, and no more time on a wrong object on any game or
    passage, the two of Fairport 05.30 with a spare ball included. Detector B trained on these games, and a spare ball, which the charge is there for, hardly occurs in them. Both are said with the result.
 2. **Detector B's finds near the camera and the hare's far away,** split where the marks are split. This is the most that scoring the hare's near finds with Detector B could give. If it does not come near `release`, that plan is dropped.
-3. **How long instead of a charge at each look:** a passage outside the outline for longer than N seconds, with twelve or more players on the field, is struck out and chosen again without those finds. N comes from the marks alone, before
-   the run: the longest run of marks with the game ball outside, rounded up. It passes with no passage of 10 s or more beside the field and no fewer right marks than without any charge.
+3. **How long instead of a charge at each look:** a passage of the path outside the outline that lasts longer than **16 s**, with twelve or more players on the field at half or more of its looks, is struck out, and the path is chosen again
+   without those finds, up to four times. No charge for lying far from the players. Two sightings outside belong to one passage if they are at most 10 s apart with none inside between them.
+   - *Where 16 s comes from:* the longest stretch of marks with the game ball outside, joined the same way, is 16.0 s on the Western clip, 15.5 on Cuyahoga, 15.0 on Fairport 05.28 and 8.0 on Lakefront 06.10. Lakefront 06.07 has one of 43.9 s; it
+     is left out of the choice because that game tests the rule.
+   - *It passes with* no passage of 10 s or more beside the field while the marks put the ball elsewhere, and no fewer right marks than without any charge, the interval beside it.
+   - *Beside the result* stands every struck passage and whether the marks had the game ball there. 16 s is the longest real stretch of four clips, so a slightly longer one in another game would be struck.
+   - *The first version, of the same day and never run, contradicted itself:* the limit was the longest stretch of all marks, which is 44 s and strikes almost nothing, and it allowed no passage of 10 s beside the field at all, which even a
+     perfect path would break, because play along the far line lies 2 to 60 px outside the drawn outline for up to 16 s.
 4. **Detector B every 8 frames** beside every 4: half the search. On a computer without a strong graphics card the search is most of the time, so this line matters more than a faster model on the test machine. The lines so
    far (`b`, `hare`, `b-plain`) use the costs set for every 4 frames. The chooser charges a missed look 2.1 and a find minus the logarithm of its score, look by look, but a new start a fixed 6.0 and 0.25 a degree. With half the looks a
    new start weighs twice as much. So `b-timed`, `b-plain-timed` and `hare-timed` halve these two sums (3.0 and 0.125), which is the same as doubling everything charged by the look. It follows from the step alone and is not tuned.
