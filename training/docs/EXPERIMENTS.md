@@ -8,6 +8,31 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-TRACKS-07: the tuned shirt reader over two whole games (2026-12-24)
+
+Both games re-read on the GTX 1060 and tracked as one timeline with `--reader` (tuned weights, two reads at
+0.95, Heat held to its roster). Spencerport 2026-05-31 gave the training crops; Niagara 2026-07-12 was
+never trained or tuned on. Code 58fc85b9, plus the final roster filter of a93f4c9a applied to its output;
+weights sha256 a4b9c89e7dd71cf7. "Stock" is the published reader's reads tracked by the same code.
+
+| Named share of on-field track time | Spencerport | Niagara |
+| --- | --- | --- |
+| Scorecard before (stock, clip by clip) | 56.0% | 47.1% |
+| Stock, one timeline | 57.0% | 52.9% |
+| Tuned, one timeline | 61.6% | 50.6% |
+| Pieces per numbered player per clip (before, stock one timeline, tuned) | 1.28, 1.46, 1.73 | 2.2, 1.50, 1.55 |
+
+- One number on two tracks at once: none in any one-timeline run.
+- By eye, 20 tracks per game that the tuned reader newly named or renamed. Spencerport: 15 right, 3 wrong,
+  1 mixed, 1 unreadable. Niagara: 13 right, 3 wrong, 1 mixed, 3 unreadable. Several wrong or unreadable
+  ones had no confident read of their own: tracking handed them the name.
+- **The gain does not carry to the held-out game.** The 75.9% of the held-out tracks in EXP-TRACKS-05 is
+  not what a whole game gives: 61.6% on the trained game, and below stock on Niagara.
+- **The two-read rule never names a player wearing 1.** Stock gives "1" 21 min on Spencerport and 66 min on
+  Niagara (1.5 and 4.3 points of share); at least one Heat player at Niagara clearly wears it. How much of
+  the rest is stripes read as "1" was not checked.
+- Not the default. Outputs: `scorecard-reader2.json` beside each game's earlier scorecard.
+
 ## EXP-TRACKS-06: who is nearest the ball at each human mark (2026-12-24)
 
 **Question.** Can the existing human ball marks say who has the ball, by the same rule the pass
