@@ -38,6 +38,30 @@ def usable_folders(monkeypatch):
     )
 
 
+@pytest.fixture(autouse=True)
+def cameras_answer(monkeypatch):
+    """No test asks the real network: a Dahua answers at .50, a Reolink elsewhere."""
+    from video_grouper.cameras import discovery
+
+    async def identify(ip, username, password):
+        make = "dahua" if ip.endswith(".50") else "reolink"
+        return make, discovery.DiscoveredCamera(
+            ip=ip,
+            name="",
+            model="",
+            mac="",
+            firmware="",
+            serial="",
+            manufacturer=make.title(),
+        )
+
+    async def yes(address):
+        return True
+
+    monkeypatch.setattr(discovery, "identify_camera", identify)
+    monkeypatch.setattr(discovery, "anything_answers", yes)
+
+
 @pytest.fixture
 def config_path(tmp_path):
     # Wizard is the path users hit when there's no config yet, so the
@@ -1005,7 +1029,7 @@ def _to_camera_step(client, camera_type="reolink", name="field"):
         data={
             "camera_type": camera_type,
             "camera_name": name,
-            "camera_ip": "192.168.1.60",
+            "camera_ip": "192.168.1.50" if camera_type == "dahua" else "192.168.1.60",
             "camera_username": "admin",
             "camera_password": "pw",
         },
@@ -1333,7 +1357,9 @@ def _press_test(client, ip="192.168.1.60", username="admin", password=""):
     return resp.json()
 
 
-def _enter_camera(client, ip="192.168.1.60", username="admin", password="right"):
+def _enter_camera(
+    client, ip="192.168.1.60", username="admin", password="right", **more
+):
     client.get("/setup/welcome")
     client.post("/setup/storage", data={"storage_path": "/data/games"})
     return client.post(
@@ -1344,6 +1370,7 @@ def _enter_camera(client, ip="192.168.1.60", username="admin", password="right")
             "camera_ip": ip,
             "camera_username": username,
             "camera_password": password,
+            **more,
         },
         follow_redirects=False,
     )
@@ -1388,10 +1415,42 @@ def test_going_back_keeps_the_password_and_never_shows_it(client, camera_at):
     assert "Password saved. Leave blank to keep it." in page
     assert "right" not in page.split('id="camera-password"')[1].split(">")[0]
     assert _press_test(client)["ok"]
-    assert camera_at == [("192.168.1.60", "admin", "right")]
     resp = _enter_camera(client, password="")
-    assert resp.headers["location"] == "/setup/tracking"
+    assert resp.headers["location"] == "/setup/camera/configure"
     assert _press_test(client)["ok"]
+    assert camera_at == [("192.168.1.60", "admin", "right")] * 4
+
+
+@pytest.mark.parametrize("make", ["dahua", "reolink"])
+def test_next_stops_at_an_address_where_nothing_answers(client, monkeypatch, make):
+    from video_grouper.cameras import discovery
+
+    async def no(address):
+        return False
+
+    monkeypatch.setattr(discovery, "anything_answers", no)
+    resp = _enter_camera(client, camera_type=make)
+    assert resp.status_code == 422
+    assert "No response from 192.168.1.60." in resp.text
+    assert "Continue anyway" in resp.text
+    assert 'value="192.168.1.60"' in resp.text  # what was typed stays
+    # It needs no password again, and goes on without asking the camera.
+    resp = _enter_camera(client, camera_type=make, password="", anyway="1")
+    assert resp.headers["location"] == "/setup/tracking"
+    assert f"{make.title()} camera at" in client.get("/setup/summary").text
+
+
+def test_next_stops_at_a_wrong_password(client, camera_at):
+    resp = _enter_camera(client, password="wrong")
+    assert resp.status_code == 422
+    assert "The camera rejected the sign-in." in resp.text
+    assert "wrong" not in resp.text.split('id="camera-password"')[1].split(">")[0]
+
+
+def test_next_uses_the_make_the_camera_says_it_is(client, camera_at):
+    resp = _enter_camera(client, camera_type="dahua")
+    assert resp.headers["location"] == "/setup/camera/configure"
+    assert "Continue anyway" not in client.get("/setup/camera").text
 
 
 @pytest.mark.parametrize(
@@ -1408,7 +1467,7 @@ def test_a_kept_password_is_never_sent_to_another_device(client, camera_at, chan
     # A second try with the same new details is no way round it.
     assert "password first" in _press_test(client, **changed)["message"]
     assert _enter_camera(client, password="", **changed).status_code == 422
-    assert camera_at == []
+    assert camera_at == [("192.168.1.60", "admin", "right")]  # only the first camera
 
 
 def test_the_result_is_logged_without_the_password(client, camera_at, caplog):

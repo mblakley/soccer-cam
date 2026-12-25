@@ -369,6 +369,12 @@ _CAMERA_TEST_JS = """
   if (!btn || !out) return;
   const typeField = document.getElementById("camera-type");
 
+  // Next runs the same test on the server, which can take a few seconds.
+  document.getElementById("camera-form").addEventListener("submit", () => {
+    out.textContent = "Testing…";
+    out.style.color = "";
+  });
+
   btn.addEventListener("click", async () => {
     const form = new FormData();
     form.set("camera_ip", document.getElementById("camera-ip").value);
@@ -1047,8 +1053,10 @@ def _camera_page(body: str) -> str:
     )
 
 
-def _camera_body(state, message: str = "") -> str:
+def _camera_body(state, message: str = "", *, can_continue: bool = False) -> str:
     """Return the camera step's form markup for a wizard state.
+
+    ``can_continue`` offers to go on although the camera test failed.
 
     Split out from the route so it can be rendered without a request --
     the preview harness and tests both build this page directly.
@@ -1065,6 +1073,11 @@ def _camera_body(state, message: str = "") -> str:
         else ""
     )
     alert = f'<p class="warn">{html.escape(message)}</p>' if message else ""
+    if can_continue:
+        alert += (
+            '<p><button class="btn btn-secondary" type="submit" form="camera-form" '
+            'name="anyway" value="1">Continue anyway</button></p>'
+        )
     return (
         f"{alert}"
         '<form method="post" action="/setup/camera" id="camera-form">'
@@ -1489,13 +1502,14 @@ def build_router(
         return {"ok": False, "message": await _no_camera_message(ip)}
 
     @router.post("/camera", response_class=HTMLResponse)
-    def camera_post(
+    async def camera_post(
         request: Request,
         camera_type: str = Form(...),
         camera_name: str = Form(...),
         camera_ip: str = Form(...),
         camera_username: str = Form(...),
         camera_password: str = Form(""),
+        anyway: bool = Form(False),
     ) -> Response:
         token = request.cookies.get(cookie_name())
         state = get(token)
@@ -1520,11 +1534,26 @@ def build_router(
         for name, value in entered.items():
             setattr(state, name, value)
         state.camera_password = password
+        if not anyway:
+            result = await _test_connection(
+                state.camera_ip, state.camera_username, password
+            )
+            if not result["ok"]:
+                return HTMLResponse(
+                    _camera_page(
+                        _camera_body(state, result["message"], can_continue=True)
+                    ),
+                    status_code=422,
+                )
+            # The camera knows its own make better than the form does.
+            state.camera_type = result["camera_type"]
         state.camera_skipped = False
         state.camera_settings = []
-        # A Reolink is configured through its own API next; other makes go on.
+        # A Reolink that answers is configured through its own API next.
         nxt = (
-            "/setup/camera/configure" if camera_type == "reolink" else "/setup/tracking"
+            "/setup/camera/configure"
+            if state.camera_type == "reolink" and not anyway
+            else "/setup/tracking"
         )
         return _redirect_with_cookie(nxt, token)
 

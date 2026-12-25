@@ -446,6 +446,7 @@ def test_finishing_setup_stores_the_moment_before_the_config(tmp_path, monkeypat
                 "camera_ip": "192.0.2.1",
                 "camera_username": "admin",
                 "camera_password": "pw",
+                "anyway": "1",  # nothing answers at this address
             },
         )
         client.post("/setup/finish", follow_redirects=False)
