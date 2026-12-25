@@ -142,10 +142,11 @@ def empty(frames, play) -> list[tuple[int, int]]:
 SETTINGS = ("every", "looks", "players_every", "framing", "crowd")
 # Seconds on an i7-1270P with Iris Xe, 2026-12-25: a tile of Detector B and one search for players on the graphics
 # chip, measured on one recording. A crop of the hare on the processor: 1.0 to 1.4 s a look of about 280 crops
-# (2026-12-23 and 24). The film without the search is one film of 2026-12-23, less its waiting for players.
+# (2026-12-23 and 24). The film alone, release 0.6.1 without shake correction, 98 ms a frame over 1,760 frames; measuring
+# the shake in a pass of its own would add 3.05 hours.
 LAPTOP_S = {"b": 0.165, "hare": 1.2 / 281}
 LAPTOP_PLAYERS_S = 0.85
-LAPTOP_FILM_H = 4.5
+LAPTOP_FILM_H = 2.9
 LAPTOP_FRAMES = 108_000
 
 

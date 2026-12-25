@@ -13,6 +13,9 @@ Compared are two paths from the same finds, with the charge (``--base``) and wit
 7. passages of 10 s or more in which one path is beside the field while the other is on it: at most 3 more, and at most
    60 s more, than the other way round. Marks are not needed for this one.
 
+A second verdict stands beside this one. Its point was added on 2026-12-25 after Lakefront 06.07 was seen and before
+Fairport 05.30 was counted: at most 1 more stretch over 5 s without a position than with the charge, marks or not.
+
 The game counts only if the charge is in force: twelve or more players on the field at 80% of the looks or more, and in
 ``--stretch`` (the corner with a spare ball) too. Below that both paths are the same and nothing is shown.
 
@@ -34,6 +37,7 @@ from training.experiments.hare.release_check import on_field_counts
 SCHEMA = "hare_charge_rule/1"
 FAR_FEWER, LOWER_END = 0.01, -0.02  # of the marks
 MORE_PASSAGES, MORE_SECONDS = 3, 60.0
+MORE_GAPS = 1
 TWELVE, IN_FORCE = 12, 0.8
 
 
@@ -138,6 +142,12 @@ def judge(base: dict, way: dict, gain: dict, alone: tuple, tie_passes: bool) -> 
     return out
 
 
+def gaps(base: dict, way: dict) -> dict:
+    """The point added later: stretches over 5 s without a position, in all of the play."""
+    n = [c["without_a_position"]["longer_than"]["5"] for c in (base, way)]
+    return {"holds": n[1] - n[0] <= MORE_GAPS, "with": n[0], "without": n[1]}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--table", type=Path, required=True)
@@ -170,6 +180,7 @@ def main(argv=None):
     columns, gain = doc["columns"], doc["against"]["ways"][a.way]
     points = judge(columns[a.base], columns[a.way], gain, alone, a.tie_passes)
     wins = counts and all(p["holds"] for p in points.values())
+    later = gaps(columns[a.base], columns[a.way])
     if a.require_clean:
         run_version.check_unchanged(version)
     out = {
@@ -178,6 +189,8 @@ def main(argv=None):
         "wins": wins if counts else None,
         "looks_with_twelve": force,
         "points": points,
+        "gaps_over_5_s": later,
+        "wins_with_the_later_point": wins and later["holds"] if counts else None,
         "alone_beside_the_field": {a.base: alone[0], a.way: alone[1]},
         "gain": gain,
     }
@@ -189,6 +202,8 @@ def main(argv=None):
         print("the game does not count: too few players for the charge")
     else:
         print(f"{a.way} {'wins' if wins else 'does not win'} on this game")
+        wins = wins and later["holds"]
+        print(f"with the later point {later}: {'wins' if wins else 'does not win'}")
 
 
 if __name__ == "__main__":

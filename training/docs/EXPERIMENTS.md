@@ -34,6 +34,8 @@ imports and layout are adapted), job `run_two_stage.ps1`. Ideas that cannot get 
   on real games the quicker strip code has not been timed.
 - **The film comes on top, and has not been timed alone.** The film of Niagara without its search took about 4.5 hours for 90 minutes while players were being found beside it; most of that is measuring camera shake, 140 ms a frame against 52 to 59 on
   an idle computer. So 5 hours of search fit in 8 only if the film gets quicker than that.
+  *Timed alone later the same day,* release 0.6.1 on the i7-1270P, scaled from 1,760 frames: 2.9 hours without shake correction, which the plain preset does not have, and 5.9 with it, because measuring the shake is a pass of its own of
+  3.05 hours. So 5 hours of search just fit without shake correction. With it, the measuring must become much cheaper or share the search's decoding.
 - Detector B's saved lists end at 12 finds and are full at every look. The twelfth scores 0.081 at the median and never above 0.2 (first half), so what could move up after striking is weak.
 - The kept hare trained on this game and on the four clips. After a pass the newer hare (v9) is tried on Fairport 05.30, which it did not train on, and on Lakefront 06.07, so that the model and the unseen game do not change together. Sullivan 06.06 stays
   closed for the way that wins.
@@ -83,6 +85,37 @@ dropping the charge costs 30 far marks on Lakefront and breaks point 2. This rul
 **Who needs the players.** The chooser uses them for this charge and nothing else. The film's camera also turns to the middle of the players while the ball is
 lost. Without the charge the search for players could be much rarer, but not dropped.
 
+**Added on 2026-12-25, after Lakefront 06.07 was seen and before anything of Fairport 05.30 was counted.** What Lakefront showed is in the next entry.
+- **Two forms are candidates now,** no charge (`release-off`) and the charge in metres (`release-metres`). Lakefront gave the idea for both, so it nominates and proves nothing, for either. Its verdicts are printed as they are.
+- **The seven points and their limits stay as closed above,** for both forms: near the camera not fewer, far away at most 1 in 100 fewer, and so on. The closed rule for `release-off` keeps its own verdict.
+- **One point is new, for both:** at most 1 more stretch over 5 s without a position than `release`, in both halves, marks or not. The marks cannot say which of these lie in play. The aim of at most 4 a game is reported beside it.
+- **Fairport 05.30 decides which form goes on.** If both pass: the one with fewer such stretches, then the one with more marks right in play. If neither passes, the release stays as it is.
+- **Only one form goes to Sullivan 06.06,** once.
+
+## 2026-12-25 — Result on Lakefront 06.07 and three clips: without the charge the release gets better, but has more gaps
+
+Same finds, same players, Detector B every 4 frames, in play (504 marks, 98 near, 406 far). Detector B trained on all of them.
+
+| | with the charge | without | in metres |
+|---|---|---|---|
+| right, all 577 marks | 498 | 527 | 526 |
+| right in play | 436 | 460 | 462 |
+| more than with the charge, 95% interval | | +24 (-7 to 56) | +26 (-6 to 60) |
+| near / far | 59 / 377 | 81 / 379 | 94 / 368 |
+| in the picture | 469 | 480 | 493 |
+| time on a wrong object | 7.1% | 4.0% | 4.0% |
+| passages of 10 s or more beside the field, the ball elsewhere | 6 | 2 | 1 |
+| all such passages, seconds | 24, 343 | 25, 393 | 24, 363 |
+| stretches over 5 s without a position | 4 | 7 | 4 |
+
+- **No charge:** holds points 1 to 6. Point 7 is still to be counted. The later point fails, 7 against 4.
+- **In metres:** fails point 2, 9 far marks fewer where 4 are allowed.
+- **Western 05.30, the clip:** 85 of 110 right in play with the charge, 93 without, 91 in metres; near 2, 10 and 8 of 10. Lakefront 06.10 and Cuyahoga do not change.
+- **The long gaps are made by the release itself, after choosing.** When the path jumps more than about 45 degrees and no flight can be seen in between, `continuity_recovery.guard_transfers` holds the camera for
+  up to about 12 s and takes the ball's position away for that time. All 15 gaps over 5 s of the three paths lie in such holds (11, 14 and 9 holds in all). For the film that is sensible. For the position it loses
+  what the chooser had: at 856 s the path without the charge jumps once and then six marks go without a position that both other paths have right. Later, as a change with its own check: the camera keeps
+  its hold, the ball keeps its chosen position.
+
 ## 2026-12-25 — Result: Lakefront 06.07 again with the right players; the release gets worse, the hare better
 
 **Players on the field, median a look:** 19 in both halves, twelve or more at 96% and 97% of the looks. On December 24 it was 4 and 5, and 11% and 9%.
@@ -101,7 +134,7 @@ today's column: release 0.6.1 searches the far side in tiles too, and has 21 on 
 | time on a wrong object | 16.1% | 15.3% | 19.2% | 6.3% | 7.3% | 10.2% |
 | lost over 2 s / over 5 s | 2 / 0 | 4 / 0 | 5 / 0 | 1 / 0 | 1 / 0 | 3 / 1 |
 | beside the field 10 s or more: passages, seconds | 17, 243 | 25, 391 | 36, 771 | 22, 303 | 24, 343 | 23, 294 |
-| hours for 90 minutes on an i7-1270P: search (with the film), estimated | 8 (12) | 8 (12) | 8 (12) | 40 (45) | 81 (85) | - |
+| hours for 90 minutes on an i7-1270P: search (with the film), estimated | 8 (11) | 8 (11) | 8 (11) | 40 (43) | 81 (84) | - |
 
 - **The hare stays clearly behind the release,** by 57 marks in play. The gap is smaller than on December 24, because the hare won and the release lost.
 - **Near the camera the charge hits the game ball.** Without it the hare has 68 of 102 near marks in place of 40. Far away it helps the hare: 395 against 365.

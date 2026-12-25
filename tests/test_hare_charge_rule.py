@@ -120,3 +120,11 @@ def test_nothing_but_the_charge_may_differ():
         other = new | {"settings": new["settings"] | change}
         assert not cr.only_the_charge_differs(base, other)
     assert not cr.only_the_charge_differs(base, new | {"source": "b"})
+
+
+def test_one_more_gap_is_allowed_and_two_are_not():
+    def gap(n):
+        return {"without_a_position": {"longer_than": {"5": n}}}
+
+    assert cr.gaps(gap(4), gap(5))["holds"] and cr.gaps(gap(4), gap(2))["holds"]
+    assert not cr.gaps(gap(4), gap(6))["holds"]

@@ -13,7 +13,7 @@
 # no others: <folder> is that of run_game_test.ps1 -SearchOnly b (rows\b-h?.json, segments\game.json) or of
 # run_game_path.ps1 (in\rows-h?.json, in\game.json). The third part is the game's own folder; its marks are copied from there.
 # With release and release-off chosen, charge_rule.py says for every whole game whether the path without the charge wins
-# (<Work>\charge-<game>.json): -Proof names games where a tie passes, -Corner name;first:last a stretch that needs players.
+# (<Work>\charge-<game>.json), and the same for the charge in metres (charge-metres-<game>.json): -Proof names games where a tie passes, -Corner name;first:last a stretch that needs players.
 # Paths already in <GameWork>\out are scored as they are. Writes <Work>\out\<material>\<way>, one table for each clip
 # and for the game (<Work>\table-<material>.json), and for the hare with a charge on finds beside the field the
 # marks regained and lost against the hare as it is (<Work>\reports, <Work>\outside.json); the same for the release's
@@ -181,12 +181,15 @@ function Get-Play($info) {
 
 # the rule for dropping the charge far from the players (charge_rule.py)
 function Test-Charge([string]$name, [string[]]$players) {
-  if ('release' -notin $names -or 'release-off' -notin $names -or (Test-Path "$Work\charge-$name.json")) { return }
-  $a = @('-m', 'training.experiments.hare.charge_rule', '--table', "$Work\table-$name.json", '--out-dirs', "$Work\out\$name",
-         '--players') + $players
-  if ($name -in $Proof) { $a += '--tie-passes' }
-  if ($Corner -and ($Corner -split ';')[0] -eq $name) { $a += '--stretch', ($Corner -split ';')[1] }
-  Run ($a + @('--out', "$Work\charge-$name.json", '--require-clean'))
+  foreach ($w in 'release-off', 'release-metres') {
+    $to = if ($w -eq 'release-off') { "$Work\charge-$name.json" } else { "$Work\charge-metres-$name.json" }
+    if ('release' -notin $names -or $w -notin $names -or (Test-Path $to)) { continue }
+    $a = @('-m', 'training.experiments.hare.charge_rule', '--table', "$Work\table-$name.json", '--out-dirs', "$Work\out\$name",
+           '--way', $w, '--players') + $players
+    if ($name -in $Proof) { $a += '--tie-passes' }
+    if ($Corner -and ($Corner -split ';')[0] -eq $name) { $a += '--stretch', ($Corner -split ';')[1] }
+    Run ($a + @('--out', $to, '--require-clean'))
+  }
 }
 
 if ($ClipWork) {
