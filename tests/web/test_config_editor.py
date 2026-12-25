@@ -197,16 +197,13 @@ def test_post_config_invalid_returns_422(client, config_path):
 
 
 def test_get_config_rail_nav_anchors_match_sections(client):
-    """Every rail entry must point at a real section id, and every
-    rendered section must have a rail entry — otherwise the sticky
-    nav and the scroll observer fall out of sync."""
+    """The rail names each plain section, and Advanced as one."""
     body = client.get("/config").text
     import re
 
     rail_anchors = set(re.findall(r'data-anchor="([^"]+)"', body))
-    section_ids = set(re.findall(r'<section class="cfg" id="([^"]+)"', body))
-    assert rail_anchors  # not empty
-    assert rail_anchors == section_ids
+    section_ids = set(re.findall(r'<section class="cfg cfg--plain" id="([^"]+)"', body))
+    assert rail_anchors == section_ids | {"advanced"}
 
 
 def test_config_editor_not_mounted_when_path_missing(tmp_path):

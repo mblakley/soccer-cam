@@ -18,6 +18,7 @@ import html
 import logging
 import types
 import typing
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -90,6 +91,68 @@ _SEPARATE_EDITOR_FIELDS = frozenset(
         ("ARCHIVE", "path"),
         ("ARCHIVE", "after_upload"),
     }
+)
+
+
+@dataclass(frozen=True)
+class _PlainSection:
+    """What most people change, in their words. Every other setting is under
+    Advanced, by its name in config.ini."""
+
+    alias: str
+    title: str
+    intro: str
+    fields: tuple[tuple[str, str, str], ...]  # name, label, hint
+    links: str = ""
+
+    def names(self) -> set[tuple[str, str]]:
+        return {(self.alias, name) for name, _, _ in self.fields}
+
+
+_PLAIN = (
+    _PlainSection(
+        "YOUTUBE",
+        "Uploads and YouTube",
+        "Soccer-Cam puts your finished games on YouTube.",
+        (
+            ("enabled", "Upload games", ""),
+            (
+                "team_game_privacy",
+                "Who can see team games",
+                "Games from your Team Tech Tools schedule.",
+            ),
+            ("privacy_status", "Who can see other videos", ""),
+        ),
+        '<a class="btn btn-secondary" href="/#youtube">YouTube account</a>',
+    ),
+    _PlainSection(
+        "TTT",
+        "Team Tech Tools",
+        "Soccer-Cam finds the right game on your team's schedule and adds the video "
+        "to it.",
+        (("enabled", "Use Team Tech Tools", ""),),
+        '<a class="btn btn-secondary" href="/setup/ttt/team">Recording team</a>'
+        '<a class="btn btn-secondary" href="/#auth">Account</a>',
+    ),
+    _PlainSection(
+        "NTFY",
+        "Notifications",
+        "Soccer-Cam sends game updates and questions to your phone through the free "
+        "ntfy app.",
+        (
+            ("enabled", "Send to my phone", ""),
+            (
+                "topic",
+                "Topic",
+                "Pick a name that's hard to guess, and subscribe to it in the ntfy app.",
+            ),
+            (
+                "unplug_notification",
+                "Say when the camera is done",
+                "Tells you when downloads finish, so you can unplug it.",
+            ),
+        ),
+    ),
 )
 
 
@@ -190,6 +253,17 @@ section.cfg {
   color: var(--color-text-secondary);
   padding-top: 10px;
 }
+/* The sections in plain words. */
+.cfg-intro { margin: 0 0 12px; color: var(--color-text-secondary); font-size: 14px; }
+.cfg--plain .cfg-field-label {
+  font-family: var(--font-body);
+  font-size: 14px;
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--color-text-primary);
+}
+.cfg--plain .btn-row { margin: 16px 0 0; }
+.advanced { margin-top: 48px; }
 .cfg-field-control { min-width: 0; }
 .cfg-field-control input {
   max-width: 460px;
@@ -298,14 +372,17 @@ __CHROME_TOPBAR__
   </aside>
   <div>
     <h1 class="headline">Settings</h1>
-    <p class="lede">Every setting the pipeline persists. Passwords and secrets show blank &mdash; leave them empty to keep the stored value.</p>
-    <p class="lede">YouTube <code>client_secret.json</code> + token are managed on <a href="/#youtube">Status</a> &mdash; binary credential files do not fit this form.</p>
     __FLASH__
     <form method="post" action="/config">
       __SECTIONS__
+      <details class="advanced" id="advanced"__OPEN__>
+        <summary>Advanced</summary>
+        <p class="muted">Settings you rarely need, by their names in config.ini. Saved passwords and keys appear blank; leave them blank to keep what's saved.</p>
+        __ADVANCED__
+      </details>
       <div class="savebar">
         <button type="submit" class="btn">Save changes</button>
-        <span class="hint">Writes to config.ini. The service reloads on its next tick.</span>
+        <span class="hint">Soccer-Cam will use your new settings as soon as it isn't busy with a game.</span>
       </div>
     </form>
   </main>
@@ -314,7 +391,7 @@ __CHROME_TOPBAR__
 // Highlight the rail entry for whichever section is closest to the viewport top.
 (function () {
   const links = document.querySelectorAll('.rail a[data-anchor]');
-  const sections = Array.from(document.querySelectorAll('section.cfg'));
+  const sections = Array.from(links, (a) => document.getElementById(a.dataset.anchor));
   if (!links.length || !sections.length) return;
   const setActive = (id) => {
     links.forEach((a) => a.classList.toggle('active', a.dataset.anchor === id));
@@ -333,11 +410,13 @@ __CHROME_TOPBAR__
     const el = document.getElementById(id);
     if (!el) return;
     ev.preventDefault();
+    if (el.tagName === 'DETAILS') el.open = true;
     el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     history.replaceState(null, '', '#' + id);
   }));
 })();
 </script>
+<script>__KEEP_OPEN_JS__</script>
 __FOLDER_JS__
 </body>
 </html>
@@ -349,11 +428,20 @@ def _section_anchor(alias: str) -> str:
     return "sec-" + alias.lower().replace(".", "-").replace("_", "-")
 
 
-def _render_field(section_alias: str, field_name: str, field_info, value: Any) -> str:
+def _render_field(
+    section_alias: str,
+    field_name: str,
+    field_info,
+    value: Any,
+    label: str = "",
+    hint: str = "",
+) -> str:
+    """One setting, called *label*, or by its name in config.ini."""
     annotation = field_info.annotation
     input_type = _input_type_for(annotation, field_name)
     name = f"{section_alias}.{field_name}"
-    label = html.escape(field_name.replace("_", " "))
+    label = html.escape(label or field_name.replace("_", " "))
+    note = f'<p class="hint">{html.escape(hint)}</p>' if hint else ""
 
     if input_type == "checkbox":
         is_on = bool(value)
@@ -372,7 +460,7 @@ def _render_field(section_alias: str, field_name: str, field_info, value: Any) -
             f"{' checked' if is_on else ''}>"
             f'<span class="pip pip-off">Off</span>'
             f'<span class="pip pip-on">On</span>'
-            f"</label>"
+            f"</label>{note}"
             f"</div></div>"
         )
 
@@ -400,17 +488,19 @@ def _render_field(section_alias: str, field_name: str, field_info, value: Any) -
             f'<div class="cfg-field">'
             f'<label class="cfg-field-label" for="{name}">{label}</label>'
             f'<div class="cfg-field-control">'
-            f'<select id="{name}" name="{name}">{options}</select>'
+            f'<select id="{name}" name="{name}">{options}</select>{note}'
             f"</div></div>"
         )
 
     str_val = "" if value is None else html.escape(str(value))
+    # Else the browser refuses 2.5, unseen when the field is under Advanced.
+    step = ' step="any"' if input_type == "number" else ""
     return (
         f'<div class="cfg-field">'
         f'<label class="cfg-field-label" for="{name}">{label}</label>'
         f'<div class="cfg-field-control">'
-        f'<input id="{name}" type="{input_type}" name="{name}" value="{str_val}">'
-        f"</div></div>"
+        f'<input id="{name}" type="{input_type}"{step} name="{name}" value="{str_val}">'
+        f"{note}</div></div>"
     )
 
 
@@ -429,13 +519,13 @@ def _render_section(section_alias: str, model: BaseModel) -> str:
     """
     if section_alias in _MACHINE_OWNED_SECTIONS:
         return ""
+    plain = {name for section in _PLAIN for name in section.names()}
     gate = ""
     rows: list[str] = []
     for field_name, field_info in type(model).model_fields.items():
-        if (
-            section_alias,
-            field_name,
-        ) in _SEPARATE_EDITOR_FIELDS or not _is_scalar_field(field_info.annotation):
+        if (section_alias, field_name) in _SEPARATE_EDITOR_FIELDS | plain:
+            continue  # shown further up, in plain words
+        if not _is_scalar_field(field_info.annotation):
             continue  # Lists / dicts / nested models out of scope for v1
         value = getattr(model, field_name)
         rendered = _render_field(section_alias, field_name, field_info, value)
@@ -447,12 +537,19 @@ def _render_section(section_alias: str, model: BaseModel) -> str:
         return ""
 
     anchor = _section_anchor(section_alias)
-    title = html.escape(section_alias)
+    if any(alias == section_alias for alias, _ in plain):
+        anchor += "-more"  # the plain section has the short one
+    return _section(anchor, section_alias, gate, rows)
+
+
+def _section(
+    anchor: str, title: str, gate: str, rows: list[str], intro: str = "", end: str = ""
+) -> str:
     body = "\n".join(rows)
     if gate and rows:
         body = (
             f"{gate}"
-            f'<p class="cfg-off-note">Turn this on to configure it.</p>'
+            f'<p class="cfg-off-note">Turn this on to see more settings.</p>'
             f'<div class="cfg-gated">{body}</div>'
         )
     elif gate:
@@ -460,15 +557,56 @@ def _render_section(section_alias: str, model: BaseModel) -> str:
         # lists or dicts, which this editor does not render. Nothing to gate,
         # so do not promise settings that are not there.
         body = gate
-    if section_alias == "TTT":
-        body += (
-            '<p><a class="btn btn-ghost" href="/setup/ttt/team">Recording team</a></p>'
-        )
+    plain = " cfg--plain" if intro else ""
+    lead = f'<p class="cfg-intro">{html.escape(intro)}</p>' if intro else ""
     return (
-        f'<section class="cfg" id="{anchor}">'
+        f'<section class="cfg{plain}" id="{anchor}">'
         f'<header class="sec-head">'
-        f'<h2 class="sec-title">{title}</h2>'
-        f"</header>" + body + "</section>"
+        f'<h2 class="sec-title">{html.escape(title)}</h2>'
+        f"</header>{lead}{body}{end}</section>"
+    )
+
+
+def _render_plain(section: _PlainSection, config: Config) -> str:
+    model = next(
+        getattr(config, name)
+        for name, info in Config.model_fields.items()
+        if info.alias == section.alias
+    )
+    fields = type(model).model_fields
+    rows = [
+        _render_field(section.alias, name, fields[name], getattr(model, name), *words)
+        for name, *words in section.fields
+    ]
+    gate, *rest = rows  # each starts with "enabled"
+    return _section(
+        _section_anchor(section.alias),
+        section.title,
+        gate,
+        rest,
+        section.intro,
+        f'<p class="btn-row">{section.links}</p>' if section.links else "",
+    )
+
+
+def _render_cameras(config: Config) -> str:
+    """The cameras are set up in setup's camera step, and turned on and off on
+    Status. This says where."""
+    names = "".join(
+        f"<li>{html.escape(c.name)}{'' if c.enabled else ' (turned off)'}</li>"
+        for c in config.cameras
+    )
+    return _section(
+        "sec-camera",
+        "Camera",
+        "",
+        [f"<ul>{names}</ul>" if names else "<p>No camera yet.</p>"],
+        "Soccer-Cam downloads your games from this camera.",
+        '<p class="btn-row">'
+        '<a class="btn btn-secondary" href="/setup/camera">Change address or password'
+        "</a>"
+        '<a class="btn btn-secondary" href="/#cameras">Turn on or off</a>'
+        '<a class="btn btn-secondary" href="/setup/camera?add=1">Add a camera</a></p>',
     )
 
 
@@ -493,10 +631,11 @@ def _render_folders(config: Config, problems: dict[str, str]) -> str:
         for value, text in choices
     )
     return (
-        '<section class="cfg" id="sec-video-folders">'
+        '<section class="cfg cfg--plain" id="sec-video-folders">'
         '<header class="sec-head"><h2 class="sec-title">Video folders</h2></header>'
+        '<p class="cfg-intro">Where your games are saved.</p>'
         '<div class="cfg-field">'
-        '<label class="cfg-field-label" for="STORAGE.path">new games</label>'
+        '<label class="cfg-field-label" for="STORAGE.path">New games</label>'
         '<div class="cfg-field-control">'
         + folder_list.field(
             "STORAGE.path",
@@ -507,7 +646,7 @@ def _render_folders(config: Config, problems: dict[str, str]) -> str:
         + '<p class="hint">Only new games are saved here. Videos you already have '
         "stay where they are.</p></div></div>"
         '<div class="cfg-field">'
-        '<label class="cfg-field-label" for="finished-games">finished games</label>'
+        '<label class="cfg-field-label" for="finished-games">Finished games</label>'
         '<div class="cfg-field-control">'
         f'<select id="finished-games" name="ARCHIVE.after_upload">{options}</select>'
         '<div class="finished-folder" style="margin-top:8px">'
@@ -545,16 +684,17 @@ def _render_tracking(config: Config) -> str:
         if problem:
             warning = f'<p class="warn">{html.escape(problem)}</p>'
     return (
-        '<section class="cfg" id="sec-tracking">'
+        '<section class="cfg cfg--plain" id="sec-tracking">'
         '<header class="sec-head"><h2 class="sec-title">Ball tracking</h2></header>'
+        '<p class="cfg-intro">The video follows the ball, like a camera operator would.</p>'
         '<div class="cfg-field">'
-        '<label class="cfg-field-label" for="tracking">follow the ball with</label>'
+        '<label class="cfg-field-label" for="tracking">Follow the ball with</label>'
         '<div class="cfg-field-control">'
         f'<select id="tracking" name="tracking">{options}</select>'
         f"{meanings}{warning}"
-        '<p class="hint">AutoCam is started from the path under '
-        '<a href="#sec-autocam">AUTOCAM</a>. After choosing it, sign out of Windows '
-        "and back in once so the Soccer-Cam tray icon picks it up.</p>"
+        '<p class="hint">After choosing AutoCam, sign out of Windows and sign back in once. '
+        "If Soccer-Cam can&rsquo;t find it, enter its location under "
+        '<a href="#sec-autocam">Advanced</a>.</p>'
         "</div></div></section>"
     )
 
@@ -593,29 +733,29 @@ def _render_page(
     flash: str = "",
     onboarding_complete: bool = True,
     problems: dict[str, str] | None = None,
+    advanced_open: bool = False,
 ) -> str:
-    sections: list[str] = [
-        _render_folders(config, problems or {}),
-        _render_tracking(config),
+    plain = [
+        ("sec-video-folders", "Video folders", _render_folders(config, problems or {})),
+        ("sec-tracking", "Ball tracking", _render_tracking(config)),
+        ("sec-camera", "Camera", _render_cameras(config)),
+        *(
+            (_section_anchor(s.alias), s.title, _render_plain(s, config))
+            for s in _PLAIN
+        ),
     ]
-    rail: list[str] = [
-        '<li><a data-anchor="sec-video-folders" href="#sec-video-folders">Video folders</a></li>',
-        '<li><a data-anchor="sec-tracking" href="#sec-tracking">Ball tracking</a></li>',
+    advanced = [
+        _render_section(info.alias or name.upper(), getattr(config, name))
+        for name, info in Config.model_fields.items()
+        if isinstance(getattr(config, name), BaseModel)  # not the list of cameras
     ]
-    for field_name, field_info in Config.model_fields.items():
-        section_value = getattr(config, field_name)
-        if not isinstance(section_value, BaseModel):
-            continue  # cameras list etc. — out of scope for v1
-        alias = field_info.alias or field_name.upper()
-        # Skip sections that have no scalar fields (avoid empty rail entries).
-        rendered = _render_section(alias, section_value)
-        if not rendered:
-            continue
-        sections.append(rendered)
-        anchor = _section_anchor(alias)
-        rail.append(
-            f'<li><a data-anchor="{anchor}" href="#{anchor}">{html.escape(alias)}</a></li>'
+    rail = "\n".join(
+        f'<li><a data-anchor="{anchor}" href="#{anchor}">{title}</a></li>'
+        for anchor, title in (
+            *((anchor, title) for anchor, title, _ in plain),
+            ("advanced", "Advanced"),
         )
+    )
     return (
         _PAGE.replace("__CHROME_HEAD__", chrome.head("Settings"))
         .replace(
@@ -625,8 +765,11 @@ def _render_page(
         )
         .replace("__FLASH__", flash)
         .replace("__FOLDER_JS__", folder_list.JS)
-        .replace("__SECTIONS__", "\n".join(sections))
-        .replace("__RAIL__", "\n".join(rail))
+        .replace("__KEEP_OPEN_JS__", chrome.KEEP_OPEN_JS)
+        .replace("__OPEN__", " open" if advanced_open else "")
+        .replace("__SECTIONS__", "\n".join(shown for _, _, shown in plain))
+        .replace("__ADVANCED__", "\n".join(advanced))
+        .replace("__RAIL__", rail)
     )
 
 
@@ -781,7 +924,7 @@ def build_router(config_path: Path) -> APIRouter:
             )
         flash = ""
         if saved:
-            flash = '<div class="banner banner--ok">Configuration saved. The service picks it up on its next tick.</div>'
+            flash = '<div class="banner banner--ok">Saved. Soccer-Cam will use your new settings as soon as it isn&rsquo;t busy with a game.</div>'
         return HTMLResponse(
             _render_page(config, flash=flash, onboarding_complete=_done())
         )
@@ -803,11 +946,13 @@ def build_router(config_path: Path) -> APIRouter:
         if errors:
             err_items = "".join(f"<li>{html.escape(e)}</li>" for e in errors)
             flash = (
-                '<div class="banner banner--bad"><strong>Validation failed:</strong>'
+                '<div class="banner banner--bad"><strong>Not saved. Please check:</strong>'
                 f"<ul>{err_items}</ul></div>"
             )
             return HTMLResponse(
-                _render_page(config, flash=flash, onboarding_complete=_done()),
+                _render_page(
+                    config, flash=flash, onboarding_complete=_done(), advanced_open=True
+                ),
                 status_code=422,
             )
 
