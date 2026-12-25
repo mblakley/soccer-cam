@@ -97,7 +97,7 @@ def apart(ours: dict, theirs: dict) -> dict:
     counts = {"ours": 0, "theirs": 0, "only_ours": 0, "only_theirs": 0}
     worst = 0.0
     for t in ours.keys() & theirs.keys():
-        a, b = (np.asarray(d[t], float).reshape(len(d[t]), -1) for d in (ours, theirs))
+        a, b = (np.asarray(d[t], float) for d in (ours, theirs))
         counts["ours"] += len(a)
         counts["theirs"] += len(b)
         if not len(a) or not len(b):
