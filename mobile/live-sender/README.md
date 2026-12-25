@@ -54,8 +54,12 @@ when it is switched off. "Back to before" restores what it had when the first ch
 - "Line up by itself" pushes the halves apart for a moment, so that the strip where they meet is in the picture twice, measures how
   far apart the two are, checks that at a second setting, and sets the values that fit. If the pictures don't say it clearly, it
   says so and puts back what the camera had, also after a lost connection or when the app was closed in the middle. The recording
-  shows the jumps, so do it before the game. Tried with a made-up camera and with field pictures split by a computer, not yet with a
-  real one: always look at the result before the game.
+  shows the jumps, so do it before the game.
+- Tried with a real Duo 3 on December 25, 2026, through a window with an insect screen, run on a computer: from three different
+  starting values it ended at up/down 14 four times, and the lawn ran straight across the seam. Not tried yet: on a field, and from a
+  phone. Always look at the result before the game.
+- Sideways is measured at about a third of the picture's height, where most of the play is. Things right in front of the camera
+  stay shifted.
 - "Keep" (or "Looks good") adds the time and the values to `lined-up.txt` in the app's own files.
 - One setting fits one distance: line up at the distance where most of the game happens.
 - Measured on a Duo 3: one step of up/down moves the halves about 2.5 rows against each other (the right one goes up), one step of

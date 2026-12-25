@@ -48,8 +48,8 @@ final class SeamMatch {
 
     /** Around the seam the camera mixes both lenses, in earnest over about 48 columns. This many on each side are left out. */
     private static final int MIXED = 30;
-    /** The play is mostly in the upper half of the picture. Close to the camera things are further apart: no value fits both. */
-    private static final double PLAY = 0.5;
+    /** How far down the picture most of the play is. Closer to the camera things are shifted sideways by another amount: no value fits both. */
+    private static final double PLAY = 0.35;
     private static final int BAND = 160;
     private static final int STEP = 80;
     private static final int LEAST_APART = 2 * MIXED + 24;
@@ -58,16 +58,19 @@ final class SeamMatch {
     private static final double ALIKE = 0.75;
     /** A second place that fits nearly as well means a pattern that repeats, such as a fence or plain grass. */
     private static final double CLEARLY_BETTER = 0.08;
-    /** Things at different distances differ sideways; up and down they hardly do. */
-    private static final double SAME_APART = 20;
+    /** From far to near the sideways amount changes evenly, by up to so much per row; up and down hardly changes. */
+    private static final double SAME_APART = 12;
+    private static final double APART_PER_ROW = 0.06;
     private static final double SAME_LOWER = 5;
+
+    private static final double PLAIN = 4;
 
     private SeamMatch() {}
 
     /** `grey` is a strip of the camera's full picture, row by row, with the seam in its middle. */
     static Result find(byte[] grey, int width, int height) {
-        float[] coarse = shrink(grey, width, height, 4);
-        float[] fine = shrink(grey, width, height, 2);
+        float[] coarse = clean(shrink(grey, width, height, 4), width / 4, height / 4, 1, 12);
+        float[] fine = clean(shrink(grey, width, height, 2), width / 2, height / 2, 2, 24);
         List<Band> bands = new ArrayList<>();
         for (int top = 0; top + BAND <= height; top += STEP) {
             Band b = band(coarse, fine, width, height, top);
@@ -79,7 +82,8 @@ final class SeamMatch {
         for (Band middle : bands) {
             List<Band> same = new ArrayList<>();
             for (Band b : bands) {
-                if (Math.abs(b.apart - middle.apart) <= SAME_APART && Math.abs(b.lower - middle.lower) <= SAME_LOWER) {
+                if (Math.abs(b.apart - middle.apart) <= SAME_APART + APART_PER_ROW * Math.abs(b.row - middle.row)
+                        && Math.abs(b.lower - middle.lower) <= SAME_LOWER) {
                     same.add(b);
                 }
             }
@@ -87,9 +91,24 @@ final class SeamMatch {
                 best = same;
             }
         }
-        List<Band> play = best.stream().filter(b -> b.row < PLAY * height).toList();
-        return new Result(bands, best.size(), median((play.size() < 3 ? best : play).stream().mapToDouble(b -> b.apart).toArray()),
-                median(best.stream().mapToDouble(b -> b.lower).toArray()));
+        return new Result(bands, best.size(), apartAt(best, PLAY * height), median(best.stream().mapToDouble(b -> b.lower).toArray()));
+    }
+
+    /** The sideways amount at this row, from the line through all parts, whichever of them took part. */
+    private static double apartAt(List<Band> bands, double row) {
+        List<Double> slopes = new ArrayList<>();
+        for (Band a : bands) {
+            for (Band b : bands) {
+                if (b.row >= a.row + 2 * STEP) {
+                    slopes.add((b.apart - a.apart) / (b.row - a.row));
+                }
+            }
+        }
+        double slope = median(slopes.stream().mapToDouble(d -> d).toArray());
+        double first = bands.stream().mapToDouble(b -> b.row).min().orElse(row);
+        double last = bands.stream().mapToDouble(b -> b.row).max().orElse(row);
+        double at = Math.max(first, Math.min(last, row));
+        return median(bands.stream().mapToDouble(b -> b.apart + slope * (at - b.row)).toArray());
     }
 
     private static double median(double[] v) {
@@ -179,7 +198,62 @@ final class SeamMatch {
         double d1 = q1 - s1 * s1 / n;
         double d2 = q2 - s2 * s2 / n;
         // Plain areas are alike everywhere and say nothing.
-        return d1 < 9.0 * n || d2 < 9.0 * n ? -1 : (both - s1 * s2 / n) / Math.sqrt(d1 * d2);
+        return d1 < PLAIN * n || d2 < PLAIN * n ? -1 : (both - s1 * s2 / n) / Math.sqrt(d1 * d2);
+    }
+
+    /** Leaves out what is finer than about ten columns, such as an insect screen, and what is only lighter on one side than the other. */
+    private static float[] clean(float[] p, int w, int h, int fine, int wide) {
+        float[] smooth = mean(mean(p, w, h, fine), w, h, fine);
+        float[] around = mean(mean(smooth, w, h, wide), w, h, wide);
+        for (int i = 0; i < smooth.length; i++) {
+            smooth[i] -= around[i];
+        }
+        return smooth;
+    }
+
+    /** The mean of so many neighbours on each side. The two halves are kept apart: what is beyond the seam belongs to the other lens. */
+    private static float[] mean(float[] p, int w, int h, int by) {
+        float[] across = new float[p.length];
+        float[] out = new float[p.length];
+        for (int half = 0; half < 2; half++) {
+            int from = half * (w / 2);
+            int to = half == 0 ? w / 2 : w;
+            for (int y = 0; y < h; y++) {
+                double sum = 0;
+                int n = 0;
+                for (int x = from - by; x < to; x++) {
+                    if (x + by < to) {
+                        sum += p[y * w + x + by];
+                        n++;
+                    }
+                    if (x - by - 1 >= from) {
+                        sum -= p[y * w + x - by - 1];
+                        n--;
+                    }
+                    if (x >= from) {
+                        across[y * w + x] = (float) (sum / n);
+                    }
+                }
+            }
+        }
+        for (int x = 0; x < w; x++) {
+            double sum = 0;
+            int n = 0;
+            for (int y = -by; y < h; y++) {
+                if (y + by < h) {
+                    sum += across[(y + by) * w + x];
+                    n++;
+                }
+                if (y - by - 1 >= 0) {
+                    sum -= across[(y - by - 1) * w + x];
+                    n--;
+                }
+                if (y >= 0) {
+                    out[y * w + x] = (float) (sum / n);
+                }
+            }
+        }
+        return out;
     }
 
     private static float[] shrink(byte[] grey, int width, int height, int by) {
