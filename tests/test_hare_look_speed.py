@@ -1,0 +1,87 @@
+"""Crops searched many at a time find what they find one by one."""
+
+import json
+
+import cv2
+import numpy as np
+import pytest
+
+from training.experiments.hare import look_speed
+from training.experiments.hare.follow import HareModel
+
+
+@pytest.fixture(autouse=True)
+def mock_file_system():
+    """These tests need the real file system."""
+
+
+class Brightness:
+    """Stands in for the model: the heat is how bright each 4 x 4 cell of the middle frame is."""
+
+    def __init__(self):
+        self.sizes = []
+
+    def run(self, _names, feed):
+        x = feed["crops"]
+        self.sizes.append(len(x))
+        heat = [
+            cv2.resize(c[0] / 4 + 0.5, None, fx=0.25, fy=0.25, interpolation=3)
+            for c in x
+        ]
+        return np.stack(heat)[:, None], np.zeros((len(x), 2, 64, 64), np.float32)
+
+
+@pytest.fixture
+def model(tmp_path):
+    spec = {"offsets": [-2, 0, 2], "crop": 256, "diff": True, "colour_all": False, "pos": False}  # fmt: skip
+    (tmp_path / "manifest.json").write_text(json.dumps({"input": spec}))
+    m = HareModel(tmp_path, Brightness(), 5)
+    rng = np.random.default_rng(1)
+    for t in (0, 2, 4):
+        m.add(t, rng.integers(0, 256, (400, 900, 3), dtype=np.uint8))
+    return m
+
+
+CENTRES = [(x, y) for y in (128, 272) for x in (10, 300, 480, 700, 890)]
+
+
+@pytest.mark.parametrize("batch", [1, 4, 10, 32])
+def test_many_crops_at_once_give_the_peaks_of_one_by_one(model, batch):
+    one = []
+    for c in CENTRES:
+        model(2, c)
+        one += model.last_candidate_peaks
+    model.session.sizes.clear()
+    got = model.many(2, CENTRES, batch)
+    assert np.allclose(got, one, atol=1e-4) and len(one) > 100
+    assert set(model.session.sizes) == {batch}  # the last one is filled up
+    assert set(model.last_seconds) == {"input", "model", "answer"}
+
+
+def test_no_batches_where_a_frame_is_missing_or_the_input_differs(model):
+    assert model.many(4, CENTRES, 4) is None
+    model.spec["pos"] = True
+    with pytest.raises(ValueError, match="no batches"):
+        model.many(2, CENTRES, 4)
+
+
+def test_only_real_changes_are_counted():
+    before = {"0": [[10, 10, 0.9], [50, 50, 0.3], [90, 90, 0.1]], "8": []}
+    same = {"0": [[10.5, 10, 0.897], [50, 50, 0.3]], "8": []}
+    assert look_speed.compare(before, same)["same"]
+    swapped = {"0": [[50, 50, 0.95], [10, 10, 0.9]], "8": [[1, 1, 0.5]]}
+    got = look_speed.compare(before, swapped)
+    assert got["first_find_changed"] == 2 and got["finds_without_partner"] == 3
+    with pytest.raises(SystemExit, match="same looks"):
+        look_speed.compare(before, {"0": []})
+
+
+def test_the_first_file_is_the_reference(tmp_path):
+    files = []
+    for i, seconds in enumerate((1.6, 0.4)):
+        doc = {"source_sha256": "a", "onnx_sha256": "b", "seconds_per_look": seconds, "frames": {"0": [[1, 1, 0.9]]}}  # fmt: skip
+        files.append(tmp_path / f"f{i}.json")
+        files[-1].write_text(json.dumps(doc))
+    look_speed.main(["--finds", *map(str, files), "--out", str(tmp_path / "o.json")])
+    rows = json.loads((tmp_path / "o.json").read_text())["rows"]
+    assert rows[1]["same"] and rows[1]["times_faster"] == pytest.approx(4)

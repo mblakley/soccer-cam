@@ -243,9 +243,16 @@ FRAMINGS["middle22"] = FRAMINGS["tight22"] | {
 
 
 def choose(
-    clip, field, finds, people, out: Path, field_format="11v11", framing=None
+    clip,
+    field,
+    finds,
+    people,
+    out: Path,
+    field_format="11v11",
+    framing=None,
+    only=None,
 ) -> dict:
-    """Run the shared framer; returns ``{frame: [x, y, source]}``."""
+    """Run the shared framer; returns ``{frame: [x, y, source]}``. ``only`` = (first, last) plans that part."""
     from video_grouper.pipeline.steps.clip_framer import (  # noqa: PLC0415
         ClipFramerSettings,
         solve_clip_framer,
@@ -260,11 +267,16 @@ def choose(
         "people": people,
         "observation_profile": "production",
     }
+    first, last = only or (0, None)
     settings = ClipFramerSettings(
         select_clip_framer=True,
         select_framer_field_format=field_format,
         select_framer_view="auto" if framing is None else "wider",
         select_framer_path=framing,
+        select_framer_start=first,
+        select_framer_end=last,
+        select_framer_observation_start=first,
+        select_framer_observation_end=last,
     )
     solve_clip_framer(art, str(field), out / "trajectory.json", settings)
     track = json.loads((out / "clip-framer-track.json").read_bytes())
@@ -308,6 +320,7 @@ def main(argv=None):
     ap.add_argument(
         "--framing", choices=FRAMINGS, help="instead of the product's own framing"
     )
+    ap.add_argument("--only", help="first:last frame, for a trial: plan nothing else")
     ap.add_argument("--fps", type=float, help="instead of the clip's measured speed")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--require-clean", action="store_true")
@@ -323,6 +336,9 @@ def main(argv=None):
         read_game(a.game_dir) if a.game_dir else read_case(a.case, a.frame_map)
     )
     clip["fps"] = a.fps or clip["fps"]
+    only = tuple(map(int, a.only.split(":"))) if a.only else None
+    if only and not 0 <= only[0] < only[1] <= clip["n"]:
+        raise SystemExit("refused: --only leaves the video")
     saved = [p for p in a.finds if p.suffix == ".jsonl"]  # the reference detector's
     if saved and (len(a.finds) > 1 or not a.game_dir):
         raise SystemExit("refused: a .jsonl of finds goes alone, with --game-dir")
@@ -360,7 +376,7 @@ def main(argv=None):
     a.out.mkdir(parents=True)
     tick = time.time()
     framing = FRAMINGS.get(a.framing)
-    path = choose(clip, a.field, finds, people, a.out, a.field_format, framing)
+    path = choose(clip, a.field, finds, people, a.out, a.field_format, framing, only)
     receipt = {
         "source_sha256": clip["source_sha256"],
         "frame_count": clip["n"],
@@ -370,6 +386,7 @@ def main(argv=None):
         "looks": len(finds),
         "every": a.every,
         "start": a.start,
+        "only": only,
         "framing": a.framing,
         "spare_finds_left_out": spares,
         "head_finds_doubted": heads,

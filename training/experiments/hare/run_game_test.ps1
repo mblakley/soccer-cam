@@ -10,10 +10,11 @@
 # how often the ball is in the hare film's picture, and game_compare.py applies the rules: <Work>\compare.json.
 # The game's recordings are copied to <Work>\segments first and deleted again at the end. For a held-out game this is a
 # measurement, never a setting: fix every setting before. -Framing names one of clip_path.FRAMINGS for the
-# hare's film. -TrialMinutes 2 searches only the first two minutes of each half, to try the script on a practice
-# game; its scores mean nothing. Runs from a clean Git checkout, as a job of the
-# worker's queue (training/docs/FLEET.md); its account must be able to open the server's shares. Refuses
-# to start while a model is training. Safe to run again: finished parts are kept.
+# hare's film. -Batch 16 runs the hare on 16 crops at once (run_look_speed.ps1 measures it). The three paths are
+# chosen side by side. -TrialMinutes 2 takes two stretches of two minutes from the start of the first half in place
+# of the halves, and plans nothing else, to try the script on a practice game; its scores mean nothing. Runs from
+# a clean Git checkout, as a job of the worker's queue (training/docs/FLEET.md); its account must be able to open
+# the server's shares. Refuses to start while a model is training. Safe to run again: finished parts are kept.
 param(
   [Parameter(Mandatory)][string]$Work,
   [Parameter(Mandatory)][string]$Server,
@@ -27,6 +28,7 @@ param(
   [double]$SpareSeconds = 10,
   [string]$Framing,
   [double]$TrialMinutes = 0,
+  [int]$Batch = 0,
   [string]$Provider = 'CUDAExecutionProvider',
   [double]$KeepFreeGB = 60,
   [string]$Python
@@ -44,6 +46,8 @@ function Run([string[]]$a) {
   & $Python -u @a 2>&1 | ForEach-Object { "$_" }
   if ($LASTEXITCODE -ne 0) { Say "FAILED: exit code $LASTEXITCODE"; exit $LASTEXITCODE }
 }
+
+. "$PSScriptRoot\run_together.ps1"
 
 $dirty = & git status --porcelain
 if ($LASTEXITCODE -ne 0 -or $dirty) { Stop-Run 'refused: not a clean Git checkout' }
@@ -73,9 +77,11 @@ $halves = @(foreach ($p in $info.game_state) {
 })
 if ($halves.Count -ne 2) { Stop-Run 'refused: the game has no two halves' }
 if ($TrialMinutes -gt 0) {
-  Say "a trial of $TrialMinutes minutes a half: the scores mean nothing"
+  Say "a trial of twice $TrialMinutes minutes: the scores mean nothing"
   $part = [int]($TrialMinutes * 60 * $info.segments[0].fps)
-  foreach ($h in $halves) { $h[1] = [math]::Min($h[1], $h[0] + $part) }
+  $a = $halves[0][0]
+  if ($a + 2 * $part -gt $halves[0][1]) { Stop-Run 'refused: the trial is longer than the first half' }
+  $halves = @(@($a, ($a + $part)), @(($a + $part), ($a + 2 * $part)))
 }
 @{ polygon = $info.field_polygon } | ConvertTo-Json -Depth 5 | Set-Content "$Work\field_polygon.json" -Encoding Ascii
 
@@ -100,9 +106,11 @@ $n = 0
 foreach ($h in $halves) {
   $n++
   if (-not (Test-Path "$Work\rows\hare-h$n.json")) {
-    Run @('-m', 'training.experiments.hare.clip_finds', '--game-dir', $seg, '--play', "$($h[0]):$($h[1])",
-          '--run', $HareDir, '--stage', "$Work\stage", '--every', "$Every", '--provider', $Provider,
-          '--out', "$Work\rows\hare-h$n.json", '--require-clean')
+    $call = @('-m', 'training.experiments.hare.clip_finds', '--game-dir', $seg, '--play', "$($h[0]):$($h[1])",
+              '--run', $HareDir, '--stage', "$Work\stage", '--every', "$Every", '--provider', $Provider,
+              '--out', "$Work\rows\hare-h$n.json", '--require-clean')
+    if ($Batch) { $call += '--batch', "$Batch" }
+    Run $call
   }
   if (-not (Test-Path "$Work\rows\b-h$n.json")) {
     $first = [math]::Ceiling($h[0] / $Every) * $Every
@@ -113,6 +121,7 @@ foreach ($h in $halves) {
   }
 }
 $play = ($halves | ForEach-Object { "$($_[0]):$($_[1])" }) -join ','
+$calls = @()
 foreach ($finder in 'hare', 'b', 'reference') {
   $finds = if ($finder -eq 'reference') { @("$seg\autocam_detections.jsonl") }
            else { @("$Work\rows\$finder-h1.json", "$Work\rows\$finder-h2.json") }
@@ -124,8 +133,14 @@ foreach ($finder in 'hare', 'b', 'reference') {
               '--players', "$Work\rows\b-h1.json", "$Work\rows\b-h2.json", '--every', "$Every",
               '--spare-seconds', "$SpareSeconds", '--out', $o, '--require-clean', '--finds') + $finds
     if ($Framing) { $call += '--framing', $Framing }
-    Run $call
+    if ($TrialMinutes -gt 0) { $call += '--only', "$($halves[0][0]):$($halves[1][1])" }
+    $calls += , $call
   }
+}
+Run-Together $calls "$Work\logs"
+foreach ($finder in 'hare', 'b', 'reference') {
+  $o = "$Work\out\$finder"
+  if (Test-Path "$o\path.json") { continue }
   Run @('-m', 'training.experiments.hare.path_score', '--work', $o, '--marks', "$o\marks.json", '--play', $play,
         '--out', "$o\path.json", '--sightings', "$o\sightings.json", '--require-clean')
 }

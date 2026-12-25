@@ -157,6 +157,29 @@ def test_a_whole_game_is_searched_in_its_halves_only(
         )
 
 
+def test_a_trial_plans_only_its_own_part(tmp_path, monkeypatch):
+    from video_grouper.pipeline.steps import clip_framer
+
+    asked = []
+
+    def solve(art, field, trajectory, settings):
+        asked.append(settings)
+        track = {"frames": [16], "ball_xy": [[1.0, 2.0]]}
+        (tmp_path / "clip-framer-track.json").write_text(json.dumps(track))
+
+    monkeypatch.setattr(clip_framer, "solve_clip_framer", solve)
+    clip = {"size": [7680, 2160], "n": 900, "fps": 20.0}
+    finds = {"16": [(1.0, 2.0, 0.9)]}
+    for only in (None, (10, 90)):
+        got = clip_path.choose(clip, "f", finds, {}, tmp_path, only=only)
+        assert got == {"16": [1.0, 2.0, "chosen"]}
+    whole, part = asked
+    assert (whole.select_framer_start, whole.select_framer_end) == (0, None)
+    assert (part.select_framer_start, part.select_framer_end) == (10, 90)
+    assert part.select_framer_observation_start == 10
+    assert part.select_framer_observation_end == 90
+
+
 def test_the_live_search_sees_what_the_replay_says_it_would(
     clip, tmp_path, monkeypatch
 ):

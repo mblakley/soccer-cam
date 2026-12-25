@@ -255,6 +255,9 @@ def search(a, game_dir, gj, segments, session, todo, polygon, pick=None):
     shifts, floor = model.spec["offsets"], getattr(a, "floor", FLOOR)
     where = (segments[0]["w"], segments[0]["h"], model.spec["crop"], polygon, a.margin)
     ball_px = model.spec.get("ball_px")
+    batch, a.parts = getattr(a, "batch", None), {}
+    if batch and a.strips:
+        raise SystemExit("refused: batches are for crops, not strips")
     if a.strips:
         grid = field_strips(where[0], where[1], polygon, a.margin)
     else:
@@ -269,7 +272,13 @@ def search(a, game_dir, gj, segments, session, todo, polygon, pick=None):
             if t not in chosen:
                 continue
             tick, peaks = time.time(), []
-            for x, y, *side in pick(grid, t) if pick else grid:
+            crops = pick(grid, t) if pick else grid
+            if batch:
+                peaks = [p for p in model.many(t, crops, batch) or () if p[2] >= floor]
+                for part, seconds in model.last_seconds.items():
+                    a.parts[part] = a.parts.get(part, 0.0) + seconds
+                crops = ()
+            for x, y, *side in crops:
                 looked = (
                     model.strip(t, (x, y, *side))
                     if a.strips

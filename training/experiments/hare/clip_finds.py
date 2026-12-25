@@ -10,6 +10,9 @@ fade. ``--players`` with ``--head-weight`` then lets finds on a player's head co
 ``--game-dir`` searches a recorded game instead: a folder with its ``game.json`` and segments. Frames are
 counted over all of them, and only the two halves are searched, or the part ``--play FIRST:LAST`` names.
 
+``--batch N`` runs the model on N crops at once; ``look_speed.py`` compares its finds and time with crops taken
+one by one.
+
 The clip is copied to ``--stage`` before it is decoded, then deleted. Marks are not read.
 
 Usage: python -m training.experiments.hare.clip_finds --clip CLIP.mp4 --case CASE.json --frame-map MAP.json
@@ -21,6 +24,7 @@ Usage: python -m training.experiments.hare.clip_finds --clip CLIP.mp4 --case CAS
 import argparse
 import hashlib
 import json
+import subprocess
 import time
 from pathlib import Path
 
@@ -40,6 +44,16 @@ from training.experiments.hare.watch import Watch
 SCHEMA = "hare_clip_finds/1"
 
 
+def gpu_memory_mb() -> int | None:
+    """What is in use on the graphics chip now, by everything on the machine."""
+    ask = ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"]
+    try:
+        got = subprocess.run(ask, capture_output=True, text=True, timeout=30)
+        return int(got.stdout.split()[0])
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+        return None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--clip", type=Path)
@@ -55,6 +69,7 @@ def main(argv=None):
     ap.add_argument("--margin", type=float, default=100)
     ap.add_argument("--floor", type=float, default=0.05)
     ap.add_argument("--strips", action="store_true")
+    ap.add_argument("--batch", type=int, help="run the model on this many crops at once")  # fmt: skip
     ap.add_argument("--watch", type=int, help="search only around this many candidates")
     ap.add_argument("--players", type=Path)
     ap.add_argument("--head-weight", type=float)
@@ -155,7 +170,12 @@ def main(argv=None):
         "whole_field_share": whole / looked if watch else 1.0,
         "candidates": a.watch,
         "looks": looked,
+        "batch": a.batch,
         "seconds_per_look": busy / looked,
+        "seconds_per_look_by_part": {
+            k: v / looked for k, v in getattr(a, "parts", {}).items()
+        },
+        "gpu_memory_mb": gpu_memory_mb() if "CUDA" in a.provider else None,
         "seconds": time.time() - start,
         "frames": frames,
     }

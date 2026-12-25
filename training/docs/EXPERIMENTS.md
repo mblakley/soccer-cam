@@ -28,6 +28,38 @@ candidates, nothing special for heads.
 **Time.** 5.2 hours per 90 minutes on the 4070 machine's processor for the film with these searches, camera shake
 included. The machine was short of memory, so this is not a firm number.
 
+## 2026-12-24 — A whole game: the path is quick enough, looking for the ball is not; planned: many crops at once
+
+**Measured on the 4070 machine, Fairport 05.28 (113,620 frames, about 95 minutes).**
+
+| Step | Time |
+|---|---:|
+| Path and camera, whole game, 13,453 looks | 882 s |
+| Path and camera, whole game, only 596 looks | 827 to 913 s |
+| Path and camera, clips of 1,820 and 4,220 frames | about 18 and 32 s |
+| Hare, one look over the whole field, on the graphics chip (298 looks) | 1.62 s |
+| Detector B, one look, same chip (298 looks) | 1.1 s |
+
+- The path's time follows the length of the game, not the number of finds: about 9 s a minute of game.
+- **At 1.62 s a look, every 8 frames, the hare needs about 6 hours for this game, on a graphics chip.** That is worked
+  out from 298 looks, not measured over the game. The aim for the finished film is 3.5 hours, and 8 at most, on a
+  laptop's processor alone. So the search as it is does not fit the product.
+- The trial of the whole-game test planned the camera over the whole game for its four minutes of finds. It now
+  plans only its own part.
+
+**Question.** A look runs the model on 308 crops, one at a time. How much faster is it with 8, 16 or 32 at once, and are
+the finds the same?
+
+**Method.** `run_look_speed.ps1`, one practice clip (Lakefront 06.10), v8 seed 1. Graphics chip: 40 looks one by one, then with
+1, 8, 16 and 32 at once. Processor alone, if it fits in: 12 looks one by one and with 16, 8 and 1. At most about 15 minutes in all.
+`--batch 1` also shows what the quicker way of making the input gives by itself. The same job chooses three paths of the
+clip one after the other and side by side; their files must be equal to the last byte.
+
+**Rule, fixed before the run.** A number of crops may be used if, against one by one on the same chip, no look changes
+its first find, and every find scoring 0.2 or more has a partner within 1 px and 0.005 of its score. The number of
+looks whose first find changed is stated in any case. Of the numbers that pass, the smallest within 10% of the fastest is taken.
+The whole-game test starts by itself only if a look is at least twice as fast.
+
 ## 2026-12-24 — Planned: does scoring a find on several frames hold up on unseen games?
 
 This replaces a smaller plan of the same day (two practice games, five finds, three models), of which nothing was run.
