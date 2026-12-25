@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Camera Test</string>
+    <string name="changed">Changed (128)</string>
+    <string name="normal">Normal (145)</string>
+    <string name="look">Check the camera</string>
+    <string name="share">Share the times</string>
+    <string name="address">Camera address, for example 192.168.8.100</string>
+    <string name="user">Camera user name</string>
+    <string name="password">Camera password (kept only until the app is closed)</string>
+    <string name="first">Fill in the camera\'s address and password, then tap Check the camera.</string>
+    <string name="missing">Fill in the camera\'s number address and its password first.</string>
+    <string name="working">Working. Please wait.</string>
+    <string name="cut_off">NOT KNOWN: a press was cut off before the camera answered. Tap Check the camera.</string>
+    <string name="ready">Camera Test is ready</string>
+</resources>

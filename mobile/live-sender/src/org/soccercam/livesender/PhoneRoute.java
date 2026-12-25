@@ -16,7 +16,7 @@ import java.net.Socket;
  * Only the phone's Wi-Fi, or only its mobile data, whichever of the two Android prefers. At a field the phone needs both at once:
  * the camera is on a Wi-Fi without internet, and the stream leaves over mobile data.
  */
-final class PhoneRoute extends ConnectivityManager.NetworkCallback implements Route {
+public final class PhoneRoute extends ConnectivityManager.NetworkCallback implements Route {
     private static final long WAIT_MS = 10_000;
 
     private final ConnectivityManager manager;
@@ -24,7 +24,7 @@ final class PhoneRoute extends ConnectivityManager.NetworkCallback implements Ro
     private Network network;
     private boolean closed;
 
-    PhoneRoute(Context context, boolean mobile) {
+    public PhoneRoute(Context context, boolean mobile) {
         this.mobile = mobile;
         manager = context.getSystemService(ConnectivityManager.class);
         NetworkRequest.Builder wanted = new NetworkRequest.Builder()

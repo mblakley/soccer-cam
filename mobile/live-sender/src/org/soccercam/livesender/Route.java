@@ -5,7 +5,7 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 
 /** One way out of the phone. A connection made here uses this way or fails: it never switches to another one. */
-interface Route {
+public interface Route {
     /** Whichever network the phone prefers. For a phone that has only one. */
     Route ANY = (host, port, timeoutMs) -> {
         Socket socket = new Socket();
