@@ -66,7 +66,7 @@ The release's path at these moments needs the seconds around each and is not mea
 
 - The moments were picked where the hare was in doubt, so its 13 is lower than it would be on moments picked at random. Detector B played no part in the
   picking. What the table does show: the ball can be found in these pictures, so most of the hare's misses here are the hare's own.
-- At the 32 other moments Detector B's best find is on a marked spot only twice (one judged not the ball, one not to be told). Whether its find elsewhere is the ball was not asked.
+- At the 32 other moments Detector B's best find is on a marked spot only twice, and both were judged not the ball. Whether its find elsewhere is the ball was not asked.
 - **The charge for lying far from the players hits 5 of the 26 balls (19%) and 9 of the 49 spots that are not the ball (18%).** By the rule above that speaks for
   dropping it: near the camera it does not tell the ball from other things. All 58 pictures have at least twelve players on the field (median 28), so this is not
   the fault of a poor player search. The charge only makes a find dearer; how often it changes the path is for the whole game to show, which decides.
