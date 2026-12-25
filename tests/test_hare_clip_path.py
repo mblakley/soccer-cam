@@ -314,6 +314,15 @@ def test_two_finders_that_see_one_thing_are_surer_together():
     assert first[0][0] == [100, 100, 0.5, 9]
 
 
+def test_one_finder_near_the_camera_and_the_other_beyond():
+    near = {0: [[10, 1200, 0.9], [10, 500, 0.8]], 8: [[10, 1000, 0.7]], 16: []}
+    far = {0: [[20, 1200, 0.6], [20, 500, 0.5]], 8: [[20, 999, 0.4]]}
+    assert clip_path.near_and_far(near, far, 2160) == {
+        0: [[10, 1200, 0.9], [20, 500, 0.5]],
+        8: [[10, 1000, 0.7], [20, 999, 0.4]],
+    }
+
+
 def test_a_new_start_weighs_the_same_at_every_step_of_the_search():
     from video_grouper.inference.experiment_framer import TrackConfig
 

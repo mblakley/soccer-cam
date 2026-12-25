@@ -31,6 +31,7 @@ from training.experiments.hare.common import doubtful_frames
 
 TOP = 12  # finds a look keeps, as the shared framer does
 SAME = 12  # px between two finders' finds of one thing
+NEAR_Y = 1000  # px from the top of a 2160 px picture: near the camera from here down, as the marks are split
 OUTSIDE_GAP_S = 10.0  # sightings beside the field this close in time are one passage
 STRIKE_PX, STRIKE_ROUNDS, PLAYING = 60, 5, 12
 # The path chooser charges a find that lies far from the players (against spare balls). "off" charges nothing. "metres"
@@ -354,6 +355,18 @@ def together(first: dict, second: dict) -> dict:
     return out
 
 
+def near_and_far(near: dict, far: dict, height: int) -> dict:
+    """One finder's finds near the camera and another's beyond, at the looks both have.
+
+    Their scores are taken as they are, though 0.5 does not mean the same for two finders."""
+    line = NEAR_Y * height / 2160
+    return {
+        t: [list(f) for f in near[t] if f[1] >= line]
+        + [list(f) for f in far[t] if f[1] < line]
+        for t in near.keys() & far.keys()
+    }
+
+
 # Framings to compare; the ball path is the same in all. The product's own shows 36 to 66 degrees and lets
 # 4% of the picture lie outside the recording. These may come closer when play is far away, keep the picture
 # inside the recording (wider than 54 degrees does not fit in it near the ends of a field), and hold the ball
@@ -470,6 +483,11 @@ def main(argv=None):
         "--also", type=Path, nargs="+", help="a second finder's finds, used together"
     )
     ap.add_argument(
+        "--near-far",
+        action="store_true",
+        help="with --also: --finds near the camera only, --also only beyond",
+    )
+    ap.add_argument(
         "--watch",
         type=int,
         help="keep only finds a search around this many candidates would see",
@@ -509,6 +527,8 @@ def main(argv=None):
         raise SystemExit("refused: a .jsonl of finds goes alone, with --game-dir")
     if a.also and (saved or a.watch):
         raise SystemExit("refused: --also goes with files of finds, without --watch")
+    if a.near_far and not a.also:
+        raise SystemExit("refused: --near-far needs --also")
     if a.outside_weight is not None and not 0 < a.outside_weight <= 1:
         raise SystemExit("refused: --outside-weight is above 0 and at most 1")
     also = a.also or []
@@ -528,7 +548,11 @@ def main(argv=None):
             other = {t: f for t, f in join(also)[0].items() if t % a.every == a.start}
             if len(finds.keys() & other.keys()) < 2:
                 raise SystemExit("refused: the two finders share no looks")
-            finds = together(finds, other)
+            finds = (
+                near_and_far(finds, other, clip["size"][1])
+                if a.near_far
+                else together(finds, other)
+            )
     watched = None
     if a.watch:
         from training.experiments.hare.field_score import search_grid  # noqa: PLC0415
@@ -611,6 +635,7 @@ def main(argv=None):
         "spare_finds_left_out": spares,
         "head_finds_doubted": heads,
         "two_finders": bool(also),
+        "near_far": a.near_far,
         "outside_weight": a.outside_weight,
         "outside_finds_charged": outside,
         "strike_outside_s": a.strike_outside,

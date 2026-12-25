@@ -64,6 +64,8 @@ $ways = [ordered]@{
   'release-off'    = @('b', 4, @('--crowd', 'off'))
   'release-off-out1' = @('b', 4, @('--crowd', 'off', '--outside-weight', '0.37'))
   'hare-every4'    = @('hare', 4, $spare)
+  # Detector B's finds near the camera, the hare's beyond: the most that B scoring the hare's near finds could give
+  'both8-near-far' = @('both', 8, ($spare + @('--near-far')))
   # no charge for being far from the players: a passage beside the field of over 16 s is struck, the path chosen again
   'release-strike' = @('b', 4, @('--crowd', 'off', '--strike-outside', '16'))
   'hare-strike'    = @('hare', 8, ($spare + @('--crowd', 'off', '--strike-outside', '16')))
