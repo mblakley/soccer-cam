@@ -1,6 +1,9 @@
 """The check that the ``release`` path of the whole-game test is the released version's."""
 
 import json
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -46,3 +49,16 @@ def test_the_rule_wants_the_same_path_and_the_same_camera(tmp_path):
 def test_the_product_must_be_the_released_code(tmp_path):
     with pytest.raises(SystemExit, match="this is the code of"):
         rc.product(SimpleNamespace(checkout=tmp_path))
+
+
+def test_the_released_steps_are_there_in_a_fresh_program():
+    # in a test run other tests have registered the steps already
+    code = "from training.experiments.hare.release_check import released_steps as r; "
+    code += "print([(s.name, s.config.model_dump().get('model_path')) for s in r('b.onnx', 'p.onnx')])"
+    root = Path(__file__).resolve().parents[1]
+    out = subprocess.run(
+        [sys.executable, "-c", code], cwd=root, capture_output=True, text=True
+    )
+    assert out.returncode == 0, out.stderr
+    want = [("ball_detect", "b.onnx"), ("ball_select", None)]
+    assert out.stdout.strip().splitlines()[-1] == str(want)

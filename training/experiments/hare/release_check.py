@@ -62,32 +62,40 @@ def make(a) -> None:
     print(f"{count} pictures from {seg['global_offset'] + start} of {game['game_id']}")
 
 
+def released_steps(model, person_model) -> list:
+    """The ball steps of the homegrown preset, with these model files."""
+    from video_grouper.pipeline import (  # noqa: PLC0415
+        create_step,
+        register_steps,  # noqa: F401  registers every step, as the app does when it starts
+    )
+    from video_grouper.pipeline.presets import get_preset  # noqa: PLC0415
+
+    preset = {kind: cfg for _, kind, cfg in get_preset("homegrown")}
+    # the same files that the release downloads and ships, from this machine
+    preset["ball_detect"] |= {
+        "model_path": str(model),
+        "person_model_path": str(person_model),
+    }
+    return [create_step(kind, preset[kind]) for kind in ("ball_detect", "ball_select")]
+
+
 def product(a) -> None:
     """The released steps on the clip, as a customer's homegrown pipeline sets them up."""
     import video_grouper  # noqa: PLC0415
-    from video_grouper.pipeline import create_step  # noqa: PLC0415
     from video_grouper.pipeline.base import StepContext  # noqa: PLC0415
     from video_grouper.pipeline.manifest import PipelineManifest  # noqa: PLC0415
-    from video_grouper.pipeline.presets import get_preset  # noqa: PLC0415
 
     root = Path(video_grouper.__file__).resolve().parents[1]
     if root != a.checkout.resolve():
         raise SystemExit(f"refused: this is the code of {root}")
-    preset = {kind: cfg for _, kind, cfg in get_preset("homegrown")}
-    # the same files that the release downloads and ships, from this machine
-    preset["ball_detect"] |= {
-        "model_path": str(a.model),
-        "person_model_path": str(a.person_model),
-    }
     folder = a.clip.parent
     manifest = PipelineManifest.load_or_init(folder, str(a.clip), str(folder / "film"))
     manifest.put("field_polygon_path", str(a.field))
     context = StepContext(group_dir=folder, team_name=None, storage_path=folder)
-    for kind in ("ball_detect", "ball_select"):
-        step = create_step(kind, preset[kind])
+    for step in released_steps(a.model, a.person_model):
         if not asyncio.run(step.run(manifest, context)):
-            raise SystemExit(f"FAILED: {kind}")
-        print(kind, step.config.model_dump_json(exclude_none=True), flush=True)
+            raise SystemExit(f"FAILED: {step.name}")
+        print(step.name, step.config.model_dump_json(exclude_none=True), flush=True)
     if not manifest.get("clip_framer_track_path"):
         raise SystemExit("refused: the release chose its path in another way")
 
