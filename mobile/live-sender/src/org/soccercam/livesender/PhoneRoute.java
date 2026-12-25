@@ -70,6 +70,19 @@ public final class PhoneRoute extends ConnectivityManager.NetworkCallback implem
         return network;
     }
 
+    /** The phone's own address on this network, for example 192.168.8.23. */
+    public String address() throws IOException {
+        LinkProperties link = manager.getLinkProperties(network());
+        if (link != null) {
+            for (LinkAddress address : link.getLinkAddresses()) {
+                if (address.getAddress() instanceof java.net.Inet4Address) {
+                    return address.getAddress().getHostAddress();
+                }
+            }
+        }
+        throw new IOException("This Wi-Fi gave the phone no address");
+    }
+
     @Override
     public Socket connect(String host, int port, int timeoutMs) throws IOException {
         Network over = network();

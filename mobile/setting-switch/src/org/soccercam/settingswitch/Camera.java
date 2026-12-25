@@ -58,6 +58,37 @@ final class Camera {
         this.timeoutMs = timeoutMs;
     }
 
+    /** Looks for the one camera on the phone's network, without sending a login. Address: the phone's own. */
+    static String find(Route route, String address, int port) throws IOException {
+        String net = address.substring(0, address.lastIndexOf('.') + 1);
+        java.util.concurrent.ExecutorService many = java.util.concurrent.Executors.newFixedThreadPool(64);
+        List<String> found = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        for (int i = 1; i < 255; i++) {
+            String host = net + i;
+            many.execute(() -> {
+                try {
+                    new Camera(route, host, port, "", "", 1_500).post("GetTime", Map.of());
+                    found.add(host);
+                } catch (Refused e) {
+                    found.add(host);
+                } catch (IOException | RuntimeException e) {
+                    // Nothing there, or something else.
+                }
+            });
+        }
+        many.shutdown();
+        try {
+            many.awaitTermination(30, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        if (found.size() != 1) {
+            throw new IOException(found.isEmpty() ? "No camera found on this Wi-Fi. Is the camera on, and is the phone on the router's Wi-Fi?"
+                    : "More than one camera found: " + String.join(", ", found) + ". Type the address.");
+        }
+        return found.get(0);
+    }
+
     /** All settings that are compared, by block name. */
     Map<String, Object> read() throws IOException {
         Map<String, Object> all = new LinkedHashMap<>();
@@ -141,7 +172,8 @@ final class Camera {
     private Map<?, ?> post(String command, Object param) throws IOException {
         byte[] body = Json.write(List.of(new LinkedHashMap<>(Map.of("cmd", command, "action", 0, "param", param))))
                 .getBytes(StandardCharsets.UTF_8);
-        String head = "POST /cgi-bin/api.cgi?cmd=" + command + "&token=" + (token == null ? "null" : token) + " HTTP/1.1\r\nHost: " + host
+        // HTTP 1.0 on purpose: to 1.1 this camera answers in chunks.
+        String head = "POST /cgi-bin/api.cgi?cmd=" + command + "&token=" + (token == null ? "null" : token) + " HTTP/1.0\r\nHost: " + host
                 + "\r\nContent-Type: application/json\r\nContent-Length: " + body.length + "\r\nConnection: close\r\n\r\n";
         String answer;
         try (Socket socket = route.connect(host, port, timeoutMs)) {

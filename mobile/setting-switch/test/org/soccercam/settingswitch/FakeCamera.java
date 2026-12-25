@@ -131,9 +131,14 @@ final class FakeCamera implements AutoCloseable {
         byte[] out = ("[{\"cmd\":\"" + command + "\",\"code\":" + (refuse == 0 ? "0,\"value\":" + value
                 : "1,\"error\":{\"detail\":\"no\",\"rspCode\":" + refuse + "}") + "}]\n").getBytes(StandardCharsets.UTF_8);
         int send = wrong.equals("half") ? out.length / 2 : out.length;
-        socket.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: " + out.length
-                + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        // Like the real one: chunks for HTTP 1.1, and for 1.0 no length at all.
+        boolean chunks = line.endsWith("HTTP/1.1");
+        socket.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n" + (chunks ? "Transfer-Encoding: chunked\r\n" : "")
+                + "Connection: close\r\n\r\n" + (chunks ? Integer.toHexString(out.length) + "\r\n" : "")).getBytes(StandardCharsets.UTF_8));
         socket.getOutputStream().write(out, 0, send);
+        if (chunks) {
+            socket.getOutputStream().write("\r\n0\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+        }
         socket.getOutputStream().flush();
     }
 

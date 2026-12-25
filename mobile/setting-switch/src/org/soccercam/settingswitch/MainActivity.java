@@ -165,8 +165,18 @@ public final class MainActivity extends Activity {
     /** Reads only. The first time it also takes the address and the password. */
     private void look() {
         if (!ready) {
+            if (password.length() == 0) {
+                note(getString(R.string.missing), GREY);
+                return;
+            }
+            String typed = address.getText().toString().trim();
+            // ":18080" searches on that port: for tests with a made-up camera.
+            if (typed.isEmpty() || typed.matches(":\\d+")) {
+                find(typed);
+                return;
+            }
             String[] host = address.getText().toString().trim().split(":");
-            if (!host[0].matches("\\d+(\\.\\d+){3}") || password.length() == 0) {
+            if (!host[0].matches("\\d+(\\.\\d+){3}")) {
                 note(getString(R.string.missing), GREY);
                 return;
             }
@@ -180,6 +190,39 @@ public final class MainActivity extends Activity {
                     user.getText().toString().trim(), password.getText().toString(), 6_000), log, 20_000, 1_500);
         }
         run(getString(R.string.look), 0);
+    }
+
+    /** Fills in the address, then reads. */
+    private void find(String port) {
+        busy = true;
+        show();
+        verdict.setText(R.string.finding);
+        WORK.execute(() -> {
+            PhoneRoute route = new PhoneRoute(app, false);
+            String host = null;
+            String wrong = null;
+            try {
+                host = Camera.find(route, route.address(), port.isEmpty() ? 80 : Integer.parseInt(port.substring(1))) + port;
+            } catch (IOException e) {
+                wrong = e.getMessage();
+            }
+            route.close();
+            String found = host;
+            String why = wrong;
+            MAIN.post(() -> {
+                busy = false;
+                if (screen == null) {
+                    return;
+                }
+                screen.show();
+                if (found == null) {
+                    screen.note(why, RED);
+                } else {
+                    screen.address.setText(found);
+                    screen.look();
+                }
+            });
+        });
     }
 
     private void press(int wanted) {
@@ -314,6 +357,7 @@ public final class MainActivity extends Activity {
     }
 
     private void share() {
-        startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, log.all()), null));
+        startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,
+                log.all() + "\nSaved settings: " + log.load()), null));
     }
 }

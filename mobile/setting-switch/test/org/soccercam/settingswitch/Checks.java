@@ -130,6 +130,16 @@ final class Checks {
         }
         expect(new Switch(new Camera(Route.ANY, "127.0.0.1", closed, "admin", "x", 400), log(), 1_200, 60).press(128),
                 Switch.Verdict.NOT_DONE, 0, "Nothing was changed", "no camera at all");
+        try (FakeCamera one = new FakeCamera(0)) {
+            check(Camera.find(Route.ANY, "127.0.0.77", one.port()).equals("127.0.0.1"), "finds the camera");
+            check(one.requests.stream().noneMatch(r -> r.contains("Login")), "without a login");
+        }
+        try {
+            Camera.find(Route.ANY, "127.0.0.77", closed);
+            check(false, "found nothing, but said so");
+        } catch (java.io.IOException e) {
+            check(e.getMessage().startsWith("No camera found"), "says that there is none");
+        }
         with("wrong password", c -> {
             Switch s = new Switch(new Camera(Route.ANY, "127.0.0.1", c.port(), "admin", "no", 400), log(), 1_200, 60);
             Switch.Result r = s.press(128);
