@@ -76,6 +76,22 @@ $heldArgs = '--holdout', 'training/holdouts/hare.json',
             '--holdout-sets-dir', "\\$server\training\far_label"
 ```
 
+## One turn on a whole game
+
+The path over a whole practice game is improved one cause at a time. A turn ends the day it starts, and every turn reports
+the same numbers: time on the right ball, seconds lost, jumps, hours per game.
+
+1. `run_game_test.ps1 -Release` searches the game, chooses the paths, and leaves `table.json` (beside the released version),
+   three films and, per path, `causes-<path>.json`: every stretch off the ball with one cause, the costliest cause first
+   (`loss_causes.py`). It also says how much of the play the marks cannot judge.
+2. `run_loss_sheet.ps1` draws the longest stretches of the top cause, with the ball, the path and all finds. Look at three to five
+   before deciding what to change.
+3. Write the change and its rule in EXPERIMENTS before running it. A change to the choice of the path runs on the saved
+   finds, in minutes. A change to the finder is a training, at night.
+4. Record the result, also when it does not help.
+
+Games the hare trained on show the best case. Only a game it never saw proves anything.
+
 ## The loop
 
 1. **Score** the current model on the whole field, beside the reference detector.
@@ -166,9 +182,13 @@ $heldArgs = '--holdout', 'training/holdouts/hare.json',
        --answers $work\answers.json --out "$work\checked\<game id>.json" @heldArgs
    ```
 
+   The answers given on the swipe page come from one job, `run_swipe_answers.ps1` (its first lines say how). It reads every
+   answered set and writes `<game>.answers.json` for `--answers`, new ball places as `<game>.balls.jsonl` for `"answers"` in
+   `build_clips`' spec, and `doubtful_marks.json`. Copy that file here and commit it: the scores leave those marks out.
+
    `--except` names every place that could be a ball or that nobody could name. `answers.json` is a
-   list of `game_id`, `seg`, `f` and `use`: `leave_out` for a frame that was unclear, or `spare` with
-   the `xy` of a ball that is not the game ball. `--picks <labels.json>` reads the answers to an `ask`
+   list of `game_id`, `seg`, `f` and `use`: `leave_out` for a frame that was unclear, `spare` with
+   the `xy` of a ball that is not the game ball, `not_ball` with the `xy` of something else, or `unsure`. `--picks <labels.json>` reads the answers to an `ask`
    set: "not a ball" counts unless another ball is in the picture, "spare ball" is taught as neither,
    and "game ball" leaves the frame out, because its mark is somewhere else. Any input may be left out.
 
