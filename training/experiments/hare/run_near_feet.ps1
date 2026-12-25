@@ -41,7 +41,8 @@ $env:PYTHONPATH = $repo
 $env:PYTHONUNBUFFERED = '1'
 $env:PYTHONDONTWRITEBYTECODE = '1'
 $env:PATH = "$(Split-Path (Split-Path $Python))\Lib\site-packages\torch\lib;$env:PATH"   # onnxruntime's CUDA files
-Start-Step @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest", 'tests/test_hare_near_feet.py')
+Start-Step @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest", 'tests/test_hare_near_feet.py',
+             'tests/test_label_holdout.py', 'tests/test_hare.py')
 # the game registry names the games as F:\..., the server's own drive letter; the held sets are found through it
 $mapped = $false
 if (-not (Test-Path 'F:\')) {
