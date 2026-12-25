@@ -8,6 +8,7 @@
     <string name="second">Second half</string>
     <string name="half_over">The first half is over. Tap Second half when it kicks off.</string>
     <string name="tap_now">Tap Second half now. In a minute it starts by itself.</string>
+    <string name="second_late">Second half started by itself. Tap if it kicks off now</string>
     <string name="second_runs">Second half is running</string>
     <string name="half">Minutes in a half:</string>
     <string name="stop">Stop, back to normal</string>

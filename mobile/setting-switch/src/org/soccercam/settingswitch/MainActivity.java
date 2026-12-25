@@ -297,7 +297,7 @@ public final class MainActivity extends Activity {
     private void tick() {
         long now = System.currentTimeMillis();
         boolean game = what == Setting.PROFILE && plan.running();
-        start.setText(!game ? R.string.start : plan.inSecondHalf() ? R.string.second_runs : R.string.second);
+        start.setText(!game ? R.string.start : plan.inSecondHalf() ? plan.canStartSecondHalf(now) ? R.string.second_late : R.string.second_runs : R.string.second);
         start.setEnabled(game ? plan.canStartSecondHalf(now) : !busy && !plan.running() && what.known(current()));
         long next = plan.running() ? plan.nextChange(now) : Long.MAX_VALUE;
         long s = (next - now + 999) / 1000;
