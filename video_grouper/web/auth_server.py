@@ -1715,7 +1715,8 @@ def create_app(
     storage = Path(storage_path)
     token_file = saved_session_path(storage, client.api_base_url)
 
-    app = FastAPI(title="Soccer-Cam Headless TTT Auth", version="0.3.0")
+    # No API reference pages: nobody who uses Soccer-Cam needs them.
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     # The shared stylesheet every page links. One sheet, one place to change
     # what Soccer-Cam looks like -- see video_grouper/web/chrome.py.

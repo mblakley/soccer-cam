@@ -95,6 +95,11 @@ def client(storage):
 _SAME_ORIGIN = {"origin": "http://localhost:8765"}
 
 
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
+def test_there_are_no_developer_pages(client, path):
+    assert client.get(path).status_code == 404
+
+
 def test_shared_recording_review_uses_current_schedule_and_resumes(
     storage, monkeypatch
 ):
