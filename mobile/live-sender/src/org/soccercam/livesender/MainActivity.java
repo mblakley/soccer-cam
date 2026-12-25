@@ -31,6 +31,9 @@ public final class MainActivity extends Activity {
     private CheckBox split;
     private CheckBox follow;
     private Button show;
+    private int webPort = 80;
+    /** Test builds only: show the app over the lock screen. */
+    static boolean overLock;
     private FieldView field;
     private TextView hint;
     private volatile boolean fetching;
@@ -52,6 +55,10 @@ public final class MainActivity extends Activity {
         user.setText("admin");
         password = field(list, R.string.password, InputType.TYPE_TEXT_VARIATION_PASSWORD);
         destination = field(list, R.string.destination, InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        Button seam = new Button(this);
+        seam.setText(R.string.seam);
+        seam.setOnClickListener(v -> lineUp());
+        list.addView(seam);
         cut = new CheckBox(this);
         cut.setText(R.string.cut);
         cut.setChecked(true);
@@ -122,6 +129,7 @@ public final class MainActivity extends Activity {
         }
         if (intent.getBooleanExtra("overLock", false) && Build.VERSION.SDK_INT >= 27) {
             setShowWhenLocked(true);
+            overLock = true;
         }
         if (intent.getBooleanExtra("stop", false)) {
             SendService.stop(this);
@@ -135,6 +143,7 @@ public final class MainActivity extends Activity {
             SendService.VIEW.lookAt(intent.getFloatExtra("lookX", 0.5f), intent.getFloatExtra("lookY", 0.5f),
                     intent.getFloatExtra("zoom", 0));
         }
+        webPort = intent.getIntExtra("webPort", webPort);
         String from = intent.getStringExtra("camera");
         String to = intent.getStringExtra("destination");
         int helper = intent.getIntExtra("loginHelper", 0);
@@ -232,6 +241,17 @@ public final class MainActivity extends Activity {
         Relay relay = SendService.relay(this, from, to, login(), cut.isChecked(), split.isChecked());
         SendService.start(this, following ? SendService.following(this, relay, Addresses.small(from), login(), split.isChecked(),
                 Outline.field(FieldView.points())) : relay);
+    }
+
+    private void lineUp() {
+        String host = Addresses.host(camera.getText().toString().trim());
+        if (host.isEmpty() || password.length() == 0) {
+            status.setText(R.string.seam_missing);
+            return;
+        }
+        SeamActivity.target = new SeamActivity.Target(host, webPort, user.getText().toString().trim(), password.getText().toString(),
+                split.isChecked());
+        startActivity(new Intent(this, SeamActivity.class));
     }
 
     private RtspSource.Login login() {

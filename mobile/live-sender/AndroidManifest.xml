@@ -23,6 +23,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".SeamActivity" android:exported="false" android:label="@string/seam"
+            android:screenOrientation="portrait" />
         <service android:name=".SendService" android:exported="false" android:foregroundServiceType="dataSync" />
     </application>
 </manifest>

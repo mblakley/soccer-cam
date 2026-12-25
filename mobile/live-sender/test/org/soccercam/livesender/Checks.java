@@ -36,10 +36,114 @@ final class Checks {
         lookAhead();
         h265(samples.resolve("4096x1152.h265"));
         addresses();
+        seam();
         rate();
         routes(samples.resolve("4096x1152.h265"));
         dead(samples.resolve("4096x1152.h265"));
         System.out.println(passed + " checks passed");
+    }
+
+    /** Lining up the two pictures, with a made-up camera. */
+    private static void seam() throws Exception {
+        check(Addresses.host("192.168.8.100").equals("192.168.8.100") && Addresses.host("rtsp://10.0.0.5:554/x").equals("10.0.0.5")
+                && Addresses.host("").isEmpty(), "the camera's address");
+        try (FakeReolink c = new FakeReolink(0)) {
+            SeamTry t = new SeamTry(c, FakeReolink.PASSWORD, null);
+            check(t.until(() -> t.pictures > 0) && t.work.now().text().equals("8.0 0 0") && t.kept.isEmpty(), "a picture, nothing changed");
+            check(c.count("SetStitch") == 0, "only looking sends no change");
+            for (int i = 0; i < 9; i++) {
+                t.work.move(0, 0, 1);
+            }
+            check(t.until(() -> t.is("8.0 0 9")) && c.stitch.equals("8.0 0 9") && c.count("SetStitch") <= 2, "nine quick taps are one or two changes");
+            check(t.kept.get(0).equals("8.0 0 0"), "the values from before are remembered first");
+            t.work.move(500, 0, -500);
+            check(t.until(() -> t.is("20.0 0 -100")), "never past the camera's limits");
+            c.fault = command -> command.equals("SetStitch") ? "deaf" : "";
+            t.work.move(0, 1, 0);
+            check(t.until(() -> t.is("20.0 1 -100")) && t.work.state == SeamWork.State.READY, "done without an answer: seen by asking again");
+            c.fault = command -> command.equals("SetStitch") ? "lost" : "";
+            t.work.move(0, 1, 0);
+            check(t.until(() -> !t.work.changing()) && c.stitch.equals("20.0 1 -100"), "a lost change is not repeated by itself");
+            c.fault = command -> "lost";
+            check(t.until(() -> t.work.state == SeamWork.State.LOST), "no connection is said");
+            t.work.move(0, 1, 0);
+            c.stitch = "9.0 3 4";
+            c.fault = command -> "";
+            check(t.until(() -> t.is("9.0 3 4")), "back again: shows what the camera has");
+            check(t.until(() -> t.work.state == SeamWork.State.READY) && c.stitch.equals("9.0 3 4"), "and changes nothing by itself");
+            t.work.want(t.work.before);
+            check(t.until(() -> t.is("8.0 0 0")), "back to before");
+            c.ignoresSet = true;
+            t.work.move(0, 0, 1);
+            check(t.until(() -> t.wrongs.contains("The camera didn't take the change")), "a change that didn't happen is said");
+            c.ignoresSet = false;
+            check(t.until(() -> t.work.state == SeamWork.State.READY), "and it goes on");
+            c.fault = command -> command.equals("SetStitch") ? "no" : "";
+            t.work.move(0, 0, 1);
+            check(t.until(() -> t.work.state == SeamWork.State.REFUSED), "a refusal stops");
+            t.thread.join(3_000);
+            check(!t.thread.isAlive() && c.logins.isEmpty(), "and gives the login back");
+            check(c.requests.stream().allMatch(r -> !r.contains(FakeReolink.PASSWORD) || r.startsWith("Login ")), "password only in the login");
+            check(c.requests.stream().allMatch(r -> r.matches("(?s)(Login|Logout|Snap|GetStitch|SetStitch) .*")), "no other setting is touched");
+            c.fault = command -> "";
+            SeamTry later = new SeamTry(c, FakeReolink.PASSWORD, Seam.Values.of("7.0 1 2"));
+            check(later.until(() -> later.pictures > 0) && later.work.before.text().equals("7.0 1 2"), "remembered from last time");
+            later.work.stop();
+            later.thread.join(3_000);
+            check(c.logins.isEmpty(), "leaving gives the login back");
+        }
+        try (FakeReolink c = new FakeReolink(0)) {
+            SeamTry t = new SeamTry(c, "wrong", null);
+            t.thread.join(3_000);
+            check(t.work.state == SeamWork.State.REFUSED && c.count("Login") == 1, "a wrong password is tried once");
+            c.oneLens = true;
+            SeamTry one = new SeamTry(c, FakeReolink.PASSWORD, null);
+            one.thread.join(3_000);
+            check(one.work.state == SeamWork.State.REFUSED && one.work.now() == null, "a camera with one lens");
+        }
+    }
+
+    private static final class SeamTry implements SeamWork.Screen {
+        final SeamWork work;
+        final Thread thread;
+        final java.util.List<String> kept = new java.util.concurrent.CopyOnWriteArrayList<>();
+        final java.util.List<String> wrongs = new java.util.concurrent.CopyOnWriteArrayList<>();
+        volatile int pictures;
+
+        SeamTry(FakeReolink camera, String password, Seam.Values remembered) {
+            work = new SeamWork(new Reolink(Route.ANY, "127.0.0.1", camera.port(), "admin", password, 1_000), remembered, this, 50);
+            thread = new Thread(work);
+            thread.start();
+        }
+
+        @Override
+        public void picture(byte[] jpeg) {
+            pictures++;
+        }
+
+        @Override
+        public void news() {
+            wrongs.add(work.wrong);
+        }
+
+        @Override
+        public void remember(Seam.Values before) {
+            kept.add(before.text());
+        }
+
+        boolean is(String values) {
+            return work.now() != null && work.now().text().equals(values);
+        }
+
+        boolean until(java.util.function.BooleanSupplier done) throws InterruptedException {
+            for (int i = 0; i < 300; i++) {
+                if (done.getAsBoolean()) {
+                    return true;
+                }
+                Thread.sleep(20);
+            }
+            return false;
+        }
     }
 
     private static void check(boolean ok, String what) {

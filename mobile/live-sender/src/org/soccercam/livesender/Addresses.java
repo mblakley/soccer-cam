@@ -17,6 +17,13 @@ final class Addresses {
         return camera.contains("Preview_01_main") ? camera.replace("Preview_01_main", "Preview_01_sub") : null;
     }
 
+    /** The camera's own address in what was typed, or empty. */
+    static String host(String typed) {
+        String rest = typed.substring(typed.indexOf("://") < 0 ? 0 : typed.indexOf("://") + 3).split("/", 2)[0];
+        rest = rest.substring(rest.lastIndexOf('@') + 1);
+        return rest.contains(":") ? rest.substring(0, rest.indexOf(':')) : rest;
+    }
+
     /** From a YouTube stream key. */
     static String destination(String typed) {
         return typed.isEmpty() || typed.contains("://") ? typed : "rtmps://a.rtmps.youtube.com:443/live2/" + typed;

@@ -42,6 +42,20 @@ part of a Soccer-Cam release.
   real camera, not with 7680x2160, and not for a whole game. It follows movement, not the ball: a long pass or a keeper alone with the
   ball can be outside the view.
 
+## Lining up the camera's two pictures
+
+A camera with two lenses, such as the Reolink Duo 3, puts two pictures side by side. "Line up the camera's two pictures" shows the
+strip where they meet, with a fresh picture about every second, and moves the halves with big buttons. It reads and writes the
+camera's own setting for this (`GetStitch`, `SetStitch`: distance, sideways, up/down) and nothing else. The camera keeps the values
+when it is switched off. "Back to before" restores what it had when the first change was made, also after the app was closed;
+"Factory" restores what it came with.
+
+- One setting fits one distance: line up at the distance where most of the game happens.
+- One step of up/down moves the left half down and the right half up by about one row each (measured on a Duo 3). Which way
+  "sideways" goes has not been measured yet, so its buttons say only minus and plus.
+- What the screen shows as set is what the camera answered, never what was tapped. A change that got lost is not repeated by itself.
+- Tried with a made-up camera only (`test/.../FakeReolink.java`), not yet with a real one from a phone.
+
 ## Build
 
 `ANDROID_HOME=<sdk> ./build.sh` makes `build/live-sender-debug.apk` (needs platform 35, build-tools 35.0.0, a JDK 17 or later, and
