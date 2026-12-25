@@ -20,6 +20,8 @@ Ways, each written as a finds file that `clip_path --finds` reads ({"frames": {f
                  find or the last find), or if the Hare's score there differs by STAND_CHANGE or more from the score at the last
                  look. A spot unseen for STAND_S is forgotten. Where the last answer was a find and Detector B now finds nothing,
                  nothing is carried and it looks again at the next look; two in a row make the answer "nothing".
+                 There are two last finds: the best kept one that moves and the best at a standing spot, so that a
+                 spare ball does not take the moving ball's place. A spot that no tile holds has the answer "nothing".
   b-hareK-still-clock  the same, and every spot again after CLOCK_S. Information only.
 
 The rule for a way against `b`, fixed before counting (the paths come from the release's chooser, run by
@@ -241,7 +243,7 @@ def run_still(grid, b, hare, looks, k, still, hold, expect_floor, fps, clock):
         tiles = set()
         for f in best(moving, k):
             tiles |= grid.holding(f[0], f[1], hold)
-        for f in best(before, 1):
+        for f in before:
             if f[2] >= expect_floor:
                 tiles |= grid.holding(f[0], f[1], hold)
         spots = [s for s in spots if (t - s["seen"]) / fps < STAND_S]
@@ -259,6 +261,8 @@ def run_still(grid, b, hare, looks, k, still, hold, expect_floor, fps, clock):
                 continue  # a second find of the same thing
             else:
                 spot = {"answer": None, "missed": False}
+                if not grid.holding(f[0], f[1], hold):
+                    spot |= {"answer": [], "looked": t, "looked_score": f[2]}
                 spots.append(spot)
             spot |= {"x": f[0], "y": f[1], "score": f[2], "seen": t}
             here.append(spot)
@@ -291,7 +295,9 @@ def run_still(grid, b, hare, looks, k, still, hold, expect_floor, fps, clock):
                     kept.append(f)
         frames[t] = best(kept, TOP)
         counts.append(len(tiles))
-        kept_n, doubt_n, before = kept_n + len(kept), doubt_n + doubtful, kept
+        kept_n, doubt_n = kept_n + len(kept), doubt_n + doubtful
+        at_rest = [f for f in kept if any(at_spot([f], s["x"], s["y"]) for s in here)]
+        before = best([f for f in kept if f not in at_rest], 1) + best(at_rest, 1)
     return frames, counts, kept_n, doubt_n, after_a_miss
 
 

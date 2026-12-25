@@ -73,6 +73,31 @@ def test_a_changed_score_at_a_standing_spot_makes_detector_b_look_again():
     assert frames[LOOKS[24]] == [] and frames[LOOKS[25]] == [BALL]
 
 
+def test_a_spare_ball_does_not_take_the_moving_balls_last_place():
+    hare = {
+        t: [[*POST[:2], 0.9]] for t in LOOKS
+    }  # it never sees the moving ball after the start
+    hare[LOOKS[12]] = [[*POST[:2], 0.9], [1000.0, 600.0, 0.5]]
+    b = {t: [POST, [1000.0, 600.0 + (i % 3), 0.4, 8.0]] for i, t in enumerate(LOOKS)}
+    _, (frames, *_) = still_way(hare, b)
+    assert len(frames[LOOKS[11]]) == 1 and len(frames[LOOKS[12]]) == 2
+    assert (
+        len(frames[LOOKS[35]]) == 2
+    )  # its last spot is looked at, beside the spare ball's
+
+
+def test_a_standing_thing_outside_every_tile_is_nothing():
+    grid = two_stage_finds.Grid((960, 440, 6040, 1560))
+    hare = {t: [[2000.0, 100.0, 0.7]] for t in LOOKS}
+    b = {t: [[2000.0, 700.0, 0.5, 8.0]] for t in LOOKS}
+    still = two_stage_finds.standing(hare, LOOKS, 8, 20.0)
+    for clock in (False, True):
+        frames, counts, *_ = two_stage_finds.run_still(
+            grid, b, hare, LOOKS, 1, still, "nearest", 0.2, 20.0, clock
+        )
+        assert sum(counts) == 0 and not any(frames.values())
+
+
 def test_a_carried_find_moves_with_the_hares_and_ends_with_the_spot():
     other = [900.0, 1500.0, 0.8, 8.0]
     hare = {

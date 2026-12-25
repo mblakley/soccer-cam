@@ -16,7 +16,8 @@ best 12 today; 121 in the best 3 or standing still, if standing things take no p
 - **Look again on a signal:** the hare's score there differs by 0.15 or more from the score at the last look; a moving find among the best comes into that tile; or the last ball find lies in it.
 - **Added while building, before any row was counted:** where the last answer was a find and Detector B now finds nothing, nothing is carried and the tile is looked at again at the next look; only two looks in a row without a find make
   the answer "nothing". Without this a ball at rest would stay lost after one miss. These tiles are counted apart.
-- Read as: the last 4 s are the 10 looks before this one, so nothing stands in the first 4 s; a carried find moves with the hare's fresh place and keeps Detector B's score; the last find includes carried ones.
+- Read as: the last 4 s are the 10 looks before this one, so nothing stands in the first 4 s; a carried find moves with the hare's fresh place and keeps Detector B's score. A spot that no tile holds has the answer "nothing".
+- **Also added before any row was counted:** there are two last finds, the best kept one that moves and the best at a standing spot. Otherwise a spare ball with a high score would take the moving ball's last place at every look.
 - Every tile looked at counts in `tiles.csv`.
 
 **Passes, against Detector B on every tile at every 8 frames, on marks in play** (changed openly after Lakefront 06.07; all marks are printed beside it):
