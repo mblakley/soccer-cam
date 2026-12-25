@@ -17,7 +17,6 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.view.Surface;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -75,10 +74,10 @@ final class CutOut implements Relay.VideoStage {
         }
         about = size.width + "x" + size.height + " to " + settings.width + "x" + settings.height + ", " + name;
         if (source.hevc) {
-            in.setByteBuffer("csd-0", header(source.vps, source.sps, source.pps));
+            in.setByteBuffer("csd-0", StartCodes.header(source.vps, source.sps, source.pps));
         } else {
-            in.setByteBuffer("csd-0", header(source.sps));
-            in.setByteBuffer("csd-1", header(source.pps));
+            in.setByteBuffer("csd-0", StartCodes.header(source.sps));
+            in.setByteBuffer("csd-1", StartCodes.header(source.pps));
         }
         in.setInteger(MediaFormat.KEY_PRIORITY, 0);
         if (Build.VERSION.SDK_INT >= 30) {
@@ -213,16 +212,7 @@ final class CutOut implements Relay.VideoStage {
             Frame frame = waiting.poll();
             int index = freeInputs.poll();
             ByteBuffer buffer = decoder.getInputBuffer(index);
-            byte[] data = frame.data.clone();
-            // The 4-byte lengths become start codes, which is what the chip expects.
-            for (int at = 0; at + 4 <= data.length; ) {
-                int size = ByteBuffer.wrap(data, at, 4).getInt();
-                data[at] = 0;
-                data[at + 1] = 0;
-                data[at + 2] = 0;
-                data[at + 3] = 1;
-                at += 4 + size;
-            }
+            byte[] data = StartCodes.fromLengths(frame.data);
             if (data.length > buffer.capacity()) {
                 fail("A picture was too large for the phone's video chip");
                 return;
@@ -378,18 +368,6 @@ final class CutOut implements Relay.VideoStage {
             Thread.currentThread().interrupt();
         }
         thread.quitSafely();
-    }
-
-    private static ByteBuffer header(byte[]... parts) {
-        ByteArrayOutputStream b = new ByteArrayOutputStream();
-        for (byte[] part : parts) {
-            b.write(0);
-            b.write(0);
-            b.write(0);
-            b.write(1);
-            b.write(part, 0, part.length);
-        }
-        return ByteBuffer.wrap(b.toByteArray());
     }
 
     private static byte[] bytes(ByteBuffer buffer) {

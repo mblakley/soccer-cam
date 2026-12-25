@@ -12,6 +12,11 @@ final class Addresses {
         return "rtsp://" + typed + (typed.contains(":") ? "" : ":554") + "/h264Preview_01_" + (cut ? "main" : "sub");
     }
 
+    /** The same camera's small stream, or null when the address does not tell. */
+    static String small(String camera) {
+        return camera.contains("Preview_01_main") ? camera.replace("Preview_01_main", "Preview_01_sub") : null;
+    }
+
     /** From a YouTube stream key. */
     static String destination(String typed) {
         return typed.isEmpty() || typed.contains("://") ? typed : "rtmps://a.rtmps.youtube.com:443/live2/" + typed;

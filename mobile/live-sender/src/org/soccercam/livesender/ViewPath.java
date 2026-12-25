@@ -12,9 +12,9 @@ final class ViewPath {
     /** Fastest pan, in picture widths a second, so that a wrong goal can't throw the view across the field. */
     private static final double MAX_SPEED = 0.25;
 
-    private final double settleMs;
+    private volatile double settleMs;
     private final double shape;
-    private final double widest;
+    final double widest;
     private final double narrowest;
     private volatile double goalX = 0.5;
     private volatile double goalY = 0.5;
@@ -51,6 +51,11 @@ final class ViewPath {
         narrowest = Math.min(widest, 0.25);
         goalWidth = widest;
         width = widest;
+    }
+
+    /** How long a move takes from now on. */
+    void settle(double ms) {
+        settleMs = ms;
     }
 
     /** Asks the view to look at a point. Zoom 0 is the widest view and 1 the closest. */

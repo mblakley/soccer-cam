@@ -33,6 +33,7 @@ final class Checks {
         view();
         score();
         finder();
+        lookAhead();
         h265(samples.resolve("4096x1152.h265"));
         addresses();
         rate();
@@ -184,6 +185,66 @@ final class Checks {
             outlined.picture(field(random, 0.2, true, 0, step), step++ * 250);
         }
         check(Math.abs(outlined.goal() - 0.25) < 0.06, "outside the field nothing counts: " + outlined.goal());
+    }
+
+    private static void lookAhead() throws Exception {
+        HoldBack hold = new HoldBack(5_000);
+        int out = 0;
+        for (int i = 0; i < 400; i++) {
+            Frame in = new Frame(i % 3 != 0, false, i * 50L, new byte[0]);
+            for (Frame ready : hold.add(in)) {
+                check(ready.timeMs == out++ * 50L && in.timeMs - ready.timeMs == 5_000, "held for 5 seconds, in order");
+            }
+        }
+        check(out == 300, "what is not old enough stays: " + out);
+        check(new HoldBack(0).add(new Frame(true, true, 7, new byte[0])).size() == 1, "without a follower nothing waits");
+
+        double[][] points = {{0.02, 0.6}, {0.5, 0.95}, {0.95, 0.6}, {0.7, 0.2}, {0.5, 0.1}, {0.3, 0.2}};
+        check(Outline.possible(points), "a field");
+        boolean[] field = Outline.field(points);
+        check(field[60 * 480 + 240] && !field[5 * 480 + 240] && !field[125 * 480 + 240] && !field[30 * 480 + 20] && !field[60 * 480 + 475],
+                "inside, above, near strip, beside");
+        double[][] mixed = points.clone();
+        mixed[0] = points[2];
+        mixed[2] = points[0];
+        check(!Outline.possible(mixed) && !Outline.possible(new double[3][2]), "tapped in another order, or too few");
+
+        byte[] wide = new byte[2000 * 432];
+        for (int i = 0; i < wide.length; i++) {
+            wide[i] = (byte) (i % 2000 < 768 ? 200 : i % 2000 < 1536 ? 40 : 255);
+        }
+        byte[] small = Shrink.grey(java.nio.ByteBuffer.wrap(wide), 2000, 1536, 432, 480, 135);
+        check((small[0] & 255) == 200 && small[479] == 40 && (small[134 * 480 + 100] & 255) == 200, "smaller, without the row's padding");
+
+        // The follower: players at the right, then a person takes over, then gives it back.
+        Relay.CutSettings view = new Relay.CutSettings(1920, 1080, 1);
+        view.following(true);
+        Random random = new Random(3);
+        double[] seen = new double[3];
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        Scout scout = new Scout("rtsp://127.0.0.1/x", null, Route.ANY, (from, to) -> {
+            for (int i = 0; i < 1200; i++) {
+                if (i == 400) {
+                    seen[0] = view.goal();
+                    view.following(false);
+                    view.lookAt(0.3, 0.5, 0);
+                }
+                if (i == 800) {
+                    seen[1] = view.goal();
+                    view.following(true);
+                }
+                if (to.wanted(i * 50L)) {
+                    to.picture(java.nio.ByteBuffer.wrap(field(random, 0.8, false, 0, i / 5)), 480, 480, 135, i * 50L);
+                }
+            }
+            seen[2] = view.goal();
+            done.countDown();
+        }, null, view);
+        scout.start();
+        check(done.await(20, java.util.concurrent.TimeUnit.SECONDS), "the follower ran");
+        scout.stop();
+        check(seen[0] > 0.7 && seen[1] == 0.3 && seen[2] > 0.7, "follows, lets a person take over, follows again: " + java.util.Arrays.toString(seen));
+        check(scout.summary().contains("looked=240"), "four pictures a second: " + scout.summary());
     }
 
     private static void minute(TestScore score, int in, int out, long delay, int heat) {

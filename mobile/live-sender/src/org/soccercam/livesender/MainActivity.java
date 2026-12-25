@@ -29,6 +29,11 @@ public final class MainActivity extends Activity {
     private EditText destination;
     private CheckBox cut;
     private CheckBox split;
+    private CheckBox follow;
+    private Button show;
+    private FieldView field;
+    private TextView hint;
+    private volatile boolean fetching;
     private SeekBar pan;
     private SeekBar zoom;
     private Button button;
@@ -55,6 +60,22 @@ public final class MainActivity extends Activity {
         split.setText(R.string.split);
         split.setChecked(true);
         list.addView(split);
+        follow = new CheckBox(this);
+        follow.setText(R.string.follow);
+        follow.setOnCheckedChangeListener((box, on) -> {
+            SendService.VIEW.following(on);
+            tellPoints();
+        });
+        list.addView(follow);
+        show = new Button(this);
+        show.setText(R.string.show_field);
+        show.setOnClickListener(v -> fetchField());
+        list.addView(show);
+        hint = new TextView(this);
+        list.addView(hint);
+        field = new FieldView(this, this::tellPoints);
+        list.addView(field);
+        tellPoints();
         pan = slider(list, R.string.pan, 50);
         zoom = slider(list, R.string.zoom, 0);
         button = new Button(this);
@@ -117,9 +138,25 @@ public final class MainActivity extends Activity {
         String from = intent.getStringExtra("camera");
         String to = intent.getStringExtra("destination");
         int helper = intent.getIntExtra("loginHelper", 0);
+        String small = intent.getStringExtra("small");
+        float[] outline = intent.getFloatArrayExtra("outline");
+        if (small != null && outline == null && helper > 0) {
+            follow.setChecked(true);
+            fetchField(small, Logins.helper(helper), intent.getBooleanExtra("split", false));
+            return;
+        }
         if (from != null && to != null && helper > 0 && SendService.job == null) {
-            SendService.start(this, SendService.relay(this, from, to, Logins.helper(helper), intent.getBooleanExtra("cut", false),
-                    intent.getBooleanExtra("split", false)));
+            boolean overWifi = intent.getBooleanExtra("split", false);
+            Relay relay = SendService.relay(this, from, to, Logins.helper(helper), intent.getBooleanExtra("cut", false), overWifi);
+            if (small != null) {
+                double[][] points = new double[outline.length / 2][];
+                for (int i = 0; i < points.length; i++) {
+                    points[i] = new double[] {outline[2 * i], outline[2 * i + 1]};
+                }
+                follow.setChecked(true);
+                SendService.following(this, relay, small, Logins.helper(helper), overWifi, Outline.field(points));
+            }
+            SendService.start(this, relay);
         }
     }
 
@@ -149,6 +186,7 @@ public final class MainActivity extends Activity {
             @Override
             public void onProgressChanged(SeekBar b, int now, boolean byHand) {
                 if (byHand) {
+                    follow.setChecked(false);
                     SendService.VIEW.lookAt(pan.getProgress() / 100.0, 0.5, zoom.getProgress() / 100.0);
                 }
             }
@@ -181,9 +219,89 @@ public final class MainActivity extends Activity {
             status.setText(R.string.missing);
             return;
         }
+        boolean following = follow.isChecked() && cut.isChecked();
+        if (following && Addresses.small(from) == null) {
+            status.setText(R.string.no_small);
+            return;
+        }
+        if (following && !Outline.possible(FieldView.points())) {
+            status.setText(R.string.points_first);
+            return;
+        }
         askForNotifications();
-        SendService.start(this, SendService.relay(this, from, to,
-                Logins.password(user.getText().toString().trim(), password.getText().toString()), cut.isChecked(), split.isChecked()));
+        Relay relay = SendService.relay(this, from, to, login(), cut.isChecked(), split.isChecked());
+        SendService.start(this, following ? SendService.following(this, relay, Addresses.small(from), login(), split.isChecked(),
+                Outline.field(FieldView.points())) : relay);
+    }
+
+    private RtspSource.Login login() {
+        return Logins.password(user.getText().toString().trim(), password.getText().toString());
+    }
+
+    /** Gets one picture from the camera's small stream, to tap the field on. */
+    private void fetchField() {
+        String from = Addresses.small(Addresses.camera(camera.getText().toString().trim(), true));
+        if (from == null) {
+            hint.setText(R.string.no_small);
+            return;
+        }
+        fetchField(from, login(), split.isChecked());
+    }
+
+    private void fetchField(String from, RtspSource.Login login, boolean overWifi) {
+        if (fetching) {
+            return;
+        }
+        fetching = true;
+        hint.setText(R.string.fetching);
+        new Thread(() -> {
+            Route route = SendService.toCamera(this, overWifi);
+            String[] wrong = new String[1];
+            try {
+                SmallStream.read(new RtspSource(from, login, route), new Scout.Pictures() {
+                    @Override
+                    public boolean wanted(long timeMs) {
+                        return true;
+                    }
+
+                    @Override
+                    public boolean picture(java.nio.ByteBuffer brightness, int stride, int width, int height, long timeMs) {
+                        byte[] grey = Shrink.grey(brightness, stride, width, height, width, height);
+                        int[] colors = new int[grey.length];
+                        for (int i = 0; i < colors.length; i++) {
+                            colors[i] = 0xff000000 | (grey[i] & 255) * 0x010101;
+                        }
+                        FieldView.picture = android.graphics.Bitmap.createBitmap(colors, width, height, android.graphics.Bitmap.Config.ARGB_8888);
+                        return false;
+                    }
+                });
+            } catch (java.io.IOException | RuntimeException e) {
+                wrong[0] = getString(R.string.no_picture, e.getMessage());
+            }
+            route.close();
+            fetching = false;
+            runOnUiThread(() -> {
+                FieldView.POINTS.clear();
+                field.requestLayout();
+                field.invalidate();
+                tellPoints();
+                if (wrong[0] != null) {
+                    hint.setText(wrong[0]);
+                }
+            });
+        }, "field picture").start();
+    }
+
+    /** Which point comes next, or that the field is ready. */
+    private void tellPoints() {
+        int shown = follow.isChecked() ? View.VISIBLE : View.GONE;
+        for (View part : new View[] {show, hint, field}) {
+            part.setVisibility(shown);
+        }
+        int next = FieldView.POINTS.size();
+        hint.setText(FieldView.picture == null ? getString(R.string.point_the_camera)
+                : next < Outline.POINTS ? getString(R.string.tap_next, next + 1, getResources().getStringArray(R.array.field_points)[next])
+                : getString(Outline.possible(FieldView.points()) ? R.string.field_ready : R.string.field_wrong));
     }
 
     @Override

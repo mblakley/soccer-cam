@@ -8,6 +8,25 @@
     <string name="stop_test">Stop the test</string>
     <string name="cut">Send a close-up of the full picture</string>
     <string name="split">Camera over Wi-Fi, stream over mobile data</string>
+    <string name="follow">Follow the play by itself (viewers see it 5 seconds later)</string>
+    <string name="show_field">Show the field</string>
+    <string name="point_the_camera">Set up the camera, fill in its address and password, then tap Show the field.</string>
+    <string name="fetching">Getting a picture from the camera</string>
+    <string name="no_picture">No picture from the camera: %1$s</string>
+    <string name="tap_next">Tap %1$d of 6: %2$s</string>
+    <string-array name="field_points">
+        <item>nearest touchline, left corner</item>
+        <item>nearest touchline, middle</item>
+        <item>nearest touchline, right corner</item>
+        <item>far touchline, right corner</item>
+        <item>far touchline, middle</item>
+        <item>far touchline, left corner</item>
+    </string-array>
+    <string name="field_ready">The field is marked. Drag a point to correct it. If the camera moves, mark it again.</string>
+    <string name="field_wrong">These points can\'t be a field. Drag them, or tap Show the field to start over.</string>
+    <string name="points_first">Mark the field first, or untick Follow the play.</string>
+    <string name="no_small">To follow the play, fill in the camera\'s number address, for example 192.168.8.100.</string>
+    <string name="field_picture">Picture of the field. Tap its six points.</string>
     <string name="pan">Look left or right</string>
     <string name="zoom">Zoom in</string>
     <string name="start">Start streaming</string>

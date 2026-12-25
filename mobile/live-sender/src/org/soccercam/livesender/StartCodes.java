@@ -1,6 +1,7 @@
 package org.soccercam.livesender;
 
 import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -29,6 +30,33 @@ final class StartCodes {
         if (from >= 0 && to > from) {
             units.add(java.util.Arrays.copyOfRange(data, from, to));
         }
+    }
+
+    /** The other way round, for the phone's video chip: each 4-byte length becomes a start code. */
+    static byte[] fromLengths(byte[] frame) {
+        byte[] data = frame.clone();
+        for (int at = 0; at + 4 <= data.length; ) {
+            int size = ByteBuffer.wrap(data, at, 4).getInt();
+            data[at] = 0;
+            data[at + 1] = 0;
+            data[at + 2] = 0;
+            data[at + 3] = 1;
+            at += 4 + size;
+        }
+        return data;
+    }
+
+    /** The headers that a video chip needs before the first picture. */
+    static ByteBuffer header(byte[]... parts) {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        for (byte[] part : parts) {
+            b.write(0);
+            b.write(0);
+            b.write(0);
+            b.write(1);
+            b.write(part, 0, part.length);
+        }
+        return ByteBuffer.wrap(b.toByteArray());
     }
 
     static byte[] first(byte[] data) {

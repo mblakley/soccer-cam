@@ -31,7 +31,18 @@ public final class SendService extends Service {
     /** With `split`, the camera is reached only over Wi-Fi and the stream leaves only over mobile data. */
     static Relay relay(Context context, String camera, String destination, RtspSource.Login login, boolean cut, boolean split) {
         return new Relay(camera, destination, login, cut ? (from, out) -> new CutOut(from, VIEW, out) : null,
-                split ? new PhoneRoute(context, false) : Route.ANY, split ? new PhoneRoute(context, true) : Route.ANY);
+                toCamera(context, split), split ? new PhoneRoute(context, true) : Route.ANY);
+    }
+
+    static Route toCamera(Context context, boolean split) {
+        return split ? new PhoneRoute(context, false) : Route.ANY;
+    }
+
+    /** Lets the relay follow the play by itself: `small` is the camera's small stream, `field` where the field is in it. */
+    static Relay following(Context context, Relay relay, String small, RtspSource.Login login, boolean split, boolean[] field) {
+        relay.follower = new Scout(small, login, toCamera(context, split), SmallStream::read, field, VIEW);
+        VIEW.following(true);
+        return relay;
     }
 
     static void start(Context context, Job next) {

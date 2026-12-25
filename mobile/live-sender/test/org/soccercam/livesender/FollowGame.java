@@ -11,7 +11,7 @@ import java.util.Locale;
  * Runs the follower over a recorded game, as the phone would. Reads small grey pictures (480x135, one
  * byte a pixel) and prints for each: seconds, left and right edge of the view, 1 when it had something
  * to follow. Arguments: file (or - for standard input), pictures a second, a field mask of the same
- * size (or -), and any settings to change, such as memoryMs=3000.
+ * size (or -, or six: and the six points of Outline), and any settings to change, such as memoryMs=3000.
  */
 final class FollowGame {
     public static void main(String[] args) throws Exception {
@@ -20,10 +20,19 @@ final class FollowGame {
         double rate = Double.parseDouble(args[1]);
         boolean[] field = null;
         if (args.length > 2 && !args[2].equals("-")) {
-            byte[] mask = Files.readAllBytes(Path.of(args[2]));
-            field = new boolean[width * height];
-            for (int i = 0; i < field.length; i++) {
-                field[i] = mask[i] != 0;
+            if (args[2].startsWith("six:")) {
+                String[] n = args[2].substring(4).split(",");
+                double[][] points = new double[n.length / 2][];
+                for (int i = 0; i < points.length; i++) {
+                    points[i] = new double[] {Double.parseDouble(n[2 * i]), Double.parseDouble(n[2 * i + 1])};
+                }
+                field = Outline.field(points);
+            } else {
+                byte[] mask = Files.readAllBytes(Path.of(args[2]));
+                field = new boolean[width * height];
+                for (int i = 0; i < field.length; i++) {
+                    field[i] = mask[i] != 0;
+                }
             }
         }
         double settle = ViewPath.FOLLOW_SETTLE_MS;

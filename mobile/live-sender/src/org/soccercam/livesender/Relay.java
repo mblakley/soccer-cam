@@ -61,6 +61,7 @@ final class Relay implements Job {
         private volatile double x = 0.5;
         private volatile double y = 0.5;
         private volatile double zoom;
+        private volatile boolean following;
 
         CutSettings(int width, int height, int bitsPerSecond) {
             this.width = width;
@@ -75,14 +76,61 @@ final class Relay implements Job {
             apply();
         }
 
+        /** Lets the follower point the view, or gives it back to the person. */
+        void following(boolean on) {
+            following = on;
+            zoom = on ? 0 : zoom;
+            apply();
+        }
+
+        boolean following() {
+            return following;
+        }
+
+        /** From the follower; does nothing while a person points the view. */
+        void follow(double toX) {
+            if (following) {
+                x = toX;
+                y = 0.5;
+                apply();
+            }
+        }
+
+        double goal() {
+            return x;
+        }
+
+        /** The widest view of a camera with two lenses side by side, as a part of its picture. */
+        double widest() {
+            ViewPath to = path;
+            return to == null ? 0.5 : to.widest;
+        }
+
         void apply() {
             ViewPath to = path;
             if (to != null) {
+                to.settle(following ? ViewPath.FOLLOW_SETTLE_MS : ViewPath.SETTLE_MS);
                 to.lookAt(x, y, zoom);
             }
         }
     }
 
+    /** Points the view by itself, from another look at the same camera. */
+    interface Follower {
+        void start();
+
+        void stop();
+
+        String text();
+
+        String summary();
+    }
+
+    /** With a follower, the video waits this long, so that the view knows where the play goes. */
+    static final long LOOK_AHEAD_MS = 5_000;
+
+    /** Set before start, or null: a person points the view. */
+    Follower follower;
     private final String camera;
     private final String destination;
     private final RtspSource.Login login;
@@ -141,6 +189,9 @@ final class Relay implements Job {
                 new Thread(this::readCamera, "camera").start();
                 new Thread(this::sendOut, "internet").start();
                 new Thread(this::watch, "watch").start();
+                if (follower != null) {
+                    follower.start();
+                }
             }
         }, "check").start();
     }
@@ -189,8 +240,15 @@ final class Relay implements Job {
         if (to != null) {
             to.abort();
         }
+        if (follower != null) {
+            follower.stop();
+        }
         cameraRoute.close();
         internetRoute.close();
+    }
+
+    private long holdMs() {
+        return follower == null ? 0 : LOOK_AHEAD_MS;
     }
 
     private void readCamera() {
@@ -209,19 +267,22 @@ final class Relay implements Job {
                 if (from.headers.hevc && maker == null) {
                     throw new IOException("The camera's full picture can only be sent with the cut-out on");
                 }
+                HoldBack hold = new HoldBack(holdMs());
                 while (!stopped) {
-                    for (Frame frame : from.read()) {
+                    for (Frame arrived : from.read()) {
                         failures = 0;
-                        if (frame.video) {
+                        if (arrived.video) {
                             framesIn++;
                         }
-                        if (maker == null || !frame.video) {
-                            if (frame.video) {
-                                sps = from.headers.sps;
-                                pps = from.headers.pps;
+                        for (Frame frame : hold.add(arrived)) {
+                            if (maker == null || !frame.video) {
+                                if (frame.video) {
+                                    sps = from.headers.sps;
+                                    pps = from.headers.pps;
+                                }
+                                add(frame);
+                                continue;
                             }
-                            add(frame);
-                        } else {
                             if (stage == null) {
                                 if (!frame.key || from.headers.sps == null || from.headers.pps == null) {
                                     framesSkipped++;
@@ -257,7 +318,7 @@ final class Relay implements Job {
 
         @Override
         public void video(Frame frame) {
-            slowestStageMs = Math.max(slowestStageMs, System.nanoTime() / 1_000_000 - frame.timeMs);
+            slowestStageMs = Math.max(slowestStageMs, now() - frame.timeMs - holdMs());
             add(frame);
         }
 
@@ -431,7 +492,8 @@ final class Relay implements Job {
         }
         return "Camera: " + cameraState + "\nInternet: " + internetState + (internetRoute.mobile() ? " (mobile data)" : "")
                 + "\nPictures sent: " + framesSent + ", left out: " + framesSkipped
-                + (rate.lowered() ? "\nSlow connection: the picture is softer for now" : "") + "\n" + used(bytesSent, now() - firstSentMs);
+                + (rate.lowered() ? "\nSlow connection: the picture is softer for now" : "")
+                + (follower == null ? "" : "\n" + follower.text()) + "\n" + used(bytesSent, now() - firstSentMs);
     }
 
     /** What the stream has cost so far and, after a minute, what a whole game would. */
@@ -450,6 +512,6 @@ final class Relay implements Job {
         return (problem == null ? "" : "NOT STREAMING ") + "camera=" + cameraState + " internet=" + internetState + " in=" + framesIn + " sent=" + framesSent
                 + " skipped=" + framesSkipped + " kB=" + bytesSent / 1000 + " cameraConnections=" + cameraConnections
                 + " internetConnections=" + internetConnections
-                + " slowestStageMs=" + slowestStageMs + " rate=" + rate.bitsPerSecond() / 1000;
+                + " slowestStageMs=" + slowestStageMs + " rate=" + rate.bitsPerSecond() / 1000 + (follower == null ? "" : follower.summary());
     }
 }

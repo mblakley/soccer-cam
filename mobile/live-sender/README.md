@@ -6,7 +6,12 @@ part of a Soccer-Cam release.
 
 - `RtspSource` reads the camera, `RtmpSink` sends, `Relay` joins them. These are plain Java and also run on a computer.
 - `CutOut` opens the picture on the phone's video chip (H.264 or H.265), cuts out the view on the graphics chip and encodes it as
-  H.264 at 5 Mbps. `ViewPath` moves the view smoothly and keeps it inside the picture. For now a person points it with two sliders.
+  H.264 at 5 Mbps. `ViewPath` moves the view smoothly and keeps it inside the picture. A person points it with two sliders, or it
+  follows the play by itself.
+- Following the play: `Scout` opens the camera's small stream as well and `PlayFinder` finds the most movement on the field in it,
+  four times a second and without a model. Meanwhile `HoldBack` keeps the full picture for 5 seconds, still encoded, so the view is
+  there when the play arrives. Viewers see everything 5 seconds later. A person marks the field once with six taps (`Outline`);
+  moving a slider takes the view over. If the small stream fails, the view stays where it is and the live stream goes on.
 - `PhoneTest` ("Test this phone") runs a generated 7680x2160 clip through the cut-out for 100 minutes and notes speed, delay,
   battery and heat every minute. It needs no camera and sends nothing, so it says nothing about Wi-Fi or mobile internet.
 - "Camera over Wi-Fi, stream over mobile data" is for a field: the phone is on a Wi-Fi that has the camera but no internet.
@@ -32,6 +37,10 @@ part of a Soccer-Cam release.
 - A camera may send more than its settings say, for example up to 35 Mbps with a raised limit. A Pixel 5a kept up with a made-up
   4096x1152 clip of 36 Mbps for two minutes. 7680x2160 at that rate, and the same over Wi-Fi, have not been tried.
 - Sound and picture are lined up by when they arrive, not by the camera's own clock report.
+
+- Following was chosen on recorded games and has been tried on a phone only with a made-up game (Pixel 5a, 4096x1152): not yet with a
+  real camera, not with 7680x2160, and not for a whole game. It follows movement, not the ball: a long pass or a keeper alone with the
+  ball can be outside the view.
 
 ## Build
 
