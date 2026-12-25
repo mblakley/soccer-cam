@@ -278,25 +278,26 @@ Soccer-cam has two components that run on your Windows PC:
 - Handles all the heavy lifting: polling the camera, downloading files, combining videos, uploading to YouTube
 - You never need to interact with it directly
 
-### The Tray App (Control Panel)
+### The Tray App
 
 - Shows as an icon in your system tray (bottom-right of your screen)
 - Right-click to access:
-  - **Settings** -- change camera, storage, YouTube, and team settings
-  - **Service control** -- start, stop, or restart the background service
-  - **Queue status** -- see what's downloading, processing, or uploading
-  - **Connection history** -- see when the camera was detected
-- The tray app does NOT run the pipeline -- it's just a window into what the service is doing
+  - **Open Dashboard** or **Configuration** -- see what Soccer-Cam is doing and change settings in your browser
+  - **Restart Service** -- restart the background service
+  - **Video folder...** -- choose where videos are saved
+  - **Pause Recording** -- pause or resume recording (Reolink cameras only)
+  - **Install Update** -- shown when an update is ready to install
+  - **Exit** -- close the tray app. The service keeps running, but AutoCam videos wait until you open it again
 
 ### How They Work Together
 
 ```
 Windows Service (background)          Tray App (system tray icon)
    |                                      |
-   |-- Polls camera every 60s             |-- Shows queue status
-   |-- Downloads .dav files               |-- Lets you change settings
-   |-- Combines into MP4                  |-- Start/stop service
-   |-- Sends NTFY notifications           |-- YouTube re-authentication
+   |-- Polls camera every 60s             |-- Opens the dashboard
+   |-- Downloads .dav files               |-- Restarts the service
+   |-- Combines into MP4                  |-- Changes the video folder
+   |-- Sends NTFY notifications           |-- Pauses recording
    |-- Uploads to YouTube                 |
    |                                      |
    +-------- shared config.ini -----------+
@@ -321,7 +322,7 @@ See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for help with common issues like:
 
 ## Next Steps
 
-- **Enable YouTube uploads** -- see the YouTube section in your config or tray settings
+- **Enable YouTube uploads** -- connect YouTube on the dashboard
 - **Enable TeamSnap/PlayMetrics** -- auto-populate game info from your team schedule
 - **Enable NTFY notifications** -- get push notifications to identify game start/end times
 - **Set up for multiple cameras** -- add `[CAMERA.cam2]` sections to your config

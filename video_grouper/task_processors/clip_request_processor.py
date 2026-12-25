@@ -645,10 +645,12 @@ class ClipRequestProcessor(QueueProcessor):
         date_part = game_date.split("T", 1)[0]
         seg_count = len(req.get("segments", []))
         if seg_count > 1:
-            title = f"vs {opponent} — highlights ({date_part})".strip(" ()—")
+            what = "highlights"
         else:
-            label = (req.get("segments") or [{}])[0].get("label") or "clip"
-            title = f"vs {opponent} — {label} ({date_part})".strip(" ()—")
+            what = (req.get("segments") or [{}])[0].get("label") or "clip"
+        title = f"vs {opponent} — {what}"
+        if date_part:
+            title += f" ({date_part})"
         return title, f"{seg_count} clip(s) from the game."
 
     def _cleanup_temp_files(

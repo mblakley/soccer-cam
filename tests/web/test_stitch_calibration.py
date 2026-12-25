@@ -18,6 +18,7 @@ import copy
 import functools
 import hashlib
 import json
+import re
 import sys
 import types
 from pathlib import Path
@@ -275,25 +276,52 @@ def _flat(dx: float) -> list[list[float]]:
 # -- page + session ----------------------------------------------------------
 
 
-def test_page_renders_and_states_the_constraints_it_must_state(client):
+def _words(body: str) -> str:
+    """The page's own text, without its script, styles and tags."""
+    body = re.sub(r"(?s)<(script|style).*?</\1>", " ", body)
+    return " ".join(re.sub(r"<[^>]+>", " ", body).split())
+
+
+def test_the_page_speaks_to_the_person_using_it(client):
     body = client.get("/stitch").text
     assert body.startswith("<!DOCTYPE html>")
-    # The two things the design says must be visible in the interface, not
-    # merely true of the code.
-    assert "already a mixture" in body, "the fused-JPEG caveat must be UI text"
-    assert "camera can only move the left" in body.lower()
-    # The caveat is now scoped rather than blanket: it applies to the fused
-    # view and is explicitly lifted for the layer pair, which really is two
-    # separated sensors. Both halves of that have to be UI text -- a caveat
-    # that outlived its cause would send an operator to the weaker surface.
-    low = body.lower()
-    assert "these views are inference" in low
-    assert "the layer panel above is not" in low
-    assert "does not have this limitation" in low
+    for jargon in (
+        "SSR",
+        "SCR",
+        "mesh",
+        "loopback",
+        "archived games",
+        "parallax",
+        "extrapolat",
+        "optimiser",
+        "VPE",
+    ):
+        assert jargon not in _words(body), jargon
+    # What only an expert needs is there, but folded away.
+    advanced = body.index('id="advanced"')
+    for part in ("scorepanel", "campanel", "layerpanel", "sensorpanel"):
+        assert body.index(f'id="{part}"') > advanced
+    assert body.index('id="save"') < advanced
 
 
-def test_the_page_is_built_for_the_phone_that_will_actually_run_it(client):
-    """The client is a phone held at the pitch side, and that is structural.
+def test_one_click_in_the_compare_panel_does_one_thing(client):
+    """Its buttons have their own handlers; the page-wide ones must skip them."""
+    script = client.get("/stitch").text
+    for shared, own in ((".nudge", "layernudge"), (".modes", "layermodes")):
+        assert f"querySelectorAll('#{own} button')" in script
+        assert f"querySelectorAll('{shared}:not(#{own}) button')" in script
+        assert f"querySelectorAll('{shared} button')" not in script
+
+
+def test_the_page_says_to_use_the_soccer_cam_computer(client):
+    body = client.get("/stitch").text
+    assert "Do this on the computer that runs Soccer-Cam." in body
+    for advice in ("auth_server_bind", "config.ini", "0.0.0.0", "LAN"):
+        assert advice not in _words(body)
+
+
+def test_the_page_works_with_a_finger_and_on_a_slow_link(client):
+    """A touch screen and a poor network are normal, and that is structural.
 
     Every assertion here is a decision that a desktop-first page gets wrong,
     and each was verified live in Chrome at 390x844 before being pinned:
@@ -325,8 +353,6 @@ def test_the_page_is_built_for_the_phone_that_will_actually_run_it(client):
     assert "AbortController" in body and "MEASURE_TIMEOUT_MS = 9000" in body
     # The dock is fixed to the bottom of a phone viewport, in thumb reach.
     assert ".dock { position:fixed" in body
-    # And the way in from a phone at all, which is a config fact, not a wish.
-    assert "auth_server_bind" in body
 
 
 def test_the_page_makes_standing_in_the_seam_a_step_rather_than_a_tip(client):
@@ -340,30 +366,24 @@ def test_the_page_makes_standing_in_the_seam_a_step_rather_than_a_tip(client):
     """
     body = client.get("/stitch").text
     assert 'id="step-stand"' in body
-    assert "Put someone in the seam" in body
-    assert "not beside the tripod" in body
-    assert "one depth" in body
+    assert "Put someone on the line" in body
+    assert "beside the tripod" in body
     # And the aiming door that makes step 2 possible: you cannot stand someone
     # in the seam without being shown where the seam falls.
-    assert 'id="step-aim"' in body and "the orange line is the seam" in body
+    assert 'id="step-aim"' in body and "The line shows" in body
 
 
 def test_the_page_says_that_changing_nothing_is_a_valid_outcome(client):
     """A tool that can only ever propose a correction will manufacture one.
 
-    The automatic solver refuses on all 27 archived games; 52 of 96 frames sit
-    below the SSR noise floor; players straddling the seam look continuous. So
-    the job is the knocked tripod and the remount, not a known defect, and the
-    page has to be able to say "leave it alone" without that reading as a
-    failure. `renderFloor` makes it a verdict of its own.
+    Most of the time the halves line up, so the page has to be able to say
+    "change nothing" without that reading as a failure.
     """
     body = client.get("/stitch").text
-    assert "nothing to change here" in body.lower()
-    assert "check</b>-and-correct" in body
-    assert "This seam is already at the measurement floor." in body
+    assert "Usually nothing needs changing." in body
+    assert "This already lines up." in body
     # And the numbers are subordinate to the picture, in the page's own words.
-    assert "refuses on all 27 archived games" in body
-    assert "The picture is the\n      evidence, and it should overrule them." in body
+    assert "trust the" in body
 
 
 def test_the_surface_selector_flips_the_presentation_and_only_the_presentation(client):
@@ -389,8 +409,8 @@ def test_the_surface_selector_flips_the_presentation_and_only_the_presentation(c
     )
     assert "return side === 'right' ? 1 : -1;" in body
     # Both directional captions must exist, or the flip is invisible.
-    assert "You are moving the <b>LEFT</b> image" in body
-    assert "You are moving the <b>RIGHT</b> image" in body
+    assert "You are moving the <b>LEFT</b> half" in body
+    assert "You are moving the <b>RIGHT</b> half" in body
 
 
 def test_state_before_any_snapshot_is_honest_about_having_nothing(client):
@@ -521,7 +541,7 @@ def test_an_unconstraining_frame_says_so_instead_of_reporting_a_number(
 
     st = _open(client, path)
     assert st["quality"]["usable"] is False
-    assert "stand in the seam" in st["quality"]["remedy"]
+    assert "stand on the line" in st["quality"]["remedy"]
     assert st["quality"]["has_upright"] is False
     assert st["vertical"]["n_with_structure"] == 0
 
@@ -893,7 +913,7 @@ def test_without_the_toolkit_the_page_still_loads_and_says_why(client):
         {"metric": None, "camera": None, "errors": ["seam_metric: nope"]}
     )
     body = client.get("/stitch").text
-    assert "Calibration toolkit unavailable" in body
+    assert "check the picture right now" in body
     assert "seam_metric: nope" in body
     assert client.post("/stitch/snap").status_code == 503
 

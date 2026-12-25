@@ -97,7 +97,7 @@ walkthrough. Name them so the difference is obvious and let both be reachable.
 
 A **task** stays out of the nav and carries a crumb instead:
 
-- **`/stitch`** — seam calibration. It acts on a specific camera and is
+- **`/stitch`** — "Line up the picture". It acts on a specific camera and is
   launched from that camera, not from a global menu.
 
 Long pages get an in-page rail (`.shell--rail`) listing their sections.

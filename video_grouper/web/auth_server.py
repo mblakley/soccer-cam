@@ -1120,8 +1120,8 @@ def _render_cameras_section(
     return (
         "<table>" + head + "".join(rows) + "</table>"
         '<p class="btn-row" style="margin-top:16px">'
-        '<a class="btn btn-sm btn-secondary" href="/stitch">Calibrate seam</a>'
-        '<span class="hint">Realign the stitch after a knock or a remount.</span>'
+        '<a class="btn btn-sm btn-secondary" href="/stitch">Line up the picture</a>'
+        '<span class="hint">If the camera was bumped or mounted again.</span>'
         '<a class="btn btn-sm btn-secondary" href="/setup/camera?add=1">Add a camera</a>'
         "</p>"
     )
@@ -1715,7 +1715,8 @@ def create_app(
     storage = Path(storage_path)
     token_file = saved_session_path(storage, client.api_base_url)
 
-    app = FastAPI(title="Soccer-Cam Headless TTT Auth", version="0.3.0")
+    # No API reference pages: nobody who uses Soccer-Cam needs them.
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     # The shared stylesheet every page links. One sheet, one place to change
     # what Soccer-Cam looks like -- see video_grouper/web/chrome.py.

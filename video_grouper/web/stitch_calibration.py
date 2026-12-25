@@ -17,10 +17,8 @@ zoom and an axis-locked drag, a thumb-sized roll control, everything else
 folded away, every score request bounded by a timeout, and numbers that are
 visibly stale the instant the curve moves rather than silently wrong.
 
-Reaching it from a phone at all needs ``[TTT].auth_server_bind`` set to the
-machine's LAN address -- the app's host allowlist is loopback plus that value
-(``web/auth_server.py``), and ``0.0.0.0`` deliberately does *not* widen it. The
-page says so where an operator will read it.
+By default the page answers only on the computer that runs Soccer-Cam, and it
+says so.
 
 **The live `Snap` is the primary door.** The field loop is: tripod, snap,
 adjust, apply, re-snap to confirm. Opening a frame from an archived game stays,
@@ -279,10 +277,9 @@ def _reolink_camera(config_path: Path) -> CameraConfig:
     if cameras:
         raise HTTPException(
             400,
-            "seam calibration needs a Reolink dual-lens camera; the configured "
-            f"camera(s) are {', '.join(c.type for c in cameras)}",
+            "This page is for a Reolink Duo, which joins two pictures (dual-lens).",
         )
-    raise HTTPException(400, "no enabled camera is configured")
+    raise HTTPException(400, "No camera is set up or turned on.")
 
 
 def _camera_host(cam: CameraConfig) -> str:
@@ -609,9 +606,7 @@ def _frame_quality(
 #: tighter gates, a better regression -- is arithmetic on structure that cannot
 #: see the quantity being measured.
 _PERSON_REMEDY = (
-    "Have someone stand in the seam, out where play actually happens rather "
-    "than beside the tripod, and snap again. A person is upright, which is the "
-    "one thing a horizontal misregistration visibly breaks."
+    "Have someone stand on the line, out where the game is played, then snap again."
 )
 
 
@@ -846,10 +841,13 @@ def build_router(config_path: Path, storage_path: Path | None = None) -> APIRout
             try:
                 camera_mod.snap(host, cam.username, cam.password, path)
             except Exception as exc:  # noqa: BLE001 -- network/camera errors vary
-                raise HTTPException(502, f"Snap failed: {exc}") from exc
+                logger.warning("STITCH: snapshot failed: %s", exc)
+                raise HTTPException(
+                    502, "Could not get a picture from the camera. Is it on?"
+                ) from exc
             frame = cv2.imread(str(path), cv2.IMREAD_COLOR)
         if frame is None:
-            raise HTTPException(502, "the camera returned something that is not a JPEG")
+            raise HTTPException(502, "The camera sent no usable picture. Try again.")
         return frame, cam, host
 
     @router.post("/stitch/aim")
@@ -1333,7 +1331,7 @@ def build_router(config_path: Path, storage_path: Path | None = None) -> APIRout
             live = bool(_session.frame is not None and not _session.source_path)
             version = _session.version
         if base is None:
-            raise HTTPException(409, "take a snapshot first")
+            raise HTTPException(409, "Click Snap first.")
         if base.ndim != 3:
             raise HTTPException(
                 415,
@@ -1577,8 +1575,8 @@ def _render_page(toolkit: dict) -> str:
     if toolkit["errors"]:
         items = "".join(f"<li>{e}</li>" for e in toolkit["errors"])
         banner = (
-            '<div class="banner banner--bad"><strong>Calibration toolkit '
-            f"unavailable</strong><ul>{items}</ul></div>"
+            '<div class="banner banner--bad"><strong>This page can&rsquo;t check the '
+            f"picture right now</strong><ul>{items}</ul></div>"
         )
     note = toolkit.get("addon_note")
     addon_html = (
@@ -1918,7 +1916,7 @@ function paint(view, grid, locator) {
   var sxOf = function (x) { return (x - view.ox) * view.sx; };
   if (!S.imgs.left || !S.imgs.right) {
     ctx.fillStyle = '#5e616b'; ctx.font = '13px ui-monospace, monospace';
-    ctx.fillText(S.st && S.st.has_snapshot ? 'strips still loading' : 'no frame yet', 10, 22);
+    ctx.fillText(S.st && S.st.has_snapshot ? 'loading the picture' : 'no picture yet', 10, 22);
     return;
   }
 
@@ -2009,8 +2007,7 @@ function draw() {
   fitCanvas(v, lh);
   paint(new View(v, 0, 0, v.width / (2 * STRIP), v.height / H), false, true);
 
-  $('zoomlabel').textContent = 'rows ' + Math.round(top) + '-' + Math.round(top + zoomRows())
-    + ' \u00b7 ' + (zoomScale()).toFixed(1) + 'x \u00b7 ' + Math.round(S.spanX) + ' px wide';
+  $('zoomlabel').textContent = zoomScale().toFixed(1) + '\u00d7 zoom';
 
   // The layer view is repainted from the SAME entry point, so it tracks the
   // curve however the curve changed -- a drag here, a nudge button, the roll
@@ -2051,12 +2048,10 @@ function rollAmp() {
 function syncControls() {
   var t = meanDx(), r = rollAmp();
   $('roll').value = r.toFixed(2); $('rollV').textContent = fmt(r) + ' px';
-  $('dxnow').innerHTML = (t >= 0 ? '+' : '') + t.toFixed(2)
-    + ' <span>px mean \u00b7 dx at row ' + Math.round(S.cursorRow) + ' = '
-    + fmt(dxAt(S.cursorRow)) + '</span>';
+  $('dxnow').innerHTML = (t >= 0 ? '+' : '') + t.toFixed(2) + ' <span>pixels moved</span>';
   var html = '';
   for (var i = 0; i < S.anchors.length; i++) {
-    html += '<tr><td class="muted">y ' + S.anchors[i][0] + '</td><td>'
+    html += '<tr><td class="muted">' + S.anchors[i][0] + '</td><td>'
       + '<input type="number" step="0.25" inputmode="decimal" data-i="' + i + '" class="anch" value="'
       + S.anchors[i][1].toFixed(2) + '"></td></tr>';
   }
@@ -2066,7 +2061,7 @@ function syncControls() {
     els[j].addEventListener('change', function (e) {
       var i = +e.target.getAttribute('data-i');
       var a = S.anchors.slice(); a[i] = [a[i][0], parseFloat(e.target.value) || 0];
-      setAnchors(a, 'anchor ' + i + ' set by hand');
+      setAnchors(a, 'Height ' + a[i][0] + ' set by hand.');
     });
   }
   $('curvejson').textContent = JSON.stringify(
@@ -2075,13 +2070,13 @@ function syncControls() {
 
 function nudge(delta) {
   setAnchors(S.anchors.map(function (p) { return [p[0], p[1] + delta]; }),
-    'whole curve ' + (delta > 0 ? '+' : '') + delta.toFixed(2) + ' px');
+    'Moved ' + (delta > 0 ? '+' : '') + delta.toFixed(2) + ' pixels.');
 }
 function setRoll(amp) {
   var cur = rollAmp(), d = amp - cur, mid = (H - 1) / 2;
   setAnchors(S.anchors.map(function (p) {
     return [p[0], p[1] + d * (p[0] - mid) / (H - 1)];
-  }), 'roll set to ' + fmt(amp) + ' px top-to-bottom');
+  }), 'Tilted ' + fmt(amp) + ' pixels from top to bottom.');
 }
 function nearestAnchor(row) {
   var best = 0, bd = 1e9;
@@ -2119,7 +2114,7 @@ function measure() {
   }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
     .then(function (res) {
       clearTimeout(timer); S.busy = false;
-      if (!res.ok) { S.netFails++; renderFreshness(res.j.detail || 'scoring refused'); return; }
+      if (!res.ok) { S.netFails++; renderFreshness(res.j.detail || 'Could not measure this.'); return; }
       S.netFails = 0;
       S.metrics = res.j; S.baseline = res.j.baseline || S.baseline;
       S.scoredAt = sentMean;
@@ -2129,7 +2124,7 @@ function measure() {
     }).catch(function (e) {
       clearTimeout(timer); S.busy = false; S.netFails++;
       renderFreshness(String(e && e.name === 'AbortError'
-        ? 'no answer in ' + (MEASURE_TIMEOUT_MS / 1000) + ' s' : e));
+        ? 'No answer in ' + (MEASURE_TIMEOUT_MS / 1000) + ' seconds. Trying again.' : e));
       // Keep trying, with backoff: a phone at a pitch loses the link for a few
       // seconds at a time, and the operator should not have to know to poke it.
       if (S.retry) clearTimeout(S.retry);
@@ -2141,28 +2136,21 @@ function measure() {
 function renderFreshness(err) {
   var b = $('fresh');
   if (!S.ready) {
-    b.className = 'badge'; b.textContent = S.st && S.st.has_snapshot ? 'measuring frame' : 'no frame';
+    b.className = 'badge'; b.textContent = S.st && S.st.has_snapshot ? 'measuring' : 'no picture';
   } else if (S.netFails) {
     b.className = 'badge off';
-    b.textContent = 'offline \u00d7' + S.netFails;
+    b.textContent = 'no answer';
   } else if (S.busy || S.stale) {
-    b.className = 'badge stale'; b.textContent = 'scoring\u2026';
+    b.className = 'badge stale'; b.textContent = 'measuring\u2026';
   } else {
-    b.className = 'badge live'; b.textContent = 'live';
+    b.className = 'badge live'; b.textContent = 'up to date';
   }
   $('kpis').className = 'kpi' + ((S.stale || S.busy || S.netFails) ? ' stale' : '');
   $('scoredat').textContent = S.scoredAt === null ? ''
-    : ('numbers are for dx ' + (S.scoredAt >= 0 ? '+' : '') + S.scoredAt.toFixed(2) + ' px'
-      + (S.stale || S.netFails ? ' \u2014 the curve has moved since' : ''));
+    : ('Measured with the half moved ' + (S.scoredAt >= 0 ? '+' : '') + S.scoredAt.toFixed(2)
+      + ' pixels' + (S.stale || S.netFails ? '. You have moved it since.' : '.'));
   $('neterr').textContent = err || '';
 }
-function delta(now, before, unit) {
-  if (now === null || before === null || now === undefined || before === undefined) return '';
-  var d = now - before;
-  var cls = Math.abs(d) < 1e-6 ? 'flat' : (d < 0 ? 'better' : 'worse');
-  return '<span class="' + cls + '">' + (d >= 0 ? '+' : '') + d.toFixed(2) + ' ' + unit + '</span>';
-}
-
 // Whether this frame can constrain the calibration at all, stated before any
 // number is, and -- when it cannot -- what to do about it. Real tripod frames
 // routinely produce a large SCR that barely responds to dx, because SCR is
@@ -2174,24 +2162,9 @@ function renderQuality(q) {
   if (!q) { el.style.display = 'none'; return; }
   el.style.display = '';
   S.quality = q;
-  var sp = q.split || {};
-  var blind = (sp.n_total && sp.n_steering !== undefined)
-    ? (sp.n_total - sp.n_steering) : 0;
-  var blindLine = sp.n_total
-    ? ' <span class="faint">' + sp.n_total + ' structures crossing the seam, ' + blind
-      + ' of them within 3&deg; of horizontal and therefore blind to a horizontal shift'
-      + (sp.max_sensitivity ? '; the steepest converts a shift into '
-        + sp.max_sensitivity.toFixed(2) + ' px of residual per px' : '') + '.</span>'
-    : '';
-  if (q.usable) {
-    el.className = 'caption';
-    el.innerHTML = '<b>This frame can steer the calibration.</b> ' + q.reason
-      + '. Drag until SCR p90 stops falling.' + blindLine;
-  } else {
-    el.className = 'do';
-    el.innerHTML = '<strong>The picture cannot steer this calibration.</strong> '
-      + q.reason + '.' + (q.remedy ? ' <b>' + q.remedy + '</b>' : '') + blindLine;
-  }
+  el.className = q.usable ? 'caption' : 'do';
+  el.innerHTML = q.usable ? '<b>This picture is good enough to measure.</b>'
+    : '<strong>This picture can\'t be measured well.</strong> ' + (q.remedy || '');
   $('suggest').disabled = (q.best_dx === null || q.best_dx === undefined);
 }
 
@@ -2206,13 +2179,8 @@ function renderVertical(v, where) {
   if (v.n_with_structure) {
     var r = v.rows && v.rows.length ? v.rows[0] : null;
     el.className = 'do';
-    el.innerHTML = '<strong>Upright structure is in the seam</strong> at '
-      + (v.rows || []).map(function (x) { return 'rows ' + x[0] + '\u2013' + x[1]; }).join(', ')
-      + ' (peak ' + fmt(v.best_ratio, 1) + '\u00d7 the surrounding texture). That is what a '
-      + 'horizontal misregistration breaks. <b>Go and look at it</b>: pinch to 4&times; and ask '
-      + 'whether the body is continuous across the seam. This says only that something is '
-      + 'there \u2014 it is not a registration measurement, and nothing here can score a body '
-      + 'that sits inside the blend window, because both sensors are already mixed there.'
+    el.innerHTML = '<strong>Something is on the line.</strong> Zoom in and check that it '
+      + 'isn\'t split.'
       + (r ? ' <button class="btn btn-ghost btn-sm" id="jumpv">Show me</button>' : '');
     if (r) {
       var b = $('jumpv');
@@ -2223,11 +2191,8 @@ function renderVertical(v, where) {
     }
   } else {
     el.className = 'caveat';
-    el.innerHTML = '<strong>Nothing upright crosses the seam.</strong> Everything at this seam '
-      + 'runs horizontally \u2014 the far touchline, the treeline, the painted banners \u2014 and a '
-      + 'horizontal edge does not move when the halves shift horizontally. '
-      + '<b>Have someone stand on the orange line</b>, out where play actually happens rather than '
-      + 'beside the tripod, and snap again.';
+    el.innerHTML = '<strong>Nobody is on the line yet.</strong> Ask someone to stand on the '
+      + 'line, out where the game is played, then snap again.';
   }
 }
 
@@ -2242,13 +2207,8 @@ function renderFloor(ssr) {
   el.style.display = '';
   el.className = atFloor ? 'do' : 'caption';
   el.innerHTML = atFloor
-    ? '<strong>This seam is already at the measurement floor.</strong> |ln SSR| '
-      + fmt(ssr.abs_ln_ssr, 3) + ' is at or below the ' + ssr.noise_floor.toFixed(2)
-      + ' floor, which is where a seam with nothing wrong with it reads. Unless the body '
-      + 'in the seam looks torn to you, the right answer here is to change nothing.'
-    : '|ln SSR| ' + fmt(ssr.abs_ln_ssr, 3) + ' is above the ' + ssr.noise_floor.toFixed(2)
-      + ' floor, so there is something to see &mdash; but this metric saturates and cannot '
-      + 'tell you how much. Go and look at the person in the seam.';
+    ? '<strong>This already lines up.</strong> Unless the person looks split, change nothing.'
+    : 'The halves may not line up. Look at the person on the line.';
 }
 
 function renderMetrics() {
@@ -2260,21 +2220,15 @@ function renderMetrics() {
   if (!scr.n) {
     $('scrp90').textContent = '--';
     $('scrnote').innerHTML =
-      'No structure crosses the seam in this frame. That is the expected case mid-field: '
-      + '<b>have someone stand in the seam</b> at the depth play happens, then snap again.';
+      'Nothing to measure on the line. Have someone stand there, then snap again.';
   } else {
     var p90 = (sp.p90_steering === null || sp.p90_steering === undefined)
       ? scr.p90 : sp.p90_steering;
     $('scrp90').textContent = fmt(p90);
     $('scrnote').innerHTML =
-      'p90 shown is over the <b>' + (sp.n_steering || 0) + '</b> structures steep enough to see a '
-      + 'horizontal shift; over all ' + scr.n + ' it is ' + fmt(scr.p90) + ' px '
-      + delta(scr.p90, b && b.scr ? b.scr.p90 : null, 'px')
-      + ', p50 ' + fmt(scr.p50) + ' px. ' + scr.row_bands_covered + '/3 row bands, '
-      + Math.round(scr.height_coverage * 100) + '% height'
-      + (S.quality && !S.quality.usable ? ''
-        : scr.suggested_dx === null ? ''
-          : ' &middot; measurement suggests dx &asymp; <b>' + fmt(scr.suggested_dx) + ' px</b>');
+      'Gap measured on ' + (sp.n_steering || 0) + ' of ' + scr.n + ' edges.'
+      + ((S.quality && !S.quality.usable) || scr.suggested_dx === null ? ''
+        : ' Suggested shift: <b>' + fmt(scr.suggested_dx) + ' pixels</b>.');
   }
   // The number the person in the seam exists to produce: seam damage measured
   // over the rows they occupy rather than averaged across a field band of
@@ -2283,23 +2237,8 @@ function renderMetrics() {
   $('ssrtarget').textContent = tg ? fmt(tg.abs_ln_ssr, 2) : '--';
   $('ssrv').textContent = fmt(ssr.abs_ln_ssr, 3);
   renderFloor(ssr);
-  $('ssrnote').innerHTML = tg
-    ? '<b>|ln SSR| on the target</b> is the same metric over rows ' + tg.band[0] + '-'
-      + tg.band[1] + ' only &mdash; the rows something upright occupies '
-      + delta(tg.abs_ln_ssr, b && b.ssr_target ? b.ssr_target.abs_ln_ssr : null, '')
-      + '. Over the whole field band the same frame reads ' + fmt(ssr.abs_ln_ssr, 3)
-      + ', because most of a field band is grass and a misregistration cannot break grass. '
-      + 'Read it as a <b>before/after</b> number, not as an absolute: SSR is a ratio against a '
-      + 'background fitted on the shoulders, so an object that exists only inside the window '
-      + 'raises it even when registration is perfect. Keep the same person standing in the same '
-      + 'place, Apply, snap again, and a drop is registration improving. Noise floor '
-      + ssr.noise_floor.toFixed(2) + '. Dragging cannot move either number: only a camera-side '
-      + 'correction applied before the blend can.'
-    : delta(ssr.abs_ln_ssr, b && b.ssr ? b.ssr.abs_ln_ssr : null, '')
-      + ' &middot; noise floor ' + ssr.noise_floor.toFixed(2)
-      + ' &mdash; averaged over the whole field band, which is mostly grass. Put something '
-      + 'upright in the seam and this is measured where it stands instead. A post-fusion shift '
-      + 'cannot move it either way; only a camera-side correction can.';
+  $('ssrnote').innerHTML = 'A value of ' + ssr.noise_floor.toFixed(2)
+    + ' or less means the halves line up. The first two stay the same while you drag.';
   if (!S.quality) {
     $('suggest').disabled = (scr.suggested_dx === null || scr.suggested_dx === undefined);
   }
@@ -2352,10 +2291,10 @@ function applyState(st) {
   var dot = ms === 'ready' ? 'on' : (ms === 'running' ? 'warn' : (ms === 'failed' ? 'bad' : 'off'));
   $('metricdot').className = 'dot ' + dot;
   $('metriclabel').textContent =
-    ms === 'ready' ? 'chains detected; scoring is live'
-      : ms === 'running' ? 'detecting structures and sweeping dx (25-60 s at 7680x2160)...'
-        : ms === 'failed' ? ('detection failed: ' + (st.metric_error || '?'))
-          : 'no snapshot yet';
+    ms === 'ready' ? 'Picture checked'
+      : ms === 'running' ? 'Checking the picture. This takes up to a minute.'
+        : ms === 'failed' ? 'Could not check this picture. Snap again.'
+          : 'No picture yet';
   S.vertical = st.vertical || (st.scene ? st.scene.vertical : null) || null;
   renderVertical(S.vertical, 'vertical');
   renderVertical((st.scene && st.scene.vertical) || S.vertical, 'aimverdict');
@@ -2387,7 +2326,7 @@ function pollState() {
 }
 function renderScalars(cur, fac) {
   var t = $('scalars');
-  if (!cur) { t.innerHTML = '<tr><td class="muted">not read</td></tr>'; return; }
+  if (!cur) { t.innerHTML = '<tr><td class="muted">not read yet</td></tr>'; return; }
   var keys = ['distance', 'stitchXMove', 'stitchYMove'], html = '', same = true;
   for (var i = 0; i < keys.length; i++) {
     var k = keys[i], c = cur[k], f = fac ? fac[k] : null;
@@ -2397,11 +2336,8 @@ function renderScalars(cur, fac) {
   }
   t.innerHTML = html;
   $('scalarnote').textContent = same
-    ? 'Live values match the factory block: the camera is at its own auto-adjustment, '
-    + 'and nothing here has moved it. Accepting that is a real choice -- if the seam '
-    + 'measures well, confirm it and calibrate only the residual shear.'
-    : 'Live values differ from the factory block: someone has already overridden the '
-    + 'auto-adjustment. The factory column is recoverable from the camera itself.';
+    ? 'The camera uses its factory settings.'
+    : 'Changed from the factory settings.';
 }
 
 // The aiming loop: cheap, repeatable, and the step where the operator finds out
@@ -2412,20 +2348,20 @@ function aim() {
     .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
     .then(function (res) {
       $('aim').disabled = false;
-      if (!res.ok) { $('dockstate').textContent = res.j.detail || 'aim failed'; return; }
-      $('dockstate').textContent = 'aimed ' + new Date().toLocaleTimeString();
+      if (!res.ok) { $('dockstate').textContent = res.j.detail || 'Could not get a picture. Try again.'; return; }
+      $('dockstate').textContent = 'Preview updated at ' + new Date().toLocaleTimeString();
       applyState(res.j);
     }).catch(function (e) { $('aim').disabled = false; $('dockstate').textContent = String(e); });
 }
 
 function snap() {
-  $('snap').disabled = true; $('dockstate').textContent = 'fetching 7680x2160 still\u2026';
+  $('snap').disabled = true; $('dockstate').textContent = 'taking a picture\u2026';
   fetch('/stitch/snap', { method: 'POST', credentials: 'same-origin' })
     .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
     .then(function (res) {
       $('snap').disabled = false;
-      if (!res.ok) { $('dockstate').textContent = res.j.detail || 'snapshot failed'; return; }
-      $('dockstate').textContent = 'live snapshot ' + new Date().toLocaleTimeString();
+      if (!res.ok) { $('dockstate').textContent = res.j.detail || 'Could not get a picture. Try again.'; return; }
+      $('dockstate').textContent = 'Picture taken at ' + new Date().toLocaleTimeString();
       loadFrame(res.j);
       // Start the session from the camera's real calibration, not from zero.
       if (!S.cameraCal && S.cameraAddon) readCamera(true);
@@ -2437,13 +2373,13 @@ function snap() {
 // the boot hook composes anchors onto the mesh the firmware just generated.
 function readCamera(thenInit) {
   $('camread').disabled = true;
-  $('camstate').textContent = 'reading mesh and anchors…';
+  $('camstate').textContent = 'reading the camera…';
   fetch('/stitch/camera', { method: 'POST', credentials: 'same-origin' })
     .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
     .then(function (res) {
       if (!res.ok) {
         $('camread').disabled = false;
-        $('camstate').textContent = res.j.detail || 'could not read the camera';
+        $('camstate').textContent = res.j.detail || 'Could not read the camera.';
         return;
       }
       pollCamera(thenInit);
@@ -2457,7 +2393,7 @@ function pollCamera(thenInit) {
       if (st.camera_cal_state === 'running') { setTimeout(function () { pollCamera(thenInit); }, 2000); return; }
       $('camread').disabled = false;
       if (st.camera_cal_state === 'failed') {
-        $('camstate').textContent = st.camera_cal_error || 'could not read the camera';
+        $('camstate').textContent = st.camera_cal_error || 'Could not read the camera.';
         return;
       }
       showCamera(st.camera_cal, thenInit);
@@ -2465,13 +2401,12 @@ function pollCamera(thenInit) {
 }
 
 function showCamera(c, thenInit) {
-  if (!c) { $('camstate').textContent = 'no camera state'; return; }
+  if (!c) { $('camstate').textContent = 'Nothing read yet.'; return; }
   S.cameraCal = c;
   var installed = c.anchors_at_rows;
   $('camstate').textContent = installed
-    ? (installed.length + ' anchors installed — live mesh ' + c.live_crc32)
-    : ('at factory — live mesh ' + c.live_crc32 +
-       (c.at_factory ? ' matches ' + c.factory_name : ''));
+    ? 'A saved change is in the camera.'
+    : (c.at_factory ? 'The camera is at its factory settings.' : 'No saved change in the camera.');
   $('camnote').textContent = c.note || '';
   $('camcurrent').disabled = !installed;
   if ($('lcamcurrent')) $('lcamcurrent').disabled = !installed;
@@ -2480,8 +2415,8 @@ function showCamera(c, thenInit) {
     // Start from the camera, labelled as the camera's state rather than as an
     // edit the operator made.
     setAnchors((installed || S.anchors.map(function (p) { return [p[0], 0]; })),
-      installed ? 'loaded from the calibration installed on the camera'
-                : 'camera is at factory — curve starts at zero (factory mesh untouched)');
+      installed ? 'Started from what the camera has.'
+                : 'The camera has no change, so this starts at zero.');
   }
 }
 
@@ -2506,8 +2441,8 @@ function drawCamProfile(profile) {
   g.fillStyle = '#777'; g.font = '10px sans-serif';
   g.fillText(lo.toFixed(0) + ' px', pad, H - 16);
   g.fillText(hi.toFixed(0) + ' px', W - 52, H - 16);
-  g.fillText('row 0', 2, 12);
-  g.fillText('row ' + profile[profile.length - 1].y.toFixed(0), 2, H - pad + 2);
+  g.fillText('top', 2, 12);
+  g.fillText('bottom', 2, H - pad + 2);
 }
 
 // Seam echo diagnostics. WITHDRAWN as a measurement: it reports what the
@@ -2525,7 +2460,7 @@ function autoMeasure() {
     .then(function (res) {
       if (!res.ok) {
         $('auto').disabled = false;
-        $('autoverdict').textContent = res.j.detail || 'measurement failed';
+        $('autoverdict').textContent = res.j.detail || 'Could not measure this.';
         return;
       }
       pollAuto();
@@ -2539,7 +2474,7 @@ function pollAuto() {
       if (st.auto_state === 'running') { setTimeout(pollAuto, 1500); return; }
       $('auto').disabled = false;
       if (st.auto_state === 'failed') {
-        $('autoverdict').textContent = st.auto_error || 'measurement failed';
+        $('autoverdict').textContent = st.auto_error || 'Could not measure this.';
         return;
       }
       showAuto(st.auto);
@@ -2547,19 +2482,15 @@ function pollAuto() {
 }
 
 function showAuto(a) {
-  if (!a) { $('autoverdict').textContent = 'no measurement'; return; }
+  if (!a) { $('autoverdict').textContent = 'No measurement.'; return; }
   S.auto = a;
   // No branch here sets a curve. The estimator is withdrawn: it measures step
   // edges rather than ghosts, so its numbers are shown as evidence and never as
   // a proposal. The adopt control is gone rather than merely disabled.
   $('autoverdict').textContent =
-    'not measurable automatically — nothing proposed'
-    + (a.provisional_dx !== null && a.provisional_dx !== undefined
-        ? ' (estimator said ' + a.provisional_dx + ' px; not trustworthy)' : '');
-  $('autodetail').textContent = (a.remedy || '') +
-    ' [seam ' + a.n_accepted + '/' + a.n_candidates + ' accepted, control ' +
-    a.control_accepted + '/' + (a.controls ? a.controls.length : '?') +
-    ' — off the seam the true answer is zero]';
+    'Nothing changed.' + (a.provisional_dx !== null && a.provisional_dx !== undefined
+      ? ' It measured ' + a.provisional_dx + ' pixels, which is often wrong.' : '');
+  $('autodetail').textContent = a.remedy || '';
 }
 
 function loadFrame(res) {
@@ -2569,7 +2500,7 @@ function loadFrame(res) {
     var im = new Image();
     im.onload = function () { S.imgs[side] = im; if (++n === 2) draw(); };
     im.onerror = function () {
-      $('dockstate').textContent = 'the ' + side + ' strip did not load \u2014 snap again';
+      $('dockstate').textContent = 'Part of the picture did not load. Snap again.';
     };
     im.src = '/stitch/half.jpg?side=' + side + '&v=' + v;
   });
@@ -2579,24 +2510,24 @@ function loadFrame(res) {
 function browse() {
   var d = $('framedir').value.trim();
   if (!d) return;
-  $('openstate').textContent = 'listing...';
+  $('openstate').textContent = 'looking…';
   fetch('/stitch/frames?dir=' + encodeURIComponent(d), { credentials: 'same-origin' })
     .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
     .then(function (res) {
-      if (!res.ok) { $('openstate').textContent = res.j.detail || 'listing failed'; return; }
+      if (!res.ok) { $('openstate').textContent = res.j.detail || 'Could not open that folder.'; return; }
       var sel = $('framelist'); sel.innerHTML = '';
       res.j.files.forEach(function (f) {
         var o = document.createElement('option'); o.value = f; o.textContent = f; sel.appendChild(o);
       });
-      $('openstate').textContent = res.j.n + ' file(s)';
+      $('openstate').textContent = res.j.n + (res.j.n === 1 ? ' file' : ' files');
     });
 }
 
 function openFrame() {
   var d = $('framedir').value.trim(), f = $('framelist').value;
-  if (!d || !f) { $('openstate').textContent = 'pick a folder and a file first'; return; }
+  if (!d || !f) { $('openstate').textContent = 'Choose a folder and a file first.'; return; }
   var sep = d.indexOf('\\') >= 0 ? '\\' : '/';
-  $('openstate').textContent = 'decoding...';
+  $('openstate').textContent = 'opening…';
   fetch('/stitch/open', {
     method: 'POST', credentials: 'same-origin',
     headers: { 'content-type': 'application/json' },
@@ -2607,9 +2538,9 @@ function openFrame() {
     })
   }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
     .then(function (res) {
-      if (!res.ok) { $('openstate').textContent = res.j.detail || 'open failed'; return; }
-      $('openstate').textContent = 'loaded ' + f;
-      $('dockstate').textContent = 'frame from file';
+      if (!res.ok) { $('openstate').textContent = res.j.detail || 'Could not open that file.'; return; }
+      $('openstate').textContent = 'Opened ' + f;
+      $('dockstate').textContent = 'Picture from ' + f;
       loadFrame(res.j);
     }).catch(function (e) { $('openstate').textContent = String(e); });
 }
@@ -2628,16 +2559,15 @@ function save() {
   }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
     .then(function (res) {
       $('savestate').innerHTML = res.ok
-        ? '<span class="better">written to ' + res.j.path + '</span>'
-        : '<span class="worse">' + (res.j.detail || 'save failed') + '</span>';
+        ? '<span class="better">Saved for the next videos Soccer-Cam tracks itself.</span>'
+        : '<span class="worse">' + (res.j.detail || 'Could not save. Try again.') + '</span>';
     }).catch(function (e) { $('savestate').innerHTML = '<span class="worse">' + e + '</span>'; });
 }
 
 function applyToCamera(dry) {
   if (!dry && !window.confirm(
-    'This writes to the camera: vendor scalars first, then a warp mesh composed '
-    + 'onto the baseline they produce. Continue?')) return;
-  $('applystate').textContent = dry ? 'dry run...' : 'applying (this takes ~1 min)...';
+    'Apply this change to the camera?')) return;
+  $('applystate').textContent = dry ? 'trying…' : 'changing the camera. This takes about a minute…';
   fetch('/stitch/apply', {
     method: 'POST', credentials: 'same-origin',
     headers: { 'content-type': 'application/json' },
@@ -2646,8 +2576,8 @@ function applyToCamera(dry) {
     })
   }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
     .then(function (res) {
-      $('applystate').innerHTML = res.ok ? '<span class="better">done</span>'
-        : '<span class="worse">' + (res.j.detail || 'apply failed') + '</span>';
+      $('applystate').innerHTML = res.ok ? '<span class="better">Done</span>'
+        : '<span class="worse">' + (res.j.detail || 'Could not change the camera.') + '</span>';
       $('applyreport').textContent = JSON.stringify(res.j, null, 2);
       if (res.ok && !dry) snap();   // re-score against a fresh frame, not a promise
     }).catch(function (e) { $('applystate').innerHTML = '<span class="worse">' + e + '</span>'; });
@@ -2763,8 +2693,8 @@ function paintLayers() {
   if (!S.layers || !S.layerImgs.left || !S.layerImgs.right) {
     ctx.fillStyle = '#5e616b';
     ctx.font = '13px ui-monospace, monospace';
-    ctx.fillText(S.layerBusy ? 'pulling the layer pair…'
-      : 'no layer pair yet — press Pull layers', 10, 22);
+    ctx.fillText(S.layerBusy ? 'getting both halves…'
+      : 'no pictures yet', 10, 22);
     return;
   }
   var geo = layerGeo(c), m = S.layerMode;
@@ -2886,15 +2816,15 @@ function renderLayerReadout() {
   var reg = S.layerReg;
   var best = S.layerBest;
   var html = '<div class="lnum"><b>' + (t >= 0 ? '+' : '') + t.toFixed(2)
-    + '</b><span>px translate</span></div>'
+    + '</b><span>pixels moved</span></div>'
     + '<div class="lnum"><b>' + (r >= 0 ? '+' : '') + r.toFixed(2)
-    + '</b><span>px rotate, top&rarr;bottom</span></div>';
+    + '</b><span>pixels of tilt</span></div>';
   if (reg && reg.mad !== null && reg.mad !== undefined) {
     var better = (best !== null && best !== undefined && reg.mad <= best + 1e-9);
     html += '<div class="lnum' + (better ? ' good' : '') + '"><b>' + reg.mad.toFixed(2)
-      + '</b><span>mean |L&minus;R|' + (better ? ' &mdash; best yet' : '') + '</span></div>'
+      + '</b><span>difference' + (better ? ', best yet' : '') + '</span></div>'
       + '<div class="lnum"><b>' + (reg.ncc === null ? '--' : reg.ncc.toFixed(4))
-      + '</b><span>correlation, 1.0 is perfect</span></div>';
+      + '</b><span>match, 1.0 is perfect</span></div>';
   }
   $('layerread').innerHTML = html;
 }
@@ -2921,16 +2851,14 @@ function renderLayerLabel() {
   var c = $('layercv'); if (!c || !S.layers) return;
   var geo = layerGeo(c);
   $('layerlabel').textContent =
-    'panorama x ' + Math.round(geo.left) + '-' + Math.round(geo.left + S.layerSpan)
-    + ' · rows ' + Math.round(geo.top) + '-' + Math.round(geo.top + geo.rows)
-    + ' · ' + geo.scale.toFixed(1) + '×';
+    geo.scale.toFixed(1) + '× zoom';
 }
 
 function pullLayers(source) {
   var body = { source: source || 'auto' };
   if (S.layerPath) body.path = S.layerPath;
   S.layerBusy = true;
-  $('layerstate').textContent = 'pulling the pre-blend pair…';
+  $('layerstate').textContent = 'getting both halves…';
   drawLayers();
   fetch('/stitch/layers', {
     method: 'POST', credentials: 'same-origin',
@@ -2941,7 +2869,7 @@ function pullLayers(source) {
       S.layerBusy = false;
       if (!res.ok) {
         $('layerstate').innerHTML = '<span class="worse">'
-          + (res.j.detail || 'the pull failed') + '</span>';
+          + (res.j.detail || 'Could not get the two halves.') + '</span>';
         drawLayers(); return;
       }
       applyState(res.j);
@@ -2976,14 +2904,11 @@ function pullLayers(source) {
         img.src = '/stitch/layer.png?side=' + side + '&v=' + d.version;
       });
       var truth = d.truth
-        ? ' · built-in answer dx=' + d.truth.dx.toFixed(2)
-          + ' roll=' + d.truth.roll.toFixed(2)
+        ? ' Move ' + d.truth.dx.toFixed(2) + ', tilt ' + d.truth.roll.toFixed(2)
+          + ' is the right answer.'
         : '';
-      $('layerstate').innerHTML = '<b>' + d.source + '</b> · ' + d.detail
-        + ' · overlap = panorama x ' + d.overlap.x0 + '-' + d.overlap.x1
-        + ' (' + d.overlap.w + ' px), cross-fade at ' + d.seam_x + truth;
-      $('layerattempts').textContent = (d.attempts && d.attempts.length)
-        ? 'fell back after: ' + d.attempts.join(' | ') : '';
+      $('layerstate').textContent = 'Both halves are here.' + truth;
+      $('layerattempts').textContent = '';
     }).catch(function (e) {
       S.layerBusy = false;
       $('layerstate').innerHTML = '<span class="worse">' + e + '</span>';
@@ -2997,7 +2922,7 @@ function pullLayers(source) {
 // looked like the alignment surface would invite a drag that cannot mean
 // anything in sensor coordinates.
 function pullSensors() {
-  $('sensorstate').textContent = 'asking the camera for a per-sensor pair…';
+  $('sensorstate').textContent = 'getting both pictures…';
   fetch('/stitch/sensors', {
     method: 'POST', credentials: 'same-origin',
     headers: { 'content-type': 'application/json' },
@@ -3006,7 +2931,7 @@ function pullSensors() {
     .then(function (res) {
       if (!res.ok) {
         $('sensorstate').innerHTML = '<span class="worse">'
-          + (res.j.detail || 'the per-sensor snap failed') + '</span>';
+          + (res.j.detail || 'Could not get the pictures.') + '</span>';
         return;
       }
       applyState(res.j);
@@ -3021,8 +2946,7 @@ function renderSensors(d) {
   $('sensorwrap').style.display = '';
   $('sensorL').src = '/stitch/sensor.jpg?side=left&v=' + d.version;
   $('sensorR').src = '/stitch/sensor.jpg?side=right&v=' + d.version;
-  $('sensorstate').innerHTML = '<b>' + d.width + '&times;' + d.height + '</b> per sensor · '
-    + 'matched at ' + d.stamp + ' · <b class="worse">context only</b> — ' + d.why;
+  $('sensorstate').textContent = 'View only.';
 }
 
 // ---------------------------------------------------------------------------
@@ -3061,8 +2985,7 @@ function applyToCurve(before, dTranslate, dRoll, why) {
   // than captioned: `authoritative` comes off the server's descriptor.
   if (!S.layers || !S.layers.authoritative) {
     $('curvewhy').textContent =
-      'That surface is context only — it is in sensor coordinates, before the '
-      + 'warp, so a displacement there is not a seam correction.';
+      'Click Get both halves first.';
     return;
   }
   var mid = (H - 1) / 2;
@@ -3117,7 +3040,7 @@ function bindLayerGestures(c) {
       // through `sgn`, so the stored roll carries the sign back out.
       var sgn = signFor(movingSide()) || 1;
       applyToCurve(two.before, 0, -dphi * (H - 1) * sgn,
-        'rotated ' + (dphi * 180 / Math.PI).toFixed(2) + '°');
+        'Turned ' + (dphi * 180 / Math.PI).toFixed(2) + '°.');
       renderLayerLabel();
       return;
     }
@@ -3136,7 +3059,7 @@ function bindLayerGestures(c) {
       var sgn2 = signFor(movingSide()) || 1;
       var moved = (dx / cssScale) * sgn2;
       applyToCurve(one.before, moved, 0,
-        'layers dragged ' + (moved >= 0 ? '+' : '') + moved.toFixed(2) + ' px');
+        'Moved ' + (moved >= 0 ? '+' : '') + moved.toFixed(2) + ' pixels.');
     }
   });
   function release(ev) {
@@ -3195,9 +3118,8 @@ function bindGestures(c, kind) {
         // drawn dimmed and labelled locked; letting it be dragged anyway would
         // make "locked" a decoration rather than a statement about hardware.
         start.mode = 'blocked';
-        $('curvewhy').textContent = 'That half is locked. ' + (movingSide() === 'left'
-          ? 'The camera can only warp the left half -- drag that one.'
-          : 'The downstream corrector only rolls the right half -- drag that one.');
+        $('curvewhy').textContent = 'That half stays still. Drag the '
+          + movingSide() + ' half.';
       }
     }
     var g = geomFor(kind, c);
@@ -3209,11 +3131,11 @@ function bindGestures(c, kind) {
       var moved = (dx / g.scale) * sgn;
       if (S.grab === 'curve') {
         setAnchors(start.before.map(function (p) { return [p[0], p[1] + moved]; }),
-          'whole curve dragged ' + (moved >= 0 ? '+' : '') + moved.toFixed(2) + ' px');
+          'Moved ' + (moved >= 0 ? '+' : '') + moved.toFixed(2) + ' pixels.');
       } else {
         var a = start.before.slice(), i = start.i;
         a[i] = [a[i][0], a[i][1] + moved];
-        setAnchors(a, 'anchor at y=' + a[i][0] + ' dragged directly');
+        setAnchors(a, 'Moved height ' + a[i][0] + '.');
       }
     }
   });
@@ -3239,13 +3161,8 @@ function surfaceChanged() {
   S.surface = $('owner').value === 'camera_mesh' ? 'camera_mesh' : 'downstream';
   var moving = movingSide();
   $('caption').innerHTML = moving === 'left'
-    ? 'You are moving the <b>LEFT</b> image relative to the right. '
-    + 'The camera can only move the left: the warp mesh lives in VPE&nbsp;0, and a '
-    + 'measured +40&nbsp;px request moved the left half 40.1-40.9&nbsp;px while the '
-    + 'right half moved 0.02&nbsp;px.'
-    : 'You are moving the <b>RIGHT</b> image relative to the left, because the '
-    + 'downstream corrector rolls the right half. The stored curve is unchanged &mdash; '
-    + 'only which half you see move, and the direction it moves, have flipped.';
+    ? 'You are moving the <b>LEFT</b> half. The right half stays still.'
+    : 'You are moving the <b>RIGHT</b> half. The left half stays still.';
   $('applywrap').style.display = $('owner').value === 'downstream' ? 'none' : '';
   // The opacity slider always names the half it acts on, because which half is
   // on top flips with the surface and a slider labelled for the wrong layer is
@@ -3283,13 +3200,13 @@ function init() {
     // "reset to zero" and "back to factory" were the same button, so there is
     // only one of them.
     setAnchors(S.anchors.map(function (p) { return [p[0], 0]; }),
-      'back to factory — zero correction on the vendor mesh');
+      'Back to zero.');
     S.layerBest = null;
   }
   function resetCameraCurrent() {
     var c = S.cameraCal;
     if (!c || !c.anchors_at_rows) return;
-    setAnchors(c.anchors_at_rows, 'back to the calibration installed on the camera');
+    setAnchors(c.anchors_at_rows, 'Back to what the camera has.');
     S.layerBest = null;
   }
   $('reset').addEventListener('click', resetFactory);
@@ -3319,7 +3236,7 @@ function init() {
   for (var ln = 0; ln < lnudges.length; ln++) {
     lnudges[ln].addEventListener('click', function (e) {
       applyToCurve(S.anchors.slice(),
-        parseFloat(e.currentTarget.getAttribute('data-d')), 0, 'nudged from the layer view');
+        parseFloat(e.currentTarget.getAttribute('data-d')), 0, 'Moved a little.');
     });
   }
   bindLayerGestures($('layercv'));
@@ -3332,11 +3249,13 @@ function init() {
       : (S.metrics && S.metrics.scr ? S.metrics.scr.suggested_dx : null);
     if (s === null || s === undefined) return;
     setAnchors(S.anchors.map(function (p) { return [p[0], s]; }),
-      'set to the swept minimum, dx=' + s + ' px');
+      'Moved to ' + s + ' pixels, as measured.');
   });
   $('owner').addEventListener('change', surfaceChanged);
   $('roll').addEventListener('input', function (e) { setRoll(parseFloat(e.target.value)); });
-  var nudges = document.querySelectorAll('.nudge button');
+  // The layer panel's own buttons are bound above; a second handler here would
+  // move the curve twice.
+  var nudges = document.querySelectorAll('.nudge:not(#layernudge) button');
   for (var n = 0; n < nudges.length; n++) {
     nudges[n].addEventListener('click', function (e) {
       nudge(parseFloat(e.currentTarget.getAttribute('data-d')));
@@ -3350,7 +3269,7 @@ function init() {
       e.currentTarget.classList.add('on');
     });
   }
-  var modes = document.querySelectorAll('.modes button');
+  var modes = document.querySelectorAll('.modes:not(#layermodes) button');
   for (var i = 0; i < modes.length; i++) {
     modes[i].addEventListener('click', function (e) {
       S.mode = e.currentTarget.getAttribute('data-mode');
@@ -3380,10 +3299,6 @@ function init() {
   }, 250);
   window.addEventListener('resize', onResize);
   window.addEventListener('orientationchange', onResize);
-  if (!S.narrow) {
-    var ds = document.querySelectorAll('details.panel');
-    for (var d = 0; d < ds.length; d++) ds[d].open = true;
-  }
   surfaceChanged();
   renderFreshness();
   pollState();
@@ -3402,197 +3317,77 @@ __CHROME_HEAD__
 __CHROME_TOPBAR__
 
 <main class="shell">
-<h1 class="headline">Stitch seam calibration</h1>
-<p class="lede">Built for a phone at the touchline: aim, put someone in the seam, snap,
-judge the seam by eye, send the geometry back. The curve you author <em>is</em> the
-calibration artifact &mdash; there is no separate export. This is a <b>check</b>-and-correct
-tool for after a knock or a remount: on the archived games 52 of 96 frames sit below the
-measurement floor and players straddling the seam are continuous, so
-<b>&ldquo;nothing to change here&rdquo; is a common and perfectly good answer</b>.</p>
+<h1 class="headline">Line up the picture</h1>
+<p class="lede">Your camera joins two views into one wide picture. If it was bumped or mounted
+again, check here that the halves still line up. Usually nothing needs changing.
+Do this on the computer that runs Soccer-Cam.</p>
 
 __BANNER__
 
 <ol class="steps" id="steps">
   <li id="step-aim"><span class="n">1</span><span><span class="t">Aim</span>
-    <span class="d">Tap Aim. The orange line is the seam. It is free to repeat, so use it
-    to see where the seam lands in the scene.</span></span></li>
-  <li id="step-stand"><span class="n">2</span><span><span class="t">Put someone in the seam</span>
-    <span class="d">Stand them on the orange line, out where play actually happens &mdash;
-    not beside the tripod. One calibration is exact at one depth, and a target at 2&nbsp;m
-    carries tens of pixels of parallax that have nothing to do with the lens roll.</span></span></li>
+    <span class="d">Click Aim. The line shows where the two halves meet.</span></span></li>
+  <li id="step-stand"><span class="n">2</span><span><span class="t">Put someone on the line</span>
+    <span class="d">Ask someone to stand on the line, out where the game is played, not
+    beside the tripod.</span></span></li>
   <li id="step-snap"><span class="n">3</span><span><span class="t">Snap</span>
-    <span class="d">The full 7680&times;2160 still. Detection takes 25-60 s; the picture
-    arrives first.</span></span></li>
-  <li id="step-adjust"><span class="n">4</span><span><span class="t">Look at the person, then slide</span>
-    <span class="d">Pinch to 4&times; and ask one question: is the body continuous across the
-    seam? A tear is unmistakable. Drag across the picture to move the half; drag up and
-    down to travel the rows. Your eye is the instrument here &mdash; the numbers beside it
-    are aids, and none of them can see a person in the blend window.</span></span></li>
-  <li id="step-ship"><span class="n">5</span><span><span class="t">Apply only if you saw a tear</span>
-    <span class="d">Then snap again and confirm on a fresh frame rather than on a promise.
-    If the body was continuous, leave the camera alone.</span></span></li>
+    <span class="d">Click Snap to take a full picture. Checking it takes up to a
+    minute.</span></span></li>
+  <li id="step-adjust"><span class="n">4</span><span><span class="t">Look at the person</span>
+    <span class="d">Zoom in. If the person isn&rsquo;t split at the line, you&rsquo;re done.
+    Otherwise, drag the left half sideways until they line up.</span></span></li>
+  <li id="step-ship"><span class="n">5</span><span><span class="t">Save</span>
+    <span class="d">Click Save. Soccer-Cam uses it when it tracks the ball itself. AutoCam videos
+    don&rsquo;t change.</span></span></li>
 </ol>
 
 <div class="dock">
   <button class="btn btn-ghost" id="aim">Aim</button>
   <button class="btn" id="snap">Snap</button>
-  <button class="btn btn-ghost" id="auto">Auto</button>
-  <span class="st" id="dockstate">no frame loaded</span>
+  <span class="st" id="dockstate">no picture yet</span>
 </div>
 
 <div class="grid">
 <div class="col">
 
-  <div class="panel" id="campanel">
-    <h2 class="sec">What the camera <span class="accent">already has</span></h2>
-    <p class="hint">The snapshot is the mesh's <em>output</em> &mdash;
-      <span class="mono">Snap</span> returns the fused panorama, after the warp and the
-      stitcher &mdash; so it is not re-warped here. What is shown instead is the shape the
-      camera's own optimiser chose, and the calibration installed on top of it.</p>
-    <div id="camstate" class="st">not read yet</div>
-    <div id="camnote" class="hint"></div>
-    <canvas id="camprofile" width="320" height="150"
-            style="width:100%;max-width:340px;display:none"></canvas>
-    <p class="faint" id="camprofilecap" style="display:none">Source-x displacement the factory
-      mesh applies down the seam column, per row. This is the vendor's stitch solution; your
-      curve is composed on top of it.</p>
-    <div class="btn-row">
-      <button class="btn btn-ghost btn-sm" id="camread">Read camera</button>
-    </div>
-  </div>
-
-  <div class="panel" id="autopanel" style="display:none">
-    <h2 class="sec">Automatic <span class="accent">measurement</span></h2>
-    <p class="hint"><strong>This does not propose a curve.</strong> The estimator is
-      withdrawn: it turns out to measure a <em>step edge</em> &mdash; a shirt against
-      grass &mdash; rather than a ghost, and at scale it accepts control corridors,
-      where the true answer is exactly zero, almost as often as the seam. On the one
-      hand-verified frame with a real 18&nbsp;px ghost it said 33&nbsp;px. The numbers
-      are shown as evidence; calibrate by hand below.</p>
-    <div id="autoverdict" class="st"></div>
-    <div id="autodetail" class="hint"></div>
-  </div>
-
   <div class="panel" id="scenepanel">
-    <h2 class="sec">Where the seam <span class="accent">falls</span></h2>
+    <h2 class="sec">Where the halves <span class="accent">meet</span></h2>
     <div id="scenewrap" style="display:none">
-      <img id="scene" alt="scene overview with the seam marked">
+      <img id="scene" alt="The camera's view, with a line where the two halves meet">
       <div id="sceneseam"></div>
-      <div id="scenehint">the orange line is the seam &mdash; stand your target on it</div>
+      <div id="scenehint">Stand on the line</div>
     </div>
     <div id="aimverdict" style="display:none"></div>
-    <p class="faint">Aim re-snaps the camera and redraws this at 1/8 scale (~35&nbsp;KB), which is
-      useless for judging registration and exactly right for judging aim. It never disturbs a
-      measured session, so press it as often as you like while someone walks into position.</p>
-  </div>
-
-  <div class="panel" id="layerpanel">
-    <h2 class="sec">Line up the <span class="accent">two layers</span></h2>
-    <p class="hint">These are the two sensors' <em>own</em> contributions to the
-      overlap, pulled before the camera cross-fades them &mdash; two real images of the
-      same panorama columns. Overlay them and drag until they coincide. Unlike every
-      other view on this page, nothing here is extrapolated.</p>
-    <div class="btn-row">
-      <button class="btn btn-sm" id="pulllayers">Pull layers</button>
-      <button class="btn btn-ghost btn-sm" id="pullsynth">Self-test pair</button>
-    </div>
-    <div id="layerstate" class="st">no layer pair yet</div>
-    <div id="layerattempts" class="faint mono"></div>
-
-    <div id="layercvwrap"><canvas id="layercv"></canvas></div>
-    <p class="faint mono" id="layerlabel"></p>
-
-    <div class="modes" id="layermodes">
-      <button data-lmode="alpha" class="on">Overlay</button>
-      <button data-lmode="diff">Difference</button>
-      <button data-lmode="anaglyph">Anaglyph</button>
-      <button data-lmode="blink">Blink</button>
-    </div>
-    <label class="row" id="alpharow"><span class="lbl">Opacity of the moving layer
-      <span class="val" id="alphaLbl">(left)</span>
-      <span class="val" id="alphaV">50%</span></span>
-      <input type="range" id="alpha" min="0" max="100" step="1" value="50"></label>
-
-    <div class="layerread" id="layerread"></div>
-    <p class="faint">Mean |L&minus;R| falls as the layers coincide and correlation rises
-      toward 1.0 &mdash; both are computed in your browser on the pixels on screen, over
-      the overlap only, so they answer the drag itself. They are aids: the picture is
-      the instrument.</p>
-
-    <div class="nudge" id="layernudge">
-      <button data-d="-1">&minus;1</button>
-      <button data-d="-0.25">&minus;&frac14;</button>
-      <button data-d="0.25">+&frac14;</button>
-      <button data-d="1">+1</button>
-    </div>
-    <p class="faint"><b>One finger across</b> translates &middot; <b>one finger up/down</b>
-      travels the rows &middot; <b>two fingers</b> pinch to zoom and twist to rotate.
-      Rotation is a ramp linear in the row &mdash; <span class="mono">dx = &minus;&theta;&middot;y</span>,
-      the shape a relative lens roll actually makes.</p>
-    <div class="btn-row">
-      <button class="btn btn-ghost btn-sm" id="lreset">Back to factory</button>
-      <button class="btn btn-ghost btn-sm" id="lcamcurrent" disabled>Back to camera current</button>
-    </div>
-  </div>
-
-  <div class="panel" id="sensorpanel">
-    <h2 class="sec">What each lens <span class="accent">sees</span></h2>
-    <p class="hint">Two whole-lens stills, for orientation before precision work &mdash; what each
-      lens is actually pointed at, which a 128&nbsp;px strip cannot show you.
-      <b>Context, not the alignment surface.</b> They arrive at each sensor's native width,
-      which puts them in sensor coordinates, before the warp; the mapping into panorama
-      columns has been measured (to a few grey levels) but is not wired into this build, so
-      the tool will not let you author a correction from them. Use the layer panel above &mdash;
-      it is pre-rectified by the camera itself, so it carries no fitted-warp error at all.</p>
-    <div class="btn-row">
-      <button class="btn btn-ghost btn-sm" id="pullsensors">Show both lenses</button>
-    </div>
-    <div id="sensorstate" class="st">not pulled</div>
-    <div id="sensorwrap" style="display:none">
-      <div class="lenscap">sensor 0 &mdash; left</div>
-      <img id="sensorL" class="lens" alt="whole view from sensor 0">
-      <div class="lenscap">sensor 1 &mdash; right</div>
-      <img id="sensorR" class="lens" alt="whole view from sensor 1">
-    </div>
+    <p class="faint">Click Aim as often as you like while someone walks into place.</p>
   </div>
 
   <div class="panel">
-    <h2 class="sec">The <span class="accent">seam</span></h2>
+    <h2 class="sec">Check the <span class="accent">join</span></h2>
+    <p class="mono faint"><span class="dot off" id="metricdot"></span><span id="metriclabel"></span></p>
     <div id="zoomwrap"><canvas id="zoom"></canvas></div>
     <p class="faint mono" id="zoomlabel"></p>
     <div class="modes">
       <button data-mode="blink" class="on">Blink</button>
-      <button data-mode="anaglyph">Anaglyph</button>
+      <button data-mode="anaglyph">Red and blue</button>
       <button data-mode="mirror">Mirror</button>
       <button data-mode="split">Plain</button>
     </div>
-    <p class="faint">Drag <b>across</b> to move the half you are allowed to move; drag
-      <b>up and down</b> to travel the rows; <b>pinch</b> to zoom. Arrow keys nudge by
-      0.25&nbsp;px (shift = 1&nbsp;px) if you are on a laptop.</p>
-    <div id="viewwrap"><canvas id="view"></canvas></div>
-    <p class="faint mono">Whole frame, squashed vertically: a locator, not a judge. Green bands
-      are rows where something upright crosses the seam; the white box is what the view above is
-      showing.</p>
+    <p class="faint">Drag <b>sideways</b> to move the half, <b>up or down</b> to see another part.
+      Scroll or pinch to zoom. The arrow keys move it a little at a time.</p>
     <div class="caption" id="caption"></div>
+    <p class="faint">Red lines follow edges in the left half, blue lines in the right. Where
+      they meet, the halves line up.</p>
+    <div id="viewwrap"><canvas id="view"></canvas></div>
+    <p class="faint">The whole height of the picture. The white box is the part shown above.</p>
     <div id="vertical" style="display:none"></div>
-    <div class="caveat"><strong>These views are inference; the layer panel above is not.</strong>
-      A <span class="mono">Snap</span> is already fused &mdash; every pixel in the shaded window
-      is a mixture of both sensors &mdash; so blink and anaglyph <em>here</em> cannot reveal a
-      second layer and do not pretend to. They draw the <em>fitted</em> structures instead: each
-      measured independently on the left shoulder (red) and the right shoulder (cyan) and
-      extrapolated to the seam, solid where there is real image behind it and dashed where it is
-      extrapolation. A gap between a red line and its cyan partner is that structure's residual.
-      Structures too near horizontal to respond to a horizontal shift are drawn grey, because
-      they cannot tell you anything about what you are adjusting.
-      <br><br>The <b>Line up the two layers</b> panel above does not have this limitation: it
-      pulls the two sensors' contributions <em>before</em> the cross-fade, so its overlay,
-      difference, anaglyph and blink are the true separated layers rather than an
-      extrapolation. Prefer it. This view remains useful for the shoulders either side of the
-      window, which are real image in both.</div>
+    <div id="floor" style="display:none"></div>
   </div>
 
+</div>
+<div class="col">
+
   <div class="panel">
-    <h2 class="sec">The <span class="accent">curve</span></h2>
+    <h2 class="sec">Fine-<span class="accent">tune</span></h2>
     <div class="dxread" id="dxnow"></div>
     <div class="nudge">
       <button data-d="-1">&minus;1</button>
@@ -3600,140 +3395,183 @@ __BANNER__
       <button data-d="0.25">+&frac14;</button>
       <button data-d="1">+1</button>
     </div>
-    <label class="row"><span class="lbl">Roll &mdash; linear in y, top to bottom
+    <label class="row"><span class="lbl">Tilt
       <span class="val" id="rollV"></span></span>
       <input type="range" id="roll" min="-40" max="40" step="0.25" value="0"></label>
-    <div class="seg" id="grabseg">
-      <button data-grab="curve" class="on">Drag moves the whole curve</button>
-      <button data-grab="anchor">Drag moves this row</button>
-    </div>
-    <p class="faint">Roll is the shape the physics predicts: two lenses rotated relative to each
-      other about their optical axes displace the seam by
-      <span class="mono">dx = -&theta;&middot;y</span>, linear in the row. With one person at one
-      depth you have one observation and can only honestly move the whole curve; a second person
-      at a different height is what earns a roll.</p>
+    <p class="faint">Use Tilt only if the top and bottom line up differently.</p>
     <p class="faint" id="curvewhy"></p>
     <div class="btn-row">
-      <button class="btn btn-ghost btn-sm" id="reset">Back to factory</button>
-      <button class="btn btn-ghost btn-sm" id="camcurrent" disabled>Back to camera current</button>
-      <button class="btn btn-ghost btn-sm" id="suggest" disabled>Use measured dx</button>
+      <button class="btn" id="save">Save</button>
+      <button class="btn btn-ghost" id="reset">Start over</button>
     </div>
+    <p class="mono" id="savestate"></p>
   </div>
 
-  <div class="panel">
-    <h2 class="sec">Live <span class="accent">score</span>
-      <span class="badge" id="fresh" style="float:right">no frame</span></h2>
-    <p class="mono faint"><span class="dot off" id="metricdot"></span><span id="metriclabel"></span></p>
-    <div id="floor" style="display:none"></div>
-    <div id="quality" style="display:none"></div>
-    <div class="kpi" id="kpis">
-      <div><div class="k">|ln SSR| on the target</div><div class="v" id="ssrtarget">--</div></div>
-      <div><div class="k">|ln SSR| whole frame</div><div class="v" id="ssrv">--</div></div>
-      <div><div class="k">SCR p90, steerable</div><div class="v" id="scrp90">--</div></div>
-      <div><div class="k">steerable / all</div><div class="v" id="scrn">0</div></div>
-    </div>
-    <p class="mono faint" id="scoredat"></p>
-    <p class="mono worse" id="neterr"></p>
-    <p class="faint" id="scrnote"></p>
-    <p class="faint" id="ssrnote"></p>
-    <p class="faint">These are the same numbers the automatic solver minimises, computed by the
-      same code &mdash; and that solver <b>refuses on all 27 archived games</b>, because the
-      structures able to span a vertical seam are the near-horizontal ones and their median
-      |slope| is 0.034: a 10&nbsp;px error moves the median observation 0.34&nbsp;px, under its
-      own noise. So treat every number on this panel as a secondary aid. The picture is the
-      evidence, and it should overrule them. The headline p90 is taken over the structures
-      steep enough to see a horizontal shift; the whole-set p90 is printed beside it, and
-      neither is redefined anywhere the solver would read.</p>
-  </div>
+  <details class="panel" id="advanced">
+    <summary>Advanced</summary>
+    <div class="grid" style="display:flex">
 
-</div>
-<div class="col">
-
-  <details class="panel">
-    <summary>Correction <span class="accent">surface</span></summary>
-    <select id="owner">
-      <option value="camera_mesh">Camera warp mesh &mdash; sub-pixel, before the blend</option>
-      <option value="camera_scalars+downstream">Camera scalars + downstream residual</option>
-      <option value="downstream">Downstream corrector only &mdash; whole-pixel, after the blend</option>
-    </select>
-    <p class="faint">Exactly one surface owns the correction. Splitting it across two is how a
-      reboot silently turns a full correction into half of one: the camera's mesh is runtime
-      state and does not survive a power cycle, while the downstream profile always does.</p>
-  </details>
-
-  <details class="panel">
-    <summary>Ship <span class="accent">it</span></summary>
-    <label class="row"><span class="lbl">Deployment / tripod placement</span>
-      <input type="text" id="deployment" placeholder="fairport-north-2026.08"></label>
-    <label class="row"><span class="lbl">Calibrated for distance (m)</span>
-      <input type="number" id="distance_m" step="1" inputmode="decimal" placeholder="45"></label>
-    <label class="row"><span class="lbl">Basis</span>
-      <input type="text" id="basis" placeholder="player standing at the far touchline"></label>
-    <p class="faint">One calibration is correct at one depth &mdash; whichever depth the person you
-      used was standing at. Calibrating for the far field costs a couple of pixels across the far
-      half of the pitch and tens of pixels at the near touchline: the right trade here, but a
-      stated one. Every save is also filed under the deployment label in
-      <span class="mono">stitch_calibrations/</span>.</p>
-    <div class="btn-row">
-      <button class="btn" id="save">Save profile</button>
-      <span class="mono" id="savestate"></span>
-    </div>
-    <div id="applywrap" style="margin-top:12px">
-      <div class="btn-row">
-        <button class="btn btn-ghost" id="dryrun">Dry run</button>
-        <button class="btn btn-danger" id="apply">Apply to camera</button>
-        <span class="mono" id="applystate"></span>
+    <div class="panel" id="scorepanel">
+      <h2 class="sec">Measurements
+        <span class="badge" id="fresh" style="float:right">no picture</span></h2>
+      <p class="faint">Lower is better for the first three. If a number and the picture disagree, trust the
+        picture.</p>
+      <div id="quality" style="display:none"></div>
+      <div class="kpi" id="kpis">
+        <div><div class="k">On the person</div><div class="v" id="ssrtarget">--</div></div>
+        <div><div class="k">Whole picture</div><div class="v" id="ssrv">--</div></div>
+        <div><div class="k">Gap, in pixels</div><div class="v" id="scrp90">--</div></div>
+        <div><div class="k">Useful edges</div><div class="v" id="scrn">0</div></div>
       </div>
+      <p class="mono faint" id="scoredat"></p>
+      <p class="mono worse" id="neterr"></p>
+      <p class="faint" id="scrnote"></p>
+      <p class="faint" id="ssrnote"></p>
+      <div class="btn-row">
+        <button class="btn btn-ghost btn-sm" id="suggest" disabled>Use the measured shift</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2 class="sec">Shift at each height</h2>
+      <div class="seg" id="grabseg">
+        <button data-grab="curve" class="on">Drag moves all of it</button>
+        <button data-grab="anchor">Drag moves this height</button>
+      </div>
+      <table><thead><tr><th>height</th><th>shift, in pixels</th></tr></thead>
+        <tbody id="curverows"></tbody></table>
+      <p class="mono faint" style="word-break:break-all" id="curvejson"></p>
+    </div>
+
+    <div class="panel">
+      <h2 class="sec">Notes to save with it</h2>
+      <label class="row"><span class="lbl">Field or tripod spot</span>
+        <input type="text" id="deployment" placeholder="North field"></label>
+      <label class="row"><span class="lbl">Distance to the person (m)</span>
+        <input type="number" id="distance_m" step="1" inputmode="decimal" placeholder="45"></label>
+      <label class="row"><span class="lbl">Where they stood</span>
+        <input type="text" id="basis" placeholder="Far touchline"></label>
+      <p class="faint">The join is exact at one distance. Lining it up far away can leave a small
+        gap close to the camera.</p>
+    </div>
+
+    <div class="panel">
+      <h2 class="sec">Use a recorded game</h2>
+      <label class="row"><span class="lbl">Folder with pictures or videos</span>
+        <input type="text" id="framedir" placeholder="D:\\Soccer-Cam"></label>
+      <div class="btn-row" style="margin-top:8px">
+        <button class="btn btn-ghost btn-sm" id="browse">Show files</button>
+        <select id="framelist" style="flex:2;min-width:160px"></select>
+        <input type="number" id="atsec" placeholder="sec" step="1" inputmode="numeric"
+          style="width:88px" title="Seconds into the video">
+        <button class="btn btn-sm" id="open">Open</button>
+      </div>
+      <p class="mono faint" id="openstate"></p>
+    </div>
+
+    <div class="panel" id="sensorpanel">
+      <h2 class="sec">What each lens sees</h2>
+      <div class="btn-row">
+        <button class="btn btn-ghost btn-sm" id="pullsensors">Show both lenses</button>
+      </div>
+      <div id="sensorstate" class="st"></div>
+      <div id="sensorwrap" style="display:none">
+        <div class="lenscap">left lens</div>
+        <img id="sensorL" class="lens" alt="The left lens's whole view">
+        <div class="lenscap">right lens</div>
+        <img id="sensorR" class="lens" alt="The right lens's whole view">
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2 class="sec">Change it in the camera</h2>
       __ADDON_NOTE__
-      <p class="faint">Apply sets the vendor scalars first and only then writes a mesh composed
-        onto the baseline they produce &mdash; <span class="mono">SetStitch</span> re-runs the
-        camera's own mesh optimiser and destroys anything written before it. Afterwards a fresh
-        snapshot is pulled and re-scored, so you see numbers rather than a promise.</p>
-      <pre class="mono faint" id="applyreport" style="white-space:pre-wrap;max-height:200px;overflow:auto"></pre>
+      <label class="row"><span class="lbl">Where the change is made</span>
+      <select id="owner">
+        <option value="camera_mesh">In the camera</option>
+        <option value="camera_scalars+downstream">In the camera, then in the video</option>
+        <option value="downstream">In the video only</option>
+      </select></label>
+      <div id="applywrap" style="margin-top:12px">
+        <div class="btn-row">
+          <button class="btn btn-ghost" id="dryrun">Test without applying</button>
+          <button class="btn btn-danger" id="apply">Apply to camera</button>
+          <span class="mono" id="applystate"></span>
+        </div>
+        <pre class="mono faint" id="applyreport" style="white-space:pre-wrap;max-height:200px;overflow:auto"></pre>
+      </div>
     </div>
-  </details>
 
-  <details class="panel">
-    <summary>The <span class="accent">anchors</span></summary>
-    <table><thead><tr><th>row</th><th>dx (px, right half moves right)</th></tr></thead>
-      <tbody id="curverows"></tbody></table>
-    <p class="mono faint" style="word-break:break-all" id="curvejson"></p>
-  </details>
-
-  <details class="panel">
-    <summary>What the camera <span class="accent">already decided</span></summary>
-    <table><thead><tr><th>scalar</th><th class="num">live</th><th class="num">factory</th></tr></thead>
-      <tbody id="scalars"></tbody></table>
-    <p class="faint" id="scalarnote"></p>
-    <p class="mono faint">source <b id="camname">--</b> &middot; <b id="camhost">--</b></p>
-  </details>
-
-  <details class="panel">
-    <summary>Calibrate from a <span class="accent">recorded game</span></summary>
-    <p class="faint">The other door. A calibration can be recovered after the fact from an
-      archived game &mdash; useful for footage already shot, and for checking whether the seam
-      differs between tripod placements.</p>
-    <label class="row"><span class="lbl">Folder of frames or recordings</span>
-      <input type="text" id="framedir" placeholder="F:\\archive\\duo3_stitch\\frames\\..."></label>
-    <div class="btn-row" style="margin-top:8px">
-      <button class="btn btn-ghost btn-sm" id="browse">List</button>
-      <select id="framelist" style="flex:2;min-width:160px"></select>
-      <input type="number" id="atsec" placeholder="sec" step="1" inputmode="numeric"
-        style="width:88px" title="seconds into a video file">
-      <button class="btn btn-sm" id="open">Open frame</button>
+    <div class="panel" id="campanel">
+      <h2 class="sec">What the camera uses now</h2>
+      <div id="camstate" class="st">not read yet</div>
+      <div id="camnote" class="hint"></div>
+      <canvas id="camprofile" width="320" height="150"
+              style="width:100%;max-width:340px;display:none"></canvas>
+      <p class="faint" id="camprofilecap" style="display:none">How far the camera itself moves the
+        picture at each height.</p>
+      <div class="btn-row">
+        <button class="btn btn-ghost btn-sm" id="camread">Read camera</button>
+        <button class="btn btn-ghost btn-sm" id="camcurrent" disabled>Load from camera</button>
+      </div>
+      <table><thead><tr><th>setting</th><th class="num">now</th><th class="num">factory</th></tr></thead>
+        <tbody id="scalars"></tbody></table>
+      <p class="faint" id="scalarnote"></p>
+      <p class="mono faint"><b id="camname">--</b> &middot; <b id="camhost">--</b></p>
     </div>
-    <p class="mono faint" id="openstate"></p>
-  </details>
 
-  <details class="panel">
-    <summary>Reaching this <span class="accent">from a phone</span></summary>
-    <p class="faint">The app answers on loopback by default and rejects any other
-      <span class="mono">Host</span> header, which is a deliberate DNS-rebinding defence. To use it
-      from a phone on the same network, set <span class="mono">[TTT] auth_server_bind</span> in
-      <span class="mono">config.ini</span> to this machine's LAN address and browse to
-      <span class="mono">http://&lt;that address&gt;:8765/stitch</span>. Setting it to
-      <span class="mono">0.0.0.0</span> binds everywhere but does <em>not</em> widen the allowlist,
-      so it will still refuse &mdash; name the address.</p>
+    <div class="panel" id="layerpanel">
+      <h2 class="sec">Compare the two halves directly</h2>
+      <p class="hint">Lays one half over the other where they overlap. Drag until they match.
+        With two fingers you can zoom and turn.</p>
+      <div class="btn-row">
+        <button class="btn btn-sm" id="pulllayers">Get both halves</button>
+        <button class="btn btn-ghost btn-sm" id="pullsynth">Practice pair</button>
+      </div>
+      <div id="layerstate" class="st">no pictures yet</div>
+      <div id="layerattempts" class="faint mono"></div>
+
+      <div id="layercvwrap"><canvas id="layercv"></canvas></div>
+      <p class="faint mono" id="layerlabel"></p>
+
+      <div class="modes" id="layermodes">
+        <button data-lmode="alpha" class="on">Overlay</button>
+        <button data-lmode="diff">Difference</button>
+        <button data-lmode="anaglyph">Red and blue</button>
+        <button data-lmode="blink">Blink</button>
+      </div>
+      <label class="row" id="alpharow"><span class="lbl">See-through
+        <span class="val" id="alphaLbl">(left)</span>
+        <span class="val" id="alphaV">50%</span></span>
+        <input type="range" id="alpha" min="0" max="100" step="1" value="50"></label>
+
+      <div class="layerread" id="layerread"></div>
+
+      <div class="nudge" id="layernudge">
+        <button data-d="-1">&minus;1</button>
+        <button data-d="-0.25">&minus;&frac14;</button>
+        <button data-d="0.25">+&frac14;</button>
+        <button data-d="1">+1</button>
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-ghost btn-sm" id="lreset">Start over</button>
+        <button class="btn btn-ghost btn-sm" id="lcamcurrent" disabled>Load from camera</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2 class="sec">Double-edge check</h2>
+      <p class="hint">Experimental. It shows what it measured and changes nothing.</p>
+      <div class="btn-row">
+        <button class="btn btn-ghost btn-sm" id="auto">Measure</button>
+      </div>
+      <div id="autopanel" style="display:none">
+        <div id="autoverdict" class="st"></div>
+        <div id="autodetail" class="hint"></div>
+      </div>
+    </div>
+
+    </div>
   </details>
 
 </div>
@@ -3745,11 +3583,11 @@ __BANNER__
 """.replace(
         "__CHROME_HEAD__",
         chrome.head(
-            "Seam calibration", extra_css=_STYLE, webfonts=False, inline_css=True
+            "Line up the picture", extra_css=_STYLE, webfonts=False, inline_css=True
         ),
     )
     .replace(
-        "__CHROME_TOPBAR__", chrome.tally() + chrome.topbar(crumb="Seam calibration")
+        "__CHROME_TOPBAR__", chrome.tally() + chrome.topbar(crumb="Line up the picture")
     )
     .replace("__SCRIPT__", _SCRIPT)
 )

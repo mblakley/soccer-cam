@@ -35,7 +35,7 @@ _FONTS = '<link rel="stylesheet" href="/static/fonts/fonts.css">'
 #:
 #: Still not here:
 #:   /stitch  seam calibration. A maintenance job after a knock or a remount,
-#:            done on a phone at the pitch, so it is launched from the camera
+#:            so it is launched from the camera
 #:            it belongs to rather than from a global menu.
 _NAV = (
     ("/", "Status"),
