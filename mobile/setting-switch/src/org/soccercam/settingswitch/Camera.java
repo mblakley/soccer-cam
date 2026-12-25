@@ -103,6 +103,11 @@ final class Camera {
         return all;
     }
 
+    /** How the two pictures are lined up. This app only reads it. A camera with one lens refuses. */
+    Object seam() throws IOException {
+        return call("GetStitch", Map.of("channel", 0)).get("stitch");
+    }
+
     void set(Setting what, Object block) throws IOException {
         call("Set" + what.block, Map.of(what.block, block));
     }

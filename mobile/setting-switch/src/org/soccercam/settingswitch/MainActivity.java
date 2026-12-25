@@ -627,6 +627,7 @@ public final class MainActivity extends Activity {
                 result = new Switch.Result(Switch.Verdict.NOT_KNOWN, "", "The app has a problem: " + e.getClass().getSimpleName()
                         + ". Check the camera again.", false, "", false);
             }
+            settings(on);
             Switch.Result r = result;
             MAIN.post(() -> done(app, r));
         });
@@ -715,6 +716,7 @@ public final class MainActivity extends Activity {
         Switch on = camera;
         WORK.execute(() -> {
             Switch.Result r = on.look();
+            settings(on);
             MAIN.post(() -> {
                 // A press made in the meantime brings its own result.
                 if (!busy && r.verdict == Switch.Verdict.NOT_KNOWN) {
@@ -727,6 +729,14 @@ public final class MainActivity extends Activity {
                 }
             });
         });
+    }
+
+    /** One line with every setting, so that a recording can be matched with what the camera had. */
+    private static void settings(Switch on) {
+        String all = on.settings();
+        if (!all.isEmpty()) {
+            note(PressLog.SETTINGS + all);
+        }
     }
 
     private static void note(Switch.Result r) {

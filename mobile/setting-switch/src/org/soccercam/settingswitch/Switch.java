@@ -58,6 +58,7 @@ final class Switch {
     /** The day's first reading at the normal value. "Normal" must bring back exactly these settings. */
     private Map<String, Object> saved;
     private String savedDay = "";
+    private Map<String, Object> seen;
     private String pending = "";
     private String pendingOld = "";
     private String pendingTimes = "";
@@ -94,10 +95,34 @@ final class Switch {
         }
     }
 
+    /** All settings as last read, for the list, once; "" when there is nothing new. */
+    synchronized String settings() {
+        String text = seen == null ? "" : Json.write(seen);
+        seen = null;
+        return text;
+    }
+
+    /** Only for the list: whatever goes wrong here, the press or the reading stands. */
+    private void alsoSeam() {
+        if (seen == null) {
+            return;
+        }
+        try {
+            Object seam = camera.seam();
+            if (seam != null) {
+                seen = new LinkedHashMap<>(seen);
+                seen.put("Stitch", seam);
+            }
+        } catch (IOException e) {
+            // The list goes without it.
+        }
+    }
+
     /** Only reads. Also settles a press whose result was not known. */
     synchronized Result look() {
         try {
             Map<String, Object> now = camera.read();
+            seen = now;
             String value = value(now);
             keep(now, value);
             String times = times("", now);
@@ -113,6 +138,7 @@ final class Switch {
         } catch (IOException e) {
             return pending.isEmpty() ? new Result(Verdict.NOT_DONE, "", reason(e) + " Nothing was changed.", false, "", false) : unknown(e);
         } finally {
+            alsoSeam();
             camera.logout();
         }
     }
@@ -124,6 +150,7 @@ final class Switch {
         try {
             return change(wanted);
         } finally {
+            alsoSeam();
             camera.logout();
         }
     }
@@ -133,6 +160,7 @@ final class Switch {
         String old;
         try {
             before = camera.read();
+            seen = before;
             old = value(before);
             keep(before, old);
         } catch (IOException e) {
@@ -153,6 +181,8 @@ final class Switch {
         String said = "";
         boolean answered = true;
         try {
+            // What was read before is no longer what the camera has.
+            seen = null;
             camera.set(what, target.get(what.block));
             sent += ", answered " + CLOCK.format(LocalDateTime.now());
         } catch (Camera.Refused e) {
@@ -168,6 +198,7 @@ final class Switch {
         while (true) {
             try {
                 Map<String, Object> now = camera.read();
+                seen = now;
                 String value = value(now);
                 if (!value.equals(wanted) && !answered) {
                     answered = true;
@@ -178,6 +209,7 @@ final class Switch {
                 if (!repaired && value.equals(wanted) && !other.isEmpty() && other.stream().allMatch(o -> o.startsWith(what.block + "."))) {
                     // The camera moved another setting of the block along: put that one back.
                     repaired = true;
+                    seen = null;
                     camera.set(what, target.get(what.block));
                     continue;
                 }

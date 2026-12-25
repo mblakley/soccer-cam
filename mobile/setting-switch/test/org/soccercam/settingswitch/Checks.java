@@ -409,7 +409,26 @@ final class Checks {
         PressLog log = log();
         log.add("one");
         log.add("two");
-        check(log.last(1).matches("(?s)20\\d\\d-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d\\.\\d{3}  two\n") && log.all().split("\n").length == 2, "the list of presses");
+        log.add(PressLog.SETTINGS + "{}");
+        check(log.all().contains("Settings {}") && !log.last(9).contains("Settings"), "long lines stay off the screen");
+        try (FakeCamera c = new FakeCamera(0)) {
+            Switch s = new Switch(Setting.PROFILE, new Camera(Route.ANY, "127.0.0.1", c.port(), "admin", FakeCamera.PASSWORD, 1_000),
+                    new PressLog(java.nio.file.Files.createTempDirectory("settings").toFile()), 2_000, 50);
+            check(s.settings().isEmpty(), "nothing read yet");
+            s.look();
+            Map<?, ?> all = (Map<?, ?>) Json.read(s.settings());
+            check(all.keySet().equals(java.util.Set.of("Image", "Isp", "Enc", "Rec", "Stitch"))
+                    && ((Map<?, ?>) all.get("Stitch")).get("stitchYMove").toString().startsWith("-2"), "every setting for the list: " + all);
+            check(s.settings().isEmpty(), "once");
+            for (String fault : new String[] {"no", "deaf", "lost", "half"}) {
+                c.fault = (command, count) -> command.equals("GetStitch") ? fault : "";
+                Switch.Result r = s.press(Setting.PROFILE.normal);
+                all = (Map<?, ?>) Json.read(s.settings());
+                check(r.verdict == Switch.Verdict.DONE && !all.containsKey("Stitch") && all.containsKey("Isp"), "a press never depends on it: " + fault);
+            }
+            check(c.commands.stream().noneMatch("SetStitch"::equals), "only read");
+        }
+        check(log.last(1).matches("(?s)20\\d\\d-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d\\.\\d{3}  two\n") && log.all().split("\n").length == 3, "the list of presses");
         try (var files = Files.walk(Path.of(args[0]))) {
             for (Path file : files.filter(Files::isRegularFile).toList()) {
                 check(!Files.readString(file).contains("w/rd"), "password in " + file);

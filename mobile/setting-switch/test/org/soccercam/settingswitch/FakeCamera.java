@@ -27,6 +27,8 @@ final class FakeCamera implements AutoCloseable {
     volatile Runnable afterSet = () -> {};
     volatile boolean ignoresSet;
     volatile Map<String, Object> settings;
+    /** Distance, sideways, up/down. */
+    static final Map<String, Object> SEAM = Map.of("channel", 0, "distance", 20.0, "stitchXMove", 3, "stitchYMove", -2);
     final Set<String> logins = new HashSet<>();
     final List<String> requests = new ArrayList<>();
     final List<String> commands = new ArrayList<>();
@@ -133,6 +135,8 @@ final class FakeCamera implements AutoCloseable {
         } else if (command.equals("Search")) {
             LocalDateTime t = LocalDateTime.now().plusSeconds(3 - newestFileSeconds);
             value = newestFileSeconds > 600 ? "{\"SearchResult\":{}}" : "{\"SearchResult\":{\"File\":[" + file(t.minusMinutes(1)) + "," + file(t) + "]}}";
+        } else if (command.equals("GetStitch")) {
+            value = Json.write(Map.of("stitch", SEAM));
         } else if (command.startsWith("Get")) {
             String name = Camera.BLOCKS.get(command);
             value = Json.write(Map.of(name, settings.get(name)));

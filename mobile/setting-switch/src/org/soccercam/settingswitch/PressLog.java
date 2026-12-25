@@ -12,6 +12,8 @@ import java.util.List;
 /** The time of every press, on the phone. A press is written down before anything is sent, so it is there even if the phone dies. */
 final class PressLog implements Switch.Memory {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS");
+    /** Starts a line that is for the list only: too long for the screen. */
+    static final String SETTINGS = "Settings ";
     private final File presses;
     private final File settings;
 
@@ -31,9 +33,10 @@ final class PressLog implements Switch.Memory {
         return text(presses);
     }
 
-    /** The last lines, newest first. */
+    /** The last lines, newest first, without the long ones. */
     String last(int lines) {
-        List<String> all = List.of(all().split("\n"));
+        List<String> all = java.util.Arrays.stream(all().split("\n")).filter(l -> !l.contains("  " + SETTINGS + "{"))
+                .collect(java.util.stream.Collectors.toList());
         StringBuilder out = new StringBuilder();
         for (int i = all.size() - 1; i >= Math.max(0, all.size() - lines); i--) {
             out.append(all.get(i)).append('\n');
