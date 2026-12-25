@@ -61,6 +61,7 @@ $ways = [ordered]@{
   'release'        = @('b', 4, @())
   'hare-plain'     = @('hare', 8, @())
   'b-plain'        = @('b', 8, @())
+  'b-plain-off'    = @('b', 8, @('--crowd', 'off'))
   'both-plain'     = @('both', 4, @())
   'both8-plain'    = @('both', 8, @())
   'hare-out1'      = @('hare', 8, ($spare + @('--outside-weight', '0.37')))

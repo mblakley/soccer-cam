@@ -7,7 +7,7 @@ players was off at most looks, and every number of that night was void. Nothing 
 - **players:** in every file, the median number on the field a look is at least ``--least-players`` (14; an 11v11
   game shows 20 or more, and the chooser charges nothing below 12), and every look at the ball has players;
 - **marks:** at least one mark of the ball, all inside the picture, and exactly ``--marks`` of them if that is given;
-- **speed:** 10 to 61 frames a second, the same in all segments, and looks every ``--every`` frames;
+- **speed:** 10 to 61 frames a second, the same in all segments to 2 in 100 (one camera wanders by 1.2 in a game), and looks every ``--every`` frames;
 - **recording:** every file is of this game or clip, with its picture size, outline and one set of models;
 - **the fixed minute:** the path chosen from ``fixed_minute.json`` (a minute of a practice game, numbers only) is the
   one stored in it, to 2 px at 99 of 100 looks. If a change moves it on purpose, ``make`` writes it anew and the
@@ -86,7 +86,7 @@ def check_speed(fps: float, segments: list[float], looks, every) -> list[str]:
     wrong = []
     if not 10 <= fps <= 61:
         wrong.append(f"{fps:g} frames a second")
-    if segments and max(segments) > 1.01 * min(segments):
+    if segments and max(segments) > 1.02 * min(segments):
         wrong.append(
             f"segments of {min(segments):g} to {max(segments):g} frames a second"
         )

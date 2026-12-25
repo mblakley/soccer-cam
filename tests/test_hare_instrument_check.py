@@ -98,6 +98,8 @@ def test_files_of_something_else_are_refused(work, more, why):
 def test_a_wrong_speed_or_a_thinner_search_is_refused():
     looks = range(0, 400, 8)
     assert ic.check_speed(20, [20.0, 20.1], looks, 8) == []
+    assert ic.check_speed(20, [19.772, 19.999], looks, 8) == []
+    assert "segments of 19.5 to 20" in ic.check_speed(20, [19.5, 20], looks, 8)[0]
     assert "2 frames a second" in ic.check_speed(2, [], looks, 8)[0]
     assert "segments of 20 to 30" in ic.check_speed(24, [20.0, 30.0], looks, 8)[0]
     assert "every 8 frames" in ic.check_speed(20, [], range(0, 400, 16), 8)[0]
