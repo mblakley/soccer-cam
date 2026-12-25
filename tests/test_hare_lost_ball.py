@@ -149,3 +149,13 @@ def test_metres_are_taken_before_no_charge_at_all():
     assert lb.chosen({"metres": v(True, 5, 5), "off": v(True, 9, 9)}, "degrees") == "off"  # fmt: skip
     assert lb.chosen({"metres": v(False, 5, 5), "off": v(True, 6, 5)}, "degrees") == "off"  # fmt: skip
     assert lb.chosen({"metres": v(False, 5, 5), "off": v(False, 9, 9)}, "degrees") == "degrees"  # fmt: skip
+
+
+def test_a_long_stay_beside_the_field_is_named():
+    beside, on = [4000, 200], [4000, 1200]
+    path = {t: beside if 80 <= t <= 320 or 400 <= t < 480 else on for t in range(0, 801, 8)}  # fmt: skip
+    way = {"path": path, "frames": sorted(path), "fps": 20.0}
+    way["polygon"] = np.asarray(FIELD, np.float32)
+    # 4 s beside the field, from frame 400, is a ball being fetched
+    assert lb.outside_long(way, []) == [[80, 12.0]]
+    assert lb.outside_long(way, [(200, 800)]) == []

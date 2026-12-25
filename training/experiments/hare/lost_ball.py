@@ -46,6 +46,7 @@ NEAR_Y = 1000
 BRIDGE_S = 1.0  # the gap in a path that is filled in, as in the clip tests
 LOOK_AWAY = 4  # frames between a mark and the look it is judged by
 LONG_S, PASSAGE_S = 2.0, 10.0
+OUTSIDE_PX = 25  # more than this beside the outline is off the field
 STATES = ("right", "near", "wrong", "none")
 # The rule, fixed before the first run (EXPERIMENTS 2026-12-24).
 MIN_BETTER = 3  # passages that must get better, and as many more than get worse
@@ -166,6 +167,27 @@ def read_way(work, marks, play) -> dict:
     }
 
 
+def outside_long(way, play) -> list[list[float]]:
+    """``[first frame, seconds]`` of every stretch of ``PASSAGE_S`` or more that the path stays beside the field.
+
+    Needs no marks. A ball fetched after it went out is back sooner, so a long one is a second ball."""
+    from training.experiments.hare.field_score import edge_px  # noqa: PLC0415
+
+    out, first, last = [], None, None
+    looks = [t for t in way["frames"] if not play or any(a <= t < b for a, b in play)]
+    for t in [*looks, None]:
+        if t is not None and edge_px(way["polygon"], way["path"][t]) < -OUTSIDE_PX:
+            if first is None or t - last > BRIDGE_S * way["fps"]:
+                if first is not None:
+                    out.append([first, (last - first) / way["fps"]])
+                first = t
+            last = t
+        elif first is not None:
+            out.append([first, (last - first) / way["fps"]])
+            first = None
+    return [r for r in out if r[1] >= PASSAGE_S]
+
+
 def folder(work, marks, found, people, play, cfg) -> dict:
     """One way of choosing: every mark, every long loss and the time. ``cfg`` are the settings of today."""
     way = read_way(work, marks, play)
@@ -220,6 +242,7 @@ def folder(work, marks, found, people, play, cfg) -> dict:
         "long_losses": losses,
         "seconds": time,
         "charged_where_nothing_is_marked_s": unknown / fps,
+        "outside_long": outside_long(way, play),
         **recovery(state, fps),
     }
 
@@ -272,6 +295,7 @@ def summary(way) -> dict:
             for k in (
                 "seconds",
                 "charged_where_nothing_is_marked_s",
+                "outside_long",
                 "losses",
                 "long_losses",
             )

@@ -26,6 +26,12 @@ choosing? `run_chooser.ps1`, from saved finds only; no model runs and nothing is
 **Material.** Lakefront SC 06.07 whole, and the four practice clips. The hare trained on all five games. Two clips have Detector B's
 finds only every 8th frame, so there the ways that look every 4 frames are left out and `b-plain` stands in for the release.
 
+**Added after the first job stopped before any result** (it did not read how often one clip was searched), and after the table of the three charges in the entry
+below was read: `hare-off` (no charge for being far from the players), `hare-off-out1` and `hare-off-out2` (none, but 1 or 2 for lying beside
+the field), and `both8-off-out1`. Expected: `hare-off-out1` keeps most of the 39 regained marks without the long passages outside.
+It is judged as the charge is, with one more condition for every way without the old charge: no more passages of 10 s or more
+beside the field (`outside_long`) than `hare` has. If several pass, the one with the most right marks on the whole game is taken.
+
 **What is expected.** The release has the same path chooser. It differs only in the rule for balls lying still and in how often it looks. So
 `hare-plain` should not come near it: 65 to 72% on the whole game. `both-plain` should come within a few points of it. The charge
 should win back part of the 21 s lost to a ball beside the field, and `hare-out1` should reach 75 to 80%.
@@ -64,14 +70,24 @@ The plan is below ("a whole game beside the released version"). Lakefront SC 06.
   the plan for more labelled games does not run.
 - **Looked at:** people behind the far goal line kick a second ball about. The hare scores it 0.9 and the game ball, on the far side, 0.35. The
   ball moves, so the rule for balls lying still does not see it.
-- **"Far from the players" hardly ever acts,** in the release neither: it needs 12 players on the field, and the detector finds a median of 4 to 5
-  there (12 or more on about a tenth of the looks). None of the wrong seconds was charged.
+- **"Far from the players" hits the game ball, not the wrong thing.** At 31 of the hare's 149 wrong marks the game ball itself was charged; of the
+  seconds on a wrong object none was. In one loss the ball lies in the open at 0.97 to 0.98 and the path stays on something at 0.55. The charge
+  needs 12 players on the field; a median of 12 is found, and on 45% of the looks fewer.
 - **Are the marks fair?** 286 of the 577 come from two whole files marked throughout, so no finder chose those moments (the suggestions shown were the
   reference detector's). There the release is right at 97%, Detector B 93%, the hare 79%, the reference 77%. The other sets were picked at hard
   moments with suggestions from an earlier detector, or where finders disagreed; the release leads in every larger one except the near set (87%
   against the reference's 94%). So how the marks were chosen does not explain the gap. The marks do not sit closer to Detector B's finds than to the hare's.
 - **Three passages were filmed.** In the quiet one both follow well. In the other two the hare looks at the wrong part of the field several times.
-- The first run left out the two other ways of charging far finds, because the launch command lacked the option. They run from the saved finds.
+- **Charging far finds in another way** (first left out, because the launch command lacked the option; then run from the saved finds):
+
+| hare's finds | degrees, as now | metres | no charge |
+|---|---:|---:|---:|
+| right marks, of 577 | 403 | 416 | 433 |
+| regained / lost | - | 21 / 8 | 39 / 9 |
+| judged time on a wrong object | 23.9% | 22.5% | 19.2% |
+
+  Metres fail the rule (far marks: 3 regained, 8 lost). No charge passes it. **It is not taken by itself:** in two passages of 44 and 38 s without marks its path
+  follows something about 95 px outside the outline, where the release stays on the field. That is the danger the charge was made for.
 
 ## 2026-12-24 — The swipe answers are read by one command; 13 doubtful marks leave the scores
 

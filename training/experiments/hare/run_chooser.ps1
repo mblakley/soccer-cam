@@ -50,6 +50,11 @@ $ways = [ordered]@{
   'hare-out2'      = @('hare', 8, ($spare + @('--outside-weight', '0.135')))
   'both8-out1'     = @('both', 8, ($spare + @('--outside-weight', '0.37')))
   'release-closer' = @('b', 4, @())
+  # no charge for being far from the players, and one for lying beside the field in its place
+  'hare-off'       = @('hare', 8, ($spare + @('--crowd', 'off')))
+  'hare-off-out1'  = @('hare', 8, ($spare + @('--crowd', 'off', '--outside-weight', '0.37')))
+  'hare-off-out2'  = @('hare', 8, ($spare + @('--crowd', 'off', '--outside-weight', '0.135')))
+  'both8-off-out1' = @('both', 8, ($spare + @('--crowd', 'off', '--outside-weight', '0.37')))
 }
 foreach ($o in $Only) { if (-not $ways.Contains($o)) { Stop-Run "refused: no way is called $o" } }
 $names = @($ways.Keys | Where-Object { -not $Only -or $_ -in $Only })
@@ -97,7 +102,7 @@ function Measure-Ways([string]$name, [string[]]$video, [string[]]$players, [hash
     Run (@('-m', 'training.experiments.hare.game_table', 'table', '--out-dirs', $here, '--play', $play,
            '--out', "$Work\table-$name.json", '--require-clean', '--ways') + $names)
   }
-  $out = @($names | Where-Object { $_ -like 'hare-out*' })
+  $out = @($names | Where-Object { $_ -like 'hare-o*' })
   if ($out -and -not (Test-Path "$Work\reports\$name.json")) {
     Run (@('-m', 'training.experiments.hare.lost_ball', 'one', '--work', "$here\hare") + @($out | ForEach-Object { "$here\$_" }) +
       @('--marks', "$here\hare\marks.json", '--players') + $players + @('--finds') + $finds['hare'] +
@@ -111,9 +116,11 @@ if ($ClipWork) {
     $marks = if (Test-Path "$i\marks.json") { "$i\marks.json" } else { '' }
     $n = (Get-Content "$i\map.json" -Raw | ConvertFrom-Json).frames.Count
     # two clips have Detector B's finds on every 8th frame only
-    $rows = @((Get-Content "$i\b.json" -Raw | ConvertFrom-Json).samples | Select-Object -First 2)
+    $b = Get-Content "$i\b.json" -Raw | ConvertFrom-Json
+    $looks = @(if ($b.samples) { $b.samples | ForEach-Object { $_.native_frame } } else { $b.frames.PSObject.Properties.Name | ForEach-Object { [int]$_ } })
+    if ($looks.Count -lt 2) { Stop-Run "refused: cannot tell how often $i\b.json looks" }
     $all = $names
-    if ($rows[1].native_frame - $rows[0].native_frame -gt 4) {
+    if ($looks[1] - $looks[0] -gt 4) {
       $names = @($names | Where-Object { $ways[$_][1] -eq 8 })
       Say "$c has no finds of Detector B every 4 frames: only $($names -join ', ')"
     }
