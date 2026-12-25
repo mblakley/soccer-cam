@@ -149,7 +149,7 @@ final class Checks {
         double before = finder.goal();
         finder.picture(field(random, 0.8, false, 60, step), step++ * 250);
         check(Math.abs(finder.goal() - before) < 0.05, "a brighter picture is no movement");
-        for (int i = 0; i < 40; i++) {
+        for (int i = 0; i < 120; i++) {
             finder.picture(field(random, -1, false, 60, step), step++ * 250);
         }
         check(!finder.sure() && Math.abs(finder.goal() - before) < 0.1, "an empty field: stays where it was: " + finder.sure() + " " + before + " " + finder.goal());
@@ -159,6 +159,22 @@ final class Checks {
             windy.picture(field(random, 0.2, true, 0, step), step++ * 250);
         }
         check(Math.abs(windy.goal() - 0.25) < 0.06, "a tree that always moves is ignored after a while: " + windy.goal());
+        // Wind shakes the camera: grass on the left flickers as loose dots, the players are on the right.
+        double[] found = new double[2];
+        for (int way = 0; way < 2; way++) {
+            PlayFinder.Settings settings = new PlayFinder.Settings();
+            settings.blob = way == 0 ? settings.blob : 1;
+            PlayFinder shaken = new PlayFinder(480, 135, 0.5, null, settings);
+            for (int i = 0; i < 60; i++) {
+                byte[] grey = field(random, 0.8, false, 0, step);
+                for (int n = 0; n < 900; n++) {
+                    grey[random.nextInt(135) * 480 + random.nextInt(200)] = (byte) 160;
+                }
+                shaken.picture(grey, step++ * 250);
+            }
+            found[way] = shaken.goal();
+        }
+        check(Math.abs(found[0] - 0.75) < 0.05 && found[1] < 0.6, "loose dots don't count: " + found[0] + " " + found[1]);
         boolean[] left = new boolean[480 * 135];
         for (int i = 0; i < left.length; i++) {
             left[i] = i % 480 < 430;

@@ -64,15 +64,17 @@ def score(views, balls, offset=0.0):
         fixed += 0.25 <= x <= 0.75
     if not hits:
         raise SystemExit("no ball position falls inside the video")
-    # Longest stretch between two positions in view with only misses in between.
+    # Longest run of misses. Where nobody marked the ball for over 30 s, nobody knows: a new run starts.
     longest = 0.0
     start = None
+    last = 0.0
     for t, ok in hits:
         if ok:
             start = None
         else:
-            start = t if start is None else start
+            start = t if start is None or t - last > 30 else start
             longest = max(longest, t - start)
+        last = t
     middles = [(a + b) / 2 for _, a, b in views]
     steps = [abs(b - a) for a, b in zip(middles, middles[1:], strict=False)]
     seconds = times[-1] - times[0]

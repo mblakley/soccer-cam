@@ -8,7 +8,7 @@ final class ViewPath {
     /** The view reaches most of the way to its goal in about this time. */
     static final double SETTLE_MS = 600;
     /** Slower when the app points the view itself: calmer to watch. */
-    static final double FOLLOW_SETTLE_MS = 1_500;
+    static final double FOLLOW_SETTLE_MS = 2_500;
     /** Fastest pan, in picture widths a second, so that a wrong goal can't throw the view across the field. */
     private static final double MAX_SPEED = 0.25;
 

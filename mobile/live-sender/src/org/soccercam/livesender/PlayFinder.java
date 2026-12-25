@@ -10,20 +10,25 @@ final class PlayFinder {
     /** What can be tuned on recorded games. */
     static final class Settings {
         /** Grey levels; smaller changes are noise. */
-        double noise = 14;
+        double noise = 18;
+        /**
+         * How many of the 9 pixels around and including a moving one must move for it to count. A player
+         * is a blob; grass, lines and leaves that flicker when wind shakes the camera are loose dots.
+         */
+        double blob = 3;
         /** Places that always move (trees, flags) lose their weight over about this time. */
         double habitMs = 60_000;
         /** Movement is forgotten over about this time. */
-        double memoryMs = 1_500;
+        double memoryMs = 4_500;
         /** The goal stays put until the play is this far off, as a part of the picture's width. */
         double still = 0.01;
         /** Size of the farthest player next to the nearest one. 1 counts every pixel the same. */
-        double far = 0.5;
+        double far = 0.35;
         /**
          * How far the view leans towards the side of the play. Near a goal most players still stand
          * further back than the ball, so the middle of the movement (1) is too central.
          */
-        double lean = 2;
+        double lean = 3;
     }
 
     /** Below this share of moving pixels there is nothing to follow. */
@@ -39,6 +44,7 @@ final class PlayFinder {
     private final float[] habit;
     private final double[] columns;
     private final double[] now;
+    private final boolean[] moved;
     private byte[] before;
     private long last;
     private double goal = 0.5;
@@ -57,6 +63,7 @@ final class PlayFinder {
         habit = new float[width * height];
         columns = new double[width];
         now = new double[width];
+        moved = new boolean[width * height];
         int top = height;
         int bottom = -1;
         for (int i = 0; i < weight.length; i++) {
@@ -106,13 +113,20 @@ final class PlayFinder {
             }
             inside++;
             int change = Math.abs((grey[i] & 255) - (before[i] & 255) - shift);
-            boolean moves = change > set.noise;
-            if (moves) {
+            moved[i] = change > set.noise;
+            if (moved[i]) {
                 moving++;
+            }
+        }
+        for (int i = 0; i < weight.length; i++) {
+            if (weight[i] == 0) {
+                continue;
+            }
+            if (moved[i] && (set.blob <= 1 || around(i) >= set.blob)) {
                 // A place that moves in a third of all pictures counts for nothing.
                 now[i % width] += weight[i] * Math.max(0, 1 - 3 * habit[i]);
             }
-            habit[i] += (float) (((moves ? 1 : 0) - habit[i]) * habitShare);
+            habit[i] += (float) (((moved[i] ? 1 : 0) - habit[i]) * habitShare);
         }
         before = grey;
         if (inside == 0 || moving > MOST * inside) {
@@ -132,6 +146,21 @@ final class PlayFinder {
                 goal = to;
             }
         }
+    }
+
+    /** How many pixels move in the square of 9 around this one. Outside the field nothing counts. */
+    private int around(int i) {
+        int x = i % width;
+        int y = i / width;
+        int n = 0;
+        for (int v = Math.max(0, y - 1); v <= Math.min(height - 1, y + 1); v++) {
+            for (int u = Math.max(0, x - 1); u <= Math.min(width - 1, x + 1); u++) {
+                if (moved[v * width + u]) {
+                    n++;
+                }
+            }
+        }
+        return n;
     }
 
     /** The view with the most movement in it, then the middle of that movement. */
