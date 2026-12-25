@@ -38,6 +38,16 @@ whole game is run until the reason is known. A second path with the old players 
 **The practice clips.** The released steps also search the four clips, and their players are put beside the saved ones. Players on the field, median a look, from
 the saved files: 23, 25 and 26 on Lakefront 06.10, Cuyahoga and Western, but **8 on Fairport 05.28**, with 12 or more on 21% of the looks.
 
+**Which earlier decisions used the wrong players.** Read from the saved player files; nothing was run again for this list.
+
+| Decided on | players on the field, median a look | does the decision stand? |
+|---|---|---|
+| Lakefront 06.10, Cuyahoga, Western clips: spare balls, heads, short candidate list, closer framing, the shared path chooser | 23, 25, 26 | yes, both searches were there |
+| Fairport 05.28, whole game: the charge far from the players in metres | 22 and 20 in the two halves | yes, both searches were there |
+| Fairport 05.28 clip | 8 | nothing was decided on it alone; its numbers are provisional |
+| Fairport 05.30, two passages: the only spare ball in the test of the charge in metres | 11 and 2 | **no, this part is repeated once** |
+| Lakefront 06.07, whole game: hare beside the release, causes, charge on or off, films | 5 | **no, repeated once the check passes** |
+
 ## Planned 2026-12-25, not started — train the hare on the ball at the feet near the camera
 
 **Why.** At 26 moments where a person confirmed the ball near the camera, the hare's best find is on it in 13 and Detector B's in 24 (entry below). It starts only after the
