@@ -38,9 +38,9 @@ processor, a laptop only after that. The aim is a smooth path that is roughly ri
   against 86.8%). The hare's long losses do not start as unseen jumps between players, so no rule for that is built.
 - **2026-12-24, a find scored on several frames:** does not pass on four unseen games (ball first in 282 of 476 marks against
   267; 24 more were needed). Not built.
-- **Next, in this order:** whether finds far from the players should be charged by the path chooser (running); the six trainings
-  left of the size round; the whole-game test on Fairport 05.28 (practice); then once on the unseen Lakefront SC Sullivan
-  06.06, whose finder scores were read before. A swipe set of 58 pictures of the ball at near players' feet is ready.
+- **Next, in this order:** whether finds far from the players should be charged by the path chooser (running); a whole
+  game beside release 0.6.1 on Lakefront SC 06.07 (practice); the six trainings left of the size round; then once on the unseen
+  Lakefront SC Sullivan 06.06, whose finder scores were read before. A swipe set of 58 pictures of the ball at near players' feet is ready.
 - **Open:** a look every 8 frames is a timer. That is fine for tests; what starts a search in the product is
   not decided. The older training games hold few marks, so turf, extra lines and indoor light are barely covered.
 

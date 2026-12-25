@@ -2,6 +2,32 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-24 — Plan: a whole game beside the released version
+
+**Question.** Over a whole game, how often is the hare's position right, how long is the ball lost, and how often does the
+picture jump, compared with release 0.6.1?
+
+**Game.** Lakefront SC 06.07 (home), a practice game, in place of Fairport 05.28. A loss can only be timed where human marks lie at
+most 1.25 s apart. Fairport has 18 s of that and never more than 2 s in a row, so it cannot show a loss over 5 s.
+Lakefront has 179 s, with nine stretches of 5 s or more. *The hare trained on this game, so the result is a best case and says
+nothing about unseen games.* 179 s are about 4% of the play and most marks come from two of the recording's 16 files, so "at most 4 losses
+over 5 s a game" cannot be shown here.
+
+**Paths.** `run_game_test.ps1 -Batch 8 -Framing middle22 -Release`: the hare every 8 frames, and any way of charging far finds that
+passed its test; Detector B every 8 frames; the reference detector's finds; and `release`. Release 0.6.1 finds the ball with the same
+Detector B file and the same path chooser, but looks every 4 frames, has the wider view and no rule for balls lying still, so it gets
+its own path. One difference stays: finds on the recording's timestamp are ignored here and were not in 0.6.1.
+
+**Table** (`game_table.py`), fixed before the run: the share of marks and of the judged time with the right position; losses over
+5 s in the judged time, and stretches over 5 s without any position in the whole play; marks with the ball in the picture; and
+jumps: the picture swings at least 15 degrees one way and as far back within 4 s (also counted at 10 degrees). Real play can do
+that too, so of the judged ones it says how many had the position on a wrong object.
+
+**Films.** Three passages of a minute, each inside one file of the recording and inside a half, drawn from the hare's path and from the
+released version's, without stabilization and seam correction for both: around the hare's longest loss in the judged time; the
+one with the most changes of direction of 5 degrees or more; and the one with the least panning. The last two are counted over
+both cameras together. No rule decides here: the table is a report, and people judge the films.
+
 ## 2026-12-24 — Result: scoring a find on several frames does not pass on four unseen games
 
 The plan and rule are under "does scoring a find on several frames hold up on unseen games?" below. Job 3134k, code

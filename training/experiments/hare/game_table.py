@@ -1,0 +1,436 @@
+"""One table for a whole game: ours beside the released version's, and three passages to watch.
+
+``table`` reads what ``run_game_test.ps1`` left in each path's folder; no video is decoded and no model runs. All
+paths are measured on their raw sightings with gaps of up to ``BRIDGE_S`` filled in ("found" in ``path_score``):
+
+- the share of the marks, and of the time that marks at most 1.25 s apart tell the ball's place, in which the
+  position is right (within 5 degrees), near, on a wrong object (10 or more off) or missing;
+- the losses longer than 2, 5 and 10 s in that time, and over all the play the stretches without any position;
+- the share of the marks whose ball is in the picture;
+- how often the picture jumps: it swings at least 15 (and, beside it, 10) degrees one way and as far back within
+  ``SWING_S``. Real play can do that too, so of the swings that touch the judged time it says how many had the
+  position on a wrong object.
+
+It also names three passages of ``PASSAGE_S``, by a rule fixed before the first run, each inside one file of the
+recording and inside a half, none overlapping another: ``loss`` lies around the first path's longest loss in the
+judged time (its longest stretch without a position if there is none), ``turns`` has the most changes of the pan's
+direction of 5 degrees or more, and ``quiet`` the least panning, both added up over the two paths to be filmed.
+
+``films`` cuts those passages out of the recording without encoding again and draws each with both cameras
+through ``clip_film``, alone and one above the other (the released version on top). Without stabilization and
+seam correction, for both alike.
+
+Usage: python -m training.experiments.hare.game_table table --out-dirs OUT --ways hare release b reference
+       --film hare release --game-json game.json --play FIRST:LAST,FIRST:LAST --out table.json --require-clean
+   or: ... game_table films --table table.json --out-dirs OUT --game-dir DIR --out FOLDER --require-clean
+"""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+import numpy as np
+
+from training.experiments.hare import run_version
+from training.experiments.hare.path_score import compare, fill, judge, recovery
+
+SCHEMA = "hare_game_table/1"
+BRIDGE_S = 1.0
+SWING_DEG, SWING_S = (15.0, 10.0), 4.0  # fixed before the first run
+PASSAGE_S, TURN_DEG = 60.0, 5.0
+SIDES = {"near": lambda y: y >= 1000, "far": lambda y: y < 1000}
+
+
+def swings(yaw, fps, degrees) -> list[tuple[int, int]]:
+    """``(first, last)`` of every swing of at least ``degrees`` out and back within ``SWING_S``.
+
+    Swings that overlap in time are one."""
+    yaw, reach = np.asarray(yaw, float), round(SWING_S * fps)
+    found: list[tuple[int, int]] = []
+    for t in range(1, len(yaw) - 1):
+        for side in (yaw, -yaw):
+            if side[t] < side[t - 1] or side[t] < side[t + 1]:
+                continue  # only a turning point, or a hold at one
+            low = side[t] - degrees
+            before = np.flatnonzero(side[max(0, t - reach) : t] <= low)
+            after = np.flatnonzero(side[t + 1 : t + reach + 1] <= low)
+            if not len(before) or not len(after):
+                continue
+            a, b = max(0, t - reach) + int(before[-1]), t + 1 + int(after[0])
+            if b - a > reach:
+                continue
+            if found and a <= found[-1][1]:
+                found[-1] = (min(a, found[-1][0]), max(b, found[-1][1]))
+            else:
+                found.append((a, b))
+    return found
+
+
+def turns(yaw, degrees=TURN_DEG) -> int:
+    """How often the pan changes direction, small wobbles left out."""
+    low = high = yaw[0]
+    direction = count = 0
+    for v in yaw[1:]:
+        low, high = min(low, v), max(high, v)
+        if direction <= 0 and v - low >= degrees:
+            count += direction < 0
+            direction, high = 1, v
+        elif direction >= 0 and high - v >= degrees:
+            count += direction > 0
+            direction, low = -1, v
+    return int(count)
+
+
+def losses(state: dict[int, str]) -> list[tuple[int, int]]:
+    """``(first, last + 1)`` of every stretch of judged frames off the ball."""
+    out: list[tuple[int, int]] = []
+    for t in sorted(state):
+        if state[t] == "right":
+            continue
+        if out and out[-1][1] == t:
+            out[-1] = (out[-1][0], t + 1)
+        else:
+            out.append((t, t + 1))
+    return out
+
+
+def empty(frames, play) -> list[tuple[int, int]]:
+    """``(first, last)`` of every wait between sightings, from the start of each half to its end."""
+    out = []
+    for a, b in play:
+        inside = [a, *(t for t in frames if a <= t < b), b]
+        out += list(zip(inside, inside[1:], strict=False))
+    return out
+
+
+def load(work: Path) -> dict:
+    receipt = json.loads((work / "cpu-receipt.json").read_bytes())
+    camera = json.loads((work / "clip-framer-camera-path.json").read_bytes())
+    n = receipt["frame_count"]
+    if len(camera["frames"]) != n or camera["g_start"]:
+        raise SystemExit(f"refused: {work} has no camera for every frame")
+    seen = json.loads((work / "sightings.json").read_bytes())
+    fps = n / receipt["source_seconds"]
+    frames = [s["frame"] for s in seen]
+    xy = np.asarray([s["xy"] for s in seen], np.float64).reshape(-1, 2)
+    return {
+        "source": receipt["source_sha256"],
+        "settings": {k: receipt.get(k) for k in ("every", "framing", "crowd")},
+        "fps": fps,
+        "size": (receipt["source_width"], receipt["source_height"]),
+        "frames": frames,
+        "path": fill(frames, xy, n, round(BRIDGE_S * fps)),
+        "camera": camera["frames"],
+        "yaw": np.array([c[0] for c in camera["frames"]])
+        * 180
+        / receipt["source_width"],
+        "samples": json.loads((work / "marks.json").read_bytes())["samples"],
+        "polygon": json.loads((work / "field_polygon.json").read_bytes())["polygon"],
+    }
+
+
+def column(way: dict, marks: dict, play, contains) -> tuple[dict, dict[int, str]]:
+    """Everything the table says of one path, and the judged frames."""
+    fps, size = way["fps"], way["size"]
+    state = judge(way["path"], marks, size, fps)
+    waits = [(b - a) / fps for a, b in empty(way["frames"], play)]
+    picture = {t: contains(way, t, xy) for t, xy in marks.items()}
+    jumps = {}
+    for degrees in SWING_DEG:
+        found = [
+            (a + s, a + e)
+            for a, b in play
+            for s, e in swings(way["yaw"][a:b], fps, degrees)
+        ]
+        told = [[state[t] for t in range(s, e + 1) if t in state] for s, e in found]
+        jumps[f"{degrees:g}"] = {
+            "count": len(found),
+            "at_s": [round(s / fps, 1) for s, _ in found],
+            "judged": sum(bool(k) for k in told),
+            "judged_on_a_wrong_object": sum("wrong" in k for k in told),
+        }
+    side = {}
+    for name, test in SIDES.items():
+        part = {t: xy for t, xy in marks.items() if test(xy[1])}
+        side[name] = compare(way["path"], part, size) | {
+            "in_picture": sum(picture[t] for t in part)
+        }
+    return {
+        "settings": way["settings"],
+        "marks": compare(way["path"], marks, size)
+        | {"in_picture": sum(picture.values())},
+        **side,
+        **recovery(state, fps),
+        "without_a_position": {
+            "longest_s": max(waits),
+            "longer_than": {str(s): sum(w > s for w in waits) for s in (2, 5, 10)},
+        },
+        "jumps": jumps,
+    }, state
+
+
+def passages(first: dict, state, cameras, segments, play) -> dict:
+    """The three passages by the rule in the head of this file, as ``{name: [first, last + 1]}``."""
+    long = round(PASSAGE_S * first["fps"])
+    room = []  # the parts of a file that lie in a half
+    for s in segments:
+        a, b = s["global_offset"], s["global_offset"] + int(s["frames"])
+        room += [
+            (max(a, p), min(b, q)) for p, q in play if min(b, q) - max(a, p) >= long
+        ]
+    if not room:
+        raise SystemExit("refused: no file holds a whole passage of play")
+    lost = losses(state) or empty(first["frames"], play)
+    # the longest first; of equal ones the earliest
+    a, b = min(lost, key=lambda r: (r[0] - r[1], r[0]))
+    middle = (a + b) // 2
+    near = min(room, key=lambda r: (max(r[0] - middle, middle - r[1], 0), r[0]))
+    start = int(np.clip(middle - long // 2, near[0], near[1] - long))
+    chosen = {"loss": (start, start + long)}
+    step = max(1, round(first["fps"]))
+    starts = [t for p, q in room for t in range(p, q - long + 1, step)]
+    pans = [c["yaw"] for c in cameras]
+    counts = {
+        "turns": lambda t: -sum(turns(y[t : t + long]) for y in pans),
+        "quiet": lambda t: float(
+            sum(np.abs(np.diff(y[t : t + long])).sum() for y in pans)
+        ),
+    }
+    for name, cost in counts.items():
+        free = [
+            t
+            for t in starts
+            if all(t + long <= p or t >= q for p, q in chosen.values())
+        ]
+        if free:
+            t = min(free, key=lambda t: (cost(t), t))
+            chosen[name] = (t, t + long)
+    return {k: [int(v[0]), int(v[1])] for k, v in chosen.items()}
+
+
+def in_picture(way, t, xy) -> bool:
+    """Whether the ball's place is inside the picture that the camera shows at ``t``."""
+    from training.cli.cohort_measure import RenderedView, clip_command  # noqa: PLC0415
+
+    if "view" not in way:
+        way["view"] = RenderedView(way["polygon"], *way["size"])
+    return way["view"].contains(clip_command(way["camera"][t]), xy, t)[0]
+
+
+def lines(columns: dict) -> str:
+    """The table in Markdown."""
+
+    def share(part, all_):
+        return f"{part}/{all_} ({part / all_:.0%})" if all_ else "-"
+
+    def percent(v):
+        return "-" if v is None else f"{v:.1%}"
+
+    rows = {
+        "every how many frames it looks": lambda c: str(c["settings"]["every"]),
+        "marks with the position right": lambda c: share(
+            c["marks"]["rough"], c["marks"]["marks"]
+        ),
+        "near marks": lambda c: share(c["near"]["rough"], c["near"]["marks"]),
+        "far marks": lambda c: share(c["far"]["rough"], c["far"]["marks"]),
+        "marks with the ball in the picture": lambda c: share(
+            c["marks"]["in_picture"], c["marks"]["marks"]
+        ),
+        "judged time, s": lambda c: f"{c['judged_s']:.0f}",
+        **{
+            f"of it {name}": lambda c, k=k: percent(c["time"][k])
+            for k, name in (
+                ("right", "right"),
+                ("near", "near"),
+                ("wrong", "on a wrong object"),
+                ("none", "without a position"),
+            )
+        },
+        "losses over 5 s in it": lambda c: str(c["losses"]["longer_than"]["5"]),
+        "longest losses, s": lambda c: ", ".join(
+            f"{v:.1f}" for v in c["losses"]["longest_s"][:3]
+        ),
+        "whole play: over 5 s without a position": lambda c: str(
+            c["without_a_position"]["longer_than"]["5"]
+        ),
+        **{
+            f"whole play: jumps of {d:g} degrees (judged, on a wrong object)": lambda c, d=d: (
+                "{count} ({judged}, {judged_on_a_wrong_object})".format(
+                    **c["jumps"][f"{d:g}"]
+                )
+            )
+            for d in SWING_DEG
+        },
+    }
+    out = [f"| | {' | '.join(columns)} |", "|---|" + "---:|" * len(columns)]
+    out += [
+        f"| {name} | {' | '.join(cell(c) for c in columns.values())} |"
+        for name, cell in rows.items()
+    ]
+    return "\n".join(out)
+
+
+def table(a) -> None:
+    if a.out.exists():
+        raise SystemExit(f"refused: {a.out} exists")
+    if not set(a.film) <= set(a.ways):
+        raise SystemExit("refused: --film names paths that --ways does not")
+    version = run_version.capture(a)
+    ways = {w: load(a.out_dirs / w) for w in a.ways}
+    head = ways[a.ways[0]]
+    if any(
+        w["samples"] != head["samples"] or w["source"] != head["source"]
+        for w in ways.values()
+    ):
+        raise SystemExit("refused: the paths are of other marks or another game")
+    play = [tuple(map(int, p.split(":"))) for p in a.play.split(",")]
+    marks = {
+        m["frame"]: m["source_xy"]
+        for m in head["samples"]
+        if m["state"] == "ball"
+        and m.get("source_xy")
+        and any(p <= m["frame"] < q for p, q in play)
+    }
+    columns, states = {}, {}
+    for name, way in ways.items():
+        run_version.progress(f"measuring {name}")
+        columns[name], states[name] = column(way, marks, play, in_picture)
+    segments = json.loads(a.game_json.read_bytes())["segments"]
+    shown = passages(
+        ways[a.film[0]],
+        states[a.film[0]],
+        [ways[w] for w in a.film],
+        segments,
+        play,
+    )
+    if a.require_clean:
+        run_version.check_unchanged(version)
+    doc = {
+        "schema": SCHEMA,
+        "version": version,
+        "play": play,
+        "columns": columns,
+        "film": a.film,
+        "passages": shown,
+    }
+    a.out.write_text(json.dumps(doc, indent=1, allow_nan=False))
+    print(lines(columns))
+    print("passages:", json.dumps(shown))
+
+
+def cut(source: Path, out: Path, first: int, last: int) -> tuple[int, int]:
+    """Copy the pictures from the key picture at or before ``first`` up to ``last``, without encoding.
+
+    Returns the first picture copied and how many were; pictures are counted from the file's start."""
+    import av  # noqa: PLC0415
+
+    with av.open(str(source)) as src:
+        video = src.streams.video[0]
+        packets = [(p.pts, p.is_keyframe) for p in src.demux(video) if p.size]
+    order = sorted(p for p, _ in packets)
+    if [p for p, _ in packets] != order:
+        raise SystemExit(f"refused: the pictures of {source} are not stored in order")
+    start = max(i for i, (_, key) in enumerate(packets) if key and i <= first)
+    with av.open(str(source)) as src, av.open(str(out), "w") as dst:
+        video = src.streams.video[0]
+        to = dst.add_stream_from_template(video)
+        shift = order[start]
+        for i, packet in enumerate(p for p in src.demux(video) if p.size):
+            if i >= last:
+                break
+            if i >= start:
+                packet.pts -= shift
+                packet.dts = packet.pts
+                packet.stream = to
+                dst.mux(packet)
+    return start, last - start
+
+
+def films(a) -> None:
+    from training.experiments.hare import clip_film  # noqa: PLC0415
+
+    version = run_version.capture(a)
+    doc = json.loads(a.table.read_bytes())
+    game = json.loads((a.game_dir / "game.json").read_bytes())
+    if game.get("video_rotation"):
+        raise SystemExit("refused: films of a rotated game are not checked")
+    ours, theirs = doc["film"]
+    for name, (first, last) in doc["passages"].items():
+        folder = a.out / name
+        done = folder / "passage.json"
+        if done.exists():
+            print(f"kept: {folder}")
+            continue
+        if folder.exists():
+            raise SystemExit(f"refused: {folder} is unfinished; delete it first")
+        folder.mkdir(parents=True)
+        seg = next(
+            s
+            for s in game["segments"]
+            if s["global_offset"] <= first < s["global_offset"] + int(s["frames"])
+        )
+        offset = seg["global_offset"]
+        clip = folder / "recording.mp4"
+        start, count = cut(
+            a.game_dir / f"{seg['seg']}.mp4", clip, first - offset, last - offset
+        )
+        with open(clip, "rb") as f:
+            sha = hashlib.file_digest(f, "sha256").hexdigest()
+        for way in (theirs, ours):
+            run_version.progress(f"drawing {name} for {way}")
+            work = folder / f"path-{way}"
+            work.mkdir()
+            old = a.out_dirs / way
+            receipt = json.loads((old / "cpu-receipt.json").read_bytes())
+            camera = json.loads((old / "clip-framer-camera-path.json").read_bytes())
+            rows = camera["frames"][offset + start : offset + start + count]
+            for file, part in (
+                ("cpu-receipt.json", receipt | {"source_sha256": sha}),
+                ("clip-framer-camera-path.json", camera | {"frames": rows}),
+                (
+                    "field_polygon.json",
+                    json.loads((old / "field_polygon.json").read_bytes()),
+                ),
+            ):
+                (work / file).write_text(json.dumps(part))
+            args = ["--clip", clip, "--work", work, "--out", folder / f"{way}.mp4"]
+            args += ["--seconds", PASSAGE_S + 5]
+            if way == ours:
+                args += ["--below", folder / f"{theirs}-whole.mp4"]
+            clip_film.main([str(v) for v in args])
+        if a.require_clean:
+            run_version.check_unchanged(version)
+        done.write_text(
+            json.dumps(
+                {
+                    "version": version,
+                    "segment": seg["seg"],
+                    "frames": [offset + start, last],
+                    "source_sha256": sha,
+                }
+            )
+        )
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    sub = ap.add_subparsers(dest="what", required=True)
+    t = sub.add_parser("table")
+    t.add_argument("--ways", nargs="+", required=True)
+    t.add_argument("--film", nargs=2, required=True, metavar=("OURS", "RELEASED"))
+    t.add_argument("--game-json", type=Path, required=True)
+    t.add_argument("--play", required=True)
+    f = sub.add_parser("films")
+    f.add_argument("--table", type=Path, required=True)
+    f.add_argument("--game-dir", type=Path, required=True)
+    for p in (t, f):
+        p.add_argument("--out-dirs", type=Path, required=True)
+        p.add_argument("--out", type=Path, required=True)
+        p.add_argument("--require-clean", action="store_true")
+    a = ap.parse_args(argv)
+    (table if a.what == "table" else films)(a)
+
+
+if __name__ == "__main__":
+    main()

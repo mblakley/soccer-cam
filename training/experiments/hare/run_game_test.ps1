@@ -16,7 +16,10 @@
 # -Stretches 9240:10440,17300:18500 takes two given stretches of frames in place of the halves in the same way.
 # -Crowd off,metres also chooses the hare's path with these other ways to charge finds far from the players
 # (clip_path.CROWD), as <Work>\out\hare-<way>. <Work>\lost-<finder>.json says of every lost mark and long loss
-# whether the ball was among the finds, and compares those ways (lost_ball.py). Runs from
+# whether the ball was among the finds, and compares those ways (lost_ball.py).
+# -Release adds the path of the released version 0.6.1: Detector B every 4 frames, its wider view, no rule for balls
+# lying still. Then <Work>\table.json compares all paths (game_table.py), and <Work>\films has three passages of a
+# minute, drawn from the hare's path (-Film names another) and from the released version's. Runs from
 # a clean Git checkout, as a job of the worker's queue (training/docs/FLEET.md); its account must be able to open
 # the server's shares. Refuses to start while a model is training. Safe to run again: finished parts are kept.
 param(
@@ -34,6 +37,8 @@ param(
   [double]$TrialMinutes = 0,
   [string[]]$Stretches = @(),
   [string[]]$Crowd = @(),
+  [switch]$Release,
+  [string]$Film = 'hare',
   [int]$Batch = 0,
   [string]$Provider = 'CUDAExecutionProvider',
   [double]$KeepFreeGB = 60,
@@ -73,7 +78,8 @@ $env:PATH = "$(Split-Path (Split-Path $Python))\Lib\site-packages\torch\lib;$env
 $seg = "$Work\segments"
 New-Item -ItemType Directory -Force $seg, "$Work\rows", "$Work\out" | Out-Null
 Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest",
-      'tests/test_hare_clip_path.py', 'tests/test_hare_path_score.py', 'tests/test_hare_lost_ball.py', 'tests/test_hare_game_compare.py', 'tests/test_hare_field_score.py')
+      'tests/test_hare_clip_path.py', 'tests/test_hare_path_score.py', 'tests/test_hare_lost_ball.py', 'tests/test_hare_game_compare.py', 'tests/test_hare_field_score.py',
+      'tests/test_hare_game_table.py', 'tests/test_hare_clip_film.py')
 
 $source = "\\$Server\video\$Game"
 foreach ($f in 'game.json', 'ball_labels.jsonl', 'autocam_detections.jsonl') { Copy-Item "$source\$f" "$seg\$f" -Force }
@@ -115,6 +121,13 @@ foreach ($s in $info.segments) {
 }
 Say "$($copied.Count) segments are here"
 
+$ways = @('hare', 'b', 'reference') + @($Crowd | ForEach-Object { "hare-$_" })
+if ($Release) {
+  if ($Film -notin $ways) { Stop-Run "refused: -Film names no path: $Film" }
+  $ways += 'release'
+}
+$bEvery = if ($Release) { 4 } else { $Every }   # its looks every 8 frames are among those every 4
+if ($Every % $bEvery) { Stop-Run 'refused: with -Release, -Every must be a multiple of 4' }
 $n = 0
 foreach ($h in $halves) {
   $n++
@@ -129,32 +142,37 @@ foreach ($h in $halves) {
     $first = [math]::Ceiling($h[0] / $Every) * $Every
     Run @('-m', 'training.cli.b_person_rows', '--game-json', "$seg\game.json", '--segments-dir', $seg,
           '--b-model', $BModel, '--b-sha256', $BSha, '--person-model', $PersonModel, '--person-sha256', $PersonSha,
-          '--start', "$first", '--end', "$($h[1])", '--stride', "$Every", '--provider', $Provider,
+          '--start', "$first", '--end', "$($h[1])", '--stride', "$bEvery", '--provider', $Provider,
           '--output', "$Work\rows\b-h$n.json")
   }
 }
 $play = ($halves | ForEach-Object { "$($_[0]):$($_[1])" }) -join ','
 $calls = @()
-foreach ($way in @('hare', 'b', 'reference') + @($Crowd | ForEach-Object { "hare-$_" })) {
+foreach ($way in $ways) {
   $finder, $charge = $way -split '-', 2
   $finds = if ($finder -eq 'reference') { @("$seg\autocam_detections.jsonl") }
-           else { @("$Work\rows\$finder-h1.json", "$Work\rows\$finder-h2.json") }
+           else { $from = $finder -replace 'release', 'b'; @("$Work\rows\$from-h1.json", "$Work\rows\$from-h2.json") }
   $o = "$Work\out\$way"
   if (Test-Path "$o\path.json") { Say "kept: $o"; continue }
   if (-not (Test-Path "$o\marks.json")) {   # clip_path writes it last
     if (Test-Path $o) { Rename-Item $o "$way.unfinished-$(Get-Date -Format HHmmss)" }
     $call = @('-m', 'training.experiments.hare.clip_path', '--game-dir', $seg, '--field', "$Work\field_polygon.json",
-              '--players', "$Work\rows\b-h1.json", "$Work\rows\b-h2.json", '--every', "$Every",
-              '--spare-seconds', "$SpareSeconds", '--out', $o, '--require-clean', '--finds') + $finds
-    if ($Framing) { $call += '--framing', $Framing }
+              '--players', "$Work\rows\b-h1.json", "$Work\rows\b-h2.json", '--out', $o, '--require-clean', '--finds') + $finds
+    if ($way -eq 'release') { $call += '--every', "$bEvery", '--framing', 'wide45' }
+    else {
+      $call += '--every', "$Every", '--spare-seconds', "$SpareSeconds"
+      if ($Framing) { $call += '--framing', $Framing }
+    }
     if ($charge) { $call += '--crowd', $charge }
     if ($part) { $call += '--only', "$($halves[0][0]):$($halves[1][1])" }
     $calls += , $call
   }
 }
-Run-Together $calls "$Work\logs"
-foreach ($finder in 'hare', 'b', 'reference') {
-  $o = "$Work\out\$finder"
+for ($i = 0; $i -lt $calls.Count; $i += 3) {   # a whole game's path takes over 2 GB, so three at once
+  Run-Together @($calls[$i..([math]::Min($i + 2, $calls.Count - 1))]) "$Work\logs"
+}
+foreach ($way in $ways) {
+  $o = "$Work\out\$way"
   if (Test-Path "$o\path.json") { continue }
   Run @('-m', 'training.experiments.hare.path_score', '--work', $o, '--marks', "$o\marks.json", '--play', $play,
         '--out', "$o\path.json", '--sightings', "$o\sightings.json", '--require-clean')
@@ -175,6 +193,14 @@ if (-not (Test-Path "$Work\compare.json")) {
   Run @('-m', 'training.experiments.hare.game_compare', '--game-dir', $seg, '--out-dirs', "$Work\out",
         '--reference', "$seg\autocam_detections.jsonl", '--view', "$Work\view.json",
         '--out', "$Work\compare.json", '--require-clean')
+}
+if ($Release) {
+  if (-not (Test-Path "$Work\table.json")) {
+    Run (@('-m', 'training.experiments.hare.game_table', 'table', '--out-dirs', "$Work\out", '--film', $Film, 'release',
+           '--game-json', "$seg\game.json", '--play', $play, '--out', "$Work\table.json", '--require-clean', '--ways') + $ways)
+  }
+  Run @('-m', 'training.experiments.hare.game_table', 'films', '--table', "$Work\table.json", '--out-dirs', "$Work\out",
+        '--game-dir', $seg, '--out', "$Work\films", '--require-clean')
 }
 foreach ($f in $copied) { Remove-Item -LiteralPath $f }
 Say 'DONE: every path chosen and scored; the copied recordings are deleted'
