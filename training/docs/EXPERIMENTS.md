@@ -37,6 +37,31 @@ whole game is run until the reason is known. A second path with the old players 
 **The practice clips.** The released steps also search the four clips, and their players are put beside the saved ones. Players on the field, median a look, from
 the saved files: 23, 25 and 26 on Lakefront 06.10, Cuyahoga and Western, but **8 on Fairport 05.28**, with 12 or more on 21% of the looks.
 
+## 2026-12-25 — Result on the clips: a charge for finds beside the field does harm; dropping the old one helps a little
+
+The clip part of the plan below, code `15575de1`. Lakefront 06.10, Cuyahoga and Western together, whose saved players come from both searches: 292 marks, 192 s of
+judged time. The hare trained on all three. The whole-game part is still to come, so nothing is chosen yet.
+
+| way | right marks | on the right ball | on a wrong object | losses over 2 s |
+|---|---:|---:|---:|---:|
+| `hare`, as now | 255 | 86.8% | 9.0% | 4 |
+| `hare-off` (no charge for being far from the players) | 260 | 89.2% | 6.8% | 4 |
+| `hare-plain` (no rule for balls lying still) | 235 | 78.8% | 16.9% | 7 |
+| `hare-out1` / `hare-out2` (finds beside the field charged) | 221 / 220 | 77.4% / 77.1% | 16.5% | 7 |
+| `hare-off-out1` / `hare-off-out2` | 223 / 222 | 79.0% / 78.7% | 14.9% | 7 |
+| `b` (Detector B every 8) | 243 | 82.1% | 9.9% | 4 |
+| `both8-plain` | 241 | 79.8% | 15.9% | 7 |
+| `both8-out1` / `both8-off-out1` | 226 / 229 | 78.9% / 80.9% | 15.0% / 13.1% | 6 |
+
+Release 0.6.1's looks every 4 frames exist only for Western: `release` 109 of 135 marks, 79.5% right and 11.1% wrong, beside the hare's 106, 80.1% and 15.0%.
+
+- **Why the charge harms:** the game ball itself lies more than 25 px outside the outline at 62 of the 292 marks, because it is out of play or high over the
+  far line. Charged there, the path goes to something on the field. In Lakefront that costs 8 s in one stretch where every mark was right before.
+  The strength hardly matters: 0.37 and 0.135 give nearly the same path. Lying beside the field does not tell the game ball from a second ball.
+- **Both finders together do not beat the hare** on these clips.
+- **On clips with the product's player search the hare is level with Detector B or better.** So the 22 points it lay behind on the whole game are either the missing
+  players or what the clips do not show.
+
 ## 2026-12-25 — Plan: the same finds with different choosers, and different finds with the same chooser
 
 **Not decided yet.** The game's saved players were not the product's (entry above). The first job was ended after the clips; the
