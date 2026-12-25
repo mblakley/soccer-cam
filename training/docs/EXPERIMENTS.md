@@ -2,6 +2,35 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-25 — Planned: the hare's finds that stand still take no place; rule fixed before anything of Fairport 05.30 is read
+
+**Why.** The entry below failed because the narrow ways have no position more often. On Lakefront 06.07 the far ball is mostly in the hare's list, only not on top: where Detector B has a find at the ball, its tile is among the
+hare's best 3 at 82% of the far marks, best 6 at 91%, best 12 at 98%. Things that stand still take the top places. Counted on the 140 far marks that lie on a look and where Detector B has the ball: 104 in the best 3 and 122 in the
+best 12 today; 121 in the best 3 or standing still, if standing things take no place and Detector B's earlier answer there is carried on. That is an upper limit, it assumes that every carried answer was right.
+
+**Ways,** in this order; the first that passes counts: `b-hare3-still` with the tile of the last find, then `b-hare6-still`.
+- **Game:** Fairport 05.30, which did not give the idea, with the newer hare (v9), which did not train on it. The same hare on Lakefront 06.07 beside it as information, so that version and game do not change together.
+- **Chooser:** as the verdict on the charge leaves it, the same for the way and for Detector B on every tile. If the charge stays, this does not run until the search for players has another answer.
+- **Standing:** a find of the hare within 24 px of the same place at 80% or more of the looks of the last 4 s.
+- **Tiles for standing spots:** one when a spot becomes standing, unless its tile is looked at anyway. Detector B's answer there is carried on. A spot that was away for under 4 s keeps its answer.
+- **Look again on a signal:** the hare's score there differs by 0.15 or more from the score at the last look; a moving find among the best comes into that tile; or the last ball find lies in it.
+- Every tile looked at counts in `tiles.csv`.
+
+**Passes, against Detector B on every tile at every 8 frames, on marks in play** (changed openly after Lakefront 06.07; all marks are printed beside it):
+1. At most 2 points fewer right, and the lower end of the 95% interval by passage not below -4 points.
+2. Near and far each at most 4 points down.
+3. No new stretch off the ball longer than 5 s.
+4. No goal or shot marked in that game lost that Detector B on every tile has right. Fairport 05.30 has none marked, so this point is empty there.
+5. Time: tiles a look are reported. The verdict on the hours follows a timing on an ordinary PC and is no part of this one.
+
+**Printed beside it, deciding nothing:** every mark within 24 px of a standing spot, right or not, because a carried answer could hide a ball that is put down on such a spot; marks where the ball is at rest; the same way
+with a clock (each standing spot looked at again every 10 s); stretches over 5 s without a position.
+
+A pass goes to Sullivan 06.06, opened once with everything else that is ready.
+
+**The time.** `laptop_load.py` measures on an i7-1270P, 2 minutes each: the hare on the processor and on the graphics chip, 6 and 12 tiles with the search's own decoding, the film, and them together. If the hare on the processor and
+the tiles on the graphics chip do not get in each other's way, the slower one sets the pace, not their sum.
+
 ## 2026-12-25 — Result: Detector B only where the hare has its best finds does not pass; the fast ways lose far balls
 
 Lakefront 06.07, 577 marks, from saved finds, against Detector B on every tile at every 8 frames with the released chooser (480 right). Plan and rule are in the next entry
