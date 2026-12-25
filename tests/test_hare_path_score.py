@@ -88,7 +88,9 @@ def test_losses_are_timed_and_the_unfinished_kept_apart():
         "unfinished": 2,
         "median_ended_s": 2.0,
         "longest_s": [5.0, 2.0, 1.5],
+        "longer_than": {"2": 1, "5": 0, "10": 0},
     }
+    assert got["time"]["wrong_or_none"] == pytest.approx(175 / 200)
     assert got["time"]["wrong"] == pytest.approx(35 / 200)
     assert ps.recovery({}, FPS)["losses"]["longest_s"] == []
 

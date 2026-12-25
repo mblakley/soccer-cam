@@ -37,7 +37,7 @@ import numpy as np
 
 from training.experiments.hare import run_version
 from training.experiments.hare.clip_path import read_rows
-from training.experiments.hare.path_score import fill, judge
+from training.experiments.hare.path_score import fill, judge, recovery
 
 SCHEMA = "hare_mark_groups/1"
 TOLERANCE = 30  # px, as in field_score
@@ -362,8 +362,9 @@ def main(argv=None):
     elif a.kind == "holders":
         steps, report = [], {}
         for files in zip(a.work, a.marks, a.finds, a.players, strict=True):
-            mine = path_steps(read_clip(*files))
-            report[files[0].name] = by_holder(mine)
+            clip = read_clip(*files)
+            mine = path_steps(clip)
+            report[files[0].name] = by_holder(mine) | recovery(clip["state"], clip["fps"])  # fmt: skip
             steps += mine
         report["together"] = by_holder(steps)
     else:

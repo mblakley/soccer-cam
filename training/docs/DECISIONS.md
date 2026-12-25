@@ -2,6 +2,30 @@
 
 Append-only. Never delete entries — if a decision is reversed, add a new entry explaining why.
 
+## 2026-12-24 — What a good ball path is: both uses must pass, and long losses are limited
+
+**Choice (Mark).** The path has two uses, and both must be good enough: "position right for individual player
+metrics, and ball in the picture for the broadcast video".
+
+- **How close, for the players:** "A few ball widths - really the determination is 'whatever makes it obvious which
+  player is touching or receiving the ball'". Judged at touches, passes and receptions. In between, a
+  rough position is enough.
+- **For the picture:** within 5 degrees, as before.
+- **Hidden ball:** "The obscured spot is the best indication", so marks of a hidden ball count as its place.
+- **What counts:** stopped play only from the restart. A ball outside the recording counts, with its place filled in.
+- **Each game:** aim for 90%, 99% is ideal, and no single game under 85%.
+- **Long losses:** "at most 4 stretches longer than 5 seconds with a lost ball" in a game. Goals and shots must never
+  be lost.
+
+**Reported without a limit for now:** the longest stretch, every stretch over 2 seconds, and time on a wrong object
+together with time without a position as well as apart.
+
+**Why.** A path that is right most of the time can still lose the ball for one long stretch, and a viewer remembers that.
+A path that keeps the ball in the picture can still be on the wrong player.
+
+**Consequence.** `path_score.py` counts losses longer than 2, 5 and 10 seconds. How a touch is recognised is not settled,
+so the first measure cannot be computed yet. Rules fixed before today for tests under way stay as they are.
+
 ## 2026-12-24 — A smooth, roughly right ball path is the goal, not a find in every frame
 
 **Choice (Mark).** "It seems like Hare is trying too hard for full, frame-by-frame continuity. I don't care

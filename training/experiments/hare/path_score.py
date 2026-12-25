@@ -16,7 +16,7 @@ Where marks are at most ``TRUTH_GAP_S`` apart, the ball in between is taken on a
 frame there can be judged: ``time`` is the share of it on the right ball, on a wrong object and without a
 path, and ``losses`` is how long each loss took until the path was on the ball again. A loss shorter than
 ``MIN_LOSS_S`` does not count. A loss that had not ended when the marks did is ``unfinished``, and its
-length is a lower limit; so is one that was already running when they began.
+length is a lower limit; so is one that was already running when they began. ``longer_than`` counts both kinds.
 
 ``--sightings`` also saves every raw position with whether the joined path used it. Keep that file with
 the path: other work needs the exact moments, not the smooth line.
@@ -46,6 +46,7 @@ PIECE_S = 0.25  # sightings this close in time that fit are one piece
 LOOK_BACK = 300  # pieces; the field is crossed in under 3 s, so far fewer matter
 ROUGH_DEG, GROSS_DEG = 5.0, 10.0
 TRUTH_GAP_S, MIN_LOSS_S = 1.25, 0.5
+LOSSES_S = (2, 5, 10)  # a whole game may hold at most 4 over 5 s (DECISIONS 2026-12-24)
 
 
 def ball_diameter(polygon, size):
@@ -194,17 +195,22 @@ def recovery(state: dict[int, str], fps) -> dict:
     ended = [v / fps for v in ended if v >= MIN_LOSS_S * fps]
     unfinished = [v / fps for v in unfinished if v >= MIN_LOSS_S * fps]
     kinds = list(state.values())
+    time = {
+        k: kinds.count(k) / len(kinds) if kinds else None
+        for k in ("right", "near", "wrong", "none")
+    }
+    time["wrong_or_none"] = time["wrong"] + time["none"] if kinds else None
     return {
         "judged_s": len(state) / fps,
-        "time": {
-            k: kinds.count(k) / len(kinds) if kinds else None
-            for k in ("right", "near", "wrong", "none")
-        },
+        "time": time,
         "losses": {
             "ended": len(ended),
             "unfinished": len(unfinished),
             "median_ended_s": float(np.median(ended)) if ended else None,
             "longest_s": sorted(ended + unfinished, reverse=True)[:5],
+            "longer_than": {
+                str(s): sum(v > s for v in ended + unfinished) for s in LOSSES_S
+            },
         },
     }
 
