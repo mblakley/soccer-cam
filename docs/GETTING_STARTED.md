@@ -266,6 +266,18 @@ Once the game is trimmed:
   If that game is canceled, postponed, or removed before the videos attach, open **Camera Manager → Recording History** in Team Tech Tools. Open the recording and choose the game to attach any available Tracked and Full field views.
 - **Local files**: Combined and trimmed videos are saved in your storage directory, organized by date.
 
+### Tags at the Right Spot
+
+While the camera is recording, ask everyone who tags in Moment Tagger to stand next to it and tap **Sync** once.
+Within two seconds, their phone plays a short tune. If Soccer-Cam finds it in the recording, their clips show
+the right moment, even when the camera's clock is a few minutes off.
+
+- Everyone can do it, one after another or at the same time. Each phone has its own tune and waits a brief,
+  random moment before it plays.
+- If someone doesn't tap Sync, or their tune isn't found, Soccer-Cam goes by the other people's tunes. If it
+  finds none at all, it goes by the clocks.
+- The camera has to record sound. The sound stays on your computer.
+
 ### Clips From a Tag File
 
 Someone at the game can tag moments in Moment Tagger and send you the tags as a small file. You don't

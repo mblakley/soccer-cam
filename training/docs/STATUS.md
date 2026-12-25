@@ -1,5 +1,16 @@
 # Current Status
 
+## 2026-12-25 — Tags are timed by the tune each phone played next to the camera
+
+- Before a game's tagged moments are cut, Soccer-Cam looks in the untrimmed recording for the short tunes of
+  the people who pressed Sync, and reports how far each phone's clock and the camera's are apart
+  (`task_processors/services/sync_tunes.py`, detector in `utils/sync_tune.py`). See DECISIONS, same date.
+- Without a press, a sound track, or a server that knows the route, clips are cut as before.
+- On 15.9 hours of game sound without any tune, all hundred tunes together gave 2 false finds (0.13 per hour;
+  the aim was at most 0.5), and none at the 12 dB needed when the clocks are more than a minute apart.
+- Crowds and distances were only simulated: made-up tunes mixed into recorded game sound. Not tried yet at a
+  real game, nor with several real phones around a camera.
+
 ## 2026-12-25 — Settings a recording carries itself are kept
 
 - Right after a download Soccer-Cam looks for camera settings inside the MP4 file (XMP) and keeps them as

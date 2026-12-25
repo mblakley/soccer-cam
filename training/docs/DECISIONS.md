@@ -5287,3 +5287,63 @@ box that Adobe's specification (part 3) gives it. Players skip that box. Joining
   without them the segments of a game stay one entry in `game.json`.
 - Without a note nothing changes, and no note can stop a download. Most cameras write none. A download
   that has to rebuild the file (Reolink without direct file access) loses the note.
+
+## 2026-12-25: Every phone has its own tune, and each person's tags are timed by it
+
+**Context.** A tag carries the phone's time and the video the camera's, and the two can be minutes apart.
+A single beep, the same for everyone, can't say whose phone it was, and a referee's whistle or a bird
+can pass for it.
+
+**Decision.** A phone plays five different notes out of six (G6 to E7), 0.2 s each, one second in all.
+There are a hundred tunes; any two differ in at least two notes, also when one starts a note later. The
+press says which tune it was: `v2-G6-E7-B6-C7-D7`.
+
+- **Only tunes somebody played are looked for,** within six minutes of the press. The server ties tags to
+  recordings whose clock is up to five minutes off.
+- **A note counts** when it is louder than the sound beside its pitch and louder than its own pitch
+  while the tune's other notes sound. The weakest of the five notes is the tune's score; 9 dB is
+  needed, and 3 dB more than any other place. A find that says the clocks are more than a minute apart
+  needs 12 dB, because a wrong one would move everybody's tags by minutes.
+- **Several phones at once.** All of them must agree within a second on how far the camera's clock is off.
+  Tunes already found are left out while the rest is looked for again. Each phone waits up to two seconds,
+  at random, before it plays, so that people who press at the same moment aren't heard as one.
+- **One way of looking.** A second, looser look when nobody was found was tried and dropped: it gave most
+  of the false finds (0.61 per hour with it, 0.12 without, on the same 8.3 hours).
+- **Not certain means not found.** The server then times that person by the others' phones. Nobody is
+  asked to play again. Two people with the same tune at about the same moment are both "not found". So is
+  somebody who pressed twice and was heard once, unless another phone shows which press it was.
+- **Where it runs.** In clip discovery, just before the waiting tags are asked for, because a tag is cut
+  only once. Not a pipeline step: a press can arrive days after the recording was processed. If the
+  presses can't be asked for, the tags wait for the next try; if the sound can't be read, they are cut
+  as before.
+- **What leaves the computer:** the place in the video and the difference between the clocks, never sound.
+
+**False finds.** On 15.9 hours of game sound without any tune, all hundred tunes together gave 2 (0.13 per
+hour), and none at 12 dB. The aim was at most 0.5 per hour. The thresholds were set on the first 7.7 of these
+hours.
+
+**Simulated, not real phones around a camera.** Made-up tunes were mixed into recorded sound of six games.
+
+*Crowds:* people whose tags get the right time within a second, by their own tune or the others', when the
+phones start within two seconds of each other. Nobody was more than 1.2 seconds off.
+
+| Phones | 2 | 4 | 6 | 8 | 10 |
+|---|---|---|---|---|---|
+| Right time | 100% | 97.5% | 100% | 99.7% | 99.5% |
+
+*Distance:* tunes found, at the loudness one phone had six feet from a camera, and 10 dB weaker. None was put
+in a wrong place.
+
+| | 6 ft | 12 ft | 30 ft |
+|---|---|---|---|
+| 1 phone, clocks within a minute | 93% | 93% | 91% |
+| 1 phone, clocks 3 minutes apart | 85% | 86% | 82% |
+| 2 phones, clocks within a minute | 98% | 97% | 89% |
+| 2 phones, clocks 3 minutes apart | 96% | 94% | 85% |
+| 1 phone 10 dB weaker, clocks within a minute | 92% | 89% | 78% |
+| 1 phone 10 dB weaker, clocks 3 minutes apart | 83% | 79% | 63% |
+
+**Not measured:** two weaker phones, how far a camera's clock is off at real games, and several real phones
+at once. One real phone six feet from a camera indoors was found 40 times out of 40, with slightly longer
+tunes and an earlier version of the detector. When nobody's tune is found, the tags stay as they were. The rule for
+somebody who pressed twice came after these measurements. It can only turn a find into "not found".
