@@ -210,6 +210,18 @@ def _run(args):
         },
     }
     _write(args.output, document)
+    if args.tracks_out:
+        args.tracks_out.mkdir(parents=True, exist_ok=True)
+        for name, track in tracks.items():
+            _write(
+                args.tracks_out / f"{name}.json",
+                {
+                    "schema": "ball_track/1",
+                    "units": "source_px",
+                    "provenance": document["provenance"],
+                    "frames": {str(f): track[f] for f in sorted(track)},
+                },
+            )
     print(json.dumps({k: document[k] for k in document if k != "provenance"}))
 
 
@@ -226,6 +238,9 @@ def main(argv=None):
     parser.add_argument("--play", nargs="+", required=True, help="first:last")
     parser.add_argument("--field-length", type=float, help="known length, metres")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--tracks-out", type=Path, help="also write each linked track, ball_track/1"
+    )
     _run(parser.parse_args(argv))
 
 
