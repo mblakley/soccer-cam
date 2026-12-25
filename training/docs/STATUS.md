@@ -63,6 +63,13 @@ processor, a laptop only after that. The aim is a smooth path that is roughly ri
 - **Order before 2026-12-25:** a whole
   game beside release 0.6.1 on Lakefront SC 06.07 (practice); the six trainings left of the size round; then once on the unseen
   Lakefront SC Sullivan 06.06, whose finder scores were read before. A swipe set of 58 pictures of the ball at near players' feet is ready.
+- **Before 2027-01-03, after the choosers are decided: the camera's seam has changed.** Since 2026-12-25 08:44 the up/down setting of the seam is
+  16 (0 before): the right half sits 20 to 25 px higher and the left half 15 to 20 px lower. Every game used so far is from before.
+  - `camera_model.CAMERA_MODELS` has one lens per camera model, fitted across the old step. New recordings need their own, chosen by model and by seam
+    setting or date, and no fit may mix the two.
+  - `track_angles` with an `angle_lens` from older games would put a false step of about 1 degree at the seam (reported, to be checked). No hare run passes an `angle_lens`.
+  - A saved seam profile (`stitch_correct`, `seam_realign_profile_path`) from before that time does not fit later recordings.
+  - A difference at the seam between a January game and an older one may be this setting and nothing else.
 - **Open:** a look every 8 frames is a timer. That is fine for tests; what starts a search in the product is
   not decided. The older training games hold few marks, so turf, extra lines and indoor light are barely covered.
 

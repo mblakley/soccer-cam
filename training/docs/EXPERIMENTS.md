@@ -26,6 +26,7 @@ finds themselves, the search times, and where the marks come from.
 | path chooser | clip framer, chosen by itself for this detector | the same, with its own values | yes |
 | view | 45 m, 36 degrees or more | `wide45`, the same | yes |
 | recording | whole, joined, with warm-up and half time | the two halves | **no**; not tested by the check |
+| seam between the two lenses | straightened first if the install has a saved profile | as recorded | **no** on such an install; not tested by the check |
 | outline of the field | found by the product | set by a person | **no**, on purpose: the same for every path |
 | shake correction | off in the plain choice, on in the optimized profile | off | yes for the plain choice |
 
