@@ -2,6 +2,22 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-25 — Result: Detector B at every 8th frame without the charge for lying far from the players is right at 90% on Lakefront 06.07
+
+`run_chooser.ps1`, code `c7ce359f`, from saved finds, 504 marks in play in 100 passages. **Asked:** is it right at 85% (429) or more? Below that, no way that gives Detector B fewer tiles is worth timing. **It is: 453, 89.9%.**
+
+| | right | near (98) | far (406) | ball in the picture | time on a wrong object | time without a position | gaps over 5 s |
+|---|---|---|---|---|---|---|---|
+| every 8, no charge | **453, 89.9%** | 86 | 367 | 471 | 2.8% | 3.9% | 5 |
+| every 8, charge as in the release | 418, 82.9% | 56 | 362 | 448 | 5.6% | 6.7% | 4 |
+| release 0.6.1, every 4, with the charge | 436, 86.5% | 59 | 377 | 469 | 7.1% | 1.8% | 4 |
+| the hare alone, every 8, with the charge | 379, 75.2% | 40 | 339 | 412 | 15.9% | 0.3% | 0 |
+
+- Without the charge 46 marks are gained and 11 lost against the same finds with it. Against the release 45 are gained and 28 lost: +17, 95% interval by passage -13 to +49, so a lead over the release is not shown. The gain is near the
+  camera (+27), far away it loses 10.
+- **It says little about new games:** Detector B trained on this one. Fairport 05.30 decides on the charge by the rule closed before.
+- **It is no way for an ordinary PC:** every tile at 13,500 looks takes far more than 8 hours there. It is the most that a way with fewer tiles can be measured against.
+
 ## 2026-12-25 — Planned: the hare's finds that stand still take no place; rule fixed before anything of Fairport 05.30 is read
 
 **Why.** The entry below failed because the narrow ways have no position more often. On Lakefront 06.07 the far ball is mostly in the hare's list, only not on top: where Detector B has a find at the ball, its tile is among the
