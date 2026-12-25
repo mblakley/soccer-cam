@@ -2,6 +2,30 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-24 — Result: scoring a find on several frames does not pass on four unseen games
+
+The plan and rule are under "does scoring a find on several frames hold up on unseen games?" below. Job 3134k, code
+`b42c3ccb`, v8 seed 1, 476 marks. There were two tries, the two scores; **neither passes, and neither is built.**
+
+| Ball is the first find | One frame, as now | Average of the scores | Averaged input |
+|---|---:|---:|---:|
+| Pittsford 05.07 (207 marks) | 113 | 124 | 73 |
+| West Seneca 05.31 (79) | 49 | 49 | 29 |
+| Fairport 06.06 (69) | 37 | 39 | 26 |
+| Sullivan 06.06 (121) | 68 | 70 | 58 |
+| **Together (476)** | **267** | **282** | **186** |
+| near (316) / far (160) | 198 / 69 | 212 / 70 | 136 / 50 |
+
+- **Average of the scores:** 41 marks won and 26 lost, so 15 more; 24 were needed. The 95% interval is -1 to +31, so it may also do
+  nothing. The other two parts of the rule hold: three games gain, none loses, and neither near nor far gets worse. 11 of the 15
+  come from one game.
+- **Averaged input:** 19 won, 100 lost. Clearly worse.
+- **Following a find works:** 74 of 75 near pairs and 82 of 90 far pairs hold (36 and 41 if the place is not moved). So the
+  frames were looked at in the right place, and what they add is little.
+- **Cost:** 100 extra crops a search, on top of 358.
+- With the 12 finds on the field that are followed, the ball can be first in at most 326 of the 476 marks, 59 more than now.
+- These games have now been used for one more decision about the hare.
+
 ## 2026-12-24 — Plan: is it right to charge a find for lying far from the players?
 
 **Why.** The path chooser adds a cost of 2.5 to a find whose 4th-nearest player is more than 12 degrees away and which lies more
