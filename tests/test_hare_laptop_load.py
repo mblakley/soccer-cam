@@ -37,6 +37,7 @@ while not (folder / "go").exists(): time.sleep(0.01)
 
 
 def test_parts_start_together_and_a_failing_one_ends_the_run(tmp_path):
+    pytest.importorskip("psutil")
     a = argparse.Namespace(stage=tmp_path, least_gb=0, seconds=1)
     command = [sys.executable, "-c", FAKE]
     good = ll.one_run(a, ("hare", "film"), command)
@@ -48,6 +49,7 @@ def test_parts_start_together_and_a_failing_one_ends_the_run(tmp_path):
 
 
 def test_too_little_free_memory_is_refused(tmp_path):
+    pytest.importorskip("psutil")
     a = argparse.Namespace(stage=tmp_path, least_gb=1e6, seconds=1)
     with pytest.raises(SystemExit, match="GB of memory"):
         ll.one_run(a, ("hare",), [])
