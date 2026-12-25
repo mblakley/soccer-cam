@@ -61,9 +61,13 @@ final class TestScore {
         return minutes > 0 && badMinutes == 0 && skipped == 0;
     }
 
-    synchronized String text() {
-        String verdict = minutes == 0 ? "The first result comes after one minute."
-                : good() ? "PASS so far: this phone keeps up."
+    enum Stage { RUNNING, COMPLETE, CUT_SHORT }
+
+    synchronized String text(Stage stage) {
+        String verdict = minutes == 0 ? stage == Stage.RUNNING ? "The first result comes after one minute." : "No result: the test ended too early."
+                : good() ? stage == Stage.RUNNING ? "PASS so far: this phone keeps up."
+                        : stage == Stage.COMPLETE ? "PASS: this phone kept up for " + minutes + " minutes."
+                        : "No problem in " + minutes + " minutes, but the test was not finished."
                 : "FAIL: " + (firstProblem != null ? "first problem in " + firstProblem : "pictures left out") + ".";
         return verdict + "\n\nMinutes: " + minutes + ", with a problem: " + badMinutes + "\nPictures: " + in + " in, " + out + " out, "
                 + skipped + " left out\nHottest level: " + hottest + " of 6\n\nminute, pictures, slowest, battery, battery heat (newest first)\n" + lines;

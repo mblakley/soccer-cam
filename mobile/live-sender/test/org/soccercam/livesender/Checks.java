@@ -184,7 +184,9 @@ final class Checks {
         check(!good.good(), "no verdict before the first minute");
         minute(good, 1200, 1185, 1500, 0);
         minute(good, 1200, 1200, 200, 2);
-        check(good.good() && good.text().startsWith("PASS"), "good phone");
+        check(good.good() && good.text(TestScore.Stage.RUNNING).startsWith("PASS so far"), "good phone");
+        check(good.text(TestScore.Stage.COMPLETE).startsWith("PASS: "), "good phone at the end");
+        check(!good.text(TestScore.Stage.CUT_SHORT).contains("PASS"), "stopped early is no pass");
         int[][] bad = {{1100, 200, 0}, {1200, 1500, 0}, {1200, 200, 3}};
         String[] why = {"too slow", "too late", "too hot"};
         for (int i = 0; i < bad.length; i++) {
@@ -192,7 +194,7 @@ final class Checks {
             minute(score, 1200, 1200, 200, 0);
             minute(score, 1200, bad[i][0], bad[i][1], bad[i][2]);
             minute(score, 1200, 1200, 200, 0);
-            check(!score.good() && score.text().startsWith("FAIL: first problem in minute 2, " + why[i]), why[i]);
+            check(!score.good() && score.text(TestScore.Stage.COMPLETE).startsWith("FAIL: first problem in minute 2, " + why[i]), why[i]);
         }
         TestScore left = new TestScore();
         left.skipped(1);

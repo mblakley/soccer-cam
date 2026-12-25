@@ -28,6 +28,7 @@ final class PhoneTest implements Job {
     private final TestScore score = new TestScore();
     private volatile boolean stopped;
     private volatile boolean finished;
+    private volatile TestScore.Stage stage = TestScore.Stage.RUNNING;
     private volatile String state = "Starting";
     private volatile String chip = "";
 
@@ -93,6 +94,7 @@ final class PhoneTest implements Job {
                 }
             }
             state = stopped ? "Stopped by hand" : "Finished";
+            stage = stopped ? TestScore.Stage.CUT_SHORT : TestScore.Stage.COMPLETE;
         } catch (IOException | RuntimeException e) {
             state = "FAIL: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
         } catch (InterruptedException e) {
@@ -100,6 +102,9 @@ final class PhoneTest implements Job {
         } finally {
             if (cut != null) {
                 cut.close();
+            }
+            if (stage == TestScore.Stage.RUNNING) {
+                stage = TestScore.Stage.CUT_SHORT;
             }
             save();
             finished = true;
@@ -163,12 +168,12 @@ final class PhoneTest implements Job {
 
     @Override
     public String summary() {
-        return "test " + state + " " + chip + " " + score.text().replace("\n", " | ");
+        return "test " + state + " " + chip + " " + score.text(stage).replace("\n", " | ");
     }
 
     @Override
     public String text() {
         return "Phone test: " + state + "\n" + Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE
-                + "\n" + chip + "\n\n" + score.text();
+                + "\n" + chip + "\n\n" + score.text(stage);
     }
 }
