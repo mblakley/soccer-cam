@@ -198,3 +198,33 @@ def test_a_code_export_names_its_commit_without_git(tmp_path, monkeypatch):
     monkeypatch.setattr(ball_sources.subprocess, "run", missing)
     (tmp_path / "COMMIT").write_text("abc123\n")
     assert ball_sources.code_commit(tmp_path) == "abc123"
+
+
+def test_read_labels_orders_mixed_timestamps(tmp_path):
+    """Epoch-second and ISO timestamps in one file: the latest label wins."""
+    from training.player_tracks.ball_sources import read_labels
+
+    game = {"segments": [{"seg": "s0", "global_offset": 100}]}
+    path = tmp_path / "ball_labels.jsonl"
+    rows = [
+        {
+            "seg": "s0",
+            "f": 4,
+            "a": "ball",
+            "p": [1, 2],
+            "src": "human",
+            "ts": 1783737468,
+        },
+        {
+            "seg": "s0",
+            "f": 4,
+            "a": "not_visible",
+            "src": "human",
+            "ts": "2026-07-06T15:22:37+00:00",
+        },
+        {"seg": "s0", "f": 8, "a": "ball", "p": [3, 4], "src": "human"},
+    ]
+    path.write_text("\n".join(json.dumps(r) for r in rows))
+    labels = read_labels(path, game)
+    assert labels[104] == ("ball", [1, 2])
+    assert labels[108] == ("ball", [3, 4])

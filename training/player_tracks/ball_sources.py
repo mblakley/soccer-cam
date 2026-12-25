@@ -45,6 +45,7 @@ import hashlib
 import json
 import subprocess
 from collections import Counter
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -226,6 +227,13 @@ def payload(track, start, end, provenance):
     }
 
 
+def _label_time(ts):
+    """A label's time as a sortable UTC ISO string; some label tools wrote epoch seconds."""
+    if isinstance(ts, int | float):
+        return datetime.fromtimestamp(ts, UTC).isoformat()
+    return ts or ""
+
+
 def read_labels(path, game):
     """Latest human label per global frame."""
     offsets = {s["seg"]: s["global_offset"] for s in game["segments"]}
@@ -235,7 +243,7 @@ def read_labels(path, game):
             row = json.loads(line)
             if "_meta" not in row and row.get("src") == "human":
                 rows.append(row)
-    rows.sort(key=lambda r: r.get("ts", ""))
+    rows.sort(key=lambda r: _label_time(r.get("ts")))
     return {offsets[r["seg"]] + r["f"]: (r["a"], r.get("p")) for r in rows}
 
 
