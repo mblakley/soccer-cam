@@ -17,7 +17,7 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
   corner of the picture (x 6600 to 7180, y 1540 to 1950), while the release moves about on the far side. It looks like a second ball that somebody plays with. Read from the saved positions, nobody has looked at the pictures, and there are no marks in
   these minutes, so the table's 96.7% cannot show it.
 - **So the charge costs the ball near the camera and protects against a ball beside the field.** Fairport 05.30 has a passage of that kind (frames 16280 to 17304), named in the rule before the run.
-- **An idea, not planned:** the charge only for finds outside the outline. It would need a rule and an unused game of its own, because it comes from these results.
+- **What follows:** the charge only for finds outside the outline, `release-beside`, added to the rule for Fairport 05.30 as a third form before that game was read.
 
 ## 2026-12-25 — Result: Detector B at every 8th frame without the charge for lying far from the players is right at 90% on Lakefront 06.07
 
@@ -209,6 +209,13 @@ lost. Without the charge the search for players could be much rarer, but not dro
   unless the charge in metres has at least 2 in 100 more marks right in play (6 of 280), because the charge needs the players at every look, about 3.2 hours a game on an ordinary PC, and without it they can be looked
   for much more rarely. If neither passes, the release stays as it is. With this the rule is closed; nothing of Fairport 05.30 had been counted.
 - **Only one form goes to Sullivan 06.06,** once.
+
+**A third form, added on 2026-12-25 after Fairport 05.28 was seen and before anything of Fairport 05.30 was read.** It was thought of because of what failed on 05.28 (entry above), so that game and Lakefront 06.07 only inform.
+- **`release-beside`** is today's charge, in degrees, with today's limits and its need for twelve players, but only for finds outside the field outline. The outline is the game's `field_polygon`, as the chooser and point 7 have it.
+  Outside is beyond the line, with no margin, as in point 7; a find on the line is on the field. No number is new and none is tuned.
+- **The same eight points and limits** as for the other two, on Fairport 05.30, against `release`.
+- **It is considered only if neither `release-off` nor `release-metres` passes.** Then it goes on alone, if it passes. If all three fail, the release stays as it is.
+- If it is not tested, read by the review session and run on the two other games within an hour after the search of 05.30 is done, it stays out and gets a rule and a game of its own later.
 
 ## 2026-12-25 — Result on Lakefront 06.07 and three clips: without the charge the release gets better, but has more gaps
 

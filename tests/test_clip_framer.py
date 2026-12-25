@@ -322,3 +322,47 @@ def test_far_from_the_players_can_be_measured_on_the_ground():
         True,
     ]  # the last has no place on the ground
     assert not any(far(metres, 11))  # too few players to say
+
+
+def test_only_a_find_beside_the_field_can_be_far_from_the_players():
+    size, field = (7680, 2160), [[500, 600], [7200, 600], [7200, 1700], [500, 1700]]
+    players = track_angles([(1000.0 + 20 * i, 1500.0) for i in range(12)], *size)
+    # near the players; far off on the field; on its line; beside it far off; beside it near the players
+    finds = np.array([[1100.0, 1500.0], [6500.0, 1500.0], [7200.0, 1500.0], [7300.0, 1650.0], [1100.0, 1750.0]])  # fmt: skip
+    cfg = TrackConfig(great_circle=True, play_zone_kth=4)
+    beside = replace(cfg, play_only_beside=True)
+
+    def far(cfg, count=12, outline=field):
+        at = track_angles(finds, *size)
+        return away_from_play(finds, at, players[:count], None, cfg, outline=outline).tolist()  # fmt: skip
+
+    assert far(cfg) == [False, True, True, True, False]
+    assert far(beside) == [False, False, False, True, False]
+    assert not any(far(beside, 11))
+    with pytest.raises(ValueError, match="outline"):
+        far(beside, outline=None)
+
+
+def test_the_path_leaves_a_second_ball_beside_the_field_but_follows_the_ball_far_from_the_players():
+    field = [[500, 600], [7200, 600], [7200, 1700], [500, 1700]]
+    size, times = (7680, 2160), np.arange(8) * 0.2
+    players = track_angles([(1000.0 + 20 * i, 900.0) for i in range(12)], *size)
+
+    def follow(other, **more):
+        cfg = TrackConfig(angular_link=True, great_circle=True, play_zone_cost=2.5, play_zone_kth=4, **more)  # fmt: skip
+        rows = [np.array([[1100.0, 900.0, 0.35], [*other, 0.85]]) for _ in times]
+        choice, _ = track_ball(
+            times,
+            rows,
+            FlatField(),
+            cfg=cfg,
+            image_size=size,
+            player_angles=[players] * len(times),
+            outline=field,
+        )
+        return set(choice.tolist())
+
+    on_the_field, beside_it = (6500.0, 1500.0), (7300.0, 1650.0)
+    assert follow(on_the_field) == follow(beside_it) == {0}  # as in the product
+    assert follow(on_the_field, play_only_beside=True) == {1}
+    assert follow(beside_it, play_only_beside=True) == {0}

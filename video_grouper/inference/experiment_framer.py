@@ -83,6 +83,8 @@ class TrackConfig:
     # 9 m along the near touchline and 21 m along the far one. The degrees still judge a find with no place on the field.
     play_lonely_m: float = 0.0
     play_center_m: float = 0.0
+    # Only a find outside the field outline can be "far from the players"; one on the field never is.
+    play_only_beside: bool = False
     restart_deg_cost: float = 0.0
     # Angles the tracker links and zones in (only with angular_link). Empty: the ideal
     # equirectangular panorama (pixel_to_yaw_pitch), which is also the adopted camera model
@@ -330,14 +332,44 @@ def remove_fixed(
 
 
 def away_from_play(
-    xy, angles, player_angles, geometry, cfg, field_yaw_span_deg=None, player_feet=None
+    xy,
+    angles,
+    player_angles,
+    geometry,
+    cfg,
+    field_yaw_span_deg=None,
+    player_feet=None,
+    outline=None,
 ):
     """Which finds lie far from the players: the ``play_zone_kth`` nearest is far off, and so is their middle.
 
     ``xy`` are the finds in source pixels and ``angles`` their ``track_angles``; the players are those on the
-    field, ``player_feet`` in pixels. With fewer than 12 nothing can be said, and nothing is far."""
+    field, ``player_feet`` in pixels. With fewer than 12 nothing can be said, and nothing is far. With
+    ``play_only_beside`` nothing within ``outline``, the field in source pixels, or on its line is far."""
+    if cfg.play_only_beside and outline is None:
+        raise ValueError("play_only_beside needs the field outline")
     if len(player_angles) < 12 or not len(xy):
         return np.zeros(len(xy), dtype=bool)
+    if cfg.play_only_beside:
+        import cv2  # noqa: PLC0415
+
+        field_px = np.asarray(outline, dtype=np.float32).reshape(-1, 1, 2)
+        beside = np.array(
+            [
+                cv2.pointPolygonTest(field_px, (float(p[0]), float(p[1])), False) < 0
+                for p in xy
+            ]
+        )
+        anywhere = replace(cfg, play_only_beside=False)
+        return beside & away_from_play(
+            xy,
+            angles,
+            player_angles,
+            geometry,
+            anywhere,
+            field_yaw_span_deg,
+            player_feet,
+        )
     scale = 1.0
     if (
         cfg.play_zone_scale_by_field
@@ -375,6 +407,7 @@ def track_ball(
     play_zone_support=None,
     gap_diameter_px=NEAR_PX,
     player_feet=None,
+    outline=None,
 ):
     """Shortest path over rows. Return the index (or -1) and link flag per frame.
 
@@ -448,6 +481,7 @@ def track_ball(
                 cfg,
                 field_yaw_span_deg,
                 None if player_feet is None else player_feet[k],
+                outline,
             )
             if play_zone_support is not None:
                 out_of_play &= ~play_zone_support[k]
@@ -1218,6 +1252,7 @@ def plan_clip(
         play_zone_support=play_zone_support,
         gap_diameter_px=NEAR_PX * width / NATIVE[0] if near_canvas else NEAR_PX,
         player_feet=p_feet,
+        outline=polygon,
     )
     ball_xy, conf = ball_series(times[span], rows, choice, is_link, geometry, track_cfg)
     straight = ball_xy.copy()

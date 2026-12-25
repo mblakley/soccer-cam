@@ -74,6 +74,7 @@ $ways = [ordered]@{
   'hare-off-out2'  = @('hare', 8, ($spare + @('--crowd', 'off', '--outside-weight', '0.135')))
   'release-off'    = @('b', 4, @('--crowd', 'off'))
   'release-metres' = @('b', 4, @('--crowd', 'metres'))
+  'release-beside' = @('b', 4, @('--crowd', 'beside'))
   'release-off-out1' = @('b', 4, @('--crowd', 'off', '--outside-weight', '0.37'))
   'hare-every4'    = @('hare', 4, $spare)
   # Detector B's finds near the camera, the hare's beyond: the most that B scoring the hare's near finds could give
@@ -182,8 +183,8 @@ function Get-Play($info) {
 
 # the rule for dropping the charge far from the players (charge_rule.py)
 function Test-Charge([string]$name, [string[]]$players) {
-  foreach ($w in 'release-off', 'release-metres') {
-    $to = if ($w -eq 'release-off') { "$Work\charge-$name.json" } else { "$Work\charge-metres-$name.json" }
+  foreach ($w in 'release-off', 'release-metres', 'release-beside') {
+    $to = if ($w -eq 'release-off') { "$Work\charge-$name.json" } else { "$Work\charge-$($w.Substring(8))-$name.json" }
     if ('release' -notin $names -or $w -notin $names -or (Test-Path $to)) { continue }
     $a = @('-m', 'training.experiments.hare.charge_rule', '--table', "$Work\table-$name.json", '--out-dirs', "$Work\out\$name",
            '--way', $w, '--players') + $players

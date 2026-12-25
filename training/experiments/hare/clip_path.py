@@ -35,11 +35,13 @@ NEAR_Y = 1000  # px from the top of a 2160 px picture: near the camera from here
 OUTSIDE_GAP_S = 10.0  # sightings beside the field this close in time are one passage
 STRIKE_PX, STRIKE_ROUNDS, PLAYING = 60, 5, 12
 # The path chooser charges a find that lies far from the players (against spare balls). "off" charges nothing. "metres"
-# has the limits the degrees have in the middle of an 11v11 field, but the same everywhere on it.
+# has the limits the degrees have in the middle of an 11v11 field, but the same everywhere on it. "beside" is the charge
+# of the product, but only for finds outside the field outline (beyond the line, no margin).
 CROWD: dict[str, dict | None] = {
     "degrees": None,  # as in the product
     "off": {"play_lonely_deg": 360.0},
     "metres": {"play_lonely_m": 15.0, "play_center_m": 35.0},
+    "beside": {"play_only_beside": True},
 }
 
 
