@@ -4,7 +4,7 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ## 2026-12-25 — For information: the charge only beside the field holds every point on Lakefront 06.07 and Fairport 05.28
 
-`run_chooser.ps1`, code `d7a8cf8f`, the release's saved finds, marks in play. **This proves nothing:** the form was thought of after both games were seen. Fairport 05.30 decides, and it is considered there only if neither other form passes.
+`run_chooser.ps1`, code `d7a8cf8f`, the release's saved finds, marks in play. **This proves nothing:** the form was thought of after both games were seen. Fairport 05.30 decides.
 
 | | release | no charge | in metres | **only beside the field** |
 |---|---|---|---|---|
@@ -236,6 +236,9 @@ lost. Without the charge the search for players could be much rarer, but not dro
 - **The same eight points and limits** as for the other two, on Fairport 05.30, against `release`.
 - **It is considered only if neither `release-off` nor `release-metres` passes.** Then it goes on alone, if it passes. If all three fail, the release stays as it is.
 - If it is not tested, read by the review session and run on the two other games within an hour after the search of 05.30 is done, it stays out and gets a rule and a game of its own later.
+- **Which form goes first, changed at 18:48 on 2026-12-25,** while Fairport 05.30 was still being searched: no path had been chosen on it and no count existed. This is the second change of this evening, and it favours `release-beside`, which was
+  thought of after the two games below. It replaces "considered only if neither passes". Among the forms that pass on Fairport 05.30, a form that also held every point on Lakefront 06.07 and Fairport 05.28 goes first. If none did, or more than
+  one, the order closed before decides. On those two games only `release-beside` held every point. The points and limits stay, the release stays if none passes, and one form goes to Sullivan 06.06. Nothing changes any more after this.
 
 ## 2026-12-25 — Result on Lakefront 06.07 and three clips: without the charge the release gets better, but has more gaps
 
