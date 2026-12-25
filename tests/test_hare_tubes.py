@@ -85,8 +85,13 @@ def test_the_averaged_input_keeps_what_is_followed_and_blurs_the_rest(model):
     add(model, lambda t: [(300 + 12 * (t - T), 300, 240), (360, 300, 240)], noise=30)
     path = {t: (300.0 + 12 * (t - T), 300.0) for t in range(T - 4, T + 5)}
     seen = {}
-    model._run = lambda x, x0, y0, w, h: seen.update(x=x, at=(x0, y0))
-    tubes.averaged_peaks(model, T, path)
+
+    def run(x, x0, y0, w, h):
+        seen.update(x=x, at=(x0, y0))
+        model.last_candidate_peaks = [(300.0, 300.0, 0.7)]
+
+    model._run = run
+    assert tubes.averaged_peaks(model, T, path) == [(300.0, 300.0, 0.7)]
     assert seen["at"] == (172, 172) and seen["x"].shape == (7, 256, 256)
     red = seen["x"][0] / 4 + 0.5
     assert red[125:131, 125:131].mean() == pytest.approx(240 / 255, abs=0.05)

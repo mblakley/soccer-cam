@@ -108,6 +108,9 @@ def test_finds_path_and_time_are_counted_by_the_nearest_player(
     one = [str(v) for v in ("--work", tmp_path, "--marks", m, "--finds", f)]
     mg.main(["players", *one, "--players", str(p), "--out", str(out)])
     assert json.loads(out.read_text())["all"]["clear"]["marks"] == 2
+    steps = tmp_path / "steps.json"
+    mg.main(["holders", *one, "--players", str(p), "--out", str(steps)])
+    assert json.loads(steps.read_text())["together"]["all"]
     # corrected marks name their video in another place
     m = write("m.json", {"summary": {"clip": {"source_sha256": sha}}, "samples": samples})  # fmt: skip
     assert mg.by_player(mg.read_clip(tmp_path, m, f, p))[0] == rows

@@ -42,13 +42,23 @@ $env:PYTHONUNBUFFERED = '1'
 $env:PYTHONDONTWRITEBYTECODE = '1'
 $env:PATH = "$(Split-Path (Split-Path $Python))\Lib\site-packages\torch\lib;$env:PATH"   # onnxruntime's CUDA files
 Start-Step @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest", 'tests/test_hare_near_feet.py')
-foreach ($part in 'trial', 'set') {
-  if (Test-Path "$Work\$part\manifest.json") { Say "kept: $Work\$part"; continue }
-  $a = @('-m', 'training.experiments.hare.near_feet', '--game-dir') + $folders + @('--run', $Run)
-  $a += @('--person-model', $PersonModel, '--person-sha256', $PersonSha, '--stage', "$Work\stage", '--title', $Title)
-  $a += @('--out', "$Work\$part", '--holdout', 'training/holdouts/hare.json')
-  $a += @('--registry', "\\$Server\video\training_data\game_registry.json", '--holdout-sets-dir', "\\$Server\training\far_label", '--require-clean')
-  if ($part -eq 'trial') { $a += @('--segments', '1', '--looks', '8', '--count', '10') } else { $a += @('--count', "$Count") }
-  Start-Step $a
+# the game registry names the games as F:\..., the server's own drive letter; the held sets are found through it
+$mapped = $false
+if (-not (Test-Path 'F:\')) {
+  New-PSDrive -Name F -PSProvider FileSystem -Root "\\$Server\video" -Persist -Scope Global | Out-Null
+  $mapped = $true
+}
+try {
+  foreach ($part in 'trial', 'set') {
+    if (Test-Path "$Work\$part\manifest.json") { Say "kept: $Work\$part"; continue }
+    $a = @('-m', 'training.experiments.hare.near_feet', '--game-dir') + $folders + @('--run', $Run)
+    $a += @('--person-model', $PersonModel, '--person-sha256', $PersonSha, '--stage', "$Work\stage", '--title', $Title)
+    $a += @('--out', "$Work\$part", '--holdout', 'training/holdouts/hare.json')
+    $a += @('--registry', "\\$Server\video\training_data\game_registry.json", '--holdout-sets-dir', "\\$Server\training\far_label", '--require-clean')
+    if ($part -eq 'trial') { $a += @('--segments', '1', '--looks', '8', '--count', '10') } else { $a += @('--count', "$Count") }
+    Start-Step $a
+  }
+} finally {
+  if ($mapped) { Remove-PSDrive F -Force -ErrorAction SilentlyContinue }
 }
 Say 'DONE: the set is ready to be looked through'

@@ -64,11 +64,16 @@ def refuse_role(game_id: str, role: str, held_games=()) -> None:
 # ---------------------------------------------------------------- labels
 
 
+def _held_games(doc: dict) -> set[str]:
+    """Every held game of a hold-out file, those without a registry entry too."""
+    return set(doc["games"]) | set(doc.get("unregistered", ()))
+
+
 def _require_committed(sets, games) -> None:
     """A hare hold-out list may add to the committed one, never leave any of it out."""
     want = json.loads(HOLDOUT_FILE.read_bytes())
     missing = sorted(set(want["sets"]) - set(sets)) + sorted(
-        set(want["games"]) - set(games)
+        _held_games(want) - set(games)
     )
     if missing:
         raise SystemExit(
@@ -80,8 +85,9 @@ def holdout_lists(path) -> tuple[list[str], list[str]]:
     """``(sets, games)`` of a hold-out file, sorted, for a tool that reads no labels itself and
     checks its input against what the builder recorded."""
     doc = json.loads(Path(path).read_bytes())
-    _require_committed(doc["sets"], doc["games"])
-    return sorted(doc["sets"]), sorted(doc["games"])
+    games = _held_games(doc)
+    _require_committed(doc["sets"], games)
+    return sorted(doc["sets"]), sorted(games)
 
 
 def load_hare_holdout(args):

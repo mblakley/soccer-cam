@@ -265,7 +265,8 @@ def read_clip(work, marks, finds, players) -> dict:
 
 def path_steps(clip) -> list[tuple]:
     """The steps between the path's looks at most ``BRIDGE_S`` apart whose ends can be judged."""
-    path, state, people = clip["path"], clip["state"], clip["people"]
+    path = {t: p[:2] for t, p in clip["path"].items()}  # without where it came from
+    state, people = clip["state"], clip["people"]
     frames = [t for t in sorted(path) if t in people]
     return [
         (

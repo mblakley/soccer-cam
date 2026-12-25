@@ -246,7 +246,8 @@ def main(argv=None):
     for folder, gj in docs:
         offsets = seg_offsets(gj["segments"])
         marks = label_verdicts(folder / "ball_labels.jsonl")
-        taken = {offsets[k[0]] + int(k[1]) for k in marks if k[0] in offsets}
+        away = [*marks, *holdout.frames.get(gj["game_id"], ())]  # held frames too
+        taken = {offsets[k[0]] + int(k[1]) for k in away if k[0] in offsets}
         fps = float(gj["segments"][0]["fps"])
         moments = likely_moments(folder / REFERENCE, gj, taken, fps)
         chosen = spread(moments, gj, fps, a.segments, a.looks, rng)

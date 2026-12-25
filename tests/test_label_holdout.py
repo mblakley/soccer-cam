@@ -105,6 +105,17 @@ def test_unknown_names_and_missing_lists_fail(world):
         load_holdout(path)
 
 
+def test_a_game_without_a_registry_entry_is_held_until_it_has_one(world):
+    path = world.root / "later.json"
+    doc = {"sets": [], "games": ["g1"], "unregistered": ["g2"]}
+    path.write_text(json.dumps(doc))
+    held = load_holdout(path, registry_path=world.registry, far_label_dir=world.far)
+    assert held.games == {"g1", "g2"}
+    path.write_text(json.dumps({"sets": [], "games": [], "unregistered": ["g1"]}))
+    with pytest.raises(ValueError, match="registered now"):
+        load_holdout(path, registry_path=world.registry, far_label_dir=world.far)
+
+
 def test_a_held_set_whose_frames_are_unknown_stops_a_game_file_read(world):
     world.rows(row(1, "s"))
     world.set("unmerged", [5], clip="D:/elsewhere/raw.mp4")

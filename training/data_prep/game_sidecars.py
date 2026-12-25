@@ -580,25 +580,35 @@ def load_holdout(
 ) -> HoldOut:
     """An experiment's committed hold-out file: ``{"sets": [...], "games": [...]}``, both lists
     given even when empty. An unknown set or game name raises, and so does a held set whose frames
-    cannot all be placed. The registry and the labelling sets are read only when something is held
+    cannot all be placed. ``"unregistered"`` may list games to hold out that have recordings but no
+    registry entry yet; one that has an entry raises, so it is moved to ``"games"``. The registry and the labelling sets are read only when something is held
     out."""
     raw = Path(path).read_bytes()
     doc = json.loads(raw)
     for key in ("sets", "games"):
         if not isinstance(doc.get(key), list):
             raise ValueError(f"{path}: needs a list under {key!r} (it may be empty)")
-    unknown_keys = set(doc) - {"sets", "games", "note"}
+    unknown_keys = set(doc) - {"sets", "games", "unregistered", "note"}
     if unknown_keys:
         raise ValueError(f"{path}: unknown keys {sorted(unknown_keys)}")
     sets, games = frozenset(doc["sets"]), frozenset(doc["games"])
+    later = doc.get("unregistered", [])
+    if not isinstance(later, list):
+        raise ValueError(f"{path}: 'unregistered' must be a list")
+    later = frozenset(later)
     base = {"file": str(path), "sha256": hashlib.sha256(raw).hexdigest()}
-    if not sets and not games:
+    if not sets and not games and not later:
         return HoldOut(**base)
 
     registry = json.loads(Path(registry_path).read_text(encoding="utf-8-sig"))
-    unknown = games - {g["game_id"] for g in registry}
-    if unknown:
-        raise ValueError(f"{path}: unknown games {sorted(unknown)}")
+    known = {g["game_id"] for g in registry}
+    if games - known:
+        raise ValueError(f"{path}: unknown games {sorted(games - known)}")
+    if later & known:
+        raise ValueError(
+            f"{path}: registered now, move to 'games': {sorted(later & known)}"
+        )
+    games |= later
     frames: dict[str, set] = {}
     seen: set[str] = set()
     placed: set[str] = set()

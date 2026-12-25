@@ -172,11 +172,15 @@ def test_a_held_game_is_never_a_training_game_but_stays_a_test_game():
 def test_a_hare_holdout_may_not_leave_out_anything_committed(tmp_path):
     committed = json.loads(hc.HOLDOUT_FILE.read_bytes())
     sets, games = hc.holdout_lists(hc.HOLDOUT_FILE)
-    assert sets == sorted(committed["sets"]) and games == sorted(committed["games"])
+    every = committed["games"] + committed["unregistered"]
+    assert sets == sorted(committed["sets"]) and games == sorted(every)
     short = tmp_path / "short.json"
     short.write_text(
         json.dumps({"sets": committed["sets"][1:], "games": committed["games"]})
     )
+    with pytest.raises(SystemExit, match="leaves out"):
+        hc.holdout_lists(short)
+    short.write_text(json.dumps(committed | {"unregistered": []}))
     with pytest.raises(SystemExit, match="leaves out"):
         hc.holdout_lists(short)
 
