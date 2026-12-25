@@ -82,6 +82,9 @@ final class Scout implements Relay.Follower {
                 source = from;
                 reader.read(from, eyes);
             } catch (IOException | RuntimeException e) {
+                if (stopped) {
+                    return;
+                }
                 state = "can't see the play (" + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()) + ")";
             }
             for (int i = 0; i < 20 && !stopped; i++) {

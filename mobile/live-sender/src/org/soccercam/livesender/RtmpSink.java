@@ -34,6 +34,7 @@ final class RtmpSink implements AutoCloseable {
     private final Map<Integer, Incoming> incoming = new HashMap<>();
     private int streamId;
     private volatile IOException failure;
+    private Thread listener;
     long bytesSent;
 
     private static final class Incoming {
@@ -142,7 +143,7 @@ final class RtmpSink implements AutoCloseable {
         out.flush();
         waitFor("onStatus", -1);
         socket.setSoTimeout(0);
-        Thread listener = new Thread(this::listen, "rtmp-replies");
+        listener = new Thread(this::listen, "rtmp-replies");
         listener.setDaemon(true);
         listener.start();
     }
@@ -315,6 +316,18 @@ final class RtmpSink implements AutoCloseable {
             message(5, 8, streamId, time, new byte[] {(byte) 0xaf, 1}, frame.data);
         }
         flush();
+    }
+
+    /** Tells the server that this was the end and waits a moment for it to take everything. */
+    void finish() throws IOException {
+        message(3, 20, 0, 0, new Amf().text("FCUnpublish").number(6).nothing().text(key).bytes());
+        message(3, 20, 0, 0, new Amf().text("deleteStream").number(7).nothing().number(streamId).bytes());
+        flush();
+        try {
+            listener.join(1_500);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Override

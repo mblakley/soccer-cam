@@ -54,6 +54,14 @@ public final class SendService extends Service {
         context.stopService(new Intent(context, SendService.class));
     }
 
+    /** What the Stop button does: the last seconds still go out; asked again, it ends at once. */
+    static void end(Context context) {
+        Job now = job;
+        if (now == null || !now.finish()) {
+            stop(context);
+        }
+    }
+
     @Override
     @SuppressWarnings("deprecation")
     public int onStartCommand(Intent intent, int flags, int startId) {

@@ -27,4 +27,18 @@ final class HoldBack {
         }
         return ready;
     }
+
+    /** Nothing more arrives, but time goes on: gives back what is old enough after this many more milliseconds. */
+    List<Frame> later(long ms) {
+        List<Frame> ready = new ArrayList<>();
+        newest += ms;
+        while (!kept.isEmpty() && kept.peekFirst().timeMs <= newest - holdMs) {
+            ready.add(kept.poll());
+        }
+        return ready;
+    }
+
+    boolean isEmpty() {
+        return kept.isEmpty();
+    }
 }

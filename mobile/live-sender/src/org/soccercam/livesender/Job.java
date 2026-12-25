@@ -6,6 +6,18 @@ interface Job {
 
     void stop();
 
+    /**
+     * The person wants to end it: sends what is still on its way, then `finished` turns true. False when there is
+     * nothing to wait for, or when the person asks again: then `stop` is right.
+     */
+    default boolean finish() {
+        return false;
+    }
+
+    default boolean finishing() {
+        return false;
+    }
+
     /** One line for the log. */
     String summary();
 

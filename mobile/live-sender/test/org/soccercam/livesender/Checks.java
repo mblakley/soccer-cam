@@ -42,6 +42,7 @@ final class Checks {
         rate();
         routes(samples.resolve("4096x1152.h265"));
         dead(samples.resolve("4096x1152.h265"));
+        finishing(samples.resolve("4096x1152.h265"));
         System.out.println(passed + " checks passed");
     }
 
@@ -793,6 +794,177 @@ final class Checks {
             check(visits.size() >= 4, "connects again after a dead connection: " + visits.size() + " " + relay.summary());
             check(lost.contains("nothing got through"), "says why: " + lost);
         }
+    }
+
+    /** A server that counts what arrives, until the sender says that it is done. */
+    private static final class Taker implements AutoCloseable {
+        final ServerSocket server = new ServerSocket(0);
+        final List<Integer> pictures = Collections.synchronizedList(new ArrayList<>());
+        final List<String> said = Collections.synchronizedList(new ArrayList<>());
+        volatile boolean deaf;
+
+        Taker() throws IOException {
+            accept(server, new ArrayList<>(), this::take);
+        }
+
+        String url() {
+            return "rtmp://127.0.0.1:" + server.getLocalPort() + "/live/key";
+        }
+
+        private void take(Socket socket) throws Exception {
+            java.io.DataInputStream in = new java.io.DataInputStream(new java.io.BufferedInputStream(socket.getInputStream()));
+            OutputStream out = socket.getOutputStream();
+            in.readFully(new byte[1537]);
+            out.write(3);
+            out.write(new byte[3072]);
+            in.readFully(new byte[1536]);
+            reply(out, new RtmpSink.Amf().text("_result").number(1).bytes());
+            reply(out, new RtmpSink.Amf().text("_result").number(4).nothing().number(1).bytes());
+            reply(out, new RtmpSink.Amf().text("onStatus").number(0).nothing().object().field("level").text("status").end().bytes());
+            int chunk = 128;
+            while (true) {
+                while (deaf) {
+                    Thread.sleep(20);
+                }
+                in.readUnsignedByte();
+                byte[] head = new byte[11];
+                in.readFully(head);
+                byte[] body = new byte[(head[3] & 255) << 16 | (head[4] & 255) << 8 | head[5] & 255];
+                for (int at = 0; at < body.length; at += chunk) {
+                    if (at > 0) {
+                        in.readUnsignedByte();
+                    }
+                    in.readFully(body, at, Math.min(chunk, body.length - at));
+                }
+                if (head[6] == 1) {
+                    chunk = java.nio.ByteBuffer.wrap(body).getInt();
+                } else if (head[6] == 9 && body[1] == 1) {
+                    pictures.add((head[0] & 255) << 16 | (head[1] & 255) << 8 | head[2] & 255);
+                } else if (head[6] == 20) {
+                    said.add(new String(body, java.nio.charset.StandardCharsets.ISO_8859_1));
+                    if (said.get(said.size() - 1).contains("deleteStream")) {
+                        return;
+                    }
+                }
+            }
+        }
+
+        boolean saidGoodbye() {
+            return said.stream().anyMatch(t -> t.contains("deleteStream"));
+        }
+
+        @Override
+        public void close() throws IOException {
+            server.close();
+        }
+    }
+
+    private static void until(java.util.function.BooleanSupplier done, int ms) throws InterruptedException {
+        for (int i = 0; i < ms / 10 && !done.getAsBoolean(); i++) {
+            Thread.sleep(10);
+        }
+    }
+
+    /** Stop lets the last seconds out; a second tap ends at once; without internet it ends by itself. */
+    private static void finishing(Path file) throws Exception {
+        byte[][] sets = new byte[3][];
+        List<byte[]> pictures = new ArrayList<>();
+        for (byte[] unit : StartCodes.split(Files.readAllBytes(file))) {
+            int type = type(unit, true);
+            if (type >= 32 && type <= 34) {
+                sets[type - 32] = unit;
+            } else if (type < 32) {
+                pictures.add(unit);
+            }
+        }
+        // Like a video chip: always keeps three pictures, until it hears that nothing more comes.
+        Relay.StageMaker chip = (headers, out) -> new Relay.VideoStage() {
+            private final java.util.ArrayDeque<Frame> kept = new java.util.ArrayDeque<>();
+
+            @Override
+            public void accept(Frame frame) {
+                out.setup(headers.sps, headers.pps);
+                kept.add(frame);
+                if (kept.size() > 3) {
+                    out.video(kept.poll());
+                }
+            }
+
+            @Override
+            public void finish() {
+                while (!kept.isEmpty()) {
+                    out.video(kept.poll());
+                }
+            }
+
+            @Override
+            public void close() {}
+        };
+        for (String way : new String[] {"in order", "at once", "no internet"}) {
+            int[] followerStops = {0};
+            try (ServerSocket camera = new ServerSocket(0); Taker taker = new Taker()) {
+                accept(camera, new ArrayList<>(), socket -> play(socket, sets, pictures));
+                Relay relay = new Relay("rtsp://127.0.0.1:" + camera.getLocalPort() + "/x", taker.url(), null, chip, Route.ANY, Route.ANY);
+                relay.lookAheadMs = way.equals("at once") ? 700 : 500;
+                relay.finishMs = 1_200;
+                relay.follower = new Relay.Follower() {
+                    @Override
+                    public void start() {}
+
+                    @Override
+                    public void stop() {
+                        followerStops[0]++;
+                    }
+
+                    @Override
+                    public String text() {
+                        return "";
+                    }
+
+                    @Override
+                    public String summary() {
+                        return "";
+                    }
+                };
+                check(!relay.finish(), "nothing to finish before the first picture");
+                relay.start();
+                until(() -> !taker.pictures.isEmpty() && relay.framesIn == pictures.size(), 4_000);
+                Thread.sleep(200);
+                int before = taker.pictures.size();
+                check(before > 0 && before < pictures.size() - 3, way + ": some are held back: " + before + " of " + pictures.size());
+                taker.deaf = way.equals("no internet");
+                long pressed = System.nanoTime();
+                check(relay.finish() && relay.finishing() && relay.text().startsWith("Finishing"), way + ": says that it is finishing");
+                check(relay.finish() && relay.finishing(), way + ": a double tap changes nothing");
+                if (way.equals("at once")) {
+                    Thread.sleep(100);
+                    relay.stop();
+                    Thread.sleep(300);
+                    check(!relay.finishing() && taker.pictures.size() < pictures.size(), "stop ends it at once: " + taker.pictures.size());
+                    continue;
+                }
+                until(relay::finished, 5_000);
+                long took = (System.nanoTime() - pressed) / 1_000_000;
+                check(relay.finished() && !relay.finishing() && followerStops[0] >= 1, way + ": ended by itself after " + took + " ms");
+                if (way.equals("no internet")) {
+                    check(took < 3_500, "does not hang without internet: " + took);
+                    continue;
+                }
+                check(taker.pictures.size() == pictures.size() && relay.framesSkipped == 0,
+                        way + ": every picture arrived: " + taker.pictures.size() + " of " + pictures.size() + " " + relay.summary());
+                check(taker.pictures.get(pictures.size() - 1) == (pictures.size() - 1) * 50, way + ": with its time " + taker.pictures);
+                check(taker.saidGoodbye(), way + ": the server hears that it was the end");
+                check(took >= 350 && took < 2_000, way + ": at normal speed: " + took + " ms");
+                Thread.sleep(1_050);
+                check(!relay.finish(), way + ": a later tap has nothing to wait for");
+                relay.stop();
+            }
+        }
+        HoldBack hold = new HoldBack(100);
+        hold.add(new Frame(true, true, 1_000, new byte[0]));
+        hold.add(new Frame(true, false, 1_050, new byte[0]));
+        check(hold.later(49).isEmpty() && hold.later(1).size() == 1 && hold.later(49).isEmpty() && !hold.isEmpty()
+                && hold.later(1).size() == 1 && hold.isEmpty(), "goes on at its own speed");
     }
 
     private static void reply(OutputStream out, byte[] body) throws IOException {

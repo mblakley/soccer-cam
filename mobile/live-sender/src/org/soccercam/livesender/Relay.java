@@ -34,6 +34,9 @@ final class Relay implements Job {
         /** From now on make about this many bits a second. */
         default void rate(int bitsPerSecond) {}
 
+        /** Nothing more comes: returns once every picture it was given has come out. */
+        default void finish() {}
+
         void close();
     }
 
@@ -127,7 +130,7 @@ final class Relay implements Job {
     }
 
     /** With a follower, the video waits this long, so that the view knows where the play goes. */
-    static final long LOOK_AHEAD_MS = 5_000;
+    long lookAheadMs = 5_000;
 
     /** Set before start, or null: a person points the view. */
     Follower follower;
@@ -143,6 +146,15 @@ final class Relay implements Job {
     private volatile long firstSentMs;
     /** After this long without getting one picture out, the connection is dead, whatever Android says. */
     long stuckMs = 6_000;
+    /** Ending in order may take this much longer than the video is held back; then it ends anyway. */
+    long finishMs = 10_000;
+    /** A second tap this soon is a double tap and not a second wish. */
+    private static final long DOUBLE_TAP_MS = 1_000;
+    private volatile long finishSince;
+    private volatile boolean finishing;
+    /** While finishing: everything from the camera is in the queue. */
+    private volatile boolean cameraDone;
+    private volatile boolean ended;
     private volatile long writingSince;
     private volatile boolean stuck;
     private volatile byte[] sps;
@@ -223,7 +235,32 @@ final class Relay implements Job {
 
     @Override
     public boolean finished() {
-        return problem != null;
+        return problem != null || ended;
+    }
+
+    @Override
+    public boolean finishing() {
+        return finishing && !ended && !stopped;
+    }
+
+    @Override
+    public boolean finish() {
+        if (finishing) {
+            return now() - finishSince < DOUBLE_TAP_MS;
+        }
+        if (stopped || framesSent == 0) {
+            return false;
+        }
+        finishSince = now();
+        finishing = true;
+        RtspSource from = source;
+        if (from != null) {
+            from.close();
+        }
+        if (follower != null) {
+            follower.stop();
+        }
+        return true;
     }
 
     @Override
@@ -248,14 +285,13 @@ final class Relay implements Job {
     }
 
     private long holdMs() {
-        return follower == null ? 0 : LOOK_AHEAD_MS;
+        return follower == null ? 0 : lookAheadMs;
     }
 
     private void readCamera() {
         int failures = 0;
-        while (!stopped) {
+        while (!stopped && !finishing) {
             cameraState = "Connecting";
-            VideoStage stage = null;
             try (RtspSource from = new RtspSource(camera, login, cameraRoute)) {
                 source = from;
                 from.open();
@@ -268,45 +304,90 @@ final class Relay implements Job {
                     throw new IOException("The camera's full picture can only be sent with the cut-out on");
                 }
                 HoldBack hold = new HoldBack(holdMs());
-                while (!stopped) {
-                    for (Frame arrived : from.read()) {
+                while (!stopped && !finishing) {
+                    for (Frame arrived : arrivals(from)) {
                         failures = 0;
                         if (arrived.video) {
                             framesIn++;
                         }
                         for (Frame frame : hold.add(arrived)) {
-                            if (maker == null || !frame.video) {
-                                if (frame.video) {
-                                    sps = from.headers.sps;
-                                    pps = from.headers.pps;
-                                }
-                                add(frame);
-                                continue;
-                            }
-                            if (stage == null) {
-                                if (!frame.key || from.headers.sps == null || from.headers.pps == null) {
-                                    framesSkipped++;
-                                    continue;
-                                }
-                                stage = maker.make(from.headers, new StageOut());
-                                stage.rate(rate.bitsPerSecond());
-                                making = stage;
-                            }
-                            stage.accept(frame);
+                            pass(frame, from.headers);
                         }
                     }
+                }
+                if (!stopped) {
+                    rest(hold, from.headers);
                 }
             } catch (IOException | RuntimeException e) {
                 cameraState = "Lost: " + reason(e);
             } finally {
+                VideoStage stage = making;
                 making = null;
                 if (stage != null) {
                     stage.close();
                 }
             }
-            pause(++failures);
+            pause(++failures, true);
         }
         cameraState = "Stopped";
+        synchronized (queue) {
+            cameraDone = true;
+            queue.notifyAll();
+        }
+    }
+
+    /** What the camera sent. When the person ends the stream, the camera's connection is closed, and that is no error. */
+    private java.util.List<Frame> arrivals(RtspSource from) throws IOException {
+        try {
+            return from.read();
+        } catch (IOException | RuntimeException e) {
+            if (finishing) {
+                return java.util.List.of();
+            }
+            throw e;
+        }
+    }
+
+    /** One picture or sound that has waited long enough. */
+    private void pass(Frame frame, Headers headers) throws IOException {
+        if (maker == null || !frame.video) {
+            if (frame.video) {
+                sps = headers.sps;
+                pps = headers.pps;
+            }
+            add(frame);
+            return;
+        }
+        if (making == null) {
+            if (!frame.key || headers.sps == null || headers.pps == null) {
+                framesSkipped++;
+                return;
+            }
+            making = maker.make(headers, new StageOut());
+            making.rate(rate.bitsPerSecond());
+        }
+        making.accept(frame);
+    }
+
+    /** The end: what is still held back goes out at its normal speed, so viewers see the last seconds too. */
+    private void rest(HoldBack hold, Headers headers) throws IOException {
+        cameraState = "Finishing";
+        long last = now();
+        while (!stopped && !hold.isEmpty()) {
+            try {
+                Thread.sleep(25);
+            } catch (InterruptedException e) {
+                return;
+            }
+            long time = now();
+            for (Frame frame : hold.later(time - last)) {
+                pass(frame, headers);
+            }
+            last = time;
+        }
+        if (making != null && !stopped) {
+            making.finish();
+        }
     }
 
     private final class StageOut implements VideoOut {
@@ -361,7 +442,7 @@ final class Relay implements Job {
 
     private Frame next() {
         synchronized (queue) {
-            while (queue.isEmpty() && !stopped) {
+            while (queue.isEmpty() && !stopped && !cameraDone) {
                 try {
                     queue.wait(1_000);
                 } catch (InterruptedException e) {
@@ -372,9 +453,15 @@ final class Relay implements Job {
         }
     }
 
+    private boolean allSent() {
+        synchronized (queue) {
+            return cameraDone && queue.isEmpty();
+        }
+    }
+
     private void sendOut() {
         int failures = 0;
-        while (!stopped) {
+        while (!stopped && !allSent()) {
             // Wait for a picture first: a server may drop a sender that has nothing to send.
             Frame first = next();
             if (first == null) {
@@ -406,6 +493,10 @@ final class Relay implements Job {
                 long before = bytesSent;
                 for (Frame frame = first; !stopped; frame = next()) {
                     if (frame == null) {
+                        if (allSent()) {
+                            to.finish();
+                            break;
+                        }
                         continue;
                     }
                     byte[] newSps = sps;
@@ -447,14 +538,22 @@ final class Relay implements Job {
                 writingSince = 0;
                 stuck = false;
             }
-            pause(++failures);
+            if (!allSent()) {
+                pause(++failures, false);
+            }
         }
         internetState = "Stopped";
+        ended = finishing;
     }
 
     /** A dead mobile connection gives no error for many minutes: writing just waits. */
     private void watch() {
-        while (!stopped) {
+        while (!stopped && !ended) {
+            if (finishing && now() - finishSince > holdMs() + finishMs) {
+                stop();
+                ended = true;
+                return;
+            }
             long since = writingSince;
             RtmpSink to = sink;
             if (since != 0 && now() - since > stuckMs && to != null) {
@@ -474,9 +573,9 @@ final class Relay implements Job {
         return e instanceof IOException && e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
     }
 
-    private void pause(int failures) {
+    private void pause(int failures, boolean camera) {
         long until = System.nanoTime() + Math.min(10_000L, 500L << Math.min(failures, 5)) * 1_000_000;
-        while (!stopped && System.nanoTime() < until) {
+        while (!stopped && !(camera && finishing) && System.nanoTime() < until) {
             try {
                 Thread.sleep(100);
             } catch (InterruptedException e) {
@@ -490,7 +589,7 @@ final class Relay implements Job {
         if (problem != null) {
             return "NOT STREAMING. Fix this, then tap Start again:" + problem;
         }
-        return "Camera: " + cameraState + "\nInternet: " + internetState + (internetRoute.mobile() ? " (mobile data)" : "")
+        return (finishing() ? "Finishing: the last seconds are on their way.\n" : "") + "Camera: " + cameraState + "\nInternet: " + internetState + (internetRoute.mobile() ? " (mobile data)" : "")
                 + "\nPictures sent: " + framesSent + ", left out: " + framesSkipped
                 + (rate.lowered() ? "\nSlow connection: the picture is softer for now" : "")
                 + (follower == null ? "" : "\n" + follower.text()) + "\n" + used(bytesSent, now() - firstSentMs);

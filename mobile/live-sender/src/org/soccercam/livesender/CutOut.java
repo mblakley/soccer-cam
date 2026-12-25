@@ -48,6 +48,12 @@ final class CutOut implements Relay.VideoStage {
     private boolean drawing;
     private boolean needKey = true;
     private boolean closed;
+    /** The end, step by step: nothing more comes, the decoder knows, it has given everything, the encoder knows. */
+    private boolean lastGiven;
+    private boolean decoderTold;
+    private boolean lastOpened;
+    private boolean encoderTold;
+    private final java.util.concurrent.CountDownLatch allOut = new java.util.concurrent.CountDownLatch(1);
     private volatile String failure;
     private volatile long lastOut = System.nanoTime();
 
@@ -207,6 +213,19 @@ final class CutOut implements Relay.VideoStage {
         });
     }
 
+    @Override
+    public void finish() {
+        handler.post(() -> {
+            lastGiven = true;
+            feed();
+        });
+        try {
+            allOut.await(3, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     private void feed() {
         while (!closed && !waiting.isEmpty() && !freeInputs.isEmpty()) {
             Frame frame = waiting.poll();
@@ -221,6 +240,10 @@ final class CutOut implements Relay.VideoStage {
             buffer.put(data);
             decoder.queueInputBuffer(index, 0, data.length, frame.timeMs * 1000, 0);
         }
+        if (!closed && lastGiven && !decoderTold && waiting.isEmpty() && !freeInputs.isEmpty()) {
+            decoderTold = true;
+            decoder.queueInputBuffer(freeInputs.poll(), 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+        }
     }
 
     /** Hands over one picture at a time: a second one would replace the first before it is drawn. */
@@ -228,6 +251,10 @@ final class CutOut implements Relay.VideoStage {
         if (!closed && !drawing && !pictures.isEmpty()) {
             drawing = true;
             decoder.releaseOutputBuffer(pictures.poll(), true);
+        }
+        if (!closed && !drawing && lastOpened && !encoderTold) {
+            encoderTold = true;
+            encoder.signalEndOfInputStream();
         }
     }
 
@@ -267,6 +294,7 @@ final class CutOut implements Relay.VideoStage {
 
     private void fail(String why) {
         failure = why;
+        allOut.countDown();
     }
 
     private final class DecoderEvents extends MediaCodec.Callback {
@@ -278,10 +306,17 @@ final class CutOut implements Relay.VideoStage {
 
         @Override
         public void onOutputBufferAvailable(MediaCodec codec, int index, MediaCodec.BufferInfo info) {
-            if (!closed) {
-                pictures.add(index);
-                nextPicture();
+            if (closed) {
+                return;
             }
+            boolean last = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
+            if (last && info.size == 0) {
+                codec.releaseOutputBuffer(index, false);
+            } else {
+                pictures.add(index);
+            }
+            lastOpened |= last;
+            nextPicture();
         }
 
         @Override
@@ -312,6 +347,9 @@ final class CutOut implements Relay.VideoStage {
                         info.presentationTimeUs / 1000, StartCodes.toLengths(data)));
             }
             codec.releaseOutputBuffer(index, false);
+            if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                allOut.countDown();
+            }
         }
 
         @Override

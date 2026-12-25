@@ -57,6 +57,7 @@
     <string name="seam_keep">Keep</string>
     <string name="start">Start streaming</string>
     <string name="stop">Stop streaming</string>
+    <string name="finishing">Finishing\u2026 (tap to stop at once)</string>
     <string name="test">Test this phone (100 minutes)</string>
     <string name="testing">Testing this phone</string>
     <string name="unreadable">The last test result can\'t be read.</string>

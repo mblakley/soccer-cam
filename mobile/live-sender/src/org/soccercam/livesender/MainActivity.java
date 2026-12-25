@@ -132,7 +132,7 @@ public final class MainActivity extends Activity {
             overLock = true;
         }
         if (intent.getBooleanExtra("stop", false)) {
-            SendService.stop(this);
+            SendService.end(this);
             return;
         }
         if (intent.hasExtra("testSeconds") && SendService.job == null) {
@@ -219,7 +219,9 @@ public final class MainActivity extends Activity {
 
     private void startOrStop() {
         if (SendService.job != null) {
-            SendService.stop(this);
+            SendService.end(this);
+            handler.removeCallbacksAndMessages(null);
+            show();
             return;
         }
         String from = Addresses.camera(camera.getText().toString().trim(), cut.isChecked());
@@ -338,7 +340,8 @@ public final class MainActivity extends Activity {
 
     private void show() {
         Job job = SendService.job;
-        button.setText(job == null ? R.string.start : job instanceof PhoneTest ? R.string.stop_test : R.string.stop);
+        button.setText(job == null ? R.string.start : job instanceof PhoneTest ? R.string.stop_test
+                : job.finishing() ? R.string.finishing : R.string.stop);
         test.setEnabled(job == null);
         if (job != null) {
             shown = job;
