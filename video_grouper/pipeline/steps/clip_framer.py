@@ -52,6 +52,8 @@ class ClipFramerSettings(BaseModel):
     select_framer_view: Literal["auto", "closer", "wider"] = "auto"
     # PathConfig values that replace those of the view, to compare framings. None keeps them.
     select_framer_path: dict[str, float] | None = None
+    # TrackConfig values that replace the product's, to compare ways of choosing the path.
+    select_framer_track: dict[str, float] | None = None
 
 
 def view_for_recording(view: str, width: int) -> dict:
@@ -253,6 +255,7 @@ def solve_clip_framer(
                 "fixed_tight_radius": 0.004,
                 "fixed_tight_max_gap_s": 45.0,
                 "fixed_wide_pass": False,
+                **(settings.select_framer_track or {}),
             },
             "path": {
                 "lens_dead_zone_deg": 1.0,

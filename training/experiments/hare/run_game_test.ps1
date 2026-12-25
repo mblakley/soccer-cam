@@ -12,7 +12,11 @@
 # measurement, never a setting: fix every setting before. -Framing names one of clip_path.FRAMINGS for the
 # hare's film. -Batch 16 runs the hare on 16 crops at once (run_look_speed.ps1 measures it). The three paths are
 # chosen side by side. -TrialMinutes 2 takes two stretches of two minutes from the start of the first half in place
-# of the halves, and plans nothing else, to try the script on a practice game; its scores mean nothing. Runs from
+# of the halves, and plans nothing else, to try the script on a practice game; its scores mean nothing.
+# -Stretches 9240:10440,17300:18500 takes two given stretches of frames in place of the halves in the same way.
+# -Crowd off,metres also chooses the hare's path with these other ways to charge finds far from the players
+# (clip_path.CROWD), as <Work>\out\hare-<way>. <Work>\lost-<finder>.json says of every lost mark and long loss
+# whether the ball was among the finds, and compares those ways (lost_ball.py). Runs from
 # a clean Git checkout, as a job of the worker's queue (training/docs/FLEET.md); its account must be able to open
 # the server's shares. Refuses to start while a model is training. Safe to run again: finished parts are kept.
 param(
@@ -28,12 +32,16 @@ param(
   [double]$SpareSeconds = 10,
   [string]$Framing,
   [double]$TrialMinutes = 0,
+  [string[]]$Stretches = @(),
+  [string[]]$Crowd = @(),
   [int]$Batch = 0,
   [string]$Provider = 'CUDAExecutionProvider',
   [double]$KeepFreeGB = 60,
   [string]$Python
 )
 $ErrorActionPreference = 'Stop'
+$Stretches = @($Stretches -split ',' | Where-Object { $_ })   # a list given with -File arrives as one text
+$Crowd = @($Crowd -split ',' | Where-Object { $_ })
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 Set-Location $repo
 if (-not $Python) { $Python = "$repo\.venv\Scripts\python.exe" }
@@ -65,7 +73,7 @@ $env:PATH = "$(Split-Path (Split-Path $Python))\Lib\site-packages\torch\lib;$env
 $seg = "$Work\segments"
 New-Item -ItemType Directory -Force $seg, "$Work\rows", "$Work\out" | Out-Null
 Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest",
-      'tests/test_hare_clip_path.py', 'tests/test_hare_path_score.py', 'tests/test_hare_game_compare.py', 'tests/test_hare_field_score.py')
+      'tests/test_hare_clip_path.py', 'tests/test_hare_path_score.py', 'tests/test_hare_lost_ball.py', 'tests/test_hare_game_compare.py', 'tests/test_hare_field_score.py')
 
 $source = "\\$Server\video\$Game"
 foreach ($f in 'game.json', 'ball_labels.jsonl', 'autocam_detections.jsonl') { Copy-Item "$source\$f" "$seg\$f" -Force }
@@ -78,11 +86,16 @@ $halves = @(foreach ($p in $info.game_state) {
 if ($halves.Count -ne 2) { Stop-Run 'refused: the game has no two halves' }
 if ($TrialMinutes -gt 0) {
   Say "a trial of twice $TrialMinutes minutes: the scores mean nothing"
-  $part = [int]($TrialMinutes * 60 * $info.segments[0].fps)
+  $long = [int]($TrialMinutes * 60 * $info.segments[0].fps)
   $a = $halves[0][0]
-  if ($a + 2 * $part -gt $halves[0][1]) { Stop-Run 'refused: the trial is longer than the first half' }
-  $halves = @(@($a, ($a + $part)), @(($a + $part), ($a + 2 * $part)))
+  if ($a + 2 * $long -gt $halves[0][1]) { Stop-Run 'refused: the trial is longer than the first half' }
+  $halves = @(@($a, ($a + $long)), @(($a + $long), ($a + 2 * $long)))
 }
+if ($Stretches) {
+  if ($Stretches.Count -ne 2 -or $TrialMinutes -gt 0) { Stop-Run 'refused: -Stretches takes two, and no -TrialMinutes' }
+  $halves = @($Stretches | ForEach-Object { , @([int]($_ -split ':')[0], [int]($_ -split ':')[1]) })
+}
+$part = $TrialMinutes -gt 0 -or $Stretches
 @{ polygon = $info.field_polygon } | ConvertTo-Json -Depth 5 | Set-Content "$Work\field_polygon.json" -Encoding Ascii
 
 $copied = @()
@@ -122,18 +135,20 @@ foreach ($h in $halves) {
 }
 $play = ($halves | ForEach-Object { "$($_[0]):$($_[1])" }) -join ','
 $calls = @()
-foreach ($finder in 'hare', 'b', 'reference') {
+foreach ($way in @('hare', 'b', 'reference') + @($Crowd | ForEach-Object { "hare-$_" })) {
+  $finder, $charge = $way -split '-', 2
   $finds = if ($finder -eq 'reference') { @("$seg\autocam_detections.jsonl") }
            else { @("$Work\rows\$finder-h1.json", "$Work\rows\$finder-h2.json") }
-  $o = "$Work\out\$finder"
+  $o = "$Work\out\$way"
   if (Test-Path "$o\path.json") { Say "kept: $o"; continue }
   if (-not (Test-Path "$o\marks.json")) {   # clip_path writes it last
-    if (Test-Path $o) { Rename-Item $o "$finder.unfinished-$(Get-Date -Format HHmmss)" }
+    if (Test-Path $o) { Rename-Item $o "$way.unfinished-$(Get-Date -Format HHmmss)" }
     $call = @('-m', 'training.experiments.hare.clip_path', '--game-dir', $seg, '--field', "$Work\field_polygon.json",
               '--players', "$Work\rows\b-h1.json", "$Work\rows\b-h2.json", '--every', "$Every",
               '--spare-seconds', "$SpareSeconds", '--out', $o, '--require-clean', '--finds') + $finds
     if ($Framing) { $call += '--framing', $Framing }
-    if ($TrialMinutes -gt 0) { $call += '--only', "$($halves[0][0]):$($halves[1][1])" }
+    if ($charge) { $call += '--crowd', $charge }
+    if ($part) { $call += '--only', "$($halves[0][0]):$($halves[1][1])" }
     $calls += , $call
   }
 }
@@ -143,6 +158,14 @@ foreach ($finder in 'hare', 'b', 'reference') {
   if (Test-Path "$o\path.json") { continue }
   Run @('-m', 'training.experiments.hare.path_score', '--work', $o, '--marks', "$o\marks.json", '--play', $play,
         '--out', "$o\path.json", '--sightings', "$o\sightings.json", '--require-clean')
+}
+foreach ($finder in 'hare', 'b', 'reference') {
+  if (Test-Path "$Work\lost-$finder.json") { continue }
+  $call = @('-m', 'training.experiments.hare.lost_ball', 'one', '--work', "$Work\out\$finder")
+  if ($finder -eq 'hare') { $call += @($Crowd | ForEach-Object { "$Work\out\hare-$_" }) }
+  $call += '--marks', "$Work\out\$finder\marks.json", '--players', "$Work\rows\b-h1.json", "$Work\rows\b-h2.json"
+  if ($finder -ne 'reference') { $call += '--finds', "$Work\rows\$finder-h1.json", "$Work\rows\$finder-h2.json" }
+  Run ($call + @('--play', $play, '--out', "$Work\lost-$finder.json", '--require-clean'))
 }
 if (-not (Test-Path "$Work\view.json")) {
   Run @('-m', 'training.experiments.hare.clip_view', '--work', "$Work\out\hare", '--players', "$Work\rows\b-h1.json",

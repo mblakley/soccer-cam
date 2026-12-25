@@ -178,6 +178,9 @@ def test_a_trial_plans_only_its_own_part(tmp_path, monkeypatch):
     assert (part.select_framer_start, part.select_framer_end) == (10, 90)
     assert part.select_framer_observation_start == 10
     assert part.select_framer_observation_end == 90
+    assert part.select_framer_track is None
+    clip_path.choose(clip, "f", finds, {}, tmp_path, crowd="metres")
+    assert asked[-1].select_framer_track == clip_path.CROWD["metres"]
 
 
 def test_the_live_search_sees_what_the_replay_says_it_would(

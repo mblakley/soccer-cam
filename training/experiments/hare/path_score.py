@@ -154,9 +154,9 @@ def compare(path, marks, size) -> dict:
     }
 
 
-def judge(path, marks, size, fps) -> dict[int, str]:
-    """``right``, ``near``, ``wrong`` or ``none`` for every frame where the marks tell the ball's place."""
-    known = np.full_like(path, np.nan)
+def known_places(marks, n, fps) -> np.ndarray:
+    """``(n, 2)``: where the ball is, at the marks and on a line between close ones."""
+    known = np.full((n, 2), np.nan)
     order = sorted(marks)
     for t in order:
         known[t] = marks[t]
@@ -164,6 +164,12 @@ def judge(path, marks, size, fps) -> dict[int, str]:
         if b - a <= TRUTH_GAP_S * fps:
             w = np.linspace(0, 1, b - a + 1)[:, None]
             known[a : b + 1] = (1 - w) * known[a] + w * known[b]
+    return known
+
+
+def judge(path, marks, size, fps) -> dict[int, str]:
+    """``right``, ``near``, ``wrong`` or ``none`` for every frame where the marks tell the ball's place."""
+    known = known_places(marks, len(path), fps)
     state = {}
     for t in np.flatnonzero(np.isfinite(known[:, 0])):
         if np.isnan(path[t, 0]):

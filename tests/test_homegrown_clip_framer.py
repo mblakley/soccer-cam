@@ -171,6 +171,7 @@ def test_the_view_reaches_the_camera_planner(
 
     def plan(obs, near, start, end, **kwargs):
         asked["path"] = kwargs["path_cfg"]
+        asked["track"] = kwargs["track_cfg"]
         track = {"frames": [0, 4], "ball_xy": [[1822, 438], [1780, 451]]}
         return [[2769.0, 754.0, 40.0]] * (end - start), {"fps": 20}, track
 
@@ -180,3 +181,7 @@ def test_the_view_reaches_the_camera_planner(
     )
     assert asked["path"].lens_min_deg == narrowest
     assert asked["path"].view_width_m == across_m
+    assert (asked["track"].play_lonely_deg, asked["track"].play_lonely_m) == (12.0, 0.0)
+    changed = ClipFramerSettings(select_framer_track={"play_lonely_m": 15.0})
+    solve_clip_framer(art, str(field), tmp_path / "trajectory.json", changed)
+    assert asked["track"].play_lonely_m == 15.0

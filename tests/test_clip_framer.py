@@ -1,5 +1,6 @@
 """The clip framer: one ball track over all rows, then smooth L1 camera axes."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -18,6 +19,10 @@ from training.cli.clip_framer import (  # noqa: E402
     l1_path_chunked,
     route,
     track_ball,
+)
+from video_grouper.inference.experiment_framer import (  # noqa: E402
+    away_from_play,
+    track_angles,
 )
 
 
@@ -285,3 +290,35 @@ def test_play_zone_requires_infield_player_coverage(player_count, expected_choic
     )
 
     assert (choice == expected_choice).all()
+
+
+class MetreField(FlatField):
+    """100 px a metre, so what is far on the ground is known; a high row is far beyond the field."""
+
+    field_length_m, field_width_m = 76.8, 21.6
+
+    def image_to_world(self, xy):
+        xy = np.asarray(xy, dtype=float) / 100
+        return np.where(xy[:, 1:] < 1, [0.0, 500.0], xy)
+
+
+def test_far_from_the_players_can_be_measured_on_the_ground():
+    size = (7680, 2160)
+    feet = [(1000.0 + 20 * i, 1500.0) for i in range(12)]
+    players = track_angles(feet, *size)
+    finds = np.array([[1100.0, 1500.0], [3400.0, 1500.0], [7000.0, 1500.0], [7000.0, 50.0]])  # fmt: skip
+    degrees = TrackConfig(great_circle=True, play_zone_kth=4)
+    metres = replace(degrees, play_lonely_m=15.0, play_center_m=35.0)
+
+    def far(cfg, count=12):
+        at = track_angles(finds, *size)
+        return away_from_play(finds, at, players[:count], MetreField(), cfg, None, feet[:count]).tolist()  # fmt: skip
+
+    assert far(degrees) == [False, True, True, True]
+    assert far(metres) == [
+        False,
+        False,
+        True,
+        True,
+    ]  # the last has no place on the ground
+    assert not any(far(metres, 11))  # too few players to say

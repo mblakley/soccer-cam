@@ -79,6 +79,10 @@ class TrackConfig:
     play_zone_scale_by_field: bool = False
     # Waive the player prior on strong near rows independently confirmed by detector B.
     play_zone_detector_agreement: bool = False
+    # Above 0, "far from the players" is measured on the ground in metres and not in degrees, which reach
+    # 9 m along the near touchline and 21 m along the far one. The degrees still judge a find with no place on the field.
+    play_lonely_m: float = 0.0
+    play_center_m: float = 0.0
     restart_deg_cost: float = 0.0
     # Angles the tracker links and zones in (only with angular_link). Empty: the ideal
     # equirectangular panorama (pixel_to_yaw_pitch), which is also the adopted camera model
@@ -325,6 +329,40 @@ def remove_fixed(
     return kept, int(sum(m.sum() for m in marks))
 
 
+def away_from_play(
+    xy, angles, player_angles, geometry, cfg, field_yaw_span_deg=None, player_feet=None
+):
+    """Which finds lie far from the players: the ``play_zone_kth`` nearest is far off, and so is their middle.
+
+    ``xy`` are the finds in source pixels and ``angles`` their ``track_angles``; the players are those on the
+    field, ``player_feet`` in pixels. With fewer than 12 nothing can be said, and nothing is far."""
+    if len(player_angles) < 12 or not len(xy):
+        return np.zeros(len(xy), dtype=bool)
+    scale = 1.0
+    if (
+        cfg.play_zone_scale_by_field
+        and field_yaw_span_deg is not None
+        and field_yaw_span_deg > 10.0
+    ):
+        scale = float(np.clip(field_yaw_span_deg / 135.0, 0.5, 1.5))
+    kth = min(max(1, cfg.play_zone_kth), len(player_angles)) - 1
+    distance = angle_distance(angles, player_angles, bool(cfg.great_circle))
+    alone = np.partition(distance, kth, axis=1)[:, kth] > cfg.play_lonely_deg * scale
+    middle = float(np.median(player_angles[:, 0]))
+    away = alone & (np.abs(angles[:, 0] - middle) > cfg.play_center_deg * scale)
+    if cfg.play_lonely_m <= 0.0 or player_feet is None:
+        return away
+    ground = geometry.image_to_world(np.asarray(xy, dtype=np.float64))
+    players = geometry.image_to_world(np.asarray(player_feet, dtype=np.float64))
+    size = np.array([geometry.field_length_m, geometry.field_width_m])
+    # a ball in the air, or beyond the field, has no place on the ground here
+    known = np.all((ground > -20.0) & (ground < size + 20.0), axis=1)
+    metres = np.linalg.norm(ground[:, None, :] - players[None, :, :], axis=2)
+    alone = np.partition(metres, kth, axis=1)[:, kth] > cfg.play_lonely_m
+    along = np.abs(ground[:, 0] - float(np.median(players[:, 0])))
+    return np.where(known, alone & (along > cfg.play_center_m), away)
+
+
 def track_ball(
     times,
     rows,
@@ -336,6 +374,7 @@ def track_ball(
     field_yaw_span_deg=None,
     play_zone_support=None,
     gap_diameter_px=NEAR_PX,
+    player_feet=None,
 ):
     """Shortest path over rows. Return the index (or -1) and link flag per frame.
 
@@ -401,26 +440,18 @@ def track_ball(
             and player_angles is not None
             and len(r)
         ):
-            pa = player_angles[k]
-            if len(pa) >= 12:
-                scale = 1.0
-                if (
-                    cfg.play_zone_scale_by_field
-                    and field_yaw_span_deg is not None
-                    and field_yaw_span_deg > 10.0
-                ):
-                    scale = float(np.clip(field_yaw_span_deg / 135.0, 0.5, 1.5))
-                d_mat = pair_dist(pts[k], pa)
-                kth = min(max(1, cfg.play_zone_kth), len(pa)) - 1
-                dist_deg = np.partition(d_mat, kth, axis=1)[:, kth]
-                med_yaw = float(np.median(pa[:, 0]))
-                far_center = np.abs(pts[k][:, 0] - med_yaw) > (
-                    cfg.play_center_deg * scale
-                )
-                out_of_play = (dist_deg > (cfg.play_lonely_deg * scale)) & far_center
-                if play_zone_support is not None:
-                    out_of_play &= ~play_zone_support[k]
-                e = e + cfg.play_zone_cost * out_of_play
+            out_of_play = away_from_play(
+                r[:, :2],
+                pts[k],
+                player_angles[k],
+                geometry,
+                cfg,
+                field_yaw_span_deg,
+                None if player_feet is None else player_feet[k],
+            )
+            if play_zone_support is not None:
+                out_of_play &= ~play_zone_support[k]
+            e = e + cfg.play_zone_cost * out_of_play
         emit.append(e)
     speed_sigma = cfg.angular_speed_sigma_deg_s if use_angular else cfg.speed_sigma_mps
     pos_sigma = cfg.angular_pos_sigma_deg if use_angular else cfg.position_sigma_m
@@ -636,9 +667,8 @@ def players_center(boxes, width, height, polygon_px=None) -> np.ndarray:
     return out
 
 
-def infield_player_angles(boxes, width, height, polygon_px, cfg=None) -> list:
-    """Per frame: (M, 2) panorama (yaw_deg, pitch_deg) of player feet within 80 px of polygon
-    (in ``cfg.angle_lens`` angles when given, as :func:`track_angles`)."""
+def infield_player_feet(boxes, width, height, polygon_px) -> list:
+    """Per frame: the source pixels (x, y) of player feet within 80 px of the polygon."""
     import cv2  # noqa: PLC0415
 
     poly = np.asarray(polygon_px, dtype=np.float32).reshape(-1, 1, 2)
@@ -652,6 +682,15 @@ def infield_player_angles(boxes, width, height, polygon_px, cfg=None) -> list:
             fy = float(row[3] * height)
             if cv2.pointPolygonTest(poly, (fx, fy), True) > margin_px:
                 pts.append((fx, fy))
+        out.append(pts)
+    return out
+
+
+def infield_player_angles(boxes, width, height, polygon_px, cfg=None) -> list:
+    """Per frame: (M, 2) panorama (yaw_deg, pitch_deg) of player feet within 80 px of polygon
+    (in ``cfg.angle_lens`` angles when given, as :func:`track_angles`)."""
+    out = []
+    for pts in infield_player_feet(boxes, width, height, polygon_px):
         if cfg is not None and cfg.angle_lens:
             ang = track_angles(pts, width, height, cfg)
             ang = ang[np.all(np.isfinite(ang), axis=1)]
@@ -1154,6 +1193,11 @@ def plan_clip(
         if track_cfg.angular_link and track_cfg.play_zone_cost > 0.0
         else None
     )
+    p_feet = (
+        infield_player_feet(span_boxes, width, height, polygon)
+        if p_angles is not None and track_cfg.play_lonely_m > 0.0
+        else None
+    )
     f_yaw_span = None
     if track_cfg.play_zone_scale_by_field:
         from video_grouper.inference.field_geometry import (  # noqa: PLC0415
@@ -1173,6 +1217,7 @@ def plan_clip(
         field_yaw_span_deg=f_yaw_span,
         play_zone_support=play_zone_support,
         gap_diameter_px=NEAR_PX * width / NATIVE[0] if near_canvas else NEAR_PX,
+        player_feet=p_feet,
     )
     ball_xy, conf = ball_series(times[span], rows, choice, is_link, geometry, track_cfg)
     straight = ball_xy.copy()

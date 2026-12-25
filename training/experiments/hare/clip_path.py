@@ -29,6 +29,13 @@ import numpy as np
 from training.experiments.hare import run_version
 
 TOP = 12  # finds a look keeps, as the shared framer does
+# The path chooser charges a find that lies far from the players (against spare balls). "off" charges nothing. "metres"
+# has the limits the degrees have in the middle of an 11v11 field, but the same everywhere on it.
+CROWD: dict[str, dict | None] = {
+    "degrees": None,  # as in the product
+    "off": {"play_lonely_deg": 360.0},
+    "metres": {"play_lonely_m": 15.0, "play_center_m": 35.0},
+}
 
 
 def read_rows(path) -> tuple[dict, dict]:
@@ -251,6 +258,7 @@ def choose(
     field_format="11v11",
     framing=None,
     only=None,
+    crowd="degrees",
 ) -> dict:
     """Run the shared framer; returns ``{frame: [x, y, source]}``. ``only`` = (first, last) plans that part."""
     from video_grouper.pipeline.steps.clip_framer import (  # noqa: PLC0415
@@ -273,6 +281,7 @@ def choose(
         select_framer_field_format=field_format,
         select_framer_view="auto" if framing is None else "wider",
         select_framer_path=framing,
+        select_framer_track=CROWD[crowd],
         select_framer_start=first,
         select_framer_end=last,
         select_framer_observation_start=first,
@@ -319,6 +328,9 @@ def main(argv=None):
     )
     ap.add_argument(
         "--framing", choices=FRAMINGS, help="instead of the product's own framing"
+    )
+    ap.add_argument(
+        "--crowd", choices=CROWD, default="degrees", help="how far from the players"
     )
     ap.add_argument("--only", help="first:last frame, for a trial: plan nothing else")
     ap.add_argument("--fps", type=float, help="instead of the clip's measured speed")
@@ -376,7 +388,9 @@ def main(argv=None):
     a.out.mkdir(parents=True)
     tick = time.time()
     framing = FRAMINGS.get(a.framing)
-    path = choose(clip, a.field, finds, people, a.out, a.field_format, framing, only)
+    path = choose(
+        clip, a.field, finds, people, a.out, a.field_format, framing, only, a.crowd
+    )
     receipt = {
         "source_sha256": clip["source_sha256"],
         "frame_count": clip["n"],
@@ -388,6 +402,7 @@ def main(argv=None):
         "start": a.start,
         "only": only,
         "framing": a.framing,
+        "crowd": a.crowd,
         "spare_finds_left_out": spares,
         "head_finds_doubted": heads,
         "watched": watched,
@@ -400,6 +415,8 @@ def main(argv=None):
         ("cpu-receipt.json", receipt),
         ("hare-track-evidence.json", {"variant": "chosen", "final": path}),
         ("field_polygon.json", json.loads(a.field.read_bytes())),
+        # what the chooser could choose from, to tell "not seen" from "seen, not chosen"
+        ("looks.json", {"frames": finds}),
         ("marks.json", marks),
     ):
         (a.out / name).write_text(json.dumps(doc, allow_nan=False))

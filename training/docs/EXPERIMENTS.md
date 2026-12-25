@@ -2,6 +2,46 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-24 — Plan: is it right to charge a find for lying far from the players?
+
+**Why.** The path chooser adds a cost of 2.5 to a find whose 4th-nearest player is more than 12 degrees away and which lies more
+than 30 degrees from the middle of the players (both times the field's width in degrees over 135; at least 12 players
+on the field). It came in on 2026-12-12 against a spare ball rolling beside a lone person. It is waived only where a near
+detector and Detector B agree, so never for one finder alone. In the longest loss of the entry below the ball was the
+hare's best find several times, far from the players, and was not chosen.
+
+**A bias, worked out from the outlines of four clips:** along the field, 12 degrees (times the width factor, about 1.2) reach 9 m on
+the near touchline, 14.5 m in mid-field and 21 m on the far one. So a near ball is charged sooner than a far one.
+
+**Three ways,** the same finds, players and all other settings (`clip_path.CROWD`):
+1. `degrees`: as now.
+2. `off`: no charge.
+3. `metres`: 4th-nearest player more than 15 m away and more than 35 m along the field from the players' middle, on the ground. These
+   are today's limits in mid-field, rounded; nothing was fitted. A field is taken as 95 by 60 m and flat, and the outlines
+   of the four clips miss that shape by up to 10 m, so the metres are rough. Where a find has no believable place on the ground
+   (in the air, more than 20 m off the field), the degrees decide.
+
+**Material.** The hare's saved finds of Lakefront 06.10, Cuyahoga and Western 05.30; Fairport 05.30, frames 13000 to 13656 and
+16280 to 17304, searched anew, with a spare ball at the corner in the second; and all of Fairport 05.28 with Detector B's saved finds (96
+marks, 67 near). The clip of Fairport 05.28 is measured but left out of the sum, because the whole game holds it. All are
+games the finders trained on. Unseen games have saved finds only at single marks, and no setting is chosen on held-out games.
+
+**Rule** (`lost_ball.verdict`), over all of it together. A way passes if all of these hold against `degrees`:
+- more marks regained than lost, and neither near nor far loses more than it regains;
+- at least 3 passages better, and at least 3 more better than worse (marks at most 10 s apart are one passage and count once);
+- the share of time on a wrong object grows by at most 1 point, and in no clip by more than 2;
+- the time on wrong finds that are charged today grows by at most half of the time regained on the right ball;
+- no more losses over 5 s.
+
+If both pass, `metres` is taken, because only it still guards against a spare ball; `off` only if it regains at least 3 marks more
+than `metres`, near and far. Near the camera nothing is decided with fewer than 3 passages changed. A way that passes is then
+checked with the hare's finds in the whole-game test before it becomes a setting. The product is not changed by this.
+
+**Also counted from now on** (`lost_ball.py`): for every marked frame and every loss over 2 s whether the ball was the best find, among
+the finds, left out before choosing, or not found.
+
+`recovery_players.py`, part of the dropped follow loop, uses the same limits as a veto; it is not touched.
+
 ## 2026-12-24 — Result: more searching does not rescue the hare's own tracking loop; the loop is dropped
 
 **Answer.** The rule planned below ("let the hare search whenever the tracker asks") is failed clearly. One
