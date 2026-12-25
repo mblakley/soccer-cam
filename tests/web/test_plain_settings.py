@@ -67,7 +67,7 @@ def test_what_a_customer_changes_comes_first(client):
         "Notifications",
     ]
     assert plain.count('class="cfg-intro"') == len(titles)
-    assert "Field cam" in plain and 'href="/setup/camera"' in plain
+    assert "Field cam" in plain and 'href="/config/camera?name=Field%20cam"' in plain
     words = re.sub(r"<[^>]+>", " ", plain.split("<main")[1])
     for developer_word in ("client_secret", "tick", "NTFY", "CLOUD_SYNC", "NODE"):
         assert developer_word not in words

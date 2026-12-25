@@ -323,3 +323,9 @@ def test_the_status_page_leads_there_only_when_the_service_can_do_it(
     with TestClient(without, base_url="http://localhost:8765") as client:
         assert 'href="/tags"' not in client.get("/").text
         assert client.get("/tags").status_code == 404
+
+
+def test_the_answer_to_a_rejected_file_does_not_reload():
+    reloads = 'http-equiv="refresh"'
+    assert reloads in tag_pages.render_open("", 2, 0, "clips")
+    assert reloads not in tag_pages.render_open("Not a tag file.", 2, 0, "clips")

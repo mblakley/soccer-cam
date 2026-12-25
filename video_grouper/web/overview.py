@@ -5,6 +5,8 @@ import html
 from dataclasses import dataclass
 from datetime import datetime
 
+from video_grouper.web import camera_names
+
 # A game in one of these states goes on by itself.
 _UPLOADED = {"complete", "archived"}
 _READY = {"pipeline_complete", "ball_tracking_complete"}
@@ -64,12 +66,13 @@ def camera(cameras: list[dict]) -> Answer:
         )
     away = [c for c in used if c.get("connected") is False]
     if away:
-        names = " and ".join(str(c.get("name")) for c in away)
+        names = " and ".join(camera_names.shown(str(c.get("name"))) for c in away)
+        which = names if len(used) > 1 else "the camera"
         return Answer(
             question,
             "off",
             "No",
-            f"That's normal while {names} is unplugged. To download games, plug it in "
+            f"That's normal while {which} is unplugged. To download games, plug it in "
             "and connect it to your home network.",
         )
     if any(c.get("connected") is None for c in used):

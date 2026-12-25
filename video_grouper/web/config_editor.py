@@ -21,6 +21,7 @@ import typing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -34,7 +35,7 @@ from video_grouper.utils.config import (
     load_config,
     save_config,
 )
-from video_grouper.web import chrome, folder_list
+from video_grouper.web import camera_names, chrome, folder_list
 
 logger = logging.getLogger(__name__)
 
@@ -590,10 +591,18 @@ def _render_plain(section: _PlainSection, config: Config) -> str:
 
 
 def _render_cameras(config: Config) -> str:
-    """The cameras are set up in setup's camera step, and turned on and off on
-    Status. This says where."""
+    """A camera is added in setup's camera step, changed on its own page
+    (camera_edit.py), and turned on and off on Status. This says where."""
     names = "".join(
-        f"<li>{html.escape(c.name)}{'' if c.enabled else ' (turned off)'}</li>"
+        f"<li>{html.escape(camera_names.shown(c.name))}"
+        f"{'' if c.enabled else ' (turned off)'}</li>"
+        for c in config.cameras
+    )
+    several = len(config.cameras) > 1
+    change = "".join(
+        f'<a class="btn btn-secondary" href="/config/camera?name={quote(c.name)}">'
+        "Change address or password"
+        f"{f' ({html.escape(camera_names.shown(c.name))})' if several else ''}</a>"
         for c in config.cameras
     )
     return _section(
@@ -603,8 +612,7 @@ def _render_cameras(config: Config) -> str:
         [f"<ul>{names}</ul>" if names else "<p>No camera yet.</p>"],
         "Soccer-Cam downloads your games from this camera.",
         '<p class="btn-row">'
-        '<a class="btn btn-secondary" href="/setup/camera">Change address or password'
-        "</a>"
+        f"{change}"
         '<a class="btn btn-secondary" href="/#cameras">Turn on or off</a>'
         '<a class="btn btn-secondary" href="/setup/camera?add=1">Add a camera</a></p>',
     )

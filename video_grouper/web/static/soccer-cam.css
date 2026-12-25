@@ -1056,9 +1056,9 @@ pre code {
   margin-bottom: 12px;
 }
 
+/* On its own line, the buttons below it */
 .folder-list strong {
-  flex: 1;
-  min-width: 0;
+  flex: 1 0 100%;
   overflow-wrap: anywhere;
 }
 
@@ -1109,6 +1109,28 @@ pre code {
 .kv .v {
   font-family: var(--font-mono);
   font-size: 13px;
+}
+
+/* Over the page while Soccer-Cam restarts (chrome.away) */
+.away {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.8);
+}
+
+.away p {
+  max-width: 440px;
+  margin: 0;
+  padding: 24px;
+  font-size: 18px;
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
 }
 
 /* ------------------------------------------------------------ responsive -- */
@@ -1198,6 +1220,26 @@ pre code {
 }
 
 @media (max-width: 767px) {
+  /* A table with controls in it: each cell on its own line */
+  .stack th {
+    display: none;
+  }
+
+  .stack td {
+    display: block;
+    border-bottom: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .stack tr {
+    display: block;
+    border-bottom: 1px solid var(--color-border-light);
+  }
+
+  .stack select {
+    max-width: 100%;
+  }
+
   .btn {
     min-height: 44px;
     font-size: 16px;

@@ -152,3 +152,10 @@ def test_the_technical_part_is_under_advanced_and_closed(status, tmp_path):
 
 def test_no_placeholder_is_left(status):
     assert "_BLOCK__" not in status() and "__STUCK" not in status()
+
+
+def test_with_uploads_off_nothing_waits_for_an_upload(status, tmp_path):
+    _game(tmp_path, "pipeline_complete")
+    page = status()
+    assert "Ready to upload" not in page and page.count("Saved on this computer") == 2
+    assert "Ready to upload" in status(youtube=True)
