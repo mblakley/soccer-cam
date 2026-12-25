@@ -100,6 +100,31 @@ def _get_firebase_api_key() -> str | None:
     return os.environ.get("PLAYMETRICS_FIREBASE_WEB_API_KEY")
 
 
+class PlayMetricsKeyRefusedError(Exception):
+    """Google refused the built-in web key itself, so no login can work."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "We can't connect to PlayMetrics right now. The key in this version of "
+            "Soccer-Cam no longer works. This is not about your PlayMetrics login."
+        )
+
+
+def _check_sign_in(response: requests.Response) -> None:
+    """Raise for a failed sign-in or refresh, telling a refused key from a refused login."""
+    if response.status_code >= 400:
+        try:
+            details = response.json()["error"]["details"]
+            refused = any(
+                str(d.get("reason", "")).startswith("API_KEY_") for d in details
+            )
+        except (ValueError, KeyError, TypeError, AttributeError):
+            refused = False
+        if refused:
+            raise PlayMetricsKeyRefusedError
+    response.raise_for_status()
+
+
 # ---------------------------------------------------------------------------
 # PlayMetricsAPI
 # ---------------------------------------------------------------------------
@@ -268,7 +293,7 @@ class PlayMetricsAPI:
             },
             timeout=_HTTP_TIMEOUT,
         )
-        response.raise_for_status()
+        _check_sign_in(response)
         data = response.json()
 
         self._id_token = data["idToken"]
@@ -290,7 +315,7 @@ class PlayMetricsAPI:
             headers={"Content-Type": "application/x-www-form-urlencoded"},
             timeout=_HTTP_TIMEOUT,
         )
-        response.raise_for_status()
+        _check_sign_in(response)
         data = response.json()
 
         self._id_token = data["id_token"]

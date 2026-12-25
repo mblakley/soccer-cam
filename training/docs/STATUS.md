@@ -1,5 +1,12 @@
 # Current Status
 
+## 2026-12-24 — PlayMetrics sign-in works again
+
+- The public PlayMetrics web key that Soccer-Cam carries had expired, so no PlayMetrics login could work.
+  It is now the current one. Google accepted it in one request with a made-up account; a real account
+  has not been tried yet. Installed copies need the next version.
+- When Google refuses the key, the log now says so instead of only "400 Client Error".
+
 ## 2026-12-24 — A new game gets its record from a committed tool
 
 - `python -m training.cli.add_game --dir FOLDER --team heat --outline FILE` writes a game's
