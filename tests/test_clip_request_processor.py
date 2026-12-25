@@ -1407,6 +1407,27 @@ class TestYoutubeMetadata:
         title, _ = proc._youtube_metadata(req)
         assert "highlights" in title.lower()
 
+    @pytest.mark.parametrize(
+        ("labels", "game", "title"),
+        [
+            (["Goal"], {"game_date": "2026-12-08"}, "vs IYSA — Goal (2026-12-08)"),
+            (
+                ["Goal", "Save"],
+                {"start_time": "2026-12-08T10:00:00Z"},
+                "vs IYSA — highlights (2026-12-08)",
+            ),
+            (["Goal (header)"], {}, "vs IYSA — Goal (header)"),
+        ],
+        ids=["one clip", "several clips", "no date"],
+    )
+    def test_the_title_keeps_its_last_bracket(self, tmp_path, labels, game, title):
+        proc = _make_processor(tmp_path)
+        req = {
+            "game_session": {"opponent_name": "IYSA", **game},
+            "segments": [{"label": label} for label in labels],
+        }
+        assert proc._youtube_metadata(req)[0] == title
+
     def test_private_notes_are_excluded_from_youtube_description(self, tmp_path):
         proc = _make_processor(tmp_path)
         req = _make_request(
