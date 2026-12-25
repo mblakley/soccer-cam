@@ -285,4 +285,4 @@ these by hand with the signed installer, using an empty folder outside Soccer-Ca
 - [ ] The installed service saves in that folder itself, and a finished game is moved there
       completely and still opens from the dashboard.
 - [ ] The same for a folder on a second drive.
-- [ ] A network folder: either it works the same way, or the window says why it can't be used.
+- [ ] A network folder is refused with a clear message.
