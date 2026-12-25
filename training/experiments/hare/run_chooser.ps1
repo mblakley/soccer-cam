@@ -77,7 +77,7 @@ $env:PYTHONUNBUFFERED = '1'
 $env:PYTHONDONTWRITEBYTECODE = '1'
 Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest", 'tests/test_hare_clip_path.py',
       'tests/test_hare_lost_ball.py', 'tests/test_hare_game_table.py', 'tests/test_hare_path_score.py',
-      'tests/test_clip_framer.py', 'tests/test_homegrown_clip_framer.py')
+      'tests/test_clip_framer.py', 'tests/test_homegrown_clip_framer.py', 'tests/test_hare_instrument_check.py')
 
 # every way for one clip or game, side by side in threes, then scores and one table
 function Measure-Ways([string]$name, [string[]]$video, [string[]]$players, [hashtable]$finds, [string]$marks, [string]$play, [hashtable]$step) {
@@ -86,6 +86,10 @@ function Measure-Ways([string]$name, [string[]]$video, [string[]]$players, [hash
   $names = @($all | Where-Object { $f = if ($ways[$_][0] -eq 'both') { 'b' } else { $ways[$_][0] }; $ways[$_][1] % $step[$f] -eq 0 })
   $not = @($all | Where-Object { $_ -notin $names })
   if ($not) { Say "$name is searched too rarely for: $($not -join ', ')" }
+  foreach ($f in @($names | ForEach-Object { if ($ways[$_][0] -eq 'both') { 'hare', 'b' } else { $ways[$_][0] } } | Sort-Object -Unique)) {
+    Run (@('-m', 'training.experiments.hare.instrument_check', 'check') + $video + @('--players') + $players + @('--finds') + $finds[$f] +
+      @('--every', "$($step[$f])", '--out', "$Work\instrument-$name-$f.json", '--require-clean'))   # refuses a broken search
+  }
   $calls = @()
   foreach ($w in $names) {
     $o = "$here\$w"

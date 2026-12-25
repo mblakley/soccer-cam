@@ -24,6 +24,8 @@
 # minute, drawn from the hare's path (-Film names another) and from the released version's. Runs from
 # a clean Git checkout, as a job of the worker's queue (training/docs/FLEET.md); its account must be able to open
 # the server's shares. Refuses to start while a model is training. Safe to run again: finished parts are kept.
+# Between searching and choosing, instrument_check.py refuses too few players, missing marks, a wrong speed or recording
+# and a path chooser that has changed: <Work>\instrument-<finder>.json.
 # -SearchOnly hare,b searches with these finders and stops: no marks are copied, no path is chosen, nothing is scored.
 # For a held-out game, whose finds can be made before the way of choosing is fixed.
 param(
@@ -85,7 +87,7 @@ $seg = "$Work\segments"
 New-Item -ItemType Directory -Force $seg, "$Work\rows", "$Work\out" | Out-Null
 Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest",
       'tests/test_hare_clip_path.py', 'tests/test_hare_path_score.py', 'tests/test_hare_lost_ball.py', 'tests/test_hare_loss_causes.py', 'tests/test_hare_game_compare.py', 'tests/test_hare_field_score.py',
-      'tests/test_hare_game_table.py', 'tests/test_hare_clip_film.py', 'tests/test_far_person_rows.py')
+      'tests/test_hare_game_table.py', 'tests/test_hare_clip_film.py', 'tests/test_hare_instrument_check.py', 'tests/test_far_person_rows.py')
 
 $source = "\\$Server\video\$Game"
 if ($SearchOnly | Where-Object { $_ -notin 'hare', 'b' }) { Stop-Run 'refused: -SearchOnly takes hare and b' }
@@ -164,6 +166,12 @@ if ($SearchOnly) {
   exit 0
 }
 $play = ($halves | ForEach-Object { "$($_[0]):$($_[1])" }) -join ','
+# a broken search is refused here, before a path is chosen from it
+foreach ($finder in 'hare', 'b') {
+  Run @('-m', 'training.experiments.hare.instrument_check', 'check', '--game-dir', $seg, '--field', "$Work\field_polygon.json",
+        '--players', "$Work\rows\b-h1.json", "$Work\rows\b-h2.json", '--finds', "$Work\rows\$finder-h1.json", "$Work\rows\$finder-h2.json",
+        '--every', "$(if ($finder -eq 'b') { $bEvery } else { $Every })", '--out', "$Work\instrument-$finder.json", '--require-clean')
+}
 $calls = @()
 foreach ($way in $ways) {
   $finder, $charge = $way -split '-', 2
