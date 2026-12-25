@@ -4,12 +4,14 @@ A small Android test app that changes picture settings of a Reolink camera durin
 measuring tool, not part of the live sender. The occasion is chosen at the start:
 
 - **Outdoor day:** sharpening 145 (normal) and 128, in blocks of 3 minutes: 145 128 128 145 145 128 128 145.
-- **Game:** four profiles of exposure (Auto or Anti-Smearing) and noise reduction (on or off), in blocks of 7:30: A B D C C D B A.
+- **Game:** four profiles of exposure (Auto or Anti-Smearing) and noise reduction (on or off), A B D C in the first half and C D B A in the
+  second. The length of a half is chosen before; a block is a quarter of it.
 
-"Start" is the only tap. From then on the app compares what the clock wants (`Plan`) with what the camera last said and sends a change
-when they differ, also with the screen off. The order starts again until "Stop", and ends by itself on normal after two rounds. When the
+"Start" is the only tap outdoors. In a game there is a second one, "Second half"; without it the clock runs on through the break. From
+then on the app compares what the clock wants (`Plan`) with what the camera last said and sends a change
+when they differ, also with the screen off. The order starts again until "Stop", and ends by itself on normal: after the second half, or after two rounds. When the
 camera can't be reached it tries again every 15 seconds, and rings after a minute. "Try all four", before a game, sets each profile once
-and shows a picture of it; one that looks wrong can be left out, and its blocks stay on A.
+for 15 seconds and shows a picture of it; one that looks wrong can be left out, and its blocks stay on A.
 
 - It reads the camera's picture, exposure, encoder and recording settings before and after a press, and says "DONE" only when the new
   value was read back and everything else is the same. Otherwise it says "NOT changed", "NOT restored" or "NOT KNOWN YET", in red.

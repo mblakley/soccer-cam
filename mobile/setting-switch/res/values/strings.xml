@@ -5,10 +5,13 @@
     <string name="game">Game: four profiles</string>
     <string name="leave_out">Leave out</string>
     <string name="start">Start</string>
+    <string name="second">Second half</string>
+    <string name="second_runs">Second half is running</string>
+    <string name="half">Minutes in a half:</string>
     <string name="stop">Stop, back to normal</string>
     <string name="back">Back to normal</string>
     <string name="try_all">Try all four and show pictures</string>
-    <string name="trying">Trying all four. This takes about half a minute.</string>
+    <string name="trying">Trying all four. This takes about a minute.</string>
     <string name="not_started">Tap Start when play starts. The rest goes by itself.</string>
     <string name="going_back">Going back to normal</string>
     <string name="no_more">Running by itself. No more changes.</string>

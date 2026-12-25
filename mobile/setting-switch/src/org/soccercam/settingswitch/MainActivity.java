@@ -52,6 +52,8 @@ public final class MainActivity extends Activity {
     private static final int RING_AFTER_MS = 60_000;
     /** The exposure needs a moment before a picture shows it. */
     private static final int SETTLE_MS = 5_000;
+    /** Long enough to compare the profiles in the recording. */
+    private static final int TRY_MS = 15_000;
     private static long lastTry;
     private static long wrongSince;
     private static long lastPress;
@@ -78,6 +80,7 @@ public final class MainActivity extends Activity {
     private Button look;
     private TextView presses;
     private RadioGroup occasion;
+    private RadioGroup half;
     private TextView clock;
     private TextView files;
 
@@ -105,6 +108,23 @@ public final class MainActivity extends Activity {
             occasion.addView(choice);
         }
         login.addView(occasion);
+        half = new RadioGroup(this);
+        half.setOrientation(LinearLayout.HORIZONTAL);
+        TextView title = new TextView(this);
+        title.setText(R.string.half);
+        half.addView(title);
+        for (int minutes : new int[] {20, 25, 30}) {
+            RadioButton choice = new RadioButton(this);
+            choice.setId(100 + minutes);
+            choice.setText(String.valueOf(minutes));
+            choice.setTextSize(20);
+            choice.setPadding(gap / 2, gap, gap, gap);
+            half.addView(choice);
+        }
+        half.check(125);
+        half.setVisibility(View.GONE);
+        occasion.setOnCheckedChangeListener((group, id) -> half.setVisibility(id == Setting.PROFILE.ordinal() + 1 ? View.VISIBLE : View.GONE));
+        login.addView(half);
         address = field(R.string.address, InputType.TYPE_TEXT_VARIATION_URI);
         user = field(R.string.user, InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         password = field(R.string.password, InputType.TYPE_TEXT_VARIATION_PASSWORD);
@@ -216,7 +236,6 @@ public final class MainActivity extends Activity {
         if (what == null) {
             return;
         }
-        start.setEnabled(!busy && !running && what.known(now));
         tryAll.setEnabled(!busy && what.known(now));
         stop.setText(getString(running ? R.string.stop : R.string.back) + " (" + what.normal + ")");
         tick();
@@ -243,6 +262,13 @@ public final class MainActivity extends Activity {
     }
 
     private void start() {
+        if (plan.running()) {
+            plan.startSecondHalf(System.currentTimeMillis());
+            keepPlan();
+            note("Second half");
+            show();
+            return;
+        }
         plan.start(System.currentTimeMillis());
         keepPlan();
         prefs().edit().putBoolean("back", false).remove("why").commit();
@@ -268,6 +294,9 @@ public final class MainActivity extends Activity {
 
     private void tick() {
         long now = System.currentTimeMillis();
+        boolean game = what == Setting.PROFILE && plan.running();
+        start.setText(!game ? R.string.start : plan.inSecondHalf() ? R.string.second_runs : R.string.second);
+        start.setEnabled(game ? plan.canStartSecondHalf(now) : !busy && !plan.running() && what.known(current()));
         long next = plan.running() ? plan.nextChange(now) : Long.MAX_VALUE;
         long s = (next - now + 999) / 1000;
         String why = plan.running() ? "" : prefs().getString("why", "");
@@ -332,6 +361,7 @@ public final class MainActivity extends Activity {
                 if (!good) {
                     break;
                 }
+                long set = android.os.SystemClock.elapsedRealtime();
                 android.os.SystemClock.sleep(SETTLE_MS);
                 Bitmap shot = shot(from);
                 MAIN.post(() -> {
@@ -339,6 +369,7 @@ public final class MainActivity extends Activity {
                         screen.add(name, shot);
                     }
                 });
+                android.os.SystemClock.sleep(Math.max(0, set + TRY_MS - android.os.SystemClock.elapsedRealtime()));
             }
             Switch.Result back = on.press(what.normal);
             note(line(what.normal, back));
@@ -494,7 +525,7 @@ public final class MainActivity extends Activity {
                 last.edit().clear().commit();
             }
             String today = java.time.LocalDate.now().toString();
-            plan = new Plan(what, testBlockMs > 0 ? testBlockMs : Plan.usualBlockMs(what))
+            plan = new Plan(what, testBlockMs > 0 ? testBlockMs : Plan.blockMs(what, half.getCheckedRadioButtonId() - 100))
                     .from(today.equals(last.getString("day", "")) ? last.getString("plan", "") : "");
             last.edit().putString("what", what.name()).putString("day", today).commit();
             int port = host.length > 1 ? Integer.parseInt(host[1]) : 80;

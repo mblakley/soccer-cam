@@ -3,7 +3,8 @@ package org.soccercam.settingswitch;
 /**
  * Which value the camera should have at a moment after "Start". Only the clock decides, so a change that came late or an app that was
  * closed in between throws nothing off. The order runs forward and then backward, so that light and play even out, and starts again
- * until "Stop". Times are the phone's, in milliseconds.
+ * until "Stop". In a game a second tap, at the start of the second half, moves the clock to the second half of the order; without it
+ * the clock runs on. Times are the phone's, in milliseconds.
  */
 final class Plan {
     /** After this many rounds it ends by itself, on normal. */
@@ -11,7 +12,8 @@ final class Plan {
 
     private final Setting what;
     private final String[] order;
-    private final long blockMs;
+    private long blockMs;
+    private boolean second;
     private long start;
     private String leftOut = "";
 
@@ -22,25 +24,51 @@ final class Plan {
                 : new String[] {"145", "128", "128", "145", "145", "128", "128", "145"};
     }
 
-    static long usualBlockMs(Setting what) {
-        return what == Setting.PROFILE ? 450_000 : 180_000;
+    /** Four blocks in a half of a game, or three minutes outdoors. */
+    static long blockMs(Setting what, int halfMinutes) {
+        return what == Setting.PROFILE ? halfMinutes * 15_000L : 180_000;
     }
 
     String saved() {
-        return start + ";" + leftOut;
+        return start + ";" + blockMs + ";" + (second ? 2 : 1) + ";" + leftOut;
     }
 
     /** Goes on where saved() was. Anything else: not started. */
     Plan from(String saved) {
-        if (saved.matches("\\d{1,15};[A-D]*")) {
-            start = Long.parseLong(saved.substring(0, saved.indexOf(';')));
-            leftOut = saved.substring(saved.indexOf(';') + 1);
+        if (saved.matches("\\d{1,15};\\d{4,9};[12];[A-D]*")) {
+            String[] parts = saved.split(";", -1);
+            leftOut = parts[3];
+            start = Long.parseLong(parts[0]);
+            if (running()) {
+                // A plan that has begun keeps its own times, whatever was chosen since.
+                blockMs = Long.parseLong(parts[1]);
+                second = parts[2].equals("2");
+            }
         }
         return this;
     }
 
     void start(long ms) {
         start = ms;
+        second = false;
+    }
+
+    /** Not before the last block of the first half: a slip of the finger must not throw the first half away. */
+    boolean canStartSecondHalf(long ms) {
+        return what == Setting.PROFILE && running() && !second && block(ms) >= order.length / 2 - 1;
+    }
+
+    void startSecondHalf(long ms) {
+        start = ms - order.length / 2 * blockMs;
+        second = true;
+    }
+
+    boolean inSecondHalf() {
+        return second;
+    }
+
+    private long blocks() {
+        return (long) order.length * (second ? 1 : ROUNDS);
     }
 
     void stop() {
@@ -56,11 +84,11 @@ final class Plan {
     }
 
     boolean over(long ms) {
-        return running() && block(ms) >= (long) order.length * ROUNDS;
+        return running() && block(ms) >= blocks();
     }
 
     private String at(long block) {
-        String value = block >= (long) order.length * ROUNDS ? what.normal : order[(int) (block % order.length)];
+        String value = block >= blocks() ? what.normal : order[(int) (block % order.length)];
         return isLeftOut(value) ? what.normal : value;
     }
 
@@ -71,7 +99,7 @@ final class Plan {
 
     /** When the wanted value changes next, or Long.MAX_VALUE when it stays. */
     long nextChange(long ms) {
-        for (long b = block(ms) + 1; b <= (long) order.length * ROUNDS; b++) {
+        for (long b = block(ms) + 1; b <= blocks(); b++) {
             if (!at(b).equals(at(b - 1))) {
                 return start + b * blockMs;
             }

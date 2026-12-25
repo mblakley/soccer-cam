@@ -178,6 +178,24 @@ final class Checks {
         check(played(p, 450_000, 8).equals("A A D C C D A A "), "without B its blocks are A");
         p.stop();
         check(!p.running(), "stopped");
+        long min = 60_000;
+        Plan g = new Plan(Setting.PROFILE, Plan.blockMs(Setting.PROFILE, 25));
+        g.start(1_000);
+        check(g.nextChange(1_000) == 1_000 + 375_000, "blocks of 6:15 for halves of 25 minutes");
+        check(!g.canStartSecondHalf(1_000 + 10 * min) && g.canStartSecondHalf(1_000 + 25 * min), "no second half after ten minutes");
+        long half = 1_000 + 34 * min;
+        g.startSecondHalf(half);
+        check(!g.canStartSecondHalf(half + 24 * min), "no third half");
+        StringBuilder seen = new StringBuilder();
+        for (int i = 0; i < 4; i++) {
+            seen.append(g.wanted(half + i * 375_000 + 1_000));
+        }
+        check(seen.toString().equals("CDBA"), "second half: " + seen);
+        check(g.wanted(half + 26 * min).equals("A") && g.over(half + 25 * min) && !g.over(half + 24 * min), "ends on A after the second half");
+        g = new Plan(Setting.PROFILE, Plan.blockMs(Setting.PROFILE, 30)).from(g.saved());
+        check(g.inSecondHalf() && g.wanted(half + 7 * min).equals("D"), "a plan that has begun keeps its times after the app was closed");
+        Plan forgotten = new Plan(Setting.PROFILE, 375_000);
+        check(played(forgotten, 375_000, 10).equals("A B D C C D B A A B "), "without the second tap it runs on");
         check(!new Plan(Setting.PROFILE, 1).from("rubbish").running() && !new Plan(Setting.PROFILE, 1).from("").running(), "unreadable: not started");
     }
 
