@@ -217,7 +217,17 @@ def track(
     )
     if seen is not None and seen.cache:
         seen.save(saved)
-    result = as_json(one_holder(pieces), joins, header, cfg)
+    named = one_holder(pieces)
+    if reader and reader.roster:
+        # A box whose own kit was unclear can still have read a number the team,
+        # settled only now for the whole piece, does not have.
+        for p in named:
+            if (
+                p.side == header["reader"]["roster_side"]
+                and p.held not in reader.roster
+            ):
+                p.held = None
+    result = as_json(named, joins, header, cfg)
     result |= {"kit": header["kit"], "clips": header["clips"]}
     if "reader" in header:
         result["reader"] = header["reader"]

@@ -211,3 +211,21 @@ def test_a_readers_roster_holds_one_kit(tmp_path, roster_kit, roster, numbers):
     )
     assert sorted(t["number"] or "" for t in result["tracks"]) == numbers
     assert result["reader"]["sure"] == 0.95
+
+
+def test_an_unclear_boxs_read_cannot_name_a_roster_team_off_its_list(
+    tmp_path, monkeypatch
+):
+    clip = write_clip(tmp_path, "seg00", 0, 0, 100, (300, 300))
+    listed = tmp_path / "clips.json"
+    listed.write_text(json.dumps([clip]))
+    reader = Reader(sure=0.95, roster=frozenset({"9"}), roster_kit="white")
+    # As if every read had come from a box whose kit could not be told.
+    monkeypatch.setattr(Reader, "read", lambda self, *r, **kw: (r[0], 1.5, r[1]))
+    result = timeline.track(
+        timeline.read_clips(listed),
+        reading_settings(Settings(), reader),
+        tmp_path / "game-tracks.json",
+        reader=reader,
+    )
+    assert [t["number"] for t in result["tracks"]] == [None, None]
