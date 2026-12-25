@@ -3,8 +3,9 @@
 Opening a model can keep Python's interpreter lock for minutes (over nine have
 been measured), and running it on a thread does not help: every other thread of
 that process waits, so the service's web page, camera polling and stop request
-all stop answering. So the service runs its pipeline steps, and the detector that
-finds the start of a game, in a child process, and stays free itself.
+all stop answering. So the service runs its pipeline steps, the detector that finds
+the start of a game, and the cutting of clips in a child process of lower priority,
+and stays free itself.
 
 The service keeps everything that decides or records: the order of steps, the
 manifest, cancelling, recovery, step reports. The child runs one step at a time
@@ -227,6 +228,10 @@ class StepProcess:
     async def detect_phases(self, *args: Any, **kwargs: Any) -> dict | None:
         """``phase_detector.detect_phases`` in the child."""
         return await self._call("detect_phases", {"args": args, "kwargs": kwargs})
+
+    async def run_function(self, function: Callable[..., Any], *args: Any) -> Any:
+        """``function(*args)`` in the child: a function of a module, not a method."""
+        return await self._call("run_function", {"function": function, "args": args})
 
     async def _call(self, kind: str, payload: dict[str, Any]) -> Any:
         if self._process is None:
@@ -618,6 +623,9 @@ class _Child:
         from video_grouper.inference.phase_detector import detect_phases
 
         return await asyncio.to_thread(detect_phases, *call["args"], **call["kwargs"])
+
+    async def _run_function(self, call: dict) -> Any:
+        return await asyncio.to_thread(call["function"], *call["args"])
 
 
 def _linux_setup() -> None:

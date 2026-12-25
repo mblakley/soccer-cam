@@ -47,6 +47,9 @@ FFMPEG_TIMEOUT = 1800
 # thread can't kill the underlying C call since Python threads are unkillable.
 AV_IO_TIMEOUT = 30.0
 CLIP_VIDEO_TIME_BASE = Fraction(1, 90000)
+# Cutting 15 seconds of a 7680x2160 recording took 44-50 s with "veryfast" and 107 s
+# with "fast" (laptop, normal priority). It looks the same; the file is 6% bigger.
+CLIP_X264_OPTIONS = {"preset": "veryfast", "crf": "18"}
 
 # Audio/video sync guards for the combine step (see _combine_copy and
 # detect_audio_video_gaps). Cameras occasionally drop audio for part of a
@@ -192,6 +195,16 @@ async def _run_in_thread_with_timeout(func, *args, timeout=FFMPEG_TIMEOUT):
     finishes in background (acceptable because timeouts rarely fire).
     """
     return await asyncio.wait_for(asyncio.to_thread(func, *args), timeout=timeout)
+
+
+async def _run_in_child_with_timeout(func, *args, timeout=FFMPEG_TIMEOUT):
+    """Run a synchronous function that uses every core in a process of lower
+    priority, so the computer and the service's page stay usable meanwhile. On
+    timeout the process is ended."""
+    from video_grouper.pipeline.step_process import StepProcess
+
+    async with StepProcess() as process:
+        return await asyncio.wait_for(process.run_function(func, *args), timeout)
 
 
 def get_default_date_format():
@@ -1416,6 +1429,7 @@ def _extract_clip_reencode_sync(
     with av_open_read(input_path) as input_container:
         with av_open_write(output_path) as output_container:
             in_video = input_container.streams.video[0]
+            in_video.thread_type = "AUTO"  # else one core reads the whole picture
             in_audio = None
             for stream in input_container.streams:
                 if stream.type == "audio":
@@ -1429,7 +1443,7 @@ def _extract_clip_reencode_sync(
             out_video.width = in_video.width
             out_video.height = in_video.height
             out_video.pix_fmt = "yuv420p"
-            out_video.options = {"preset": "fast", "crf": "18"}
+            out_video.options = CLIP_X264_OPTIONS
 
             out_audio = None
             if in_audio:
@@ -1552,7 +1566,7 @@ async def extract_clip(
     duration = end_sec - start_sec
 
     try:
-        await _run_in_thread_with_timeout(
+        await _run_in_child_with_timeout(
             _extract_clip_reencode_sync,
             input_path,
             start_sec,
@@ -1589,7 +1603,7 @@ def _compile_clips_sync(clip_paths: list[str], output_path: str) -> bool:
             out_video.width = in_video.width
             out_video.height = in_video.height
             out_video.pix_fmt = "yuv420p"
-            out_video.options = {"preset": "fast", "crf": "18"}
+            out_video.options = CLIP_X264_OPTIONS
 
             if in_audio:
                 out_audio = output_container.add_stream(
@@ -1603,6 +1617,7 @@ def _compile_clips_sync(clip_paths: list[str], output_path: str) -> bool:
         for clip_path in clip_paths:
             with av_open_read(clip_path) as input_container:
                 clip_video = input_container.streams.video[0]
+                clip_video.thread_type = "AUTO"
                 if not clip_video.duration:
                     raise ValueError("Clip is missing a video duration")
                 streams_to_decode = [clip_video]
@@ -1674,7 +1689,7 @@ async def compile_clips(
         return output_path
 
     try:
-        await _run_in_thread_with_timeout(
+        await _run_in_child_with_timeout(
             _compile_clips_sync, clip_paths, output_path, timeout=timeout
         )
     except Exception as e:
