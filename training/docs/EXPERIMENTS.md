@@ -51,6 +51,17 @@ picture, does not happen on real recordings.
 - Errors are about 0.1 px, most at 0.5 and 2 px. The middle difference from the tracked points is 0.04 to 0.09 px.
 - **We go on all the same,** because errors of this size are no reason to change the film; the verdict stays as it came out. The cheaper ways are judged against today's method with the limits fixed before.
 
+**The cheaper ways, same job** (`shake_cost.py`, 600 frames of each recording, a search on the graphics chip beside it, so only the ratios count):
+
+| | time against today's | furthest from today's correction, any frame | shake a viewer would see, against today's |
+|---|---|---|---|
+| `1r`, each transform kept for the next pair | 89 to 91% | 0.0003 px | the same |
+| `k`, tracked points | 125 to 131% | 0.25 to 0.90 px | 0.3 to 2.0% less on all five |
+| `1fs4`, the middle quarter, faded | 17 to 20% | 0.31 to 1.47 px | 1.1% less to 2.9% more, more on four |
+
+- **`1r` fails its rule:** the same answer, but 90% of the time where at most 70% was asked. The transform is not what costs most.
+- **Nothing passes.** Tracked points hold the picture a little better and cost more. The middle quarter is the only fast one, and whether anyone sees its 0 to 3% more shake is a question for a film side by side, on the windiest recording.
+
 ## 2026-12-25 — Result: Detector B only where the hare has its best finds does not pass; the fast ways lose far balls
 
 Lakefront 06.07, 577 marks, from saved finds, against Detector B on every tile at every 8 frames with the released chooser (480 right). Plan and rule are in the next entry
