@@ -78,6 +78,10 @@ and `RATE=35` a clip of about that many Mbps instead of 20.
 
 `./test.sh` checks the parts that need no phone.
 
+`python test/phone_check.py` tries the app on a phone against a made-up camera with a real Duo 3's habits: a small stream that never says its
+pictures come in order, and now and then two pictures with the same time. A Pixel 5a stopped following the play because of the first and
+lost pictures because of the second, and clips made by an encoder show neither. Run it after every change to how the app reads or opens video.
+
 A debuggable build also takes its settings over adb (`camera`, `destination`, `loginHelper` and more, see `MainActivity`). `loginHelper`
 is a port on the phone, forwarded with `adb reverse`, where the developer's computer signs the camera's login challenges, so that
 the password never reaches the phone. A release build ignores all of these.
