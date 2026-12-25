@@ -116,3 +116,75 @@ def test_shooter_is_the_attacker_who_touched_it_last(team, frame, expected):
     frames = clip(path, {1: 300})
     _, spells, _ = find_passes(frames, TEAMS, SIZE)
     assert last_player(frames, spells, TEAMS, frame, team)[0] == expected
+
+
+def owners(marks, at, tracks=None):
+    from training.player_tracks.passes import mark_owners
+
+    on = {g: [player(t, x) for t, x in at.items()] for g in marks}
+    return mark_owners(marks, on, TEAMS, fps=20.0, tracks=tracks)
+
+
+def test_nearest_in_reach_names_the_closer_player():
+    rows, _ = owners({0: ("ball", [310.0, 495.0])}, {1: 300, 3: 400})
+    assert (rows[0]["owner"], rows[0]["reason"], rows[0]["stable"]) == (
+        1,
+        "in_reach",
+        True,
+    )
+
+
+def test_two_players_equally_close_name_nobody():
+    rows, _ = owners({0: ("ball", [350.0, 495.0])}, {1: 300, 3: 400})
+    assert (rows[0]["owner"], rows[0]["reason"]) == (None, "two_players_equally_close")
+
+
+def test_a_mark_near_the_margin_is_not_stable():
+    # 1 is 0.40 body heights away and 3 is 0.56: margin 0.16, just over 0.15.
+    rows, _ = owners({0: ("ball", [340.0, 495.0])}, {1: 300, 3: 396})
+    assert rows[0]["owner"] == 1 and rows[0]["stable"] is False
+
+
+def test_marks_off_tracked_frames_are_skipped():
+    from training.player_tracks.passes import mark_owners
+
+    _, skipped = mark_owners({2: ("ball", [300.0, 495.0])}, {0: []}, TEAMS, fps=20.0)
+    assert skipped == {("ball", "not_a_tracked_frame"): 1}
+
+
+def test_touch_verdict_needs_a_close_mark_on_each_side():
+    far = {0: ("ball", [300.0, 495.0]), 40: ("ball", [300.0, 495.0])}
+    rows, _ = owners(far, {1: 300})
+    assert rows[0]["touch_reason"] == "marks_too_far_apart"
+    close = {
+        0: ("ball", [200.0, 495.0]),
+        4: ("ball", [300.0, 495.0]),
+        8: ("ball", [300.0, 395.0]),
+    }
+    rows, _ = owners(close, {1: 300})
+    assert (rows[1]["touch"], rows[1]["touch_reason"]) == (1, "velocity_change")
+
+
+def test_obscured_marks_get_an_owner_but_no_touch():
+    rows, _ = owners({0: ("obscured", [305.0, 495.0])}, {1: 300})
+    assert rows[0]["owner"] == 1 and "touch_reason" not in rows[0]
+
+
+def test_a_tracker_claiming_a_ball_the_mark_says_is_missing_is_wrong():
+    track = {
+        "0": {"x": 300.0, "y": 495.0, "measured": True},
+        "4": {"x": 1.0, "y": 1.0, "measured": False},
+    }
+    marks = {0: ("not_visible", None), 4: ("ball", [305.0, 495.0])}
+    rows, _ = owners(marks, {1: 300}, {"ours": track})
+    assert rows[0]["ours_agrees"] is False
+    assert rows[1]["ours_claims"] is False and rows[1]["ours_agrees"] is False
+
+
+def test_both_ball_track_formats_read_the_same():
+    from training.player_tracks.passes import track_frames
+
+    old = {"frames": [0, 4], "ball_xy": [[1.0, 2.0], None], "confidence": [1.0, 0.0]}
+    assert track_frames(old) == {"0": {"x": 1.0, "y": 2.0, "measured": True}}
+    new = {"frames": {"0": {"x": 1.0, "y": 2.0, "measured": True}}}
+    assert track_frames(new) == new["frames"]

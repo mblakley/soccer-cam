@@ -8,6 +8,52 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-TRACKS-06: who is nearest the ball at each human mark (2026-12-24)
+
+**Question.** Can the existing human ball marks say who has the ball, by the same rule the pass
+code uses, so a ball tracker can be judged by whether it gives the same player?
+
+**Method.** `passes.py owners` (`mark_owners`). For each human mark on a frame with tracked
+players, the touch rule's reach (0.60 body heights) and margin (0.15) give one of: a player in
+reach, two players equally close, nobody in reach, nobody near. This is "nearest in reach", not a
+touch: a ball rolling past a player counts. Rules:
+- Exact frames only. Boxes are saved on every 4th frame, and a sprinting player moves about 0.3
+  body heights in two frames, twice the margin.
+- A mark is stable when moving it by the click error (3 px or 0.05 body heights, the larger) in
+  eight directions keeps the answer. Marks carry no uncertainty of their own.
+- The full touch verdict (velocity change or ball moving with the player) is given only where a
+  measured mark lies within 0.45 s on each side.
+- Obscured marks get an owner, reported apart, and never count as a measured ball.
+- Each ball track is judged on the same frames. Claiming a ball where the mark says there is none
+  is an error, not a skip.
+
+**Marks available** (human, `ball` / `obscured`): Spencerport 2026-05-31 1,445 / 207; 939 / 162
+on a saved box frame, 1,147 gaps of 8 frames or less between marks. Niagara 2026-07-12 162 / 23;
+37 / 6 on a box frame, 2 such gaps, so no touch verdicts there. No other game has saved person
+boxes.
+
+**First trial, Niagara, tracks before the retrained reader** (code at this commit, tracks
+`game-tracks.json` of job 366, our per-clip ball tracks): of 37 ball marks on box frames, 10 have a
+player in reach, 2 two equally close, 5 nobody in reach, 20 nobody near; 30 are stable. Our ball
+track claims a ball on 33 and gives the same answer on 24 of the 30 stable marks. One of 3
+not-visible marks has a ball claimed. Too few marks with an owner to judge a tracker; Spencerport
+follows after its tracks are rebuilt.
+
+**Not run: AI touch labels from video.** Kept as the design if the marks do not carry far enough.
+- Blind question on a 2-3 s strip at every frame, zoomed on the ball, player ids drawn, no answer
+  shown: which id plays the ball, at which frame, or nobody / can't tell. A confirm-this question
+  fails: on restarts Sonnet saw a stoppage in 41% of decoys.
+- Clear cases only: near half, ball visible, at most two players in reach. Far side reported apart.
+- Checks: a labelled touch must sit at a change in the marked ball's direction or speed where marks
+  are dense; 20% decoys of a ball running past a player and 10% with the true id swapped, and a
+  batch accepting over 10% of decoys is discarded; Sonnet twice with different crops, agreed items
+  only, Opus on 50 as a ceiling; the confirmed goals as a sanity check.
+- Stop: decoys accepted over 10%, or the two crops agree under 85%, and the labels are not used.
+- Blind reader check of the owner rule: 25 owner, 15 two close, 10 nobody frames; under 45 of 50
+  agreements and the owner labels are not used.
+
+---
+
 ## EXP-TRACKS-05: a better shirt-number reader (2026-12-24)
 
 Spencerport 2026-05-31, GTX 1060. 552 tracks (124,136 crops) held out from training; "coverage" is the

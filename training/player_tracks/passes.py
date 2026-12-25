@@ -28,11 +28,21 @@ unknown: a defender's touch last may be a block, a deflection or the wrong momen
 
 Clearances and shots are attempts too: intent is not judged. Completion is completed over
 completed plus incomplete, and is only to be read beside that count.
+
+Nearest in reach (``owners`` subcommand, written to ``owners.csv``): who is closest to a human
+ball mark, by the touch rule's reach and margin only. This is not a touch: a ball rolling past a
+player's feet counts too. Only marks on a frame with tracked players are used, since players move
+about 0.3 body heights in two frames, twice the margin. A mark is ``stable`` when moving it by the
+click error in eight directions keeps the answer. The full touch verdict is given only where a
+measured mark lies within ``near_s`` on each side. Obscured marks get an owner, reported apart,
+and never count as a measured ball. Each ball track given with ``--ball-track`` is judged the
+same way on the same frames; claiming a ball where the mark says there is none is an error.
 """
 
 import argparse
 import csv
 import json
+import sys
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -397,6 +407,241 @@ def load_frames(args):
     return frames, teams, numbers, size
 
 
+OWNER_FIELDS = (
+    "frame",
+    "mark",
+    "x",
+    "y",
+    "owner",
+    "owner_team",
+    "reason",
+    "nearest_bh",
+    "margin_bh",
+    "error_px",
+    "stable",
+    "touch",
+    "touch_reason",
+)
+EIGHT = [(np.cos(a), np.sin(a)) for a in np.arange(8) * np.pi / 4]
+
+
+def nearest_in_reach(ball, players, rules=PassRules()):
+    """``(track or None, reason, distance, margin, height)``; reach and margin only."""
+    options = contact_options({"ball": np.asarray(ball, float), "players": players})
+    if not options:
+        return None, "nobody_near", None, None, None
+    height = options[0][2].height
+    margin = options[1][0] - options[0][0] if len(options) > 1 else None
+    if options[0][0] > rules.reach:
+        return None, "nobody_in_reach", options[0][0], margin, height
+    if margin is not None and margin < rules.clear:
+        return None, "two_players_equally_close", options[0][0], margin, height
+    return options[0][1], "in_reach", options[0][0], margin, height
+
+
+def stable_owner(ball, players, rules, click_px, click_bh):
+    """``(answer, error_px, stable)``: does a click error change the answer?"""
+    answer = nearest_in_reach(ball, players, rules)
+    if answer[4] is None:
+        return answer, 0.0, True
+    error = max(click_px, click_bh * answer[4])
+    ball = np.asarray(ball, float)
+    stable = all(
+        nearest_in_reach(ball + error * np.array(d), players, rules)[:2] == answer[:2]
+        for d in EIGHT
+    )
+    return answer, error, stable
+
+
+def mark_owners(
+    marks,
+    players,
+    teams,
+    fps,
+    tracks=None,
+    rules=PassRules(),
+    click_px=3.0,
+    click_bh=0.05,
+):
+    """``(rows, skipped)`` for human marks ``{frame: (action, point)}``; see the module text.
+
+    ``players``: ``{frame: [Player]}`` on tracked frames. ``tracks``: ``{name: ball_track/1
+    frames}``, judged on the same frames.
+    """
+    tracks = tracks or {}
+    measured = sorted(g for g, (a, p) in marks.items() if a == "ball" and p)
+    seq = [
+        {
+            "g": g,
+            "time": g / fps,
+            "players": players.get(g, []),
+            "ball": np.asarray(marks[g][1], float),
+        }
+        for g in measured
+    ]
+    where = {g: i for i, g in enumerate(measured)}
+    rows, skipped = [], Counter()
+    for g in sorted(marks):
+        action, point = marks[g]
+        if g not in players:
+            skipped[action, "not_a_tracked_frame"] += 1
+            continue
+        row = {"frame": g, "mark": action}
+        if action in ("ball", "obscured") and point:
+            (owner, reason, distance, margin, _), error, stable = stable_owner(
+                point, players[g], rules, click_px, click_bh
+            )
+            row.update(
+                x=round(point[0], 1),
+                y=round(point[1], 1),
+                owner=owner,
+                owner_team=teams.get(owner),
+                reason=reason,
+                nearest_bh=None if distance is None else round(distance, 3),
+                margin_bh=None if margin is None else round(margin, 3),
+                error_px=round(error, 1),
+                stable=stable,
+            )
+        if action == "ball" and point:
+            i = where[g]
+            close = [
+                j
+                for j in (i - 1, i + 1)
+                if 0 <= j < len(seq)
+                and abs(seq[j]["time"] - seq[i]["time"]) <= rules.near_s
+            ]
+            if len(close) == 2:
+                row["touch"], _, row["touch_reason"] = touch_at(seq, i, rules)
+            else:
+                row["touch_reason"] = "marks_too_far_apart"
+        for name, frames in tracks.items():
+            entry = frames.get(str(g))
+            claims = bool(entry and entry.get("measured"))
+            row[f"{name}_claims"] = claims
+            if claims:
+                answer = nearest_in_reach((entry["x"], entry["y"]), players[g], rules)
+                row[f"{name}_owner"], row[f"{name}_reason"] = answer[:2]
+            if action in ("ball", "obscured") and point:
+                row[f"{name}_agrees"] = claims and (
+                    row[f"{name}_owner"],
+                    row[f"{name}_reason"],
+                ) == (row["owner"], row["reason"])
+            else:
+                row[f"{name}_agrees"] = not claims
+        rows.append(row)
+    return rows, skipped
+
+
+def owner_summary(rows, names):
+    """Counts per mark kind, owner reasons and agreement of each ball track."""
+    out = {}
+    for kind in sorted({r["mark"] for r in rows}):
+        mine = [r for r in rows if r["mark"] == kind]
+        part = {"marks": len(mine)}
+        if kind in ("ball", "obscured"):
+            stable = [r for r in mine if r.get("stable")]
+            part["reasons"] = Counter(r.get("reason") for r in mine)
+            part["stable"] = len(stable)
+            if kind == "ball":
+                part["touch"] = Counter(
+                    "touch" if r.get("touch") else r.get("touch_reason") for r in mine
+                )
+            for name in names:
+                part[name] = {
+                    "claims": sum(r[f"{name}_claims"] for r in mine),
+                    "same_answer_on_stable_marks": sum(
+                        r[f"{name}_agrees"] for r in stable
+                    ),
+                    "stable_marks": len(stable),
+                    "same_owner_where_mark_has_one": sum(
+                        r[f"{name}_agrees"] for r in stable if r.get("owner")
+                    ),
+                    "stable_marks_with_owner": sum(
+                        bool(r.get("owner")) for r in stable
+                    ),
+                }
+        else:
+            for name in names:
+                part[name] = {
+                    "claims_ball_error": sum(r[f"{name}_claims"] for r in mine)
+                }
+        out[kind] = part
+    return out
+
+
+def track_frames(data):
+    """``{str(frame): {x, y, measured}}`` from ``ball_track/1`` or a ``load_ball`` path file."""
+    if isinstance(data["frames"], dict):
+        return data["frames"]
+    out = {}
+    for g, point, certainty in zip(
+        data["frames"], data["ball_xy"], data["confidence"], strict=True
+    ):
+        if point is not None:
+            out[str(g)] = {"x": point[0], "y": point[1], "measured": certainty >= 0.999}
+    return out
+
+
+def owners_main(argv):
+    from training.player_tracks.ball_sources import read_labels
+
+    parser = argparse.ArgumentParser(description="Nearest in reach per human ball mark")
+    parser.add_argument("--tracks", type=Path, required=True, help="player_tracks/1")
+    parser.add_argument(
+        "--track-teams", nargs=2, required=True, metavar=("A=KIT", "B=KIT")
+    )
+    parser.add_argument("--camera", type=Path, required=True)
+    parser.add_argument("--game-json", type=Path, required=True, help="segment offsets")
+    parser.add_argument("--labels", type=Path, required=True, help="ball_labels.jsonl")
+    parser.add_argument(
+        "--ball-track",
+        action="append",
+        default=[],
+        metavar="NAME=PATH",
+        help="ball_track/1 to judge on the same frames; repeatable",
+    )
+    parser.add_argument("--fps", type=float, required=True)
+    parser.add_argument("--click-px", type=float, default=3.0)
+    parser.add_argument("--click-bh", type=float, default=0.05)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args(argv)
+    camera = FieldCamera.load(args.camera)
+    size = np.array([camera.length_m, camera.width_m])
+    players, teams = tracked_players(args, camera, size)
+    marks = read_labels(args.labels, read_json(args.game_json))
+    tracks = {}
+    for item in args.ball_track:
+        name, path = item.split("=", 1)
+        tracks.setdefault(name, {}).update(track_frames(read_json(Path(path))))
+    rows, skipped = mark_owners(
+        marks,
+        players,
+        teams,
+        args.fps,
+        tracks,
+        click_px=args.click_px,
+        click_bh=args.click_bh,
+    )
+    args.output.mkdir(parents=True, exist_ok=True)
+    fields = list(OWNER_FIELDS) + [
+        f"{name}_{part}"
+        for name in tracks
+        for part in ("claims", "owner", "reason", "agrees")
+    ]
+    write_rows(args.output / "owners.csv", rows, fields)
+    summary = {
+        "rule": "nearest in reach (reach and margin of the touch rule); not a touch",
+        "rules": vars(PassRules()),
+        "click_error": {"px": args.click_px, "body_heights": args.click_bh},
+        "skipped": {f"{a}:{why}": n for (a, why), n in skipped.items()},
+        "by_mark": owner_summary(rows, list(tracks)),
+    }
+    (args.output / "owners-summary.json").write_text(
+        json.dumps(summary, indent=1, default=str)
+    )
+    print(json.dumps(summary, indent=1, default=str))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--rows", type=Path, required=True, help="b_person_rows/1 JSON")
@@ -459,4 +704,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] == ["owners"]:
+        owners_main(sys.argv[2:])
+    else:
+        main()
