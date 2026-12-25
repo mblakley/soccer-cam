@@ -22,6 +22,7 @@ from video_grouper.cameras.reolink_setup import (
     configure_network,
     configure_recording,
     configure_reolink,
+    configure_sound,
     configure_time,
     local_time_rules,
     set_recording,
@@ -66,6 +67,7 @@ class FakeReolink:
     def __init__(self, rates=CUSTOM_RATES):
         self.rates = rates
         self.enc = {
+            "audio": 0,
             "channel": 0,
             "mainStream": {
                 "bitRate": 4096,
@@ -142,6 +144,8 @@ class FakeReolink:
         if self.down:
             raise httpx.ConnectError("no answer", request=request)
         cmd = request.url.params.get("cmd")
+        if cmd is None:  # the build manifest, which only custom firmware has
+            return _resp(404)
         body = json.loads(request.content or b"[]")
         param = body[0].get("param", {}) if body else {}
         self.sent.append((cmd, param))
@@ -562,6 +566,7 @@ async def test_all_groups_run_in_order_in_one_session_and_log_out(tmp_path):
     results = await configure_reolink(cam, apply=True, firmware=STOCK)
     assert [r.group for r in results] == [
         "encoder",
+        "sound",
         "recording",
         "time",
         "image",
@@ -649,3 +654,69 @@ def test_the_legacy_time_zone_offset_is_the_standard_one(monkeypatch):
         lambda: local_time_rules(2026, _zone("America/New_York")),
     )
     assert ReolinkCamera._get_reolink_tz_offset() == 18000
+
+
+# ── sound ────────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_sound_that_is_off_is_turned_on_and_nothing_else_changes(tmp_path):
+    fake = FakeReolink()
+    before = copy.deepcopy(fake.enc)
+    cam, client = _camera(fake, tmp_path)
+    assert await cam.match_sound() == "done"
+    assert fake.enc == {**before, "audio": 1}
+    sent = [param for cmd, param in fake.sent if cmd == "SetEnc"]
+    assert sent == [{"Enc": {**before, "audio": 1}}]
+    # Already on: read, never written again.
+    fake.sent.clear()
+    assert await cam.match_sound() == "done"
+    assert fake.set_cmds() == []
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_sound_stays_off_for_someone_who_turned_it_off(tmp_path):
+    fake = FakeReolink()
+    cam, client = _camera(fake, tmp_path)
+    cam.config.record_sound = False
+    assert await cam.match_sound() == "done"
+    assert fake.set_cmds() == [] and fake.enc["audio"] == 0
+    fake.enc["audio"] = 1
+    assert await cam.match_sound() == "done"
+    assert fake.enc["audio"] == 0
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_camera_that_does_not_take_the_sound_setting_says_so(tmp_path):
+    fake = FakeReolink()
+    cam, client = _camera(fake, tmp_path)
+    fake.refuse["SetEnc"] = {
+        "code": 1,
+        "error": {"rspCode": -4, "detail": "param error"},
+    }
+    assert await cam.match_sound() == "failed"
+    fake.refuse.clear()
+    fake.ignore.add("SetEnc")  # accepted, but reads back unchanged
+    assert await cam.match_sound() == "failed"
+    fake.down = True
+    assert await cam.match_sound() == "unreachable"
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_sound_waits_while_the_camera_may_be_recording_a_game(tmp_path):
+    fake = FakeReolink()
+    fake.rec["schedule"]["table"]["TIMING"] = "1" * 168
+    cam, client = _camera(fake, tmp_path)
+    result = await configure_sound(cam, client, CUSTOM_NETSTATE, apply=True)
+    assert result.status == "skipped" and fake.set_cmds() == []
+    fake.rec["enable"] = 0
+    result = await configure_sound(cam, client, CUSTOM_NETSTATE, apply=True)
+    assert result.status == "applied"
+    # Nonstop recording at home is no game, and would never leave a moment.
+    fake.enc["audio"], fake.rec["enable"] = 0, 1
+    result = await configure_sound(cam, client, STOCK, apply=True)
+    assert result.status == "applied"
+    await client.aclose()

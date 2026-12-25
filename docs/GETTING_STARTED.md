@@ -57,16 +57,17 @@ There is nothing to change in your router or in the camera's network settings.
 **Reolink:** soccer-cam's setup (Step 3) configures the camera for you, through the camera's own settings, right after you pick it. It shows what it will set, you press **Apply**, and it shows what the camera reports for each setting afterwards:
 
 1. **Video quality** -- the highest bitrate and frame rate the camera offers, a keyframe every 2 seconds, High profile.
-2. **Recording** -- on stock firmware, always on: the camera then records whenever it has power, whatever the network, and overwrites the oldest recording when the card is full. On [custom firmware](CUSTOM_FIRMWARE.md) builds that manage recording themselves, the camera records by itself whenever it is not on your home network and does not record at home, so setup leaves recording alone; other builds get the always-on schedule.
-3. **Clock** -- the camera keeps its time from the internet, in your computer's time zone, with daylight saving.
-4. **Picture** -- an outdoor-field picture profile (you can untick it).
-5. **Network address** -- left as your router gives it; there is nothing to set. If the router later gives the camera a new address, soccer-cam finds it again by itself within about an hour. (Setup offers to keep the address fixed instead, an advanced option that is off by default and needs a matching setting in your router; most people should leave it off.)
+2. **Sound** -- on. Soccer-Cam turns it back on if it is ever switched off in the camera. To record without sound, turn off **Record sound** under **Settings → Camera → Camera settings**.
+3. **Recording** -- on stock firmware, always on: the camera then records whenever it has power, whatever the network, and overwrites the oldest recording when the card is full. On [custom firmware](CUSTOM_FIRMWARE.md) builds that manage recording themselves, the camera records by itself whenever it is not on your home network and does not record at home, so setup leaves recording alone; other builds get the always-on schedule.
+4. **Clock** -- the camera keeps its time from the internet, in your computer's time zone, with daylight saving.
+5. **Picture** -- an outdoor-field picture profile (you can untick it).
+6. **Network address** -- left as your router gives it; there is nothing to set. If the router later gives the camera a new address, soccer-cam finds it again by itself within about an hour. (Setup offers to keep the address fixed instead, an advanced option that is off by default and needs a matching setting in your router; most people should leave it off.)
 
 At a game: power the camera off, carry it to the field, set it up, and power it on. It records, with or without a network at the field.
 
 On stock firmware the always-on schedule records at home too; the oldest footage is overwritten when the card is full. If you pause it at home (the tray's **Pause Recording** on Windows), switch it back on before every game and check in the Reolink app or on the camera's web page that recording is on before you leave. [Custom firmware](CUSTOM_FIRMWARE.md) made with the recommended builder does this by itself: off on your home network, on anywhere else.
 
-**Dahua / EmpireTech:** setup finds the camera, checks its login and saves it, and soccer-cam finds it again if its address changes. Setup does not change this camera's own settings yet, so in the camera's web page (the address setup shows, e.g. `http://192.168.1.50`) turn on recording at power-on and pick the highest bit rate and frame rate.
+**Dahua / EmpireTech:** setup finds the camera, checks its login and saves it, and soccer-cam finds it again if its address changes. Soccer-Cam turns the camera's sound on. It does not change this camera's other settings yet, so in the camera's web page (the address setup shows, e.g. `http://192.168.1.50`) turn on recording at power-on and pick the highest bit rate and frame rate.
 
 On either make, **disable AI features** (motion detection, face detection, etc.) if they reduce the frame rate.
 

@@ -271,6 +271,7 @@ class CameraPoller(PollingProcessor):
         self._identity_known = False
         self._next_identity_at = 0.0
         self._next_older_listing_at = 0.0
+        self._sound_matched = False  # since the camera was last connected
 
     async def discover_work(self) -> None:
         """
@@ -300,12 +301,14 @@ class CameraPoller(PollingProcessor):
                 # Whatever answers next must prove it is this camera again.
                 self._identity_known = False
                 self._next_identity_at = 0.0
+                self._sound_matched = False
                 logger.debug("CAMERA_POLLER: Camera not available, skipping file sync")
                 await self._maybe_find_camera_again()
                 return
             self._failed_polls = 0
             self._searches = 0
 
+            await self._match_sound()
             await self._compare_camera_clock()
             await self._queue_picked_recordings()
             await self._sync_files_from_camera()
@@ -326,6 +329,24 @@ class CameraPoller(PollingProcessor):
 
         except Exception as e:
             logger.error(f"CAMERA_POLLER: Error during camera polling: {e}")
+
+    async def _match_sound(self) -> None:
+        """Once each time the camera connects, before anything is downloaded:
+        make its sound what was chosen. Until that works, every poll tries."""
+        if self._sound_matched:
+            return
+        try:
+            outcome = await self.camera.match_sound()
+        except Exception as e:
+            logger.error(f"CAMERA_POLLER: Could not check the camera's sound: {e}")
+            return
+        self._sound_matched = outcome in ("done", None)
+        failed = outcome == "failed"
+        if failed and not self.camera.sound_failed:
+            logger.warning(
+                "CAMERA_POLLER: %s did not accept the sound setting", self.camera.name
+            )
+        self.camera.sound_failed = failed
 
     # ── Recordings made before this camera was set up here ────────────
     # (utils/older_recordings.py)

@@ -863,6 +863,7 @@ def _redirect_with_cookie(target: str, token: str) -> RedirectResponse:
 # addition) is shown under its own name rather than dropped.
 _GROUP_LABELS = {
     "encoder": "Video quality",
+    "sound": "Sound",
     "recording": "Recording",
     "time": "Clock",
     "image": "Picture",
@@ -1559,6 +1560,13 @@ def build_router(
     def _reolink_for(state):
         from video_grouper.cameras.reolink import ReolinkCamera
 
+        existing = _existing_config()
+        name = state.camera_name.lower()
+        sound_off = any(
+            c.name.lower() == name and not c.record_sound
+            for c in (existing.cameras if existing else [])
+        )
+
         return ReolinkCamera(
             CameraConfig(
                 name=state.camera_name,
@@ -1566,6 +1574,7 @@ def build_router(
                 device_ip=state.camera_ip,
                 username=state.camera_username,
                 password=state.camera_password,
+                record_sound=not sound_off,
             ),
             storage_path=str(config_path.parent),
         )
@@ -2307,6 +2316,8 @@ def _upsert_camera(cameras: list[dict], state) -> list[dict]:
         serial=getattr(state, "camera_serial", ""),
         mac=getattr(state, "camera_mac", ""),
     ).model_dump()
+    # Not asked in setup: a new camera records sound, a known one keeps its choice.
+    del entry["record_sound"]
     # An identity this run did not read must not wipe one already on file.
     for key in ("serial", "mac"):
         if not entry[key]:

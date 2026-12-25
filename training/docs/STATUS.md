@@ -1,5 +1,15 @@
 # Current Status
 
+## 2026-12-25 — The camera records sound unless someone turns it off
+
+- **Settings → Camera → Camera settings** has a **Record sound** switch, on by default (`record_sound`).
+  Soccer-Cam sets the camera to match in setup, when the page is saved, and once each time the camera
+  connects, then reads it back. Status says so if the camera doesn't take it.
+- Reolink: `Enc` goes back as read with only `audio` changed. `SetEnc` restarts the stream, so a camera that
+  switches recording by itself is left alone while it records. Cameras that record nonstop are changed when
+  they connect, because they are at home then. Dahua: `Encode[0].MainFormat[0].AudioEnable`.
+- Tested with pretend cameras only. Not yet run on a real Reolink or Dahua camera.
+
 ## 2026-12-24 — Clips from a tag file
 
 - **Status → Clips from a tag file** opens a file of tags from Moment Tagger, finds the recording, asks once

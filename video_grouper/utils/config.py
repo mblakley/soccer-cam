@@ -82,6 +82,8 @@ class CameraConfig(BaseModel):
     baichuan_port: int = 9000
     http_port: int = 80
     enabled: bool = True
+    # Whether the camera records sound. Soccer-Cam makes the camera match this.
+    record_sound: bool = True
     serial: str = ""
     # The camera's network MAC, as it reports it; with ``serial``, how setup
     # recognises this camera again after its address changes.

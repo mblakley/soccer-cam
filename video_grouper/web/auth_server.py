@@ -465,6 +465,7 @@ def _needs(
     *,
     waiting: dict[str, overview.Need],
     stuck: list[dict],
+    sound_failed: list[str],
     youtube_problem: bool,
     signed_out: bool,
     update_ready: bool,
@@ -492,6 +493,15 @@ def _needs(
     if stuck:
         needs.append(
             overview.Need("A recording won't download.", "#downloads", "Show it")
+        )
+    for name in sound_failed:
+        needs.append(
+            overview.Need(
+                "Soccer-Cam couldn't change your camera's sound setting. Change it "
+                "in your camera's own app.",
+                f"/config/camera?name={quote(name)}",
+                "Show it",
+            )
         )
     if update_ready:
         needs.append(
@@ -1921,6 +1931,7 @@ def create_app(
             storage,
             waiting=waiting,
             stuck=stuck,
+            sound_failed=[name for name, c in live.items() if c.get("sound_failed")],
             youtube_problem=youtube_problem,
             signed_out=ttt_config.enabled and not signed_in,
             update_ready=bool(

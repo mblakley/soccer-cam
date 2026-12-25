@@ -5,6 +5,7 @@ is selected. Each group uses the camera's own commands the way its API intends
 and nothing more:
 
     encoder    GetEnc / SetEnc          frame rate, bitrate, keyframe interval, profile
+    sound      GetEnc / SetEnc          sound on, unless the owner turned it off
     recording  GetRecV20 / SetRecV20    always-on schedule (stock firmware only)
     time       GetNtp / SetNtp, GetTime / SetTime    NTP, time zone, daylight saving
     image      GetIsp / SetIsp, GetImage / SetImage  the outdoor-field picture profile
@@ -47,6 +48,7 @@ from .reolink import (
 )
 
 if TYPE_CHECKING:
+    from .base import SoundOutcome
     from .reolink import ReolinkCamera
 
 logger = logging.getLogger(__name__)
@@ -54,7 +56,7 @@ logger = logging.getLogger(__name__)
 # The order setup applies them in. The encoder goes before recording (a stream
 # restart before continuous recording starts, not during it); the network last,
 # because it is the one change that can move the camera.
-GROUP_ORDER = ("encoder", "recording", "time", "image", "network")
+GROUP_ORDER = ("encoder", "sound", "recording", "time", "image", "network")
 
 ALL_HOURS = "1" * 168  # the weekly schedule, one character per hour
 NTP_SERVER = "pool.ntp.org"
@@ -235,6 +237,80 @@ async def configure_encoder(
     back = (await _read(camera, client, "GetEnc", {"channel": ch}))["value"]["Enc"]
     after = {k: (back.get("mainStream") or {}).get(k) for k in target}
     return _finish("encoder", target, after, before, summary)
+
+
+# ── sound ────────────────────────────────────────────────────────────
+
+
+async def configure_sound(
+    camera: ReolinkCamera,
+    client: httpx.AsyncClient,
+    firmware: ReolinkFirmware,
+    apply: bool,
+) -> GroupResult:
+    """Sound on or off, as ``record_sound`` says; the rest of ``Enc`` as read."""
+    ch = camera.channel
+    on = camera.config.record_sound
+    enc = (await _read(camera, client, "GetEnc", {"channel": ch}))["value"]["Enc"]
+    before = {"audio": enc.get("audio")}
+    target = {"audio": int(on)}
+    summary = (
+        "Your games are recorded with sound. You can turn it off in Settings."
+        if on
+        else "Your games are recorded without sound. You can turn it on in Settings."
+    )
+    if before == target:
+        return GroupResult("sound", "already set", summary, before, before)
+
+    # SetEnc restarts the stream. A camera that switches recording by itself
+    # records only away from home, so this may be a game. Any other camera
+    # records nonstop, and while Soccer-Cam can reach it, it is at home.
+    if firmware.manages_recording:
+        rec = (await _read(camera, client, "GetRecV20", {"channel": ch}))["value"][
+            "Rec"
+        ]
+        if _recording_now(rec):
+            return GroupResult(
+                "sound",
+                "skipped",
+                "Your camera is recording right now. Soccer-Cam will change the "
+                "sound setting when recording stops.",
+                before,
+                before,
+            )
+    if not apply:
+        return GroupResult("sound", "would apply", summary, before, target)
+
+    why = await _write(camera, client, "SetEnc", {"Enc": {**enc, **target}})
+    if why:
+        return GroupResult("sound", "refused", summary, before, before, why)
+    back = (await _read(camera, client, "GetEnc", {"channel": ch}))["value"]["Enc"]
+    return _finish("sound", target, {"audio": back.get("audio")}, before, summary)
+
+
+async def match_sound(camera: ReolinkCamera) -> SoundOutcome:
+    """The sound group alone, for the poller and the camera's page. Stays logged
+    in: the poller's camera may be downloading with the same login."""
+    client, close_client = camera._get_client()
+    try:
+        firmware = await camera.detect_firmware()
+        result = await configure_sound(camera, client, firmware, apply=True)
+    except (httpx.HTTPError, _Unanswered) as e:
+        logger.info("Could not check the camera's sound: %s", e)
+        return "unreachable"
+    finally:
+        if close_client:
+            await client.aclose()
+    if result.status == "skipped":
+        return "recording"
+    if not result.ok:
+        logger.info("Camera's sound: %s %s", result.status, result.detail)
+        return "failed"
+    if result.status == "applied":
+        logger.info(
+            "Camera's sound turned %s", "on" if result.after["audio"] else "off"
+        )
+    return "done"
 
 
 # ── recording ────────────────────────────────────────────────────────
@@ -621,6 +697,7 @@ async def configure_network(
 
 _GROUPS = {
     "encoder": configure_encoder,
+    "sound": configure_sound,
     "recording": configure_recording,
     "time": configure_time,
     "image": configure_image,
