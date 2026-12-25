@@ -89,7 +89,10 @@ lost. Without the charge the search for players could be much rarer, but not dro
 - **Two forms are candidates now,** no charge (`release-off`) and the charge in metres (`release-metres`). Lakefront gave the idea for both, so it nominates and proves nothing, for either. Its verdicts are printed as they are.
 - **The seven points and their limits stay as closed above,** for both forms: near the camera not fewer, far away at most 1 in 100 fewer, and so on. The closed rule for `release-off` keeps its own verdict.
 - **One point is new, for both:** at most 1 more stretch over 5 s without a position than `release`, in both halves, marks or not. The marks cannot say which of these lie in play. The aim of at most 4 a game is reported beside it.
-- **Fairport 05.30 decides which form goes on.** If both pass: the one with fewer such stretches, then the one with more marks right in play. If neither passes, the release stays as it is.
+- **Enough far marks.** If Fairport 05.30 had fewer than 100 far marks in play, the far point would be judged on Lakefront and 05.30 together, or a form could pass for lack of marks. Counted from the labels alone, before
+  any path was chosen: 317 marks in 105 passages, 280 of them in play, 70 near and **210 far**. So it is judged on 05.30 alone, and at most 2 may be lost. Only 3 marks lie in the corner with the spare ball.
+- **Fairport 05.30 decides which form goes on.** If both pass: the one with fewer such stretches if they differ by 2 or more (a stretch is mostly one big jump, so a difference of one says little), otherwise the one with
+  more marks right in play. If neither passes, the release stays as it is. With this the rule is closed.
 - **Only one form goes to Sullivan 06.06,** once.
 
 ## 2026-12-25 — Result on Lakefront 06.07 and three clips: without the charge the release gets better, but has more gaps
