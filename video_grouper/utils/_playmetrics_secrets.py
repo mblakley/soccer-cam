@@ -10,4 +10,4 @@
 # (username/password from [PLAYMETRICS] in config.ini) which produces
 # a per-user ID token. Treating it as a secret would just force every
 # build to thread it through env vars without any security benefit.
-PLAYMETRICS_FIREBASE_WEB_API_KEY = "AIzaSyBEB_rFRGuLJja2vzeDCa7J1NZp0E7RN4U"
+PLAYMETRICS_FIREBASE_WEB_API_KEY = "AIzaSyBzoJzZJ8flf7colzI0FjruUwJV_tqRj4M"

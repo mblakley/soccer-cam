@@ -156,6 +156,39 @@ class TestPlayMetricsLogin:
             assert api.login() is False
             assert api.logged_in is False
 
+    @pytest.mark.parametrize("refresh_token", [None, "refresh-1"])
+    def test_refused_key_is_not_blamed_on_the_login(self, refresh_token, caplog):
+        api = _make_api()
+        api.refresh_token = refresh_token
+        # Google's answer to an expired key.
+        refused = _mock_response(
+            400,
+            {
+                "error": {
+                    "code": 400,
+                    "message": "API key expired. Please renew the API key.",
+                    "details": [{"reason": "API_KEY_INVALID"}],
+                }
+            },
+        )
+        with patch(
+            "video_grouper.api_integrations.playmetrics.requests"
+        ) as mock_requests:
+            mock_requests.post.return_value = refused
+            assert api.login() is False
+        assert "We can't connect to PlayMetrics right now." in caplog.text
+
+    def test_wrong_password_is_not_called_a_refused_key(self, caplog):
+        api = _make_api()
+        with patch(
+            "video_grouper.api_integrations.playmetrics.requests"
+        ) as mock_requests:
+            mock_requests.post.return_value = _mock_response(
+                400, {"error": {"code": 400, "message": "INVALID_LOGIN_CREDENTIALS"}}
+            )
+            assert api.login() is False
+        assert "PlayMetrics login failed: HTTP 400" in caplog.text
+
 
 # ---------------------------------------------------------------------------
 # Calendar parsing
