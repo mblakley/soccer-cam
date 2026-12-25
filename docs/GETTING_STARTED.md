@@ -265,6 +265,24 @@ Once the game is trimmed:
   If that game is canceled, postponed, or removed before the videos attach, open **Camera Manager → Recording History** in Team Tech Tools. Open the recording and choose the game to attach any available Tracked and Full field views.
 - **Local files**: Combined and trimmed videos are saved in your storage directory, organized by date.
 
+### Clips From a Tag File
+
+Someone at the game can tag moments in Moment Tagger and send you the tags as a small file. You don't
+need an account, and nothing leaves your computer.
+
+1. On the **Status** page, under Games, choose **Clips from a tag file** and open the file.
+2. Check that Soccer-Cam found the right recording.
+3. Move the slider to where one of the tags happened. Soccer-Cam finds the others from there.
+4. Leave out the tags you don't want, and choose **Make clips**.
+
+Each clip starts 15 seconds before the tag and ends 15 seconds after it. They use the video that
+follows the ball if it's ready, otherwise the full-field video. They're saved in the recording's `clips`
+folder, named by their time in the video, the tag and the player.
+
+- Clips that are already there aren't made again. To make one again, delete it from the folder first.
+- If Soccer-Cam restarts before you choose **Make clips**, open the file again. After that, it finishes on its own.
+- Soccer-Cam can't make clips from a game that isn't trimmed yet or whose videos are in your archive.
+
 ---
 
 ## What's Running on Your Computer

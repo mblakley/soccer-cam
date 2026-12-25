@@ -192,3 +192,8 @@ def games_list(
             f'<td><div class="btn-row">{html.escape(label)}{action}</div></td></tr>'
         )
     return f"<table><tr><th>Game</th><th>Status</th></tr>{rows}</table>"
+
+
+TAG_FILE_LINK = (
+    '<p><a class="btn btn-sm btn-secondary" href="/tags">Clips from a tag file</a></p>'
+)

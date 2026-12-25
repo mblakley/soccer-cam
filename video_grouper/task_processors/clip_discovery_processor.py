@@ -3,7 +3,7 @@ Polling processor that discovers pending moment tags and highlight reels,
 computes video offsets, creates clip records, and queues extraction tasks.
 
 Which recordings have their tags cut, and from which file, is decided by the
-group's status (``_AWAITING_RENDER_STATUSES`` / ``_SETTLED_STATUSES`` below).
+group's status (``AWAITING_RENDER_STATUSES`` / ``SETTLED_STATUSES`` below).
 The retry-safe API registers one clip per tag. Discovery acknowledges the
 offset after the clip is durably queued, or after it has already finished.
 """
@@ -11,35 +11,26 @@ offset after the clip is durably queued, or after it has already finished.
 import logging
 import os
 import time
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import uuid4
 
 from video_grouper.api_integrations.moment_api_client import MomentApiClient
 from video_grouper.integrations.device_link import WORK, RemoteChanges, Version
 from video_grouper.integrations.device_link.changes import backoff_seconds
-from video_grouper.integrations.ttt_recording_time import playback_spans
-from video_grouper.models import DirectoryState, MatchInfo, RecordingFile
+from video_grouper.models import DirectoryState
 from video_grouper.task_processors.recording_locator import (
-    find_combined_video,
     ready_broadcast_for,
     trimmed_raw_for,
 )
 from video_grouper.utils.config import Config
-from video_grouper.utils.ffmpeg_utils import get_video_stream_timing
-from video_grouper.utils.recording_timeline import (
-    CameraSpan,
-    PlaybackSpan,
-    camera_spans,
-    match_playback_span,
-)
 
 from .base_polling_processor import PollingProcessor
-from .services.timestamp_matcher import (
-    compute_clip_boundaries,
-    compute_combined_offset,
-    compute_trimmed_offset,
+from .services.clip_timeline import (
+    ClipTimeline,
+    read_clip_timeline,
+    recording_files_of,
 )
+from .services.timestamp_matcher import compute_clip_boundaries
 from .tasks.clips.clip_extraction_task import ClipExtractionTask, source_version
 
 logger = logging.getLogger(__name__)
@@ -56,7 +47,7 @@ type _RecordingVersion = tuple[float, str, tuple[int, int, int] | None]
 # cutting it now would fix the clip to the full-field view for good. On an
 # install with no post-trim processing the trimmed video is already the final
 # one, and the tags are cut from it straight away.
-_AWAITING_RENDER_STATUSES = frozenset({"trimmed", "pipeline_queued_reprocess"})
+AWAITING_RENDER_STATUSES = frozenset({"trimmed", "pipeline_queued_reprocess"})
 
 # The trimmed video is settled: cut now. ``ready_broadcast_for`` picks the
 # broadcast view when a finished, current one is there (after
@@ -65,9 +56,9 @@ _AWAITING_RENDER_STATUSES = frozenset({"trimmed", "pipeline_queued_reprocess"})
 # (the default, where a game goes ``ball_tracking_complete`` -> ``complete``), or
 # a render that failed or was cancelled and may never produce a broadcast.
 # ``complete`` and ``archived`` are further limited by the archive step
-# (``_archive_hold``): a clip is never written into a game folder that is being
+# (``archive_hold``): a clip is never written into a game folder that is being
 # copied to the archive or removed from this drive.
-_SETTLED_STATUSES = frozenset(
+SETTLED_STATUSES = frozenset(
     {
         "ball_tracking_complete",
         "pipeline_complete",
@@ -81,59 +72,35 @@ _SETTLED_STATUSES = frozenset(
 )
 
 
-@dataclass(frozen=True)
-class _ClipTimeline:
-    recording_files: list[RecordingFile]
-    camera_timezone: str
-    requested_trim: str
-    video_origin: float
-    video_duration: float
-    clip_camera_spans: list[CameraSpan]
-    clip_spans: list[PlaybackSpan]
-    combined_spans_by_file: dict[str, list[PlaybackSpan]]
-    source_stamp: tuple[int, ...]
+def archive_hold(config: Config, status: str | None) -> str | None:
+    """Why a finished game's tags must not be cut now because of the
+    archive step, or None when they may be.
 
-    def offsets(self, tagged_at: datetime) -> tuple[float, float, float] | None:
-        """Return the combined offset, playback position, and cutter position."""
-        trimmed: float | None
-        center: float | None
-        if self.clip_spans:
-            match = match_playback_span(tagged_at, self.clip_spans)
-            if match is None:
-                return None
-            index, trimmed = match
-            file_name = self.clip_camera_spans[index]["file_name"]
-            combined_spans = self.combined_spans_by_file.get(file_name)
-            if combined_spans:
-                combined_match = match_playback_span(tagged_at, combined_spans)
-                combined = combined_match[1] if combined_match is not None else None
-            else:
-                combined = compute_combined_offset(
-                    tagged_at,
-                    self.recording_files,
-                    self.camera_timezone,
-                    source_file=file_name,
-                )
-            # The sidecar uses muxed PTS. The cutter starts at the first video frame.
-            center = trimmed - self.video_origin
-        else:
-            combined = compute_combined_offset(
-                tagged_at, self.recording_files, self.camera_timezone
-            )
-            trimmed = (
-                compute_trimmed_offset(combined, self.requested_trim)
-                if combined is not None
-                else None
-            )
-            center = trimmed
-        if (
-            combined is None
-            or trimmed is None
-            or center is None
-            or not 0 <= center < self.video_duration
-        ):
-            return None
-        return combined, trimmed, center
+    A clip is written into the game folder (``clips/``). The archive step
+    copies that folder file by file and, for ``move`` / ``discard``,
+    deletes exactly the files it accounted for and marks the group
+    ``archived`` before the first delete. So:
+
+    - ``keep`` (the default): nothing is archived; cut.
+    - ``copy``: wait while ``complete`` (the copy is coming), cut once
+      ``archived`` (the copy is done and the local files stay).
+    - ``move`` / ``discard``: never cut. The folder is about to be removed,
+      or is part way through removal, and a clip written now would be
+      left behind in it or cut from a file being deleted.
+    """
+    if status not in ("complete", "archived"):
+        return None
+    mode = config.archive.after_upload
+    if mode in ("move", "discard"):
+        return (
+            f"its files leave this drive ([ARCHIVE] after_upload = {mode}), "
+            "so tagged moments still pending are not cut"
+        )
+    if mode == "copy" and status == "complete":
+        return (
+            "waiting for its archive copy; tagged moments are cut once it is archived"
+        )
+    return None
 
 
 # Privacy values a server may request for one clip's upload.
@@ -255,37 +222,6 @@ class ClipDiscoveryProcessor(PollingProcessor):
             self._said.add((kind, group_dir))
             logger.info(message, *args)
 
-    def _archive_hold(self, status: str | None) -> str | None:
-        """Why a finished game's tags must not be cut now because of the
-        archive step, or None when they may be.
-
-        A clip is written into the game folder (``clips/``). The archive step
-        copies that folder file by file and, for ``move`` / ``discard``,
-        deletes exactly the files it accounted for and marks the group
-        ``archived`` before the first delete. So:
-
-        - ``keep`` (the default): nothing is archived; cut.
-        - ``copy``: wait while ``complete`` (the copy is coming), cut once
-          ``archived`` (the copy is done and the local files stay).
-        - ``move`` / ``discard``: never cut. The folder is about to be removed,
-          or is part way through removal, and a clip written now would be
-          left behind in it or cut from a file being deleted.
-        """
-        if status not in ("complete", "archived"):
-            return None
-        mode = self.config.archive.after_upload
-        if mode in ("move", "discard"):
-            return (
-                f"its files leave this drive ([ARCHIVE] after_upload = {mode}), "
-                "so tagged moments still pending are not cut"
-            )
-        if mode == "copy" and status == "complete":
-            return (
-                "waiting for its archive copy; tagged moments are cut once it "
-                "is archived"
-            )
-        return None
-
     @staticmethod
     def _state_mtime(group_dir: str) -> float:
         try:
@@ -342,7 +278,7 @@ class ClipDiscoveryProcessor(PollingProcessor):
         state_data = DirectoryState(group_dir)._load_state()
         status = state_data.get("status")
 
-        if status in _AWAITING_RENDER_STATUSES:
+        if status in AWAITING_RENDER_STATUSES:
             if self._render_expected():
                 self._say_once(
                     "render",
@@ -352,11 +288,11 @@ class ClipDiscoveryProcessor(PollingProcessor):
                     group_name,
                 )
                 return
-        elif status not in _SETTLED_STATUSES:
+        elif status not in SETTLED_STATUSES:
             return
         self._said.discard(("render", group_dir))
 
-        hold = self._archive_hold(status)
+        hold = archive_hold(self.config, status)
         if hold is not None:
             self._say_once(
                 "archive",
@@ -462,55 +398,20 @@ class ClipDiscoveryProcessor(PollingProcessor):
             "CLIP_DISCOVERY: Found %d pending tags for %s", len(todo), group_name
         )
 
-        # Load recording files from directory state
-        recording_files = self._get_recording_files(state_data)
+        recording_files = recording_files_of(state_data)
         if not recording_files:
             logger.warning("CLIP_DISCOVERY: No recording files in %s", group_name)
             return True
-
-        # Match info for the trim offset. Read only: get_or_create would write
-        # a blank match_info.ini into a group whose files are being archived.
-        match_info = MatchInfo.from_file(os.path.join(group_dir, "match_info.ini"))
-        start_time_offset = match_info.get_start_offset() if match_info else ""
-        camera_tz = self.config.app.timezone
-
-        # Clips come from the broadcast (ball-following) view once it has
-        # finished rendering from this trim (decided 2026-11-26,
-        # training/docs/DECISIONS.md), else from the trimmed full-field
-        # video. Same timeline either way. Never combined.mp4 (untrimmed).
         _, clip_source, source_stamp = recording_version
-        timing = await get_video_stream_timing(clip_source)
-        if source_stamp is None or timing is None:
-            return False
-        clip_camera_spans = camera_spans(clip_source, recording_files)
-        clip_spans = playback_spans(clip_camera_spans, camera_tz)
-        combined_path = find_combined_video(group_dir) if clip_spans else None
-        combined_spans_by_file: dict[str, list[PlaybackSpan]] = {}
-        if combined_path:
-            combined_camera_spans = camera_spans(combined_path, recording_files)
-            for camera_span, span in zip(
-                combined_camera_spans,
-                playback_spans(combined_camera_spans, camera_tz),
-                strict=False,
-            ):
-                combined_spans_by_file.setdefault(camera_span["file_name"], []).append(
-                    span
-                )
-
-        origin, duration = timing
-        if source_version(clip_source) != source_stamp:
-            return False
-        timeline = _ClipTimeline(
+        timeline = await read_clip_timeline(
+            group_dir,
             recording_files,
-            camera_tz,
-            start_time_offset,
-            origin,
-            duration,
-            clip_camera_spans,
-            clip_spans,
-            combined_spans_by_file,
+            clip_source,
             source_stamp,
+            self.config.app.timezone,
         )
+        if timeline is None:
+            return False
 
         all_settled = True
         for tag in todo:
@@ -532,7 +433,7 @@ class ClipDiscoveryProcessor(PollingProcessor):
         group_dir: str,
         clip_source: str,
         recording_version: _RecordingVersion,
-        timeline: _ClipTimeline,
+        timeline: ClipTimeline,
     ) -> bool:
         """Compute offsets for a single tag, create a clip record, and queue
         extraction. False when the tag should be tried again on the next poll."""
@@ -563,7 +464,7 @@ class ClipDiscoveryProcessor(PollingProcessor):
         group_dir: str,
         clip_source: str,
         recording_version: _RecordingVersion,
-        timeline: _ClipTimeline,
+        timeline: ClipTimeline,
     ) -> bool:
         tag_id = tag["id"]
         # Older TTT versions lack the recording-clock timestamp.
@@ -677,15 +578,3 @@ class ClipDiscoveryProcessor(PollingProcessor):
                 return False
             self._placed.add(tag_id)
         return True
-
-    def _get_recording_files(self, state_data: dict) -> list[RecordingFile]:
-        """Extract RecordingFile objects from directory state data."""
-        files_data = state_data.get("files", {})
-        result = []
-        for _path, file_data in files_data.items():
-            try:
-                rec = RecordingFile.from_dict(file_data)
-                result.append(rec)
-            except Exception as e:
-                logger.debug("Could not parse recording file: %s", e)
-        return result
