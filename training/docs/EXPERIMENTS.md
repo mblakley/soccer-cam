@@ -50,10 +50,26 @@ only, never for training. The hare trained on other moments of all six games.
 - **The reference detector's own finds are wrong in 35 of the 57 that can be judged.** With one spot in the picture: below a score of 0.6 wrong in 12 of 14, from 0.8 right in 12 of 16.
   So finds at the feet near the camera must not become training positions without a person looking.
 
-**Still to measure, planned before it runs** (`run_judged_spots.ps1`): Detector B's best find at the same frames, and whether the charge for lying far from the
+**Planned before it ran** (`run_judged_spots.ps1`): Detector B's best find at the same frames, and whether the charge for lying far from the
 players hits these spots, with the product's player search. Rule: near the camera the charge *holds* if it hits at most 1 of the 26 balls and a larger share of the
 spots that are not the ball. If it hits 2 or more balls, that speaks for dropping it; the whole game decides. If it hits next to nothing, this set says nothing about it.
 The release's path at these moments needs the seconds around each and is not measured here.
+
+**Measured** (commit `327cafe5`; Detector B trained on these six games too, so both finders are at their best here):
+
+| Best find, at the 26 moments with the ball on a marked spot | on the ball |
+|---|---|
+| Detector B, whole picture | 24 |
+| Detector B, near the camera and on the field only (as the other two were asked) | 25 |
+| Reference detector | 22 |
+| Hare | 13 |
+
+- The moments were picked where the hare was in doubt, so its 13 is lower than it would be on moments picked at random. Detector B played no part in the
+  picking. What the table does show: the ball can be found in these pictures, so most of the hare's misses here are the hare's own.
+- At the 32 other moments Detector B's best find is on a marked spot only twice (one judged not the ball, one not to be told). Whether its find elsewhere is the ball was not asked.
+- **The charge for lying far from the players hits 5 of the 26 balls (19%) and 9 of the 49 spots that are not the ball (18%).** By the rule above that speaks for
+  dropping it: near the camera it does not tell the ball from other things. All 58 pictures have at least twelve players on the field (median 28), so this is not
+  the fault of a poor player search. The charge only makes a find dearer; how often it changes the path is for the whole game to show, which decides.
 
 ## 2026-12-25 — Counted again from the finds alone: near the camera the hare ranks the ball first less often
 
