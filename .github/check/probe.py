@@ -23,11 +23,21 @@ def use(folder):
     r = {"make": attempt(lambda: folder.mkdir(exist_ok=True) or "yes")}
 
     def give():
-        with sa.opened_in_place(folder, folder) as h:
-            if sa._allows(h, True):
-                return "already"
-            sa._add_account(h, True)
-            return "added itself"
+        import win32security as w
+
+        # As the folder's owner. Not through CreateFile, which also asks for SYNCHRONIZE.
+        kind = w.DACL_SECURITY_INFORMATION
+        d = w.GetFileSecurity(str(folder), kind)
+        if sa._list_allows(d.GetSecurityDescriptorDacl(), True):
+            return "already"
+        text = w.ConvertSecurityDescriptorToStringSecurityDescriptor(d, 1, kind)
+        at = text.index("(")
+        entry = f"(A;OICI;{sa.MODIFY:#x};;;{sa.ACCOUNT_SID})"
+        new = w.ConvertStringSecurityDescriptorToSecurityDescriptor(
+            text[:at] + entry + text[at:], 1
+        )
+        w.SetFileSecurity(str(folder), kind, new)
+        return "added itself"
 
     r["own access"] = (
         attempt(give) if sa.keeps_access_lists(folder) else "no access lists"
