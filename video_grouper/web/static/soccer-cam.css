@@ -493,6 +493,54 @@ h3 {
   border-left: 3px solid var(--color-danger);
 }
 
+/* The answers at the top of Status */
+.glances {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.glances .panel {
+  margin-bottom: 0;
+}
+
+.glance > h2 {
+  font-size: 16px;
+  color: var(--color-text-secondary);
+  margin-bottom: 8px;
+}
+
+.glance p {
+  margin: 0 0 8px;
+}
+
+.glance ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.glance-answer {
+  font-family: var(--font-headline);
+  font-size: 24px;
+  font-weight: 700;
+}
+
+/* What few people need, closed at first */
+.advanced {
+  scroll-margin-top: 80px;
+  margin: 32px 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.advanced > summary {
+  padding: 16px 0;
+  font-family: var(--font-headline);
+  font-size: 20px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
 /* Section eyebrow — the small tracked label above a group */
 .eyebrow {
   font-family: var(--font-mono);
@@ -657,6 +705,7 @@ h3 {
 }
 
 .btn-sm {
+  white-space: nowrap;
   padding: 6px 12px;
   font-size: 13px;
 }
@@ -1067,7 +1116,7 @@ pre code {
 @media (max-width: 900px) {
   .shell,
   .shell--rail {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 16px;
     padding: 20px 16px 64px;
   }

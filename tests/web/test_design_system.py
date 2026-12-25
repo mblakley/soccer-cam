@@ -256,7 +256,7 @@ def test_fonts_are_served_by_the_app_not_a_font_service():
 def test_every_page_ships_the_stylesheet_and_a_tally():
     """Linked or inlined, but never absent -- and always with a capture strip."""
     linked = chrome.page("T", "<main></main>")
-    assert '<link rel="stylesheet" href="/static/soccer-cam.css">' in linked
+    assert f'<link rel="stylesheet" href="{chrome.sheet_url()}">' in linked
     assert 'class="tally"' in linked
 
     inlined = chrome.head("T", webfonts=False, inline_css=True)
@@ -357,3 +357,10 @@ def test_touch_targets_are_at_least_44px():
     phone = css[css.index("@media (max-width: 767px)") :]
     assert phone.count("min-height: 44px") >= 2
     assert phone.count("font-size: 16px") >= 2
+
+
+def test_a_changed_sheet_has_another_address(monkeypatch):
+    before = chrome.sheet_url()
+    assert before == chrome.sheet_url()
+    monkeypatch.setattr(chrome, "_shared_css", lambda: "changed")
+    assert chrome.sheet_url() != before

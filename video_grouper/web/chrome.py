@@ -15,6 +15,7 @@ The design system is shared verbatim with Team Tech Tools — see
 
 from __future__ import annotations
 
+import zlib
 from pathlib import Path
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -93,7 +94,7 @@ def head(
     if inline_css:
         sheet = f"<style>{_shared_css()}</style>"
     else:
-        sheet = '<link rel="stylesheet" href="/static/soccer-cam.css">'
+        sheet = f'<link rel="stylesheet" href="{sheet_url()}">'
     return (
         '<meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1, '
@@ -196,6 +197,36 @@ def notice_page(
         ),
         extra_js=extra_js,
     )
+
+
+def sheet_url() -> str:
+    """The shared sheet's address. It changes with the sheet, so that after an
+    update the browser doesn't show new pages with the sheet it kept."""
+    return f"/static/soccer-cam.css?v={zlib.crc32(_shared_css().encode()):08x}"
+
+
+#: For pages with a closed ``<details id=...>``: it stays open over a reload (Status
+#: reloads itself), and opens when a link leads to something in it.
+KEEP_OPEN_JS = """
+(function () {
+  const key = (d) => "open:" + location.pathname + "#" + d.id;
+  document.querySelectorAll("details[id]").forEach((d) => {
+    if (sessionStorage.getItem(key(d))) d.open = true;
+    d.addEventListener("toggle", () => {
+      if (d.open) { sessionStorage.setItem(key(d), "1"); return; }
+      sessionStorage.removeItem(key(d));
+      history.replaceState(null, "", location.pathname + location.search);
+    });
+  });
+  const reveal = () => {
+    const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    const around = target && target.closest("details[id]");
+    if (around && !around.open) { around.open = true; target.scrollIntoView(); }
+  };
+  addEventListener("hashchange", reveal);
+  reveal();
+})();
+"""
 
 
 def page(

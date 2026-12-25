@@ -56,7 +56,7 @@ from video_grouper.utils.private_files import write_private
 from video_grouper.utils.service_access import cannot_save_in
 from video_grouper.utils.tray_presence import tray_is_running, tray_lock_path
 from video_grouper.web import chrome as _chrome
-from video_grouper.web import folder_list, game_details, waiting_page
+from video_grouper.web import folder_list, game_details, overview, waiting_page
 from video_grouper.web.auth_status import clear_auth_needed, list_auth_needed
 from video_grouper.web.same_origin import LOOPBACK_HOSTS, protect
 
@@ -74,14 +74,13 @@ _DASHBOARD_BODY = """\
 <aside class="rail">
   <h2>On this page</h2>
   <ul>
-    <li><a href="#auth">Authentication</a></li>
-    <li><a href="#youtube">YouTube</a></li>
-    <li><a href="#tray">Tray</a></li>
-    <li><a href="#updates">Updates</a></li>
-    <li><a href="#pipeline">Pipeline</a></li>
-    <li><a href="#cameras">Cameras</a></li>
-    <li><a href="#downloads">Failing downloads</a></li>
+    <li><a href="#overview">Overview</a></li>
     <li><a href="#games">Games</a></li>
+    <li><a href="#cameras">Cameras</a></li>
+    <li><a href="#youtube">YouTube</a></li>
+    <li><a href="#auth">Team Tech Tools</a></li>
+    <li><a href="#updates">Updates</a></li>
+    <li><a href="#advanced">Advanced</a></li>
   </ul>
 </aside>
 
@@ -89,18 +88,23 @@ _DASHBOARD_BODY = """\
 <div class="page-header">
   <div>
     <h1>Status</h1>
-    <p class="lede">What Soccer-Cam is doing now. Refreshes every 10s.</p>
   </div>
 </div>
 
-__AUTH_FLAGS_BANNER__
-__DETECTION_CPU_BANNER__
-__TEAM_GAME_NOTICE__
 __FLASH_BANNER__
+__OVERVIEW__
+__TEAM_GAME_NOTICE__
 
-<section class="panel" id="auth">
-<h2>Authentication</h2>
-__AUTH_BLOCK__
+<section class="panel" id="games">
+<h2>Games</h2>
+__GAMES_LIST__
+</section>
+
+__STUCK_NOW__
+
+<section class="panel" id="cameras">
+<h2>Cameras</h2>
+__CAMERAS_BLOCK__
 </section>
 
 <section class="panel" id="youtube">
@@ -108,9 +112,9 @@ __AUTH_BLOCK__
 __YOUTUBE_BLOCK__
 </section>
 
-<section class="panel" id="tray">
-<h2>Tray</h2>
-__TRAY_BLOCK__
+<section class="panel" id="auth">
+<h2>Team Tech Tools</h2>
+__AUTH_BLOCK__
 </section>
 
 <section class="panel" id="updates">
@@ -118,29 +122,53 @@ __TRAY_BLOCK__
 __UPDATES_BLOCK__
 </section>
 
+<details class="advanced" id="advanced">
+<summary>Advanced</summary>
+<p class="muted">Info for finding problems, and controls you rarely need.</p>
+__AUTH_FLAGS_BANNER__
+__DETECTION_CPU_BANNER__
+
+<section class="panel" id="game-controls">
+<h2>Process a game again</h2>
+__GAMES_BLOCK__
+</section>
+
+__STUCK_NONE__
+
 <section class="panel" id="pipeline">
-<h2>Pipeline</h2>
+<h2>Work in progress</h2>
 __QUEUES_BLOCK__
 </section>
 
-<section class="panel" id="cameras">
-<h2>Cameras</h2>
-__CAMERAS_BLOCK__
+<section class="panel" id="tray">
+<h2>The icon by the clock</h2>
+__TRAY_BLOCK__
 </section>
-
-<section class="panel" id="downloads">
-<h2>Downloads that keep failing</h2>
-__STUCK_BLOCK__
-</section>
-
-<section class="panel" id="games">
-<h2>Games</h2>
-__GAMES_BLOCK__
-</section>
+</details>
 
 </div>
 </main>
 """
+
+_STUCK_PANEL = """<section class="panel" id="downloads">
+<h2>Downloads that keep failing</h2>
+{}
+</section>"""
+
+
+def _fill_dashboard(parts: dict[str, str], stuck: list[dict]) -> str:
+    """The Status page's body. Failing downloads are shown at once when there are
+    any, and under Advanced when there are none."""
+    panel = _STUCK_PANEL.format(_render_stuck_downloads_section(stuck))
+    parts = {
+        **parts,
+        "STUCK_NOW": panel if stuck else "",
+        "STUCK_NONE": "" if stuck else panel,
+    }
+    body = _DASHBOARD_BODY
+    for name, value in parts.items():
+        body = body.replace(f"__{name}__", value)
+    return body
 
 
 def _capture_state(status: dict | None) -> str:
@@ -384,6 +412,87 @@ def _fmt_ts(ts: int | None) -> str:
     return datetime.fromtimestamp(int(ts), tz=UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
+def _sign_in_again(storage: Path, provider: str) -> tuple[str, str] | None:
+    """Where to sign in to *provider* again, and what the button says. Only YouTube
+    has such a page; the others are only named."""
+    if provider != "youtube":
+        return None
+    from video_grouper.web.youtube_connect import youtube_connection
+
+    conn = youtube_connection(storage)
+    if conn["connected"] and not conn["quota_project"]:
+        return "/auth/youtube/quota", "Set up YouTube quota"
+    if conn["connected"] or (
+        conn["available"] and not (storage / "youtube" / "client_secret.json").exists()
+    ):
+        return "/auth/youtube/connect", "Reconnect YouTube"
+    return "/auth/youtube/start", "Re-authenticate"
+
+
+def _waiting_for_me(
+    storage: Path, games: list[dict], *, shared_routing: bool
+) -> dict[str, overview.Need]:
+    """By name, the games that only go on once the person has answered."""
+    if shared_routing:
+        return {
+            g["name"]: overview.Need(
+                "choose which game this is.",
+                f"/recordings/{quote(g['name'])}/game",
+                "Choose game",
+            )
+            for g in games
+            if g["status"] == "combined" and g.get("game_review_required")
+        }
+    return {
+        name: overview.Need(
+            "tell Soccer-Cam who played.",
+            f"/recordings/{quote(name)}/details",
+            "Say who played",
+        )
+        for name in game_details.waiting_games(storage)
+    }
+
+
+def _needs(
+    storage: Path,
+    *,
+    waiting: dict[str, overview.Need],
+    stuck: list[dict],
+    youtube_problem: bool,
+    signed_out: bool,
+    update_ready: bool,
+) -> list[overview.Need]:
+    """Everything that waits for the person, for the top of the Status page."""
+    needs = [
+        overview.Need(f"{overview.when(name)}: {need.text}", need.href, need.label)
+        for name, need in waiting.items()
+    ]
+    flagged = {str(f.get("provider")) for f in list_auth_needed(storage)}
+    for provider in sorted(flagged):
+        href, _ = _sign_in_again(storage, provider) or ("#advanced", "")
+        name = {"youtube": "YouTube", "ttt": "Team Tech Tools"}.get(provider, provider)
+        needs.append(
+            overview.Need(f"{name} needs you to sign in again.", href, "Sign in")
+        )
+    if youtube_problem and "youtube" not in flagged:
+        needs.append(
+            overview.Need("YouTube needs your attention.", "#youtube", "Show it")
+        )
+    if signed_out and "ttt" not in flagged:
+        needs.append(
+            overview.Need("You're signed out of Team Tech Tools.", "/login", "Sign in")
+        )
+    if stuck:
+        needs.append(
+            overview.Need("A recording won't download.", "#downloads", "Show it")
+        )
+    if update_ready:
+        needs.append(
+            overview.Need("A Soccer-Cam update is ready.", "#updates", "Show it")
+        )
+    return needs
+
+
 def _render_auth_flags_banner(storage: Path) -> str:
     """Render a banner if any provider has flagged itself for re-auth."""
     flags = list_auth_needed(storage)
@@ -395,24 +504,12 @@ def _render_auth_flags_banner(storage: Path) -> str:
         provider = html.escape(provider_raw)
         msg = html.escape(f.get("last_error", ""))
         since = html.escape(f.get("since", ""))
-        # Per-provider Re-authenticate button. Only YouTube is wired
-        # right now; other providers still fall back to the generic
-        # prose below until they grow their own re-auth endpoint.
-        cta = ""
-        if provider_raw == "youtube":
-            from video_grouper.web.youtube_connect import youtube_connection
-
-            conn = youtube_connection(storage)
-            if conn["connected"] and not conn["quota_project"]:
-                href, label = "/auth/youtube/quota", "Set up YouTube quota"
-            elif conn["connected"] or (
-                conn["available"]
-                and not (storage / "youtube" / "client_secret.json").exists()
-            ):
-                href, label = "/auth/youtube/connect", "Reconnect YouTube"
-            else:
-                href, label = "/auth/youtube/start", "Re-authenticate"
-            cta = f' <a class="btn btn-ghost" href="{href}">{label}</a>'
+        action = _sign_in_again(storage, provider_raw)
+        cta = (
+            f' <a class="btn btn-ghost" href="{action[0]}">{action[1]}</a>'
+            if action
+            else ""
+        )
         rows.append(
             f"<li><strong>{provider}</strong> &mdash; "
             f"<code>{msg}</code> "
@@ -493,7 +590,7 @@ def _render_updates_section(snapshot: Any | None) -> str:
     rows = [
         f"<p>Version <code>{html.escape(str(snapshot.current_version))}</code>. "
         f"Automatic updates are {mode} "
-        '(change it in <a href="/config">Settings</a>, <code>[APP] auto_update</code>).</p>'
+        '(change it in <a href="/config#APP.auto_update">Settings</a>).</p>'
     ]
     if snapshot.currently_checking:
         rows.append("<p>Checking for updates now.</p>")
@@ -910,8 +1007,7 @@ def _render_auth_section(
             else ""
         )
         return (
-            f'<p><span class="status-dot on"></span>Signed in as <code>{ident}</code> '
-            f"&mdash; expires {_fmt_ts(s['expires_at'])}.</p>"
+            f'<p><span class="status-dot on"></span>Signed in as {ident}.</p>'
             f"{team}"
             '<form method="post" action="/logout" class="inline">'
             '<button type="submit" class="btn btn-ghost">Sign out</button></form>'
@@ -994,7 +1090,8 @@ def _render_cameras_section(
         elif connected is True:
             dot = '<span class="status-dot on"></span>Connected'
         elif connected is False:
-            dot = '<span class="status-dot bad"></span>Not connected'
+            # As it is between games: unplugged.
+            dot = '<span class="status-dot off"></span>Not connected'
         else:
             dot = '<span class="status-dot off"></span>Unknown'
         action = ""
@@ -1008,15 +1105,15 @@ def _render_cameras_section(
         kind = c.get("type") or live.get(name, {}).get("type")
         rows.append(
             "<tr>"
-            f"<td>{html.escape(name)}</td>"
-            + (f"<td>{html.escape(str(kind))}</td>" if toggles else "")
-            + f"<td><code>{html.escape(str(c.get('ip', '?')))}</code></td>"
+            f"<td>{html.escape(name)}"
+            f'<div class="hint">{html.escape(str(kind or ""))} '
+            f"{html.escape(str(c.get('ip', '?')))}</div></td>"
             f"<td>{dot}</td>" + action + "</tr>"
         )
     head = (
-        "<tr><th>Name</th><th>Type</th><th>IP</th><th>Status</th><th></th></tr>"
+        "<tr><th>Name</th><th>Status</th><th></th></tr>"
         if toggles
-        else "<tr><th>Name</th><th>IP</th><th>Status</th></tr>"
+        else "<tr><th>Name</th><th>Status</th></tr>"
     )
     # Seam calibration is a camera job, so it is launched from the cameras --
     # not from a global menu where it would sit unused between remounts.
@@ -1441,10 +1538,9 @@ def _render_stuck_downloads_section(stuck: list[dict]) -> str:
             "</tr>"
         )
     return (
-        '<p class="hint">These failed every retry and are tried again on each '
-        "audit pass. Until one downloads or you skip it, it holds its "
-        "camera&rsquo;s watermark, so later games are not archived. Skip only "
-        "footage you are prepared to lose.</p>"
+        '<p class="hint">Soccer-Cam keeps retrying these. Newer games from that '
+        "camera stay in their folder until each one downloads or you skip it. Only skip "
+        "recordings you don&rsquo;t need.</p>"
         "<table><tr><th>Recording</th><th>Last error</th><th></th></tr>"
         + "".join(rows)
         + "</table>"
@@ -1771,60 +1867,77 @@ def create_app(
         except Exception as exc:
             logger.warning("status_provider raised: %s", exc)
             status = None
-        body = (
-            _DASHBOARD_BODY.replace(
-                "__AUTH_FLAGS_BANNER__", _render_auth_flags_banner(storage)
-            )
-            .replace("__DETECTION_CPU_BANNER__", _render_detection_cpu_banner(storage))
-            .replace("__TEAM_GAME_NOTICE__", _render_team_game_notice(config_path))
-            .replace("__FLASH_BANNER__", _render_flash(flash))
-            .replace(
-                "__STUCK_BLOCK__",
-                _render_stuck_downloads_section(list_stuck_downloads(storage_path)),
-            )
-            .replace(
-                "__AUTH_BLOCK__",
-                _render_auth_section(
-                    token_file,
-                    client.api_base_url,
-                    show_team_settings=config_path is not None,
-                ),
-            )
-            .replace(
-                "__YOUTUBE_BLOCK__",
-                _render_youtube_section(storage, config_path),
-            )
-            .replace(
-                "__TRAY_BLOCK__",
-                _render_tray_section(
-                    storage,
-                    tray_is_running(tray_lock_path(config_path))
-                    if config_path
-                    else None,
-                ),
-            )
-            .replace("__UPDATES_BLOCK__", _render_updates_section(_update_snapshot()))
-            .replace("__QUEUES_BLOCK__", _render_queues_section(status))
-            .replace(
-                "__CAMERAS_BLOCK__",
-                _render_cameras_section(status, _configured_cameras(config_path))
-                + _render_older_recordings_link(
-                    older_recordings.older_recordings(storage_path)
-                ),
-            )
-            .replace(
-                "__GAMES_BLOCK__",
-                _render_games_section(
-                    _scan_games(storage),
-                    _configured_pipeline_steps(config_path),
-                    shared_routing=bool(
-                        config_path
-                        and ttt_config.enabled
-                        and ttt_config.shared_team_ids
-                    ),
-                ),
-            )
+        games = _scan_games(storage)
+        stuck = list_stuck_downloads(storage_path)
+        shared_routing = bool(
+            config_path and ttt_config.enabled and ttt_config.shared_team_ids
         )
+        waiting = _waiting_for_me(storage, games, shared_routing=shared_routing)
+        cameras = _configured_cameras(config_path)
+        live = {str(c.get("name")): c for c in (status or {}).get("cameras") or []}
+        seen = [
+            {**c, "connected": live.get(str(c["name"]), {}).get("connected")}
+            for c in (live.values() if cameras is None else cameras)
+        ]
+        youtube = _render_youtube_section(storage, config_path)
+        uploads_on = _youtube_uploads_enabled(config_path)
+        youtube_linked = (storage / "youtube" / "token.json").exists()
+        # The section marks what is wrong with a "bad" dot.
+        youtube_problem = uploads_on and (
+            not youtube_linked or 'status-dot bad"' in youtube
+        )
+        signed_in = _read_status(token_file, client.api_base_url)["authenticated"]
+        updates = _update_snapshot()
+        needs = _needs(
+            storage,
+            waiting=waiting,
+            stuck=stuck,
+            youtube_problem=youtube_problem,
+            signed_out=ttt_config.enabled and not signed_in,
+            update_ready=bool(
+                updates
+                and updates.pending_version
+                and updates.pending_download_path
+                and getattr(updates, "can_install", True)
+            ),
+        )
+        parts = {
+            "OVERVIEW": overview.render(
+                [
+                    overview.camera(seen),
+                    overview.last_game(games, uploads_on, waiting, youtube_problem),
+                    overview.needs_me(needs),
+                ],
+                needs,
+            ),
+            "AUTH_FLAGS_BANNER": _render_auth_flags_banner(storage),
+            "DETECTION_CPU_BANNER": _render_detection_cpu_banner(storage),
+            "TEAM_GAME_NOTICE": _render_team_game_notice(config_path),
+            "FLASH_BANNER": _render_flash(flash),
+            "AUTH_BLOCK": _render_auth_section(
+                token_file,
+                client.api_base_url,
+                show_team_settings=config_path is not None,
+            ),
+            "YOUTUBE_BLOCK": youtube,
+            "TRAY_BLOCK": _render_tray_section(
+                storage,
+                tray_is_running(tray_lock_path(config_path)) if config_path else None,
+            ),
+            "UPDATES_BLOCK": _render_updates_section(updates),
+            "QUEUES_BLOCK": _render_queues_section(status),
+            "CAMERAS_BLOCK": _render_cameras_section(status, cameras)
+            + _render_older_recordings_link(
+                older_recordings.older_recordings(storage_path)
+            ),
+            "GAMES_LIST": overview.games_list(games, GROUP_STATUS_LABELS, waiting),
+            "GAMES_BLOCK": _render_games_section(
+                games,
+                _configured_pipeline_steps(config_path),
+                shared_routing=shared_routing,
+            ),
+        }
+        body = _fill_dashboard(parts, stuck)
         return HTMLResponse(
             _chrome.page(
                 "Status",
@@ -1832,6 +1945,7 @@ def create_app(
                 active="/",
                 capture_state=_capture_state(status),
                 refresh=10,
+                extra_js=_chrome.KEEP_OPEN_JS,
             )
         )
 

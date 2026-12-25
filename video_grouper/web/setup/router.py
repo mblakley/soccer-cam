@@ -638,7 +638,7 @@ def team_sharing_note(team_privacy: str = "unlisted", usual: str = "private") ->
         "<p>Finished games upload automatically. Team games are "
         f"{html.escape(team_privacy.capitalize())}: {who}. Others are "
         f"{html.escape((usual or 'private').capitalize())}. Goal clips follow your "
-        'team&rsquo;s setting. Change this in <a href="/config#YOUTUBE">Settings'
+        'team&rsquo;s setting. Change this in <a href="/config#sec-youtube">Settings'
         "</a> under YouTube.</p>"
     )
 

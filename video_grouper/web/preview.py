@@ -198,7 +198,12 @@ def render_all() -> dict[str, str]:
     """Return ``{filename: html}``: every served page, plus notable states
     and the four tally swatches. See ``_GROUPS`` for which is which."""
     from video_grouper.task_processors.update_check_processor import UpdateStatus
-    from video_grouper.web import auth_server, config_editor, stitch_calibration
+    from video_grouper.web import (
+        auth_server,
+        config_editor,
+        overview,
+        stitch_calibration,
+    )
     from video_grouper.web.setup import router as setup_router
 
     update_status = UpdateStatus(
@@ -210,26 +215,40 @@ def render_all() -> dict[str, str]:
         last_check_at=1764766800.0,
         last_check_outcome="up to date",
     )
-    dash = auth_server._DASHBOARD_BODY
-    for placeholder, value in {
-        "__AUTH_FLAGS_BANNER__": "",
-        "__DETECTION_CPU_BANNER__": "",
-        "__TEAM_GAME_NOTICE__": "",
-        "__FLASH_BANNER__": "",
-        "__STUCK_BLOCK__": auth_server._render_stuck_downloads_section(_STUCK),
-        "__AUTH_BLOCK__": '<p><span class="status-dot on"></span>'
-        "Signed in as coach@example.com</p>",
-        "__YOUTUBE_BLOCK__": '<p class="muted">Connected. Uploads go to '
-        "&ldquo;Rochester Flash 2013&rdquo;.</p>",
-        "__TRAY_BLOCK__": '<p><span class="status-dot on"></span>'
-        "Running &mdash; AutoCam parented.</p>",
-        "__UPDATES_BLOCK__": auth_server._render_updates_section(update_status),
-        "__QUEUES_BLOCK__": auth_server._render_queues_section(_STATUS),
-        "__CAMERAS_BLOCK__": auth_server._render_cameras_section(_STATUS)
-        + auth_server._render_older_recordings_link(_OLDER),
-        "__GAMES_BLOCK__": auth_server._render_games_section(_GAMES),
-    }.items():
-        dash = dash.replace(placeholder, value)
+    needs = [
+        overview.Need("A recording won't download.", "#downloads", "Show it"),
+    ]
+    dash = auth_server._fill_dashboard(
+        {
+            "OVERVIEW": overview.render(
+                [
+                    overview.camera([{"name": "Field cam", "connected": True}]),
+                    overview.last_game(_GAMES, True, {}),
+                    overview.needs_me(needs),
+                ],
+                needs,
+            ),
+            "AUTH_FLAGS_BANNER": "",
+            "DETECTION_CPU_BANNER": "",
+            "TEAM_GAME_NOTICE": "",
+            "FLASH_BANNER": "",
+            "AUTH_BLOCK": '<p><span class="status-dot on"></span>'
+            "Signed in as coach@example.com</p>",
+            "YOUTUBE_BLOCK": '<p class="muted">Connected. Uploads go to '
+            "&ldquo;Rochester Flash 2013&rdquo;.</p>",
+            "TRAY_BLOCK": '<p><span class="status-dot on"></span>'
+            "Running &mdash; AutoCam parented.</p>",
+            "UPDATES_BLOCK": auth_server._render_updates_section(update_status),
+            "QUEUES_BLOCK": auth_server._render_queues_section(_STATUS),
+            "CAMERAS_BLOCK": auth_server._render_cameras_section(_STATUS)
+            + auth_server._render_older_recordings_link(_OLDER),
+            "GAMES_LIST": overview.games_list(
+                _GAMES, auth_server.GROUP_STATUS_LABELS, {}
+            ),
+            "GAMES_BLOCK": auth_server._render_games_section(_GAMES),
+        },
+        _STUCK,
+    )
 
     recording_config = _sample_config()
     recording_config.cameras.append(
@@ -247,13 +266,14 @@ def render_all() -> dict[str, str]:
         dash,
         active="/",
         capture_state=auth_server._capture_state(_STATUS),
+        extra_js=chrome.KEEP_OPEN_JS,
     )
     pages = {
         "dashboard.html": dashboard,
         "config.html": config_editor._render_page(_sample_config(), ""),
         "config-error.html": config_editor._render_page(
             _sample_config(),
-            '<div class="banner banner--bad"><strong>Validation failed:</strong>'
+            '<div class="banner banner--bad"><strong>Not saved. Please check:</strong>'
             "<ul><li>RECORDING.min_duration: must be a positive integer</li></ul>"
             "</div>",
         ),
@@ -533,7 +553,7 @@ def write_to(out: Path) -> Path:
     for name, html in pages.items():
         # Rewrite the absolute stylesheet path for file/static serving, and
         # drop auto-refresh so pages hold still while you look at them.
-        html = html.replace("/static/soccer-cam.css", "soccer-cam.css")
+        html = html.replace(chrome.sheet_url(), "soccer-cam.css")
         html = html.replace("/static/first-recording/", "first-recording/")
         html = html.replace("/static/fonts/", "fonts/")
         html = html.replace('href="/#games"', 'href="dashboard.html#games"')
