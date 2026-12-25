@@ -238,6 +238,11 @@ public final class MainActivity extends Activity {
         // A failed press stays on the screen until a press succeeds: only reading does not clear it.
         if (r.verdict == Switch.Verdict.DONE) {
             open = "";
+        } else if (r.verdict == Switch.Verdict.READ && r.value == (open.equals("NOT changed") ? Switch.CHANGED : Switch.NORMAL)
+                && !open.isEmpty()) {
+            // The press was cut off or got no answer here, but the camera has the value.
+            open = "";
+            head = "DONE: sharpening " + r.value;
         } else if (r.verdict == Switch.Verdict.READ && !open.isEmpty()) {
             head = open + ". " + head;
             good = false;
