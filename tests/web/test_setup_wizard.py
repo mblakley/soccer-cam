@@ -932,6 +932,14 @@ def test_the_dashboard_link_opens_the_camera_step_to_add(tmp_path):
     assert 'href="/setup/camera?add=1"' in _render_cameras_section({"cameras": []})
 
 
+def test_the_status_page_names_the_line_up_page_as_the_page_does():
+    from video_grouper.web.auth_server import _render_cameras_section
+
+    section = _render_cameras_section({"cameras": [{"name": "field"}]})
+    assert 'href="/stitch">Line up the picture</a>' in section
+    assert "If the camera was bumped or mounted again." in section
+
+
 def test_testing_a_camera_ends_its_session(client, monkeypatch):
     """The camera holds only a few API sessions, an abandoned one for an hour:
     the setup "Test" must log out whatever the result."""

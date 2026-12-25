@@ -1120,8 +1120,8 @@ def _render_cameras_section(
     return (
         "<table>" + head + "".join(rows) + "</table>"
         '<p class="btn-row" style="margin-top:16px">'
-        '<a class="btn btn-sm btn-secondary" href="/stitch">Calibrate seam</a>'
-        '<span class="hint">Realign the stitch after a knock or a remount.</span>'
+        '<a class="btn btn-sm btn-secondary" href="/stitch">Line up the picture</a>'
+        '<span class="hint">If the camera was bumped or mounted again.</span>'
         '<a class="btn btn-sm btn-secondary" href="/setup/camera?add=1">Add a camera</a>'
         "</p>"
     )
