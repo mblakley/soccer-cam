@@ -56,9 +56,13 @@ differs. `release-metres` (the same limits on the ground) stands beside them for
 4. in play, the share of time on a wrong object not higher;
 5. in play, not more stretches over 5 s with a lost ball, wrong or without a position;
 6. not more passages of 10 s or more beside the field while the marks put the ball elsewhere;
-7. passages of 10 s or more in which one path is beside the field while the other is on it: without the charge at most 1 more and at most
-   30 s more than with it. The marks cannot see this danger: they hardly cover stopped play, and the hare without the charge once
+7. passages of 10 s or more in which one path is beside the field while the other is on it: without the charge at most 3 more and at most
+   60 s more than with it. The marks cannot see this danger: they hardly cover stopped play, and the hare without the charge once
    followed something beside the field for 44 s where nobody had marked. The plain total does not decide, because the game ball itself is often out there.
+
+   *Where 3 and 60 come from:* a first draft said 1 and 30 s. Changed before `release-off` was ever run: on the Lakefront rows `release` and `b`, which both have the charge and only
+   look at different times, already differ by about 2 passages and 39 s, while `hare-off` stands 24 passages and 522 s above `hare` and `hare-metres` 10 and 148 s, though in the latter's extra
+   passages 10 of 13 marks are right. So this point leans towards keeping the charge. That is wanted for a change to the product, and is said with the result.
 
 **A game counts only with the charge in force:** twelve or more players at 80% of the looks or more, on Fairport 05.30 also in the corner with the
 spare ball (frames 16280 to 17304).

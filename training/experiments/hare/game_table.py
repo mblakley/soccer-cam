@@ -657,9 +657,10 @@ def rows(a) -> None:
         names += ["side", "end_not_marked", "longer_than_s"]
         files["stretches_off_the_ball"] = (names, lost)
     files["without_a_position"] = (
-        ["path", "first_frame", "start_s", "seconds"],
+        ["path", "first_frame", "start_s", "seconds", "marks", "marks_in_play"],
         [
             [w, p, round(p / fps, 1), round((q - p) / fps, 1)]
+            + [sum(p <= t < q for t in frames) for frames in (marks, on)]
             for w, way in ways.items()
             for p, q in empty(way["frames"], play)
             if (q - p) / fps > 2

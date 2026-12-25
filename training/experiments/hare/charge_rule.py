@@ -10,8 +10,8 @@ Compared are two paths from the same finds, with the charge (``--base``) and wit
 4. in play, the share of time on a wrong object not higher;
 5. in play, not more stretches over 5 s with a lost ball, wrong or without a position;
 6. not more passages of 10 s or more beside the field while the marks put the ball elsewhere;
-7. passages of 10 s or more in which one path is beside the field while the other is on it: at most 1 more, and at most
-   30 s more, than the other way round. Marks are not needed for this one.
+7. passages of 10 s or more in which one path is beside the field while the other is on it: at most 3 more, and at most
+   60 s more, than the other way round. Marks are not needed for this one.
 
 The game counts only if the charge is in force: twelve or more players on the field at 80% of the looks or more, and in
 ``--stretch`` (the corner with a spare ball) too. Below that both paths are the same and nothing is shown.
@@ -33,7 +33,7 @@ from training.experiments.hare.release_check import on_field_counts
 
 SCHEMA = "hare_charge_rule/1"
 FAR_FEWER, LOWER_END = 0.01, -0.02  # of the marks
-MORE_PASSAGES, MORE_SECONDS = 1, 30.0
+MORE_PASSAGES, MORE_SECONDS = 3, 60.0
 TWELVE, IN_FORCE = 12, 0.8
 
 

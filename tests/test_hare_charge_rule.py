@@ -94,16 +94,14 @@ def test_far_may_lose_one_in_a_hundred():
     assert failed(column(), column(right=84, far=49)) == []
 
 
-def test_two_more_passages_or_thirty_seconds_more_fail_it():
+def test_four_more_passages_or_over_sixty_seconds_more_fail_it():
     better = column(right=84)
     name = "alone beside the field, passages and seconds"
-    one = [{"at_s": 0, "seconds": 29.0}]
-    assert failed(column(), better, alone=([], one)) == []
-    assert failed(column(), better, alone=([], [{"at_s": 0, "seconds": 31.0}])) == [
-        name
-    ]
-    assert failed(column(), better, alone=([], one[:1] * 2)) == [name]
-    assert failed(column(), better, alone=(one, one * 2)) == []
+    one, long = {"at_s": 0, "seconds": 14.0}, {"at_s": 0, "seconds": 61.0}
+    assert failed(column(), better, alone=([], [one] * 3)) == []
+    assert failed(column(), better, alone=([], [long])) == [name]
+    assert failed(column(), better, alone=([], [one] * 4)) == [name]
+    assert failed(column(), better, alone=([one], [one] * 4)) == []
 
 
 def test_the_charge_is_in_force_only_with_twelve_players():
