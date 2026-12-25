@@ -2,6 +2,30 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-24 — Result: "far from the players" in metres passes its rule; its gain comes from Detector B's finds
+
+The plan and its rule are below ("is it right to charge a find for lying far from the players?"). Together: three clips
+with the hare's finds, two passages of Fairport 05.30, and all of Fairport 05.28 with Detector B's finds.
+
+| | now (degrees) | metres | no charge |
+|---|---|---|---|
+| near marks right (82) | 55 | 66 | 68 |
+| far marks right (313) | 279 | 282 | 284 |
+| marks lost that were right | - | 0 | 0 |
+| passages better / worse | - | 5 / 0 | 7 / 0 |
+| time on a wrong object | 8.9% | 8.3% | 6.3% |
+| seconds more on the right ball | - | 3.6 | 8.1 |
+
+- **Both pass, and `metres` is taken** by the rule: no charge regains 2 marks more on each side, and 3 were needed.
+- **The gain is not the hare's.** With the hare's finds alone, metres regain 1 mark (far), and fail the rule by themselves; no charge
+  regains 5 (2 near) and passes. All 11 near marks that metres regain are three passages of Fairport 05.28 with Detector B's finds
+  (25:05, 75:12 and 80:31 after the kick-off), where the ball was the best find and was not chosen.
+- With Detector B's finds on the clips of the hare's games neither way passes, for too few passages. On Western 05.30 no charge
+  brings the time on the right ball from 88.0 to 99.4 of 112 s, metres to 91.0.
+- No spare ball far from the players was followed more under either way. One was in the material (Fairport 05.30, the corner), so the
+  danger the charge was made for is hardly tested.
+- **Next:** the whole-game test chooses the hare's path both ways. Until that is read the product and the default stay as they are.
+
 ## 2026-12-24 — Plan: a whole game beside the released version
 
 **Question.** Over a whole game, how often is the hare's position right, how long is the ball lost, and how often does the

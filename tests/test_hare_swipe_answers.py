@@ -28,7 +28,7 @@ def held(tmp_path, monkeypatch):
 
 def said(item, answer, mark=None, **more):
     got, what = swipe_answers.meaning(
-        {"answer": answer} | more, item | {"id": "k1"}, mark, lambda x, y: 30.0
+        {"answer": answer} | more, item | {"id": "k1"}, mark, lambda p: 30.0
     )
     return [(m["use"], m.get("xy")) for m in got], what
 

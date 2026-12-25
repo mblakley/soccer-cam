@@ -55,13 +55,13 @@ def read_sets(root: Path) -> list[dict]:
 
 def meaning(answer: dict, item: dict, mark, width) -> tuple[list[dict], str]:
     """``([{use, xy}], what it came to)`` of one answer. ``mark`` is the frame's own verdict or None, and
-    ``width(x, y)`` a ball's diameter there in px."""
+    ``width(xy)`` a ball's diameter there in px."""
 
     def on_mark(xy) -> bool:
         return (
             mark is not None
             and mark[0] == "ball"
-            and math.dist(xy, mark[1]) <= max(SAME_PX, width(*xy) / 2)
+            and math.dist(xy, mark[1]) <= max(SAME_PX, width(xy) / 2)
         )
 
     said, two = answer["answer"], "b" in item
@@ -70,7 +70,7 @@ def meaning(answer: dict, item: dict, mark, width) -> tuple[list[dict], str]:
         return [{"use": "leave_out"}], "unclear"
     if two and said in spots:
         ball, other = spots[said], spots["b" if said == "a" else "a"]
-        if math.dist(ball, other) <= width(*ball):
+        if math.dist(ball, other) <= width(ball):
             rest = []  # two finds on one ball
         elif answer.get("other_is_ball"):
             rest = [{"use": "spare", "xy": other}]

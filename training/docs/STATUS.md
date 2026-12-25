@@ -38,7 +38,12 @@ processor, a laptop only after that. The aim is a smooth path that is roughly ri
   against 86.8%). The hare's long losses do not start as unseen jumps between players, so no rule for that is built.
 - **2026-12-24, a find scored on several frames:** does not pass on four unseen games (ball first in 282 of 476 marks against
   267; 24 more were needed). Not built.
-- **Next, in this order:** whether finds far from the players should be charged by the path chooser (running); a whole
+- **2026-12-24, finds far from the players:** measuring "far" in metres in place of degrees passes its rule (66 of 82 near marks
+  against 55, none lost), but nearly all of it with Detector B's finds. The whole-game test tries it with the hare's.
+- **From the whole game on, one turn at a time:** `loss_causes.py` lists every stretch off the ball with its cause, the costliest
+  first. The next change is about the top cause, and every turn reports the same numbers: time on the right ball, seconds lost,
+  jumps, hours per game.
+- **Next, in this order:** a whole
   game beside release 0.6.1 on Lakefront SC 06.07 (practice); the six trainings left of the size round; then once on the unseen
   Lakefront SC Sullivan 06.06, whose finder scores were read before. A swipe set of 58 pictures of the ball at near players' feet is ready.
 - **Open:** a look every 8 frames is a timer. That is fine for tests; what starts a search in the product is
