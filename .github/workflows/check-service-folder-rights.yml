@@ -25,12 +25,15 @@ jobs:
         C:\try\venv\Scripts\python.exe -m pip install -q pywin32 pydantic
         icacls C:\try\out /grant "*S-1-1-0:(OI)(CI)M" | Out-Null
         $n = 0
-        foreach ($d in @("N","NTFS"), @("X","EXFAT")) {
+        foreach ($d in @("N","NTFS"), @("X","EXFAT"), @("P","NTFS")) {
           $n++
           "create vdisk file=C:\try\d$n.vhd maximum=600 type=expandable`nselect vdisk file=C:\try\d$n.vhd`nattach vdisk`ncreate partition primary`nformat fs=$($d[1]) quick`nassign letter=$($d[0])" | Set-Content C:\try\dp.txt -Encoding ascii
           diskpart /s C:\try\dp.txt | Select-Object -Last 4
         }
         icacls N:\
+        # What Windows 10 and 11 put on a new drive (seen on a real one); this runner is Windows Server.
+        icacls P:\ /remove:g "*S-1-1-0" "*S-1-5-32-545" "*S-1-3-0" /grant "*S-1-5-11:(OI)(CI)M" "*S-1-5-32-545:(OI)(CI)RX"
+        New-Item -ItemType Directory "P:\Made by the user" | Out-Null
         New-Item -ItemType Directory "N:\Made by the user" | Out-Null
         $videos = "$env:USERPROFILE\Videos"; $docs = "$env:USERPROFILE\Documents"
         New-Item -ItemType Directory $videos, $docs, "$videos\Family" -Force | Out-Null
@@ -38,6 +41,9 @@ jobs:
         icacls $videos
         sc.exe create SoccerCamService binPath= "C:\Windows\System32\cmd.exe" obj= "NT SERVICE\SoccerCamService"
         sc.exe privs SoccerCamService SeChangeNotifyPrivilege
+        sc.exe sidtype SoccerCamService unrestricted
+        sc.exe start SoccerCamService
+        foreach ($i in 1..30) { try { (New-Object Security.Principal.NTAccount "NT SERVICE\SoccerCamService").Translate([Security.Principal.SecurityIdentifier]).Value; break } catch { Start-Sleep 2 } }
         function Try-As-Service($name, $use) {
           @{ use = $use; videos = $videos } | ConvertTo-Json | Set-Content C:\try\job.json -Encoding utf8
           $a = New-ScheduledTaskAction -Execute C:\try\venv\Scripts\python.exe -Argument "C:\try\probe.py C:\try\out\$name.json"
@@ -49,7 +55,7 @@ jobs:
           Get-Content "C:\try\out\$name.json" -Raw
         }
         Copy-Item .github\check\probe.py C:\try
-        Try-As-Service "before" @{ "NTFS drive, new folder" = "N:\Soccer-Cam"; "NTFS drive, the user's folder" = "N:\Made by the user"; "exFAT drive" = "X:\Soccer-Cam"; "C:, new folder" = "C:\Soccer Videos"; "Public Videos" = "C:\Users\Public\Videos\Soccer-Cam"; "Videos" = "$videos\Soccer-Cam"; "Windows" = "C:\Windows\Soccer-Cam"; "Program Files" = "C:\Program Files\Soccer-Cam" }
+        Try-As-Service "before" @{ "Server NTFS drive, new folder" = "N:\Soccer-Cam"; "Server NTFS drive, the user's folder" = "N:\Made by the user"; "NTFS drive, new folder" = "P:\Soccer-Cam"; "NTFS drive, the user's folder" = "P:\Made by the user"; "exFAT drive" = "X:\Soccer-Cam"; "C:, new folder" = "C:\Soccer Videos"; "Public Videos" = "C:\Users\Public\Videos\Soccer-Cam"; "Videos" = "$videos\Soccer-Cam"; "Windows" = "C:\Windows\Soccer-Cam"; "Program Files" = "C:\Program Files\Soccer-Cam" }
         # Look at the names, and make folders; this folder only.
         foreach ($f in $videos, $docs) { icacls $f /grant "NT SERVICE\SoccerCamService:(RD,AD,RA,REA,RC,S)" }
         Try-As-Service "after" @{ "Videos" = "$videos\Soccer-Cam"; "Documents" = "$docs\Soccer-Cam"; "Videos, the user's folder" = "$videos\Family" }
