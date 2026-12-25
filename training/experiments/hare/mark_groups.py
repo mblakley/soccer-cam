@@ -37,7 +37,7 @@ import numpy as np
 
 from training.experiments.hare import run_version
 from training.experiments.hare.clip_path import read_rows
-from training.experiments.hare.path_score import fill, judge, recovery
+from training.experiments.hare.path_score import fill, judge, read_marks, recovery
 
 SCHEMA = "hare_mark_groups/1"
 TOLERANCE = 30  # px, as in field_score
@@ -246,9 +246,7 @@ def read_clip(work, marks, finds, players) -> dict:
     """One clip's path, what it is on in each judged frame, its marks, finds and players."""
     work = Path(work)
     receipt = json.loads((work / "cpu-receipt.json").read_bytes())
-    report = json.loads(Path(marks).read_bytes())
-    if report["provenance"]["source_sha256"] != receipt["source_sha256"]:
-        raise SystemExit(f"refused: {marks} is of another video than {work}")
+    report = read_marks(marks, receipt["source_sha256"])
     track = json.loads((work / "hare-track-evidence.json").read_bytes())["final"]
     n, size = receipt["frame_count"], (receipt["source_width"], receipt["source_height"])  # fmt: skip
     fps = n / receipt["source_seconds"]

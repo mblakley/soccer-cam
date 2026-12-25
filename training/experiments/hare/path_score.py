@@ -256,6 +256,15 @@ def measure(final, marks, n, fps, size, diameter, play) -> tuple[dict, list[dict
     return report, raw
 
 
+def read_marks(path, source: str) -> dict:
+    """The marks in ``path``, whose video must be ``source``: the file names it in one of two places."""
+    report = json.loads(Path(path).read_bytes())
+    named = [report[k] for k in ("summary", "provenance") if k in report]
+    if not any(source in json.dumps(s) for s in named):
+        raise SystemExit(f"refused: {path} is of another video")
+    return report
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--work", type=Path, required=True)
@@ -272,10 +281,7 @@ def main(argv=None):
     receipt = json.loads((a.work / "cpu-receipt.json").read_bytes())
     track = json.loads((a.work / "hare-track-evidence.json").read_bytes())
     field = json.loads((a.work / "field_polygon.json").read_bytes())
-    report = json.loads(a.marks.read_bytes())
-    sources = [report[k] for k in ("summary", "provenance") if k in report]
-    if not any(receipt["source_sha256"] in json.dumps(s) for s in sources):
-        raise SystemExit("refused: the marks are of another video")
+    report = read_marks(a.marks, receipt["source_sha256"])
     n, size = (
         receipt["frame_count"],
         (receipt["source_width"], receipt["source_height"]),
