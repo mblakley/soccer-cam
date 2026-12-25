@@ -12,6 +12,15 @@ Ways, each written as a finds file that `clip_path --finds` reads ({"frames": {f
   b-prevK        only the tiles of Detector B's own best K kept finds at the look before, and every tile when
                  the look before kept nothing. Shows what the Hare adds.
 
+  b-hareK-still        (--still, 2026-12-25, after Lakefront 06.07; rule in EXPERIMENTS.md, "finds that stand still
+                 take no place") as b-hareK-prev, but the best K are taken from the Hare's finds that move. A find
+                 stands still if the Hare had one within STAND_PX of it at STAND_SHARE or more of the looks of the
+                 STAND_S before. Detector B looks once at the tile of a new standing spot, and what it finds at the spot is
+                 carried on, moved along with the Hare's find. It looks again if its tile is looked at anyway (for a moving
+                 find or the last find), or if the Hare's score there differs by STAND_CHANGE or more from the score at the last
+                 look. A spot unseen for STAND_S is forgotten.
+  b-hareK-still-clock  the same, and every spot again after CLOCK_S. Information only.
+
 The rule for a way against `b`, fixed before counting (the paths come from the release's chooser, run by
 the Hare session on these files; --verdict reads its rows):
   1. all marks: at most 2 points fewer right, and the lower end of the 95% interval by passage not below
@@ -46,6 +55,8 @@ Usage:
       --size 7680 2160 --every 8 --top 3 6 12 --marks MARKS.csv --out DIR
   python -m training.experiments.hare.two_stage_finds --verdict MARKS.csv STRETCHES.csv --tiles DIR/tiles.csv
   python -m training.experiments.hare.two_stage_finds --selftest
+With --still the ways are b, b-hareK-still and b-hareK-still-clock. With --in-play the verdict judges the marks in play and
+prints all marks beside them; the hours are then reported and decide nothing.
 """
 
 import argparse
@@ -61,6 +72,7 @@ from training.experiments.hare.lakefront_table import pair, passages
 # as video_grouper/inference/detr_detector.py on main 7d8de922
 TILE, TILE_OVERLAP, BAND_ABOVE, BAND_BELOW, BAND_SIDE = 560, 64, 160, 60, 40
 TOP = 12  # finds a look hands to the chooser, as clip_path.thin
+STAND_S, STAND_SHARE, STAND_PX, STAND_CHANGE, CLOCK_S = 4.0, 0.8, 24.0, 0.15, 10.0
 SAVED_FULL = (12, 20)  # lengths at which a saved list was probably cut
 
 
@@ -198,6 +210,81 @@ def run(grid, b, hare, looks, top, hold, expect_floor):
     return out
 
 
+def standing(hare, looks, every, fps):
+    """{frame: whether each of the Hare's finds stands still}; nothing does before STAND_S have been seen."""
+    n = max(1, round(STAND_S * fps / every))
+    past, out = collections.deque(maxlen=n), {}
+    for t in looks:
+        xy = np.array([f[:2] for f in hare.get(t, [])], float).reshape(-1, 2)
+        seen = np.zeros(len(xy))
+        for old in past:
+            if len(xy) and len(old):
+                d = np.hypot(*(xy[:, None] - old[None]).transpose(2, 0, 1))
+                seen += d.min(axis=1) <= STAND_PX
+        out[t] = (seen >= STAND_SHARE * n - 1e-9) & (len(past) == n)
+        past.append(xy)
+    return out
+
+
+def at_spot(rows, x, y):
+    return [f for f in rows if np.hypot(f[0] - x, f[1] - y) <= STAND_PX]
+
+
+def run_still(grid, b, hare, looks, k, still, hold, expect_floor, fps, clock):
+    """As ``run`` for one way whose standing finds take no place and keep Detector B's last answer."""
+    frames, counts, kept_n, doubt_n, before, spots = {}, [], 0, 0, [], []
+    for t in looks:
+        rows, hrows = b.get(t, []), hare.get(t, [])
+        moving = [f for f, s in zip(hrows, still[t], strict=True) if not s]
+        tiles = set()
+        for f in best(moving, k):
+            tiles |= grid.holding(f[0], f[1], hold)
+        for f in best(before, 1):
+            if f[2] >= expect_floor:
+                tiles |= grid.holding(f[0], f[1], hold)
+        spots = [s for s in spots if (t - s["seen"]) / fps < STAND_S]
+        here = []
+        for f in best([f for f, s in zip(hrows, still[t], strict=True) if s], None):
+            near = [
+                (np.hypot(s["x"] - f[0], s["y"] - f[1]), i)
+                for i, s in enumerate(spots)
+                if not any(s is o for o in here)
+            ]
+            d, i = min(near, default=(np.inf, -1))
+            if d <= STAND_PX:
+                spot = spots[i]
+            elif any(np.hypot(o["x"] - f[0], o["y"] - f[1]) <= STAND_PX for o in here):
+                continue  # a second find of the same thing
+            else:
+                spot = {"answer": None}
+                spots.append(spot)
+            spot |= {"x": f[0], "y": f[1], "score": f[2], "seen": t}
+            here.append(spot)
+            if (
+                spot["answer"] is None
+                or abs(f[2] - spot["looked_score"]) >= STAND_CHANGE - 1e-9
+                or (clock and (t - spot["looked"]) / fps >= CLOCK_S)
+            ):
+                tiles |= grid.holding(f[0], f[1], hold)
+        kept, doubtful = strike(grid, rows, tiles)
+        for s in here:
+            if grid.holding(s["x"], s["y"], hold) & tiles:
+                s |= {"looked": t, "looked_score": s["score"]}
+                s["answer"] = [
+                    (f[0] - s["x"], f[1] - s["y"], *f[2:])
+                    for f in at_spot(kept, s["x"], s["y"])
+                ]
+                continue
+            for dx, dy, *rest in s["answer"]:
+                f = [s["x"] + dx, s["y"] + dy, *rest]
+                if not at_spot(kept, f[0], f[1]):
+                    kept.append(f)
+        frames[t] = best(kept, TOP)
+        counts.append(len(tiles))
+        kept_n, doubt_n, before = kept_n + len(kept), doubt_n + doubtful, kept
+    return frames, counts, kept_n, doubt_n
+
+
 def hours(tiles_mean, every, a, hare_s, players_every=1):
     """Hours of search for a game; the film is not in it."""
     looks = a.frames / every
@@ -254,6 +341,15 @@ def at_marks(result, marks, looks, every, match_px):
     return out
 
 
+def mark_standing(rows, marks, hare, still):
+    """Adds to each mark whether the Hare had a standing find within STAND_PX of it at its look."""
+    xy = {r["frame"]: (float(r["ball_x"]), float(r["ball_y"])) for r in marks if r.get("ball_x")}  # fmt: skip
+    for r in rows:
+        t = r["look"]
+        spots = [f for f, s in zip(hare.get(t, []), still[t], strict=True) if s]
+        r["at_standing_spot"] = int(bool(at_spot(spots, *xy[r["frame"]])))
+
+
 def print_marks(rows, names):
     ids = passages(rows)
     sides = collections.Counter(r["side"] for r in rows)
@@ -285,6 +381,12 @@ def print_marks(rows, names):
 
 def verdict(marks, stretches, tiles, a):
     """The rule of the docstring, on the rows of the paths the chooser made from the finds files."""
+    if a.in_play:
+        a = argparse.Namespace(**vars(a) | {"in_play": False, "budget_h": np.inf})
+        print("ALL MARKS, beside the verdict")
+        verdict(marks, stretches, tiles, a)
+        print("\nMARKS IN PLAY, the verdict; the hours decide nothing here")
+        marks = [r for r in marks if r["in_play"] == "1"]
     print(
         f"rule 4 assumes a Hare look of {a.hare_look_s} s and players at every {a.players_every} look(s); 'as timed' is {a.timed_hare_s} s and every look"
     )
@@ -460,6 +562,9 @@ def main(argv=None):
     ap.add_argument("--out", type=Path)
     ap.add_argument("--verdict", nargs=2, metavar=("MARKS", "STRETCHES"))
     ap.add_argument("--tiles", help="tiles.csv of the run, for --verdict")
+    ap.add_argument("--in-play", action="store_true", help="judge the marks in play")
+    ap.add_argument("--still", action="store_true", help="standing finds take no place")
+    ap.add_argument("--fps", type=float, default=20.0, help="of the video, for --still")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args(argv)
     if a.selftest:
@@ -485,7 +590,16 @@ def main(argv=None):
     print(
         f"band {rect}, {len(a.grid)} tiles; looks {len(looks)}; Detector B's saved list full at {full} of them"
     )
-    result = run(a.grid, b, hare, looks, a.top, a.hold, a.expect_floor)
+    if a.still:
+        result = run(a.grid, b, hare, looks, [], a.hold, a.expect_floor)
+        still = standing(hare, looks, a.every, a.fps)
+        for k in a.top:
+            for clock in (False, True):
+                result[f"b-hare{k}-still" + "-clock" * clock] = run_still(
+                    a.grid, b, hare, looks, k, still, a.hold, a.expect_floor, a.fps, clock
+                )  # fmt: skip
+    else:
+        result = run(a.grid, b, hare, looks, a.top, a.hold, a.expect_floor)
     table = tiles_table(result, a.every, a)
     for row in table:
         print("  " + ", ".join(f"{k} {v}" for k, v in row.items()))
@@ -503,9 +617,10 @@ def main(argv=None):
         }
         (a.out / f"{w}.json").write_text(json.dumps(doc))
     if a.marks:
-        rows = at_marks(
-            result, list(csv.DictReader(open(a.marks))), looks, a.every, a.match_px
-        )
+        marks = list(csv.DictReader(open(a.marks)))
+        rows = at_marks(result, marks, looks, a.every, a.match_px)
+        if a.still:
+            mark_standing(rows, marks, hare, still)
         print_marks(rows, list(result))
         with open(a.out / "at_marks.csv", "w", newline="") as f:
             wr = csv.DictWriter(f, fieldnames=list(rows[0]))

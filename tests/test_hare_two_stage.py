@@ -1,5 +1,6 @@
 """Detector B on some tiles, counted from saved finds: its own check, and that the path chooser reads the files."""
 
+import argparse
 import csv
 import json
 
@@ -27,3 +28,87 @@ def test_the_path_chooser_reads_the_finds_of_every_way(tmp_path):
         tiles = {r["way"]: float(r["tiles_mean"]) for r in csv.DictReader(f)}
     assert tiles["b-hare1"] == 1
     assert tiles["b"] == 45
+
+
+GRID = two_stage_finds.Grid((0, 0, 7680, 2160))
+BALL, POST = [3000.0, 600.0, 0.6, 8.0], [6000.0, 1200.0, 0.9, 8.0]
+LOOKS = list(range(0, 8 * 40, 8))
+
+
+def still_way(hare, b, clock=False):
+    still = two_stage_finds.standing(hare, LOOKS, 8, 20.0)
+    return still, two_stage_finds.run_still(
+        GRID, b, hare, LOOKS, 1, still, "nearest", 0.2, 20.0, clock
+    )
+
+
+def test_a_standing_thing_takes_no_place_after_four_seconds():
+    hare = {t: [[*POST[:3]], [3000.0 + 5 * t, 600.0, 0.5]] for t in LOOKS}
+    b = {t: [[3000.0 + 5 * t, 600.0, 0.6, 8.0]] for t in LOOKS}
+    still, (frames, counts, *_) = still_way(hare, b)
+    assert not still[LOOKS[9]].any() and still[LOOKS[10]].tolist() == [True, False]
+    assert frames[LOOKS[5]] == [] and frames[LOOKS[20]] == b[LOOKS[20]]
+    assert max(counts[11:]) == 1  # looked at the post once, at the 11th look
+
+
+def test_the_answer_at_a_standing_spot_is_carried_and_renewed_on_a_changed_score():
+    score = {t: 0.5 if t < LOOKS[25] else 0.7 for t in LOOKS}
+    hare = {t: [[*BALL[:2], score[t]], [100.0 + 40 * t, 1500.0, 0.3]] for t in LOOKS}
+    b = {t: [BALL] if t < LOOKS[25] else [] for t in LOOKS}
+    b[LOOKS[15]] = []  # the carried answer stands although Detector B would miss it now
+    _, (frames, counts, *_) = still_way(hare, b)
+    # the last find lies in the tile, so it is looked at every time and nothing is carried
+    assert frames[LOOKS[12]] == [BALL] and frames[LOOKS[15]] == []
+    assert frames[LOOKS[30]] == []
+    assert max(counts) <= 3
+
+
+def test_a_carried_find_moves_with_the_hares_and_ends_with_the_spot():
+    other = [900.0, 1500.0, 0.8, 8.0]
+    hare = {
+        t: [[6000.0 + (i % 2), 1200.0, 0.5], [900.0, 1500.0 + 30 * (i % 8), 0.4]]
+        for i, t in enumerate(LOOKS)
+    }
+    for t in LOOKS[30:]:
+        hare[t] = hare[t][1:]
+    b = {t: [[6000.0, 1200.0, 0.3, 8.0], other] for t in LOOKS}
+    for t in LOOKS[14:]:
+        b[t] = [other]
+    _, (frames, _, *_) = still_way(hare, b)
+    carried = [f for f in frames[LOOKS[21]] if f[0] > 5000]
+    assert len(carried) == 1 and abs(carried[0][0] - 6000) <= 2
+    assert all(f[0] < 5000 for f in frames[LOOKS[31]])
+
+
+def test_the_clock_looks_again_and_the_signal_way_does_not():
+    looks = list(range(0, 8 * 80, 8))
+    hare = {t: [[*POST[:2], 0.5]] for t in looks}
+    still = two_stage_finds.standing(hare, looks, 8, 20.0)
+    n = [
+        sum(
+            two_stage_finds.run_still(
+                GRID, dict.fromkeys(looks, []), hare, looks, 1, still, "nearest", 0.2, 20.0, clock
+            )[1]
+        )
+        for clock in (False, True)
+    ]  # fmt: skip
+    assert n == [11, 13]  # ten looks before it stands, one after; the clock adds two
+
+
+def test_the_verdict_can_judge_the_marks_in_play(capsys):
+    marks = [
+        {"frame": str(400 * i), "at_s": str(20.0 * i), "side": "far", "in_play": str(int(i < 30)), "b_state": "right",
+         "b-hare3-still_state": "right" if i < 30 else "none"} for i in range(40)
+    ]  # fmt: skip
+    a = {
+        "in_play": True,
+        "hare_look_s": 0.6,
+        "players_every": 4,
+        "timed_hare_s": 1.2,
+        "every": 8,
+        "budget_h": 5.0,
+    }
+    a |= {"frames": 108000, "tile_s": 0.165, "players_s": 0.85}
+    two_stage_finds.verdict(marks, [], [], argparse.Namespace(**a))
+    beside, judged = capsys.readouterr().out.split("MARKS IN PLAY")
+    assert "net -25.0" in beside and "net +0.0" in judged
