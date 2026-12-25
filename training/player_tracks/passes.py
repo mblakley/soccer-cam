@@ -464,6 +464,7 @@ def mark_owners(
     click_px=3.0,
     click_bh=0.05,
     fill_s=0.0,
+    fill="line",
 ):
     """``(rows, skipped)`` for human marks ``{frame: (action, point)}``; see the module text.
 
@@ -524,19 +525,36 @@ def mark_owners(
             entry = frames.get(str(g))
             claims = bool(entry and entry.get("measured"))
             point_xy = (entry["x"], entry["y"]) if claims else None
-            if not claims and fill_s > 0:
+            kept = None
+            if not claims and fill_s > 0 and fill == "line":
                 point_xy = filled_position(frames, sure[name], g, fill_s * fps)
                 claims = point_xy is not None
                 row[f"{name}_filled"] = claims
+            elif not claims and fill_s > 0 and fill == "keep":
+                kept, row[f"{name}_kept_why"] = kept_owner(
+                    frames, sure[name], g, fill_s * fps, players, rules
+                )
+                row[f"{name}_kept"] = kept is not None
             row[f"{name}_claims"] = claims
             if claims:
                 answer = nearest_in_reach(point_xy, players[g], rules)
                 row[f"{name}_owner"], row[f"{name}_reason"] = answer[:2]
+            elif kept is not None:
+                row[f"{name}_owner"], row[f"{name}_reason"] = kept, "keeps_it"
             if action in ("ball", "obscured") and point:
-                row[f"{name}_agrees"] = claims and (
-                    row[f"{name}_owner"],
-                    row[f"{name}_reason"],
-                ) == (row["owner"], row["reason"])
+                row[f"{name}_agrees"] = (
+                    (
+                        kept is not None
+                        and row["reason"] == "in_reach"
+                        and kept == row["owner"]
+                    )
+                    or claims
+                    and (
+                        row[f"{name}_owner"],
+                        row[f"{name}_reason"],
+                    )
+                    == (row["owner"], row["reason"])
+                )
             else:
                 row[f"{name}_agrees"] = not claims
         rows.append(row)
@@ -558,6 +576,32 @@ def filled_position(frames, sure, g, longest):
     ea, eb = frames[str(a)], frames[str(b)]
     w = (g - a) / (b - a)
     return (ea["x"] + w * (eb["x"] - ea["x"]), ea["y"] + w * (eb["y"] - ea["y"]))
+
+
+def kept_owner(frames, sure, g, longest, players, rules):
+    """``(track or None, why)``: the player in reach at both measured ends of a short gap.
+
+    No ball position is claimed: the gap says only that this player kept the ball.
+    """
+    i = bisect_left(sure, g)
+    if i == 0 or i == len(sure):
+        return None, "no_measured_end"
+    a, b = sure[i - 1], sure[i]
+    if b - a > longest:
+        return None, "gap_too_long"
+    if a not in players or b not in players:
+        return None, "end_not_tracked"
+    ends = [
+        nearest_in_reach((frames[str(f)]["x"], frames[str(f)]["y"]), players[f], rules)
+        for f in (a, b)
+    ]
+    if any(e[1] == "two_players_equally_close" for e in ends):
+        return None, "two_close_at_an_end"
+    if any(e[1] != "in_reach" for e in ends):
+        return None, "nobody_in_reach_at_an_end"
+    if ends[0][0] != ends[1][0]:
+        return None, "different_players_at_the_ends"
+    return ends[0][0], "kept"
 
 
 def owner_summary(rows, names):
@@ -637,6 +681,12 @@ def owners_main(argv):
         default=0.0,
         help="fill tracker gaps up to this long from both sides, marked filled",
     )
+    parser.add_argument(
+        "--fill",
+        choices=("line", "keep"),
+        default="line",
+        help="line: a straight-line position; keep: only the player in reach at both ends",
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     camera = FieldCamera.load(args.camera)
@@ -656,12 +706,21 @@ def owners_main(argv):
         click_px=args.click_px,
         click_bh=args.click_bh,
         fill_s=args.fill_s,
+        fill=args.fill,
     )
     args.output.mkdir(parents=True, exist_ok=True)
     fields = list(OWNER_FIELDS) + [
         f"{name}_{part}"
         for name in tracks
-        for part in ("claims", "filled", "owner", "reason", "agrees")
+        for part in (
+            "claims",
+            "filled",
+            "kept",
+            "kept_why",
+            "owner",
+            "reason",
+            "agrees",
+        )
     ]
     write_rows(args.output / "owners.csv", rows, fields)
     summary = {
@@ -669,6 +728,7 @@ def owners_main(argv):
         "rules": vars(PassRules()),
         "click_error": {"px": args.click_px, "body_heights": args.click_bh},
         "fill_s": args.fill_s,
+        "fill": args.fill,
         "skipped": {f"{a}:{why}": n for (a, why), n in skipped.items()},
         "by_mark": owner_summary(rows, list(tracks)),
     }

@@ -61,6 +61,19 @@ the marked ball is free 30 / 34 / 45 of 636; a ball claimed on not-visible marks
 but so do wrong names, so filling stays off by default (rule: keep only if agreement rises
 without more wrong names). Not yet checked by a blind second reader.
 
+**Keeping the owner across a short gap** (`--fill keep --fill-s 1.0`): no ball position is filled;
+a gap of up to 1 s gets an owner only when the same player is in reach at both measured ends.
+Rule fixed before the run: keep if the same owner rises by 8 or more of 209, wrong names by 1 at
+most, names on a free ball by 5 of 636 at most. Ours: same owner 147 -> 155, different player 3 ->
+4, named on a free ball 30 -> 32, no answer 45 -> 36; on not-visible marks the measured ball stays
+103 and a kept player is named on 2. Fused: 153 -> 160, 5 -> 6, 52 -> 57. Autocam linked: 131 ->
+141, 11 -> 11, 82 -> 94. Gaps refused (ours): too long 219, nobody in reach at an end 188,
+different players at the ends 18, two equally close at an end 10. Ours meets the rule exactly at
+its edge; fused falls one short of +8; autocam linked names 12 more players on free balls. This
+is the third variant on the same Spencerport marks, so it only suggests: the version is fixed
+here (keep, 1.0 s) and Pittsford 2026-05-07's marks decide once its boxes exist. No further
+variants are tried on Spencerport.
+
 **Not run: AI touch labels from video.** Kept as the design if the marks do not carry far enough.
 - Blind question on a 2-3 s strip at every frame, zoomed on the ball, player ids drawn, no answer
   shown: which id plays the ball, at which frame, or nobody / can't tell. A confirm-this question

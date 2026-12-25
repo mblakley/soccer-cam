@@ -205,3 +205,41 @@ def test_short_gaps_are_filled_and_marked_filled():
     assert first["t_filled"] and first["t_owner"] == 1 and first["t_agrees"]
     # 32 frames between measured positions is 1.6 s: too long to fill.
     assert second["t_filled"] is False and second["t_claims"] is False
+
+
+def test_keep_names_the_player_in_reach_at_both_ends_without_a_ball():
+    from training.player_tracks.passes import mark_owners
+
+    track = {
+        "0": {"x": 300.0, "y": 495.0, "measured": True},
+        "8": {"x": 310.0, "y": 495.0, "measured": True},
+    }
+    marks = {4: ("ball", [305.0, 495.0]), 6: ("not_visible", None)}
+    on = {g: [player(1, 300), player(3, 600)] for g in (0, 4, 6, 8)}
+    rows, _ = mark_owners(
+        marks, on, TEAMS, fps=20.0, tracks={"t": track}, fill_s=1.0, fill="keep"
+    )
+    ball, hidden = rows
+    assert ball["t_kept"] and ball["t_claims"] is False and ball["t_agrees"]
+    # A kept player is no ball position, so a not-visible mark is no error.
+    assert hidden["t_kept"] and hidden["t_agrees"] is True
+
+
+def test_keep_needs_the_same_player_at_both_ends():
+    from training.player_tracks.passes import mark_owners
+
+    track = {
+        "0": {"x": 300.0, "y": 495.0, "measured": True},
+        "8": {"x": 600.0, "y": 495.0, "measured": True},
+    }
+    on = {g: [player(1, 300), player(3, 600)] for g in (0, 4, 8)}
+    rows, _ = mark_owners(
+        {4: ("ball", [305.0, 495.0])},
+        on,
+        TEAMS,
+        fps=20.0,
+        tracks={"t": track},
+        fill_s=1.0,
+        fill="keep",
+    )
+    assert rows[0]["t_kept"] is False and rows[0]["t_agrees"] is False
