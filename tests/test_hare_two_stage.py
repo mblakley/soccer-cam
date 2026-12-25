@@ -106,7 +106,8 @@ def test_a_carried_find_moves_with_the_hares_and_ends_with_the_spot():
     }
     for t in LOOKS[30:]:
         hare[t] = hare[t][1:]
-    b = {t: [[6000.0, 1200.0, 0.3, 8.0], other] for t in LOOKS}
+    # too weak to be a last find, so its tile is not looked at every time
+    b = {t: [[6000.0, 1200.0, 0.15, 8.0], other] for t in LOOKS}
     for t in LOOKS[14:]:
         b[t] = [other]
     _, (frames, _, *_) = still_way(hare, b)
