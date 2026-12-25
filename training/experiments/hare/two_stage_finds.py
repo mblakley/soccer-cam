@@ -1,0 +1,517 @@
+"""Two-stage search from saved finds: the Hare looks at the whole field, Detector B only at some tiles.
+Written 2026-12-25, before any row was counted. No video is decoded and no model runs.
+
+Why this can be counted without a new search: Detector B takes one tile at a time, so "Detector B on some
+tiles" is its saved whole-field finds with the finds of the other tiles struck.
+
+Ways, each written as a finds file that `clip_path --finds` reads ({"frames": {frame: [[x, y, score, d]]}}):
+  b              every tile (the comparison)
+  b-hareK        the tiles that hold one of the Hare's best K finds at the same look
+  b-hareK-prev   the same, plus the tile of Detector B's best kept find at the look before ("where the ball
+                 is expected"; the real path is chosen afterwards, so this stands in for it)
+  b-prevK        only the tiles of Detector B's own best K kept finds at the look before, and every tile when
+                 the look before kept nothing. Shows what the Hare adds.
+
+The rule for a way against `b`, fixed before counting (the paths come from the release's chooser, run by
+the Hare session on these files; --verdict reads its rows):
+  1. all marks: at most 2 points fewer right, and the lower end of the 95% interval by passage not below
+     -4 points;
+  2. near and far apart: neither side alone more than 4 points down;
+  3. no new stretch off the ball longer than 5 s (one that overlaps no such stretch of `b`);
+  4. the whole search (the Hare's look, players and tiles) takes at most 5 hours a game on the customer
+     laptop, which is 1.33 s a look at every 8 frames. Changed 2026-12-25 before any row was counted, at
+     the Hare session's request: "at most 8 tiles a look" had left no time for the Hare's own look.
+     A pass on rule 4 counts only once the Hare's look is timed on that laptop. Until then the verdict
+     names what it assumed (--hare-look-s, --players-every) and also prints the hours as timed so far.
+     The paths are chosen with players at every look; players at every 4th look needs its own check on
+     marks before a pass that assumes it counts.
+The distance to the release at every 4 frames is printed beside each way if the rows have it: a pass
+compares with Detector B at every 8, which is itself behind the release.
+Lakefront 06.07 is the Hare's best case (it trained there). A pass there has to hold again on clips the
+Hare did not train on before anything is built.
+
+What the count cannot know, and reports as far as it can:
+  - a kept find in the overlap of a kept and a struck tile may have come from the struck one;
+  - the saved list is cut after merging tiles (20 in the product, 12 for the chooser), so with tiles struck
+    lower finds of the kept tiles would move up. Looks whose saved list is full are counted.
+
+Hours of search on the customer laptop: looks a game x (tiles x --tile-s + --players-s / players-every +
+the Hare's look) / 3600. The film comes on top. 0.165 s a tile and 0.85 s for players were measured
+2026-12-25 on an i7-1270P with Iris Xe (60 tiles 9.87 s). The Hare's look there: 1.0 to 1.4 s with crops on
+six practice games (processor only, 12-23/24, the Hare session's figures); 0.6 s with wide strips on one
+made-up picture; DirectML never timed. So tiles.csv gives the hours for several values.
+
+Usage:
+  python -m training.experiments.hare.two_stage_finds --b B.json --hare HARE.json --field field_polygon.json \
+      --size 7680 2160 --every 8 --top 3 6 12 --marks MARKS.csv --out DIR
+  python -m training.experiments.hare.two_stage_finds --verdict MARKS.csv STRETCHES.csv --tiles DIR/tiles.csv
+  python -m training.experiments.hare.two_stage_finds --selftest
+"""
+
+import argparse
+import collections
+import csv
+import json
+from pathlib import Path
+
+import numpy as np
+
+from training.experiments.hare.lakefront_table import pair, passages
+
+# as video_grouper/inference/detr_detector.py on main 7d8de922
+TILE, TILE_OVERLAP, BAND_ABOVE, BAND_BELOW, BAND_SIDE = 560, 64, 160, 60, 40
+TOP = 12  # finds a look hands to the chooser, as clip_path.thin
+SAVED_FULL = (12, 20)  # lengths at which a saved list was probably cut
+
+
+def field_band_rect(polygon, w, h):
+    p = np.asarray(polygon, float)
+    return (
+        max(0, int(p[:, 0].min()) - BAND_SIDE),
+        max(0, int(p[:, 1].min()) - BAND_ABOVE),
+        min(w, int(p[:, 0].max()) + BAND_SIDE),
+        min(h, int(p[:, 1].max()) + BAND_BELOW),
+    )
+
+
+def tile_origins(rect, tile=TILE, overlap=TILE_OVERLAP):
+    x0, y0, x1, y1 = rect
+    xs = list(range(x0, max(x0 + 1, x1 - tile + 1), tile - overlap)) or [x0]
+    if xs[-1] + tile < x1:
+        xs.append(max(x0, x1 - tile))
+    ys = list(range(y0, max(y0 + 1, y1 - tile + 1), tile - overlap)) or [y0]
+    if ys[-1] + tile < y1:
+        ys.append(max(y0, y1 - tile))
+    return [(x, y) for y in ys for x in xs]
+
+
+def read_rows(path):
+    """{frame: [[x, y, score, d]]} in source pixels, from the three formats clip_path.read_rows takes."""
+    d = json.loads(Path(path).read_bytes())
+    if "samples" in d:
+        w, h = d["source_size"]
+        frames, balls = (
+            [s["native_frame"] for s in d["samples"]],
+            [s["ball_candidates"] for s in d["samples"]],
+        )
+    elif "balls" in d:
+        w, h = d["width"], d["height"]
+        frames, balls = d["frames"], d["balls"]
+    else:
+        return {int(k): [list(f) for f in v] for k, v in d["frames"].items()}
+    return {
+        int(t): [[b[0] * w, b[1] * h, b[2], b[3] * h] for b in rows]
+        for t, rows in zip(frames, balls, strict=True)
+    }
+
+
+def join(paths):
+    out = {}
+    for p in paths:
+        rows = read_rows(p)
+        if out.keys() & rows.keys():
+            raise SystemExit(f"refused: {p} covers frames another file has")
+        out |= rows
+    return out
+
+
+class Grid:
+    def __init__(self, rect):
+        self.origins = np.array(tile_origins(rect), float)
+        self.centres = self.origins + TILE / 2
+
+    def __len__(self):
+        return len(self.origins)
+
+    def holding(self, x, y, how="nearest"):
+        """Tiles that hold a point: the one whose centre is nearest, or every tile it lies in."""
+        inside = np.flatnonzero(self.inside(x, y))
+        if how == "all" or len(inside) == 0:
+            return set(inside.tolist())
+        d = np.abs(self.centres[inside] - (x, y)).max(axis=1)
+        return {int(inside[d.argmin()])}
+
+    def inside(self, x, y):
+        o = self.origins
+        return (
+            (o[:, 0] <= x)
+            & (x < o[:, 0] + TILE)
+            & (o[:, 1] <= y)
+            & (y < o[:, 1] + TILE)
+        )
+
+
+def best(rows, k):
+    return sorted(rows, key=lambda r: -r[2])[:k]
+
+
+def strike(grid, rows, tiles):
+    """The finds that lie in a kept tile, and how many of them also lie in a struck one."""
+    kept, doubtful = [], 0
+    for f in rows:
+        inside = set(np.flatnonzero(grid.inside(f[0], f[1])).tolist())
+        if inside & tiles:
+            kept.append(f)
+            doubtful += bool(inside - tiles)
+    return kept, doubtful
+
+
+def ways(top):
+    out = ["b"]
+    for k in top:
+        out += [f"b-hare{k}", f"b-hare{k}-prev", f"b-prev{k}"]
+    return out
+
+
+def run(grid, b, hare, looks, top, hold, expect_floor):
+    """{way: ({frame: kept finds}, [tiles per look], kept finds, doubtful finds)}."""
+    every_tile = set(range(len(grid)))
+    out = {w: ({}, [], 0, 0) for w in ways(top)}
+    before = {w: [] for w in out}  # kept finds of the look before
+    for t in looks:
+        rows, hrows = b.get(t, []), hare.get(t, [])
+        for w in out:
+            if w == "b":
+                tiles = every_tile
+            else:
+                kind, k = (w.split("-")[1][:4], int(w.split("-")[1][4:]))
+                expected = [
+                    f
+                    for f in best(before[w], k if kind == "prev" else 1)
+                    if f[2] >= expect_floor
+                ]
+                tiles = set()
+                if kind == "hare":
+                    for f in best(hrows, k):
+                        tiles |= grid.holding(f[0], f[1], hold)
+                if kind == "prev" or w.endswith("-prev"):
+                    for f in expected:
+                        tiles |= grid.holding(f[0], f[1], hold)
+                if kind == "prev" and not expected:
+                    tiles = every_tile
+            kept, doubtful = strike(grid, rows, tiles)
+            frames, counts, n, d = out[w]
+            frames[t] = best(kept, TOP)
+            counts.append(len(tiles))
+            out[w] = (frames, counts, n + len(kept), d + doubtful)
+            before[w] = kept
+    return out
+
+
+def hours(tiles_mean, every, a, hare_s, players_every=1):
+    """Hours of search for a game; the film is not in it."""
+    looks = a.frames / every
+    return looks * (tiles_mean * a.tile_s + a.players_s / players_every + hare_s) / 3600
+
+
+def tiles_table(result, every, a):
+    rows = []
+    for w, (_, counts, n, doubtful) in result.items():
+        c = np.array(counts)
+        row = {
+            "way": w,
+            "looks": len(c),
+            "tiles_mean": round(float(c.mean()), 2),
+            "tiles_median": float(np.median(c)),
+            "tiles_p95": float(np.percentile(c, 95)),
+            "tiles_max": int(c.max()),
+            "looks_every_tile": int((c == len(a.grid)).sum()),
+            "kept_finds": n,
+            "kept_finds_also_in_struck_tile": doubtful,
+        }
+        for s in a.hare_s:
+            for every_n in (1, 4):
+                # a way without the Hare needs no Hare look
+                look = s if "hare" in w else 0.0
+                row[f"search_hours_hare_look_{s}s_players_every_{every_n}"] = round(
+                    hours(c.mean(), every, a, look, every_n), 1
+                )
+        rows.append(row)
+    return rows
+
+
+def at_marks(result, marks, looks, every, match_px):
+    """Per mark and way: is the ball among the kept finds, and is the best kept find the ball."""
+    grid = np.array(looks)
+    out = []
+    for r in marks:
+        if not r.get("ball_x"):
+            continue
+        t = int(r["frame"])
+        near = int(grid[np.abs(grid - t).argmin()])
+        if abs(near - t) > every:
+            continue
+        row = {"frame": r["frame"], "at_s": r["at_s"], "side": r["side"], "look": near}
+        x, y = float(r["ball_x"]), float(r["ball_y"])
+        for w, (frames, *_) in result.items():
+            hit = [np.hypot(f[0] - x, f[1] - y) <= match_px for f in frames[near]]
+            row[w + "_among"] = int(any(hit))
+            # lakefront_table.pair compares the columns <way>_state
+            row[w + "_state"] = (
+                "right" if hit and hit[0] else "wrong" if hit else "none"
+            )
+        out.append(row)
+    return out
+
+
+def print_marks(rows, names):
+    ids = passages(rows)
+    sides = collections.Counter(r["side"] for r in rows)
+    print(
+        f"\nmarks with a look: {len(rows)} (near {sides['near']}, far {sides['far']}), passages {len(set(ids))}"
+    )
+    print("the ball among the kept finds / the best kept find is the ball (near / far)")
+    for w in names:
+        among = sum(r[w + "_among"] for r in rows)
+        first = [r[w + "_state"] == "right" for r in rows]
+        near = sum(f for f, r in zip(first, rows, strict=False) if r["side"] == "near")
+        print(f"  {w:16s} {among:4d} / {sum(first):4d}  ({near} / {sum(first) - near})")
+    print(
+        "best kept find is the ball, against b: gained, lost, net, 95% interval by passage"
+    )
+    for w in names[1:]:
+        for name, keep in (
+            ("all", lambda r: True),
+            ("near", lambda r: r["side"] == "near"),
+            ("far", lambda r: r["side"] == "far"),
+        ):
+            res = pair(rows, "b", w, ids, keep)
+            if res:
+                lo, hi = res["interval"]
+                print(
+                    f"  b -> {w:16s} {name:4s} {res['a_right']} -> {res['b_right']} of {res['marks']}  +{res['gained']} -{res['lost']}  net {res['net']:+d}  {lo:+.0f} to {hi:+.0f}"
+                )
+
+
+def verdict(marks, stretches, tiles, a):
+    """The rule of the docstring, on the rows of the paths the chooser made from the finds files."""
+    print(
+        f"rule 4 assumes a Hare look of {a.hare_look_s} s and players at every {a.players_every} look(s); 'as timed' is {a.timed_hare_s} s and every look"
+    )
+    ids = passages(marks)
+    names = [
+        k[: -len("_state")]
+        for k in marks[0]
+        if k.endswith("_state") and k.startswith("b-")
+    ]
+    long_b = [
+        (float(r["start_s"]), float(r["start_s"]) + float(r["seconds"]))
+        for r in stretches
+        if r["path"] == "b" and float(r["seconds"]) > 5
+    ]
+    mean = {r["way"]: float(r["tiles_mean"]) for r in tiles}
+    for w in names:
+        res = pair(marks, "b", w, ids)
+        pts, low = (
+            100 * res["net"] / res["marks"],
+            100 * res["interval"][0] / res["marks"],
+        )
+        side_pts = {}
+        for side in ("near", "far"):
+            s = pair(marks, "b", w, ids, lambda r, side=side: r["side"] == side)
+            side_pts[side] = 100 * s["net"] / s["marks"] if s else 0.0
+        new_long = [
+            r
+            for r in stretches
+            if r["path"] == w
+            and float(r["seconds"]) > 5
+            and not any(
+                a < float(r["start_s"]) + float(r["seconds"])
+                and float(r["start_s"]) < b
+                for a, b in long_b
+            )
+        ]
+        look = a.hare_look_s if "hare" in w else 0.0
+        assumed = (
+            hours(mean[w], a.every, a, look, a.players_every)
+            if w in mean
+            else float("nan")
+        )
+        timed = (
+            hours(mean[w], a.every, a, a.timed_hare_s if "hare" in w else 0.0)
+            if w in mean
+            else float("nan")
+        )
+        checks = {
+            "all marks": pts >= -2 and low >= -4,
+            "near and far": min(side_pts.values()) >= -4,
+            "no new loss over 5 s": not new_long,
+            f"search within {a.budget_h:g} h (assumed)": assumed <= a.budget_h,
+        }
+        on_marks = all(list(checks.values())[:3])
+        word = (
+            "PASSES, if the assumed times hold"
+            if all(checks.values())
+            else "passes on marks, too slow"
+            if on_marks
+            else "fails"
+        )
+        print(
+            f"{w:16s} {word}: net {pts:+.1f} points (lower end {low:+.1f}), near {side_pts['near']:+.1f}, far {side_pts['far']:+.1f}, new losses over 5 s {len(new_long)}, tiles a look {mean.get(w, float('nan')):.1f}, search {assumed:.1f} h assumed, {timed:.1f} h as timed"
+        )
+        print(
+            "                 "
+            + ", ".join(f"{k}: {'yes' if v else 'NO'}" for k, v in checks.items())
+        )
+        if "release_state" in marks[0]:
+            rel = pair(marks, "release", w, ids)
+            print(
+                f"                 against the release at every 4: {100 * rel['net'] / rel['marks']:+.1f} points ({100 * rel['interval'][0] / rel['marks']:+.1f} to {100 * rel['interval'][1] / rel['marks']:+.1f})"
+            )
+
+
+def selftest():
+    rect = field_band_rect(
+        [[100, 400], [7300, 400], [7400, 1500], [50, 1500]], 7680, 2160
+    )
+    grid = Grid(rect)
+    assert rect == (10, 240, 7440, 1560), rect
+    xs = sorted({o[0] for o in grid.origins.tolist()})
+    assert xs[-1] + TILE == rect[2] and len(grid) == len(xs) * 3, (xs[-1], len(grid))
+    assert len(grid.holding(300, 500)) == 1 and len(grid.holding(530, 500, "all")) == 2
+    ball, decoy, other = (
+        [3000.0, 600.0, 0.6, 8.0],
+        [6000.0, 1200.0, 0.9, 8.0],
+        [3010.0, 900.0, 0.3, 8.0],
+    )
+    b = {0: [ball, decoy], 8: [[3040.0, 600.0, 0.6, 8.0], decoy], 16: [decoy]}
+    hare = {
+        0: [[3001.0, 601.0, 0.5, 8.0], other],
+        8: [[900.0, 900.0, 0.9, 8.0]],
+        16: [],
+    }
+    res = run(grid, b, hare, [0, 8, 16], [1], "nearest", 0.2)
+    assert res["b"][1] == [len(grid)] * 3
+    assert res["b-hare1"][0][0] == [ball] and res["b-hare1"][1] == [
+        1,
+        1,
+        0,
+    ]  # the decoy is struck
+    assert res["b-hare1"][0][8] == []  # the Hare looked elsewhere and the ball is lost
+    assert len(res["b-hare1-prev"][0][8]) == 1  # the expected tile keeps it
+    assert res["b-prev1"][1][0] == len(grid) and res["b-prev1"][0][8] == [
+        decoy
+    ]  # follows its own best find
+    marks = [
+        {"frame": "1", "at_s": "0.05", "side": "far", "ball_x": "3000", "ball_y": "600"}
+    ]
+    rows = at_marks(res, marks, [0, 8, 16], 8, 30)
+    assert (
+        rows[0]["b_state"] == "wrong"
+        and rows[0]["b-hare1_state"] == "right"
+        and rows[0]["b_among"] == 1
+    )
+    a = argparse.Namespace(
+        frames=108000, tile_s=0.165, players_s=0.85, hare_s=[0.0], grid=grid
+    )
+    assert abs(hours(60, 8, a, 0.0) - 13500 * (9.9 + 0.85) / 3600) < 1e-9
+    assert (
+        4.8 < hours(3, 8, a, 0.6, 4) < 5.0 < 12.5 < hours(8, 8, a, 1.2) < 12.7
+    )  # the Hare session's two cases
+    print("selftest ok")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--b", nargs="+")
+    ap.add_argument("--hare", nargs="+")
+    ap.add_argument("--field", help='{"polygon": [[x, y], ...]} in source pixels')
+    ap.add_argument(
+        "--rect",
+        type=int,
+        nargs=4,
+        help="x0 y0 x1 y1 of the searched band, in place of --field",
+    )
+    ap.add_argument("--size", type=int, nargs=2, default=(7680, 2160))
+    ap.add_argument("--every", type=int, default=8)
+    ap.add_argument("--start", type=int, default=0)
+    ap.add_argument("--top", type=int, nargs="+", default=[3, 6, 12])
+    ap.add_argument("--hold", choices=("nearest", "all"), default="nearest")
+    ap.add_argument("--expect-floor", type=float, default=0.2)
+    ap.add_argument("--marks")
+    ap.add_argument("--match-px", type=float, default=30.0)
+    ap.add_argument(
+        "--frames", type=int, default=108000, help="frames of a 90-minute game"
+    )
+    ap.add_argument("--tile-s", type=float, default=0.165)
+    ap.add_argument("--players-s", type=float, default=0.85)
+    ap.add_argument("--hare-s", type=float, nargs="+", default=[0.0, 0.5, 1.0, 2.0])
+    ap.add_argument(
+        "--budget-h", type=float, default=5.0, help="rule 4: hours of search a game"
+    )
+    ap.add_argument(
+        "--hare-look-s",
+        type=float,
+        default=0.6,
+        help="rule 4 assumes this; not yet timed on the laptop",
+    )
+    ap.add_argument(
+        "--players-every",
+        type=int,
+        default=4,
+        help="rule 4 assumes players at every N-th look",
+    )
+    ap.add_argument(
+        "--timed-hare-s",
+        type=float,
+        default=1.2,
+        help="the Hare's look as timed so far (crops, processor)",
+    )
+    ap.add_argument("--out", type=Path)
+    ap.add_argument("--verdict", nargs=2, metavar=("MARKS", "STRETCHES"))
+    ap.add_argument("--tiles", help="tiles.csv of the run, for --verdict")
+    ap.add_argument("--selftest", action="store_true")
+    a = ap.parse_args(argv)
+    if a.selftest:
+        return selftest()
+    if a.verdict:
+        read = lambda p: list(csv.DictReader(open(p)))  # noqa: E731
+        return verdict(
+            read(a.verdict[0]), read(a.verdict[1]), read(a.tiles) if a.tiles else [], a
+        )
+    rect = (
+        tuple(a.rect)
+        if a.rect
+        else field_band_rect(json.loads(Path(a.field).read_bytes())["polygon"], *a.size)
+    )
+    a.grid = Grid(rect)
+    b, hare = join(a.b), join(a.hare)
+    looks = sorted(t for t in b.keys() & hare.keys() if t % a.every == a.start)
+    if len(looks) < 2:
+        raise SystemExit(
+            f"refused: {len(looks)} looks that both finders have on every {a.every}th frame"
+        )
+    full = sum(len(b[t]) in SAVED_FULL for t in looks)
+    print(
+        f"band {rect}, {len(a.grid)} tiles; looks {len(looks)}; Detector B's saved list full at {full} of them"
+    )
+    result = run(a.grid, b, hare, looks, a.top, a.hold, a.expect_floor)
+    table = tiles_table(result, a.every, a)
+    for row in table:
+        print("  " + ", ".join(f"{k} {v}" for k, v in row.items()))
+    a.out.mkdir(parents=True, exist_ok=True)
+    with open(a.out / "tiles.csv", "w", newline="") as f:
+        wr = csv.DictWriter(f, fieldnames=list(table[0]))
+        wr.writeheader()
+        wr.writerows(table)
+    for w, (frames, *_) in result.items():
+        doc = {
+            "way": w,
+            "every": a.every,
+            "band": rect,
+            "frames": {str(t): rows for t, rows in frames.items()},
+        }
+        (a.out / f"{w}.json").write_text(json.dumps(doc))
+    if a.marks:
+        rows = at_marks(
+            result, list(csv.DictReader(open(a.marks))), looks, a.every, a.match_px
+        )
+        print_marks(rows, list(result))
+        with open(a.out / "at_marks.csv", "w", newline="") as f:
+            wr = csv.DictWriter(f, fieldnames=list(rows[0]))
+            wr.writeheader()
+            wr.writerows(rows)
+
+
+if __name__ == "__main__":
+    main()

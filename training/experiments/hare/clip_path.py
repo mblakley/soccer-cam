@@ -176,6 +176,15 @@ def thin(finds: dict, people: dict, every: int, start: int = 0) -> tuple[dict, d
     )
 
 
+def fewer_players(people: dict, every: int) -> dict:
+    """The players of every ``every``-th look; the looks between keep the ones seen last."""
+    out, last = {}, None
+    for n, t in enumerate(people):
+        last = people[t] if n % every == 0 else last
+        out[t] = last
+    return out
+
+
 def drop_spares(finds: dict, polygon, fps: float, seconds: float, edge: float) -> dict:
     """``finds`` without balls that lie still beside the field.
 
@@ -483,6 +492,13 @@ def main(argv=None):
         "--also", type=Path, nargs="+", help="a second finder's finds, used together"
     )
     ap.add_argument(
+        "--players-every",
+        type=int,
+        default=1,
+        metavar="N",
+        help="look for players at every N-th look only",
+    )
+    ap.add_argument(
         "--near-far",
         action="store_true",
         help="with --also: --finds near the camera only, --also only beyond",
@@ -527,6 +543,8 @@ def main(argv=None):
         raise SystemExit("refused: a .jsonl of finds goes alone, with --game-dir")
     if a.also and (saved or a.watch):
         raise SystemExit("refused: --also goes with files of finds, without --watch")
+    if a.players_every < 1 or a.players_every > 1 and a.head_weight is not None:
+        raise SystemExit("refused: --players-every is 1 or more, without --head-weight")
     if a.near_far and not a.also:
         raise SystemExit("refused: --near-far needs --also")
     if a.outside_weight is not None and not 0 < a.outside_weight <= 1:
@@ -579,6 +597,7 @@ def main(argv=None):
             finds, outline, a.outside_weight, a.outside_edge
         )
     finds, people = thin(finds, people, a.every, a.start)
+    people = fewer_players(people, a.players_every)
     a.out.mkdir(parents=True)
     tick = time.time()
     framing = FRAMINGS.get(a.framing)
@@ -628,6 +647,7 @@ def main(argv=None):
         "looks": len(finds),
         "every": a.every,
         "start": a.start,
+        "players_every": a.players_every,
         "only": only,
         "framing": a.framing,
         "crowd": a.crowd,

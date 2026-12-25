@@ -139,6 +139,16 @@ def empty(frames, play) -> list[tuple[int, int]]:
     return out
 
 
+SETTINGS = ("every", "looks", "players_every", "framing", "crowd")
+# Seconds on an i7-1270P with Iris Xe, 2026-12-25: a tile of Detector B and one search for players on the graphics
+# chip, measured on one recording. A crop of the hare on the processor: 1.0 to 1.4 s a look of about 280 crops
+# (2026-12-23 and 24). The film without the search is one film of 2026-12-23, less its waiting for players.
+LAPTOP_S = {"b": 0.165, "hare": 1.2 / 281}
+LAPTOP_PLAYERS_S = 0.85
+LAPTOP_FILM_H = 4.5
+LAPTOP_FRAMES = 108_000
+
+
 def load(work: Path) -> dict:
     receipt = json.loads((work / "cpu-receipt.json").read_bytes())
     camera = json.loads((work / "clip-framer-camera-path.json").read_bytes())
@@ -151,7 +161,7 @@ def load(work: Path) -> dict:
     xy = np.asarray([s["xy"] for s in seen], np.float64).reshape(-1, 2)
     return {
         "source": receipt["source_sha256"],
-        "settings": {k: receipt.get(k) for k in ("every", "looks", "framing", "crowd")},
+        "settings": {k: receipt.get(k) for k in SETTINGS},
         "fps": fps,
         "size": (receipt["source_width"], receipt["source_height"]),
         "struck": receipt.get("struck") or [],
@@ -371,17 +381,35 @@ def in_picture(way, t, xy) -> bool:
     return way["view"].contains(clip_command(way["camera"][t]), xy, t)[0]
 
 
-def searched(way: str, column: dict, pictures: dict[str, int]) -> str:
+def each_look(way: str, pictures: dict) -> dict | None:
+    """``{finder: pictures it sees at one look}`` of a path, or None. ``pictures`` has the finders on the whole
+    field, and by the name of the path how many tiles Detector B sees where it is sent to some of them."""
+    if "-" in way and way in pictures:
+        parts = {"b": pictures[way]}
+        return parts | ({"hare": pictures["hare"]} if "hare" in way else {})
+    finder = way.split("-")[0].replace("release", "b")
+    names = ("hare", "b") if finder.startswith("both") else (finder,)
+    return {n: pictures[n] for n in names} if set(names) <= pictures.keys() else None
+
+
+def searched(way: str, column: dict, pictures: dict) -> str:
     """The search of a path in looks, and in pictures if it is known how many its finders see at each."""
     looks = column["settings"].get("looks")
     if looks is None:
         return "-"
-    finder = way.split("-")[0]
-    parts = ("hare", "b") if finder.startswith("both") else (finder,)
-    each = [pictures.get("b" if p == "release" else p) for p in parts]
-    if None in each:
-        return f"{looks:,}"
-    return f"{looks:,} ({looks * sum(each):,})"  # type: ignore[arg-type]
+    each = each_look(way, pictures)
+    return f"{looks:,}" + (f" ({looks * sum(each.values()):,.0f})" if each else "")
+
+
+def laptop_hours(way: str, column: dict, pictures: dict) -> float | None:
+    """Hours the search of 90 minutes would take on a laptop without an NVIDIA card: worked out, not run."""
+    each = each_look(way, pictures)
+    every = column["settings"].get("every")
+    if not each or not every:
+        return None
+    look = LAPTOP_PLAYERS_S / (column["settings"].get("players_every") or 1)
+    look += sum(n * LAPTOP_S[finder] for finder, n in each.items())
+    return LAPTOP_FRAMES / every * look / 3600
 
 
 def lines(columns: dict, against: dict | None = None, pictures=None) -> str:
@@ -478,6 +506,10 @@ def lines(columns: dict, against: dict | None = None, pictures=None) -> str:
     ]
     cells = [searched(w, c, pictures or {}) for w, c in columns.items()]
     out.append(f"| looks (pictures the model sees) | {' | '.join(cells)} |")
+    hours = [laptop_hours(w, c, pictures or {}) for w, c in columns.items()]
+    cells = [f"{h:.1f} ({h + LAPTOP_FILM_H:.1f})" if h else "-" for h in hours]
+    name = "hours for 90 minutes on an i7-1270P, search (with the film), estimated"
+    out.append(f"| {name} | {' | '.join(cells)} |")
     for kind, title in (("all", "all marks"), ("play_only", "play only")):
         if not against:
             break
@@ -503,7 +535,7 @@ def table(a) -> None:
         raise SystemExit("refused: --film names paths that --ways does not")
     if a.against and a.against not in a.ways:
         raise SystemExit("refused: --against names a path that --ways does not")
-    pictures = {k: int(v) for k, v in (p.split("=") for p in a.pictures)}
+    pictures = {k: float(v) for k, v in (p.split("=") for p in a.pictures)}
     version = run_version.capture(a)
     ways = {w: load(a.out_dirs / w) for w in a.ways}
     head = ways[a.ways[0]]
@@ -765,7 +797,11 @@ def main(argv=None):
     t.add_argument("--play", required=True)
     t.add_argument("--against", help="the path the others are compared with")
     t.add_argument(
-        "--pictures", nargs="*", default=[], metavar="FINDER=N", help="at one look"
+        "--pictures",
+        nargs="*",
+        default=[],
+        metavar="FINDER=N",
+        help="at one look; WAY=N: tiles of Detector B",
     )
     r = sub.add_parser("rows")
     r.add_argument("--table", type=Path, required=True)

@@ -314,6 +314,13 @@ def test_two_finders_that_see_one_thing_are_surer_together():
     assert first[0][0] == [100, 100, 0.5, 9]
 
 
+def test_players_seen_less_often_stay_where_they_were_seen_last():
+    people = {str(t): [t] for t in (4, 12, 20, 28, 36)}
+    fewer = clip_path.fewer_players(people, 4)
+    assert fewer == {"4": [4], "12": [4], "20": [4], "28": [4], "36": [36]}
+    assert clip_path.fewer_players(people, 1) == people
+
+
 def test_one_finder_near_the_camera_and_the_other_beyond():
     near = {0: [[10, 1200, 0.9], [10, 500, 0.8]], 8: [[10, 1000, 0.7]], 16: []}
     far = {0: [[20, 1200, 0.6], [20, 500, 0.5]], 8: [[20, 999, 0.4]]}

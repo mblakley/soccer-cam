@@ -1,0 +1,110 @@
+# The hare looks at the whole field, Detector B only at the tiles with the hare's best finds: how much worse does the
+# release's chooser follow? Counted from saved finds, no model runs. (rule in two_stage_finds.py and EXPERIMENTS.md)
+#
+#   powershell -NoProfile -ExecutionPolicy Bypass -File training\experiments\hare\run_two_stage.ps1 `
+#       -Work <private folder> -GameWork <finished folder of run_game_test.ps1 -Release> [-HareRows <file,file>]
+#
+# -HareRows takes another hare's finds of the same game. One more path, b-players4, has Detector B on every tile and
+# players at every 4th look only. Writes <Work>\finds (one file a way, tiles.csv), <Work>\out\<way>, <Work>\table.json,
+# <Work>\rows (marks.csv, stretches_off_the_ball.csv and others), <Work>\at-marks and <Work>\verdict.txt. Runs on the
+# processor, from a clean Git checkout, as a job of the worker's queue (training/docs/FLEET.md). Refuses to start while
+# a model is training. Safe to run again: finished parts are kept.
+param(
+  [Parameter(Mandatory)][string]$Work,
+  [Parameter(Mandatory)][string]$GameWork,
+  [string[]]$HareRows = @(),
+  [string]$Python
+)
+$ErrorActionPreference = 'Stop'
+$HareRows = @($HareRows -split ',' | Where-Object { $_ })   # a list given with -File arrives as one text
+if (-not $HareRows) { $HareRows = @("$GameWork\rows\hare-h1.json", "$GameWork\rows\hare-h2.json") }
+$repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
+Set-Location $repo
+if (-not $Python) { $Python = "$repo\.venv\Scripts\python.exe" }
+
+function Say([string]$m) { Write-Output "$(Get-Date -Format 'MM-dd HH:mm:ss') $m" }
+function Stop-Run([string]$m) { Say $m; exit 2 }
+function Run([string[]]$a) {
+  Say "run: $($a -join ' ')"
+  $ErrorActionPreference = 'Continue'   # a warning on stderr is not a failure; the exit code is
+  & $Python -u @a 2>&1 | ForEach-Object { "$_" }
+  if ($LASTEXITCODE -ne 0) { Say "FAILED: exit code $LASTEXITCODE"; exit $LASTEXITCODE }
+}
+. "$PSScriptRoot\run_together.ps1"
+
+$dirty = & git status --porcelain
+if ($LASTEXITCODE -ne 0 -or $dirty) { Stop-Run 'refused: not a clean Git checkout' }
+Say "code $(& git rev-parse HEAD)"
+if (Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -match 'hare\.train ' }) {
+  Stop-Run 'refused: a model is training on this machine'
+}
+$env:PYTHONPATH = $repo
+$env:PYTHONUNBUFFERED = '1'
+$env:PYTHONDONTWRITEBYTECODE = '1'
+$seg = "$GameWork\segments"
+$field = "$GameWork\field_polygon.json"
+$players = @("$GameWork\rows\b-h1.json", "$GameWork\rows\b-h2.json")
+foreach ($f in @("$seg\game.json", $field, "$GameWork\out\release\path.json") + $players + $HareRows) {
+  if (-not (Test-Path $f)) { Stop-Run "refused: $f is missing" }
+}
+New-Item -ItemType Directory -Force "$Work\out" | Out-Null
+Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest", 'tests/test_hare_two_stage.py',
+      'tests/test_hare_clip_path.py', 'tests/test_hare_game_table.py', 'tests/test_hare_path_score.py',
+      'tests/test_hare_loss_causes.py', 'tests/test_hare_instrument_check.py', 'tests/test_clip_framer.py')
+
+# a broken search is refused here, before a path is chosen from it
+foreach ($finder in 'hare', 'b') {
+  $finds, $every = if ($finder -eq 'hare') { $HareRows, 8 } else { $players, 4 }
+  Run (@('-m', 'training.experiments.hare.instrument_check', 'check', '--game-dir', $seg, '--field', $field, '--players') + $players +
+    @('--finds') + $finds + @('--every', "$every", '--out', "$Work\instrument-$finder.json", '--require-clean'))
+}
+$info = Get-Content "$seg\game.json" -Raw | ConvertFrom-Json
+$offset = @{}
+foreach ($s in $info.segments) { $offset[$s.seg] = $s.global_offset }
+$play = @(foreach ($p in $info.game_state) {
+  if ($p.phase -match '_half$') { "$($offset[$p.start[0]] + $p.start[1]):$($offset[$p.end[0]] + $p.end[1])" }
+}) -join ','
+$count = @('-m', 'training.experiments.hare.two_stage_finds', '--b') + $players + @('--hare') + $HareRows + @('--field', $field, '--every', '8')
+if (-not (Test-Path "$Work\finds\tiles.csv")) { Run ($count + @('--out', "$Work\finds")) }
+$tiles = Import-Csv "$Work\finds\tiles.csv"
+$ways = @($tiles.way) + 'b-players4'
+$calls = @()
+foreach ($w in $ways) {
+  $o = "$Work\out\$w"
+  if (Test-Path "$o\marks.json") { continue }   # clip_path writes it last
+  if (Test-Path $o) { Rename-Item $o "$w.unfinished-$(Get-Date -Format HHmmss)" }
+  $call = @('-m', 'training.experiments.hare.clip_path', '--game-dir', $seg, '--field', $field, '--players') + $players
+  $call += if ($w -eq 'b-players4') { @('--finds', "$Work\finds\b.json", '--players-every', '4') } else { @('--finds', "$Work\finds\$w.json") }
+  $calls += , ($call + @('--every', '8', '--framing', 'wide45', '--out', $o, '--require-clean'))
+}
+for ($i = 0; $i -lt $calls.Count; $i += 3) {   # a whole game's path takes over 2 GB
+  Run-Together @($calls[$i..([math]::Min($i + 2, $calls.Count - 1))]) "$Work\logs\$i"
+}
+if (-not (Test-Path "$Work\out\release")) { Copy-Item "$GameWork\out\release" "$Work\out\release" -Recurse }
+foreach ($w in @($ways) + 'release') {
+  $o = "$Work\out\$w"
+  if (-not (Test-Path "$o\path.json")) {
+    Run @('-m', 'training.experiments.hare.path_score', '--work', $o, '--marks', "$o\marks.json", '--play', $play,
+          '--out', "$o\path.json", '--sightings', "$o\sightings.json", '--require-clean')
+  }
+  if (-not (Test-Path "$Work\causes-$w.json")) {
+    Run (@('-m', 'training.experiments.hare.loss_causes', '--work', $o, '--marks', "$o\marks.json", '--players') + $players +
+      @('--finds') + $players + @('--play', $play, '--out', "$Work\causes-$w.json", '--require-clean'))
+  }
+}
+$ways += 'release'
+if (-not (Test-Path "$Work\table.json")) {
+  $crops = (Get-Content "$Work\instrument-hare.json" -Raw | ConvertFrom-Json).search.pictures_a_look
+  $seen = @("hare=$crops") + @($tiles | ForEach-Object { "$($_.way)=$($_.tiles_mean)" })
+  Run (@('-m', 'training.experiments.hare.game_table', 'table', '--out-dirs', "$Work\out", '--play', $play, '--against', 'b',
+         '--out', "$Work\table.json", '--require-clean', '--pictures') + $seen + @('--ways') + $ways)
+}
+if (-not (Test-Path "$Work\rows")) {
+  Run (@('-m', 'training.experiments.hare.game_table', 'rows', '--table', "$Work\table.json", '--out-dirs', "$Work\out",
+         '--out', "$Work\rows", '--require-clean', '--causes') + @($ways | ForEach-Object { "$_=$Work\causes-$_.json" }))
+}
+if (-not (Test-Path "$Work\at-marks\at_marks.csv")) { Run ($count + @('--marks', "$Work\rows\marks.csv", '--out', "$Work\at-marks")) }
+# b-players4 stands in no tiles.csv, so of its line only the first three points count
+Run @('-m', 'training.experiments.hare.two_stage_finds', '--verdict', "$Work\rows\marks.csv",
+      "$Work\rows\stretches_off_the_ball.csv", '--tiles', "$Work\finds\tiles.csv") | Tee-Object "$Work\verdict.txt"
+Say 'DONE: every way chosen, scored and judged'

@@ -73,6 +73,9 @@ $ways = [ordered]@{
   'hare-timed'     = @('hare', 8, ($spare + @('--restart-by-time')))
   'b-timed'        = @('b', 8, ($spare + @('--restart-by-time')))
   'b-plain-timed'  = @('b', 8, @('--restart-by-time'))
+  # players looked for at every 32nd frame only
+  'hare-players4'    = @('hare', 8, ($spare + @('--players-every', '4')))
+  'release-players8' = @('b', 4, @('--players-every', '8'))
   'both8-off-out1' = @('both', 8, ($spare + @('--crowd', 'off', '--outside-weight', '0.37')))
 }
 foreach ($o in $Only) { if (-not $ways.Contains($o)) { Stop-Run "refused: no way is called $o" } }

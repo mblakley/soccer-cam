@@ -170,6 +170,21 @@ def test_the_search_is_counted_in_looks_and_pictures():
     assert game_table.searched("both8-plain", column, pictures) == "100 (34,100)"
     assert game_table.searched("reference", column, pictures) == "100"
     assert game_table.searched("b", {"settings": {}}, pictures) == "-"
+    some = pictures | {"b-hare3": 3.5, "b-prev3": 3}
+    assert game_table.searched("b-hare3", column, some) == "100 (28,450)"
+    assert game_table.searched("b-prev3", column, some) == "100 (300)"
+
+
+def test_hours_on_a_laptop_follow_the_tiles_and_the_looks():
+    def hours(way, every, players_every=1):
+        settings = {"every": every, "players_every": players_every}
+        return game_table.laptop_hours(way, {"settings": settings}, pictures)
+
+    pictures = {"hare": 281, "b": 60, "b-hare3": 3}
+    assert abs(hours("release", 4) - 80.6) < 0.1
+    assert abs(hours("b-players4", 8, 4) - 37.9) < 0.1
+    assert abs(hours("b-hare3", 8, 4) - 7.2) < 0.1
+    assert hours("reference", 8) is None
 
 
 def test_the_table_and_the_films_come_from_the_finished_paths(
