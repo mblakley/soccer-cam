@@ -28,6 +28,48 @@ candidates, nothing special for heads.
 **Time.** 5.2 hours per 90 minutes on the 4070 machine's processor for the film with these searches, camera shake
 included. The machine was short of memory, so this is not a firm number.
 
+## 2026-12-24 — Result: 8 crops at once make a look 3 times as fast on a graphics chip, with the same finds
+
+Job 3134h, code `03a822bc`, the rule of the next entry, 268 crops a look, Lakefront 06.10.
+
+| Crops at once | Graphics chip, s a look (40 looks) | Processor, 8 threads, s a look (12 looks) |
+|---|---:|---:|
+| one by one, as before | 1.36 | 1.00 |
+| 1, with the quicker input | 0.95 | 0.77 |
+| 8 | **0.45** | 0.73 |
+| 16 | 0.44 | 0.75 |
+| 32 | 0.42 | not run |
+
+- **The finds are the same.** No look changed its first find, on either, and every find of 0.2 or more has its partner
+  within 1 px and 0.005. The smallest number within 10% of the fastest on the graphics chip is **8**; it is used from here.
+- On the graphics chip the model waited for single crops. Of the 0.45 s left, 0.16 s is making the input on the processor.
+- On the processor nearly all of the gain is the quicker input. Running one by one there was quicker than on the chip.
+- Graphics memory in use: 525 MB one by one, 577 MB with 8, 769 MB with 32.
+- **Worked out for a whole game** (Fairport 05.28: 308 crops, 13,453 looks): 2 hours on the chip in place of 6, and about 3
+  hours on this processor. The second leaves too little of the 3.5 hours aimed at for the whole film. Next for the processor:
+  wide strips, which cover the field with about a third less area.
+- **Paths side by side:** three paths of the clip in 27 s in place of 63 s, all compared files equal to the last byte.
+
+## 2026-12-24 — Result: the ball is not found better near a full picture of the recording
+
+Question 1 of "does the keyframe cycle matter" below. Job 3134d, code `077aef2f`, 1,277 marks of eleven practice games; all have
+a keyframe every 20 frames. **No effect of the size asked for (5 points or more). One under about 8 points could be missed.**
+
+| 0 to 3 frames after a keyframe, less 10 to 19 after | Difference | 95% interval |
+|---|---:|---:|
+| Hare, first find is the ball | -2.2 points | -9.7 to +5.0 |
+| Hare, ball among the finds | 0.0 points | -4.0 to +3.4 |
+| Reference detector, first find is the ball | +1.5 points | -5.3 to +7.9 |
+
+So nothing is planned around keyframes from this. Questions 2 to 4 follow.
+
+## 2026-12-24 — The product's default view gives the camera path of the view Mark chose
+
+Job 3134e, Lakefront 06.10: the default and `middle22` give the same camera path, ball path and settings, compared byte for
+byte. It ran on this branch. The film planner here differs from main in two things: finds on the recording's timestamp are
+ignored, and there are optional settings that are off by default (a limit on how long the camera holds, a solver for rolling
+windows with its cache, a given centre of play, a given tilt range). Whether ignoring the timestamp helps is not measured.
+
 ## 2026-12-24 — A whole game: the path is quick enough, looking for the ball is not; planned: many crops at once
 
 **Measured on the 4070 machine, Fairport 05.28 (113,620 frames, about 95 minutes).**
