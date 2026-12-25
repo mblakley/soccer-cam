@@ -11,7 +11,8 @@ import java.util.Locale;
  * Runs the follower over a recorded game, as the phone would. Reads small grey pictures (480x135, one
  * byte a pixel) and prints for each: seconds, left and right edge of the view, 1 when it had something
  * to follow. Arguments: file (or - for standard input), pictures a second, a field mask of the same
- * size (or -, or six: and the six points of Outline), and any settings to change, such as memoryMs=3000.
+ * size (or -, or six: and the six points of Outline), and any settings to change, such as
+ * memoryMs=3000, or view=0.4 for a closer picture.
  */
 final class FollowGame {
     public static void main(String[] args) throws Exception {
@@ -36,6 +37,9 @@ final class FollowGame {
             }
         }
         double settle = ViewPath.FOLLOW_SETTLE_MS;
+        // How much of the width viewers see, and how much of it is searched for the play.
+        double view = 0.5;
+        double search = 0;
         PlayFinder.Settings settings = new PlayFinder.Settings();
         for (int i = 3; i < args.length; i++) {
             String[] pair = args[i].split("=");
@@ -43,9 +47,17 @@ final class FollowGame {
                 settle = Double.parseDouble(pair[1]);
                 continue;
             }
+            if (pair[0].equals("view")) {
+                view = Double.parseDouble(pair[1]);
+                continue;
+            }
+            if (pair[0].equals("search")) {
+                search = Double.parseDouble(pair[1]);
+                continue;
+            }
             PlayFinder.Settings.class.getDeclaredField(pair[0]).setDouble(settings, Double.parseDouble(pair[1]));
         }
-        PlayFinder finder = new PlayFinder(width, height, 0.5, field, settings);
+        PlayFinder finder = new PlayFinder(width, height, search > 0 ? search : view, field, settings);
         ViewPath path = new ViewPath(7680, 2160, 1920, 1080, settle);
         StringBuilder out = new StringBuilder("seconds,left,right,sure\n");
         try (DataInputStream in = new DataInputStream(new BufferedInputStream(
@@ -61,7 +73,7 @@ final class FollowGame {
                 finder.picture(grey, time);
                 // The view that viewers get at this moment, before the new goal can have any effect.
                 ViewPath.Box box = path.at(time);
-                path.lookAt(finder.goal(), 0.5, 0);
+                path.lookAt(finder.goal(), 0.5, (0.5 - view) / 0.25);
                 out.append(String.format(Locale.ROOT, "%.3f,%.4f,%.4f,%d%n", time / 1000.0, box.left, box.right, finder.sure() ? 1 : 0));
             }
         }
