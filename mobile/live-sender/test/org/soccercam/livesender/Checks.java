@@ -30,6 +30,8 @@ final class Checks {
         size(samples.resolve("1536x432.h264"), false, 7, 1536, 432);
         size(samples.resolve("1920x1080.h264"), false, 7, 1920, 1080);
         startCodes();
+        pictureTimes();
+        inOrder(samples.resolve("1920x1080.h264"));
         view();
         score();
         finder();
@@ -336,6 +338,40 @@ final class Checks {
             }
         }
         throw new AssertionError("no header in " + file);
+    }
+
+    private static void pictureTimes() {
+        RtspSource.Track track = new RtspSource.Track(90_000, 0);
+        long first = track.pictureMs(4_294_967_000L);
+        // 40 ms, then the same time again, then 80 ms; the camera's counter starts over in between.
+        check(track.pictureMs(3_304) == first + 40 && track.pictureMs(3_310) == first + 41 && track.pictureMs(10_504) == first + 120,
+                "every picture has its own time, and later ones are not moved");
+    }
+
+    private static byte[] hex(String text) {
+        return java.util.HexFormat.of().parseHex(text);
+    }
+
+    /** A real Duo 3 describes its small stream twice, differently, and both leave out that the pictures come in order. */
+    private static void inOrder(Path other) throws Exception {
+        byte[] real = hex("67640033ac1312a0600de4");
+        byte[] told = PictureSize.inOrder(real);
+        PictureSize size = PictureSize.of(told, false);
+        check(size.width == 1536 && size.height == 432, "same size: " + size.width + "x" + size.height);
+        check(told.length > real.length && Arrays.equals(Arrays.copyOf(told, 10), Arrays.copyOf(real, 10)), "only the end changes");
+        check(java.util.HexFormat.of().formatHex(told).equals("67640033ac1312a0600de807844235"), "as ffmpeg reads it: " + java.util.HexFormat.of().formatHex(told));
+        check(PictureSize.inOrder(told) == told, "said once is enough");
+        byte[] inside = hex("67640033ac1312a0600de84000013d8000319c0100");
+        byte[] insideTold = PictureSize.inOrder(inside);
+        size = PictureSize.of(insideTold, false);
+        check(size.width == 1536 && size.height == 432 && PictureSize.inOrder(insideTold) == insideTold, "the one inside the stream too");
+        check(java.util.HexFormat.of().formatHex(insideTold).equals("67640033ac1312a0600de84000013d8000319c03c2211a80"), java.util.HexFormat.of().formatHex(insideTold));
+        for (byte[] unit : StartCodes.split(Files.readAllBytes(other))) {
+            if (type(unit, false) == 7) {
+                check(PictureSize.inOrder(unit) == unit, "a header that has it, or more earlier pictures, stays");
+            }
+        }
+        check(Arrays.equals(PictureSize.inOrder(hex("6764")), hex("6764")), "a broken header stays as it is");
     }
 
     private static void startCodes() {

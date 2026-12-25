@@ -56,13 +56,14 @@ final class RtspSource implements AutoCloseable {
     int lostPackets;
 
     /** Turns one track's RTP clock into milliseconds, starting at the time its first packet arrived. */
-    private static final class Track {
+    static final class Track {
         final int clock;
         final int channel;
         private long offsetMs;
         private long lastRtp;
         private long total;
         private boolean started;
+        private long lastPictureMs;
         int lastSequence = -1;
 
         Track(int clock, int channel) {
@@ -79,6 +80,12 @@ final class RtspSource implements AutoCloseable {
             }
             lastRtp = rtp;
             return offsetMs + total * 1000 / clock;
+        }
+
+        /** A Reolink sometimes gives two pictures the same time, and the phone's video chip would drop the second one. */
+        long pictureMs(long rtp) {
+            lastPictureMs = Math.max(timeMs(rtp), lastPictureMs + 1);
+            return lastPictureMs;
         }
     }
 
@@ -131,7 +138,7 @@ final class RtspSource implements AutoCloseable {
             } else if (part.startsWith("video") && codec.equals("H264") && videoTrack == null) {
                 Matcher sets = Pattern.compile("sprop-parameter-sets=([^,;\\s]+),([^,;\\s]+)").matcher(part);
                 if (sets.find()) {
-                    headers.sps = Base64.getDecoder().decode(sets.group(1));
+                    headers.sps = PictureSize.inOrder(Base64.getDecoder().decode(sets.group(1)));
                     headers.pps = Base64.getDecoder().decode(sets.group(2));
                 }
                 videoTrack = setup(control.group(1), clock, 0);
@@ -353,7 +360,8 @@ final class RtspSource implements AutoCloseable {
         if (headers.hevc && type == 32) {
             headers.vps = java.util.Arrays.copyOfRange(b, from, from + size);
         } else if (type == (headers.hevc ? 33 : 7)) {
-            headers.sps = java.util.Arrays.copyOfRange(b, from, from + size);
+            byte[] sps = java.util.Arrays.copyOfRange(b, from, from + size);
+            headers.sps = headers.hevc ? sps : PictureSize.inOrder(sps);
         } else if (type == (headers.hevc ? 34 : 8)) {
             headers.pps = java.util.Arrays.copyOfRange(b, from, from + size);
         } else if (headers.hevc ? type < 32 : type >= 1 && type <= 5) {
@@ -368,7 +376,7 @@ final class RtspSource implements AutoCloseable {
 
     private void finishPicture(List<Frame> done) {
         if (picture.size() > 0 && pictureTime >= 0) {
-            long time = videoTrack.timeMs(pictureTime);
+            long time = videoTrack.pictureMs(pictureTime);
             if (!pictureDamaged) {
                 done.add(new Frame(true, pictureKey, time, picture.toByteArray()));
             }
