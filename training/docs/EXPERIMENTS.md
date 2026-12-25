@@ -2,6 +2,26 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-25 — For information: the charge only beside the field holds every point on Lakefront 06.07 and Fairport 05.28
+
+`run_chooser.ps1`, code `d7a8cf8f`, the release's saved finds, marks in play. **This proves nothing:** the form was thought of after both games were seen. Fairport 05.30 decides, and it is considered there only if neither other form passes.
+
+| | release | no charge | in metres | **only beside the field** |
+|---|---|---|---|---|
+| Lakefront 06.07, right (504) | 436, 86.5% | 460, 91.3% | 462, 91.7% | **474, 94.0%** |
+| near (98) / far (406) | 59 / 377 | 81 / 379 | 94 / 368 | 82 / 392 |
+| time on a wrong object | 7.1% | 4.0% | 4.0% | 1.4% |
+| gaps over 5 s | 4 | 7 | 4 | 3 |
+| Fairport 05.28, right (90) | 67, 74.4% | 87, 96.7% | 87, 96.7% | **87, 96.7%** |
+| near (67) / far (23) | 46 / 21 | 65 / 22 | 65 / 22 | 65 / 22 |
+| beside the field where the release is not | - | 7 passages, 136 s | 4, 66 s | none |
+| gaps over 5 s | 13 | 9 | 9 | 12 |
+
+- Against the release it gains 38 marks on Lakefront (95% interval by passage +15 to +67) and 20 on Fairport 05.28 (+6 to +38), and loses none on either.
+- In metres it is still better near the camera on Lakefront, 94 against 82. The other two forms came out as in their first count.
+- 12 gaps over 5 s on Fairport 05.28 are far above the aim of 4 a game. They come from the step that holds the camera after a jump, not from the charge.
+- It needs the players only at looks with a find outside the outline. What that saves is not counted.
+
 ## 2026-12-25 — Result: on Fairport 05.28 both other charges are right far more often and still fail, because the path stays beside the field
 
 `run_chooser.ps1`, code `c7ce359f`, saved finds of release 0.6.1, 90 marks in play in 25 passages. A second look only: Fairport 05.30 decides. **By the closed rule neither form passes.**
