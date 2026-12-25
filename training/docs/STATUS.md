@@ -17,6 +17,13 @@ Over the whole field of four unseen games the hare's best find is the ball in
 231 of 476 marked frames, against 337 for the reference detector. It sees the
 ball about as often but ranks shoes, badges and shirt numbers above it. Next:
 score Detector B the same way, then train on those checked mistakes.
+**2026-12-25, speed on an ordinary computer comes forward.** Release 0.6.1 needs 10.7 s a look on an i7-1270P with
+Iris Xe, about 79 hours a game (the limit is 8). First idea, counted from saved finds: the hare looks at the whole
+field, Detector B only at the tiles with the hare's best finds; at most 5 hours for the search. Order: Lakefront 06.07
+again with the right players (running), the fixed minute for the check of inputs, release with and without the charge
+for being far from the players, this count (`run_two_stage.ps1`), the other choosers, then Sullivan 06.06 once. The
+film itself took about 4.5 hours in one run and has to get quicker too. Rules in EXPERIMENTS.
+
 **2026-12-24, where it stands.** Order of work (Mark): follow the ball well on the 4070 first, then speed on its
 processor, a laptop only after that. The aim is a smooth path that is roughly right, measured by
 `path_score.py`, not a find in every frame. Details are in EXPERIMENTS under the same date.
