@@ -8,6 +8,58 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 ---
 
+## EXP-TRACKS-08: why a third of the time goes unnamed, and reading chosen views only (2026-12-25)
+
+Games: Pittsford 2026-05-07 (the game the choices below were made on) and Niagara 2026-07-12 (nothing
+chosen on it). Both were tracked with the default reader; names below are added on top of those.
+Reader: the tuned weights of EXP-TRACKS-05 (sha256 a4b9c89e7dd71cf7, commit ffdf83a7, trained on
+Spencerport crops only), on today's shirt cut, GTX 1060. Measure: share of player-time on the field in
+play that carries a number, after people mostly off the field and adults at a touchline are left out.
+Code: `training/player_tracks/view_names.py` (this commit), which gives the same 66.7% and 65.8% from the
+stored reads.
+
+**Camera or reader?** 40 random unnamed Pittsford pieces over 60 s, 12 largest views each, judged by eye:
+25 of 34 players show a readable number in at least one view, mostly single digits (9, 3, 1, 7); 9 never
+show the back or stay under about 90 px; 6 were adults at the touchline. Clear reads from about 110 px,
+weak ones from 80 to 90 px. On the 59 views where a number was seen, the default reader got 7 right (3 of
+36 single digits), the tuned reader 42 (27 of 36). Confident (0.9+) tuned reads on the 349 views with no
+number: 2. Re-voting the stored default reads with stricter filters (96 settings) never passed 62% named.
+A player running away from the camera (over 1 m/s, within 60 degrees of straight away) shows the number in
+48% of views, against 14% of all views; running towards it, 1 in 93.
+
+**Rule.** Views at least 90 px tall: running away (1 s apart, up to 40 a piece) plus one every 2 s. A piece
+is named when 3 or more reads of 0.9+ agree and lead every rival 2 to 1. For the team whose roster is known,
+numbers off it never count. Adults at a touchline: a piece of 60 s or more keeping 90% of its positions
+within 5 m of a spot that lies within 4 m of a touchline; it separated all 10 adults from all 70 players
+in the 80 pieces judged, removed 5.9% of Pittsford's on-field track time and nothing on Niagara.
+
+| | Pittsford | Niagara |
+| --- | --- | --- |
+| Views read | 30,911 | 28,941 |
+| Named before (default reader) | 62.3% | 62.9% |
+| Named, 2 agreeing reads | 68.9% | 68.4% |
+| Named, 3 agreeing reads (the rule) | 66.7% | 65.8% |
+| New names that differ from an earlier name, 3 reads | 9 of 153 | 5 of 98 |
+| New names off the roster without the roster filter, 3 reads | 2.6% of their time | 20.4% |
+
+- By eye (Pittsford, 40 pieces judged before and 40 fresh pieces judged before any read was seen): with 3
+  reads, 0 of 25 pieces without a readable number got a name; 12 of 41 readable pieces were named right,
+  1 wrong (57 as 67). With 2 reads, 4 of the 25 got a name.
+- The tuned reader reads a true 1 as 11 and never names a 1 under this rule; on a team with an 11 that is
+  safer than a wrong name.
+- Where the unnamed time goes (Pittsford / Niagara, share of on-field time): back never seen though big
+  enough 11.5% / 21.9%; always under 90 px 10.6% / 2.3%; some confident reads but fewer than 3 agree
+  7.5% / 7.5%; piece under 10 s 3.8% / 2.6%; hidden in a crowd most of the time 0 / 0.
+
+**Conclusion.** Reading alone stops at about two thirds, with almost no wrong names, on a game nothing was
+chosen on as well. The largest remaining part is players whose back is never seen, which no reader can
+fix; linking pieces by appearance across gaps would be the next thing to try. Two thirds is enough for
+rates (top speed, distance per minute played, share of a team's touches), not for totals or per-player
+pass completion. Open: the person detector is a published COCO model under AGPL-3.0; its licence needs a
+decision before any product use.
+
+---
+
 ## EXP-TRACKS-07: the tuned shirt reader over two whole games (2026-12-24)
 
 Both games re-read on the GTX 1060 and tracked as one timeline with `--reader` (tuned weights, two reads at

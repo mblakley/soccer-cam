@@ -1,5 +1,13 @@
 # Current Status
 
+## 2026-12-25 — Player tracks: shirt numbers from chosen views
+
+Reading the tuned reader only on views at least 90 px tall (running away from the camera, plus one every
+2 s) and naming a piece on 3 agreeing confident reads takes named time from 62.3% to 66.7% on Pittsford and
+62.9% to 65.8% on Niagara, with no names on pieces whose number a person cannot read (EXP-TRACKS-08).
+The rest is mostly players whose back is never seen. Rules in `training/player_tracks/view_names.py`;
+not wired into `run`. Next, if anything: linking pieces by appearance across gaps.
+
 ## 2026-12-24 — Player tracks: shirt numbers, what limits them
 
 Named pieces per player fell from 10.1 to 5.3 with the named share unchanged at 57.1% (EXP-TRACKS-04).
