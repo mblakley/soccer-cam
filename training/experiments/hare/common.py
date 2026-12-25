@@ -26,6 +26,8 @@ from training.data_prep.holdout_args import holdout_from_args
 from training.experiments.tile_gate.common import GATE_GAMES
 
 HOLDOUT_FILE = Path(__file__).resolve().parents[2] / "holdouts" / "hare.json"
+# {game: [[seg, f, global frame]]}: marks a person later called unclear or wrong; written by swipe_answers
+DOUBTFUL = Path(__file__).with_name("doubtful_marks.json")
 # no training sample, reference find or mined claim this close to a held frame: the frames beside
 # a held one show the same ball, and a sample stores the frames around its own
 HELD_CLEAR = 8
@@ -106,6 +108,24 @@ def unheld(frames: dict, held) -> dict:
     """``{t: detections}`` without the held frames and their neighbours: a find is linked to the
     detections around it, so these go before linking, not after."""
     return {t: v for t, v in frames.items() if not near_held(held, t)}
+
+
+def doubtful_frames(game_id: str) -> set[int]:
+    """Global frames of ``game_id`` whose ball mark a person later called unclear or wrong."""
+    return {int(r[2]) for r in json.loads(DOUBTFUL.read_bytes()).get(game_id, ())}
+
+
+def without_doubtful(verdicts: dict, game_id: str, offsets: dict) -> dict:
+    """``{(seg, f): ...}`` without those frames, for scores. ``swipe_answers`` writes the list."""
+    out = doubtful_frames(game_id)
+    left = {
+        k: v
+        for k, v in verdicts.items()
+        if k[0] not in offsets or offsets[k[0]] + k[1] not in out
+    }
+    if len(left) < len(verdicts):
+        print(f"{game_id}: {len(verdicts) - len(left)} doubtful marks are not scored")
+    return left
 
 
 def verdict_tuples(rows: dict) -> dict[tuple[str, int], tuple[str, tuple | None, dict]]:

@@ -44,6 +44,7 @@ from training.experiments.hare.common import (
     active_ranges,
     keep_active,
     verdict_tuples,
+    without_doubtful,
 )
 from training.experiments.hare.field_score import edge_px
 from video_grouper.inference.experiment_framer import angle_distance, track_angles
@@ -127,6 +128,7 @@ def load_marks(game_dir, gj, only=None) -> list[dict]:
     """Every human-judged frame of the halves, in order, on the whole game's frame count."""
     offs, ranges = seg_offsets(gj["segments"]), active_ranges(gj)
     judged = verdict_tuples(label_verdicts(Path(game_dir) / "ball_labels.jsonl"))
+    judged = without_doubtful(judged, gj.get("game_id"), offs)
     rows = []
     for (seg, f), (action, xy, row) in keep_active(judged, offs, ranges).items():
         if only and row.get("set") != only:

@@ -59,7 +59,11 @@ LABEL_PATHS: dict[str, str] = {
     "training/experiments/hare/label_frames.py": "reader",
     "training/experiments/hare/label_sets.py": "reader",
     "training/experiments/hare/loop_dev.py": "reader",
+    "training/experiments/hare/near_feet.py": "reader",
     "training/experiments/hare/reference_labels.py": "trainer",
+    # reads swipe answers beside a game's marks; writes its own files, never the game's
+    "training/experiments/hare/swipe_answers.py": "trainer",
+    "training/experiments/hare/tubes.py": "reader",
     # swipe answers say what one marked spot is; they are never written as ball labels
     "training/experiments/hare/review_picks.py": "other-store",
     # names a set's labels.json only to refuse overwriting an answered set

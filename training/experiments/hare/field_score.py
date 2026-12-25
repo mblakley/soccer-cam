@@ -41,6 +41,7 @@ from training.experiments.hare.common import (
     refuse_role,
     sha256_bytes,
     verdict_tuples,
+    without_doubtful,
 )
 from video_grouper.inference.world_geometry import build_field_geometry
 
@@ -296,6 +297,7 @@ def score_game(a, game_dir: Path, gj: dict, session) -> dict:
     segments = sorted(gj["segments"], key=lambda s: int(s["global_offset"]))
     offsets = seg_offsets(segments)
     verdicts = verdict_tuples(label_verdicts(game_dir / "ball_labels.jsonl"))
+    verdicts = without_doubtful(verdicts, gj["game_id"], offsets)
     active = keep_active(verdicts, offsets, active_ranges(gj))
     marks = {offsets[k[0]] + k[1]: v[1] for k, v in active.items() if v[0] == "ball"}
     todo = pick_marks(marks, a.near_y, a.far, a.seed)

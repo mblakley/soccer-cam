@@ -224,6 +224,10 @@ def lines(columns: dict) -> str:
     def share(part, all_):
         return f"{part}/{all_} ({part / all_:.0%})" if all_ else "-"
 
+    def jumps(degrees):
+        text = "{count} ({judged}, {judged_on_a_wrong_object})"
+        return lambda c: text.format(**c["jumps"][f"{degrees:g}"])
+
     def percent(v):
         return "-" if v is None else f"{v:.1%}"
 
@@ -255,11 +259,7 @@ def lines(columns: dict) -> str:
             c["without_a_position"]["longer_than"]["5"]
         ),
         **{
-            f"whole play: jumps of {d:g} degrees (judged, on a wrong object)": lambda c, d=d: (
-                "{count} ({judged}, {judged_on_a_wrong_object})".format(
-                    **c["jumps"][f"{d:g}"]
-                )
-            )
+            f"whole play: jumps of {d:g} degrees (judged, on a wrong object)": jumps(d)
             for d in SWING_DEG
         },
     }

@@ -324,7 +324,8 @@ def write_items(a, gj, places, source: dict):
 
 def checked(a, holdout):
     """Every place on the sheets is "not a ball" except the ones named; answers add skipped frames
-    (``"use": "leave_out"``) and spare balls (``"use": "spare"``, with ``xy``). ``--picks`` is the
+    (``"use": "leave_out"``), spare balls (``"use": "spare"``, with ``xy``) and places that are not a ball
+    (``"use": "not_ball"``) or could not be judged (``"unsure"``), as ``swipe_answers`` writes them. ``--picks`` is the
     ``labels.json`` of an ``ask`` set: "not a ball" counts when no other ball is in the picture, and
     "game ball" leaves the frame out, because its mark is somewhere else. ``--screened`` names items of
     an ``ask`` set (``--asked`` is its manifest) that an AI assistant, not a person, looked at and
@@ -344,7 +345,7 @@ def checked(a, holdout):
     unknown = set(a.keep_out) - {p["id"] for p in places}
     if unknown:
         raise SystemExit(f"refused: no such place: {sorted(unknown)}")
-    leave_out, spare = set(), []
+    leave_out, spare, named, answered = set(), [], [], set()
     for r in json.loads(a.answers.read_bytes()) if a.answers else []:
         if r["game_id"] != gid:
             continue
@@ -353,9 +354,12 @@ def checked(a, holdout):
             leave_out.add(t)
         elif r["use"] == "spare":
             spare.append({"t": t, "x": r["xy"][0], "y": r["xy"][1]})
-        else:
+        elif r["use"] == "not_ball":
+            named.append({"t": t, "x": r["xy"][0], "y": r["xy"][1]})
+        elif r["use"] != "unsure":
             raise SystemExit(f"refused: unknown use {r['use']!r}")
-    named, answered = [], set()
+        if "xy" in r:  # a person's answer replaces what the assistant said of the place
+            answered.add((t, *r["xy"]))
     for r in json.loads(a.picks.read_bytes()) if a.picks else []:
         if r["game_id"] != gid or "spot" not in r:
             raise SystemExit(

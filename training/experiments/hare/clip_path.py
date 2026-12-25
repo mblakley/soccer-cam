@@ -27,6 +27,7 @@ from pathlib import Path
 import numpy as np
 
 from training.experiments.hare import run_version
+from training.experiments.hare.common import doubtful_frames
 
 TOP = 12  # finds a look keeps, as the shared framer does
 # The path chooser charges a find that lies far from the players (against spare balls). "off" charges nothing. "metres"
@@ -76,7 +77,8 @@ def read_case(case, frame_map) -> tuple[dict, dict]:
         "n": len(rows),
         "fps": (len(rows) - 1) / ((rows[-1]["pts"] - rows[0]["pts"]) * unit),
     }
-    at = {r["g"]: i for i, r in enumerate(rows)}
+    unsure = doubtful_frames(c["game_id"])
+    at = {r["g"]: i for i, r in enumerate(rows) if r["g"] not in unsure}
     marks = [
         {
             "frame": at[r["g"]],
