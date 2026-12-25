@@ -8,7 +8,9 @@ at least ``path_score.MIN_LOSS_S``. Its cause is the first of these that holds:
 
 - ``out of play``: the ball is outside the outline for more than half of it, or a person said it is out of play;
 - ``hidden``: a person said in it that the ball cannot be seen;
-- ``seen, not chosen``: the ball is among the finds the chooser was given, at half or more of the looks;
+- ``best, not chosen``: the ball is among the finds the chooser was given at half or more of the looks, and at most of these
+  it is the finder's best;
+- ``seen, not chosen``: it is among them, and mostly another find is better;
 - ``seen, left out``: the same counting finds that were taken away before (spare balls by the rule, or not in the best 12);
 - ``not seen``.
 
@@ -127,7 +129,8 @@ def causes(way, found, people, play) -> dict:
         elif any(v in HIDDEN for v in verdicts):
             cause = "hidden"
         elif inside and had >= len(inside) / 2:
-            cause = "seen, not chosen"
+            best = ball["best"] > ball["given"]
+            cause = "best, not chosen" if best else "seen, not chosen"
         elif inside and had + ball["left_out"] >= len(inside) / 2:
             cause = "seen, left out"
         else:

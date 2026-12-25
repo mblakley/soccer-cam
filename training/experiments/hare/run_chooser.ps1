@@ -3,8 +3,11 @@
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File training\experiments\hare\run_chooser.ps1 `
 #       -Work <private folder> -GameWork <finished folder of run_game_test.ps1 -Release> `
-#       [-ClipWork <work folder of run_clip_finds.ps1>] [-Only <way,way>]
+#       [-ClipWork <work folder of run_clip_finds.ps1> [-Released <work folder of run_release_check.ps1 -Clips>]] [-Only <way,way>]
 #
+# -Released takes Detector B's finds and the players of every clip from what the released version itself saved there
+# (<Released>\<clip>\detections.json, a look every 4 frames), in place of <ClipWork>\in\<clip>\{b,players}.json: some of
+# these come from the search of the whole picture alone. Saved inputs that instrument_check.py finds broken stop the job.
 # A way that looks more often than a finder's saved finds is left out for that clip or game, and named.
 # Paths already in <GameWork>\out are scored as they are. Writes <Work>\out\<material>\<way>, one table for each clip
 # and for the game (<Work>\table-<material>.json), and for the hare with a charge on finds beside the field the
@@ -16,6 +19,7 @@ param(
   [Parameter(Mandatory)][string]$Work,
   [Parameter(Mandatory)][string]$GameWork,
   [string]$ClipWork,
+  [string]$Released,
   [string[]]$Clips = @('p01', 'p03', 'long01', 'fresh1'),
   [string[]]$Only = @(),
   [int]$HareEvery = 8,   # how often the hare searched the game
@@ -117,7 +121,14 @@ function Measure-Ways([string]$name, [string[]]$video, [string[]]$players, [hash
           '--out', "$o\path.json", '--sightings', "$o\sightings.json", '--require-clean')
   }
   if (-not (Test-Path "$Work\table-$name.json")) {
-    Run (@('-m', 'training.experiments.hare.game_table', 'table', '--out-dirs', $here, '--play', $play,
+    $base = if ('release' -in $names) { 'release' } else { $names[0] }
+    $seen = @(foreach ($f in 'hare', 'b') {   # pictures at a look, where the saved search says it
+      $file = "$Work\instrument-$name-$f.json"
+      $each = if (Test-Path $file) { (Get-Content $file -Raw | ConvertFrom-Json).search.pictures_a_look }
+      if ($each) { "$f=$each" }
+    })
+    if ($seen) { $seen = @('--pictures') + $seen }
+    Run (@('-m', 'training.experiments.hare.game_table', 'table', '--out-dirs', $here, '--play', $play, '--against', $base) + $seen + @(
            '--out', "$Work\table-$name.json", '--require-clean', '--ways') + $names)
   }
   foreach ($base in 'hare', 'release') {
@@ -136,12 +147,14 @@ if ($ClipWork) {
     $i = "$ClipWork\in\$c"
     $marks = if (Test-Path "$i\marks.json") { "$i\marks.json" } else { '' }
     $n = (Get-Content "$i\map.json" -Raw | ConvertFrom-Json).frames.Count
+    $bFile = "$i\b.json"; $players = "$i\players.json"
+    if ($Released) { $bFile = $players = "$Released\$c\detections.json" }   # the check compares the recordings
     # two clips have Detector B's finds on every 8th frame only
-    $b = Get-Content "$i\b.json" -Raw | ConvertFrom-Json
+    $b = Get-Content $bFile -Raw | ConvertFrom-Json
     $looks = @(if ($b.samples) { $b.samples | ForEach-Object { $_.native_frame } } else { $b.frames.PSObject.Properties.Name | ForEach-Object { [int]$_ } })
-    if ($looks.Count -lt 2) { Stop-Run "refused: cannot tell how often $i\b.json looks" }
+    if ($looks.Count -lt 2) { Stop-Run "refused: cannot tell how often $bFile looks" }
     Measure-Ways $c @('--case', "$i\case.json", '--frame-map', "$i\map.json", '--field', "$i\field_polygon.json") `
-      @("$i\players.json") @{ hare = @("$ClipWork\finds\$c.json"); b = @("$i\b.json") } $marks "0:$n" @{ hare = 4; b = $looks[1] - $looks[0] }
+      @($players) @{ hare = @("$ClipWork\finds\$c.json"); b = @($bFile) } $marks "0:$n" @{ hare = 4; b = $looks[1] - $looks[0] }
   }
 }
 $seg = "$GameWork\segments"

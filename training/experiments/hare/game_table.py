@@ -11,6 +11,16 @@ paths are measured on their raw sightings with gaps of up to ``BRIDGE_S`` filled
   ``SWING_S``. Real play can do that too, so of the swings that touch the judged time it says how many had the
   position on a wrong object.
 
+*Play only* leaves out what is out of play: a ball outside the outline, and marks at most 1.25 s from a moment that a
+person called out of play. Stopped play counts from the restart only (DECISIONS 2026-12-24). A high ball over the
+far line is drawn outside the outline too and is left out with it, so both columns are shown.
+
+``--against`` compares every path with one of them: the difference in right marks with its 95% interval. Marks at most
+``PASSAGE_GAP_S`` apart repeat each other, so whole passages of marks are drawn again, not single marks.
+
+``--pictures`` says how many pictures a finder's model sees at one look (60 tiles for Detector B), so that the search is
+also given in looks and pictures, which hold on any computer.
+
 It also names three passages of ``PASSAGE_S``, by a rule fixed before the first run, each inside one file of the
 recording and inside a half, none overlapping another: ``loss`` lies around the first path's longest loss in the
 judged time (its longest stretch without a position if there is none), ``turns`` has the most changes of the pan's
@@ -34,12 +44,21 @@ from pathlib import Path
 import numpy as np
 
 from training.experiments.hare import run_version
-from training.experiments.hare.path_score import compare, fill, judge, recovery
+from training.experiments.hare.field_score import edge_px
+from training.experiments.hare.path_score import (
+    TRUTH_GAP_S,
+    compare,
+    fill,
+    judge,
+    known_places,
+    recovery,
+)
 
 SCHEMA = "hare_game_table/1"
 BRIDGE_S = 1.0
 SWING_DEG, SWING_S = (15.0, 10.0), 4.0  # fixed before the first run
 PASSAGE_S, TURN_DEG = 60.0, 5.0
+PASSAGE_GAP_S, DRAWS, SEED = 10.0, 10_000, 0
 SIDES = {"near": lambda y: y >= 1000, "far": lambda y: y < 1000}
 
 
@@ -117,7 +136,7 @@ def load(work: Path) -> dict:
     xy = np.asarray([s["xy"] for s in seen], np.float64).reshape(-1, 2)
     return {
         "source": receipt["source_sha256"],
-        "settings": {k: receipt.get(k) for k in ("every", "framing", "crowd")},
+        "settings": {k: receipt.get(k) for k in ("every", "looks", "framing", "crowd")},
         "fps": fps,
         "size": (receipt["source_width"], receipt["source_height"]),
         "frames": frames,
@@ -131,10 +150,44 @@ def load(work: Path) -> dict:
     }
 
 
+def in_play(places: dict, samples, polygon, fps) -> set[int]:
+    """The frames of ``places`` (``{frame: ball}``) whose ball is on the field and not called out of play."""
+    outline = np.asarray(polygon, np.float32)
+    called = np.array([r["frame"] for r in samples if r["state"] == "out_of_play"])
+    reach = TRUTH_GAP_S * fps
+    return {
+        t
+        for t, xy in places.items()
+        if edge_px(outline, xy) >= 0
+        and not (len(called) and np.abs(called - t).min() <= reach)
+    }
+
+
+def right_against(state: dict, base: dict, frames, fps) -> dict:
+    """How many more marks are right than on another path, with the 95% interval over passages of marks."""
+    order = np.array(sorted(frames))
+    if not len(order):
+        return {"marks": 0, "passages": 0, "more_right": 0, "interval": None}
+    gain = np.array([(state[t] == "right") - (base[t] == "right") for t in order])
+    starts = np.flatnonzero(np.diff(order, prepend=order[0]) > PASSAGE_GAP_S * fps)
+    sums = np.array([g.sum() for g in np.split(gain, starts)])
+    rng = np.random.default_rng(SEED)
+    drawn = sums[rng.integers(0, len(sums), (DRAWS, len(sums)))].sum(axis=1)
+    return {
+        "marks": len(order),
+        "passages": len(sums),
+        "more_right": int(gain.sum()),
+        "interval": [float(v) for v in np.percentile(drawn, (2.5, 97.5))],
+    }
+
+
 def column(way: dict, marks: dict, play, contains) -> tuple[dict, dict[int, str]]:
     """Everything the table says of one path, and the judged frames."""
     fps, size = way["fps"], way["size"]
     state = judge(way["path"], marks, size, fps)
+    known = known_places(marks, len(way["path"]), fps)
+    on = in_play({t: known[t] for t in state}, way["samples"], way["polygon"], fps)
+    played = {t: xy for t, xy in marks.items() if t in on}
     waits = [(b - a) / fps for a, b in empty(way["frames"], play)]
     picture = {t: contains(way, t, xy) for t, xy in marks.items()}
     jumps = {}
@@ -163,6 +216,17 @@ def column(way: dict, marks: dict, play, contains) -> tuple[dict, dict[int, str]
         | {"in_picture": sum(picture.values())},
         **side,
         **recovery(state, fps),
+        "play_only": {
+            "marks": compare(way["path"], played, size)
+            | {"in_picture": sum(picture[t] for t in played)},
+            **{
+                name: compare(
+                    way["path"], {t: v for t, v in played.items() if test(v[1])}, size
+                )
+                for name, test in SIDES.items()
+            },
+            **recovery({t: s for t, s in state.items() if t in on}, fps),
+        },
         "without_a_position": {
             "longest_s": max(waits),
             "longer_than": {str(s): sum(w > s for w in waits) for s in (2, 5, 10)},
@@ -219,7 +283,20 @@ def in_picture(way, t, xy) -> bool:
     return way["view"].contains(clip_command(way["camera"][t]), xy, t)[0]
 
 
-def lines(columns: dict) -> str:
+def searched(way: str, column: dict, pictures: dict[str, int]) -> str:
+    """The search of a path in looks, and in pictures if it is known how many its finders see at each."""
+    looks = column["settings"].get("looks")
+    if looks is None:
+        return "-"
+    finder = way.split("-")[0]
+    parts = ("hare", "b") if finder.startswith("both") else (finder,)
+    each = [pictures.get("b" if p == "release" else p) for p in parts]
+    if None in each:
+        return f"{looks:,}"
+    return f"{looks:,} ({looks * sum(each):,})"  # type: ignore[arg-type]
+
+
+def lines(columns: dict, against: dict | None = None, pictures=None) -> str:
     """The table in Markdown."""
 
     def share(part, all_):
@@ -231,6 +308,11 @@ def lines(columns: dict) -> str:
 
     def percent(v):
         return "-" if v is None else f"{v:.1%}"
+
+    def back(c):
+        lost = c["losses"]
+        n, m = lost["ended"], lost["ended"] + lost["unfinished"]
+        return f"{lost['median_ended_s']:.2f} ({n} of {m})" if n else f"- ({n} of {m})"
 
     rows = {
         "every how many frames it looks": lambda c: str(c["settings"]["every"]),
@@ -252,6 +334,7 @@ def lines(columns: dict) -> str:
                 ("none", "without a position"),
             )
         },
+        "middle time back on the ball, s (losses whose end is marked)": back,
         "losses over 5 s in it": lambda c: str(c["losses"]["longer_than"]["5"]),
         "longest losses, s": lambda c: ", ".join(
             f"{v:.1f}" for v in c["losses"]["longest_s"][:3]
@@ -263,12 +346,46 @@ def lines(columns: dict) -> str:
             f"whole play: jumps of {d:g} degrees (judged, on a wrong object)": jumps(d)
             for d in SWING_DEG
         },
+        "play only: marks with the position right": lambda c: share(
+            c["play_only"]["marks"]["rough"], c["play_only"]["marks"]["marks"]
+        ),
+        **{
+            f"play only: {side} marks": lambda c, side=side: share(
+                c["play_only"][side]["rough"], c["play_only"][side]["marks"]
+            )
+            for side in SIDES
+        },
+        "play only: ball in the picture": lambda c: share(
+            c["play_only"]["marks"]["in_picture"], c["play_only"]["marks"]["marks"]
+        ),
+        **{
+            f"play only: time {name}": lambda c, k=k: percent(c["play_only"]["time"][k])
+            for k, name in (("right", "right"), ("wrong", "on a wrong object"))
+        },
+        "play only: losses over 5 s": lambda c: str(
+            c["play_only"]["losses"]["longer_than"]["5"]
+        ),
     }
     out = [f"| | {' | '.join(columns)} |", "|---|" + "---:|" * len(columns)]
     out += [
         f"| {name} | {' | '.join(cell(c) for c in columns.values())} |"
         for name, cell in rows.items()
     ]
+    cells = [searched(w, c, pictures or {}) for w, c in columns.items()]
+    out.append(f"| looks (pictures the model sees) | {' | '.join(cells)} |")
+    for kind, title in (("all", "all marks"), ("play_only", "play only")):
+        if not against:
+            break
+        cells = []
+        for w in columns:
+            d = against["ways"].get(w, {}).get(kind)
+            cells.append(
+                f"{d['more_right']:+d} ({d['interval'][0]:+.0f} to {d['interval'][1]:+.0f})"
+                if d and d["interval"]
+                else "-"
+            )
+        name = f"more right marks than {against['base']}, {title} (95%)"
+        out.append(f"| {name} | {' | '.join(cells)} |")
     return "\n".join(out)
 
 
@@ -279,6 +396,9 @@ def table(a) -> None:
         raise SystemExit("refused: --film and --game-json go together")
     if not set(a.film or ()) <= set(a.ways):
         raise SystemExit("refused: --film names paths that --ways does not")
+    if a.against and a.against not in a.ways:
+        raise SystemExit("refused: --against names a path that --ways does not")
+    pictures = {k: int(v) for k, v in (p.split("=") for p in a.pictures)}
     version = run_version.capture(a)
     ways = {w: load(a.out_dirs / w) for w in a.ways}
     head = ways[a.ways[0]]
@@ -299,6 +419,24 @@ def table(a) -> None:
     for name, way in ways.items():
         run_version.progress(f"measuring {name}")
         columns[name], states[name] = column(way, marks, play, in_picture)
+    known = known_places(marks, len(head["path"]), head["fps"])
+    on = in_play(
+        {t: known[t] for t in marks}, head["samples"], head["polygon"], head["fps"]
+    )
+    against = None
+    if a.against:
+        base = states[a.against]
+        against = {
+            "base": a.against,
+            "ways": {
+                w: {
+                    "all": right_against(states[w], base, marks, head["fps"]),
+                    "play_only": right_against(states[w], base, on, head["fps"]),
+                }
+                for w in a.ways
+                if w != a.against
+            },
+        }
     shown = {}
     if a.film:
         shown = passages(
@@ -315,11 +453,14 @@ def table(a) -> None:
         "version": version,
         "play": play,
         "columns": columns,
+        "against": against,
+        "marks_in_play": {str(t): int(t in on) for t in sorted(marks)},
+        "pictures": pictures,
         "film": a.film,
         "passages": shown,
     }
     a.out.write_text(json.dumps(doc, indent=1, allow_nan=False))
-    print(lines(columns))
+    print(lines(columns, against, pictures))
     print("passages:", json.dumps(shown))
 
 
@@ -425,6 +566,10 @@ def main(argv=None):
     t.add_argument("--film", nargs=2, metavar=("OURS", "RELEASED"))
     t.add_argument("--game-json", type=Path, help="with --film, to pick passages")
     t.add_argument("--play", required=True)
+    t.add_argument("--against", help="the path the others are compared with")
+    t.add_argument(
+        "--pictures", nargs="*", default=[], metavar="FINDER=N", help="at one look"
+    )
     f = sub.add_parser("films")
     f.add_argument("--table", type=Path, required=True)
     f.add_argument("--game-dir", type=Path, required=True)

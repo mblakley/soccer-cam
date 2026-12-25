@@ -102,7 +102,8 @@ def check_recording(files, clip: dict, outline) -> list[str]:
     wrong, models = [], {}
     for path in files:
         head = json.loads(Path(path).read_bytes())
-        named = head.get("source_sha256") or head.get("game")
+        made_from = head.get("input_binding", {}).get("video_sha256")  # the product's
+        named = head.get("source_sha256") or head.get("game") or made_from
         if named and named not in (clip["source_sha256"], clip["game_id"]):
             wrong.append(f"{path} is of another recording")
         size = head.get("source_size") or [head.get("width"), head.get("height")]

@@ -10,6 +10,7 @@ from training.experiments.hare import clip_film, game_table
 
 FPS = 20.0
 SIZE = (7680, 2160)
+FIELD = [[0, 1100], [7680, 1100], [7680, 300], [0, 300]]
 
 
 @pytest.fixture
@@ -109,9 +110,38 @@ def folder(out, name, pan, ball, marks):
         ("clip-framer-camera-path.json", {"frames": frames, "g_start": 0, "fps": FPS}),
         ("sightings.json", seen),
         ("marks.json", {"samples": marks}),
-        ("field_polygon.json", {"polygon": []}),
+        ("field_polygon.json", {"polygon": FIELD}),
     ):
         (work / file).write_text(json.dumps(doc))
+
+
+def test_only_a_ball_on_the_field_that_nobody_called_out_is_in_play():
+    places = {0: (100, 500), 100: (100, 1500), 200: (100, 500), 300: (100, 500)}
+    said = [{"frame": 210, "state": "out_of_play"}, {"frame": 290, "state": "ball"}]
+    assert game_table.in_play(places, said, FIELD, FPS) == {0, 300}
+
+
+def test_marks_of_one_passage_count_as_one_when_drawn_again():
+    base = dict.fromkeys(range(0, 1000, 10), "wrong")
+    better = base | dict.fromkeys(range(0, 500, 10), "right")
+    one = game_table.right_against(better, base, base, FPS)
+    assert (one["more_right"], one["passages"]) == (50, 1)
+    assert one["interval"] == [50, 50]
+    # the same marks a minute apart: each its own passage
+    wide = {t * 120: s for t, s in base.items()}
+    more = {t * 120: s for t, s in better.items()}
+    many = game_table.right_against(more, wide, wide, FPS)
+    assert many["passages"] == 100
+    assert 35 <= many["interval"][0] < 45 and 55 < many["interval"][1] <= 65
+
+
+def test_the_search_is_counted_in_looks_and_pictures():
+    column = {"settings": {"looks": 100}}
+    pictures = {"hare": 281, "b": 60}
+    assert game_table.searched("release-off", column, pictures) == "100 (6,000)"
+    assert game_table.searched("both8-plain", column, pictures) == "100 (34,100)"
+    assert game_table.searched("reference", column, pictures) == "100"
+    assert game_table.searched("b", {"settings": {}}, pictures) == "-"
 
 
 def test_the_table_and_the_films_come_from_the_finished_paths(
@@ -133,11 +163,16 @@ def test_the_table_and_the_films_come_from_the_finished_paths(
     args = ["table", "--out-dirs", out, "--ways", "hare", "release"]
     args += ["--film", "hare", "release", "--game-json", tmp_path / "game.json"]
     args += ["--play", f"0:{n - 20}", "--out", tmp_path / "table.json"]
+    args += ["--against", "release", "--pictures", "hare=281", "b=60"]
     game_table.main([str(v) for v in args])
     doc = json.loads((tmp_path / "table.json").read_text())
     ours, theirs = doc["columns"]["hare"], doc["columns"]["release"]
     # the mark after the end of play is left out
     assert (ours["marks"]["rough"], ours["marks"]["marks"]) == (10, 10)
+    assert ours["play_only"]["marks"]["marks"] == 10
+    gain = doc["against"]["ways"]["hare"]["all"]
+    assert (gain["more_right"], gain["passages"]) == (10, 1)
+    assert set(doc["marks_in_play"].values()) == {1}
     assert (ours["near"]["marks"], ours["far"]["marks"]) == (1, 9)
     assert theirs["marks"]["rough"] == 0
     assert theirs["losses"]["longer_than"]["5"] == 1

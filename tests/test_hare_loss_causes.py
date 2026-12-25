@@ -60,7 +60,7 @@ def test_every_loss_has_one_cause(tmp_path, mock_file_system):
     told = {(r["cause"], r["instead"], r["cut_off"]) for r in got["stretches"]}
     # neither object was held for three seconds, so neither lies still
     assert told == {
-        ("seen, not chosen", "feet", False),
+        ("best, not chosen", "feet", False),
         ("not seen", "head", False),
         ("hidden", "nothing", True),
     }

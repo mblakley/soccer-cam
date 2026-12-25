@@ -229,8 +229,10 @@ if (-not (Test-Path "$Work\compare.json")) {
 }
 if ($Release) {
   if (-not (Test-Path "$Work\table.json")) {
+    $seen = @('hare', 'b' | ForEach-Object { "$_=$((Get-Content "$Work\instrument-$_.json" -Raw | ConvertFrom-Json).search.pictures_a_look)" })
     Run (@('-m', 'training.experiments.hare.game_table', 'table', '--out-dirs', "$Work\out", '--film', $Film, 'release',
-           '--game-json', "$seg\game.json", '--play', $play, '--out', "$Work\table.json", '--require-clean', '--ways') + $ways)
+           '--game-json', "$seg\game.json", '--play', $play, '--out', "$Work\table.json", '--against', 'release', '--pictures') + $seen + @(
+           '--require-clean', '--ways') + $ways)
   }
   Run @('-m', 'training.experiments.hare.game_table', 'films', '--table', "$Work\table.json", '--out-dirs', "$Work\out",
         '--game-dir', $seg, '--out', "$Work\films", '--require-clean')

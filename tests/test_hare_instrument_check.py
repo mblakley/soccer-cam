@@ -83,6 +83,7 @@ def test_looks_without_players_are_refused(work):
     ("more", "why"),
     [
         ({"game": "heat__2026.06.11_vs_Y_away"}, "another recording"),
+        ({"game": None, "input_binding": {"video_sha256": "x"}}, "another recording"),
         ({"width": 7680}, "a picture of 7680 x 1000"),
         ({"polygon_px": [[0, 900], [4000, 900], [4000, 150], [0, 100]]}, "outline"),
         ({"game_json_sha256": "other"}, "different game_json_sha256"),
