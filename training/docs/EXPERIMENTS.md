@@ -47,7 +47,7 @@ Job 3134h, code `03a822bc`, the rule of the next entry, 268 crops a look, Lakefr
 - Graphics memory in use: 525 MB one by one, 577 MB with 8, 769 MB with 32.
 - **Worked out for a whole game** (Fairport 05.28: 308 crops, 13,453 looks): 2 hours on the chip in place of 6, and about 3
   hours on this processor. The second leaves too little of the 3.5 hours aimed at for the whole film. Next for the processor:
-  wide strips, which cover the field with about a third less area.
+  wide strips, which cover the field with about a third less area; they wait until the proof run and the trainings are read.
 - **Paths side by side:** three paths of the clip in 27 s in place of 63 s, all compared files equal to the last byte.
 
 ## 2026-12-24 — Result: the ball is not found better near a full picture of the recording
