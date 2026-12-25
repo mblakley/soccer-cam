@@ -16,6 +16,9 @@ final class SeamWork implements Runnable {
 
         /** Remembers the values from before the first change; null when they are no longer needed. */
         void remember(Seam.Values before);
+
+        /** How long the camera took for a change, or for the first picture after one, and what it has now. */
+        void took(String what, long ms, Seam.Values now);
     }
 
     enum State { CONNECTING, READY, LOST, REFUSED }
@@ -89,10 +92,16 @@ final class SeamWork implements Runnable {
                 if (next != null) {
                     screen.remember(before);
                     screen.news();
+                    long from = System.nanoTime();
                     seam.set(next);
+                    screen.took("change", (System.nanoTime() - from) / 1_000_000, seam.now);
                     screen.news();
                 }
+                long from = System.nanoTime();
                 screen.picture(camera.picture());
+                if (next != null) {
+                    screen.took("picture", (System.nanoTime() - from) / 1_000_000, seam.now);
+                }
                 pause(false);
             } catch (IOException | RuntimeException e) {
                 synchronized (this) {

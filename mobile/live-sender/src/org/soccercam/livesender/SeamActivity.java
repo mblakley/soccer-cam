@@ -212,6 +212,11 @@ public final class SeamActivity extends Activity implements SeamWork.Screen {
         saved.edit().putString(camera.host, values == null ? "" : values.text()).commit();
     }
 
+    @Override
+    public void took(String what, long ms, Seam.Values now) {
+        android.util.Log.i("SoccerCamLive", "seam " + what + " took " + ms + " ms, camera has distance, sideways, up/down: " + now.text());
+    }
+
     private void show() {
         SeamWork w = work;
         Seam.Values now = w.now();

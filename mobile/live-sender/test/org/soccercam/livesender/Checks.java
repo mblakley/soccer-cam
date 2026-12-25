@@ -131,6 +131,11 @@ final class Checks {
             kept.add(before.text());
         }
 
+        @Override
+        public void took(String what, long ms, Seam.Values now) {
+            check(ms >= 0 && now != null, "a time");
+        }
+
         boolean is(String values) {
             return work.now() != null && work.now().text().equals(values);
         }
