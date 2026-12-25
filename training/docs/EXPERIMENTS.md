@@ -48,8 +48,17 @@ whole game is run until the reason is known. A second path with the old players 
 So the `release` line of the whole-game test now is what release 0.6.1 does with the same recording and outline. The wrong player search was no small matter: on these four minutes it changed
 the path at 28% of the looks and the view in 61% of the pictures. Leaving out finds on the recording's timestamp made no difference here. Not covered: warm-up and half time, the product's own field outline, and a saved seam profile.
 
-**The practice clips.** The released steps also search the four clips, and their players are put beside the saved ones. Players on the field, median a look, from
-the saved files: 23, 25 and 26 on Lakefront 06.10, Cuyahoga and Western, but **8 on Fairport 05.28**, with 12 or more on 21% of the looks.
+**The practice clips** (finished 2026-12-25, commit `327cafe5`). The released steps also searched the four clips; their finds and players beside the saved ones:
+
+| clip | saved finds / the release's | without a partner within the same pixel, saved / release | players on the field, median a look, saved / release |
+|---|---|---|---|
+| Lakefront 06.10 | 2,703 / 2,727 | 0 / 24 | 23 / 23 |
+| Cuyahoga | 1,913 / 1,936 | 0 / 23 | 25 / 25 |
+| Western | 12,567 / 12,567 | 117 / 117 | 26 / 26 |
+| Fairport 05.28 | 11,880 / 11,880 | 146 / 146 | **8 / 23** |
+
+Three clips were sound. The saved players of the Fairport 05.28 clip are of the whole picture alone, with 12 or more at 21% of the looks where the release has them at all, so its earlier path results do not count. About 1% of the finds have
+no partner; why was not looked into. From here on the clips use the finds and players that the released version saved itself (`run_chooser.ps1 -Released`).
 
 **Which earlier decisions used the wrong players.** Read from the saved player files; nothing was run again for this list.
 
