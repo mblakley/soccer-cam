@@ -51,10 +51,12 @@ when it is switched off. "Back to before" restores what it had when the first ch
 "Factory" restores what it came with.
 
 - One setting fits one distance: line up at the distance where most of the game happens.
-- One step of up/down moves the left half down and the right half up by about one row each (measured on a Duo 3). Which way
-  "sideways" goes has not been measured yet, so its buttons say only minus and plus.
+- Measured on a Duo 3: one step of up/down moves the halves about 2.5 rows against each other (the right one goes up), one step of
+  "sideways +" brings them about 1.7 columns closer together. A change is confirmed after about a quarter of a second.
 - What the screen shows as set is what the camera answered, never what was tapped. A change that got lost is not repeated by itself.
-- Tried with a made-up camera only (`test/.../FakeReolink.java`), not yet with a real one from a phone.
+- Tried with a real Duo 3 indoors on December 25, 2026, with the phone's calls passed on by a computer: a step of 34 to 40 rows
+  became 0 to 4 at every depth in the room with 16 steps up, and "Back to before" restored the old values. Not tried yet: a phone
+  that talks to the camera directly, and a whole field.
 
 ## Build
 

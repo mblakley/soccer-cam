@@ -60,7 +60,19 @@ final class Seam {
     }
 
     void read() throws IOException {
-        now = null;
+        // Until the answer is here, the last one stays: a tap in between counts from it.
+        boolean answered = false;
+        try {
+            now = ask();
+            answered = true;
+        } finally {
+            if (!answered) {
+                now = null;
+            }
+        }
+    }
+
+    private Values ask() throws IOException {
         Map<?, ?> answer = camera.call("GetStitch", 1, Map.of("channel", 0));
         Map<?, ?> value = part(answer, "value");
         Map<?, ?> range = part(answer, "range");
@@ -73,7 +85,7 @@ final class Seam {
             most[i] = number((Map<?, ?>) limits, "max");
         }
         factory = values(part(answer, "initial"));
-        now = values(value);
+        return values(value);
     }
 
     /** The nearest values that the camera accepts. */

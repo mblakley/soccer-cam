@@ -55,6 +55,13 @@ final class Checks {
                 t.work.move(0, 0, 1);
             }
             check(t.until(() -> t.is("8.0 0 9")) && c.stitch.equals("8.0 0 9") && c.count("SetStitch") <= 2, "nine quick taps are one or two changes");
+            for (int i = 0; i < 40; i++) {
+                t.work.move(0, i % 2 == 0 ? 3 : -2, 0);
+                Thread.sleep(i % 7);
+            }
+            check(t.until(() -> t.is("8.0 20 9")), "no tap is lost while the camera answers: " + t.work.now().text());
+            t.work.move(0, -20, 0);
+            check(t.until(() -> t.is("8.0 0 9")), "and back");
             check(t.kept.get(0).equals("8.0 0 0"), "the values from before are remembered first");
             t.work.move(500, 0, -500);
             check(t.until(() -> t.is("20.0 0 -100")), "never past the camera's limits");

@@ -219,9 +219,10 @@ public final class SeamActivity extends Activity implements SeamWork.Screen {
 
     private void show() {
         SeamWork w = work;
+        // First whether it is changing: the change may end between the two questions, and then the buttons must stay on.
+        boolean changing = w.changing();
         Seam.Values now = w.now();
         boolean ready = w.state == SeamWork.State.READY && now != null;
-        boolean changing = w.changing();
         for (Button b : moves) {
             b.setEnabled(ready || changing);
         }
