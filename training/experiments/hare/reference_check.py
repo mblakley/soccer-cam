@@ -1,0 +1,260 @@
+"""Are the machine-made ball positions near the camera, which a finished training set holds, really the ball?
+
+A training set (``build_clips``) holds positions from reference models that no person checked (label ``reference``).
+
+``look``  runs Detector B at every one of them near the camera and says whether it has a find there. It draws ``SHOWN`` it
+          sees and ``SHOWN`` it does not see by chance and writes one picture of each, in mixed order: ``pictures/p01.jpg`` ..
+          shows the marked place on five frames and once with more around it. ``key.json`` says which is which: whoever judges
+          the pictures must not have seen it.
+``judge`` reads two files ``{"p01": "ball" | "not_ball" | "unclear", ..}`` from two judges who worked apart. A picture shows the ball
+          only if both say so. It writes the selection for ``train --selection`` that leaves the unseen positions out, unless
+          the ball is in more than half of the pictures of those, or in more of them than of the seen ones: then the
+          cleaning would take good positions away, and nothing is written.
+
+The pictures come from the training set itself and show players: keep them out of the repository.
+Usage: run_reference_check.ps1 runs ``look`` as a job; ``judge`` needs no video and no model.
+"""
+
+import argparse
+import json
+import math
+import random
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from training.data_prep.holdout_args import add_holdout_args
+from training.experiments.hare import run_version
+from training.experiments.hare.common import (
+    load_hare_holdout,
+    refuse_role,
+    sha256_bytes,
+)
+
+SCHEMA = "hare_reference_check/1"
+NEAR_Y, WIDTH = 1000, 7680  # near the camera, in pictures of this width
+SAME_PX, SEEN = 30, 0.3  # Detector B has a find there: this close, this sure
+SHOWN = 20
+STEPS = (0, 2, 4, 6, 8)  # of the nine stored frames
+CLOSE, BIG = 128, 384  # source px around the place, and the px it is shown in
+ANSWERS = ("ball", "not_ball", "unclear")
+
+
+def dataset(root: Path) -> tuple[dict, dict]:
+    """The manifest and ``{training game: its sample rows}``, checked against each other."""
+    man = json.loads((root / "manifest.json").read_bytes())
+    rows = {}
+    for game, info in man["games"].items():
+        if info["role"] != "train":
+            continue
+        raw = (root / game / "samples.jsonl").read_bytes()
+        if sha256_bytes(raw) != info["samples_jsonl_sha256"]:
+            raise SystemExit(f"refused: sample list changed for {game}")
+        rows[game] = [json.loads(line) for line in raw.splitlines()]
+    return man, rows
+
+
+def place(row) -> tuple[float, float]:
+    """Where the ball of a sample is, in source px."""
+    (x0, y0), (x, y) = row["window"], row["ball_store"]
+    return x0 + x, y0 + y
+
+
+def machine_made(rows: list[dict]) -> list[dict]:
+    """The unchecked positions near the camera."""
+    return [
+        r
+        for r in rows
+        if r["kind"] == "ball"
+        and r["label"] == "reference"
+        and r["frame_wh"][0] == WIDTH
+        and place(r)[1] >= NEAR_Y
+    ]
+
+
+def seen_there(finds, xy) -> float | None:
+    """The score of the best find at ``xy``, or None."""
+    there = [f[2] for f in finds if f[2] >= SEEN and math.dist(f[:2], xy) <= SAME_PX]
+    return float(max(there)) if there else None
+
+
+def picture(sample: Path, at) -> np.ndarray:
+    """The place on five frames and the whole stored window; lines at the edges point at it."""
+
+    def cut(img, side):
+        half = side // 2
+        img = cv2.copyMakeBorder(img, half, half, half, half, cv2.BORDER_CONSTANT)
+        x, y = round(at[0]), round(at[1])
+        out = cv2.resize(
+            img[y : y + side, x : x + side], (BIG, BIG), interpolation=cv2.INTER_CUBIC
+        )
+        m, e = BIG // 2, BIG // 10
+        for a, b in (((m, 0), (m, e)), ((m, BIG - e), (m, BIG)), ((0, m), (e, m)), ((BIG - e, m), (BIG, m))):  # fmt: skip
+            cv2.line(out, a, b, (0, 255, 255), 2)
+        return out
+
+    with np.load(sample) as doc:
+        frames = [cv2.imdecode(doc[f"f{k}"], cv2.IMREAD_COLOR) for k in STEPS]
+    views = [cut(f, CLOSE) for f in frames]
+    views.append(cut(frames[len(frames) // 2], frames[0].shape[0]))
+    return np.vstack([np.hstack(views[:3]), np.hstack(views[3:])])
+
+
+def look(a) -> None:
+    from training.experiments.hare.field_score import staged_frames  # noqa: PLC0415
+    from video_grouper.inference.ball_detector import (  # noqa: PLC0415
+        DetectorConfig,
+        DetectorFrame,
+        create_session,
+    )
+    from video_grouper.inference.detr_detector import DetrBoxDetector  # noqa: PLC0415
+
+    if a.out.exists():
+        raise SystemExit(f"refused: {a.out} exists")
+    holdout, version = load_hare_holdout(a), run_version.capture(a)
+    man, rows = dataset(a.data)
+    folders = {g["game_id"]: Path(g["game_dir"]) for g in man["spec"]["games"]}
+    todo = {g: m for g, r in rows.items() if (m := machine_made(r))}
+    for game in todo:
+        refuse_role(game, "train", holdout.games)
+    if sha256_bytes(a.b_model.read_bytes()) != a.b_sha256.lower():
+        raise SystemExit("refused: another Detector B")
+    session = create_session(a.b_model, use_gpu=True)
+    if session.get_providers()[0] != "CUDAExecutionProvider":
+        raise SystemExit("refused: Detector B did not open on the graphics chip")
+    out: list[dict] = []
+    for game, mine in todo.items():
+        doc = json.loads((folders[game] / "game.json").read_bytes())
+        rotation = int(doc.get("video_rotation") or 0)
+        outline = np.asarray(doc["field_polygon"], np.float32)
+        at: dict[int, list] = {}
+        for r in mine:
+            at.setdefault(int(r["t"]), []).append(r)
+        left = set(at)
+        for t, img in staged_frames(
+            folders[game], doc["segments"], at, rotation, a.stage
+        ):
+            h, w = img.shape[:2]
+            config = DetectorConfig(outline, w, h, video_rotation=rotation)
+            finds = DetrBoxDetector(session, config).detect(DetectorFrame(img, t, 0.0))
+            for r in at[t]:
+                out.append(
+                    {"game": game, "i": r["i"], "t": t, "xy": list(place(r))}
+                    | {"b": seen_there(finds, place(r))}
+                )
+            left.discard(t)
+            run_version.progress(f"{game}: {len(at) - len(left)} of {len(at)} frames")
+        if left:
+            raise SystemExit(f"refused: {len(left)} frames of {game} were not read")
+        unseen = sum(r["b"] is None for r in out if r["game"] == game)
+        print(f"{game}: {len(mine)} near, {unseen} not seen", flush=True)
+    if a.require_clean:
+        run_version.check_unchanged(version)
+    a.out.mkdir(parents=True)
+    write_pictures(a.data, rows, out, a.out, a.seed)
+    doc = {
+        "schema": SCHEMA,
+        "version": version,
+        "dataset_manifest_sha256": sha256_bytes(
+            (a.data / "manifest.json").read_bytes()
+        ),
+        "rule": {"near_y": NEAR_Y, "same_px": SAME_PX, "seen": SEEN},
+        "positions": out,
+    }
+    (a.out / "looks.json").write_text(json.dumps(doc))
+    print(f"{len(out)} near, {sum(r['b'] is None for r in out)} not seen", flush=True)
+
+
+def write_pictures(root, rows, looks, out: Path, seed: int) -> None:
+    rng = random.Random(seed)
+    groups = {
+        "seen": [r for r in looks if r["b"] is not None],
+        "unseen": [r for r in looks if r["b"] is None],
+    }
+    picks = [
+        {"group": k, "game": r["game"], "i": r["i"]}
+        for k, g in groups.items()
+        for r in rng.sample(g, min(SHOWN, len(g)))
+    ]
+    rng.shuffle(picks)
+    (out / "pictures").mkdir()
+    key = {}
+    for n, p in enumerate(picks, 1):
+        row = next(r for r in rows[p["game"]] if r["i"] == p["i"])
+        img = picture(root / p["game"] / "samples" / f"{p['i']}.npz", row["ball_store"])
+        cv2.imwrite(str(out / "pictures" / f"p{n:02d}.jpg"), img)
+        key[f"p{n:02d}"] = p
+    (out / "key.json").write_text(json.dumps(key, indent=1))
+
+
+def verdict(key: dict, one: dict, two: dict) -> dict:
+    """How many pictures of each group show the ball: both judges have to say so."""
+    for said in (one, two):
+        if said.keys() != key.keys() or not set(said.values()) <= set(ANSWERS):
+            raise SystemExit("refused: a judge has to answer every picture, ball, not_ball or unclear")  # fmt: skip
+    out: dict = {}
+    for k in ("seen", "unseen"):
+        names = [n for n, p in key.items() if p["group"] == k]
+        out[k] = {
+            "pictures": len(names),
+            "ball": sum(one[n] == two[n] == "ball" for n in names),
+            "judges_differ": sum(one[n] != two[n] for n in names),
+        }
+    s, u = out["seen"], out["unseen"]
+    out["clean"] = bool(
+        u["pictures"]
+        and s["pictures"]
+        and 2 * u["ball"] <= u["pictures"]
+        and u["ball"] * s["pictures"] < s["ball"] * u["pictures"]
+    )
+    return out
+
+
+def judge(a) -> None:
+    looks = json.loads((a.looks / "looks.json").read_bytes())
+    key = json.loads((a.looks / "key.json").read_bytes())
+    answers = [json.loads(p.read_bytes()) for p in a.answers]
+    man, rows = dataset(a.data)
+    digest = sha256_bytes((a.data / "manifest.json").read_bytes())
+    if looks["schema"] != SCHEMA or looks["dataset_manifest_sha256"] != digest:
+        raise SystemExit("refused: these looks are of another training set")
+    result = verdict(key, *answers)
+    print(json.dumps(result, indent=1))
+    if not result["clean"]:
+        raise SystemExit("refused: the positions Detector B does not see are too often the ball")  # fmt: skip
+    gone = {(r["game"], r["i"]) for r in looks["positions"] if r["b"] is None}
+    keep = {g: sorted(r["i"] for r in m if (g, r["i"]) not in gone) for g, m in rows.items()}  # fmt: skip
+    doc = {
+        "schema": "hare_training_selection/1",
+        "dataset_manifest_sha256": digest,
+        "judged": result,
+        "looks_sha256": sha256_bytes((a.looks / "looks.json").read_bytes()),
+        "keep": keep,
+    }
+    with a.out.open("x") as f:
+        json.dump(doc, f)
+    print(f"{len(gone)} positions left out: {a.out}")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    sub = ap.add_subparsers(dest="what", required=True)
+    k, j = sub.add_parser("look"), sub.add_parser("judge")
+    for p in (k, j):
+        p.add_argument("--data", type=Path, required=True, help="a finished set")
+        p.add_argument("--out", type=Path, required=True)
+    k.add_argument("--b-model", type=Path, required=True)
+    k.add_argument("--b-sha256", required=True)
+    k.add_argument("--stage", type=Path, required=True)
+    k.add_argument("--seed", type=int, default=20261225)
+    k.add_argument("--require-clean", action="store_true")
+    add_holdout_args(k)
+    j.add_argument("--looks", type=Path, required=True, help="the folder of look")
+    j.add_argument("--answers", type=Path, nargs=2, required=True)
+    a = ap.parse_args(argv)
+    {"look": look, "judge": judge}[a.what](a)
+
+
+if __name__ == "__main__":
+    main()
