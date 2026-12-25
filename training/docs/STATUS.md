@@ -37,7 +37,9 @@ processor, a laptop only after that. The aim is a smooth path that is roughly ri
 - **2026-12-24, this branch beside main** (compared at main `fb04347b`; must be settled before a final test on an unseen game,
   which has to run on code that can ship):
   - The closer view is the same code on both, so most merge conflicts in `experiment_framer.py` and `clip_framer.py` are one change made twice.
-  - Only here and active: finds on the recording's timestamp are ignored. Whether that helps is not measured.
+  - Only here and active: finds on the recording's timestamp are ignored. For the hare this changes nothing on the four practice
+    clips: it searches the field and its surroundings, and in the timestamp's columns its nearest find is 425 px below it
+    (732,975 saved finds). For Detector B, which searches the whole picture, it is not measured. No change to main for the hare's sake.
   - Only here and off by default: the limit on how long the camera holds, the rolling-window solver and its cache, a given
     centre of play, a given tilt range, "far from the players" in metres, other `TrackConfig` values by name.
   - Only on main: a fix for shake measurement (#387), which was half a pixel off at half size. Films made here with
