@@ -22,7 +22,8 @@ class Metadata(TypedDict, total=False):
     resolution: str
 
     # The camera's settings when the recording was fetched, as the poller read
-    # them: {version, source, read_at, model, firmware, blocks}.
+    # them: {version, source, read_at, model, firmware, blocks}. "recorded" is
+    # added when the recording carries its own (utils/settings_note.py).
     camera_settings: dict[str, Any]
 
     # Custom metadata fields
