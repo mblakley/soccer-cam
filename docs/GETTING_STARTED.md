@@ -164,10 +164,18 @@ has reached the camera. An install that was already downloading from a camera is
 ### Try a Test Recording First
 
 After the first setup save, Soccer-Cam opens an illustrated guide to making a short
-test recording at home: unplug the camera's home-network cable while it keeps its
-power source, wait for Status to show it as not connected, record, reconnect, and follow
-the video through processing. To
-open it again, go to **Setup** and choose **First recording guide**.
+test recording at home:
+
+1. Turn the camera's power off, then unplug the home-network cable that comes from your
+   router. With a PoE injector (the small power box between the router and the camera),
+   unplug only the cable from the router and leave the camera's cable in.
+2. Wait until **Status** in Soccer-Cam shows the camera as not connected.
+3. Turn the camera's power on and let it record for a few minutes.
+4. Turn the power off, plug the home-network cable back in, then turn the power on again.
+5. Wait until **Status** shows the camera as connected, then watch the test video appear
+   and finish processing.
+
+To open the guide again, go to **Setup** and choose **First recording guide**.
 
 ### At the Field
 
