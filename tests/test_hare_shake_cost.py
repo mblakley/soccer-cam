@@ -63,6 +63,15 @@ def test_keeping_the_transform_gives_the_same_answer():
     assert np.allclose(answers[today][1:], answers[kept][1:], atol=1e-3)
 
 
+def test_following_points_takes_a_known_shake_out():
+    shifts = np.random.default_rng(3).uniform(-4, 4, (12, 2))
+    way = sc.Way("k", np.asarray(PANO_FIELD, np.float32) / 4, 1)
+    for i, frame in enumerate(clip(shifts)):
+        way.consume(frame, i)
+    path = np.cumsum(way.deltas, axis=0)[:, :2]
+    assert np.allclose(path, shifts - shifts[0], atol=0.5)
+
+
 def test_a_new_anchor_is_taken_when_the_picture_changes_and_the_path_goes_on():
     field = np.asarray(PANO_FIELD, np.float32) / 4
     way = sc.Way("1af", field, 1)

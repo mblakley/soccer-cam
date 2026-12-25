@@ -8,7 +8,8 @@ trimmed to sizes that match without a half-pixel error, see ``even_size``), and 
 frame with one earlier frame, the anchor, and not with the frame just before it. The camera is fixed,
 so an anchor cannot drift. It is replaced when the picture has changed too much to match it well.
 ``r`` (as in ``1r``) is the same matching as today's, but keeps each frame's transform for the next pair
-in place of computing it twice.
+in place of computing it twice. ``k`` follows a few hundred points in each patch and takes their middle
+movement, in place of matching the whole patch.
 For each way it reports
 
 - ``ms``: time per frame spent measuring, one way after another on the same frame;
@@ -85,6 +86,23 @@ def match_spectra(before, now, size) -> tuple[tuple[float, float], float]:
     return (float(middle[1] - x), float(middle[0] - y)), total
 
 
+def tracked(before, now, most=300) -> tuple[tuple[float, float], float]:
+    """The middle movement of points that can be followed to ``now`` and back, and the share that can."""
+    a, b = (np.clip(p, 0, 255).astype(np.uint8) for p in (before, now))
+    points = cv2.goodFeaturesToTrack(a, most, 0.01, 8)
+    if points is None:
+        return (0.0, 0.0), 0.0
+    look = {"winSize": (21, 21), "maxLevel": 2}
+    there, found, _ = cv2.calcOpticalFlowPyrLK(a, b, points, None, **look)
+    back, again, _ = cv2.calcOpticalFlowPyrLK(b, a, there, None, **look)
+    kept = (found.ravel() == 1) & (again.ravel() == 1)
+    kept &= np.linalg.norm((back - points).reshape(-1, 2), axis=1) < 0.3
+    if kept.sum() < 10:
+        return (0.0, 0.0), 0.0
+    x, y = np.median((there - points).reshape(-1, 2)[kept], axis=0)
+    return (float(x), float(y)), float(kept.mean())
+
+
 class Way(MotionEstimator):
     """One way to measure: ``0.5f`` is half size with faded edges, ``1as4`` full size, anchored,
     on the middle quarter of each patch."""
@@ -97,6 +115,8 @@ class Way(MotionEstimator):
             phase_workers=workers,
             native_luma=True,
         )
+        self.follows = name == "k"
+        name = "1" if self.follows else name
         parts = re.fullmatch(r"([\d.]+)(r?)(a?)(f?)(?:s(4|16))?", name)
         if not parts:
             raise SystemExit(f"refused: unknown way {name!r}")
@@ -128,6 +148,9 @@ class Way(MotionEstimator):
         )
 
     def _matches(self, current):
+        if self.follows:
+            run = map if self._phase_pool is None else self._phase_pool.map
+            return run(tracked, self.previous, current)
         if not self.reuse:
             return super()._matches(current)
         run = map if self._phase_pool is None else self._phase_pool.map
