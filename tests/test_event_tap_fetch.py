@@ -92,13 +92,11 @@ def tapped(tmp_path, monkeypatch, fake_integrations):
             )
         client = MagicMock()
         client.get_game_session_by_dir.return_value = {"id": "session"}
-        client.get_sync_anchors.return_value = [
+        client.get_whistle_taps.return_value = [
             {
-                "anchor_type": "event_tap",
                 "label": label,
                 "device_timestamp": f"2026-06-01T{at}Z",
                 "device_clock_offset_ms": ahead_ms,
-                "video_time_seconds": None,
             }
             for label, at, ahead_ms in taps
         ]

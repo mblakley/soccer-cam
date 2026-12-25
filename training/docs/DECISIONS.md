@@ -5364,6 +5364,6 @@ taps after it. A tap during a hole is left out. The phone's measured clock error
 - **The camera's own clock error is not corrected.** The tunes that measure it are only looked for after the
   trim, which is later than the game start is needed.
   With a camera clock that is minutes off, the taps are off by as much.
-- **Only the taps of the tagging session tied to the recording are asked for,** not those of other sessions of
-  the same game.
+- **Everyone's taps are asked for,** whichever tagging session of the recording they were made in, each person
+  once per whistle. A server that doesn't offer that yet gives only those of the session tied to the recording.
 - **Not tried with taps from a real game yet.**

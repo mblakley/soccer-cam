@@ -417,6 +417,10 @@ class MockTTTApiClient:
     # Time sync
     # ------------------------------------------------------------------
 
+    def get_whistle_taps(self, game_session_id: str) -> list[dict[str, Any]]:
+        logger.info("Mock get_whistle_taps for session %s", game_session_id)
+        return []
+
     def get_sync_anchors(self, game_session_id: str) -> list[dict[str, Any]]:
         return [
             a
