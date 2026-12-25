@@ -87,6 +87,10 @@ _SEPARATE_EDITOR_FIELDS = frozenset(
         ("YOUTUBE", "team_game_notice"),
         # Switched by the ball-tracking choice (see _render_tracking).
         ("PIPELINE", "enabled"),
+        # The two folders (see _render_folders).
+        ("STORAGE", "path"),
+        ("ARCHIVE", "path"),
+        ("ARCHIVE", "after_upload"),
     }
 )
 
@@ -198,6 +202,27 @@ section.cfg {
   color: var(--color-text-muted);
   font-style: italic;
 }
+
+/* A folder: its path and the button that lists the computer's folders. */
+.folder { display: flex; gap: 8px; max-width: 580px; }
+.folder input { flex: 1; min-width: 0; max-width: none; }
+.folder .btn { flex: none; }
+.folder-list { max-width: 580px; margin-top: 8px; }
+.folder-list .row { margin-bottom: 12px; }
+.path-list { display: flex; flex-direction: column; gap: 4px; max-height: 280px; overflow-y: auto; }
+.path-chip {
+  padding: 8px 12px;
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--color-text-primary);
+  background: var(--color-bg-input);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.path-chip:hover { background: var(--color-bg-hover); border-color: var(--color-accent); }
+section.cfg:has(#finished-games option[value="keep"]:checked) .finished-folder { display: none; }
 
 /* On/off control. The :has() selectors keep the highlight in sync with the
    checkbox on click; without them the state would look frozen until save. */
@@ -467,6 +492,58 @@ def _render_section(section_alias: str, model: BaseModel) -> str:
     )
 
 
+#: What happens to a game's files after its upload. The other two values of
+#: ``[ARCHIVE] after_upload`` stay selectable where config.ini has them.
+_FINISHED_GAMES = (
+    ("keep", "Stay in the same folder"),
+    ("move", "Move to another folder"),
+)
+
+
+def _render_folder(name: str, label: str, path: str) -> str:
+    return (
+        '<div class="folder">'
+        f'<input id="{name}" name="{name}" type="text" value="{html.escape(path)}" '
+        f'aria-label="{label}" spellcheck="false">'
+        f'<button type="button" class="btn btn-secondary" data-choose="{name}">'
+        "Choose&hellip;</button></div>"
+        f'<div class="panel folder-list" data-list="{name}" hidden></div>'
+    )
+
+
+def _render_folders(config: Config) -> str:
+    """Where new games are saved, and where finished ones go."""
+    choices = _FINISHED_GAMES
+    current = config.archive.after_upload
+    if current not in {value for value, _ in choices}:
+        choices = (*choices, (current, current))
+    options = "".join(
+        f'<option value="{value}"{" selected" if value == current else ""}>'
+        f"{html.escape(text)}</option>"
+        for value, text in choices
+    )
+    return (
+        '<section class="cfg" id="sec-video-folders">'
+        '<header class="sec-head"><h2 class="sec-title">Video folders</h2></header>'
+        '<div class="cfg-field">'
+        '<label class="cfg-field-label" for="STORAGE.path">new games</label>'
+        '<div class="cfg-field-control">'
+        + _render_folder("STORAGE.path", "Folder for new games", config.storage.path)
+        + '<p class="hint">Only new games go to this folder. Videos you already have '
+        "stay where they are.</p></div></div>"
+        '<div class="cfg-field">'
+        '<label class="cfg-field-label" for="finished-games">finished games</label>'
+        '<div class="cfg-field-control">'
+        f'<select id="finished-games" name="ARCHIVE.after_upload">{options}</select>'
+        '<div class="finished-folder" style="margin-top:8px">'
+        + _render_folder(
+            "ARCHIVE.path", "Folder for finished games", config.archive.path
+        )
+        + '<p class="hint">After a game is uploaded, its videos move here.</p>'
+        "</div></div></div></section>"
+    )
+
+
 def _render_tracking(config: Config) -> str:
     """The ball-tracking choice setup asked about, as one setting."""
     current = tracking_choice.current_choice(config.pipeline)
@@ -536,9 +613,10 @@ def _apply_tracking(current: Config, new: Config, choice: str | None) -> str:
 def _render_page(
     config: Config, flash: str = "", onboarding_complete: bool = True
 ) -> str:
-    sections: list[str] = [_render_tracking(config)]
+    sections: list[str] = [_render_folders(config), _render_tracking(config)]
     rail: list[str] = [
-        '<li><a data-anchor="sec-tracking" href="#sec-tracking">Ball tracking</a></li>'
+        '<li><a data-anchor="sec-video-folders" href="#sec-video-folders">Video folders</a></li>',
+        '<li><a data-anchor="sec-tracking" href="#sec-tracking">Ball tracking</a></li>',
     ]
     for field_name, field_info in Config.model_fields.items():
         section_value = getattr(config, field_name)
