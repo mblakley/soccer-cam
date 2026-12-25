@@ -8,8 +8,10 @@ import android.app.Service;
 import android.content.Intent;
 import android.os.IBinder;
 
-/** Does nothing but keep the app in memory during a game, because the password is only there. */
+/** Keeps the app in memory during a game, because the password is only there, and the phone awake enough for its alarm. */
 public final class KeepAlive extends Service {
+    private android.os.PowerManager.WakeLock awake;
+
     @Override
     public int onStartCommand(Intent intent, int flags, int id) {
         getSystemService(NotificationManager.class).createNotificationChannel(
@@ -17,6 +19,10 @@ public final class KeepAlive extends Service {
         startForeground(1, new Notification.Builder(this, "ready").setSmallIcon(R.drawable.icon).setContentTitle(getText(R.string.ready))
                 .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE))
                 .setOngoing(true).build());
+        if (awake == null) {
+            awake = getSystemService(android.os.PowerManager.class).newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "cameratest:alarm");
+            awake.acquire(4 * 60 * 60 * 1000L);
+        }
         return START_NOT_STICKY;
     }
 
@@ -24,6 +30,13 @@ public final class KeepAlive extends Service {
     @Override
     public void onTimeout(int id, int type) {
         stopSelf();
+    }
+
+    @Override
+    public void onDestroy() {
+        if (awake != null && awake.isHeld()) {
+            awake.release();
+        }
     }
 
     @Override

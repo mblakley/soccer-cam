@@ -11,7 +11,7 @@ import java.util.Map;
 import org.soccercam.livesender.Route;
 
 /**
- * A Reolink camera's settings. It can change one block only, the picture settings, and has no call for any other.
+ * A Reolink camera's settings. It can change the picture or the exposure settings, and has no call for any other.
  * The camera allows five logins at a time and keeps each for an hour, and it needs one itself to switch its recording on. So every
  * login is given back, and one that could not be given back is used again.
  */
@@ -40,6 +40,7 @@ final class Camera {
     private static final int NOT_LOGGED_IN = -6;
     private static final int TOO_MANY_LOGINS = -5;
     private static final int MAX_ANSWER = 1 << 20;
+    private static final int MAX_PICTURE = 16 << 20;
 
     private final Route route;
     private final String host;
@@ -102,8 +103,27 @@ final class Camera {
         return all;
     }
 
-    void setImage(Object image) throws IOException {
-        call("SetImage", Map.of("Image", image));
+    void set(Setting what, Object block) throws IOException {
+        call("Set" + what.block, Map.of(what.block, block));
+    }
+
+    /** The picture of this moment, as a JPEG. */
+    byte[] picture() throws IOException {
+        if (token == null) {
+            login();
+        }
+        String ask = "GET /cgi-bin/api.cgi?cmd=Snap&channel=0&rs=now&width=1536&height=432&token=" + token + " HTTP/1.0\r\nHost: " + host
+                + "\r\nConnection: close\r\n\r\n";
+        try (Socket socket = route.connect(host, port, timeoutMs)) {
+            socket.setSoTimeout(timeoutMs);
+            socket.getOutputStream().write(ask.getBytes(StandardCharsets.UTF_8));
+            byte[] all = socket.getInputStream().readNBytes(MAX_PICTURE);
+            int start = new String(all, 0, Math.min(all.length, 4096), StandardCharsets.ISO_8859_1).indexOf("\r\n\r\n") + 4;
+            if (start < 4 || all.length < start + 4 || (all[start] & 255) != 0xff || (all[start + 1] & 255) != 0xd8) {
+                throw new IOException("The camera sent no picture");
+            }
+            return java.util.Arrays.copyOfRange(all, start, all.length);
+        }
     }
 
     /** The camera's clock: year, month, day, hour, minute, second. */
@@ -119,6 +139,41 @@ final class Camera {
             out[i] = ((Number) part).intValue();
         }
         return out;
+    }
+
+    /** The camera's time now, and until when its newest file of the last ten minutes goes: null when there is none. */
+    java.time.LocalDateTime[] newest() throws IOException {
+        int[] c = clock();
+        java.time.LocalDateTime now = java.time.LocalDateTime.of(c[0], c[1], c[2], c[3], c[4], c[5]);
+        java.time.LocalDateTime from = now.minusMinutes(10);
+        if (from.toLocalDate().isBefore(now.toLocalDate())) {
+            from = now.toLocalDate().atStartOfDay();
+        }
+        Object result = call("Search", Map.of("Search", Map.of("channel", 0, "onlyStatus", 0, "streamType", "main", "StartTime", time(from),
+                "EndTime", time(now)))).get("SearchResult");
+        Object files = result instanceof Map ? ((Map<?, ?>) result).get("File") : null;
+        java.time.LocalDateTime newest = null;
+        for (Object file : files instanceof List ? (List<?>) files : List.of()) {
+            if (((Map<?, ?>) file).get("EndTime") instanceof Map) {
+                Map<?, ?> e = (Map<?, ?>) ((Map<?, ?>) file).get("EndTime");
+                java.time.LocalDateTime end = java.time.LocalDateTime.of(part(e, "year"), part(e, "mon"), part(e, "day"), part(e, "hour"),
+                        part(e, "min"), part(e, "sec"));
+                newest = newest == null || end.isAfter(newest) ? end : newest;
+            }
+        }
+        return new java.time.LocalDateTime[] {now, newest};
+    }
+
+    private static int part(Map<?, ?> time, String name) throws IOException {
+        if (!(time.get(name) instanceof Number)) {
+            throw new IOException("The camera's answer has no time");
+        }
+        return ((Number) time.get(name)).intValue();
+    }
+
+    private static Map<String, Object> time(java.time.LocalDateTime t) {
+        return Map.of("year", t.getYear(), "mon", t.getMonthValue(), "day", t.getDayOfMonth(), "hour", t.getHour(), "min", t.getMinute(),
+                "sec", t.getSecond());
     }
 
     void logout() {

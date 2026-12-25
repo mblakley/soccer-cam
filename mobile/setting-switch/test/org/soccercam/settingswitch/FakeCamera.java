@@ -32,12 +32,13 @@ final class FakeCamera implements AutoCloseable {
     final List<String> commands = new ArrayList<>();
     private final ServerSocket server;
     private int tokens;
+    volatile byte[] picture = {(byte) 0xff, (byte) 0xd8, 1, 2, 3};
     private boolean silent;
 
     @SuppressWarnings("unchecked")
     FakeCamera(int port) throws IOException {
         settings = (Map<String, Object>) Json.read("{\"Image\":{\"bright\":118,\"channel\":0,\"contrast\":140,\"hue\":128,\"saturation\":150,"
-                + "\"sharpen\":145},\"Isp\":{\"channel\":0,\"nr3d\":1,\"exposure\":\"Auto\",\"gain\":{\"min\":1,\"max\":62},\"drc\":150},"
+                + "\"sharpen\":145},\"Isp\":{\"channel\":0,\"nr3d\":1,\"exposure\":\"Auto\",\"gain\":{\"min\":1,\"max\":62},\"shutter\":{\"min\":0,\"max\":125},\"drc\":150},"
                 + "\"Enc\":{\"channel\":0,\"mainStream\":{\"bitRate\":20480,\"frameRate\":20,\"size\":\"7680*2160\"}},"
                 + "\"Rec\":{\"channel\":0,\"enable\":1,\"schedule\":{\"table\":{\"TIMING\":\"111111111111111111111111\"}}}}");
         server = new ServerSocket(port, 20, InetAddress.getLoopbackAddress());
@@ -79,6 +80,14 @@ final class FakeCamera implements AutoCloseable {
                 break;
             }
         }
+        if (text.startsWith("GET ")) {
+            commands.add("GetPicture");
+            requests.add(text.substring(0, text.indexOf('\r')));
+            boolean in5 = logins.contains(text.replaceAll("(?s).*token=(\\S+) HTTP.*", "$1"));
+            socket.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+            socket.getOutputStream().write(in5 && fault.of("Snap", 1).isEmpty() ? picture : "[]".getBytes(StandardCharsets.UTF_8));
+            return;
+        }
         int length = Integer.parseInt(text.replaceAll("(?s).*Content-Length: (\\d+).*", "$1"));
         String body = new String(in.readNBytes(length), StandardCharsets.UTF_8);
         String line = text.substring(0, text.indexOf('\r'));
@@ -112,15 +121,18 @@ final class FakeCamera implements AutoCloseable {
             refuse = -6;
         } else if (refuse == 0 && command.equals("Logout")) {
             logins.remove(token);
-        } else if (refuse == 0 && command.equals("SetImage")) {
+        } else if (refuse == 0 && command.matches("Set(Image|Isp)")) {
             if (!ignoresSet) {
-                settings.put("Image", param.get("Image"));
+                settings.put(command.substring(3), param.get(command.substring(3)));
             }
             afterSet.run();
         } else if (command.equals("GetTime")) {
             LocalDateTime t = LocalDateTime.now().plusSeconds(3);
             value = Json.write(Map.of("Time", Map.of("year", t.getYear(), "mon", t.getMonthValue(), "day", t.getDayOfMonth(),
                     "hour", t.getHour(), "min", t.getMinute(), "sec", t.getSecond())));
+        } else if (command.equals("Search")) {
+            LocalDateTime t = LocalDateTime.now().plusSeconds(3 - newestFileSeconds);
+            value = newestFileSeconds > 600 ? "{\"SearchResult\":{}}" : "{\"SearchResult\":{\"File\":[" + file(t.minusMinutes(1)) + "," + file(t) + "]}}";
         } else if (command.startsWith("Get")) {
             String name = Camera.BLOCKS.get(command);
             value = Json.write(Map.of(name, settings.get(name)));
@@ -140,6 +152,18 @@ final class FakeCamera implements AutoCloseable {
             socket.getOutputStream().write("\r\n0\r\n\r\n".getBytes(StandardCharsets.UTF_8));
         }
         socket.getOutputStream().flush();
+    }
+
+    /** How long ago the newest recorded file ended. */
+    volatile int newestFileSeconds = 20;
+
+    private static String file(LocalDateTime t) {
+        return "{\"name\":\"x.mp4\",\"size\":\"65399382\",\"EndTime\":" + Json.write(Map.of("year", t.getYear(), "mon", t.getMonthValue(), "day",
+                t.getDayOfMonth(), "hour", t.getHour(), "min", t.getMinute(), "sec", t.getSecond())) + "}";
+    }
+
+    String exposure() {
+        return ((Map<?, ?>) settings.get("Isp")).get("exposure") + " " + ((Map<?, ?>) settings.get("Isp")).get("nr3d");
     }
 
     int sharpen() {
@@ -166,15 +190,25 @@ final class FakeCamera implements AutoCloseable {
             } catch (IOException e) {
                 now = "ok";
             }
-            System.out.println(command + " " + now + " | sharpening " + camera.sharpen() + " | logins open " + camera.logins.size());
-            if (now.equals("silent") && (command.equals("SetImage") || camera.silent)) {
+            System.out.println(command + " " + now + " | sharpening " + camera.sharpen() + " exposure " + camera.exposure() + " | logins open " + camera.logins.size());
+            if (now.equals("silent") && (command.startsWith("Set") || camera.silent)) {
                 boolean first = !camera.silent;
                 camera.silent = true;
                 return first ? "deaf" : "gone";
             }
             camera.silent = false;
-            return now.equals("gone") ? "gone" : now.startsWith("set-") && command.equals("SetImage") ? now.substring(4) : "";
+            camera.newestFileSeconds = now.equals("no-files") ? 700 : (int) (System.currentTimeMillis() / 1000 % 60);
+            return now.equals("gone") ? "gone" : now.startsWith("set-") && command.startsWith("Set") ? now.substring(4) : "";
         };
+        var image = new java.awt.image.BufferedImage(1536, 432, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        for (int x = 0; x < 1536; x++) {
+            for (int y = 0; y < 432; y++) {
+                image.setRGB(x, y, x / 256 % 2 == 0 ? 0x207020 : 0xd0d0d0);
+            }
+        }
+        var jpeg = new ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(image, "jpg", jpeg);
+        camera.picture = jpeg.toByteArray();
         System.out.println("made-up camera on 127.0.0.1:" + camera.port());
         Thread.sleep(Long.parseLong(args[1]) * 1_000);
     }
