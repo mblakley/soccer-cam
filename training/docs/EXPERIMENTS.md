@@ -39,6 +39,19 @@ track claims a ball on 33 and gives the same answer on 24 of the 30 stable marks
 not-visible marks has a ball claimed. Too few marks with an owner to judge a tracker; Spencerport
 follows after its tracks are rebuilt.
 
+**Spencerport, rebuilt tracks (job 380) and the three tracks behind stage10-v3** (saved with
+`ball_link --tracks-out`, scores identical to v3; labels sha256 `136eebfc`): 988 ball marks on
+tracked frames; 276 in reach, 17 two equally close, 144 nobody in reach, 551 nobody near; 845
+stable. On the 209 stable marks with an owner, the same owner from our track 147 (70%),
+autocam_gui detections linked 131 (63%), both linked 153 (73%); ours alone right 32, the other
+alone right 16, exact two-sided p 0.03. Most misses are no ball claimed while a player has it (45,
+50, 33); a different player is named 3, 11+3 and 5+2 times. A ball is claimed on 103, 115 and 132 of
+221 not-visible marks. Obscured: 91 marks, 23 stable with an owner, too few to judge. Touch verdicts
+where three marks are close: 129 touches, 52 balls running past, 316 marks too far apart.
+Conclusion: the marks separate the trackers, and the biggest loss for player stats is the ball
+lost exactly while a player has it, not the ball put at the wrong player. Spencerport is a held-out
+game for ball-tracker work, so these results are kept from that work.
+
 **Not run: AI touch labels from video.** Kept as the design if the marks do not carry far enough.
 - Blind question on a 2-3 s strip at every frame, zoomed on the ball, player ids drawn, no answer
   shown: which id plays the ball, at which frame, or nobody / can't tell. A confirm-this question
