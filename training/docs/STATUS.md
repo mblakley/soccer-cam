@@ -1,5 +1,12 @@
 # Current Status
 
+## 2026-12-25 — Settings a recording carries itself are kept
+
+- Right after a download Soccer-Cam looks for camera settings inside the MP4 file (XMP) and keeps them as
+  `recorded` in the recording's `camera_settings`. Without them everything is as before. See DECISIONS,
+  same date.
+- Tested with made-up files only. Not yet run with a camera that writes them.
+
 ## 2026-12-25 — Every recording keeps the camera's settings
 
 - When a camera connects, Soccer-Cam reads its picture and sound settings once and keeps them with each

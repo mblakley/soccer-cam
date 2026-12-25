@@ -5268,3 +5268,22 @@ changes anything (the sound), and keeps them with every recording it fetches the
   home, which can differ from the moment it recorded. Settings carried by the recording itself can later
   replace it under another `source`.
 - A failed read never stops a fetch. A recording fetched again keeps its first settings.
+
+## 2026-12-25: Settings a recording carries itself are kept beside the ones asked for
+
+**Context.** What the camera is set to when Soccer-Cam fetches a recording can differ from what it was
+set to when it recorded. A camera can write its settings into the MP4 file, as XMP in the top-level `uuid`
+box that Adobe's specification (part 3) gives it. Players skip that box. Joining and trimming drop it.
+
+**Decision.** Each file is looked at right after its download, before it is joined
+(`video_grouper/utils/settings_note.py`). A note goes into the same `camera_settings`:
+
+    "recorded": {"version": 1, "firmware", "settings": {"video_size", "exposure_mode", ...}, "changes": [...]}
+
+- **`recorded` is what it was recorded with.** `settings` are the ones at the start of the file, `changes`
+  what was changed while it ran. The settings asked for when it was fetched stay beside it.
+- **Only a sound note counts.** It has a checksum. A damaged one, or one in a later format, is left out.
+- **Bitrates measured from the file are not copied.** They differ per file and can be measured again, and
+  without them the segments of a game stay one entry in `game.json`.
+- Without a note nothing changes, and no note can stop a download. Most cameras write none. A download
+  that has to rebuild the file (Reolink without direct file access) loses the note.
