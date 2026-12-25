@@ -7,8 +7,6 @@ import html
 import json
 import logging
 import os
-import shutil
-import string
 from dataclasses import replace
 from pathlib import Path
 
@@ -38,9 +36,8 @@ from video_grouper.utils.config import (
 )
 from video_grouper.utils.older_recordings import remember_setup
 from video_grouper.utils.private_files import write_private
-from video_grouper.utils.service_access import cannot_save_in
 from video_grouper.utils.storage_move import move_ttt_session
-from video_grouper.web import chrome
+from video_grouper.web import chrome, folder_list
 from video_grouper.web.setup.getting_started import render_getting_started
 from video_grouper.web.setup.state import (
     cookie_name,
@@ -210,58 +207,6 @@ __BODY__
 </main>
 </body>
 </html>
-"""
-
-_STORAGE_PICKER_JS = """
-<script>
-(function () {
-  const browseBtn = document.getElementById("browse-btn");
-  const modal = document.getElementById("browse-modal");
-  const input = document.getElementById("storage-input");
-  if (!browseBtn || !modal || !input) return;
-
-  function showModal(html) { modal.style.display = "block"; modal.innerHTML = html; }
-  function closeModal() { modal.style.display = "none"; modal.innerHTML = ""; }
-
-  browseBtn.addEventListener("click", () => openBrowser(input.value || ""));
-
-  function openBrowser(at) {
-    showModal('<div class="muted">Loading…</div>');
-    fetch("/setup/storage/browse?at=" + encodeURIComponent(at || ""))
-      .then((r) => r.text())
-      .then((html) => {
-        modal.innerHTML = html;
-        modal.querySelectorAll(".path-chip").forEach((b) => {
-          b.addEventListener("click", (e) => {
-            openBrowser(e.currentTarget.dataset.path);
-          });
-        });
-        const useBtn = modal.querySelector("#use-this-path");
-        if (useBtn) {
-          useBtn.addEventListener("click", (e) => {
-            input.value = e.currentTarget.dataset.path;
-            closeModal();
-          });
-        }
-        const goForm = modal.querySelector("#browse-go-form");
-        if (goForm) {
-          goForm.addEventListener("submit", (e) => {
-            e.preventDefault();
-            const goInput = modal.querySelector("#browse-go-input");
-            openBrowser(goInput.value.trim());
-          });
-        }
-        const closeBtn = modal.querySelector("#browse-close");
-        if (closeBtn) {
-          closeBtn.addEventListener("click", closeModal);
-        }
-      })
-      .catch((err) => {
-        modal.innerHTML = '<div class="banner banner--bad">Browse failed: ' + err + "</div>";
-      });
-  }
-})();
-</script>
 """
 
 _CAMERA_SCAN_JS = """
@@ -482,57 +427,6 @@ def _default_storage_path() -> str:
         program_data = os.environ.get("ProgramData", r"C:\ProgramData")
         return os.path.join(program_data, "SoccerCam", "storage")
     return "/shared_data"
-
-
-def storage_problem_html(path: str, problem: str) -> str:
-    """Say why the service cannot use *path*, and how to let it."""
-    return (
-        '<div class="banner banner--bad">'
-        f"{html.escape(video_folder.advice(path, problem))}</div>"
-    )
-
-
-def _free_space(path: str) -> str:
-    """ "C: has 812 GB free." for the drive the folder is, or will be, on."""
-    folder = Path(path)
-    for there in (folder, *folder.parents):
-        try:
-            free = shutil.disk_usage(there).free
-        except OSError:
-            continue
-        drive = html.escape(folder.drive or str(there))
-        return f" {drive} has {free // 10**9} GB free."
-    return ""
-
-
-def _list_drives() -> list[str]:
-    """Enumerate drive letters that currently have mounted volumes."""
-    drives = []
-    for letter in string.ascii_uppercase:
-        path = f"{letter}:\\"
-        if os.path.exists(path):
-            drives.append(path)
-    return drives
-
-
-def _list_subdirs(path: str) -> list[str]:
-    """Return immediate subdirectories under ``path``, sorted, hidden filtered."""
-    try:
-        entries = os.listdir(path)
-    except (PermissionError, OSError):
-        return []
-    subdirs = []
-    for name in entries:
-        if name.startswith(".") or name.startswith("$"):
-            continue
-        full = os.path.join(path, name)
-        try:
-            if os.path.isdir(full):
-                subdirs.append(name)
-        except OSError:
-            continue
-    subdirs.sort(key=str.lower)
-    return subdirs
 
 
 def _youtube_long_uploads_status(storage_path: str | None) -> str | None:
@@ -1343,7 +1237,7 @@ def build_router(
         return resp
 
     def _folder_in_settings() -> str:
-        """The folder chosen in the tray before setup was finished, or ""."""
+        """The folder chosen in Settings before setup was finished, or ""."""
         existing = _existing_config()
         if existing is None or existing.setup.onboarding_completed:
             return ""
@@ -1351,172 +1245,36 @@ def build_router(
         # What a new install starts with is nobody's choice.
         return "" if folder == str(config_path.parent) else folder
 
-    def _storage_page(path: str, problem_html: str = "") -> str:
-        path_val = html.escape(path)
-        is_windows = os.name == "nt"
-        if is_windows:
-            help_html = (
-                '<span class="muted">Games can take tens of GB. If you choose a USB '
-                f"drive, keep it plugged in.{_free_space(path)}<br>To browse for a "
-                "folder in Windows instead, click the Soccer-Cam icon by the clock and "
-                "choose <strong>Video folder...</strong></span>"
-            )
+    def _storage_page(path: str, problem: str = "") -> str:
+        space = folder_list.free_space(path)
+        if space:
+            space = f" {html.escape(Path(path).drive or path)} has {space}."
+        if os.name == "nt":
+            help_html = "Games can take tens of GB. If you choose a USB drive, keep it plugged in."
         else:
             help_html = (
-                '<span class="muted">Games can take tens of GB. In Docker this is '
-                "the folder inside the container (usually "
-                f"<code>/app/shared_data</code>).{_free_space(path)}</span>"
+                "Games can take tens of GB. In Docker this is the folder inside the "
+                "container (usually <code>/app/shared_data</code>)."
             )
         body = (
-            problem_html
-            + '<form method="post" action="/setup/storage" id="storage-form">'
-            "<label>Storage path"
-            f'<input name="storage_path" id="storage-input" type="text" '
-            f'value="{path_val}" required spellcheck="false" '
-            'style="font-family: ui-monospace, Consolas, monospace;">'
-            f"{help_html}"
-            "</label>"
-            '<div class="row">'
-            '<button type="button" class="btn btn-ghost" id="browse-btn">'
-            "Browse…</button>"
-            "</div>"
-            '<div id="browse-modal" style="display:none; margin-top:0.75rem; '
-            "padding:12px; border:1px solid var(--color-border); "
-            'border-radius:4px; background:var(--color-bg-card);"></div>'
+            '<form method="post" action="/setup/storage" id="storage-form">'
+            + folder_list.field("storage_path", "Folder for your games", path, problem)
+            + f'<p class="muted">{help_html}{space}</p>'
             '<div class="row">'
             '<a class="btn-ghost btn" href="/setup/welcome">Back</a>'
             '<button class="btn" type="submit">Next</button>'
-            "</div></form>" + _STORAGE_PICKER_JS
+            "</div></form>" + folder_list.JS
         )
         return _page("storage", "Storage", "Where do videos go?", body)
 
-    @router.get("/storage/browse", response_class=HTMLResponse)
-    def storage_browse(at: str | None = Query(None)) -> HTMLResponse:
-        """Render a directory listing fragment for the in-page browse modal.
-
-        ``at`` is the directory to list. Empty/missing → top level
-        (drives on Windows, root on Unix). Accepts UNC paths
-        (``\\\\server\\share``) so users can pick into network shares
-        the service can reach.
-        """
-        # Persistent header lets users type any path (drive letter,
-        # UNC, anywhere) and Go to it — useful for network shares
-        # that aren't in the drive listing.
-        current = at or ""
-        header_html = (
-            '<form id="browse-go-form" class="row" style="margin-bottom:0.5rem;">'
-            f'<input id="browse-go-input" type="text" value="{html.escape(current)}" '
-            'placeholder="C:\\path\\to\\folder or \\\\server\\share" '
-            'spellcheck="false" '
-            'style="flex:1; font-family: ui-monospace, Consolas, monospace;">'
-            '<button type="submit" class="btn btn-ghost">Go</button>'
-            '<button type="button" class="btn btn-ghost" id="browse-close">Close</button>'
-            "</form>"
-        )
-
-        if not current:
-            if os.name == "nt":
-                drives = _list_drives()
-                drive_buttons = "".join(
-                    f'<button type="button" class="path-chip" '
-                    f'data-path="{html.escape(p)}">{html.escape(p)}</button>'
-                    for p in drives
-                )
-                network_help = (
-                    '<div class="muted" style="margin-top:0.75rem;">'
-                    "Network share? Type the UNC path "
-                    "(<code>\\\\server\\share</code>) into the box above "
-                    "and click Go. Per-user mapped letter drives won't "
-                    "appear here — the service runs under an account of its own "
-                    "and doesn't see your session's drive mappings."
-                    "</div>"
-                )
-                return HTMLResponse(
-                    header_html
-                    + '<div class="muted">Local drives</div>'
-                    + f'<div class="path-list">{drive_buttons}</div>'
-                    + network_help
-                )
-            return HTMLResponse(
-                header_html
-                + '<div class="muted">Filesystem</div>'
-                + '<div class="path-list">'
-                + '<button type="button" class="path-chip" data-path="/">/</button>'
-                + "</div>"
-            )
-
-        path_obj = Path(current)
-        try:
-            is_dir = path_obj.is_dir()
-        except OSError as exc:
-            return HTMLResponse(
-                header_html
-                + f'<div class="banner banner--bad">Cannot access: {html.escape(str(path_obj))} '
-                + f"&mdash; {html.escape(str(exc))}</div>"
-            )
-        if not is_dir:
-            return HTMLResponse(
-                header_html
-                + f'<div class="banner banner--bad">Not a directory: {html.escape(str(path_obj))}</div>'
-            )
-
-        # Parent navigation. Drive roots (C:\) and UNC share roots
-        # (\\server\share) loop back on .parent — send those to the
-        # top-level "Drives" view instead.
-        parent = path_obj.parent
-        s = str(path_obj)
-        is_drive_root = os.name == "nt" and str(parent) == s
-        is_unc_share_root = (
-            os.name == "nt" and s.startswith("\\\\") and len(path_obj.parts) <= 2
-        )
-        if is_drive_root or is_unc_share_root:
-            parent_html = (
-                '<button type="button" class="path-chip" data-path="">← Drives</button>'
-            )
-        else:
-            parent_html = (
-                '<button type="button" class="path-chip" '
-                f'data-path="{html.escape(str(parent))}">'
-                f"← {html.escape(parent.name or str(parent))}</button>"
-            )
-
-        subdirs = _list_subdirs(str(path_obj))
-        subdir_buttons = "".join(
-            f'<button type="button" class="path-chip" '
-            f'data-path="{html.escape(str(path_obj / name))}">'
-            f"{html.escape(name)}/</button>"
-            for name in subdirs
-        )
-        if not subdirs:
-            subdir_buttons = '<span class="muted">(no subdirectories)</span>'
-
-        return HTMLResponse(
-            header_html
-            + '<div class="row" style="justify-content:space-between;">'
-            + f"<div>{parent_html}</div>"
-            + '<button type="button" class="btn" id="use-this-path" '
-            + f'data-path="{html.escape(str(path_obj))}">Use this folder</button>'
-            + "</div>"
-            + '<div class="muted" style="margin-top:0.5rem; '
-            + 'font-family: ui-monospace, Consolas, monospace;">'
-            + f"{html.escape(str(path_obj))}</div>"
-            + '<div class="path-list" style="margin-top:0.5rem;">'
-            + f"{subdir_buttons}</div>"
-        )
-
     @router.post("/storage", response_class=HTMLResponse)
     def storage_post(request: Request, storage_path: str = Form(...)) -> Response:
-        # Nothing comes before this step, so a restart of the service (which
-        # follows a folder chosen in the tray) does not send anyone back.
+        # Nothing comes before this step, so a restart of the service does not send
+        # anyone back.
         token, state = _get_or_create(request)
-        chosen = storage_path.strip()
-        if os.name == "nt" and chosen:
-            problem = cannot_save_in(chosen)
-            if problem:
-                return HTMLResponse(
-                    _storage_page(chosen, storage_problem_html(chosen, problem)),
-                    status_code=422,
-                )
+        chosen, problem = video_folder.prepare(storage_path.strip(), state.storage_path)
+        if problem:
+            return HTMLResponse(_storage_page(chosen, problem), status_code=422)
         state.storage_path = chosen
         state.storage_in_settings = _folder_in_settings()
         return _redirect_with_cookie("/setup/camera", token)

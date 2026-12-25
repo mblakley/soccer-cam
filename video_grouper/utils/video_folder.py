@@ -1,8 +1,11 @@
 """The folders the person chose for videos, and letting the service use them.
 
 ``SoccerCamService.exe --allow-folder videos "D:\\Soccer-Cam"`` makes the folder,
-gives the service's account access and records it. It needs administrator rights:
-the installer has them, and the tray's "Video folder..." asks Windows for them.
+gives the service's account access and records it. It needs administrator rights,
+so only the installer runs it. Afterwards folders are chosen in Settings, where the
+service can use what its account may: a folder it makes on another drive, or in the
+person's Videos, where the installer lets it make folders and nothing else
+(``--allow-new-folders``).
 
 The record is in ``HKLM\\Software\\SoccerCam``, which only administrators can
 write, so an update can give access again to the folders in it. It must never do
@@ -12,7 +15,6 @@ that for a folder it knows from config.ini, which the service can write
 
 import os
 import re
-import shutil
 import sys
 from pathlib import Path
 
@@ -20,12 +22,15 @@ from video_grouper.utils import service_access
 
 COMMAND = "--allow-folder"
 # As above, but in a folder of its own when the one chosen holds other things. For
-# the installer, which cannot look; the tray has already named the exact folder.
+# the installer, which cannot look.
 COMMAND_INSIDE = "--allow-folder-inside"
+COMMAND_VIDEOS = "--allow-new-folders"
 
 VIDEOS = "videos"
 ARCHIVE = "archive"
 _VALUES = {VIDEOS: "VideoFolder", ARCHIVE: "ArchiveFolder"}
+USER_VIDEOS = "user-videos"  # the Videos folder of whoever installed Soccer-Cam
+_ALL_VALUES = {**_VALUES, USER_VIDEOS: "UserVideosFolder"}
 KEY = r"Software\SoccerCam"
 
 OWN_NAME = "Soccer-Cam"
@@ -40,12 +45,6 @@ NETWORK = (
     "Soccer-Cam can't save to a network folder. Choose a drive inside or "
     "plugged into this computer."
 )
-HOW_TO_CHOOSE = (
-    'Click the Soccer-Cam icon by the clock and choose "Video folder...". Pick '
-    "this folder again or choose another. If Windows asks if Soccer-Cam can make "
-    "changes, click Yes."
-)
-
 # docs/HARDWARE_SETUP.md: the raw footage of a 90-minute game, and the finished
 # video beside it.
 GAME_GB = 30
@@ -62,17 +61,44 @@ def is_network(folder: Path) -> bool:
     return win32file.GetDriveType(folder.drive + "\\") == win32file.DRIVE_REMOTE
 
 
-def advice(folder: str | Path, problem: str) -> str:
+def advice(folder: str | Path) -> str:
     """What to tell the person when the service can't save in *folder*."""
-    if is_network(Path(folder)):
+    path = Path(folder)
+    if is_network(path):
         return NETWORK
-    return f"{problem or f"Soccer-Cam can't save files in {folder}."} {HOW_TO_CHOOSE}"
+    if path.drive and not os.path.exists(path.drive + "\\"):
+        return (
+            f"Can't find drive {path.drive}. Make sure it's plugged in, or choose "
+            "another folder."
+        )
+    return f"Soccer-Cam can't save in {folder}. Choose another folder or drive."
+
+
+def prepare(chosen: str, in_use: str = "") -> tuple[str, str]:
+    """The folder to save in when *chosen* was picked in a web page, made if it is
+    new, and what to tell the person ("" when it can be used)."""
+    if os.name != "nt" or not chosen:
+        return chosen, ""
+    path = Path(os.path.normpath(chosen))
+    if is_network(path):
+        return chosen, NETWORK
+    if not path.is_absolute():
+        return chosen, "Choose a folder on a drive, like D:\\Soccer-Cam."
+    folder = own_folder(path, in_use)
+    try:
+        if service_access.cannot_save_in(folder):
+            return chosen, advice(path)
+        service_access.make_folder(folder)
+    except OSError:
+        return chosen, advice(path)
+    return str(folder), ""
 
 
 def own_folder(chosen: Path, in_use: str = "") -> Path:
     """The folder to use when *chosen* was picked: itself, or a new one inside it
     when it is a whole drive or holds other things."""
-    if chosen == Path(chosen.anchor):
+    videos = recorded(USER_VIDEOS)
+    if chosen == Path(chosen.anchor) or (videos and _same(chosen, Path(videos))):
         return chosen / OWN_NAME
     if in_use and _same(chosen, Path(in_use)):
         return chosen
@@ -98,20 +124,6 @@ def _same(one: Path, other: Path) -> bool:
     return os.path.normcase(os.path.normpath(one)) == os.path.normcase(
         os.path.normpath(other)
     )
-
-
-def space_note(folder: Path) -> str:
-    """One line when there is little room on the folder's drive, else ""."""
-    for there in (folder, *folder.parents):
-        try:
-            free = shutil.disk_usage(there).free // 10**9
-        except OSError:
-            continue
-        if free >= LOW_SPACE_GB:
-            return ""
-        drive = folder.drive or str(there)
-        return f"A game takes roughly {GAME_GB} GB; {drive} has {free} GB free."
-    return ""
 
 
 def refusal(text: str) -> str:
@@ -168,7 +180,7 @@ def recorded(kind: str) -> str:
         with winreg.OpenKey(
             winreg.HKEY_LOCAL_MACHINE, KEY, 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY
         ) as key:
-            return str(winreg.QueryValueEx(key, _VALUES[kind])[0])
+            return str(winreg.QueryValueEx(key, _ALL_VALUES[kind])[0])
     except OSError:
         return ""
 
@@ -182,7 +194,7 @@ def _record(kind: str, folder: Path) -> None:
         0,
         winreg.KEY_SET_VALUE | winreg.KEY_WOW64_64KEY,
     ) as key:
-        winreg.SetValueEx(key, _VALUES[kind], 0, winreg.REG_SZ, str(folder))
+        winreg.SetValueEx(key, _ALL_VALUES[kind], 0, winreg.REG_SZ, str(folder))
 
 
 def allow_recorded() -> None:
@@ -200,11 +212,59 @@ def allow_recorded() -> None:
             print(problem)
 
 
+def take_over_recorded(config_path: Path) -> None:
+    """The first start after installing: finished games go where the installer's page
+    says. (Setup asks about the folder for new games, and starts with that one.)"""
+    finished = recorded(ARCHIVE)
+    if not finished:
+        return
+    from video_grouper.utils.config import load_config, save_config
+
+    config = load_config(config_path)
+    config.archive.path = finished
+    config.archive.after_upload = "move"
+    save_config(config, config_path)
+
+
+# ---- New folders in the person's Videos ------------------------------------------
+
+
+def open_videos(text: str) -> int:
+    """``--allow-new-folders <Videos>``, as an administrator: let the service make
+    folders in the person's Videos. It can't open, change or delete what is there."""
+    # The installer ends the path with "\\.", as a "\\" before a quote would escape it.
+    text = str(Path(text))
+    problem = refusal(text)
+    if not problem:
+        try:
+            folder = Path(os.path.realpath(text))
+            service_access.allow_new_folders(folder)
+            _record(USER_VIDEOS, folder)
+        except Exception as exc:  # pywin32 raises its own error type
+            problem = str(exc)
+    if problem:
+        print(problem)
+    return REFUSED if problem else DONE
+
+
+def close_videos() -> None:
+    """Take that right back (the uninstaller)."""
+    videos = recorded(USER_VIDEOS)
+    if not videos:
+        return
+    try:
+        service_access.allow_new_folders(Path(videos), allowed=False)
+    except Exception as exc:
+        print(f"{videos}: {exc}")
+
+
 # ---- The command ----------------------------------------------------------------
 
 
 def command(arguments: list[str]) -> int:
     """``--allow-folder <videos|archive> <folder>``, as an administrator."""
+    if arguments[:1] == [COMMAND_VIDEOS] and len(arguments) == 2:
+        return open_videos(arguments[1])
     if len(arguments) != 3 or arguments[1] not in _VALUES:
         print(f"Usage: {COMMAND} videos|archive <folder>")
         return FAILED

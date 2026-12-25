@@ -30,10 +30,10 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 from fastapi import FastAPI, Form, HTTPException, Request, Response, UploadFile
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from video_grouper.api_integrations.ttt_api import (
@@ -56,8 +56,9 @@ from video_grouper.utils.private_files import write_private
 from video_grouper.utils.service_access import cannot_save_in
 from video_grouper.utils.tray_presence import tray_is_running, tray_lock_path
 from video_grouper.web import chrome as _chrome
-from video_grouper.web import game_details, waiting_page
+from video_grouper.web import folder_list, game_details, waiting_page
 from video_grouper.web.auth_status import clear_auth_needed, list_auth_needed
+from video_grouper.web.same_origin import LOOPBACK_HOSTS, protect
 
 logger = logging.getLogger(__name__)
 
@@ -66,32 +67,6 @@ _GAME_DIR_RE = re.compile(r"^\d{4}\.\d{2}\.\d{2}-\d{2}\.\d{2}\.\d{2}$")
 
 # How long a dashboard result message (?flash=...) stays readable.
 _FLASH_TTL_S = 120
-
-# Loopback Host values always accepted by the rebinding-defense middleware,
-# regardless of the configured bind. Anything else has to be the explicit bind.
-_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "[::1]"})
-
-_DEFAULT_PORTS = {"http": 80, "https": 443}
-
-
-def _origin_of(scheme: str, netloc: str) -> tuple[str, str, int] | None:
-    """Normalise ``scheme`` + ``host[:port]`` to a comparable origin.
-
-    Returns ``(scheme, hostname, port)`` with the scheme's default port
-    filled in, or None when the value can't be an http(s) origin.
-    """
-    scheme = scheme.lower()
-    if scheme not in _DEFAULT_PORTS or not netloc:
-        return None
-    parts = urlsplit(f"//{netloc}")
-    try:
-        port = parts.port
-    except ValueError:
-        return None
-    if not parts.hostname:
-        return None
-    return (scheme, parts.hostname.lower(), port or _DEFAULT_PORTS[scheme])
-
 
 _DASHBOARD_BODY = """\
 <main class="shell shell--rail">
@@ -1680,6 +1655,8 @@ def create_app(
 
         app.include_router(_build_stitch(config_path, storage))
 
+    app.include_router(folder_list.build_router())
+
     # Connect YouTube through the publisher (TTT) client + a quota project
     # the user owns. Routes explain themselves when the build has no client.
     from video_grouper.web.youtube_connect import build_router as _build_yt_connect
@@ -1700,72 +1677,7 @@ def create_app(
 
         app.include_router(_build_update(update_processor))
 
-    # ---- Hardening: DNS-rebinding + CSRF defenses ----
-    #
-    # HTTP loopback is the right default for a local web app — Docker
-    # Desktop, Ollama, Home Assistant, Jellyfin all do this. HTTPS only
-    # matters on a non-trusted segment, which the loopback bind avoids.
-    # But two threats remain even on loopback:
-    #
-    #   1. DNS rebinding — `evil.com` resolves to 127.0.0.1 and the
-    #      victim's browser issues requests to localhost. Defense:
-    #      validate the Host header against an allowlist.
-    #   2. CSRF on state-changing endpoints — a malicious page could try to
-    #      sign the local pipeline into the attacker's TTT account. Defense:
-    #      state-changing endpoints only accept POST with a same-origin
-    #      Origin or Referer, and /ttt/callback (a GET, by OAuth design) only
-    #      accepts a ``state`` this server just issued for its own /login.
-    bind = (ttt_config.auth_server_bind or "127.0.0.1").strip()
-    allowed_hosts = set(_LOOPBACK_HOSTS)
-    if bind and bind not in {"0.0.0.0", "127.0.0.1", "::1", "[::1]", "localhost"}:
-        allowed_hosts.add(bind.lower())
-
-    @app.middleware("http")
-    async def host_and_origin_check(request: Request, call_next):
-        # Host allowlist (DNS-rebinding defense)
-        raw_host = request.headers.get("host") or ""
-        host_name = raw_host.split(":")[0].strip("[]").lower()
-        if host_name and host_name not in allowed_hosts:
-            return PlainTextResponse(
-                f"Host header '{raw_host}' is not allowed.\n"
-                "If you reach this server via a non-loopback name, set "
-                "[TTT].auth_server_bind in config.ini to that name.",
-                status_code=403,
-            )
-
-        # Origin/Referer check on state-changing methods. Browsers send
-        # one or both on every cross-origin request; we require the value
-        # to point at us. Requests with neither header (curl, scripts) are
-        # also rejected — there is no legitimate non-browser caller of
-        # these endpoints, and accepting headerless POSTs would re-open
-        # the CSRF gap that <img>-style attacks would otherwise hit.
-        if request.method in ("POST", "PUT", "PATCH", "DELETE"):
-            origin = request.headers.get("origin")
-            referer = request.headers.get("referer")
-            check_value = origin or referer
-            if not check_value:
-                return PlainTextResponse(
-                    "Missing Origin/Referer on state-changing request.",
-                    status_code=403,
-                )
-            # Same origin means same scheme, host AND port: another program's
-            # page on this machine (http://localhost:3000) shares our host
-            # but is a different origin. Our own origin is whatever the
-            # request's Host names (the port is configurable), with the
-            # scheme a TLS-terminating proxy reports.
-            parsed = urlsplit(check_value)
-            claimed = _origin_of(parsed.scheme, parsed.netloc)
-            own = _origin_of(
-                request.headers.get("x-forwarded-proto") or request.url.scheme,
-                raw_host,
-            )
-            if claimed is None or claimed != own or claimed[1] not in allowed_hosts:
-                return PlainTextResponse(
-                    f"Origin '{check_value}' does not match this server.",
-                    status_code=403,
-                )
-
-        return await call_next(request)
+    protect(app, ttt_config.auth_server_bind)
 
     if on_local_action is not None:
 
@@ -1972,7 +1884,7 @@ def create_app(
         proto = request.headers.get("x-forwarded-proto") or request.url.scheme
         host = request.headers.get("host") or request.url.netloc
         hostname = (request.url.hostname or host.split(":")[0]).strip("[]").lower()
-        if hostname not in _LOOPBACK_HOSTS and not hostname.startswith("127."):
+        if hostname not in LOOPBACK_HOSTS and not hostname.startswith("127."):
             # TTT only returns sign-in codes to a loopback address on the
             # camera's own machine, so a dashboard opened over the LAN can't
             # finish sign-in. Say so instead of failing on TTT's side.
