@@ -272,3 +272,17 @@ which is above `0.0.1`.
   name, and the 1.0.0 installer does not migrate a VideoGrouper install
   (see "Upgrading from 0.5.x" in `docs/GETTING_STARTED.md`).
 - Model releases (`field-outline-vX.Y.Z`, ...) are published with `--latest=false`.
+
+### Video folder: check on a Windows install of the release
+
+The install job in CI covers the folder permission and a file saved by the service. Check
+these by hand with the signed installer, using an empty folder outside Soccer-Cam's own:
+
+- [ ] Windows' question names the signed publisher and opens in front of the folder window.
+- [ ] **No** (and leaving the question until it closes) changes nothing: same folder
+      permissions, same setting, and the window says how to try again.
+- [ ] **Yes** adds one entry to the folder, `NT SERVICE\SoccerCamService` with Modify.
+- [ ] The installed service saves in that folder itself, and a finished game is moved there
+      completely and still opens from the dashboard.
+- [ ] The same for a folder on a second drive.
+- [ ] A network folder: either it works the same way, or the window says why it can't be used.
