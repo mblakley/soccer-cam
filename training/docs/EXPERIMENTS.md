@@ -20,6 +20,8 @@ with the hare's finds, two passages of Fairport 05.30, and all of Fairport 05.28
 - **The gain is not the hare's.** With the hare's finds alone, metres regain 1 mark (far), and fail the rule by themselves; no charge
   regains 5 (2 near) and passes. All 11 near marks that metres regain are three passages of Fairport 05.28 with Detector B's finds
   (25:05, 75:12 and 80:31 after the kick-off), where the ball was the best find and was not chosen.
+- One of the five passages is no case: at 14:56 and 15:01 of the same game the path gets right although the ball is not among the
+  finds. Without it metres still pass, with 4 passages better and none worse.
 - With Detector B's finds on the clips of the hare's games neither way passes, for too few passages. On Western 05.30 no charge
   brings the time on the right ball from 88.0 to 99.4 of 112 s, metres to 91.0.
 - No spare ball far from the players was followed more under either way. One was in the material (Fairport 05.30, the corner), so the

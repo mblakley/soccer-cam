@@ -147,7 +147,8 @@ def test_the_table_and_the_films_come_from_the_finished_paths(
 
     def pretend(source, clip, first, last):
         clip.write_bytes(b"x")
-        return first - 10, last - first + 10
+        start = max(0, first - 10)
+        return start, last - start
 
     drawn = []
     monkeypatch.setattr(game_table, "cut", pretend)
@@ -156,7 +157,7 @@ def test_the_table_and_the_films_come_from_the_finished_paths(
     args += ["--game-dir", tmp_path, "--out", tmp_path / "films"]
     game_table.main([str(v) for v in args])
     assert len(drawn) == 6 and sum("--below" in d for d in drawn) == 3
-    work = tmp_path / "films" / "loss" / "path-hare"
+    work = tmp_path / "films" / "turns" / "path-hare"
     camera = json.loads((work / "clip-framer-camera-path.json").read_text())
     assert len(camera["frames"]) == 1210
     assert json.loads((work / "cpu-receipt.json").read_text())["source_sha256"] != (
