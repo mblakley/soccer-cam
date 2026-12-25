@@ -96,12 +96,16 @@ can be judged, and both mistakes score above 0.7. It trained on all ten games, s
 Then 40 of the taken moments, drawn by chance, are looked at twice: by the assistant that runs this and by a second one that starts fresh; neither sees a score or whose find it is. Where the two differ, it counts as wrong.
 **Fewer than 38 right: no training.** The labels carry their own source, never "human".
 
-**Three arms, three seeds each,** everything else the same:
+**Is it worth training at all?** Fixed on 2026-12-25, after two of the ten games had been counted: a near position is *contradicted* if Detector B's best find in the same frame lies elsewhere and scores 0.6 or more.
+Only positions that came from another detector than B count, because B cannot contradict itself. Under 5% contradicted: these positions are not the cause, no training. Over 15%: it runs. Between: it runs, but little is
+expected. The two games: Fairport 05.28 15 of 117 (12.8%); Lakefront 06.07 9 of 305 (3.0%), most of them B's own. From 0.8 up it would be 2 of 422, so the limit decides. A contradiction is not a proven mistake (at the 58
+moments both of B's errors scored above 0.7), so the 20 and 20 are looked at as well.
+
+**The arms, three seeds each,** everything else the same. First `asis`, `cleaned` and `none`, about 5 hours with the count; `with` only afterwards:
 - `asis`: the training data as it is;
+- `none`: without all 1,646 machine-made positions near the camera;
 - `cleaned`: without the machine-made positions near the camera at which Detector B has no find of 0.3 or more within 30 px;
 - `with`: `cleaned` and the new moments, those in doubt and as many where the hare was right.
-
-**Order:** `asis` against `cleaned` first, about 3.5 hours. The new moments only afterwards.
 
 **Time on the 4070 for all of it, about 9 hours:** Detector B over eight games, a look every 3 s, about 25 minutes each (two games are saved): 3.3 h. Detector B at the machine-made positions near the camera: about
 20 minutes. Nine models at 20 minutes of training and 10 of scoring, as in the last full round: 4.5 h. The hare at the new moments and at the 58: about half an hour. Before that, the code that makes such labels has to be written and tested.
@@ -113,6 +117,22 @@ Then 40 of the taken moments, drawn by chance, are looked at twice: by the assis
 
 The 58 were picked where today's hare was in doubt, so any newly trained model will probably beat its 13. That is why the arms are compared with each other, never with 13. The 58 come from games in the training set: they test
 these moments, not new games. 26 balls are few, so a gain of 1 to 3 says nothing.
+
+## Planned 2026-12-25, not started — Detector B scores the hare's own finds near the camera
+
+**Idea.** Near the camera the hare finds the ball but ranks something else above it, and Detector B ranks it first more often. So B looks only at small crops around the hare's near finds and gives them a new score. Far finds stay as they are.
+**It needs a game neither has seen, and there is none.** Read from both training records: every game with human marks near the camera was in the hare's or in Detector B's training or is held out. Pittsford 05.07, held out for the hare, is one of
+B's 16 training games. Unseen by both are only games of the older camera at about half the resolution, without marks. The held-out games are not used for this choice.
+**What a fresh game needs:** about 150 near marks in at least 50 passages, for an 80% chance to see a gain of 10 points (15 of 100 won, 5 lost) with a 95% interval above 0; about 80 marks for a gain of 15.
+**Proposed rule for 150 marks:** at least 10 more with the ball first, the interval above 0, neither half loses more than 2, far marks unchanged, less than 20 minutes added per game on the 4070 (10 to 15 expected: 18 ms a crop, 10,000 looks, 3 to 5 near finds).
+
+## Planned 2026-12-25 — a panel of assistants in a person's place, only if it is needed
+
+- **It is tested first** on frames with a person's mark: the marked spot and one decoy (a sure find of a detector at least 60 px away in the same frame), in random order, without saying where either comes from. Near and far apart, at least 100 frames each, from at least four games.
+- **It passes for a side** if it picks the marked spot in at least 95% of its answers near the camera and 90% far away, and says "can't tell" at most 10% of the time. A side that fails is not judged by the panel.
+- The 58 answers about the ball at the feet are a second check, reported apart, with "neither" allowed.
+- No detector that is being judged, or that made the marks being checked, is part of the panel.
+- For stretches of a whole game the question is "which spot is the ball, or neither". A stretch with only "can't tell" counts for neither version.
 
 ## 2026-12-25 — 58 answers about the ball at a player's feet near the camera
 
@@ -165,7 +185,7 @@ Lakefront SC 06.07, 577 marks, a look every 8 frames. Only the finds are counted
 
 ## 2026-12-25 — Result on the clips: a charge for finds beside the field does harm; dropping the old one helps a little
 
-The clip part of the plan below, code `15575de1`. Lakefront 06.10, Cuyahoga and Western together, whose saved players come from both searches: 292 marks, 192 s of
+The clip part of the plan below, code `15575de1`. Lakefront 06.10, Cuyahoga and Western together, whose saved players come from both searches (median 23, 25 and 26 on the field a look): 292 marks, 192 s of
 judged time. The hare trained on all three. The whole-game part is still to come, so nothing is chosen yet.
 
 | way | right marks | on the right ball | on a wrong object | losses over 2 s |
@@ -274,7 +294,7 @@ The plan is below ("a whole game beside the released version"). Lakefront SC 06.
   moments with suggestions from an earlier detector, or where finders disagreed; the release leads in every larger one except the near set (87%
   against the reference's 94%). So how the marks were chosen does not explain the gap. The marks do not sit closer to Detector B's finds than to the hare's.
 - **Three passages were filmed.** In the quiet one both follow well. In the other two the hare looks at the wrong part of the field several times.
-- **Charging far finds in another way** (first left out, because the launch command lacked the option; then run from the saved finds):
+- **Charging far finds in another way** (median 5 players on the field, so the charge was off on 88% of the looks; first left out, because the launch command lacked the option; then run from the saved finds):
 
 | hare's finds | degrees, as now | metres | no charge |
 |---|---:|---:|---:|
@@ -321,6 +341,8 @@ detector gained nothing from more games (DECISIONS 2026-06-25).
 7680 px game on the RTX 4070 laptop, 94% of its time. A 4096 px game has fewer tiles.
 
 ## 2026-12-24 — Result: "far from the players" in metres passes its rule; its gain comes from Detector B's finds
+
+**Players found on the field, median a look** (the charge needs 12): the three clips 23, 25 and 26; Fairport 05.28 22 and 20 in its halves; the two passages of Fairport 05.30 only 11 and 2, so there it was mostly off and they are repeated.
 
 The plan and its rule are below ("is it right to charge a find for lying far from the players?"). Together: three clips
 with the hare's finds, two passages of Fairport 05.30, and all of Fairport 05.28 with Detector B's finds.
