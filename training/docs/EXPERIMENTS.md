@@ -35,6 +35,19 @@ finds themselves, the search times, and where the marks come from.
 the path within 2 px at 99% of them, and pan, tilt and lens within 0.25 degrees in 99% of the pictures. If it fails, no
 whole game is run until the reason is known. A second path with the old players shows how much they mattered on these minutes. No marks are read.
 
+**Result: it passes** (commit `327cafe5`, 1,194 looks).
+
+| our tools beside release 0.6.1 | with both player searches | with the whole picture only, as before |
+|---|---|---|
+| ball finds | 14,215 and 14,215, one of each without a partner | |
+| player boxes | 50,987 and 50,987, all the same | |
+| players on the field, median a look | 27 and 27 | |
+| path within 2 px | **100% of the looks** | 72% |
+| camera within 0.25 degrees | **100% of the pictures**, 0.01 at most | 39%, 61 degrees at most |
+
+So the `release` line of the whole-game test now is what release 0.6.1 does with the same recording and outline. The wrong player search was no small matter: on these four minutes it changed
+the path at 28% of the looks and the view in 61% of the pictures. Leaving out finds on the recording's timestamp made no difference here. Not covered: warm-up and half time, the product's own field outline, and a saved seam profile.
+
 **The practice clips.** The released steps also search the four clips, and their players are put beside the saved ones. Players on the field, median a look, from
 the saved files: 23, 25 and 26 on Lakefront 06.10, Cuyahoga and Western, but **8 on Fairport 05.28**, with 12 or more on 21% of the looks.
 
