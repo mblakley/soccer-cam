@@ -56,7 +56,7 @@ when it is switched off. "Back to before" restores what it had when the first ch
   says so and puts back what the camera had, also after a lost connection or when the app was closed in the middle. The recording
   shows the jumps, so do it before the game.
 - Tried with a real Duo 3 on December 25, 2026, through a window with an insect screen, run on a computer: from three different
-  starting values it ended at up/down 14 four times, and the lawn ran straight across the seam. Not tried yet: on a field, and from a
+  starting values it ended at up/down 14 or 15 and sideways 8 to 10, four times out of four, and the lawn ran straight across the seam. Not tried yet: on a field, and from a
   phone. Always look at the result before the game.
 - Sideways is measured at about a third of the picture's height, where most of the play is. Things right in front of the camera
   stay shifted.
