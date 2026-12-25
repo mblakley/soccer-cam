@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import html
 import logging
-import os
 import types
 import typing
 from pathlib import Path
@@ -34,8 +33,7 @@ from video_grouper.utils.config import (
     load_config,
     save_config,
 )
-from video_grouper.utils.service_access import cannot_save_in
-from video_grouper.web import chrome
+from video_grouper.web import chrome, folder_list
 
 logger = logging.getLogger(__name__)
 
@@ -203,25 +201,6 @@ section.cfg {
   font-style: italic;
 }
 
-/* A folder: its path and the button that lists the computer's folders. */
-.folder { display: flex; gap: 8px; max-width: 580px; }
-.folder input { flex: 1; min-width: 0; max-width: none; }
-.folder .btn { flex: none; }
-.folder-list { max-width: 580px; margin-top: 8px; }
-.folder-list .row { margin-bottom: 12px; }
-.path-list { display: flex; flex-direction: column; gap: 4px; max-height: 280px; overflow-y: auto; }
-.path-chip {
-  padding: 8px 12px;
-  text-align: left;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--color-text-primary);
-  background: var(--color-bg-input);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-.path-chip:hover { background: var(--color-bg-hover); border-color: var(--color-accent); }
 section.cfg:has(#finished-games option[value="keep"]:checked) .finished-folder { display: none; }
 
 /* On/off control. The :has() selectors keep the highlight in sync with the
@@ -359,6 +338,7 @@ __CHROME_TOPBAR__
   }));
 })();
 </script>
+__FOLDER_JS__
 </body>
 </html>
 """
@@ -500,19 +480,9 @@ _FINISHED_GAMES = (
 )
 
 
-def _render_folder(name: str, label: str, path: str) -> str:
-    return (
-        '<div class="folder">'
-        f'<input id="{name}" name="{name}" type="text" value="{html.escape(path)}" '
-        f'aria-label="{label}" spellcheck="false">'
-        f'<button type="button" class="btn btn-secondary" data-choose="{name}">'
-        "Choose&hellip;</button></div>"
-        f'<div class="panel folder-list" data-list="{name}" hidden></div>'
-    )
-
-
-def _render_folders(config: Config) -> str:
-    """Where new games are saved, and where finished ones go."""
+def _render_folders(config: Config, problems: dict[str, str]) -> str:
+    """Where new games are saved, and where finished ones go. *problems*: by field,
+    why a folder can't be used."""
     choices = _FINISHED_GAMES
     current = config.archive.after_upload
     if current not in {value for value, _ in choices}:
@@ -528,18 +498,26 @@ def _render_folders(config: Config) -> str:
         '<div class="cfg-field">'
         '<label class="cfg-field-label" for="STORAGE.path">new games</label>'
         '<div class="cfg-field-control">'
-        + _render_folder("STORAGE.path", "Folder for new games", config.storage.path)
-        + '<p class="hint">Only new games go to this folder. Videos you already have '
+        + folder_list.field(
+            "STORAGE.path",
+            "Folder for new games",
+            config.storage.path,
+            problems.get("STORAGE.path", ""),
+        )
+        + '<p class="hint">Only new games are saved here. Videos you already have '
         "stay where they are.</p></div></div>"
         '<div class="cfg-field">'
         '<label class="cfg-field-label" for="finished-games">finished games</label>'
         '<div class="cfg-field-control">'
         f'<select id="finished-games" name="ARCHIVE.after_upload">{options}</select>'
         '<div class="finished-folder" style="margin-top:8px">'
-        + _render_folder(
-            "ARCHIVE.path", "Folder for finished games", config.archive.path
+        + folder_list.field(
+            "ARCHIVE.path",
+            "Folder for finished games",
+            config.archive.path,
+            problems.get("ARCHIVE.path", ""),
         )
-        + '<p class="hint">After a game is uploaded, its videos move here.</p>'
+        + '<p class="hint">After a game finishes uploading, its videos move to this folder.</p>'
         "</div></div></div></section>"
     )
 
@@ -611,9 +589,15 @@ def _apply_tracking(current: Config, new: Config, choice: str | None) -> str:
 
 
 def _render_page(
-    config: Config, flash: str = "", onboarding_complete: bool = True
+    config: Config,
+    flash: str = "",
+    onboarding_complete: bool = True,
+    problems: dict[str, str] | None = None,
 ) -> str:
-    sections: list[str] = [_render_folders(config), _render_tracking(config)]
+    sections: list[str] = [
+        _render_folders(config, problems or {}),
+        _render_tracking(config),
+    ]
     rail: list[str] = [
         '<li><a data-anchor="sec-video-folders" href="#sec-video-folders">Video folders</a></li>',
         '<li><a data-anchor="sec-tracking" href="#sec-tracking">Ball tracking</a></li>',
@@ -640,6 +624,7 @@ def _render_page(
             + chrome.topbar("/config", onboarding_complete=onboarding_complete),
         )
         .replace("__FLASH__", flash)
+        .replace("__FOLDER_JS__", folder_list.JS)
         .replace("__SECTIONS__", "\n".join(sections))
         .replace("__RAIL__", "\n".join(rail))
     )
@@ -738,17 +723,30 @@ def _apply_form(current: Config, form_data: dict[str, str]) -> tuple[Config, lis
 # ---------------------------------------------------------------------------
 
 
-def _unusable_folders(current: Config, new: Config) -> list[str]:
-    """Folders just changed in ``new`` that the Windows service cannot save in."""
-    if os.name != "nt":
-        return []
-    problems = []
-    for was, now in (
-        (current.storage.path, new.storage.path),
-        (current.archive.path, new.archive.path),
-    ):
-        if now.strip() and now != was and (problem := cannot_save_in(now.strip())):
-            problems.append(video_folder.advice(now.strip(), problem))
+def _apply_folders(
+    current: Config, new: Config, form_data: dict[str, str]
+) -> dict[str, str]:
+    """Put the folders chosen into ``new``, made where they are new. Returns, by
+    field, why one can't be used. A folder that wasn't changed isn't checked."""
+    problems = {}
+
+    def chosen(name: str, was: str) -> str:
+        text = form_data.get(name, "").strip()
+        if not text or text == was:
+            return was
+        folder, problem = video_folder.prepare(text, was)
+        if problem:
+            problems[name] = problem
+        return folder
+
+    new.storage.path = chosen("STORAGE.path", current.storage.path)
+    after = form_data.get("ARCHIVE.after_upload")
+    if after in ("keep", "copy", "move", "discard"):
+        new.archive.after_upload = after
+    if new.archive.after_upload in ("copy", "move"):
+        new.archive.path = chosen("ARCHIVE.path", current.archive.path)
+        if not new.archive.path and not any(t.archive_path for t in new.teams.values()):
+            problems["ARCHIVE.path"] = "Choose a folder for finished games."
     return problems
 
 
@@ -802,8 +800,6 @@ def build_router(config_path: Path) -> APIRouter:
         if not errors:
             problem = _apply_tracking(config, new_config, form_data.get("tracking"))
             errors = [problem] if problem else []
-        if not errors:
-            errors = _unusable_folders(config, new_config)
         if errors:
             err_items = "".join(f"<li>{html.escape(e)}</li>" for e in errors)
             flash = (
@@ -812,6 +808,15 @@ def build_router(config_path: Path) -> APIRouter:
             )
             return HTMLResponse(
                 _render_page(config, flash=flash, onboarding_complete=_done()),
+                status_code=422,
+            )
+
+        problems = _apply_folders(config, new_config, form_data)
+        if problems:
+            return HTMLResponse(
+                _render_page(
+                    new_config, onboarding_complete=_done(), problems=problems
+                ),
                 status_code=422,
             )
 

@@ -925,8 +925,7 @@ tbody tr:hover {
 /* ------------------------------------------------------------ code, data -- */
 
 code,
-kbd,
-.path-chip {
+kbd {
   font-family: var(--font-mono);
   font-size: 12px;
   padding: 2px 6px;
@@ -972,13 +971,69 @@ pre code {
   background: none;
 }
 
+/* Choosing a folder (web/folder_list.py): its path, and the list of folders */
+.folder {
+  display: flex;
+  gap: 8px;
+  max-width: 580px;
+}
+
+.folder input {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+  font-family: var(--font-mono);
+}
+
+.folder .btn {
+  flex: none;
+}
+
+.folder-list {
+  max-width: 580px;
+  margin-top: 8px;
+}
+
+.folder-list .row {
+  margin-bottom: 12px;
+}
+
+.folder-list strong {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .path-list {
-  list-style: none;
-  padding: 0;
-  margin: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.path-chip {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 12px;
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--color-text-primary);
+  background: var(--color-bg-input);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.path-chip:hover {
+  background: var(--color-bg-hover);
+  border-color: var(--color-accent);
+}
+
+.path-chip small {
+  color: var(--color-text-secondary);
 }
 
 /* Key/value pairs — the dominant shape on status pages */

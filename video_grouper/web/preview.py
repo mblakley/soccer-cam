@@ -327,12 +327,11 @@ def render_all() -> dict[str, str]:
         setup_router._camera_settings_body(ready, plan=True),
     )
     # Examples: this computer's own drives make no difference.
-    refused = r"Soccer-Cam can't save files in D:\Games (Access is denied)."
     pages["waiting-for-drive.html"] = waiting_page.render(
-        Path("S:/Soccer-Cam"), "The drive is not there.", connected=False
+        Path("S:/Soccer-Cam"), connected=False
     )
     pages["waiting-for-access.html"] = waiting_page.render(
-        Path("D:/Games"), refused, connected=True
+        Path("D:/Games"), connected=True
     )
 
     # The YouTube step: before connecting, the last step, and done.

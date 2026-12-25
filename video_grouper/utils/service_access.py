@@ -39,6 +39,8 @@ ACCOUNT = rf"NT SERVICE\{SERVICE_NAME}"
 ACCOUNT_SID = "S-1-5-80-481381018-2484195316-2484281963-1208054232-3188436020"
 
 MODIFY = 0x1301BF  # read, write and delete, not changing who may
+# See the names in a folder and make new folders in it, and nothing else.
+NEW_FOLDERS = 0x12008D
 # What an account that runs a service belongs to: Everyone, Authenticated Users,
 # Users, Service, All Services, Local, Console Logon, This Organization.
 _ITS_GROUPS = {
@@ -69,14 +71,8 @@ def cannot_save_in(folder: str | Path) -> str:
     path = Path(folder)
     made: list[Path] = []
     try:
-        missing = [p for p in (path, *path.parents) if not p.exists()]
-        for parent in reversed(missing):
-            parent.mkdir()
-            made.append(parent)
-        # Not tempfile: on Windows it tries thousands of names when refused.
-        trial = path / f".soccer-cam-{uuid.uuid4().hex}.tmp"
-        trial.touch(exist_ok=False)
-        trial.unlink()
+        make_folder(path, made)
+        _save_something(path)
         return ""
     except OSError as exc:
         reason = exc.strerror or str(exc)
@@ -87,9 +83,47 @@ def cannot_save_in(folder: str | Path) -> str:
     return f"Soccer-Cam can't save files in {path} ({reason})."
 
 
+def make_folder(folder: Path, made: list[Path] | None = None) -> None:
+    """Make *folder* and those above it. In a person's Videos the service may only
+    make folders, so one it made there does not let it in until it adds itself, as
+    its owner. Adds what it made to *made*, the top one first."""
+    missing = [p for p in (folder, *folder.parents) if not p.exists()]
+    for path in reversed(missing):
+        path.mkdir()
+        if made is not None:
+            made.append(path)
+        if sys.platform == "win32":
+            try:
+                _save_something(path)
+            except PermissionError:
+                let_itself_in(path)
+
+
+def _save_something(folder: Path) -> None:
+    # Not tempfile: on Windows it tries thousands of names when refused.
+    trial = folder / f".soccer-cam-{uuid.uuid4().hex}.tmp"
+    trial.touch(exist_ok=False)
+    trial.unlink()
+
+
+def let_itself_in(folder: Path) -> None:
+    """Add the service's account to a folder this program made. Not through a
+    handle, as elsewhere here: opening one asks for more than an owner has."""
+    import pywintypes
+    import win32security
+
+    kind = win32security.DACL_SECURITY_INFORMATION
+    try:
+        descriptor = win32security.GetFileSecurity(str(folder), kind)
+        entry = f"(A;OICI;{MODIFY:#x};;;{ACCOUNT_SID})"
+        win32security.SetFileSecurity(str(folder), kind, _with(descriptor, entry))
+    except pywintypes.error as exc:
+        raise PermissionError(exc.winerror, exc.strerror, str(folder)) from exc
+
+
 def account_may_save_in(folder: Path) -> bool:
-    """Whether the service's account can use *folder*, seen from another account
-    (the tray's). True for a drive that keeps no access lists."""
+    """Whether the service's account can use *folder*, seen from another account.
+    True for a drive that keeps no access lists."""
     import pywintypes
     import win32security
 
@@ -147,9 +181,13 @@ def command() -> int:
 
 def forget_account() -> int:
     """``--forget-service-account``, run by the uninstaller: delete the profile
-    folder Windows made for the account (C:\\Users\\SoccerCamService)."""
+    folder Windows made for the account (C:\\Users\\SoccerCamService), and take back
+    its right in the person's Videos folder."""
     import win32profile
 
+    from video_grouper.utils import video_folder
+
+    video_folder.close_videos()
     try:
         win32profile.DeleteProfile(ACCOUNT_SID)
     except Exception as exc:  # there is none, or it is still in use
@@ -404,21 +442,61 @@ def _add_account(handle: Any, is_folder: bool) -> None:
     import win32security
 
     kind = win32security.DACL_SECURITY_INFORMATION
-    text = win32security.ConvertSecurityDescriptorToStringSecurityDescriptor(
-        win32security.GetKernelObjectSecurity(handle, kind),
-        win32security.SDDL_REVISION_1,
-        kind,
-    )
+    descriptor = win32security.GetKernelObjectSecurity(handle, kind)
     entry = f"(A;{'OICI' if is_folder else ''};{MODIFY:#x};;;{ACCOUNT_SID})"
+    win32security.SetKernelObjectSecurity(handle, kind, _with(descriptor, entry))
+
+
+def _with(descriptor: Any, entry: str) -> Any:
+    """The access list with one more entry, and the rest of it kept."""
+    import win32security
+
+    text = win32security.ConvertSecurityDescriptorToStringSecurityDescriptor(
+        descriptor,
+        win32security.SDDL_REVISION_1,
+        win32security.DACL_SECURITY_INFORMATION,
+    )
     # Windows wants a file's own entries before those it inherits.
     inherited = re.search(r"\([^;()]*;[A-Z]*ID[A-Z]*;", text)
     at = inherited.start() if inherited else len(text)
-    descriptor = win32security.ConvertStringSecurityDescriptorToSecurityDescriptor(
+    changed = win32security.ConvertStringSecurityDescriptorToSecurityDescriptor(
         text[:at] + entry + text[at:], win32security.SDDL_REVISION_1
     )
-    if descriptor.GetSecurityDescriptorControl()[0] & 0x400:  # SE_DACL_AUTO_INHERITED
-        descriptor.SetSecurityDescriptorControl(0x500, 0x500)  # keep it
-    win32security.SetKernelObjectSecurity(handle, kind, descriptor)
+    if changed.GetSecurityDescriptorControl()[0] & 0x400:  # SE_DACL_AUTO_INHERITED
+        changed.SetSecurityDescriptorControl(0x500, 0x500)  # keep it
+    return changed
+
+
+def allow_new_folders(folder: Path, allowed: bool = True) -> None:
+    """Let the account make folders in *folder*, or no longer: the entry is for this
+    folder alone, not for what is in it. Raises what went wrong."""
+    import win32security
+
+    if not keeps_access_lists(folder):
+        return
+    kind = win32security.DACL_SECURITY_INFORMATION
+    with opened_in_place(folder, folder) as handle:
+        descriptor = win32security.GetKernelObjectSecurity(handle, kind)
+        dacl = descriptor.GetSecurityDescriptorDacl()
+        if dacl is None:  # no list: open to all
+            return
+        ours = [
+            i
+            for i in range(dacl.GetAceCount())
+            if dacl.GetAce(i)[:2] == ((0, 0), NEW_FOLDERS)
+            and win32security.ConvertSidToStringSid(dacl.GetAce(i)[2]) == ACCOUNT_SID
+        ]
+        if bool(ours) == allowed:
+            return
+        if allowed:
+            entry = f"(A;;{NEW_FOLDERS:#x};;;{ACCOUNT_SID})"
+            descriptor = _with(descriptor, entry)
+        else:
+            for i in reversed(ours):
+                dacl.DeleteAce(i)
+            descriptor.SetSecurityDescriptorDacl(True, dacl, False)
+            descriptor.SetSecurityDescriptorControl(0x500, 0x500)
+        win32security.SetKernelObjectSecurity(handle, kind, descriptor)
 
 
 def warn_if_unlimited() -> None:

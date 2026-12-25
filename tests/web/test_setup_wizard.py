@@ -33,7 +33,8 @@ _SAME_ORIGIN = {"origin": "http://localhost:8765"}
 def usable_folders(monkeypatch):
     """The tests' folders ("/data/games") count as usable, and are not made."""
     monkeypatch.setattr(
-        "video_grouper.web.setup.router.cannot_save_in", lambda path: ""
+        "video_grouper.utils.video_folder.prepare",
+        lambda chosen, in_use="": (chosen, ""),
     )
 
 
@@ -1246,25 +1247,23 @@ def test_a_picture_already_set_still_gets_its_card_after_apply(client, fake_reol
     assert "Picture" in page
 
 
-@pytest.mark.skipif(os.name != "nt", reason="the Windows service's account")
 def test_a_folder_the_service_cannot_use_is_refused(client, monkeypatch):
     monkeypatch.setattr(
-        "video_grouper.web.setup.router.cannot_save_in", lambda path: f"No: {path}"
+        "video_grouper.utils.video_folder.prepare",
+        lambda chosen, in_use="": (chosen, f"No: {chosen}"),
     )
     client.get("/setup/welcome")
     resp = client.post("/setup/storage", data={"storage_path": r"E:\Games & more"})
     assert resp.status_code == 422
     assert "No: E:" in resp.text and "Games &amp; more" in resp.text
-    assert "Video folder..." in resp.text and "icacls" not in resp.text
 
 
-@pytest.mark.skipif(os.name != "nt", reason="the tray is Windows'")
-def test_a_folder_chosen_in_the_tray_is_the_one_setup_shows(client, config_path):
+def test_a_folder_chosen_in_settings_is_the_one_setup_shows(client, config_path):
     """Also after the restart of the service that follows, and until the step is
     answered with another."""
     client.get("/setup/welcome")
     client.post("/setup/storage", data={"storage_path": str(config_path.parent)})
-    chosen = str(config_path.parent / "chosen in the tray")
+    chosen = str(config_path.parent / "chosen in settings")
     create_default_config(config_path, chosen)
     assert chosen in client.get("/setup/storage").text
     discard(client.cookies.get(cookie_name()))
