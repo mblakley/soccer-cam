@@ -37,6 +37,22 @@ whole game is run until the reason is known. A second path with the old players 
 **The practice clips.** The released steps also search the four clips, and their players are put beside the saved ones. Players on the field, median a look, from
 the saved files: 23, 25 and 26 on Lakefront 06.10, Cuyahoga and Western, but **8 on Fairport 05.28**, with 12 or more on 21% of the looks.
 
+## 2026-12-25 — Counted again from the finds alone: near the camera the hare ranks the ball first less often
+
+Lakefront SC 06.07, 577 marks, a look every 8 frames. Only the finds are counted, so the missing players of the whole-game test do not matter. The hare trained on this game.
+
+| the ball is | hare, near (102) | Detector B, near | reference detector, near | hare, far (475) | Detector B, far | reference detector, far |
+|---|---:|---:|---:|---:|---:|---:|
+| the best find | 67% | 89% | 83% | 57% | 63% | 56% |
+| among the finds, not the best | 25% | 1% | 11% | 24% | 23% | 24% |
+| not found | 2% | 3% | 6% | 16% | 14% | 21% |
+| left out before choosing | 7% | 7% | - | 2% | 0% | - |
+
+- **Near the camera the hare finds the ball but ranks something else above it** in a quarter of the marks. Far away it is close to Detector B.
+- The 7 near marks left out are one passage of 14 s where the game ball rests on the line, so the rule for balls lying still drops it. One
+  passage is no reason to change the rule.
+- On the clips nearly all the time on a wrong object is one stretch of Western, about 20 s, mostly with the ball near the camera.
+
 ## 2026-12-25 — Result on the clips: a charge for finds beside the field does harm; dropping the old one helps a little
 
 The clip part of the plan below, code `15575de1`. Lakefront 06.10, Cuyahoga and Western together, whose saved players come from both searches: 292 marks, 192 s of
