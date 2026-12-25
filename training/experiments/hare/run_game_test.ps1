@@ -23,6 +23,8 @@
 # minute, drawn from the hare's path (-Film names another) and from the released version's. Runs from
 # a clean Git checkout, as a job of the worker's queue (training/docs/FLEET.md); its account must be able to open
 # the server's shares. Refuses to start while a model is training. Safe to run again: finished parts are kept.
+# -SearchOnly hare,b searches with these finders and stops: no marks are copied, no path is chosen, nothing is scored.
+# For a held-out game, whose finds can be made before the way of choosing is fixed.
 param(
   [Parameter(Mandatory)][string]$Work,
   [Parameter(Mandatory)][string]$Server,
@@ -40,6 +42,7 @@ param(
   [string[]]$Crowd = @(),
   [switch]$Release,
   [string]$Film = 'hare',
+  [string[]]$SearchOnly = @(),
   [int]$Batch = 0,
   [string]$Provider = 'CUDAExecutionProvider',
   [double]$KeepFreeGB = 60,
@@ -48,6 +51,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $Stretches = @($Stretches -split ',' | Where-Object { $_ })   # a list given with -File arrives as one text
 $Crowd = @($Crowd -split ',' | Where-Object { $_ })
+$SearchOnly = @($SearchOnly -split ',' | Where-Object { $_ })
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 Set-Location $repo
 if (-not $Python) { $Python = "$repo\.venv\Scripts\python.exe" }
@@ -83,7 +87,9 @@ Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytes
       'tests/test_hare_game_table.py', 'tests/test_hare_clip_film.py')
 
 $source = "\\$Server\video\$Game"
-foreach ($f in 'game.json', 'ball_labels.jsonl', 'autocam_detections.jsonl') { Copy-Item "$source\$f" "$seg\$f" -Force }
+if ($SearchOnly | Where-Object { $_ -notin 'hare', 'b' }) { Stop-Run 'refused: -SearchOnly takes hare and b' }
+$beside = if ($SearchOnly) { @('game.json') } else { @('game.json', 'ball_labels.jsonl', 'autocam_detections.jsonl') }
+foreach ($f in $beside) { Copy-Item "$source\$f" "$seg\$f" -Force }
 $info = Get-Content "$seg\game.json" -Raw | ConvertFrom-Json
 $offset = @{}
 foreach ($s in $info.segments) { $offset[$s.seg] = $s.global_offset }
@@ -132,20 +138,25 @@ if ($Every % $bEvery) { Stop-Run 'refused: with -Release, -Every must be a multi
 $n = 0
 foreach ($h in $halves) {
   $n++
-  if (-not (Test-Path "$Work\rows\hare-h$n.json")) {
+  if ((-not $SearchOnly -or 'hare' -in $SearchOnly) -and -not (Test-Path "$Work\rows\hare-h$n.json")) {
     $call = @('-m', 'training.experiments.hare.clip_finds', '--game-dir', $seg, '--play', "$($h[0]):$($h[1])",
               '--run', $HareDir, '--stage', "$Work\stage", '--every', "$Every", '--provider', $Provider,
               '--out', "$Work\rows\hare-h$n.json", '--require-clean')
     if ($Batch) { $call += '--batch', "$Batch" }
     Run $call
   }
-  if (-not (Test-Path "$Work\rows\b-h$n.json")) {
+  if ((-not $SearchOnly -or 'b' -in $SearchOnly) -and -not (Test-Path "$Work\rows\b-h$n.json")) {
     $first = [math]::Ceiling($h[0] / $Every) * $Every
     Run @('-m', 'training.cli.b_person_rows', '--game-json', "$seg\game.json", '--segments-dir', $seg,
           '--b-model', $BModel, '--b-sha256', $BSha, '--person-model', $PersonModel, '--person-sha256', $PersonSha,
           '--start', "$first", '--end', "$($h[1])", '--stride', "$bEvery", '--provider', $Provider,
           '--output', "$Work\rows\b-h$n.json")
   }
+}
+if ($SearchOnly) {
+  foreach ($f in $copied) { Remove-Item -LiteralPath $f }
+  Say "DONE: searched with $($SearchOnly -join ' and '); nothing chosen or scored; the copied recordings are deleted"
+  exit 0
 }
 $play = ($halves | ForEach-Object { "$($_[0]):$($_[1])" }) -join ','
 $calls = @()

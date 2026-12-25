@@ -5,9 +5,11 @@
 #       -Work <private folder> -GameWork <finished folder of run_game_test.ps1 -Release> `
 #       [-ClipWork <work folder of run_clip_finds.ps1>] [-Only <way,way>]
 #
+# A way that looks more often than a finder's saved finds is left out for that clip or game, and named.
 # Paths already in <GameWork>\out are scored as they are. Writes <Work>\out\<material>\<way>, one table for each clip
 # and for the game (<Work>\table-<material>.json), and for the hare with a charge on finds beside the field the
-# marks regained and lost against the hare as it is (<Work>\reports, <Work>\outside.json). Runs on the processor, from a
+# marks regained and lost against the hare as it is (<Work>\reports, <Work>\outside.json); the same for the release's
+# (<Work>\reports-release, <Work>\outside-release.json). Runs on the processor, from a
 # clean Git checkout, as a job of the worker's queue (training/docs/FLEET.md). Refuses to start while a model is
 # training. Safe to run again: finished parts are kept.
 param(
@@ -16,6 +18,7 @@ param(
   [string]$ClipWork,
   [string[]]$Clips = @('p01', 'p03', 'long01', 'fresh1'),
   [string[]]$Only = @(),
+  [int]$HareEvery = 8,   # how often the hare searched the game
   [string]$Python
 )
 $ErrorActionPreference = 'Stop'
@@ -54,6 +57,9 @@ $ways = [ordered]@{
   'hare-off'       = @('hare', 8, ($spare + @('--crowd', 'off')))
   'hare-off-out1'  = @('hare', 8, ($spare + @('--crowd', 'off', '--outside-weight', '0.37')))
   'hare-off-out2'  = @('hare', 8, ($spare + @('--crowd', 'off', '--outside-weight', '0.135')))
+  'release-off'    = @('b', 4, @('--crowd', 'off'))
+  'release-off-out1' = @('b', 4, @('--crowd', 'off', '--outside-weight', '0.37'))
+  'hare-every4'    = @('hare', 4, $spare)
   'both8-off-out1' = @('both', 8, ($spare + @('--crowd', 'off', '--outside-weight', '0.37')))
 }
 foreach ($o in $Only) { if (-not $ways.Contains($o)) { Stop-Run "refused: no way is called $o" } }
@@ -74,8 +80,12 @@ Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytes
       'tests/test_clip_framer.py', 'tests/test_homegrown_clip_framer.py')
 
 # every way for one clip or game, side by side in threes, then scores and one table
-function Measure-Ways([string]$name, [string[]]$video, [string[]]$players, [hashtable]$finds, [string]$marks, [string]$play) {
+function Measure-Ways([string]$name, [string[]]$video, [string[]]$players, [hashtable]$finds, [string]$marks, [string]$play, [hashtable]$step) {
   $here = "$Work\out\$name"
+  $all = $names
+  $names = @($all | Where-Object { $f = if ($ways[$_][0] -eq 'both') { 'b' } else { $ways[$_][0] }; $ways[$_][1] % $step[$f] -eq 0 })
+  $not = @($all | Where-Object { $_ -notin $names })
+  if ($not) { Say "$name is searched too rarely for: $($not -join ', ')" }
   $calls = @()
   foreach ($w in $names) {
     $o = "$here\$w"
@@ -83,7 +93,7 @@ function Measure-Ways([string]$name, [string[]]$video, [string[]]$players, [hash
     if (Test-Path $o) { Rename-Item $o "$w.unfinished-$(Get-Date -Format HHmmss)" }
     $finder, $every, $more = $ways[$w]
     $from = if ($finder -eq 'both') { @('--finds') + $finds['b'] + @('--also') + $finds['hare'] } else { @('--finds') + $finds[$finder] }
-    $view = if ($w -eq 'release') { 'wide45' } else { 'middle22' }
+    $view = if ($w -like 'release*' -and $w -ne 'release-closer') { 'wide45' } else { 'middle22' }
     $calls += , (@('-m', 'training.experiments.hare.clip_path') + $video + @('--players') + $players + $from +
       @('--every', "$every") + $more + @('--framing', $view, '--out', $o, '--require-clean'))
   }
@@ -102,11 +112,14 @@ function Measure-Ways([string]$name, [string[]]$video, [string[]]$players, [hash
     Run (@('-m', 'training.experiments.hare.game_table', 'table', '--out-dirs', $here, '--play', $play,
            '--out', "$Work\table-$name.json", '--require-clean', '--ways') + $names)
   }
-  $out = @($names | Where-Object { $_ -like 'hare-o*' })
-  if ($out -and -not (Test-Path "$Work\reports\$name.json")) {
-    Run (@('-m', 'training.experiments.hare.lost_ball', 'one', '--work', "$here\hare") + @($out | ForEach-Object { "$here\$_" }) +
-      @('--marks', "$here\hare\marks.json", '--players') + $players + @('--finds') + $finds['hare'] +
-      @('--play', $play, '--out', "$Work\reports\$name.json", '--require-clean'))
+  foreach ($base in 'hare', 'release') {
+    $out = @($names | Where-Object { $_ -like "$base-o*" })
+    $to = if ($base -eq 'hare') { "$Work\reports\$name.json" } else { "$Work\reports-release\$name.json" }
+    if ($out -and $base -in $names -and -not (Test-Path $to)) {
+      Run (@('-m', 'training.experiments.hare.lost_ball', 'one', '--work', "$here\$base") + @($out | ForEach-Object { "$here\$_" }) +
+        @('--marks', "$here\$base\marks.json", '--players') + $players + @('--finds') + $finds[$ways[$base][0]] +
+        @('--play', $play, '--out', $to, '--require-clean'))
+    }
   }
 }
 
@@ -119,14 +132,8 @@ if ($ClipWork) {
     $b = Get-Content "$i\b.json" -Raw | ConvertFrom-Json
     $looks = @(if ($b.samples) { $b.samples | ForEach-Object { $_.native_frame } } else { $b.frames.PSObject.Properties.Name | ForEach-Object { [int]$_ } })
     if ($looks.Count -lt 2) { Stop-Run "refused: cannot tell how often $i\b.json looks" }
-    $all = $names
-    if ($looks[1] - $looks[0] -gt 4) {
-      $names = @($names | Where-Object { $ways[$_][1] -eq 8 })
-      Say "$c has no finds of Detector B every 4 frames: only $($names -join ', ')"
-    }
     Measure-Ways $c @('--case', "$i\case.json", '--frame-map', "$i\map.json", '--field', "$i\field_polygon.json") `
-      @("$i\players.json") @{ hare = @("$ClipWork\finds\$c.json"); b = @("$i\b.json") } $marks "0:$n"
-    $names = $all
+      @("$i\players.json") @{ hare = @("$ClipWork\finds\$c.json"); b = @("$i\b.json") } $marks "0:$n" @{ hare = 4; b = $looks[1] - $looks[0] }
   }
 }
 $seg = "$GameWork\segments"
@@ -144,9 +151,11 @@ foreach ($w in $names) {
 }
 $rows = @("$GameWork\rows\b-h1.json", "$GameWork\rows\b-h2.json")
 Measure-Ways 'game' @('--game-dir', $seg, '--field', "$GameWork\field_polygon.json") $rows `
-  @{ hare = @("$GameWork\rows\hare-h1.json", "$GameWork\rows\hare-h2.json"); b = $rows } '' $play
-$reports = @(Get-ChildItem "$Work\reports" -Filter *.json -ErrorAction SilentlyContinue | ForEach-Object FullName)
-if ($reports -and -not (Test-Path "$Work\outside.json")) {
-  Run (@('-m', 'training.experiments.hare.lost_ball', 'total', '--reports') + $reports + @('--out', "$Work\outside.json", '--require-clean'))
+  @{ hare = @("$GameWork\rows\hare-h1.json", "$GameWork\rows\hare-h2.json"); b = $rows } '' $play @{ hare = $HareEvery; b = 4 }
+foreach ($part in '', '-release') {
+  $reports = @(Get-ChildItem "$Work\reports$part" -Filter *.json -ErrorAction SilentlyContinue | ForEach-Object FullName)
+  if ($reports -and -not (Test-Path "$Work\outside$part.json")) {
+    Run (@('-m', 'training.experiments.hare.lost_ball', 'total', '--reports') + $reports + @('--out', "$Work\outside$part.json", '--require-clean'))
+  }
 }
 Say 'DONE: every way chosen and scored'

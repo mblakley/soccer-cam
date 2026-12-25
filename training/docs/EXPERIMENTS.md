@@ -32,6 +32,10 @@ the field), and `both8-off-out1`. Expected: `hare-off-out1` keeps most of the 39
 It is judged as the charge is, with one more condition for every way without the old charge: no more passages of 10 s or more
 beside the field (`outside_long`) than `hare` has. If several pass, the one with the most right marks on the whole game is taken.
 
+A second job, planned while the first ran and before any of its results was read: `release-off` and `release-off-out1` (the release's path without the old
+charge, and with 1 for lying beside the field; judged against `release` in the same way), and `hare-every4` on the four clips, where the hare's finds are
+saved every 4 frames. It tells whether looking twice as often is part of the release's lead.
+
 **What is expected.** The release has the same path chooser. It differs only in the rule for balls lying still and in how often it looks. So
 `hare-plain` should not come near it: 65 to 72% on the whole game. `both-plain` should come within a few points of it. The charge
 should win back part of the 21 s lost to a ball beside the field, and `hare-out1` should reach 75 to 80%.
@@ -72,7 +76,8 @@ The plan is below ("a whole game beside the released version"). Lakefront SC 06.
   ball moves, so the rule for balls lying still does not see it.
 - **"Far from the players" hits the game ball, not the wrong thing.** At 31 of the hare's 149 wrong marks the game ball itself was charged; of the
   seconds on a wrong object none was. In one loss the ball lies in the open at 0.97 to 0.98 and the path stays on something at 0.55. The charge
-  needs 12 players on the field; a median of 12 is found, and on 45% of the looks fewer.
+  needs 12 players on the field; a median of 5 is found, and 12 or more on 12% of the looks. Release 0.6.1 pays for it too: the game ball was charged
+  at 13 of its 32 wrong marks (and at 14 right ones).
 - **Are the marks fair?** 286 of the 577 come from two whole files marked throughout, so no finder chose those moments (the suggestions shown were the
   reference detector's). There the release is right at 97%, Detector B 93%, the hare 79%, the reference 77%. The other sets were picked at hard
   moments with suggestions from an earlier detector, or where finders disagreed; the release leads in every larger one except the near set (87%
