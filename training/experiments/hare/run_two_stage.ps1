@@ -7,12 +7,12 @@
 #
 # -HareRows takes another hare's finds of the same game. One more path, b-players4, has Detector B on every tile and
 # players at every 4th look only. Writes <Work>\finds (one file a way, tiles.csv), <Work>\out\<way>, <Work>\table.json,
-# -Still counts the ways whose standing finds take no place, for the best 3 and 6, and judges the marks in play. -Crowd is
-# how the chooser charges finds far from the players (clip_path.CROWD), for every path. -ReleaseOut is for a game that was
-# only searched (run_game_test.ps1 -SearchOnly) and whose released path run_chooser.ps1 chose.
 # <Work>\rows (marks.csv, stretches_off_the_ball.csv and others), <Work>\at-marks and <Work>\verdict.txt. Runs on the
 # processor, from a clean Git checkout, as a job of the worker's queue (training/docs/FLEET.md). Refuses to start while
 # a model is training. Safe to run again: finished parts are kept.
+# -Still counts the ways whose standing finds take no place, for the best 3 and 6, and judges the marks in play. -Crowd is
+# how the chooser charges finds far from the players (clip_path.CROWD), for every path. -ReleaseOut is for a game that was
+# only searched (run_game_test.ps1 -SearchOnly) and whose released path run_chooser.ps1 chose.
 param(
   [Parameter(Mandatory)][string]$Work,
   [Parameter(Mandatory)][string]$GameWork,
