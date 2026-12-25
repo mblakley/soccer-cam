@@ -3,15 +3,19 @@
 A small Android test app that changes picture settings of a Reolink camera during a recording, to compare them on real play. It is a
 measuring tool, not part of the live sender. The occasion is chosen at the start:
 
-- **Outdoor day:** two buttons, sharpening 128 ("Changed") and 145 ("Normal").
-- **Game:** four profiles of exposure (Auto or Anti-Smearing) and noise reduction (on or off). "Next" goes through them: A B D C in the
-  first half, C D B A in the second, a press every 7:30 after the kick-off button, with an alarm. Before that a warm-up through all four;
-  one that looks wrong can be left out, and its blocks stay on A. "Normal" always goes back to A.
+- **Outdoor day:** sharpening 145 (normal) and 128, in blocks of 3 minutes: 145 128 128 145 145 128 128 145.
+- **Game:** four profiles of exposure (Auto or Anti-Smearing) and noise reduction (on or off), in blocks of 7:30: A B D C C D B A.
+
+"Start" is the only tap. From then on the app compares what the clock wants (`Plan`) with what the camera last said and sends a change
+when they differ, also with the screen off. The order starts again until "Stop", and ends by itself on normal after two rounds. When the
+camera can't be reached it tries again every 15 seconds, and rings after a minute. "Try all four", before a game, sets each profile once
+and shows a picture of it; one that looks wrong can be left out, and its blocks stay on A.
 
 - It reads the camera's picture, exposure, encoder and recording settings before and after a press, and says "DONE" only when the new
   value was read back and everything else is the same. Otherwise it says "NOT changed", "NOT restored" or "NOT KNOWN YET", in red.
-- About a minute after each press it looks for a recorded file that ended after the press, and says whether the camera is still recording.
-- "Show a picture" fetches one small picture. It is shown and kept nowhere.
+- About a minute after a change it looks for a recorded file that ended after it. If there is none a minute later either, it stops,
+  goes back to normal and rings.
+- Pictures are shown and kept nowhere.
 - The camera reports its limits for shutter and gain, not the values it uses for a picture. The limits are in the list of presses.
 - It can write the picture and the exposure settings only. If the camera can't be reached, it sends nothing.
 - It talks to the camera only over the phone's Wi-Fi, never over mobile data.

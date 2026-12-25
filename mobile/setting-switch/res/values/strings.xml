@@ -1,19 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Camera Test</string>
-    <string name="changed">Changed</string>
-    <string name="normal">Normal</string>
     <string name="outdoor">Outdoor day: sharpening</string>
     <string name="game">Game: four profiles</string>
-    <string name="kick_off_1">Kick-off, first half</string>
-    <string name="kick_off_2">Kick-off, second half</string>
     <string name="leave_out">Leave out</string>
-    <string name="no_next">Nothing more to press</string>
-    <string name="warm_up">Warm-up: try each profile and look at a picture</string>
+    <string name="start">Start</string>
+    <string name="stop">Stop, back to normal</string>
+    <string name="back">Back to normal</string>
+    <string name="try_all">Try all four and show pictures</string>
+    <string name="trying">Trying all four. This takes about half a minute.</string>
+    <string name="not_started">Tap Start when play starts. The rest goes by itself.</string>
+    <string name="going_back">Going back to normal</string>
+    <string name="no_more">Running by itself. No more changes.</string>
     <string name="which">First choose at the top: Outdoor day or Game.</string>
-    <string name="see">Show a picture</string>
-    <string name="seeing">Fetching a picture. Please wait.</string>
-    <string name="no_picture">No picture came. Tap to try again.</string>
     <string name="look">Check the camera</string>
     <string name="share">Share the times</string>
     <string name="address">Camera address (leave empty to search)</string>

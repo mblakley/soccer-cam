@@ -29,7 +29,10 @@ import java.util.concurrent.Executors;
 import org.soccercam.livesender.PhoneRoute;
 import org.soccercam.livesender.Route;
 
-/** One screen, two buttons: one camera setting to its changed or its normal value. Which setting depends on the occasion. */
+/**
+ * One screen: "Start" at kick-off, and the app changes the camera by itself, by the clock, until "Stop". What it changes depends on the
+ * occasion. When something is wrong it goes back to normal and rings.
+ */
 public final class MainActivity extends Activity {
     private static final int GREEN = Color.rgb(0, 110, 50);
     private static final int RED = Color.rgb(185, 20, 20);
@@ -42,8 +45,15 @@ public final class MainActivity extends Activity {
     private static Switch camera;
     private static Camera eyes;
     private static Setting what;
-    /** Only on the occasion "Game". */
-    private static Game game;
+    private static Plan plan;
+    private static int testBlockMs;
+    private static final int TRY_AGAIN_MS = 15_000;
+    /** After this long without the wanted value, someone should look. */
+    private static final int RING_AFTER_MS = 60_000;
+    /** The exposure needs a moment before a picture shows it. */
+    private static final int SETTLE_MS = 5_000;
+    private static long lastTry;
+    private static long wrongSince;
     private static long lastPress;
     private static boolean ticking;
     private static long lastRing;
@@ -61,17 +71,15 @@ public final class MainActivity extends Activity {
     private EditText password;
     private TextView value;
     private TextView verdict;
-    private Button changed;
-    private Button normal;
+    private Button start;
+    private Button stop;
+    private Button tryAll;
+    private LinearLayout shots;
     private Button look;
     private TextView presses;
     private RadioGroup occasion;
-    private Button see;
-    private ImageView picture;
     private TextView clock;
     private TextView files;
-    private Button kickOff;
-    private Button leaveOut;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -109,17 +117,14 @@ public final class MainActivity extends Activity {
         user.setText("admin");
         list.addView(login);
         clock = text(list, 24, gap);
-        changed = button(list, R.string.changed, v -> press(true), gap * 10);
-        normal = button(list, R.string.normal, v -> press(false), gap * 9);
+        start = button(list, R.string.start, v -> start(), gap * 10);
+        stop = button(list, R.string.stop, v -> stop("Stop pressed"), gap * 9);
         files = text(list, 18, gap);
-        kickOff = button(list, R.string.kick_off_1, v -> kickOff(), gap * 6);
-        leaveOut = button(list, R.string.leave_out, v -> leaveOut(), gap * 5);
+        tryAll = button(list, R.string.try_all, v -> tryAll(), gap * 5);
+        shots = new LinearLayout(this);
+        shots.setOrientation(LinearLayout.VERTICAL);
+        list.addView(shots);
         look = button(list, R.string.look, v -> look(), gap * 5);
-        see = button(list, R.string.see, v -> see(), gap * 5);
-        picture = new ImageView(this);
-        picture.setAdjustViewBounds(true);
-        picture.setVisibility(View.GONE);
-        list.addView(picture);
         presses = text(list, 13, gap);
         presses.setTextIsSelectable(true);
         button(list, R.string.share, v -> share(), gap * 4);
@@ -137,7 +142,7 @@ public final class MainActivity extends Activity {
         if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 && Build.VERSION.SDK_INT >= 27
                 && getIntent().getBooleanExtra("overLock", false)) {
             setShowWhenLocked(true);
-            Game.blockMs = getIntent().getIntExtra("blockSeconds", 450) * 1_000L;
+            testBlockMs = getIntent().getIntExtra("blockSeconds", 0) * 1_000;
         }
     }
 
@@ -196,76 +201,78 @@ public final class MainActivity extends Activity {
         verdict.setText(busy ? getString(R.string.working) : last.getString("text", getString(R.string.first)));
         verdict.setTextColor(Color.WHITE);
         verdict.setBackgroundColor(busy ? GREY : last.getInt("colour", GREY));
-        changed.setEnabled(ready && !busy);
-        normal.setEnabled(ready && !busy);
         look.setEnabled(!busy);
-        see.setEnabled(ready && !busy);
         login.setVisibility(ready ? View.GONE : View.VISIBLE);
         presses.setText(log.last(12));
         files.setText(last.getString("files", ""));
         files.setTextColor(last.getBoolean("filesGood", true) ? value.getCurrentTextColor() : RED);
         files.setVisibility(files.length() == 0 ? View.GONE : View.VISIBLE);
-        boolean playing = ready && game != null;
-        clock.setVisibility(playing ? View.VISIBLE : View.GONE);
-        kickOff.setVisibility(playing && game.half() < 2 ? View.VISIBLE : View.GONE);
-        leaveOut.setVisibility(playing && game.warmUp() && (what.known(now) && !now.equals(what.normal)) ? View.VISIBLE : View.GONE);
+        start.setVisibility(ready ? View.VISIBLE : View.GONE);
+        stop.setVisibility(ready ? View.VISIBLE : View.GONE);
+        clock.setVisibility(ready ? View.VISIBLE : View.GONE);
+        boolean running = plan != null && plan.running();
+        tryAll.setVisibility(ready && what == Setting.PROFILE && !running ? View.VISIBLE : View.GONE);
+        shots.setVisibility(running ? View.GONE : View.VISIBLE);
         if (what == null) {
             return;
         }
-        normal.setText(getString(R.string.normal) + " (" + what.normal + ")");
-        if (game == null) {
-            changed.setText(getString(R.string.changed) + " (128)");
-            return;
-        }
-        leaveOut.setText((game.isLeftOut(now) ? "Take " + now + " back in" : "Looks wrong: leave out " + now));
+        start.setEnabled(!busy && !running && what.known(now));
+        tryAll.setEnabled(!busy && what.known(now));
+        stop.setText(getString(running ? R.string.stop : R.string.back) + " (" + what.normal + ")");
         tick();
     }
 
+    private static android.content.SharedPreferences prefs() {
+        return app.getSharedPreferences("last", MODE_PRIVATE);
+    }
+
     private static String current() {
-        var last = app.getSharedPreferences("last", MODE_PRIVATE);
-        return last.getBoolean("cut", false) ? "" : last.getString("now", "");
+        return prefs().getBoolean("cut", false) ? "" : prefs().getString("now", "");
     }
 
-    private static void keepGame() {
-        app.getSharedPreferences("last", MODE_PRIVATE).edit().putString("game", game.saved()).commit();
+    private static void keepPlan() {
+        prefs().edit().putString("plan", plan.saved()).commit();
     }
 
-    private void note(String text) {
+    private static void note(String text) {
         try {
-            log.add(text);
+            new PressLog(app.getFilesDir()).add(text);
         } catch (IOException e) {
             // The screen still shows it.
         }
     }
 
-    private void kickOff() {
-        game.kickOff(current(), System.currentTimeMillis());
-        keepGame();
-        note("Kick-off, half " + game.half());
-        startTicking();
+    private void start() {
+        plan.start(System.currentTimeMillis());
+        keepPlan();
+        prefs().edit().putBoolean("back", false).commit();
+        note("Start");
         show();
     }
 
-    private void leaveOut() {
-        game.leaveOut(current());
-        keepGame();
-        note(current() + (game.isLeftOut(current()) ? " is left out" : " is back in"));
-        show();
+    /** Ends the plan. everySecond() then brings normal back and keeps trying until the camera has it. */
+    private static void stop(String why) {
+        plan.stop();
+        keepPlan();
+        prefs().edit().putBoolean("back", true).commit();
+        lastTry = 0;
+        note(why);
+        if (screen != null) {
+            screen.show();
+        }
     }
 
-    /** The time to the next press, and the alarm when it is due. */
+    private static String wanted(long ms) {
+        return plan.running() ? plan.wanted(ms) : prefs().getBoolean("back", false) ? what.normal : null;
+    }
+
     private void tick() {
-        String now = current();
-        String next = game.next(now, System.currentTimeMillis());
-        changed.setText(next == null ? getString(R.string.no_next) : "Next: " + what.about(next));
-        changed.setEnabled(ready && !busy && next != null && what.known(now));
-        kickOff.setText(game.warmUp() ? R.string.kick_off_1 : R.string.kick_off_2);
-        kickOff.setEnabled(!busy && what.known(now) && game.canKickOff(now, System.currentTimeMillis()));
-        long due = game.dueIn(now, System.currentTimeMillis());
-        long s = Math.abs(due) / 1000;
-        clock.setText(game.warmUp() ? getString(R.string.warm_up) : "Half " + game.half() + (due == Long.MAX_VALUE ? ": nothing more to press"
-                : due > 0 ? String.format(java.util.Locale.ROOT, ": next press in %d:%02d", s / 60, s % 60) : ": press Next now"));
-        clock.setTextColor(due <= 0 ? RED : value.getCurrentTextColor());
+        long now = System.currentTimeMillis();
+        long next = plan.running() ? plan.nextChange(now) : Long.MAX_VALUE;
+        long s = (next - now + 999) / 1000;
+        clock.setText(!plan.running() ? getString(prefs().getBoolean("back", false) ? R.string.going_back : R.string.not_started)
+                : next == Long.MAX_VALUE ? getString(R.string.no_more)
+                : String.format(java.util.Locale.ROOT, "Running by itself. %s in %d:%02d", plan.wanted(next), s / 60, s % 60));
     }
 
     private static void startTicking() {
@@ -275,22 +282,113 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /** Compares what the clock wants with what the camera last said, and sends a change when they differ. */
     private static void everySecond() {
-        if (game == null || !ready) {
-            ticking = false;
-            return;
-        }
         long now = System.currentTimeMillis();
-        long due = game.dueIn(current(), now);
-        // Every ten seconds for two minutes: it may be in a pocket.
-        if (due <= 0 && due > -120_000 && now - lastRing > 10_000 && !busy) {
-            lastRing = now;
-            ring();
+        if (plan.over(now)) {
+            stop("The plan is finished");
+        }
+        String wanted = wanted(now);
+        if (wanted == null || wanted.equals(current())) {
+            wrongSince = 0;
+            if (wanted != null && !plan.running() && !busy) {
+                prefs().edit().putBoolean("back", false).commit();
+            }
+        } else {
+            wrongSince = wrongSince == 0 ? now : wrongSince;
+            if (!busy && now - lastTry > TRY_AGAIN_MS) {
+                lastTry = now;
+                run("By itself: to " + what.about(wanted), wanted);
+            }
+            if (now - wrongSince > RING_AFTER_MS && now - wrongSince < RING_AFTER_MS + 120_000 && now - lastRing > 10_000) {
+                lastRing = now;
+                ring();
+            }
         }
         if (screen != null) {
             screen.tick();
         }
         MAIN.postDelayed(MainActivity::everySecond, 1_000);
+    }
+
+    /** Before the game: sets every value once, shows a picture of each, and goes back to normal. The pictures are kept nowhere. */
+    private void tryAll() {
+        busy = true;
+        shots.removeAllViews();
+        show();
+        verdict.setText(R.string.trying);
+        note("Try all four");
+        Switch on = camera;
+        Camera from = eyes;
+        WORK.execute(() -> {
+            Switch.Result r = null;
+            boolean good = true;
+            for (String name : new String[] {"A", "B", "D", "C"}) {
+                r = on.press(name);
+                note(line(name, r));
+                good = r.verdict == Switch.Verdict.DONE;
+                if (!good) {
+                    break;
+                }
+                android.os.SystemClock.sleep(SETTLE_MS);
+                Bitmap shot = shot(from);
+                MAIN.post(() -> {
+                    if (screen != null) {
+                        screen.add(name, shot);
+                    }
+                });
+            }
+            Switch.Result back = on.press(what.normal);
+            note(line(what.normal, back));
+            Switch.Result shown = good || back.verdict != Switch.Verdict.DONE ? back : r;
+            MAIN.post(() -> {
+                prefs().edit().putBoolean("back", back.verdict != Switch.Verdict.DONE).commit();
+                done(app, back);
+                if (shown != back && screen != null) {
+                    screen.note("The try stopped: " + shown.text + "\nThe camera is back on " + what.normal + ".", RED);
+                }
+            });
+        });
+    }
+
+    private static Bitmap shot(Camera from) {
+        try {
+            byte[] jpeg = from.picture();
+            BitmapFactory.Options small = new BitmapFactory.Options();
+            small.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, small);
+            small.inJustDecodeBounds = false;
+            small.inSampleSize = Math.max(1, Integer.highestOneBit(Math.max(1, small.outWidth / 1500)));
+            return BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, small);
+        } catch (IOException e) {
+            return null;
+        } finally {
+            from.logout();
+        }
+    }
+
+    private void add(String name, Bitmap shot) {
+        text(shots, 18, 12).setText(what.about(name) + (shot == null ? "\nNo picture came." : ""));
+        ImageView view = new ImageView(this);
+        view.setAdjustViewBounds(true);
+        view.setImageBitmap(shot);
+        shots.addView(view);
+        if (!name.equals(what.normal)) {
+            int height = (int) (48 * getResources().getDisplayMetrics().density);
+            Button[] leave = new Button[1];
+            leave[0] = button(shots, R.string.leave_out, v -> {
+                plan.leaveOut(name);
+                keepPlan();
+                note(name + (plan.isLeftOut(name) ? " is left out" : " is back in"));
+                leave[0].setText(leaveText(name));
+            }, height);
+            leave[0].setText(leaveText(name));
+            leave[0].setTextSize(18);
+        }
+    }
+
+    private String leaveText(String name) {
+        return plan.isLeftOut(name) ? name + " is left out. Tap to take it back in" : "Too dark or striped? Leave out " + name;
     }
 
     private static void ring() {
@@ -315,8 +413,10 @@ public final class MainActivity extends Activity {
             String text;
             boolean good = false;
             boolean over = true;
+            boolean answered = false;
             try {
                 java.time.LocalDateTime[] t = from.newest();
+                answered = true;
                 java.time.LocalDateTime then = t[0].minusNanos((System.currentTimeMillis() - since) * 1_000_000);
                 good = t[1] != null && t[1].isAfter(then);
                 over = good || !again;
@@ -332,17 +432,19 @@ public final class MainActivity extends Activity {
             }
             boolean fine = good;
             boolean last = over;
+            boolean known = answered;
             String said = text;
             MAIN.post(() -> {
                 if (!last) {
                     MAIN.postDelayed(() -> checkFiles(since, pressed, false), 60_000);
                     return;
                 }
-                app.getSharedPreferences("last", MODE_PRIVATE).edit().putString("files", said).putBoolean("filesGood", fine).commit();
-                try {
-                    new PressLog(app.getFilesDir()).add(said);
-                } catch (IOException e) {
-                    // The screen still shows it.
+                boolean halt = !fine && known && pressed && plan.running();
+                prefs().edit().putString("files", halt ? said + ". So the app stopped and goes back to " + what.normal + "." : said).putBoolean("filesGood", fine).commit();
+                note(said);
+                if (halt) {
+                    stop("Stopped: no new file");
+                    ring();
                 }
                 if (screen != null) {
                     screen.show();
@@ -387,7 +489,8 @@ public final class MainActivity extends Activity {
                 last.edit().clear().commit();
             }
             String today = java.time.LocalDate.now().toString();
-            game = what != Setting.PROFILE ? null : Game.from(today.equals(last.getString("day", "")) ? last.getString("game", "") : "");
+            plan = new Plan(what, testBlockMs > 0 ? testBlockMs : Plan.usualBlockMs(what))
+                    .from(today.equals(last.getString("day", "")) ? last.getString("plan", "") : "");
             last.edit().putString("what", what.name()).putString("day", today).commit();
             int port = host.length > 1 ? Integer.parseInt(host[1]) : 80;
             String who = user.getText().toString().trim();
@@ -430,71 +533,20 @@ public final class MainActivity extends Activity {
         });
     }
 
-    /** Fetches one picture and only shows it. It is kept nowhere. */
-    private void see() {
-        busy = true;
-        show();
-        verdict.setText(R.string.seeing);
-        Camera from = eyes;
-        WORK.execute(() -> {
-            byte[] jpeg = null;
-            try {
-                log.add("Picture asked for");
-                jpeg = from.picture();
-            } catch (IOException e) {
-                // Said below.
-            } finally {
-                from.logout();
-            }
-            Bitmap shown = null;
-            if (jpeg != null) {
-                BitmapFactory.Options small = new BitmapFactory.Options();
-                small.inJustDecodeBounds = true;
-                BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, small);
-                small.inJustDecodeBounds = false;
-                small.inSampleSize = Math.max(1, Integer.highestOneBit(Math.max(1, small.outWidth / 1500)));
-                shown = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, small);
-            }
-            Bitmap done = shown;
-            MAIN.post(() -> {
-                busy = false;
-                if (screen == null) {
-                    return;
-                }
-                screen.show();
-                screen.picture.setImageBitmap(done);
-                screen.picture.setVisibility(done == null ? View.GONE : View.VISIBLE);
-                screen.see.setText(done == null ? screen.getString(R.string.no_picture) : screen.getString(R.string.see) + " ("
-                        + LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss")) + ")");
-            });
-        });
-    }
-
-    private void press(boolean change) {
-        String now = current();
-        String next = game == null ? "128" : game.next(now, System.currentTimeMillis());
-        if (change && next == null) {
-            return;
-        }
-        if (game != null && change) {
-            game.pressed(now, System.currentTimeMillis());
-        } else if (game != null) {
-            game.normalPressed();
-        }
-        run((change ? game == null ? "Changed" : "Next" : "Normal") + " pressed", change ? next : what.normal);
-    }
-
-    private void run(String text, String wanted) {
+    private static void run(String text, String wanted) {
         if (busy) {
             return;
         }
         busy = true;
         if (!wanted.isEmpty()) {
             // If the phone dies now, this is what the screen says afterwards.
-            getSharedPreferences("last", MODE_PRIVATE).edit().putBoolean("cut", true).putString("open", wanted.equals(what.normal)
-                    ? "NOT restored" : "NOT changed").putString("wanted", wanted).putString("text", getString(R.string.cut_off)).putInt("colour", RED).commit();
+            prefs().edit().putBoolean("cut", true).putString("open", wanted.equals(what.normal)
+                    ? "NOT restored" : "NOT changed").putString("wanted", wanted).putString("text", app.getString(R.string.cut_off)).putInt("colour", RED).commit();
         }
-        show();
+        if (screen != null) {
+            screen.show();
+        }
+        PressLog log = new PressLog(app.getFilesDir());
         Switch on = camera;
         WORK.execute(() -> {
             Switch.Result result;
@@ -552,9 +604,11 @@ public final class MainActivity extends Activity {
                 : !value.isEmpty() ? "Tried at " + at + ". Last read: " + value + " at " + since : "Tried at " + at);
         last.edit().putBoolean("cut", value.isEmpty() && open.length() > 0).putString("now", value).putString("since", since).putString("text", text).putString("open", open)
                 .putInt("colour", good && !r.other ? GREEN : RED).commit();
-        if (game != null && !r.value.isEmpty()) {
-            game.reached(r.value);
-            keepGame();
+        if (plan.running() && !r.value.isEmpty() && !what.known(r.value)) {
+            // Someone else changed it: leave it alone.
+            plan.stop();
+            keepPlan();
+            note("Stopped: the camera is on " + r.value);
         }
         if (r.verdict == Switch.Verdict.DONE) {
             // The camera closes a file every minute: then one that ended after the press must be there.
@@ -566,9 +620,7 @@ public final class MainActivity extends Activity {
             checkFiles(System.currentTimeMillis() - 130_000, false, false);
         }
         if (!ready && !r.value.isEmpty()) {
-            if (game != null) {
-                startTicking();
-            }
+            startTicking();
             ready = true;
             if (screen != null) {
                 screen.password.setText("");

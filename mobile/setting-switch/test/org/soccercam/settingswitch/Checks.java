@@ -159,50 +159,35 @@ final class Checks {
         what = Setting.SHARPENING;
     }
 
-    /** Plays a game with a clock of its own. */
+    /** Plays a game and an outdoor day with a clock of their own. */
     private static void order() {
-        long min = 60_000;
-        Game g = new Game();
+        check(played(new Plan(Setting.PROFILE, 450_000), 450_000, 18).equals("A B D C C D B A A B D C C D B A A A "), "a game");
+        check(played(new Plan(Setting.SHARPENING, 180_000), 180_000, 9).equals("145 128 128 145 145 128 128 145 145 "), "an outdoor day");
+        Plan p = new Plan(Setting.PROFILE, 450_000);
+        check(!p.running() && !p.over(5_000_000), "does nothing before Start");
+        p.start(1_000);
+        check(p.wanted(450_999).equals("A") && p.wanted(451_000).equals("B") && p.nextChange(1_000) == 451_000, "the first change at 7:30");
+        check(p.nextChange(1_000 + 3 * 450_000) == 1_000 + 5 * 450_000, "C stays for two blocks");
+        check(p.wanted(0).equals("A"), "a clock that went back");
+        p = new Plan(Setting.PROFILE, 450_000).from(p.saved());
+        check(p.running() && p.wanted(1_000 + 2 * 450_000).equals("D"), "goes on after the app was closed");
+        check(!p.over(1_000 + 16 * 450_000 - 1) && p.over(1_000 + 16 * 450_000) && p.nextChange(1_000 + 16 * 450_000) == Long.MAX_VALUE, "ends");
+        p.leaveOut("B");
+        p.leaveOut("C");
+        p.leaveOut("C");
+        check(played(p, 450_000, 8).equals("A A D C C D A A "), "without B its blocks are A");
+        p.stop();
+        check(!p.running(), "stopped");
+        check(!new Plan(Setting.PROFILE, 1).from("rubbish").running() && !new Plan(Setting.PROFILE, 1).from("").running(), "unreadable: not started");
+    }
+
+    private static String played(Plan p, long blockMs, int blocks) {
+        p.start(1_000);
         StringBuilder seen = new StringBuilder();
-        String now = "A";
-        for (long t = 0; g.next(now, t) != null; t += min) {
-            check(g.dueIn(now, t) == Long.MAX_VALUE, "no alarm in the warm-up");
-            g.pressed(now, t);
-            now = g.next(now, t);
-            g.reached(now);
-            seen.append(now);
+        for (int i = 0; i < blocks; i++) {
+            seen.append(p.wanted(1_000 + i * blockMs + blockMs / 2)).append(' ');
         }
-        check(seen.toString().equals("BDCA"), "warm-up: " + seen);
-        g.kickOff(now, 0);
-        check(!g.canKickOff(now, 10 * min) && g.canKickOff(now, 25 * min), "no second half after ten minutes");
-        check(g.next(now, 0).equals("B") && g.dueIn(now, 0) == 450_000, "first press after 7:30");
-        g.pressed(now, 8 * min);
-        g.reached("A");
-        check(g.next("A", 8 * min).equals("B"), "a press that did not work is not counted");
-        g.reached("B");
-        check(g.next("B", 8 * min).equals("D") && g.dueIn("B", 8 * min) == 7 * min, "then D at 15:00");
-        g = Game.from(g.saved());
-        check(g.next("B", 9 * min).equals("D"), "goes on after the app was closed");
-        g.normalPressed();
-        check(g.next("A", 9 * min).equals("D") && g.next("A", 23 * min).equals("C"), "after Normal, and a missed block is not made up for");
-        g.pressed("D", 23 * min);
-        g.reached("C");
-        check(g.next("C", 24 * min) == null && g.dueIn("C", 24 * min) == Long.MAX_VALUE, "first half done");
-        g.kickOff("C", 45 * min);
-        check(g.next("C", 45 * min).equals("D") && g.dueIn("C", 45 * min) == 450_000, "second half starts on C");
-        check(!g.canKickOff("C", 90 * min), "no third half");
-        check(g.next("A", 90 * min) == null, "ends on A");
-        Game late = new Game();
-        late.kickOff("A", 0);
-        late.kickOff("A", 30 * min);
-        check(late.next("A", 30 * min).equals("C") && late.dueIn("A", 30 * min) == 0, "C at once when the first half did not end on it");
-        Game less = new Game();
-        less.leaveOut("B");
-        less.leaveOut("C");
-        less.leaveOut("C");
-        less.kickOff("A", 0);
-        check(less.next("A", 0).equals("D") && less.dueIn("A", 0) == 900_000, "without B the first press is D");
-        check(Game.from("rubbish").warmUp() && Game.from("").warmUp(), "unreadable: a new warm-up");
+        return seen.toString();
     }
 
     public static void main(String[] args) throws Exception {
