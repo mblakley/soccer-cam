@@ -245,7 +245,7 @@ public final class MainActivity extends Activity {
     private void start() {
         plan.start(System.currentTimeMillis());
         keepPlan();
-        prefs().edit().putBoolean("back", false).commit();
+        prefs().edit().putBoolean("back", false).remove("why").commit();
         note("Start");
         show();
     }
@@ -270,7 +270,9 @@ public final class MainActivity extends Activity {
         long now = System.currentTimeMillis();
         long next = plan.running() ? plan.nextChange(now) : Long.MAX_VALUE;
         long s = (next - now + 999) / 1000;
-        clock.setText(!plan.running() ? getString(prefs().getBoolean("back", false) ? R.string.going_back : R.string.not_started)
+        String why = plan.running() ? "" : prefs().getString("why", "");
+        clock.setTextColor(why.isEmpty() ? value.getCurrentTextColor() : RED);
+        clock.setText(!why.isEmpty() ? why : !plan.running() ? getString(prefs().getBoolean("back", false) ? R.string.going_back : R.string.not_started)
                 : next == Long.MAX_VALUE ? getString(R.string.no_more)
                 : String.format(java.util.Locale.ROOT, "Running by itself. %s in %d:%02d", plan.wanted(next), s / 60, s % 60));
     }
@@ -440,7 +442,10 @@ public final class MainActivity extends Activity {
                     return;
                 }
                 boolean halt = !fine && known && pressed && plan.running();
-                prefs().edit().putString("files", halt ? said + ". So the app stopped and goes back to " + what.normal + "." : said).putBoolean("filesGood", fine).commit();
+                if (halt) {
+                    prefs().edit().putString("why", "STOPPED: the camera wrote no new file after a change. Just record today.").commit();
+                }
+                prefs().edit().putString("files", said).putBoolean("filesGood", fine).commit();
                 note(said);
                 if (halt) {
                     stop("Stopped: no new file");
@@ -609,6 +614,7 @@ public final class MainActivity extends Activity {
             plan.stop();
             keepPlan();
             note("Stopped: the camera is on " + r.value);
+            prefs().edit().putString("why", "STOPPED: the camera has a setting that is not part of this test.").commit();
         }
         if (r.verdict == Switch.Verdict.DONE) {
             // The camera closes a file every minute: then one that ended after the press must be there.
