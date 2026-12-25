@@ -2,6 +2,23 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-25 — Result: on Fairport 05.28 both other charges are right far more often and still fail, because the path stays beside the field
+
+`run_chooser.ps1`, code `c7ce359f`, saved finds of release 0.6.1, 90 marks in play in 25 passages. A second look only: Fairport 05.30 decides. **By the closed rule neither form passes.**
+
+| | right in play | near (67) | far (23) | time on a wrong object | gaps over 5 s | beside the field where the release is not |
+|---|---|---|---|---|---|---|
+| release, charge in degrees | 67, 74.4% | 46 | 21 | 9.9% | 13 | - |
+| no charge | 87, 96.7% | 65 | 22 | 0.2% | 9 | **7 passages, 136 s** |
+| charge in metres | 87, 96.7% | 65 | 22 | 0.2% | 9 | **4 passages, 66 s** |
+
+- Each gains 20 marks and loses none (+20, 95% interval by passage +6 to +38). That is the only point that fails, and it is no small one.
+- **What happens there:** from 3473 to 3685 s, about 7 to 11 minutes into the second half, no charge is beside the field for 199 s, metres for 141 s, the release for 30 s. The path without a charge stays with something that moves in the lower right
+  corner of the picture (x 6600 to 7180, y 1540 to 1950), while the release moves about on the far side. It looks like a second ball that somebody plays with. Read from the saved positions, nobody has looked at the pictures, and there are no marks in
+  these minutes, so the table's 96.7% cannot show it.
+- **So the charge costs the ball near the camera and protects against a ball beside the field.** Fairport 05.30 has a passage of that kind (frames 16280 to 17304), named in the rule before the run.
+- **An idea, not planned:** the charge only for finds outside the outline. It would need a rule and an unused game of its own, because it comes from these results.
+
 ## 2026-12-25 — Result: Detector B at every 8th frame without the charge for lying far from the players is right at 90% on Lakefront 06.07
 
 `run_chooser.ps1`, code `c7ce359f`, from saved finds, 504 marks in play in 100 passages. **Asked:** is it right at 85% (429) or more? Below that, no way that gives Detector B fewer tiles is worth timing. **It is: 453, 89.9%.**
