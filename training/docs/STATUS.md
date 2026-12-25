@@ -1,5 +1,14 @@
 # Current Status
 
+## 2026-12-25 — Whistle taps from Moment Tagger get their place in the video
+
+- Taps at kickoff, halftime, the second half and the final whistle were all dropped, because the camera's
+  times have no time zone. They are now placed in the combined video by the camera's zone and the video's
+  timeline, with the phone's clock error taken off. How much a tap counts is unchanged. See DECISIONS, same
+  date.
+- Only the taps of the tagging session tied to the recording are asked for; other sessions of the same game
+  are not. Not tried with taps from a real game yet.
+
 ## 2026-12-25 — Tags are timed by the tune each phone played next to the camera
 
 - Before a game's tagged moments are cut, Soccer-Cam looks in the untrimmed recording for the short tunes of

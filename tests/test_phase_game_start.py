@@ -23,6 +23,7 @@ def _cfg(method: str = "phase_detection", cam_type: str = "reolink"):
     return SimpleNamespace(
         processing=SimpleNamespace(game_start_method=method),
         cameras=[SimpleNamespace(type=cam_type)],
+        app=SimpleNamespace(timezone="America/New_York"),
     )
 
 

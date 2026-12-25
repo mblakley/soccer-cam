@@ -5347,3 +5347,23 @@ in a wrong place.
 at once. One real phone six feet from a camera indoors was found 40 times out of 40, with slightly longer
 tunes and an earlier version of the detector. When nobody's tune is found, the tags stay as they were. The rule for
 somebody who pressed twice came after these measurements. It can only turn a find into "not found".
+
+## 2026-12-25: Whistle taps are placed in the video the way clips are
+
+**Context.** Somebody tagging in Moment Tagger can tap at kickoff, halftime, the second half and the final
+whistle. The game-start detector was meant to use those taps, but every one was dropped: a tap's time has a
+time zone, the camera's file times have none, and the two can't be subtracted. The tests only used times
+with a zone.
+
+**Decision.** The camera's times get the zone from the settings (`[APP] timezone`), and a tap is placed by the
+combined video's saved timeline, as tagged moments are. So a hole between two camera files doesn't shift the
+taps after it. A tap during a hole is left out. The phone's measured clock error is taken off first.
+
+- **How much a tap counts is unchanged** (EXP-PHASE-18): a lone tap still only fills in a kickoff the detector
+  didn't find itself, and only at a whistle within 20 seconds.
+- **The camera's own clock error is not corrected.** The tunes that measure it are only looked for after the
+  trim, which is later than the game start is needed.
+  With a camera clock that is minutes off, the taps are off by as much.
+- **Only the taps of the tagging session tied to the recording are asked for,** not those of other sessions of
+  the same game.
+- **Not tried with taps from a real game yet.**
