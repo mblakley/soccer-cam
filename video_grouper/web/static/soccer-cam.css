@@ -994,6 +994,15 @@ pre code {
   margin-top: 8px;
 }
 
+.folder + .err {
+  max-width: 580px;
+  overflow-wrap: anywhere;
+}
+
+.folder-list + .row {
+  margin-top: 16px;
+}
+
 .folder-list .row {
   margin-bottom: 12px;
 }
