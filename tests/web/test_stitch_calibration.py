@@ -304,6 +304,15 @@ def test_the_page_speaks_to_the_person_using_it(client):
     assert body.index('id="save"') < advanced
 
 
+def test_one_click_in_the_compare_panel_does_one_thing(client):
+    """Its buttons have their own handlers; the page-wide ones must skip them."""
+    script = client.get("/stitch").text
+    for shared, own in ((".nudge", "layernudge"), (".modes", "layermodes")):
+        assert f"querySelectorAll('#{own} button')" in script
+        assert f"querySelectorAll('{shared}:not(#{own}) button')" in script
+        assert f"querySelectorAll('{shared} button')" not in script
+
+
 def test_the_page_says_to_use_the_soccer_cam_computer(client):
     body = client.get("/stitch").text
     assert "Do this on the computer that runs Soccer-Cam." in body

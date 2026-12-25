@@ -3253,7 +3253,9 @@ function init() {
   });
   $('owner').addEventListener('change', surfaceChanged);
   $('roll').addEventListener('input', function (e) { setRoll(parseFloat(e.target.value)); });
-  var nudges = document.querySelectorAll('.nudge button');
+  // The layer panel's own buttons are bound above; a second handler here would
+  // move the curve twice.
+  var nudges = document.querySelectorAll('.nudge:not(#layernudge) button');
   for (var n = 0; n < nudges.length; n++) {
     nudges[n].addEventListener('click', function (e) {
       nudge(parseFloat(e.currentTarget.getAttribute('data-d')));
@@ -3267,7 +3269,7 @@ function init() {
       e.currentTarget.classList.add('on');
     });
   }
-  var modes = document.querySelectorAll('.modes button');
+  var modes = document.querySelectorAll('.modes:not(#layermodes) button');
   for (var i = 0; i < modes.length; i++) {
     modes[i].addEventListener('click', function (e) {
       S.mode = e.currentTarget.getAttribute('data-mode');
