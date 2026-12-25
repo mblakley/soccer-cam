@@ -38,6 +38,40 @@ whole game is run until the reason is known. A second path with the old players 
 **The practice clips.** The released steps also search the four clips, and their players are put beside the saved ones. Players on the field, median a look, from
 the saved files: 23, 25 and 26 on Lakefront 06.10, Cuyahoga and Western, but **8 on Fairport 05.28**, with 12 or more on 21% of the looks.
 
+## Planned 2026-12-25, not started — train the hare on the ball at the feet near the camera
+
+**Why.** At 26 moments where a person confirmed the ball near the camera, the hare's best find is on it in 13 and Detector B's in 24 (entry below). It starts only after the
+path chooser is decided and the held-out game is measured, and when the trainings now on hold are settled.
+
+**How many moments.** Counted in the saved finds of one whole game (Lakefront 06.07, a look every 3 s in play, 1,355 looks): in 89 Detector B's best find is near the
+camera, on the field and scores 0.6 or more; in 28 of those the hare looks elsewhere or is unsure (below 0.6). The other nine games are not searched yet. If they are like this one, ten games
+give about 900 moments, about 280 of them in doubt. That is a guess from one game: the reference detector's finds near the camera differ sixfold between six of them (311 to 1,862).
+The hare's training games of 2026 have 2,751 usable ball marks from people, 814 of them near the camera, in 368 passages.
+
+**Which games.** Chili Vortex 05.27, Fairport 05.28, Western 05.30, Irondequoit 06.04, BU15 06.07, Lakefront 06.07, Hilton 06.08, Lakefront 06.10, Cuyahoga 03.21, Upper 90 05.10. All
+are training games already. No held-out game, and neither practice game (Fairport 05.30, Pittsford 06.01).
+
+**Labels: Detector B only where it is sure, and sure needs more than its score.** On marks of Lakefront 06.07 it is right in 76 of 77 cases from 0.6 up. At the 58 hard moments it is right in 20 of the 22 cases that
+can be judged, and both mistakes score above 0.7. It trained on all ten games, so both numbers are its best. A moment is taken only if all of this holds:
+1. its best find of the whole picture is near the camera, on the field, at a player's feet, and scores 0.6 or more;
+2. it finds the same ball 4 frames before and after, where a rolling or resting ball can be;
+3. no mark from a person is within 3 s, and none of the 58 judged moments is within 10 s.
+
+Then 40 of the taken moments, drawn by chance, are looked at. **Fewer than 38 right: no training.** The labels carry their own source, never "human".
+
+**Two arms, three seeds each:** `without` is the training data as it is; `with` adds the moments in doubt and as many where the hare was right. Everything else is the same.
+
+**Time on the 4070, about 7 hours, one night:** Detector B over eight games, a look every 3 s, about 25 minutes each (two games are saved): 3.3 h. Six models at 20 minutes of training and 10 of scoring,
+as in the last full round: 3 h. The hare at the new moments and at the 58: about half an hour. Before that, the code that makes such labels has to be written and tested.
+
+**What counts as success, all three:**
+1. At the 26 judged balls, `with` has its best find on the ball at least 4 times more often than `without` on average, and in no seed less often. At the other moments it picks a spot judged not the ball no more often.
+2. On the two practice games the 101 marks near the camera get no worse together, and the far ones lose at most 1 in 100.
+3. The path on a whole practice game is right at more marks than with the hare of today. Only then the held-out game, once.
+
+The 58 were picked where today's hare was in doubt, so any newly trained model will probably beat its 13. That is why `with` is compared with `without`, never with 13. The 58 come from games in the training set: they test
+these moments, not new games. 26 balls are few, so a gain of 1 to 3 says nothing.
+
 ## 2026-12-25 — 58 answers about the ball at a player's feet near the camera
 
 **The set** (`near_feet.py`): 58 moments of six practice games where the reference detector has a find at a player's feet near the camera and the hare
