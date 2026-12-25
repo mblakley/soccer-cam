@@ -35,7 +35,7 @@ from video_grouper.utils.config import (
     load_config,
     save_config,
 )
-from video_grouper.web import camera_names, chrome, folder_list
+from video_grouper.web import camera_edit, camera_names, chrome, folder_list
 
 logger = logging.getLogger(__name__)
 
@@ -601,7 +601,7 @@ def _render_cameras(config: Config) -> str:
     several = len(config.cameras) > 1
     change = "".join(
         f'<a class="btn btn-secondary" href="/config/camera?name={quote(c.name)}">'
-        "Change address or password"
+        "Camera settings"
         f"{f' ({html.escape(camera_names.shown(c.name))})' if several else ''}</a>"
         for c in config.cameras
     )
@@ -923,7 +923,7 @@ def build_router(config_path: Path) -> APIRouter:
             return True
 
     @router.get("/config", response_class=HTMLResponse)
-    def get_config(request: Request, saved: int = 0) -> HTMLResponse:
+    def get_config(request: Request, saved: int = 0, sound: str = "") -> HTMLResponse:
         config = load_config(config_path)
         if config is None:
             raise HTTPException(
@@ -933,6 +933,11 @@ def build_router(config_path: Path) -> APIRouter:
         flash = ""
         if saved:
             flash = '<div class="banner banner--ok">Saved. Soccer-Cam will use your new settings as soon as it isn&rsquo;t busy with a game.</div>'
+        if sound in camera_edit.SOUND_SAID:
+            flash += (
+                '<div class="banner banner--warn">'
+                f"{html.escape(camera_edit.SOUND_SAID[sound])}</div>"
+            )
         return HTMLResponse(
             _render_page(config, flash=flash, onboarding_complete=_done())
         )

@@ -17,7 +17,13 @@ from video_grouper.utils.locking import FileLock
 from video_grouper.utils.paths import get_camera_state_path
 
 from . import register_camera
-from .base import Camera, ConfigResult, DeviceInfo, describe_download_error
+from .base import (
+    Camera,
+    ConfigResult,
+    DeviceInfo,
+    SoundOutcome,
+    describe_download_error,
+)
 from .reolink_download import (
     collect_failure_notes,
     download_and_mux,
@@ -1636,6 +1642,11 @@ class ReolinkCamera(Camera):
         except Exception as e:
             logger.error(f"Error changing password: {e}")
             return False
+
+    async def match_sound(self) -> SoundOutcome:
+        from .reolink_setup import match_sound
+
+        return await match_sound(self)
 
     async def close(self):
         logger.info("Closing ReolinkCamera resources")

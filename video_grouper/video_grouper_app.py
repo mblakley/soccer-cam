@@ -950,6 +950,7 @@ class SoccerCamApp:
                                 "name": n,
                                 "ip": getattr(c, "device_ip", "?"),
                                 "connected": getattr(c, "is_connected", None),
+                                "sound_failed": c.sound_failed,
                             }
                             for n, c in self.cameras.items()
                             if c is not None

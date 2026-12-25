@@ -82,6 +82,11 @@ class YourCamera(Camera):
         """Return True if the camera is currently recording."""
         ...
 
+    async def match_sound(self):
+        """Optional. Set the camera's sound to self.config.record_sound and read it
+        back. Return "done", "recording" (not now), "unreachable" or "failed"."""
+        ...
+
     async def get_device_info(self) -> DeviceInfo:
         """Return device metadata."""
         return DeviceInfo(

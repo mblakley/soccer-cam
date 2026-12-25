@@ -209,6 +209,29 @@ class TestCameraPoller:
         mock_camera.get_file_list.assert_not_called()
 
     @pytest.mark.asyncio
+    async def test_sound_is_set_once_each_time_the_camera_connects(
+        self, temp_storage, mock_config, mock_camera
+    ):
+        mock_camera.sound_failed = False
+        mock_camera.match_sound = AsyncMock(
+            side_effect=["recording", "failed", "done", "done"]
+        )
+        poller = _make_poller(temp_storage, mock_config, mock_camera)
+        failed = []
+        for _ in range(4):  # until it works, then no more
+            await poller.discover_work()
+            failed.append(mock_camera.sound_failed)
+        assert mock_camera.match_sound.await_count == 3
+        assert failed == [False, True, False, False]
+
+        mock_camera.check_availability.return_value = False
+        await poller.discover_work()
+        assert mock_camera.match_sound.await_count == 3
+        mock_camera.check_availability.return_value = True
+        await poller.discover_work()
+        assert mock_camera.match_sound.await_count == 4
+
+    @pytest.mark.asyncio
     async def test_sync_files_from_camera_no_files(
         self, temp_storage, mock_config, mock_camera
     ):

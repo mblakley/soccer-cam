@@ -1000,7 +1000,7 @@ def _results(statuses):
             if statuses.get(g) == "refused"
             else "",
         )
-        for g in ("encoder", "recording", "time", "image", "network")
+        for g in ("encoder", "sound", "recording", "time", "image", "network")
     ]
 
 
@@ -1014,7 +1014,14 @@ def fake_reolink(monkeypatch):
     plan = {"statuses": {}}
 
     async def configure(camera, *, apply, groups=setup.GROUP_ORDER, firmware=None):
-        calls.append({"apply": apply, "groups": tuple(groups), "ip": camera.device_ip})
+        calls.append(
+            {
+                "apply": apply,
+                "groups": tuple(groups),
+                "ip": camera.device_ip,
+                "sound": camera.config.record_sound,
+            }
+        )
         statuses = plan["statuses"] if not apply else dict.fromkeys(groups, "applied")
         return [r for r in _results(statuses) if r.group in groups]
 
@@ -1063,8 +1070,9 @@ def test_the_plan_shows_each_group_and_writes_nothing(client, fake_reolink):
     assert calls == [
         {
             "apply": False,
-            "groups": ("encoder", "recording", "time", "image", "network"),
+            "groups": ("encoder", "sound", "recording", "time", "image", "network"),
             "ip": "192.168.1.60",
+            "sound": True,
         }
     ]
     for label in ("Video quality", "Recording", "Clock", "Picture", "Network address"):
@@ -1091,11 +1099,11 @@ def test_applying_reports_each_group_and_feeds_the_summary(
     page = client.post("/setup/camera/configure", data={"image": "1"}).text
     applied = [c for c in calls if c["apply"]][-1]
     assert "image" in applied["groups"]
-    assert page.count(">Done<") == 4
+    assert page.count(">Done<") == 5
     # the address is left as the router gives it unless the owner ticked it
     assert "network" not in applied["groups"]
     # still read (not written), to report what the camera has
-    assert calls[-1] == {"apply": False, "groups": ("network",), "ip": "192.168.1.60"}
+    assert (calls[-1]["apply"], calls[-1]["groups"]) == (False, ("network",))
     assert "Left as is" in page and "soccer-cam finds the camera again" in page
     assert 'href="/setup/tracking">Continue' in page
 
@@ -1136,7 +1144,7 @@ def test_a_refusal_shows_the_cameras_reason_and_offers_to_try_again(
 def test_an_unreachable_camera_can_be_retried_or_left_for_later(client, fake_reolink):
     _, plan = fake_reolink
     plan["statuses"] = dict.fromkeys(
-        ("encoder", "recording", "time", "image", "network"), "unreachable"
+        ("encoder", "sound", "recording", "time", "image", "network"), "unreachable"
     )
     _to_camera_step(client)
     page = client.get("/setup/camera/configure").text
@@ -1167,6 +1175,7 @@ def test_a_camera_setup_already_knows_is_updated_not_added(
                     username="admin",
                     password="pw",
                     serial="SN-777",
+                    record_sound=False,
                 )
             ],
         ),
@@ -1176,9 +1185,11 @@ def test_a_camera_setup_already_knows_is_updated_not_added(
     page = client.get("/setup/camera/configure").text
     assert "This camera is already added as" in page and "field" in page
     client.post("/setup/camera/configure", data={"image": "1"})
+    assert fake_reolink[0][-1]["sound"] is False  # as chosen for it
     client.post("/setup/youtube/skip")
     client.post("/setup/finish")
     cams = load_config(config_path).cameras
+    assert cams[0].record_sound is False
     assert [(c.name, c.device_ip) for c in cams] == [("field", "192.168.1.60")]
 
 
@@ -1193,7 +1204,7 @@ def test_the_owner_can_opt_in_to_a_fixed_address(client, fake_reolink):
 def test_a_camera_that_is_already_set_up_needs_no_apply(client, fake_reolink):
     _, plan = fake_reolink
     plan["statuses"] = dict.fromkeys(
-        ("encoder", "recording", "time", "image", "network"), "already set"
+        ("encoder", "sound", "recording", "time", "image", "network"), "already set"
     )
     _to_camera_step(client)
     page = client.get("/setup/camera/configure").text
@@ -1211,7 +1222,7 @@ def test_a_postponed_setting_is_not_ready(client, fake_reolink, skipped, ready):
     camera that switches it by itself."""
     _, plan = fake_reolink
     plan["statuses"] = dict.fromkeys(
-        ("encoder", "recording", "time", "image", "network"), "already set"
+        ("encoder", "sound", "recording", "time", "image", "network"), "already set"
     ) | {skipped: "skipped"}
     _to_camera_step(client)
     page = client.get("/setup/camera/configure").text
@@ -1221,7 +1232,7 @@ def test_a_postponed_setting_is_not_ready(client, fake_reolink, skipped, ready):
 def test_a_ready_camera_can_still_get_a_fixed_address(client, fake_reolink):
     calls, plan = fake_reolink
     plan["statuses"] = dict.fromkeys(
-        ("encoder", "recording", "time", "image"), "already set"
+        ("encoder", "sound", "recording", "time", "image"), "already set"
     ) | {"network": "would apply"}
     _to_camera_step(client)
     page = client.get("/setup/camera/configure").text

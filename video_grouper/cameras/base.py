@@ -1,7 +1,7 @@
 import errno
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import Any, TypedDict
+from typing import Any, Literal, TypedDict
 
 import httpx
 
@@ -51,6 +51,12 @@ class DeviceInfo(TypedDict):
     manufacturer: str
 
 
+#: What became of :meth:`Camera.match_sound`: the camera now does what was chosen;
+#: it is recording and must not be changed yet; it gave no answer; or it answered
+#: but its sound is still the other way.
+SoundOutcome = Literal["done", "recording", "unreachable", "failed"]
+
+
 class ConfigResult(TypedDict):
     """Result of reading or applying a single camera configuration setting."""
 
@@ -83,6 +89,9 @@ class Camera(ABC):
     def name(self) -> str:
         """Get the camera name from config."""
         return self.config.name
+
+    async def close(self) -> None:  # noqa: B027 - optional
+        """End the camera's session and close what this object opened."""
 
     @abstractmethod
     async def check_availability(self) -> bool:
@@ -215,6 +224,16 @@ class Camera(ABC):
         pass
 
     # ── Configuration push (optional) ─────────────────────────────────
+
+    #: Whether the poller's latest try left the camera's sound other than chosen.
+    sound_failed: bool = False
+
+    async def match_sound(self) -> SoundOutcome | None:
+        """Make the camera record sound, or not, as ``config.record_sound`` says.
+
+        None: Soccer-Cam can't set the sound of this make of camera.
+        """
+        return None
 
     async def get_current_settings(self) -> list["ConfigResult"]:
         """Read current camera configuration for display.

@@ -4,6 +4,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from video_grouper.cameras import discovery
+from video_grouper.cameras.dahua import DahuaCamera
+from video_grouper.cameras.reolink import ReolinkCamera
 from video_grouper.utils.config import (
     CameraConfig,
     TTTConfig,
@@ -70,7 +72,20 @@ def tried(monkeypatch):
     monkeypatch.setattr(discovery, "anything_answers", there)
     monkeypatch.setattr(discovery, "is_a_camera", there)
     monkeypatch.setattr(discovery, "identify_camera", identify)
+    monkeypatch.setattr(ReolinkCamera, "match_sound", _sound("done"))
+    monkeypatch.setattr(DahuaCamera, "match_sound", _sound("done"))
     return calls
+
+
+def _sound(outcome):
+    """A camera's ``match_sound``; ``.asked``: what it was asked for each time."""
+
+    async def match_sound(camera):
+        match_sound.asked.append((camera.config.name, camera.config.record_sound))
+        return outcome
+
+    match_sound.asked = []
+    return match_sound
 
 
 def _form(**changed):
@@ -147,3 +162,49 @@ def test_nothing_changed_restarts_nothing(client, path, tried):
     before = path.stat().st_mtime_ns
     assert _save(client).headers["location"] == "/config#sec-camera"
     assert path.stat().st_mtime_ns == before and tried == []
+
+
+def test_sound_is_on_unless_turned_off(client, path, tried):
+    toggle = 'type="checkbox" name="record_sound" value="true"'
+    assert f"{toggle} checked>" in client.get("/config/camera?name=default").text
+    answer = _save(client, record_sound="false")
+    assert answer.headers["location"] == "/config?saved=1#sec-camera"
+    one, other = load_config(path).cameras
+    assert (one.record_sound, other.record_sound) == (False, True)
+    # The camera was asked at once, and signed in to with what was saved.
+    assert DahuaCamera.match_sound.asked == [("default", False)] and tried == []
+    assert f"{toggle}>" in client.get("/config/camera?name=default").text
+
+
+@pytest.mark.parametrize(
+    ("outcome", "said"),
+    [
+        ("failed", "accept the sound setting"),
+        ("recording", "recording right now"),
+        ("unreachable", "reach your camera"),
+    ],
+)
+def test_a_sound_setting_that_did_not_work_is_said(
+    client, path, tried, monkeypatch, outcome, said
+):
+    monkeypatch.setattr(DahuaCamera, "match_sound", _sound(outcome))
+    answer = _save(client, record_sound="false")
+    assert load_config(path).cameras[0].record_sound is False
+    page = client.get(answer.headers["location"]).text
+    warning = page.split('<div class="banner banner--warn">')[1].split("</div>")[0]
+    assert said in warning
+
+
+def test_status_says_when_the_sound_could_not_be_set(path, tmp_path):
+    live = {"name": "default", "connected": True, "sound_failed": True}
+    app = create_app(
+        TTTConfig(),
+        str(tmp_path),
+        config_path=path,
+        status_provider=lambda: {"queue_sizes": {}, "cameras": [live]},
+    )
+    with TestClient(app, base_url=HERE) as client:
+        page = client.get("/").text
+        assert "sound setting" in page and 'href="/config/camera?name=default"' in page
+        live["sound_failed"] = False
+        assert "sound setting" not in client.get("/").text
