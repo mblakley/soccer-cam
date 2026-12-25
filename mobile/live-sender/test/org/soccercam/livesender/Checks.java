@@ -38,6 +38,7 @@ final class Checks {
         addresses();
         seam();
         seamByItself();
+        seamDoubt();
         rate();
         routes(samples.resolve("4096x1152.h265"));
         dead(samples.resolve("4096x1152.h265"));
@@ -109,6 +110,78 @@ final class Checks {
             one.thread.join(3_000);
             check(one.work.state == SeamWork.State.REFUSED && one.work.now() == null, "a camera with one lens");
         }
+    }
+
+    /** What the measuring must not fall for. It may say that it isn't sure; it may not be sure of something wrong. */
+    private static void seamDoubt() throws Exception {
+        String[] names = {"field", "two different pictures", "only a screen", "a screen before a field", "a fence before a field"};
+        java.util.List<java.util.concurrent.Callable<String>> all = new java.util.ArrayList<>();
+        for (int kind = 0; kind < names.length; kind++) {
+            for (int apart : new int[] {105, 170}) {
+                for (int lower : new int[] {0, 38}) {
+                    int k = kind;
+                    all.add(() -> {
+                        SeamMatch.Result r = SeamMatch.find(strip(k, apart, lower), 800, 2160);
+                        boolean right = Math.abs(r.apart - apart) <= 4 && Math.abs(r.lower - lower) <= 3;
+                        return r.sure() && (k == 1 || k == 2 || !right) || k == 0 && !r.sure() ? names[k] + " " + apart + " " + lower + ": " + r.apart + " " + r.lower : "";
+                    });
+                }
+            }
+        }
+        java.util.concurrent.ExecutorService some = java.util.concurrent.Executors.newFixedThreadPool(3);
+        try {
+            for (java.util.concurrent.Future<String> f : some.invokeAll(all)) {
+                check(f.get().isEmpty(), "measured wrong: " + f.get());
+            }
+        } finally {
+            some.shutdown();
+        }
+    }
+
+    /** The scene shows twice, `apart` columns and `lower` rows from each other. A screen close by shows somewhere else than the field. */
+    private static byte[] strip(int kind, int apart, int lower) {
+        double[][] field = new double[2][];
+        for (int i = 0; i < 2; i++) {
+            field[i] = kind == 1 && i == 1 ? ground(77) : ground(5);
+        }
+        java.util.Random noise = new java.util.Random(9);
+        byte[] out = new byte[800 * 2160];
+        for (int y = 0; y < 2160; y++) {
+            for (int x = 0; x < 800; x++) {
+                boolean right = x >= 400;
+                int fx = right ? x - apart / 2 : x + apart - apart / 2;
+                int fy = right ? y - lower : y;
+                double v = kind == 2 ? 200 : field[right ? 1 : 0][Math.floorMod(fy, 2160) * 1000 + fx];
+                // Close by, so the lenses see it 60 columns further apart.
+                int nx = right ? fx - 30 : fx + 30;
+                if (kind == 2 || kind == 3) {
+                    v -= nx % 10 < 3 || Math.floorMod(fy, 10) < 3 ? 60 : 0;
+                } else if (kind == 4) {
+                    v -= Math.floorMod(nx + fy, 64) < 7 || Math.floorMod(nx - fy, 64) < 7 ? 80 : 0;
+                }
+                out[y * 800 + x] = (byte) Math.max(0, Math.min(255, v + noise.nextGaussian() * 3));
+            }
+        }
+        return out;
+    }
+
+    /** Uneven ground, 1000 columns wide. */
+    private static double[] ground(int seed) {
+        java.util.Random random = new java.util.Random(seed);
+        double[] v = new double[1000 * 2160];
+        java.util.Arrays.fill(v, 150);
+        for (int i = 0; i < 5000; i++) {
+            int cx = random.nextInt(1000);
+            int cy = random.nextInt(2160);
+            int size = 3 + random.nextInt(14);
+            double much = random.nextGaussian() * 22;
+            for (int y = Math.max(0, cy - size / 2); y < Math.min(2160, cy + size / 2 + 1); y++) {
+                for (int x = Math.max(0, cx - size); x < Math.min(1000, cx + size); x++) {
+                    v[y * 1000 + x] += much;
+                }
+            }
+        }
+        return v;
     }
 
     /** Lining up by itself. */
