@@ -16,7 +16,8 @@
 # -Stretches 9240:10440,17300:18500 takes two given stretches of frames in place of the halves in the same way.
 # -Crowd off,metres also chooses the hare's path with these other ways to charge finds far from the players
 # (clip_path.CROWD), as <Work>\out\hare-<way>. <Work>\lost-<finder>.json says of every lost mark and long loss
-# whether the ball was among the finds, and compares those ways (lost_ball.py).
+# whether the ball was among the finds, and compares those ways (lost_ball.py). <Work>\causes-<path>.json lists every
+# stretch off the ball with its cause, the costliest cause first (loss_causes.py).
 # -Release adds the path of the released version 0.6.1: Detector B every 4 frames, its wider view, no rule for balls
 # lying still. Then <Work>\table.json compares all paths (game_table.py), and <Work>\films has three passages of a
 # minute, drawn from the hare's path (-Film names another) and from the released version's. Runs from
@@ -78,7 +79,7 @@ $env:PATH = "$(Split-Path (Split-Path $Python))\Lib\site-packages\torch\lib;$env
 $seg = "$Work\segments"
 New-Item -ItemType Directory -Force $seg, "$Work\rows", "$Work\out" | Out-Null
 Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest",
-      'tests/test_hare_clip_path.py', 'tests/test_hare_path_score.py', 'tests/test_hare_lost_ball.py', 'tests/test_hare_game_compare.py', 'tests/test_hare_field_score.py',
+      'tests/test_hare_clip_path.py', 'tests/test_hare_path_score.py', 'tests/test_hare_lost_ball.py', 'tests/test_hare_loss_causes.py', 'tests/test_hare_game_compare.py', 'tests/test_hare_field_score.py',
       'tests/test_hare_game_table.py', 'tests/test_hare_clip_film.py')
 
 $source = "\\$Server\video\$Game"
@@ -184,6 +185,14 @@ foreach ($finder in 'hare', 'b', 'reference') {
   $call += '--marks', "$Work\out\$finder\marks.json", '--players', "$Work\rows\b-h1.json", "$Work\rows\b-h2.json"
   if ($finder -ne 'reference') { $call += '--finds', "$Work\rows\$finder-h1.json", "$Work\rows\$finder-h2.json" }
   Run ($call + @('--play', $play, '--out', "$Work\lost-$finder.json", '--require-clean'))
+}
+foreach ($way in $ways) {
+  if (Test-Path "$Work\causes-$way.json") { continue }
+  $from = ($way -split '-')[0] -replace 'release', 'b'
+  $call = @('-m', 'training.experiments.hare.loss_causes', '--work', "$Work\out\$way", '--marks', "$Work\out\$way\marks.json",
+            '--players', "$Work\rows\b-h1.json", "$Work\rows\b-h2.json", '--play', $play)
+  if ($from -ne 'reference') { $call += '--finds', "$Work\rows\$from-h1.json", "$Work\rows\$from-h2.json" }
+  Run ($call + @('--out', "$Work\causes-$way.json", '--require-clean'))
 }
 if (-not (Test-Path "$Work\view.json")) {
   Run @('-m', 'training.experiments.hare.clip_view', '--work', "$Work\out\hare", '--players', "$Work\rows\b-h1.json",

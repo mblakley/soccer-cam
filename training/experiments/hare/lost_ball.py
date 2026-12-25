@@ -125,9 +125,8 @@ def chooser_now(work):
     return TrackConfig(**{k: tuple(v) if isinstance(v, list) else v for k, v in config})
 
 
-def folder(work, marks, found, people, play, cfg) -> dict:
-    """One way of choosing: every mark, every long loss and the time. ``cfg`` are the settings of today."""
-
+def read_way(work, marks, play) -> dict:
+    """The path of ``work``, what it could choose from, and where the marks say the ball was."""
     work = Path(work)
 
     def read(name):
@@ -136,21 +135,44 @@ def folder(work, marks, found, people, play, cfg) -> dict:
     receipt = read("cpu-receipt.json")
     n, size = receipt["frame_count"], (receipt["source_width"], receipt["source_height"])  # fmt: skip
     fps = n / receipt["source_seconds"]
-    ball = {
-        r["frame"]: r["source_xy"]
+    samples = [
+        r
         for r in read_marks(marks, receipt["source_sha256"])["samples"]
-        if r["state"] == "ball"
-        and (not play or any(a <= r["frame"] < b for a, b in play))
-    }
+        if not play or any(a <= r["frame"] < b for a, b in play)
+    ]
+    ball = {r["frame"]: r["source_xy"] for r in samples if r["state"] == "ball"}
     track = read("hare-track-evidence.json")["final"]
     path = {int(t): p[:2] for t, p in track.items() if p[2] != "interp"}
     frames = sorted(path)
     xy = np.array([path[t] for t in frames], float).reshape(-1, 2)
-    state = judge(fill(frames, xy, n, round(BRIDGE_S * fps)), ball, size, fps)
-    known = known_places(ball, n, fps)
+    filled = fill(frames, xy, n, round(BRIDGE_S * fps))
     given = {int(t): f for t, f in read("looks.json")["frames"].items()}
-    looks = np.array(sorted(given))
-    polygon = np.asarray(read("field_polygon.json")["polygon"], np.float32)
+    return {
+        "crowd": receipt["crowd"],
+        "n": n,
+        "fps": fps,
+        "size": size,
+        "samples": samples,
+        "ball": ball,
+        "path": path,
+        "frames": frames,
+        "filled": filled,
+        "state": judge(filled, ball, size, fps),
+        "known": known_places(ball, n, fps),
+        "given": given,
+        "looks": np.array(sorted(given)),
+        "polygon": np.asarray(read("field_polygon.json")["polygon"], np.float32),
+    }
+
+
+def folder(work, marks, found, people, play, cfg) -> dict:
+    """One way of choosing: every mark, every long loss and the time. ``cfg`` are the settings of today."""
+    way = read_way(work, marks, play)
+    n, fps, size, ball, path, frames, state, known, given, looks, polygon = (
+        way[k]
+        for k in ("n", "fps", "size", "ball", "path", "frames", "state", "known")
+        + ("given", "looks", "polygon")
+    )
 
     def saw(t):
         return seen(t, known[t], known, looks, given, found)
@@ -191,7 +213,7 @@ def folder(work, marks, found, people, play, cfg) -> dict:
     for t, s in state.items():
         time["near" if known[t, 1] >= NEAR_Y else "far"][s] += 1 / fps
     return {
-        "crowd": receipt["crowd"],
+        "crowd": way["crowd"],
         "fps": fps,
         "marks": rows,
         "long_losses": losses,
