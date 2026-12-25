@@ -4,7 +4,8 @@
 #       -Work <private folder> -Server <GPU server> -Game '<team folder>\<game folder>' `
 #       -HareDir <the kept hare's run> -BModel <B.onnx> -PersonModel <person.onnx> [-Every 8]
 #
-# Searches the two halves with both finders, looks for players, chooses both paths with balls lying still beside
+# Searches the two halves with both finders, looks for players as the product does (once in the whole picture,
+# <Work>\rows\seen-h?.json, and in tiles over the far side, <Work>\rows\b-h?.json), chooses both paths with balls lying still beside
 # the field left out, and scores them on the game's human marks: <Work>\out\{hare,b,reference}\path.json. The
 # reference detector's saved finds lie beside the game and go through the same path chooser. Then it counts
 # how often the ball is in the hare film's picture, and game_compare.py applies the rules: <Work>\compare.json.
@@ -84,7 +85,7 @@ $seg = "$Work\segments"
 New-Item -ItemType Directory -Force $seg, "$Work\rows", "$Work\out" | Out-Null
 Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest",
       'tests/test_hare_clip_path.py', 'tests/test_hare_path_score.py', 'tests/test_hare_lost_ball.py', 'tests/test_hare_loss_causes.py', 'tests/test_hare_game_compare.py', 'tests/test_hare_field_score.py',
-      'tests/test_hare_game_table.py', 'tests/test_hare_clip_film.py')
+      'tests/test_hare_game_table.py', 'tests/test_hare_clip_film.py', 'tests/test_far_person_rows.py')
 
 $source = "\\$Server\video\$Game"
 if ($SearchOnly | Where-Object { $_ -notin 'hare', 'b' }) { Stop-Run 'refused: -SearchOnly takes hare and b' }
@@ -147,10 +148,14 @@ foreach ($h in $halves) {
   }
   if ((-not $SearchOnly -or 'b' -in $SearchOnly) -and -not (Test-Path "$Work\rows\b-h$n.json")) {
     $first = [math]::Ceiling($h[0] / $Every) * $Every
-    Run @('-m', 'training.cli.b_person_rows', '--game-json', "$seg\game.json", '--segments-dir', $seg,
+    if (-not (Test-Path "$Work\rows\seen-h$n.json")) { Run @('-m', 'training.cli.b_person_rows', '--game-json', "$seg\game.json", '--segments-dir', $seg,
           '--b-model', $BModel, '--b-sha256', $BSha, '--person-model', $PersonModel, '--person-sha256', $PersonSha,
           '--start', "$first", '--end', "$($h[1])", '--stride', "$bEvery", '--provider', $Provider,
-          '--output', "$Work\rows\b-h$n.json")
+          '--output', "$Work\rows\seen-h$n.json") }
+    # the product also looks for players in tiles over the far side; without them most are missed
+    Run @('-m', 'training.cli.far_person_rows', '--game-json', "$seg\game.json", '--segments-dir', $seg,
+          '--person-model', $PersonModel, '--person-sha256', $PersonSha, '--observations', "$Work\rows\seen-h$n.json",
+          '--start', "$first", '--end', "$($h[1])", '--output', "$Work\rows\b-h$n.json")
   }
 }
 if ($SearchOnly) {

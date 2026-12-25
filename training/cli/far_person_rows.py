@@ -16,6 +16,8 @@ Two stored formats:
   window). Rows in ``[S, E)`` are decoded from the game's segments and get the merged boxes; rows
   outside keep their stored boxes. Writes the whole observation json with a ``far_person_rows``
   record naming the range.
+- ``--observations`` also takes the rows of ``b_person_rows`` (half a game), for every row in the range; the count
+  of players inside the outline is made again.
 
 Frames are decoded with the game's display rotation. Every wanted frame must decode.
 
@@ -40,6 +42,7 @@ from training.data_prep.segment_decode import (
     iter_frames_from_segments,
 )
 from video_grouper.inference.ball_detector import create_session
+from video_grouper.inference.phase_detector import _count_in
 
 TILE = 2560  # source px per tile, resized to the model's 1280 input
 BLOCK_UPDATES = 128  # rows per dense block
@@ -174,7 +177,7 @@ def dense_half(args, polygon, vrot, session, record):
 
 def observations(args, game, vrot, session, record):
     data = json.loads(args.observations.read_bytes())
-    win = data["windows"][0]
+    win = data["windows"][0] if "windows" in data else data
     width, height = data["width"], data["height"]
     frames = win["frames"]
     picked = [k for k, f in enumerate(frames) if args.start <= f < args.end]
@@ -198,6 +201,10 @@ def observations(args, game, vrot, session, record):
         rows = merge(stored, added[frames[k]])
         new_boxes += len(rows) - len(stored)
         win["player_boxes"][k] = (np.asarray(rows).reshape(-1, 4) / scale).tolist()
+        if "players_in_field" in win:
+            win["players_in_field"][k] = _count_in(rows, polygon)
+    if win is data:
+        data["person_tiles"] = len(picked) == len(frames)
     record.update(
         {
             "format": "observations",

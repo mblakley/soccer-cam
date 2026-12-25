@@ -2,7 +2,45 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-25 — The release path beside the release itself: the whole-game test left out most of the players
+
+**What was wrong.** Release 0.6.1 looks for players twice: once in the whole shrunk picture, and again in tiles over the far side (EXP-HYB-04).
+`run_game_test.ps1` did only the first. A median of 5 players a look was found on the field; three practice clips with both searches have 23 to 26. The path chooser's charge for a
+find far from the players needs 12, so it was off on 88% of the looks. **Every number of the whole-game entry
+below that depends on a chosen path is provisional** (all paths, causes, charges and films, for the hare and for the release). What stands: the
+finds themselves, the search times, and where the marks come from.
+
+**The settings side by side.** The released code was read at its tag, with what the homegrown choice in the setup configures.
+
+| | release 0.6.1 | our `release` path | the same? |
+|---|---|---|---|
+| ball model | `0207b0c1...` | `0207b0c1...`, checked | yes |
+| player model | `c97bed9c...`, shipped with the installer | `c97bed9c...`, checked | yes |
+| players | whole picture, and tiles of 2560 px over the far side, from 0.30 | whole picture only | **no: corrected, `far_person_rows` now follows** |
+| looks | every 4th frame from the first, `detect_frame_interval` 4 | every 4th frame | yes |
+| where the ball is looked for | field outline with room around it, full size | the same class | yes |
+| finds kept | 0.05 or more, one within 12 px, best 20; the chooser takes the best 12 | the same, 12 saved | yes |
+| tile size, `detect_confidence`, `detect_top_k`, margins | in the settings, but the box detector does not read them | the same | yes |
+| finds on the recording's timestamp | kept | left out | **no**; judged by the check |
+| balls lying still beside the field | no rule | none for this path | yes |
+| path chooser | clip framer, chosen by itself for this detector | the same, with its own values | yes |
+| view | 45 m, 36 degrees or more | `wide45`, the same | yes |
+| recording | whole, joined, with warm-up and half time | the two halves | **no**; not tested by the check |
+| outline of the field | found by the product | set by a person | **no**, on purpose: the same for every path |
+| shake correction | off in the plain choice, on in the optimized profile | off | yes for the plain choice |
+
+**The check** (`run_release_check.ps1`). Four minutes of Lakefront SC 06.07 go through the released version's own steps, `ball_detect` and
+`ball_select`, from a checkout of the tag, and through the tools here with the corrected players. **Rule, fixed before the run:** the same looks,
+the path within 2 px at 99% of them, and pan, tilt and lens within 0.25 degrees in 99% of the pictures. If it fails, no
+whole game is run until the reason is known. A second path with the old players shows how much they mattered on these minutes. No marks are read.
+
+**The practice clips.** The released steps also search the four clips, and their players are put beside the saved ones. Players on the field, median a look, from
+the saved files: 23, 25 and 26 on Lakefront 06.10, Cuyahoga and Western, but **8 on Fairport 05.28**, with 12 or more on 21% of the looks.
+
 ## 2026-12-25 — Plan: the same finds with different choosers, and different finds with the same chooser
+
+**Not decided yet.** The game's saved players were not the product's (entry above). The first job was ended after the clips; the
+game part runs again with the right players, by the same rule.
 
 **Why.** On the whole game below, the hare is right at 71% of the marks and release 0.6.1 at 93%. Is that the finds or the
 choosing? `run_chooser.ps1`, from saved finds only; no model runs and nothing is trained.
@@ -55,6 +93,8 @@ outside both finders' training and was named for this on 2026-12-24. It is held 
 measured there once, with `hare`, `release` and the chosen way only, and nothing is chosen from it.
 
 ## 2026-12-25 — Result: on a whole practice game the hare follows clearly worse than release 0.6.1
+
+**Provisional: the player search was not the product's, so neither the hare's path nor the release's is as it should be (entry above).**
 
 The plan is below ("a whole game beside the released version"). Lakefront SC 06.07, 577 marks, 186 s of judged time out of about 68 minutes of play.
 **The hare trained on this game, so this is its best case.**

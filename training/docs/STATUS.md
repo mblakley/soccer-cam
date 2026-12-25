@@ -54,6 +54,9 @@ processor, a laptop only after that. The aim is a smooth path that is roughly ri
 - **From the whole game on, one turn at a time:** `loss_causes.py` lists every stretch off the ball with its cause, the costliest
   first. The next change is about the top cause, and every turn reports the same numbers: time on the right ball, seconds lost,
   jumps, hours per game.
+- **2026-12-25, correction:** the whole-game test looked for players in the whole picture only; the product also looks in tiles over the far side.
+  The figures of the next point are provisional for every path. First `run_release_check.ps1` shows that our release path is the release's, then
+  the players are searched again and the table, the causes and the films are made new (EXPERIMENTS).
 - **2026-12-25, the whole game:** on Lakefront SC 06.07 the hare is right at 71% of the marks and release 0.6.1 at 93%, though the hare trained on that
   game. It sees the ball (6% of the lost time is "not seen") but follows others, above all a ball kicked about behind the goal line. The
   trainings wait. Now tried from saved finds: other choosers, both finders together, a charge on finds beside the field (`run_chooser.ps1`).

@@ -111,3 +111,42 @@ def test_same_frames_needs_the_same_count_and_times(monkeypatch):
     assert fpr.same_frames("c", [0, 625, 1250, 1875], "1/150000")
     assert not fpr.same_frames("c", [0, 625, 1250], "1/150000")
     assert not fpr.same_frames("c", [0, 625, 1875, 2500], "1/150000")
+
+
+def test_half_game_rows_get_the_far_players_and_a_new_count(tmp_path, monkeypatch):
+    size = [3840, 1080, 3840, 1080]
+    near = [2000, 500, 2040, 600]
+    rows = {
+        "width": 3840,
+        "height": 1080,
+        "frames": [8, 12],
+        "balls": [[[0.5, 0.5, 0.9, 0.01, 0]]] * 2,
+        "player_boxes": [[(np.asarray(near) / size).tolist()], []],
+        "players_in_field": [1, 0],
+    }
+    path = tmp_path / "seen.json"
+    path.write_text(json.dumps(rows))
+
+    def fake_segments(folder, segments, wanted, vrot, hwaccel):
+        for g in wanted:
+            yield g, np.zeros((1080, 3840, 3), np.uint8)
+
+    # one player on the far side of the field and one beside it
+    monkeypatch.setattr(
+        fpr,
+        "tile_boxes",
+        lambda *a: [(2000, 350, 2020, 420, 0.7), (5, 500, 45, 600, 0.9)],
+    )
+    monkeypatch.setattr(fpr, "iter_frames_from_segments", fake_segments)
+    game = {"field_polygon": POLYGON.tolist(), "segments": []}
+    args = Namespace(observations=path, segments_dir=tmp_path, start=8, end=16)
+    record = {}
+    _, out = fpr.observations(args, game, 0, object(), record)
+    assert [len(b) for b in out["player_boxes"]] == [3, 2]
+    assert np.allclose(np.asarray(out["player_boxes"][0][0]) * size, near)
+    assert out["players_in_field"] == [2, 1]
+    assert out["person_tiles"] and out["balls"] == rows["balls"]
+    assert record["tile_boxes_added"] == 4
+
+    args.end = 12
+    assert not fpr.observations(args, game, 0, object(), {})[1]["person_tiles"]
