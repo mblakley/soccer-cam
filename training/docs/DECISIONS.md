@@ -6,7 +6,7 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 
 **Choice (Mark).** "Yes to machine-made training positions near the camera, although we should have plenty to choose from across all videos".
 
-**Consequence.** The files for it are written (planned in EXPERIMENTS, "26 moments where a person confirmed the ball near the camera"). There is no need to take doubtful positions: only sure ones, from many recordings, in place
+**Consequence.** The plan is in EXPERIMENTS ("26 moments where a person confirmed the ball near the camera"). Of its code only `reference_check.py` exists, never run; its job script, the arms `asis` and `cleaned` of `run_round.ps1` and the hare at the judged moments are still to be written. There is no need to take doubtful positions: only sure ones, from many recordings, in place
 of many from the ten games of the first plan. Never a held-out game, and the labels keep their own source, "labels from a reference model", never "human". The checks before training stay: those 40 looked at twice, fewer than 38 right means
 no training. When it is trained is decided apart: first the path chooser, then this.
 
