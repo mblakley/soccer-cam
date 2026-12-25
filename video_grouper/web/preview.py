@@ -596,12 +596,13 @@ def write_to(out: Path) -> Path:
     pages["index.html"] = _index(list(pages))
     for name, html in pages.items():
         # Rewrite the absolute stylesheet path for file/static serving, and
-        # drop auto-refresh so pages hold still while you look at them.
+        # drop auto-refresh so pages hold still while you look at them, and with
+        # it the check that Soccer-Cam answers (nothing does here).
         html = html.replace(chrome.sheet_url(), "soccer-cam.css")
         html = html.replace("/static/first-recording/", "first-recording/")
         html = html.replace("/static/fonts/", "fonts/")
         html = html.replace('href="/#games"', 'href="dashboard.html#games"')
-        html = html.replace('<meta http-equiv="refresh" content="10">', "")
+        html = html.replace(chrome.away(10), "").replace(chrome.away(), "")
         # Point the topbar at the rendered files so the preview is browsable
         # -- otherwise every page's nav 404s on a static server, which is
         # exactly where you notice it: on a phone.

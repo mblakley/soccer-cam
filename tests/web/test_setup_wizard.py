@@ -915,7 +915,8 @@ def test_add_a_camera_adds_rather_than_replacing_a_configured_one(
     assert resp.status_code == 303, resp.text
 
     cams = {c.name: c for c in load_config(config_path).cameras}
-    assert set(cams) == {"default", name}
+    assert name == "Camera 2"
+    assert set(cams) == {"default", "camera2"}
     old = cams["default"]
     assert (old.type, old.device_ip, old.password, old.enabled) == (
         "dahua",
@@ -923,7 +924,7 @@ def test_add_a_camera_adds_rather_than_replacing_a_configured_one(
         "old",
         False,
     )
-    assert cams[name].device_ip == "10.0.0.9"
+    assert cams["camera2"].device_ip == "10.0.0.9"
 
 
 def test_the_dashboard_link_opens_the_camera_step_to_add(tmp_path):
@@ -1173,7 +1174,7 @@ def test_a_camera_setup_already_knows_is_updated_not_added(
     )
     _to_camera_step(client, name="camera2")  # e.g. from the dashboard's "Add a camera"
     page = client.get("/setup/camera/configure").text
-    assert "This is your camera" in page and "field" in page
+    assert "This camera is already added as" in page and "field" in page
     client.post("/setup/camera/configure", data={"image": "1"})
     client.post("/setup/youtube/skip")
     client.post("/setup/finish")

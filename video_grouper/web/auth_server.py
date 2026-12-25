@@ -55,8 +55,15 @@ from video_grouper.utils.config import TTTConfig
 from video_grouper.utils.private_files import write_private
 from video_grouper.utils.service_access import cannot_save_in
 from video_grouper.utils.tray_presence import tray_is_running, tray_lock_path
+from video_grouper.web import (
+    camera_edit,
+    camera_names,
+    folder_list,
+    game_details,
+    overview,
+    waiting_page,
+)
 from video_grouper.web import chrome as _chrome
-from video_grouper.web import folder_list, game_details, overview, waiting_page
 from video_grouper.web.auth_status import clear_auth_needed, list_auth_needed
 from video_grouper.web.same_origin import LOOPBACK_HOSTS, protect
 
@@ -1105,8 +1112,8 @@ def _render_cameras_section(
         kind = c.get("type") or live.get(name, {}).get("type")
         rows.append(
             "<tr>"
-            f"<td>{html.escape(name)}"
-            f'<div class="hint">{html.escape(str(kind or ""))} '
+            f"<td>{html.escape(camera_names.shown(name))}"
+            f'<div class="hint">{html.escape(str(kind or "").capitalize())} '
             f"{html.escape(str(c.get('ip', '?')))}</div></td>"
             f"<td>{dot}</td>" + action + "</tr>"
         )
@@ -1347,6 +1354,7 @@ def _render_games_section(
     configured_steps: list[str] | None = None,
     *,
     shared_routing: bool = False,
+    uploads_on: bool = True,
 ) -> str:
     if not games:
         return '<p class="muted">No game groups in storage yet.</p>'
@@ -1391,7 +1399,7 @@ def _render_games_section(
         rows.append(
             "<tr>"
             f"<td><code>{html.escape(g['name'])}</code></td>"
-            f"<td>{_render_group_status(status)}"
+            f"<td>{_render_group_status(status, uploads_on)}"
             f"{_render_pipeline_steps(manifest_steps)}"
             f"{_render_detection_progress(g['name'])}</td>"
             f"<td>{g['files_count']} files{err_html}</td>"
@@ -1399,7 +1407,8 @@ def _render_games_section(
             "</tr>"
         )
     return (
-        "<table><tr><th>Group</th><th>Status</th><th>Files</th>"
+        '<table class="stack"><tr><th>Group</th>'
+        "<th>Status</th><th>Files</th>"
         "<th>Reprocess</th></tr>" + "".join(rows) + "</table>"
     )
 
@@ -1426,8 +1435,19 @@ GROUP_STATUS_LABELS = {
 }
 
 
-def _render_group_status(status: str) -> str:
-    label = GROUP_STATUS_LABELS.get(status, status)
+def _status_labels(uploads_on: bool) -> dict[str, str]:
+    if uploads_on:
+        return GROUP_STATUS_LABELS
+    here = "Saved on this computer"  # nothing is going to upload it
+    return {
+        **GROUP_STATUS_LABELS,
+        "ball_tracking_complete": here,
+        "pipeline_complete": here,
+    }
+
+
+def _render_group_status(status: str, uploads_on: bool = True) -> str:
+    label = _status_labels(uploads_on).get(status, status)
     return f'<span title="{html.escape(status)}">{html.escape(label)}</span>'
 
 
@@ -1632,7 +1652,7 @@ def _render_older_recordings_page(
         if not files:
             continue
         panels.append(
-            f'<section class="panel"><h2>{html.escape(camera)}</h2>'
+            f'<section class="panel"><h2>{html.escape(camera_names.shown(camera))}</h2>'
             '<form method="post" action="/older-recordings">'
             f'<input type="hidden" name="camera" value="{html.escape(camera)}">'
             "<table><tr><th>Recorded</th><th>Length</th><th>Size</th></tr>"
@@ -1733,6 +1753,7 @@ def create_app(
         from video_grouper.web.config_editor import build_router as _build_config
 
         app.include_router(_build_config(config_path))
+        app.include_router(camera_edit.build_router(config_path))
 
         # And the onboarding wizard at /setup/*. Same trigger as the config
         # editor — both need a writable config path.
@@ -1938,12 +1959,15 @@ def create_app(
             + _render_older_recordings_link(
                 older_recordings.older_recordings(storage_path)
             ),
-            "GAMES_LIST": overview.games_list(games, GROUP_STATUS_LABELS, waiting)
+            "GAMES_LIST": overview.games_list(
+                games, _status_labels(uploads_on), waiting
+            )
             + (overview.TAG_FILE_LINK if tag_clips is not None else ""),
             "GAMES_BLOCK": _render_games_section(
                 games,
                 _configured_pipeline_steps(config_path),
                 shared_routing=shared_routing,
+                uploads_on=uploads_on,
             ),
         }
         body = _fill_dashboard(parts, stuck)
@@ -2598,6 +2622,7 @@ def create_app(
         if camera is None:
             raise HTTPException(status_code=404, detail="camera not found")
         enabled = action == "enable"
+        shown = camera_names.shown(name)
         if camera.enabled != enabled:
             camera.enabled = enabled
             try:
@@ -2610,9 +2635,9 @@ def create_app(
                 "dashboard: camera %s turned %s", name, "on" if enabled else "off"
             )
         message = (
-            f"Camera {name} is on. The service restarts to start it; give it a minute."
+            f"{shown} is on. It can take a minute to connect."
             if enabled
-            else f"Camera {name} is off. A file being downloaded now is finished "
+            else f"{shown} is off. A file being downloaded now is finished "
             "first; the rest wait until you turn the camera on again."
         )
         token = _add_flash("ok", message)

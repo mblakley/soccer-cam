@@ -1666,7 +1666,7 @@ def test_turning_a_camera_on_flips_only_enabled_and_keeps_its_sign_in(tmp_path):
     assert after.model_dump(exclude={"enabled"}) == before.model_dump(
         exclude={"enabled"}
     )
-    assert "Camera reolink is on" in page
+    assert "reolink is on" in page
 
 
 def test_turning_a_camera_off_and_on_again(tmp_path):

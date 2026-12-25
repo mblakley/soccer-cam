@@ -6,6 +6,7 @@ the service lists what its account can see.
 import html
 import os
 import shutil
+import stat
 import string
 from pathlib import Path
 
@@ -114,13 +115,27 @@ def free_space(path: str) -> str:
     return ""
 
 
+def _is_windows_own(entry: os.DirEntry) -> bool:
+    """Hidden and system folders, and those of Windows and its programs."""
+    try:
+        attributes = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
+    except OSError:
+        return True
+    if attributes & (stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM):
+        return True
+    own = ("SystemRoot", "ProgramFiles", "ProgramFiles(x86)")
+    return os.path.normcase(entry.path) in {
+        os.path.normcase(os.environ[name]) for name in own if name in os.environ
+    }
+
+
 def _inside(folder: Path) -> str:
     try:
         names = sorted(
             (
                 e.name
                 for e in os.scandir(folder)
-                if e.name[0] not in ".$" and e.is_dir()
+                if e.name[0] not in ".$" and e.is_dir() and not _is_windows_own(e)
             ),
             key=str.lower,
         )

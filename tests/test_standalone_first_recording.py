@@ -196,7 +196,7 @@ def _state(tmp_path: Path, status: str, name: str = GROUP) -> Path:
 @pytest.mark.parametrize(
     ("status", "label"),
     [
-        ("ball_tracking_complete", "Ready to upload"),
+        ("ball_tracking_complete", "Saved on this computer"),  # uploads are off
         ("pipeline_failed", "Processing failed"),
         ("combined", "Waiting for game details"),
         ("complete", "Uploaded"),

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -836,3 +838,15 @@ def test_the_list_shows_videos_and_the_drives(client, tmp_path, monkeypatch):
 
 def test_the_list_is_only_for_our_own_pages(client):
     assert client.get("/api/folders", headers={"host": "a.test"}).status_code == 403
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows folders")
+def test_the_list_leaves_out_what_windows_hides(client, tmp_path, monkeypatch):
+    for name in ("Games", "Hidden", "Recovery", "Windows"):
+        (tmp_path / name).mkdir()
+    subprocess.run(["attrib", "+h", str(tmp_path / "Hidden")], check=True)
+    subprocess.run(["attrib", "+s", str(tmp_path / "Recovery")], check=True)
+    monkeypatch.setenv("SystemRoot", str(tmp_path / "Windows"))
+    inside = client.get("/api/folders", params={"at": str(tmp_path)}).text
+    assert "<span>Games</span>" in inside
+    assert not [n for n in ("Hidden", "Recovery", "Windows") if f"<span>{n}<" in inside]

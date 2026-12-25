@@ -2171,21 +2171,32 @@ function renderQuality(q) {
 // The prior question, answered from the picture rather than from the metric:
 // is there anything upright in the blend window for a horizontal error to
 // break? Cheap enough (~60 ms) to run on every aiming snapshot.
+// The rows of the clearest upright thing on the line.
+function personRows(v) {
+  var rows = (v && v.rows) || [], best = v && v.best_rows;
+  return rows.filter(function (r) { return best && r[0] <= best[0] && best[0] < r[1]; })[0]
+    || rows[0] || null;
+}
+function showPerson(v) {
+  var r = personRows(v);
+  if (!r) return;
+  // A head and shoulders reach above the rows that were found.
+  S.cursorRow = Math.max(0, (r[0] - 200 + r[1]) / 2); S.spanX = Math.min(S.spanX, 320);
+}
 function renderVertical(v, where) {
   var el = $(where);
   if (!el) return;
   if (!v) { el.style.display = 'none'; return; }
   el.style.display = '';
   if (v.n_with_structure) {
-    var r = v.rows && v.rows.length ? v.rows[0] : null;
+    var r = personRows(v);
     el.className = 'do';
     el.innerHTML = '<strong>Something is on the line.</strong> Zoom in and check that it '
       + 'isn\'t split.'
-      + (r ? ' <button class="btn btn-ghost btn-sm" id="jumpv">Show me</button>' : '');
+      + (r ? ' <button class="btn btn-ghost btn-sm" data-show>Show me</button>' : '');
     if (r) {
-      var b = $('jumpv');
-      if (b) b.addEventListener('click', function () {
-        S.cursorRow = (r[0] + r[1]) / 2; S.spanX = Math.min(S.spanX, 320); draw(); syncControls();
+      el.querySelector('[data-show]').addEventListener('click', function () {
+        showPerson(v); draw(); syncControls();
         $('zoomwrap').scrollIntoView({ block: 'center' });
       });
     }
@@ -2296,6 +2307,7 @@ function applyState(st) {
         : ms === 'failed' ? 'Could not check this picture. Snap again.'
           : 'No picture yet';
   S.vertical = st.vertical || (st.scene ? st.scene.vertical : null) || null;
+  if (S.newPicture) { S.newPicture = false; showPerson(S.vertical); syncControls(); }
   renderVertical(S.vertical, 'vertical');
   renderVertical((st.scene && st.scene.vertical) || S.vertical, 'aimverdict');
   renderQuality(st.quality);
@@ -2496,6 +2508,7 @@ function showAuto(a) {
 function loadFrame(res) {
   var v = res.version, n = 0;
   S.imgs = {};
+  S.newPicture = true;
   ['left', 'right'].forEach(function (side) {
     var im = new Image();
     im.onload = function () { S.imgs[side] = im; if (++n === 2) draw(); };

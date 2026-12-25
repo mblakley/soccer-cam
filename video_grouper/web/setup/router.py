@@ -37,7 +37,7 @@ from video_grouper.utils.config import (
 from video_grouper.utils.older_recordings import remember_setup
 from video_grouper.utils.private_files import write_private
 from video_grouper.utils.storage_move import move_ttt_session
-from video_grouper.web import chrome, folder_list
+from video_grouper.web import camera_names, chrome, folder_list
 from video_grouper.web.setup.getting_started import render_getting_started
 from video_grouper.web.setup.state import (
     cookie_name,
@@ -361,7 +361,7 @@ _CAMERA_SCAN_JS = """
 </script>
 """
 
-_CAMERA_TEST_JS = """
+CAMERA_TEST_JS = """
 <script>
 (function () {
   const btn = document.getElementById("test-btn");
@@ -376,19 +376,17 @@ _CAMERA_TEST_JS = """
   });
 
   btn.addEventListener("click", async () => {
-    const form = new FormData();
-    form.set("camera_ip", document.getElementById("camera-ip").value);
-    form.set("camera_username", document.getElementById("camera-username").value);
-    form.set("camera_password", document.getElementById("camera-password").value);
+    const fields = document.getElementById("camera-form");
+    const form = new FormData(fields);
     btn.disabled = true;
     out.textContent = "Testing…";
     out.style.color = "";
     try {
       // Identify rather than test against a chosen make: the camera can say
       // what it is, which keeps the make dropdown out of the common path.
-      const r = await fetch("/setup/camera/identify", { method: "POST", body: form });
+      const r = await fetch(fields.dataset.test || "/setup/camera/identify", { method: "POST", body: form });
       const data = await r.json();
-      if (data.ok && data.camera_type) typeField.value = data.camera_type;
+      if (typeField && data.ok && data.camera_type) typeField.value = data.camera_type;
       out.textContent = (data.ok ? "\\u2713 " : "\\u2717 ")
         + (data.message || "Couldn't finish the test. Try again.");
       out.style.color = data.ok
@@ -1008,9 +1006,9 @@ def _camera_settings_body(results, *, plan: bool, known_as: str = "") -> str:
         )
     if known_as:
         lines.append(
-            '<div class="banner banner--ok">This is your camera '
-            f"<strong>{html.escape(known_as)}</strong>; setup updates it rather than "
-            "adding another.</div>"
+            '<div class="banner banner--ok">This camera is already added as '
+            f"<strong>{html.escape(camera_names.shown(known_as))}</strong>. Setup will "
+            "update it.</div>"
         )
     if results and all(r.status == "unreachable" for r in results):
         lines.append(
@@ -1108,7 +1106,7 @@ def _camera_body(state, message: str = "", *, can_continue: bool = False) -> str
         f'<input name="camera_ip" id="camera-ip" type="text" value="{html.escape(state.camera_ip)}" placeholder="192.168.1.100" required>'
         "</label>"
         "<label>Name"
-        f'<input name="camera_name" id="camera-name" type="text" value="{html.escape(state.camera_name)}" required>'
+        f'<input name="camera_name" id="camera-name" type="text" value="{html.escape(camera_names.shown(state.camera_name))}" required>'
         '<span class="hint">Anything you like, such as <code>field</code>.</span>'
         "</label>"
         "<label>Make"
@@ -1133,7 +1131,7 @@ def _camera_body(state, message: str = "", *, can_continue: bool = False) -> str
         # Its own form: the camera form's fields are required, and a skip
         # must not submit (or be blocked by) them.
         '<form method="post" action="/setup/camera/skip" id="camera-skip-form">'
-        "</form>" + _CAMERA_SCAN_JS + _CAMERA_TEST_JS
+        "</form>" + _CAMERA_SCAN_JS + CAMERA_TEST_JS
     )
 
 
@@ -1435,7 +1433,7 @@ def build_router(
             return {"ok": False, "message": "Enter the camera's address first."}
         if not password:
             return {"ok": False, "message": _PASSWORD_FIRST}
-        result = await _test_connection(ip, username, password)
+        result = await test_connection(ip, username, password)
         logger.info("SETUP: connection test of %r: %s", ip, result["message"])
         return result
 
@@ -1517,7 +1515,8 @@ def build_router(
             return RedirectResponse(url="/setup/welcome", status_code=303)
         entered = {
             "camera_type": camera_type,
-            "camera_name": camera_name.strip() or "default",
+            "camera_name": camera_names.named(camera_name, state.camera_name)
+            or "default",
             "camera_ip": camera_ip.strip(),
             "camera_username": camera_username.strip() or "admin",
         }
@@ -1535,7 +1534,7 @@ def build_router(
             setattr(state, name, value)
         state.camera_password = password
         if not anyway:
-            result = await _test_connection(
+            result = await test_connection(
                 state.camera_ip, state.camera_username, password
             )
             if not result["ok"]:
@@ -2233,7 +2232,7 @@ def _kept_password(state, address: str, username: str) -> str:
     return state.camera_password
 
 
-async def _test_connection(address: str, username: str, password: str) -> dict:
+async def test_connection(address: str, username: str, password: str) -> dict:
     """Sign in to the camera and say how it went, always in words."""
     from video_grouper.cameras.discovery import anything_answers, identify_camera
 
@@ -2260,6 +2259,8 @@ async def _test_connection(address: str, username: str, password: str) -> dict:
         "camera_type": camera_type,
         "name": info.name,
         "model": info.model,
+        "serial": info.serial,
+        "mac": info.mac,
         "message": f"Connected to {model}{name}",
     }
 

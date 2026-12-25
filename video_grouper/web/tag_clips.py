@@ -113,7 +113,8 @@ def render_open(error: str = "", waiting: int = 0, failed: int = 0, folder="") -
         '<label>Tag file <input type="file" name="file" required></label>'
         '<p class="btn-row"><button type="submit" class="btn">Open file</button>'
         '<a class="btn btn-ghost" href="/">Back to Status</a></p></form></section>',
-        refresh=10 if waiting else None,
+        # Reloading the answer to a rejected file would send the file again.
+        refresh=10 if waiting and not error else None,
     )
 
 
