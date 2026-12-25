@@ -553,6 +553,34 @@ class CameraPoller(PollingProcessor):
         elapsed = (datetime.now() - self._last_reconcile_time).total_seconds()
         return elapsed >= self._reconcile_min_interval_seconds
 
+    def _utc_span(self, start: datetime, end: datetime) -> tuple[datetime, datetime]:
+        """A recording's times (the camera's local clock) in UTC."""
+        name = getattr(
+            getattr(self.config, "app", None), "timezone", "America/New_York"
+        )
+        try:
+            local_tz = pytz.timezone(name)
+        except pytz.UnknownTimeZoneError:
+            logger.warning(f"Unknown timezone '{name}', falling back to UTC")
+            local_tz = pytz.utc
+        return (
+            local_tz.localize(start).astimezone(pytz.utc),
+            local_tz.localize(end).astimezone(pytz.utc),
+        )
+
+    def _connected_spans(self) -> list[tuple[datetime, datetime]]:
+        """When the camera was connected here, as (start, end) in UTC.
+
+        A session that never closed is bounded to a short horizon past its
+        start rather than running to "now": one stale connect event would
+        otherwise blanket every later recording as home footage.
+        """
+        horizon = timedelta(hours=OPEN_CONNECTED_SESSION_HORIZON_HOURS)
+        return [
+            (start, end if end is not None else start + horizon)
+            for start, end in self.camera.get_connected_timeframes()
+        ]
+
     async def _sync_files_from_camera(self) -> None:
         """Sync files from camera and group them."""
         # Read once per poll. Only _advance_completion_watermark writes it,
@@ -662,20 +690,8 @@ class CameraPoller(PollingProcessor):
             "deferred": 0,
         }
 
-        # Get connected timeframes for filtering
-        connected_timeframes = self.camera.get_connected_timeframes()
-
-        # Get timezone from config for proper time conversion
-        timezone_str = (
-            getattr(self.config.app, "timezone", "America/New_York")
-            if hasattr(self.config, "app")
-            else "America/New_York"
-        )
-        try:
-            local_tz = pytz.timezone(timezone_str)
-        except pytz.UnknownTimeZoneError:
-            logger.warning(f"Unknown timezone '{timezone_str}', falling back to UTC")
-            local_tz = pytz.utc
+        # When the camera was connected here (recordings made then are not games)
+        connected = self._connected_spans()
 
         files_to_delete = []
         # Earliest end time among new files deferred by the cap; the
@@ -712,40 +728,22 @@ class CameraPoller(PollingProcessor):
                 # Setup is done with the camera connected, so the recording in
                 # progress then always overlaps; it is wanted all the same.
                 in_progress_at_setup = first is not None and file_start_time <= first
-                if connected_timeframes and not in_progress_at_setup:
-                    # Convert file timestamps from local time to UTC for comparison with connected timeframes
-                    # File timestamps from camera are in local time, connection events are stored in UTC
-                    file_start_local = local_tz.localize(file_start_time)
-                    file_end_local = local_tz.localize(file_end_time)
-                    file_start_utc = file_start_local.astimezone(pytz.utc)
-                    file_end_utc = file_end_local.astimezone(pytz.utc)
-
-                    for frame_start, frame_end in connected_timeframes:
-                        # Bound an open-ended (never-closed) connected session
-                        # to a short horizon past its start rather than letting
-                        # it run to "now" and blanket every later recording as
-                        # home footage. A session still within its horizon is
-                        # genuinely current, so it extends to now; a stale one
-                        # (horizon already past) closes at its horizon.
-                        if frame_end is not None:
-                            frame_end_or_now = frame_end
-                        else:
-                            now_utc = datetime.now(pytz.utc)
-                            horizon = frame_start + timedelta(
-                                hours=OPEN_CONNECTED_SESSION_HORIZON_HOURS
-                            )
-                            frame_end_or_now = now_utc if horizon > now_utc else horizon
-
-                        # Check for overlap: if file starts before frame ends AND file ends after frame starts
-                        logger.info(
-                            f"CAMERA_POLLER: Checking if file {filename} with start time {file_start_local} and end time {file_end_local} overlaps with connected timeframe from {frame_start} to {frame_end_or_now.astimezone(local_tz) if frame_end_or_now else 'ongoing'}"
-                        )
-                        if (
-                            file_start_utc < frame_end_or_now
-                            and file_end_utc > frame_start
-                        ):
+                if connected and not in_progress_at_setup:
+                    file_start, file_end = self._utc_span(
+                        file_start_time, file_end_time
+                    )
+                    for frame_start, frame_end in connected:
+                        # Overlap: starts before the frame ends AND ends after
+                        # the frame starts.
+                        if file_start < frame_end and file_end > frame_start:
                             logger.info(
-                                f"CAMERA_POLLER: Skipping file {filename} as it overlaps with connected timeframe from {frame_start} to {frame_end_or_now.astimezone(local_tz) if frame_end_or_now else 'ongoing'}"
+                                "CAMERA_POLLER: Skipping file %s (%s to %s): the "
+                                "camera was connected from %s to %s",
+                                filename,
+                                file_start,
+                                file_end,
+                                frame_start,
+                                frame_end,
                             )
                             should_skip = True
                             break
@@ -1007,6 +1005,7 @@ class CameraPoller(PollingProcessor):
         # Reuse the runt filter so the reconcile pass doesn't re-queue lone
         # startup stubs the incremental sync already (correctly) drops.
         runt_paths = _identify_runt_recordings(files, existing_dirs)
+        connected = self._connected_spans()
 
         requeued = 0
         for file_info in files:
@@ -1031,6 +1030,24 @@ class CameraPoller(PollingProcessor):
                     continue
 
                 filename = os.path.basename(file_info["path"])
+
+                # Made entirely while the camera was connected here: not a
+                # game, and the incremental sync leaves it on the camera too.
+                # A recording that began or ended away is still fetched, and
+                # so is one already in a group (a person may have picked it).
+                file_start, file_end = self._utc_span(file_start_time, file_end_time)
+                in_progress_at_setup = first is not None and file_start_time <= first
+                if not in_progress_at_setup and any(
+                    lo <= file_start and file_end <= hi for lo, hi in connected
+                ):
+                    known_group = find_existing_group_for(
+                        file_start_time, existing_dirs
+                    )
+                    if known_group is None or not DirectoryState(
+                        known_group
+                    ).is_file_in_state(os.path.join(known_group, filename)):
+                        continue
+
                 group_dir = find_group_directory(
                     file_start_time, self.storage_path, existing_dirs
                 )

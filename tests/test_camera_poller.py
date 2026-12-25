@@ -2231,3 +2231,103 @@ class TestSkippedDownloadsAreSettled:
         assert [os.path.basename(p) for p in queued] == ["held.dav"], (
             "the unskipped file is retried; the skipped one never is"
         )
+
+
+class TestRecheckLeavesHomeRecordings:
+    """The hourly check for missing files fetches games, not what the camera
+    recorded while it was connected here."""
+
+    # Connected 10:00 to 11:00 UTC, which is 05:00 to 06:00 on the camera's clock.
+    CONNECTED = (
+        datetime(2023, 1, 1, 10, 0, tzinfo=pytz.utc),
+        datetime(2023, 1, 1, 11, 0, tzinfo=pytz.utc),
+    )
+
+    async def _fetched(self, storage, config, camera, *spans, frames=None, known=()):
+        """The names the check queues for recordings made at *spans*."""
+        camera.get_connected_timeframes.return_value = (
+            [self.CONNECTED] if frames is None else frames
+        )
+        camera.get_file_list.return_value = [
+            {"path": f"/{name}.mp4", "startTime": start, "endTime": end, "size": 9}
+            for name, start, end in spans
+        ]
+        for name, start, end in spans:
+            if name in known:
+                group = find_group_directory(datetime.fromisoformat(start), storage, [])
+                path = os.path.join(group, f"{name}.mp4")
+                await DirectoryState(group).add_file(
+                    path,
+                    RecordingFile(
+                        start_time=datetime.fromisoformat(start),
+                        end_time=datetime.fromisoformat(end),
+                        file_path=path,
+                        metadata={},
+                    ),
+                )
+        poller = _make_poller(storage, config, camera)
+        poller.download_processor.add_work = AsyncMock()
+        await poller._reconcile_files_from_camera()
+        return [
+            os.path.basename(call.args[0].file_path)
+            for call in poller.download_processor.add_work.await_args_list
+        ]
+
+    @pytest.mark.asyncio
+    async def test_made_while_connected_stays_on_the_camera(
+        self, temp_storage, mock_config, mock_camera
+    ):
+        fetched = await self._fetched(
+            temp_storage,
+            mock_config,
+            mock_camera,
+            ("home", "2023-01-01 05:10:00", "2023-01-01 05:15:00"),
+            ("field", "2023-01-01 07:00:00", "2023-01-01 07:05:00"),
+        )
+        assert fetched == ["field.mp4"]
+        # and it leaves no empty folder behind for the home recording
+        assert [d for d in os.listdir(temp_storage) if d.startswith("2023")] == [
+            "2023.01.01-07.00.00"
+        ]
+
+    @pytest.mark.asyncio
+    async def test_made_during_the_connection_that_is_still_open(
+        self, temp_storage, mock_config, mock_camera
+    ):
+        now = datetime.now(pytz.timezone("America/New_York")).replace(microsecond=0)
+        start = (now - timedelta(minutes=20)).strftime("%Y-%m-%d %H:%M:%S")
+        end = (now - timedelta(minutes=15)).strftime("%Y-%m-%d %H:%M:%S")
+        fetched = await self._fetched(
+            temp_storage,
+            mock_config,
+            mock_camera,
+            ("home", start, end),
+            frames=[(datetime.now(pytz.utc) - timedelta(hours=1), None)],
+        )
+        assert fetched == []
+
+    @pytest.mark.asyncio
+    async def test_began_or_ended_away_is_still_fetched(
+        self, temp_storage, mock_config, mock_camera
+    ):
+        fetched = await self._fetched(
+            temp_storage,
+            mock_config,
+            mock_camera,
+            ("arriving", "2023-01-01 04:58:00", "2023-01-01 05:03:00"),
+            ("leaving", "2023-01-01 05:58:00", "2023-01-01 06:03:00"),
+        )
+        assert fetched == ["arriving.mp4", "leaving.mp4"]
+
+    @pytest.mark.asyncio
+    async def test_already_in_a_group_is_still_fetched(
+        self, temp_storage, mock_config, mock_camera
+    ):
+        fetched = await self._fetched(
+            temp_storage,
+            mock_config,
+            mock_camera,
+            ("picked", "2023-01-01 05:10:00", "2023-01-01 05:15:00"),
+            known=("picked",),
+        )
+        assert fetched == ["picked.mp4"]
