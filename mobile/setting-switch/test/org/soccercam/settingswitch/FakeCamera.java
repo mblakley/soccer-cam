@@ -32,6 +32,7 @@ final class FakeCamera implements AutoCloseable {
     final List<String> commands = new ArrayList<>();
     private final ServerSocket server;
     private int tokens;
+    private boolean silent;
 
     @SuppressWarnings("unchecked")
     FakeCamera(int port) throws IOException {
@@ -145,17 +146,31 @@ final class FakeCamera implements AutoCloseable {
         server.close();
     }
 
-    /** For a phone on a cable: adb reverse tcp:PORT tcp:PORT. A line on the keyboard or in a pipe sets the fault: set-deaf, set-lost, gone, ok. */
-    public static void main(String[] args) throws IOException {
+    /**
+     * For a phone on a cable: adb reverse tcp:PORT tcp:PORT. Arguments: port, seconds, and a file whose text is the fault: ok, gone,
+     * set-deaf, set-lost, set-no,
+     * or silent: takes the change, then says nothing more until the order is something else.
+     */
+    public static void main(String[] args) throws Exception {
+        java.nio.file.Path order = java.nio.file.Path.of(args[2]);
         FakeCamera camera = new FakeCamera(Integer.parseInt(args[0]));
+        camera.fault = (command, count) -> {
+            String now;
+            try {
+                now = java.nio.file.Files.readString(order).trim();
+            } catch (IOException e) {
+                now = "ok";
+            }
+            System.out.println(command + " " + now + " | sharpening " + camera.sharpen() + " | logins open " + camera.logins.size());
+            if (now.equals("silent") && (command.equals("SetImage") || camera.silent)) {
+                boolean first = !camera.silent;
+                camera.silent = true;
+                return first ? "deaf" : "gone";
+            }
+            camera.silent = false;
+            return now.equals("gone") ? "gone" : now.startsWith("set-") && command.equals("SetImage") ? now.substring(4) : "";
+        };
         System.out.println("made-up camera on 127.0.0.1:" + camera.port());
-        java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(System.in, StandardCharsets.UTF_8));
-        for (String line = in.readLine(); line != null; line = in.readLine()) {
-            String now = line.trim();
-            camera.fault = (command, count) -> now.equals("gone") ? "gone" : now.startsWith("set-") && command.equals("SetImage")
-                    ? now.substring(4) : "";
-            System.out.println(now + " | sharpening " + camera.sharpen() + " | logins open " + camera.logins.size() + " | changes asked "
-                    + camera.commands.stream().filter(c -> c.startsWith("Set")).toList());
-        }
+        Thread.sleep(Long.parseLong(args[1]) * 1_000);
     }
 }

@@ -179,7 +179,9 @@ final class Checks {
                 expect(s.look(), Switch.Verdict.NOT_KNOWN, 0, "145 or 128", "still not known");
                 expect(s.press(145), Switch.Verdict.NOT_KNOWN, 0, "145 or 128", "a press can't make it known either");
                 c.fault = (command, n) -> "";
-                expect(s.look(), how.equals("deaf") ? Switch.Verdict.DONE : Switch.Verdict.NOT_DONE, how.equals("deaf") ? 128 : 145, "The last press did",
+                r = s.look();
+                check(r.times.matches("sent .*, no answer, camera clock .*"), "times of the press: " + r.times);
+                expect(r, how.equals("deaf") ? Switch.Verdict.DONE : Switch.Verdict.NOT_DONE, how.equals("deaf") ? 128 : 145, "The last press did",
                         "known once it answers");
                 expect(s.look(), Switch.Verdict.READ, how.equals("deaf") ? 128 : 145, "", "and settled");
                 expect(s.press(145), Switch.Verdict.DONE, 145, "Settings as saved", "back to normal");

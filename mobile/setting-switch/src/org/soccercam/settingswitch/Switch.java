@@ -103,7 +103,7 @@ final class Switch {
             String times = times("");
             if (pending != 0) {
                 boolean worked = value == pending;
-                times = pendingTimes + times;
+                times = pendingTimes + ", " + times;
                 pending = 0;
                 return new Result(worked ? Verdict.DONE : Verdict.NOT_DONE, value,
                         worked ? "The last press did work." : "The last press did not work. Press again.", false, times, false);
@@ -211,7 +211,7 @@ final class Switch {
 
     private static Result unknown(IOException e) {
         return new Result(Verdict.NOT_KNOWN, 0, reason(e) + " The camera is on " + NORMAL + " or " + CHANGED
-                + "; it is still recording as before. Stay near it.", false, "", !(e instanceof Camera.Refused));
+                + ", and either is fine for the recording. Stay near it.", false, "", !(e instanceof Camera.Refused));
     }
 
     private static String reason(IOException e) {

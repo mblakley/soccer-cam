@@ -42,6 +42,7 @@ public final class MainActivity extends Activity {
     private static android.content.Context app;
 
     private PressLog log;
+    private ScrollView scroll;
     private LinearLayout login;
     private EditText address;
     private EditText user;
@@ -65,21 +66,27 @@ public final class MainActivity extends Activity {
         value = text(list, 60, gap);
         value.setGravity(Gravity.CENTER);
         verdict = text(list, 22, gap);
-        changed = button(list, R.string.changed, v -> press(Switch.CHANGED), gap * 9);
-        normal = button(list, R.string.normal, v -> press(Switch.NORMAL), gap * 9);
         login = new LinearLayout(this);
         login.setOrientation(LinearLayout.VERTICAL);
         address = field(R.string.address, InputType.TYPE_TEXT_VARIATION_URI);
         user = field(R.string.user, InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         password = field(R.string.password, InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        password.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        password.setOnEditorActionListener((v, action, event) -> {
+            look();
+            return false;
+        });
         address.setText(getPreferences(MODE_PRIVATE).getString("address", ""));
         user.setText("admin");
         list.addView(login);
+        changed = button(list, R.string.changed, v -> press(Switch.CHANGED), gap * 9);
+        normal = button(list, R.string.normal, v -> press(Switch.NORMAL), gap * 9);
         look = button(list, R.string.look, v -> look(), gap * 5);
         presses = text(list, 13, gap);
         presses.setTextIsSelectable(true);
         button(list, R.string.share, v -> share(), gap * 4);
-        ScrollView scroll = new ScrollView(this);
+        scroll = new ScrollView(this);
+        scroll.setFocusableInTouchMode(true);
         scroll.addView(list);
         if (Build.VERSION.SDK_INT >= 30) {
             scroll.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -142,7 +149,8 @@ public final class MainActivity extends Activity {
 
     private void show() {
         var last = getSharedPreferences("last", MODE_PRIVATE);
-        int now = last.getInt("value", 0);
+        // A press that was cut off leaves the value unknown.
+        int now = last.getBoolean("cut", false) ? 0 : last.getInt("value", 0);
         value.setText(now == 0 ? "?" : now == Switch.CHANGED ? now + " changed" : now == Switch.NORMAL ? now + " normal" : "" + now);
         verdict.setText(busy ? getString(R.string.working) : last.getString("text", getString(R.string.first)));
         verdict.setTextColor(Color.WHITE);
@@ -185,7 +193,7 @@ public final class MainActivity extends Activity {
         busy = true;
         if (wanted != 0) {
             // If the phone dies now, this is what the screen says afterwards.
-            getSharedPreferences("last", MODE_PRIVATE).edit().putInt("value", 0).putString("open", wanted == Switch.NORMAL
+            getSharedPreferences("last", MODE_PRIVATE).edit().putBoolean("cut", true).putString("open", wanted == Switch.NORMAL
                     ? "NOT restored" : "NOT changed").putString("text", getString(R.string.cut_off)).putInt("colour", RED).commit();
         }
         show();
@@ -239,12 +247,16 @@ public final class MainActivity extends Activity {
         String since = r.value != 0 ? at : last.getString("since", "");
         String text = head + "\n" + r.text + "\n" + (r.value != 0 ? "Read from the camera at " + at
                 : value != 0 ? "Tried at " + at + ". Last read: " + value + " at " + since : "Tried at " + at);
-        last.edit().putInt("value", value).putString("since", since).putString("text", text).putString("open", open)
+        last.edit().putBoolean("cut", value == 0 && open.length() > 0).putInt("value", value).putString("since", since).putString("text", text).putString("open", open)
                 .putInt("colour", good && !r.other ? GREEN : RED).commit();
         if (!ready && r.value != 0) {
             ready = true;
             if (screen != null) {
                 screen.password.setText("");
+                screen.password.clearFocus();
+                screen.getSystemService(android.view.inputmethod.InputMethodManager.class)
+                        .hideSoftInputFromWindow(screen.password.getWindowToken(), 0);
+                screen.scroll.scrollTo(0, 0);
                 screen.startForegroundService(new Intent(screen, KeepAlive.class));
             }
         }
