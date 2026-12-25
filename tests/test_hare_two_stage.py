@@ -48,19 +48,29 @@ def test_a_standing_thing_takes_no_place_after_four_seconds():
     still, (frames, counts, *_) = still_way(hare, b)
     assert not still[LOOKS[9]].any() and still[LOOKS[10]].tolist() == [True, False]
     assert frames[LOOKS[5]] == [] and frames[LOOKS[20]] == b[LOOKS[20]]
-    assert max(counts[11:]) == 1  # looked at the post once, at the 11th look
+    # the post is looked at once, at the 11th look; then the moving find's tile and that of the last find
+    corner = GRID.holding(*POST[:2])
+    assert corner and max(counts[12:]) <= 2 and counts[10] == 2
 
 
-def test_the_answer_at_a_standing_spot_is_carried_and_renewed_on_a_changed_score():
+def test_one_look_without_the_ball_at_rest_does_not_lose_it_and_two_do():
+    hare = {t: [[*BALL[:2], 0.5], [100.0 + 40 * t, 1500.0, 0.3]] for t in LOOKS}
+    b = {t: [BALL] for t in LOOKS}
+    b[LOOKS[15]] = []
+    b[LOOKS[25]] = b[LOOKS[26]] = []
+    _, (frames, _, _, _, again) = still_way(hare, b)
+    assert frames[LOOKS[14]] == [BALL] and frames[LOOKS[15]] == []
+    assert frames[LOOKS[16]] == [BALL]  # looked at again
+    assert frames[LOOKS[27]] == [] and frames[LOOKS[35]] == []
+    assert again == 2
+
+
+def test_a_changed_score_at_a_standing_spot_makes_detector_b_look_again():
     score = {t: 0.5 if t < LOOKS[25] else 0.7 for t in LOOKS}
     hare = {t: [[*BALL[:2], score[t]], [100.0 + 40 * t, 1500.0, 0.3]] for t in LOOKS}
-    b = {t: [BALL] if t < LOOKS[25] else [] for t in LOOKS}
-    b[LOOKS[15]] = []  # the carried answer stands although Detector B would miss it now
-    _, (frames, counts, *_) = still_way(hare, b)
-    # the last find lies in the tile, so it is looked at every time and nothing is carried
-    assert frames[LOOKS[12]] == [BALL] and frames[LOOKS[15]] == []
-    assert frames[LOOKS[30]] == []
-    assert max(counts) <= 3
+    b = {t: [BALL] if t >= LOOKS[20] else [] for t in LOOKS}  # put down on the spot
+    _, (frames, *_) = still_way(hare, b)
+    assert frames[LOOKS[24]] == [] and frames[LOOKS[25]] == [BALL]
 
 
 def test_a_carried_find_moves_with_the_hares_and_ends_with_the_spot():

@@ -18,7 +18,8 @@ Ways, each written as a finds file that `clip_path --finds` reads ({"frames": {f
                  STAND_S before. Detector B looks once at the tile of a new standing spot, and what it finds at the spot is
                  carried on, moved along with the Hare's find. It looks again if its tile is looked at anyway (for a moving
                  find or the last find), or if the Hare's score there differs by STAND_CHANGE or more from the score at the last
-                 look. A spot unseen for STAND_S is forgotten.
+                 look. A spot unseen for STAND_S is forgotten. Where the last answer was a find and Detector B now finds nothing,
+                 nothing is carried and it looks again at the next look; two in a row make the answer "nothing".
   b-hareK-still-clock  the same, and every spot again after CLOCK_S. Information only.
 
 The rule for a way against `b`, fixed before counting (the paths come from the release's chooser, run by
@@ -233,6 +234,7 @@ def at_spot(rows, x, y):
 def run_still(grid, b, hare, looks, k, still, hold, expect_floor, fps, clock):
     """As ``run`` for one way whose standing finds take no place and keep Detector B's last answer."""
     frames, counts, kept_n, doubt_n, before, spots = {}, [], 0, 0, [], []
+    after_a_miss = 0  # tiles looked at for that reason alone
     for t in looks:
         rows, hrows = b.get(t, []), hare.get(t, [])
         moving = [f for f, s in zip(hrows, still[t], strict=True) if not s]
@@ -243,7 +245,7 @@ def run_still(grid, b, hare, looks, k, still, hold, expect_floor, fps, clock):
             if f[2] >= expect_floor:
                 tiles |= grid.holding(f[0], f[1], hold)
         spots = [s for s in spots if (t - s["seen"]) / fps < STAND_S]
-        here = []
+        here, missed = [], set()
         for f in best([f for f, s in zip(hrows, still[t], strict=True) if s], None):
             near = [
                 (np.hypot(s["x"] - f[0], s["y"] - f[1]), i)
@@ -256,7 +258,7 @@ def run_still(grid, b, hare, looks, k, still, hold, expect_floor, fps, clock):
             elif any(np.hypot(o["x"] - f[0], o["y"] - f[1]) <= STAND_PX for o in here):
                 continue  # a second find of the same thing
             else:
-                spot = {"answer": None}
+                spot = {"answer": None, "missed": False}
                 spots.append(spot)
             spot |= {"x": f[0], "y": f[1], "score": f[2], "seen": t}
             here.append(spot)
@@ -266,14 +268,22 @@ def run_still(grid, b, hare, looks, k, still, hold, expect_floor, fps, clock):
                 or (clock and (t - spot["looked"]) / fps >= CLOCK_S)
             ):
                 tiles |= grid.holding(f[0], f[1], hold)
+            elif spot["missed"]:
+                missed |= grid.holding(f[0], f[1], hold)
+        after_a_miss += len(missed - tiles)
+        tiles |= missed
         kept, doubtful = strike(grid, rows, tiles)
         for s in here:
             if grid.holding(s["x"], s["y"], hold) & tiles:
                 s |= {"looked": t, "looked_score": s["score"]}
-                s["answer"] = [
+                found = [
                     (f[0] - s["x"], f[1] - s["y"], *f[2:])
                     for f in at_spot(kept, s["x"], s["y"])
                 ]
+                # one look without a find leaves the question open
+                s["missed"] = bool(s["answer"]) and not found and not s["missed"]
+                if not s["missed"]:
+                    s["answer"] = found
                 continue
             for dx, dy, *rest in s["answer"]:
                 f = [s["x"] + dx, s["y"] + dy, *rest]
@@ -282,7 +292,7 @@ def run_still(grid, b, hare, looks, k, still, hold, expect_floor, fps, clock):
         frames[t] = best(kept, TOP)
         counts.append(len(tiles))
         kept_n, doubt_n, before = kept_n + len(kept), doubt_n + doubtful, kept
-    return frames, counts, kept_n, doubt_n
+    return frames, counts, kept_n, doubt_n, after_a_miss
 
 
 def hours(tiles_mean, every, a, hare_s, players_every=1):
@@ -293,7 +303,7 @@ def hours(tiles_mean, every, a, hare_s, players_every=1):
 
 def tiles_table(result, every, a):
     rows = []
-    for w, (_, counts, n, doubtful) in result.items():
+    for w, (_, counts, n, doubtful, *more) in result.items():
         c = np.array(counts)
         row = {
             "way": w,
@@ -303,6 +313,7 @@ def tiles_table(result, every, a):
             "tiles_p95": float(np.percentile(c, 95)),
             "tiles_max": int(c.max()),
             "looks_every_tile": int((c == len(a.grid)).sum()),
+            "tiles_mean_after_a_miss": round(more[0] / len(c), 3) if more else 0.0,
             "kept_finds": n,
             "kept_finds_also_in_struck_tile": doubtful,
         }
