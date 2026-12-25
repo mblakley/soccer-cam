@@ -53,6 +53,17 @@ in the 80 pieces judged, removed 5.9% of Pittsford's on-field track time and not
 - "No confident read" does not mean the back was never seen. On Pittsford those are 308 pieces, median
   26 s, and of the 19 that were judged by eye (all over 60 s) 9 had a number a person could read.
 
+**Right owner and a named piece at the same mark.** The rule above never ran on Spencerport 2026-05-31, so
+this uses the best naming that exists there: EXP-TRACKS-07's tuned one-timeline tracks, whose reader was
+trained on crops of this same game. Of the 209 stable owner marks of EXP-TRACKS-06, the owner is right and
+that player's piece carries a number at 101 (48%) with our ball track, 90 (43%) with autocam_gui linked and
+103 (49%) with both. The two shares multiplied give 45%, 40% and 47%, so they are close to independent.
+These are upper limits: whether the number is the right one was not checked at these marks, and the 101
+marks fall on only 34 track pieces. Kept from ball-tracker work, like all Spencerport results.
+
+**Idea, not built:** name by elimination. Each number is worn once per team, so a piece that overlaps in time
+with named pieces of its team cannot carry their numbers.
+
 **Conclusion.** Reading alone stops at about two thirds, with almost no wrong names, on a game nothing was
 chosen on as well. The largest remaining part is pieces with no confident read. About half of those
 judged by eye were readable, so a better reader could still gain there; linking pieces by appearance across
