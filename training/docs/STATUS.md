@@ -1,5 +1,12 @@
 # Current Status
 
+## 2026-12-25 — Every recording keeps the camera's settings
+
+- When a camera connects, Soccer-Cam reads its picture and sound settings once and keeps them with each
+  recording it fetches then, in `state.json` (`files[].metadata.camera_settings`). `training.cli.add_game`
+  copies them into `game.json` (`camera_settings`). See DECISIONS, same date.
+- Tested with pretend cameras only. Not yet run on a real Reolink or Dahua camera.
+
 ## 2026-12-25 — The camera records sound unless someone turns it off
 
 - **Settings → Camera → Camera settings** has a **Record sound** switch, on by default (`record_sound`).

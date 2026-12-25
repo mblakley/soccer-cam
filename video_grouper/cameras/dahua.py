@@ -1075,6 +1075,16 @@ class DahuaCamera(Camera):
 
         return results
 
+    async def read_settings(self) -> dict[str, dict[str, Any]]:
+        encode = await self._cgi_get_config("Encode")
+        if encode is None:
+            raise ConnectionError("no reply to Encode")
+        recorded = "Encode[0].MainFormat[0]."  # the stream that is recorded
+        blocks = {"Encode": {k: v for k, v in encode.items() if k.startswith(recorded)}}
+        for name in ("VideoColor", "VideoInSharpness"):
+            blocks[name] = await self._cgi_get_config(name) or {}
+        return {name: block for name, block in blocks.items() if block}
+
     async def match_sound(self) -> SoundOutcome:
         key = "Encode[0].MainFormat[0].AudioEnable"
         chosen = "true" if self.config.record_sound else "false"

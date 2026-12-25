@@ -1,5 +1,6 @@
 """Tests for the CameraPoller processor."""
 
+import json
 import logging
 import os
 import tempfile
@@ -207,6 +208,74 @@ class TestCameraPoller:
 
         mock_camera.check_availability.assert_called_once()
         mock_camera.get_file_list.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_recording_keeps_the_settings_the_camera_arrived_with(
+        self, temp_storage, mock_config, mock_camera, mock_file_system
+    ):
+        mock_file_system["makedirs"].side_effect = lambda p, *a, **kw: Path(p).mkdir(
+            parents=True, exist_ok=True
+        )
+        mock_file_system["exists"].side_effect = os.path.lexists
+        mock_camera.config.serial = "SECRET"
+        audio = {"on": 0}
+
+        async def read_settings():
+            return {"Enc": {"audio": audio["on"]}}
+
+        async def match_sound():
+            audio["on"] = 1
+            return "done"
+
+        def listed(minute):
+            return {
+                "path": f"/a{minute}.dav",
+                "startTime": f"2026-06-06 10:{minute}:00",
+                "endTime": f"2026-06-06 10:{minute + 5}:00",
+            }
+
+        def kept():
+            return {
+                os.path.basename(path): row["metadata"].get("camera_settings")
+                for state in Path(temp_storage).glob("*/state.json")
+                for path, row in json.loads(state.read_text())["files"].items()
+            }
+
+        mock_camera.read_settings = AsyncMock(side_effect=OSError("no answer"))
+        mock_camera.match_sound = AsyncMock(return_value="recording")
+        mock_camera.get_device_info = AsyncMock(
+            return_value={
+                "model": "M",
+                "firmware_version": "v1",
+                "serial_number": "SECRET",
+            }
+        )
+        mock_camera.get_file_list = AsyncMock(return_value=[listed(10)])
+        poller = _make_poller(temp_storage, mock_config, mock_camera)
+        poller.download_processor.add_work = AsyncMock()
+        poller._should_reconcile = lambda: False
+        await poller.discover_work()
+        assert kept() == {"a10.dav": None}  # fetched all the same
+        poller.download_processor.add_work.assert_awaited_once()
+
+        mock_camera.read_settings = AsyncMock(side_effect=read_settings)
+        mock_camera.match_sound = match_sound
+        mock_camera.get_file_list.return_value = [listed(10), listed(15)]
+        await poller.discover_work()
+        mock_camera.get_file_list.return_value.append(listed(20))
+        await poller.discover_work()
+        mock_camera.read_settings.assert_awaited_once()
+        settings = kept()
+        read_at = settings["a15.dav"].pop("read_at")
+        assert datetime.fromisoformat(read_at).tzinfo is not None
+        assert settings["a15.dav"] == {
+            "version": 1,
+            "source": "read_when_fetched",
+            "model": "M",
+            "firmware": "v1",
+            "blocks": {"Enc": {"audio": 0}},  # recorded before sound was turned on
+        }
+        assert settings["a20.dav"]["read_at"] == read_at
 
     @pytest.mark.asyncio
     async def test_sound_is_set_once_each_time_the_camera_connects(
