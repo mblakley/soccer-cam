@@ -48,6 +48,15 @@ camera, on the field and scores 0.6 or more; in 28 of those the hare looks elsew
 give about 900 moments, about 280 of them in doubt. That is a guess from one game: the reference detector's finds near the camera differ sixfold between six of them (311 to 1,862).
 The hare's training games of 2026 have 2,751 usable ball marks from people, 814 of them near the camera, in 368 passages.
 
+**What training holds already (added the same day, before any run).** Near the camera it has 797 marked and 325 filled-in balls from people, and **1,646 machine-made positions that nobody checked**: finds from
+0.6 up of the reference detector and, in some games, of Detector B. Some are wrong:
+- Eleven of them lie within 20 frames and about 130 px of a spot of the 58 that a person judged. Six lie on the ball. Five lie nearest to a spot that is not the ball, all in Hilton 06.08: two of these are surely that spot
+  (19 px, 4 frames and 39 px, 8 frames away), two probably (61 and 66 px, 4 frames), one doubtful (103 px, 12 frames).
+- In Fairport 05.28, where all of them come from the reference detector, Detector B's best find is at 92 of 117 near the camera, another find of it at 8, and it sees nothing at 17 (15%). In Lakefront 06.07, where most
+  come from Detector B itself, it sees nothing at 25 of 305. Detector B is not the truth either, so this counts doubts, not mistakes.
+
+So these positions are cleaned first, and that is an arm of its own.
+
 **Which games.** Chili Vortex 05.27, Fairport 05.28, Western 05.30, Irondequoit 06.04, BU15 06.07, Lakefront 06.07, Hilton 06.08, Lakefront 06.10, Cuyahoga 03.21, Upper 90 05.10. All
 are training games already. No held-out game, and neither practice game (Fairport 05.30, Pittsford 06.01).
 
@@ -57,19 +66,23 @@ can be judged, and both mistakes score above 0.7. It trained on all ten games, s
 2. it finds the same ball 4 frames before and after, where a rolling or resting ball can be;
 3. no mark from a person is within 3 s, and none of the 58 judged moments is within 10 s.
 
-Then 40 of the taken moments, drawn by chance, are looked at. **Fewer than 38 right: no training.** The labels carry their own source, never "human".
+Then 40 of the taken moments, drawn by chance, are looked at twice: by the assistant that runs this and by a second one that starts fresh; neither sees a score or whose find it is. Where the two differ, it counts as wrong.
+**Fewer than 38 right: no training.** The labels carry their own source, never "human".
 
-**Two arms, three seeds each:** `without` is the training data as it is; `with` adds the moments in doubt and as many where the hare was right. Everything else is the same.
+**Three arms, three seeds each,** everything else the same:
+- `asis`: the training data as it is;
+- `cleaned`: without the machine-made positions near the camera at which Detector B has no find of 0.3 or more within 30 px;
+- `with`: `cleaned` and the new moments, those in doubt and as many where the hare was right.
 
-**Time on the 4070, about 7 hours, one night:** Detector B over eight games, a look every 3 s, about 25 minutes each (two games are saved): 3.3 h. Six models at 20 minutes of training and 10 of scoring,
-as in the last full round: 3 h. The hare at the new moments and at the 58: about half an hour. Before that, the code that makes such labels has to be written and tested.
+**Time on the 4070, about 9 hours, a long night:** Detector B over eight games, a look every 3 s, about 25 minutes each (two games are saved): 3.3 h. Detector B at the machine-made positions near the camera: about
+20 minutes. Nine models at 20 minutes of training and 10 of scoring, as in the last full round: 4.5 h. The hare at the new moments and at the 58: about half an hour. Before that, the code that makes such labels has to be written and tested.
 
-**What counts as success, all three:**
-1. At the 26 judged balls, `with` has its best find on the ball at least 4 times more often than `without` on average, and in no seed less often. At the other moments it picks a spot judged not the ball no more often.
+**What counts as success, all three, for `cleaned` and for `with`, each against `asis`; if both pass, `with` is kept only if it also beats `cleaned` by rule 1:**
+1. At the 26 judged balls, the arm has its best find on the ball at least 4 times more often than `asis` on average, and in no seed less often. At the other moments it picks a spot judged not the ball no more often.
 2. On the two practice games the 101 marks near the camera get no worse together, and the far ones lose at most 1 in 100.
 3. The path on a whole practice game is right at more marks than with the hare of today. Only then the held-out game, once.
 
-The 58 were picked where today's hare was in doubt, so any newly trained model will probably beat its 13. That is why `with` is compared with `without`, never with 13. The 58 come from games in the training set: they test
+The 58 were picked where today's hare was in doubt, so any newly trained model will probably beat its 13. That is why the arms are compared with each other, never with 13. The 58 come from games in the training set: they test
 these moments, not new games. 26 balls are few, so a gain of 1 to 3 says nothing.
 
 ## 2026-12-25 — 58 answers about the ball at a player's feet near the camera
