@@ -28,24 +28,46 @@ candidates, nothing special for heads.
 **Time.** 5.2 hours per 90 minutes on the 4070 machine's processor for the film with these searches, camera shake
 included. The machine was short of memory, so this is not a firm number.
 
-## 2026-12-24 — Planned: judge a find over nine frames instead of one
+## 2026-12-24 — Planned: does scoring a find on several frames hold up on unseen games?
 
-**Question.** On the field the ball is among the hare's finds in 328 of 349 marks but best in 267. One picture may
-not tell a ball from a shoe; does following each find for a few frames?
+This replaces a smaller plan of the same day (two practice games, five finds, three models), of which nothing was run.
 
-**Method.** `tubes.py` (`run_tubes.ps1`). For the marks on the field of the two practice games (Fairport 05.30,
-Pittsford 06.01), the five best finds are followed four frames each way with the hare itself. They are ranked again
-in two ways: by the plain average of the score along those nine frames, and by the hare's score on a picture
-averaged along the find's path, five frames at a time. No training. Three models that never saw these games:
-`plain` seed 0 of the size round and `without` seeds 0 and 1 of the wrong-find round.
+**Question.** On the field the ball is among the hare's finds in 328 of 349 marks and first in 267. One picture may
+not tell a ball from a shoe. Does scoring each find on the frames around it do better, on games the model never saw?
 
-**Rule, fixed before the run.** A way passes if, averaged over the three models, it puts the ball first in at least
-5% more of the marks than the hare's own score, and neither the near nor the far marks get worse. If one
-passes, it is tried next in the path chooser on the three clips. If none does, a small model trained on such
-followed finds has to show its worth on the paths saved here before any search uses it.
+**Method.** `tubes.py` (`run_tubes.ps1`), v8 seed 1, no training. The four games and 476 marks of the entry "Hare over the
+whole field on unseen games", with its margin, tolerance (30 px), sampling and saved finds. In each marked frame the 12
+best finds on the field are followed four frames each way with the hare itself, one crop a frame. Two scores:
 
-**Expected.** Near the camera the look-alikes are shoes, shirts and heads, which are as sharp as the ball, so an
-averaged picture should help more on the far side, where the hare is already ahead. This is reported apart.
+1. **Score average (this one decides):** the mean of the hare's score at the followed place on the 8 other frames. A
+   frame without a peak counts 0.
+2. **Averaged input (second):** the hare's usual input (three crops and their differences) is cut around the followed
+   place in each of the 8 frames, the 8 inputs are averaged, and that is scored once.
+
+The marked frame is not scored in either, because the finds were picked by their score on it. Its pixels are still
+part of the input two frames before and after it.
+
+**First: does the following work at all?** On six practice games, pairs of neighbouring human marks at most 4 frames
+apart, up to 15 near and 15 far a game, seeded. From the first mark the ball is followed to the frame of the second.
+It holds if it ends within 30 px of the second mark. *At least 80% must hold near, and at least 80% far;* otherwise the main
+run does not start, and the following is repaired and checked again the same way. Reported beside it: the frames without a
+peak, and how many pairs would hold if the place were not moved at all. The model trained on these games, so
+this shows the following at its best.
+
+**Rule, fixed before the run.** Each score is judged alone against the one-frame score, on the marks whose first find is
+the ball. It passes if all hold:
+
+- (a) at least 24 marks more in total, won less lost, and the lower end of the paired bootstrap 95% interval over
+  marks is above zero;
+- (b) at least three of the four games gain, and none loses more than 2 marks;
+- (c) neither the near marks together nor the far marks together get worse.
+
+The extra crops a search needs are reported. If only the second score passes, that is a pass on the second of two tries
+and is written that way. In every case the result says there were two tries.
+
+**What it can show.** 127 of the 476 marks lie outside the field and can be right for no score, so the room is 61
+marks. The marks have been scored before for several decisions about the hare, so this is not a first look. If
+something is adopted because of it, these games count for less as an independent test of the finished tracker.
 
 ## 2026-12-24 — Planned: does the keyframe cycle matter, and are the losses at players?
 

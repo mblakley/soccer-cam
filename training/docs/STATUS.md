@@ -31,7 +31,7 @@ processor, a laptop only after that. The aim is a smooth path that is roughly ri
   a short list of candidates, counting finds on heads for less.
 - **Framing:** the closer view is the default, chosen by Mark by watching (DECISIONS). It missed its rule by one
   mark (205 of 227; before 210). It is measured again after the trainings, with `close28` beside it.
-- **Next, in this order:** the marks by keyframe cycle and by nearest player; a find judged over nine frames; the six
+- **Next, in this order:** the marks by keyframe cycle and by nearest player; a find scored on several frames, on four unseen games; the six
   trainings left of the size round; the whole-game test on Fairport 05.28 (practice); then once on the unseen
   Lakefront SC Sullivan 06.06, whose finder scores were read before.
 - **Open:** a look every 8 frames is a timer. That is fine for tests; what starts a search in the product is
