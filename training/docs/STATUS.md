@@ -34,6 +34,15 @@ processor, a laptop only after that. The aim is a smooth path that is roughly ri
 - **Time:** a path over a whole game takes 15 minutes. With 8 crops at once and a quicker input, looking for the ball works
   out to about 2 hours a game on a graphics chip (6 before) and 3 on the 4070 machine's processor, with the same finds. The
   aim is 3.5 hours for the whole film on a processor. Wide strips are tried after the proof run and the trainings.
+- **2026-12-24, this branch beside main** (compared at main `fb04347b`; must be settled before a final test on an unseen game,
+  which has to run on code that can ship):
+  - The closer view is the same code on both, so most merge conflicts in `experiment_framer.py` and `clip_framer.py` are one change made twice.
+  - Only here and active: finds on the recording's timestamp are ignored. Whether that helps is not measured.
+  - Only here and off by default: the limit on how long the camera holds, the rolling-window solver and its cache, a given
+    centre of play, a given tilt range, "far from the players" in metres, other `TrackConfig` values by name.
+  - Only on main: a fix for shake measurement (#387), which was half a pixel off at half size. Films made here with
+    stabilization still have that error. The whole-game test makes its films without stabilization, so it is not affected.
+  - A trial merge conflicts in seven files: those two, `motion_analysis.py`, `test_homegrown_clip_framer.py`, DECISIONS, LABELS, STATUS.
 - **2026-12-24, keyframes and players:** a look every 20 frames, even on keyframes, does not replace one every 8 (80.9% right
   against 86.8%). The hare's long losses do not start as unseen jumps between players, so no rule for that is built.
 - **2026-12-24, a find scored on several frames:** does not pass on four unseen games (ball first in 282 of 476 marks against
