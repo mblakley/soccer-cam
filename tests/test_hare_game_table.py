@@ -1,5 +1,6 @@
 """The whole-game table: what a jump and a loss are, which passages are shown, and that a cut keeps the pictures."""
 
+import csv
 import json
 
 import av
@@ -200,6 +201,23 @@ def test_the_table_and_the_films_come_from_the_finished_paths(
     gain = doc["against"]["ways"]["hare"]["all"]
     assert (gain["more_right"], gain["passages"]) == (10, 1)
     assert set(doc["marks_in_play"].values()) == {1}
+    causes = {"first": 5, "at_s": 0.2, "seconds": 6.0, "cause": "not seen"}
+    causes |= {"instead": "feet", "near": True, "cut_off": False}
+    (tmp_path / "causes.json").write_text(json.dumps({"stretches": [causes]}))
+    args = ["rows", "--table", tmp_path / "table.json", "--out-dirs", out]
+    args += ["--causes", f"hare={tmp_path / 'causes.json'}", "--out", tmp_path / "rows"]
+    game_table.main([str(v) for v in args])
+
+    def read(name):
+        with (tmp_path / "rows" / f"{name}.csv").open(encoding="utf-8") as f:
+            return list(csv.DictReader(f))
+
+    lines = read("marks")
+    assert len(lines) == 10
+    assert (lines[0]["hare_state"], lines[0]["release_state"]) == ("right", "wrong")
+    assert (lines[0]["in_play"], lines[0]["outside_brief"]) == ("1", "0")
+    assert read("stretches_off_the_ball")[0]["longer_than_s"] == ">5"
+    assert read("beside_the_field") == []
     assert (ours["near"]["marks"], ours["far"]["marks"]) == (1, 9)
     assert theirs["marks"]["rough"] == 0
     assert theirs["losses"]["longer_than"]["5"] == 1

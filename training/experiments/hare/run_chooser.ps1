@@ -134,6 +134,10 @@ function Measure-Ways([string]$name, [string[]]$video, [string[]]$players, [hash
     Run (@('-m', 'training.experiments.hare.game_table', 'table', '--out-dirs', $here, '--play', $play, '--against', $base) + $seen + @(
            '--out', "$Work\table-$name.json", '--require-clean', '--ways') + $names)
   }
+  if (-not (Test-Path "$Work\rows-$name")) {
+    Run @('-m', 'training.experiments.hare.game_table', 'rows', '--table', "$Work\table-$name.json", '--out-dirs', $here,
+          '--out', "$Work\rows-$name", '--require-clean')
+  }
   foreach ($base in 'hare', 'release') {
     $out = @($names | Where-Object { $_ -like "$base-o*" })
     $to = if ($base -eq 'hare') { "$Work\reports\$name.json" } else { "$Work\reports-release\$name.json" }

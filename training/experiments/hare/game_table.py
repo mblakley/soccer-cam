@@ -34,13 +34,21 @@ direction of 5 degrees or more, and ``quiet`` the least panning, both added up o
 through ``clip_film``, alone and one above the other (the released version on top). Without stabilization and
 seam correction, for both alike.
 
+``rows`` writes what the table was added up from, so that somebody else can count again: ``marks.csv`` (every mark
+with the place and state of every path, whether the ball was in its picture, and whether it was in play),
+``stretches_off_the_ball.csv`` (from the ``loss_causes`` files, if given), ``without_a_position.csv`` (over 2 s),
+``beside_the_field.csv`` (10 s or more) and ``picture_jumps.csv``.
+
 Usage: python -m training.experiments.hare.game_table table --out-dirs OUT --ways hare release b reference
        --film hare release --game-json game.json --play FIRST:LAST,FIRST:LAST --out table.json --require-clean
    or: ... game_table table without --film and --game-json: the numbers alone, also for a clip
+   or: ... game_table rows --table table.json --out-dirs OUT [--causes WAY=causes.json ...] --out FOLDER
+       --require-clean
    or: ... game_table films --table table.json --out-dirs OUT --game-dir DIR --out FOLDER --require-clean
 """
 
 import argparse
+import csv
 import hashlib
 import json
 from pathlib import Path
@@ -559,6 +567,100 @@ def table(a) -> None:
     print("passages:", json.dumps(shown))
 
 
+def rows(a) -> None:
+    """The marks, stretches and jumps behind a table, as CSV files with one line each."""
+    if a.out.exists():
+        raise SystemExit(f"refused: {a.out} exists")
+    version = run_version.capture(a)
+    doc = json.loads(a.table.read_bytes())
+    ways = {w: load(a.out_dirs / w) for w in doc["columns"]}
+    head = next(iter(ways.values()))
+    fps, play = head["fps"], [tuple(p) for p in doc["play"]]
+    marks = {
+        m["frame"]: m["source_xy"]
+        for m in head["samples"]
+        if m["state"] == "ball"
+        and m.get("source_xy")
+        and any(p <= m["frame"] < q for p, q in play)
+    }
+    on, brief = in_play(marks, marks, head["samples"], head["polygon"], fps)
+    states = {w: judge(v["path"], marks, v["size"], fps) for w, v in ways.items()}
+    files: dict[str, tuple[list, list]] = {}
+    lines_ = []
+    for t, xy in sorted(marks.items()):
+        side = next(k for k, test in SIDES.items() if test(xy[1]))
+        line = [t, round(t / fps, 2), *(round(v, 1) for v in xy), side]
+        line += [int(t in on), int(t in brief)]
+        for w, way in ways.items():
+            at = way["path"][t]
+            place = [round(float(v), 1) if np.isfinite(v) else "" for v in at]
+            line += [states[w][t], *place, int(in_picture(way, t, xy))]
+        lines_.append(line)
+    each = [f"{w}_{k}" for w in ways for k in ("state", "x", "y", "in_picture")]
+    fixed = ["frame", "at_s", "ball_x", "ball_y", "side", "in_play", "outside_brief"]
+    files["marks"] = (fixed + each, lines_)
+    for name, column_ in doc["columns"].items():
+        right = sum(states[name][t] == "right" for t in marks)
+        if right != column_["marks"]["rough"]:
+            raise SystemExit(f"refused: {name} is not the path the table was made from")
+    lost = []
+    for given in a.causes:
+        way, path = given.split("=", 1)
+        for s in json.loads(Path(path).read_bytes())["stretches"]:
+            longer = next((f">{v}" for v in (10, 5, 2) if s["seconds"] > v), "")
+            lost.append(
+                [way, s["first"], s["at_s"], round(s["seconds"], 2), s["cause"]]
+                + [s["instead"], "near" if s["near"] else "far"]
+                + ["yes" if s["cut_off"] else "no", longer]
+            )
+    if a.causes:
+        names = [
+            "path",
+            "first_frame",
+            "start_s",
+            "seconds",
+            "cause",
+            "on_what_instead",
+        ]
+        names += ["side", "end_not_marked", "longer_than_s"]
+        files["stretches_off_the_ball"] = (names, lost)
+    files["without_a_position"] = (
+        ["path", "first_frame", "start_s", "seconds"],
+        [
+            [w, p, round(p / fps, 1), round((q - p) / fps, 1)]
+            for w, way in ways.items()
+            for p, q in empty(way["frames"], play)
+            if (q - p) / fps > 2
+        ],
+    )
+    files["beside_the_field"] = (
+        ["path", "start_s", "seconds", "marks", "right", "ball_elsewhere"],
+        [
+            [w, p["at_s"], round(p["seconds"], 1), p["marks"], p["right"]]
+            + [int(p["elsewhere"])]
+            for w, way in ways.items()
+            for p in beside_field(way, states[w], marks)["passages"]
+        ],
+    )
+    files["picture_jumps"] = (
+        ["path", "degrees", "start_s"],
+        [
+            [w, degrees, s]
+            for w, c in doc["columns"].items()
+            for degrees, v in c["jumps"].items()
+            for s in v["at_s"]
+        ],
+    )
+    if a.require_clean:
+        run_version.check_unchanged(version)
+    a.out.mkdir(parents=True)
+    for name, (names, lines_) in files.items():
+        with (a.out / f"{name}.csv").open("w", newline="", encoding="utf-8") as f:
+            csv.writer(f).writerows([names, *lines_])
+        print(f"{name}.csv: {len(lines_)}")
+    (a.out / "version.json").write_text(json.dumps(version, allow_nan=False))
+
+
 def cut(source: Path, out: Path, first: int, last: int) -> tuple[int, int]:
     """Copy the pictures from the key picture at or before ``first`` up to ``last``, without encoding.
 
@@ -665,15 +767,20 @@ def main(argv=None):
     t.add_argument(
         "--pictures", nargs="*", default=[], metavar="FINDER=N", help="at one look"
     )
+    r = sub.add_parser("rows")
+    r.add_argument("--table", type=Path, required=True)
+    r.add_argument(
+        "--causes", nargs="*", default=[], metavar="WAY=FILE", help="loss_causes files"
+    )
     f = sub.add_parser("films")
     f.add_argument("--table", type=Path, required=True)
     f.add_argument("--game-dir", type=Path, required=True)
-    for p in (t, f):
+    for p in (t, r, f):
         p.add_argument("--out-dirs", type=Path, required=True)
         p.add_argument("--out", type=Path, required=True)
         p.add_argument("--require-clean", action="store_true")
     a = ap.parse_args(argv)
-    (table if a.what == "table" else films)(a)
+    {"table": table, "rows": rows, "films": films}[a.what](a)
 
 
 if __name__ == "__main__":

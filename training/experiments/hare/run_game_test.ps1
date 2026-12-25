@@ -234,6 +234,10 @@ if ($Release) {
            '--game-json', "$seg\game.json", '--play', $play, '--out', "$Work\table.json", '--against', 'release', '--pictures') + $seen + @(
            '--require-clean', '--ways') + $ways)
   }
+  if (-not (Test-Path "$Work\rows-behind-the-table")) {
+    Run (@('-m', 'training.experiments.hare.game_table', 'rows', '--table', "$Work\table.json", '--out-dirs', "$Work\out",
+           '--out', "$Work\rows-behind-the-table", '--require-clean', '--causes') + @($ways | ForEach-Object { "$_=$Work\causes-$_.json" }))
+  }
   Run @('-m', 'training.experiments.hare.game_table', 'films', '--table', "$Work\table.json", '--out-dirs', "$Work\out",
         '--game-dir', $seg, '--out', "$Work\films", '--require-clean')
 }
