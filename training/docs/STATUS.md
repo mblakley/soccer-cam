@@ -1,5 +1,13 @@
 # Current Status
 
+## 2026-12-26 — Long and cleared balls can be kept in the film
+
+- New pipeline setting `select_framer_doubt_far_balls`, off by default (`anywhere`). With `beside_the_field`
+  the camera keeps following a ball that is kicked far from all players, and still doubts a spare ball beside
+  the field. See DECISIONS, same date.
+- Tested on three recorded games. On one of them the whole ball and camera path was compared with that of the
+  experiment it comes from: the same at every frame.
+
 ## 2026-12-25 — Whistle taps from Moment Tagger get their place in the video
 
 - Taps at kickoff, halftime, the second half and the final whistle were all dropped, because the camera's
