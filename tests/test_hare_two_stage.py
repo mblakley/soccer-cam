@@ -277,6 +277,10 @@ def test_the_hours_hold_every_part():
     more = two_stage_finds.all_hours(0.6, 10.0, 1, 1)
     assert more["hours_every_8"] - got["hours_every_8"] > 2  # players at every look
     assert two_stage_finds.all_hours(60, 0, 0, 1)["hare_ms_a_frame_least"] == ""
+    dear = two_stage_finds.all_hours(0.6, 100.0, 1, 4, crop_s=0.01)
+    cheap = two_stage_finds.all_hours(0.6, 100.0, 1, 4)
+    assert dear["hours_every_8"] - cheap["hours_every_8"] == pytest.approx(13_500 * (1 - 100 / 281) / 3600, abs=0.11)  # fmt: skip
+    assert dear["hare_ms_a_frame_least"] == 28
 
 
 def test_a_way_that_asked_gets_its_looks_added():
@@ -300,6 +304,7 @@ def test_a_way_that_asked_gets_its_looks_added():
     assert got["b-hare-w1d3"]["crops"] == 9 + 2 and got["b-hare-w1d3"]["again"] == 0.1
     assert got["b-hare-w1d3"]["hours_every_8"] > got["b-hare-w1d"]["hours_every_8"]
     assert got["b-hare-mix0"]["crops"] == got["b-hare-mix0d"]["crops"] == 281
+    assert got["b-hare-w1a"]["seconds_a_crop"] == round(1 / 281, 6)
     with pytest.raises(SystemExit, match="no row"):
         two_stage_finds.with_passes(rows, {"b-hare-w9x": receipts["b"]}, 60, 281)
 

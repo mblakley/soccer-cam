@@ -88,6 +88,31 @@ def test_only_real_changes_are_counted():
         look_speed.compare(before, {"0": []})
 
 
+def test_a_check_inside_a_run_stops_it(tmp_path):
+    def run(name, frames, least="0.99"):
+        docs = [{str(t): [[t, 1, 0.9], [t, 90, 0.06]] for t in range(0, 800, 360)}, frames]  # fmt: skip
+        files = []
+        for i, f in enumerate(docs):
+            files.append(tmp_path / f"{name}{i}.json")
+            doc = {"source_sha256": "a", "onnx_sha256": "b", "seconds_per_look": 1.0, "frames": f}  # fmt: skip
+            files[-1].write_text(json.dumps(doc))
+        rule = ["--score", "0.05", "--change", "0.01", "--least-share", least]
+        look_speed.main(["--finds", *map(str, files), "--out", str(tmp_path / f"{name}.json"), *rule])  # fmt: skip
+        return json.loads((tmp_path / f"{name}.json").read_text())["rows"][1]
+
+    every = {str(t): [[t, 1, 0.891], [t, 90, 0.06]] for t in range(0, 800, 8)}
+    good = run("good", every)
+    assert good["same"] and good["looks"] == 3 and good["finds"] == 12
+    faint = every | {"360": [[360, 1, 0.9]]}  # one of the twelve has no partner
+    with pytest.raises(SystemExit, match="do not find the same"):
+        run("faint", faint)
+    assert run("lax", faint, "0.9")["finds_without_partner"] == 1
+    with pytest.raises(SystemExit, match="do not find the same"):
+        run("best", every | {"0": [[0, 90, 0.06], [0, 1, 0.9]]}, "0")
+    with pytest.raises(SystemExit, match="does not hold"):
+        run("short", {"0": every["0"]})
+
+
 def test_the_first_file_is_the_reference(tmp_path):
     files = []
     for i, seconds in enumerate((1.6, 0.4)):

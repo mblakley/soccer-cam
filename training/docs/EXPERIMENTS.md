@@ -178,6 +178,14 @@ among those under 8 hours, and it is reported that the rule was not met. Lakefro
 
 **Order.** Lakefront with the kept hare; then the three games with the new one; then one real run on every frame with 1, 5 and 12 candidates, which measures the milliseconds a frame on the RTX 4070 and the crops searched.
 
+**Fixed on 2026-12-26, before any way was counted with the new hares' finds:**
+- **Batches against single crops.** Of the first half that is searched in batches, every 45th look (about 100) is searched again crop by crop (`run_game_test.ps1 -BatchCheck 45`). The finds pass if at least 99% of those with score 0.05 or more have a partner within 1 px and 0.01 of score, and no look has another best find. If not, nothing is
+  counted from them.
+- **Hours.** Every hare is charged its own seconds a crop (`-CropS`), not one figure for all. Until the new hares are timed on the laptop, that is the laptop's 3.6 ms for a plain crop, times what the hare's crop takes on a GTX 1060 against a plain one there (cutting, shrinking, model and reading the answer; decoding the video apart). Such hours are marked "1060, not
+  the laptop".
+- **One cost under the whole choice.** The choice between the designs is made with `beside` on all three games, whatever the graded cost's verdict. If the graded cost passes, it is run on two ways only, the chosen one and the best of the other design, on the three games. The ordinary PC gets it only if the chosen way with it stays inside this same rule
+  measured against itself with `beside`: at most 2 points fewer right in play, the interval's lower end not below 4 points fewer, near and far each not more than 4 points down, no new stretch over 5 s. Otherwise it keeps `beside`, and the result says so.
+
 **Limits.** A replay of saved looks 8 frames apart: on every frame a candidate moves less between looks, so fewer crops may do, and the true number comes only from a real run with `clip_finds.py --watch`. The two finders' scores do not mean the same, and the watch takes them as they are.
 
 ## 2026-12-25 — Planned: the hare at every look on an ordinary PC, with a little of Detector B. The rule, before any row was counted

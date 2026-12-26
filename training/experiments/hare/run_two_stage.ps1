@@ -23,7 +23,8 @@
 # how the chooser charges finds far from the players (clip_path.CROWD), for every path. -ReleaseOut is for a game that was
 # only searched (run_game_test.ps1 -SearchOnly) and whose released path run_chooser.ps1 chose.
 # -HareMargin: the hare's finds count up to so many px beyond the outline. Finds of a wider search are narrowed first (narrow_finds.py,
-# <Work>\hare); a wider count than the search is refused. -BallPx 10 for a hare whose crops are sized to the ball (sized10).
+# <Work>\hare); a wider count than the search is refused. -BallPx 10 for a hare whose crops are sized to the ball (sized10). -CropS is the
+# seconds one of its crops takes, for the hours; without it the measured time of the plain hare counts.
 param(
   [Parameter(Mandatory)][string]$Work,
   [Parameter(Mandatory)][string]$GameWork,
@@ -39,6 +40,7 @@ param(
   [string]$RestsGame,
   [double]$HareMargin = 100,
   [double]$BallPx = 0,
+  [double]$CropS = 0,
   [string]$Python
 )
 $ErrorActionPreference = 'Stop'
@@ -86,6 +88,7 @@ if (-not (Test-Path "$Work\hare")) {
   Run (@('-m', 'training.experiments.hare.narrow_finds', '--field', $field, '--margin', $margin, '--out', "$Work\hare") + $sized + @('--finds') + $HareRows)
 }
 $HareRows = @($HareRows | ForEach-Object { "$Work\hare\$(Split-Path $_ -Leaf)" })
+$perCrop = if ($CropS) { @('--crop-s', $CropS.ToString([Globalization.CultureInfo]::InvariantCulture)) } else { @() }
 # a broken search is refused here, before a path is chosen from it
 foreach ($finder in 'hare', 'b') {
   $finds, $every = if ($finder -eq 'hare') { $HareRows, 8 } else { $players, 4 }
@@ -140,7 +143,7 @@ for ($i = 0; $i -lt $calls.Count; $i += 3) {   # a whole game's path takes over 
 $tileFile = "$Work\finds\tiles.csv"
 if ($Watch) {   # what the paths asked for is known now
   $tileFile = "$Work\tiles-all.csv"
-  Run (@('-m', 'training.experiments.hare.two_stage_finds', '--passes', "$Work\finds\tiles.csv", '--paths', "$Work\out", '--field', $field, '--hare-margin', $margin, '--out', $tileFile) + $sized + @('--ways') + $ways)
+  Run (@('-m', 'training.experiments.hare.two_stage_finds', '--passes', "$Work\finds\tiles.csv", '--paths', "$Work\out", '--field', $field, '--hare-margin', $margin, '--out', $tileFile) + $sized + $perCrop + @('--ways') + $ways)
   $tiles = Import-Csv $tileFile
 }
 if (-not (Test-Path "$Work\out\release")) { Copy-Item $ReleaseOut "$Work\out\release" -Recurse }
@@ -175,7 +178,7 @@ Run $judge | Tee-Object "$Work\verdict.txt"
 if ($Watch) {
   $from = @("$($info.game_id)", "$Work\out\b", "$Work\table.json") + $players
   $call = @('-m', 'training.experiments.hare.two_stage_finds', '--called', "$Work\finds\watched.json", '--paths', "$Work\out",
-            '--game', ($from -join '='), '--marks', "$Work\rows\marks.csv", '--hare-margin', $margin, '--out', "$Work\called.json") + $sized + @('--ways') + @($ways | Where-Object { $_ -ne 'release' })
+            '--game', ($from -join '='), '--marks', "$Work\rows\marks.csv", '--hare-margin', $margin, '--out', "$Work\called.json") + $sized + $perCrop + @('--ways') + @($ways | Where-Object { $_ -ne 'release' })
   if ($Rests) { $call += '--rests', $Rests, '--rests-game', $RestsGame }
   Run $call
   if (-not (Test-Path "$Work\board.json")) {

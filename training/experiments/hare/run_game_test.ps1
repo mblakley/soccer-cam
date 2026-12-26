@@ -28,6 +28,8 @@
 # and a path chooser that has changed: <Work>\instrument-<finder>.json.
 # -SearchOnly hare,b searches with these finders and stops: no marks are copied, no path is chosen, nothing is scored.
 # For a held-out game, whose finds can be made before the way of choosing is fixed.
+# -BatchCheck 45 searches every 45th look of the first half again with the hare, crop by crop, and stops the run if the finds in batches
+# differ (look_speed.py: a find of 0.05 or more lacks a partner within 1 px and 0.01 at more than 1 in 100, or a best find changed).
 param(
   [Parameter(Mandatory)][string]$Work,
   [Parameter(Mandatory)][string]$Server,
@@ -47,6 +49,7 @@ param(
   [string]$Film = 'hare',
   [string[]]$SearchOnly = @(),
   [int]$Batch = 0,
+  [int]$BatchCheck = 0,
   [double]$HareMargin = 100,   # px beyond the outline up to which the hare's finds are kept
   [string]$Provider = 'CUDAExecutionProvider',
   [double]$KeepFreeGB = 60,
@@ -92,6 +95,7 @@ Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytes
 
 $source = "\\$Server\video\$Game"
 if ($SearchOnly | Where-Object { $_ -notin 'hare', 'b' }) { Stop-Run 'refused: -SearchOnly takes hare and b' }
+if ($BatchCheck -and (-not $Batch -or ($SearchOnly -and 'hare' -notin $SearchOnly))) { Stop-Run 'refused: -BatchCheck needs -Batch and the hare' }
 $beside = if ($SearchOnly) { @('game.json') } else { @('game.json', 'ball_labels.jsonl', 'autocam_detections.jsonl') }
 foreach ($f in $beside) { Copy-Item "$source\$f" "$seg\$f" -Force }
 $info = Get-Content "$seg\game.json" -Raw | ConvertFrom-Json
@@ -149,6 +153,19 @@ foreach ($h in $halves) {
     if ($Batch) { $call += '--batch', "$Batch" }
     if ($HareMargin -ne 100) { $call += '--margin', $HareMargin.ToString([Globalization.CultureInfo]::InvariantCulture) }
     Run $call
+  }
+  if ($BatchCheck -and $n -eq 1 -and -not (Test-Path "$Work\rows\batch-check.json")) {
+    if (-not (Test-Path "$Work\rows\one-by-one-h1.json")) {
+      Run @('-m', 'training.experiments.hare.clip_finds', '--game-dir', $seg, '--play', "$($h[0]):$($h[1])",
+            '--run', $HareDir, '--stage', "$Work\stage", '--every', "$($Every * $BatchCheck)", '--provider', $Provider,
+            '--margin', $HareMargin.ToString([Globalization.CultureInfo]::InvariantCulture),
+            '--out', "$Work\rows\one-by-one-h1.json", '--require-clean')
+    }
+    $o = "$Work\rows\batch-check.unfinished.json"
+    if (Test-Path $o) { Remove-Item $o }
+    Run @('-m', 'training.experiments.hare.look_speed', '--finds', "$Work\rows\one-by-one-h1.json", "$Work\rows\hare-h1.json",
+          '--score', '0.05', '--change', '0.01', '--least-share', '0.99', '--out', $o, '--require-clean')
+    Rename-Item $o 'batch-check.json'   # only a check that passed gets this name
   }
   if ((-not $SearchOnly -or 'b' -in $SearchOnly) -and -not (Test-Path "$Work\rows\b-h$n.json")) {
     $first = [math]::Ceiling($h[0] / $Every) * $Every

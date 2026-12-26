@@ -718,14 +718,14 @@ def write_called(a) -> None:
         whole = {w: set(d["whole"]) for w, d in what.items()}
         spent: dict[str, float] = {}  # laptop seconds of the Hare, by way
         for way in what:
-            spent[way] = what[way].get("crops", 0) * CROP_S + what[way].get("again", 0) * AGAIN_S  # fmt: skip
+            spent[way] = what[way].get("crops", 0) * a.crop_s + what[way].get("again", 0) * AGAIN_S  # fmt: skip
         for way in a.ways:
             path = paths[way] if way in paths else load(a.paths / way)["path"]
             paths[way] = path
             receipt = json.loads((a.paths / way / "cpu-receipt.json").read_bytes())
             asked, more_of_it = receipt.get("asked"), receipt.get("followed") or {}
             spent[way] = spent.get(way, spent.get(BASE.get(way, ""), 0.0))
-            spent[way] += more_of_it.get("crops", 0) * CROP_S + more_of_it.get("looks", 0) * AGAIN_S  # fmt: skip
+            spent[way] += more_of_it.get("crops", 0) * a.crop_s + more_of_it.get("looks", 0) * AGAIN_S  # fmt: skip
             whole[way] = whole.get(way, whole.get(BASE.get(way, ""), set())) | {int(t) for t in asked or {}}  # fmt: skip
             given = json.loads((a.paths / way / "looks.json").read_bytes())["frames"]
             can = lambda p, q, s: reachable(p, q, s, game["diameter"])  # noqa: E731
@@ -755,7 +755,7 @@ def write_called(a) -> None:
         print(f"{way}: ball in no crop {missed} of {known}; rests {r['rests']}")
 
 
-def all_hours(tiles_mean, crops, least, players_every, looks=13_500, again=0.0) -> dict:  # fmt: skip
+def all_hours(tiles_mean, crops, least, players_every, looks=13_500, again=0.0, crop_s=CROP_S) -> dict:  # fmt: skip
     """Hours for 90 minutes with everything in them. The Hare looks every 8 frames as in the replay; or at every frame, with
     the replay's crops (``most``) or a single crop for each candidate (``least``; ``least_alone`` if the chip takes them one by
     one). Detector B looks as often in both. With them the milliseconds a frame of the Hare and its decoding. ``again``: the share
@@ -763,17 +763,17 @@ def all_hours(tiles_mean, crops, least, players_every, looks=13_500, again=0.0) 
     rest = 8 * FILM_S + PATH_S + PLAYERS_S / players_every + tiles_mean * TILE_S
     used = PICTURES if crops else 1  # Detector B sees one picture
     every_8 = (
-        rest + used * USED_S + (8 - used) * PASSED_S + crops * CROP_S + again * AGAIN_S
+        rest + used * USED_S + (8 - used) * PASSED_S + crops * crop_s + again * AGAIN_S
     )
     out = {"hours_every_8": round(looks * every_8 / 3600, 1)}
-    for name, crop_s in (("most", crops * CROP_S), ("least", least * CROP_S), ("least_alone", least * CROP_S * CROP_ALONE)):  # fmt: skip
-        frame = USED_S * (1 + again) + crop_s
+    for name, hare_s in (("most", crops * crop_s), ("least", least * crop_s), ("least_alone", least * crop_s * CROP_ALONE)):  # fmt: skip
+        frame = USED_S * (1 + again) + hare_s
         out[f"hours_every_frame_{name}"] = round(looks * (rest + 8 * frame) / 3600, 1) if crops else ""  # fmt: skip
         out[f"hare_ms_a_frame_{name}"] = round(1000 * frame, 1) if crops else ""
     return out
 
 
-def with_passes(rows: list[dict], receipts: dict[str, dict], tiles: int, crops: int) -> list[dict]:  # fmt: skip
+def with_passes(rows: list[dict], receipts: dict[str, dict], tiles: int, crops: int, crop_s=CROP_S) -> list[dict]:  # fmt: skip
     """The rows of tiles.csv for every chosen path. A path that asked Detector B where it was in doubt gets the row of its base
     with these looks added; its receipt holds them. ``crops``: the Hare's crops for the whole field."""
     out = []
@@ -806,7 +806,7 @@ def with_passes(rows: list[dict], receipts: dict[str, dict], tiles: int, crops: 
             "again": round(again, 4),
             "followers": mend.get("followers", 0),
         }
-        out.append(r | all_hours(mean, used, least, receipt["players_every"], again=again))  # fmt: skip
+        out.append(r | all_hours(mean, used, least, receipt["players_every"], again=again, crop_s=crop_s) | {"seconds_a_crop": round(crop_s, 6)})  # fmt: skip
     names = list(dict.fromkeys(k for r in out for k in r))
     return [{k: r.get(k, "") for k in names} for r in out]
 
@@ -820,7 +820,7 @@ def write_passes(a) -> None:
     receipts = {w: json.loads((a.paths / w / "cpu-receipt.json").read_bytes()) for w in a.ways}  # fmt: skip
     with open(a.passes, newline="") as f:
         rows = list(csv.DictReader(f))
-    table = with_passes(rows, receipts, len(Grid(field_band_rect(polygon, *a.size))), crops)  # fmt: skip
+    table = with_passes(rows, receipts, len(Grid(field_band_rect(polygon, *a.size))), crops, a.crop_s)  # fmt: skip
     with open(a.out, "w", newline="") as f:
         wr = csv.DictWriter(f, fieldnames=list(table[0]))
         wr.writeheader()
@@ -1130,6 +1130,7 @@ def main(argv=None):
     ap.add_argument("--game", help="for --called: NAME=PATH_DIR=table.json=ROWS[=ROWS]")
     ap.add_argument("--ways", nargs="+", default=[], help="for --called and --passes: the chosen paths")  # fmt: skip
     ap.add_argument("--passes", help="tiles.csv of a run: write it anew for the chosen paths")  # fmt: skip
+    ap.add_argument("--crop-s", type=float, default=CROP_S, help="seconds one of the Hare's crops takes, for the hours; each model has its own")  # fmt: skip
     ap.add_argument("--ball-px", type=float, help="px a model's crops are sized to the ball for (sized10: 10); none for crops of one size")  # fmt: skip
     ap.add_argument("--hare-margin", type=float, default=100, help="px beyond the outline the Hare's crops reach")  # fmt: skip
     ap.add_argument("--rests", help="for --called: csv of places where a path rested")
