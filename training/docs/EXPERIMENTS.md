@@ -2,6 +2,50 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Result, both games: with the Hare at every second look the pointer loses 37 and 73 right marks (`b-hare1s-prev-2nd`); `b-hare6-prev-twice` has 79% of the marks within 3 widths on the mended code, not 82%
+
+Said first: this is the last count on `level`'s finds. When the row with the Hare at every second look was ruled, a throwaway table on Fairport 05.30 already had the ball handed over at 174 of 280 marks against 206. The scorer's pieces were chosen on the marks of these two games and Detector B was trained on both. The interval within 3 ball widths was added beside the verdict on 2026-12-26 after an independent review. The losses are counted as the naming rule below defines them; that rule was written after the first round of these tables.
+
+MacBook, commit cefc50f6 (losses: cb897143). `b` has players at every look, the others at every 4th. "With strips" is open.
+
+Fairport 05.30, 280 marks in play (near 70, far 210):
+
+| way | right | near | far | within 3 widths | in the picture | gaps over 5 s | losses (longest) | wrong object | with the strong path | tiles a look | hours as counted |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `b` | 237 (85%) | 63 (90%) | 174 (83%) | 198 (71%) | 270 (96%) | 4 | 14 (28.4 s) | 4.9% | 79.6% | 45 | 32.8 |
+| `b-hare1s-prev` | 202 (72%) | 60 (86%) | 142 (68%) | 176 (63%) | 261 (93%) | 30 | 58 (54.8 s) | 8.3% | 56.6% | 1.3 | 7.5 |
+| `b-hare1s-prev-2nd` | 165 (59%) | 54 (77%) | 111 (53%) | 141 (50%) | 252 (90%) | 63 | 70 (55.2 s) | 8.9% | 45.1% | 0.9 | 5.2 |
+| `b-hare1s-prev-2nd-twice` | 170 (61%) | 55 (79%) | 115 (55%) | 157 (56%) | 251 (90%) | 62 | 69 (55.2 s) | 8.1% | 46.4% | 1.3 | 6.4 |
+| `b-hare6-prev` | 212 (76%) | 60 (86%) | 152 (72%) | 185 (66%) | 265 (95%) | 3 | 31 (15.0 s) | 12.8% | 67.6% | 5.1 | 9.8 |
+| `b-hare6-prev-twice` | 218 (78%) | 60 (86%) | 158 (75%) | 204 (73%) | 269 (96%) | 4 | 34 (30.8 s) | 13.6% | 69.6% | 5.8 | 11.1 |
+
+Lakefront 06.07, 504 marks in play (near 98, far 406):
+
+| way | right | near | far | within 3 widths | in the picture | gaps over 5 s | losses (longest) | wrong object | with the strong path | tiles a look | hours as counted |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `b` | 460 (91%) | 86 (88%) | 374 (92%) | 379 (75%) | 497 (99%) | 7 | 6 (51.3 s) | 1.7% | 86.8% | 60 | 42.1 |
+| `b-hare1s-prev` | 434 (86%) | 83 (85%) | 351 (86%) | 350 (69%) | 475 (94%) | 26 | 53 (51.3 s) | 3.3% | 68.4% | 1.4 | 7.7 |
+| `b-hare1s-prev-2nd` | 361 (72%) | 71 (72%) | 290 (71%) | 294 (58%) | 460 (91%) | 49 | 68 (51.3 s) | 3.1% | 57.6% | 1.0 | 5.4 |
+| `b-hare1s-prev-2nd-twice` | 363 (72%) | 71 (72%) | 292 (72%) | 346 (69%) | 463 (92%) | 51 | 68 (49.3 s) | 2.9% | 59.6% | 1.7 | 6.7 |
+| `b-hare6-prev` | 432 (86%) | 81 (83%) | 351 (86%) | 347 (69%) | 484 (96%) | 6 | 36 (51.3 s) | 2.2% | 74.3% | 5.3 | 10.1 |
+| `b-hare6-prev-twice` | 436 (87%) | 81 (83%) | 355 (87%) | 418 (83%) | 483 (96%) | 4 | 37 (26.9 s) | 2.1% | 76.1% | 6.1 | 11.5 |
+
+**Against `b`,** points right with the lower end: `b-hare1s-prev-2nd-twice` -23.9 (-31.3) and -19.2 (-26.1); `b-hare6-prev-twice` -6.8 (-12.1) and -4.8 (-11.3), near -4.3 and -5.1, far -7.6 and -4.7. Both fail the closed rule on both games; no way has a new stretch over 5 s off the ball by its count.
+
+**Every second look against every look,** `b-hare1s-prev`: right -37 (-54 to -23) and -73 (-94 to -46), within 3 widths -35 (-49 to -22) and -56 (-80 to -32). It saves 2.3 hours. Balls handed over fall from 190 to 151 of 280 and from 360 to 315 of 504. The second choosing brings back 16 (+8 to +23) and 52 (+16 to +79) marks within 3 widths but almost none right: +5 (-1 to +13) and +2 (-7 to +8).
+
+**The second choosing of `b-hare6-prev`,** within 3 widths: +19 (+7 to +29) and +71 (+23 to +99); right +6 (0 to +12) and +4 (-1 to +10). By the mark's distance from a look, within 3 widths:
+
+| marks | Fairport 05.30 | Lakefront 06.07 |
+|---|---|---|
+| at a look | 146: 114 to 117 (+3, -0) | 231: 177 to 179 (+4, -2) |
+| 4 frames away | 104: 54 to 66 (+13, -1) | 244: 151 to 218 (+70, -3) |
+| other | 30: 17 to 21 (+7, -3) | 29: 19 to 21 (+2, -0) |
+
+**Changed against the reports before.** `b-hare6-prev-twice` went from 227 to 218 right (1 won, 10 lost) and from 454 to 436 (0 won, 18 lost); within 3 widths from 211 to 204 and from 435 to 418. Both games together 622 of 784 (79%) and not 646 (82%); `b` has 577 (74%). What the second choosing itself brings has hardly changed: +18 and +75 before.
+
+**The losses.** Even `b` has 14 and 6 by this definition, over the whole halves with stopped play in them. Ways with a few tiles have 31 to 70.
+
 ## 2026-12-26 — Planned: the candidate is named by the goal itself, within 3 ball widths, losses and hours. Replaces "The name" of the entry below. No count on `mined`'s finds had been read, and none had begun
 
 An independent review of the plan found that the rule below names by "right" (within 5 degrees) against `b`, while the goal is 3 ball widths, few losses and few hours.
