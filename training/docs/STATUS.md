@@ -4,6 +4,7 @@
 
 - **The loop:** one training set or input changed in one way, trained, scored at the marks of the three judged games against the model that leads (`arms_at_marks`, first `level-no-unchecked-near`). In order: `mined`; `mined-xy` (the same data, the place in the panorama as two more channels); `random`; labels from a reference model, one judged
   game left out at a time; a channel for inside, on or beside the outline; a wider Hare. Every second or third turn the three games are searched with the leader and `mix0` and `w1a` are chosen on its finds.
+- **Two machines for one turn** (9:25): the 4070 trains and hands each model over (`run_round.ps1 -Publish`), the 1060 scores it (`run_scores.ps1`), so neither waits for the other. All models of the loop are scored on the 1060, the leading one too. The mined examples go from the 1060 to the 4070 with checksums (`mine_finds fetch`).
 - **Other lanes:** the ways to choose a path from saved finds are counted on `experiment/hare-squirrel`.
 - **Running.** 1060: mining of nine games. 4070: count of Lakefront 06.07 with Detector B in a few tiles, then the rest of the search of Fairport 05.28, then Sullivan 06.06 blind. MacBook: count of Fairport 05.30.
 - **A stopped copy looks whole.** The search of Fairport 05.28 refused after 5,367 of 5,984 looks: one clip had been copied while its job was stopped, and Windows gives a file its full size first. Clips are now used only if their SHA-256 is the original's. Lakefront 06.07 and Fairport 05.30 made all their looks (10,161 and 8,589) without a

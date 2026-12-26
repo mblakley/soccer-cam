@@ -25,6 +25,8 @@
 # -Mined <folder of run_mine_finds.ps1> -HoldBack <game ids> allows arms that end in "-mined" or "-random": the arm named before that, and as
 # many examples without a ball more (mine_finds.py join). Their data is <Work>\data-<arm>-<name>, with the old files linked.
 # An arm that ends in "-xy" is the arm named before that, on the same data, with the place in the panorama as two more channels (train.py --pos).
+# -Publish <folder> (with -Set) puts each trained model there, hare.onnx first and manifest.json last, and scores nothing: another machine does
+# that (run_scores.ps1), while this one trains the next.
 # Safe to run again: finished models and scores are kept, an unfinished one is set aside.
 param(
   [Parameter(Mandatory)][string]$Spec,
@@ -46,6 +48,7 @@ param(
   [string]$Mined,
   [string[]]$HoldBack = @(),
   [int]$MostPairs = 8311,
+  [string]$Publish,
   [switch]$BuildOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -66,11 +69,13 @@ if ($Set) {
     Write-Output 'refused: -Set is one word, needs -LeaveOut and known -Arms, and goes with no -NoneNear, -BuildOnly or -BallPx'; exit 2
   }
   if (@($todo -match '-(mined|random)(-xy)?$') -and -not ($Mined -and $HoldBack)) { Write-Output 'refused: the arms -mined and -random need -Mined and -HoldBack'; exit 2 }
-} elseif ($LeaveOut -or $Absent) { Write-Output 'refused: -LeaveOut and -Absent need -Set'; exit 2 }
+} elseif ($LeaveOut -or $Absent -or $Publish) { Write-Output 'refused: -LeaveOut, -Absent and -Publish need -Set'; exit 2 }
 
 . "$PSScriptRoot\run_together.ps1"
 
 function Say([string]$m) { Write-Output "$(Get-Date -Format 'MM-dd HH:mm:ss') $m" }
+function Stop-Run([string]$m) { Say $m; exit 2 }
+. "$PSScriptRoot\copy_clip.ps1"
 function Run([string[]]$a) {
   Say "run: $($a -join ' ')"
   $ErrorActionPreference = 'Continue'   # a warning on stderr is not a failure; the exit code is
@@ -156,6 +161,10 @@ try {
         if ($arm -match '^sized(.+)$') { $a += '--ball-px', $Matches[1] }
         Run $a
       }
+      if ($Publish) {
+        New-Item -ItemType Directory -Force "$Publish\$name" | Out-Null
+        foreach ($f in 'hare.onnx', 'manifest.json') { Copy-Clip (Get-Item -LiteralPath "$out\$f") "$Publish\$name\$f" }
+      }
       if ($Set) { Say "TRAINED $name"; continue }
       $score = Join-Path $Work "scores\$name"
       if (-not (Test-Path "$score\total.json")) {
@@ -167,7 +176,7 @@ try {
       Say "DONE $arm seed $seed"
     }
   }
-  if ($Set) {   # every mark of these games, with the floor of a whole-game search
+  if ($Set -and -not $Publish) {   # every mark of these games, with the floor of a whole-game search
     $calls = @()
     foreach ($seed in $Seeds) {
       foreach ($arm in $todo) {

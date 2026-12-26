@@ -38,6 +38,15 @@ def test_the_job_scripts_copy_recordings_only_with_the_check():
         assert not re.search(r"Copy-Item .*\$from", text), name
 
 
+def test_a_model_scored_elsewhere_is_scored_as_the_round_does_it():
+    done, there = ((HARE / f"{n}.ps1").read_text(encoding="utf-8") for n in ("run_round", "run_scores"))  # fmt: skip
+    for text in (done, there):
+        assert "'--far', '100000', '--floor', '0.05'" in text
+        # the manifest says that the model is whole, so it is copied last
+        assert "foreach ($f in 'hare.onnx', 'manifest.json') { Copy-Clip" in text
+    assert "if ($Set -and -not $Publish) {   # every mark" in done
+
+
 def test_an_arm_with_x_and_y_is_trained_on_the_data_of_the_arm_without():
     text = (HARE / "run_round.ps1").read_text(encoding="utf-8")
     assert "$taught = $arm -replace '-xy$', ''" in text

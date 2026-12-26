@@ -12,6 +12,7 @@ does as well, what helped is that the whole searched area is shown, not that the
           that is taught, or if the mark lies in that square. Only pairs that keep both stay. One pass over the video.
           Writes ``<out>/<game>/samples/<i>.npz``, ``samples.jsonl`` and ``DONE`` in the form of ``build_clips``, but with only the pictures the
           model looks at (3 of the 9), so only a model with the same pictures can be trained with them.
+``fetch`` The finished games from the machine that mined them, each file with the checksum of its original. Files that are there already are compared too.
 ``join``  The data a model was trained on, with one part (``mined`` or ``random``) of the new examples added: a new data folder (the old files are
           linked, not copied) and its selection. Pairs of ``--hold-back`` games stay out; more pairs than ``--most`` are thinned at random, the same
           ones for both parts.
@@ -22,6 +23,7 @@ does as well, what helped is that the whole searched area is shown, not that the
 crop anywhere in the 768 px window shows the find once in four draws (the examples checked earlier have no ``around`` and stay as they were).
 
 Usage: python -m training.experiments.hare.mine_finds cut --game-dir DIR --run RUN --second B.onnx --stage DIR --out DIR --holdout FILE --require-clean
+       ... fetch --mined DIR --out DIR
        ... join --data DIR --selection FILE --mined DIR --part mined --hold-back GAME ... --most 8311 --out DIR --out-selection FILE
        ... sheet --mined DIR --hold-back GAME ... --out DIR        ... rate --mined DIR --only GAME ... --runs NAME=RUN ... --out FILE
 """
@@ -33,6 +35,7 @@ import os
 import shutil
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -40,6 +43,7 @@ import numpy as np
 from training.data_prep.holdout_args import add_holdout_args
 from training.experiments.hare.common import (
     HELD_CLEAR,
+    copy_checked,
     load_hare_holdout,
     near_held,
     refuse_role,
@@ -274,6 +278,28 @@ def read_mined(root: Path) -> dict[str, list[dict]]:
     return out
 
 
+def fetch(a) -> None:
+    read_mined(a.mined)  # every game is finished and as it was written
+    files = [f.relative_to(a.mined) for f in sorted(a.mined.rglob("*")) if f.is_file()]
+    for folder in {f.parent for f in files}:
+        (a.out / folder).mkdir(parents=True, exist_ok=True)
+    made = []
+
+    def one(f: Path) -> None:
+        to = a.out / f
+        if to.exists() and to.read_bytes() == (a.mined / f).read_bytes():
+            return
+        copy_checked(a.mined / f, to)
+        made.append(f)
+
+    with ThreadPoolExecutor(16) as pool:
+        list(pool.map(one, files))
+    if extra := {f.relative_to(a.out) for f in a.out.rglob("*") if f.is_file()} - set(files):  # fmt: skip
+        raise SystemExit(f"refused: {a.out} holds {len(extra)} files the original has not")  # fmt: skip
+    games = read_mined(a.out)
+    print(f"{len(games)} games, {len(files)} files, {len(made)} of them copied now, all as in the original")  # fmt: skip
+
+
 def taken_pairs(mined: dict, hold_back, most: int, seed: int) -> set[tuple]:
     if unknown := set(hold_back) - mined.keys():
         raise SystemExit(f"refused: no such game to hold back: {sorted(unknown)}")
@@ -406,13 +432,16 @@ def main(argv=None):
         s.add_argument("--selection", type=Path, required=True)
         s.add_argument("--part", choices=PARTS, required=True)
         s.add_argument("--out-selection", type=Path, required=True)
+    f = sub.add_parser("fetch")
+    f.add_argument("--mined", type=Path, required=True)
+    f.add_argument("--out", type=Path, required=True)
     r = sub.add_parser("rate")
     r.add_argument("--mined", type=Path, required=True)
     r.add_argument("--only", nargs="+", required=True)
     r.add_argument("--runs", nargs="+", required=True)
     r.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
-    {"cut": cut, "join": join, "sheet": sheet, "rate": rate}[a.step](a)
+    {"cut": cut, "fetch": fetch, "join": join, "sheet": sheet, "rate": rate}[a.step](a)
 
 
 if __name__ == "__main__":

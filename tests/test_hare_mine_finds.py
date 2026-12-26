@@ -108,6 +108,27 @@ def test_both_parts_join_the_same_pairs_and_the_held_back_game_stays_out(tmp_pat
         mf.read_mined(mined)
 
 
+def test_the_mined_games_are_fetched_as_they_are(tmp_path, capsys):
+    mined, here = tmp_path / "mined", tmp_path / "here"
+    for game in "ab":
+        folder(mined, game, pairs(game, 2), schema=mf.SCHEMA, trial=0)
+    call = ["fetch", "--mined", str(mined), "--out", str(here)]
+    mf.main(call)
+    assert "2 games, 12 files, 12 of them copied now" in capsys.readouterr().out
+    # a copy that was cut short, at its full size
+    cut = here / "a" / "samples" / "1.npz"
+    cut.write_bytes(cut.read_bytes()[:100].ljust(cut.stat().st_size, b"\0"))
+    mf.main(call)
+    assert "1 of them copied now" in capsys.readouterr().out
+    assert cut.read_bytes() == (mined / "a" / "samples" / "1.npz").read_bytes()
+    (here / "a" / "samples" / "9.npz").write_bytes(b"old")
+    with pytest.raises(SystemExit, match="holds 1 files"):
+        mf.main(call)
+    (mined / "b" / "DONE").unlink()
+    with pytest.raises(SystemExit, match="b is not finished"):
+        mf.main(call)
+
+
 def test_the_trainer_keeps_a_named_find_in_every_crop(tmp_path):
     pytest.importorskip("torch")
     from training.experiments.hare.train import Crops
