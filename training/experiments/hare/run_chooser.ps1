@@ -106,6 +106,7 @@ if (Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $
 $env:PYTHONPATH = $repo
 $env:PYTHONUNBUFFERED = '1'
 $env:PYTHONDONTWRITEBYTECODE = '1'
+New-Item -ItemType Directory -Force $Work | Out-Null   # pytest makes its folder but not the one above
 Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest", 'tests/test_hare_clip_path.py',
       'tests/test_hare_lost_ball.py', 'tests/test_hare_game_table.py', 'tests/test_hare_path_score.py',
       'tests/test_clip_framer.py', 'tests/test_homegrown_clip_framer.py', 'tests/test_hare_instrument_check.py',
