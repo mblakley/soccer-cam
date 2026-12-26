@@ -303,3 +303,19 @@ def test_a_path_the_second_finder_does_not_see_for_a_second_is_refused():
     # one short of a second is nothing
     short = seen | {t: [] for t in range(160, 192, 8)}
     assert watch.refused(path, short, looks, 20.0, wide) == []
+
+
+def test_a_second_finder_can_say_yes_or_no_and_leave_the_score():
+    wide = lambda at: 10.0  # noqa: E731
+    path = {0: (1000.0, 500.0)}
+    ball, head, far = [1000.0, 500.0, 0.9], [1100.0, 500.0, 0.8], [3000.0, 500.0, 0.6]
+    finds = {0: [ball, head, far]}
+    # it sees the ball a little beside, a thing of its own, something too weak at the head, and one outside the tile
+    sure = {0: [[1010.0, 500.0, 0.6], [900.0, 500.0, 0.5], [1100.0, 500.0, 0.19], [3000.0, 500.0, 0.8]]}  # fmt: skip
+    out, _ = watch.check_path(finds, sure, path, {}, wide, keep_scores=True)
+    assert out[0] == [ball, far, [900.0, 500.0, 0.5], [1100.0, 500.0, 0.19]]
+    # a second tile over the same place changes nothing more
+    again, new = watch.check_path(out, sure, {0: (1200.0, 500.0)}, {}, wide, True)
+    assert new and again[0] == out[0]
+    swapped, _ = watch.check_path(finds, sure, path, {}, wide)
+    assert swapped[0][:2] == [far, [1010.0, 500.0, 0.6]] and ball not in swapped[0]

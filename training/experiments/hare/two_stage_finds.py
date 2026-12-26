@@ -85,6 +85,8 @@ made-up picture; DirectML never timed. So tiles.csv gives the hours for several 
                  count there, and the path is chosen again; three rounds at most. Where it still does not see the path for a second it
                  is asked for the whole field, once (clip_path --check; rule in EXPERIMENTS.md, "Detector B checks the finished path").
                  For its found-out stretches the looks it refused of the first path take the place of the added looks.
+  b-hare-mix0v   as mix0p, but in a tile Detector B says yes or no: a find of the Hare that it also sees keeps the Hare's score, because the scores
+                 of the two are not on one scale (clip_path --check-keeps-scores)
   In d, d3, e and e3 every find of a look over the whole field that the path does not go through starts a follower, backwards and
   forwards, and the path is chosen again (clip_path --repair). The Hare alone (mix0) saw everything already and needs none.
   tiles.csv then also has the share of a whole-field look the Hare searched, Detector B's passes for 1,000 looks, what asked for
@@ -135,7 +137,7 @@ BASE = {f"b-hare-w{k}{s}": f"b-hare-w{k}a" for k in WATCHED for s in ("b", "c", 
 BASE |= {f"b-hare-w1{s}": "b-hare-w1a" for s in ("e", "e3")}
 BASE |= {"b-hare-f": "b-hare-w1a", "b-follow-g": "b-hare-w1a"}
 BASE |= {"b-hare-window8d": "b-hare-window8"}  # followed live (run_every_frame.ps1)
-BASE |= {f"b-hare-mix0{s}": "b-hare-mix0" for s in ("d", "d3", "p")}
+BASE |= {f"b-hare-mix0{s}": "b-hare-mix0" for s in ("d", "d3", "p", "v")}
 SEEN_PX = 60.0  # as near as the strong path is read (strong_path.APART_PX)
 SURE_S = 2.0  # a stretch on a wrong object this long has to be found out
 # Seconds on an i7-1270P with its built-in graphics chip, each measured alone, never beside a model on the same chip: a frame of

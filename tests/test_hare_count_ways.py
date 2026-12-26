@@ -33,6 +33,7 @@ def test_every_way_is_chosen_from_its_own_finds():
     for way in ("b-hare-mix2", "b-hare-crops3", "b-hare-f", "b-follow-g", "b-hare-w5a"):
         assert f"--finds w/finds/{way}.json --players-every 4 --every 8" in call(way)
     assert "b-hare-mix0.json --check w/finds/b.json --players-every 4" in call("b-hare-mix0p")  # fmt: skip
+    assert "--finds h1 --check w/finds/b.json --check-keeps-scores --players-every 4" in call("b-hare-mix0v")  # fmt: skip
     assert "b-hare-mix0.json --ask w/finds/b.json --ask-run 3" in call("b-hare-mix0d3")
     asks = call("b-hare-w12d")
     assert "b-hare-w12a.json --ask w/finds/b.json --ask-run 1 --hare-margin 200 --repair h1" in asks  # fmt: skip
@@ -43,6 +44,7 @@ def test_every_way_is_chosen_from_its_own_finds():
 def test_a_way_brings_the_path_it_is_compared_with():
     assert count_ways.needed(["b-hare-mix2"]) == {"b", "b-hare-mix0", "b-hare-mix2"}
     assert count_ways.needed(["b-hare-mix0p"]) == {"b", "b-hare-mix0", "b-hare-mix0p"}
+    assert count_ways.needed(["b-hare-mix0v"]) == {"b", "b-hare-mix0", "b-hare-mix0v"}
     assert count_ways.needed(["b-follow-g"]) == {"b", "b-hare-w1a", "b-follow-g"}
     assert count_ways.needed(["b-hare-w5d"]) == {"b", "b-hare-w5a", "b-hare-w5d"}
 
@@ -55,7 +57,7 @@ def test_the_script_for_windows_runs_the_same_steps():
     for step in ("narrow_finds", "instrument_check", "two_stage_finds", "droughts", "clip_path", "path_score", "loss_causes", "game_table", "scoreboard"):  # fmt: skip
         assert f"training.experiments.hare.{step}" in script
         assert f'"{step}"' in program
-    for option in ("--check", "--ceiling", "--passes", "--verdict", "--called", "--strong", "--in-play", "--mixed"):  # fmt: skip
+    for option in ("--check", "--check-keeps-scores", "--ceiling", "--passes", "--verdict", "--called", "--strong", "--in-play", "--mixed"):  # fmt: skip
         assert option in script and option in program
     assert set(re.findall(r"tests/test_\w+\.py", script)) == {t for t in count_ways.TESTS if "count_ways" not in t}  # fmt: skip
 
@@ -89,3 +91,22 @@ def test_one_failed_step_fails_the_count(tmp_path):
     count_ways.run_together([good, good, good], tmp_path / "good", 2)
     with pytest.raises(SystemExit, match="1 of 2"):
         count_ways.run_together([good, bad], tmp_path / "bad", 2)
+
+
+def test_the_count_starts_and_asks_for_its_files_on_a_clean_checkout_only(tmp_path, monkeypatch):  # fmt: skip
+    """The real parser and the real record of the run, up to the first file that is missing."""
+    code = {"commit": "abc", "dirty": False}
+    monkeypatch.setattr(count_ways.run_version.provenance, "build", lambda **_: {"code": code})  # fmt: skip
+    monkeypatch.setitem(
+        count_ways.run_version._now, "beating", True
+    )  # no printing thread
+    monkeypatch.setattr(count_ways.run_version, "ROOT", tmp_path)
+    (tmp_path / ".git").mkdir()
+    args = ["count", "--only", "b-hare-mix0"]
+    for name in ("--work", "--seg", "--field", "--strong", "--b", "--hare"):
+        args += [name, str(tmp_path / name[2:])]
+    with pytest.raises(SystemExit, match="is missing"):
+        count_ways.main(args)
+    code["dirty"] = True
+    with pytest.raises(RuntimeError, match="outstanding changes"):
+        count_ways.main(args)

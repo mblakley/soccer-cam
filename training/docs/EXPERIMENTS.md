@@ -56,6 +56,14 @@ The signal was read on Fairport 05.30's marks; Detector B was trained on all thr
 
 Charged: every tile, every reading again (each look on its own at 0.234 s, or the whole video at 0.056 s a look if that is less), every choosing, every ask.
 
+**`mix0v`** (added 2026-12-26 after `mix1` to `mix3` were counted on Fairport 05.30, and written here after `mix0p` was counted there and before `mix0v` is). The signal was read on Fairport 05.30's marks; Detector B was trained on all three games. As `mix0p` in everything, but in a tile Detector B says yes or no and does not replace the score:
+
+- a find of the Hare that Detector B also sees (a find of 0.2 or more within 3 ball widths) keeps the Hare's score; one it does not see is dropped; a find of Detector B's own that is not within 3 ball widths of a kept one comes in with its own score;
+- at the look of an ask for the whole field only Detector B's finds count, with their own scores, as in `mix0p`;
+- the list of a look is cut to its best twelve after the dropping, not before.
+
+Little is expected of it: on Fairport 05.30 the two scales explain about 12 of the 41 marks `mix0p` lost against `mix0`. It is counted once, on Fairport 05.30.
+
 **`mix1`, `mix2`, `mix3`** are as defined on 2026-12-25: Detector B at the tile of its last best kept find and at those of the Hare's best finds, 1, 2 or 3 tiles a look; nothing is new.
 
 **Judged** by the closed rule against `b`. Fairport 05.30 shaped `mix0p`; Lakefront 06.07 and Fairport 05.28 are its test. With the table: at how many marks the ball lies in one of the 1, 2 or 3 tiles, and how many marks would be right if every one `mix0` misses and a finder sees within 60 px were put right

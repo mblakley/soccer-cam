@@ -682,3 +682,34 @@ def test_the_finished_path_is_checked_at_a_tile_and_chosen_again(tmp_path, mock_
     assert len(calls) == receipt["choosings"] == 4
     with pytest.raises(SystemExit, match="alone"):
         clip_path.main([str(a) for a in [*args[:-1], tmp_path / "no", "--ask", other]])
+
+
+@pytest.mark.parametrize("keeps", [False, True])
+def test_a_ball_behind_twelve_better_things_comes_back_when_they_are_dropped(tmp_path, mock_file_system, monkeypatch, keeps):  # fmt: skip
+    """The list of a look is cut to twelve after the check, not before."""
+    game = {"game_id": "g", "source_sha256": "g", "size": SIZE, "n": 800, "fps": 20.0}
+    monkeypatch.setattr(clip_path, "read_game", lambda folder: (game, {"samples": []}))
+    things = [[3000.0 + 10 * k, 600.0, 0.9 - k / 100] for k in range(12)]
+    ball = [2900.0, 600.0, 0.5]
+    first = {str(t): [*things, ball] for t in range(0, 800, 8)}
+    second = {t: [[*ball[:2], 0.3]] for t in first}
+    rows = write(tmp_path / "first.json", {"frames": first, "people": first})
+    other = write(tmp_path / "second.json", {"frames": second})
+    field = write(tmp_path / "field.json", {"polygon": FIELD})
+    lists = []
+
+    def choose(clip, field, finds, *more):
+        lists.append(finds["80"])
+        return {t: [*f[0][:2], "chosen"] for t, f in finds.items() if f}
+
+    monkeypatch.setattr(clip_path, "choose", choose)
+    args = ["--game-dir", tmp_path, "--field", field, "--players", rows, "--finds", rows]  # fmt: skip
+    args += ["--every", 8, "--out", tmp_path / "out"]
+    if keeps:
+        with pytest.raises(SystemExit, match="goes with --check"):
+            clip_path.main([str(a) for a in [*args, "--check-keeps-scores"]])
+    args += ["--check", other] + ["--check-keeps-scores"] * keeps
+    clip_path.main([str(a) for a in args])
+    assert lists[0] == things  # the first path is that of the finder alone
+    given = json.loads((tmp_path / "out" / "looks.json").read_text())["frames"]
+    assert given["80"] == [[*ball[:2], 0.5 if keeps else 0.3]]

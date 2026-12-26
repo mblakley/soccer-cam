@@ -50,6 +50,8 @@ LABEL_PATHS: dict[str, str] = {
     "training/experiments/hare/build_clips.py": "trainer",
     # turns the shared reader's rows into tuples; opens no label file
     "training/experiments/hare/common.py": "names-only",
+    # checks that a game folder has its label file and hands the folder on
+    "training/experiments/hare/count_ways.py": "names-only",
     # scores marks against finds; writes no label or training sample
     "training/experiments/hare/field_path.py": "reader",
     "training/experiments/hare/field_score.py": "reader",
@@ -61,7 +63,9 @@ LABEL_PATHS: dict[str, str] = {
     "training/experiments/hare/label_frames.py": "reader",
     "training/experiments/hare/label_sets.py": "reader",
     "training/experiments/hare/loop_dev.py": "reader",
+    "training/experiments/hare/mine_finds.py": "trainer",
     "training/experiments/hare/near_feet.py": "reader",
+    "training/experiments/hare/panel_test.py": "reader",
     "training/experiments/hare/reference_labels.py": "trainer",
     # reads swipe answers beside a game's marks; writes its own files, never the game's
     "training/experiments/hare/swipe_answers.py": "trainer",

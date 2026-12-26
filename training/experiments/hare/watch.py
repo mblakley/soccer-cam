@@ -342,11 +342,13 @@ def sees(finds, at, diameter) -> bool:
     return any(f[2] >= SURE and math.dist(f[:2], at) <= near for f in finds)
 
 
-def check_path(finds: dict, sure: dict, path: dict, tiles: dict, diameter) -> tuple[dict, dict]:  # fmt: skip
+def check_path(finds: dict, sure: dict, path: dict, tiles: dict, diameter, keep_scores=False) -> tuple[dict, dict]:  # fmt: skip
     """``finds`` once the second finder ``sure`` saw a tile on every place of ``path``, and the new tiles ``{look: centre}``.
 
     ``tiles`` ({look: centres}) holds those of earlier rounds and takes the new ones in. A place with ``SURE_WIDTHS`` ball widths around it
-    inside an earlier tile of its look needs none. In a tile only the finds of ``sure`` count."""
+    inside an earlier tile of its look needs none. In a tile only the finds of ``sure`` count. With ``keep_scores`` it says yes or no there:
+    a find it also sees (``sees``) keeps its score, one it does not see is dropped, and a find of its own that none of the kept ones is near
+    comes in with its own score. The scores of two finders are not on one scale."""
     out, new = dict(finds), {}
     for t, at in path.items():
         near = SURE_WIDTHS * max(diameter(at), 6.0)
@@ -359,7 +361,12 @@ def check_path(finds: dict, sure: dict, path: dict, tiles: dict, diameter) -> tu
             return max(abs(f[0] - at[0]), abs(f[1] - at[1])) <= TILE / 2
 
         rows = [f for f in out[t] if not inside(f)]
-        rows += [f for f in sure[t] if inside(f) and f not in rows]
+        own = [f for f in sure[t] if inside(f)]
+        if keep_scores:
+            kept = [f for f in out[t] if inside(f) and sees(sure[t], f[:2], diameter)]
+            rows += kept
+            own = [f for f in own if not any(math.dist(f[:2], k[:2]) <= SURE_WIDTHS * max(diameter(k[:2]), 6.0) for k in kept)]  # fmt: skip
+        rows += [f for f in own if f not in rows]
         out[t] = sorted(rows, key=lambda f: -f[2])
     return out, new
 

@@ -598,6 +598,11 @@ def main(argv=None):
         "asked for the whole field once (watch.check_path, watch.refused)",
     )
     ap.add_argument(
+        "--check-keeps-scores",
+        action="store_true",
+        help="with --check: the second finder says yes or no in its tiles, and a find it also sees keeps its score",
+    )
+    ap.add_argument(
         "--repair",
         type=Path,
         nargs="+",
@@ -657,6 +662,8 @@ def main(argv=None):
         raise SystemExit("refused: --ask and --repair go without --strike-outside")
     if a.check and (a.ask or a.repair or a.strike_outside or saved):
         raise SystemExit("refused: --check goes alone")
+    if a.check_keeps_scores and not a.check:
+        raise SystemExit("refused: --check-keeps-scores goes with --check")
     if a.near_far and not a.also:
         raise SystemExit("refused: --near-far needs --also")
     if a.outside_weight is not None and not 0 < a.outside_weight <= 1:
@@ -722,6 +729,8 @@ def main(argv=None):
         )
     other = thin(join(ask)[0], people, a.every, a.start)[0] if ask else {}
     hare = thin(join(mend)[0], people, a.every, a.start)[0] if mend else {}
+    # the lists are cut to the best TOP after the check has dropped what it does not see, not before
+    uncut = {t: [list(f) for f in rows] for t, rows in finds.items()} if a.check_keeps_scores else {}  # fmt: skip
     sure_finds = thin(join(check)[0], people, a.every, a.start)[0] if check else {}
     finds, people = thin(finds, people, a.every, a.start)
     people = fewer_players(people, a.players_every)
@@ -796,7 +805,7 @@ def main(argv=None):
         from training.experiments.hare.watch import check_path, refused  # noqa: PLC0415
 
         size = ball_diameter(json.loads(a.field.read_bytes())["polygon"], tuple(clip["size"]))  # fmt: skip
-        rows = {int(t): f for t, f in finds.items()}
+        rows = {int(t): sorted(uncut[int(t)], key=lambda f: -f[2]) if uncut else f for t, f in finds.items()}  # fmt: skip
         theirs = {int(t): f for t, f in sure_finds.items()}
         if missing := rows.keys() - theirs.keys():
             raise SystemExit(f"refused: no finds to check with at {len(missing)} looks")
@@ -807,7 +816,7 @@ def main(argv=None):
             runs = refused(places, theirs, list(rows), clip["fps"], size)
             if not by_round:
                 checked["refused_first"] = [t for r in runs for t in r]
-            rows, new = check_path(rows, theirs, places, tiles, size)
+            rows, new = check_path(rows, theirs, places, tiles, size, a.check_keeps_scores)  # fmt: skip
             by_round.append(len(new))
             finds = {str(t): f[:TOP] for t, f in rows.items()}
             if not new or len(by_round) == CHECK_ROUNDS:

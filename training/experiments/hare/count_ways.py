@@ -97,6 +97,8 @@ def choosing(way: str, work: Path, a, margin) -> list:
     asks = re.fullmatch(r"(b-hare-(?:w\d+|mix0))d(3?)", way)
     if way == "b-hare-mix0p":
         call += ["--finds", finds / "b-hare-mix0.json", "--check", finds / "b.json"]
+    elif way == "b-hare-mix0v":
+        call += ["--finds", *a.hare, "--check", finds / "b.json", "--check-keeps-scores"]  # fmt: skip
     elif asks:
         base = asks[1] if asks[1].endswith("mix0") else asks[1] + "a"
         call += ["--finds", finds / f"{base}.json", "--ask", finds / "b.json", "--ask-run", asks[2] or 1]  # fmt: skip
@@ -151,7 +153,7 @@ def count(a) -> None:
     for w in there:
         if re.fullmatch(r"b-hare-w\d+a", w):
             every_way += [w[:-1] + "d", w[:-1] + "d3"]
-    every_way += ["b-hare-mix0d", "b-hare-mix0d3", "b-hare-mix0p"]
+    every_way += ["b-hare-mix0d", "b-hare-mix0d3", "b-hare-mix0p", "b-hare-mix0v"]
     if unknown := [w for w in asked if w not in every_way]:
         raise SystemExit(f"refused: there is no way {unknown}")
     for number in range(1, len(rounds) + 1):
@@ -164,7 +166,7 @@ def count(a) -> None:
         ways = [w for w in every_way if w in wanted]
         calls = []
         # those that choose their path several times start first
-        for way in sorted(ways, key=lambda w: not re.search(r"([de]3?|0p)$", w)):
+        for way in sorted(ways, key=lambda w: not re.search(r"([de]3?|0[pv])$", w)):
             out = work / "out" / way
             if (out / "marks.json").exists():
                 continue  # clip_path writes it last
@@ -273,6 +275,7 @@ def main(argv=None):
     c.add_argument("--rests", type=Path)
     c.add_argument("--rests-game")
     c.add_argument("--at-once", type=int, default=3, help="a whole game's path takes over 2 GB")  # fmt: skip
+    c.set_defaults(require_clean=True)  # a count is always a recorded run
     s = sub.add_parser("same")
     s.add_argument("--one", type=Path, required=True)
     s.add_argument("--two", type=Path, required=True)
