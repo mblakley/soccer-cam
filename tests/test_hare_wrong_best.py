@@ -27,8 +27,9 @@ def test_a_find_is_named_by_what_it_lies_on():
 def test_marks_out_of_play_stay_out_and_finds_close_together_are_one():
     finds = [[2030, 805, 0.8], [2035, 810, 0.7], [3000, 900, 0.6], [3050, 980, 0.2]]
     rows = [{"t": t, "xy": [3000, 900], "hare": finds} for t in (10, 20, 31)]
-    got = wb.judge(rows, {10: True, 20: False, 31: True}, {8: [PLAYER], 20: []}, FIELD, 1000.0)  # fmt: skip
+    got = wb.judge(rows, {10: True, 20: False, 31: True}, {8: [PLAYER], 20: []}, FIELD, 1000.0, {8: [[2032, 806, 0.3]]}, lambda at: 20.0)  # fmt: skip
     assert [r["best"] for r in got] == ["head", "no players"]
+    assert [r["real"] for r in got] == [True, False] and got[0]["many real"] == {"head": 1}  # fmt: skip
     assert got[0]["best in one window"] == "the ball" and got[0]["many"] == {"head": 1}
     far = wb.table(got)["far"]
     assert far["marks in play"] == 2 and far["median score of a wrong best find"] == 0.8
