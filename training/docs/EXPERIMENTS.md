@@ -2,6 +2,37 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Result, second game: the finds scored again gain on Lakefront 06.07, but not clearly, and stay far behind `b`. The re-scoring ends here
+
+The scorer's form was found on the marks of this game and Fairport 05.30; the weights used here come from Fairport 05.30 alone. MacBook, commit 5c2b4212, 504 marks in play (near 98, far 406). Players at every 4th look for the three `mix0` ways.
+
+| way | right | near | far | within 3 widths | in the picture | gaps over 5 s | wrong object | with the strong path | hours |
+|---|---|---|---|---|---|---|---|---|---|
+| `b` | 460 (91%) | 86 (88%) | 374 (92%) | 379 (75%) | 497 (99%) | 7 | 1.7% | 86.8% | 42.1 |
+| `mix0` | 376 (75%) | 52 (53%) | 324 (80%) | 292 (58%) | 447 (89%) | 0 | 15.6% | 58.4% | 6.9 |
+| `mix0r` | 399 (79%) | 70 (71%) | 329 (81%) | 314 (62%) | 472 (94%) | 8 | 2.6% | 59.9% | 6.9 |
+| `mix0rs` | 397 (79%) | 53 (54%) | 344 (85%) | 303 (60%) | 465 (92%) | 0 | 13.6% | 61.5% | 6.9 |
+
+- **Closed rule against `b`:** both fail. `mix0r` -12.1 points (lower end -19.0), near -16.3, far -11.1; `mix0rs` -12.5 (-19.4), near -33.7, far -7.4. `mix0`: -16.7 (-24.0).
+- **Against `mix0`:** `mix0r` 56 marks gained, 33 lost, net +23 (-5 to +51); `mix0rs` 44 gained, 23 lost, net +21 (-9 to +54). "Clearly better" was fixed as an interval above zero on each of both games. It holds on neither game, for neither way.
+- **At the marks the scorer does what it was made for:** the best find is within 60 px of the ball at 287 marks, not 185; one of the 12 given at 376, not 340.
+- **What the path is lost to changes.** Where the path has a place and is not right, `mix0` lies beside the field at 38 marks, `mix0rs` at 2; on a player `mix0` at 61 and `mix0rs` at 86. The scorer takes the path away from what lies beside the field and leaves it on players, as on 05.30.
+- **The scale:** `mix0r` has no position at 75 marks and a wrong one at 30; `mix0` 6 and 122; `mix0rs` 0 and 107. The longest run in which `mix0` was with the strong path and `mix0r` has no position is 2.0 s.
+- **By the rules:** `b-hare-h` is not counted on these finds. `mix0-24` is counted in place of `mix0rs24`, because `mix0rs` was right at 3 marks fewer than `mix0` on 05.30.
+
+**Table a of the margins: where the Hare's wrong finds lie, both games.** Bands beyond the outline drawn by hand. Finds of 0.3 or more for each look of the game; wrong ones for each look at a mark; how often the best find is wrong and lies there; the marks in play whose ball lies there.
+
+| band | 05.30: finds a look | wrong a look | best find wrong | marks (280) | 06.07: finds a look | wrong a look | best find wrong | marks (504) |
+|---|---|---|---|---|---|---|---|---|
+| inside | 4.81 | 4.40 | 55 | 221 | 2.86 | 2.72 | 63 | 405 |
+| 0 to 25 px | 1.26 | 1.02 | 13 | 22 | 1.10 | 0.77 | 15 | 42 |
+| 25 to 50 px | 1.36 | 1.46 | 20 | 19 | 0.90 | 0.81 | 31 | 19 |
+| 50 to 100 px | 1.86 | 1.82 | 22 | 10 | 2.97 | 2.78 | 101 | 16 |
+| 100 to 200 px | 2.67 | 2.56 | 28 | 6 | 4.15 | 4.23 | 109 | 20 |
+| over 200 px | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 2 |
+
+Beyond 50 px lie 210 of the 319 wrong best finds on 06.07 and 50 of 138 on 05.30, and 38 of 504 and 18 of 280 marks in play. The Hare's crops end at 200 px.
+
 ## 2026-12-26 — Planned: the path is chosen a second time, with one tile of Detector B at the frame between two looks (`-twice`). Fixed before it is counted
 
 The idea came from the split of marks on Fairport 05.30 and Lakefront 06.07; 280 px is half of one tile and was not fitted. Detector B was trained on both games. An independent reviewer warned that a tile centred on an already wrong path cannot bring it back, and that a confident wrong find in the last tile keeps the Hare from being asked; the columns on wrong objects are there to show it.
