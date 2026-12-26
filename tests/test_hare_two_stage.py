@@ -362,6 +362,15 @@ def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
     assert crops == round(whole / 40, 1) and r["asked_by"] == "no-sure-find:1"
     assert r["hours_of_crops"] == round(13_500 * crops / 281 / 3600, 2)
     assert r["tiles_mean"] == round((45 + 39) / 40, 2)
+    # chosen twice: a tile and a frame read in full between two looks, and three times the first choosing
+    again = {"players_every": 8, "choosings": 2, "between": {"looks": 39}}
+    (t,) = two_stage_finds.with_passes(rows, {"b-hare-h-twice": again}, 45, 300)
+    assert t["crops"] == crops and t["players_every"] == 4 and t["choosings"] == 2
+    assert t["tiles_mean"] == round((45 + 39 + 39) / 40, 3)
+    assert t["hours_of_players"] == r["hours_of_players"]
+    assert t["hours_of_choosing"] == pytest.approx(3 * r["hours_of_choosing"], abs=0.02)
+    more = 13_500 * 39 / 40 * (0.018 - 0.0054) / 3600
+    assert t["hours_of_reading"] - r["hours_of_reading"] == pytest.approx(more, abs=0.011)  # fmt: skip
     for way in ("b-hare-mix0", "b-hare-mix0-24", "b-hare-mix0rs24"):
         (r,) = two_stage_finds.with_passes(rows, {way: receipt}, 45, 300)
         assert float(r["crops"]) == 300 and float(r["tiles_mean"]) == 0
@@ -382,6 +391,12 @@ def test_a_hold_is_two_seconds_on_a_wrong_object_and_says_whether_the_hare_was_a
             assert got[name]["holds"] == 1 and got[name]["longest, seconds"] == [4.0]
             assert got[name]["never asked"] == never
             assert got[name]["never asked, longest"] == 4.0 * never
+    # one of five seconds is listed with its time and the looks with the Hare in it
+    longer = places | {t: wrong for t in game["looks"] if 80 <= t <= 184}
+    listed = "listed: first frame, at second, seconds, looks with the Hare"
+    for asked, n in ((None, None), ([80, 88, 176, 184, 192], 3)):
+        for part in two_stage_finds.holds(game, longer, strong, asked).values():
+            assert part[listed] == [[80, 4.0, 5.2, n]]
     # the runs without a position where the first path was right
     gap = {t: xy for t, xy in places.items() if not 304 <= t <= 320 and t != 80}
     got = two_stage_finds.gone(game, dict.fromkeys(game["looks"], ball), gap, strong)

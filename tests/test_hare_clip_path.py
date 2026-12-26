@@ -685,6 +685,46 @@ def test_the_finished_path_is_checked_at_a_tile_and_chosen_again(tmp_path, mock_
         clip_path.main([str(a) for a in [*args[:-1], tmp_path / "no", "--ask", other]])
 
 
+def test_the_path_is_chosen_again_with_a_tile_between_two_looks(tmp_path, mock_file_system, monkeypatch):  # fmt: skip
+    game = {"game_id": "g", "source_sha256": "g", "size": SIZE, "n": 1200, "fps": 20.0}
+    monkeypatch.setattr(clip_path, "read_game", lambda folder: (game, {"samples": []}))
+    # two parts with a hole between them; nothing is found from 80 to 104, which is too long to be filled in
+    looks = [*range(0, 200, 8), *range(800, 1000, 8)]
+    first = {str(t): [] if 80 <= t <= 104 else [[3000.0 + t, 600.0, 0.5]] for t in looks}  # fmt: skip
+    people = {str(t): [[t, 0, t + 9, 9]] for t in range(0, 1200, 4)}
+    # the other finder sees the ball, a thing 281 px away and a surer one within the tile
+    other = {str(t): [[3000.0 + t, 610.0, 0.4], [3000.0 + t + 281, 600.0, 0.9], [3000.0 + t, 880.0, 0.7]] for t in range(0, 1200, 4)}  # fmt: skip
+    rows = write(tmp_path / "first.json", {"frames": first})
+    tiles = write(tmp_path / "second.json", {"frames": other, "people": people})
+    field = write(tmp_path / "field.json", {"polygon": FIELD})
+    calls = []
+
+    def choose(clip, field, finds, people, *more):
+        calls.append((finds, people))
+        return {t: [*f[-1][:2], "chosen"] for t, f in finds.items() if f}
+
+    monkeypatch.setattr(clip_path, "choose", choose)
+    args = ["--game-dir", tmp_path, "--field", field, "--players", tiles, "--finds", rows]  # fmt: skip
+    args += ["--every", 8, "--players-every", 4, "--between", tiles]
+    clip_path.main([str(a) for a in [*args, "--out", tmp_path / "out"]])
+    (_, before), (finds, after) = calls
+    between = [t for t in map(int, finds) if t % 8]
+    assert list(map(int, finds)) == sorted(map(int, finds))
+    assert between == [*range(4, 192, 8), *range(804, 992, 8)]
+    assert {t: f for t, f in finds.items() if int(t) % 8 == 0} == first
+    assert finds["12"] == [[3012.0, 880.0, 0.7], [3012.0, 610.0, 0.4]]
+    assert [t for t in between if not finds[str(t)]] == [76, 84, 92, 100, 108]
+    assert all(after[str(t)] == before[str(t - 4)] for t in between)
+    receipt = json.loads((tmp_path / "out" / "cpu-receipt.json").read_text())
+    assert receipt["between"] == {"looks": 48, "without a place": 5, "without a find": 5}  # fmt: skip
+    assert (receipt["every"], receipt["players_every"], receipt["choosings"]) == (4, 8, 2)  # fmt: skip
+    assert receipt["looks"] == len(looks) + 48
+    with pytest.raises(SystemExit, match="between goes alone"):
+        clip_path.main([str(a) for a in [*args, "--ask", tiles, "--out", tmp_path / "no"]])  # fmt: skip
+    with pytest.raises(SystemExit, match="looks between"):
+        clip_path.main([str(a) for a in [*args[:-1], rows, "--out", tmp_path / "no"]])
+
+
 @pytest.mark.parametrize("keeps", [False, True])
 def test_a_ball_behind_twelve_better_things_comes_back_when_they_are_dropped(tmp_path, mock_file_system, monkeypatch, keeps):  # fmt: skip
     """The list of a look is cut to twelve after the check, not before."""

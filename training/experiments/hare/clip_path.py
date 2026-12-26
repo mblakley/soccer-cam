@@ -386,6 +386,34 @@ def repair(finds: dict, path: dict, starts, hare: dict, passes, grid, fps, close
     return out, cost
 
 
+def look_between(finds, people, path: dict, other: dict, every: int, fps: float):
+    """``finds`` and ``people`` with a look more in the middle of every two, and what these are.
+
+    There the second finder sees one tile centred on the place ``path`` has at that frame, as ``game_table.load`` fills it in:
+    ``other`` has its finds over the whole field. Without a place no tile is seen and the look is empty. The players are the ones seen
+    last. A hole between two halves gets no look."""
+    from training.experiments.hare.between_looks import TILE_PX  # noqa: PLC0415
+    from training.experiments.hare.game_table import BRIDGE_S  # noqa: PLC0415
+    from training.experiments.hare.path_score import fill  # noqa: PLC0415
+
+    seen = sorted(int(t) for t, p in path.items() if p[2] != "interp")
+    xy = np.array([path[str(t)][:2] for t in seen], float).reshape(-1, 2)
+    places = fill(seen, xy, max(map(int, finds)) + 1, round(BRIDGE_S * fps))
+    new = [int(t) + every // 2 for t in finds if str(int(t) + every) in finds]
+    if missing := [t for t in new if t not in other]:
+        raise SystemExit(f"refused: no finds at {len(missing)} looks between, the first {missing[0]}")  # fmt: skip
+    rows, seen_last, empty = dict(finds), dict(people), 0
+    for t in new:
+        x, y = places[t]
+        empty += bool(np.isnan(x))
+        there = [f for f in other[t] if abs(f[0] - x) <= TILE_PX and abs(f[1] - y) <= TILE_PX]  # fmt: skip
+        rows[str(t)] = sorted(there, key=lambda f: -f[2])[:TOP]
+        seen_last[str(t)] = people[str(t - every // 2)]
+    did = {"looks": len(new), "without a place": empty, "without a find": sum(not rows[str(t)] for t in new)}  # fmt: skip
+    order = sorted(rows, key=int)
+    return {t: rows[t] for t in order}, {t: seen_last[t] for t in order}, did
+
+
 def together(first: dict, second: dict) -> dict:
     """The finds of two finders. Two within ``SAME`` px are one, at the place of the surer finder, with the
     score 1 - (1 - a)(1 - b). A frame that only one of them searched has that one's finds."""
@@ -614,6 +642,13 @@ def main(argv=None):
         help="the first finder's finds over the whole field: every find of a look over the whole field (those of --ask and the "
         "ones --finds names as 'whole') that the path does not go through starts a follower, forwards and backwards; then the path is chosen again",
     )
+    ap.add_argument(
+        "--between",
+        type=Path,
+        nargs="+",
+        help="a second finder's finds over the whole field: it sees one tile on the chosen path at the frame between two looks, "
+        "and the path is chosen once more from all of them, at half the step",
+    )
     ap.add_argument("--ball-px", type=float, help="px a model's crops are sized to the ball for (sized10: 10); none for crops of one size")  # fmt: skip
     ap.add_argument("--hare-margin", type=float, default=100, help="px beyond the outline the first finder's crops reach")  # fmt: skip
     ap.add_argument(
@@ -669,6 +704,8 @@ def main(argv=None):
         raise SystemExit("refused: --check goes alone")
     if a.check_keeps_scores and not a.check:
         raise SystemExit("refused: --check-keeps-scores goes with --check")
+    if a.between and (a.ask or a.repair or a.check or a.strike_outside or saved or a.start or a.restart_by_time or a.top != TOP or a.every % 2):  # fmt: skip
+        raise SystemExit("refused: --between goes alone, with an even --every")
     if a.top < 1 or a.top != TOP and (a.check or a.repair):
         raise SystemExit("refused: --top is 1 or more, without --check and --repair")
     if a.near_far and not a.also:
@@ -686,7 +723,10 @@ def main(argv=None):
         weights = read_weights(a.find_weights, clip["game_id"])
     also = a.also or []
     ask, mend, check = a.ask or [], a.repair or [], a.check or []
-    for path in a.players if saved else a.finds + also + ask + mend + check + a.players:
+    twice = a.between or []
+    for path in (
+        a.players if saved else a.finds + also + ask + mend + check + twice + a.players
+    ):
         head = json.loads(path.read_bytes())
         named = head.get("source_sha256") or head.get("game")
         if named and named not in (clip["source_sha256"], clip["game_id"]):
@@ -835,6 +875,10 @@ def main(argv=None):
             asked[str(t)] = {"why": "refused", "round": len(by_round)}
         checked |= {"tiles": sum(by_round), "tiles_by_round": by_round}
         checked["refused_last"] = [t for r in runs for t in r]
+    between: dict = {}
+    if twice:
+        first = chosen(ball_only=True)
+        finds, people, between = look_between(finds, people, first, join(twice)[0], a.every, clip["fps"])  # fmt: skip
     path = chosen()
     if check:
         # places the last choosing took that no tile was put on
@@ -867,9 +911,9 @@ def main(argv=None):
         "source_width": clip["size"][0],
         "source_height": clip["size"][1],
         "looks": len(finds),
-        "every": a.every,
+        "every": a.every // 2 if between else a.every,
         "start": a.start,
-        "players_every": a.players_every,
+        "players_every": a.players_every * (2 if between else 1),  # in looks
         "finds_a_look": a.top,
         "only": only,
         "framing": a.framing,
@@ -891,6 +935,7 @@ def main(argv=None):
         "asked": asked,
         "followed": followed,
         "checked": checked,
+        "between": between,
         "ask_run": a.ask_run,
         "ask_rounds": asks,
         "ask_settled": sure,
@@ -911,7 +956,7 @@ def main(argv=None):
         (a.out / name).write_text(json.dumps(doc, allow_nan=False))
     sources = [p[2] for p in path.values()]
     print(
-        f"{clip['game_id']} every {a.every}: {len(finds)} looks, "
+        f"{clip['game_id']} every {receipt['every']}: {len(finds)} looks, "
         f"{sources.count('chosen')} on a find, {sources.count('interp')} bridged"
     )
 

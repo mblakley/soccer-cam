@@ -159,7 +159,10 @@ BASE |= {f"b-hare-mix0{x}": "b-hare-mix0" for x in OTHERS} | {f"{w}m": w for w i
 BASE |= {f"b-hare-h{x}": "b-hare-h" for x in OTHERS}
 LONG, LONGER = 24, {"rs24": "rs", "-24": ""}  # more finds a look, of which form
 BASE |= {f"b-hare-mix0{x}": f"b-hare-mix0{of}" for x, of in LONGER.items()}
+TWICE = "-twice"  # the path of these is chosen again with a tile between two looks
+BASE |= {f"{w}{TWICE}": w for w in ("b-hare6-prev", "b-hare-h")}
 SEEN_PX = 60.0  # as near as the strong path is read (strong_path.APART_PX)
+LISTED_S = 5.0  # a hold this long is listed with its time
 SURE_S = 2.0  # a stretch on a wrong object this long has to be found out
 # Seconds on an i7-1270P with its built-in graphics chip, each measured alone, never beside a model on the same chip: a frame of
 # film with shake correction; decoding a frame that is used (with conversion) and one that is only read past; the path for 8 frames;
@@ -409,7 +412,7 @@ def off_the_ball(game: dict, marks: list[dict], way: str) -> dict:
 def holds(game: dict, places: dict, strong: dict, asked=None) -> dict:
     """The stretches of ``SURE_S`` or more in which ``places`` are on a wrong object: against the strong path (``strong_path``; only looks
     with a place count) and by the marks in play (``follow_first.wrong_stretches``). ``asked``: the looks at which the Hare searched; a hold is
-    "never asked" if none of them comes after its first look."""
+    "never asked" if none of them comes after its first look. Those of ``LISTED_S`` or more are listed."""
     from training.experiments.hare.follow_first import wrong_stretches  # noqa: PLC0415
     from training.experiments.hare.strong_path import apart, stretches  # noqa: PLC0415
 
@@ -424,6 +427,10 @@ def holds(game: dict, places: dict, strong: dict, asked=None) -> dict:
     ):
         seconds = sorted(((r[-1] - r[0]) / game["fps"] for r in runs), reverse=True)
         c = {"holds": len(runs), "seconds in them": round(sum(seconds), 1), "longest, seconds": [round(v, 1) for v in seconds[:5]]}  # fmt: skip
+        c["listed: first frame, at second, seconds, looks with the Hare"] = [
+            [r[0], round(r[0] / game["fps"], 1), round((r[-1] - r[0]) / game["fps"], 1), None if asked is None else sum(r[0] < t <= r[-1] for t in asked)]
+            for r in runs if r[-1] - r[0] >= LISTED_S * game["fps"]
+        ]  # fmt: skip
         if asked is not None:
             never = [r for r in runs if not any(r[0] < t <= r[-1] for t in asked)]
             c["never asked"] = len(never)
@@ -977,6 +984,7 @@ def write_called(a) -> None:
             if receipt.get("checked"):
                 told[way] = set(receipt["checked"]["refused_first"])
                 spent[way] += receipt["checked"]["tiles"] * TILE_S + read_again_s(receipt)  # fmt: skip
+            spent[way] += (receipt.get("between") or {}).get("looks", 0) * TILE_S
             spent[way] += (choosings(way, receipt) - 1) * PATH_S * receipt["looks"]
             whole[way] = whole.get(way, whole.get(BASE.get(way, ""), set())) | {int(t) for t in asked or {}}  # fmt: skip
             given = json.loads((a.paths / way / "looks.json").read_bytes())["frames"]
@@ -997,6 +1005,8 @@ def write_called(a) -> None:
             added = told.get(way) or whole[way] - (whole.get(base, set()) if base != way else set())  # fmt: skip
             other = {int(t): tuple(xy) for t, xy in (what.get(way, {}).get("backwards") or {}).items()} or None  # fmt: skip
             more[way]["corrected"] = corrected(game, places[base], places[way], added, cost, other, whole[way])  # fmt: skip
+        asked_file = Path(a.called).with_name("asked.json")
+        pointed = json.loads(asked_file.read_bytes()) if asked_file.exists() else {}
         if a.strong:
             strong = strong_places(a.strong, load(a.paths / a.ways[0])["source"], looks)
             for way in a.ways:
@@ -1005,12 +1015,10 @@ def write_called(a) -> None:
                 if base != way and base in places:
                     first = {"first": places[base], "added": told.get(way) or whole.get(way, set()) - whole.get(base, set())}  # fmt: skip
                 more[way]["against the strong path"] = against(game, strong, places[way], **first)  # fmt: skip
-                more[way]["holds of the path"] = holds(game, places[way], strong)
+                more[way]["holds of the path"] = holds(game, places[way], strong, pointed.get(way.removesuffix(TWICE), {}).get("asked"))  # fmt: skip
                 more[way]["not right, the path lies on"] = off_the_ball(game, marks, way)  # fmt: skip
                 if first:
                     more[way]["no position where the base was right"] = gone(game, places[base], places[way], strong)  # fmt: skip
-            asked_file = Path(a.called).with_name("asked.json")
-            pointed = json.loads(asked_file.read_bytes()) if asked_file.exists() else {}
             for way, did in pointed.items():
                 if way in a.ways:
                     last = {int(t): tuple(xy) for t, xy in did["place"].items()}
@@ -1102,6 +1110,12 @@ def with_passes(rows: list[dict], receipts: dict[str, dict], tiles: int, crops: 
         check = receipt.get("checked") or {}
         mean += check.get("tiles", 0) / looks
         read_s = read_again_s(receipt) / looks if check else 0.0
+        # a tile and a frame read in full between two looks; the second choosing has twice the looks, the players do not
+        between = (receipt.get("between") or {}).get("looks", 0) / looks
+        mean += between
+        read_s += between * (USED_S - PASSED_S)
+        times = choosings(way, receipt) + bool(between)
+        players_every = receipt["players_every"] // (2 if between else 1)
         why = collections.Counter(v["why"].replace(" ", "-") for v in asked.values())
         said = [r.get("asked_by") or "", *(f"{k}:{n}" for k, n in sorted(why.items()))]
         whole = "hare" in way and not r.get("crops")
@@ -1120,14 +1134,14 @@ def with_passes(rows: list[dict], receipts: dict[str, dict], tiles: int, crops: 
             "asked_by": " ".join(s for s in said if s),
             "ask_rounds": receipt.get("ask_rounds", 0),
             "choosings": choosings(way, receipt),
-            "players_every": receipt["players_every"],
+            "players_every": players_every,
             "crops": used,
             "again": round(again, 4),
             "asked_later": round(later, 6),
             "followers": mend.get("followers", 0),
             "tiles_on_the_path": check.get("tiles", 0),
         }
-        out.append(r | all_hours(mean, used, least, receipt["players_every"], again=again, crop_s=crop_s, choosings=r["choosings"], asked=later, read_s=read_s) | {"seconds_a_crop": round(crop_s, 6)})  # fmt: skip
+        out.append(r | all_hours(mean, used, least, players_every, again=again, crop_s=crop_s, choosings=times, asked=later, read_s=read_s) | {"seconds_a_crop": round(crop_s, 6)})  # fmt: skip
     names = list(dict.fromkeys(k for r in out for k in r))
     return [{k: r.get(k, "") for k in names} for r in out]
 

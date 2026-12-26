@@ -95,13 +95,23 @@ def needed(only: list[str]) -> set[str]:
 
 def pointed(asked: list[str]) -> list:
     """The options that make the finds of the ways in ``asked`` that look at a few tiles only."""
-    several = sorted({int(m[1]) for w in asked if (m := re.fullmatch(POINTED, w))})
+    several = sorted(
+        {
+            int(m[1])
+            for w in asked
+            if (m := re.fullmatch(POINTED, w.removesuffix("-twice")))
+        }
+    )
     more = ["--asked"] if any(w.startswith("b-hare-h") for w in asked) else []
     return more + (["--pointed", *several] if several else [])
 
 
 def choosing(way: str, work: Path, a, margin) -> list:
     """The call of ``clip_path`` that chooses the path of ``way``."""
+    if way.endswith("-twice"):  # two_stage_finds.TWICE
+        call = choosing(way.removesuffix("-twice"), work, a, margin)
+        at = call.index("--out")
+        return [*call[:at], "--between", *a.b, "--out", work / "out" / way, *call[at + 2 :]]  # fmt: skip
     finds = work / "finds"
     call = [HARE + "clip_path", "--game-dir", a.seg, "--field", a.field, "--players", *a.b]  # fmt: skip
     asks = re.fullmatch(r"(b-hare-(?:w\d+|mix0))d(3?)", way)
@@ -125,6 +135,8 @@ def choosing(way: str, work: Path, a, margin) -> list:
 
 
 def count(a) -> None:
+    from training.experiments.hare.two_stage_finds import BASE  # noqa: PLC0415
+
     work, margin = a.work, f"{a.hare_margin:g}"
     version = run_version.capture(a)
     if version["code"]["dirty"]:
@@ -174,6 +186,7 @@ def count(a) -> None:
         if re.fullmatch(r"b-hare-w\d+a", w):
             every_way += [w[:-1] + "d", w[:-1] + "d3"]
     every_way += ["b-hare-mix0d", "b-hare-mix0d3", "b-hare-mix0p", "b-hare-mix0v"]
+    every_way += [w for w in BASE if w.endswith("-twice")]
     if unknown := [w for w in asked if w not in every_way]:
         raise SystemExit(f"refused: there is no way {unknown}")
     for number in range(1, len(rounds) + 1):

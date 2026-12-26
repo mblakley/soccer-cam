@@ -63,6 +63,11 @@ def test_the_ways_with_a_few_tiles_are_made_only_if_asked_for():
     # a way read through the score map brings the same way without it
     assert "--finds w/finds/b-hare-mix0m.json --players-every 4 --every 8" in call("b-hare-mix0m")  # fmt: skip
     assert count_ways.needed(["b-hare-mix2m"]) == {"b", "b-hare-mix0", "b-hare-mix2", "b-hare-mix2m"}  # fmt: skip
+    # the path chosen a second time, with a tile between two looks
+    assert "--finds w/finds/b-hare-h.json --players-every 4 --every 8 --crowd beside --framing wide45 --between b1 b2 --out w/out/b-hare-h-twice --require-clean" in call("b-hare-h-twice")  # fmt: skip
+    assert "b-hare6-prev.json --every 8" in call("b-hare6-prev-twice")
+    assert count_ways.needed(["b-hare6-prev-twice"]) == {"b", "b-hare6-prev", "b-hare6-prev-twice"}  # fmt: skip
+    assert count_ways.pointed(["b-hare6-prev-twice", "b-hare-h-twice"]) == ["--asked", "--pointed", 6]  # fmt: skip
     # players at every look, as in the script for Windows
     assert "--finds w/finds/b-hare3-prev.json --every 8" in call("b-hare3-prev")
     assert count_ways.needed(["b-hare3"]) == {"b", "b-hare3"}
