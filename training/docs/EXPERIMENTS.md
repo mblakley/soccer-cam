@@ -2,6 +2,38 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Result, first game: the Hare asked by a signal (`b-hare-h`) fails on the marks on Fairport 05.30, at 6.3 hours
+
+0.4 and two places were read from a throwaway count on Fairport 05.30; Detector B was trained on all three games, so on a new game its tile will give a sure find less often and the Hare will look more often than here. MacBook, commit 5c2b4212, 280 marks in play (near 70, far 210). Players at every 4th look for `b-hare-h` and `mix0`. `b-hare6-prev` is from the count at commit 50dbf61b.
+
+| way | right | near | far | within 3 widths | in the picture | gaps over 5 s | wrong object | with the strong path | tiles a look | hours |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `b` | 237 (85%) | 63 (90%) | 174 (83%) | 198 (71%) | 270 (96%) | 4 | 4.9% | 79.6% | 45 | 32.8 |
+| `b-hare-h` | 215 (77%) | 61 (87%) | 154 (73%) | 187 (67%) | 262 (94%) | 11 | 10.7% | 62.8% | 1.9 | 6.3 |
+| `b-hare6-prev` | 221 (79%) | 62 (89%) | 159 (76%) | 193 (69%) | 260 (93%) | 3 | 13.8% | 68.8% | 5.1 | 12.2; 9.8 with players at every 4th look |
+| `mix0` | 195 (70%) | 50 (71%) | 145 (69%) | 159 (57%) | 244 (87%) | 1 | 24.0% | 51.1% | 0 | 6.7 |
+
+- **Read first.** Time on a wrong object in play 10.7%. Longest hold on a wrong object against the strong path: 11.0 s for the path, 22.7 s for the last place; by the marks 2.4 s and 3.7 s. Of the last place's 144 holds of 2 s or more against the strong path the tile had a find of 0.4 or more throughout at 2 (10.6 s together, the longest 6.9 s); by the marks at 1 of 2. The Hare searched at 61% of the looks.
+- **Closed rule against `b`:** fails on the marks. -7.9 points (lower end -19.6), near -2.9, far -9.5; no new stretch over 5 s without the ball; 6.3 h is under 8. Hours: film 1.23, reading 0.30, crops 2.45, tiles 1.19, players 0.80, choosing 0.34.
+- **Against `mix0`:** 48 marks gained, 28 lost, net +20 (0 to +40), at 0.4 h less.
+- **Where it loses to `b`:** it has no position at 46 marks and a wrong one at 19; `b` 16 and 27. The ball is among the finds given at 207 marks (`b` 231). So it is short of finds more than it is misled.
+
+**The path's stretches of 5 s or more, more than 60 px from the strong path.** By the marks there is none. The strong path is a stand-in and not the truth.
+
+| at second | frame | length, s | looks in it at which the Hare was asked |
+|---|---|---|---|
+| 1082 | 21328 | 5.3 | 8 |
+| 1251 | 24664 | 6.1 | 13 |
+| 1628 | 32088 | 6.5 | 1 |
+| 1638 | 32280 | 11.0 | 1 |
+| 1764 | 34760 | 7.7 | 18 |
+| 1866 | 36784 | 5.3 | 1 |
+| 1985 | 39120 | 7.7 | 18 |
+| 3292 | 64872 | 6.9 | 3 |
+| 3647 | 71880 | 7.3 | 16 |
+
+The Hare was asked at least once in each. In four of the nine it was asked at 1 to 3 looks only: there Detector B's tile was sure of something else than the strong path for nearly the whole time. `b` itself has two such stretches, at 1641 s (7.7 s) and 3714 s (8.9 s); the first falls into the one at 1638 s.
+
 ## 2026-12-26 — Planned: the pointer with the Hare's finds beyond 150, 100 and 50 px dropped (`b-hare6-prev-M`, `b-hare-h-M`). Fixed before a path is counted
 
 50 px was chosen after the table of finds and marks by distance beyond the outline on these two games was seen; 150 and 100 px were planned before any count.
