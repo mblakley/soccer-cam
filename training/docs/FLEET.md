@@ -324,6 +324,10 @@ memory guard is off here: killing a stack job's process tree would leave Docker 
 - **The server's GTX 1060 is reserved for one other job (Mark, 2026-12-23).** Run no GPU work there
   from any other session, and pass `CPUExecutionProvider` explicitly if something must run on that
   box. This overrides §2 until this line is removed.
+  - **Exception until 2026-12-28 (Mark, 2026-12-25): the ball-finding experiments may use it,** through its queue `G:\pipeline_work\test\gpuq`, at below-normal priority.
+    Nothing goes on C:, D: keeps 100 GB free and G: 15 GB, nothing on F: is deleted or overwritten, no restart.
+  - Git is not on that queue's PATH: a job begins with `set "PATH=C:\Program Files\Git\cmd;%PATH%" && ...`. An environment on D: starts slowly while another program reads that disk (over 40 minutes for torch on
+    2026-12-25 with 9 MB/s of other reading); it is not a hang.
 - **`G:\soccer-cam-annotation` runs the labelling server and stays an exact copy of `main`.** Update
   it with `git pull --ff-only`, then restart the `AnnotationServer` task if server code changed
   (pages under `training/static` need no restart). `git status` there must be empty: never add a

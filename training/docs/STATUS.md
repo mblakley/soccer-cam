@@ -87,13 +87,14 @@ processor, a laptop only after that. The aim is a smooth path that is roughly ri
   `run_game_test.ps1` and `run_chooser.ps1` of this commit stop at the check.
 - **Next, in this order:** the chooser job on saved finds by the rules written down before it (EXPERIMENTS, "the next job on saved finds"), first the
   released path without the charge for lying far from the players; then the search alone on Lakefront SC Sullivan 06.06, measured once when the way is fixed.
-- **2026-12-25, evening, what is running, in this order** (plans, rules and passes in EXPERIMENTS, all written before the runs):
-  1. The charge for what stays alone, judged on three whole games (`run_alone_rule.ps1`).
-  2. Where each run of finds began (`run_starts.py`). It decides which form of the next point is built.
-  3. One graded cost for every find in place of the charge for being far from the players (`run_find_cost.ps1`), each game left out in turn, the weights committed before its table is read. In the product's tracker the setting is `find_weights`, off by default.
-  4. The hare at every look on an ordinary PC, with a few tiles or crops of Detector B (`run_two_stage.ps1 -Mixed`). By the parts timed so far the hare alone needs 8.9 hours a game with a built-in graphics chip and 10.1 without; the aim is 8.
-  5. Seven trainings on the code and data of the size round: shrunk crops against plain, seeds 1 and 2, and plain without the unchecked machine-made positions near the camera, seeds 0 to 2.
-  6. Finds of Detector B on two more open games, Chili Vortex 05.27 and BU15 06.07, as games to test the chooser on.
+- **2026-12-26, what is running, in this order** (plans, rules and passes in EXPERIMENTS, all written before the runs; until December 28, 11:00 both graphics cards work for this):
+  1. Done: the charge for what stays alone fails its rule; the count of where runs began does not carry the full form of the graded cost, so the small one is built. Its weights are committed.
+  2. Five trainings of a hare that has seen none of the three whole games (`run_round.ps1 -Set unseen3`): plain, shrunk crops, without the unchecked near positions, the same at the old shares, and only the sure positions. Each is scored at every human mark of the three games; the rule names the one that goes on.
+  3. The graded cost's paths and verdict on the three games, from saved finds, then "the hare around a few candidates, Detector B when needed" on Lakefront 06.07 with 1 and 5 candidates (`run_two_stage.ps1 -Mixed -Watch`). Lakefront with the kept hare chooses nothing.
+  4. The three whole games searched with the hare chosen in 2, then the ways for an ordinary PC counted on them; the rule there chooses one.
+  5. On the GTX 1060: Fairport 05.30 searched with the plain hare of the size round, whole field every 8 frames.
+  6. Detector B's finds on Sullivan 06.06: the first half is saved, not opened; the second runs when the card is next free. Sullivan is opened once, when the version is fixed.
+  7. Then the product branch with what won, every setting off by default.
 - **2026-12-25, where the ball is lost** (three whole games, Detector B, charge only beside the field, 874 marks in play): behind the ends the ball is among the finds at 14 of 19 misses, so the chooser loses it; beyond the far line at 5 of 14, so the detector does.
 - **2026-12-25, the whole game:** on Lakefront SC 06.07 the hare is right at 71% of the marks and release 0.6.1 at 93%, though the hare trained on that
   game. It sees the ball (6% of the lost time is "not seen") but follows others, above all a ball kicked about behind the goal line. The
