@@ -270,3 +270,40 @@ def test_the_table_and_the_films_come_from_the_finished_paths(
     )
     game_table.main([str(v) for v in args])  # finished passages are kept
     assert len(drawn) == 6
+
+
+def test_the_showcase_takes_good_and_bad_places_by_rule():
+    def row(t, side, ours, theirs, on="1"):
+        return {"frame": str(t), "side": side, "in_play": on} | {
+            "new_state": "right" if ours else "wrong",
+            "old_state": "right" if theirs else "wrong",
+        }
+
+    marks = [row(1000 + 20 * k, "near", True, False) for k in range(4)]
+    marks += [row(3000 + 20 * k, "near", True, False) for k in range(2)]
+    marks += [row(5000 + 20 * k, "far", True, True) for k in range(6)]
+    marks += [row(7000 + 20 * k, "far", k > 1, True) for k in range(4)]
+    marks += [row(9000 + 20 * k, "near", True, False, on="0") for k in range(9)]
+    gaps = [
+        {"path": "old", "first_frame": "50", "seconds": "9.0"},
+        {"path": "new", "first_frame": "8000", "seconds": "6.0"},
+        {"path": "new", "first_frame": "8500", "seconds": "2.5"},
+    ]
+    got = game_table.showcase_places(marks, gaps, "new", "old", 20.0, (4000, 4400))
+    assert got == {
+        "near-1": (1030, 30),
+        "near-2": (3010, 30),
+        "corner": (4200, 40),
+        "ordinary": (5050, 30),
+        "no-position": (8060, 30),
+        "worse": (7030, 30),
+    }
+    same = game_table.showcase_places(marks[:12], gaps, "new", "old", 20.0, None)
+    assert "worse" not in same and "corner" not in same
+
+
+def test_a_stretch_moves_only_as_far_as_its_file_asks():
+    room = [(0, 1000), (1000, 3000)]
+    assert game_table.around(1500, 600, room) == [1200, 1800]
+    assert game_table.around(1100, 600, room) == [1000, 1600]
+    assert game_table.around(990, 600, room) == [400, 1000]

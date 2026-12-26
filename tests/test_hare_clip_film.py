@@ -55,3 +55,23 @@ def test_two_films_are_stacked_picture_by_picture(tmp_path, mock_file_system):
     video(tmp_path / "short.mp4", 10)
     with pytest.raises(ValueError):
         clip_film.stack(tmp_path / "a.mp4", tmp_path / "short.mp4", out, (64, 64))
+
+
+def test_each_half_can_carry_a_name(tmp_path, mock_file_system):
+    video(tmp_path / "a.mp4", 5)
+    plain, out = tmp_path / "plain.mp4", tmp_path / "both.mp4"
+    clip_film.stack(tmp_path / "a.mp4", tmp_path / "a.mp4", plain, (640, 360))
+    clip_film.stack(
+        tmp_path / "a.mp4", tmp_path / "a.mp4", out, (640, 360), ("Today", "New")
+    )
+    first = []
+    for path in (plain, out):
+        with av.open(str(path)) as src:
+            first.append(next(src.decode(video=0)).to_ndarray(format="rgb24"))
+    for top in (
+        0,
+        360,
+    ):  # white letters in the corner of both halves, nothing elsewhere
+        assert first[0][top : top + 30, :90].max() < 60
+        assert first[1][top : top + 30, :90].max() > 150
+        assert first[1][top + 100 : top + 360].max() < 60

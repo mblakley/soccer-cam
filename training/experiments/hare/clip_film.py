@@ -42,7 +42,19 @@ def cut(whole: Path, out: Path, seconds: float) -> int:
     return kept
 
 
-def stack(top: Path, bottom: Path, out: Path, size=(1280, 720)) -> int:
+def named(view: np.ndarray, name: str) -> np.ndarray:
+    """The picture with ``name`` on a dark ground in its upper left corner."""
+    import cv2  # noqa: PLC0415
+
+    if name:
+        font, scale = cv2.FONT_HERSHEY_SIMPLEX, view.shape[0] / 720
+        (w, h), below = cv2.getTextSize(name, font, scale, 2)
+        cv2.rectangle(view, (0, 0), (w + 24, h + below + 20), (0, 0, 0), -1)
+        cv2.putText(view, name, (12, h + 12), font, scale, (255, 255, 255), 2, cv2.LINE_AA)  # fmt: skip
+    return view
+
+
+def stack(top: Path, bottom: Path, out: Path, size=(1280, 720), names=("", "")) -> int:
     """Both films in one picture, one above the other; refused if their pictures do not pair up."""
     import av  # noqa: PLC0415
 
@@ -59,9 +71,10 @@ def stack(top: Path, bottom: Path, out: Path, size=(1280, 720)) -> int:
         stream.options = {"crf": "20", "preset": "veryfast"}
         for pair in zip(a.decode(video=0), b.decode(video=0), strict=True):
             views = []
-            for frame, path in zip(pair, (top, bottom), strict=True):
+            for frame, path, name in zip(pair, (top, bottom), names, strict=True):
                 refuse_rotated(frame, path)
-                views.append(frame.reformat(*size, format="rgb24").to_ndarray())
+                view = frame.reformat(*size, format="rgb24").to_ndarray()
+                views.append(named(np.ascontiguousarray(view), name))
             dst.mux(
                 stream.encode(av.VideoFrame.from_ndarray(np.vstack(views), "rgb24"))
             )
@@ -86,6 +99,7 @@ def main(argv=None):
     ap.add_argument("--motion", type=Path)
     ap.add_argument("--stitch", type=Path)
     ap.add_argument("--below", type=Path, help="an earlier film of the whole clip")
+    ap.add_argument("--names", nargs=2, default=("", ""), metavar=("TOP", "BOTTOM"), help="with --below: a name on each half")  # fmt: skip
     ap.add_argument("--require-clean", action="store_true")
     a = ap.parse_args(argv)
     if a.out.exists():
@@ -113,7 +127,8 @@ def main(argv=None):
     pictures = cut(whole, a.out, a.seconds)
     if a.below:
         run_version.progress("the whole clip is drawn; stacking the two films")
-        stack(a.below, whole, a.out.with_name(f"{a.out.stem}-stacked.mp4"))
+        both = a.out.with_name(f"{a.out.stem}-stacked.mp4")
+        stack(a.below, whole, both, names=a.names)
     if a.require_clean:
         run_version.check_unchanged(version)
     done = {

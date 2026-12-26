@@ -34,6 +34,12 @@ direction of 5 degrees or more, and ``quiet`` the least panning, both added up o
 through ``clip_film``, alone and one above the other (the released version on top). Without stabilization and
 seam correction, for both alike.
 
+``showcase`` picks six passages that show a changed path beside the released one, by rule from the files of ``rows``, for
+``films``: ``near-1`` and ``near-2``, the two passages of marks with the largest gain in near marks right; ``corner``, the middle
+of the stretch given with ``--stretch``; ``ordinary``, the passage with the most marks in which both are right on every mark;
+``no-position``, the changed path's longest stretch without a position; ``worse``, the passage in which it loses the most marks.
+Each lies around the middle of its passage, moved only as far as it must be to lie inside one file.
+
 ``rows`` writes what the table was added up from, so that somebody else can count again: ``marks.csv`` (every mark
 with the place and state of every path, whether the ball was in its picture, and whether it was in play),
 ``stretches_off_the_ball.csv`` (from the ``loss_causes`` files, if given), ``without_a_position.csv`` (over 2 s),
@@ -390,6 +396,67 @@ def passages(first: dict, state, cameras, segments, play) -> dict:
             t = min(free, key=lambda t: (cost(t), t))
             chosen[name] = (t, t + long)
     return {k: [int(v[0]), int(v[1])] for k, v in chosen.items()}
+
+
+def around(middle: int, long: int, room) -> list[int]:
+    """``[first, last + 1]`` of ``long`` frames around ``middle``, inside the part of ``room`` that is nearest."""
+    a, b = min(room, key=lambda r: (max(r[0] - middle, middle - r[1], 0), r[0]))
+    start = int(np.clip(middle - long // 2, a, max(a, b - long)))
+    return [start, min(b, start + long)]
+
+
+def showcase_places(marks, gaps, ours, theirs, fps, stretch) -> dict:
+    """``{name: (middle, seconds)}`` by the rule in the head of this file; frames of the whole game."""
+    groups: list[list[dict]] = []
+    for r in sorted((r for r in marks if r["in_play"] == "1"), key=lambda r: int(r["frame"])):  # fmt: skip
+        if groups and int(r["frame"]) - int(groups[-1][-1]["frame"]) <= PASSAGE_GAP_S * fps:  # fmt: skip
+            groups[-1].append(r)
+        else:
+            groups.append([r])
+
+    def right(rows, way, side=None):
+        return sum(r[f"{way}_state"] == "right" and side in (None, r["side"]) for r in rows)  # fmt: skip
+
+    def middle(rows):
+        return (int(rows[0]["frame"]) + int(rows[-1]["frame"])) // 2
+
+    gain = sorted(groups, key=lambda g: right(g, theirs, "near") - right(g, ours, "near"))  # fmt: skip
+    both = [g for g in groups if right(g, ours) == right(g, theirs) == len(g)]
+    worst = min(groups, key=lambda g: right(g, ours) - right(g, theirs))
+    empty_ = max((r for r in gaps if r["path"] == ours), key=lambda r: float(r["seconds"]))  # fmt: skip
+    out = {"near-1": (middle(gain[0]), 30), "near-2": (middle(gain[1]), 30)}
+    if stretch:
+        out["corner"] = (sum(stretch) // 2, 40)
+    out["ordinary"] = (middle(max(both, key=len)), 30)
+    long = float(empty_["seconds"]) * fps
+    out["no-position"] = (round(int(empty_["first_frame"]) + long / 2), 30)
+    if right(worst, ours) < right(worst, theirs):
+        out["worse"] = (middle(worst), 30)
+    return out
+
+
+def showcase(a) -> None:
+    version = run_version.capture(a)
+    doc = json.loads(a.table.read_bytes())
+    game = json.loads(a.game_json.read_bytes())
+    receipt = json.loads((a.out_dirs / a.film[0] / "cpu-receipt.json").read_bytes())
+    fps = receipt["frame_count"] / receipt["source_seconds"]
+    read = {}
+    for name in ("marks", "without_a_position"):
+        with (a.rows / f"{name}.csv").open(newline="", encoding="utf-8") as f:
+            read[name] = list(csv.DictReader(f))
+    stretch = tuple(map(int, a.stretch.split(":"))) if a.stretch else None
+    places = showcase_places(read["marks"], read["without_a_position"], *a.film, fps, stretch)  # fmt: skip
+    room = []
+    for s in game["segments"]:
+        p, q = s["global_offset"], s["global_offset"] + int(s["frames"])
+        room += [(max(p, x), min(q, y)) for x, y in doc["play"] if min(q, y) > max(p, x)]  # fmt: skip
+    chosen = {n: around(m, round(s * fps), room) for n, (m, s) in places.items()}
+    if a.require_clean:
+        run_version.check_unchanged(version)
+    a.out.write_text(json.dumps({"version": version, "film": a.film, "fps": fps, "passages": chosen}))  # fmt: skip
+    for name, (first, last) in chosen.items():
+        print(f"{name}: {first}:{last}, from {first / fps:.0f} s, {(last - first) / fps:.0f} s")  # fmt: skip
 
 
 def in_picture(way, t, xy) -> bool:
@@ -833,6 +900,7 @@ def films(a) -> None:
             args += ["--seconds", PASSAGE_S + 5]
             if way == ours:
                 args += ["--below", folder / f"{theirs}-whole.mp4"]
+                args += ["--names", *(a.names or ("", ""))]
             clip_film.main([str(v) for v in args])
         if a.require_clean:
             run_version.check_unchanged(version)
@@ -872,12 +940,19 @@ def main(argv=None):
     f = sub.add_parser("films")
     f.add_argument("--table", type=Path, required=True)
     f.add_argument("--game-dir", type=Path, required=True)
-    for p in (t, r, f):
+    f.add_argument("--names", nargs=2, metavar=("TOP", "BOTTOM"))
+    s = sub.add_parser("showcase")
+    s.add_argument("--table", type=Path, required=True)
+    s.add_argument("--game-json", type=Path, required=True)
+    s.add_argument("--rows", type=Path, required=True)
+    s.add_argument("--film", nargs=2, required=True, metavar=("OURS", "RELEASED"))
+    s.add_argument("--stretch", help="FIRST:LAST, a stretch named before the run")
+    for p in (t, r, f, s):
         p.add_argument("--out-dirs", type=Path, required=True)
         p.add_argument("--out", type=Path, required=True)
         p.add_argument("--require-clean", action="store_true")
     a = ap.parse_args(argv)
-    {"table": table, "rows": rows, "films": films}[a.what](a)
+    {"table": table, "rows": rows, "films": films, "showcase": showcase}[a.what](a)
 
 
 if __name__ == "__main__":
