@@ -43,6 +43,8 @@ CROWD: dict[str, dict | None] = {
     "off": {"play_lonely_deg": 360.0},
     "metres": {"play_lonely_m": 15.0, "play_center_m": 35.0},
     "beside": {"play_only_beside": True},
+    # and what stays alone in one place on the field for a second (alone_rule.py chose it on Lakefront 06.07)
+    "alone": {"play_only_beside": True, "play_alone_s": 1.0},
 }
 
 

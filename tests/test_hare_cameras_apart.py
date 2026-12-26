@@ -193,8 +193,11 @@ def test_judged_places_become_cases_and_marked_ones_do_not(tmp_path, monkeypatch
         head | {"first": 230, "by": "judge", "answer": "both", "ball seen": "yes"},
     ]
     aa.write_csv(tmp_path / "places.csv", rows)
-    ca.cases(argparse.Namespace(places=tmp_path / "places.csv", paths=[f"g={tmp_path}"], ours="new", theirs="release", out=tmp_path / "cases.csv"))  # fmt: skip
+    ca.cases(argparse.Namespace(places=tmp_path / "places.csv", paths=[f"g={tmp_path}"], called=["g=lake"], ours="new", theirs="release", out=tmp_path / "cases.csv"))  # fmt: skip
     got = aa.read_csv(tmp_path / "cases.csv")
-    assert [r["id"] for r in got] == ["g-judged-00010.0", "g-judged-by-players-00010.5"]
+    assert [r["id"] for r in got] == [
+        "lake-judged-00010.0",
+        "lake-judged-by-players-00010.5",
+    ]
     assert json.loads(got[0]["picture"]) == [[5000, 400], [6000, 400], [6000, 900], [5000, 900]]  # fmt: skip
     assert got[1]["had the ball"] == "release"

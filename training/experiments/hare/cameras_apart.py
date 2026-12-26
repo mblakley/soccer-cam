@@ -409,14 +409,18 @@ def cases(a) -> None:
             kind = "judged" if p["ball seen"] == "yes" else "judged-by-players"
             start, end = round(int(p["first"]) / fps, 1), round(int(p["last"]) / fps, 1)
             out.append(
-                {"id": f"{name}-{kind}-{start:07.1f}", "game": name, "kind": kind, "start_s": start, "end_s": end, "frame": t}
+                {"id": "", "game": name, "kind": kind, "start_s": start, "end_s": end, "frame": t}
                 | {"must": "the middle of the picture lies inside the picture that had the ball"}
                 | {"truth": "judged by an assistant that passed the test, in one moment", "had the ball": p["answer"]}
                 | {"play stopped": p["stopped"], "seen": p["why"]}
                 | {"picture": json.dumps(cv2.approxPolyDP(border.reshape(-1, 1, 2), 2.0, True).reshape(-1, 2).round().astype(int).tolist())}
             )  # fmt: skip
+    called = dict(text.split("=") for text in a.called)
     if {p["game"] for p in places} != {text.split("=")[0] for text in a.paths}:
         raise SystemExit("refused: the places are of other games")
+    for r in out:
+        r["game"] = called.get(r["game"], r["game"])
+        r["id"] = f"{r['game']}-{r['kind']}-{r['start_s']:07.1f}"
     write_csv(a.out, out)
     print(f"{len(out)} cases, {sum(r['kind'] == 'judged' for r in out)} with the ball itself seen")  # fmt: skip
 
@@ -436,6 +440,7 @@ def main(argv=None):
     d.add_argument("--require-clean", action="store_true")
     k.add_argument("--places", type=Path, required=True, help="places.csv of apart_answers score")  # fmt: skip
     k.add_argument("--paths", nargs="+", required=True, metavar="NAME=PATHS")
+    k.add_argument("--called", nargs="+", default=[], metavar="NAME=NAME IN THE LIST")
     k.add_argument("--ours", required=True)
     k.add_argument("--theirs", default="release")
     k.add_argument("--out", type=Path, required=True)

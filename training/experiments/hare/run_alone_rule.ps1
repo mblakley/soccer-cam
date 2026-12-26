@@ -63,7 +63,7 @@ if (-not $Seconds) {
   Run $Python (@('-m', 'training.experiments.hare.alone_rule', 'seconds', '--judged', "$Rows\looks-$first\judged.csv", '--work', "$Paths\$first\release-beside",
         '--out', "$Work\seconds.json", '--require-clean') + $held + (Get-Chooser $first 'metres'))
   Run $Python (@('-m', 'training.experiments.hare.cameras_apart', 'cases', '--places', $Places, '--ours', 'release-beside', '--out', "$Work\judged-cases.csv",
-        '--paths') + @($games.Keys | ForEach-Object { "$_=$Paths\$_" }))
+        '--paths') + @($games.Keys | ForEach-Object { "$_=$Paths\$_" }) + @('--called') + @($games.Keys | ForEach-Object { "$_=$($games[$_])" }))
   Say 'DONE: seconds and judged cases'
   exit 0
 }
@@ -72,7 +72,7 @@ $set = & $Python -c "from training.experiments.hare.clip_path import CROWD; prin
 if ([double]$set -ne $Seconds) { Stop-Run "refused: clip_path chooses with $set seconds" }
 $more = @($games.Keys | Where-Object { $_ -ne 'game' } | ForEach-Object { "$_;$Store\inputs\$($games[$_])" }) -join ','
 Run 'powershell' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$PSScriptRoot\run_chooser.ps1", '-Work', "$Work\chooser", '-GameWork', "$Store\inputs\$($games['game'])",
-      '-Only', 'hare,release,release-off,release-metres,release-beside,release-alone', '-MoreGames', $more, '-Proof', 'fairport0530', '-Python', $Python)
+      '-Only', 'hare,release,release-beside,release-alone', '-MoreGames', $more, '-Proof', 'fairport0530', '-Python', $Python)
 foreach ($n in $games.Keys) {
   if (Test-Path "$Work\kicks-$n.json") { continue }
   Run $Python (@('-m', 'training.experiments.hare.alone_rule', 'kicks', '--before', "$Work\chooser\out\$n\release-beside", '--after', "$Work\chooser\out\$n\release-alone",
@@ -80,11 +80,11 @@ foreach ($n in $games.Keys) {
 }
 if (-not (Test-Path "$Work\cases")) {
   Run $Python (@('-m', 'training.experiments.hare.case_table', '--cases', $Cases, '--out', "$Work\cases", '--require-clean',
-        '--ways', 'release', 'release-off', 'release-metres', 'release-beside', 'release-alone', '--game') + @($games.Keys | ForEach-Object {
+        '--ways', 'release', 'release-beside', 'release-alone', '--game') + @($games.Keys | ForEach-Object {
           $in = "$Store\inputs\$($games[$_])"
           $info = if (Test-Path "$in\segments\game.json") { "$in\segments\game.json" } else { "$in\in\game.json" }
-          "$_=$Work\chooser\out\$_=$info" }))
+          "$($games[$_])=$Work\chooser\out\$_=$info" }))
 }
 Run $Python (@('-m', 'training.experiments.hare.alone_rule', 'verdict', '--cases', "$Work\cases\table.csv", '--out', "$Work\verdict.json", '--require-clean', '--places') +
-      $Keepers + @('--game') + @($games.Keys | ForEach-Object { "$_=$Work\chooser\table-$_.json=$Work\kicks-$_.json" }))
+      $Keepers + @('--game') + @($games.Keys | ForEach-Object { "$($games[$_])=$Work\chooser\table-$_.json=$Work\kicks-$_.json" }))
 Say 'DONE: verdict'

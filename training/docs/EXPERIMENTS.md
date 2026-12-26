@@ -26,6 +26,9 @@ ball; not more time on a wrong object; not more passages beside the field; the b
 wherever `beside` has. Set before any of it was read: it is a kick only if the thing covers the way to the second look at more than 8 m/s, faster than a person starts from standing; without that a goalkeeper walking off would count. A short tap is missed,
 and the stays that end slower, or just are not found any more, are counted beside it. Their number is given for each game. For information: the share of struck looks at all marks, stoppages included, for the chosen `T`.
 
+**`T` is 1 second, chosen on Lakefront 06.07 (code `d1ec5ac4`).** Among 753 looks at which the ball's place in play is known from marks and Detector B found it (138 near, 615 far; 872 with stoppages), 1 second and every longer time strike it at none. The charge in
+metres at every look on the field strikes it at 42, 38 of them far.
+
 **What the held-out game Sullivan 06.06 compares, written now:** the one form that goes there against the release, by the points of the charge rule as they stand, with `T` and everything else frozen before the game is opened. Nothing is compared with `beside` there.
 
 **Limit:** 24 px are about two widths of the ball on the far side and about 0.6 near the camera, so this works mainly on the far side.

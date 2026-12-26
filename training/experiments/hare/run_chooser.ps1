@@ -77,6 +77,7 @@ $ways = [ordered]@{
   'release-off'    = @('b', 4, @('--crowd', 'off'))
   'release-metres' = @('b', 4, @('--crowd', 'metres'))
   'release-beside' = @('b', 4, @('--crowd', 'beside'))
+  'release-alone'  = @('b', 4, @('--crowd', 'alone'))
   'release-off-out1' = @('b', 4, @('--crowd', 'off', '--outside-weight', '0.37'))
   'hare-every4'    = @('hare', 4, $spare)
   # Detector B's finds near the camera, the hare's beyond: the most that B scoring the hare's near finds could give
