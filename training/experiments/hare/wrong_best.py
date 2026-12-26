@@ -12,7 +12,7 @@ A find is on the first of these that holds: ``close by`` (nearer to the ball tha
 it shows. ``finds of 0.3 or more``: all of them off the ball, for each mark, best finds of up to 1 for each 60 px.
 
 Usage: python -m training.experiments.hare.wrong_best --scores DIR --marks GAME_ID=marks.csv ... --players GAME_ID=rows.json[,rows.json] ...
-       --out table.json --require-clean
+       --fields GAME_ID=field_polygon.json ... --out table.json --require-clean
 """
 
 import argparse
@@ -92,6 +92,7 @@ def main(argv=None):
     ap.add_argument("--scores", type=Path, required=True)
     ap.add_argument("--marks", type=named, nargs="+", required=True)
     ap.add_argument("--players", nargs="+", required=True)
+    ap.add_argument("--fields", type=named, nargs="+", required=True)
     ap.add_argument("--near-y", type=float, default=1000.0)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--require-clean", action="store_true")
@@ -102,12 +103,13 @@ def main(argv=None):
     version = run_version.capture(a)
     marks, players = dict(a.marks), dict(p.split("=", 1) for p in a.players)
     total = json.loads((a.scores / "total.json").read_bytes())
-    if not set(total["games"]) == marks.keys() == players.keys():
-        raise SystemExit("refused: the scores, the marks and the players are of different games")  # fmt: skip
+    fields = dict(a.fields)
+    if not set(total["games"]) == marks.keys() == players.keys() == fields.keys():
+        raise SystemExit("refused: the scores, marks, players and fields are of different games")  # fmt: skip
     out, together = {}, []
     for game in total["games"]:
         doc = json.loads((a.scores / f"{game}.json").read_bytes())
-        polygon = np.asarray(doc["polygon"], np.float32)
+        polygon = np.asarray(json.loads(fields[game].read_bytes())["polygon"], np.float32)  # fmt: skip
         people = join([Path(p) for p in players[game].split(",")])[1]
         rows = judge(doc["rows"], read_play(marks[game]), people, polygon, a.near_y)
         together += rows
