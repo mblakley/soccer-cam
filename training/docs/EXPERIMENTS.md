@@ -2,6 +2,16 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: the pointer with the Hare's finds beyond 150, 100 and 50 px dropped (`b-hare6-prev-M`, `b-hare-h-M`). Fixed before a path is counted
+
+50 px was chosen after the table of finds and marks by distance beyond the outline on these two games was seen; 150 and 100 px were planned before any count.
+
+**Why here.** Where the chooser reads the Hare's own finds, a narrower limit throws away the ball itself at the marks beyond it (beyond 50 px 18 of 280 on Fairport 05.30, 38 of 504 on Lakefront 06.07). A pointer only says where Detector B looks, and Detector B's own tile at the last place can follow a ball beyond the limit.
+
+**Counted,** both games, M = 150, 100 and 50: `b-hare6-prev-M` and `b-hare-h-M`, each as its way without M (`b-hare6-prev`, `b-hare-h`), with the Hare's finds farther than M beyond the outline dropped before its best places are taken, so that places inside move up. Detector B's finds are not narrowed. `mix0-50` goes beside `mix0-150` and `mix0-100` as a row for completeness.
+
+**Read:** the closed rule against `b` with all its columns, and each way against the same way without M; hours with the crops such a search takes; and for every limit the marks in play whose ball lies beyond it and how many of them the way still has right. Counted last, after `b-hare-h`, the second choosing and `mix0-24`.
+
 ## 2026-12-26 — Result, second game: the finds scored again gain on Lakefront 06.07, but not clearly, and stay far behind `b`. The re-scoring ends here
 
 The scorer's form was found on the marks of this game and Fairport 05.30; the weights used here come from Fairport 05.30 alone. MacBook, commit 5c2b4212, 504 marks in play (near 98, far 406). Players at every 4th look for the three `mix0` ways.
@@ -18,6 +28,7 @@ The scorer's form was found on the marks of this game and Fairport 05.30; the we
 - **At the marks the scorer does what it was made for:** the best find is within 60 px of the ball at 287 marks, not 185; one of the 12 given at 376, not 340.
 - **What the path is lost to changes.** Where the path has a place and is not right, `mix0` lies beside the field at 38 marks, `mix0rs` at 2; on a player `mix0` at 61 and `mix0rs` at 86. The scorer takes the path away from what lies beside the field and leaves it on players, as on 05.30.
 - **The scale:** `mix0r` has no position at 75 marks and a wrong one at 30; `mix0` 6 and 122; `mix0rs` 0 and 107. The longest run in which `mix0` was with the strong path and `mix0r` has no position is 2.0 s.
+- **Not shown to be better than `mix0`:** +23 and +21 marks here with intervals that reach below zero, -7 and -3 on Fairport 05.30. As a mending of `mix0`'s path the re-scoring ends. What stays is the finding that the outline and the furniture change which finds rank high; it goes on as an input for trainings, not as a filter.
 - **By the rules:** `b-hare-h` is not counted on these finds. `mix0-24` is counted in place of `mix0rs24`, because `mix0rs` was right at 3 marks fewer than `mix0` on 05.30.
 
 **Table a of the margins: where the Hare's wrong finds lie, both games.** Bands beyond the outline drawn by hand. Finds of 0.3 or more for each look of the game; wrong ones for each look at a mark; how often the best find is wrong and lies there; the marks in play whose ball lies there.
