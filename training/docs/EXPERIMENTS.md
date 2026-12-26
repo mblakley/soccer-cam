@@ -2,6 +2,42 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Mended before any count was read: what the replay of the ways for an ordinary PC counts and charges
+
+A second session had `8c8f4d38` read independently. No way sees the truth: marks enter only for scoring, and Detector B's finds reach the
+chooser and the followers only at looks that are charged. Several counts were wrong. They are mended in `f9892d29`; no real count had
+used them, so this mends the program and does not change a rule after a result.
+
+- **Corrected** meant right from any look over the whole field in the stretch, so the last one decided and it was nearly free. Now: right at
+  every known look from the first such look to the end of the stretch.
+- **Found out** now takes only looks that the way added to its first path, after the first look of the stretch.
+- **New, and read first:** of all known looks in the first path's wrong stretches of 2 s or more, the share that is right in the final path,
+  found out or not. A repair that starts from a look of the first path is seen here and not under "found out".
+- **Stopped play** is left out of all of these, and the verdict's stretches need a mark in play.
+- **Hours:** every choosing of the path is charged (0.09 s for 8 frames each; a way that asks after the game chooses at least twice). The replay
+  chooses the whole game each time; a product could choose again only around the changed places, which is not built and not assumed. A look
+  asked after the game also pays for reading its frame again, with up to 2 s of video read past (0.234 s).
+- **A look Detector B has already seen is not asked again.** Such a look also started followers once more and lost what followers had added to
+  it, so this one mending can change the paths of the ways `d` and `d3`, and not only their cost.
+- **All looks over the whole field** are told beside those with a known ball and those where the path was already on the ball.
+- **The batch check** refuses to pass on fewer than 500 finds of the reference. On the first half of Fairport 05.30 it compares about 27,000.
+- The last step opened the paths of ways that were not chosen and would have stopped a count of some ways only.
+
+**What the marks can and cannot say about losses.** A position between two marks is known only if they lie at most 1.25 s apart.
+
+| game | marks in play | passages | passages longer than 5 s | runs without a gap over 1.25 s and longer than 5 s | seconds with a known ball |
+|---|---|---|---|---|---|
+| Lakefront 06.07 | 504 | 100 | 22 | 7 | 150 |
+| Fairport 05.28 | 90 | 25 | 5 | 0 | 18 |
+| Fairport 05.30 | 280 | 106 | 23 | 1 | 47 |
+
+So "no new stretch over 5 s on a wrong object" can hardly fail by the marks, and on Fairport 05.28 not at all. That condition rests on the
+stretches without a position and on the looks judged by eye, and every result has to say so. "Found out" and "corrected" rest on the
+same few seconds.
+
+**Still open:** a find counts if any searched crop holds it, also at the crop's edge, where a real crop finds a ball less well. A real run on every
+frame of one half with the leading way comes before a choice is announced.
+
 ## 2026-12-26 — Result: near the near line it is the search area that misses the ball, behind the ends and the far line it is the detector
 
 164 marks in play lie beyond the outline of the three whole games (`search_area.py`, Detector B every 4 frames; metres by the ball's size there). Detector B's tiles fill a box 160 px above, 60 px below and 40 px beside the outline's bounding box.
