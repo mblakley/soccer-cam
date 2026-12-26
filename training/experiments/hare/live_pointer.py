@@ -24,6 +24,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+import psutil
 
 from training.experiments.hare import run_version
 from training.experiments.hare import two_stage_finds as two
@@ -95,6 +96,7 @@ class Tiles:
         self.session, self.gj, self.rotation = session, gj, rotation
         self.pictures = staged_frames(game_dir, segments, set(frames), rotation, stage)
         self.detector, self.seconds = None, {"decode": 0.0, "ball": 0.0}
+        self.lowest_free_gb = float("inf")
 
     def __call__(self, t: int, origins: list[tuple]) -> list:
         from video_grouper.inference.ball_detector import (  # noqa: PLC0415  # fmt: skip
@@ -105,6 +107,7 @@ class Tiles:
             DetrBoxDetector,  # noqa: PLC0415  # fmt: skip
         )
 
+        self.lowest_free_gb = min(self.lowest_free_gb, psutil.virtual_memory().available / 2**30)  # fmt: skip
         tick = time.time()
         got, image = next(self.pictures)
         if got != t:
@@ -179,7 +182,7 @@ def main(argv=None):
     out = {
         "schema": SCHEMA, "game": gj["game_id"], "k": a.k, "keep": a.keep, "every_second": a.every_second, "between": bool(a.path),
         "looks": len(finds), "tiles_a_look": sum(map(len, tiles.values())) / max(1, len(tiles)), "seconds": time.time() - began,
-        "seconds_by_part": tiles_of.seconds, "providers": session.get_providers(), "version": version,
+        "seconds_by_part": tiles_of.seconds, "lowest_free_gb": round(tiles_of.lowest_free_gb, 2), "providers": session.get_providers(), "version": version,
         "frames": {str(t): v for t, v in finds.items()}, "tiles": {str(t): v for t, v in tiles.items()},
     }  # fmt: skip
     if a.require_clean:
