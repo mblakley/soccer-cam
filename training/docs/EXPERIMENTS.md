@@ -2,6 +2,24 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: the same ways on the finds of a retrained Hare (`mined`). Written before its finds are on the machine that counts
+
+The Hare trained with its own wrong finds as "not the ball" examples lists the ball as its best find far more often at the marks of these games, and has about a fifth of the wrong finds of 0.3 or more. Every way so far was counted on the finds of the model before it (`level`). The ways are counted again on the finds of `mined`, unchanged, on Fairport 05.30 and Lakefront 06.07. Neither game is in its training; but the arms of that training were compared on marks of these games, and Detector B was trained on both.
+
+**First round.** `b`; `b-hare6-prev`; K = 1, 2, 3 in raw order (`b-hareK-prev`) and in the scorer's order (`b-hareKs-prev`); `b-hare3-prev-keep` and `-keepc`; `b-hare-mix0` (the Hare alone); `b-hare-w1a` and `b-hare-w1d` (one window that follows, without and with Detector B asked). Known beforehand from `level`'s finds on Fairport 05.30, of 280 marks: 195 right for `mix0`, 72 for `w1a`, 177 for `w1d`; on Lakefront 376 of 504 for `mix0`.
+
+**The first path of the candidate** is chosen by the rule already written for `level`'s finds, now among the six ways with K = 1, 2, 3 in both orders: of those inside the closed rule's marks part on both games the one with the fewest tiles a look; if none is, the one with the most marks right on both games together of those under 8 reckoned hours with their second choosing; if none is under 8 hours, the most marks right. At equal numbers raw order goes first, because it needs no scorer.
+
+**Second round.** The candidate (the first path's `-twice`), its `-keep` and `-keepc`, and the Hare at every second look with one find (`-2nd`, with `-twice`) in the order of the candidate. If a keeping form is better than its twin by the rule for these forms, its `-twice` is counted too and is the candidate.
+
+**Judged** by the closed rule against `b` with the hours, as before; beside it the paired interval within 3 ball widths. "The retrained Hare helps this way" only if the paired difference in marks right to the same way on `level`'s finds has its interval above zero on both games and there is no new stretch over 5 s off the ball. For raw against the scorer's order the paired difference is given for each K.
+
+**Said in the first line of the result.** The scorer's weights were fitted on `level`'s finds of the other game and are used unchanged on `mined`'s; they are not fitted again. The chooser's prices and the limits of the ways (0.2, 0.3, 0.4) were set on `level`'s scores and stay too: if `mined` scores lower or higher as a whole, that is part of the result.
+
+**Third game, Fairport 05.28:** `b` and what leads after both rounds: the way inside the marks part on both games with the fewest hours; if none is inside, the one with the most marks right on both games together of those under 8 hours. With it goes `level`'s candidate if that is another way. Nothing is chosen on that game.
+
+The 150 px limit and the ideas of low priority wait behind this.
+
 ## 2026-12-26 — Intervals already reported, read again with the marks of each draw: no verdict changes
 
 Commit cefc50f6 mends what the entry below names. The saved rows of the finished counts were judged again. The net counts stay; only the intervals move, by up to 5 points at the lower end. Lower end of the difference in marks right against `b`, marks in play, in points:
