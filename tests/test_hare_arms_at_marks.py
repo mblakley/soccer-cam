@@ -40,7 +40,8 @@ def marks(path, frames, out_of_play=()):
 
 
 def run(tmp_path, *more, **arms):
-    args = ["--scores", *[f"{n}={d}" for n, d in arms.items()]]
+    # two or three marks a side here, so one mark is a lead
+    args = ["--near-band", "0", "--scores", *[f"{n}={d}" for n, d in arms.items()]]
     am.main([*args, "--out", str(tmp_path / "t.json"), *more])
     return json.loads((tmp_path / "t.json").read_text())
 
@@ -60,11 +61,12 @@ def test_the_best_near_the_camera_wins_if_it_holds_the_far_side(tmp_path):
     assert run(tmp_path, *m, plain=plain, lossy=lossy)["chosen"] == "plain"
 
 
-def test_a_tie_stays_with_the_first_and_unknown_marks_are_counted(tmp_path):
+def test_a_full_tie_goes_to_the_faster_and_unknown_marks_are_counted(tmp_path):
     csv = marks(tmp_path / "m.csv", [0, 100])
     a = scores(tmp_path / "a", ["first", "first"], ["first"])
     b = scores(tmp_path / "b", ["first", "none"], ["first"])
-    doc = run(tmp_path, "--marks", f"g={csv}", plain=b, other=a)
+    faster = ["--look-s", "plain=0.4", "other=0.5"]
+    doc = run(tmp_path, "--marks", f"g={csv}", *faster, plain=b, other=a)
     assert doc["chosen"] == "plain" and doc["not_in_the_marks_table"] == 1
 
 
