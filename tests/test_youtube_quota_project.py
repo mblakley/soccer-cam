@@ -22,6 +22,7 @@ from video_grouper.utils.youtube_quota_project import (
     read_quota_project,
     write_quota_project,
 )
+from video_grouper.web.youtube_connect import youtube_connection
 
 PUBLISHER_ID = "publisher.apps.googleusercontent.com"
 
@@ -456,6 +457,42 @@ def test_a_connection_that_also_has_the_upload_permission_keeps_working(
     )
     assert ok, message
     assert asked and all(scopes <= given for scopes in asked)
+
+
+def test_a_connection_made_with_an_earlier_client_keeps_working(
+    tmp_path, publisher, monkeypatch
+):
+    """The build's Google client can change. A saved connection carries its own
+    client, is refreshed with that one, and keeps its project."""
+    token = _token(tmp_path / "youtube" / "token.json", "earlier-client")
+    saved = json.loads(token.read_text())
+    saved.update(client_secret="earlier-secret", expiry="2020-01-01T00:00:00Z")
+    token.write_text(json.dumps(saved))
+    write_quota_project(token.parent, "soccer-cam-abc12345", "a@x.com")
+    used = []
+
+    def refresh_grant(
+        request, uri, refresh, client_id=None, client_secret=None, **kwargs
+    ):
+        used.append((refresh, client_id, client_secret))
+        now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+        later = now + datetime.timedelta(hours=1)
+        return "new", refresh, later, {"scope": ""}, None
+
+    monkeypatch.setattr("google.oauth2.reauth.refresh_grant", refresh_grant)
+    ok, message = youtube_upload.ensure_valid_token(
+        str(token.parent / "client_secret.json"), str(token)
+    )
+    assert ok, message
+    assert used == [("rt", "earlier-client", "earlier-secret")]
+    after = json.loads(token.read_text())
+    assert after["token"] == "new" and after["client_id"] == "earlier-client"
+    assert after["client_secret"] == "earlier-secret"
+    creds = youtube_upload.load_youtube_credentials(str(token))
+    assert creds.quota_project_id == "soccer-cam-abc12345"
+    connection = youtube_connection(tmp_path)
+    assert connection["connected"]
+    assert connection["quota_project"] == "soccer-cam-abc12345"
 
 
 def _secret(youtube_dir, client_id):

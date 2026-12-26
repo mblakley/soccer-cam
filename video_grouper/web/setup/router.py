@@ -797,8 +797,8 @@ def _render_publisher_youtube_body(
         )
     return (
         f"{note}"
-        "<p>Google asks which account and channel to use. You&rsquo;ll see "
-        "<strong>Team Tech Tools</strong>, which is Soccer-Cam&rsquo;s sign-in.</p>"
+        "<p>Google will ask which account and channel <strong>Soccer-Cam</strong> "
+        "can use.</p>"
         f"{AGREE_HTML}"
         f'<p><a class="btn" href="/auth/youtube/connect?return_to={back}">'
         "Connect YouTube</a></p>"
@@ -2009,7 +2009,7 @@ def build_router(
         )
 
     @router.get("/youtube", response_class=HTMLResponse)
-    def youtube_get(request: Request) -> HTMLResponse:
+    def youtube_get(request: Request, ready: bool = False) -> Response:
         token, state = _get_or_create(request)
         # State is read from disk: did the user already drop in a
         # client_secret, and have they completed OAuth? The OAuth
@@ -2028,6 +2028,15 @@ def build_router(
                 if conn["connected"] and conn["quota_project"]
                 else None
             )
+            if (
+                ready
+                and conn["connected"]
+                and conn["quota_project"]
+                and not conn["no_channel"]
+                and not long_uploads_blocked(long_uploads)
+            ):
+                # Just set up: only a Continue button would be left here.
+                return _redirect_with_cookie("/setup/summary", token)
             body = _render_publisher_youtube_body(
                 conn, byo, long_uploads, sharing_note=_sharing_note()
             )
