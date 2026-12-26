@@ -204,6 +204,55 @@ def test_a_whole_game_is_searched_in_its_halves_only(
         )
 
 
+def test_a_stopped_search_goes_on_where_it_was(tmp_path, monkeypatch, mock_file_system):
+    game = {
+        "game_id": "heat__2026.05.28_vs_X_away",
+        "field_polygon": [[0, 1000], [7680, 1000], [7680, 300], [0, 300]],
+        "segments": [{"seg": "a", "global_offset": 0, "frames": 1000, "fps": 20.0, "w": 7680, "h": 2160}],
+        "game_state": [{"phase": "first_half", "start": ["a", 0], "end": ["a", 960]}],
+    }  # fmt: skip
+    write(tmp_path / "game.json", game)
+    asked, stop_at = [], [60]
+
+    def search(a, folder, gj, segments, session, todo, polygon, pick):
+        def run():
+            for n, t in enumerate(todo):
+                if n == stop_at[0]:
+                    raise KeyboardInterrupt
+                asked.append(t)
+                yield t, [(float(t), 2.0, 0.6)], 0.5
+
+        return [0] * 7, run()
+
+    monkeypatch.setattr(clip_finds, "search", search)
+    monkeypatch.setattr(clip_finds, "load_model", lambda a: (None, "model"))
+    code = {"commit": "one"}
+    monkeypatch.setattr(clip_finds.run_version, "capture", lambda a: {"code": code})
+    args = ["--game-dir", tmp_path, "--run", tmp_path, "--stage", tmp_path / "s"]
+    args = [str(v) for v in [*args, "--every", 8, "--out"]]
+    out, part = tmp_path / "o.json", tmp_path / "o.json.part"
+    with pytest.raises(KeyboardInterrupt):
+        clip_finds.main([*args, str(out)])
+    assert len(asked) == 60 and not out.exists()
+    with part.open("a") as f:
+        f.write("[400, [[4")  # killed in the middle of a line
+    # other settings or other code do not take it up
+    with pytest.raises(SystemExit, match="made otherwise"):
+        clip_finds.main([*args, str(out), "--floor", "0.1"])
+    code["commit"] = "two"
+    with pytest.raises(SystemExit, match="made otherwise"):
+        clip_finds.main([*args, str(out)])
+    code["commit"], stop_at[0] = "one", 999
+    asked.clear()
+    clip_finds.main([*args, str(out)])
+    assert asked == list(range(400, 960, 8)) and not part.exists()
+    got = json.loads(out.read_text())
+    assert (got["looks"], got["looks_made_before"], got["seconds_per_look"]) == (120, 50, 0.5)  # fmt: skip
+    clip_finds.main([*args, str(tmp_path / "at_once.json")])
+    at_once = json.loads((tmp_path / "at_once.json").read_text())
+    assert at_once["frames"] == got["frames"] and at_once["looks_made_before"] == 0
+
+
 def test_a_trial_plans_only_its_own_part(tmp_path, monkeypatch):
     from video_grouper.pipeline.steps import clip_framer
 

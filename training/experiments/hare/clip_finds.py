@@ -17,6 +17,9 @@ counted over all of them, and only the two halves are searched, or the part ``--
 ``--batch N`` runs the model on N crops at once; ``look_speed.py`` compares its finds and time with crops taken
 one by one.
 
+A search over the whole field that is stopped goes on where it was when the same command runs again: every 50 looks it writes what it has to
+``<out>.part``, which only the same code, model and settings take up. With ``--watch`` a look rests on those before it, so it starts anew.
+
 The clip is copied to ``--stage`` before it is decoded, then deleted. Marks are not read.
 
 Usage: python -m training.experiments.hare.clip_finds --clip CLIP.mp4 --case CASE.json --frame-map MAP.json
@@ -57,6 +60,20 @@ def gpu_memory_mb() -> int | None:
         return int(got.stdout.split()[0])
     except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
         return None
+
+
+def finished_looks(file: Path, made_with: dict) -> dict[int, tuple[list, float]]:
+    """The looks a stopped search left in ``file``, and their seconds. Written by other code, another model or with other settings
+    they are refused. A search over the whole field takes every look by itself, so it goes on where it stopped."""
+    if not file.exists():
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps(made_with) + "\n", newline="\n")
+        return {}
+    whole = file.read_text().rpartition("\n")[0].split("\n")
+    if whole[0] != json.dumps(made_with):
+        raise SystemExit(f"refused: {file} was made otherwise; put it aside to start anew")  # fmt: skip
+    file.write_text("\n".join(whole) + "\n", newline="\n")  # without a line cut short
+    return {t: (finds, s) for t, finds, s in map(json.loads, whole[1:])}
 
 
 def main(argv=None):
@@ -175,6 +192,17 @@ def main(argv=None):
             searched[str(t)] = [list(map(float, r)) for r in rows]
         return windows + [g for g, c in zip(grid, chosen, strict=True) if c]
 
+    looked, made = 0, 0
+    part, unsaved = a.out.with_name(a.out.name + ".part"), []
+    if not a.watch:
+        asked = {k: str(v) for k, v in vars(a).items() if k not in ("out", "stage")}
+        code = (version.get("code") or {}).get("commit")
+        done = finished_looks(part, {"commit": code, "onnx": onnx, "source": digest} | asked)  # fmt: skip
+        for t, (finds, seconds) in done.items():
+            frames[str(t)], busy = finds, busy + seconds
+        todo, looked = [t for t in todo if t not in done], len(done)
+        if done:
+            print(f"goes on after {looked} looks that were made before", flush=True)
     grid, found = search(
         a,
         folder,
@@ -185,7 +213,6 @@ def main(argv=None):
         polygon,
         pick if a.watch else None,
     )
-    looked = 0
     for t, finds, seconds in found:
         if watch and watch.whole and theirs is not None:
             finds = theirs.get(t)
@@ -207,12 +234,17 @@ def main(argv=None):
             ):
                 best[str(t)] = first["at"].tolist()
             seconds += time.time() - tick
-        busy, looked = busy + seconds, looked + 1
+        busy, looked, made = busy + seconds, looked + 1, made + 1
+        unsaved.append(json.dumps([t, finds, seconds], allow_nan=False) + "\n")
         if looked % 50 == 0:
-            print(f"{looked}/{len(todo)} {time.time() - start:.0f}s", flush=True)
+            if not a.watch:
+                with part.open("a", newline="\n") as f:
+                    f.writelines(unsaved)
+            unsaved = []
+            print(f"{looked}/{len(frames)} {time.time() - start:.0f}s", flush=True)
     # the first and last look need a frame before or after the clip
-    if looked < len(todo) - 2:
-        raise SystemExit(f"refused: only {looked} of {len(todo)} looks were made")
+    if looked < len(frames) - 2:
+        raise SystemExit(f"refused: only {looked} of {len(frames)} looks were made")
     if a.require_clean:
         run_version.check_unchanged(version)
     doc = {
@@ -234,10 +266,11 @@ def main(argv=None):
         "looks_waited_for_it": waited,
         "margin": a.margin,  # px beyond the outline up to which finds are kept
         "looks": looked,
+        "looks_made_before": looked - made if not a.watch else 0,
         "batch": a.batch,
         "seconds_per_look": busy / looked,
         "seconds_per_look_by_part": {
-            k: v / looked for k, v in getattr(a, "parts", {}).items()
+            k: v / max(made, 1) for k, v in getattr(a, "parts", {}).items()
         },
         "gpu_memory_mb": gpu_memory_mb() if "CUDA" in a.provider else None,
         "seconds": time.time() - start,
@@ -245,6 +278,7 @@ def main(argv=None):
     }
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps(doc, allow_nan=False))
+    part.unlink(missing_ok=True)
     print(
         json.dumps(
             {
