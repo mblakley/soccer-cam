@@ -6,7 +6,10 @@ ball is; the reference detector's saved finds say what else looks like it. Two k
 - ``pair``: the mark, and a find of ``SURE`` or more at least ``APART`` px away in the same frame;
 - ``neither``: two such finds, that far from the mark and from each other.
 
-``count``  says how many moments each game offers, all and at most two a passage. It draws nothing.
+A mark with a find just outside its ring and none inside is left out: the mark may lie beside the ball.
+
+``count``  says how many moments each game offers, all and at most two a passage, and for every set of marks how far the
+           nearest find lies from the mark, also if the marks were some frames early or late. It draws nothing.
 ``draw``   draws the moments with a fixed seed, evenly over the games and at most two from one passage of marks, and cuts one
            picture each: rows A and B, five times 0.2 s apart, a ring in the middle one. It writes ``panel/batch01/m001.jpg`` ..,
            ten to a batch, and beside it ``private/list.csv``, ``private/key.csv`` and ``private/draw.json`` with every
@@ -44,6 +47,7 @@ from training.experiments.hare.common import (
     without_doubtful,
 )
 from training.experiments.hare.field_score import staged_frames
+from video_grouper.inference.world_geometry import build_field_geometry
 
 SCHEMA = "hare_panel_test/1"
 REFERENCE = "autocam_detections.jsonl"
@@ -56,7 +60,9 @@ DRY = {("pair", "near"): 2, ("pair", "far"): 6, ("neither", "far"): 2}
 # source px: how far apart two spots are at least, the ring's radius (under half of that), the side of a cut
 APART = {"near": 100, "far": 60}
 RING = {"near": 40, "far": 24}
-CUT = {"near": 468, "far": 208}
+# a cut is this many balls wide, within these limits: a low camera has large balls beyond y 1000 too
+CUT_BALLS, CUT_PX = 16, (208, 624)
+SHIFTS = range(-8, 9, 2)
 SHOWN, STRIP = (
     312,
     24,
@@ -102,6 +108,18 @@ def others(mark, finds) -> list[tuple]:
     return keep
 
 
+def doubtful(mark, finds) -> bool:
+    """A find lies just outside the mark's ring and none inside it: perhaps the mark lies beside the ball."""
+    where = side(mark)
+    away = [math.dist(mark, p[:2]) for p in finds]
+    return any(d < APART[where] for d in away) and min(away) > RING[where]
+
+
+def cut_side(ball_px: float) -> int:
+    low, high = CUT_PX
+    return 2 * round(min(max(CUT_BALLS * ball_px, low), high) / 2)
+
+
 def passages(times, fps: float) -> dict[int, int]:
     """Marks at most ``PASSAGE_S`` apart are one passage."""
     out, n, last = {}, 0, None
@@ -111,13 +129,50 @@ def passages(times, fps: float) -> dict[int, int]:
     return out
 
 
-def moments(folder: Path, gj: dict, sure: float = SURE) -> list[dict]:
-    """Every moment of a game that offers a question, with the kinds it can serve."""
+def marks_of(folder: Path, gj: dict) -> tuple[dict, dict, dict]:
+    """The usable verdicts of a game, its marks ``{t: spot}`` and the set each mark comes from."""
     offsets = seg_offsets(gj["segments"])
     verdicts = verdict_tuples(label_verdicts(folder / "ball_labels.jsonl"))
     verdicts = without_doubtful(verdicts, gj["game_id"], offsets)
     verdicts = keep_active(verdicts, offsets, active_ranges(gj))
     marks = {offsets[s] + f: v[1] for (s, f), v in verdicts.items() if v[0] == "ball"}
+    sets = {offsets[s] + f: str(v[2].get("set")) for (s, f), v in verdicts.items()}
+    return verdicts, marks, sets
+
+
+def offs(folder: Path, gj: dict) -> list[dict]:
+    """How far the nearest find lies from the marks of each set, ``SHIFTS`` frames earlier or later."""
+    _, marks, sets = marks_of(folder, gj)
+    wanted = {t + k for t in marks for k in SHIFTS}
+    seen = finds_at(folder / REFERENCE, seg_offsets(gj["segments"]), wanted)
+    out = []
+    for name in sorted({sets[t] for t in marks}):
+        mine = {t: m for t, m in marks.items() if sets[t] == name}
+        row: dict = {"game": gj["game_id"], "set": name, "marks": len(mine)}
+        for k in SHIFTS:
+            away = [
+                min((math.dist(m, p[:2]) for p in seen.get(t + k, [])), default=999.0)
+                for t, m in mine.items()
+            ]
+            close = [d for d in away if d < 150]
+            if close:
+                row[f"{k:+d}"] = [len(close), round(float(np.median(close)), 1)]
+            if not k:
+                row["outside the ring"] = sum(
+                    doubtful(m, seen.get(t, [])) for t, m in mine.items()
+                )
+        out.append(row)
+    return out
+
+
+def moments(folder: Path, gj: dict, sure: float = SURE) -> list[dict]:
+    """Every moment of a game that offers a question, with the kinds it can serve."""
+    offsets = seg_offsets(gj["segments"])
+    verdicts, marks, _ = marks_of(folder, gj)
+    size = (int(gj["segments"][0]["w"]), int(gj["segments"][0]["h"]))
+    field = build_field_geometry(
+        np.asarray(gj["field_polygon"], float), image_size=size
+    )
     by_name = {s["seg"]: s for s in gj["segments"]}
     fps = {offsets[s] + f: float(by_name[s]["fps"]) for s, f in verdicts}
     length = {offsets[s] + f: (f, int(by_name[s]["frames"])) for s, f in verdicts}
@@ -129,11 +184,14 @@ def moments(folder: Path, gj: dict, sure: float = SURE) -> list[dict]:
         f, frames = length[t]
         if f + steps[0] < 0 or f + steps[-1] >= frames:
             continue  # all five pictures come from one recording
+        if doubtful(mark, seen.get(t, [])):
+            continue
         rest = others(mark, seen.get(t, []))
+        ball = float(field.expected_ball_diameter_px(np.array([mark], float))[0])
         kinds = ["pair"] * (len(rest) > 0) + ["neither"] * (len(rest) > 1)
         if kinds:
             out.append({"game": gj["game_id"], "t": t, "steps": steps, "mark": mark, "rest": rest}
-                       | {"side": side(mark), "kinds": kinds, "passage": f"{gj['game_id']}#{part[t]}"})  # fmt: skip
+                       | {"side": side(mark), "kinds": kinds, "cut": cut_side(ball), "passage": f"{gj['game_id']}#{part[t]}"})  # fmt: skip
     return out
 
 
@@ -184,8 +242,7 @@ def choose(pool: list[dict], wanted: dict, rng) -> list[dict]:
     return [m | {"id": f"m{n:03d}"} for n, m in enumerate(chosen, 1)]
 
 
-def cut(img, xy, where: str, ring: bool) -> np.ndarray:
-    big = CUT[where]
+def cut(img, xy, where: str, ring: bool, big: int = CUT_PX[0]) -> np.ndarray:
     half = big // 2
     x, y = round(xy[0]), round(xy[1])
     img = img[max(0, y - half) : y + half, max(0, x - half) : x + half]
@@ -224,6 +281,8 @@ def games_of(a) -> list[tuple[Path, dict]]:
 
 def count(a) -> None:
     for folder, gj in games_of(a):
+        for row in offs(folder, gj):
+            print(json.dumps(row), flush=True)
         for sure in a.sure:
             got = moments(folder, gj, sure)
             row = {"game": gj["game_id"], "sure": sure}
@@ -269,7 +328,7 @@ def draw(a) -> None:
         for t, img in staged_frames(folder, gj["segments"], set(at), rotation, a.stage):
             for m, k in at[t]:
                 for name, xy in (("A", m["a"]), ("B", m["b"])):
-                    views[m["id"]][name][k] = cut(img, xy, m["side"], k == 2)
+                    views[m["id"]][name][k] = cut(img, xy, m["side"], k == 2, m["cut"])
         for name, rows in views.items():
             if any(v is None for r in rows.values() for v in r):
                 raise SystemExit(f"refused: not every frame of {name} was read")
@@ -285,7 +344,7 @@ def draw(a) -> None:
     write_csv(private / "list.csv", [
         {"id": m["id"], "game": m["game"], "frame": m["t"], "side": m["side"], "kind": m["kind"]}
         | {"a_score": m["a"][2], "b_score": m["b"][2], "a_x": m["a"][0], "a_y": m["a"][1], "b_x": m["b"][0], "b_y": m["b"][1]}
-        | {"passage": m["passage"], "batch": place[m["id"]]}
+        | {"cut": m["cut"], "passage": m["passage"], "batch": place[m["id"]]}
         for m in chosen
     ])  # fmt: skip
     write_csv(private / "key.csv", [{"id": m["id"], "key": m["key"]} for m in chosen])
@@ -298,7 +357,7 @@ def draw(a) -> None:
             "sure": SURE,
             "apart": APART,
             "ring": RING,
-            "cut": CUT,
+            "cut": [CUT_BALLS, *CUT_PX],
             "shown": SHOWN,
         },  # fmt: skip
         "list_sha256": sha256_bytes((private / "list.csv").read_bytes()),

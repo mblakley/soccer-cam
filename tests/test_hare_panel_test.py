@@ -41,7 +41,20 @@ def test_finds_near_the_mark_or_each_other_do_not_count():
 def test_two_rings_never_touch_and_hold_a_ball():
     for where in ("near", "far"):
         assert 2 * p.RING[where] < p.APART[where]
-        assert p.CUT[where] > 4 * p.RING[where]
+        assert p.CUT_PX[0] > 4 * p.RING[where]
+
+
+def test_a_mark_beside_a_find_is_left_out():
+    assert p.doubtful(
+        (1000, 300), [(1048, 300, 0.4)]
+    )  # outside the ring, too near for a second spot
+    assert not p.doubtful((1000, 300), [(1048, 300, 0.4), (1010, 300, 0.3)])
+    assert not p.doubtful((1000, 300), [(1100, 300, 0.9)])
+    assert not p.doubtful((1000, 300), [])
+
+
+def test_a_cut_is_as_wide_as_sixteen_balls_within_limits():
+    assert [p.cut_side(d) for d in (8, 20, 90)] == [208, 320, 624]
 
 
 def test_marks_ten_seconds_apart_are_one_passage():
