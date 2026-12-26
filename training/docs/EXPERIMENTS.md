@@ -174,6 +174,12 @@ examples `level-no-unchecked-near` was trained with do not have it and stay as t
 the loop, `level-no-unchecked-near` too, is scored once with 200 px; the table to 100 px is made from the same scores (`arms_at_marks --within 100`) and stands beside it for comparison with everything earlier. The far condition and the tie-break stay, read at 200 px. Both arms move the set toward "no ball", so only the difference
 between `mined` and `random` says anything about mining.
 
+**Changed on 2026-12-26, 10:36, before any new model of the loop was read: arms are compared with three seeds each; one seed no longer chooses.** The recipe of `level-no-unchecked-near` was trained again on a second Mac, seeds 0 and 1. On the 67 near marks of Fairport 05.28 in play, finds to 100 px, these have the ball
+as best find at 36 and 32. The model made on the RTX 4070 has 41 there, and 40 when the second Mac scores it. So the machine that scores accounts for one mark, the seed for more than the few marks that separated the arms of 2026-12-26 (`sized10` and `level-no-unchecked-near`, 138 near marks each).
+- An arm is better than the base only if its mean of near marks with the ball as best find is higher by more than the wider of the two arms' spreads between seeds, and its far mean is at most 2 points lower. Otherwise it is "not shown to be better". This takes the place of the one-seed rule and its tie-break.
+- The second Mac makes these comparisons; it trains in ten minutes. It gets the mined and the random examples as soon as the 60 crops are read.
+- The rounds on the RTX 4070 and the server go on as planned, as a second reading: one seed, and read as that. Tables are compared only within one machine.
+
 **The scoring runs eight crops at once** (`field_score --batch 8`), as the searches do, no longer one by one. Before a new model is scored that way, `level-no-unchecked-near` is scored both ways at every mark of the three games: the best find must be the same at every mark, and 99% of the finds of 0.05 or more need a partner within 1 px and
 0.01 (`look_speed.py`). Otherwise the round stops. Two best finds that only changed places are a tie and no change, if each has its partner in the other file; ties are counted and printed.
 
