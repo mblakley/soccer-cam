@@ -2,6 +2,37 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: `mix0` on the Hare's finds scored again with where they lie and how often something is found there (`mix0r`, `mix0rs`). Fixed before any path is chosen
+
+The scorer's form was found on the marks of Fairport 05.30 and Lakefront 06.07 by ranking at the marks; its weights for each game come from the other.
+
+**Why.** The Hare sees 256 px and no more. Two things it cannot see tell much about a find: how far it lies inside or outside the outline, and "furniture", how often the Hare has a find of 0.3 or more at the same place (15 px) in looks more than 10 s away. At 405 marks in play of the two games the ball is the Hare's best find at 200, scored again at 272, for Detector B at 306. A scorer with motion between two looks, the players' boxes and crowding as well came to 258, so the one used here (`rescore.py`) has only the Hare's score, the place and the furniture. Those 405 are marks with a look of the Hare within 2 frames and say how it ranks; the counts here judge all marks in play by the path, and the two are not to be set side by side.
+
+**`mix0r`.** The Hare's finds of the whole field, each score replaced by the scorer's probability, then exactly as `mix0`: the best 12 of a look, the same chooser, the charge `beside`, players at every 4th look. Furniture in the form "whole game": looks before and after, more than 10 s away, because the path is chosen after the recording has been looked at. Weights: Fairport 05.30 with those fitted on Lakefront 06.07; Lakefront 06.07 with those fitted on Fairport 05.30; Fairport 05.28 with those fitted on both. No game is judged with weights that saw its marks.
+
+**Written down before counting, read from the scorer's own check and the chooser's code, no path chosen:** the chooser drops every find under 0.05, and one under about 0.12 costs more than a miss. No find of the Hare lies under 0.05. As probabilities the ball stays at 0.05 or more at 128 of the 156 marks that listed it on Fairport 05.30 and at 186 of 244 on Lakefront 06.07, and 809 of 8,589 and 644 of 10,161 looks have no find left. So `mix0r` is expected to lose positions by its scale alone.
+
+**`mix0rs`: the scorer's order on the Hare's own scale.** Over all finds of a game, both halves together, the find with the nth highest probability gets the nth highest score the Hare gave in that game; of equal probabilities the one with the higher score of the Hare comes first. It uses no marks and has no number to choose. The chooser gets as many finds at each score as with `mix0`; only which finds are high changes. All else as `mix0r`. Both are counted, so that the cost of the scale alone can be seen.
+
+**Judged,** each of the two, by the closed rule against `b`, and against `mix0` beside it. "Clearly better than `mix0`" means more marks right in play on both games, with the interval by passage above zero on each. Then `b-hare-h` is counted on the finds of the better one as well (`b-hare-hr` or `b-hare-hrs`), as a way of its own.
+
+**Looked at before the table is trusted:**
+
+- The probabilities are lower than the Hare's scores, and the chooser weighs a score against a fixed price for a miss. If either loses mostly by having no position where `mix0` had one, that is said and nothing is changed on it here.
+- Furniture must not eat a ball that rests for long. Listed: the runs of looks at which `mix0` is on the ball (by the marks) or within 60 px of the strong PC's path, and `mix0r` or `mix0rs` has no position, with their lengths.
+
+Beside the usual columns: what the path lies on at the marks where it is not right (near the ball, a player, the outline, beside the field, open field). Hours: those of `mix0`; the scoring is arithmetic on saved finds, and its seconds for a game are given.
+
+## 2026-12-26 — Planned: what the 200 px beside the field cost and give (`mix0-150`, `mix0-100`). Fixed before a table or a path is counted
+
+**Why.** 70% (260 of 370) of the Hare's wrong best finds lie beside the field or on its outline. Its finds are kept up to 200 px beyond the outline; that was widened from 100 px before any result, so that balls out of play are not lost. The two narrower limits were planned with it, for a way still to be chosen; `mix0` is that way now.
+
+**First a table, no path** (`beyond_outline.py`), for Fairport 05.30 and Lakefront 06.07, by distance beyond the outline (inside, 0 to 25 px, 25 to 50, 50 to 100, 100 to 200): the Hare's finds of 0.3 or more a look among the best 12; at the looks beside a mark in play the wrong ones of them (over 60 px from the ball) and how often the best find is wrong and lies there; the marks in play whose ball lies there, and at how many the Hare lists it within 60 px.
+
+**Then `mix0` with the finds beyond 150 px and beyond 100 px dropped,** before the list is cut to the best 12, so that finds inside move up. All else as `mix0`. Judged by the closed rule against `b`, and beside it against `mix0`; the marks in play beyond the outline are shown apart, because there a narrower limit can cost. Hours with the crops such a search takes.
+
+No game shaped these two limits. A limit of 50 px would be read off the table; it is counted only if the table shows most wrong finds beyond 50 px and few marks, and its first line would then say that it was shaped on these games.
+
 ## 2026-12-26 — Planned: the Hare's scores read on Detector B's scale (`mix0m` to `mix3m`). Fixed before a curve or a path is counted
 
 **Why.** The chooser pays minus the logarithm of a find's score, and takes 0.8 from the Hare for as sure as 0.8 from Detector B. It is not: the Hare's ball has a middle score of 0.87 and its best wrong find 0.76, Detector B's ball 0.67. Every way with both finders' finds in one chooser lost to the Hare alone.
