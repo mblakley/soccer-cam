@@ -216,7 +216,8 @@ def test_the_hare_around_a_few_candidates_asks_detector_b(tmp_path):
     with (tmp_path / "out" / "tiles.csv").open() as f:
         rows = {r["way"]: r for r in csv.DictReader(f)}
     ways = [f"b-hare-w{k}{s}" for k in (1, 2, 5, 12) for s in "abc"]
-    assert list(rows) == ["b", "b-hare-mix0", *ways, "b-hare-w1e", "b-hare-w1e3"]
+    more = ["b-hare-f", "b-follow-g", "b-hare-w1e", "b-hare-w1e3"]
+    assert list(rows) == ["b", "b-hare-mix0", *ways, *more]
     assert rows["b"]["crops"] == rows["b-hare-mix0"]["crops"] == ""  # --passes fills it
     assert rows["b-hare-w5a"]["asked_by"] == "no-candidate:1"
     assert rows["b-hare-w5b"]["asked_by"] == "no-candidate:1 still:1"
@@ -227,6 +228,10 @@ def test_the_hare_around_a_few_candidates_asks_detector_b(tmp_path):
         return sum(any(abs(f[0] - ball(int(t))[0]) < 5 for f in r) for t, r in frames.items())  # fmt: skip
 
     assert saw_the_ball("b-hare-w5a") == 0 and saw_the_ball("b-hare-w5b") > 30
+    # Detector B sees the spare ball as well, so its check cannot tell; a tile at every look but the first
+    assert float(rows["b-hare-f"]["tiles_mean"]) == round((45 + 39) / 40, 2)
+    assert rows["b-hare-f"]["asked_by"] == rows["b-follow-g"]["asked_by"] == "no-candidate:1"  # fmt: skip
+    assert rows["b-follow-g"]["crops"] == "0.0" and saw_the_ball("b-follow-g") == 0
     # one candidate is one place to look at, also after Detector B has shown both things
     assert float(rows["b-hare-w1b"]["crops"]) < float(rows["b-hare-w5b"]["crops"])
     assert rows["b-hare-w1a"]["crops_least"] == "1"

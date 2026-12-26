@@ -94,3 +94,18 @@ def test_a_find_that_is_not_the_best_is_told_apart():
     got = droughts.count(range(0, 48, 8), b, hare, [(0, 80)], 20.0, GRID, lambda p: 20.0, 9.9, 1.2)  # fmt: skip
     first = got["the hare at the first ask of a drought"]
     assert (first["its best one is confirmed"], first["any of them is confirmed"]) == (0, 1)  # fmt: skip
+
+
+def test_the_asks_of_a_checked_candidate_go_by_cause():
+    b = {t: ball(1000, 0.3) if t < 400 else ball(1000, 0.1) for t in range(0, 800, 4)}
+    asked = {0: "no candidate", 160: "doubt", 900: "doubt"}
+    asked |= dict.fromkeys(range(480, 800, 8), "no candidate")
+    got = droughts.by_cause(asked, b, [(0, 800)], 20.0, 0.2, 7.2)
+    assert got["looks in the halves"] == 100
+    assert got["of them without a find of 0.2 on the whole field"] == 50
+    assert got["asks"]["doubt"]["asks"] == 1 and got["asks"]["doubt"]["nothing to find"] == 0  # fmt: skip
+    every = got["asks"]["all"]
+    assert (every["asks"], every["nothing to find"]) == (42, 40)
+    assert every["laptop hours for 90 minutes"] == pytest.approx(13_500 * 0.42 * 7.2 / 3600, abs=0.01)  # fmt: skip
+    long = got["droughts"]
+    assert (long["all"], long["longer than 10 s"], long["never answered"]) == (3, 1, 1)

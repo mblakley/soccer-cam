@@ -7,6 +7,7 @@ from training.experiments.hare.watch import (
     Watch,
     around,
     backwards,
+    checked,
     covered,
     doubts,
     follower,
@@ -51,6 +52,40 @@ def test_the_whole_field_is_searched_again_once_the_ball_is_lost_and_not_before(
     lost = [8 * i for i, w in enumerate(whole) if w]
     assert lost[0] == 0 and 200 < lost[1] <= 224
     assert max(lost) <= 312  # found again, so the whole field is left alone
+
+
+def on_a_head(until=160):
+    """The hare holds a head that scores well beside the ball it lost; the second finder sees the ball, and at the head nothing."""
+    ball = {t: [2000.0 + 5 * t, 900.0] for t in range(0, 640, 8)}
+    hare = {t: [[3000.0, 700.0, 0.8, 20.0]] + ([[*p, 0.6, 20.0]] if t < until else []) for t, p in ball.items()}  # fmt: skip
+    return ball, hare, {t: [[*p, 0.3, 20.0]] for t, p in ball.items()}
+
+
+def test_a_second_finder_that_sees_nothing_at_the_candidate_is_asked_for_the_whole_field():  # fmt: skip
+    ball, _, sure = on_a_head()
+    head = {t: [[*(p if t < 160 else [2790.0, 900.0]), 0.8, 20.0]] for t, p in ball.items()}  # fmt: skip
+    seen, did = checked(head, sure, GRID, 20.0, lambda at: 20.0)
+    # the ball leaves the head at 160; at 176 it is 3 ball widths away, and four looks without a find make it one of five
+    first, *later = did["asked"].items()
+    assert first == (0, "no candidate") and later[0] == (208, "doubt")
+    assert did["best"][208] == ball[208] and did["tiles"] == 80 - len(did["asked"])
+    # in its own tile the second finder's word counts, not the hare's
+    assert seen[96] == sure[96] and seen[192] == sure[192]
+
+
+def test_only_the_second_finder_starts_a_candidate_and_it_needs_no_hare():
+    ball, hare, sure = on_a_head()
+    hare = {t: [[5000.0, 700.0, 0.9, 20.0], *rows[1:]] for t, rows in hare.items()}
+    gone = {t: rows if t < 240 else [] for t, rows in sure.items()}
+    for finds in (hare, None):
+        _, did = checked(finds, gone, GRID, 20.0, lambda at: 20.0)
+        # after 240 nothing answers: it asks at every look, and the hare's head is never taken
+        assert {t for t in did["asked"] if t >= 264} == set(range(264, 640, 8))
+        assert all(at == ball[t] for t, at in did["best"].items())
+    assert (
+        min(t for t in did["asked"] if t) == 264
+    )  # without the hare never lost before
+    assert did["places"] == {} and did["crops_share"] == 0
 
 
 def lost_at(step, **more):

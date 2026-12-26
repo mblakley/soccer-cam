@@ -27,6 +27,9 @@ A candidate's worth fades look by look, for looks a fixed step apart. ``worth_fr
 much in 8 frames as it does in one look otherwise, so that a watch at every frame gives a ball up when one at every 8th would
 (2026-12-26). Seen at every frame, a ball is given up up to two of those steps sooner, because nothing waits for the next look.
 
+``checked`` is for a finder whose score cannot say that it holds a wrong thing (2026-12-26): a second finder looks at one tile around
+the candidate and says it; only that finder's look over the whole field starts a candidate.
+
 ``replay`` applies it to the saved finds of whole-field looks: a find counts only if a watched crop covers
 it. That shows what the path would lose and how many crops it would save, without searching again. With
 ``whole_finds`` another finder answers where the whole field is asked for, and the hare searches nothing at that look.
@@ -49,6 +52,8 @@ REST_PX, REST_S = 24.0, 1.0  # what stays there this long is at rest
 SIGNALS = ("still", "lonely", "jump")
 # a finished path is in doubt where it has no find, or rests, this long
 EMPTY_S, LONG_REST_S = 1.0, 5.0
+# a second finder is on the candidate with a find this good, so near; under MOST of the last OF looks: in doubt
+SURE, SURE_WIDTHS, MOST, OF, TILE = 0.2, 3.0, 2, 5, 560
 PARTED_S = 0.5  # two followers this long at different places
 
 
@@ -119,6 +124,7 @@ class Watch:
         self.grid = with_sides(grid)
         self.fps, self.k = fps, k
         self.worth_frames, self.last = worth_frames, None
+        self.start = START
         self.candidates: list[dict] = []
         self.weak_since = None
         self.whole = True
@@ -184,7 +190,7 @@ class Watch:
             | {"worth": 0.5 * f[2], "id": self.number + i}
             | {"rest_at": np.array(f[:2], float), "rest_t": t}
             for i, f in enumerate(finds)
-            if i not in used and f[2] >= START
+            if i not in used and f[2] >= self.start
         ]
         self.number += len(finds)
         self.candidates = sorted(kept, key=lambda c: -c["worth"])[: self.k]
@@ -260,6 +266,69 @@ def replay(
         "best": best,
         "places": places,
         "apart_share": apart / looks,
+    }
+
+
+def checked(
+    finds: dict | None, sure: dict, grid, fps: float, diameter
+) -> tuple[dict, dict]:
+    """One candidate, followed by ``finds`` and checked by ``sure``, the finds of a slower finder; as ``replay``, with ``tiles``, the
+    number of its single tiles.
+
+    ``sure`` looks at one tile around the candidate at every look. With a find of ``SURE`` or more within ``SURE_WIDTHS`` ball widths (never
+    under 6 px a width) at fewer than ``MOST`` of the last ``OF`` looks it is asked for the whole field, and also without a candidate. Its
+    best find there of ``SURE`` or more, if it has one, is the new candidate; nothing else starts one. The look that started it counts as the
+    first of the ``OF``. The chooser gets what ``sure`` found in its tile and, outside it, ``finds`` in the crops searched.
+    Without ``finds`` the tile lies where the candidate is expected, and what is found in it carries it on."""
+    watch, seen, crops, tiles = Watch(grid, fps, 1), {}, 0, 0
+    whole: list[bool] = []
+    said: list[bool] = []
+    asked: dict[int, str] = {}
+    best: dict[int, list] = {}
+    places: dict[int, list] = {}
+
+    def tile(t, at):
+        return [f for f in sure[t] if max(abs(f[0] - at[0]), abs(f[1] - at[1])) <= TILE / 2]  # fmt: skip
+
+    for t in sorted(sure):
+        doubt = len(said) >= OF and sum(said[-OF:]) < MOST
+        reason = "" if watch.candidates and not doubt else "doubt" if doubt else "no candidate"  # fmt: skip
+        whole.append(bool(reason))
+        if reason:
+            asked[t] = reason
+            seen[t], watch.candidates, watch.start = sure[t], [], SURE
+            watch.update(t, sure[t])
+            said = [True] * len(watch.candidates)
+        else:
+            at, watch.start = watch.expected(watch.candidates[0], t), math.inf
+            if finds is None:
+                own = seen[t] = tile(t, at)
+                watch.update(t, [f for f in own if f[2] >= SURE])
+            else:
+                places[t] = [at.tolist()]
+                chosen = around(watch.grid, [at])
+                crops += int(chosen.sum())
+                inside = [f for f in finds[t] if covered(watch.grid[chosen], f[:2])]
+                watch.update(t, inside)
+            if watch.candidates:
+                at = watch.candidates[0]["at"]
+            if finds is not None:
+                own, box = tile(t, at), np.array([[*at, TILE]], float)
+                seen[t] = own + [f for f in inside if not covered(box, f[:2])]
+            tiles += 1
+            near = SURE_WIDTHS * max(diameter(at), 6.0)
+            said.append(any(f[2] >= SURE and math.dist(f[:2], at) <= near for f in own))  # fmt: skip
+        if watch.candidates and watch.candidates[0]["t"] == t:
+            best[t] = watch.candidates[0]["at"].tolist()
+    looks = max(len(sure), 1)
+    return seen, {
+        "crops_share": crops / looks / max(len(watch.grid), 1),
+        "whole_field_share": sum(whole) / looks,
+        "whole_field_looks": whole,
+        "tiles": tiles,
+        "asked": asked,
+        "best": best,
+        "places": places,
     }
 
 

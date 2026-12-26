@@ -192,6 +192,28 @@ For later, nothing built: 294 of the 314 asks come from a weak candidate and 225
 
 What the asks cost in the other ways on this game: two candidates 13.9 per 1,000 looks (0.39 h), five 2.8 (0.08 h), twelve 0.1; one candidate followed forwards and backwards (`w1e`) 96.6 (2.69 h), with three looks where they part (`w1e3`) 134.7 (3.75 h).
 
+## 2026-12-26 — Planned: Detector B checks what the Hare holds (`b-hare-f`), and the same without the Hare (`b-follow-g`). Fixed before either path is counted
+
+The limits 0.2 and 2 of 5 were read off Fairport 05.30's marks; Detector B was trained on all three games.
+
+**Why.** On Fairport 05.30, retrained Hare, 280 marks in play (about 2% of play), one candidate (`w1a`) ends right at 72 (26%); Detector B at every 8th frame (`b`) at 237 (85%), the Hare alone over the whole field at 195 (70%), `w1d` at 177 (63%). At 190 of the 280 marks
+the Hare has the ball among its finds, but outside the crops searched. The watch held one thing for up to 464 s, and its holds of over 60 s make 36 minutes. In 10 of the 14 longest the thing moves like a player and scores 0.47 to 0.60 in the middle, so "weak" never asks. A score that
+heads and feet reach as well cannot say that the wrong thing is held. Detector B's saved finds at the candidate's place can: under 2 of the last 5 looks with a find of 0.2 or more within 3 ball widths (never under 6 px a width) is true at 207 of the 237 marks (134 pieces of 5 s) with
+the candidate off the ball, and at 2 of the 41 (28 pieces) with it on the ball. (At 60 px, as first counted: 198 of 226 and 3 of 52.)
+
+**`f`.** One candidate, followed by the Hare. At every 8th frame Detector B looks at one tile around it. With fewer than 2 of the last 5 looks as above, Detector B is asked for the whole field and the watch starts anew: its best find of 0.2 or more is the new candidate; the look that started it is the first of
+the five. Without a candidate it is asked too. Nothing else starts a candidate and the "weak" rule is gone. The chooser gets Detector B's finds in its tile and the Hare's in the searched crops outside it. **`g`** is the same without the Hare: Detector B's tile lies where its own last find is expected. If `g` equals `f`, the Hare adds
+only the frames between, and that is what is reported. Charged: a tile at every 8th frame, every whole-field ask, every choosing.
+
+**How a start at 0.2 was chosen.** By asks, not by marks. Asks for the whole field on 05.30, for 1,000 looks and in laptop hours a game, `f` | `g`: the watch as it was (start at 0.4, "weak" asks) 342, 9.5 h | 402, 11.2 h; without "weak" 258, 7.2 h | 185, 5.2 h; without it and with the start at 0.2 131, 3.6 h | 90, 2.5 h (taken; it
+adds no number); the same, the old candidate kept when Detector B finds nothing 117, 3.3 h | 88, 2.5 h. Those replays asked after four looks and not five, and let the Hare start candidates, so the asks counted now differ a little. The first of them, with the watch as it was and 60 px, also printed how often the candidate was on the ball at the marks; the
+other readings were never compared on marks and will not be.
+
+**Judged** by the closed rule against `b` on the three games, nothing changed after 05.30. 05.30 is the game it was shaped on; Lakefront 06.07 and Fairport 05.28 are the first test, Sullivan 06.06 the only clean one. Read first: time on a wrong object in play, the longest hold on a wrong object, the asks in laptop hours, and the droughts
+(`droughts.py --answer 0.2`): do the asks fall where Detector B has no find of 0.2 anywhere?
+
+**What it cannot show.** The tile is centred on the candidate, the saved finds come from tiles on a fixed grid, so a ball at the edge of either may be seen better or worse in the real run. The Hare is replayed at every 8th frame; between them it would see more.
+
 ## 2026-12-26 — Planned: is the product's path the experiment's?
 
 The counts of `beside` come from paths chosen by the code of this branch. The product branch `feat/ball-path-beside-field` has only that one charge, as the setting `select_framer_doubt_far_balls`. `product_path.py` gives the product's own code the finds the experiment's path of Fairport 05.30 was chosen

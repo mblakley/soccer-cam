@@ -16,10 +16,14 @@ files of a live run, ``clip_finds.py --whole-from``):
   for each repeated ask; ``any`` tries each of the hare's finds. A drought that is never answered is ``not judged``. A find that is not
   confirmed would have been followed for nothing, or is a ball the second finder does not see: this count cannot tell.
 
+``--answer 0.2`` is for the ways where the second finder also checks the candidate (``watch.checked``; 2026-12-26): a find that good answers
+an ask there. The hare's part is left out, because only the second finder starts a candidate in them. Printed instead: the asks by cause,
+and how many fall on looks where the second finder has no find that good on the whole field, so that there was nothing to find.
+
 Marks are not read.
 
 Usage: python -m training.experiments.hare.droughts --asks FILE [FILE ...] [--way b-hare-w1a] --game-dir DIR --field FIELD.json
-       --b FILE FILE --hare FILE FILE --hare-margin 200 --out FILE
+       [--answer 0.2] --b FILE FILE --hare FILE FILE --hare-margin 200 --out FILE
 """
 
 import argparse
@@ -37,11 +41,11 @@ FIRST_GAP_S = 1.0  # as first written
 EVERY = 8
 
 
-def sure(rows) -> list:
-    return [f for f in rows if f[2] >= START]
+def sure(rows, least=START) -> list:
+    return [f for f in rows if f[2] >= least]
 
 
-def split(asks, b: dict, halves, fps: float, first_written=False) -> list[dict]:
+def split(asks, b: dict, halves, fps: float, first_written=False, least=START) -> list[dict]:  # fmt: skip
     """The droughts in order: ``{"kind", "asks", "answered"}``."""
     out: list[dict] = []
     gap = round((FIRST_GAP_S if first_written else GAP_S) * fps)
@@ -53,7 +57,7 @@ def split(asks, b: dict, halves, fps: float, first_written=False) -> list[dict]:
                 now = {"kind": "start of a half" if first else "after a give-up", "asks": []}  # fmt: skip
                 out.append(now)
             now["asks"].append(t)
-            now["answered"] = bool(sure(b.get(t, [])))
+            now["answered"] = bool(sure(b.get(t, []), least))
     return out
 
 
@@ -138,6 +142,26 @@ def count(asks, b: dict, hare: dict, halves, fps: float, grid, size, tile_s: flo
     }  # fmt: skip
 
 
+def by_cause(asked: dict[int, str], b: dict, halves, fps: float, least: float, tile_s: float) -> dict:  # fmt: skip
+    """The asks of a way whose candidate the second finder checks: ``asked`` is ``{look: cause}``."""
+    inside = {t: why for t, why in asked.items() if any(lo <= t < hi for lo, hi in halves)}  # fmt: skip
+    looks = [t for t in b if t % EVERY == 0 and any(lo <= t < hi for lo, hi in halves)]
+    empty = {t for t in looks if not sure(b[t], least)}
+    hours = 13_500 / len(looks) * tile_s / 3600
+
+    def row(asks):
+        none = len(empty.intersection(asks))
+        return {"asks": len(asks), "for 1,000 looks": round(1000 * len(asks) / len(looks), 1), "laptop hours for 90 minutes": round(len(asks) * hours, 2), "nothing to find": none}  # fmt: skip
+
+    causes = {why: row([t for t in inside if inside[t] == why]) for why in sorted(set(inside.values()))}  # fmt: skip
+    return {
+        "looks in the halves": len(looks),
+        f"of them without a find of {least:g} on the whole field": len(empty),
+        "asks": causes | {"all": row(list(inside))},
+        "droughts": lengths(split(inside, b, halves, fps, least=least), fps),
+    }
+
+
 def main(argv=None):
     from training.experiments.hare.clip_path import join, read_game  # noqa: PLC0415
     from training.experiments.hare.common import active_ranges  # noqa: PLC0415
@@ -158,6 +182,7 @@ def main(argv=None):
     ap.add_argument("--b", type=Path, nargs="+", required=True)
     ap.add_argument("--hare", type=Path, nargs="+", required=True)
     ap.add_argument("--hare-margin", type=float, default=100)
+    ap.add_argument("--answer", type=float, help="a find of this score answers an ask, for the ways with a checked candidate")  # fmt: skip
     ap.add_argument("--only", help="FIRST:LAST, one half")
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
@@ -173,7 +198,12 @@ def main(argv=None):
     grid = crops_of(clip["size"], CROP, np.asarray(polygon, np.float32), a.hare_margin)
     size = ball_diameter(polygon, tuple(clip["size"]))
     tile_s = TILE_S * len(Grid(field_band_rect(polygon, *clip["size"])))
-    got = count(asks, join(a.b)[0], join(a.hare)[0], halves, clip["fps"], grid, size, tile_s, CROP_S * len(grid))  # fmt: skip
+    b = join(a.b)[0]
+    if a.answer:
+        asked = {int(t): why for d in docs for t, why in (d[a.way] if a.way else d)["asked"].items()}  # fmt: skip
+        got = by_cause(asked, b, halves, clip["fps"], a.answer, tile_s)
+    else:
+        got = count(asks, b, join(a.hare)[0], halves, clip["fps"], grid, size, tile_s, CROP_S * len(grid))  # fmt: skip
     a.out.write_text(json.dumps(got, indent=1, allow_nan=False))
     print(json.dumps(got, indent=1))
 

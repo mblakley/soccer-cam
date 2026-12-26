@@ -78,6 +78,9 @@ made-up picture; DirectML never timed. So tiles.csv gives the hours for several 
   b-hare-w1e     one candidate followed forwards and once more backwards from the end; where the two are more than WIDTHS ball widths
                  apart for half a second or more, Detector B looks at the middle of it. The chooser gets both followers' finds and
                  Detector B's. b-hare-w1e3 with three looks side by side
+  b-hare-f       (2026-12-26) one candidate, and at every look Detector B sees one tile around it; when it finds nothing at the candidate at
+                 more than 3 of 5 looks, it is asked for the whole field and its best find is the new candidate (watch.checked)
+  b-follow-g     the same without the Hare: Detector B's one tile follows its own last find. It shows what the Hare adds.
   In d, d3, e and e3 every find of a look over the whole field that the path does not go through starts a follower, backwards and
   forwards, and the path is chosen again (clip_path --repair). The Hare alone (mix0) saw everything already and needs none.
   tiles.csv then also has the share of a whole-field look the Hare searched, Detector B's passes for 1,000 looks, what asked for
@@ -124,6 +127,7 @@ WATCHED, STEPS = (1, 2, 5, 12), {"a": (), "b": ("still",), "c": ("still", "lonel
 # the way whose path is compared with, to say what the further looks of a way corrected
 BASE = {f"b-hare-w{k}{s}": f"b-hare-w{k}a" for k in WATCHED for s in ("b", "c", "d", "d3")}  # fmt: skip
 BASE |= {f"b-hare-w1{s}": "b-hare-w1a" for s in ("e", "e3")}
+BASE |= {"b-hare-f": "b-hare-w1a", "b-follow-g": "b-hare-w1a"}
 BASE |= {"b-hare-window8d": "b-hare-window8"}  # followed live (run_every_frame.ps1)
 BASE |= {f"b-hare-mix0{s}": "b-hare-mix0" for s in ("d", "d3")}
 SURE_S = 2.0  # a stretch on a wrong object this long has to be found out
@@ -424,6 +428,7 @@ def run_watch(b, hare, people, looks, polygon, size, fps, margin=100.0, ball_px=
     from training.experiments.hare.watch import (  # noqa: PLC0415
         CROP,
         backwards,
+        checked,
         parted,
         replay,
     )
@@ -477,6 +482,26 @@ def run_watch(b, hare, people, looks, polygon, size, fps, margin=100.0, ball_px=
             whole = [t for t, v in zip(looks, w["whole_field_looks"], strict=True) if v]
             what[way] = {"whole": whole, "best": w["best"], "places": w["places"]}
             what[way]["crops"] = round(w["crops_share"] * len(grid) * len(looks))
+
+    for way, followed in (("b-hare-f", mine), ("b-follow-g", None)):
+        kept, w = checked(followed, theirs, grid, fps, diameter)
+        frames = {t: best(rows, TOP) for t, rows in kept.items()}
+        counts = [tiles if v else 1 for v in w["whole_field_looks"]]
+        out[way] = (frames, counts, sum(map(len, frames.values())), 0)
+        reasons = collections.Counter(w["asked"].values())
+        watched[way] = {
+            "hare_share": round(w["crops_share"], 4),
+            "b_passes_per_1000_looks": round(1000 * w["whole_field_share"], 1),
+            "candidates_apart_share": 0.0,
+            "asked_by": " ".join(f"{r.replace(' ', '-')}:{n}" for r, n in sorted(reasons.items())),
+            "crops": round(w["crops_share"] * len(grid), 1),
+            "crops_least": int(followed is not None),
+            "again": 0,
+            "asked_later": 0,
+        }  # fmt: skip
+        what[way] = {k: w[k] for k in ("best", "places", "tiles", "asked")}
+        what[way]["whole"] = sorted(w["asked"])
+        what[way]["crops"] = round(w["crops_share"] * len(grid) * len(looks))
 
     # one candidate forwards and one backwards
     fore, w = replay(mine, mine, grid, fps, 1, alone_at=alone_at, whole_finds=theirs)
@@ -756,7 +781,7 @@ def write_called(a) -> None:
         whole = {w: set(d["whole"]) for w, d in what.items()}
         spent: dict[str, float] = {}  # laptop seconds of the Hare, by way
         for way in what:
-            spent[way] = what[way].get("crops", 0) * a.crop_s + what[way].get("again", 0) * AGAIN_S + what[way].get("later", 0) * ASKED_S  # fmt: skip
+            spent[way] = what[way].get("crops", 0) * a.crop_s + what[way].get("again", 0) * AGAIN_S + what[way].get("later", 0) * ASKED_S + what[way].get("tiles", 0) * TILE_S  # fmt: skip
         for way in a.ways:
             path = paths[way] if way in paths else load(a.paths / way)["path"]
             paths[way] = path

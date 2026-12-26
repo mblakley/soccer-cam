@@ -116,6 +116,20 @@ if ($Still -or $Watch) {
 }
 if ($Mixed) { $count += '--mixed' }
 if (-not (Test-Path "$Work\finds\tiles.csv")) { Run ($count + @('--out', "$Work\finds")) }
+elseif ($Watch -and @('b-hare-f', 'b-follow-g' | Where-Object { $_ -in $Only -and $_ -notin @((Import-Csv "$Work\finds\tiles.csv").way) })) {
+  # a folder counted before these ways existed: written anew, and the paths there stay only if their finds are the same
+  if (Test-Path "$Work\finds-new") { Remove-Item "$Work\finds-new" -Recurse }
+  Run ($count + @('--out', "$Work\finds-new"))
+  foreach ($f in Get-ChildItem "$Work\finds" -Filter 'b*.json') {
+    if ((Get-FileHash $f.FullName).Hash -ne (Get-FileHash "$Work\finds-new\$($f.Name)").Hash) { Stop-Run "refused: $($f.Name) is not the same any more; count into a new folder" }
+  }
+  Rename-Item "$Work\finds" "finds-before-$(Get-Date -Format HHmmss)"
+  Rename-Item "$Work\finds-new" 'finds'
+}
+foreach ($w in @('b-hare-f', 'b-follow-g' | Where-Object { $Watch -and $_ -in $Only -and -not (Test-Path "$Work\droughts-$_.json") })) {
+  Run (@('-m', 'training.experiments.hare.droughts', '--asks', "$Work\finds\watched.json", '--way', $w, '--answer', '0.2', '--game-dir', $seg, '--field', $field,
+         '--b') + $players + @('--hare') + $HareRows + @('--hare-margin', $margin, '--out', "$Work\droughts-$w.json"))
+}
 if ($Watch -and -not $BallPx -and -not (Test-Path "$Work\droughts-b-hare-w1a.json")) {   # how long it goes on asking for the whole field
   Run (@('-m', 'training.experiments.hare.droughts', '--asks', "$Work\finds\watched.json", '--way', 'b-hare-w1a', '--game-dir', $seg, '--field', $field,
          '--b') + $players + @('--hare') + $HareRows + @('--hare-margin', $margin, '--out', "$Work\droughts-b-hare-w1a.json"))
@@ -138,6 +152,7 @@ for ($round = 1; $round -le $rounds.Count; $round++) {
   $ways = $every_way
   if ($Only) {
     $needed = @($Only) + 'b' + @($Only | Where-Object { $_ -match '^b-hare-w\d+(b|c|d3?|e3?)$' } | ForEach-Object { $_ -replace '[bcde]3?$', 'a' })
+    if ($Only -match '^b-(hare-f|follow-g)$') { $needed += 'b-hare-w1a' }
     if ($Only -match '^b-hare-mix0d3?$') { $needed += 'b-hare-mix0' }   # what the further looks corrected is told against these
     $ways = @($ways | Where-Object { $_ -in $needed })
   }
@@ -153,7 +168,7 @@ for ($round = 1; $round -le $rounds.Count; $round++) {
       elseif ($base[$w]) { @('--finds', "$Work\finds\$($base[$w]).json", '--ask', "$Work\finds\b.json", '--ask-run', $(if ($w -match 'd3$') { '3' } else { '1' })) }
       else { @('--finds', "$Work\finds\$w.json") }
     if ($w -match '^b-hare-w\d+[de]3?$') { $call += @('--hare-margin', $margin) + $sized + @('--repair') + $HareRows }
-    if ($w -match '^b-hare-(mix|crops|w)\d') { $call += '--players-every', "$PlayersEvery" }
+    if ($w -match '^b-hare-(mix|crops|w)\d|^b-hare-f$|^b-follow-g$') { $call += '--players-every', "$PlayersEvery" }
     $calls += , ($call + @('--every', '8', '--crowd', $Crowd, '--framing', 'wide45', '--out', $o, '--require-clean'))
   }
   Run-Together $calls "$Work\logs\$round-$(Get-Date -Format HHmmss)" 3   # a whole game's path takes over 2 GB
