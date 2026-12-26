@@ -2,6 +2,23 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-25 — Found: in Lakefront 06.10 the reference detector's saved finds have the wrong time, the marks are right
+
+The count for the panel test (`panel_test.py count`, code `e8b97c4f`) now says how far the nearest saved find of the reference
+detector lies from the marks of each set, also if the marks were up to 8 frames earlier or later. In 11 of the 12 open games the
+larger sets fit best at their own frame, most at 3 to 5 px. In Lakefront 06.10 two of the five sets fit four to six frames later: 15.1 px at their own
+frame and 4.8 four frames later (59 marks), 26.3 and 8.7 six frames later (92 marks).
+
+**Which side is wrong.** The hare's saved finds of the same game (v9 seed 1, 101 marks, decoded by our own code) lie 1.1 to 2.6 px
+from the marks in every set, median, wherever it has a find within 150 px (80 of 101). So the marks have the right time and the
+reference detector's saved finds do not. Training on these marks is not touched.
+
+**What it changes.** At a small radius the reference detector looks worse on this game than it is: a comparison of the hare with it
+on Lakefront 06.10 is not to be used until its finds have the right time. The path figures, judged at 5 degrees, use the marks and
+our own finds. The held-out games have not been checked for this; it has to be done before the hare is compared with the reference
+detector there, and needs only the marks and the saved finds.
+
+
 ## 2026-12-25 — Result: on a laptop the parts of the two-stage search side by side take nearly as long as one after another
 
 `laptop_load.py` at `62768a98` on an i7-1270P with Iris Xe, two minutes a run, one run each, pictures of a real game. A look every 8 frames, 20 frames a second.
@@ -33,6 +50,11 @@ and B, five cuts 0.2 s apart around one spot, a thin ring in the middle one. The
   of the other kind, with 0.2 they offer 179 and 62. Near spots lie at least 100 px apart, not 60, because a near ball needs a ring of 40 px (far: 60 px apart, ring 24 px).
 - Also fixed before the draw: the hardest first. In a frame the wrong find with the highest score is shown, and each game gives its moments with the highest such scores first (of two finds the weaker one
   counts). A frame serves one kind only. Answers above and below a score of 0.4 are reported apart. Ten moments of other passages are drawn first (`--dry`) to see whether the pictures can be read; the sizes stay fixed after that.
+- **Four more changes after the ten trial pictures, before the draw.** The question, the kinds, the numbers and what counts as passed stay.
+  - *A mark is left out when a find lies just outside its ring and none inside.* In one trial picture the mark lay 48 px beside the ball, twice the ring's radius: a careful judge says "neither" and would be counted wrong.
+  - *A cut is 16 balls wide, between 208 and 624 px.* Where the camera is low, one player filled a cut of 208 px.
+  - *A game is left out whole when its marks fit the finds far better some frames earlier or later.* That is Lakefront 06.10, see the entry above.
+  - *Held-out sets of marks inside open games are left out.* The first version refused held-out games only and would have drawn from one such set (Upper 90 05.10). None of the ten trial pictures did.
 - Not certain: assistants have looked at some frames of these games before. The judges are fresh and know nothing of that.
 
 ## 2026-12-25 — A growing list of test cases for the path chooser
