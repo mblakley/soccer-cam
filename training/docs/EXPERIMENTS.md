@@ -19,12 +19,18 @@ saved camera paths.
 - **A stretch:** the middle of one camera's picture lies outside the other's for 2 s or longer, in play as the table has it; stretches less than 2 s apart are one. The count is reported beside a plain 25 degrees between the pans,
   and with the stretches of 1 to 2 s, before a picture is made.
 - **Moments:** one for each 3 s of a stretch of the new version. A part that has human marks is known from them and is not asked.
-- **The test of the judges:** one moment at a mark for every stretch that has marks, also from the two versions that failed (no charge, charge in metres), because the new one alone has too few. Both judges
-  together must be right on at least nine in ten; a moment they leave open or answer differently is not right. With fewer than 15 such stretches the result says so.
+- **The test of the judges:** one moment at a mark for every stretch that has marks. The new version alone has too few, so stretches of the two versions that failed (no charge, charge in metres) are added, for this test only, up to 60
+  stretches in all, in turn from each side and each thing a mark can say. A mark closer than 5% of a picture's width to a frame's edge, inside or outside, is left out: it would test eyesight.
+- **It counts marked moments, for each judge alone.** "Can't tell" is not right. Passed when each of the two is right on at least nine in ten. Near and far, and answers with the ball itself seen or not, are told apart. Fewer than 15 moments: the
+  result says so.
 - **What a judge sees:** ten pictures a moment, none below half size except one small overview that only shows where the views lie. The cameras are called A and B by a draw for each stretch; colour, thickness and which frame lies on top go by the
-  letter. No mark, find, ring or outline. Random names, moments with and without marks mixed. The question is `QUESTION` in the program.
-- **Two judges, of different models,** each a fresh one for a batch, told nothing of versions. The result is in seconds: the match ball in the new version's picture, in the release's, both, neither, open; stopped play apart.
-- More than 60 stretches or 150 moments: no pictures before the plan is changed.
+  letter. No mark, find, ring or outline. The question is `QUESTION` in the program; it also asks whether the ball itself was seen, because the new version goes by the players too, and a judge who only follows them agrees with it for the same
+  reason, right or wrong.
+- **Batches of five moments under random names.** The first batches hold every moment with a mark and half as many without; the rest is judged only after a pass. No batch has two moments of one stretch.
+- **Two judges, of different models,** each a fresh one for a batch, told nothing of versions. The result is in seconds: the match ball in the new version's picture, in the release's, both, neither, open; stopped play apart, the ball seen apart.
+- More than 60 stretches or about 150 moments (the program refuses from 160): no pictures before the plan is changed.
+- **Counted before any picture** (code `418636f6`), stretches and seconds of the new version against the release: Lakefront 06.07 13 and 140 s (by 25 degrees between the pans 10 and 113 s), Fairport 05.28 22 and 193 s (18, 169 s), Fairport 05.30 14
+  and 112 s (13, 98 s). Of 1 to 2 s: 0, 2 and 1. Marks answer 55 s of the 445 s.
 
 ## 2026-12-25 — Result: the panel does not pass on the near side; the far side is open
 

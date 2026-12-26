@@ -5,8 +5,9 @@ takes them all. Two cameras are apart when the middle of one picture lies outsid
 from ``LONG_S`` on, and stretches less than ``LONG_S`` apart are one. The rule and the question were committed before a judge saw
 a picture (EXPERIMENTS.md, "the cameras apart").
 
-- One question a stretch at a person's mark, the one nearest the stretch's middle: the test of the judges. It takes the
-  stretches of the new version that have marks, and those of the versions given with ``--also``, which wander off elsewhere.
+- One question a stretch at a person's mark, the one nearest the stretch's middle of those that lie ``EDGE`` of a picture's width or more
+  from both frames' edges: the test of the judges. It takes the stretches of the new version that have such marks, and, up to
+  ``MOST`` stretches in all, those of the versions given with ``--also``, evenly by side and by what the mark says.
 - Every stretch of the new version is cut into equal parts of about ``PART_S``. A part with marks is known from them; for each other
   part there is one question, at its middle.
 
@@ -14,11 +15,13 @@ a picture (EXPERIMENTS.md, "the cameras apart").
 ``draw``   writes ten pictures a question into ``<out>/pictures/batch01`` ..: a small overview with both cameras' frames, the field at
            the moment in three pieces of half size, and what A and B show ``AROUND_S`` before, at and after the moment, never below half
            size. Which camera is A is drawn once a stretch; colour, thickness and which frame lies on top go by the letter.
-           Questions with and without marks are mixed under random names. ``private/list.csv`` says which is which and how much each
+           Names are random; the first batches hold every question with a mark and half as many without, and no batch has two questions
+           of one stretch. ``private/list.csv`` says which is which and how much each
            picture is shrunk, ``private/key.csv`` what the mark says; no judge gets a path to ``private``. More than ``MOST`` stretches or
            questions are refused.
-``score``  reads ``<answers>/<judge>/batch01.txt`` .. of exactly two judges: a line a question, ``1a2b3c, A, no, why``. Where the two
-           differ or cannot tell, the place is open.
+``score``  reads ``<answers>/<judge>/batch01.txt`` .. of exactly two judges: a line a question, ``1a2b3c, A, yes, no, why``. The judges'
+           test counts marked moments for each judge alone, "can't tell" is not right, and both must reach ``RIGHT``; near and far, and answers
+           with the ball itself seen or not, are told apart. Elsewhere, where the two differ or cannot tell, the place is open.
 
 The pictures show players: keep them and the lists out of the repository. Held-out games are refused.
 
@@ -47,8 +50,13 @@ from training.experiments.hare.field_score import staged_frames
 SCHEMA = "hare_cameras_apart/1"
 PAN_DEG, LONG_S, SHORT_S, PART_S, AROUND_S, FREE_S = 25.0, 2.0, 1.0, 3.0, 0.5, 5.0
 STEP = 4  # frames between two looks at whether the cameras are apart
-MOST = (60, 150)  # stretches, questions
-BATCH, SEED = 8, 20261225
+MOST = (60, 160)  # stretches, questions
+EDGE = 0.05  # of a picture's width: a mark closer to a frame's edge tests eyesight, not judgement
+RIGHT, FEW = (
+    0.9,
+    15,
+)  # of the marked moments, for each judge; fewer moments than this are reported as few
+BATCH, SEED = 5, 20261225
 WIDE, SEEN, PIECE = (
     1560,
     1200,
@@ -59,7 +67,11 @@ FRAME = {
     "A": ((0, 255, 255), 3),
     "B": ((255, 128, 0), 3),
 }  # yellow, blue; B is drawn last
-SAID, STOPPED = ("A", "B", "both", "neither", "can't tell"), ("yes", "no", "can't tell")
+SAID, SEEN, STOPPED = (
+    ("A", "B", "both", "neither", "can't tell"),
+    ("yes", "no"),
+    ("yes", "no", "can't tell"),
+)
 QUESTION = """A fixed camera films a whole youth soccer field. Two views of it, A and B, are compared. For every question there are ten pictures:
 
 - `NAME-0-field.jpg`: the whole field at the moment, very small, only to show where the views lie. The yellow frame is view A, the blue frame is view B.
@@ -69,12 +81,13 @@ QUESTION = """A fixed camera films a whole youth soccer field. Two views of it, 
 
 Question 1: at the moment itself, where is the ball the game is played with: in A, in B, in both, in neither, or can't you tell?
 There can be more than one ball. A ball that lies still away from the players, or that a child, a substitute or another team plays with, is not the one. The ball is often tiny or hidden. Then use the players of both teams: where they run, where they look, where they crowd. Say "can't tell" only if neither the ball nor the players tell you.
-Question 2: is play stopped at that moment (ball out, foul, substitution, celebration): yes, no, or can't you tell?
+Question 2: did you see the ball itself, or did you go by the players? Yes if you saw it, otherwise no.
+Question 3: is play stopped at that moment (ball out, foul, substitution, celebration): yes, no, or can't you tell?
 
-Which view is A was drawn at random, and no answer is more likely than another. Use only the pictures.
+Which view is A was drawn at random: A and B are equally likely to be either view. Use only the pictures.
 
 Answer with one line per question, in this form and nothing else:
-NAME, <A | B | both | neither | can't tell>, <yes | no | can't tell>, <one sentence why>
+NAME, <A | B | both | neither | can't tell>, <ball seen: yes | no>, <play stopped: yes | no | can't tell>, <one sentence why>
 """
 
 
@@ -124,6 +137,55 @@ def parts(first: int, last: int, fps: float) -> list[tuple[int, int]]:
     return list(zip(edges, edges[1:], strict=False))
 
 
+def clear_of_edges(rendered, commands, xy, t: int) -> bool:
+    """Whether the ball's place lies away from the edge of every one of these pictures, inside or outside."""
+    from training.cli.cohort_measure import clip_command, output_border  # noqa: PLC0415
+
+    for command in commands:
+        border = output_border(*rendered.maps(clip_command(command), t)[2:])
+        away = cv2.pointPolygonTest(border.reshape(-1, 1, 2), xy, True)
+        if abs(away) < EDGE * np.ptp(border[:, 0]):
+            return False
+    return True
+
+
+def evenly(some: list[dict], wanted: int, rng: random.Random) -> list[dict]:
+    """``wanted`` of them, in turn from each side and each thing a mark can say."""
+    kinds: dict[tuple, list] = {}
+    for q in rng.sample(some, len(some)):
+        says = "ours" if q["truth"] == q["ours"] else q["truth"]
+        kinds.setdefault((q["side"], says), []).append(q)
+    out = []
+    while len(out) < wanted and any(kinds.values()):
+        for kind in sorted(kinds):
+            if kinds[kind] and len(out) < wanted:
+                out.append(kinds[kind].pop())
+    return out
+
+
+def batches(some: list[dict], rng: random.Random) -> list[dict]:
+    """The questions with their batch: the test first, mixed with others, and never two of one stretch together."""
+    marked = [q for q in some if q["set"] == "marked"]
+    others = rng.sample(
+        [q for q in some if q["set"] != "marked"], len(some) - len(marked)
+    )
+    n, out = min(len(others), len(marked) // 2), []
+    for group in (marked + others[:n], others[n:]):
+        filled: list[list[dict]] = []
+        # the longest stretches first, so that their questions still find enough batches
+        size = Counter((q["game"], q["first"]) for q in group)
+        for q in sorted(rng.sample(group, len(group)), key=lambda q: -size[q["game"], q["first"]]):  # fmt: skip
+            free = [b for b in filled if len(b) < BATCH and all((o["game"], o["first"]) != (q["game"], q["first"]) for o in b)]  # fmt: skip
+            if len(filled) < -(-len(group) // BATCH) or not free:
+                filled.append([q])
+            else:
+                min(free, key=len).append(q)
+        for b in filled:
+            number = 1 + (out[-1]["batch"] if out else 0)
+            out += [q | {"batch": number} for q in rng.sample(b, len(b))]
+    return out
+
+
 def seen_by(mark: dict, ours: str, theirs: str) -> str:
     """Whose picture has the ball at this mark, by the rows of ``game_table``."""
     a, b = (mark[f"{w}_in_picture"] == "1" for w in (ours, theirs))
@@ -140,8 +202,9 @@ def questions(apart: dict, marks: list[dict], fps, play, ours, theirs, also):
             taken.append((first, last))
             here = [m for m in marks if first <= int(m["frame"]) < last]
             base = {"ours": way, "first": first, "last": last}
-            if here:
-                m = min(here, key=lambda m: (abs(int(m["frame"]) - (first + last) / 2), int(m["frame"])))  # fmt: skip
+            clear = [m for m in here if m["clear"][way]]
+            if clear:
+                m = min(clear, key=lambda m: (abs(int(m["frame"]) - (first + last) / 2), int(m["frame"])))  # fmt: skip
                 marked.append(base | {"at": int(m["frame"]), "seconds": (last - first) / fps, "truth": seen_by(m, way, theirs), "in_play": m["in_play"], "side": m["side"]})  # fmt: skip
             if way != ours:
                 continue
@@ -226,6 +289,12 @@ def opened(a, held) -> list[dict]:
             for first, last in play:
                 apart[w] |= middle_outside(rendered, got[w]["camera"], got[a.theirs]["camera"], first, last)  # fmt: skip
             run_version.progress(f"{name}: {w} is compared")
+        for m in marks:
+            t, xy = int(m["frame"]), (float(m["ball_x"]), float(m["ball_y"]))
+            m["clear"] = {
+                w: not apart[w][t] or clear_of_edges(rendered, [got[w]["camera"][t], got[a.theirs]["camera"][t]], xy, t)
+                for w in apart
+            }  # fmt: skip
         games.append({"name": name, "folder": Path(folder), "json": gj, "paths": got, "fps": got[a.ours]["fps"]}
                      | {"marks": marks, "play": play, "view": rendered, "apart": apart})  # fmt: skip
     return games
@@ -240,16 +309,18 @@ def asked(games: list[dict], a) -> tuple[list[dict], list[dict]]:
         some += [{"game": g["name"], "set": "unmarked"} | q for q in unmarked]
         known += [{"game": g["name"]} | q for q in parts_]
     rng = random.Random(SEED)
+    own = [q for q in some if q["ours"] == a.ours]
+    room = MOST[0] - len({(q["game"], q["first"]) for q in own})
+    some = own + evenly([q for q in some if q["ours"] != a.ours], max(0, room), rng)  # fmt: skip
     letters: dict[tuple, list] = {}
     for q in some:
         key = (q["game"], q["ours"], q["first"])
         if key not in letters:
             letters[key] = rng.sample([q["ours"], a.theirs], 2)
         q["A"], q["B"] = letters[key]
-    rng.shuffle(some)
-    names = rng.sample(range(16**5, 16**6), len(some))
-    for n, q in enumerate(some):
-        q["id"], q["batch"] = f"{names[n]:06x}", n // BATCH + 1
+    some = batches(some, rng)
+    for q, name in zip(some, rng.sample(range(16**5, 16**6), len(some)), strict=True):
+        q["id"] = f"{name:06x}"
     return some, known
 
 
@@ -342,7 +413,7 @@ def draw(a) -> None:
         "schema": SCHEMA,
         "version": version,
         "paths": {g["name"]: {w: p["settings"] for w, p in g["paths"].items()} for g in games},
-        "rule": {"long_s": LONG_S, "part_s": PART_S, "around_s": AROUND_S, "free_s": FREE_S, "step": STEP, "seed": SEED},
+        "rule": {"long_s": LONG_S, "part_s": PART_S, "around_s": AROUND_S, "free_s": FREE_S, "step": STEP, "edge": EDGE, "right": RIGHT, "seed": SEED},
         "list_sha256": sha256_bytes((private / "list.csv").read_bytes()),
         "key_sha256": sha256_bytes((private / "key.csv").read_bytes()),
         "question_sha256": sha256_bytes(QUESTION.encode()),
@@ -353,11 +424,11 @@ def draw(a) -> None:
 
 
 def read_answers(text: str, names: set[str]) -> dict[str, tuple[str, str, str]]:
-    """``{question: (where, stopped, why)}`` of one judge's batch: every question once, nothing else."""
+    """``{question: (where, seen, stopped, why)}`` of one judge's batch: every question once, nothing else."""
     out = {}
     for line in text.replace("\u2019", "'").strip().splitlines():
-        got = [p.strip() for p in line.split(",", 3)]
-        if len(got) != 4 or got[0] not in names or got[0] in out or got[1] not in SAID or got[2] not in STOPPED:  # fmt: skip
+        got = [p.strip() for p in line.split(",", 4)]
+        if len(got) != 5 or got[0] not in names or got[0] in out or any(v not in may for v, may in zip(got[1:4], (SAID, SEEN, STOPPED), strict=True)):  # fmt: skip
             raise SystemExit(f"refused: not an answer to this batch: {line!r}")
         out[got[0]] = tuple(got[1:])
     if out.keys() != names:
@@ -373,7 +444,7 @@ def score(a) -> None:
     with (a.panel / "private" / "list.csv").open(newline="", encoding="utf-8") as f:
         listed = {r["id"]: r for r in csv.DictReader(f)}
     with (a.panel / "private" / "key.csv").open(newline="", encoding="utf-8") as f:
-        key = {r["id"]: r["truth"] for r in csv.DictReader(f)}
+        key = {r["id"]: r for r in csv.DictReader(f)}
     known = []
     if (a.panel / "private" / "known.csv").exists():
         with (a.panel / "private" / "known.csv").open(newline="", encoding="utf-8") as f:  # fmt: skip
@@ -393,27 +464,37 @@ def score(a) -> None:
         q, (x, y) = listed[i], (said[j][i] for j in judges)
         who = {"A": q["A"], "B": q["B"]}
         both = [who.get(v[0], v[0]) for v in (x, y)]
+        mark = key.get(i, {})
         rows.append({"id": i, "set": q["set"], "game": q["game"], "at": q["at"], "seconds": q["seconds"]}
-                    | {f"{j}": w for j, w in zip(judges, both, strict=True)}
-                    | {"answer": agreed(*both), "stopped": agreed(x[1], y[1]), "truth": key.get(i, "")}
-                    | {f"{j} why": v[2] for j, v in zip(judges, (x, y), strict=True)})  # fmt: skip
+                    | dict(zip(judges, both, strict=True))
+                    | {f"{j} saw the ball": v[1] for j, v in zip(judges, (x, y), strict=True)}
+                    | {"answer": agreed(*both), "stopped": agreed(x[2], y[2]), "truth": mark.get("truth", ""), "side": mark.get("side", "")}
+                    | {f"{j} why": v[3] for j, v in zip(judges, (x, y), strict=True)})  # fmt: skip
         if q["set"] == "unmarked":
-            line = seconds.setdefault(agreed(x[1], y[1]), Counter())
-            line[agreed(*both)] += float(q["seconds"])
+            saw = "seen by both" if x[1] == y[1] == "yes" else "from the players"
+            line = seconds.setdefault(f"stopped: {agreed(x[2], y[2])}", Counter())
+            line[f"{agreed(*both)}, {saw}"] += float(q["seconds"])
     write_csv(a.out / "answers.csv", rows)
     test = [r for r in rows if r["set"] == "marked"]
+
+    def right(judge, some):
+        return [sum(r[judge] == r["truth"] for r in some), len(some)]
+
     doc = {
         "marked": {
-            "questions": len(test),
-            "both judges right": sum(r["answer"] == r["truth"] for r in test),
-            "both judges wrong alike": sum(r["answer"] not in ("open", r["truth"]) for r in test),
-            "open": sum(r["answer"] == "open" for r in test),
-        } | {f"{j} alone right": sum(r[j] == r["truth"] for r in test) for j in judges},
-        "seconds the marks answer": dict(sum((Counter({("play " if r["in_play"] == "1" else "stopped ") + r["truth"]: float(r["seconds"])}) for r in known), Counter())),
-        "seconds without marks, by 'is play stopped' and answer": {p: {k: round(v, 1) for k, v in c.items()} for p, c in seconds.items()},
+            "moments": len(test),
+            "few": len(test) < FEW,
+            "both wrong alike": sum(r["answer"] not in ("open", r["truth"]) for r in test),
+        } | {j: {"right": right(j, test)}
+             | {side: right(j, [r for r in test if r["side"] == side]) for side in ("near", "far")}
+             | {f"ball seen: {v}": right(j, [r for r in test if r[f"{j} saw the ball"] == v]) for v in SEEN}
+             for j in judges},
+        "seconds the marks answer": dict(sum((Counter({("in play, " if r["in_play"] == "1" else "stopped, ") + r["truth"]: float(r["seconds"])}) for r in known), Counter())),
+        "seconds without marks": {p: {k: round(v, 1) for k, v in c.items()} for p, c in seconds.items()},
     }  # fmt: skip
-    # nine in ten, a question left open counts as not right
-    doc["marked"]["passed"] = bool(test) and doc["marked"]["both judges right"] >= 0.9 * len(test)  # fmt: skip
+    doc["marked"]["passed"] = bool(test) and all(
+        doc["marked"][j]["right"][0] >= RIGHT * len(test) for j in judges
+    )
     (a.out / "score.json").write_text(json.dumps(doc, indent=1))
     print(json.dumps(doc, indent=1))
 
