@@ -2,7 +2,46 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Result, second game: the Hare asked by a signal (`b-hare-h`) fails on Lakefront 06.07 too, at 5.7 hours. It ends here
+
+0.4 and two places were read from a throwaway count on Fairport 05.30; Detector B was trained on all three games, so on a new game its tile will give a sure find less often and the Hare will look more often than here. MacBook, commit 5c2b4212, 504 marks in play (near 98, far 406). Players at every 4th look for `b-hare-h` and `mix0`. `b-hare6-prev` is from the count at commit b7f0d819 on the 4070 laptop; its share with the strong path was not made.
+
+| way | right | near | far | within 3 widths | in the picture | gaps over 5 s | wrong object | with the strong path | tiles a look | hours |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `b` | 460 (91%) | 86 (88%) | 374 (92%) | 379 (75%) | 497 (99%) | 7 | 1.7% | 86.8% | 60 | 42.1 |
+| `b-hare-h` | 408 (81%) | 80 (82%) | 328 (81%) | 319 (63%) | 457 (91%) | 30 | 5.6% | 65.9% | 1.8 | 5.7 |
+| `b-hare6-prev` | 450 (89%) | 91 (93%) | 359 (88%) | 360 (71%) | 491 (97%) | 3 | 1.4% | - | 5.3 | 12.5; 10.1 with players at every 4th look |
+| `mix0` | 376 (75%) | 52 (53%) | 324 (80%) | 292 (58%) | 447 (89%) | 0 | 15.6% | 58.4% | 0 | 6.9 |
+
+- **Read first.** Time on a wrong object in play 5.6%. Longest hold on a wrong object against the strong path: 37.7 s for the path and for the last place, and `b` has the same one; by the marks 2.0 s. Of the last place's 148 holds of 2 s or more against the strong path the tile had a find of 0.4 or more throughout at 9 (65.4 s together, the longest 37.7 s); by the marks at 0 of 1. The Hare searched at 46% of the looks.
+- **Closed rule against `b`:** fails on the marks. -10.3 points (lower end -19.0), near -6.1, far -11.3. No new stretch over 5 s without the ball by the marks; 5.7 h is under 8. Hours: film 1.23, reading 0.30, crops 1.93, tiles 1.09, players 0.80, choosing 0.34.
+- **Against `mix0`:** 82 marks gained, 50 lost, net +32 (-20 to +77): not clear.
+- **Where it loses to `b`:** no position at 57 marks and a wrong one at 39; `b` 12 and 32. The path has 30 gaps over 5 s in play, `b` has 7. As on 05.30 it lacks finds more than it is misled.
+
+**The path's stretches of 5 s or more, more than 60 px from the strong path.** By the marks there is none. The strong path is a stand-in and not the truth.
+
+| at second | frame | length, s | looks in it at which the Hare was asked |
+|---|---|---|---|
+| 1041 | 20760 | 12.0 | 20 |
+| 1054 | 21024 | 5.2 | 6 |
+| 1081 | 21560 | 5.6 | 0 |
+| 1975 | 39392 | 5.6 | 0 |
+| 1992 | 39736 | 8.8 | 1 |
+| 2302 | 45904 | 9.2 | 3 |
+| 2919 | 58216 | 37.7 | 0 |
+| 2958 | 58992 | 7.2 | 1 |
+| 3476 | 69320 | 5.2 | 8 |
+| 3786 | 75504 | 8.0 | 4 |
+| 3873 | 77256 | 6.4 | 1 |
+| 4525 | 90248 | 9.2 | 10 |
+
+In three of the twelve the Hare was never asked, in four more at 1 to 3 looks. Two of the twelve, at 2919 and 2958 s, are stretches of `b` too.
+
+**The rule's end.** It said the way ends if it fails on two of the three games. It failed on Fairport 05.30 and here, so it is not counted on Fairport 05.28. `b-hare-h` stays only as the way the second choosing (`-twice`) starts from.
+
 ## 2026-12-26 — Planned: what a find costs the path chooser, three other prices for `mix0` (`-8p12`, `-8p24`, `-8c12`). Fixed before a path is counted
+
+**Cut the same day, before a path of any of the three was counted: only `-8c12` is counted.** `mix0r` stands as the count of `-8p12`, for the reason given below. `-8p24` falls away because the finds ranked 13 to 24 by the scorer's probability cost more than a miss. The rule for `-8c12` is unchanged. Added to its table: how many of each game's finds cost less than a miss (2.1) under the curve. The two curves were read before this note, after the rule: a find costs less than a miss from a score of about 0.75 on with the curve of Fairport 05.30, about 0.82 with that of Lakefront 06.07. It is counted after the second choosing (`-twice`).
 
 The idea came from an analysis of the 74 marks of Fairport 05.30 and Lakefront 06.07 at which `mix0` was offered the ball and did not take it; it is counted on the same two games. The scorer's form was found on them too. Its weights and the curve below are always fitted on the other game.
 
