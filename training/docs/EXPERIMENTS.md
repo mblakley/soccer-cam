@@ -31,6 +31,9 @@ First by game, near and far (Lakefront 06.07: 98 and 406 marks; Fairport 05.28: 
 - **The rule.** `no-unchecked-near` and `clean` are out: far away they are 3.3 and 2.5 points under `plain`, and 2 are allowed. An arm that is out
   far away takes no part near the camera. `level-no-unchecked-near` and `sized10` are tied near the camera, and the first has 14 more far marks.
 - **It is not shown to be better.** One seed each; it is 6 far and 7 near marks ahead of `plain`. Its crops are plain, so it costs nothing more.
+- **Card and processor agree.** `plain`, `sized10` and `no-unchecked-near` were scored on the processor, the other two on an RTX 4070. `plain` on Fairport 05.28
+  scored again on the card: the best find is the same at all 96 marks (scores within 0.0005, places within 0.01 px). Of 67,340 finds of 0.05 or more, counted in
+  both files, 102 have no partner within 1 px and 0.01.
 - **`clean` cannot tell "cleaner" from "fewer different ones":** only 200 of its 5,599 machine-made positions score 0.9 or more (57 of 1,247 near).
 - **The trainings hardly differ in one window** (208 to 217 near, 539 to 545 far). What separates them is what else on the field scores higher than
   the ball. In the window around the ball it is the best find at nine in ten marks, over the whole field at under six in ten. That speaks for looking
