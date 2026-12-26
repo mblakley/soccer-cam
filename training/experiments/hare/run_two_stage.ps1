@@ -5,7 +5,8 @@
 #       -Work <private folder> -GameWork <finished folder of run_game_test.ps1 -Release> [-HareRows <file,file>] `
 #       [-Still | -Mixed -Watch] [-Crowd off] [-PlayersEvery 4] [-Only <way,way>] [-ReleaseOut <folder of the released version's path>]
 #
-# -HareRows takes another hare's finds of the same game. One more path, b-players4, has Detector B on every tile and
+# -HareRows takes another hare's finds of the same game. -Seg and -BRows are for a game whose game.json with its marks, and whose finds of
+# Detector B with the players, lie elsewhere than in <GameWork>\segments and <GameWork>\rows. One more path, b-players4, has Detector B on every tile and
 # players at every 4th look only. Writes <Work>\finds (one file a way, tiles.csv), <Work>\out\<way>, <Work>\table.json,
 # <Work>\rows (marks.csv, stretches_off_the_ball.csv and others), <Work>\at-marks and <Work>\verdict.txt. Runs on the
 # processor, from a clean Git checkout, as a job of the worker's queue (training/docs/FLEET.md). Refuses to start while
@@ -29,6 +30,8 @@
 param(
   [Parameter(Mandatory)][string]$Work,
   [Parameter(Mandatory)][string]$GameWork,
+  [string]$Seg,
+  [string[]]$BRows = @(),
   [string[]]$HareRows = @(),
   [switch]$Still,
   [switch]$Mixed,
@@ -46,6 +49,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $HareRows = @($HareRows -split ',' | Where-Object { $_ })   # a list given with -File arrives as one text
+$BRows = @($BRows -split ',' | Where-Object { $_ })
 $Only = @($Only -split ',' | Where-Object { $_ })
 if (-not $ReleaseOut) { $ReleaseOut = "$GameWork\out\release" }
 if (-not $HareRows) { $HareRows = @("$GameWork\rows\hare-h1.json", "$GameWork\rows\hare-h2.json") }
@@ -72,9 +76,9 @@ if (Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $
 $env:PYTHONPATH = $repo
 $env:PYTHONUNBUFFERED = '1'
 $env:PYTHONDONTWRITEBYTECODE = '1'
-$seg = "$GameWork\segments"
+if (-not $Seg) { $Seg = "$GameWork\segments" }
 $field = "$GameWork\field_polygon.json"
-$players = @("$GameWork\rows\b-h1.json", "$GameWork\rows\b-h2.json")
+$players = if ($BRows) { $BRows } else { @("$GameWork\rows\b-h1.json", "$GameWork\rows\b-h2.json") }
 foreach ($f in @("$seg\game.json", "$seg\ball_labels.jsonl", $field, "$ReleaseOut\path.json") + $players + $HareRows) {
   if (-not (Test-Path $f)) { Stop-Run "refused: $f is missing" }
 }
