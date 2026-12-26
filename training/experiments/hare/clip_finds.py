@@ -159,7 +159,8 @@ def main(argv=None):
                 taken.append(t)
                 for reason in watch.why:
                     why[reason] = why.get(reason, 0) + 1
-            searched[str(t)] = []
+            if t % a.whole_every == 0:
+                searched[str(t)] = []
             return []
         if a.one_window and not watch.whole:
             just = [c for c in watch.candidates if c["t"] == before]
