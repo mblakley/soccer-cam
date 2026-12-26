@@ -2,6 +2,19 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: two rows that save hours on the retrained Hare's finds, the candidate without a search for players (`-twice-noplayers`) and the Hare at every second look. Written before one of its finds is on the machine that counts
+
+Added to the rule below for the counts on `mined`'s finds. The search of a strip of the field did not pass its own rule for the new model, so the Hare's crops of the whole field stay in the hours, about 4.1 h a game, and the candidate reckons over 8. Two rows each leave out a known part. Both belong to the second round, on both games.
+
+- **`-twice-noplayers`:** the candidate, both its choosings, with no player found at any look. The finds and tiles are the candidate's. It saves the players' search, 0.8 h at every 4th look. Without players the chooser charges no find beside the field for lying far from them, and the camera, which turns to the players where the path has no place, turns to the middle of the picture instead. So "in the picture" can fall where "right" does not; it is printed.
+- **`-2nd-twice`:** as ruled before, with the mending: the Hare at every second look with one find, Detector B alone between. Here it is also judged against the candidate.
+
+Known beforehand, from `level`'s finds and for the Hare alone, not for a pointer: without the charge 7 of 74 marks that were not right changed and 2 of 260 right ones were at risk. That was an estimate and not a count of paths. For a pointer nothing is known.
+
+**Judged** by the closed rule against `b` with the hours, as every row, and each against the candidate: "as good as the candidate" only if the paired difference in marks right and the one in marks within 3 ball widths each have an interval that includes zero or lies above it, on both games, and there is no new stretch over 5 s off the ball; otherwise "worse". An interval that includes zero does not show that nothing is lost, so its lower end is given with the word. The two savings are not put together in one row here. "With strips" stays empty for `mined`.
+
+**Order.** Fairport 05.30 may be counted before Lakefront's finds are there. The candidate's K needs both games, so the second round waits for the first round of both.
+
 ## 2026-12-26 — Planned: the same ways on the finds of a retrained Hare (`mined`). Written before its finds are on the machine that counts
 
 The Hare trained with its own wrong finds as "not the ball" examples lists the ball as its best find far more often at the marks of these games, and has about a fifth of the wrong finds of 0.3 or more. Every way so far was counted on the finds of the model before it (`level`). The ways are counted again on the finds of `mined`, unchanged, on Fairport 05.30 and Lakefront 06.07. Neither game is in its training; but the arms of that training were compared on marks of these games, and Detector B was trained on both.
