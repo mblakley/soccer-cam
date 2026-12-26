@@ -70,5 +70,5 @@ def test_the_ball_and_the_other_things_at_a_mark(tmp_path, monkeypatch, capsys):
     rs.main(["--game", text, "--every", "4", "--out", str(tmp_path / "out")])
     with (tmp_path / "out" / "finds.csv").open(newline="") as f:
         rows = [r for r in csv.DictReader(f) if r["limit"] == "tight"]
-    assert [(r["ball"], r["began_inside"]) for r in rows] == [("1", "1"), ("0", "0")]
+    assert [(r["ball"], r["began_inside"]) for r in rows] == [("0", "0"), ("1", "1")]
     assert "the ball, outside" in capsys.readouterr().out
