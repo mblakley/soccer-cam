@@ -170,7 +170,7 @@ def reference_finds(path, folder, frames) -> dict[int, list]:
     return {t: [list(f) for f in rows] for t, rows in finds.items()}
 
 
-def thin(finds: dict, people: dict, every: int, start: int = 0) -> tuple[dict, dict]:
+def thin(finds: dict, people: dict, every: int, start: int = 0, top: int = TOP) -> tuple[dict, dict]:  # fmt: skip
     """The looks on every ``every``-th frame from ``start`` that both have, best finds first."""
     grid = sorted(t for t in finds.keys() & people.keys() if t % every == start)
     steps = set(np.diff(grid).tolist())
@@ -178,7 +178,7 @@ def thin(finds: dict, people: dict, every: int, start: int = 0) -> tuple[dict, d
     if len(grid) < 2 or min(steps) != every:
         raise SystemExit(f"refused: no look every {every} frames, but steps {steps}")
     return (
-        {str(t): sorted(finds[t], key=lambda r: -r[2])[:TOP] for t in grid},
+        {str(t): sorted(finds[t], key=lambda r: -r[2])[:top] for t in grid},
         {str(t): people[t] for t in grid},
     )
 
@@ -485,6 +485,7 @@ def choose(
     only=None,
     crowd="degrees",
     restart=None,
+    top=TOP,
 ) -> dict:
     """Run the shared framer; returns ``{frame: [x, y, source]}``. ``only`` = (first, last) plans that part."""
     from video_grouper.pipeline.steps.clip_framer import (  # noqa: PLC0415
@@ -512,6 +513,7 @@ def choose(
         select_framer_end=last,
         select_framer_observation_start=first,
         select_framer_observation_end=last,
+        select_framer_finds=top,
     )
     solve_clip_framer(art, str(field), out / "trajectory.json", settings)
     track = json.loads((out / "clip-framer-track.json").read_bytes())
@@ -535,6 +537,9 @@ def main(argv=None):
     ap.add_argument("--finds", type=Path, nargs="+", required=True)
     ap.add_argument("--every", type=int, required=True)
     ap.add_argument("--start", type=int, default=0, help="the first look's frame")
+    ap.add_argument(
+        "--top", type=int, default=TOP, help="finds a look the path is chosen from"
+    )
     ap.add_argument("--field-format", default="11v11")
     ap.add_argument(
         "--spare-seconds",
@@ -664,6 +669,8 @@ def main(argv=None):
         raise SystemExit("refused: --check goes alone")
     if a.check_keeps_scores and not a.check:
         raise SystemExit("refused: --check-keeps-scores goes with --check")
+    if a.top < 1 or a.top != TOP and (a.check or a.repair):
+        raise SystemExit("refused: --top is 1 or more, without --check and --repair")
     if a.near_far and not a.also:
         raise SystemExit("refused: --near-far needs --also")
     if a.outside_weight is not None and not 0 < a.outside_weight <= 1:
@@ -732,7 +739,7 @@ def main(argv=None):
     # the lists are cut to the best TOP after the check has dropped what it does not see, not before
     uncut = {t: [list(f) for f in rows] for t, rows in finds.items()} if a.check_keeps_scores else {}  # fmt: skip
     sure_finds = thin(join(check)[0], people, a.every, a.start)[0] if check else {}
-    finds, people = thin(finds, people, a.every, a.start)
+    finds, people = thin(finds, people, a.every, a.start, a.top)
     people = fewer_players(people, a.players_every)
     a.out.mkdir(parents=True)
     tick = time.time()
@@ -756,6 +763,7 @@ def main(argv=None):
                 only,
                 a.crowd,
                 {**(restart or {}), **(weights or {})} or None,
+                a.top,
             )
 
     asked: dict[str, dict] = {}
@@ -862,6 +870,7 @@ def main(argv=None):
         "every": a.every,
         "start": a.start,
         "players_every": a.players_every,
+        "finds_a_look": a.top,
         "only": only,
         "framing": a.framing,
         "ball_only": a.ball_only,

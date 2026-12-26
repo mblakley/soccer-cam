@@ -54,6 +54,8 @@ class ClipFramerSettings(BaseModel):
     select_framer_path: dict[str, float] | None = None
     # TrackConfig values that replace the product's, to compare ways of choosing the path.
     select_framer_track: dict[str, float | list[float]] | None = None
+    # Ball finds a look, best first, that the path is chosen from. The time to choose grows with its square.
+    select_framer_finds: int = Field(default=12, ge=1)
 
 
 def view_for_recording(view: str, width: int) -> dict:
@@ -139,7 +141,8 @@ def _observations(art: dict, field: dict, settings: ClipFramerSettings):
             row for row in source_rows[key] if not is_timestamp(row[0], row[1], overlay)
         ]
         b = rows if tagged is None else [row for row in rows if row[4] == 0]
-        balls.append([_normalized_ball(row, width, height) for row in b[:12]])
+        best = b[: settings.select_framer_finds]
+        balls.append([_normalized_ball(row, width, height) for row in best])
         boxes.append([_normalized_box(box, width, height) for box in people[key]])
         if tagged is not None:
             near[str(i + offset)] = [row[:3] for row in rows if row[4] == 1]

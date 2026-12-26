@@ -85,6 +85,7 @@ def test_looks_are_thinned_and_the_best_finds_kept():
     got, players = clip_path.thin(finds, people, 16)
     assert list(got) == list(players) == ["0", "16", "32", "48"]
     assert len(got["0"]) == clip_path.TOP and got["0"][0][2] == 0.95
+    assert len(clip_path.thin(finds, people, 16, top=15)[0]["0"]) == 15
     with pytest.raises(SystemExit, match="no look every"):
         clip_path.thin({0: [], 32: []}, {0: [], 32: []}, 4)
 
@@ -696,10 +697,11 @@ def test_a_ball_behind_twelve_better_things_comes_back_when_they_are_dropped(tmp
     rows = write(tmp_path / "first.json", {"frames": first, "people": first})
     other = write(tmp_path / "second.json", {"frames": second})
     field = write(tmp_path / "field.json", {"polygon": FIELD})
-    lists = []
+    lists, tops = [], []
 
     def choose(clip, field, finds, *more):
         lists.append(finds["80"])
+        tops.append(more[-1])
         return {t: [*f[0][:2], "chosen"] for t, f in finds.items() if f}
 
     monkeypatch.setattr(clip_path, "choose", choose)
@@ -708,6 +710,13 @@ def test_a_ball_behind_twelve_better_things_comes_back_when_they_are_dropped(tmp
     if keeps:
         with pytest.raises(SystemExit, match="goes with --check"):
             clip_path.main([str(a) for a in [*args, "--check-keeps-scores"]])
+    else:  # a longer list reaches the chooser whole
+        with pytest.raises(SystemExit, match="--top is 1 or more"):
+            clip_path.main([str(a) for a in [*args, "--top", 13, "--check", other]])
+        clip_path.main([str(a) for a in [*args[:-1], tmp_path / "long", "--top", 13]])
+        assert lists.pop() == [*things, ball] and tops.pop() == 13
+        receipt = json.loads((tmp_path / "long" / "cpu-receipt.json").read_text())
+        assert receipt["finds_a_look"] == 13
     args += ["--check", other] + ["--check-keeps-scores"] * keeps
     clip_path.main([str(a) for a in args])
     assert lists[0] == things  # the first path is that of the finder alone

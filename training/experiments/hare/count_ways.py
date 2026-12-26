@@ -87,7 +87,9 @@ def needed(only: list[str]) -> set[str]:
     """The ways to choose for ``only``: ``b`` always, and the path each is compared with."""
     from training.experiments.hare.two_stage_finds import BASE  # noqa: PLC0415
 
-    ways = {*only, "b"} | {BASE[w] for w in only if w in BASE}
+    ways = {*only, "b"}
+    while more := {BASE[w] for w in ways if w in BASE} - ways:
+        ways |= more
     return ways | {"b-hare-mix0" for w in only if re.fullmatch(r"b-hare-mix[123]m?", w)}
 
 
@@ -116,6 +118,8 @@ def choosing(way: str, work: Path, a, margin) -> list:
         call += ["--hare-margin", margin, "--repair", *a.hare]
     if re.match(r"b-hare-(mix|crops|w)\d|b-hare-f$|b-hare-h|b-follow-g$", way):
         call += ["--players-every", a.players_every]
+    if way.endswith("24"):  # two_stage_finds.LONGER
+        call += ["--top", 24]
     out = work / "out" / way
     return [*call, "--every", 8, "--crowd", a.crowd, "--framing", "wide45", "--out", out, "--require-clean"]  # fmt: skip
 
@@ -147,6 +151,8 @@ def count(a) -> None:
     rounds = [[w for w in part.split(",") if w] for part in a.only.split("/")]
     asked = [w for part in rounds for w in part]
     counting = [*finds, "--watch", "--fps", repr(fps), "--mixed", *pointed(asked)]
+    if any(w.endswith("24") for w in asked):
+        counting += ["--longer"]
     if a.other:
         counting += [
             f"--other={text}" for text in a.other

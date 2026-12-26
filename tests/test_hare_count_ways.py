@@ -55,6 +55,11 @@ def test_the_ways_with_a_few_tiles_are_made_only_if_asked_for():
     assert "--finds w/finds/b-hare-hr.json --players-every 4 --every 8" in call("b-hare-hr")  # fmt: skip
     assert count_ways.needed(["b-hare-hr"]) == {"b", "b-hare-h", "b-hare-hr"}
     assert count_ways.pointed(["b-hare-hr"]) == ["--asked"]
+    # more finds a look for the chooser
+    assert "--top 24" in call("b-hare-mix0rs24") and "--top" not in call(
+        "b-hare-mix0rs"
+    )
+    assert count_ways.needed(["b-hare-mix0rs24"]) == {"b", "b-hare-mix0", "b-hare-mix0rs", "b-hare-mix0rs24"}  # fmt: skip
     # a way read through the score map brings the same way without it
     assert "--finds w/finds/b-hare-mix0m.json --players-every 4 --every 8" in call("b-hare-mix0m")  # fmt: skip
     assert count_ways.needed(["b-hare-mix2m"]) == {"b", "b-hare-mix0", "b-hare-mix2", "b-hare-mix2m"}  # fmt: skip

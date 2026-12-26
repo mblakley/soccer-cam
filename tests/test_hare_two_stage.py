@@ -328,12 +328,19 @@ def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
     other = {str(t): [[6000.0, 1200.0, 0.9, 8.0], [*ball[:2], 0.2, 8.0]] for t in looks}
     (tmp_path / "other.json").write_text(json.dumps({"frames": other, "crops_per_look": 7}))  # fmt: skip
     args += [f"--other=-100={tmp_path / 'other.json'}"]
+    many = {str(t): [[100.0 * k, 900.0, 0.9 - k / 100, 8.0] for k in range(30)] for t in looks}  # fmt: skip
+    (tmp_path / "many.json").write_text(json.dumps({"frames": many, "crops_per_look": 300}))  # fmt: skip
+    args += [f"--other=rs={tmp_path / 'many.json'}", "--longer"]
     args += ["--asked", "--score-map", tmp_path / "maps.json", "--score-map-game", "g"]
     two_stage_finds.main([str(v) for v in [*args, "--out", tmp_path / "with"]])
     names = {f.name for f in (tmp_path / "without").iterdir()}
     more = {f.name for f in (tmp_path / "with").iterdir()} - names
     mapped = {f"b-hare-mix{k}m.json" for k in range(4)}
-    others = {"b-hare-mix0-100.json", "b-hare-h-100.json"}
+    others = {"b-hare-mix0-100.json", "b-hare-h-100.json", "b-hare-mix0rs.json", "b-hare-hrs.json"}  # fmt: skip
+    others |= {"b-hare-mix0rs24.json", "b-hare-mix0-24.json"}
+    for name, n in (("rs", 12), ("rs24", 24)):
+        found = json.loads((tmp_path / "with" / f"b-hare-mix0{name}.json").read_text())
+        assert found["frames"] == {t: rows[:n] for t, rows in many.items()}
     assert more == {"b-hare-h.json", "asked.json"} | mapped | others
     found = json.loads((tmp_path / "with" / "b-hare-mix0-100.json").read_text())
     assert found["frames"] == other
@@ -355,6 +362,9 @@ def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
     assert crops == round(whole / 40, 1) and r["asked_by"] == "no-sure-find:1"
     assert r["hours_of_crops"] == round(13_500 * crops / 281 / 3600, 2)
     assert r["tiles_mean"] == round((45 + 39) / 40, 2)
+    for way in ("b-hare-mix0", "b-hare-mix0-24", "b-hare-mix0rs24"):
+        (r,) = two_stage_finds.with_passes(rows, {way: receipt}, 45, 300)
+        assert float(r["crops"]) == 300 and float(r["tiles_mean"]) == 0
     (r,) = two_stage_finds.with_passes(rows, {"b-hare-mix0-100": receipt}, 45, 300)
     assert r["crops"] == 7 and r["tiles_mean"] == 0 and r["hours_of_crops"] == round(13_500 * 7 / 281 / 3600, 2)  # fmt: skip
 

@@ -60,6 +60,7 @@ made-up picture; DirectML never timed. So tiles.csv gives the hours for several 
   b-hare-mixKm   (--score-map, 2026-12-26) the same with the Hare's scores read on Detector B's scale (score_map.py)
   b-hare-mix0X   (--other=X=FILES, 2026-12-26) mix0 on another form of the Hare's finds: r and rs scored again (rescore.py), -150 and -100 kept only up to so many
                  px beyond the outline (narrow_finds.py). With --asked also b-hare-hX, b-hare-h with the Hare's places from these files
+  b-hare-mix0-24, b-hare-mix0rs24  (--longer, 2026-12-26) the same with 24 finds a look for the chooser (clip_path --top 24)
   b-hare-cropsK  beyond y 1000 the Hare's finds; nearer than that Detector B's, if one of the Hare's best K near finds is within CROP_PX
                  of them: Detector B on small crops around these. It says what whole tiles gave there, so it is the most crops can give.
                  Counted as tiles with four crops in one, an estimate.
@@ -156,6 +157,8 @@ SURE_FIND, ASK_PLACES = (
 OTHERS = ("r", "rs", "-150", "-100")
 BASE |= {f"b-hare-mix0{x}": "b-hare-mix0" for x in OTHERS} | {f"{w}m": w for w in MAPPED}  # fmt: skip
 BASE |= {f"b-hare-h{x}": "b-hare-h" for x in OTHERS}
+LONG, LONGER = 24, {"rs24": "rs", "-24": ""}  # more finds a look, of which form
+BASE |= {f"b-hare-mix0{x}": f"b-hare-mix0{of}" for x, of in LONGER.items()}
 SEEN_PX = 60.0  # as near as the strong path is read (strong_path.APART_PX)
 SURE_S = 2.0  # a stretch on a wrong object this long has to be found out
 # Seconds on an i7-1270P with its built-in graphics chip, each measured alone, never beside a model on the same chip: a frame of
@@ -1416,6 +1419,7 @@ def main(argv=None):
     ap.add_argument("--pointed", type=int, nargs="+", default=[], help="with --watch: b-hareK, b-hareK-prev and b-prevK too, for these K")  # fmt: skip
     ap.add_argument("--asked", action="store_true", help="with --watch: b-hare-h too, the Hare only where Detector B's tile has no sure find")  # fmt: skip
     ap.add_argument("--other", action="append", default=[], metavar="X=FILE,FILE", help="with --watch: b-hare-mix0X from another form of the Hare's finds")  # fmt: skip
+    ap.add_argument("--longer", action="store_true", help=f"with --watch: mix0 with {LONG} finds a look too (-24), and rs24 with --other=rs=...")  # fmt: skip
     ap.add_argument("--score-map", type=Path, help="with --watch: b-hare-mixKm too, by the maps of score_map.py")  # fmt: skip
     ap.add_argument("--score-map-game", help="the map made for this game")
     ap.add_argument("--hold", choices=("nearest", "all"), default="nearest")
@@ -1543,6 +1547,12 @@ def main(argv=None):
             rows = {t: best(others[x][t], TOP) for t in looks}
             result[f"b-hare-mix0{x}"] = (rows, [0] * len(looks), sum(len(others[x][t]) for t in looks), 0)  # fmt: skip
             a.watched[f"b-hare-mix0{x}"] = other_row(crops_of_other[x])
+        for x, of in LONGER.items() if a.longer else ():
+            rows = hare if of == "" else others.get(of)
+            if rows is not None:
+                result[f"b-hare-mix0{x}"] = ({t: best(rows[t], LONG) for t in looks}, [0] * len(looks), sum(len(rows[t]) for t in looks), 0)  # fmt: skip
+            if rows is not None and of:
+                a.watched[f"b-hare-mix0{x}"] = other_row(crops_of_other[of])
         if a.score_map:
             from training.experiments.hare import score_map  # noqa: PLC0415
 
