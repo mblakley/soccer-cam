@@ -6,6 +6,19 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-26: A ball far from the players can be doubted only beside the field
+
+When Soccer-Cam picks the ball among what the detector found, a find far from every player costs extra. That
+keeps the camera off spare balls and other things beside the field, but it also gives up a long or cleared
+ball that no player is near yet.
+
+- `select_framer_doubt_far_balls = beside_the_field` charges the extra only to finds beyond the field
+  outline. A find on the field or on its line is never too far from the players.
+- A spare ball lying on the field is no longer doubted for being far from the players. Players rarely leave
+  one there.
+- `anywhere`, how it has always been, stays the default.
+- Tested on three recorded games against human-set ball positions.
+
 ## 2026-12-25: The ball search and the shake measurement decode on an Intel chip first
 
 The search tried D3D11 only. It now tries Intel's own decoder first, then D3D11, then the CPU; the

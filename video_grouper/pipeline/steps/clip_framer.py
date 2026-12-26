@@ -51,6 +51,9 @@ class ClipFramerSettings(BaseModel):
     select_framer_view: Literal["auto", "closer", "wider"] = "auto"
     # PathConfig values that replace those of the view, to compare framings. None keeps them.
     select_framer_path: dict[str, float] | None = None
+    # A ball far from all players is doubted: "anywhere", or only when it is "beside_the_field". The second keeps
+    # long and cleared balls that the first gives up.
+    select_framer_doubt_far_balls: Literal["anywhere", "beside_the_field"] = "anywhere"
 
 
 def view_for_recording(view: str, width: int) -> dict:
@@ -219,6 +222,9 @@ def solve_clip_framer(
     view = WIDER_VIEW
     if not reference:  # that profile repeats an older result exactly
         view = view_for_recording(settings.select_framer_view, obs["width"])
+    only_beside = (
+        not reference and settings.select_framer_doubt_far_balls == "beside_the_field"
+    )
     track_cfg, path_cfg = config_from_overrides(
         {
             "track": {
@@ -231,6 +237,7 @@ def solve_clip_framer(
                 "play_zone_kth": 4,
                 "play_zone_scale_by_field": True,
                 "play_zone_detector_agreement": True,
+                "play_only_beside": only_beside,
                 "restart_deg_cost": 0.25,
                 "fixed_tight_radius": 0.004,
                 "fixed_tight_max_gap_s": 45.0,
