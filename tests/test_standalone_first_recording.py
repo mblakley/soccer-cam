@@ -209,6 +209,15 @@ def test_status_names_each_state_in_words(tmp_path, status, label):
     assert f'<span title="{status}">{label}</span>' in page
 
 
+def test_a_recording_with_its_details_does_not_say_it_waits_for_them(tmp_path):
+    group = _state(tmp_path, "combined")
+    fill_test_match_info(str(group), str(tmp_path))
+    with _app(tmp_path) as client:
+        page = client.get("/").text
+    assert "Waiting for game details" not in page
+    assert page.count("Working on it") == 2  # Games, and the table under Advanced
+
+
 def test_settings_offer_visibility_as_a_choice(tmp_path):
     with _app(tmp_path) as client:
         page = client.get("/config").text

@@ -1409,7 +1409,7 @@ def _render_games_section(
         rows.append(
             "<tr>"
             f"<td><code>{html.escape(g['name'])}</code></td>"
-            f"<td>{_render_group_status(status, uploads_on)}"
+            f"<td>{_render_group_status(g, uploads_on)}"
             f"{_render_pipeline_steps(manifest_steps)}"
             f"{_render_detection_progress(g['name'])}</td>"
             f"<td>{g['files_count']} files{err_html}</td>"
@@ -1456,9 +1456,11 @@ def _status_labels(uploads_on: bool) -> dict[str, str]:
     }
 
 
-def _render_group_status(status: str, uploads_on: bool = True) -> str:
-    label = _status_labels(uploads_on).get(status, status)
-    return f'<span title="{html.escape(status)}">{html.escape(label)}</span>'
+def _render_group_status(game: dict, uploads_on: bool = True) -> str:
+    label = overview.label(game, _status_labels(uploads_on))
+    return (
+        f'<span title="{html.escape(str(game["status"]))}">{html.escape(label)}</span>'
+    )
 
 
 def _fmt_recorded(start: str | None, end: str | None) -> str:
