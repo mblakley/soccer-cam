@@ -4,6 +4,7 @@
 #       -Models '<model>,...' -Videos F:\ -Practice '<team folder>\<game folder>,...' [-WaitMinutes 120]
 #
 # -Margin: finds are kept up to so many px outside the field (arms_at_marks.py --within makes the table of a narrower one from the same scores).
+# -Batch: so many crops at once instead of one by one, much faster; the finds are the same but for rounding (look_speed.py).
 # <From>\<model> holds hare.onnx and manifest.json; the manifest comes last, so a model is there when its manifest is. With -WaitMinutes the
 # job waits that long for each. The model is copied to <Work>\runs\<model> and scored as run_round.ps1 scores it, into <Work>\scores\<model>.
 # Safe to run again: finished scores are kept if they are of the same model. Clips are copied one at a time to <Work>\stage, checked, and
@@ -16,6 +17,7 @@ param(
   [Parameter(Mandatory)][string]$Practice,
   [int]$WaitMinutes = 0,
   [int]$Margin = 100,
+  [int]$Batch = 0,
   [string]$Provider = 'CUDAExecutionProvider',
   [double]$KeepFreeGB = 100,
   [string]$Python
@@ -62,6 +64,7 @@ foreach ($name in @($Models -split ',' | Where-Object { $_ })) {
   if (Test-Path $score) { Rename-Item $score "$name.unfinished-$(Get-Date -Format HHmmss)" }
   $a = @('-m', 'training.experiments.hare.field_score', '--game-dir') + $games + @('--run', $run, '--stage', "$Work\stage", '--out', $score,
     '--far', '100000', '--floor', '0.05', '--margin', "$Margin", '--threads', '4', '--provider', $Provider, '--require-clean')
+  if ($Batch) { $a += '--batch', "$Batch" }
   Say "run: $($a -join ' ')"
   $start = Get-Date
   $ErrorActionPreference = 'Continue'   # a warning on stderr is not a failure; the exit code is

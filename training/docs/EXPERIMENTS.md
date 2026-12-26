@@ -174,6 +174,9 @@ examples `level-no-unchecked-near` was trained with do not have it and stay as t
 the loop, `level-no-unchecked-near` too, is scored once with 200 px; the table to 100 px is made from the same scores (`arms_at_marks --within 100`) and stands beside it for comparison with everything earlier. The far condition and the tie-break stay, read at 200 px. Both arms move the set toward "no ball", so only the difference
 between `mined` and `random` says anything about mining.
 
+**The scoring runs eight crops at once** (`field_score --batch 8`), as the searches do, no longer one by one. Before a new model is scored that way, `level-no-unchecked-near` is scored both ways at every mark of the three games: the best find must be the same at every mark, and 99% of the finds of 0.05 or more need a partner within 1 px and
+0.01 (`look_speed.py`). Otherwise the round stops.
+
 **Order.** 40 marks for the time, then the mining, on the 1060 after the trial of the live search. Training and scoring on the 4070 after the count of Fairport 05.28.
 
 ## 2026-12-26 — Plan: the hare follows live at every frame, in one window where the ball should be

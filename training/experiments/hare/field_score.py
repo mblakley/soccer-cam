@@ -333,6 +333,7 @@ def score_game(a, game_dir: Path, gj: dict, session) -> dict:
     return {
         "crops_per_frame": len(grid),
         "strips": a.strips,
+        "batch": getattr(a, "batch", None),
         "seconds_per_frame": busy / len(rows),
         "summary": summarize(rows, a.near_y, a.tolerance),
         "rows": rows,
@@ -357,6 +358,7 @@ def main(argv=None):
     ap.add_argument("--floor", type=float, default=FLOOR, help="weakest find kept")
     ap.add_argument("--provider", default="CPUExecutionProvider")
     ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--batch", type=int, help="run the model on this many crops at once; look_speed.py compares two such folders")  # fmt: skip
     ap.add_argument("--require-clean", action="store_true")
     a = ap.parse_args(argv)
     if a.out.exists():

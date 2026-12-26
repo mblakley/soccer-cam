@@ -12,6 +12,7 @@ from training.experiments.hare import (
     field_path,
     follow,
     ignore_still,
+    look_speed,
     motion_gate,
     review_picks,
 )
@@ -251,6 +252,13 @@ class _WhiteSpots:
         ]
         return (0, 0, 0)
 
+    def many(self, t, centres, batch):
+        peaks, self.last_seconds = [], {"model": 0.0}
+        for centre in centres:
+            self(t, centre[:2])
+            peaks += self.last_candidate_peaks
+        return peaks
+
     def strip(self, t, box):
         x0, y0, wide, high = box
         self.last_candidate_peaks = [
@@ -428,6 +436,25 @@ def test_strips_give_the_same_score_as_crops(scored):
     strips = json.loads((tmp / "strips" / f"{GAME}.json").read_text())
     assert strips["strips"] and strips["crops_per_frame"] < crops["crops_per_frame"]
     assert strips["summary"] == crops["summary"] and strips["rows"] == crops["rows"]
+
+
+def test_many_crops_at_once_give_the_same_score(scored):
+    tmp, score, _ = scored
+    args, _, out = score(GAME)
+    fs.main(args)
+    args[args.index("--out") + 1] = str(tmp / "batched")
+    fs.main([*args, "--batch", "4"])
+    one, many = (json.loads((d / f"{GAME}.json").read_text()) for d in (out.parent, tmp / "batched"))  # fmt: skip
+    assert (one["batch"], many["batch"]) == (None, 4) and one["rows"] == many["rows"]
+    # the check that is run on real marks
+    call = ["--finds", str(out.parent), str(tmp / "batched"), "--score", "0.05", "--change", "0.01"]  # fmt: skip
+    call += ["--least-share", "0.99", "--least-finds", "1"]
+    look_speed.main([*call, "--out", str(tmp / "same.json")])
+    assert json.loads((tmp / "same.json").read_text())["rows"][1]["same"]
+    many["rows"][0]["hare"] = [[5.0, 5.0, 0.99]]
+    (tmp / "batched" / f"{GAME}.json").write_text(json.dumps(many))
+    with pytest.raises(SystemExit, match="do not find the same"):
+        look_speed.main([*call, "--out", str(tmp / "other.json")])
 
 
 def test_several_games_are_scored_in_turn_and_totalled(scored):

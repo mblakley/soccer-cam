@@ -9,6 +9,8 @@ of searching is the same when no first find changed and every such find has its 
 move, this share of them needs a partner, the reference may hold only some of the other file's looks, and a difference stops the run.
 So does a reference with fewer such finds than ``--least-finds``: a check of nothing must not pass.
 
+A folder of ``field_score`` is taken as one file, with the finds at the marks of all its games.
+
 Usage: python -m training.experiments.hare.look_speed --finds REFERENCE.json OTHER.json [...] --out FILE
        [--score 0.05 --change 0.01 --least-share 0.99]
 """
@@ -46,6 +48,22 @@ def compare(before: dict, after: dict, score=SCORE, change=CHANGE, least=1.0) ->
     return {"looks": len(before), "first_find_changed": first, "finds": clear, "finds_without_partner": missing, "same": not first and share >= least}  # fmt: skip
 
 
+def read(path: Path) -> dict:
+    if not path.is_dir():
+        return json.loads(path.read_bytes())
+    total = json.loads((path / "total.json").read_bytes())
+    games = {g: json.loads((path / f"{g}.json").read_bytes()) for g in sorted(total["games"])}  # fmt: skip
+    frames = {f"{g} {r['t']}": r["hare"] for g, d in games.items() for r in d["rows"]}
+    seconds = sum(d["seconds_per_frame"] * len(d["rows"]) for d in games.values())
+    return {
+        "source_sha256": f"{' '.join(games)}, {total.get('margin')} px",
+        "onnx_sha256": total["onnx_sha256"],
+        "batch": next(iter(games.values())).get("batch"),
+        "seconds_per_look": seconds / len(frames),
+        "frames": frames,
+    }
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--finds", type=Path, nargs="+", required=True)
@@ -59,7 +77,7 @@ def main(argv=None):
     if a.out.exists():
         raise SystemExit(f"refused: {a.out} exists")
     version = run_version.capture(a)
-    docs = [json.loads(p.read_bytes()) for p in a.finds]
+    docs = [read(p) for p in a.finds]
     if len({(d["source_sha256"], d["onnx_sha256"]) for d in docs}) != 1:
         raise SystemExit("refused: the files are of different clips or models")
     looks = docs[0]["frames"]
