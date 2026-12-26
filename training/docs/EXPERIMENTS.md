@@ -96,6 +96,20 @@ same scripts -> `v_flights.json`, `v_labels.json`, `v_framer.json`.
 
 ---
 
+## EXP-DEV-16: Intel QSV decoding for the ball search and the shake measurement (2026-12-25)
+
+Same PC and 600 frames as EXP-DEV-15, decoding only, no detector. Two runs each, ms a frame.
+
+| | CPU, 8 threads | D3D11 | QSV |
+|---|---:|---:|---:|
+| Decoding | 33, 34 | 26, 28 | 5.4, 5.5 |
+| and every picture as RGB (shake measurement) | 40, 38 | 49, 40 | 19, 17 |
+| and every picture as BGR (detector) | not run | 45, 40 | 20, 16 |
+
+All 600 pictures from QSV equal the CPU's in BGR and RGB, with the same timestamps.
+
+**Not tested.** The search with a detector running, also on the same chip, and a whole game.
+
 ## EXP-DEV-15: Intel QSV decoding and encoding for the film, i7-1270P with Iris Xe (2026-12-25)
 
 **Question.** Why does the film take up to 98 ms a frame while the processor looks idle, and

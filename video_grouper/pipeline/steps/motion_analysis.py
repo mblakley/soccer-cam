@@ -8,7 +8,7 @@ from contextlib import closing
 from fractions import Fraction
 from hashlib import file_digest
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import numpy as np
 from pydantic import BaseModel, ValidationError
@@ -18,6 +18,7 @@ from video_grouper.pipeline import register_step
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.manifest import PipelineManifest
 from video_grouper.pipeline.steps.render_motion import RenderMotion
+from video_grouper.utils.intel_video import IntelContainer
 from video_grouper.utils.video_rotation import refuse_rotated
 
 if TYPE_CHECKING:
@@ -265,35 +266,65 @@ def analyze_motion(
     cfg: MotionAnalysisConfig,
     *,
     workers: int = MOTION_WORKERS,
+    hardware_decode: bool = True,
 ) -> RenderMotion:
-    """Decode every frame once, recording the measured clock with each correction."""
+    """Decode every frame once, recording the measured clock with each correction.
+
+    With ``hardware_decode`` an Intel graphics chip decodes where there is one. A
+    chip that fails in the middle costs the time spent: the CPU starts again."""
     import av
 
+    from video_grouper.inference.ball_detector import (
+        ChipDecodeError,
+        HardwareBgr,
+        hardware_bgr_for,
+    )
     from video_grouper.pipeline.steps.render import _load_field
 
     # The decoder reads the very bytes named by the digest, even after a path replacement.
-    with (
-        closing(
-            MotionEstimator(
-                _load_field(str(field_path)),
-                cfg,
-                str(input_path),
-                phase_workers=workers,
-            )
-        ) as estimator,
-        input_path.open("rb") as source,
-    ):
+    with input_path.open("rb") as source:
         digest = file_digest(source, "sha256").hexdigest()
-        source.seek(0)
-        with av.open(source, mode="r") as media:
-            stream = media.streams.video[0]
-            if workers > 1:
-                stream.thread_type = "AUTO"
-                stream.thread_count = workers
-            estimator._set_geometry(stream.width, stream.height, stream.time_base)
-            for index, frame in enumerate(media.decode(stream)):
-                estimator.consume(frame, index)
-    return estimator.finish(digest)
+
+        def open_source() -> Any:
+            source.seek(0)
+            return av.open(source, mode="r")
+
+        def open_chip() -> IntelContainer:
+            return IntelContainer(open_source())
+
+        def measure(chip: HardwareBgr | None) -> RenderMotion:
+            with (
+                closing(
+                    MotionEstimator(
+                        _load_field(str(field_path)),
+                        cfg,
+                        str(input_path),
+                        phase_workers=workers,
+                    )
+                ) as estimator,
+                closing(open_source() if chip is None else open_chip()) as media,
+            ):
+                stream = media.streams.video[0]
+                if chip is None and workers > 1:
+                    stream.thread_type = "AUTO"
+                    stream.thread_count = workers
+                estimator._set_geometry(stream.width, stream.height, stream.time_base)
+                for index, frame in enumerate(media.decode(video=0)):
+                    # The chip's picture, repacked, is exactly the CPU's.
+                    estimator.consume(chip.picture(frame) if chip else frame, index)
+            return estimator.finish(digest)
+
+        chip = hardware_bgr_for(open_source, open_chip) if hardware_decode else None
+        if chip is not None:
+            try:
+                return measure(chip)
+            except (av.FFmpegError, OSError, ChipDecodeError) as exc:
+                logger.warning(
+                    "motion analysis: the graphics chip failed (%s); "
+                    "starting again on the CPU",
+                    exc,
+                )
+        return measure(None)
 
 
 def _write_atomic(path: Path, payload: str) -> None:

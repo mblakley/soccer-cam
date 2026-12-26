@@ -6,6 +6,17 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-25: The ball search and the shake measurement decode on an Intel chip first
+
+The search tried D3D11 only. It now tries Intel's own decoder first, then D3D11, then the CPU; the
+shake measurement, when it reads the video itself, tries Intel's and then the CPU (EXP-DEV-16). The
+pictures are exactly the CPU's.
+
+- Every chip, D3D11 too, must now give the CPU's first picture exactly before it is used.
+- A chip that fails partway: the search carries on from there on the CPU, the shake measurement starts
+  again on the CPU.
+- `hardware_decode = false` still turns it off for the search.
+
 ## 2026-12-25: The film is decoded and encoded on an Intel graphics chip where there is one
 
 Reverses the default of 2026-12-17 for Intel chips, whose own interface (QSV) has no slow copy back

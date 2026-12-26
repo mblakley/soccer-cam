@@ -15,6 +15,7 @@ import av
 import numpy as np
 import pytest
 
+from tests import intel_stand_in
 from training.cli import clip_render_motion
 from video_grouper.pipeline.steps.motion_analysis import (
     MotionAnalysisConfig,
@@ -190,6 +191,26 @@ def test_parallel_analysis_matches_serial_track(tmp_path):
     serial = analyze_motion(clip, field, request, workers=1)
     parallel = analyze_motion(clip, field, request)
     assert parallel.model_dump_json() == serial.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    "chip",
+    [{}, {"fail_at": 7}, {"fail_open": True}, {"change": 1}],
+    ids=["works", "fails-partway", "no-chip", "other-pixels"],
+)
+def test_intel_decoding_gives_the_cpu_track(tmp_path, monkeypatch, caplog, chip):
+    clip = tmp_path / "in.mp4"
+    pts = _clip(clip)
+    field = _field(tmp_path / "field.json")
+    request = MotionAnalysisConfig()
+    want = analyze_motion(clip, field, request, hardware_decode=False)
+    given = intel_stand_in.install(monkeypatch, **chip)
+    assert analyze_motion(clip, field, request) == want
+    # The first picture is decoded once more, to compare it with the CPU's.
+    passes = {"works": pts[:1] + pts, "fails-partway": pts[:1] + pts[:7]}
+    name = "works" if not chip else "fails-partway" if "fail_at" in chip else ""
+    assert given == passes.get(name, [] if "fail_open" in chip else pts[:1])
+    assert ("starting again on the CPU" in caplog.text) == ("fail_at" in chip)
 
 
 def test_a_steady_clip_needs_no_correction(tmp_path):
