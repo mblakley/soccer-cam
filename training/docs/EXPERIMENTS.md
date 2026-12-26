@@ -75,9 +75,72 @@ Little is expected of it: on Fairport 05.30 the two scales explain about 12 of t
 
 **What it cannot show.** As for `f`: tiles centred on the path, finds saved from tiles on a fixed grid.
 
+## 2026-12-26 — Measured: the hare lists the ball as often as Detector B and ranks something else above it; the marks are scored within 100 px of the field, the games searched within 200
+
+**Read only, chooses nothing.** The saved whole-game finds of `level-no-unchecked-near` and of Detector B at the same marks in play of Lakefront 06.07 and Fairport 05.30. 414 of 784 marks have a look of both within 2 frames; the other 370 are left out. "On the ball": within 3 ball widths, never under 30 px.
+
+| | marks | ball listed | in the best 3 | best find |
+|---|---|---|---|---|
+| hare, near | 140 | 139 | 109 | 74 |
+| Detector B, near | 140 | 137 | 136 | 133 |
+| hare, far | 274 | 270 | 174 | 130 |
+| Detector B, far | 274 | 249 | 225 | 180 |
+
+| game, side (marks) | wrong finds of 0.3+ a look, hare / Detector B | median score of the ball | median best wrong find |
+|---|---|---|---|
+| Lakefront 06.07 near (92) | 22.1 / 0.7 | 0.87 / 0.78 | 0.89 / 0.30 |
+| Lakefront 06.07 far (154) | 20.9 / 1.1 | 0.78 / 0.53 | 0.86 / 0.36 |
+| Fairport 05.30 near (48) | 20.7 / 0.6 | 0.83 / 0.76 | 0.75 / 0.24 |
+| Fairport 05.30 far (120) | 21.6 / 0.5 | 0.84 / 0.58 | 0.75 / 0.27 |
+
+The hare's wrong best finds, 210: 152 beside the field, 10 on its outline, 44 on players, 4 elsewhere. Detector B's, 101: 32, 27, 39, 3.
+
+- **Not a fair race.** Detector B was trained on both games, the hare on neither. "Listed" is cheap for the hare: 127 to 212 places a look, Detector B's list is cut at 12.
+- **Two cautions on how Detector B was trained.** That its empty tiles are drawn also beside the field is read from a later version of the tile program, not confirmed for its own run (the tile counts we have fit one empty tile a ball). And these notes disagree on its positions: DECISIONS 2026-12-18 says human-set only, an entry here also reference positions a person reviewed.
+
+**Why 21 wrong finds a look here and 14 to 17 at the marks: the searched area.** `field_score` keeps finds within 100 px of the field, the whole-game searches within 200. At the same marks, with the same model:
+
+| game, side (marks) | scores at the marks | search, 200 px | search, only within 100 px | ball the best find: scores / search / search within 100 px |
+|---|---|---|---|---|
+| Lakefront 06.07 near (92) | 14.4 | 22.1 | 14.4 | 56 / 43 / 56 |
+| Lakefront 06.07 far (154) | 13.5 | 20.9 | 13.5 | 64 / 59 / 62 |
+| Fairport 05.30 near (48) | 16.2 | 20.7 | 16.2 | 31 / 31 / 31 |
+| Fairport 05.30 far (120) | 16.4 | 21.6 | 16.7 | 76 / 71 / 74 |
+
+So the tables of arms until today do not show what lies between 100 and 200 px, and there the hare is wrong often. The table of wrong best finds in the next entry but one covers 100 px, not 200 as it said; its 57% beside the field is therefore too low for a real search.
+
+## 2026-12-26 — Result: Detector B in a few tiles does not mend the hare's path (`mix1` to `mix3`, `crops3`, `crops5`, `mix0p`)
+
+Rules in the section above and of 2026-12-25; the saved whole-field finds of `level-no-unchecked-near`. "Right": within 5 degrees of the ball, "3 w": within 3 ball widths, as in the tables above. All of them fail the closed rule against `b`, and none has as many right marks as `mix0` alone. `mix0p` spends half as much time on a wrong object as `mix0`. Empty: not written down here.
+
+**Fairport 05.30**, 280 marks in play (near 70, far 210) in 129 passages, about 2% of the play. `mix1` to `mix3`: code `2f3e513f`.
+
+| way | right | near | far | 3 w | in picture | gaps over 5 s | time on a wrong object | hours | strong path |
+|---|---|---|---|---|---|---|---|---|---|
+| `b` | 237 | 63 | 174 | 198 | 270 | 4 | 4.9% | 32.8 | 79.6% |
+| `mix0` | 195 | 50 | 145 | 159 | 244 | 1 | 24.0% | 6.7 | 50.7% |
+| `mix1` | 166 | 46 | 120 | 131 | 222 | 1 | 41.5% | 7.3 | 45.1% |
+| `mix2` | 158 | 50 | 108 | 124 | 219 | 1 | 40.0% | 7.9 | 40.4% |
+| `mix3` | 172 | 59 | 113 | 142 | 241 | 1 | 28.7% | 8.5 | 43.1% |
+| `crops3` | 177 | 32 | 145 | | | | | 7.3 | |
+| `crops5` | 183 | 38 | 145 | | | | | 7.9 | |
+| `mix0p` | 183 | 53 | 130 | | | | 12.0% | 10.3 | |
+
+Against `b` (95%): `mix1` -71 (-130 to -32), `mix2` -79 (-142 to -39), `mix3` -65 (-94 to -42), `mix0p` -54 (-85 to -27). `mix0p` lost 41 marks of `mix0` and won 29.
+
+**Lakefront 06.07**, 504 marks in play (near 98, far 406): `b` 460 (86 / 374), `mix0` 376 (52 / 324), `mix1` 363 (58 / 305), `mix2` 341 (60 / 281), `mix3` 350 (64 / 286).
+
+**A cause that was found: two scales.** In a tile Detector B's score takes the place of the hare's. Its balls score lower (median 0.53 to 0.78) than the hare's best wrong finds elsewhere (0.75 to 0.89), so a ball that both see can lose to a wrong find nobody checked. Of the 41 marks `mix0p` lost this explains about 12; the other 29 are not explained.
+
+**The ceiling** ("every mark `mix0` misses and a finder sees within 60 px put right") on Fairport 05.30 is 245 (near 68, far 177), on Lakefront 06.07 near 94 and far 378. An earlier 235 for Fairport 05.30, given outside these notes, was wrong.
+
+**Rounding.** The same count on another kind of processor (Apple) took another route at 48 of 8,589 looks of `mix0` (0.6%), one passage of 38 s with no scored mark in it.
+
+**What this rests on.** Detector B was trained on both games, the hare on neither. The searches of both games made every look and reported no decode error, but their copies of the recordings were not checked by checksum and are deleted: a damaged clip that still decodes would not show.
+
 ## 2026-12-26 — Planned: the model's own wrong finds as "not the ball" examples, and as many random places as control. Fixed before the first frame is mined
 
-**What the wrong finds are** (`wrong_best.py`, `level-no-unchecked-near`, the 874 marks in play of the three games it has not seen: near 235 in 93 passages, far 639 in 228, about 2% of the play; whole field and 200 px around it). The best find is wrong at 370:
+**What the wrong finds are** (`wrong_best.py`, `level-no-unchecked-near`, the 874 marks in play of the three games it has not seen: near 235 in 93 passages, far 639 in 228, about 2% of the play; whole field and 100 px around it; "200 px" stood here until the correction of 2026-12-26, see the entry above). The best find is wrong at 370:
 
 | best find | the ball | beside the field | on the outline (25 px) | feet | body | head | other |
 |---|---|---|---|---|---|---|---|
@@ -106,6 +169,10 @@ Kept and dropped are counted by zone. Before any training 60 of the mined square
 examples `level-no-unchecked-near` was trained with do not have it and stay as they were.
 
 **Judged** by `arms_at_marks` against `level-no-unchecked-near` with the rule as it stands, on the three games; beside it the one-window column, the table above again, and the share of the held-back squares with a find of 0.3 or more (`mine_finds rate`, for both models, mined and random apart). One seed.
+
+**Changed on 2026-12-26, 9:40, before any new model was scored: the arm is chosen on the table at 200 px beyond the outline; until then it was 100 px.** The games are searched to 200 px and the examples of both arms are cut there, so a table to 100 px cannot show what the arms are for (measured above). Every model of
+the loop, `level-no-unchecked-near` too, is scored once with 200 px; the table to 100 px is made from the same scores (`arms_at_marks --within 100`) and stands beside it for comparison with everything earlier. The far condition and the tie-break stay, read at 200 px. Both arms move the set toward "no ball", so only the difference
+between `mined` and `random` says anything about mining.
 
 **Order.** 40 marks for the time, then the mining, on the 1060 after the trial of the live search. Training and scoring on the 4070 after the count of Fairport 05.28.
 

@@ -111,6 +111,39 @@ def test_a_tie_near_the_camera_goes_to_the_better_far_side():
     assert am.choose(even, 2.0, {"sized": 0.53, "level": 0.48}) == "level"
 
 
+def test_one_wide_scoring_gives_the_table_of_the_narrow_one(tmp_path):
+    outline = [[1000, 600], [3000, 600], [3000, 1800], [1000, 1800]]
+    (tmp_path / "f.json").write_text(json.dumps({"polygon": outline}))
+    # the best find lies 150 px left of the field
+    for name, margin in (("wide", {"margin": 200}), ("old", {})):
+        (tmp_path / name).mkdir()
+        rows = [{"t": y, "xy": [2000, y], "hare": [[850, y, 0.9], [2000, y, 0.5]]} for y in (700, 1500)]  # fmt: skip
+        (tmp_path / name / "g.json").write_text(json.dumps({"rows": rows}))
+        (tmp_path / name / "total.json").write_text(json.dumps({"games": ["g"]} | margin))  # fmt: skip
+    m = ["--marks", f"g={marks(tmp_path / 'm.csv', [700, 1500])}"]
+    fields = ["--fields", f"g={tmp_path / 'f.json'}"]
+    wide, old = tmp_path / "wide", tmp_path / "old"
+
+    def first(doc, arm):
+        near = doc["arms"][arm]["g"]["in play, near"]
+        return doc["within_px"], near["first"], near["wrong"]
+
+    assert first(run(tmp_path, *m, wide=wide), "wide") == (200, 0, 1)
+    speed = [
+        "--look-s",
+        "wide=2",
+        "old=1",
+    ]  # the same finds are left, so the two are tied
+    narrow = run(tmp_path, *m, *fields, *speed, "--within", "100", wide=wide, old=old)
+    assert first(narrow, "wide") == first(narrow, "old") == (100, 1, 0)
+    with pytest.raises(SystemExit, match="with margins"):
+        run(tmp_path, *m, wide=wide, old=old)
+    with pytest.raises(SystemExit, match="up to 100 px"):
+        run(tmp_path, *m, *fields, "--within", "200", wide=wide, old=old)
+    with pytest.raises(SystemExit, match="needs --fields"):
+        run(tmp_path, *m, "--within", "100", wide=wide)
+
+
 def test_the_pointer_line_counts_only_balls_the_second_finder_sees(tmp_path, capsys):
     outline = [[100, 400], [7300, 400], [7400, 1500], [50, 1500]]
     (tmp_path / "field.json").write_text(json.dumps({"polygon": outline}))

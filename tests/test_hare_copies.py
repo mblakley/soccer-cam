@@ -40,6 +40,7 @@ def test_the_job_scripts_copy_recordings_only_with_the_check():
 
 def test_a_model_scored_elsewhere_is_scored_as_the_round_does_it():
     done, there = ((HARE / f"{n}.ps1").read_text(encoding="utf-8") for n in ("run_round", "run_scores"))  # fmt: skip
+    assert "[int]$Margin = 100" in there and "'--margin', \"$Margin\"" in there
     for text in (done, there):
         assert "'--far', '100000', '--floor', '0.05'" in text
         # the manifest says that the model is whole, so it is copied last

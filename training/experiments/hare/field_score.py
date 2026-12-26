@@ -374,7 +374,7 @@ def main(argv=None):
     def write(name, doc):
         if a.require_clean:
             run_version.check_unchanged(version)
-        head = {"schema": SCHEMA, "onnx_sha256": digest, "version": version}
+        head = {"schema": SCHEMA, "onnx_sha256": digest, "version": version, "margin": a.margin}  # fmt: skip
         (a.out / f"{name}.json").write_text(json.dumps(head | doc))
         print(json.dumps({"game": name, **doc["summary"]}), flush=True)
 

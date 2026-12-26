@@ -21,6 +21,10 @@ Neither do these. ``wrong``: finds of 0.3 or more off the ball, the best one for
 find within 3 ball widths (never under 30 px) at the saved look at most 2 frames away; of these ``pointed 1`` and ``pointed 3`` are the marks whose ball
 lies in the tile of Detector B that holds the hare's best find, or one of its best three.
 
+``--within PX`` (with ``--fields``) drops every find farther than that outside the field before anything is counted, so that one scoring with a wide
+``--margin`` gives the table of the narrow one too. Scores without a margin in them were made with 100 px, and arms with different margins are
+compared only within the smallest.
+
 Usage: python -m training.experiments.hare.arms_at_marks --scores plain=DIR sized10=DIR
        --marks GAME_ID=marks.csv ... [--second GAME_ID=rows.json[,rows.json] ... --fields GAME_ID=field_polygon.json ...] --out table.json
 """
@@ -32,6 +36,7 @@ import math
 from pathlib import Path
 
 WINDOW_PX = 128.0  # half a crop
+MARGIN_PX = 100.0  # of scores that do not say it
 NEAR_BAND = 2  # near marks; one or two decide nothing
 
 
@@ -92,7 +97,18 @@ def pointer(rows: list[Path], field: Path, size=(7680, 2160)):
     return ask
 
 
-def read_arm(folder: Path, play: dict, near_y: float, tolerance: float, ask=None) -> list[dict]:  # fmt: skip
+def margin_of(folder: Path) -> float:
+    return json.loads((folder / "total.json").read_bytes()).get("margin", MARGIN_PX)
+
+
+def inside(finds, polygon, within: float) -> list:
+    from training.experiments.hare.field_score import edge_px  # noqa: PLC0415
+
+    return [f for f in finds if edge_px(polygon, f[:2]) >= -within]
+
+
+def read_arm(folder: Path, play: dict, near_y: float, tolerance: float, ask=None, within=None) -> list[dict]:  # fmt: skip
+    """``within``: ``(pixels, {game: outline})``."""
     from training.experiments.hare.wrong_best import SURE, apart  # noqa: PLC0415
 
     total = json.loads((folder / "total.json").read_bytes())
@@ -102,6 +118,8 @@ def read_arm(folder: Path, play: dict, near_y: float, tolerance: float, ask=None
     for game in total["games"]:
         for r in json.loads((folder / f"{game}.json").read_bytes())["rows"]:
             (x, y), finds = r["xy"], r["hare"]
+            if within:
+                finds = inside(finds, within[1][game], within[0])
             near = [f for f in finds if max(abs(f[0] - x), abs(f[1] - y)) <= WINDOW_PX]
             out.append(
                 {
@@ -197,6 +215,7 @@ def main(argv=None):
     ap.add_argument("--marks", type=named, nargs="+", required=True)
     ap.add_argument("--second", type=named, nargs="+", default=[])
     ap.add_argument("--fields", type=named, nargs="+", default=[])
+    ap.add_argument("--within", type=float, help="only finds up to so many px outside the field")  # fmt: skip
     ap.add_argument("--near-y", type=float, default=1000)
     ap.add_argument("--tolerance", type=float, default=30)
     ap.add_argument("--far-loss", type=float, default=2.0)
@@ -206,19 +225,28 @@ def main(argv=None):
     a = ap.parse_args(argv)
     play = {game: read_play(path) for game, path in a.marks}
     fields, ask = dict(a.fields), None
-    if a.second or fields:
+    if a.second or (fields and a.within is None):
         if not dict(a.second).keys() == fields.keys() == play.keys():
             raise SystemExit("refused: --second and --fields must name every game of --marks")  # fmt: skip
         ask = {g: pointer([Path(f) for f in str(rows).split(",")], fields[g]) for g, rows in a.second}  # fmt: skip
-    arms = {n: read_arm(d, play, a.near_y, a.tolerance, ask) for n, d in a.scores}
-    doc = table(arms)
+    margins, within = {margin_of(d) for _, d in a.scores}, None
+    if a.within is None and len(margins) > 1:
+        raise SystemExit(f"refused: the arms were scored with margins {sorted(margins)}; name one with --within")  # fmt: skip
+    if a.within is not None:
+        if a.within > min(margins) or fields.keys() != play.keys():
+            raise SystemExit(f"refused: --within goes up to {min(margins):g} px here and needs --fields of every game")  # fmt: skip
+        import numpy as np  # noqa: PLC0415
+
+        within = a.within, {g: np.asarray(json.loads(f.read_bytes())["polygon"], np.float32) for g, f in fields.items()}  # fmt: skip
+    arms = {n: read_arm(d, play, a.near_y, a.tolerance, ask, within) for n, d in a.scores}  # fmt: skip
+    doc = table(arms) | {"within_px": min(margins) if a.within is None else a.within}
     doc["chosen"] = choose(doc["arms"], a.far_loss, {n: float(s) for n, _, s in (t.partition("=") for t in a.look_s)}, a.near_band)  # fmt: skip
     a.out.write_text(json.dumps(doc, indent=1))
     for name, games in doc["arms"].items():
         for game, parts in games.items():
             for part, c in parts.items():
                 print(f"{name:20} {game:45} {part:16} {c['marks']:5} marks: first {c['first']}, among {c['among']}, none {c['none']}; first in one window {c['first in one window']}{more(c)}")  # fmt: skip
-    print(f"{doc['not_in_the_marks_table']} marks are not in the marks table; chosen by the rule: {doc['chosen']}")  # fmt: skip
+    print(f"{doc['not_in_the_marks_table']} marks are not in the marks table; finds up to {doc['within_px']:g} px outside the field; chosen by the rule: {doc['chosen']}")  # fmt: skip
 
 
 if __name__ == "__main__":
