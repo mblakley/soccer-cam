@@ -2,6 +2,35 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: the naming rule, third form: the ball in the picture at 95% of the marks, then the fewest hours. Set by Mark after Fairport 05.30's tables on `mined`'s finds were read and before Lakefront 06.07's
+
+Mark set the priority at about 7 PM: less accurate but faster is better, as long as the ball stays in the picture of the finished film at 95% of the marks or more. This replaces "within 3 ball widths, losses, hours" and its amendment of 4:40 PM. Lakefront's count was running when this was written; no number of it had been read. Points 2 and 6, the two camera columns and the row `-2nd-lost` come from an independent check of the rule, made in the same hour.
+
+**The rule.**
+
+1. *Out:* 8.00 hours or more on either game, unrounded, as before.
+2. *Qualifies:* the ball is in the picture at 266 or more of the 280 marks in play on Fairport 05.30 and at 479 or more of the 504 on Lakefront 06.07. The counts decide, not a rounded percentage. It is the column "in picture" as counted all along: the framing planned from the way's own path, over all marks in play, those without a position included. A way under the count is never said to meet the target.
+3. *Of those:* the fewest hours, the higher of a way's two games. Every way within 0.05 h of the fewest is level with it, and among these the higher share within 3 widths in the worse game decides; then the fewer hours.
+4. *If none qualifies:* the highest share in the picture in the worse game; then the fewer hours.
+5. Fairport 05.28 confirms and names nothing. `-fill` rows and the rows added below cannot be named; if one of them would have won by the same rule, the result says so and calls it second. If the timed hours differ, this form of the rule is the one applied once more.
+6. *The name is provisional.* Beside it stands every way under 8.00 hours whose paired difference in marks in the picture against the named way has an interval that includes zero on both games: "not told apart from the name". The fastest of those is the challenger. It is frozen as a declared second and run on the confirming game and on the unseen one. The list is made from the ways that can be named.
+
+The result also gives the name by the rule of 4:40 PM. All earlier columns are printed as before; apart from the tie they no longer decide.
+
+**Two more columns for every way**, because marks measure coverage, and scattered misses hurt a film less than one long one. The camera's settings are the same for every way, and the table's head says so.
+
+- The longest run of marks in play, one after the other, that are out of the picture: how many, and the seconds from the first to the last. Half-time ends a run.
+- Over all looks of the halves at which the strong path has a place: the seconds in which that place lies outside the way's camera view, in total and the longest stretch. This is a stand-in and is named as one, since the strong path is not the ball. Seconds are looks times the 8 frames between two looks; the longest is from its first to its last look. A look without a strong place is passed over, and half-time ends a stretch.
+
+**What was known when this was set.** Under 8 hours on Fairport 05.30, three ways reach 266: `b-hare2s-prev` 269 (7.96 h), `b-hare1s-prev-keepc` 268 (7.90 h), `b-hare2-prev` 267 (7.92 h). The nearest below are `b-hare3s-prev-keepc-2nd` and the same with `-twice`, 264 (6.1 and 7.4 h). `b` has 270 and the strong path 273. On Lakefront the Hare needs 315 crops a look, not 300: on the older model's finds `b-hare2s-prev` was reckoned there at 8.2 h and `b-hare2-prev` at 8.3 h. If the retrained Hare's finds come out alike, all three are out by point 1 and the name falls to point 4.
+
+**Rows added after Mark's word**, counted after Lakefront's pool and the `-fill` rows, on both games. All flagged so; each can be second, none can be named.
+
+- `b-hare1s-prev-keepc-2nd` and `b-hare2s-prev-keepc-2nd`: the kept and centred last place, the Hare at every second look.
+- `b-hare2s-prev-keepc-4th`: the same with the Hare at the first look of each half and every fourth after it; the scorer's order is made from those looks alone.
+- These three also with `-fill`. The filling comes from the Hare alone at the looks this way itself gives it (`b-hare-mix0-2nd`, `b-hare-mix0-4th`, counted as rows too), not from `mix0`, which searches at every look and would undo the saving. Hours: one more choosing, 0.34.
+- `b-hare1s-prev-keepc-2nd-lost` and `b-hare2s-prev-keepc-2nd-lost`: the Hare at every second look, and also at every look between if the look before had no find of Detector B of 0.2 or more in its tiles. Hours are reckoned from the looks the Hare really made. At every second look the order is the scorer's, made from those looks alone; at the looks in between it is the Hare's own, since the scorer cannot know them beforehand.
+
 ## 2026-12-26 — Result, the rest of the pool on the first game (`mined`, Fairport 05.30): the last place kept with one tile adds nothing certain, the Hare at every second look costs 17 to 45 right marks; none qualifies
 
 Said first: the naming rule was amended after the first table of this game was read and before this one; these ten ways and the rule for them were settled before any count on these finds. The scorer's weights were fitted on `level`'s finds of the other game. The interval within 3 ball widths was added on 2026-12-26 after an independent review. The rows of the entry "first game of two" came out the same again. One game names nothing.
