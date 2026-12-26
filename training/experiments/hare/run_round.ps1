@@ -14,6 +14,11 @@
 # training, but they are unpacked only once. Delete that folder after the round.
 # -NoneNear trains one arm on the finished data of <Work>: "none", like "plain" but without the machine-made positions near
 # the camera (reference_check.py none writes the list, <Work>\none-near.json). Compare it with "plain" of the same seeds.
+# -Set <name> -LeaveOut <game ids> trains on the finished data of <Work> without these games. -Absent names games that must not be in
+# the data at all, so that all unseen games are checked. -Arms says what is trained: "plain", "sized10" (crops shrunk until the ball is
+# 10 px wide) or "no-unchecked-near", "no-filled-in" (plain without a kind of position, reference_check.py leave-out). Runs are
+# <Work>\runs\<arm>-<name>_s<seed>. All arms are trained first, then scored side by side at every mark of the practice games, which
+# may be the games left out: <Work>\scores\<arm>-<name>_s<seed>. arms_at_marks.py makes the table.
 # Safe to run again: finished models and scores are kept, an unfinished one is set aside.
 param(
   [Parameter(Mandatory)][string]$Spec,
@@ -27,6 +32,10 @@ param(
   [int]$Workers = 8,
   [switch]$Unpacked,
   [switch]$NoneNear,
+  [string]$Set,
+  [string[]]$LeaveOut = @(),
+  [string[]]$Absent = @(),
+  [string[]]$Arms = @('plain'),
   [switch]$BuildOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -36,8 +45,18 @@ if (-not $Python) { $Python = "$repo\.venv\Scripts\python.exe" }
 # `powershell -File` hands over a comma list as one string
 $Practice = @($Practice | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 $BallPx = @($BallPx | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
-$arms = if ($BallPx) { @($BallPx | ForEach-Object { "sized$_" }) + 'plain' } else { 'with', 'without' }
-if ($NoneNear) { $arms = @('none') }
+$todo = if ($BallPx) { @($BallPx | ForEach-Object { "sized$_" }) + 'plain' } else { 'with', 'without' }
+if ($NoneNear) { $todo = @('none') }
+$LeaveOut = @($LeaveOut | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+$Absent = @($Absent | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+if ($Set) {
+  $todo = @($Arms | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+  if ($NoneNear -or $BuildOnly -or $BallPx -or -not $LeaveOut -or $Set -notmatch '^[a-z0-9]+$' -or ($todo -notmatch '^(plain|sized\d+|no-[a-z-]+)$')) {
+    Write-Output 'refused: -Set is one word, needs -LeaveOut and known -Arms, and goes with no -NoneNear, -BuildOnly or -BallPx'; exit 2
+  }
+} elseif ($LeaveOut -or $Absent) { Write-Output 'refused: -LeaveOut and -Absent need -Set'; exit 2 }
+
+. "$PSScriptRoot\run_together.ps1"
 
 function Say([string]$m) { Write-Output "$(Get-Date -Format 'MM-dd HH:mm:ss') $m" }
 function Run([string[]]$a) {
@@ -74,7 +93,7 @@ try {
   $trained = @((Get-Content $Spec -Raw | ConvertFrom-Json).games | ForEach-Object { $_.game_id })
   foreach ($g in $games) {
     $id = (Get-Content "$g\game.json" -Raw | ConvertFrom-Json).game_id
-    if ($trained -contains $id) { Say "refused: practice game $id is in the training spec"; exit 2 }
+    if ($trained -contains $id -and $id -notin $LeaveOut) { Say "refused: practice game $id is in the training spec"; exit 2 }
   }
 
   $data = Join-Path $Work 'data'
@@ -82,13 +101,22 @@ try {
   if ($NoneNear) {
     if (-not (Test-Path "$data\manifest.json")) { Say 'refused: -NoneNear needs finished data'; exit 2 }
     if (-not (Test-Path $without)) { Run @('training.experiments.hare.reference_check', 'none', '--data', $data, '--out', $without) }
+  } elseif ($Set) {
+    if (-not (Test-Path "$data\manifest.json")) { Say 'refused: -Set needs finished data'; exit 2 }
+    foreach ($arm in $todo) {
+      $a = @('training.experiments.hare.reference_check', 'leave-out', '--data', $data, '--out', "$Work\set-$Set-$arm.json", '--games') + $LeaveOut
+      if ($Absent) { $a += @('--absent') + $Absent }
+      if ($arm -match '^no-(.+)$') { $a += '--drop', $Matches[1] }
+      Run $a
+    }
   } else { Run (@('training.experiments.hare.build_clips', '--spec', $Spec, '--out', $data,
          '--stage', (Join-Path $Work 'stage'), '--hwaccel') + $held) }
   if ($BuildOnly) { Say 'DONE: build only'; exit 0 }
 
   foreach ($seed in $Seeds) {
-    foreach ($arm in $arms) {
-      $out = Join-Path $Work "runs\${arm}_s$seed"
+    foreach ($arm in $todo) {
+      $name = if ($Set) { "$arm-${Set}_s$seed" } else { "${arm}_s$seed" }
+      $out = Join-Path $Work "runs\$name"
       if (-not (Test-Path "$out\manifest.json")) {
         if (Test-Path $out) { Rename-Item $out "$(Split-Path $out -Leaf).unfinished-$(Get-Date -Format HHmmss)" }
         $a = @('training.experiments.hare.train', '--data', $data, '--out', $out,
@@ -96,11 +124,13 @@ try {
                '--workers', "$Workers", '--seed', "$seed", '--require-clean')
         if ($Unpacked) { $a += '--unpacked', (Join-Path $Work 'unpacked') }
         if ($arm -eq 'none') { $a += '--selection', $without }
+        if ($Set) { $a += '--selection', "$Work\set-$Set-$arm.json" }
         if ($arm -eq 'without') { $a += '--drop-label', $Drop }
         if ($arm -match '^sized(.+)$') { $a += '--ball-px', $Matches[1] }
         Run $a
       }
-      $score = Join-Path $Work "scores\${arm}_s$seed"
+      if ($Set) { Say "TRAINED $name"; continue }
+      $score = Join-Path $Work "scores\$name"
       if (-not (Test-Path "$score\total.json")) {
         if (Test-Path $score) { Rename-Item $score "$(Split-Path $score -Leaf).unfinished-$(Get-Date -Format HHmmss)" }
         Run (@('training.experiments.hare.field_score', '--game-dir') + $games +
@@ -109,6 +139,19 @@ try {
       }
       Say "DONE $arm seed $seed"
     }
+  }
+  if ($Set) {   # every mark of these games, with the floor of a whole-game search
+    $calls = @()
+    foreach ($seed in $Seeds) {
+      foreach ($arm in $todo) {
+        $name = "$arm-${Set}_s$seed"; $score = "$Work\scores\$name"
+        if (Test-Path "$score\total.json") { continue }
+        if (Test-Path $score) { Rename-Item $score "$name.unfinished-$(Get-Date -Format HHmmss)" }
+        $calls += , (@('-m', 'training.experiments.hare.field_score', '--game-dir') + $games +
+          @('--run', "$Work\runs\$name", '--stage', "$Work\stage", '--out', $score, '--far', '100000', '--floor', '0.05', '--threads', '5', '--require-clean'))
+      }
+    }
+    for ($i = 0; $i -lt $calls.Count; $i += 3) { Run-Together @($calls[$i..([math]::Min($i + 2, $calls.Count - 1))]) "$Work\logs\$Set-$i" }
   }
   Say 'DONE: round finished'
 } finally {

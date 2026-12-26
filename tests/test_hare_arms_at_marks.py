@@ -1,0 +1,77 @@
+"""Which trained hare goes on, by the rule fixed before the training."""
+
+import json
+
+import pytest
+
+from training.experiments.hare import arms_at_marks as am
+
+
+@pytest.fixture(autouse=True)
+def mock_ffmpeg():
+    """No video tools are used here."""
+
+
+@pytest.fixture(autouse=True)
+def mock_file_system():
+    """These tests write to a real temporary folder."""
+
+
+BALL, OTHER = [100.0, 1500.0, 0.5], [900.0, 1500.0, 0.9]
+
+
+def scores(folder, near, far):
+    """``near`` and ``far`` name what the hare found at each mark: first, among or none."""
+    finds = {"first": [BALL, OTHER], "among": [OTHER, BALL], "none": [OTHER]}
+    rows = [{"t": t, "xy": [100, 1500], "hare": finds[h]} for t, h in enumerate(near)]
+    for t, h in enumerate(far, 100):
+        up = [[x, 500, s] for x, _, s in finds[h]]
+        rows.append({"t": t, "xy": [100, 500], "hare": up})
+    folder.mkdir()
+    (folder / "g.json").write_text(json.dumps({"rows": rows}))
+    (folder / "total.json").write_text(json.dumps({"games": ["g"]}))
+    return folder
+
+
+def marks(path, frames, out_of_play=()):
+    rows = [f"{t},{int(t not in out_of_play)}" for t in frames]
+    path.write_text("\n".join(["frame,in_play", *rows]) + "\n")
+    return path
+
+
+def run(tmp_path, *more, **arms):
+    args = ["--scores", *[f"{n}={d}" for n, d in arms.items()]]
+    am.main([*args, "--out", str(tmp_path / "t.json"), *more])
+    return json.loads((tmp_path / "t.json").read_text())
+
+
+def test_the_best_near_the_camera_wins_if_it_holds_the_far_side(tmp_path):
+    csv = marks(tmp_path / "m.csv", [0, 1, 2, 100, 101], out_of_play=[2])
+    plain = scores(tmp_path / "p", ["first", "none", "first"], ["first", "first"])
+    good = scores(tmp_path / "g", ["first", "first", "none"], ["first", "first"])
+    lossy = scores(tmp_path / "l", ["first", "first", "first"], ["first", "among"])
+    m = ["--marks", f"g={csv}"]
+    doc = run(tmp_path, *m, plain=plain, good=good, lossy=lossy)
+    assert doc["chosen"] == "good"
+    near = doc["arms"]["good"]["g"]
+    assert near["in play, near"] == {"marks": 2, "first": 2, "among": 0, "none": 0}
+    assert near["all marks, near"] == {"marks": 3, "first": 2, "among": 0, "none": 1}
+    assert run(tmp_path, *m, plain=plain, lossy=lossy)["chosen"] == "plain"
+
+
+def test_a_tie_stays_with_the_first_and_unknown_marks_are_counted(tmp_path):
+    csv = marks(tmp_path / "m.csv", [0, 100])
+    a = scores(tmp_path / "a", ["first", "first"], ["first"])
+    b = scores(tmp_path / "b", ["first", "none"], ["first"])
+    doc = run(tmp_path, "--marks", f"g={csv}", plain=b, other=a)
+    assert doc["chosen"] == "plain" and doc["not_in_the_marks_table"] == 1
+
+
+def test_other_marks_or_games_are_refused(tmp_path):
+    csv = marks(tmp_path / "m.csv", [0, 100])
+    a = scores(tmp_path / "a", ["first"], ["first"])
+    b = scores(tmp_path / "b", ["first", "none"], ["first"])
+    with pytest.raises(SystemExit, match="other marks"):
+        run(tmp_path, "--marks", f"g={csv}", plain=a, other=b)
+    with pytest.raises(SystemExit, match="other games"):
+        run(tmp_path, "--marks", f"h={csv}", plain=a)

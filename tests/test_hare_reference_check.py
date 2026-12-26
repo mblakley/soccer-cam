@@ -47,3 +47,51 @@ def test_only_the_unchecked_ones_near_the_camera_go(tmp_path):
 def test_a_set_without_them_is_refused(tmp_path):
     with pytest.raises(SystemExit, match="none of them"):
         rc.none(data(tmp_path, [sample(0, "human", 1500)]))
+
+
+def two_games(tmp_path):
+    a = data(tmp_path, [sample(0, "human", 1500), sample(1, "reference", 1500), sample(2, "interp", 600), sample(3, "reference", 600)])  # fmt: skip
+    raw = (json.dumps(sample(0, "interp", 700) | {"game": "b"}) + "\n").encode()
+    (tmp_path / "b").mkdir()
+    (tmp_path / "b" / "samples.jsonl").write_bytes(raw)
+    man = json.loads((tmp_path / "manifest.json").read_text())
+    man["games"]["b"] = {"role": "train", "samples": 1, "samples_jsonl_sha256": sha256_bytes(raw)}  # fmt: skip
+    (tmp_path / "manifest.json").write_text(json.dumps(man))
+    return a
+
+
+def test_games_and_kinds_are_left_out(tmp_path):
+    a = two_games(tmp_path)
+    a.out = tmp_path / "set.json"
+    call = ["leave-out", "--data", str(tmp_path), "--out", str(a.out)]
+    rc.main([*call, "--games", "b", "--absent", "c", "--drop", "unchecked-near", "filled-in"])  # fmt: skip
+    doc = json.loads(a.out.read_text())
+    assert doc["keep"] == {
+        "a": [0, 3],
+        "b": [],
+    }  # every training game is named, a left-out one with nothing
+    assert doc["without_games"] == {"b": 1} and doc["never_in_it"] == ["c"]
+    assert doc["dropped"] == {"unchecked-near": 1, "filled-in": 1}
+    rc.main([*call, "--games", "b", "--absent", "c", "--drop", "unchecked-near", "filled-in"])  # fmt: skip
+    with pytest.raises(SystemExit, match="another selection"):
+        rc.main([*call, "--games", "b"])
+
+
+@pytest.mark.parametrize(
+    ("say", "why"),
+    [
+        (["--games", "c"], "not among the training games"),
+        (["--games", "b", "--absent", "a"], "holds a"),
+        ([], "nothing to leave out"),
+    ],
+)
+def test_a_wrong_name_is_refused(tmp_path, say, why):
+    two_games(tmp_path)
+    with pytest.raises(SystemExit, match=why):
+        rc.main(["leave-out", "--data", str(tmp_path), "--out", str(tmp_path / "s.json"), *say])  # fmt: skip
+
+
+def test_a_kind_that_is_not_there_is_refused(tmp_path):
+    data(tmp_path, [sample(0, "human", 1500)])
+    with pytest.raises(SystemExit, match="no position of the kind"):
+        rc.main(["leave-out", "--data", str(tmp_path), "--out", str(tmp_path / "s.json"), "--drop", "filled-in"])  # fmt: skip

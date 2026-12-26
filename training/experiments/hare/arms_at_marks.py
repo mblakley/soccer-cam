@@ -1,0 +1,131 @@
+"""Compare trained hares at every mark of the same games: is the ball the best find, among the finds, or not found?
+
+Reads the scores of ``field_score`` (one folder a model) and, for "in play", the ``marks.csv`` of each game that
+``game_table rows`` wrote. A mark that is not in that table counts under "all marks" only, and how many there are is
+printed. Near the camera means y at or above ``--near-y``.
+
+The rule (2026-12-25, fixed before any of these models was trained), on marks in play, all games together: the arm
+with the largest share of near marks where the ball is the best find, provided its far share is at most ``--far-loss``
+points below the first arm's (``plain``). No arm meets that, or none is ahead near: the first arm.
+
+Usage: python -m training.experiments.hare.arms_at_marks --scores plain=DIR sized10=DIR
+       --marks GAME_ID=marks.csv ... --out table.json
+"""
+
+import argparse
+import csv
+import json
+import math
+from pathlib import Path
+
+
+def named(text: str) -> tuple[str, Path]:
+    name, _, path = text.partition("=")
+    if not name or not path:
+        raise argparse.ArgumentTypeError(f"wants NAME=PATH, got {text}")
+    return name, Path(path)
+
+
+def read_play(path: Path) -> dict[int, bool]:
+    with path.open(newline="", encoding="utf-8") as f:
+        return {int(r["frame"]): r["in_play"] == "1" for r in csv.DictReader(f)}
+
+
+def judged(finds, xy, tolerance: float) -> str:
+    hit = [math.dist(f[:2], xy) <= tolerance for f in finds]
+    return "first" if hit and hit[0] else "among" if any(hit) else "none"
+
+
+def count(marks: list[dict]) -> dict:
+    out: dict = {"marks": len(marks)}
+    for how in ("first", "among", "none"):
+        out[how] = sum(m["how"] == how for m in marks)
+    return out
+
+
+def read_arm(folder: Path, play: dict, near_y: float, tolerance: float) -> list[dict]:
+    total = json.loads((folder / "total.json").read_bytes())
+    if set(total["games"]) != play.keys():
+        raise SystemExit(f"refused: {folder} scored other games than the marks given")
+    out = []
+    for game in total["games"]:
+        for r in json.loads((folder / f"{game}.json").read_bytes())["rows"]:
+            out.append(
+                {
+                    "game": game,
+                    "t": r["t"],
+                    "side": "near" if r["xy"][1] >= near_y else "far",
+                    "in_play": play[game].get(r["t"]),
+                    "how": judged(r["hare"], r["xy"], tolerance),
+                }
+            )
+    return out
+
+
+def table(arms: dict[str, list[dict]]) -> dict:
+    first = next(iter(arms.values()))
+    same = {(m["game"], m["t"]) for m in first}
+    for name, marks in arms.items():
+        if {(m["game"], m["t"]) for m in marks} != same or len(marks) != len(same):
+            raise SystemExit(f"refused: {name} was scored at other marks")
+    out: dict = {"not_in_the_marks_table": sum(m["in_play"] is None for m in first)}
+    games = ["all games", *sorted({m["game"] for m in first})]
+    out["arms"] = {
+        name: {
+            game: {
+                f"{what}, {side}": count(
+                    [
+                        m
+                        for m in marks
+                        if m["side"] == side
+                        and (what == "all marks" or m["in_play"])
+                        and game in ("all games", m["game"])
+                    ]
+                )
+                for what in ("in play", "all marks")
+                for side in ("near", "far")
+            }
+            for game in games
+        }
+        for name, marks in arms.items()
+    }
+    return out
+
+
+def choose(arms: dict[str, dict], far_loss: float) -> str:
+    """The arm the rule names; the first arm is the one to beat."""
+
+    def share(name, side):
+        c = arms[name]["all games"][f"in play, {side}"]
+        if not c["marks"]:
+            raise SystemExit(f"refused: no {side} mark in play")
+        return 100 * c["first"] / c["marks"]
+
+    names = list(arms)
+    fit = [n for n in names if share(n, "far") >= share(names[0], "far") - far_loss - 1e-9]  # fmt: skip
+    return max(fit, key=lambda n: share(n, "near"))  # a tie goes to the earlier one
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--scores", type=named, nargs="+", required=True)
+    ap.add_argument("--marks", type=named, nargs="+", required=True)
+    ap.add_argument("--near-y", type=float, default=1000)
+    ap.add_argument("--tolerance", type=float, default=30)
+    ap.add_argument("--far-loss", type=float, default=2.0)
+    ap.add_argument("--out", type=Path, required=True)
+    a = ap.parse_args(argv)
+    play = {game: read_play(path) for game, path in a.marks}
+    arms = {n: read_arm(d, play, a.near_y, a.tolerance) for n, d in a.scores}
+    doc = table(arms)
+    doc["chosen"] = choose(doc["arms"], a.far_loss)
+    a.out.write_text(json.dumps(doc, indent=1))
+    for name, games in doc["arms"].items():
+        for game, parts in games.items():
+            for part, c in parts.items():
+                print(f"{name:20} {game:45} {part:16} {c['marks']:5} marks: first {c['first']}, among {c['among']}, none {c['none']}")  # fmt: skip
+    print(f"{doc['not_in_the_marks_table']} marks are not in the marks table; chosen by the rule: {doc['chosen']}")  # fmt: skip
+
+
+if __name__ == "__main__":
+    main()

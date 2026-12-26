@@ -349,6 +349,7 @@ def main(argv=None):
     ap.add_argument("--near-y", type=float, default=1000)
     ap.add_argument("--far", type=int, default=40)
     ap.add_argument("--seed", type=int, default=20261223)
+    ap.add_argument("--floor", type=float, default=FLOOR, help="weakest find kept")
     ap.add_argument("--provider", default="CPUExecutionProvider")
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--require-clean", action="store_true")

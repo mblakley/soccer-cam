@@ -84,6 +84,21 @@ built-in chip and 0.56 s without; each tile adds 0.16. What a single reading of 
 
 **Limits.** Both finders trained on this game, and near the camera the hare is better here than on games it never saw, so near results are a ceiling. Six ways are judged on one game, so one can pass by luck. The two finders' scores do not mean the same, and the chooser takes them as they are; the graded cost (above) belongs to one finder and is not used here. A crop is counted with what the whole tile gave.
 
+## 2026-12-25 — Planned: a hare that has seen none of the three whole games, and which of three trainings goes on. The rule, before any training
+
+**Why.** The path choosers are counted on three whole games: Lakefront 06.07, Fairport 05.28 and Fairport 05.30. The kept hare trained on them, so every figure with its finds there is a best case. This round leaves them out and takes the place of the two seeds planned in the entry below and of the arm
+without the unchecked positions in its earlier form.
+
+**What runs** (`run_round.ps1 -Set unseen3`): the finished data, recipe and 30 epochs of the round of 2026-12-24, without Lakefront 06.07 and Fairport 05.28. Fairport 05.30 was never in that data; the round checks it. Seed 0 of each:
+- `plain`; `sized10`, crops shrunk until the ball is about 10 px wide; `no-unchecked-near`, plain without the near positions that came from a reference model and that nobody checked.
+- Each is then scored at every human mark of the three games, near (y 1000 or more) and far apart: the ball is the best find, is among the finds, or is not found (30 px, finds of 0.05 or more, as in a whole-game search).
+
+**The rule** (`arms_at_marks.py`), on marks in play, the three games together: the arm with the largest share of near marks where the ball is the best find goes on, provided its far share is at most 2 points below `plain`'s. If none is ahead or none meets that: `plain`.
+
+**After it.** The three games are searched whole with that model every 8 frames, and the ways of "the hare at every look on an ordinary PC" are counted on those finds by the rule of that entry. A second seed of the chosen arm is scored at the marks as a check.
+
+**Limits.** One seed an arm: a small lead can be chance. The three games have been looked at many times by the choosers, only not by this hare. The data also differs from the kept hare's, so a difference to it is not due to the left-out games alone.
+
 ## 2026-12-25 — Planned: is the gain of shrunk crops near the camera real? The pass, before seeds 1 and 2
 
 **Why now.** The hare is the finder an ordinary PC can run at every look, and near the camera it is weak: on Lakefront 06.07 its best find is the ball at 63% of the near marks, Detector B's at most of them. In the round of 2026-12-24 (`55ca90ef`) only seed 0 was finished. On the two
