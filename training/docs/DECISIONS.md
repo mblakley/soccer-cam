@@ -42,6 +42,8 @@ Reverses the default of 2026-12-17 for Intel chips, whose own interface (QSV) ha
 - **A chip that fails in mid-film** costs the time spent: the film starts again on the CPU.
 - `hardware` still tries other chips through D3D11 and Media Foundation.
 - Stitch correction now accepts pictures from a chip. Before, such a film failed.
+- **A chip that stands still** (#420): a film without progress for five minutes is made again on the CPU. In the
+  ball search and the shake measurement only closing the chip is watched this way, not opening or using it.
 
 ## 2026-12-24: The film shows a closer view, chosen by watching
 
