@@ -20,7 +20,8 @@
 # "level-no-unchecked-near" also draws the near positions that stay more often, so that near and far keep their shares;
 # "clean" leaves out what a reference model placed with a score under 0.9 and what was filled in between marks, at the same shares. Runs are
 # <Work>\runs\<arm>-<name>_s<seed>. All arms are trained first, then scored side by side at every mark of the practice games, which
-# may be the games left out: <Work>\scores\<arm>-<name>_s<seed>. arms_at_marks.py makes the table.
+# may be the games left out: <Work>\scores\<arm>-<name>_s<seed>. arms_at_marks.py makes the table. On the processor three models take
+# about 40 minutes for three games; -ScoreProvider CUDAExecutionProvider scores on the card.
 # Safe to run again: finished models and scores are kept, an unfinished one is set aside.
 param(
   [Parameter(Mandatory)][string]$Spec,
@@ -38,6 +39,7 @@ param(
   [string[]]$LeaveOut = @(),
   [string[]]$Absent = @(),
   [string[]]$Arms = @('plain'),
+  [string]$ScoreProvider = 'CPUExecutionProvider',
   [switch]$BuildOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -151,7 +153,7 @@ try {
         if (Test-Path "$score\total.json") { continue }
         if (Test-Path $score) { Rename-Item $score "$name.unfinished-$(Get-Date -Format HHmmss)" }
         $calls += , (@('-m', 'training.experiments.hare.field_score', '--game-dir') + $games +
-          @('--run', "$Work\runs\$name", '--stage', "$Work\stage", '--out', $score, '--far', '100000', '--floor', '0.05', '--threads', '5', '--require-clean'))
+          @('--run', "$Work\runs\$name", '--stage', "$Work\stage", '--out', $score, '--far', '100000', '--floor', '0.05', '--threads', '5', '--provider', $ScoreProvider, '--require-clean'))
       }
     }
     for ($i = 0; $i -lt $calls.Count; $i += 3) { Run-Together @($calls[$i..([math]::Min($i + 2, $calls.Count - 1))]) "$Work\logs\$Set-$i" }
