@@ -20,6 +20,7 @@
 # every find of a look over the whole field that the path does not go through starts a follower both ways (clip_path --repair).
 # -Mixed and -Watch go together: one table of all ways for an ordinary PC. -PlayersEvery is the step at which these ways look for
 # players; Detector B on every tile, b-hare-near and b-hare-both keep players at every look. -Only counts some of the ways, and always b.
+# With slashes, -Only a,b/c,d counts them in rounds: after each one all tables of the ways chosen so far are in <Work>\round-<n>.
 # -Still counts the ways whose standing finds take no place, for the best 3 and 6, and judges the marks in play. -Crowd is
 # how the chooser charges finds far from the players (clip_path.CROWD), for every path. -ReleaseOut is for a game that was
 # only searched (run_game_test.ps1 -SearchOnly) and whose released path run_chooser.ps1 chose. With -Watch, a path there that was chosen with the
@@ -50,7 +51,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $HareRows = @($HareRows -split ',' | Where-Object { $_ })   # a list given with -File arrives as one text
 $BRows = @($BRows -split ',' | Where-Object { $_ })
-$Only = @($Only -split ',' | Where-Object { $_ })
+$rounds = @(($Only -join ',') -split '/' | ForEach-Object { , @($_ -split ',' | Where-Object { $_ }) })
+$Only = @($rounds | ForEach-Object { $_ })
 if (-not $ReleaseOut) { $ReleaseOut = "$GameWork\out\release" }
 if (-not $HareRows) { $HareRows = @("$GameWork\rows\hare-h1.json", "$GameWork\rows\hare-h2.json") }
 $repo = (Resolve-Path "$PSScriptRoot\..\..\..").Path
@@ -122,74 +124,82 @@ if ($Watch) {
   foreach ($s in 'd', 'd3') { $base["b-hare-mix0$s"] = 'b-hare-mix0' }
   $ways += @($base.Keys | Sort-Object)
 }
-if ($Only) {
-  foreach ($w in $Only) { if ($w -notin $ways) { Stop-Run "refused: there is no way $w" } }
-  $needed = @($Only) + 'b' + @($Only | Where-Object { $_ -match '^b-hare-w\d+(b|c|d3?|e3?)$' } | ForEach-Object { $_ -replace '[bcde]3?$', 'a' })
-  if ($Only -match '^b-hare-mix0d3?$') { $needed += 'b-hare-mix0' }   # what the further looks corrected is told against these
-  $ways = @($ways | Where-Object { $_ -in $needed })
-}
-if (-not $Still -and -not $Mixed -and -not $Watch) { $ways += 'b-players4' }
-$calls = @()
-foreach ($w in $ways) {
-  $o = "$Work\out\$w"
-  if (Test-Path "$o\marks.json") { continue }   # clip_path writes it last
-  if (Test-Path $o) { Rename-Item $o "$w.unfinished-$(Get-Date -Format HHmmss)" }
-  $call = @('-m', 'training.experiments.hare.clip_path', '--game-dir', $seg, '--field', $field, '--players') + $players
-  $call += if ($w -eq 'b-players4') { @('--finds', "$Work\finds\b.json", '--players-every', '4') }
-    elseif ($base[$w]) { @('--finds', "$Work\finds\$($base[$w]).json", '--ask', "$Work\finds\b.json", '--ask-run', $(if ($w -match 'd3$') { '3' } else { '1' })) }
-    else { @('--finds', "$Work\finds\$w.json") }
-  if ($w -match '^b-hare-w\d+[de]3?$') { $call += @('--hare-margin', $margin) + $sized + @('--repair') + $HareRows }
-  if ($w -match '^b-hare-(mix|crops|w)\d') { $call += '--players-every', "$PlayersEvery" }
-  $calls += , ($call + @('--every', '8', '--crowd', $Crowd, '--framing', 'wide45', '--out', $o, '--require-clean'))
-}
-for ($i = 0; $i -lt $calls.Count; $i += 3) {   # a whole game's path takes over 2 GB
-  Run-Together @($calls[$i..([math]::Min($i + 2, $calls.Count - 1))]) "$Work\logs\$i"
-}
-$tileFile = "$Work\finds\tiles.csv"
-if ($Watch) {   # what the paths asked for is known now
-  $tileFile = "$Work\tiles-all.csv"
-  Run (@('-m', 'training.experiments.hare.two_stage_finds', '--passes', "$Work\finds\tiles.csv", '--paths', "$Work\out", '--field', $field, '--hare-margin', $margin, '--out', $tileFile) + $sized + $perCrop + @('--ways') + $ways)
-  $tiles = Import-Csv $tileFile
-}
-if (-not (Test-Path "$Work\out\release")) { Copy-Item $ReleaseOut "$Work\out\release" -Recurse }
-foreach ($w in @($ways) + 'release') {
-  $o = "$Work\out\$w"
-  if (-not (Test-Path "$o\path.json")) {
-    Run @('-m', 'training.experiments.hare.path_score', '--work', $o, '--marks', "$o\marks.json", '--play', $play,
-          '--out', "$o\path.json", '--sightings', "$o\sightings.json", '--require-clean')
+foreach ($w in $Only) { if ($w -notin $ways) { Stop-Run "refused: there is no way $w" } }
+$every_way = $ways
+for ($round = 1; $round -le $rounds.Count; $round++) {
+  $into = if ($rounds.Count -gt 1) { "$Work\round-$round" } else { $Work }
+  if ($rounds.Count -gt 1 -and (Test-Path "$into\board.json")) { Say "kept: round $round"; continue }
+  New-Item -ItemType Directory -Force $into | Out-Null
+  $Only = @($rounds[0..($round - 1)] | ForEach-Object { $_ })
+  $ways = $every_way
+  if ($Only) {
+    $needed = @($Only) + 'b' + @($Only | Where-Object { $_ -match '^b-hare-w\d+(b|c|d3?|e3?)$' } | ForEach-Object { $_ -replace '[bcde]3?$', 'a' })
+    if ($Only -match '^b-hare-mix0d3?$') { $needed += 'b-hare-mix0' }   # what the further looks corrected is told against these
+    $ways = @($ways | Where-Object { $_ -in $needed })
   }
-  if (-not (Test-Path "$Work\causes-$w.json")) {
-    Run (@('-m', 'training.experiments.hare.loss_causes', '--work', $o, '--marks', "$o\marks.json", '--players') + $players +
-      @('--finds') + $players + @('--play', $play, '--out', "$Work\causes-$w.json", '--require-clean'))
+  if (-not $Still -and -not $Mixed -and -not $Watch) { $ways += 'b-players4' }
+  $calls = @()
+  # those that ask after the game choose their path several times: they start first
+  foreach ($w in @($ways | Where-Object { $_ -match '[de]3?$' }) + @($ways | Where-Object { $_ -notmatch '[de]3?$' })) {
+    $o = "$Work\out\$w"
+    if (Test-Path "$o\marks.json") { continue }   # clip_path writes it last
+    if (Test-Path $o) { Rename-Item $o "$w.unfinished-$(Get-Date -Format HHmmss)" }
+    $call = @('-m', 'training.experiments.hare.clip_path', '--game-dir', $seg, '--field', $field, '--players') + $players
+    $call += if ($w -eq 'b-players4') { @('--finds', "$Work\finds\b.json", '--players-every', '4') }
+      elseif ($base[$w]) { @('--finds', "$Work\finds\$($base[$w]).json", '--ask', "$Work\finds\b.json", '--ask-run', $(if ($w -match 'd3$') { '3' } else { '1' })) }
+      else { @('--finds', "$Work\finds\$w.json") }
+    if ($w -match '^b-hare-w\d+[de]3?$') { $call += @('--hare-margin', $margin) + $sized + @('--repair') + $HareRows }
+    if ($w -match '^b-hare-(mix|crops|w)\d') { $call += '--players-every', "$PlayersEvery" }
+    $calls += , ($call + @('--every', '8', '--crowd', $Crowd, '--framing', 'wide45', '--out', $o, '--require-clean'))
   }
-}
-$ways += 'release'
-if (-not (Test-Path "$Work\table.json")) {
-  $crops = (Get-Content "$Work\instrument-hare.json" -Raw | ConvertFrom-Json).search.pictures_a_look
-  $seen = @("hare=$crops") + @($tiles | ForEach-Object { "$($_.way)=$($_.tiles_mean)" })
-  Run (@('-m', 'training.experiments.hare.game_table', 'table', '--out-dirs', "$Work\out", '--play', $play, '--against', 'b',
-         '--out', "$Work\table.json", '--require-clean', '--pictures') + $seen + @('--ways') + $ways)
-}
-if (-not (Test-Path "$Work\rows")) {
-  Run (@('-m', 'training.experiments.hare.game_table', 'rows', '--table', "$Work\table.json", '--out-dirs', "$Work\out",
-         '--out', "$Work\rows", '--require-clean', '--causes') + @($ways | ForEach-Object { "$_=$Work\causes-$_.json" }))
-}
-if (-not (Test-Path "$Work\at-marks\at_marks.csv")) { Run ($count + @('--marks', "$Work\rows\marks.csv", '--out', "$Work\at-marks")) }
-# b-players4 stands in no tiles.csv, so of its line only the first three points count
-$judge = @('-m', 'training.experiments.hare.two_stage_finds', '--verdict', "$Work\rows\marks.csv",
-           "$Work\rows\stretches_off_the_ball.csv", '--tiles', $tileFile)
-if ($Still -or $Mixed -or $Watch) { $judge += '--in-play' }
-Run $judge | Tee-Object "$Work\verdict.txt"
-if ($Watch) {
-  $from = @("$($info.game_id)", "$Work\out\b", "$Work\table.json") + $players
-  $call = @('-m', 'training.experiments.hare.two_stage_finds', '--called', "$Work\finds\watched.json", '--paths', "$Work\out",
-            '--game', ($from -join '='), '--marks', "$Work\rows\marks.csv", '--hare-margin', $margin, '--out', "$Work\called.json") + $sized + $perCrop + @('--ways') + @($ways | Where-Object { $_ -ne 'release' })
-  if ($Rests) { $call += '--rests', $Rests, '--rests-game', $RestsGame }
-  if ((Get-Content "$Work\out\release\cpu-receipt.json" -Raw | ConvertFrom-Json).crowd -eq 'beside') { $call += '--strong', "$Work\out\release" }
-  Run $call
-  if (-not (Test-Path "$Work\board.json")) {
-    $long = @($tiles | ForEach-Object { "$($_.way)=$($_.hours_every_8)" })
-    Run (@('-m', 'training.experiments.hare.scoreboard', '--rows', "$($info.game_id)=$Work\rows", '--out', "$Work\board.json", '--hours') + $long + @('--ways') + $ways)
+  Run-Together $calls "$Work\logs\$round-$(Get-Date -Format HHmmss)" 3   # a whole game's path takes over 2 GB
+  $tileFile = "$Work\finds\tiles.csv"
+  if ($Watch) {   # what the paths asked for is known now
+    $tileFile = "$into\tiles-all.csv"
+    Run (@('-m', 'training.experiments.hare.two_stage_finds', '--passes', "$Work\finds\tiles.csv", '--paths', "$Work\out", '--field', $field, '--hare-margin', $margin, '--out', $tileFile) + $sized + $perCrop + @('--ways') + $ways)
+    $tiles = Import-Csv $tileFile
   }
+  if (-not (Test-Path "$Work\out\release")) { Copy-Item $ReleaseOut "$Work\out\release" -Recurse }
+  foreach ($w in @($ways) + 'release') {
+    $o = "$Work\out\$w"
+    if (-not (Test-Path "$o\path.json")) {
+      Run @('-m', 'training.experiments.hare.path_score', '--work', $o, '--marks', "$o\marks.json", '--play', $play,
+            '--out', "$o\path.json", '--sightings', "$o\sightings.json", '--require-clean')
+    }
+    if (-not (Test-Path "$Work\causes-$w.json")) {
+      Run (@('-m', 'training.experiments.hare.loss_causes', '--work', $o, '--marks', "$o\marks.json", '--players') + $players +
+        @('--finds') + $players + @('--play', $play, '--out', "$Work\causes-$w.json", '--require-clean'))
+    }
+  }
+  $ways += 'release'
+  if (-not (Test-Path "$into\table.json")) {
+    $crops = (Get-Content "$Work\instrument-hare.json" -Raw | ConvertFrom-Json).search.pictures_a_look
+    $seen = @("hare=$crops") + @($tiles | ForEach-Object { "$($_.way)=$($_.tiles_mean)" })
+    Run (@('-m', 'training.experiments.hare.game_table', 'table', '--out-dirs', "$Work\out", '--play', $play, '--against', 'b',
+           '--out', "$into\table.json", '--require-clean', '--pictures') + $seen + @('--ways') + $ways)
+  }
+  if (-not (Test-Path "$into\rows")) {
+    Run (@('-m', 'training.experiments.hare.game_table', 'rows', '--table', "$into\table.json", '--out-dirs', "$Work\out",
+           '--out', "$into\rows", '--require-clean', '--causes') + @($ways | ForEach-Object { "$_=$Work\causes-$_.json" }))
+  }
+  if (-not (Test-Path "$Work\at-marks\at_marks.csv")) { Run ($count + @('--marks', "$into\rows\marks.csv", '--out', "$Work\at-marks")) }
+  # b-players4 stands in no tiles.csv, so of its line only the first three points count
+  $judge = @('-m', 'training.experiments.hare.two_stage_finds', '--verdict', "$into\rows\marks.csv",
+             "$into\rows\stretches_off_the_ball.csv", '--tiles', $tileFile)
+  if ($Still -or $Mixed -or $Watch) { $judge += '--in-play' }
+  Run $judge | Tee-Object "$into\verdict.txt"
+  if ($Watch) {
+    $from = @("$($info.game_id)", "$Work\out\b", "$into\table.json") + $players
+    $call = @('-m', 'training.experiments.hare.two_stage_finds', '--called', "$Work\finds\watched.json", '--paths', "$Work\out",
+              '--game', ($from -join '='), '--marks', "$into\rows\marks.csv", '--hare-margin', $margin, '--out', "$into\called.json") + $sized + $perCrop + @('--ways') + @($ways | Where-Object { $_ -ne 'release' })
+    if ($Rests) { $call += '--rests', $Rests, '--rests-game', $RestsGame }
+    if ((Get-Content "$Work\out\release\cpu-receipt.json" -Raw | ConvertFrom-Json).crowd -eq 'beside') { $call += '--strong', "$Work\out\release" }
+    Run $call
+    if (-not (Test-Path "$into\board.json")) {
+      $long = @($tiles | ForEach-Object { "$($_.way)=$($_.hours_every_8)" })
+      Run (@('-m', 'training.experiments.hare.scoreboard', '--rows', "$($info.game_id)=$into\rows", '--out', "$into\board.json", '--hours') + $long + @('--ways') + $ways)
+    }
+  }
+  Say "round $round of $($rounds.Count) is counted: $into"
 }
 Say 'DONE: every way chosen, scored and judged'
