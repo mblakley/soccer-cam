@@ -89,7 +89,7 @@ def test_both_parts_join_the_same_pairs_and_the_held_back_game_stays_out(tmp_pat
     (tmp_path / "set.json").write_text(json.dumps(selection))
     used = {}
     for part in mf.PARTS:
-        a = argparse.Namespace(mined=mined, data=data, selection=tmp_path / "set.json", part=part, hold_back=["h"], most=3, seed=0, out=tmp_path / f"data-{part}", out_selection=tmp_path / f"{part}.json")  # fmt: skip
+        a = argparse.Namespace(mined=[mined], data=data, selection=tmp_path / "set.json", part=part, hold_back=["h"], most=3, seed=0, out=tmp_path / f"data-{part}", out_selection=tmp_path / f"{part}.json")  # fmt: skip
         mf.join(a)
         keep = json.loads(a.out_selection.read_bytes())["keep"]
         assert keep == {"a": [0, 2, 3, 4, 5], "h": [1]}
@@ -106,6 +106,37 @@ def test_both_parts_join_the_same_pairs_and_the_held_back_game_stays_out(tmp_pat
     (mined / "a" / "DONE").write_text(json.dumps(marker | {"trial": 40}))
     with pytest.raises(SystemExit, match="a is a trial"):
         mf.read_mined(mined)
+
+
+def test_rounds_keep_their_shares_of_the_cap():
+    def mined(n):
+        return {g: pairs(g, n) for g in "ah"}
+
+    taken = mf.taken_of_rounds([mined(6), mined(2)], ["h"], 4, 0)
+    assert [len(t) for t in taken] == [3, 1]
+    assert {g for t in taken for g, _ in t} == {"a"}
+    assert taken == mf.taken_of_rounds([mined(6), mined(2)], ["h"], 4, 0)
+    assert [len(t) for t in mf.taken_of_rounds([mined(6), mined(2)], ["h"], 99, 0)] == [6, 2]  # fmt: skip
+
+
+def test_two_rounds_join_into_one_set(tmp_path):
+    marker = {"schema": mf.SCHEMA, "trial": 0}
+    first, second, data = tmp_path / "one", tmp_path / "two", tmp_path / "data"
+    for mined in (first, second):
+        folder(mined, "a", pairs("a", 2), **marker)
+        folder(mined, "h", pairs("h", 2), **marker)
+    man = {"spec": {"store": 768, "radius": 4}, "games": {}}
+    for g in "ah":
+        rows = [{"game": g, "role": "train", "i": 0}]
+        man["games"][g] = folder(data, g, rows, role="train", samples=1, empties=0)
+    raw = json.dumps(man).encode()
+    (data / "manifest.json").write_bytes(raw)
+    selection = {"schema": "hare_training_selection/1", "dataset_manifest_sha256": hc.sha256_bytes(raw), "keep": {"a": [0], "h": [0]}}  # fmt: skip
+    (tmp_path / "set.json").write_text(json.dumps(selection))
+    a = argparse.Namespace(mined=[first, second], data=data, selection=tmp_path / "set.json", part="mined", hold_back=["h"], most=99, seed=0, out=tmp_path / "out", out_selection=tmp_path / "out.json")  # fmt: skip
+    mf.join(a)
+    assert json.loads(a.out_selection.read_bytes())["keep"]["a"] == [0, 1, 2, 3, 4]
+    assert json.loads((a.out / "manifest.json").read_bytes())["with_pairs"]["pairs of each round"] == [2, 2]  # fmt: skip
 
 
 def test_the_mined_games_are_fetched_as_they_are(tmp_path, capsys):

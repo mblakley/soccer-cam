@@ -33,6 +33,7 @@ import json
 import math
 import os
 import shutil
+import sys
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -310,16 +311,30 @@ def taken_pairs(mined: dict, hold_back, most: int, seed: int) -> set[tuple]:
     return set(pairs)
 
 
+def taken_of_rounds(
+    rounds: list[dict], hold_back, most: int, seed: int
+) -> list[set[tuple]]:
+    """The pairs taken of each round of mining. More pairs than ``most`` in all: every round keeps its share of ``most``,
+    in proportion to what it has, drawn at random."""
+    have = [len(taken_pairs(m, hold_back, sys.maxsize, seed)) for m in rounds]
+    total = sum(have)
+    if total <= most:
+        return [taken_pairs(m, hold_back, most, seed) for m in rounds]
+    quota = [most * n // total for n in have]
+    quota[-1] += most - sum(quota)
+    return [taken_pairs(m, hold_back, q, seed) for m, q in zip(rounds, quota, strict=True)]  # fmt: skip
+
+
 def join(a) -> None:
-    mined = read_mined(a.mined)
-    pairs = taken_pairs(mined, a.hold_back, a.most, a.seed)
+    rounds = [read_mined(folder) for folder in a.mined]
+    taken = taken_of_rounds(rounds, a.hold_back, a.most, a.seed)
     raw = (a.data / "manifest.json").read_bytes()
     man, selection = json.loads(raw), json.loads(a.selection.read_bytes())
     if selection["dataset_manifest_sha256"] != sha256_bytes(raw):
         raise SystemExit("refused: the selection is of another data folder")
     if (man["spec"]["store"], man["spec"]["radius"]) != (STORE, RADIUS):
         raise SystemExit("refused: the data was cut with other windows")
-    if missing := {g for g, _ in pairs} - man["games"].keys():
+    if missing := {g for pairs in taken for g, _ in pairs} - man["games"].keys():
         raise SystemExit(f"refused: the data has no {sorted(missing)}")
     if a.out.exists() or a.out_selection.exists():
         raise SystemExit("refused: the output exists")
@@ -333,16 +348,21 @@ def join(a) -> None:
         if sha256_bytes(text) != info["samples_jsonl_sha256"]:
             raise SystemExit(f"refused: the sample list of {gid} changed")
         first = max((json.loads(line)["i"] for line in text.splitlines()), default=-1) + 1  # fmt: skip
-        new = [r for r in mined.get(gid, ()) if r["label"] == a.part and (gid, r["pair"]) in pairs]  # fmt: skip
-        for n, r in enumerate(new, first):
-            os.link(a.mined / gid / "samples" / f"{r['i']}.npz", into / "samples" / f"{n}.npz")  # fmt: skip
-            text += (json.dumps(r | {"i": n, "mined_i": r["i"]}) + "\n").encode()
-            selection["keep"][gid].append(n)
-            added[r["zone"]] += 1
+        n, new = first, []
+        for folder, mined, pairs in zip(a.mined, rounds, taken, strict=True):
+            for r in mined.get(gid, ()):
+                if r["label"] != a.part or (gid, r["pair"]) not in pairs:
+                    continue
+                os.link(folder / gid / "samples" / f"{r['i']}.npz", into / "samples" / f"{n}.npz")  # fmt: skip
+                text += (json.dumps(r | {"i": n, "mined_i": r["i"]}) + "\n").encode()
+                selection["keep"][gid].append(n)
+                added[r["zone"]] += 1
+                new.append(r)
+                n += 1
         (into / "samples.jsonl").write_bytes(text)
         info |= {"samples_jsonl_sha256": sha256_bytes(text), "samples": info["samples"] + len(new), "empties": info["empties"] + len(new)}  # fmt: skip
         (into / "DONE").write_text(json.dumps(info, indent=1))
-    man["with_pairs"] = {"part": a.part, "pairs": len(pairs), "by zone": dict(added), "held back": sorted(a.hold_back), "seed": a.seed, "from_manifest_sha256": sha256_bytes(raw)}  # fmt: skip
+    man["with_pairs"] = {"part": a.part, "pairs": sum(map(len, taken)), "pairs of each round": list(map(len, taken)), "by zone": dict(added), "held back": sorted(a.hold_back), "seed": a.seed, "from_manifest_sha256": sha256_bytes(raw)}  # fmt: skip
     new_raw = json.dumps(man, indent=1).encode()
     (a.out / "manifest.json").write_bytes(new_raw)
     selection |= {"dataset_manifest_sha256": sha256_bytes(new_raw), "with_pairs": man["with_pairs"]}  # fmt: skip
@@ -420,7 +440,10 @@ def main(argv=None):
     add_holdout_args(c)
     for name in ("join", "sheet"):
         s = sub.add_parser(name)
-        s.add_argument("--mined", type=Path, required=True)
+        rounds = (
+            "+" if name == "join" else None
+        )  # several rounds of mining join into one set
+        s.add_argument("--mined", type=Path, required=True, nargs=rounds)
         s.add_argument("--hold-back", nargs="+", required=True)
         s.add_argument("--most", type=int, default=8311, help="pairs in all")
         s.add_argument("--seed", type=int, default=0)
