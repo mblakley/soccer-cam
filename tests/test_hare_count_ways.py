@@ -79,7 +79,15 @@ def test_the_ways_with_a_few_tiles_are_made_only_if_asked_for():
     # the pointer in another order of the Hare's finds, all pointers with players at every 4th look
     assert count_ways.pointed(["b-hare1s-prev", "b-hare3s-prev"]) == ["--pointed", 1, 3]
     assert count_ways.needed(["b-hare2s-prev"]) == {"b", "b-hare2-prev", "b-hare2s-prev"}  # fmt: skip
-    for way in ("b-hare2s-prev", "b-hare2-prev", "b-hare3s-prev-twice"):
+    limit = "b-hare2s-prev-150-twice"
+    assert count_ways.pointed([limit]) == ["--pointed", 2]
+    assert count_ways.needed([limit, "b-hare2s-prev-twice"]) == {
+        "b", "b-hare2-prev", "b-hare2s-prev", "b-hare2s-prev-150", limit, "b-hare2s-prev-twice",
+    }  # fmt: skip
+    fewer = "b-hare1s-prev-2nd-twice"
+    assert count_ways.pointed([fewer]) == ["--pointed", 1]
+    assert count_ways.needed([fewer]) == {"b", "b-hare1-prev", "b-hare1s-prev", "b-hare1s-prev-2nd", fewer}  # fmt: skip
+    for way in ("b-hare2s-prev", "b-hare2-prev", "b-hare3s-prev-twice", limit, fewer):
         assert "--players-every 4 --every 8" in call(way, pointed_players_every=4)
         assert "--players-every" not in call(way)
     for way in ("b", "b-hare-near"):
