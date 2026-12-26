@@ -211,6 +211,49 @@ def test_wizard_sign_in_replaces_expired_session_in_the_chosen_storage(
     assert "Authorized Team" in client.get("/setup/ttt").text
 
 
+def test_archived_team_is_only_offered_while_this_camera_uses_it(
+    client, config_path, tmp_path, monkeypatch
+):
+    _write_test_sign_in(tmp_path)
+    archived = {"team-1": False}
+    monkeypatch.setattr(
+        TTTApiClient,
+        "get_team_assignments",
+        lambda _: [
+            {"team_id": "team-1", "team_name": "Used", "archived": archived["team-1"]},
+            {"team_id": "team-2", "team_name": "Last Year", "archived": True},
+            # A server that doesn't say so.
+            {"team_id": "team-3", "team_name": "This Year"},
+        ],
+    )
+    client.get("/setup/welcome")
+    client.post("/setup/storage", data={"storage_path": str(tmp_path)})
+    client.post("/setup/camera/skip")
+    page = client.get("/setup/ttt").text
+    assert "Used" in page and "This Year" in page
+    assert "Last Year" not in page
+    assert client.post("/setup/ttt", data={"team_id": "team-2"}).status_code == 422
+    client.post("/setup/ttt", data={"team_id": "team-1"})
+    archived["team-1"] = True
+    # Archived after it was chosen: setup still finishes, and Settings keeps it.
+    client.post("/setup/finish", follow_redirects=False)
+    assert load_config(config_path).ttt.team_id == "team-1"
+    page = client.get("/setup/ttt/team").text
+    assert 'value="team-1" selected' in page
+    assert "Last Year" not in page
+    # Setup run again starts from the saved team.
+    client.get("/setup/welcome")
+    assert 'value="team-1" selected' in client.get("/setup/ttt").text
+    shared = client.post(
+        "/setup/ttt/shared-teams", data={"team_ids": ["team-2", "team-3"]}
+    )
+    assert shared.status_code == 422
+
+    client.post("/setup/ttt/team", data={"team_id": "team-3"})
+    assert load_config(config_path).ttt.team_id == "team-3"
+    assert "Used" not in client.get("/setup/ttt/team").text
+
+
 def test_wizard_claims_camera_manager_when_sign_in_claim_failed(
     client, tmp_path, monkeypatch
 ):

@@ -1788,21 +1788,43 @@ def build_router(
             return storage_path
         return service_storage
 
-    def _ttt_teams(storage: str | None, status: dict) -> dict[str, str] | None:
+    def _ttt_teams(
+        storage: str | None, status: dict, picked: str = ""
+    ) -> dict[str, str] | None:
+        """The teams to choose from. An archived team is only among them while it
+        is in use: saved in the settings, or ``picked`` earlier in this setup."""
         if not storage or not status.get("authenticated"):
             return None
         use_shared = ttt_client is not None and storage == service_storage
         api = ttt_client if use_shared else TTTApiClient(api_base_url, storage)
         assert api is not None
+        saved = _existing_config()
+        in_use = {picked}
+        if saved is not None:
+            in_use |= {saved.ttt.team_id, *saved.ttt.shared_team_ids}
+
+        def offered() -> dict[str, str]:
+            rows = api.get_team_assignments()
+            archived = {
+                row.get("team_id")
+                for row in (rows if isinstance(rows, list) else [])
+                if isinstance(row, dict) and row.get("archived") is True
+            }
+            return {
+                team_id: name
+                for team_id, name in managed_team_choices(rows).items()
+                if team_id not in archived or team_id in in_use
+            }
+
         try:
-            choices = managed_team_choices(api.get_team_assignments())
+            choices = offered()
             if not choices:
                 # The claim at sign-in may have failed (TTT briefly down): claim
                 # now, then list again, so an approved manager can link a team.
                 from video_grouper.web.auth_server import auto_claim_camera_manager
 
                 auto_claim_camera_manager(api)
-                choices = managed_team_choices(api.get_team_assignments())
+                choices = offered()
             return choices
         except Exception as exc:
             logger.warning("SETUP: could not list managed teams: %s", exc)
@@ -1849,7 +1871,9 @@ def build_router(
         status = _ttt_status(storage)
         existing = _existing_config()
         configured_id = state.ttt_team_id or (existing.ttt.team_id if existing else "")
-        resp = _ttt_page(status, _ttt_teams(storage, status), configured_id)
+        resp = _ttt_page(
+            status, _ttt_teams(storage, status, state.ttt_team_id), configured_id
+        )
         resp.set_cookie(
             key=cookie_name(),
             value=token,
@@ -1864,7 +1888,7 @@ def build_router(
         token, state = _get_or_create(request)
         storage = _ttt_storage_for_wizard(state.storage_path)
         status = _ttt_status(storage)
-        choices = _ttt_teams(storage, status)
+        choices = _ttt_teams(storage, status, state.ttt_team_id)
         if choices is None or team_id not in choices:
             return _ttt_page(
                 status,
@@ -2184,7 +2208,7 @@ def build_router(
         status = _ttt_status(ttt_storage)
         signed_in = bool(status.get("authenticated"))
         if state.ttt_team_id:
-            choices = _ttt_teams(ttt_storage, status)
+            choices = _ttt_teams(ttt_storage, status, state.ttt_team_id)
             if choices is None or state.ttt_team_id not in choices:
                 return RedirectResponse(url="/setup/ttt", status_code=303)
         config = _build_config(state, existing, signed_in=signed_in)
