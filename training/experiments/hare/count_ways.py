@@ -41,7 +41,7 @@ TESTS = [
     ).split()
 ]
 CHECKED = ("b-hare-f", "b-follow-g")
-POINTED = r"b-(?:hare|prev)(\d+)s?(?:-prev)?(?:-\d+|-2nd|-keepc?)?"  # Detector B in a few tiles only, and only its finds
+POINTED = r"b-(?:hare|prev)(\d+)s?(?:-prev)?(?:-\d+|-keepc?)?(?:-2nd)?"  # Detector B in a few tiles only, and only its finds
 
 
 def say(text: str) -> None:
@@ -113,7 +113,7 @@ def pointed(asked: list[str]) -> list:
 
 def choosing(way: str, work: Path, a, margin) -> list:
     """The call of ``clip_path`` that chooses the path of ``way``."""
-    if way.endswith("-twice-noplayers"):  # two_stage_finds.NO_PLAYERS
+    if way.endswith("-noplayers"):  # two_stage_finds.NO_PLAYERS
         call = choosing(way.removesuffix("-noplayers"), work, a, margin)
         if "--players-every" in call:
             at = call.index("--players-every")
@@ -228,7 +228,7 @@ def count(a) -> None:
         if re.fullmatch(r"b-hare-w\d+a", w):
             every_way += [w[:-1] + "d", w[:-1] + "d3"]
     every_way += ["b-hare-mix0d", "b-hare-mix0d3", "b-hare-mix0p", "b-hare-mix0v"]
-    every_way += [w for w in BASE if w.endswith(("-twice", "-twice-noplayers"))]
+    every_way += [w for w in BASE if w.endswith(("-twice", "-noplayers"))]
     if unknown := [w for w in asked if w not in every_way]:
         raise SystemExit(f"refused: there is no way {unknown}")
     for number in range(1, len(rounds) + 1):

@@ -162,26 +162,30 @@ NARROWER = (
 PRICED = "-8c12"  # the share of finds of its score that are the ball as a find's score (price_finds.py)
 OTHERS = ("r", "rs", *NARROWER, PRICED)
 # finds in another order: b-hareKs-prev points at the best K of it, b-hareKs-prev-150 at those not farther beside the field, and
-# SECOND at the best of an order made from every second look alone
+# the ways with SECOND at the best of an order made from every second look alone
 ORDERED = {"s": "", "s-150": "-150", "s-2nd": "-2nd"}
 # Detector B's last place is kept until a new find; with c its tile is centred on it
 KEEP = ("-keep", "-keepc")
 BASE |= {f"b-hare-mix0{x}": "b-hare-mix0" for x in OTHERS} | {f"{w}m": w for w in MAPPED}  # fmt: skip
 BASE |= {f"b-hare-h{x}": "b-hare-h" for x in OTHERS}
 BASE |= {f"b-hare6-prev{x}": "b-hare6-prev" for x in NARROWER}
-# the Hare at every second look, Detector B alone at the looks between; the second one in the order of the Hare's own scores
-SECOND, SECOND_RAW = "b-hare1s-prev-2nd", "b-hare1-prev-2nd"
-POINTERS = tuple(f"b-hare{k}s-prev" for k in (1, 2, 3))
-RAW = tuple(w.replace("s-", "-") for w in POINTERS)
-BASE |= {f"{w}{x}": w for w in (*POINTERS, *RAW) for x in KEEP} | {SECOND_RAW: "b-hare1-prev"}  # fmt: skip
-BASE |= {w: w.replace("s-", "-") for w in POINTERS} | {f"{w}-150": w for w in POINTERS} | {SECOND: "b-hare1s-prev"}  # fmt: skip
+SECOND = "-2nd"  # the Hare at every second look, Detector B alone at the looks between
+KEPT_UP_TO = 3  # the forms of KEEP are made for the best 1 to 3 finds
+POINTERS = tuple(f"b-hare{k}s-prev" for k in (1, 2, 3, 6))
+RAW = tuple(
+    w.replace("s-", "-") for w in POINTERS
+)  # in the order of the Hare's own scores
+KEEPERS = {f"b-hare{k}{s}-prev{x}": f"b-hare{k}{s}-prev" for k in range(1, KEPT_UP_TO + 1) for s in ("s", "") for x in KEEP}  # fmt: skip
+FIRST = (*POINTERS, *RAW, *KEEPERS)
+BASE |= KEEPERS | {f"{w}{SECOND}": w for w in FIRST}
+BASE |= {w: w.replace("s-", "-") for w in POINTERS} | {f"{w}-150": w for w in POINTERS}  # fmt: skip
 LONG, LONGER = 24, {"rs24": "rs", "-24": ""}  # more finds a look, of which form
 BASE |= {f"b-hare-mix0{x}": f"b-hare-mix0{of}" for x, of in LONGER.items()}
 TWICE = "-twice"  # the path of these is chosen again with a tile between two looks
-BASE |= {f"{w}{TWICE}": w for w in ("b-hare6-prev", "b-hare-h", *POINTERS, *RAW, *(f"{w}-150" for w in POINTERS), *(f"{w}{x}" for w in (*POINTERS, *RAW) for x in KEEP), SECOND, SECOND_RAW)}  # fmt: skip
-# the same, both choosings without a search for players: nothing is charged for lying far from them, the camera has none to turn to
+BASE |= {f"{w}{TWICE}": w for w in ("b-hare-h", *FIRST, *(f"{w}-150" for w in POINTERS), *(f"{w}{SECOND}" for w in FIRST))}  # fmt: skip
+# the same way without a search for players: nothing is charged for lying far from them, and the camera has none to turn to
 NO_PLAYERS = "-noplayers"
-BASE |= {f"{w}{NO_PLAYERS}": w for w in tuple(BASE) if w.endswith(TWICE)}
+BASE |= {f"{w}{NO_PLAYERS}": w for w in (*FIRST, *(w for w in BASE if w.endswith(TWICE)))}  # fmt: skip
 SEEN_PX = 60.0  # as near as the strong path is read (strong_path.APART_PX)
 LISTED_S = 5.0  # a hold this long is listed with its time
 SURE_S = 2.0  # a stretch on a wrong object this long has to be found out
@@ -341,6 +345,12 @@ def run(grid, b, hare, looks, top, hold, expect_floor):
             out[w] = (frames, counts, n + len(kept), d + doubtful)
             before[w] = kept
     return out
+
+
+def finds_of(way: str) -> str:
+    """The way whose finds the path of ``way`` was chosen from: its own without these endings, else its base's."""
+    own = way.removesuffix(NO_PLAYERS).removesuffix(TWICE)
+    return own if own != way else BASE.get(way, "")
 
 
 def every_second(looks) -> list[int]:
@@ -1041,8 +1051,7 @@ def write_called(a) -> None:
             paths[way] = path
             receipt = json.loads((a.paths / way / "cpu-receipt.json").read_bytes())
             asked, more_of_it = receipt.get("asked"), receipt.get("followed") or {}
-            first = BASE.get(way.removesuffix(NO_PLAYERS), "")  # its finds
-            spent[way] = spent.get(way, spent.get(first, 0.0))
+            spent[way] = spent.get(way, spent.get(finds_of(way), 0.0))
             spent[way] += more_of_it.get("crops", 0) * a.crop_s + more_of_it.get("looks", 0) * AGAIN_S  # fmt: skip
             spent[way] += len(asked or {}) * ASKED_S
             if receipt.get("checked"):
@@ -1050,7 +1059,7 @@ def write_called(a) -> None:
                 spent[way] += receipt["checked"]["tiles"] * TILE_S + read_again_s(receipt)  # fmt: skip
             spent[way] += (receipt.get("between") or {}).get("looks", 0) * TILE_S
             spent[way] += (choosings(way, receipt) - 1) * PATH_S * receipt["looks"]
-            whole[way] = whole.get(way, whole.get(first, set())) | {int(t) for t in asked or {}}  # fmt: skip
+            whole[way] = whole.get(way, whole.get(finds_of(way), set())) | {int(t) for t in asked or {}}  # fmt: skip
             given = json.loads((a.paths / way / "looks.json").read_bytes())["frames"]
             can = lambda p, q, s: reachable(p, q, s, game["diameter"])  # noqa: E731
             more[way]["reach"] = reach({int(t): r for t, r in given.items()}, marks, widths, game["fps"], can)  # fmt: skip
@@ -1169,7 +1178,7 @@ def with_passes(rows: list[dict], receipts: dict[str, dict], tiles: int, crops: 
         asked = receipt.get("asked") or {}
         if way in by and asked or way not in by and way not in BASE:
             raise SystemExit(f"refused: {way} has no row, or asked although it has")
-        r = dict(by.get(way) or by[BASE[way.removesuffix(NO_PLAYERS)]])
+        r = dict(by.get(way) or by[finds_of(way)])
         looks = int(r["looks"])
         mean = float(r["tiles_mean"]) + tiles * len(asked) / looks
         check = receipt.get("checked") or {}
@@ -1640,17 +1649,29 @@ def main(argv=None):
         result |= more
         if a.mixed:
             result |= run_mixed(a.grid, b, hare, looks, a.hold, a.expect_floor)
-        for k in (k for k in a.pointed if k <= 3):
-            for form in KEEP:
-                result[f"b-hare{k}-prev{form}"] = run_keep(a.grid, b, hare, looks, k, a.hold, a.expect_floor, form == "-keepc")  # fmt: skip
-        if 1 in a.pointed:
+
+        def kept_forms(rows, s: str, last: str = "") -> dict:
+            """The forms of ``KEEP`` for the asked K, from ``rows`` in the order ``s``."""
+            return {
+                f"b-hare{k}{s}-prev{form}{last}": run_keep(a.grid, b, rows, looks, k, a.hold, a.expect_floor, form == "-keepc")
+                for k in a.pointed if k <= KEPT_UP_TO for form in KEEP
+            }  # fmt: skip
+
+        def every_second_forms(rows, s: str, there: list, crops: int) -> dict:
+            """Every first path with the Hare at the looks ``there`` alone."""
+            at_these = run(a.grid, b, rows, looks, a.pointed, a.hold, a.expect_floor)
+            out = {f"b-hare{k}{s}-prev{SECOND}": at_these[f"b-hare{k}-prev"] for k in a.pointed}  # fmt: skip
+            out |= kept_forms(rows, s, SECOND)
+            a.watched |= {w: asked_row({"asked": there}, len(looks), crops) | {"asked_by": ""} for w in out}  # fmt: skip
+            return out
+
+        result |= kept_forms(hare, "")
+        if a.pointed:
             from training.experiments.hare.field_score import crops_of  # noqa: PLC0415
 
             there = every_second(looks)
-            fewer = {t: hare[t] for t in there}
-            result[SECOND_RAW] = run(a.grid, b, fewer, looks, [1], a.hold, a.expect_floor)["b-hare1-prev"]  # fmt: skip
             whole = len(crops_of(a.size, watch.CROP, np.asarray(polygon, np.float32), a.hare_margin, a.ball_px))  # fmt: skip
-            a.watched[SECOND_RAW] = asked_row({"asked": there}, len(looks), whole) | {"asked_by": ""}  # fmt: skip
+            result |= every_second_forms({t: hare[t] for t in there}, "", there, whole)
         others, crops_of_other, did = {}, {}, {}
         for text in a.other:
             x, files = text.split("=", 1)
@@ -1667,17 +1688,15 @@ def main(argv=None):
                     w = f"b-hare{k}s-prev{ORDERED[x]}" if x in ORDERED else f"b-hare{k}-prev{x}"  # fmt: skip
                     result[w] = more[f"b-hare{k}-prev"]
                     a.watched[w] = other_row(crops_of_other[x])
-            for k in (k for k in a.pointed if x == "s" and k <= 3):
-                for form in KEEP:
-                    w = f"b-hare{k}s-prev{form}"
-                    result[w] = run_keep(a.grid, b, others[x], looks, k, a.hold, a.expect_floor, form == "-keepc")  # fmt: skip
-                    a.watched[w] = other_row(crops_of_other[x])
-            if x == "s-2nd" and 1 in a.pointed:
+            if x == "s":
+                more = kept_forms(others[x], "s")
+                result |= more
+                a.watched |= {w: other_row(crops_of_other[x]) for w in more}
+            if x == "s-2nd" and a.pointed:
                 there = every_second(looks)
                 if any(others[x][t] for t in set(looks) - set(there)):
                     raise SystemExit("refused: s-2nd has finds at looks between every second one")  # fmt: skip
-                result[SECOND] = run(a.grid, b, others[x], looks, [1], a.hold, a.expect_floor)["b-hare1-prev"]  # fmt: skip
-                a.watched[SECOND] = asked_row({"asked": there}, len(looks), crops_of_other[x]) | {"asked_by": ""}  # fmt: skip
+                result |= every_second_forms(others[x], "s", there, crops_of_other[x])
             if x in ORDERED:
                 continue
             rows = {t: best(others[x][t], TOP) for t in looks}

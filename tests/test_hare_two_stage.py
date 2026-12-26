@@ -291,10 +291,24 @@ def test_the_hare_around_a_few_candidates_asks_detector_b(tmp_path):
         assert (both / f"{way}.json").read_bytes() == (tmp_path / "out" / f"{way}.json").read_bytes()  # fmt: skip
     with (both / "tiles.csv").open() as f:
         with_them = {r["way"]: r for r in csv.DictReader(f)}
-    assert set(with_them) - set(rows) == {"b-hare1", "b-hare1-prev", "b-prev1", "b-hare1-prev-keep", "b-hare1-prev-keepc", "b-hare1-prev-2nd"}  # fmt: skip
+    assert set(with_them) - set(rows) == {"b-hare1", "b-hare1-prev", "b-prev1", "b-hare1-prev-keep", "b-hare1-prev-keepc", "b-hare1-prev-2nd", "b-hare1-prev-keep-2nd", "b-hare1-prev-keepc-2nd"}  # fmt: skip
     receipt = {"players_every": 1, "choosings": 1}
     (r,) = two_stage_finds.with_passes(list(with_them.values()), {"b-hare1-prev": receipt}, 45, 281)  # fmt: skip
     assert r["crops"] == 281 and r["tiles_mean"] == float(with_them["b-hare1-prev"]["tiles_mean"])  # fmt: skip
+
+
+def test_every_way_with_a_few_tiles_has_every_form_and_its_own_finds():
+    of, base = two_stage_finds.finds_of, two_stage_finds.BASE
+    for k in (1, 2, 3, 6):
+        assert base[f"b-hare{k}s-prev"] == f"b-hare{k}-prev"
+        for s in ("", "s"):
+            forms = ("", "-keep", "-keepc") if k <= 3 else ("",)
+            for w in (f"b-hare{k}{s}-prev{x}" for x in forms):
+                assert base[f"{w}-2nd"] == base[f"{w}-twice"] == base[f"{w}-noplayers"] == w  # fmt: skip
+                assert base[f"{w}-2nd-twice-noplayers"] == f"{w}-2nd-twice"
+                assert of(f"{w}-twice") == of(f"{w}-noplayers") == of(f"{w}-twice-noplayers") == w  # fmt: skip
+    assert "b-hare6-prev" not in base and "b-hare6-prev-keep" not in base
+    assert of("b-hare-w1d") == "b-hare-w1a" and of("b") == ""
 
 
 def test_the_hare_is_asked_only_without_a_sure_find_in_the_tile():
@@ -433,7 +447,7 @@ def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
         found = json.loads((tmp_path / "with" / f"b-hare-mix0{name}.json").read_text())
         assert found["frames"] == {t: rows[:n] for t, rows in many.items()}
     # the pointer: with the other form the Hare points at another tile, where Detector B sees nothing
-    pointers = {f"{w}.json" for w in ("b-hare1", "b-hare1-prev", "b-prev1", "b-hare1-prev-100", "b-hare1s-prev", "b-hare1s-prev-150", "b-hare1s-prev-2nd", "b-hare1s-prev-keep", "b-hare1s-prev-keepc", "b-hare1-prev-keep", "b-hare1-prev-keepc", "b-hare1-prev-2nd")}  # fmt: skip
+    pointers = {f"{w}.json" for w in ("b-hare1", "b-hare1-prev", "b-prev1", "b-hare1-prev-100", "b-hare1s-prev", "b-hare1s-prev-150", "b-hare1s-prev-2nd", "b-hare1s-prev-keep", "b-hare1s-prev-keepc", "b-hare1-prev-keep", "b-hare1-prev-keepc", "b-hare1-prev-2nd", "b-hare1-prev-keep-2nd", "b-hare1-prev-keepc-2nd", "b-hare1s-prev-keep-2nd", "b-hare1s-prev-keepc-2nd")}  # fmt: skip
     assert more == {"b-hare-h.json", "asked.json"} | mapped | others | pointers
     one, two = (json.loads((tmp_path / "with" / f"b-hare1-prev{x}.json").read_text())["frames"] for x in ("", "-100"))  # fmt: skip
     assert len(one["8"]) == 1 and not any(two.values())
@@ -445,6 +459,8 @@ def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
     assert crops["b-hare1s-prev-2nd"] == "3.5"
     whole = len(crops_of((7680, 2160), 256, np.array(outline, np.float32), 200.0))
     assert float(crops["b-hare1-prev-2nd"]) == whole / 2
+    for w in ("b-hare1-prev-keep", "b-hare1-prev-keepc"):
+        assert float(crops[f"{w}-2nd"]) == whole / 2 and crops[f"{w.replace('1-', '1s-')}-2nd"] == "3.5"  # fmt: skip
     # in raw order the Hare points at the ball at every second look, and its place is looked at between them
     found = json.loads((tmp_path / "with" / "b-hare1-prev-2nd.json").read_text())
     assert found["frames"]["8"] == one["8"]
@@ -484,6 +500,10 @@ def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
     assert n["hours_of_players"] == 0 and n["players_every"] == 0
     assert t["hours_every_8"] - n["hours_every_8"] == pytest.approx(13_500 * 0.85 / 4 / 3600, abs=0.11)  # fmt: skip
     assert {k for k in t if t[k] != n[k] and "every" not in k} == {"way", "hours_of_players"}  # fmt: skip
+    # a first path without a search for players has its own finds, not those of the way it is compared with
+    few = [rows[0] | {"way": w, "tiles_mean": n} for w, n in (("b-hare2-prev", 9), ("b-hare2s-prev", 2))]  # fmt: skip
+    (n,) = two_stage_finds.with_passes(few, {"b-hare2s-prev-noplayers": {"players_every": 0, "choosings": 1}}, 45, 300)  # fmt: skip
+    assert n["tiles_mean"] == 2 and n["hours_of_players"] == 0
     for way in ("b-hare-mix0", "b-hare-mix0-24", "b-hare-mix0rs24"):
         (r,) = two_stage_finds.with_passes(rows, {way: receipt}, 45, 300)
         assert float(r["crops"]) == 300 and float(r["tiles_mean"]) == 0

@@ -104,6 +104,11 @@ def test_the_ways_with_a_few_tiles_are_made_only_if_asked_for():
         without = call(none, pointed_players_every=every)
         assert without.count("--players-every") == 1 and f"w/out/{none} " in without
         assert without.replace("--players-every 0 ", "").replace(none, raw) == with_them.replace("--players-every 4 ", "")  # fmt: skip
+    first = "b-hare2s-prev-keepc"
+    assert count_ways.pointed([f"{first}-noplayers", f"{first}-2nd", "b-hare6s-prev"]) == ["--pointed", 2, 6]  # fmt: skip
+    assert count_ways.needed([f"{first}-noplayers"]) == {"b", "b-hare2-prev", "b-hare2s-prev", first, f"{first}-noplayers"}  # fmt: skip
+    assert f"--finds w/finds/{first}.json --players-every 0 --every 8" in call(f"{first}-noplayers", pointed_players_every=4)  # fmt: skip
+    assert f"--finds w/finds/{first}-2nd.json --players-every 4" in call(f"{first}-2nd", pointed_players_every=4)  # fmt: skip
     for way in ("b", "b-hare-near"):
         assert "--players-every" not in call(way, pointed_players_every=4)
     # players at every look, as in the script for Windows
