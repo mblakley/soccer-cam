@@ -2,6 +2,24 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: the candidate is named by the goal itself, within 3 ball widths, losses and hours. Replaces "The name" of the entry below. No count on `mined`'s finds had been read, and none had begun
+
+An independent review of the plan found that the rule below names by "right" (within 5 degrees) against `b`, while the goal is 3 ball widths, few losses and few hours.
+
+**Who can be named:** every way counted on `mined`'s finds on both games before the name is given: the pointer's forms, `mix0`, `w1a`, `w1d`, and second choosings at their own hours. What is counted afterwards for the named way changes nothing in the name.
+
+**A loss,** for this rule: 13 looks or more, 5 s, one after the other at which the way has no position or is over 60 px from the strong path. Only looks of the halves at which the strong path has a place count. A look without a strong place is passed over: it neither counts nor ends the stretch. A look at which the way is with the strong path ends it, and so does half-time. The way's path has the straight line over holes of up to 1 s that all tables here have. (This is not the "stretch" of `strong_path.py`, which a look without a strong place ends.) Printed for every way and game: how many, and the longest in looks and seconds.
+
+1. Out: a way whose hours as counted, to a tenth, are 8.0 or more on either game.
+2. A way qualifies if on each of Fairport 05.30 and Lakefront 06.07 it is within 3 widths at 85% or more of the marks in play and has at most 4 losses.
+3. Of those that qualify: the fewest hours, the higher of its two games; at equal hours the better share within 3 widths in its worse game.
+4. If none qualifies: the fewest losses in its worse game; then the higher share within 3 widths in its worse game; then the fewer hours. The result says which gates failed.
+5. Fairport 05.28 confirms the named way and names nothing.
+
+Printed as before, with no part in the name: "right", the closed rule against `b`, the time on a wrong object, the longest hold off the strong path.
+
+**Known beforehand.** Within 3 widths is counted on the path as it is, with a straight line between two looks. A second choosing is counted for the named way afterwards, so step 2 is unlikely to be met and step 4 will probably decide. Losses lean on the strong path, a stand-in that is itself wrong in places: on Lakefront 06.07 all ways share one stretch of 37.7 s off it. On `level`'s finds step 1 shuts out every pointer with two or more tiles that has the Hare at every look, with or without a kept place.
+
 ## 2026-12-26 — Planned: one candidate, named on the retrained Hare's finds only (`mined`), and the full list of its rows. Written before one of those finds is on the machine that counts
 
 This replaces the choice of K in the three entries below. On `level`'s finds no candidate is counted: `mined` lists the ball better than `level` in three trainings that differ only in their random start, a control with random examples does not, and whatever were named on `level`'s finds would be named again. For the record: by the letter of the older rule it would have been K = 1 in the scorer's order, the only one of the three under 8 hours on both games. Its second choosing was not counted, nor the one for K = 3. This rule was written with idea 9's table on `level`'s finds known.
