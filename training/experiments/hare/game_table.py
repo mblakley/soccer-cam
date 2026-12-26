@@ -37,7 +37,9 @@ seam correction, for both alike.
 ``rows`` writes what the table was added up from, so that somebody else can count again: ``marks.csv`` (every mark
 with the place and state of every path, whether the ball was in its picture, and whether it was in play),
 ``stretches_off_the_ball.csv`` (from the ``loss_causes`` files, if given), ``without_a_position.csv`` (over 2 s),
-``beside_the_field.csv`` (10 s or more) and ``picture_jumps.csv``.
+``beside_the_field.csv`` (10 s or more) and ``picture_jumps.csv``. For a recount of everything, ``looks.csv`` has every
+frame at which a path has a find of its own, ``judged.csv`` every frame at which the marks tell the ball's place, and
+``outline.json`` the outline and the limits.
 
 Usage: python -m training.experiments.hare.game_table table --out-dirs OUT --ways hare release b reference
        --film hare release --game-json game.json --play FIRST:LAST,FIRST:LAST --out table.json --require-clean
@@ -56,11 +58,14 @@ from pathlib import Path
 import numpy as np
 
 from training.experiments.hare import run_version
-from training.experiments.hare.clip_path import passages_outside
+from training.experiments.hare.clip_path import OUTSIDE_GAP_S, passages_outside
 from training.experiments.hare.field_score import edge_px
 from training.experiments.hare.path_score import (
+    GROSS_DEG,
+    ROUGH_DEG,
     TRUTH_GAP_S,
     compare,
+    degrees_off,
     fill,
     judge,
     known_places,
@@ -176,6 +181,17 @@ def load(work: Path) -> dict:
         / receipt["source_width"],
         "samples": json.loads((work / "marks.json").read_bytes())["samples"],
         "polygon": json.loads((work / "field_polygon.json").read_bytes())["polygon"],
+    }
+
+
+def marks_in(way: dict, play) -> dict:
+    """``{frame: place}`` of the ball marks inside the halves."""
+    return {
+        m["frame"]: m["source_xy"]
+        for m in way["samples"]
+        if m["state"] == "ball"
+        and m.get("source_xy")
+        and any(p <= m["frame"] < q for p, q in play)
     }
 
 
@@ -546,13 +562,7 @@ def table(a) -> None:
     ):
         raise SystemExit("refused: the paths are of other marks or another game")
     play = [tuple(map(int, p.split(":"))) for p in a.play.split(",")]
-    marks = {
-        m["frame"]: m["source_xy"]
-        for m in head["samples"]
-        if m["state"] == "ball"
-        and m.get("source_xy")
-        and any(p <= m["frame"] < q for p, q in play)
-    }
+    marks = marks_in(head, play)
     columns, states = {}, {}
     for name, way in ways.items():
         run_version.progress(f"measuring {name}")
@@ -600,6 +610,11 @@ def table(a) -> None:
     print("passages:", json.dumps(shown))
 
 
+def spot(xy) -> list:
+    """A place in source px, blank where there is none."""
+    return [round(float(v), 1) if np.isfinite(v) else "" for v in xy]
+
+
 def rows(a) -> None:
     """The marks, stretches and jumps behind a table, as CSV files with one line each."""
     if a.out.exists():
@@ -609,13 +624,7 @@ def rows(a) -> None:
     ways = {w: load(a.out_dirs / w) for w in doc["columns"]}
     head = next(iter(ways.values()))
     fps, play = head["fps"], [tuple(p) for p in doc["play"]]
-    marks = {
-        m["frame"]: m["source_xy"]
-        for m in head["samples"]
-        if m["state"] == "ball"
-        and m.get("source_xy")
-        and any(p <= m["frame"] < q for p, q in play)
-    }
+    marks = marks_in(head, play)
     on, brief = in_play(marks, marks, head["samples"], head["polygon"], fps)
     states = {w: judge(v["path"], marks, v["size"], fps) for w, v in ways.items()}
     files: dict[str, tuple[list, list]] = {}
@@ -626,8 +635,7 @@ def rows(a) -> None:
         line += [int(t in on), int(t in brief)]
         for w, way in ways.items():
             at = way["path"][t]
-            place = [round(float(v), 1) if np.isfinite(v) else "" for v in at]
-            line += [states[w][t], *place, int(in_picture(way, t, xy))]
+            line += [states[w][t], *spot(at), int(in_picture(way, t, xy))]
         lines_.append(line)
     each = [f"{w}_{k}" for w in ways for k in ("state", "x", "y", "in_picture")]
     fixed = ["frame", "at_s", "ball_x", "ball_y", "side", "in_play", "outside_brief"]
@@ -660,7 +668,7 @@ def rows(a) -> None:
     files["without_a_position"] = (
         ["path", "first_frame", "start_s", "seconds", "marks", "marks_in_play"],
         [
-            [w, p, round(p / fps, 1), round((q - p) / fps, 1)]
+            [w, p, round(p / fps, 2), round((q - p) / fps, 2)]
             + [sum(p <= t < q for t in frames) for frames in (marks, on)]
             for w, way in ways.items()
             for p, q in empty(way["frames"], play)
@@ -685,9 +693,57 @@ def rows(a) -> None:
             for s in v["at_s"]
         ],
     )
+    own = {w: set(way["frames"]) for w, way in ways.items()}
+    files["looks"] = (
+        ["frame", "at_s", *(f"{w}_{k}" for w in ways for k in ("x", "y", "own"))],
+        [
+            [t, round(t / fps, 2)]
+            + [
+                v
+                for w, way in ways.items()
+                for v in (*spot(way["path"][t]), int(t in own[w]))
+            ]
+            for t in sorted(set().union(*own.values()))
+        ],
+    )
+    known = known_places(marks, len(head["path"]), fps)
+    off = {w: degrees_off(v["path"], marks, v["size"], fps) for w, v in ways.items()}
+    judged = sorted(next(iter(states.values())))
+    told = {t: known[t] for t in judged}
+    during, _ = in_play(told, marks, head["samples"], head["polygon"], fps)
+    files["judged"] = (
+        ["frame", "at_s", "known_x", "known_y", "in_play"]
+        + [f"{w}_{k}" for w in ways for k in ("degrees_off", "state")],
+        [
+            [t, round(t / fps, 2), *spot(known[t]), int(t in during)]
+            + [
+                v
+                for w in ways
+                for v in (
+                    "" if off[w][t] is None else round(off[w][t], 2),
+                    states[w][t],
+                )
+            ]
+            for t in judged
+        ],
+    )
+    outline = {
+        "polygon": head["polygon"],
+        "fps": fps,
+        "picture": head["size"],
+        "looks": {w: way["settings"] for w, way in ways.items()},
+        "play": play,
+        "BRIDGE_S": BRIDGE_S,
+        "TRUTH_GAP_S": TRUTH_GAP_S,
+        "OUTSIDE_GAP_S": OUTSIDE_GAP_S,
+        "LONG_S": LONG_S,
+        "ROUGH_DEG": ROUGH_DEG,
+        "GROSS_DEG": GROSS_DEG,
+    }
     if a.require_clean:
         run_version.check_unchanged(version)
     a.out.mkdir(parents=True)
+    (a.out / "outline.json").write_text(json.dumps(outline, allow_nan=False))
     for name, (names, lines_) in files.items():
         with (a.out / f"{name}.csv").open("w", newline="", encoding="utf-8") as f:
             csv.writer(f).writerows([names, *lines_])

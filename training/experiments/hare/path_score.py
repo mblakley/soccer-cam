@@ -167,20 +167,31 @@ def known_places(marks, n, fps) -> np.ndarray:
     return known
 
 
-def judge(path, marks, size, fps) -> dict[int, str]:
-    """``right``, ``near``, ``wrong`` or ``none`` for every frame where the marks tell the ball's place."""
+def degrees_off(path, marks, size, fps) -> dict[int, float | None]:
+    """How far the path is from the ball at every frame where the marks tell its place, None without a position."""
     known = known_places(marks, len(path), fps)
-    state = {}
+    off: dict[int, float | None] = {}
     for t in np.flatnonzero(np.isfinite(known[:, 0])):
         if np.isnan(path[t, 0]):
-            state[int(t)] = "none"
+            off[int(t)] = None
             continue
         at, ball = track_angles([path[t], known[t]], *size)
-        off = float(angle_distance([at], [ball], True)[0, 0])
-        state[int(t)] = (
-            "right" if off <= ROUGH_DEG else "wrong" if off >= GROSS_DEG else "near"
-        )
-    return state
+        off[int(t)] = float(angle_distance([at], [ball], True)[0, 0])
+    return off
+
+
+def judge(path, marks, size, fps) -> dict[int, str]:
+    """``right``, ``near``, ``wrong`` or ``none`` for every frame where the marks tell the ball's place."""
+    return {
+        t: "none"
+        if off is None
+        else "right"
+        if off <= ROUGH_DEG
+        else "wrong"
+        if off >= GROSS_DEG
+        else "near"
+        for t, off in degrees_off(path, marks, size, fps).items()
+    }
 
 
 def recovery(state: dict[int, str], fps) -> dict:

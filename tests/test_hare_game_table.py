@@ -233,6 +233,16 @@ def test_the_table_and_the_films_come_from_the_finished_paths(
     assert (lines[0]["in_play"], lines[0]["outside_brief"]) == ("1", "0")
     assert read("stretches_off_the_ball")[0]["longer_than_s"] == ">5"
     assert read("beside_the_field") == []
+    looks = read("looks")
+    assert len(looks) == n / 8 and looks[1]["frame"] == "8"
+    assert (looks[0]["hare_x"], looks[0]["hare_own"]) == ("3840.0", "1")
+    told = read("judged")
+    assert len(told) == 181  # the marks and the line between them
+    assert [r["frame"] for r in told if r["known_y"] == "1050.0"][:2] == ["2000", "2001"]  # fmt: skip
+    assert (told[0]["hare_degrees_off"], told[0]["in_play"]) != ("", "0")
+    assert {r["release_state"] for r in told} == {"wrong"}
+    outline = json.loads((tmp_path / "rows" / "outline.json").read_text())
+    assert (outline["polygon"], outline["ROUGH_DEG"]) == (FIELD, 5.0)
     assert (ours["near"]["marks"], ours["far"]["marks"]) == (1, 9)
     assert theirs["marks"]["rough"] == 0
     assert theirs["losses"]["longer_than"]["5"] == 1
