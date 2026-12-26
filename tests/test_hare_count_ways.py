@@ -183,6 +183,49 @@ def test_the_keeping_forms_are_told_from_the_ways_without_them():
         assert f"--finds w/finds/{way}.json --players-every 4 --every 8" in call(way, pointed_players_every=4)  # fmt: skip
 
 
+def test_a_filled_way_is_made_from_two_paths():
+    from training.experiments.hare import two_stage_finds as t
+
+    base, way = "b-hare2s-prev", "b-hare2s-prev-fill"
+    assert count_ways.pointed([way]) == ["--pointed", 2]
+    assert count_ways.needed([way]) == {"b", "b-hare-mix0", "b-hare2-prev", base, way}
+    plain, with_it = (call(w, pointed_players_every=4) for w in (base, way))
+    more = f"--fill w/out/{base} w/out/b-hare-mix0 --out w/out/{way} "
+    assert with_it == plain.replace(f"--out w/out/{base} ", more)
+    # its hours are the pointer's and one more choosing
+    assert t.finds_of(way) == base
+    rows = [{"way": base, "looks": "100", "tiles_mean": "2.08", "crops": "300"}]
+    done = {w: {"players_every": 4, "choosings": n} for n, w in enumerate((base, way), 1)}  # fmt: skip
+    one, two = t.with_passes(rows, done, 45, 300)
+    longer = two["hours_unrounded"] - one["hours_unrounded"]
+    assert longer == pytest.approx(13_500 * t.PATH_S / 3600, abs=2e-4)
+    assert one["hours_every_8"] == round(one["hours_unrounded"], 1)
+
+
+def test_the_paths_of_another_commit_are_taken_over_only_with_the_same_files(tmp_path):
+    old, now = tmp_path / "old", {"commit": "new", "hare": ["1"]}
+    count_ways.keep_setting(old, now | {"commit": "old"})
+    for part in ("hare/h.json", "finds/tiles.csv", "at-marks/at_marks.csv", "out/b/marks.json", "out/w/marks.json"):  # fmt: skip
+        (old / part).parent.mkdir(parents=True, exist_ok=True)
+        (old / part).write_text(part)
+    (old / "causes-b.json").write_text("c")
+    work = tmp_path / "new"
+    with pytest.raises(SystemExit, match="is missing"):
+        count_ways.take_over(old, work, now, {"b", "w"})
+    with pytest.raises(SystemExit, match="another hare"):
+        count_ways.take_over(old, work, now | {"hare": ["2"]}, {"b"})
+    assert not work.exists()
+    got = count_ways.take_over(old, work, now, {"b"})
+    assert got == now | {"paths_of": "old"}
+    assert json.loads((work / "setting.json").read_text()) == got
+    assert (work / "out" / "b" / "marks.json").read_text() == "out/b/marks.json"
+    assert not (work / "out" / "w").exists() and (work / "causes-b.json").exists()
+    # begun already: nothing is taken twice, and the setting still has to agree
+    count_ways.keep_setting(work, count_ways.take_over(old, work, now, {"b"}))
+    with pytest.raises(SystemExit, match="paths_of"):
+        count_ways.keep_setting(work, now)
+
+
 def test_one_failed_step_fails_the_count(tmp_path):
     good, bad = ["calendar", "2026"], ["calendar", "no"]
     count_ways.run_together([good, good, good], tmp_path / "good", 2)

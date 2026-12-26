@@ -499,7 +499,7 @@ def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
     (n,) = two_stage_finds.with_passes(rows, {"b-hare-h-twice-noplayers": again | {"players_every": 0}}, 45, 300)  # fmt: skip
     assert n["hours_of_players"] == 0 and n["players_every"] == 0
     assert t["hours_every_8"] - n["hours_every_8"] == pytest.approx(13_500 * 0.85 / 4 / 3600, abs=0.11)  # fmt: skip
-    assert {k for k in t if t[k] != n[k] and "every" not in k} == {"way", "hours_of_players"}  # fmt: skip
+    assert {k for k in t if t[k] != n[k] and "every" not in k} == {"way", "hours_of_players", "hours_unrounded"}  # fmt: skip
     # a first path without a search for players has its own finds, not those of the way it is compared with
     few = [rows[0] | {"way": w, "tiles_mean": n} for w, n in (("b-hare2-prev", 9), ("b-hare2s-prev", 2))]  # fmt: skip
     (n,) = two_stage_finds.with_passes(few, {"b-hare2s-prev-noplayers": {"players_every": 0, "choosings": 1}}, 45, 300)  # fmt: skip

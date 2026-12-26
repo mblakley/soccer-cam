@@ -186,6 +186,9 @@ BASE |= {f"{w}{TWICE}": w for w in ("b-hare-h", *FIRST, *(f"{w}-150" for w in PO
 # the same way without a search for players: nothing is charged for lying far from them, and the camera has none to turn to
 NO_PLAYERS = "-noplayers"
 BASE |= {f"{w}{NO_PLAYERS}": w for w in (*FIRST, *(w for w in BASE if w.endswith(TWICE)))}  # fmt: skip
+# where the pointer has no position it takes the one of the Hare's own path, mix0, from the two finished paths
+FILL = "-fill"
+BASE |= {f"{w}{FILL}": w for w in POINTERS[:3]}
 SEEN_PX = 60.0  # as near as the strong path is read (strong_path.APART_PX)
 LISTED_S = 5.0  # a hold this long is listed with its time
 SURE_S = 2.0  # a stretch on a wrong object this long has to be found out
@@ -349,7 +352,7 @@ def run(grid, b, hare, looks, top, hold, expect_floor):
 
 def finds_of(way: str) -> str:
     """The way whose finds the path of ``way`` was chosen from: its own without these endings, else its base's."""
-    own = way.removesuffix(NO_PLAYERS).removesuffix(TWICE)
+    own = way.removesuffix(FILL).removesuffix(NO_PLAYERS).removesuffix(TWICE)
     return own if own != way else BASE.get(way, "")
 
 
@@ -1152,7 +1155,10 @@ def all_hours(tiles_mean, crops, least, players_every, looks=13_500, again=0.0, 
     every_8 = (
         rest + used * USED_S + (8 - used) * PASSED_S + crops * crop_s + again * AGAIN_S
     )
-    out = {"hours_every_8": round(looks * every_8 / 3600, 1)}
+    out = {
+        "hours_every_8": round(looks * every_8 / 3600, 1),
+        "hours_unrounded": round(looks * every_8 / 3600, 4),
+    }
     parts = {
         "film": 8 * FILM_S,
         "reading": used * USED_S + (8 - used) * PASSED_S + again * AGAIN_S + asked * ASKED_S + read_s,
@@ -1223,16 +1229,21 @@ def with_passes(rows: list[dict], receipts: dict[str, dict], tiles: int, crops: 
     return [{k: r.get(k, "") for k in names} for r in out]
 
 
-def write_passes(a) -> None:
+def passes_of(tiles: Path, paths: Path, ways, field: Path, margin, size=(7680, 2160), ball_px=None, crop_s=CROP_S) -> list[dict]:  # fmt: skip
+    """The rows of ``with_passes`` for the chosen paths of ``ways``, from their files."""
     from training.experiments.hare.field_score import crops_of  # noqa: PLC0415
     from training.experiments.hare.watch import CROP  # noqa: PLC0415
 
-    polygon = json.loads(Path(a.field).read_bytes())["polygon"]
-    crops = len(crops_of(a.size, CROP, np.asarray(polygon, np.float32), a.hare_margin, a.ball_px))  # fmt: skip
-    receipts = {w: json.loads((a.paths / w / "cpu-receipt.json").read_bytes()) for w in a.ways}  # fmt: skip
-    with open(a.passes, newline="") as f:
+    polygon = json.loads(Path(field).read_bytes())["polygon"]
+    crops = len(crops_of(size, CROP, np.asarray(polygon, np.float32), margin, ball_px))  # fmt: skip
+    receipts = {w: json.loads((paths / w / "cpu-receipt.json").read_bytes()) for w in ways}  # fmt: skip
+    with open(tiles, newline="") as f:
         rows = list(csv.DictReader(f))
-    table = with_passes(rows, receipts, len(Grid(field_band_rect(polygon, *a.size))), crops, a.crop_s)  # fmt: skip
+    return with_passes(rows, receipts, len(Grid(field_band_rect(polygon, *size))), crops, crop_s)  # fmt: skip
+
+
+def write_passes(a) -> None:
+    table = passes_of(a.passes, a.paths, a.ways, a.field, a.hare_margin, a.size, a.ball_px, a.crop_s)  # fmt: skip
     with open(a.out, "w", newline="") as f:
         wr = csv.DictWriter(f, fieldnames=list(table[0]))
         wr.writeheader()

@@ -16,6 +16,9 @@ says at how many looks and camera frames the two differ and by how much, and end
         --only b-hare-mix0,b-hare-w1a/b-hare-mix1,b-hare-mix2
 
 ``--only`` with slashes counts in rounds; after each one all tables of the ways so far are in ``<work>/round-<n>``.
+
+``--paths-of <the work folder of a finished count>`` takes over its finds and chosen paths, made from the same files with the same options
+by another commit, and chooses only what is new. The setting of the new folder names that commit.
 """
 
 import argparse
@@ -23,6 +26,7 @@ import csv
 import hashlib
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -91,7 +95,7 @@ def needed(only: list[str]) -> set[str]:
     ways = {*only, "b"}
     while more := {BASE[w] for w in ways if w in BASE} - ways:
         ways |= more
-    return ways | {"b-hare-mix0" for w in only if re.fullmatch(r"b-hare-mix[123]m?", w)}
+    return ways | {"b-hare-mix0" for w in only if re.fullmatch(r"b-hare-mix[123]m?|.*-fill", w)}  # fmt: skip
 
 
 def pointed(asked: list[str]) -> list:
@@ -102,7 +106,10 @@ def pointed(asked: list[str]) -> list:
             for w in asked
             if (
                 m := re.fullmatch(
-                    POINTED, w.removesuffix("-noplayers").removesuffix("-twice")
+                    POINTED,
+                    w.removesuffix("-fill")
+                    .removesuffix("-noplayers")
+                    .removesuffix("-twice"),
                 )
             )
         }
@@ -125,6 +132,12 @@ def choosing(way: str, work: Path, a, margin) -> list:
         call = choosing(way.removesuffix("-twice"), work, a, margin)
         at = call.index("--out")
         return [*call[:at], "--between", *a.b, "--out", work / "out" / way, *call[at + 2 :]]  # fmt: skip
+    if way.endswith("-fill"):  # two_stage_finds.FILL
+        base = way.removesuffix("-fill")
+        call = choosing(base, work, a, margin)
+        at = call.index("--out")
+        both = [work / "out" / w for w in (base, "b-hare-mix0")]
+        return [*call[:at], "--fill", *both, "--out", work / "out" / way, *call[at + 2 :]]  # fmt: skip
     finds = work / "finds"
     call = [HARE + "clip_path", "--game-dir", a.seg, "--field", a.field, "--players", *a.b]  # fmt: skip
     asks = re.fullmatch(r"(b-hare-(?:w\d+|mix0))d(3?)", way)
@@ -175,6 +188,30 @@ def keep_setting(work: Path, now: dict) -> None:
         file.write_text(json.dumps(now, indent=1))
 
 
+def take_over(old: Path, work: Path, now: dict, wanted) -> dict:
+    """The finds and the finished paths of ``wanted`` from the count in ``old``, which may differ from ``now`` in its commit alone.
+    The files are linked, not copied: a count only adds files. Returns ``now`` with the commit they were made by."""
+    was = json.loads((old / "setting.json").read_bytes())
+    if other := sorted(k for k in was.keys() | now.keys() if k != "commit" and was.get(k) != now.get(k)):  # fmt: skip
+        raise SystemExit(f"refused: {old} was counted with another {', '.join(other)}")
+    now = now | {"paths_of": was["commit"]}
+    if (work / "setting.json").exists():
+        return now  # begun before; keep_setting compares
+    parts = [old / "hare", old / "finds", old / "at-marks", *(old / "out" / w for w in sorted(wanted))]  # fmt: skip
+    parts += [*old.glob("droughts-*.json"), *(old / f"causes-{w}.json" for w in sorted(wanted))]  # fmt: skip
+    if gone := [str(p) for p in parts if not p.exists()]:
+        raise SystemExit(f"refused: {old} is not finished, {gone[0]} is missing")
+    keep_setting(work, now)
+    for part in parts:
+        to = work / part.relative_to(old)
+        to.parent.mkdir(parents=True, exist_ok=True)
+        if part.is_dir():
+            shutil.copytree(part, to, copy_function=os.link)
+        else:
+            os.link(part, to)
+    return now
+
+
 def count(a) -> None:
     from training.experiments.hare.two_stage_finds import BASE  # noqa: PLC0415
 
@@ -186,7 +223,11 @@ def count(a) -> None:
     for f in [a.seg / "game.json", a.seg / "ball_labels.jsonl", a.field, a.strong / "path.json", *a.b, *a.hare]:  # fmt: skip
         if not f.exists():
             raise SystemExit(f"refused: {f} is missing")
-    keep_setting(work, setting(a, version["code"]["commit"]))
+    now = setting(a, version["code"]["commit"])
+    if a.paths_of:
+        every = needed([w for w in re.split("[,/]", a.only) if w])
+        now = take_over(a.paths_of, work, now, {w for w in every if not w.endswith("-fill")})  # fmt: skip
+    keep_setting(work, now)
     (work / "out").mkdir(parents=True, exist_ok=True)
     run("pytest", "-q", "-p", "no:cacheprovider", "--basetemp", work / "pytest", *TESTS)
     if not (work / "hare").exists():
@@ -228,7 +269,7 @@ def count(a) -> None:
         if re.fullmatch(r"b-hare-w\d+a", w):
             every_way += [w[:-1] + "d", w[:-1] + "d3"]
     every_way += ["b-hare-mix0d", "b-hare-mix0d3", "b-hare-mix0p", "b-hare-mix0v"]
-    every_way += [w for w in BASE if w.endswith(("-twice", "-noplayers"))]
+    every_way += [w for w in BASE if w.endswith(("-twice", "-noplayers", "-fill"))]
     if unknown := [w for w in asked if w not in every_way]:
         raise SystemExit(f"refused: there is no way {unknown}")
     for number in range(1, len(rounds) + 1):
@@ -248,7 +289,10 @@ def count(a) -> None:
             if out.exists():
                 out.rename(out.with_name(f"{way}.unfinished-{time.strftime('%H%M%S')}"))
             calls.append(choosing(way, work, a, margin))
-        run_together(calls, work / "logs" / f"{number}-{time.strftime('%H%M%S')}", a.at_once)  # fmt: skip
+        # a filled path is made from two finished ones
+        for part in ("", "-fill"):
+            these = [c for c in calls if ("--fill" in c) == bool(part)]
+            run_together(these, work / "logs" / f"{number}{part}-{time.strftime('%H%M%S')}", a.at_once)  # fmt: skip
         tiles = into / "tiles-all.csv"
         run(HARE + "two_stage_finds", "--passes", work / "finds" / "tiles.csv", "--paths", work / "out", "--field", a.field,
             "--hare-margin", margin, "--out", tiles, "--ways", *ways)  # fmt: skip
@@ -351,6 +395,7 @@ def main(argv=None):
     c.add_argument("--other", action="append", default=[], metavar="X=FILE,FILE", help="for b-hare-mix0X and b-hare-hX, and with X = s for b-hareKs-prev: another form of the Hare's finds")  # fmt: skip
     c.add_argument("--score-map", type=Path, help="for b-hare-mix0m to mix3m: the maps of score_map.py")  # fmt: skip
     c.add_argument("--score-map-game", help="the map made for this game")
+    c.add_argument("--paths-of", type=Path, help="the work folder of a finished count: take over its finds and paths")  # fmt: skip
     c.add_argument("--rests", type=Path)
     c.add_argument("--rests-game")
     c.add_argument("--at-once", type=int, default=3, help="a whole game's path takes over 2 GB")  # fmt: skip

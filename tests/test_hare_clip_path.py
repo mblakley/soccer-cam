@@ -657,6 +657,20 @@ def test_without_a_camera_the_ball_takes_the_same_path(tmp_path, mock_file_syste
         for n in ("with", "without")
     ]
     assert cameras[0]["frames"] != cameras[1]["frames"]
+    # places put in after the choosing move the camera there and nothing else of the ball's track
+    lost = [t for t in finds if t not in paths[0]] or list(finds)[-20:]
+    put_in = {int(t): (6000.0, 900.0) for t in lost}
+    for name, places in (("nothing", {}), ("filled", put_in)):
+        out = tmp_path / name
+        out.mkdir()
+        with clip_path.filling(places):
+            path = clip_path.choose(clip, field, finds, people, out)
+        assert {t: p for t, p in path.items() if int(t) not in places} == {
+            t: p for t, p in paths[0].items() if int(t) not in places
+        }
+        assert all(path[str(t)][:2] == [*xy] for t, xy in places.items())
+        camera = json.loads((out / "clip-framer-camera-path.json").read_text())
+        assert (camera["frames"] == cameras[0]["frames"]) == (not places)
     # the camera finds its way without a single player, and so does the ball
     out = tmp_path / "nobody"
     out.mkdir()
@@ -758,6 +772,48 @@ def test_the_path_is_chosen_again_with_a_tile_between_two_looks(tmp_path, mock_f
         clip_path.main([str(a) for a in [*args, "--ask", tiles, "--out", tmp_path / "no"]])  # fmt: skip
     with pytest.raises(SystemExit, match="looks between"):
         clip_path.main([str(a) for a in [*args[:-1], rows, "--out", tmp_path / "no"]])
+
+
+def test_a_look_without_a_position_gets_the_one_of_the_other_path(tmp_path, mock_file_system, monkeypatch):  # fmt: skip
+    game = {"game_id": "g", "source_sha256": "g", "size": SIZE, "n": 1200, "fps": 20.0}
+    monkeypatch.setattr(clip_path, "read_game", lambda folder: (game, {"samples": []}))
+    looks = list(range(0, 400, 8))
+    # nothing at 80, which a straight line goes over, and from 160 to 200
+    mine = {str(t): [] if t == 80 or 160 <= t <= 200 else [[3000.0 + t, 600.0, 0.5]] for t in looks}  # fmt: skip
+    # the other one sees another thing, but nothing at 176 and from 192 on
+    others = {str(t): [] if t == 176 or t >= 192 else [[5000.0, 700.0, 0.5]] for t in looks}  # fmt: skip
+    people = {str(t): [] for t in looks}
+    field = write(tmp_path / "field.json", {"polygon": FIELD})
+
+    def choose(clip, field, finds, *more):
+        return {t: [*f[0][:2], "chosen"] for t, f in finds.items() if f}
+
+    monkeypatch.setattr(clip_path, "choose", choose)
+
+    def run(name, finds, *more):
+        rows = write(tmp_path / f"{name}.json", {"frames": finds, "people": people})
+        out = tmp_path / "out" / name
+        args = ["--game-dir", tmp_path, "--field", field, "--players", rows, "--finds", rows]  # fmt: skip
+        clip_path.main([str(a) for a in [*args, "--every", 8, *more, "--out", out]])
+        path = json.loads((out / "hare-track-evidence.json").read_text())["final"]
+        return path, json.loads((out / "cpu-receipt.json").read_text())
+
+    (tmp_path / "out").mkdir()
+    first, _ = run("first", mine)
+    run("other", others)
+    both = ("--fill", tmp_path / "out" / "first", tmp_path / "out" / "other")
+    path, receipt = run("filled", mine, *both)
+    new = {t: p for t, p in path.items() if t not in first}
+    assert new == {str(t): [5000.0, 700.0, "filled"] for t in (160, 168, 176, 184)}
+    assert {t: p for t, p in path.items() if t not in new} == first
+    assert list(map(int, path)) == sorted(map(int, path))
+    assert receipt["choosings"] == 2
+    assert receipt["filled"] == {"looks": 4, "from": "other"}
+    # another path than the one to be filled is refused, and so are other options
+    with pytest.raises(SystemExit, match="is another"):
+        run("wrong", others, *both)
+    with pytest.raises(SystemExit, match="fill goes alone"):
+        run("no", mine, *both, "--strike-outside", 5)
 
 
 @pytest.mark.parametrize("keeps", [False, True])

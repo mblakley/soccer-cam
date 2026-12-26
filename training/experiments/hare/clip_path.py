@@ -519,6 +519,44 @@ def without_camera():
         experiment_framer.l1_path_chunked, experiment_framer.blank_bounds = was
 
 
+@contextlib.contextmanager
+def filling(places: dict[int, tuple]):
+    """The ball's track with ``places`` = {look: (x, y)} put in, once it is chosen and before the camera is planned from it. For the
+    camera a place put in is as good as a find."""
+    from video_grouper.inference import continuity_recovery  # noqa: PLC0415
+
+    was = continuity_recovery.recover_track
+
+    def put_in(frames, *more, **options):
+        xy, sure, events = was(frames, *more, **options)
+        xy, sure = np.array(xy, float), np.array(sure, float)
+        for i, t in enumerate(frames):
+            if int(t) in places:
+                xy[i], sure[i] = places[int(t)], 1.0
+        return xy, sure, events
+
+    continuity_recovery.recover_track = put_in
+    try:
+        yield
+    finally:
+        continuity_recovery.recover_track = was
+
+
+def empty_looks(path: dict, other: dict, looks, fps: float) -> dict[int, tuple]:
+    """Where ``other`` is at the looks at which ``path`` has no position. Both are read as ``game_table.load`` does: the finds
+    the path goes through and the straight line over holes of up to ``BRIDGE_S``."""
+    from training.experiments.hare.game_table import BRIDGE_S  # noqa: PLC0415
+    from training.experiments.hare.path_score import fill  # noqa: PLC0415
+
+    def table(places):
+        seen = sorted(int(t) for t, p in places.items() if p[2] != "interp")
+        xy = np.array([places[str(t)][:2] for t in seen], float).reshape(-1, 2)
+        return fill(seen, xy, max(looks) + 1, round(BRIDGE_S * fps))
+
+    mine, theirs = table(path), table(other)
+    return {t: tuple(map(float, theirs[t])) for t in looks if np.isnan(mine[t][0]) and not np.isnan(theirs[t][0])}  # fmt: skip
+
+
 def choose(
     clip,
     field,
@@ -667,6 +705,14 @@ def main(argv=None):
         help="a second finder's finds over the whole field: it sees one tile on the chosen path at the frame between two looks, "
         "and the path is chosen once more from all of them, at half the step",
     )
+    ap.add_argument(
+        "--fill",
+        type=Path,
+        nargs=2,
+        metavar=("SAME", "OTHER"),
+        help="folders of two chosen paths, the first chosen with this call: its looks without a position get the other's, and the "
+        "camera is planned from both",
+    )
     ap.add_argument("--ball-px", type=float, help="px a model's crops are sized to the ball for (sized10: 10); none for crops of one size")  # fmt: skip
     ap.add_argument("--hare-margin", type=float, default=100, help="px beyond the outline the first finder's crops reach")  # fmt: skip
     ap.add_argument(
@@ -726,6 +772,8 @@ def main(argv=None):
         raise SystemExit("refused: --check-keeps-scores goes with --check")
     if a.between and (a.ask or a.repair or a.check or a.strike_outside or saved or a.start or a.restart_by_time or a.top != TOP or a.every % 2):  # fmt: skip
         raise SystemExit("refused: --between goes alone, with an even --every")
+    if a.fill and (a.ask or a.repair or a.check or a.strike_outside or a.between or saved or a.ball_only or a.only):  # fmt: skip
+        raise SystemExit("refused: --fill goes alone")
     if a.top < 1 or a.top != TOP and (a.check or a.repair):
         raise SystemExit("refused: --top is 1 or more, without --check and --repair")
     if a.near_far and not a.also:
@@ -902,7 +950,27 @@ def main(argv=None):
     if twice:
         first = chosen(ball_only=True)
         finds, people, between = look_between(finds, people, first, join(twice)[0], a.every, clip["fps"])  # fmt: skip
-    path = chosen()
+    put_in: dict[int, tuple] = {}
+    if a.fill:
+        receipts, paths = (
+            [json.loads((folder / name).read_bytes()) for folder in a.fill]
+            for name in ("cpu-receipt.json", "hare-track-evidence.json")
+        )
+        for r, folder in zip(receipts, a.fill, strict=True):
+            if (r["source_sha256"], r["every"]) != (clip["source_sha256"], a.every):
+                raise SystemExit(f"refused: {folder} is of another video or step")
+        base = paths[0]["final"]
+        put_in = empty_looks(base, paths[1]["final"], list(map(int, finds)), clip["fps"])  # fmt: skip
+    with filling(put_in) if a.fill else contextlib.nullcontext():
+        path = chosen()
+    if a.fill:
+        # only the empty looks may be new, or this is not that path
+        kept = {t: p for t, p in path.items() if int(t) not in put_in}
+        if kept != {t: p for t, p in base.items() if int(t) not in put_in}:
+            raise SystemExit(f"refused: chosen again, the path of {a.fill[0]} is another")  # fmt: skip
+        path = kept | {str(t): [*xy, "filled"] for t, xy in put_in.items()}
+        path = {t: path[t] for t in sorted(path, key=int)}
+        choosings = sum(r["choosings"] for r in receipts)
     if check:
         # places the last choosing took that no tile was put on
         last = {int(t): tuple(p[:2]) for t, p in path.items() if int(t) in rows}
@@ -960,6 +1028,7 @@ def main(argv=None):
         "followed": followed,
         "checked": checked,
         "between": between,
+        "filled": {"looks": len(put_in), "from": a.fill[1].name} if a.fill else {},
         "ask_run": a.ask_run,
         "ask_rounds": asks,
         "ask_settled": sure,
