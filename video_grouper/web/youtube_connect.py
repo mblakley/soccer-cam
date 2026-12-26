@@ -10,7 +10,8 @@ Two Google consents, both started by a button (never automatically):
    provisioning run (:mod:`video_grouper.utils.youtube_quota_project`) and
    never written anywhere.
 
-``/auth/youtube/quota`` shows progress and polls ``/auth/youtube/quota/status``.
+``/auth/youtube/quota`` shows progress, polls ``/auth/youtube/quota/status`` and
+moves on by itself once the project is ready and the account has a channel.
 The result is ``<storage>/youtube/quota_project.json``; uploads refuse to run
 with a publisher token until it exists (fail closed).
 
@@ -222,6 +223,10 @@ _STATUS_JS = """(function() {
           done.hidden = false;
           retry.hidden = ready;
           box.className = ready ? 'ok' : 'warn';
+          // Without a channel the message says what is still to do, so it stays.
+          if (ready && s.has_channel !== false) {
+            window.location.replace(document.getElementById('quota-next').href);
+          }
           return;
         }
         setTimeout(tick, 2000);
@@ -263,7 +268,7 @@ def build_router(storage_path: str) -> APIRouter:
 
     def _unavailable() -> HTMLResponse:
         return _error(
-            "This build doesn't include the Team Tech Tools YouTube client. "
+            "This build doesn't include Soccer-Cam's own YouTube sign-in. "
             'Use the <a href="/setup/youtube">bring-your-own Google Cloud '
             "client</a> instead.",
             status=404,
@@ -469,6 +474,7 @@ def build_router(storage_path: str) -> APIRouter:
                     "phase": "ready",
                     "done": True,
                     "project_id": conn["quota_project"],
+                    "has_channel": not conn["no_channel"],
                     "message": f"Using project {conn['quota_project']}.",
                 }
             )
@@ -489,12 +495,15 @@ def build_router(storage_path: str) -> APIRouter:
         elif prov is not None and (
             not prov.status["done"] or not conn["quota_project"]
         ):
+            # The wizard has nothing left to ask on its YouTube step then.
+            onward = f"{back}?ready=1" if back == "/setup/youtube" else back
             body = (
                 '<p id="quota-status" class="muted" role="status">Starting&hellip;</p>'
                 '<p id="quota-terms" hidden>'
                 f'<a class="btn" href="{TERMS_URL}" target="_blank" rel="noopener">'
                 "Open Google Cloud to accept the Terms</a></p>"
-                f'<p id="quota-done" hidden><a class="btn" href="{back}">Continue</a>'
+                f'<p id="quota-done" hidden><a class="btn" id="quota-next" href="{onward}">'
+                "Continue</a>"
                 ' <span id="quota-retry" hidden><a class="btn btn-ghost" '
                 f'href="/auth/youtube/quota/start?return_to={back}">'
                 "Try again</a></span></p>"

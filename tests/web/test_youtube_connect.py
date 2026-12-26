@@ -321,28 +321,33 @@ def test_quota_page_explains_before_asking(client, publisher, tmp_path):
 # script runs one poll; the stubbed setTimeout stops it there.
 _PAGE_HARNESS = """
 const els = {};
-const make = () => ({hidden: true, textContent: '', className: ''});
+const make = () => ({hidden: true, textContent: '', className: '', href: 'NEXT'});
+let movedTo = null;
+global.window = {location: {replace: (url) => { movedTo = url; }}};
 global.document = {getElementById: (id) => (els[id] = els[id] || make())};
 global.setTimeout = () => {};
 global.fetch = async () => ({json: async () => (STATUS)});
 SCRIPT
-setImmediate(() => console.log(JSON.stringify(els)));
+setImmediate(() => console.log(JSON.stringify({...els, movedTo})));
 """
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page script")
 @pytest.mark.parametrize(
-    ("phase", "done", "terms", "buttons", "retry"),
+    ("phase", "done", "has_channel", "terms", "buttons", "retry", "moves_on"),
     [
-        ("needs_terms", False, True, False, False),
-        ("ready", True, False, True, False),
-        ("failed", True, False, True, True),
+        ("needs_terms", False, None, True, False, False, False),
+        ("ready", True, True, False, True, False, True),
+        ("ready", True, False, False, True, False, False),
+        ("failed", True, None, False, True, True, False),
     ],
 )
 def test_quota_status_script_shows_the_right_controls(
-    phase, done, terms, buttons, retry
+    phase, done, has_channel, terms, buttons, retry, moves_on
 ):
-    status = json.dumps({"phase": phase, "done": done, "message": "m"})
+    status = json.dumps(
+        {"phase": phase, "done": done, "message": "m", "has_channel": has_channel}
+    )
     script = _PAGE_HARNESS.replace("STATUS", status).replace(
         "SCRIPT", youtube_connect._STATUS_JS
     )
@@ -355,6 +360,36 @@ def test_quota_status_script_shows_the_right_controls(
     assert (not els["quota-done"]["hidden"]) is buttons
     visible_retry = buttons and not els["quota-retry"]["hidden"]
     assert visible_retry is retry
+    assert els["movedTo"] == ("NEXT" if moves_on else None)
+
+
+@pytest.mark.parametrize(
+    ("return_to", "onward"),
+    [("/", "/"), ("/setup/youtube", "/setup/youtube?ready=1")],
+)
+def test_progress_page_knows_where_to_go_next(
+    client, publisher, tmp_path, monkeypatch, return_to, onward
+):
+    _write_publisher_token(tmp_path)
+
+    class _Running:
+        status = {"phase": "creating", "done": False, "message": "m"}
+
+    monkeypatch.setitem(youtube_connect._job, "provisioner", _Running())
+    page = client.get(f"/auth/youtube/quota?return_to={return_to}").text
+    assert f'id="quota-next" href="{onward}"' in page
+
+
+@pytest.mark.parametrize("has_channel", [True, False])
+def test_status_after_a_restart_still_tells_if_there_is_a_channel(
+    client, publisher, tmp_path, has_channel
+):
+    _write_publisher_token(tmp_path)
+    write_quota_project(
+        tmp_path / "youtube", "soccer-cam-abc12345", "a@x.com", has_channel
+    )
+    status = client.get("/auth/youtube/quota/status").json()
+    assert status["phase"] == "ready" and status["has_channel"] is has_channel
 
 
 def test_quota_progress_is_announced(client, publisher, tmp_path, monkeypatch):
@@ -377,6 +412,52 @@ def test_wizard_youtube_step_leads_with_connect(client, publisher, tmp_path):
     resp = client.get("/setup/youtube")
     assert "/auth/youtube/connect?return_to=/setup/youtube" in resp.text
     assert "Use my own Google Cloud client" in resp.text
+
+
+def test_wizard_names_the_app_google_shows(client, publisher, tmp_path):
+    client.get("/setup/welcome")
+    client.post("/setup/storage", data={"storage_path": str(tmp_path)})
+    page = client.get("/setup/youtube").text
+    asks = page.split("Google asks")[1].split("</p>")[0]
+    assert "Soccer-Cam" in asks and "Team Tech Tools" not in asks
+
+
+@pytest.mark.parametrize(
+    ("query", "has_channel", "long_uploads", "moves_on"),
+    [
+        ("?ready=1", True, "allowed", True),
+        ("?ready=1", True, None, True),
+        ("?ready=1", True, "eligible", False),
+        ("?ready=1", False, "allowed", False),
+        ("", True, "allowed", False),
+    ],
+)
+def test_wizard_moves_on_only_when_youtube_needs_nothing_more(
+    client,
+    publisher,
+    tmp_path,
+    monkeypatch,
+    query,
+    has_channel,
+    long_uploads,
+    moves_on,
+):
+    monkeypatch.setattr(
+        "video_grouper.web.setup.router._youtube_long_uploads_status",
+        lambda storage: long_uploads,
+    )
+    client.get("/setup/welcome")
+    client.post("/setup/storage", data={"storage_path": str(tmp_path)})
+    _write_publisher_token(tmp_path)
+    write_quota_project(
+        tmp_path / "youtube", "soccer-cam-abc12345", "a@x.com", has_channel
+    )
+    resp = client.get(f"/setup/youtube{query}", follow_redirects=False)
+    if moves_on:
+        assert resp.status_code == 303
+        assert resp.headers["location"] == "/setup/summary"
+    else:
+        assert resp.status_code == 200
 
 
 def test_wizard_ttt_step_offers_sign_in_with_return(client):
