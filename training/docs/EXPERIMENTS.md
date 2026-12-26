@@ -93,6 +93,25 @@ saved camera paths.
 - **The list** (code `a0148f85`): 60 stretches, 156 moments, 23 of them at marks (12 of the new version, 11 of the two that failed): the ball in the new version's picture 8 near and 2 far, in the release's 1 far; the other 11 one of each kind. A stretch in which only
   one path has a position is on it whenever the pictures are apart: the camera always points somewhere.
 
+**Result, 2026-12-25 (counted by code `278372d1`): of 49 places, only the new version has the ball in 36, only the release in 10, both in 2, neither in 1.**
+
+- **The judges' test,** 23 moments at marks: Opus 22 right (passed), Sonnet 20 (21 were needed). With the ball itself seen both were always right (19 and 17 moments); from the players only, 3 of 4 and 3 of 6. So Opus answered the rest alone, one moment a place, 46 places.
+
+| | places | new only | release only | both | neither |
+|---|---|---|---|---|---|
+| every place once, a mark before the judge | 49 | 36 | 10 | 2 | 1 |
+| Lakefront 06.07 | 13 | 11 | 1 | 1 | 0 |
+| Fairport 05.28 | 22 | 15 | 6 | 1 | 0 |
+| Fairport 05.30 | 14 | 10 | 3 | 0 | 1 |
+| those with a question at a mark | 12 | 10 | 1 | 1 | 0 |
+| those with a judged moment | 46 | 32 | 10 | 1 | 3 |
+| by a mark or with the ball seen | 37 | 31 | 4 | 2 | 0 |
+| from the players only | 12 | 5 | 6 | 0 | 1 |
+
+- **Seconds, of 445:** new only 299, release only 102, both 22, neither 21. With play running 160, 36, 10 and 6; stopped 136, 55, 12 and 15; not to be told 4, 11, 0 and 0.
+- **The new version is better in most places and not in all.** In 7 of the 10 where it is worse, its picture holds little more than a goalkeeper far from play. Where only the players told the judge anything, the two are level.
+- Most places rest on one moment each, and all three games were used for development. The other 73 moments of long places are not judged.
+
 ## 2026-12-25 — Result: the panel does not pass on the near side; the far side is open
 
 177 moments of the panel test (plan below) were judged, by two assistants each and a third where they differed (51 moments).
