@@ -238,7 +238,7 @@ def test_the_table_and_the_films_come_from_the_finished_paths(
     assert (looks[0]["hare_x"], looks[0]["hare_own"]) == ("3840.0", "1")
     told = read("judged")
     assert len(told) == 181  # the marks and the line between them
-    assert [r["frame"] for r in told if r["known_y"] == "1050.0"][:2] == ["2000", "2001"]  # fmt: skip
+    assert [(r["frame"], r["known_y"]) for r in told[:2]] == [("2000", "1050.0"), ("2001", "1045.0")]  # fmt: skip
     assert (told[0]["hare_degrees_off"], told[0]["in_play"]) != ("", "0")
     assert {r["release_state"] for r in told} == {"wrong"}
     outline = json.loads((tmp_path / "rows" / "outline.json").read_text())
