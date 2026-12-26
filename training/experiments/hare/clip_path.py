@@ -594,6 +594,7 @@ def main(argv=None):
         help="the first finder's finds over the whole field: every find of a look over the whole field (those of --ask and the "
         "ones --finds names as 'whole') that the path does not go through starts a follower, forwards and backwards; then the path is chosen again",
     )
+    ap.add_argument("--hare-margin", type=float, default=100, help="px beyond the outline the first finder's crops reach")  # fmt: skip
     ap.add_argument(
         "--framing", choices=FRAMINGS, help="instead of the product's own framing"
     )
@@ -688,7 +689,7 @@ def main(argv=None):
         finds = {t: f for t, f in finds.items() if int(t) % a.every == 0}
         weight = 1.0 if a.head_weight is None else a.head_weight
         scores, _ = doubt_heads(finds, people, weight)
-        grid = search_grid(*clip["size"], CROP, outline, 100)
+        grid = search_grid(*clip["size"], CROP, outline, a.hare_margin)
         finds, watched = replay(finds, scores, grid, clip["fps"], a.watch)
         for name in ("whole_field_looks", "best", "places"):
             del watched[name]
@@ -751,7 +752,7 @@ def main(argv=None):
         from training.experiments.hare.field_score import search_grid  # noqa: PLC0415
         from training.experiments.hare.watch import CROP  # noqa: PLC0415
 
-        crops = search_grid(*clip["size"], CROP, np.asarray(outline, np.float32), 100)
+        crops = search_grid(*clip["size"], CROP, np.asarray(outline, np.float32), a.hare_margin)  # fmt: skip
         whole = [json.loads(p.read_bytes()).get("whole") or [] for p in a.finds]
         passes = {int(t) for part in whole for t in part}
         todo = set(passes) if mend else set()

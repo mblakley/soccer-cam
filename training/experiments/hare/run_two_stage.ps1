@@ -22,6 +22,8 @@
 # -Still counts the ways whose standing finds take no place, for the best 3 and 6, and judges the marks in play. -Crowd is
 # how the chooser charges finds far from the players (clip_path.CROWD), for every path. -ReleaseOut is for a game that was
 # only searched (run_game_test.ps1 -SearchOnly) and whose released path run_chooser.ps1 chose.
+# -HareMargin: the hare's finds count up to so many px beyond the outline. Finds of a wider search are narrowed first (narrow_finds.py,
+# <Work>\hare); a wider count than the search is refused.
 param(
   [Parameter(Mandatory)][string]$Work,
   [Parameter(Mandatory)][string]$GameWork,
@@ -35,6 +37,7 @@ param(
   [string[]]$Only = @(),
   [string]$Rests,
   [string]$RestsGame,
+  [double]$HareMargin = 100,
   [string]$Python
 )
 $ErrorActionPreference = 'Stop'
@@ -72,10 +75,15 @@ foreach ($f in @("$seg\game.json", "$seg\ball_labels.jsonl", $field, "$ReleaseOu
   if (-not (Test-Path $f)) { Stop-Run "refused: $f is missing" }
 }
 New-Item -ItemType Directory -Force "$Work\out" | Out-Null
-Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest", 'tests/test_hare_two_stage.py', 'tests/test_hare_watch.py', 'tests/test_hare_scoreboard.py',
+Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest", 'tests/test_hare_two_stage.py', 'tests/test_hare_narrow_finds.py', 'tests/test_hare_watch.py', 'tests/test_hare_scoreboard.py',
       'tests/test_hare_clip_path.py', 'tests/test_hare_game_table.py', 'tests/test_hare_path_score.py',
       'tests/test_hare_loss_causes.py', 'tests/test_hare_instrument_check.py', 'tests/test_clip_framer.py')
 
+$margin = $HareMargin.ToString([Globalization.CultureInfo]::InvariantCulture)
+if (-not (Test-Path "$Work\hare")) {
+  Run (@('-m', 'training.experiments.hare.narrow_finds', '--field', $field, '--margin', $margin, '--out', "$Work\hare", '--finds') + $HareRows)
+}
+$HareRows = @($HareRows | ForEach-Object { "$Work\hare\$(Split-Path $_ -Leaf)" })
 # a broken search is refused here, before a path is chosen from it
 foreach ($finder in 'hare', 'b') {
   $finds, $every = if ($finder -eq 'hare') { $HareRows, 8 } else { $players, 4 }
@@ -88,7 +96,7 @@ foreach ($s in $info.segments) { $offset[$s.seg] = $s.global_offset }
 $play = @(foreach ($p in $info.game_state) {
   if ($p.phase -match '_half$') { "$($offset[$p.start[0]] + $p.start[1]):$($offset[$p.end[0]] + $p.end[1])" }
 }) -join ','
-$count = @('-m', 'training.experiments.hare.two_stage_finds', '--b') + $players + @('--hare') + $HareRows + @('--field', $field, '--every', '8')
+$count = @('-m', 'training.experiments.hare.two_stage_finds', '--b') + $players + @('--hare') + $HareRows + @('--field', $field, '--every', '8', '--hare-margin', $margin)
 if ($Still -or $Watch) {
   $fps = ($info.segments | ForEach-Object { [double]$_.fps } | Measure-Object -Average).Average
   $count += if ($Still) { '--still', '--top', '3', '6' } else { '--watch' }
@@ -120,7 +128,7 @@ foreach ($w in $ways) {
   $call += if ($w -eq 'b-players4') { @('--finds', "$Work\finds\b.json", '--players-every', '4') }
     elseif ($base[$w]) { @('--finds', "$Work\finds\$($base[$w]).json", '--ask', "$Work\finds\b.json", '--ask-run', $(if ($w -match 'd3$') { '3' } else { '1' })) }
     else { @('--finds', "$Work\finds\$w.json") }
-  if ($w -match '^b-hare-w\d+[de]3?$') { $call += @('--repair') + $HareRows }
+  if ($w -match '^b-hare-w\d+[de]3?$') { $call += @('--hare-margin', $margin, '--repair') + $HareRows }
   if ($w -match '^b-hare-(mix|crops|w)\d') { $call += '--players-every', "$PlayersEvery" }
   $calls += , ($call + @('--every', '8', '--crowd', $Crowd, '--framing', 'wide45', '--out', $o, '--require-clean'))
 }
@@ -130,7 +138,7 @@ for ($i = 0; $i -lt $calls.Count; $i += 3) {   # a whole game's path takes over 
 $tileFile = "$Work\finds\tiles.csv"
 if ($Watch) {   # what the paths asked for is known now
   $tileFile = "$Work\tiles-all.csv"
-  Run (@('-m', 'training.experiments.hare.two_stage_finds', '--passes', "$Work\finds\tiles.csv", '--paths', "$Work\out", '--field', $field, '--out', $tileFile, '--ways') + $ways)
+  Run (@('-m', 'training.experiments.hare.two_stage_finds', '--passes', "$Work\finds\tiles.csv", '--paths', "$Work\out", '--field', $field, '--hare-margin', $margin, '--out', $tileFile, '--ways') + $ways)
   $tiles = Import-Csv $tileFile
 }
 if (-not (Test-Path "$Work\out\release")) { Copy-Item $ReleaseOut "$Work\out\release" -Recurse }
@@ -165,7 +173,7 @@ Run $judge | Tee-Object "$Work\verdict.txt"
 if ($Watch) {
   $from = @("$($info.game_id)", "$Work\out\b", "$Work\table.json") + $players
   $call = @('-m', 'training.experiments.hare.two_stage_finds', '--called', "$Work\finds\watched.json", '--paths', "$Work\out",
-            '--game', ($from -join '='), '--marks', "$Work\rows\marks.csv", '--out', "$Work\called.json", '--ways') + @($ways | Where-Object { $_ -ne 'release' })
+            '--game', ($from -join '='), '--marks', "$Work\rows\marks.csv", '--hare-margin', $margin, '--out', "$Work\called.json", '--ways') + @($ways | Where-Object { $_ -ne 'release' })
   if ($Rests) { $call += '--rests', $Rests, '--rests-game', $RestsGame }
   Run $call
   if (-not (Test-Path "$Work\board.json")) {

@@ -169,6 +169,7 @@ def main(argv=None):
         "crops_whole_field": len(grid),
         "whole_field_share": whole / looked if watch else 1.0,
         "candidates": a.watch,
+        "margin": a.margin,  # px beyond the outline up to which finds are kept
         "looks": looked,
         "batch": a.batch,
         "seconds_per_look": busy / looked,

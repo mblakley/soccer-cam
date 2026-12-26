@@ -399,7 +399,7 @@ def run_mixed(grid, b, hare, looks, hold, expect_floor):
     return out
 
 
-def run_watch(b, hare, people, looks, polygon, size, fps):
+def run_watch(b, hare, people, looks, polygon, size, fps, margin=100.0):
     """The ways of --watch as ``run`` gives them, and for each what the watch did."""
     from training.experiments.hare.field_score import search_grid  # noqa: PLC0415
     from training.experiments.hare.follow_first import (  # noqa: PLC0415,E501  # fmt: skip
@@ -420,7 +420,7 @@ def run_watch(b, hare, people, looks, polygon, size, fps):
     )
 
     outline = np.asarray(polygon, np.float32)
-    grid = search_grid(*size, CROP, outline, 100)
+    grid = search_grid(*size, CROP, outline, margin)
     diameter = ball_diameter(polygon, tuple(size))
     tiles = len(Grid(field_band_rect(polygon, *size)))
     # players as the sum of hours has them: at every 4th look, the latest counts
@@ -507,14 +507,14 @@ def run_watch(b, hare, people, looks, polygon, size, fps):
     return out, watched, what
 
 
-def called(what: dict, game: dict, paths: dict, rests: list[dict]) -> dict:
+def called(what: dict, game: dict, paths: dict, rests: list[dict], margin=100.0) -> dict:  # fmt: skip
     """For every way: does Detector B's look come when the followed thing is not the ball, and at the ``rests``?"""
     from training.experiments.hare.field_score import search_grid  # noqa: PLC0415
     from training.experiments.hare.follow_first import noticing  # noqa: PLC0415
     from training.experiments.hare.watch import CROP, around, covered  # noqa: PLC0415
 
     outline = np.asarray(game["polygon"], np.float32)
-    crops = search_grid(*game["size"], CROP, outline, 100)
+    crops = search_grid(*game["size"], CROP, outline, margin)
     grid = np.array([g[:2] for g in crops], float)
     looks = [t for t in game["looks"] if any(p <= t < q for p, q in game["play"])]
     known = {t: game["known"][t] for t in looks if np.isfinite(game["known"][t][0])}
@@ -699,7 +699,7 @@ def write_called(a) -> None:
             raise SystemExit(f"refused: no rests of {a.rests_game} in {a.rests}")
     paths = {way: load(a.paths / way)["path"] for way in what}
     game = read_game(a.game)
-    out = called(what, game, paths, rests)
+    out = called(what, game, paths, rests, a.hare_margin)
     more: dict = {w: {} for w in a.ways}
     if a.marks:
         looks = [t for t in game["looks"] if any(p <= t < q for p, q in game["play"])]
@@ -812,7 +812,7 @@ def write_passes(a) -> None:
     from training.experiments.hare.watch import CROP  # noqa: PLC0415
 
     polygon = json.loads(Path(a.field).read_bytes())["polygon"]
-    crops = len(search_grid(*a.size, CROP, np.asarray(polygon, np.float32), 100))
+    crops = len(search_grid(*a.size, CROP, np.asarray(polygon, np.float32), a.hare_margin))  # fmt: skip
     receipts = {w: json.loads((a.paths / w / "cpu-receipt.json").read_bytes()) for w in a.ways}  # fmt: skip
     with open(a.passes, newline="") as f:
         rows = list(csv.DictReader(f))
@@ -1126,6 +1126,7 @@ def main(argv=None):
     ap.add_argument("--game", help="for --called: NAME=PATH_DIR=table.json=ROWS[=ROWS]")
     ap.add_argument("--ways", nargs="+", default=[], help="for --called and --passes: the chosen paths")  # fmt: skip
     ap.add_argument("--passes", help="tiles.csv of a run: write it anew for the chosen paths")  # fmt: skip
+    ap.add_argument("--hare-margin", type=float, default=100, help="px beyond the outline the Hare's crops reach")  # fmt: skip
     ap.add_argument("--rests", help="for --called: csv of places where a path rested")
     ap.add_argument("--rests-game", help="the game's name in --rests")
     ap.add_argument("--selftest", action="store_true")
@@ -1177,7 +1178,7 @@ def main(argv=None):
         result = run(a.grid, b, hare, looks, [], a.hold, a.expect_floor)
         people = clip_path.join([Path(f) for f in a.b])[1]
         more, a.watched, what = run_watch(
-            b, hare, people, looks, polygon, a.size, a.fps
+            b, hare, people, looks, polygon, a.size, a.fps, a.hare_margin
         )
         result |= more
         if a.mixed:
