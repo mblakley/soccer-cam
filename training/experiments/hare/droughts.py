@@ -4,14 +4,17 @@ Without a place where the ball should be, the watch asks at every 8th frame unti
 (2026-12-26). From saved finds only, for the looks a way asked at (``watched.json`` of ``two_stage_finds.py --watch``, or the finds
 files of a live run, ``clip_finds.py --whole-from``):
 
-- a drought: the asks from the first one to the one that was answered by such a find. An ask belongs to the drought before it if that
-  one's last ask was not answered and lies at most ``REPEAT_S`` back; a weaker find may have carried the ball on in between, and then a
-  new drought begins;
+- a drought: a run of asks with no more than ``GAP_S`` between one and the next, whatever was answered. It is answered if its last ask
+  brought a find of ``watch.START`` or more. (The first writing ended a drought at the first such find. A weak answer starts a weak
+  candidate, the watch asks again 0.8 s later, and one long drought became many of no length. Changed 2026-12-26 before any number was
+  read; the row ``as first written`` still has that split.)
 - the first ask of a drought is a ``start of a half`` in its first ``START_S`` seconds, else it comes ``after a give-up``; all further ones are ``repeated``;
-- for every repeated ask, whether the hare's own finds over the whole field at that look would have done: one candidate starts at its best
-  find of ``watch.START`` or more and is followed as the watch does; it is ``confirmed`` if the second finder has a find of that score within
-  3 ball widths of it at that look or in the next ``CONFIRM_S`` seconds. ``any`` tries each of the hare's finds. A best find that is not confirmed
-  would have been followed for nothing, or is a ball the second finder does not see: this count cannot tell.
+- would the hare's own finds over the whole field have done? One candidate starts at its best find of ``watch.START`` or more at an ask and is
+  followed as the watch does. It is ``confirmed`` if at the look that ends the drought it lies within 3 ball widths of the second finder's
+  best find there. Inside a drought that finder has no answer to compare with; asking for one there would have made the share fall with the
+  drought's length, whatever the hare does (the first writing did). Counted for each drought at its first ask, with the asks that saves, and
+  for each repeated ask; ``any`` tries each of the hare's finds. A drought that is never answered is ``not judged``. A find that is not
+  confirmed would have been followed for nothing, or is a ball the second finder does not see: this count cannot tell.
 
 Marks are not read.
 
@@ -29,7 +32,8 @@ import numpy as np
 
 from training.experiments.hare.watch import CROP, START, Watch, covered
 
-REPEAT_S, START_S, CONFIRM_S, LONG_S = 1.0, 2.0, 2.0, 10.0
+GAP_S, START_S, LONG_S = 2.0, 2.0, 10.0
+FIRST_GAP_S = 1.0  # as first written
 EVERY = 8
 
 
@@ -37,14 +41,15 @@ def sure(rows) -> list:
     return [f for f in rows if f[2] >= START]
 
 
-def split(asks, b: dict, halves, fps: float) -> list[dict]:
+def split(asks, b: dict, halves, fps: float, first_written=False) -> list[dict]:
     """The droughts in order: ``{"kind", "asks", "answered"}``."""
     out: list[dict] = []
+    gap = round((FIRST_GAP_S if first_written else GAP_S) * fps)
     for lo, hi in halves:
         now = None
         for t in sorted(t for t in asks if lo <= t < hi):
-            if now is None or now["answered"] or t - now["asks"][-1] > REPEAT_S * fps:
-                first = now is None and t - lo <= START_S * fps
+            if now is None or t - now["asks"][-1] > gap or first_written and now["answered"]:  # fmt: skip
+                first = now is None and t - lo <= round(START_S * fps)
                 now = {"kind": "start of a half" if first else "after a give-up", "asks": []}  # fmt: skip
                 out.append(now)
             now["asks"].append(t)
@@ -52,64 +57,84 @@ def split(asks, b: dict, halves, fps: float) -> list[dict]:
     return out
 
 
-def confirmed(t: int, find, hare: dict, b: dict, grid, fps: float, size) -> bool:
-    """Is a candidate that starts at the hare's ``find`` where the second finder sees a ball, within ``CONFIRM_S``?"""
-    watch = Watch(grid, fps, 1)
-    for u in range(t, t + int(CONFIRM_S * fps) + 1, EVERY):
+def confirmed(t: int, find, end: int, hare: dict, b: dict, grid, fps: float, size) -> bool:  # fmt: skip
+    """Is a candidate that starts at the hare's ``find`` at ``t`` where the second finder sees the ball at ``end``?"""
+    watch, rows = Watch(grid, fps, 1), [find]
+    for u in range(t, end + 1, EVERY):
         chosen = watch.crops(u)
-        if u == t:
-            rows = [find]
-        elif watch.whole:
-            return False
-        else:
+        if u > t:
+            if watch.whole:
+                return False
             rows = [f for f in hare.get(u, []) if covered(watch.grid[chosen], f[:2])]
         watch.update(u, rows)
-        if not watch.candidates:
-            return False
-        at = watch.candidates[0]["at"]
-        if any(math.dist(f[:2], at) <= 3 * max(size(at), 6.0) for f in sure(b.get(u, []))):  # fmt: skip
-            return True
-    return False
+    answer = max(b[end], key=lambda f: f[2])
+    if not watch.candidates:
+        return False
+    at = watch.candidates[0]["at"]
+    return math.dist(answer[:2], at) <= 3 * max(size(at), 6.0)
 
 
-def count(asks, b: dict, hare: dict, halves, fps: float, grid, size, tile_s: float) -> dict:  # fmt: skip
-    found = split(asks, b, halves, fps)
-    looks = sum(lo <= t < hi and t % EVERY == 0 for t in b for lo, hi in halves)
-    repeated = [t for d in found for t in d["asks"][1:]]
+def lengths(found: list[dict], fps: float) -> dict:
+    seconds = [(d["asks"][-1] - d["asks"][0]) / fps for d in found]
+    again = [s for d, s in zip(found, seconds, strict=True) if len(d["asks"]) > 1]
+    long = [d for d, s in zip(found, seconds, strict=True) if s > LONG_S]
     total = sum(len(d["asks"]) for d in found)
-    lengths = [(d["asks"][-1] - d["asks"][0]) / fps for d in found]
-    again = [s for s in lengths if s > 0]
-    kinds = {k: sum(d["kind"] == k for d in found) for k in ("start of a half", "after a give-up")}  # fmt: skip
-    kinds |= {"repeated": len(repeated), "all": total}
-    with_find = best = some = 0
-    for t in repeated:
+    return {
+        "all": len(found),
+        "with more than one ask": len(again),
+        "median seconds, all": round(statistics.median(seconds), 1) if seconds else None,
+        "median seconds, with more than one ask": round(statistics.median(again), 1) if again else None,
+        "longest seconds": round(max(seconds), 1) if seconds else None,
+        f"longer than {LONG_S:g} s": len(long),
+        f"share of all asks in those longer than {LONG_S:g} s": round(sum(len(d["asks"]) for d in long) / total, 3) if total else None,
+        "never answered": sum(not d["answered"] for d in found),
+    }  # fmt: skip
+
+
+def count(asks, b: dict, hare: dict, halves, fps: float, grid, size, tile_s: float, hare_s: float) -> dict:  # fmt: skip
+    """``tile_s`` and ``hare_s``: laptop seconds of a look over the whole field, the second finder's and the hare's."""
+    looks = sum(lo <= t < hi and t % EVERY == 0 for t in b for lo, hi in halves)
+
+    def kinds(found):
+        n = {k: sum(d["kind"] == k for d in found) for k in ("start of a half", "after a give-up")}  # fmt: skip
+        return n | {"repeated": sum(len(d["asks"]) - 1 for d in found), "all": sum(len(d["asks"]) for d in found)}  # fmt: skip
+
+    def told(t, end):
+        """Has the hare a sure find at ``t``, is its best one confirmed, is any?"""
         starts = sorted(sure(hare.get(t, [])), key=lambda f: -f[2])
-        with_find += bool(starts)
-        told = [confirmed(t, f, hare, b, grid, fps, size) for f in starts[:1]]
-        best += any(told)
-        some += any(told) or any(confirmed(t, f, hare, b, grid, fps, size) for f in starts[1:])  # fmt: skip
-    long = [d for d, s in zip(found, lengths, strict=True) if s > LONG_S]
+        best = bool(starts) and confirmed(t, starts[0], end, hare, b, grid, fps, size)
+        some = best or any(confirmed(t, f, end, hare, b, grid, fps, size) for f in starts[1:])  # fmt: skip
+        return bool(starts), best, some
+
+    found = split(asks, b, halves, fps)
+    judged = [d for d in found if d["answered"]]
+    first = [(d, told(d["asks"][0], d["asks"][-1])) for d in judged]
+    again = [told(t, d["asks"][-1]) for d in judged for t in d["asks"][1:]]
+    ended = [d for d, (_, best, _) in first if best]
+    saved = sum(len(d["asks"]) for d in ended)
+    n = kinds(found)
+    older = split(asks, b, halves, fps, first_written=True)
+    names = ("the hare has a find of that score", "its best one is confirmed", "any of them is confirmed")  # fmt: skip
     return {
         "looks in the halves": looks,
-        "asks": kinds,
-        "asks for 1,000 looks": {k: round(1000 * n / looks, 1) for k, n in kinds.items()},  # fmt: skip
-        "laptop hours for 90 minutes": {k: round(13_500 * n / looks * tile_s / 3600, 2) for k, n in kinds.items()},  # fmt: skip
-        "droughts": {
-            "all": len(found),
-            "with more than one ask": len(again),
-            "median seconds, all": round(statistics.median(lengths), 1) if lengths else None,
-            "median seconds, with more than one ask": round(statistics.median(again), 1) if again else None,
-            "longest seconds": round(max(lengths), 1) if lengths else None,
-            f"longer than {LONG_S:g} s": len(long),
-            f"share of all asks in those longer than {LONG_S:g} s": round(sum(len(d["asks"]) for d in long) / total, 3) if total else None,
-            "never answered": sum(not d["answered"] for d in found),
+        "asks": n,
+        "asks for 1,000 looks": {k: round(1000 * v / looks, 1) for k, v in n.items()},
+        "laptop hours for 90 minutes": {k: round(13_500 * v / looks * tile_s / 3600, 2) for k, v in n.items()},
+        "droughts": lengths(found, fps),
+        "the hare at the first ask of a drought": {
+            "droughts judged": len(judged),
+            "not judged": len(found) - len(judged),
+            **{k: sum(r[i] for _, r in first) for i, k in enumerate(names)},
+            "asks in the droughts its best one would have ended": saved,
+            "laptop seconds of these asks": round(saved * tile_s),
+            "laptop seconds of a hare look over the whole field at every first ask": round(len(found) * hare_s),
         },
-        "repeated asks and the hare": {
-            "repeated asks": len(repeated),
-            "the hare has a find of that score": with_find,
-            "its best one is confirmed": best,
-            "any of them is confirmed": some,
+        "the hare at the repeated asks": {
+            "repeated asks judged": len(again),
+            "not judged": n["repeated"] - len(again),
+            **{k: sum(r[i] for r in again) for i, k in enumerate(names)},
         },
+        "as first written": {"asks": kinds(older), "droughts": lengths(older, fps)},
     }  # fmt: skip
 
 
@@ -119,6 +144,7 @@ def main(argv=None):
     from training.experiments.hare.field_score import crops_of  # noqa: PLC0415
     from training.experiments.hare.path_score import ball_diameter  # noqa: PLC0415
     from training.experiments.hare.two_stage_finds import (  # noqa: PLC0415
+        CROP_S,
         TILE_S,
         Grid,
         field_band_rect,
@@ -147,7 +173,7 @@ def main(argv=None):
     grid = crops_of(clip["size"], CROP, np.asarray(polygon, np.float32), a.hare_margin)
     size = ball_diameter(polygon, tuple(clip["size"]))
     tile_s = TILE_S * len(Grid(field_band_rect(polygon, *clip["size"])))
-    got = count(asks, join(a.b)[0], join(a.hare)[0], halves, clip["fps"], grid, size, tile_s)  # fmt: skip
+    got = count(asks, join(a.b)[0], join(a.hare)[0], halves, clip["fps"], grid, size, tile_s, CROP_S * len(grid))  # fmt: skip
     a.out.write_text(json.dumps(got, indent=1, allow_nan=False))
     print(json.dumps(got, indent=1))
 

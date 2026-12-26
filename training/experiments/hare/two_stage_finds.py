@@ -69,6 +69,8 @@ made-up picture; DirectML never timed. So tiles.csv gives the hours for several 
   b-hare-wKa     asks at the start, without a candidate, and when the best one is weak for half a second
   b-hare-wKb     also when the best one lies still and no player is within LONELY_M (follow_first)
   b-hare-wKc     also when no player is within LONELY_M of it at all, and when the best one jumps
+                 (b and c are replays of their own, not a with looks added: what --called takes as "added" for them drifts from
+                 that; to be mended before either is counted again)
   b-hare-wKd     as a, and after the path is chosen Detector B looks where that path is in doubt (watch.doubts), and the path is
                  chosen again (clip_path --ask); b-hare-mix0d the same after the Hare alone over the whole field. These two have no
                  finds file here: --passes adds their rows once the paths are there, from each path's receipt.
@@ -88,8 +90,8 @@ made-up picture; DirectML never timed. So tiles.csv gives the hours for several 
   within WIDTHS ball widths, the most any chooser can reach, and the longest run of marks where none does; and in how many stretches
   on a wrong object of the path without the extra looks (BASE) the way's path is on the ball within 2 s after such a look, with the
   laptop seconds spent for each. For the stretches of SURE_S or more also: the share of all their looks that is right in the way's path,
-  found out or not (read this first); found out (a look that this way added falls into it, after its first look: one the first path
-  already had did not find it out); corrected for the rest (the way's path is on the ball at every look from the first such look to the
+  found out or not (read this first); found out (a look that this way added falls into it, after its first look and a second or more before its
+  end: one the first path already had did not find it out, and a later one is too late); corrected for the rest (the way's path is on the ball at every look from the first such look to the
   end), and the share of the time before it that ends up on the ball. A way without another path to compare with has none of these.
   With --strong (the strong PC's chosen path) the same words against that path over the whole of play, and how long each way is apart from
   it; strong_path.py says what they mean and puts the games together.
@@ -637,25 +639,27 @@ def looks_together(game: dict, marks: list[dict], widths) -> dict:
 
 def found_out(game: dict, runs, final: dict, asked: set, spent_s: float, other=None) -> dict:  # fmt: skip
     """Of the stretches ``runs`` on a wrong object, those of ``SURE_S`` or more: at what share of all their looks is the path
-    ``final`` on the ball? Did one of the added looks ``asked`` come after its first look, is ``final`` on the ball at every look from
-    the first of these to the end, and in what share of the time before it? ``other``: where a second follower is; in how many of
+    ``final`` on the ball? Did one of the added looks ``asked`` come after its first look, the first of them a second or more before its end
+    (``strong_path.in_time``; a later one is ``too late``), is ``final`` on the ball at every look from it to the end, and in what share of the time before it? ``other``: where a second follower is; in how many of
     these stretches is it on the ball for half of the time?"""
     from training.experiments.hare.follow_first import on_ball  # noqa: PLC0415
+    from training.experiments.hare.strong_path import in_time  # noqa: PLC0415
 
     def right(path, t):
         return t in path and on_ball(game, path, t)
 
     long = [r for r in runs if r[-1] - r[0] >= SURE_S * game["fps"]]
-    found = mended = before = back = 0
+    found = mended = before = back = late = 0
     good = sum(right(final, t) for run in long for t in run)
     total = sum(map(len, long))
     for run in long:
-        came = [t for t in asked if run[0] < t <= run[-1]]
-        if not came:
+        came = in_time(run, asked, game["fps"])
+        late += came == -1
+        if came is None or came == -1:
             continue
         found += 1
-        mended += all(right(final, t) for t in run if t >= min(came))
-        earlier = [t for t in run if t < min(came)]
+        mended += all(right(final, t) for t in run if t >= came)
+        earlier = [t for t in run if t < came]
         before += len(earlier)
         back += sum(right(final, t) for t in earlier)
     out = {
@@ -664,6 +668,7 @@ def found_out(game: dict, runs, final: dict, asked: set, spent_s: float, other=N
         "of them right in the end": good,
         "of them right in the end, share": round(good / total, 3) if total else None,
         "found out": found,
+        "too late": late,
         "corrected for the rest": mended,
         "repaired backwards, share": round(back / before, 3) if before else None,
         "laptop seconds for each corrected for the rest": round(spent_s / mended) if mended else None,

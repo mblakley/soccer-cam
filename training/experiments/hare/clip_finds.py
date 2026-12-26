@@ -136,6 +136,7 @@ def main(argv=None):
     start, busy, frames = time.time(), 0.0, {str(t): [] for t in todo}
     people = read_rows(a.players)[1] if a.players else {}
     watch, crops, whole, waited, before = None, 0, 0, 0, None
+    lone = 0  # crops searched as the only window of a candidate
     theirs = None
     if a.whole_from:
         rows = join(a.whole_from)[0].items()
@@ -147,7 +148,7 @@ def main(argv=None):
     best: dict[str, list] = {}
 
     def pick(grid, t):
-        nonlocal watch, crops, whole
+        nonlocal watch, crops, whole, lone
         if watch is None:
             if a.one_window and any(len(g) > 2 for g in grid):
                 raise SystemExit("refused: --one-window is for crops of one size")
@@ -168,6 +169,7 @@ def main(argv=None):
             lost = [watch.expected(c, t) for c in watch.candidates if c["t"] != before]
             chosen = around(watch.grid, lost)
         crops, whole = crops + int(chosen.sum()) + len(windows), whole + watch.whole
+        lone += len(windows)
         if theirs is not None and t % a.whole_every == 0:
             rows = [(*xy, CROP) for xy in windows] + watch.grid[chosen].tolist()
             searched[str(t)] = [list(map(float, r)) for r in rows]
@@ -219,6 +221,7 @@ def main(argv=None):
         "source_sha256": digest,
         "onnx_sha256": onnx,
         "crops_per_look": crops / looked if watch else len(grid),
+        "windows_per_look": lone / looked if watch else 0.0,  # of these crops
         "crops_whole_field": len(grid),
         "whole_field_share": whole / looked if watch else 1.0,
         "candidates": a.watch,

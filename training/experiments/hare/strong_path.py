@@ -9,12 +9,13 @@ At every look of the halves, stoppages included, that the strong path has a plac
   and are told.
 - **a stretch**: looks one after the other at which the way's first path is apart, ``SURE_S`` or more from the first to the last. A look that
   is not apart, one without a strong place and the end of a half end it.
-- **found out**: a look over the whole field that the way added falls into it after its first look; **corrected**: the final path is
-  not apart at any of its looks from the first such look on; **mended**: its looks that are not apart in the end, found out or not.
+- **found out**: the first look over the whole field that the way added after the stretch's first look comes ``EARLY_S`` or more before its
+  end; one that comes later is **too late**: the first path was about to come back by itself (2026-12-26, before any count was read).
+  **corrected**: found out, and the final path is not apart at any of its looks from that look on; **mended**: its looks that are not apart in the end, found out or not.
 - **harm**: looks at which the first path was not apart and the final path is, anywhere in the game.
 
 A way comes back to the strong path on a game if 9 of 10 stretches are found out, 8 of 10 corrected, and the harm is at most a tenth of what
-is mended in the stretches. This chooses nothing.
+is mended in the stretches; with fewer than ``ENOUGH`` stretches on that game they are too few to judge. This chooses nothing.
 
 The program puts the games together, from the ``called.json`` of each (``two_stage_finds --called --strong``). The same words on the marks
 (``two_stage_finds.found_out``) are read for all games together, and are too few to judge below ``ENOUGH`` stretches.
@@ -30,9 +31,9 @@ from pathlib import Path
 import numpy as np
 
 APART_PX = 60.0
-SURE_S = 2.0
+SURE_S, EARLY_S = 2.0, 1.0
 FOUND, CORRECTED, HARM = 0.9, 0.8, 0.1
-ENOUGH = 20  # stretches by the marks, all games together
+ENOUGH = 20  # stretches: by the marks all games together, against the strong path on one game
 
 
 def apart(places: dict, strong: dict, looks) -> dict[int, str]:
@@ -61,6 +62,14 @@ def stretches(state: dict[int, str], looks, fps) -> list[list[int]]:
     return [r for r in runs if r[-1] - r[0] >= SURE_S * fps]
 
 
+def in_time(run: list[int], added, fps) -> int | None:
+    """The first added look after the first look of the stretch ``run``; negative if it comes too late in it to find it out."""
+    came = [t for t in added if run[0] < t <= run[-1]]
+    if not came:
+        return None
+    return min(came) if run[-1] - min(came) >= round(EARLY_S * fps) else -1
+
+
 def against(game: dict, strong: dict, final: dict, first=None, added=()) -> dict:
     """The counts of one way in looks; ``first`` and ``added``: its first path and the looks over the whole field it added."""
     looks = sorted(t for t in game["looks"] if any(p <= t < q for p, q in game["play"]))
@@ -77,30 +86,35 @@ def against(game: dict, strong: dict, final: dict, first=None, added=()) -> dict
         return out
     was = apart(first, strong, looks)
     long = stretches(was, looks, game["fps"])
-    found = corrected = 0
+    found = corrected = late = 0
     for run in long:
-        came = [t for t in added if run[0] < t <= run[-1]]
-        found += bool(came)
-        corrected += bool(came) and not any(now[t] for t in run if t >= min(came))
+        came = in_time(run, added, game["fps"])
+        late += came == -1
+        if came is None or came == -1:
+            continue
+        found += 1
+        corrected += not any(now[t] for t in run if t >= came)
     return out | {
         "stretches": len(long),
         "looks in them": sum(map(len, long)),
         "mended": sum(not now[t] for run in long for t in run),
         "found out": found,
+        "too late": late,
         "corrected": corrected,
         "harm": sum(not was[t] and bool(now[t]) for t in now),
     }
 
 
-def comes_back(r: dict) -> bool | None:
-    """Do the three marks hold on this game? None without a stretch."""
-    if not r["stretches"]:
-        return None
-    return bool(
+def comes_back(r: dict) -> str:
+    """The word for one game: do the three marks hold?"""
+    if r["stretches"] < ENOUGH:
+        return f"too few to judge ({r['stretches']})"
+    good = (
         r["found out"] >= FOUND * r["stretches"]
         and r["corrected"] >= CORRECTED * r["stretches"]
         and r["harm"] <= HARM * r["mended"]
     )
+    return "yes" if good else "no"
 
 
 def on_marks(found: dict) -> str:
@@ -142,6 +156,7 @@ def pool(games: dict[str, dict]) -> dict:
                     "seconds in them": round(r["looks in them"] * step),
                     "mended": round(r["mended"] * step),
                     "found out": r["found out"],
+                    "too late": r["too late"],
                     "corrected": r["corrected"],
                     "harm": round(r["harm"] * step),
                 }
@@ -161,6 +176,7 @@ MARKS = {
     "looks": "looks in them",
     "right in the end": "of them right in the end",
     "found out": "found out",
+    "too late": "too late",
     "corrected": "corrected for the rest",
 }
 

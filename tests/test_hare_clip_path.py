@@ -133,7 +133,7 @@ def test_the_whole_field_is_left_to_another_finder_and_the_ball_to_one_window(
     monkeypatch.setattr(clip_finds, "search", search)
     monkeypatch.setattr(clip_finds, "load_model", lambda a: (None, "model"))
     monkeypatch.setattr(clip_finds.run_version, "capture", lambda a: {})
-    theirs = write(tmp_path / "b.json", {"frames": {"0": [], "2": [[1, 1, 0.9, 20]], "4": [[1008, 500, 0.9, 20]], "8": []}})  # fmt: skip
+    theirs = write(tmp_path / "b.json", {"frames": {"0": [], "2": [[1, 1, 0.9, 20]], "4": [[1008, 500, 0.9, 20]], "8": [[1, 1, 0.99, 20]]}})  # fmt: skip
     args = ["--clip", clip[0], "--case", clip[1], "--frame-map", clip[2]]
     args += ["--run", tmp_path, "--stage", tmp_path / "s", "--every", 1, "--first", 10]
     args += ["--one-window", "--whole-from", theirs, "--whole-every", 4]
@@ -152,6 +152,10 @@ def test_the_whole_field_is_left_to_another_finder_and_the_ball_to_one_window(
     assert asked[5] == [(1008.0, 500.0)] and len(asked[6]) == 1
     assert len(asked[7]) > 1 and set(asked[7]) <= set(grid)  # it was missed at 6
     assert len(asked[8]) == 1 and got["looks"] == 10
+    # at 8 nobody asked, so the other finder's better find there is seen by no one
+    assert got["frames"]["8"] == [[1016.0, 500.0, 0.8]]
+    assert asked[9] == [(pytest.approx(1018, abs=2), 500.0)]
+    assert got["windows_per_look"] == 4 / 10 < got["crops_per_look"]  # 5, 6, 8, 9
     assert got["crops_per_look"] == sum(map(len, asked.values())) / 10
 
 

@@ -409,8 +409,10 @@ def test_a_stretch_is_found_out_after_its_first_look_and_right_from_the_first_pa
 
     assert got({104})["found out"] == 0  # it took the wrong thing there
     assert got({112})["found out"] == 1
-    assert got({296})["corrected for the rest"] == 1
-    assert got({304})["found out"] == 0
+    assert got({272})["corrected for the rest"] == 1  # 1.2 s before the end
+    for t in (280, 296):  # the first path was about to come back by itself
+        assert (got({t})["found out"], got({t})["too late"], got({t})["corrected for the rest"]) == (0, 1, 0)  # fmt: skip
+    assert got({304})["found out"] == got({304})["too late"] == 0
     # the second look alone would call it corrected; from the first one on the path was still wrong
     assert got({152, 296})["corrected for the rest"] == 0
     assert got({200, 296})["corrected for the rest"] == 1

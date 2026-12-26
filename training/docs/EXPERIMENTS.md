@@ -30,6 +30,17 @@ drought, how long the droughts are, and at how many repeated asks the hare's sav
 sees a ball within 2 s. Whether the hare looks over the whole field first is decided from these; it is then designed after Fairport 05.30's
 numbers were seen, and tested on the other games.
 
+**Changed on 2026-12-26 before any number was read,** after a second independent read of commit `481bbc17`. It found no leak (Detector B's
+finds stay out of the hare and the chooser at frames without an ask; marks and the strong path only score), every frame's crops charged, the
+fading by time equal to the old one at a step of 8, and the rounds of `run_two_stage.ps1` sound. Mended:
+- a drought is a run of asks with no gap over 2 s, whatever was answered; the first writing cut a drought at every weak answer (kept as a second row);
+- the hare "would have known" if its candidate is where Detector B sees the ball at the look that ends the drought. The first writing asked
+  for a sure find of Detector B within 2 s, which inside a drought does not exist;
+- a wrong stretch is found out only if the first added look comes a second or more before its end in the first path, else it is "too late":
+  the looks at a doubt lie exactly where a path comes back by itself. Against the strong path a game is judged from 20 stretches on;
+- only a candidate's one window is charged as a single crop, the crops around a place as a batch;
+- the live run takes the chooser's settings from the counted way and refuses any other, and refuses finished parts made otherwise.
+
 **Read as.** The count holds live if `around` at every 8th frame is right at no more than 2 points fewer of the marks in play than the
 counted `b-hare-w1a`, and has no more stretches over 5 s. `window` is the better design if it is right at no fewer marks than `around`,
 within 2 points, for fewer crops. The half has about 140 marks in play (one game, 1% of its play), so either reading is of this game only and chooses nothing alone.
