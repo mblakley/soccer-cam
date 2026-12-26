@@ -18,10 +18,19 @@ First 400 frames of each for the time of a frame, on the graphics chip and on th
 path is chosen at every 8th and every 4th frame, with `beside`, and at every 8th also with looks where the path is in doubt.
 The same half of the counted ways stands beside them.
 
+**`window` is also a way of the count** (settled before the run, like the ways of `run_two_stage.ps1`): on the three whole games, against
+`b` by the same closed rule, with the path chosen at every 8th frame (`b-hare-window8`), at every 4th (`window4`), and at every 8th with
+Detector B where the path is in doubt and with followers (`window8d`). Its hours come from what it did (`live_tiles.py`): every frame
+decoded, its crops charged as single ones, Detector B's looks, the choosings, the followers. Both halves of a game run if the first took
+under an hour. In `window8d` the followers' finds are those of the saved whole-field search at every 8th frame, not of a live search.
+
 **Read as.** The count holds live if `around` at every 8th frame is right at no more than 2 points fewer of the marks in play than the
 counted `b-hare-w1a`, and has no more stretches over 5 s. `window` is the better design if it is right at no fewer marks than `around`,
 within 2 points, for fewer crops. The half has about 140 marks in play (one game, 1% of its play), so either reading is of this game only and chooses nothing alone.
-Known difference: the watch weighs its candidate look by look, so at every frame it forgets a weak spell eight times sooner than in the count.
+A candidate's worth fades over the time, not look by look (`--worth-frames 8`): at every frame it has faded after the same time as in the
+count. The live watch still gives a ball up as much as 0.8 s sooner, because the count can only notice at its next look. Without an
+expected place (the start of a half, a ball given up) the hare searches nothing and Detector B is asked at every 8th frame until one of its finds
+scores 0.4 or more. Each such look is charged. A stoppage as such asks for nothing.
 
 **Batch checks of `level-no-unchecked-near`, 200 px beyond the outline, first halves** (crops one by one and 16 at once, rule of 2026-12-25):
 Lakefront 06.07 on an RTX 4070: 117 looks, no best find changed, 50 of 48,768 finds without a partner, 3.9 times faster. Fairport 05.30 on

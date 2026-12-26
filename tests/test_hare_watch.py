@@ -1,6 +1,7 @@
 """The search stays near a few candidates, and goes back to the whole field when they are gone."""
 
 import numpy as np
+import pytest
 
 from training.experiments.hare.watch import (
     Watch,
@@ -50,6 +51,30 @@ def test_the_whole_field_is_searched_again_once_the_ball_is_lost_and_not_before(
     lost = [8 * i for i, w in enumerate(whole) if w]
     assert lost[0] == 0 and 200 < lost[1] <= 224
     assert max(lost) <= 312  # found again, so the whole field is left alone
+
+
+def lost_at(step, **more):
+    """When a watch that looks at every ``step``-th frame gives up a ball last seen at frame 200, and its worth at 208."""
+    watch, worth = Watch(GRID, 20.0, 1, **more), None
+    for t in range(0, 400, step):
+        watch.crops(t)
+        if watch.whole and t:
+            return t, worth
+        watch.update(t, [[1000, 900, 0.8]] if t <= 200 else [])
+        worth = watch.candidates[0]["worth"] if t == 208 else worth
+    raise AssertionError("never given up")
+
+
+def test_a_ball_is_given_up_after_the_same_time_at_every_frame_step():
+    count, faded = lost_at(8)
+    # the count's own step: no change
+    assert lost_at(8, worth_frames=8) == (count, pytest.approx(faded))
+    for step in (1, 2, 4):
+        at, worth = lost_at(step, worth_frames=8)
+        assert abs(worth - faded) < 1e-3  # the same weight after the same time
+        assert count - 16 <= at <= count
+    assert lost_at(1)[1] < faded - 0.3  # look by look it fades eight times sooner
+    assert lost_at(1)[0] < lost_at(1, worth_frames=8)[0]
 
 
 def near(row):

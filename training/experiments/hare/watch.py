@@ -23,6 +23,10 @@ path is chosen again. It uses that the work is done after the game; how many loo
 ``backwards`` replays from the end to the start, ``parted`` says where two followers go different ways, and ``follower``
 starts one at a single find, in both directions, until it meets the path or fades.
 
+A candidate's worth fades look by look, for looks a fixed step apart. ``worth_frames=8`` makes it fade over the time instead, as
+much in 8 frames as it does in one look otherwise, so that a watch at every frame gives a ball up when one at every 8th would
+(2026-12-26). Seen at every frame, a ball is given up up to two of those steps sooner, because nothing waits for the next look.
+
 ``replay`` applies it to the saved finds of whole-field looks: a find counts only if a watched crop covers
 it. That shows what the path would lose and how many crops it would save, without searching again. With
 ``whole_finds`` another finder answers where the whole field is asked for, and the hare searches nothing at that look.
@@ -102,7 +106,7 @@ def covered(crops: np.ndarray, at) -> bool:
 
 
 class Watch:
-    def __init__(self, grid, fps: float, k: int, signals=(), reachable=None):
+    def __init__(self, grid, fps: float, k: int, signals=(), reachable=None, worth_frames=None):  # fmt: skip
         """``reachable(a, b, seconds)`` says whether the ball can come from ``a`` to ``b``; ``jump`` needs it."""
         if set(signals) - set(SIGNALS) or ("jump" in signals and reachable is None):
             raise ValueError(f"unknown signals or no reachable: {signals}")
@@ -114,6 +118,7 @@ class Watch:
         self.number = 0
         self.grid = with_sides(grid)
         self.fps, self.k = fps, k
+        self.worth_frames, self.last = worth_frames, None
         self.candidates: list[dict] = []
         self.weak_since = None
         self.whole = True
@@ -150,7 +155,11 @@ class Watch:
 
     def update(self, t: int, finds, alone=None) -> None:
         """Take in what was found at ``t``: rows of x, y and score. ``alone(place)`` says that no player is near."""
-        kept, used = [], set()
+        kept, used, old, new_part = [], set(), 0.8, 0.2
+        if self.worth_frames and self.last is not None:
+            old = 0.8 ** ((t - self.last) / self.worth_frames)
+            new_part = 1 - old
+        self.last = t
         for c in self.candidates:
             place = self.expected(c, t)
             near = [
@@ -163,13 +172,13 @@ class Watch:
                 used.add(i)
                 at = np.array(finds[i][:2], float)
                 speed = (at - c["at"]) * self.fps / (t - c["t"])
-                worth = 0.8 * c["worth"] + 0.2 * finds[i][2]
+                worth = old * c["worth"] + new_part * finds[i][2]
                 new = {"at": at, "speed": speed, "t": t, "worth": worth, "id": c["id"]}
                 stays = math.dist(at, c["rest_at"]) <= REST_PX
                 new |= {k: c[k] for k in ("rest_at", "rest_t")} if stays else {"rest_at": at, "rest_t": t}  # fmt: skip
                 kept.append(new)
             elif (t - c["t"]) / self.fps < FORGET_S:
-                kept.append({**c, "worth": 0.8 * c["worth"]})
+                kept.append({**c, "worth": old * c["worth"]})
         kept += [
             {"at": np.array(f[:2], float), "speed": np.zeros(2), "t": t}
             | {"worth": 0.5 * f[2], "id": self.number + i}

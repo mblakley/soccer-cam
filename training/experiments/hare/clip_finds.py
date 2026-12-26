@@ -80,6 +80,7 @@ def main(argv=None):
     ap.add_argument("--head-weight", type=float)
     ap.add_argument("--whole-from", type=Path, nargs="+", default=[])
     ap.add_argument("--whole-every", type=int, default=1, help="take only its looks at every so many frames")  # fmt: skip
+    ap.add_argument("--worth-frames", type=float, help="fade a candidate's worth over so many frames, not over a look (watch.py)")  # fmt: skip
     ap.add_argument("--one-window", action="store_true")
     ap.add_argument("--provider", default="CPUExecutionProvider")
     ap.add_argument("--threads", type=int, default=8)
@@ -147,7 +148,7 @@ def main(argv=None):
         if watch is None:
             if a.one_window and any(len(g) > 2 for g in grid):
                 raise SystemExit("refused: --one-window is for crops of one size")
-            watch = Watch(grid, clip["fps"], a.watch)
+            watch = Watch(grid, clip["fps"], a.watch, worth_frames=a.worth_frames)  # fmt: skip
         chosen, windows = watch.crops(t), []
         if watch.whole and theirs is not None:
             if t in theirs:
@@ -205,6 +206,7 @@ def main(argv=None):
         "crops_whole_field": len(grid),
         "whole_field_share": whole / looked if watch else 1.0,
         "candidates": a.watch,
+        "worth_frames": a.worth_frames,
         "window_px": CROP if a.one_window else None,
         "whole": taken,  # clip_path --repair starts from these
         "asked_by": why,
