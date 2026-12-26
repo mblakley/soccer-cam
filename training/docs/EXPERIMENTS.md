@@ -2,6 +2,26 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Result, one game: no way for an ordinary PC keeps up with Detector B on Fairport 05.30. Two of three games still to count
+
+`level-no-unchecked-near`, whole-field finds with 200 px around the field, chosen with `beside`, code `287954f9`. 280 marks in play (near 70, far 210) in 129 passages, about 2% of the play. One game alone chooses nothing. "3 w": within 3 ball widths. Hours: sum of the parts for 90 minutes on an i7-1270P. Asks: whole-field passes of
+Detector B for 1,000 looks. Strong path: share of 8,123 looks within 60 px of the strong PC's path, which is a stand-in, not the truth; it is itself within 3 ball widths at 87.4% of the marks in play of the three games.
+
+| way | right | near | far | 3 w | in picture | gaps over 5 s | time on a wrong object | hours | asks | strong path |
+|---|---|---|---|---|---|---|---|---|---|---|
+| strong PC (`release-beside`) | 250 (89%) | 66 | 184 | 227 | 273 | 3 | 4.7% | - | every 4th frame | itself |
+| `b` | 237 (85%) | 63 | 174 | 198 | 270 | 4 | 4.9% | 32.8 | 1,000 | 79.6% |
+| `mix0d` | 201 (72%) | 52 | 149 | 165 | 252 | 1 | 15.4% | 12.4 | 154 | 56.8% |
+| `mix0` | 195 (70%) | 50 | 145 | 159 | 244 | 1 | 24.0% | 6.7 | 0 | 50.7% |
+| `w1d` | 177 (63%) | 49 | 128 | 135 | 217 | 13 | 20.1% | 8.2 | 119 | 40.6% |
+| `w5d` | 165 (59%) | 50 | 115 | 137 | 210 | 7 | 33.4% | 8.1 | 105 | 49.7% |
+| `w5a` | 123 (44%) | 38 | 85 | 101 | 199 | 4 | 32.3% | 3.4 | 3 | 41.2% |
+| `w1e` | 120 (43%) | 27 | 93 | 92 | 196 | 8 | 16.1% | 6.9 | 97 | 39.0% |
+| `w1a` | 72 (26%) | 21 | 51 | 46 | 152 | 7 | 34.8% | 3.9 | 37 | 21.5% |
+
+All fail the closed rule against `b`; the nearest, `mix0d`, by 36 marks (95%: 13 to 62). **Reliable,** against the stand-in: `w1d` finds out 113 of 220 stretches on another place and corrects 9 for the rest of their length; `w1e` 113 and 4 of 220, `mix0d` 101 and 3 of 197, `w5d` 80 and 3 of 216. The marks have 0 to 3 such stretches, too few to judge.
+So the doubts notice about half, and what is then done with Detector B's answer puts almost nothing right. Five candidates held at once almost never ask: their longest hold on a wrong thing is 45 minutes.
+
 ## 2026-12-26 — Planned: the model's own wrong finds as "not the ball" examples, and as many random places as control. Fixed before the first frame is mined
 
 **What the wrong finds are** (`wrong_best.py`, `level-no-unchecked-near`, the 874 marks in play of the three games it has not seen: near 235 in 93 passages, far 639 in 228, about 2% of the play; whole field and 200 px around it). The best find is wrong at 370:
