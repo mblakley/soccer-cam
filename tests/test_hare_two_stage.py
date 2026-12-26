@@ -3,8 +3,12 @@
 import argparse
 import csv
 import json
+from collections import Counter
+
+import numpy as np
 
 from training.experiments.hare import clip_path, two_stage_finds
+from training.experiments.hare.path_score import known_places
 
 
 def test_the_programs_own_check_holds():
@@ -173,3 +177,77 @@ def test_the_hares_own_finds_with_a_few_tiles_or_crops():
     both = got["b-hare-both"][0][0]
     assert len(both) == 3 and max(f[2] for f in both if f[1] < 1000) > 0.9
     assert got["b-hare-both"][1][0] == len(grid)
+
+
+def test_the_hare_around_a_few_candidates_asks_detector_b(tmp_path):
+    """A spare ball at rest far from the players holds the hare; Detector B, asked once, finds the ball."""
+    outline = [[100, 400], [7300, 400], [7400, 1500], [50, 1500]]
+    spare, looks = [6000.0, 1000.0], range(0, 8 * 40, 8)
+
+    def ball(t):
+        return [2000.0 + 2 * t, 900.0]
+
+    w, h = 7680, 2160
+    person = [[2000 / w, 800 / h, 2060 / w, 920 / h]]
+    b = {"width": w, "height": h, "frames": list(looks), "player_boxes": [person] * 40}
+    b["balls"] = [[[ball(t)[0] / w, ball(t)[1] / h, 0.8, 20 / h], [spare[0] / w, spare[1] / h, 0.6, 20 / h]] if t else [[spare[0] / w, spare[1] / h, 0.6, 20 / h]] for t in looks]  # fmt: skip
+    hare = {str(t): [[*spare, 0.9, 20.0], [*ball(t), 0.45, 20.0]] for t in looks}
+    (tmp_path / "b.json").write_text(json.dumps(b))
+    (tmp_path / "hare.json").write_text(json.dumps({"frames": hare}))
+    (tmp_path / "field.json").write_text(json.dumps({"polygon": outline}))
+    args = ["--b", tmp_path / "b.json", "--hare", tmp_path / "hare.json", "--watch"]
+    args += ["--field", tmp_path / "field.json", "--out", tmp_path / "out"]
+    two_stage_finds.main([str(v) for v in args])
+    with (tmp_path / "out" / "tiles.csv").open() as f:
+        rows = {r["way"]: r for r in csv.DictReader(f)}
+    assert list(rows) == ["b", *(f"b-hare-w{k}{s}" for k in (5, 12) for s in "abc")]
+    assert rows["b"]["b_passes_per_1000_looks"] == "1000.0"
+    assert rows["b-hare-w5a"]["asked_by"] == "no-candidate:1"
+    assert rows["b-hare-w5b"]["asked_by"] == "no-candidate:1 still:1"
+    assert float(rows["b-hare-w5a"]["hare_share"]) < 0.5
+
+    def saw_the_ball(way):
+        frames = json.loads((tmp_path / "out" / f"{way}.json").read_text())["frames"]
+        return sum(any(abs(f[0] - ball(int(t))[0]) < 5 for f in r) for t, r in frames.items())  # fmt: skip
+
+    assert saw_the_ball("b-hare-w5a") == 0 and saw_the_ball("b-hare-w5b") > 30
+    most, least = (float(rows["b-hare-w5a"][f"hours_today_every_frame_{n}"]) for n in ("most", "least"))  # fmt: skip
+    assert float(rows["b-hare-w5a"]["hours_today_every_8"]) < most and least < most
+
+
+def test_a_look_counts_only_after_the_rest_began():
+    kinds = {"ball": (2, 1), "not the ball": (2, 0), "no marks": (0, 0)}
+    rests = [
+        {"first_frame": 100, "last_frame": 200, "x": 50, "y": 60}
+        | {"marks_within_1_s": m, "marks_with_the_ball_there": n}
+        for m, n in kinds.values()
+    ]
+    got = two_stage_finds.at_rests(rests, {100}, {104: (55.0, 60.0)})
+    for kind in kinds:
+        assert got[kind] == {"rests": 1, "with a look": 0, "best candidate there": 1}
+    got = two_stage_finds.at_rests(rests, {200}, {104: (90.0, 60.0)})
+    for kind in kinds:
+        assert got[kind] == {"rests": 1, "with a look": 1, "best candidate there": 0}
+
+
+def test_a_look_soon_after_the_wrong_thing_is_taken_is_noticed():
+    looks, ball = (
+        list(range(0, 400, 8)),
+        dict.fromkeys(range(0, 400, 8), (1000.0, 900.0)),
+    )
+    game = {"looks": looks, "play": [(0, 400)], "n": 400, "fps": 20.0, "ball": ball}
+    game |= {"size": (7680, 2160), "known": known_places(ball, 400, 20.0)}
+    game |= {"polygon": [[100, 400], [7300, 400], [7400, 1500], [50, 1500]]}
+    best = {str(t): ball[t] if t < 200 else (5000.0, 900.0) for t in looks}
+    path = np.full((400, 2), (1000.0, 900.0))
+    for whole, noticed in (([0, 224], 1), ([0, 200], 0), ([0, 320], 0)):
+        game["states"] = Counter()
+        places = {str(t): [best[str(t)]] for t in looks if t not in whole}
+        what = {"w": {"whole": whole, "best": best, "places": places}}
+        got = two_stage_finds.called(what, game, {"w": path}, [])["w"]
+        assert got["best candidate"]["stretches on a wrong object"] == 1
+        assert got["best candidate"]["noticed in time"] == noticed
+        assert got["chosen path"]["stretches on a wrong object"] == 0
+        # from frame 200 on the crops lie around the wrong thing
+        late = sum(t >= 200 for t in looks) - sum(t >= 200 for t in whole)
+        assert got["of them with the ball in no crop"] == late

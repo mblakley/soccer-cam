@@ -194,19 +194,17 @@ def wrong_stretches(game: dict, places: dict) -> list[list[int]]:
     return out
 
 
-def count(game: dict, on) -> dict:
-    game["states"] = Counter()
-    got = follow(game, on)
-    looks = list(got["came"])
-    share = sum(bool(v) for v in got["came"].values()) / len(looks)
+def noticing(game: dict, places: dict, came: dict) -> dict:
+    """In how many of the stretches in which ``places`` are far from the ball something of ``came`` comes in time."""
+    looks = list(came)
     limit = NOTICE_S * game["fps"]
     noticed, alone, after = 0, 0, []
-    stretches = wrong_stretches(game, got["places"])
+    stretches = wrong_stretches(game, places)
     for run in stretches:
         # a signal at the first look took the wrong thing; it did not notice it
-        later = [t for t in looks if t > run[0] and got["came"][t]]
+        later = [t for t in looks if t > run[0] and came[t]]
         wait = (later[0] - run[0]) / game["fps"] if later else None
-        ended = next((t for t in looks if run[-1] < t <= run[0] + limit and t in got["places"] and on_ball(game, got["places"], t)), None)  # fmt: skip
+        ended = next((t for t in looks if run[-1] < t <= run[0] + limit and t in places and on_ball(game, places, t)), None)  # fmt: skip
         if wait is not None and wait <= NOTICE_S and (ended is None or later[0] <= ended):  # fmt: skip
             noticed += 1
             after.append(round(wait, 1))
@@ -215,6 +213,21 @@ def count(game: dict, on) -> dict:
         else:
             after.append(None if wait is None else round(wait, 1))
     asked = len(stretches) - alone
+    return {
+        "stretches on a wrong object": len(stretches),
+        "over by themselves": alone,
+        "noticed in time": noticed,
+        "share noticed": round(noticed / asked, 3) if asked else None,
+        "seconds to the signal": after,
+    }
+
+
+def count(game: dict, on) -> dict:
+    game["states"] = Counter()
+    got = follow(game, on)
+    looks = list(got["came"])
+    share = sum(bool(v) for v in got["came"].values()) / len(looks)
+    found = noticing(game, got["places"], got["came"])
     judged = sum(game["states"].values())
     return {
         "signals": sorted(on),
@@ -222,11 +235,7 @@ def count(game: dict, on) -> dict:
         "share of looks with a signal": round(share, 4),
         "hours for 90 minutes": round(hours(share), 2),
         "by signal": {s: round(sum(s in v for v in got["signs"].values()) / len(looks), 4) for s in ("none", *SIGNALS)},
-        "stretches on a wrong object": len(stretches),
-        "over by themselves": alone,
-        "noticed in time": noticed,
-        "share noticed": round(noticed / asked, 3) if asked else None,
-        "seconds to the signal": after,
+        **found,
         "judged looks": judged,
         "states": {k: round(v / judged, 3) for k, v in sorted(game["states"].items())} if judged else {},
     }  # fmt: skip

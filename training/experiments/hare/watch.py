@@ -5,8 +5,22 @@ where each should be now; the path is still chosen afterwards from everything th
 whole field at the start, when no candidate is left, and when the best one has been weak for half a second.
 Nothing runs on a timer.
 
+With ``signals`` it also asks when something speaks against the best candidate being the game ball (2026-12-25; its
+score cannot, a wrong find scores as high):
+
+- ``still``   it has stayed within ``REST_PX`` for ``REST_S`` and no player is near it;
+- ``lonely``  no player is near it, moving or not;
+- ``jump``    another candidate became the best, and the ball cannot have come that far.
+
+Each signal asks once for each occasion: again only after it has ended and begun anew, or for another candidate.
+
+The candidates are the ``k`` best of everything seen, wherever it lies: a look over the whole field can start one
+anywhere, later ones start in the crops around any of them. They need not lie near the best one. A ball that none of
+them covers is seen again only at the next look over the whole field.
+
 ``replay`` applies it to the saved finds of whole-field looks: a find counts only if a watched crop covers
-it. That shows what the path would lose and how many crops it would save, without searching again.
+it. That shows what the path would lose and how many crops it would save, without searching again. With
+``whole_finds`` another finder answers where the whole field is asked for, and the hare searches nothing at that look.
 """
 
 import math
@@ -22,10 +36,33 @@ WEAK, WEAK_S = (
     0.35,
     0.5,
 )  # the best candidate below this for this long: search the whole field
+REST_PX, REST_S = 24.0, 1.0  # what stays there this long is at rest
+SIGNALS = ("still", "lonely", "jump")
+
+
+def around(grid: np.ndarray, places) -> np.ndarray:
+    """Which crops of the grid are searched for candidates at ``places``."""
+    chosen = np.zeros(len(grid), bool)
+    for at in places:
+        chosen |= np.linalg.norm(grid - at, axis=1) < REACH_PX + CROP / 2
+    return chosen
+
+
+def covered(crops: np.ndarray, at) -> bool:
+    return bool((np.abs(crops - at).max(axis=1) <= CROP / 2).any())
 
 
 class Watch:
-    def __init__(self, grid, fps: float, k: int):
+    def __init__(self, grid, fps: float, k: int, signals=(), reachable=None):
+        """``reachable(a, b, seconds)`` says whether the ball can come from ``a`` to ``b``; ``jump`` needs it."""
+        if set(signals) - set(SIGNALS) or ("jump" in signals and reachable is None):
+            raise ValueError(f"unknown signals or no reachable: {signals}")
+        self.signals, self.reachable = signals, reachable
+        self.told: dict[int, set] = {}  # what was already asked for, by candidate
+        self.asks: set = set()
+        self.best: dict | None = None
+        self.why: list[str] = []  # the reasons of this look for the whole field
+        self.number = 0
         self.grid = np.array([g[:2] for g in grid], float)
         self.fps, self.k = fps, k
         self.candidates: list[dict] = []
@@ -41,17 +78,29 @@ class Watch:
         faded = (
             self.weak_since is not None and (t - self.weak_since) / self.fps >= WEAK_S
         )
-        self.whole = not self.candidates or faded
+        self.why = [] if self.candidates else ["no candidate"]
+        self.why += ["weak"] * faded + sorted(self.asks)
+        self.whole = bool(self.why)
         if self.whole:
             return np.ones(len(self.grid), bool)
-        chosen = np.zeros(len(self.grid), bool)
-        for c in self.candidates:
-            away = np.linalg.norm(self.grid - self.expected(c, t), axis=1)
-            chosen |= away < REACH_PX + CROP / 2
-        return chosen
+        return around(self.grid, [self.expected(c, t) for c in self.candidates])
 
-    def update(self, t: int, finds) -> None:
-        """Take in what was found at ``t``: rows of x, y and score."""
+    def against(self, t: int, best: dict, alone) -> set:
+        """What speaks against ``best`` at ``t``."""
+        out, lonely = set(), alone is not None and alone(best["at"])
+        if lonely and (t - best["rest_t"]) / self.fps >= REST_S:
+            out.add("still")
+        if lonely:
+            out.add("lonely")
+        was = self.best
+        if was is not None and was["id"] != best["id"] and self.reachable:
+            seconds = max(best["t"] - was["t"], 1) / self.fps
+            if not self.reachable(was["at"], best["at"], seconds):
+                out.add("jump")
+        return out & set(self.signals)
+
+    def update(self, t: int, finds, alone=None) -> None:
+        """Take in what was found at ``t``: rows of x, y and score. ``alone(place)`` says that no player is near."""
         kept, used = [], set()
         for c in self.candidates:
             place = self.expected(c, t)
@@ -66,16 +115,30 @@ class Watch:
                 at = np.array(finds[i][:2], float)
                 speed = (at - c["at"]) * self.fps / (t - c["t"])
                 worth = 0.8 * c["worth"] + 0.2 * finds[i][2]
-                kept.append({"at": at, "speed": speed, "t": t, "worth": worth})
+                new = {"at": at, "speed": speed, "t": t, "worth": worth, "id": c["id"]}
+                stays = math.dist(at, c["rest_at"]) <= REST_PX
+                new |= {k: c[k] for k in ("rest_at", "rest_t")} if stays else {"rest_at": at, "rest_t": t}  # fmt: skip
+                kept.append(new)
             elif (t - c["t"]) / self.fps < FORGET_S:
                 kept.append({**c, "worth": 0.8 * c["worth"]})
         kept += [
             {"at": np.array(f[:2], float), "speed": np.zeros(2), "t": t}
-            | {"worth": 0.5 * f[2]}
+            | {"worth": 0.5 * f[2], "id": self.number + i}
+            | {"rest_at": np.array(f[:2], float), "rest_t": t}
             for i, f in enumerate(finds)
             if i not in used and f[2] >= START
         ]
+        self.number += len(finds)
         self.candidates = sorted(kept, key=lambda c: -c["worth"])[: self.k]
+        self.asks = set()
+        if self.signals and self.candidates:
+            best = self.candidates[0]
+            now = self.against(t, best, alone)
+            if not self.whole:  # the whole field was just seen: nothing to ask for
+                self.asks = now - self.told.get(best["id"], set())
+            self.told = {c["id"]: self.told[c["id"]] for c in self.candidates if c["id"] in self.told}  # fmt: skip
+            self.told[best["id"]] = now
+            self.best = best
         if self.whole:
             self.weak_since = None
         if self.candidates and self.candidates[0]["worth"] >= WEAK:
@@ -84,23 +147,59 @@ class Watch:
             self.weak_since = t
 
 
-def replay(finds: dict, scores: dict, grid, fps: float, k: int) -> tuple[dict, dict]:
+def replay(
+    finds: dict,
+    scores: dict,
+    grid,
+    fps: float,
+    k: int,
+    signals=(),
+    reachable=None,
+    alone_at=None,
+    whole_finds: dict | None = None,
+) -> tuple[dict, dict]:
     """The part of ``finds`` that ``k`` candidates would have seen, and what that costs.
 
-    ``scores`` has the same rows with the scores the watch should go by (finds on heads count for less)."""
-    watch, seen, crops, whole = Watch(grid, fps, k), {}, 0, 0
+    ``scores`` has the same rows with the scores the watch should go by (finds on heads count for less).
+    ``alone_at(t)`` gives the ``alone`` of that look. ``whole_finds`` are another finder's finds, taken in place
+    of these at every look for the whole field."""
+    watch, seen, crops, whole = Watch(grid, fps, k, signals, reachable), {}, 0, []
+    why: dict[str, int] = {}
+    best: dict[int, list] = {}  # where the best candidate was seen
+    places: dict[int, list] = {}  # around which places it searched
+    apart = 0
     for t in sorted(finds):
         chosen = watch.crops(int(t))
-        crops, whole = crops + int(chosen.sum()), whole + watch.whole
-        at = watch.grid[chosen]
-        covered = [
-            bool((np.abs(at - f[:2]).max(axis=1) <= CROP / 2).any()) for f in finds[t]
-        ]
-        seen[t] = [f for f, c in zip(finds[t], covered, strict=True) if c]
-        watch.update(int(t), [f for f, c in zip(scores[t], covered, strict=True) if c])
+        for reason in watch.why:
+            why[reason] = why.get(reason, 0) + 1
+        whole.append(watch.whole)
+        if not watch.whole:
+            places[int(t)] = [
+                watch.expected(c, int(t)).tolist() for c in watch.candidates
+            ]
+        if watch.whole and whole_finds is not None:
+            seen[t] = rows = whole_finds[t]
+        else:
+            crops += int(chosen.sum())
+            at = watch.grid[chosen]
+            inside = [covered(at, f[:2]) for f in finds[t]]
+            seen[t] = [f for f, c in zip(finds[t], inside, strict=True) if c]
+            rows = [f for f, c in zip(scores[t], inside, strict=True) if c]
+        watch.update(int(t), rows, alone_at(int(t)) if alone_at else None)
+        if watch.candidates:
+            first = watch.candidates[0]
+            if first["t"] == int(t):
+                best[int(t)] = first["at"].tolist()
+            away = [math.dist(first["at"], c["at"]) for c in watch.candidates]
+            apart += max(away) > REACH_PX
     looks = max(len(finds), 1)
     return seen, {
         "candidates": k,
         "crops_share": crops / looks / max(len(watch.grid), 1),
-        "whole_field_share": whole / looks,
+        "whole_field_share": sum(whole) / looks,
+        "whole_field_looks": whole,
+        "why": why,
+        "best": best,
+        "places": places,
+        "apart_share": apart / looks,
     }

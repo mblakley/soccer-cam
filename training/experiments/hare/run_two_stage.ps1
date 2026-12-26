@@ -11,6 +11,9 @@
 # processor, from a clean Git checkout, as a job of the worker's queue (training/docs/FLEET.md). Refuses to start while
 # a model is training. Safe to run again: finished parts are kept.
 # -Mixed counts the ways that hand the hare's own finds to the chooser too, for a PC without a strong graphics chip, and judges the marks in play.
+# -Watch counts the ways in which the hare searches only around a few candidates and Detector B looks at the whole field when the watch
+# asks (two_stage_finds.py), judges the marks in play, writes the scoreboard (<Work>\board.json) and says whether Detector B's look came
+# when a wrong object was followed (<Work>\called.json); with -Rests <csv> -RestsGame <the game's name there> also where a path rested.
 # -Still counts the ways whose standing finds take no place, for the best 3 and 6, and judges the marks in play. -Crowd is
 # how the chooser charges finds far from the players (clip_path.CROWD), for every path. -ReleaseOut is for a game that was
 # only searched (run_game_test.ps1 -SearchOnly) and whose released path run_chooser.ps1 chose.
@@ -20,8 +23,11 @@ param(
   [string[]]$HareRows = @(),
   [switch]$Still,
   [switch]$Mixed,
+  [switch]$Watch,
   [string]$Crowd = 'degrees',
   [string]$ReleaseOut,
+  [string]$Rests,
+  [string]$RestsGame,
   [string]$Python
 )
 $ErrorActionPreference = 'Stop'
@@ -58,7 +64,7 @@ foreach ($f in @("$seg\game.json", "$seg\ball_labels.jsonl", $field, "$ReleaseOu
   if (-not (Test-Path $f)) { Stop-Run "refused: $f is missing" }
 }
 New-Item -ItemType Directory -Force "$Work\out" | Out-Null
-Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest", 'tests/test_hare_two_stage.py',
+Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest", 'tests/test_hare_two_stage.py', 'tests/test_hare_watch.py', 'tests/test_hare_scoreboard.py',
       'tests/test_hare_clip_path.py', 'tests/test_hare_game_table.py', 'tests/test_hare_path_score.py',
       'tests/test_hare_loss_causes.py', 'tests/test_hare_instrument_check.py', 'tests/test_clip_framer.py')
 
@@ -75,15 +81,16 @@ $play = @(foreach ($p in $info.game_state) {
   if ($p.phase -match '_half$') { "$($offset[$p.start[0]] + $p.start[1]):$($offset[$p.end[0]] + $p.end[1])" }
 }) -join ','
 $count = @('-m', 'training.experiments.hare.two_stage_finds', '--b') + $players + @('--hare') + $HareRows + @('--field', $field, '--every', '8')
-if ($Still) {
+if ($Still -or $Watch) {
   $fps = ($info.segments | ForEach-Object { [double]$_.fps } | Measure-Object -Average).Average
-  $count += '--still', '--top', '3', '6', '--fps', $fps.ToString([Globalization.CultureInfo]::InvariantCulture)
+  $count += if ($Still) { '--still', '--top', '3', '6' } else { '--watch' }
+  $count += '--fps', $fps.ToString([Globalization.CultureInfo]::InvariantCulture)
 }
 if ($Mixed) { $count += '--mixed' }
 if (-not (Test-Path "$Work\finds\tiles.csv")) { Run ($count + @('--out', "$Work\finds")) }
 $tiles = Import-Csv "$Work\finds\tiles.csv"
 $ways = @($tiles.way)
-if (-not $Still -and -not $Mixed) { $ways += 'b-players4' }
+if (-not $Still -and -not $Mixed -and -not $Watch) { $ways += 'b-players4' }
 $calls = @()
 foreach ($w in $ways) {
   $o = "$Work\out\$w"
@@ -123,6 +130,16 @@ if (-not (Test-Path "$Work\at-marks\at_marks.csv")) { Run ($count + @('--marks',
 # b-players4 stands in no tiles.csv, so of its line only the first three points count
 $judge = @('-m', 'training.experiments.hare.two_stage_finds', '--verdict', "$Work\rows\marks.csv",
            "$Work\rows\stretches_off_the_ball.csv", '--tiles', "$Work\finds\tiles.csv")
-if ($Still -or $Mixed) { $judge += '--in-play' }
+if ($Still -or $Mixed -or $Watch) { $judge += '--in-play' }
 Run $judge | Tee-Object "$Work\verdict.txt"
+if ($Watch) {
+  $from = @("$($info.game_id)", "$Work\out\b", "$Work\table.json") + $players
+  $call = @('-m', 'training.experiments.hare.two_stage_finds', '--called', "$Work\finds\watched.json", '--paths', "$Work\out",
+            '--game', ($from -join '='), '--out', "$Work\called.json")
+  if ($Rests) { $call += '--rests', $Rests, '--rests-game', $RestsGame }
+  Run $call
+  if (-not (Test-Path "$Work\board.json")) {
+    Run (@('-m', 'training.experiments.hare.scoreboard', '--rows', "$($info.game_id)=$Work\rows", '--out', "$Work\board.json", '--ways') + $ways)
+  }
+}
 Say 'DONE: every way chosen, scored and judged'

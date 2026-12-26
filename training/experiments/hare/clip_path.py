@@ -628,6 +628,8 @@ def main(argv=None):
         scores, _ = doubt_heads(finds, people, weight)
         grid = search_grid(*clip["size"], CROP, outline, 100)
         finds, watched = replay(finds, scores, grid, clip["fps"], a.watch)
+        for name in ("whole_field_looks", "best", "places"):
+            del watched[name]
     count = sum(map(len, finds.values()))
     if a.spare_seconds:
         outline = json.loads(a.field.read_bytes())["polygon"]

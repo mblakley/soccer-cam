@@ -54,6 +54,41 @@ each half with weights from the other.
 
 **Limits.** Detector B was trained on all three games, so its scores are surer here than on a new one. The marks were often set at hard places. The three games have been looked at many times. The held-out game decides, once, for one form.
 
+## 2026-12-25 — Planned: the hare around a few candidates, Detector B over the whole frame when needed. The rule, before any row was counted
+
+**Question.** The first design of this work was a cheap finder on every frame around where the ball was, and a slow, accurate one over the whole frame when it is needed. The entry below has it the other way round: the hare over the whole field at every 8th frame, Detector B in small pieces. Neither is the
+plan in advance. Both are counted by the same rule on the same finds, and the numbers choose.
+
+**What is known.** On three clips (2026-12-24, "searching only around a few candidates") 5 candidates were on the right ball at 83.1% against 86.8% for the whole field, with 18% of the crops; 12 at 84.8% with 34%. The whole field was asked for at 0.6% of the looks, because a wrong find scores as high as
+the ball. So the open part is "when needed", and the score cannot be the signal. Follow first (below) failed on it: on Fairport 05.28 a signal came in time at 7 of 29 wrong stretches.
+
+**The ways** (`run_two_stage.ps1 -Watch`, `watch.py`), each with 5 and with 12 candidates, `beside` in the path chooser, a look every 8 frames, from saved finds. Where the watch asks for the whole frame, Detector B's finds of that look are given and the hare searches nothing. No step has a clock.
+
+| step | Detector B is asked |
+|---|---|
+| `a` | at the start, when no candidate is left, when the best one has been weak for half a second |
+| `b` | also when the best candidate has stayed within 24 px for 1 s and no player is within 15 m |
+| `c` | also when no player is within 15 m of it, moving or not; and when another candidate becomes the best and the ball cannot have come that far |
+
+- **How candidates are kept.** They are the 5 or 12 best of everything seen, wherever it lies, and need not lie near the followed one. A look over the whole frame can start one anywhere; between those, new ones start only in the crops around existing ones. A ball that no candidate covers is seen again only
+  at the next look over the whole frame. How often a candidate lies more than 350 px from the best one is reported.
+- **Differences from the earlier counts.** `b` also holds beside the field, which the charge for what stays alone does not. The jump in `c` is between the old best candidate and the new one; in follow first it was between one find and the next. A signal asks once for each occasion.
+
+**Rule against `b` (Detector B on every tile),** the one of the entry below, on marks in play: at most 2 points fewer right and the lower end of the interval by passage not below 4 points fewer; neither near nor far more than 4 points down; no new stretch off the ball over 5 s.
+
+**The choice between all ways, these and those below,** on Lakefront 06.07, Fairport 05.28 and Fairport 05.30 with the finds of a hare that trained on none of them: of the ways that pass, the one with the fewest hours by the sum of parts. If none passes, the one with the most marks within 3 ball widths
+among those under 8 hours, and it is reported that the rule was not met. Lakefront with the kept hare comes first; it is a best case and chooses nothing. One game alone chooses nothing either.
+
+**Reported for every way and game:**
+1. The scoreboard, and Detector B's passes for 1,000 looks with what asked for them.
+2. **In how many of the stretches on a wrong object a look over the whole frame comes within 2 s,** counted as in follow first; for the best candidate, which is what the watch can know, and for the path chosen afterwards.
+3. How often the known ball lies in no crop that was searched. Only a look over the whole frame can mend that.
+4. At how many of the 96 places where a finished path rested such a look comes during the rest: where the marks have the ball there it is wasted, where they have it elsewhere it is needed.
+5. Hours for 90 minutes, from parts on an i7-1270P: Detector B over the whole frame 9.9 s (60 tiles of 0.165 s), the hare over the whole field 1.00 s on the built-in chip, its crops as a share of that; film, second decoding, players and path as below. Given for a look every 8 frames and for the hare on
+   every frame, there with the replay's crops at most and one crop a candidate at least. A second row has the film and the decoding on the graphics chip, one measurement of a clip, never together with a model on the same chip.
+
+**Limits.** A replay of saved looks 8 frames apart: on every frame a candidate moves less between looks, so fewer crops may do, and the true number comes only from a real run with `clip_finds.py --watch`. The two finders' scores do not mean the same, and the watch takes them as they are.
+
 ## 2026-12-25 — Planned: the hare at every look on an ordinary PC, with a little of Detector B. The rule, before any row was counted
 
 **Question.** A PC without a strong graphics chip cannot run Detector B over the field. The hare can look at every 8th frame there. How close does its path come to Detector B's, and what do a few of Detector B's tiles, or small crops, add? So far the

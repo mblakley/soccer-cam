@@ -44,3 +44,59 @@ def test_the_whole_field_is_searched_again_once_the_ball_is_lost_and_not_before(
 
 def near(row):
     return int(np.linalg.norm(np.array(GRID) - row[:2], axis=1).argmin())
+
+
+def walk(watch, places, alone=lambda t: False):
+    """What each look asked the whole field for, while one thing is seen at ``places``."""
+    asked = []
+    for i, at in enumerate(places):
+        t = 8 * i
+        watch.crops(t)
+        asked.append(watch.why)
+        watch.update(t, [[*at, 0.9]], lambda _, t=t: alone(t))
+    return asked
+
+
+def test_a_thing_at_rest_and_alone_is_asked_about_once():
+    asked = walk(Watch(GRID, 20.0, 5, ("still",)), [(1000, 900)] * 30, lambda t: True)
+    assert asked[0] == ["no candidate"]
+    # at rest for a second at the look at frame 24, asked at the next one, and never again
+    assert [i for i, why in enumerate(asked) if why == ["still"]] == [4]
+    assert walk(Watch(GRID, 20.0, 5, ("still",)), [(1000, 900)] * 30)[1:] == [[]] * 29
+
+
+def test_it_is_asked_again_after_a_player_came_and_left():
+    asked = walk(Watch(GRID, 20.0, 5, ("still",)), [(1000, 900)] * 30, lambda t: not 80 <= t < 120)  # fmt: skip
+    assert sum(why == ["still"] for why in asked) == 2
+
+
+def test_a_rolling_ball_far_from_the_players_is_lonely_but_not_still():
+    places = [(1000 + 40 * i, 900) for i in range(20)]
+    assert not any(walk(Watch(GRID, 20.0, 5, ("still",)), places, lambda t: True)[1:])
+    asked = walk(Watch(GRID, 20.0, 5, ("still", "lonely")), places, lambda t: t >= 80)
+    assert [i for i, why in enumerate(asked) if why == ["lonely"]] == [11]
+
+
+def test_another_best_candidate_too_far_away_is_a_jump():
+    near = Watch(GRID, 20.0, 5, ("jump",), lambda a, b, s: abs(a[0] - b[0]) < 1000)
+    far, asked = {t: [[1000, 900, 0.5]] for t in range(0, 80, 8)}, []
+    for t in range(0, 160, 8):
+        near.crops(t)
+        asked.append(near.why)
+        near.update(t, far.get(t, []) + ([[5000, 900, 0.95]] if t >= 40 else []))
+    assert sum(why == ["jump"] for why in asked) == 1
+
+
+def test_another_finder_answers_where_the_whole_field_is_asked_for():
+    finds = {t: [[1000, 900, 0.8]] for t in range(0, 400, 8)}
+    theirs = {t: [[1000, 900, 0.7], [5000, 900, 0.6]] for t in finds}
+    seen, cost = replay(finds, finds, GRID, 20.0, 5, ("still",), None, lambda t: lambda at: True, theirs)  # fmt: skip
+    whole = [t for t, w in zip(finds, cost["whole_field_looks"], strict=True) if w]
+    # the second place is kept beside the best one, though nothing near the best one leads there
+    assert cost["apart_share"] > 0.1 and cost["best"][8] == [1000.0, 900.0]
+    assert len(cost["places"][8]) == 2 and 0 not in cost["places"]
+    assert whole == [0, 32] and cost["why"] == {"no candidate": 1, "still": 1}
+    assert all(seen[t] == (theirs if t in whole else finds)[t] for t in finds)
+    # the hare searches nothing while the other finder looks
+    without, _ = replay(finds, finds, GRID, 20.0, 5)
+    assert without == finds and 0 < cost["crops_share"] < 0.2
