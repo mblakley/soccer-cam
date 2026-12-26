@@ -1,6 +1,6 @@
-"""Can a panel of three Claude models tell the match ball from what a finder takes for it? Material and answers.
+"""Can a panel of three assistants tell the match ball from what a finder takes for it? Material and answers.
 
-The rule is in EXPERIMENTS.md ("the panel test") and was closed before any model saw a picture. A person's marks say where the
+The rule is in EXPERIMENTS.md ("the panel test") and was closed before any of them saw a picture. A person's marks say where the
 ball is; the reference detector's saved finds say what else looks like it. Two kinds of moment, the same to the panel:
 
 - ``pair``: the mark, and a find of ``SURE`` or more at least ``APART`` px away in the same frame;
@@ -10,9 +10,9 @@ ball is; the reference detector's saved finds say what else looks like it. Two k
 ``draw``   draws the moments with a fixed seed, evenly over the games and at most two from one passage of marks, and cuts one
            picture each: rows A and B, five times 0.2 s apart, a ring in the middle one. It writes ``panel/batch01/m001.jpg`` ..,
            ten to a batch, and beside it ``private/list.csv``, ``private/key.csv`` and ``private/draw.json`` with every
-           picture's digest. Whoever judges gets a batch folder and ``QUESTION`` and nothing of ``private``.
-``gather`` reads the judges' saved answers (``answers/<model>/batch01.txt``) into ``answers.csv``. With ``--third`` it writes
-           batches of the moments where the first two models differ, for the third.
+           picture's digest. The list has the score of every find; the mark has none. Whoever judges gets a batch folder and ``QUESTION`` and nothing of ``private``.
+``gather`` reads the judges' saved answers (``answers/<first, second or third>/batch01.txt``) into ``answers.csv``. With ``--third`` it writes
+           batches of the moments where the first two judges differ, for the third.
 
 Held-out games are refused. The pictures show players: keep them out of the repository.
 Usage: run_panel_test.ps1 runs ``count`` and ``draw`` as a job; ``gather`` needs no video.
@@ -47,7 +47,7 @@ from training.experiments.hare.field_score import staged_frames
 SCHEMA = "hare_panel_test/1"
 REFERENCE = "autocam_detections.jsonl"
 NEAR_Y, WIDTH = 1000, 7680
-SURE = 0.4  # as near_feet.LIKELY
+SURE = 0.2  # with 0.4 the games offer too few moments (counted before the draw)
 PASSAGE_S, FROM_ONE = 10.0, 2
 TIMES = (-0.4, -0.2, 0.0, 0.2, 0.4)
 WANTED = {("pair", "near"): 100, ("pair", "far"): 100, ("neither", "near"): 50, ("neither", "far"): 50}  # fmt: skip
@@ -96,7 +96,7 @@ def others(mark, finds) -> list[tuple]:
     keep: list[tuple] = []
     for p in finds:
         if all(math.dist(p[:2], q[:2]) >= far for q in [mark, *keep]):
-            keep.append(tuple(map(float, p[:2])))
+            keep.append(tuple(map(float, p)))
     return keep
 
 
@@ -162,7 +162,11 @@ def choose(pool: list[dict], wanted: dict, rng) -> list[dict]:
                 taken.add((game, m["t"]))
                 used[m["passage"]] += 1
                 got += 1
-                spots = [m["mark"], m["rest"][0]] if kind == "pair" else m["rest"][:2]
+                spots = (
+                    [(*m["mark"], None), m["rest"][0]]
+                    if kind == "pair"
+                    else m["rest"][:2]
+                )
                 right = 0 if kind == "pair" else None
                 if rng.random() < 0.5:
                     spots, right = spots[::-1], None if right is None else 1
@@ -269,7 +273,7 @@ def draw(a) -> None:
     private.mkdir()
     write_csv(private / "list.csv", [
         {"id": m["id"], "game": m["game"], "frame": m["t"], "side": m["side"], "kind": m["kind"]}
-        | {"a_x": m["a"][0], "a_y": m["a"][1], "b_x": m["b"][0], "b_y": m["b"][1]}
+        | {"a_score": m["a"][2], "b_score": m["b"][2], "a_x": m["a"][0], "a_y": m["a"][1], "b_x": m["b"][0], "b_y": m["b"][1]}
         | {"passage": m["passage"], "batch": place[m["id"]]}
         for m in chosen
     ])  # fmt: skip
@@ -313,16 +317,16 @@ def read_answers(text: str, names: set[str]) -> dict[str, str]:
 
 def gather(a) -> None:
     rows, said = [], {}
-    for model in sorted(p for p in a.answers.iterdir() if p.is_dir()):
-        for file in sorted(model.glob("batch*.txt")):
-            folder = a.third if model.name == "opus" else a.panel
+    for judge in sorted(p for p in a.answers.iterdir() if p.is_dir()):
+        for file in sorted(judge.glob("batch*.txt")):
+            folder = a.third if judge.name == "third" else a.panel
             names = {p.stem for p in (folder / file.stem).glob("*.jpg")}
             got = read_answers(file.read_text(encoding="utf-8"), names)
-            said.setdefault(model.name, {}).update(got)
-            rows += [{"id": n, "model": model.name, "batch": file.stem, "answer": v} for n, v in got.items()]  # fmt: skip
+            said.setdefault(judge.name, {}).update(got)
+            rows += [{"id": n, "judge": judge.name, "batch": file.stem, "answer": v} for n, v in got.items()]  # fmt: skip
     write_csv(a.out, rows)
     if a.third and not a.third.exists():
-        one, two = said["haiku"], said["sonnet"]
+        one, two = said["first"], said["second"]
         if one.keys() != two.keys():
             raise SystemExit("refused: the first two have not judged the same moments")
         differ = sorted(n for n in one if one[n] != two[n])
@@ -332,7 +336,7 @@ def gather(a) -> None:
             to = a.third / f"batch{n // BATCH + 1:02d}"
             to.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(where[name], to / f"{name}.jpg")
-        print(f"{len(differ)} of {len(one)} moments go to the third model")
+        print(f"{len(differ)} of {len(one)} moments go to the third judge")
     print(f"{len(rows)} answers: {a.out}")
 
 

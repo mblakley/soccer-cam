@@ -22,7 +22,7 @@ def mock_file_system():
 
 def moment(game, t, where, rest=2, passage=None):
     y = 1500 if where == "near" else 300
-    spots = [(1000.0 + 200 * n, y) for n in range(1, rest + 1)]
+    spots = [(1000.0 + 200 * n, y, 0.5) for n in range(1, rest + 1)]
     return {"game": game, "t": t, "steps": [-8, -4, 0, 4, 8], "mark": (1000.0, y)} | {
         "rest": spots,
         "side": where,
@@ -33,9 +33,9 @@ def moment(game, t, where, rest=2, passage=None):
 
 def test_finds_near_the_mark_or_each_other_do_not_count():
     finds = [(1030, 300, 0.9), (1100, 300, 0.8), (1130, 300, 0.7), (1200, 300, 0.6)]
-    assert p.others((1000, 300), finds) == [(1100, 300), (1200, 300)]
+    assert p.others((1000, 300), finds) == [(1100, 300, 0.8), (1200, 300, 0.6)]
     near = [(1090, 1500, 0.9), (1150, 1500, 0.8)]  # near spots lie further apart
-    assert p.others((1000, 1500), near) == [(1150, 1500)]
+    assert p.others((1000, 1500), near) == [(1150, 1500, 0.8)]
 
 
 def test_two_rings_never_touch_and_hold_a_ball():
@@ -62,9 +62,9 @@ def test_the_draw_keeps_to_the_kinds_the_games_and_the_passages():
     for m in got:
         spots = {"A": m["a"], "B": m["b"]}
         if m["kind"] == "pair":
-            assert spots[m["key"]] == m["mark"]
+            assert spots[m["key"]] == (*m["mark"], None)
         else:
-            assert m["key"] == "neither" and m["mark"] not in spots.values()
+            assert m["key"] == "neither" and None not in {v[2] for v in spots.values()}
     assert {m["key"] for m in got} == {"A", "B", "neither"}
     again = p.choose([dict(m) for m in pool], wanted, random.Random(1))
     assert [m["id"] for m in again] == [m["id"] for m in got] and again == got
@@ -96,7 +96,7 @@ def test_only_the_moments_where_two_differ_go_to_the_third(tmp_path):
         (panel / b).mkdir(parents=True)
         for n in names:
             (panel / b / f"{n}.jpg").write_bytes(n.encode())
-    said = {"haiku": ["A", "B", "neither"], "sonnet": ["A", "A", "neither"]}
+    said = {"first": ["A", "B", "neither"], "second": ["A", "A", "neither"]}
     for model, (one, two, three) in said.items():
         (answers / model).mkdir(parents=True)
         (answers / model / "batch01.txt").write_text(f"m001.jpg, {one}\nm002.jpg, {two}")  # fmt: skip
@@ -105,7 +105,7 @@ def test_only_the_moments_where_two_differ_go_to_the_third(tmp_path):
     p.gather(a)
     assert [f.name for f in a.third.glob("*/*.jpg")] == ["m002.jpg"]
     assert (a.third / "batch01" / "m002.jpg").read_bytes() == b"m002"
-    (answers / "opus").mkdir()
-    (answers / "opus" / "batch01.txt").write_text("m002.jpg, A")
+    (answers / "third").mkdir()
+    (answers / "third" / "batch01.txt").write_text("m002.jpg, A")
     p.gather(a)
     assert len(a.out.read_text().splitlines()) == 1 + 3 + 3 + 1

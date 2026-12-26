@@ -19,6 +19,20 @@ The player search (0.85 s a look, measured earlier, about 3.2 h), the choosing o
 the idea that the slowest part alone sets the pace does not hold. During the last four runs small jobs ran on the same laptop (Git commits, style checks), so those figures may be somewhat
 too slow. The run was not repeated.
 
+## 2026-12-25 — Planned: can a panel of three assistants tell the match ball from what a finder takes for it? Closed before any picture was read
+
+Human marks cover under 1% of a game's frames. Before a panel decides more moments it must show on human marks that it can. `panel_test.py` draws the moments and cuts one picture each: rows A
+and B, five cuts 0.2 s apart around one spot, a thin ring in the middle one. The question is `QUESTION` in the program, word for word. A judge gets ten pictures and the question, never the key.
+
+- **Pair:** the mark and a find of the reference detector elsewhere in the same frame. 100 near, 100 far. **Neither:** two finds away from the mark and from each other. 50 near, 50 far. Near means y at or above 1000.
+- At most two moments from one passage of marks. Twelve open games, no held-out game. Seed 20261225; which spot is A is drawn.
+- Two judges answer everything, a third only where they differ. The panel's answer is what two of them say, otherwise "can't tell".
+- **Passes, each side for itself:** pair: "can't tell" at most 10%, of the rest the mark named at 95% or more near, 90% or more far. Neither: a spot named at most 10%, "can't tell" at most 10%. A side that fails is not judged by the panel.
+- A tenth, drawn by chance, runs first, counts, and measures the cost. Nobody shortens the list.
+- **Two changes made before the draw, both because there are too few moments otherwise or the ring does not fit.** A find counts from a score of 0.2, not 0.4: with 0.4 the games offer 50 near pairs and 4 near moments
+  of the other kind, with 0.2 they offer 179 and 62. Near spots lie at least 100 px apart, not 60, because a near ball needs a ring of 40 px (far: 60 px apart, ring 24 px).
+- Not certain: assistants have looked at some frames of these games before. The judges are fresh and know nothing of that.
+
 ## 2026-12-25 — A growing list of test cases for the path chooser
 
 `run_cases.ps1` takes a version of the path chooser and the saved finds and players of whole games, and writes one table: every case, right or wrong, better or worse than the release
