@@ -263,6 +263,20 @@ def test_the_hare_around_a_few_candidates_asks_detector_b(tmp_path):
     assert did["backwards"]["160"] == ball(160) and did["best"]["160"] == spare
     doc = json.loads((tmp_path / "out" / "b-hare-w1e.json").read_text())
     assert doc["whole"] == did["whole"] and 0 in doc["whole"] and 312 in doc["whole"]
+    # the ways with a few tiles come out as they do alone, and change none of the others
+    both, alone = tmp_path / "both", tmp_path / "alone"
+    two_stage_finds.main([str(v) for v in [*args[:-1], both, "--pointed", 1]])
+    two_stage_finds.main([str(v) for v in [*args[:4], *args[5:-1], alone, "--top", 1]])
+    for way in ("b", "b-hare1", "b-hare1-prev", "b-prev1"):
+        assert (both / f"{way}.json").read_bytes() == (alone / f"{way}.json").read_bytes()  # fmt: skip
+    for way in ways:
+        assert (both / f"{way}.json").read_bytes() == (tmp_path / "out" / f"{way}.json").read_bytes()  # fmt: skip
+    with (both / "tiles.csv").open() as f:
+        with_them = {r["way"]: r for r in csv.DictReader(f)}
+    assert set(with_them) - set(rows) == {"b-hare1", "b-hare1-prev", "b-prev1"}
+    receipt = {"players_every": 1, "choosings": 1}
+    (r,) = two_stage_finds.with_passes(list(with_them.values()), {"b-hare1-prev": receipt}, 45, 281)  # fmt: skip
+    assert r["crops"] == 281 and r["tiles_mean"] == float(with_them["b-hare1-prev"]["tiles_mean"])  # fmt: skip
 
 
 def test_a_look_counts_only_after_the_rest_began():

@@ -1263,6 +1263,7 @@ def main(argv=None):
     ap.add_argument("--every", type=int, default=8)
     ap.add_argument("--start", type=int, default=0)
     ap.add_argument("--top", type=int, nargs="+", default=[3, 6, 12])
+    ap.add_argument("--pointed", type=int, nargs="+", default=[], help="with --watch: b-hareK, b-hareK-prev and b-prevK too, for these K")  # fmt: skip
     ap.add_argument("--hold", choices=("nearest", "all"), default="nearest")
     ap.add_argument("--expect-floor", type=float, default=0.2)
     ap.add_argument("--marks")
@@ -1367,7 +1368,7 @@ def main(argv=None):
         if not a.field:
             raise SystemExit("refused: --watch needs --field")
         polygon = json.loads(Path(a.field).read_bytes())["polygon"]
-        result = run(a.grid, b, hare, looks, [], a.hold, a.expect_floor)
+        result = run(a.grid, b, hare, looks, a.pointed, a.hold, a.expect_floor)
         people = clip_path.join([Path(f) for f in a.b])[1]
         more, a.watched, what = run_watch(
             b, hare, people, looks, polygon, a.size, a.fps, a.hare_margin, a.ball_px

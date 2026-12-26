@@ -41,6 +41,15 @@ def test_every_way_is_chosen_from_its_own_finds():
     assert "--ask" not in ends and "b-hare-w1e3.json --hare-margin 200 --repair h1" in ends  # fmt: skip
 
 
+def test_the_ways_with_a_few_tiles_are_made_only_if_asked_for():
+    asked = ["b-hare-mix3", "b-hare6-prev", "b-hare3", "b-hare3-prev", "b-hare-w12a"]
+    assert count_ways.pointed(asked) == ["--pointed", 3, 6]
+    assert count_ways.pointed(["b", "b-hare-mix0", "b-hare-w1a", "b-hare-crops3"]) == []
+    # players at every look, as in the script for Windows
+    assert "--finds w/finds/b-hare3-prev.json --every 8" in call("b-hare3-prev")
+    assert count_ways.needed(["b-hare3"]) == {"b", "b-hare3"}
+
+
 def test_a_way_brings_the_path_it_is_compared_with():
     assert count_ways.needed(["b-hare-mix2"]) == {"b", "b-hare-mix0", "b-hare-mix2"}
     assert count_ways.needed(["b-hare-mix0p"]) == {"b", "b-hare-mix0", "b-hare-mix0p"}

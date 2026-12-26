@@ -40,6 +40,7 @@ TESTS = [
     ).split()
 ]
 CHECKED = ("b-hare-f", "b-follow-g")
+POINTED = r"b-(?:hare|prev)(\d+)(?:-prev)?"  # Detector B in a few tiles only, and only its finds
 
 
 def say(text: str) -> None:
@@ -90,6 +91,12 @@ def needed(only: list[str]) -> set[str]:
     return ways | {"b-hare-mix0" for w in only if re.fullmatch(r"b-hare-mix[123]", w)}
 
 
+def pointed(asked: list[str]) -> list:
+    """The option that makes the finds of the ways in ``asked`` that look at a few tiles only."""
+    several = sorted({int(m[1]) for w in asked if (m := re.fullmatch(POINTED, w))})
+    return ["--pointed", *several] if several else []
+
+
 def choosing(way: str, work: Path, a, margin) -> list:
     """The call of ``clip_path`` that chooses the path of ``way``."""
     finds = work / "finds"
@@ -136,11 +143,11 @@ def count(a) -> None:
     play = ",".join(f"{offset[p['start'][0]] + p['start'][1]}:{offset[p['end'][0]] + p['end'][1]}" for p in halves)  # fmt: skip
     fps = sum(float(s["fps"]) for s in info["segments"]) / len(info["segments"])
     finds = [HARE + "two_stage_finds", "--b", *a.b, "--hare", *a.hare, "--field", a.field, "--every", 8, "--hare-margin", margin]  # fmt: skip
-    counting = [*finds, "--watch", "--fps", repr(fps), "--mixed"]
-    if not (work / "finds" / "tiles.csv").exists():
-        run(*counting, "--out", work / "finds")
     rounds = [[w for w in part.split(",") if w] for part in a.only.split("/")]
     asked = [w for part in rounds for w in part]
+    counting = [*finds, "--watch", "--fps", repr(fps), "--mixed", *pointed(asked)]
+    if not (work / "finds" / "tiles.csv").exists():
+        run(*counting, "--out", work / "finds")
     for way in ("b-hare-w1a", *(w for w in CHECKED if w in asked)):
         out = work / f"droughts-{way}.json"
         if not out.exists():
