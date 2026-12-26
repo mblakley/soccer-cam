@@ -2,6 +2,33 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-25 — Result: on a laptop the parts of the two-stage search side by side take nearly as long as one after another
+
+`laptop_load.py` at `62768a98` on an i7-1270P with Iris Xe, two minutes a run, one run each, pictures of a real game. A look every 8 frames, 20 frames a second.
+
+| part | alone, s a look | with hare and 6 tiles | with hare, 6 tiles, film | with hare, 12 tiles, film |
+|---|---|---|---|---|
+| hare, 281 crops, processor | 1.31 | 3.11 | 10.0 | 20.9 |
+| hare, graphics chip | 1.00 | | | |
+| Detector B, 6 tiles, chip (with decoding) | 1.24 | 1.54 | 2.20 | |
+| Detector B, 12 tiles, chip (with decoding) | 3.55 | | | 6.51 |
+| film, s a frame | 0.100 | | 0.229 | 0.770 |
+
+Worked out for 90 minutes, not run: hare 4.9 h (chip 3.7), 6 tiles 4.6, 12 tiles 13.3, film 3.0. Hare, 6 tiles and film are 12.5 h one after another and about 11.4 h side by side.
+The player search (0.85 s a look, measured earlier, about 3.2 h), the choosing of the path and the shake correction come on top. So this search misses the limit of 8 hours clearly, and
+the idea that the slowest part alone sets the pace does not hold. During the last four runs small jobs ran on the same laptop (Git commits, style checks), so those figures may be somewhat
+too slow. The run was not repeated.
+
+## 2026-12-25 — A growing list of test cases for the path chooser
+
+`run_cases.ps1` takes a version of the path chooser and the saved finds and players of whole games, and writes one table: every case, right or wrong, better or worse than the release
+(`case_table.py`). The list, the inputs and the tables stay outside the repository. A case is a stretch of a game: a passage of marks, a stretch over 5 s without a position, or a passage beside
+the field while the ball is elsewhere. It starts with 171 cases of Lakefront 06.07 and Fairport 05.28, both open games, so passing all of them says nothing about a game nobody has looked at.
+First check: from the finished paths of `d7a8cf8f` the table gives the results of the list for all four versions (release, off, metres, beside) in every case. The run from the saved
+inputs is still to come. Choosing a path takes about 20 minutes a game with three side by side; where that time goes is being measured.
+
+On the pictures of Fairport 05.28: at 5 of 10 places looked at, the path without the charge follows a second ball that substitutes play with beside their bags. That is one look at pictures, not marks.
+
 ## 2026-12-25 — For information: the charge only beside the field holds every point on Lakefront 06.07 and Fairport 05.28
 
 `run_chooser.ps1`, code `d7a8cf8f`, the release's saved finds, marks in play. **This proves nothing:** the form was thought of after both games were seen. Fairport 05.30 decides.

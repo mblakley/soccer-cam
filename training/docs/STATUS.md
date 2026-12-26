@@ -24,6 +24,14 @@ again with the right players (running), the fixed minute for the check of inputs
 for being far from the players, this count (`run_two_stage.ps1`), the other choosers, then Sullivan 06.06 once. The
 film itself took about 4.5 hours in one run and has to get quicker too. Rules in EXPERIMENTS.
 
+**2026-12-25, evening.** Next, in this order: the three forms of the charge on Fairport 05.30 by the closed rule (search nearly done), one version of the chooser run
+from the saved inputs of the test cases, the panel test, the still-things test. The two-stage search does not get under 8 hours on a laptop by running its parts side by side
+(EXPERIMENTS): the work itself must shrink.
+**Do not delete the saved inputs of the test cases.** They are on the 4070 in `C:\sc-worker\hare-cases\inputs\<game>`, each with `inputs.json` (SHA-256 of every file; `run_cases.ps1` checks
+them before every run): finds and players of each look in `rows` or `in`, outline, frame rate, marks. The settings are in each path's `cpu-receipt.json`. First characters of the sums:
+Lakefront 06.07 `b-h1` 112b42d32766, `b-h2` 78da7feeb9c9, `hare-h1` 8ab416aecfcf, `hare-h2` 4d78fb9db6d0, `game.json` 004ef82d3e01, marks abd81f54ab0b, outline 23a1e091dd82; Fairport 05.28
+`rows-h1` ea6342cce9e8, `rows-h2` 111b423e19b0, `game.json` 5f768116cabc, marks b71948393594, outline f7865c94f77c. Fairport 05.30 is added when its search ends.
+
 **2026-12-25, Lakefront 06.07 with the right players:** release 498 of 577 marks right (529 with too few players), hare 435 (403), Detector B every
 8 frames 480 (505). The charge far from the players, now in force, hits the game ball near the camera. Next: the release with and without it (`charge_rule.py`);
 the deciding game, Fairport 05.30, is being searched whole. No change to the product before that and Sullivan 06.06 agree.

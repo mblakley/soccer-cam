@@ -84,6 +84,9 @@ the same numbers: time on the right ball, seconds lost, jumps, hours per game.
 1. `run_game_test.ps1 -Release` searches the game, chooses the paths, and leaves `table.json` (beside the released version),
    three films and, per path, `causes-<path>.json`: every stretch off the ball with one cause, the costliest cause first
    (`loss_causes.py`). It also says how much of the play the marks cannot judge.
+   Before a change to the path chooser goes further, `run_cases.ps1` runs it on the growing list of test cases: one table
+   says for every case whether it is right, and better or worse than the release. The list and the games stay outside
+   the repository.
 2. `run_loss_sheet.ps1` draws the longest stretches of the top cause, with the ball, the path and all finds. Look at three to five
    before deciding what to change.
 3. Write the change and its rule in EXPERIMENTS before running it. A change to the choice of the path runs on the saved
