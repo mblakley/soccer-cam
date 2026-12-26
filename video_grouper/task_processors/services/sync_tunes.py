@@ -4,6 +4,8 @@ Someone who presses Sync in Moment Tagger next to the camera hears a short tune,
 the camera records it. Before a game's tagged moments are cut, this listens for those
 tunes in the untrimmed recording and tells the server how far the phone's clock and the
 camera's are apart. The sound stays on this computer; only times are sent.
+
+``av`` is imported where it is used: the tray's bundle does not have it.
 """
 
 import asyncio
@@ -12,7 +14,6 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any
 
-import av
 import numpy as np
 
 from video_grouper.api_integrations.moment_api_client import MomentApiClient
@@ -41,6 +42,8 @@ _HOLE_SECONDS = 0.5
 def read_sound(path: str, start: float, end: float) -> Iterator[np.ndarray] | None:
     """The video's sound from ``start`` to ``end`` seconds as 16-bit mono at ``RATE``,
     silent where there is none; None when the video has no sound track."""
+    import av
+
     with av.open(path) as container:
         if not container.streams.audio:
             return None
@@ -48,6 +51,8 @@ def read_sound(path: str, start: float, end: float) -> Iterator[np.ndarray] | No
 
 
 def _pieces(path: str, start: float, end: float) -> Iterator[np.ndarray]:
+    import av
+
     done, total = 0, round((end - start) * RATE)  # samples handed over, and wanted
 
     with av.open(path) as container:
