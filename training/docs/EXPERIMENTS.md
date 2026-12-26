@@ -2,6 +2,38 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: the Hare points only when Detector B's one tile has no sure find (`b-hare-h`). Fixed before it is counted
+
+0.4 and two places were read from a throwaway count on Fairport 05.30; Detector B was trained on all three games, so on a new game its tile will give a sure find less often and the Hare will look more often than here.
+
+**Why.** Every way that hands both finders' finds to one chooser lost to the Hare alone, because the two score on different scales. In `b-hareK` the Hare only says where Detector B looks and the chooser reads Detector B's finds alone. But there the Hare searches the whole field at every look, and under 8 laptop hours that leaves 2.1 tiles a look, with players at every 4th look (6.7 h without a tile, 0.62 h for each).
+Here the Hare searches only when it is needed.
+
+**`h`.** At every 8th frame:
+
+1. At the first look of a half Detector B sees every tile. The Hare does not search there.
+2. At every other look Detector B sees one tile, the one that holds the last place (of the fixed grid of 45, the one whose centre is nearest, as in `b-hareK`).
+3. If that tile has no find of 0.4 or more, or there is no last place yet, the Hare searches the whole field with 200 px around it at the same look, and Detector B also sees the tiles of the Hare's two best finds. A tile already seen is not seen or charged twice, and no third find takes its place.
+4. The best of Detector B's finds of 0.2 or more in all tiles seen at the look is the new last place. Without one the last place stays. Detector B is never asked for the whole field again before the next half.
+5. The chooser reads Detector B's finds in the tiles seen, and nothing of the Hare's.
+
+The throwaway count went down the Hare's list until it had two tiles more; here it is the tiles of the two best finds, one or none if they share a tile. So its numbers (206 of 280 marks with the ball seen, 2.2 tiles, 61% of the looks with the Hare, about 6.5 h) are near these and not the same. It counted finds at the marks, not a chosen path.
+
+**Charged.** The Hare's 300 crops at the looks where it searches, every tile seen, players at every 4th look, the film, the reading and one choosing. Reading is charged as if the Hare's three pictures were needed at every look, which is a little too much.
+
+**Judged** by the closed rule against `b` on the marks in play: at most 2 points fewer right, the lower end of the interval not below 4 points fewer, near and far each not more than 4 points down, no new stretch over 5 s without the ball; and under 8 laptop hours for 90 minutes. Shaped on Fairport 05.30; Lakefront 06.07 and Fairport 05.28 are its test. Nothing is changed between the games. If it fails on two of the three it ends.
+
+**Read first,** in this order:
+
+- time on a wrong object in play;
+- the longest hold on a wrong object. A hold is a run of looks, one after the other, 2 s or more from first to last, with the last place more than 60 px from the strong PC's path (a stand-in, not the truth); beside it the same by the marks (10 degrees or more off), which cover about 2% of the play;
+- at how many of these holds the tile had a find of 0.4 or more at every look after the hold's first, so that the Hare was never asked. This is what the signal cannot notice;
+- the share of looks at which the Hare searched, for each game.
+
+Then the table as for the other ways, with the longest stretch of the chosen path away from the strong path for every way.
+
+**What it cannot show.** Detector B's saved list was cut to its best finds over the whole field, so with fewer tiles weaker finds would move up. The tiles are those of the fixed grid.
+
 ## 2026-12-26 — Result, one game: no way for an ordinary PC keeps up with Detector B on Fairport 05.30. Two of three games still to count
 
 `level-no-unchecked-near`, whole-field finds with 200 px around the field, chosen with `beside`, code `287954f9`. 280 marks in play (near 70, far 210) in 129 passages, about 2% of the play. One game alone chooses nothing. "3 w": within 3 ball widths. Hours: sum of the parts for 90 minutes on an i7-1270P. Asks: whole-field passes of
