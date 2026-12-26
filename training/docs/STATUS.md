@@ -1,5 +1,14 @@
 # Current Status
 
+## 2026-12-26, 6:50 — Hare: one strong version is ready, an ordinary computer has none yet
+
+- **Strong PC:** `release-beside`, Detector B at every 4th frame: right at 764 of 874 marks in play (87.4%), ball in the picture at 856 (97.9%), three games, about 2% of the play. Detector B was trained on all three. The setting is in pull
+  request 417, off by default; the product chooses the same path as the experiment at every look. Sullivan 06.06, never opened, is its clean test.
+- **Ordinary PC:** no way passes on Fairport 05.30 (EXPERIMENTS). Best under 8 hours: `mix0`, the hare over the whole field, 195 of 280 (70%) at 6.7 h, against 237 (85%) at 32.8 h for Detector B at every 8th frame. Being counted: `b-hare-f` and `b-follow-g`, where Detector B checks what is held at one tile.
+- **Hare:** `level-no-unchecked-near`, trained without the three games. Of its wrong best finds 57% lie beside the field, where it was hardly ever shown "no ball". Next training adds its own wrong finds, and random places as control; rules fixed, trial of 40 frames in line.
+- **In line.** 1060: `f` and `g` on 05.30, a trial of the live search, the mining trial. 4070: count of Lakefront 06.07, search and count of Fairport 05.28.
+- **Until December 28, 11:00** the order of work comes from the review session. The 1060 may be used until December 28.
+
 ## 2026-12-23 — Experimental laptop film
 
 The single-decode path is opt-in. The July 6 film passed laptop time and
