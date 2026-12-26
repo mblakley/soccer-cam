@@ -2,6 +2,26 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: the pointer's tiles chosen in the scorer's order (`b-hare1s-prev`, `b-hare2s-prev`, `b-hare3s-prev`). Fixed before a tile or a path is counted
+
+Known beforehand: the scorer's three pieces were chosen on the marks of these two games (its weights always come from the other game), and Detector B was trained on both. At 405 marks of the two games the ball is the Hare's best find at 200 in raw order and at 272 in the scorer's; among the best 3 at 279 and 319; among the best 6 at 310 and 336. The results of `b-hare3-prev` and `b-hare6-prev` further below are known too.
+
+**Why.** A pointer needs only the order of the Hare's finds, not their scale, and the scale is what `mix0r` failed on. The scorer's best 3 hold the ball a little more often than the raw best 6. If the paths follow, fewer tiles of Detector B do the same work.
+
+**Counted,** Fairport 05.30 and Lakefront 06.07, MacBook, one commit. `b-hareKs-prev` for K = 1, 2, 3 is `b-hareK-prev` with one change: before the best K are taken, the Hare's finds of the look are put in the order of the scorer's probability (form "whole game", weights fitted on the other game, no threshold; equal ones stay in the Hare's order). The tile at Detector B's own last best find stays, and the chooser reads Detector B's finds alone.
+
+**The twins are counted again.** `b-hare3-prev` and `b-hare6-prev` were counted with players at every look, and Lakefront on another computer. Here all ways have players at every 4th look: the three new ones and, in raw order, K = 1, 2, 3 and 6. `b` stays as it is, players at every look. So every pair is from one count, and the rows of K = 3 and 6 may differ from the tables below.
+
+**Judged.**
+
+1. The closed rule against `b` with the reckoned hours, for each way. The scorer's 7 to 10 s a game are added to nothing.
+2. Against its raw twin of the same K a way is "better" only if the interval of the marks right lies above zero on both games and it has no stretch over 5 s off the ball where the twin has none; else "not shown to be better".
+3. For K = 2 and 3 in the scorer's order the paired difference against `b-hare6-prev` with its interval, without a verdict.
+
+**Printed:** right, near, far, within 3 ball widths, in the picture, gaps over 5 s, time on a wrong object, with the strong path, tiles a look, hours. Before the paths, for each way: balls handed over, near and far. That is, at how many marks in play Detector B has a find within 60 px of the ball in one of the chosen tiles, at the look nearest to the mark.
+
+Nothing is changed after a count. If a way in the scorer's order with K = 2 or 3 is inside the marks part of the closed rule on both games, it is counted once more as the first path of the second choosing (`-twice`). Counted after `-twice` and before `-8c12`.
+
 ## 2026-12-26 — Result, second game: the Hare asked by a signal (`b-hare-h`) fails on Lakefront 06.07 too, at 5.7 hours. It ends here
 
 0.4 and two places were read from a throwaway count on Fairport 05.30; Detector B was trained on all three games, so on a new game its tile will give a sure find less often and the Hare will look more often than here. MacBook, commit 5c2b4212, 504 marks in play (near 98, far 406). Players at every 4th look for `b-hare-h` and `mix0`. `b-hare6-prev` is from the count at commit b7f0d819 on the 4070 laptop; its share with the strong path was not made.
