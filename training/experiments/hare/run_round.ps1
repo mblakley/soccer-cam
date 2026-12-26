@@ -22,6 +22,8 @@
 # <Work>\runs\<arm>-<name>_s<seed>. All arms are trained first, then scored side by side at every mark of the practice games, which
 # may be the games left out: <Work>\scores\<arm>-<name>_s<seed>. arms_at_marks.py makes the table. On the processor three models take
 # about 40 minutes for three games; -ScoreProvider CUDAExecutionProvider scores on the card.
+# -Mined <folder of run_mine_finds.ps1> -HoldBack <game ids> allows arms that end in "-mined" or "-random": the arm named before that, and as
+# many examples without a ball more (mine_finds.py join). Their data is <Work>\data-<arm>-<name>, with the old files linked.
 # Safe to run again: finished models and scores are kept, an unfinished one is set aside.
 param(
   [Parameter(Mandatory)][string]$Spec,
@@ -40,6 +42,9 @@ param(
   [string[]]$Absent = @(),
   [string[]]$Arms = @('plain'),
   [string]$ScoreProvider = 'CPUExecutionProvider',
+  [string]$Mined,
+  [string[]]$HoldBack = @(),
+  [int]$MostPairs = 8311,
   [switch]$BuildOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -53,11 +58,13 @@ $todo = if ($BallPx) { @($BallPx | ForEach-Object { "sized$_" }) + 'plain' } els
 if ($NoneNear) { $todo = @('none') }
 $LeaveOut = @($LeaveOut | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 $Absent = @($Absent | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+$HoldBack = @($HoldBack | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 if ($Set) {
   $todo = @($Arms | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
   if ($NoneNear -or $BuildOnly -or $BallPx -or -not $LeaveOut -or $Set -notmatch '^[a-z0-9]+$' -or ($todo -notmatch '^(plain|clean|sized\d+|(level-)?no-[a-z-]+)$')) {
     Write-Output 'refused: -Set is one word, needs -LeaveOut and known -Arms, and goes with no -NoneNear, -BuildOnly or -BallPx'; exit 2
   }
+  if (@($todo -match '-(mined|random)$') -and -not ($Mined -and $HoldBack)) { Write-Output 'refused: the arms -mined and -random need -Mined and -HoldBack'; exit 2 }
 } elseif ($LeaveOut -or $Absent) { Write-Output 'refused: -LeaveOut and -Absent need -Set'; exit 2 }
 
 . "$PSScriptRoot\run_together.ps1"
@@ -108,11 +115,22 @@ try {
   } elseif ($Set) {
     if (-not (Test-Path "$data\manifest.json")) { Say 'refused: -Set needs finished data'; exit 2 }
     foreach ($arm in $todo) {
-      $a = @('training.experiments.hare.reference_check', 'leave-out', '--data', $data, '--out', "$Work\set-$Set-$arm.json", '--games') + $LeaveOut
+      $kind = $arm -replace '-(mined|random)$', ''
+      $chosen = "$Work\set-$Set-$arm.json"
+      if ($kind -ne $arm) {
+        if ((Test-Path $chosen) -and (Test-Path "$data-$arm-$Set\manifest.json")) { Say "kept: the data of $arm"; continue }
+        foreach ($old in $chosen, "$data-$arm-$Set") { if (Test-Path $old) { Rename-Item $old "$(Split-Path $old -Leaf).unfinished-$(Get-Date -Format HHmmss)" } }
+        $chosen = "$Work\set-$Set-$arm-before.json"
+      }
+      $a = @('training.experiments.hare.reference_check', 'leave-out', '--data', $data, '--out', $chosen, '--games') + $LeaveOut
       if ($Absent) { $a += @('--absent') + $Absent }
-      if ($arm -match '^(level-)?no-(.+)$') { $a += '--drop', $Matches[2]; if ($Matches[1]) { $a += '--level' } }
-      if ($arm -eq 'clean') { $a += '--drop', 'unsure', 'filled-in', '--level' }
+      if ($kind -match '^(level-)?no-(.+)$') { $a += '--drop', $Matches[2]; if ($Matches[1]) { $a += '--level' } }
+      if ($kind -eq 'clean') { $a += '--drop', 'unsure', 'filled-in', '--level' }
       Run $a
+      if ($kind -ne $arm) {
+        Run (@('training.experiments.hare.mine_finds', 'join', '--data', $data, '--selection', $chosen, '--mined', $Mined, '--part', ($arm -split '-')[-1],
+               '--most', "$MostPairs", '--out', "$data-$arm-$Set", '--out-selection', "$Work\set-$Set-$arm.json", '--hold-back') + $HoldBack)
+      }
     }
   } else { Run (@('training.experiments.hare.build_clips', '--spec', $Spec, '--out', $data,
          '--stage', (Join-Path $Work 'stage'), '--hwaccel') + $held) }
@@ -124,7 +142,8 @@ try {
       $out = Join-Path $Work "runs\$name"
       if (-not (Test-Path "$out\manifest.json")) {
         if (Test-Path $out) { Rename-Item $out "$(Split-Path $out -Leaf).unfinished-$(Get-Date -Format HHmmss)" }
-        $a = @('training.experiments.hare.train', '--data', $data, '--out', $out,
+        $from = if ($Set -and $arm -match '-(mined|random)$') { "$data-$arm-$Set" } else { $data }
+        $a = @('training.experiments.hare.train', '--data', $from, '--out', $out,
                '--holdout', 'training/holdouts/hare.json', '--epochs', '30', '--crop', '256',
                '--workers', "$Workers", '--seed', "$seed", '--require-clean')
         if ($Unpacked) { $a += '--unpacked', (Join-Path $Work 'unpacked') }
