@@ -1,5 +1,6 @@
 """The panel test's draw and answers (training/experiments/hare/panel_test.py)."""
 
+import json
 import random
 from collections import Counter
 from types import SimpleNamespace
@@ -7,6 +8,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from training.data_prep.game_sidecars import HoldOut
 from training.experiments.hare import panel_test as p
 
 
@@ -144,3 +146,24 @@ def test_the_hardest_moment_of_a_game_is_taken_first():
     }
     both = p.choose(pool, {("neither", "near"): 2}, random.Random(3))
     assert {m["t"] for m in both} == {4}
+
+
+def test_a_held_out_set_of_an_open_game_is_never_drawn(tmp_path, monkeypatch):
+    gj = {
+        "game_id": "heat__2026.01.01_vs_X_home",
+        "segments": [{"seg": "s", "global_offset": 0, "frames": 900, "fps": 20.0, "w": 7680, "h": 2160}],
+        "field_polygon": [[149.8, 1091.9], [2294.4, 1652.8], [3720.2, 1760.2], [5399.0, 1706.1], [7208.2, 1231.5]]
+        + [[5331.7, 322.2], [4337.2, 161.1], [3696.2, 119.3], [3169.0, 137.2], [2282.4, 179.0]],
+    }  # fmt: skip
+    row = {"seg": "s", "a": "ball", "p": [4000.0, 600.0], "src": "human", "ts": "t"}
+    rows = [row | {"f": 100, "set": "open"}, row | {"f": 200, "set": "held"}]
+    finds = [{"seg": "s", "f": f, "x": 4300.0, "y": 600.0, "conf": 0.5} for f in (100, 200)]  # fmt: skip
+    for name, lines in (("ball_labels.jsonl", rows), (p.REFERENCE, finds)):
+        (tmp_path / name).write_text("\n".join(map(json.dumps, lines)) + "\n")
+    monkeypatch.setattr(p, "active_ranges", lambda gj: [(0, 900)])
+    held = HoldOut(sets=frozenset({"held"}))
+    assert [m["t"] for m in p.moments(tmp_path, gj, HoldOut())] == [100, 200]
+    got = p.moments(tmp_path, gj, held)
+    assert [(m["t"], m["side"], m["kinds"]) for m in got] == [(100, "far", ["pair"])]
+    assert p.CUT_PX[0] <= got[0]["cut"] <= p.CUT_PX[1]
+    assert [r["set"] for r in p.offs(tmp_path, gj, held)] == ["open"]

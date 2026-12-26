@@ -19,7 +19,7 @@ whole when one of its sets of marks fits the finds far better some frames earlie
 ``gather`` reads the judges' saved answers (``answers/<first, second or third>/batch01.txt``) into ``answers.csv``. With ``--third`` it writes
            batches of the moments where the first two judges differ, for the third.
 
-Held-out games are refused. The pictures show players: keep them out of the repository.
+Held-out games are refused, and so are held-out sets of marks in the others. The pictures show players: keep them out of the repository.
 Usage: run_panel_test.ps1 runs ``count`` and ``draw`` as a job; ``gather`` needs no video.
 """
 
@@ -130,10 +130,11 @@ def passages(times, fps: float) -> dict[int, int]:
     return out
 
 
-def marks_of(folder: Path, gj: dict) -> tuple[dict, dict, dict]:
+def marks_of(folder: Path, gj: dict, held) -> tuple[dict, dict, dict]:
     """The usable verdicts of a game, its marks ``{t: spot}`` and the set each mark comes from."""
     offsets = seg_offsets(gj["segments"])
-    verdicts = verdict_tuples(label_verdicts(folder / "ball_labels.jsonl"))
+    rows = label_verdicts(folder / "ball_labels.jsonl", holdout=held, game_id=gj["game_id"])  # fmt: skip
+    verdicts = verdict_tuples(rows)
     verdicts = without_doubtful(verdicts, gj["game_id"], offsets)
     verdicts = keep_active(verdicts, offsets, active_ranges(gj))
     marks = {offsets[s] + f: v[1] for (s, f), v in verdicts.items() if v[0] == "ball"}
@@ -141,9 +142,9 @@ def marks_of(folder: Path, gj: dict) -> tuple[dict, dict, dict]:
     return verdicts, marks, sets
 
 
-def offs(folder: Path, gj: dict) -> list[dict]:
+def offs(folder: Path, gj: dict, held) -> list[dict]:
     """How far the nearest find lies from the marks of each set, ``SHIFTS`` frames earlier or later."""
-    _, marks, sets = marks_of(folder, gj)
+    _, marks, sets = marks_of(folder, gj, held)
     wanted = {t + k for t in marks for k in SHIFTS}
     seen = finds_at(folder / REFERENCE, seg_offsets(gj["segments"]), wanted)
     out = []
@@ -177,10 +178,10 @@ def mistimed(rows: list[dict]) -> bool:
     return False
 
 
-def moments(folder: Path, gj: dict, sure: float = SURE) -> list[dict]:
+def moments(folder: Path, gj: dict, held, sure: float = SURE) -> list[dict]:
     """Every moment of a game that offers a question, with the kinds it can serve."""
     offsets = seg_offsets(gj["segments"])
-    verdicts, marks, _ = marks_of(folder, gj)
+    verdicts, marks, _ = marks_of(folder, gj, held)
     size = (int(gj["segments"][0]["w"]), int(gj["segments"][0]["h"]))
     field = build_field_geometry(
         np.asarray(gj["field_polygon"], float), image_size=size
@@ -277,12 +278,11 @@ def picture(rows: dict[str, list]) -> np.ndarray:
     return np.vstack(parts)
 
 
-def games_of(a) -> list[tuple[Path, dict]]:
-    held = load_hare_holdout(a).games
+def games_of(a, held) -> list[tuple[Path, dict]]:
     out = []
     for folder in a.game_dir:
         gj = json.loads((folder / "game.json").read_bytes())
-        if gj["game_id"] in held:
+        if gj["game_id"] in held.games:
             raise SystemExit(f"refused: {gj['game_id']} is held out")
         refuse_role(gj["game_id"], "test")
         if int(gj["segments"][0]["w"]) != WIDTH:
@@ -292,17 +292,17 @@ def games_of(a) -> list[tuple[Path, dict]]:
 
 
 def count(a) -> None:
-    pool = []
-    for folder, gj in games_of(a):
-        rows = offs(folder, gj)
+    pool, held = [], load_hare_holdout(a)
+    for folder, gj in games_of(a, held):
+        rows = offs(folder, gj, held)
         for row in rows:
             print(json.dumps(row), flush=True)
         if mistimed(rows):
             print(f"{gj['game_id']} is left out: marks or finds are mistimed")
             continue
-        pool += moments(folder, gj)
+        pool += moments(folder, gj, held)
         for sure in a.sure:
-            got = moments(folder, gj, sure)
+            got = moments(folder, gj, held, sure)
             row = {"game": gj["game_id"], "sure": sure}
             for kind, where in WANTED:
                 mine = [m for m in got if kind in m["kinds"] and m["side"] == where]
@@ -323,11 +323,14 @@ def write_csv(path: Path, rows: list[dict]) -> None:
 def draw(a) -> None:
     if a.out.exists():
         raise SystemExit(f"refused: {a.out} exists")
-    version, games = run_version.capture(a), games_of(a)
+    version, held = run_version.capture(a), load_hare_holdout(a)
+    games = games_of(a, held)
     if len(games) < 4:
         raise SystemExit("refused: at least four games")
-    games = [(folder, gj) for folder, gj in games if not mistimed(offs(folder, gj))]
-    pool = [m for folder, gj in games for m in moments(folder, gj)]
+    games = [
+        (folder, gj) for folder, gj in games if not mistimed(offs(folder, gj, held))
+    ]
+    pool = [m for folder, gj in games for m in moments(folder, gj, held)]
     chosen = choose(pool, WANTED, random.Random(SEED))
     if a.dry:
         used = {m["passage"] for m in chosen}
