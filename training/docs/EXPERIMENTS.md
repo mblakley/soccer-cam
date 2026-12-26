@@ -2,6 +2,31 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Result, second game: with a second choosing `b-hare6-prev` has 86% of the marks within 3 widths on Lakefront 06.07 and fails the closed rule by the interval only
+
+Detector B was trained on this game too. MacBook, commit 25248a80, 504 marks in play (near 98, far 406). Players at every look for `b` and `b-hare6-prev`, at every 4th for `b-hare-h`. "With strips" waits for the measured ratio.
+
+| way | right | near | far | within 3 widths | in the picture | gaps over 5 s | wrong object | with the strong path | tiles a look | hours as counted | with players every 4th look | with strips |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `b` | 460 (91%) | 86 (88%) | 374 (92%) | 379 (75%) | 497 (99%) | 7 | 1.7% | 86.8% | 60 | 42.1 | 39.7 | - |
+| `b-hare6-prev` | 450 (89%) | 91 (93%) | 359 (88%) | 360 (71%) | 491 (97%) | 3 | 1.4% | 76.0% | 5.3 | 12.5 | 10.1 | |
+| `b-hare6-prev-twice` | 454 (90%) | 91 (93%) | 363 (89%) | 435 (86%) | 491 (97%) | 3 | 1.3% | 77.9% | 6.3 | 13.9 | 11.5 | |
+| `b-hare-h` | 408 (81%) | 80 (82%) | 328 (81%) | 319 (63%) | 457 (91%) | 30 | 5.6% | 65.9% | 1.8 | 5.7 | 5.7 | |
+| `b-hare-h-twice` | 411 (82%) | 80 (82%) | 331 (82%) | 388 (77%) | 459 (91%) | 31 | 6.0% | 67.3% | 2.8 | 7.0 | 7.0 | |
+
+**Within 3 ball widths by the mark's distance from a look, before and after**
+
+| way | at a look (231) | 4 frames away (244) | other (29) | all, net (interval) |
+|---|---|---|---|---|
+| `b-hare6-prev` | 191 (83%) to 194 (84%) | 150 (61%) to 220 (90%) | 19 to 21 | +75 (+17 to +153) |
+| `b-hare-h` | 157 (68%) to 162 (70%) | 137 (56%) to 199 (82%) | 25 to 27 | +69 (+19 to +135) |
+
+- **Closed rule against `b`:** `b-hare6-prev-twice` -1.2 points, lower end -5.2 (may be -4), near +5.1, far -2.7, no new stretch over 5 s: it fails by the lower end alone, and by the hours. `b-hare-h-twice` -9.7 (-17.5), near -6.1, far -10.6: fails on the marks, at 7.0 hours.
+- **Right positions against the first path:** `b-hare6-prev` 5 won, 1 lost, +4 (-1 to +10); `b-hare-h` 4 and 1, +3 (-2 to +9).
+- **Longest hold on a wrong object** against the strong path 12.0 s for both, before 37.7 s; by the marks none and 2.0 s, as before.
+- **Both games.** 646 of 784 marks within 3 widths (82%) for `b-hare6-prev-twice`, 577 (74%) for `b`. The gain is at the marks 4 frames away; at a look it is 83 to 84%, so there the limit is now how close Detector B's find lies to the ball, or whether the path is on it at all. The interval is wide because these marks come in runs.
+- **Neither way is inside the closed rule's marks part on both games,** so the second choosing alone does not name a design. Its first path has to lose fewer balls.
+
 ## 2026-12-26 — Result, first game: a second choosing with a tile between two looks (`-twice`) brings 18 more marks within 3 widths to `b-hare6-prev` on Fairport 05.30; both ways still fail the closed rule
 
 Detector B was trained on this game. The tile between two looks was found to help on these marks before (`+tile`, below). MacBook, commit 25248a80, 280 marks in play (near 70, far 210). Hours with players at every look as counted for `b` and `b-hare6-prev`, at every 4th look for `b-hare-h`. The column "with strips" is empty until the ratio is measured on real frames.
