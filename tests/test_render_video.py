@@ -2,8 +2,10 @@
 
 import json
 import logging
+import re
 import sys
 import threading
+from fractions import Fraction
 
 import av
 import cv2
@@ -442,7 +444,105 @@ def test_a_chip_that_fails_in_mid_film_is_replaced_by_the_cpu(
     out = _render(tmp_path, "out.mp4")
     assert failed == [part]
     assert "starting again on the CPU" in caplog.text
+    assert re.search(r"stopped after \d+ pictures, at 0\.\d\d s", caplog.text)
     assert _pts(out) == source
+
+
+def _camera_clip(path, frames):
+    """Like a camera's: sound, uneven steps, and here and there a picture left out."""
+    steps = [4500, 4590, 4410, 9000, 4590, 4500, 4500, 2250, 9090]
+    pts = [0]
+    while len(pts) < frames:
+        pts.append(pts[-1] + steps[len(pts) % len(steps)])
+    with av.open(str(path), "w") as out:
+        video = out.add_stream("libx264", rate=20, options={"bf": "0"})
+        video.width, video.height, video.pix_fmt = W, H, "yuv420p"
+        video.codec_context.time_base = Fraction(1, 90000)
+        sound = out.add_stream("aac", rate=16000)
+        for i, at in enumerate(pts):
+            shown = np.roll(_scene(), 5 * i, axis=1)
+            frame = av.VideoFrame.from_ndarray(shown, format="rgb24")
+            frame.pts, frame.time_base = at, Fraction(1, 90000)
+            out.mux(video.encode(frame))
+        out.mux(video.encode())
+        for i in range(pts[-1] * 16000 // 90000 // 1024):
+            noise = np.random.default_rng(i).normal(0, 0.1, (1, 1024))
+            heard = av.AudioFrame.from_ndarray(noise.astype(np.float32), "fltp", "mono")
+            heard.rate, heard.pts = 16000, i * 1024
+            out.mux(sound.encode(heard))
+        out.mux(sound.encode())
+
+
+def _packets(path, kind):
+    with av.open(str(path)) as media:
+        stream = next(s for s in media.streams if s.type == kind)
+        return [
+            (float(p.pts * p.time_base), float(p.dts * p.time_base), p.size)
+            for p in media.demux(stream)
+            if p.size
+        ]
+
+
+@pytest.mark.parametrize("between", ["0", "3"])  # with and without B-pictures
+def test_an_encoder_whose_decode_times_go_back_does_not_stop_the_film(
+    tmp_path, monkeypatch, caplog, between
+):
+    """Intel's did, by 33 ticks, after a picture that the camera had left out."""
+    frames = 90
+    _camera_clip(tmp_path / "in.mp4", frames)
+    (tmp_path / "path.json").write_text(
+        json.dumps({"g_start": 0, "frames": [[W / 2, H / 2, 60.0]] * frames}),
+        encoding="utf-8",
+    )
+    _stand_in_chip(monkeypatch)
+    monkeypatch.setattr(render_video, "_INTEL_ENCODER_OPTIONS", {"bf": between})
+    real_stream = render.add_render_stream
+
+    class Estimating:
+        def __init__(self, stream):
+            self.stream, self.last = stream, None
+
+        def __getattr__(self, name):
+            return getattr(self.stream, name)
+
+        def encode(self, *frame):
+            packets = self.stream.encode(*frame)
+            for packet in packets:
+                if self.last is not None:
+                    packet.dts = self.last - 33
+                self.last = packet.dts
+            return packets
+
+    monkeypatch.setattr(
+        render, "add_render_stream", lambda *args: Estimating(real_stream(*args))
+    )
+    out = _render(tmp_path, "out.mp4")
+    assert "starting again" not in caplog.text
+    assert _pts(out) == _pts(tmp_path / "in.mp4")
+    assert _packets(out, "audio") == _packets(tmp_path / "in.mp4", "audio")
+    pictures = _packets(out, "video")
+    assert len(pictures) == frames
+    assert (sorted(pictures) != pictures) == (between != "0")
+    decode = [dts for _, dts, _ in pictures]
+    assert all(a < b for a, b in zip(decode, decode[1:], strict=False))
+    assert all(dts <= pts for pts, dts, _ in pictures)
+
+
+def test_decode_times_rise_over_a_left_out_picture_and_never_pass_the_picture():
+    """The pictures' times, and the order in the file, around such a gap."""
+    shown = [0, 4500, 9090, 13500, 22500, 27090, 31590, 36090, 40590]
+    in_file = [0, 22500, 9090, 4500, 13500, 40590, 31590, 27090, 36090]
+    times = render_video.DecodeTimes(Fraction(20), Fraction(1, 90000))
+    for pts in shown:
+        times.picture(pts)
+    got = []
+    for pts in in_file:
+        packet = av.Packet(1)
+        packet.pts = pts
+        times.stamp(packet)
+        assert packet.dts <= pts
+        got.append(packet.dts)
+    assert got == [-9000, -4500, *shown[:-2]]
 
 
 @pytest.mark.parametrize("missing", [0, 5, 11])
