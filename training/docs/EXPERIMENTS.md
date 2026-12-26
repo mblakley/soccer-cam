@@ -2,6 +2,26 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: the candidate, the pointer in the scorer's order with a second choosing (`b-hareKs-prev-twice`), its third game Fairport 05.28, and its limit of 150 px. Fixed before a way in the scorer's order is counted
+
+Written while `-twice` is being counted on Fairport 05.30 with its table unread, and before a tile or a path of `b-hareKs-prev` is counted.
+
+**The candidate.** The first path is one of `b-hare1s-prev`, `b-hare2s-prev`, `b-hare3s-prev` (entry below). The second choosing is the one of `-twice`, unchanged: one tile of Detector B at the frame between two looks. K is taken from the table of the three ways:
+
+1. Of the ways inside the marks part of the closed rule on both games (points, near and far, no new stretch over 5 s), the one with the fewest tiles a look, both games' means averaged.
+2. If none is inside, the one with the most marks right, both games added, of those whose reckoned hours are under 8 on both games.
+3. If none is under 8 hours on both games, the one with the most marks right. (This third step was added here; the order given had two.)
+
+**Counted,** in the same folders and on the same commit as the three ways: the candidate on Fairport 05.30 and Lakefront 06.07, players at every 4th look. The closed rule against `b` with all columns; against its first path the marks gained and lost with the interval; and within 3 ball widths, before and after, in three groups of marks: at a look, 4 frames away, other.
+
+**The third game.** Fairport 05.28, whose marks no pointer way has been judged on: `b`, `b-hare6-prev`, the candidate's first path and the candidate, same columns. The scorer's weights are those fitted on the other two games together (`weights_fit_both.json`). K is not chosen again there. Detector B was trained on all three games, so none of the three says how the candidate does on a game new to Detector B. The scorer has not seen Fairport 05.28.
+
+**The limit beside the field.** For the candidate alone the Hare's finds farther than 150 px beyond the outline are dropped before the best K are taken (`b-hareKs-prev-150-twice`), on Fairport 05.30 and Lakefront 06.07, against the candidate. The scorer's probabilities are the same; its count of finds elsewhere is not made again on the narrower finds. 100 px is not counted: 8 of 280 and 22 of 504 marks lie beyond it, more than the closed rule allows to be lost.
+
+**Known beforehand: the hours.** With the Hare's crops of the whole field at every look and a second choosing, the reckoned hours are 7.7 on Fairport 05.30 and 7.9 on Lakefront 06.07 before the first path's own tiles, and each tile a look adds 0.62. The first path needs about one tile or more. So the candidate cannot pass the hours part of the closed rule in this form, whatever its marks. Its marks say whether it is worth making the Hare's part cheaper.
+
+**Order.** The candidate and the third game go before the limit. Finds of the best 24, `-8c12` and the score map are counted only when the computer would stand idle; `mix0v` is not counted, and neither are the limits of 150 and 100 px for `mix0`, `b-hare6-prev` and `b-hare-h`.
+
 ## 2026-12-26 — Planned: the pointer's tiles chosen in the scorer's order (`b-hare1s-prev`, `b-hare2s-prev`, `b-hare3s-prev`). Fixed before a tile or a path is counted
 
 Known beforehand: the scorer's three pieces were chosen on the marks of these two games (its weights always come from the other game), and Detector B was trained on both. At 405 marks of the two games the ball is the Hare's best find at 200 in raw order and at 272 in the scorer's; among the best 3 at 279 and 319; among the best 6 at 310 and 336. The results of `b-hare3-prev` and `b-hare6-prev` further below are known too.
