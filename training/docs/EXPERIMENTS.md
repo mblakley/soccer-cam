@@ -273,6 +273,8 @@ other readings were never compared on marks and will not be.
 The counts of `beside` come from paths chosen by the code of this branch. The product branch `feat/ball-path-beside-field` has only that one charge, as the setting `select_framer_doubt_far_balls`. `product_path.py` gives the product's own code the finds the experiment's path of Fairport 05.30 was chosen
 from, in a process that sees no other `video_grouper`, and compares every look. It passes only if all are the same. Nothing more is built on that branch before.
 
+**Result: passed.** Product `1a16999d` with `select_framer_doubt_far_balls = beside_the_field` against the experiment's path made at `d7a8cf8f`: all 17,177 looks have the same position (largest difference 0 px), and all 82,760 camera frames are the same.
+
 ## 2026-12-26 — Planned: only the place of a find is graded, its score counts as today. The rule, before any fit
 
 **This form was thought of after the small form's result on these three games was seen.** (The entry below.)
