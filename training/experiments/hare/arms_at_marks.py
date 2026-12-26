@@ -8,6 +8,10 @@ The rule (2026-12-25, fixed before any of these models was trained), on marks in
 with the largest share of near marks where the ball is the best find, provided its far share is at most ``--far-loss``
 points below the first arm's (``plain``). No arm meets that, or none is ahead near: the first arm.
 
+A tie (added 2026-12-26, after four of the five arms were scored and before the fifth was read; until then the program took the
+earlier arm): arms that meet the far condition and lie within ``NEAR_BAND`` marks of the largest near count are tied. Of these the one
+with the most far marks where the ball is the best find, then the one with the fewest seconds a look (``--look-s``).
+
 ``first in one window`` does not enter the rule: is the ball the best of the finds within ``WINDOW_PX`` of its mark, sideways and up and
 down? It is the most a hare can reach that looks at one crop centred on the ball, and only roughly that, since the finds come from
 the crops of a whole-field look.
@@ -23,6 +27,7 @@ import math
 from pathlib import Path
 
 WINDOW_PX = 128.0  # half a crop
+NEAR_BAND = 2  # near marks; one or two decide nothing
 
 
 def named(text: str) -> tuple[str, Path]:
@@ -102,7 +107,7 @@ def table(arms: dict[str, list[dict]]) -> dict:
     return out
 
 
-def choose(arms: dict[str, dict], far_loss: float) -> str:
+def choose(arms: dict[str, dict], far_loss: float, look_s=None) -> str:
     """The arm the rule names; the first arm is the one to beat."""
 
     def share(name, side):
@@ -113,7 +118,19 @@ def choose(arms: dict[str, dict], far_loss: float) -> str:
 
     names = list(arms)
     fit = [n for n in names if share(n, "far") >= share(names[0], "far") - far_loss - 1e-9]  # fmt: skip
-    return max(fit, key=lambda n: share(n, "near"))  # a tie goes to the earlier one
+
+    def first(name, side):
+        return arms[name]["all games"][f"in play, {side}"]["first"]
+
+    most = max(first(n, "near") for n in fit)
+    tied = [n for n in fit if first(n, "near") >= most - NEAR_BAND]
+    far = max(first(n, "far") for n in tied)
+    tied = [n for n in tied if first(n, "far") == far]
+    if len(tied) > 1:
+        if not look_s or any(n not in look_s for n in tied):
+            raise SystemExit(f"refused: {', '.join(tied)} are tied near and far; --look-s must name their seconds a look")  # fmt: skip
+        tied.sort(key=lambda n: look_s[n])
+    return tied[0]
 
 
 def main(argv=None):
@@ -123,12 +140,13 @@ def main(argv=None):
     ap.add_argument("--near-y", type=float, default=1000)
     ap.add_argument("--tolerance", type=float, default=30)
     ap.add_argument("--far-loss", type=float, default=2.0)
+    ap.add_argument("--look-s", nargs="+", default=[], help="NAME=SECONDS a look over the whole field, for a tie near and far")  # fmt: skip
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
     play = {game: read_play(path) for game, path in a.marks}
     arms = {n: read_arm(d, play, a.near_y, a.tolerance) for n, d in a.scores}
     doc = table(arms)
-    doc["chosen"] = choose(doc["arms"], a.far_loss)
+    doc["chosen"] = choose(doc["arms"], a.far_loss, {n: float(s) for n, _, s in (t.partition("=") for t in a.look_s)})  # fmt: skip
     a.out.write_text(json.dumps(doc, indent=1))
     for name, games in doc["arms"].items():
         for game, parts in games.items():

@@ -87,3 +87,20 @@ def test_one_window_on_the_ball_leaves_only_the_rivals_beside_it(tmp_path):
     near = run(tmp_path, "--marks", f"g={csv}", plain=folder)["arms"]["plain"]["g"]
     assert near["in play, near"]["first"] == 0
     assert near["in play, near"]["first in one window"] == 1
+
+
+def test_a_tie_near_the_camera_goes_to_the_better_far_side():
+    def arms(**counts):
+        part = lambda first, marks: {"first": first, "marks": marks}  # noqa: E731
+        return {n: {"all games": {"in play, near": part(near, 235), "in play, far": part(far, 639)}} for n, (near, far) in counts.items()}  # fmt: skip
+
+    four = {"plain": (131, 360), "sized": (138, 352), "level": (138, 366)}
+    assert am.choose(arms(**four), 2.0) == "level"
+    assert am.choose(arms(**four | {"level": (136, 366)}), 2.0) == "level"
+    assert am.choose(arms(**four | {"level": (135, 366)}), 2.0) == "sized"
+    # too weak on the far side: neither chosen nor the one the others are measured by
+    assert am.choose(arms(**four, lossy=(150, 340)), 2.0) == "level"
+    even = arms(**four | {"level": (137, 352)})
+    with pytest.raises(SystemExit, match="look-s"):
+        am.choose(even, 2.0)
+    assert am.choose(even, 2.0, {"sized": 0.53, "level": 0.48}) == "level"

@@ -236,6 +236,11 @@ without the unchecked positions in its earlier form.
 
 **The rule** (`arms_at_marks.py`), on marks in play, the three games together: the arm with the largest share of near marks where the ball is the best find goes on, provided its far share is at most 2 points below `plain`'s. If none is ahead or none meets that: `plain`.
 
+**The tie-break, added on 2026-12-26 after four of the five arms were scored and before the fifth was read.** The rule did not say what a tie means; the program took the earlier arm, which would have named `sized10`. Now: arms whose near count lies within 2 marks of the largest, and whose far share is at most 2 points below `plain`'s, are tied; of these the one with the most far
+marks where the ball is the best find is chosen; if still tied, the one with the fewest seconds a look at 200 px. With 235 near marks one mark decides nothing, and the rule's second concern is the far ball.
+- On the four arms (near of 235 / far of 639 in play): `plain` 131 / 360, `sized10` 138 / 352, `no-unchecked-near` 121 / 339, `level-no-unchecked-near` 138 / 366. So `level-no-unchecked-near` is searched with, until the fifth arm is scored by the same rule.
+- The first three were scored on the processor, the fourth and fifth on the card. If the fourth, scored on the processor, falls more than 2 near marks under `sized10` or more than 2 points under `plain` far away, it is out and the rule is applied to the rest.
+
 **After it.** The three games are searched whole with that model every 8 frames, and the ways of "the hare at every look on an ordinary PC" are counted on those finds by the rule of that entry. A second seed of the chosen arm is scored at the marks as a check.
 
 **Limits.** One seed an arm: a small lead can be chance. The three games have been looked at many times by the choosers, only not by this hare. The data also differs from the kept hare's, so a difference to it is not due to the left-out games alone.
