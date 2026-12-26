@@ -10,7 +10,8 @@ does as well, what helped is that the whole searched area is shown, not that the
           ``LINE_PX``) and the best ``INSIDE`` others. Each is a pair with a random place of the same frame and zone. A find or place is left out if the
           second finder has one of ``THERE`` or more within ``WIDTHS`` ball widths of it or anywhere in the ``SIDE`` px square around it, the only part
           that is taught, or if the mark lies in that square. Only pairs that keep both stay. One pass over the video.
-          Writes ``<out>/<game>/samples/<i>.npz``, ``samples.jsonl`` and ``DONE`` in the form of ``build_clips``.
+          Writes ``<out>/<game>/samples/<i>.npz``, ``samples.jsonl`` and ``DONE`` in the form of ``build_clips``, but with only the pictures the
+          model looks at (3 of the 9), so only a model with the same pictures can be trained with them.
 ``join``  The data a model was trained on, with one part (``mined`` or ``random``) of the new examples added: a new data folder (the old files are
           linked, not copied) and its selection. Pairs of ``--hold-back`` games stay out; more pairs than ``--most`` are thinned at random, the same
           ones for both parts.
@@ -29,6 +30,7 @@ import argparse
 import json
 import math
 import os
+import shutil
 import time
 from collections import Counter
 from pathlib import Path
@@ -189,6 +191,7 @@ def cut(a) -> None:
     into = a.out / gid
     if (into / "DONE").exists():
         raise SystemExit(f"refused: {into} is finished")
+    shutil.rmtree(into, ignore_errors=True)  # what a stopped run left
     (into / "samples").mkdir(parents=True)
     a.stage.mkdir(parents=True, exist_ok=True)
     segments = sorted(gj["segments"], key=lambda s: int(s["global_offset"]))
@@ -206,7 +209,8 @@ def cut(a) -> None:
     config = DetectorConfig(polygon=box, src_w=size[0], src_h=size[1], video_rotation=rotation)  # fmt: skip
     second = DetrBoxDetector(ort.InferenceSession(str(a.second), providers=[a.provider]), config)  # fmt: skip
     rng = np.random.default_rng([a.seed, *gid.encode()])
-    wanted = {t + d for t in marks for d in range(-RADIUS, RADIUS + 1)}
+    offsets = model.spec["offsets"]
+    wanted = {t + o for t in marks for o in offsets}
     kept: dict[int, np.ndarray] = {}
     rows, why, spent, full = [], Counter(), Counter(), 0
     began = time.time()
@@ -215,7 +219,7 @@ def cut(a) -> None:
         kept[g] = img
         for old in [k for k in kept if k < g - 2 * RADIUS]:
             del kept[old]
-        t = g - RADIUS
+        t = g - max(offsets)
         if t not in marks:
             continue
         tick = time.time()
@@ -234,7 +238,7 @@ def cut(a) -> None:
                 if part == "mined":
                     r["score"] = pair["score"]
                 x0, y0 = r["window"]
-                save_npz(into / "samples" / f"{r['i']}.npz", {f"f{k}": jpeg(np.ascontiguousarray(kept[t - RADIUS + k][y0 : y0 + STORE, x0 : x0 + STORE])) for k in range(2 * RADIUS + 1)})  # fmt: skip
+                save_npz(into / "samples" / f"{r['i']}.npz", {f"f{o + RADIUS}": jpeg(np.ascontiguousarray(kept[t + o][y0 : y0 + STORE, x0 : x0 + STORE])) for o in offsets})  # fmt: skip
                 rows.append(r)
         run_version.progress(f"frame {t}, the last is {max(marks)}; {len(rows) // 2} pairs")  # fmt: skip
         spent["frames"] += 1
@@ -247,7 +251,7 @@ def cut(a) -> None:
         run_version.check_unchanged(version)
     done = {
         "schema": SCHEMA, "game": gid, "game_json_sha256": sha256_bytes(raw), "holdout": holdout.record(), "trial": a.trial, "marks": counted,
-        "frames": len(marks), "pairs": len(rows) // 2, "pairs by zone": dict(Counter(r["zone"] for r in rows[::2])), "finds": dict(sorted(why.items())),
+        "frames": len(marks), "clips read": len({s["seg"] for s in segments for t in marks if 0 <= t - int(s["global_offset"]) < int(s["frames"])}), "pairs": len(rows) // 2, "pairs by zone": dict(Counter(r["zone"] for r in rows[::2])), "finds": dict(sorted(why.items())),
         "frames with more balls by the second finder than its list holds": full, "tiles of the second finder": len(second.origins),
         "samples_jsonl_sha256": sha256_bytes(text.encode()), "seconds": round(time.time() - began),
         "seconds a frame": {k: round(v / len(marks), 2) for k, v in spent.items() if k != "frames"}, "version": version,

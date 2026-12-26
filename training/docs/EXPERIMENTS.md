@@ -2,6 +2,40 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: the model's own wrong finds as "not the ball" examples, and as many random places as control. Fixed before the first frame is mined
+
+**What the wrong finds are** (`wrong_best.py`, `level-no-unchecked-near`, the 874 marks in play of the three games it has not seen: near 235 in 93 passages, far 639 in 228, about 2% of the play; whole field and 200 px around it). The best find is wrong at 370:
+
+| best find | the ball | beside the field | on the outline (25 px) | feet | body | head | other |
+|---|---|---|---|---|---|---|---|
+| near, 235 | 138 | 44 | 18 | 18 | 8 | 7 | 2 |
+| far, 639 | 366 | 166 | 32 | 29 | 25 | 16 | 5 |
+
+57% of the wrong ones lie beside the field, 14% on its outline, 28% on players, and their median score is 0.83. A frame has about 14 to 17 finds of 0.3 or more off the ball. Detector B sees a ball at 53 of the 370, so most are not spare balls. In one window of 256 px laid on the ball the model is right at 752 (86%); of the 122
+wrong there, 42 are on players, 41 beside the field or on the outline, 26 close by.
+
+**What it was taught.** 10,188 examples: 8,311 with a ball, 1,349 random empties, all drawn INSIDE the outline, and 528 wrong finds of earlier models from four games. The 200 px beside the field, searched in every look, were hardly ever shown empty.
+
+**Two arms.** Each is the recipe and the examples of `level-no-unchecked-near` (30 epochs, seed 0, plain crops) and as many examples more without a ball:
+
+- `mined`: finds of 0.3 or more on human-marked frames, farther than 3 ball widths from the mark and 60 px from one another. A frame gives at most 2 beside the field or on the outline and 3 others, the best ones.
+- `random`: for every mined find one random point in the same zone (beside, on the outline, inside) of the same frame, under the same guard. No find is used. It trains when a card stands idle after `mined`.
+
+If both come out alike, the lesson is to draw empties over the whole searched area. If `mined` is clearly ahead, it is to mine the model's own mistakes.
+
+**Marks.** At most 380 a game, evenly thinned, in play, not doubtful, none held out: Chili 05.27, BU15 06.07, Lakefront 06.10, Western NY 05.30, Cuyahoga Valley 2026.03.21, Hilton 06.08, Irondequoit 06.04, Upper 90 2026.05.10, GUFC 2025.05.13; about 1,730 in all. Hilton and GUFC are held back: mined, never trained on.
+The held-out list's own check (`refuse_role`, list sha256 `d0b4eeae01f5`) lets all nine through and refuses each of its twelve games, Chili 07.06 among them; the Chili game here is 05.27. The game judged on, Fairport 05.30, is not Western NY 05.30.
+
+**Guard: no real ball is taught as "not a ball".** Only the 192 px square around a place is taught. A place is dropped if the mark lies in the square, or Detector B, searching the same frame over the whole field and 300 px around it, has a find of 0.2 or more in the square or within 3 ball widths of the place. A pair stays only if both its places pass.
+Kept and dropped are counted by zone. Before any training 60 of the mined squares, drawn at random, go to one reader: is a ball visible, yes, no or cannot tell. More than 3 "yes" ends the arm. At most 8,311 pairs, as many as there are examples with a ball.
+
+**What had to be new in the trainer.** An example is a stored window of 768 px, a crop of 256 px is drawn from it at random, and a wrong find in the middle was inside the crop in about one draw of four; the rest taught nothing. An example can now name its place (`around`), and every crop shows it, as with a ball. Both arms use it, the
+examples `level-no-unchecked-near` was trained with do not have it and stay as they were.
+
+**Judged** by `arms_at_marks` against `level-no-unchecked-near` with the rule as it stands, on the three games; beside it the one-window column, the table above again, and the share of the held-back squares with a find of 0.3 or more (`mine_finds rate`, for both models, mined and random apart). One seed.
+
+**Order.** 40 marks for the time, then the mining, on the 1060 after the trial of the live search. Training and scoring on the 4070 after the count of Fairport 05.28.
+
 ## 2026-12-26 — Plan: the hare follows live at every frame, in one window where the ball should be
 
 **Why.** The ways of `two_stage_finds.py --watch` are counted from whole-field finds at every 8th frame: a find counts as seen if a

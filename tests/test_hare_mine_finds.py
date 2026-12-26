@@ -89,7 +89,7 @@ def test_both_parts_join_the_same_pairs_and_the_held_back_game_stays_out(tmp_pat
     (tmp_path / "set.json").write_text(json.dumps(selection))
     used = {}
     for part in mf.PARTS:
-        a = argparse.Namespace(mined=mined, data=data, selection=tmp_path / "set.json", part=part, hold_back=["h"], most=3, seed=0, out=tmp_path / part, out_selection=tmp_path / f"{part}.json")  # fmt: skip
+        a = argparse.Namespace(mined=mined, data=data, selection=tmp_path / "set.json", part=part, hold_back=["h"], most=3, seed=0, out=tmp_path / f"data-{part}", out_selection=tmp_path / f"{part}.json")  # fmt: skip
         mf.join(a)
         keep = json.loads(a.out_selection.read_bytes())["keep"]
         assert keep == {"a": [0, 2, 3, 4, 5], "h": [1]}
