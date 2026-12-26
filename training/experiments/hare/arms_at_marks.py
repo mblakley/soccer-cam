@@ -16,8 +16,13 @@ with the most far marks where the ball is the best find, then the one with the f
 down? It is the most a hare can reach that looks at one crop centred on the ball, and only roughly that, since the finds come from
 the crops of a whole-field look.
 
+Neither do these. ``wrong``: finds of 0.3 or more off the ball, the best one for each 60 px (``wrong_best``), printed for each mark. With ``--second``
+(Detector B's saved finds of the game) and ``--fields`` also how well the hare points: ``second sees`` counts the marks where Detector B lists a
+find within 3 ball widths (never under 30 px) at the saved look at most 2 frames away; of these ``pointed 1`` and ``pointed 3`` are the marks whose ball
+lies in the tile of Detector B that holds the hare's best find, or one of its best three.
+
 Usage: python -m training.experiments.hare.arms_at_marks --scores plain=DIR sized10=DIR
-       --marks GAME_ID=marks.csv ... --out table.json
+       --marks GAME_ID=marks.csv ... [--second GAME_ID=rows.json[,rows.json] ... --fields GAME_ID=field_polygon.json ...] --out table.json
 """
 
 import argparse
@@ -52,10 +57,44 @@ def count(marks: list[dict]) -> dict:
     for how in ("first", "among", "none"):
         out[how] = sum(m["how"] == how for m in marks)
     out["first in one window"] = sum(m["window"] == "first" for m in marks)
+    for what in ("wrong", "second sees", "pointed 1", "pointed 3"):
+        if marks and what in marks[0]:
+            out[what] = sum(m[what] for m in marks)
     return out
 
 
-def read_arm(folder: Path, play: dict, near_y: float, tolerance: float) -> list[dict]:
+def pointer(rows: list[Path], field: Path, size=(7680, 2160)):
+    """``(frame, ball, the hare's finds)`` -> does Detector B see the ball, and is it in the tiles the hare points at?"""
+    from training.experiments.hare.path_score import ball_diameter  # noqa: PLC0415
+    from training.experiments.hare.two_stage_finds import (  # noqa: PLC0415
+        Grid,
+        best,
+        field_band_rect,
+        join,
+    )
+
+    polygon = json.loads(field.read_bytes())["polygon"]
+    grid, width = Grid(field_band_rect(polygon, *size)), ball_diameter(polygon, size)
+    second = join(rows)
+
+    def ask(t, ball, finds) -> dict:
+        look = min(second, key=lambda s: abs(s - t))
+        if abs(look - t) > 2:
+            raise SystemExit(f"refused: Detector B has no saved look at frame {t}")
+        near = max(30.0, 3 * max(width(ball), 6.0))
+        sees = any(math.dist(f[:2], ball) <= near for f in second[look])
+        holds, out = grid.inside(*ball), {"second sees": sees}
+        for k in (1, 3):
+            tiles = [i for f in best(finds, k) for i in grid.holding(f[0], f[1])]
+            out[f"pointed {k}"] = bool(sees and any(holds[i] for i in tiles))
+        return out
+
+    return ask
+
+
+def read_arm(folder: Path, play: dict, near_y: float, tolerance: float, ask=None) -> list[dict]:  # fmt: skip
+    from training.experiments.hare.wrong_best import SURE, apart  # noqa: PLC0415
+
     total = json.loads((folder / "total.json").read_bytes())
     if set(total["games"]) != play.keys():
         raise SystemExit(f"refused: {folder} scored other games than the marks given")
@@ -72,7 +111,15 @@ def read_arm(folder: Path, play: dict, near_y: float, tolerance: float) -> list[
                     "in_play": play[game].get(r["t"]),
                     "how": judged(finds, (x, y), tolerance),
                     "window": judged(near, (x, y), tolerance),
+                    "wrong": len(
+                        apart(
+                            f
+                            for f in finds
+                            if f[2] >= SURE and math.dist(f[:2], (x, y)) > tolerance
+                        )
+                    ),
                 }
+                | (ask[game](r["t"], (x, y), finds) if ask else {})
             )
     return out
 
@@ -137,10 +184,19 @@ def choose(arms: dict[str, dict], far_loss: float, look_s=None, band=NEAR_BAND) 
     return tied[0]
 
 
+def more(c: dict) -> str:
+    out = f"; wrong finds a mark {c['wrong'] / c['marks']:.2f}" if c["marks"] else ""
+    if "second sees" in c:
+        out += f"; of {c['second sees']} the second finder sees, in the tile of the best find {c['pointed 1']}, of the best three {c['pointed 3']}"
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--scores", type=named, nargs="+", required=True)
     ap.add_argument("--marks", type=named, nargs="+", required=True)
+    ap.add_argument("--second", type=named, nargs="+", default=[])
+    ap.add_argument("--fields", type=named, nargs="+", default=[])
     ap.add_argument("--near-y", type=float, default=1000)
     ap.add_argument("--tolerance", type=float, default=30)
     ap.add_argument("--far-loss", type=float, default=2.0)
@@ -149,14 +205,19 @@ def main(argv=None):
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
     play = {game: read_play(path) for game, path in a.marks}
-    arms = {n: read_arm(d, play, a.near_y, a.tolerance) for n, d in a.scores}
+    fields, ask = dict(a.fields), None
+    if a.second or fields:
+        if not dict(a.second).keys() == fields.keys() == play.keys():
+            raise SystemExit("refused: --second and --fields must name every game of --marks")  # fmt: skip
+        ask = {g: pointer([Path(f) for f in str(rows).split(",")], fields[g]) for g, rows in a.second}  # fmt: skip
+    arms = {n: read_arm(d, play, a.near_y, a.tolerance, ask) for n, d in a.scores}
     doc = table(arms)
     doc["chosen"] = choose(doc["arms"], a.far_loss, {n: float(s) for n, _, s in (t.partition("=") for t in a.look_s)}, a.near_band)  # fmt: skip
     a.out.write_text(json.dumps(doc, indent=1))
     for name, games in doc["arms"].items():
         for game, parts in games.items():
             for part, c in parts.items():
-                print(f"{name:20} {game:45} {part:16} {c['marks']:5} marks: first {c['first']}, among {c['among']}, none {c['none']}; first in one window {c['first in one window']}")  # fmt: skip
+                print(f"{name:20} {game:45} {part:16} {c['marks']:5} marks: first {c['first']}, among {c['among']}, none {c['none']}; first in one window {c['first in one window']}{more(c)}")  # fmt: skip
     print(f"{doc['not_in_the_marks_table']} marks are not in the marks table; chosen by the rule: {doc['chosen']}")  # fmt: skip
 
 

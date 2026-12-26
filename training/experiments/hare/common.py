@@ -16,7 +16,9 @@ frames t-R..t+R, so training can vary crop size, frame count and channels withou
 
 import hashlib
 import json
+import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cv2
@@ -447,6 +449,14 @@ def build_strip_input(views: dict[int, np.ndarray], offsets, out=None) -> np.nda
     return x
 
 
+def place_planes(x0, y0, fw, fh, ww, hh) -> np.ndarray:
+    """The panorama x and y of every pixel of a crop, scaled to [-1, 1]."""
+    out = np.empty((2, hh, ww), np.float32)
+    out[0] = ((x0 + np.arange(ww, dtype=np.float32) + 0.5) / fw * 2 - 1)[None, :]
+    out[1] = ((y0 + np.arange(hh, dtype=np.float32) + 0.5) / fh * 2 - 1)[:, None]
+    return out
+
+
 def build_input(
     crops: dict[int, np.ndarray],
     offsets: list[int],
@@ -489,10 +499,7 @@ def build_input(
             i += 1
     if pos is not None:
         x0, y0, fw, fh = pos
-        xs = (x0 + np.arange(ww, dtype=np.float32) + 0.5) / fw * 2 - 1
-        ys = (y0 + np.arange(hh, dtype=np.float32) + 0.5) / fh * 2 - 1
-        x[i] = xs[None, :]
-        x[i + 1] = ys[:, None]
+        x[i : i + 2] = place_planes(x0, y0, fw, fh, ww, hh)
     return x
 
 
@@ -587,6 +594,20 @@ def score_predictions(preds, items, thresholds=(0.3, 0.5)) -> dict:
 
 def sha256_bytes(b: bytes) -> str:
     return hashlib.sha256(b).hexdigest()
+
+
+def copy_checked(source: Path, to: Path) -> Path:
+    """A copy with the SHA-256 of its original. The size is not enough: a copy that was cut short can have it."""
+
+    def digest(path):
+        with path.open("rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest()
+
+    shutil.copyfile(source, to)
+    with ThreadPoolExecutor(2) as pool:
+        if len(set(pool.map(digest, (source, to)))) != 1:
+            raise SystemExit(f"refused: the copy of {source.name} differs from it")
+    return to
 
 
 def code_hashes() -> dict[str, str]:

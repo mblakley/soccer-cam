@@ -1,5 +1,16 @@
 # Current Status
 
+## 2026-12-26, 9:10 — Hare: three lanes; this branch is the training loop
+
+- **The loop:** one training set or input changed in one way, trained, scored at the marks of the three judged games against the model that leads (`arms_at_marks`, first `level-no-unchecked-near`). In order: `mined`; `mined-xy` (the same data, the place in the panorama as two more channels); `random`; labels from a reference model, one judged
+  game left out at a time; a channel for inside, on or beside the outline; a wider Hare. Every second or third turn the three games are searched with the leader and `mix0` and `w1a` are chosen on its finds.
+- **Other lanes:** the ways to choose a path from saved finds are counted on `experiment/hare-squirrel`.
+- **Running.** 1060: mining of nine games. 4070: count of Lakefront 06.07 with Detector B in a few tiles, then the rest of the search of Fairport 05.28, then Sullivan 06.06 blind. MacBook: count of Fairport 05.30.
+- **A stopped copy looks whole.** The search of Fairport 05.28 refused after 5,367 of 5,984 looks: one clip had been copied while its job was stopped, and Windows gives a file its full size first. Clips are now used only if their SHA-256 is the original's. Lakefront 06.07 and Fairport 05.30 made all their looks (10,161 and 8,589) without a
+  decode error; their copies are deleted and cannot be checked any more.
+- **Tests on the MacBook, where parts of the ONNX runtime are missing or replaced by another test file's stand-in:** 19 to 30 fail there, depending on which files share a process, and the same ones without any change of this branch. All lie in `test_ball_detector_inference.py` (15), `test_hare_film_cpu.py` (8),
+  `test_ort_cuda.py` (4), `test_pipeline_steps.py` (4) and `test_detr_detector.py` (1). `test_hare_training_selection.py` needs torch and does not run there.
+
 ## 2026-12-26, 6:50 — Hare: one strong version is ready, an ordinary computer has none yet
 
 - **Strong PC:** `release-beside`, Detector B at every 4th frame: right at 764 of 874 marks in play (87.4%), ball in the picture at 856 (97.9%), three games, about 2% of the play. Detector B was trained on all three. The setting is in pull

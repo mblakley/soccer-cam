@@ -63,6 +63,7 @@ function Run([string[]]$a) {
   if ($LASTEXITCODE -ne 0) { Say "FAILED: exit code $LASTEXITCODE"; exit $LASTEXITCODE }
 }
 . "$PSScriptRoot\run_together.ps1"
+. "$PSScriptRoot\copy_clip.ps1"
 
 $dirty = & git status --porcelain
 if ($LASTEXITCODE -ne 0 -or $dirty) { Stop-Run 'refused: not a clean Git checkout' }
@@ -137,12 +138,9 @@ function Copy-Half([int]$half) {
     $a = $s.global_offset; $b = $a + $s.frames
     if ($halves[$half - 1][0] - 8 -ge $b -or $halves[$half - 1][1] + 8 -le $a) { continue }
     $from = Get-Item "\\$Server\video\$Game\$($s.seg).mp4"; $to = "$here\$($s.seg).mp4"
-    if (-not (Test-Path $to) -or (Get-Item $to).Length -ne $from.Length) {
-      # a second copy of a segment lies beside it while the hare searches it
-      if ((Get-PSDrive $Work.Substring(0, 1)).Free - 2 * $from.Length -lt $KeepFreeGB * 1GB) { Stop-Run "refused: less than $KeepFreeGB GB would stay free" }
-      Copy-Item $from.FullName $to
-      if ((Get-Item $to).Length -ne $from.Length) { Stop-Run "refused: $($s.seg) was not copied whole" }
-    }
+    # a second copy of a segment lies beside it while the hare searches it
+    if (-not (Test-Path $to) -and (Get-PSDrive $Work.Substring(0, 1)).Free - 2 * $from.Length -lt $KeepFreeGB * 1GB) { Stop-Run "refused: less than $KeepFreeGB GB would stay free" }
+    Copy-Clip $from $to
   }
 }
 function Remove-Copies {

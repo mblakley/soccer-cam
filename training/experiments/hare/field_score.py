@@ -24,7 +24,6 @@ import argparse
 import json
 import math
 import random
-import shutil
 import tempfile
 import time
 from pathlib import Path
@@ -36,6 +35,7 @@ from training.data_prep.game_sidecars import label_verdicts, seg_offsets
 from training.experiments.hare import run_version
 from training.experiments.hare.common import (
     active_ranges,
+    copy_checked,
     crop_sides,
     keep_active,
     refuse_role,
@@ -228,9 +228,7 @@ def staged_frames(game_dir, segments, wanted, rotation, stage):
             continue
         with tempfile.TemporaryDirectory(dir=stage) as tmp:
             source = Path(game_dir) / f"{s['seg']}.mp4"
-            copy = Path(shutil.copyfile(source, Path(tmp) / source.name))
-            if copy.stat().st_size != source.stat().st_size:
-                raise SystemExit(f"refused: {source.name} was not copied whole")
+            copy_checked(source, Path(tmp) / source.name)
             yield from iter_frames_from_segments(
                 tmp, [s], mine, rotation, hwaccel=False
             )

@@ -55,9 +55,9 @@ def test_the_best_near_the_camera_wins_if_it_holds_the_far_side(tmp_path):
     doc = run(tmp_path, *m, plain=plain, good=good, lossy=lossy)
     assert doc["chosen"] == "good"
     near = doc["arms"]["good"]["g"]
-    window = {"first in one window": 2}
-    assert near["in play, near"] == {"marks": 2, "first": 2, "among": 0, "none": 0} | window  # fmt: skip
-    assert near["all marks, near"] == {"marks": 3, "first": 2, "among": 0, "none": 1} | window  # fmt: skip
+    window = {"first in one window": 2, "wrong": 0}
+    assert near["in play, near"] == {"marks": 2, "first": 2, "among": 0, "none": 0} | window | {"wrong": 2}  # fmt: skip
+    assert near["all marks, near"] == {"marks": 3, "first": 2, "among": 0, "none": 1} | window | {"wrong": 3}  # fmt: skip
     assert run(tmp_path, *m, plain=plain, lossy=lossy)["chosen"] == "plain"
 
 
@@ -109,3 +109,31 @@ def test_a_tie_near_the_camera_goes_to_the_better_far_side():
     with pytest.raises(SystemExit, match="look-s"):
         am.choose(even, 2.0)
     assert am.choose(even, 2.0, {"sized": 0.53, "level": 0.48}) == "level"
+
+
+def test_the_pointer_line_counts_only_balls_the_second_finder_sees(tmp_path, capsys):
+    outline = [[100, 400], [7300, 400], [7400, 1500], [50, 1500]]
+    (tmp_path / "field.json").write_text(json.dumps({"polygon": outline}))
+    ball, far_off = [3000.0, 900.0], [6000.0, 900.0]
+    # frame 0: the ball is the second find; 8: the second finder does not see it; 16: the only find is elsewhere
+    finds = {0: [[*far_off, 0.9], [*ball, 0.5]], 8: [[*ball, 0.5]], 16: [[*far_off, 0.2]]}  # fmt: skip
+    rows = [{"t": t, "xy": ball, "hare": f} for t, f in finds.items()]
+    (tmp_path / "s").mkdir()
+    (tmp_path / "s" / "g.json").write_text(json.dumps({"rows": rows}))
+    (tmp_path / "s" / "total.json").write_text(json.dumps({"games": ["g"]}))
+    seen = {"0": [[*ball, 0.6, 20.0]], "8": [[*far_off, 0.6, 20.0]], "18": [[*ball, 0.3, 20.0]]}  # fmt: skip
+    (tmp_path / "b.json").write_text(json.dumps({"frames": seen}))
+    csv = marks(tmp_path / "m.csv", [0, 8, 16])
+    ask = am.pointer([tmp_path / "b.json"], tmp_path / "field.json")
+    got = am.read_arm(tmp_path / "s", {"g": am.read_play(csv)}, 1000, 30, {"g": ask})
+    assert [m["second sees"] for m in got] == [True, False, True]
+    assert [m["pointed 1"] for m in got] == [False, False, False]
+    assert [m["pointed 3"] for m in got] == [True, False, False]
+    assert [m["wrong"] for m in got] == [1, 0, 0]
+    line = am.more(am.count(got))
+    assert "wrong finds a mark 0.33; of 2 the second" in line and line.endswith("three 1")  # fmt: skip
+    with pytest.raises(SystemExit, match="no saved look"):
+        ask(40, ball, [])
+    args = ["--scores", f"a={tmp_path / 's'}", "--marks", f"g={csv}", "--out", str(tmp_path / "t.json")]  # fmt: skip
+    with pytest.raises(SystemExit, match="every game"):
+        am.main([*args, "--second", f"g={tmp_path / 'b.json'}"])

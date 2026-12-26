@@ -36,6 +36,7 @@ function Start-Step([string[]]$a) {
   if ($LASTEXITCODE -ne 0) { Say "FAILED: exit code $LASTEXITCODE"; exit $LASTEXITCODE }
 }
 
+. "$PSScriptRoot\copy_clip.ps1"
 $dirty = & git status --porcelain
 if ($LASTEXITCODE -ne 0 -or $dirty) { Stop-Run 'refused: not a clean Git checkout' }
 Say "code $(& git rev-parse HEAD)"
@@ -62,10 +63,8 @@ $needed = @(foreach ($p in $places.PSObject.Properties) {
 }) | Select-Object -Unique
 foreach ($s in $needed) {
   $from = Get-Item -LiteralPath "$source\$s.mp4"; $to = "$seg\$s.mp4"
-  if ((Test-Path $to) -and (Get-Item $to).Length -eq $from.Length) { continue }
-  if ((Get-PSDrive $Work.Substring(0, 1)).Free - $from.Length -lt $KeepFreeGB * 1GB) { Stop-Run "refused: less than $KeepFreeGB GB would stay free" }
-  Copy-Item -LiteralPath $from.FullName $to
-  if ((Get-Item $to).Length -ne $from.Length) { Stop-Run "refused: $s was not copied whole" }
+  if (-not (Test-Path $to) -and (Get-PSDrive $Work.Substring(0, 1)).Free - $from.Length -lt $KeepFreeGB * 1GB) { Stop-Run "refused: less than $KeepFreeGB GB would stay free" }
+  Copy-Clip $from $to
 }
 Say "$(@($needed).Count) recordings are here"
 $top, $bottom = $Names -split ',', 2

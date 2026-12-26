@@ -72,9 +72,24 @@ def test_crops_sized_to_the_ball_give_the_same_peaks_in_batches(model):
 
 def test_no_batches_where_a_frame_is_missing_or_the_input_differs(model):
     assert model.many(4, CENTRES, 4) is None
-    model.spec["pos"] = True
-    with pytest.raises(ValueError, match="no batches"):
+    model.spec["extra"] = ["tophat"]
+    with pytest.raises(ValueError, match="not made for batches"):
         model.many(2, CENTRES, 4)
+
+
+def test_the_place_in_the_panorama_goes_into_batches_as_into_single_crops(model):
+    model.spec["pos"] = True
+    fed, run = [], model.session.run
+    model.session.run = lambda names, feed: fed.append(feed["crops"].copy()) or run(names, feed)  # fmt: skip
+    for c in CENTRES:
+        model(2, c)
+    one = np.concatenate(fed)
+    fed.clear()
+    model.many(2, CENTRES, 5)
+    together = np.concatenate(fed)
+    assert together.shape == one.shape and together.shape[1] == 9
+    assert np.allclose(together, one, atol=1e-5)
+    assert not np.allclose(one[0, 7:], one[1, 7:])  # two places, two inputs
 
 
 def test_only_real_changes_are_counted():

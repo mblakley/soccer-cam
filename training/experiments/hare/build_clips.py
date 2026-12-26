@@ -63,6 +63,7 @@ from training.experiments.hare.common import (
     NON_BALL,
     active_ranges,
     code_hashes,
+    copy_checked,
     dense_clips,
     depth_band,
     git_sha,
@@ -495,9 +496,7 @@ def decode_game(g, segs, samples, spec, gdir: Path, stage: Path | None, hwaccel:
                     f"refused: {stage} has {free >> 20} MiB free, needs {size >> 20} + 2048"
                 )
             src = stage / clip.name
-            shutil.copy2(clip, src)
-            if src.stat().st_size != size:
-                raise SystemExit(f"staging {clip}: size mismatch")
+            copy_checked(clip, src)
         ts = time.time()
         try:
             for g_, img in iter_frames_from_clip(src, local, vrot, hwaccel=hwaccel):

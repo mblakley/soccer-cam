@@ -53,6 +53,7 @@ from training.experiments.hare.common import (
     keep_active,
     load_hare_holdout,
     near_held,
+    place_planes,
     preprocess,
     refuse_role,
     shrink,
@@ -2799,8 +2800,8 @@ class HareModel:
         a new input size makes the graphics runtime choose its methods again. ``last_seconds`` says what
         making the input, the model and reading its answer took."""
         sp = self.spec
-        if sp["pos"] or sp.get("pre") or sp.get("extra"):
-            raise ValueError("this model's input depends on the crop: no batches")
+        if sp.get("pre") or sp.get("extra") or (sp["pos"] and sp.get("ball_px")):
+            raise ValueError("this model's input is not made for batches")
         if sp.get("ball_px") and any(len(c) < 3 for c in centres):
             raise ValueError("this model needs crops sized to the ball")
         if not sp["diff"] or sp["colour_all"]:
@@ -2809,7 +2810,8 @@ class HareModel:
         if not self._ready(t):
             return None
         c, (h, w) = sp["crop"], self.frames[t].shape[:2]
-        size = (batch, 3 + 2 * (len(sp["offsets"]) - 1), c, c)
+        seen = 3 + 2 * (len(sp["offsets"]) - 1)  # channels made from the pictures
+        size = (batch, seen + (2 if sp["pos"] else 0), c, c)
         if self._batch is None or self._batch.shape != size:
             self._batch = np.empty(size, np.float32)
         corners = []
@@ -2823,7 +2825,9 @@ class HareModel:
             part, tick = corners[at : at + batch], time.perf_counter()
             for i, (x0, y0, side) in enumerate(part):
                 views = {o: shrink(self._view(t, o, x0, y0, side, side), c) for o in sp["offsets"]}  # fmt: skip
-                build_strip_input(views, sp["offsets"], self._batch[i])
+                build_strip_input(views, sp["offsets"], self._batch[i, :seen])
+                if sp["pos"]:
+                    self._batch[i, seen:] = place_planes(x0, y0, w, h, c, c)
             self._batch[len(part) :] = self._batch[0]
             ready = time.perf_counter()
             heat, off = self.session.run(["heat", "offset"], {"crops": self._batch})

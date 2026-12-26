@@ -74,6 +74,7 @@ function Run([string[]]$a) {
 }
 
 . "$PSScriptRoot\run_together.ps1"
+. "$PSScriptRoot\copy_clip.ps1"
 
 $dirty = & git status --porcelain
 if ($LASTEXITCODE -ne 0 -or $dirty) { Stop-Run 'refused: not a clean Git checkout' }
@@ -125,17 +126,14 @@ foreach ($s in $info.segments) {
   $a = $s.global_offset; $b = $a + $s.frames
   if (-not ($halves | Where-Object { $_[0] - 8 -lt $b -and $_[1] + 8 -gt $a })) { continue }
   $from = Get-Item "$source\$($s.seg).mp4"; $to = "$seg\$($s.seg).mp4"
-  if (-not (Test-Path $to) -or (Get-Item $to).Length -ne $from.Length) {
-    # a second copy of a segment lies beside it while the hare searches it
-    if ((Get-PSDrive $Work.Substring(0, 1)).Free - 2 * $from.Length -lt $KeepFreeGB * 1GB) {
-      Stop-Run "refused: less than $KeepFreeGB GB would stay free"
-    }
-    Copy-Item $from.FullName $to
-    if ((Get-Item $to).Length -ne $from.Length) { Stop-Run "refused: $($s.seg) was not copied whole" }
+  # a second copy of a segment lies beside it while the hare searches it
+  if (-not (Test-Path $to) -and (Get-PSDrive $Work.Substring(0, 1)).Free - 2 * $from.Length -lt $KeepFreeGB * 1GB) {
+    Stop-Run "refused: less than $KeepFreeGB GB would stay free"
   }
+  Copy-Clip $from $to
   $copied += $to
 }
-Say "$($copied.Count) segments are here"
+Say "$($copied.Count) segments are here, each with the checksum of its original"
 
 $ways = @('hare', 'b', 'reference') + @($Crowd | ForEach-Object { "hare-$_" })
 if ($Release) {
