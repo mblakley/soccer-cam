@@ -27,6 +27,7 @@ from training.experiments.hare import two_stage_finds as two
 EVERY, PLAYERS_EVERY, BATCH, MARGIN, FLOOR = 8, 4, 8, 200, 0.05
 FRAMES, LOOKS = 108_000, 13_500  # 90 minutes at 20 frames a second
 PARTS = ("decode", "hare", "tiles", "players", "window", "choose")
+MODELS = ("hare", "tiles", "players", "window")
 
 
 def hours(each: dict, way: dict, film_s: float = two.FILM_S) -> float:
@@ -43,11 +44,18 @@ def hours(each: dict, way: dict, film_s: float = two.FILM_S) -> float:
 
 
 class Clock:
+    """Seconds and units by part. A model's first run sets the chip up: it is kept apart, as part of loading."""
+
     def __init__(self):
         self.seconds, self.units = dict.fromkeys(PARTS, 0.0), dict.fromkeys(PARTS, 0)
+        self.first: dict = {}
 
     def add(self, part: str, since: float, units: int = 1) -> None:
-        self.seconds[part] += time.perf_counter() - since
+        took = time.perf_counter() - since
+        if part in MODELS and part not in self.first:
+            self.first[part] = took
+            return
+        self.seconds[part] += took
         self.units[part] += units
 
     def each(self) -> dict:
@@ -116,6 +124,9 @@ def run(a) -> dict:
     size = int(segments[0]["w"]), int(segments[0]["h"])
     polygon = np.asarray(gj["field_polygon"], np.float32)
     model = HareModel(a.hare, session, 64)
+    # a session of its own for the single window: one that changes its batch size sets the chip up again every time
+    single = HareModel(a.hare, load_model(a)[0], 64)
+    single.frames = model.frames
     shifts = model.spec["offsets"]
     grid = crops_of(size, model.spec["crop"], polygon, MARGIN)
     tiles = two.Grid(two.field_band_rect(gj["field_polygon"], *size))
@@ -169,7 +180,7 @@ def run(a) -> dict:
         u = g - max(shifts)
         if u in between and u in place:
             tick = time.perf_counter()
-            model(u, place[u])
+            single(u, place[u])
             clock.add("window", tick)
         if time.perf_counter() - start > a.loop_s:
             stopped = "the time was up"
@@ -187,12 +198,13 @@ def run(a) -> dict:
     result = {
         "schema": "hare_laptop_run/1", "game": gj["game_id"], "first": done[0], "last": done[-1], "looks": len(done), "stopped": stopped,
         "way": {"k": a.k, "keep": a.keep, "every_second": a.every_second}, "provider": chip,
-        "tiles_a_look": clock.units["tiles"] / len(done), "crops_a_look": len(grid),
+        "tiles_a_look": sum(len(asked[t]) for t in done) / len(done), "crops_a_look": len(grid),
         "seconds": clock.seconds, "units": clock.units, "overhead_s": loaded,
     }  # fmt: skip
     result["choose"] = choose(a, done, clock)
     result["seconds"], result["units"] = clock.seconds, clock.units
-    result["each"] = clock.each() | {"overhead": loaded}
+    result["first_runs_s"] = clock.first
+    result["each"] = clock.each() | {"overhead": loaded + sum(clock.first.values())}
     result["total_s"] = time.perf_counter() - began
     return result
 

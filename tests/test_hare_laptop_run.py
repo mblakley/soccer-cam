@@ -16,3 +16,11 @@ def test_each_part_is_charged_by_its_own_count():
 
 def test_the_film_keeps_its_figure():
     assert lr.hours(dict.fromkeys(lr.PARTS, 0.0), {"tiles_a_look": 1}) > 1.2
+
+
+def test_a_models_first_run_is_kept_apart():
+    clock = lr.Clock()
+    for part in ("hare", "hare", "decode"):
+        clock.add(part, 0.0)
+    assert clock.units["hare"] == 1 and clock.units["decode"] == 1
+    assert list(clock.first) == ["hare"]
