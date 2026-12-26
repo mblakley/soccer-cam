@@ -2,6 +2,47 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Result, the rest of the pool on the first game (`mined`, Fairport 05.30): the last place kept with one tile adds nothing certain, the Hare at every second look costs 17 to 45 right marks; none qualifies
+
+Said first: the naming rule was amended after the first table of this game was read and before this one; these ten ways and the rule for them were settled before any count on these finds. The scorer's weights were fitted on `level`'s finds of the other game. The interval within 3 ball widths was added on 2026-12-26 after an independent review. The rows of the entry "first game of two" came out the same again. One game names nothing.
+
+MacBook, commit 0b2c4e82 (stretches and unrounded hours: 322a621b). 280 marks in play (near 70, far 210). `b` has players at every look, the others at every 4th. "With strips" stays empty.
+
+| way | right | near | far | within 3 widths | in the picture | gaps over 5 s | stretches of 5 s or more away from the reference | seconds in them: without a position + over 60 px off | longest | wrong object | with the strong path | tiles a look | hours as counted |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `b` | 237 (85%) | 63 (90%) | 174 (83%) | 198 (71%) | 270 (96%) | 4 | 14 | 134: 46 + 88 | 28.4 s | 4.9% | 79.6% | 45 | 32.8 |
+| `b-hare1-prev-keepc` | 218 (78%) | 62 (89%) | 156 (74%) | 184 (66%) | 259 (92%) | 18 | 47 | 506: 297 + 209 | 29.6 s | 14.2% | 65.0% | 1.9 | 7.85 |
+| `b-hare1s-prev-keep` | 218 (78%) | 64 (91%) | 154 (73%) | 186 (66%) | 263 (94%) | 8 | 43 | 435: 253 + 182 | 53.6 s | 11.9% | 65.7% | 1.5 | 7.62 |
+| `b-hare1s-prev-keepc` | 224 (80%) | 63 (90%) | 161 (77%) | 187 (67%) | 268 (96%) | 9 | 39 | 378: 207 + 170 | 27.2 s | 7.5% | 68.1% | 2.0 | 7.90 |
+| `b-hare3s-prev-keepc` | 232 (83%) | 64 (91%) | 168 (80%) | 197 (70%) | 272 (97%) | 3 | 28 | 244: 114 + 130 | 20.7 s | 3.8% | 72.7% | 3.6 | 8.9 |
+| `b-hare2s-prev-2nd` | 186 (66%) | 59 (84%) | 127 (60%) | 154 (55%) | 262 (94%) | 32 | 51 | 571: 453 + 117 | 53.6 s | 11.6% | 54.1% | 1.3 | 5.5 |
+| `b-hare3s-prev-2nd` | 192 (69%) | 59 (84%) | 133 (63%) | 156 (56%) | 260 (93%) | 16 | 44 | 459: 329 + 130 | 53.6 s | 10.1% | 56.6% | 1.7 | 5.7 |
+| `b-hare3s-prev-keepc-2nd` | 209 (75%) | 62 (89%) | 147 (70%) | 171 (61%) | 264 (94%) | 8 | 42 | 371: 192 + 178 | 26.8 s | 6.7% | 65.5% | 2.3 | 6.1 |
+| `b-hare2s-prev-2nd-twice` | 182 (65%) | 59 (84%) | 123 (59%) | 171 (61%) | 261 (93%) | 33 | 51 | 560: 462 + 98 | 53.6 s | 11.7% | 56.4% | 1.9 | 6.7 |
+| `b-hare3s-prev-2nd-twice` | 190 (68%) | 59 (84%) | 131 (62%) | 178 (64%) | 260 (93%) | 16 | 45 | 463: 343 + 119 | 53.6 s | 12.0% | 59.0% | 2.4 | 7.0 |
+| `b-hare3s-prev-keepc-2nd-twice` | 210 (75%) | 62 (89%) | 148 (70%) | 192 (69%) | 264 (94%) | 7 | 44 | 400: 213 + 187 | 26.0 s | 9.8% | 68.1% | 3.1 | 7.4 |
+
+**By the naming rule.** No way has 85% within 3 widths or at most 4 stretches. `b-hare3s-prev-keepc` is out at 8.9 hours. Of the ways under 8.00 hours `b-hare2s-prev` (first entry: 37 stretches, 194 within 3 widths, 7.96 h) has the fewest stretches on this game, then `b-hare1s-prev-keepc` (39).
+
+**Against `b`** (all fail the marks part; no way has a new stretch over 5 s):
+
+| way | points right (lower end) | near, far | within 3 widths, marks |
+|---|---|---|---|
+| `b-hare1-prev-keepc` | -6.8 (-11.5) | -1.4, -8.6 | -14 (-27 to -1) |
+| `b-hare1s-prev-keep` | -6.8 (-12.2) | +1.4, -9.5 | -12 (-26 to +2) |
+| `b-hare1s-prev-keepc` | -4.6 (-9.1) | 0, -6.2 | -11 (-23 to +3) |
+| `b-hare3s-prev-keepc` | -1.8 (-5.7) | +1.4, -2.9 | -1 (-11 to +12) |
+| `b-hare2s-prev-2nd` | -18.2 (-24.4) | -5.7, -22.4 | -44 (-62 to -27) |
+| `b-hare3s-prev-2nd` | -16.1 (-21.7) | -5.7, -19.5 | -42 (-59 to -26) |
+| `b-hare3s-prev-keepc-2nd` | -10.0 (-15.2) | -1.4, -12.9 | -27 (-41 to -13) |
+| `b-hare2s-prev-2nd-twice` | -19.6 (-25.9) | -5.7, -24.3 | -27 (-48 to -10) |
+| `b-hare3s-prev-2nd-twice` | -16.8 (-22.5) | -5.7, -20.5 | -20 (-40 to -4) |
+| `b-hare3s-prev-keepc-2nd-twice` | -9.6 (-15.1) | -1.4, -12.4 | -6 (-22 to +8) |
+
+**The last place kept,** against the same way without it: `b-hare1-prev-keepc` +24 right (+10 to +37) and +12 within 3 widths (+3 to +23), in raw order; in the scorer's order nothing certain: `b-hare1s-prev-keep` +3 (-3 to +9) and -2 (-6 to +2), `b-hare1s-prev-keepc` +9 (-1 to +19) and -1 (-9 to +8), `b-hare3s-prev-keepc` +5 (-3 to +12) and 0 (-6 to +6). `b-hare1s-prev-keepc` against `b-hare2s-prev`, at the same hours: -3 right (-12 to +6), -7 within 3 widths (-15 to +2).
+
+**The Hare at every second look,** against the same way at every look: `b-hare2s-prev-2nd` -41 right (-58 to -27) and -40 within 3 widths (-57 to -26); `b-hare3s-prev-2nd` -35 (-54 to -21) and -41 (-58 to -27); `b-hare3s-prev-keepc-2nd` -23 (-35 to -11) and -26 (-37 to -16). **The second choosing** with a tile between the looks gives back 17 to 22 marks within 3 widths and none right: still -45 right and -23 within 3 widths for `b-hare2s-prev`, -37 and -19 for `b-hare3s-prev`, -22 (-36 to -9) and -5 (-20 to +8) for `b-hare3s-prev-keepc`.
+
 ## 2026-12-26 — Planned: the naming rule amended, and a pointer's empty looks filled from the Hare's own path (`-fill`). Written after Fairport 05.30's table on `mined`'s finds was read and before a count of Lakefront 06.07 on them had begun
 
 Everything here was decided with the table below in view. The first two points came from reading it, the others from an independent check of those two. What is not named here stays as in the naming rule.
