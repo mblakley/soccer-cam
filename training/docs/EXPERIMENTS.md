@@ -2,6 +2,31 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Result, first game: a second choosing with a tile between two looks (`-twice`) brings 18 more marks within 3 widths to `b-hare6-prev` on Fairport 05.30; both ways still fail the closed rule
+
+Detector B was trained on this game. The tile between two looks was found to help on these marks before (`+tile`, below). MacBook, commit 25248a80, 280 marks in play (near 70, far 210). Hours with players at every look as counted for `b` and `b-hare6-prev`, at every 4th look for `b-hare-h`. The column "with strips" is empty until the ratio is measured on real frames.
+
+| way | right | near | far | within 3 widths | in the picture | gaps over 5 s | wrong object | with the strong path | tiles a look | hours as counted | with players every 4th look | with strips |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `b` | 237 (85%) | 63 (90%) | 174 (83%) | 198 (71%) | 270 (96%) | 4 | 4.9% | 79.6% | 45 | 32.8 | 30.4 | - |
+| `b-hare6-prev` | 221 (79%) | 62 (89%) | 159 (76%) | 193 (69%) | 260 (93%) | 3 | 13.8% | 68.8% | 5.1 | 12.2 | 9.8 | |
+| `b-hare6-prev-twice` | 227 (81%) | 62 (89%) | 165 (79%) | 211 (75%) | 268 (96%) | 5 | 13.5% | 70.6% | 6.1 | 13.6 | 11.2 | |
+| `b-hare-h` | 215 (77%) | 61 (87%) | 154 (73%) | 187 (67%) | 262 (94%) | 11 | 10.7% | 62.8% | 1.9 | 6.3 | 6.3 | |
+| `b-hare-h-twice` | 215 (77%) | 61 (87%) | 154 (73%) | 199 (71%) | 264 (94%) | 14 | 10.7% | 64.5% | 2.9 | 7.6 | 7.6 | |
+
+**Within 3 ball widths by the mark's distance from a look, before and after**
+
+| way | at a look (146) | 4 frames away (104) | other (30) | all, net (interval) |
+|---|---|---|---|---|
+| `b-hare6-prev` | 119 (82%) to 121 (83%) | 56 (54%) to 68 (65%) | 18 to 22 | +18 (+5 to +35) |
+| `b-hare-h` | 114 (78%) to 115 (79%) | 55 (53%) to 63 (61%) | 18 to 21 | +12 (0 to +25) |
+
+- **Closed rule against `b`:** both fail on the marks. `b-hare6-prev-twice` -3.6 points (lower end -10.0), near -1.4, far -4.3; `b-hare-h-twice` -7.9 (-19.6), near -2.9, far -9.5. No new stretch over 5 s. `b-hare-h-twice` is under 8 hours, `b-hare6-prev-twice` is not.
+- **Right positions against the first path:** `b-hare6-prev` 6 marks from wrong to right and none back, +6 (+1 to +12). `b-hare-h` 2 and 2, 0 (-4 to +4).
+- **Holds on a wrong object** against the strong path: longest 7.7 s for both, before 7.7 and 11.0 s; by the marks 3.7 and 3.2 s, before 3.7 and 2.4 s. Time on a wrong object hardly moves.
+- **What it says.** The tile sharpens a path that is already on the ball, and it does so where it was meant to, between the looks. It does not find a lost ball: marks without a position stay 31 and 47 (31 and 46 before). `b-hare6-prev-twice` has more marks within 3 widths than `b`, 211 to 198, +13 (-3 to +30), with 10 fewer right.
+- **Correction of the hours in the plan for the candidate (below).** A second choosing takes 1.01 h for the choosing, not 0.68: it works on twice the looks. So the candidate needs 8.0 hours on Fairport 05.30 and 8.2 on Lakefront 06.07 before its first path's own tiles, not 7.7 and 7.9. What follows from it is unchanged.
+
 ## 2026-12-26 — Planned: a cheaper form beside the candidate, the Hare at every second look (`b-hare1s-prev-2nd-twice`); hours in two columns. Fixed before a way in the scorer's order is counted
 
 Known beforehand: in a throwaway table of this morning on Fairport 05.30 the Hare at every second look handed over 174 balls against 206 at every look (193 with two tiles at the last place), and `b-hare-h` lacked finds with fewer looks of the Hare. This row is a hedge in case the Hare's crops of the whole field do not become cheaper; if they do, the candidate stays the design.
