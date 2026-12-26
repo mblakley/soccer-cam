@@ -101,16 +101,16 @@ def test_the_games_together(tmp_path, capsys):
         sp.main(["--called", *called, "--out", str(tmp_path / out)])
         return json.loads((tmp_path / out).read_text())["d"]
 
-    got = run("few.json", write("one", 9), write("two", 10))
+    got = run("out-few.json", write("one", 9), write("two", 10))
     assert got["by the marks"]["word"] == "too few to judge (19)"
     both = got["against the strong path"]["together"]
     assert (both["seconds in play"], both["seconds apart"]) == (80, 2)
     assert (both["stretches"], both["corrected"], both["mended"]) == (2, 2, 7)
     assert got["against the strong path"]["one"]["comes back"]
     assert "not the truth" in capsys.readouterr().out
-    enough = run("enough.json", write("one", 9), write("two", 11))
+    enough = run("out-enough.json", write("one", 9), write("two", 11))
     assert enough["by the marks"]["word"] == "passed"
     with pytest.raises(SystemExit, match="not compared"):
-        run("bare.json", write("one", 9), write("bare", 9, strong=False))
+        run("out-bare.json", write("one", 9), write("bare", 9, strong=False))
     with pytest.raises(SystemExit, match="same ways"):
-        run("other.json", write("one", 9), write("other", 9, ways=("d", "e")))
+        run("out-other.json", write("one", 9), write("other", 9, ways=("d", "e")))
