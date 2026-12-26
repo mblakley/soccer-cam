@@ -324,18 +324,27 @@ def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
     two_stage_finds.main([str(v) for v in [*args, "--out", tmp_path / "without"]])
     halved = {"g": {"map": {"from": [0.0, 1.0], "to": [0.0, 0.5]}}}
     (tmp_path / "maps.json").write_text(json.dumps(halved))
+    # another form of the Hare's finds: its surest is a different thing, and a search of it takes fewer crops
+    other = {str(t): [[6000.0, 1200.0, 0.9, 8.0], [*ball[:2], 0.2, 8.0]] for t in looks}
+    (tmp_path / "other.json").write_text(json.dumps({"frames": other, "crops_per_look": 7}))  # fmt: skip
+    args += [f"--other=-100={tmp_path / 'other.json'}"]
     args += ["--asked", "--score-map", tmp_path / "maps.json", "--score-map-game", "g"]
     two_stage_finds.main([str(v) for v in [*args, "--out", tmp_path / "with"]])
     names = {f.name for f in (tmp_path / "without").iterdir()}
     more = {f.name for f in (tmp_path / "with").iterdir()} - names
     mapped = {f"b-hare-mix{k}m.json" for k in range(4)}
-    assert more == {"b-hare-h.json", "asked.json"} | mapped
+    others = {"b-hare-mix0-100.json", "b-hare-h-100.json"}
+    assert more == {"b-hare-h.json", "asked.json"} | mapped | others
+    found = json.loads((tmp_path / "with" / "b-hare-mix0-100.json").read_text())
+    assert found["frames"] == other
     found = json.loads((tmp_path / "with" / "b-hare-mix0m.json").read_text())["frames"]
     assert all(rows == [[3000.0, 600.0, 0.3, 8.0]] for rows in found.values())
     for name in names - {"tiles.csv"}:
         assert (tmp_path / "with" / name).read_bytes() == (tmp_path / "without" / name).read_bytes()  # fmt: skip
     did = json.loads((tmp_path / "with" / "asked.json").read_text())["b-hare-h"]
     assert did["asked"] == [80] and did["first"] == [0]
+    fewer = json.loads((tmp_path / "with" / "asked.json").read_text())["b-hare-h-100"]
+    assert fewer["asked"] == [80]
     with (tmp_path / "with" / "tiles.csv").open() as f:
         rows = list(csv.DictReader(f))
     receipt = {"players_every": 4, "choosings": 1}
@@ -346,6 +355,8 @@ def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
     assert crops == round(whole / 40, 1) and r["asked_by"] == "no-sure-find:1"
     assert r["hours_of_crops"] == round(13_500 * crops / 281 / 3600, 2)
     assert r["tiles_mean"] == round((45 + 39) / 40, 2)
+    (r,) = two_stage_finds.with_passes(rows, {"b-hare-mix0-100": receipt}, 45, 300)
+    assert r["crops"] == 7 and r["tiles_mean"] == 0 and r["hours_of_crops"] == round(13_500 * 7 / 281 / 3600, 2)  # fmt: skip
 
 
 def test_a_hold_is_two_seconds_on_a_wrong_object_and_says_whether_the_hare_was_asked():
@@ -361,10 +372,29 @@ def test_a_hold_is_two_seconds_on_a_wrong_object_and_says_whether_the_hare_was_a
             assert got[name]["holds"] == 1 and got[name]["longest, seconds"] == [4.0]
             assert got[name]["never asked"] == never
             assert got[name]["never asked, longest"] == 4.0 * never
+    # the runs without a position where the first path was right
+    gap = {t: xy for t, xy in places.items() if not 304 <= t <= 320 and t != 80}
+    got = two_stage_finds.gone(game, dict.fromkeys(game["looks"], ball), gap, strong)
+    for name in ("by the marks", "with the strong path"):
+        assert got[name]["looks"] == 4 and got[name]["runs"] == 2
+        assert got[name]["longest: first frame, seconds"] == [[304, 1.2], [80, 0.4]]
     # a missing place is not a wrong object
     gone = {t: xy for t, xy in places.items() if xy == ball}
     got = two_stage_finds.holds(game, gone, strong)["against the strong path"]
     assert got["holds"] == 0 and "never asked" not in got
+
+
+def test_a_wrong_mark_is_named_by_what_the_path_lies_on():
+    game = {"people": {80: [[2000, 800, 2060, 920]]}, "polygon": [[100, 400], [7300, 400], [7400, 1500], [50, 1500]]}  # fmt: skip
+
+    def mark(frame, state, x="", y=""):
+        return {"frame": frame, "ball_x": "3000", "ball_y": "900", "w_state": state, "w_x": x, "w_y": y}  # fmt: skip
+
+    marks = [mark(80, "right", "3000", "900"), mark(82, "wrong", "2030", "915"), mark(82, "wrong", "4000", "300")]  # fmt: skip
+    marks += [mark(80, "none"), mark(90, "wrong", "5000", "900")]
+    got = two_stage_finds.off_the_ball(game, marks, "w")
+    assert got == {"feet": 1, "beside the field": 1, "no players": 1}
+    assert two_stage_finds.off_the_ball(game, [{"frame": 80}], "w") == {}
 
 
 def test_a_look_counts_only_after_the_rest_began():
@@ -585,7 +615,7 @@ def test_the_last_step_reads_only_the_chosen_ways(tmp_path, monkeypatch):
 
     right, wrong = (1000.0, 900.0), (5000.0, 900.0)
     outline = [[100, 400], [7300, 400], [7400, 1500], [50, 1500]]
-    game = still_game({}) | {"polygon": outline, "grid": GRID, "diameter": lambda p: 20.0}  # fmt: skip
+    game = still_game({}) | {"polygon": outline, "grid": GRID, "diameter": lambda p: 20.0, "people": {}}  # fmt: skip
     looks = game["looks"]
     way = {"best": {}, "places": {str(t): [right] for t in looks}, "crops": 0}
     what = {w: way | {"whole": [0, 152]} for w in ("b-hare-w1a", "b-hare-w2a")}

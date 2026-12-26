@@ -58,6 +58,8 @@ made-up picture; DirectML never timed. So tiles.csv gives the hours for several 
   b-hare-mixK    the Hare's finds, but in the tiles Detector B looked at only Detector B's. At most K tiles: that of the best kept
                  find of the look before, then those of the Hare's best finds. mix0 is the Hare alone.
   b-hare-mixKm   (--score-map, 2026-12-26) the same with the Hare's scores read on Detector B's scale (score_map.py)
+  b-hare-mix0X   (--other=X=FILES, 2026-12-26) mix0 on another form of the Hare's finds: r and rs scored again (rescore.py), -150 and -100 kept only up to so many
+                 px beyond the outline (narrow_finds.py). With --asked also b-hare-hX, b-hare-h with the Hare's places from these files
   b-hare-cropsK  beyond y 1000 the Hare's finds; nearer than that Detector B's, if one of the Hare's best K near finds is within CROP_PX
                  of them: Detector B on small crops around these. It says what whole tiles gave there, so it is the most crops can give.
                  Counted as tiles with four crops in one, an estimate.
@@ -151,6 +153,9 @@ SURE_FIND, ASK_PLACES = (
     0.4,
     2,
 )  # b-hare-h: below this in its tile the Hare is asked, for so many places
+OTHERS = ("r", "rs", "-150", "-100")
+BASE |= {f"b-hare-mix0{x}": "b-hare-mix0" for x in OTHERS} | {f"{w}m": w for w in MAPPED}  # fmt: skip
+BASE |= {f"b-hare-h{x}": "b-hare-h" for x in OTHERS}
 SEEN_PX = 60.0  # as near as the strong path is read (strong_path.APART_PX)
 SURE_S = 2.0  # a stretch on a wrong object this long has to be found out
 # Seconds on an i7-1270P with its built-in graphics chip, each measured alone, never beside a model on the same chip: a frame of
@@ -333,6 +338,11 @@ def run_asked(grid, b, hare, looks, hold, expect_floor) -> tuple[tuple, dict]:
     return (frames, counts, kept_n, doubt_n), did
 
 
+def other_row(crops: int) -> dict:
+    """The same columns for ``b-hare-mix0X``: the whole field at every look, with the crops its files name."""
+    return asked_row({"asked": [0]}, 1, crops) | {"asked_by": ""}
+
+
 def asked_row(did: dict, looks: int, crops: int) -> dict:
     """The columns of ``--watch`` in tiles.csv for ``b-hare-h``: the Hare searches the whole field or not at all."""
     share = len(did["asked"]) / looks
@@ -346,6 +356,51 @@ def asked_row(did: dict, looks: int, crops: int) -> dict:
         "again": 0,
         "asked_later": 0,
     }
+
+
+def gone(game: dict, first: dict, final: dict, strong: dict) -> dict:
+    """The runs of looks at which ``first`` is on the ball, by the marks, or with the strong path, and ``final`` has no position."""
+    from training.experiments.hare.follow_first import on_ball  # noqa: PLC0415
+    from training.experiments.hare.strong_path import apart  # noqa: PLC0415
+
+    looks = sorted(t for t in game["looks"] if any(p <= t < q for p, q in game["play"]))
+    step, with_it = min(np.diff(looks)), apart(first, strong, looks)
+    lost = {
+        "by the marks": [t for t in looks if t in first and t not in final and on_ball(game, first, t)],
+        "with the strong path": [t for t in looks if t not in final and with_it.get(t) == ""],
+    }  # fmt: skip
+    out = {}
+    for name, at in lost.items():
+        runs: list[list[int]] = []
+        for t in at:
+            if not runs or t - runs[-1][-1] != step:
+                runs.append([])
+            runs[-1].append(t)
+        runs.sort(key=len, reverse=True)
+        out[name] = {
+            "looks": len(at),
+            "runs": len(runs),
+            "longest: first frame, seconds": [[r[0], round((r[-1] - r[0] + step) / game["fps"], 1)] for r in runs[:10]],
+        }  # fmt: skip
+    return out
+
+
+def off_the_ball(game: dict, marks: list[dict], way: str) -> dict:
+    """What the path of ``way`` lies on at the marks where it has a position and is not right (``wrong_best.lies_on``)."""
+    from training.experiments.hare.wrong_best import LATE, lies_on  # noqa: PLC0415
+
+    seen = np.array(sorted(game["people"]))
+    outline = np.asarray(game["polygon"], np.float32)
+    out: collections.Counter = collections.Counter()
+    for m in marks:
+        if m.get(f"{way}_state") in (None, "right") or not m.get(f"{way}_x"):
+            continue
+        t = int(m["frame"])
+        at = int(seen[np.abs(seen - t).argmin()]) if len(seen) else None
+        boxes = game["people"][at] if at is not None and abs(at - t) <= LATE else None
+        place = [float(m[f"{way}_x"]), float(m[f"{way}_y"])]
+        out[lies_on(place, (float(m["ball_x"]), float(m["ball_y"])), boxes, outline)] += 1  # fmt: skip
+    return dict(out.most_common())
 
 
 def holds(game: dict, places: dict, strong: dict, asked=None) -> dict:
@@ -948,6 +1003,9 @@ def write_called(a) -> None:
                     first = {"first": places[base], "added": told.get(way) or whole.get(way, set()) - whole.get(base, set())}  # fmt: skip
                 more[way]["against the strong path"] = against(game, strong, places[way], **first)  # fmt: skip
                 more[way]["holds of the path"] = holds(game, places[way], strong)
+                more[way]["not right, the path lies on"] = off_the_ball(game, marks, way)  # fmt: skip
+                if first:
+                    more[way]["no position where the base was right"] = gone(game, places[base], places[way], strong)  # fmt: skip
             asked_file = Path(a.called).with_name("asked.json")
             pointed = json.loads(asked_file.read_bytes()) if asked_file.exists() else {}
             for way, did in pointed.items():
@@ -1357,6 +1415,7 @@ def main(argv=None):
     ap.add_argument("--top", type=int, nargs="+", default=[3, 6, 12])
     ap.add_argument("--pointed", type=int, nargs="+", default=[], help="with --watch: b-hareK, b-hareK-prev and b-prevK too, for these K")  # fmt: skip
     ap.add_argument("--asked", action="store_true", help="with --watch: b-hare-h too, the Hare only where Detector B's tile has no sure find")  # fmt: skip
+    ap.add_argument("--other", action="append", default=[], metavar="X=FILE,FILE", help="with --watch: b-hare-mix0X from another form of the Hare's finds")  # fmt: skip
     ap.add_argument("--score-map", type=Path, help="with --watch: b-hare-mixKm too, by the maps of score_map.py")  # fmt: skip
     ap.add_argument("--score-map-game", help="the map made for this game")
     ap.add_argument("--hold", choices=("nearest", "all"), default="nearest")
@@ -1471,6 +1530,19 @@ def main(argv=None):
         result |= more
         if a.mixed:
             result |= run_mixed(a.grid, b, hare, looks, a.hold, a.expect_floor)
+        others, crops_of_other, did = {}, {}, {}
+        for text in a.other:
+            x, files = text.split("=", 1)
+            if x not in OTHERS:
+                raise SystemExit(f"refused: {x} is none of {OTHERS}")
+            others[x] = join(files.split(","))
+            if missing := set(looks) - others[x].keys():
+                raise SystemExit(f"refused: {x} has no finds at {len(missing)} looks")
+            n = {json.loads(Path(f).read_bytes())["crops_per_look"] for f in files.split(",")}  # fmt: skip
+            (crops_of_other[x],) = n
+            rows = {t: best(others[x][t], TOP) for t in looks}
+            result[f"b-hare-mix0{x}"] = (rows, [0] * len(looks), sum(len(others[x][t]) for t in looks), 0)  # fmt: skip
+            a.watched[f"b-hare-mix0{x}"] = other_row(crops_of_other[x])
         if a.score_map:
             from training.experiments.hare import score_map  # noqa: PLC0415
 
@@ -1482,8 +1554,10 @@ def main(argv=None):
             from training.experiments.hare.field_score import crops_of  # noqa: PLC0415
 
             crops = len(crops_of(a.size, watch.CROP, np.asarray(polygon, np.float32), a.hare_margin, a.ball_px))  # fmt: skip
-            result["b-hare-h"], did = run_asked(a.grid, b, hare, looks, a.hold, a.expect_floor)  # fmt: skip
-            a.watched["b-hare-h"] = asked_row(did, len(looks), crops)
+            for x, rows in ({"": hare} | others).items():
+                w = f"b-hare-h{x}"
+                result[w], did[w] = run_asked(a.grid, b, rows, looks, a.hold, a.expect_floor)  # fmt: skip
+                a.watched[w] = asked_row(did[w], len(looks), crops_of_other.get(x, crops))  # fmt: skip
     else:
         result = run(a.grid, b, hare, looks, a.top, a.hold, a.expect_floor)
     table = tiles_table(result, a.every, a)
@@ -1493,7 +1567,7 @@ def main(argv=None):
     if a.watch:
         (a.out / "watched.json").write_text(json.dumps(what))
         if a.asked:
-            (a.out / "asked.json").write_text(json.dumps({"b-hare-h": did}))
+            (a.out / "asked.json").write_text(json.dumps(did))
     with open(a.out / "tiles.csv", "w", newline="") as f:
         wr = csv.DictWriter(f, fieldnames=list(table[0]))
         wr.writeheader()

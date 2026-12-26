@@ -48,6 +48,13 @@ def test_the_ways_with_a_few_tiles_are_made_only_if_asked_for():
     assert count_ways.pointed(["b-hare-h", "b-hare3"]) == ["--asked", "--pointed", 3]
     assert "--finds w/finds/b-hare-h.json --players-every 4 --every 8" in call("b-hare-h")  # fmt: skip
     assert count_ways.needed(["b-hare-h"]) == {"b", "b-hare-h"}
+    # mix0 on other forms of the Hare's finds
+    for x in ("r", "-150"):
+        assert f"--finds w/finds/b-hare-mix0{x}.json --players-every 4 --every 8" in call(f"b-hare-mix0{x}")  # fmt: skip
+        assert count_ways.needed([f"b-hare-mix0{x}"]) == {"b", "b-hare-mix0", f"b-hare-mix0{x}"}  # fmt: skip
+    assert "--finds w/finds/b-hare-hr.json --players-every 4 --every 8" in call("b-hare-hr")  # fmt: skip
+    assert count_ways.needed(["b-hare-hr"]) == {"b", "b-hare-h", "b-hare-hr"}
+    assert count_ways.pointed(["b-hare-hr"]) == ["--asked"]
     # a way read through the score map brings the same way without it
     assert "--finds w/finds/b-hare-mix0m.json --players-every 4 --every 8" in call("b-hare-mix0m")  # fmt: skip
     assert count_ways.needed(["b-hare-mix2m"]) == {"b", "b-hare-mix0", "b-hare-mix2", "b-hare-mix2m"}  # fmt: skip
