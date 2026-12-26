@@ -60,6 +60,10 @@ saved camera paths.
   reason, right or wrong.
 - **Batches of five moments under random names.** The first batches hold every moment with a mark and half as many without; the rest is judged only after a pass. No batch has two moments of one stretch.
 - **Two judges, of different models,** each a fresh one for a batch, told nothing of versions. The result is in seconds: the match ball in the new version's picture, in the release's, both, neither, open; stopped play apart, the ball seen apart.
+- **How the rest is judged, changed before the answers of batches 2 to 7 were opened** (batch 1 had been read: both judges right at its 3 marks), because the rest would cost about 56,000 tokens a moment with two judges:
+  1. Both pass: one judge does the rest, the one with more marked moments right, Sonnet if they are equal. The second judge looks only where the first says "both", "neither" or "can't tell", or did not see the ball itself.
+  2. One passes: that one does it alone, without a second look. None passes: it stops.
+  3. First one moment for each stretch, the unmarked one nearest its middle; the other moments only for stretches of 6 s or longer.
 - More than 60 stretches or about 150 moments (the program refuses from 160): no pictures before the plan is changed.
 - **Counted before any picture** (code `418636f6`), stretches and seconds of the new version against the release: Lakefront 06.07 13 and 140 s (by 25 degrees between the pans 10 and 113 s), Fairport 05.28 22 and 193 s (18, 169 s), Fairport 05.30 14
   and 112 s (13, 98 s). Of 1 to 2 s: 0, 2 and 1. Marks answer 55 s of the 445 s.
