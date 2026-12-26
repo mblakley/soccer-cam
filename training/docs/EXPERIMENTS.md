@@ -2,6 +2,66 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Result, first game of two: on the retrained Hare's finds (`mined`) every pointer has more marks right on Fairport 05.30 than on `level`'s; none qualifies for the name, and every way fails the closed rule against `b`
+
+Said first: the scorer's weights were fitted on `level`'s finds of the other game and are used unchanged; the chooser's prices and the limits of the ways were set on `level`'s scores. The arms of the Hare's training were compared on marks of these games, and Detector B was trained on both. The naming rule and the pool were settled before any count on these finds. The interval within 3 ball widths was added beside the verdict on 2026-12-26 after an independent review. One game names nothing: Lakefront 06.07 and the rest of the pool (a kept place with one tile, the Hare at every second look) are still to come.
+
+MacBook, commit 0b2c4e82 (losses: cb897143). 280 marks in play (near 70, far 210). `b` has players at every look, the others at every 4th. "With strips" stays empty: the strips failed their rule for this model.
+
+| way | right | near | far | within 3 widths | in the picture | gaps over 5 s | losses (longest) | wrong object | with the strong path | tiles a look | hours as counted |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `b` | 237 (85%) | 63 (90%) | 174 (83%) | 198 (71%) | 270 (96%) | 4 | 14 (28.4 s) | 4.9% | 79.6% | 45 | 32.8 |
+| `b-hare1-prev` | 194 (69%) | 59 (84%) | 135 (64%) | 172 (61%) | 260 (93%) | 41 | 58 (54.8 s) | 1.2% | 55.7% | 1.2 | 7.4 |
+| `b-hare2-prev` | 213 (76%) | 63 (90%) | 150 (71%) | 187 (67%) | 267 (95%) | 22 | 51 (36.1 s) | 1.3% | 62.4% | 2.0 | 7.9 |
+| `b-hare3-prev` | 217 (78%) | 63 (90%) | 154 (73%) | 192 (69%) | 262 (94%) | 9 | 46 (29.6 s) | 2.8% | 65.4% | 2.8 | 8.4 |
+| `b-hare6-prev` | 224 (80%) | 62 (89%) | 162 (77%) | 193 (69%) | 269 (96%) | 3 | 30 (28.4 s) | 14.9% | 70.8% | 4.9 | 9.7 |
+| `b-hare1s-prev` | 215 (77%) | 64 (91%) | 151 (72%) | 188 (67%) | 263 (94%) | 21 | 45 (53.6 s) | 9.5% | 60.8% | 1.3 | 7.5 |
+| `b-hare2s-prev` | 227 (81%) | 63 (90%) | 164 (78%) | 194 (69%) | 269 (96%) | 4 | 37 (28.4 s) | 4.6% | 66.8% | 2.1 | 8.0 |
+| `b-hare3s-prev` | 227 (81%) | 63 (90%) | 164 (78%) | 197 (70%) | 272 (97%) | 1 | 32 (25.6 s) | 2.2% | 69.5% | 2.8 | 8.4 |
+| `b-hare6s-prev` | 232 (83%) | 62 (89%) | 170 (81%) | 195 (70%) | 270 (96%) | 3 | 27 (28.4 s) | 3.6% | 72.7% | 4.8 | 9.6 |
+| `mix0` | 217 (78%) | 55 (79%) | 162 (77%) | 169 (60%) | 254 (91%) | 0 | 59 (46.3 s) | 17.6% | 55.5% | 0 | 6.7 |
+| `w1a` | 124 (44%) | 41 (59%) | 83 (40%) | 94 (34%) | 226 (81%) | 11 | 69 (318.2 s) | 12.1% | 41.7% | 7.3 | 7.3 |
+| `w1d` | 150 (54%) | 40 (57%) | 110 (52%) | 111 (40%) | 217 (78%) | 14 | 52 (137.2 s) | 8.1% | 51.2% | 10.7 | 11.2 |
+
+**By the naming rule.** No way has 85% within 3 widths (the most is 70%) and none has at most 4 losses (the fewest is 27; `b` itself has 71% and 14). Step 1 shuts out `b-hare2s-prev` at 8.0 hours (7.96 before rounding), `b-hare3-prev`, `b-hare3s-prev`, both ways with six tiles and `w1d`.
+
+**Against `b`:**
+
+| way | points right (lower end) | near, far | within 3 widths, marks | new stretches over 5 s |
+|---|---|---|---|---|
+| `b-hare1-prev` | -15.4 (-21.8) | -5.7, -18.6 | -26 (-42 to -11) | 0 |
+| `b-hare2-prev` | -8.6 (-14.4) | 0, -11.4 | -11 (-26 to +5) | 0 |
+| `b-hare3-prev` | -7.1 (-13.1) | 0, -9.5 | -6 (-20 to +9) | 0 |
+| `b-hare6-prev` | -4.6 (-9.1) | -1.4, -5.7 | -5 (-15 to +7) | 0 |
+| `b-hare1s-prev` | -7.9 (-14.0) | +1.4, -11.0 | -10 (-24 to +6) | 0 |
+| `b-hare2s-prev` | -3.6 (-8.1) | 0, -4.8 | -4 (-16 to +10) | 0 |
+| `b-hare3s-prev` | -3.6 (-8.9) | 0, -4.8 | -1 (-12 to +13) | 0 |
+| `b-hare6s-prev` | -1.8 (-4.8) | -1.4, -1.9 | -3 (-13 to +8) | 0 |
+| `mix0` | -7.1 (-14.2) | -11.4, -5.7 | -29 (-53 to -8) | 0 |
+| `w1a` | -40.4 (-56.5) | -31.4, -43.3 | -104 (-132 to -69) | 2 |
+| `w1d` | -31.1 (-49.3) | -32.9, -30.5 | -87 (-118 to -51) | 2 |
+
+All fail the marks part. `b-hare6s-prev` fails by the lower end alone.
+
+**Against the same way on `level`'s finds** (`b` is unchanged, mark for mark):
+
+| way | right | within 3 widths | losses |
+|---|---|---|---|
+| `b-hare1-prev` | 191 to 194, +3 (-10 to +15) | 165 to 172, +7 (-3 to +18) | 65 to 58 |
+| `b-hare2-prev` | 199 to 213, +14 (+1 to +25) | 176 to 187, +11 (0 to +21) | 55 to 51 |
+| `b-hare3-prev` | 204 to 217, +13 (+2 to +27) | 181 to 192, +11 (+1 to +22) | 52 to 46 |
+| `b-hare6-prev` | 212 to 224, +12 (+5 to +21) | 185 to 193, +8 (+1 to +16) | 31 to 30 |
+| `b-hare1s-prev` | 202 to 215, +13 (+1 to +26) | 176 to 188, +12 (+1 to +25) | 58 to 45 |
+| `b-hare2s-prev` | 209 to 227, +18 (+8 to +28) | 185 to 194, +9 (+1 to +18) | 47 to 37 |
+| `b-hare3s-prev` | 210 to 227, +17 (+8 to +28) | 188 to 197, +9 (+2 to +18) | 38 to 32 |
+| `mix0` (`level` at 5c2b421) | 195 to 217, +22 (+8 to +36) | 159 to 169, +10 (+1 to +20) | not counted on `level` |
+
+"The retrained Hare helps this way" needs Lakefront too. `b-hare1-prev` can no longer have it. For `w1a` and `w1d` only totals of an older commit exist on `level`'s finds, 72 and 177 right: `w1a` rose to 124, `w1d` fell to 150. That is not a paired count, and the fall is not explained.
+
+**The scorer's order against raw order,** marks right and within 3 widths: K = 1 +21 (+11 to +32) and +16 (+7 to +27); K = 2 +14 (+4 to +23) and +7 (0 to +15); K = 3 +10 (+2 to +17) and +5 (-1 to +11); K = 6 +8 (-4 to +18) and +2 (-2 to +8).
+
+**More tiles in the scorer's order,** against `b-hare1s-prev`: two tiles +12 right (+2 to +21), within 3 widths +6 (0 to +13); three tiles +12 (+3 to +22) and +9 (+2 to +17), for 0.5 and 0.9 hours.
+
 ## 2026-12-26 — Result, both games: with the Hare at every second look the pointer loses 37 and 73 right marks (`b-hare1s-prev-2nd`); `b-hare6-prev-twice` has 79% of the marks within 3 widths on the mended code, not 82%
 
 Said first: this is the last count on `level`'s finds. When the row with the Hare at every second look was ruled, a throwaway table on Fairport 05.30 already had the ball handed over at 174 of 280 marks against 206. The scorer's pieces were chosen on the marks of these two games and Detector B was trained on both. The interval within 3 ball widths was added beside the verdict on 2026-12-26 after an independent review. The losses are counted as the naming rule below defines them; that rule was written after the first round of these tables.
