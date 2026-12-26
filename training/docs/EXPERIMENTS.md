@@ -2,6 +2,23 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: a position at the frames between two looks, from one window of the Hare or one tile of Detector B (`+window`, `+tile`). Fixed before it is counted
+
+The idea came from the split of marks on Fairport 05.30 and Lakefront 06.07; 128 px, 0.3, 280 px and 0.2 are the sizes of one crop and one tile and the two standing limits, none was fitted. Detector B was trained on both games.
+
+**Why.** At the frames it looked at, `b` is within 3 ball widths of the ball at 81 and 85% of the marks in play; 4 frames away at 57 and 64%, where the strong path, which looks there, holds 76 and 95%.
+
+**What is counted** (`between_looks.py`), on the paths of `b`, `b-hare6-prev` and `mix0` as they are, both games. At a mark whose frame is no multiple of 8 the way's position at that frame, as the path fills it in today, may be replaced:
+
+- **`+window`:** by the Hare's surest find of 0.3 or more at that frame, not more than 128 px away sideways nor up and down: one crop of 256 px centred on the path. The finds are those saved at the marks; they reach only 100 px beyond the outline.
+- **`+tile`:** by Detector B's surest saved find of 0.2 or more at that frame, not more than 280 px away sideways nor up and down: one tile of 560 px centred on the path. It has saved looks at every 4th frame only; a mark at any other frame stays as it is and is counted apart. The saved finds come from the fixed tiles of the whole field, not from a tile centred on the path.
+
+Without such a find the position stays, and a missing position stays missing. No path is chosen again and no camera planned again: in the picture, gaps and time on a wrong object stay as they are.
+
+**Read:** in the groups at a look, 4 frames away and at other frames, before and after: within 3 ball widths, right (within 5 degrees), median distance in ball widths; how often a find was taken; at how many marks a right position became wrong, and one within 3 widths no longer was. Then all marks in play by the closed rule against `b` as it is, and each way against itself. Hours are reckoned from the standing constants: for `+window` one crop at every frame and every frame read in full, for `+tile` one tile at the frame between two looks.
+
+If it helps, the proper form comes after it: the finds between the looks given to the chooser.
+
 ## 2026-12-26 — Result, first game: the Hare's finds scored again (`mix0r`, `mix0rs`) do not help the path on Fairport 05.30
 
 The scorer's form was found on the marks of this game and Lakefront 06.07; the weights used here come from Lakefront 06.07 alone. MacBook, commit 5c2b4212, 280 marks in play (near 70, far 210). `b` and `mix0` came out as in the count at commit 50dbf61b. Players at every 4th look for the three `mix0` ways. The scoring took 9 s.
