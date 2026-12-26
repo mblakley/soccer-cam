@@ -76,6 +76,7 @@ from video_grouper.pipeline.steps.render_stitch import (
 from video_grouper.pipeline.steps.render_video import (
     FRAMES_AHEAD,
     WARP_THREADS,
+    DecodeTimes,
     ReadAhead,
     YuvPlanes,
     add_render_stream,
@@ -744,6 +745,27 @@ def _render_once(
         )
         if intel_encode:
             logger.info("render: encoding on the graphics chip (%s)", out_stream.name)
+        times = (
+            DecodeTimes(in_video.average_rate, in_video.time_base)
+            if intel_encode
+            else None
+        )
+
+        clock = in_video.time_base
+        given, shown_at = 0, 0.0  # pictures given to the encoder; the last one's time
+
+        def write(frame: VideoFrame | None) -> None:
+            nonlocal given, shown_at
+            if frame is not None:
+                given += 1
+                if frame.pts is not None:
+                    shown_at = float(frame.pts * clock)
+                if times is not None:
+                    times.picture(cast(int, frame.pts))
+            for v_packet in out_stream.encode(frame):
+                if times is not None:
+                    times.stamp(v_packet)
+                out_container.mux(v_packet)
 
         out_audio: AudioStream | None = None
         audio_passthrough = False
@@ -852,11 +874,18 @@ def _render_once(
         items = ReadAhead(prepared(), FRAMES_AHEAD)
         # Stops and joins the decode thread before the pool and the containers close.
         cleanup.callback(items.close)
+
+        @cleanup.push
+        def say_where(_kind, exc, _trace) -> None:
+            if exc is not None:
+                logger.warning(
+                    "render: stopped after %d pictures, at %.2f s", given, shown_at
+                )
+
         for item in items:
             standstill.moved()
             if isinstance(item, Future):
-                for v_packet in out_stream.encode(item.result()):
-                    out_container.mux(v_packet)
+                write(item.result())
             elif isinstance(item, av.Packet):
                 assert out_audio is not None
                 item.stream = out_audio
@@ -866,8 +895,7 @@ def _render_once(
                 for a_packet in out_audio.encode(item):
                     out_container.mux(a_packet)
 
-        for v_packet in out_stream.encode():
-            out_container.mux(v_packet)
+        write(None)
         if in_audio is not None and not audio_passthrough and out_audio is not None:
             for a_packet in out_audio.encode():
                 out_container.mux(a_packet)

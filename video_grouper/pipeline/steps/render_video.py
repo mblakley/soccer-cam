@@ -12,6 +12,7 @@ import os
 import queue
 import sys
 import threading
+from collections import deque
 from collections.abc import Iterator
 from fractions import Fraction
 from typing import TYPE_CHECKING, NamedTuple, cast
@@ -49,6 +50,8 @@ _INTEL_ENCODER_OPTIONS = {
     "refs": "4",
     "g": "250",
 }
+# How many pictures shown later can come before one in the file, with "bf" 3.
+_INTEL_REORDER = 2
 # Needs about a quarter more data than libx264 for the same PSNR and SSIM.
 _INTEL_BITRATE_PERCENT = 125
 _TRIAL_PICTURES = 60
@@ -249,6 +252,32 @@ def add_render_stream(
             "preset": "fast",
         }
     return stream
+
+
+class DecodeTimes:
+    """Decode times for Intel's encoder, from the pictures' own times.
+
+    Its own are estimates. Where the camera left out a picture they can go backwards
+    by a fraction of a millisecond, and the file refuses the packet. Here each packet
+    gets the time of the picture ``_INTEL_REORDER`` places earlier: that always rises,
+    and is never after the packet's own picture."""
+
+    def __init__(self, rate: Fraction | None, time_base: Fraction):
+        self._step = max(1, round(1 / (rate * time_base))) if rate else 1
+        self._times: deque[int] = deque()
+        self._started = False
+
+    def picture(self, pts: int) -> None:
+        """A picture goes to the encoder; they come in the order they are shown."""
+        if not self._started:
+            self._started = True
+            early = range(_INTEL_REORDER, 0, -1)
+            self._times.extend(pts - i * self._step for i in early)
+        self._times.append(pts)
+
+    def stamp(self, packet: "Packet") -> None:
+        """The encoder's next packet."""
+        packet.dts = self._times.popleft()
 
 
 def native_frames(

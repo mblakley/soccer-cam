@@ -40,6 +40,8 @@ Reverses the default of 2026-12-17 for Intel chips, whose own interface (QSV) ha
   than `render_video_bitrate`, which matches libx264's quality. Films are about 25% larger there.
 - **Everything else** decodes on the CPU and uses libx264 `fast`, as good as the default preset here.
 - **A chip that fails in mid-film** costs the time spent: the film starts again on the CPU.
+- **Decode times** come from the pictures' own times, not from Intel's encoder. Its estimates can go back by a
+  fraction of a millisecond where the camera left out a picture. That stopped a film after 92% of a whole game.
 - `hardware` still tries other chips through D3D11 and Media Foundation.
 - Stitch correction now accepts pictures from a chip. Before, such a film failed.
 - **A chip that stands still** (#420): a film without progress for five minutes is made again on the CPU. In the
