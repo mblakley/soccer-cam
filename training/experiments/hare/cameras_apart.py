@@ -57,7 +57,7 @@ RIGHT, FEW = (
     15,
 )  # of the marked moments, for each judge; fewer moments than this are reported as few
 BATCH, SEED = 5, 20261225
-WIDE, SEEN, PIECE = (
+WIDE, SHOWN, PIECE = (
     1560,
     1200,
     1400,
@@ -249,7 +249,7 @@ def view(img: np.ndarray, map_x, map_y) -> tuple[np.ndarray, float]:
     """What the camera shows, and pixels of it for one of the recording along its middle row."""
     row = map_x[map_x.shape[0] // 2]
     across = float(row.max() - row.min())
-    wide = min(max(SEEN, int(np.ceil(HALF * across))), map_x.shape[1])
+    wide = min(max(SHOWN, int(np.ceil(HALF * across))), map_x.shape[1])
     shown = cv2.remap(img, map_x.astype(np.float32), map_y.astype(np.float32), cv2.INTER_LINEAR)  # fmt: skip
     height = round(wide * shown.shape[0] / shown.shape[1])
     if wide / across < HALF:

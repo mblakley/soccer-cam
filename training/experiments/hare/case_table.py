@@ -3,9 +3,11 @@
 A case is a stretch of a whole game in which something must be right. The list is a CSV file outside the repository, one
 row a case (lines that start with ``#`` are notes): ``id``, ``game``, ``kind``, ``start_s``, ``end_s``, ``truth``, and any other
 column, such as what a person would see there, which is passed on. ``truth`` starts with "not confirmed" where nobody has said
-what is right. Columns named ``way@commit`` hold results written before. Three kinds, each with a result a version gets:
+what is right. Columns named ``way@commit`` hold results written before. Four kinds, each with a result a version gets:
 
 - ``marks``: a passage of a person's marks. ``r/n``: the path is right at r of its n marks in play. Right if r = n.
+- ``marks-stopped``: the same for a passage while play is stopped, where the other counts leave the marks out: ``r/n`` over all
+  its marks. Taken in by hand, for a place where a viewer would see the camera follow something else.
 - ``no-position``: seconds in stretches of over 5 s without a position that touch the case. Right if 0.
 - ``beside``: seconds in passages of 10 s or more beside the field that touch the case, while the marks put the ball
   elsewhere, or while the release is on the field (for the release: while any other version is). Right if 0.
@@ -42,7 +44,8 @@ from training.experiments.hare.path_score import judge
 
 SCHEMA = "hare_case_table/1"
 GAP_S = 5.0  # longer than this without a position
-KINDS = ("marks", "no-position", "beside")
+MARKS = ("marks", "marks-stopped")
+KINDS = (*MARKS, "no-position", "beside")
 NEEDED = ("id", "game", "kind", "start_s", "end_s", "truth")
 
 
@@ -105,9 +108,10 @@ def results(cases: list[dict], ways: dict, play, base: str) -> tuple[dict, list]
     spans = stretches(ways, marks, play, base)
     out: dict[str, dict[str, str]] = {}
     for c in cases:
-        if c["kind"] == "marks":
+        if c["kind"] in MARKS:
             a, b = float(c["start_s"]), float(c["end_s"])
-            mine = [t for t in on if a <= round(t / head["fps"], 2) <= b]
+            counted = on if c["kind"] == "marks" else marks
+            mine = [t for t in counted if a <= round(t / head["fps"], 2) <= b]
             out[c["id"]] = {
                 w: f"{sum(state[w][t] == 'right' for t in mine)}/{len(mine)}"
                 for w in ways
@@ -129,7 +133,7 @@ def results(cases: list[dict], ways: dict, play, base: str) -> tuple[dict, list]
 
 def verdict(case: dict, result: str) -> str:
     """``right``, ``wrong``, ``not confirmed``, or ``no verdict`` for a passage without a mark in play."""
-    if case["kind"] == "marks":
+    if case["kind"] in MARKS:
         right, of = map(int, result.split("/"))
         return "no verdict" if not of else "right" if right == of else "wrong"
     if case["truth"].startswith("not confirmed"):
@@ -139,7 +143,7 @@ def verdict(case: dict, result: str) -> str:
 
 def against(case: dict, result: str, base: str) -> str:
     def good(r):
-        if case["kind"] == "marks":
+        if case["kind"] in MARKS:
             return int(r.split("/")[0])
         return -float(r.split()[0])
 

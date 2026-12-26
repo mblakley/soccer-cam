@@ -120,6 +120,23 @@ def test_every_case_gets_its_result_and_the_list_is_reproduced(tmp_path):
         run(args)
 
 
+def test_marks_while_play_is_stopped_count_only_where_a_case_says_so(tmp_path, monkeypatch):  # fmt: skip
+    args = setup(tmp_path)
+    seen = "a second ball is kicked along the line"
+    write(tmp_path / "cases.csv", [
+        ["g-marks-0200.0", "g", "marks", 200.0, 205.0, "human marks", seen, "0/0", "0/0"],
+        ["g-stopped-0200.0", "g", "marks-stopped", 199.0, 206.0, "human marks", seen, "0/2", "2/2"],
+    ])  # fmt: skip
+    monkeypatch.setattr(c, "in_play", lambda *a: ({}, {}))
+    run(args)
+    with (tmp_path / "table" / "table.csv").open(encoding="utf-8") as f:
+        rows = {r["id"]: r for r in csv.DictReader(f)}
+    assert rows["g-marks-0200.0"]["release is"] == "no verdict"
+    line = rows["g-stopped-0200.0"]
+    assert (line["release is"], line["other is"]) == ("wrong", "right")
+    assert line["other beside release"] == "better"
+
+
 def test_another_result_than_the_list_has_fails(tmp_path):
     args = setup(tmp_path)
     text = (tmp_path / "cases.csv").read_text().replace("0/2,2/2", "1/2,2/2")
