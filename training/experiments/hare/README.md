@@ -89,6 +89,7 @@ the same numbers: time on the right ball, seconds lost, jumps, hours per game.
    the repository.
    `run_showcase.ps1` films six stretches of it, good and bad ones chosen by rule, with the released camera above and the new one below.
    `run_cameras_apart.ps1` counts where a new version's camera and the released one point to different places, and draws the pictures for two judges.
+   `run_follow_first.ps1` counts from saved finds what a cheaper search would cost and miss: two tiles while the ball is held, the whole field at a signal.
 2. `run_loss_sheet.ps1` draws the longest stretches of the top cause, with the ball, the path and all finds. Look at three to five
    before deciding what to change.
 3. Write the change and its rule in EXPERIMENTS before running it. A change to the choice of the path runs on the saved

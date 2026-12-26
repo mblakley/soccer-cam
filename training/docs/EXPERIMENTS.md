@@ -2,6 +2,38 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-25 — Planned: follow first, search the whole field at a signal. Rule closed before any row was counted
+
+**Why.** Everything for a game must fit in 8 hours on an ordinary PC: 2.13 s a look at every 8 frames (13,500 looks in 90 minutes). Release 0.6.1 needs 10.7 s for its search alone.
+
+**The idea.** While the ball is held, Detector B looks at two of the 60 tiles: where the ball was and where it goes. When something speaks against the held thing, the hare looks at the whole field and Detector B at the places it names. Signals decide, not a clock.
+
+**The sum on an i7-1270P, one part after another,** without shake correction (3 hours more today):
+
+| part | s a look | from |
+|---|---|---|
+| film, with its own decoding | 0.80 | 0.100 s a frame, runs of two minutes |
+| decoding for the search | 0.28 | measured with 6 tiles; the path is finished before the film starts, so there are two decodings |
+| two tiles | 0.32 | a sixth of 6 tiles each, not measured |
+| players at every 4th look | 0.21 | 0.85 s measured |
+| path and camera | 0.09 | estimated from the profile |
+| **every look** | **1.70** | 6.4 hours |
+| **more at a signal** | **2.81** | hare on the graphics chip 1.00, 6 tiles 0.96, players 0.85 |
+
+With signals at 10% of the looks 7.4 hours, at 15% 8.0, at 20% 8.5, at 30% 9.5. A PC a quarter slower than this one has no room even without a single signal: the film and the decoding must get cheaper in any case.
+
+**The count,** `follow_first.py`, from the saved finds of Detector B and the players; no search. Eleven signals and their limits are in the program. Lakefront 06.07 chooses the signals, one at a time, always the one that notices most for its price; Fairport 05.28 and 05.30 are
+counted once with that choice.
+
+1. **It ends if a game takes more than 8 hours** by the sum above and its share of looks with a signal.
+2. **It ends if a signal comes within 2 s in fewer than nine in ten of the stretches in which the followed thing is not the ball,** by the marks, on any of the three games. A signal at the look that took the wrong thing does not count. Stretches that are over by themselves before that are reported apart.
+3. If both cannot be had, nothing is tuned further: the curve of price against noticing is the result, and what would have to get cheaper.
+4. Only if it lives: the hare searches the two Fairport games, and the marks right are compared with Detector B on every tile, by the rule of the two-stage count.
+
+- Kinder than the real thing in one place: at a signal the best find of all tiles stands in for the hare and six tiles. A pass is therefore only leave to go on; a failure is final.
+- Marks cover little of a game, so the stretches on a wrong object will be few; their number is given with every share.
+- High balls above the far line are a signal of their own (`above`), so that their price can be seen.
+
 ## 2026-12-25 — Planned: the finds on Sullivan 06.06, made blind before the version is confirmed
 
 The held-out game Lakefront SC Sullivan 06.06 is measured once, when the comparison below has confirmed the version. Its search takes hours and does not depend on the way of choosing, so it is made now.
