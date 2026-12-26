@@ -2,6 +2,30 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: the path is chosen a second time, with one tile of Detector B at the frame between two looks (`-twice`). Fixed before it is counted
+
+The idea came from the split of marks on Fairport 05.30 and Lakefront 06.07; 280 px is half of one tile and was not fitted. Detector B was trained on both games. An independent reviewer warned that a tile centred on an already wrong path cannot bring it back, and that a confident wrong find in the last tile keeps the Hare from being asked; the columns on wrong objects are there to show it.
+
+**Why.** Snapping the finished path to one tile's surest find at the frame between two looks brought it within 3 ball widths at more marks on both games (result above), but one frame at a time and only at marks. Here the finds between the looks go to the chooser.
+
+**`X-twice`,** for X = `b-hare6-prev` and `b-hare-h`, both games:
+
+1. The path of X is chosen as X is, from its looks at every 8th frame.
+2. At the frame 4 after each look, if the next look is 8 after it, Detector B sees one tile of 560 px centred on that path's place there: its saved finds at that frame not more than 280 px away sideways nor up and down. The place is the one the finished path has at that frame today: on the straight line between sightings at most 1 s apart. Where the path has no place, no tile is seen and the look is empty.
+3. The path is chosen once more, from X's own finds at the looks and these between them, at every 4th frame, with the settings the strong path is chosen with. It reads Detector B's finds alone. There is no third choosing.
+
+The saved finds come from the fixed tiles of the whole field and were cut to the best of the whole picture, so weaker finds in a tile may be missing. Players are those X had: at a look between, the ones seen last.
+
+**Charged:** X's own hours; one tile and one frame read in full at every look between, whether there was a place or not; the second choosing, twice as long as the first because it has twice the looks.
+
+**Read:** the closed rule against `b` with all its columns; the three groups of marks (at a look, 4 frames away, other) with within 3 ball widths, right and median distance; time on a wrong object; the longest hold on a wrong object; against X: at how many marks a right position became wrong and a wrong one right.
+
+**What follows.** If `b-hare-h-twice` is inside the marks part of the closed rule on both games and under 8 hours by its own counts, it is the design for a game not used so far.
+
+**What it cannot show.** The marks lie mostly on multiples of 4. In a video 6 of 8 frames are neither a look nor 4 frames from one, and only 59 marks of the two games lie there.
+
+**Added to the reading of `b-hare-h`, before its count was read:** every stretch of 5 s or more in which its path is on a wrong object by the marks, or more than 60 px from the strong path, with its time and whether the Hare was asked during it.
+
 ## 2026-12-26 — Result: one tile or one window at the frame between two looks brings the path to the ball there (`+tile`, `+window`)
 
 The idea came from the split of marks on Fairport 05.30 and Lakefront 06.07; 128 px, 0.3, 280 px and 0.2 are the sizes of one crop and one tile and the two standing limits, none was fitted. Detector B was trained on both games. MacBook, commit 84e06f7c, on the finished paths of `b`, `b-hare6-prev` and `mix0`; no path was chosen again. The Hare's finds are those saved at the marks (up to 100 px beyond the outline), Detector B's those of its fixed tiles at every 4th frame.
