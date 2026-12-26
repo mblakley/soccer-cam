@@ -797,8 +797,8 @@ def _render_publisher_youtube_body(
         )
     return (
         f"{note}"
-        "<p>Google asks which account and channel <strong>Soccer-Cam</strong> "
-        "may use.</p>"
+        "<p>Google will ask which account and channel <strong>Soccer-Cam</strong> "
+        "can use.</p>"
         f"{AGREE_HTML}"
         f'<p><a class="btn" href="/auth/youtube/connect?return_to={back}">'
         "Connect YouTube</a></p>"

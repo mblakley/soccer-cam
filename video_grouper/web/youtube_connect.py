@@ -268,9 +268,8 @@ def build_router(storage_path: str) -> APIRouter:
 
     def _unavailable() -> HTMLResponse:
         return _error(
-            "This build doesn't include Soccer-Cam's own YouTube sign-in. "
-            'Use the <a href="/setup/youtube">bring-your-own Google Cloud '
-            "client</a> instead.",
+            "This build doesn't include Soccer-Cam's built-in Google sign-in. "
+            'Use <a href="/setup/youtube">your own Google Cloud client</a> instead.',
             status=404,
         )
 

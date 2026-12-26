@@ -112,7 +112,7 @@ class _FakeFlow:
 def test_connect_without_publisher_client_explains(client, no_publisher):
     resp = client.get("/auth/youtube/connect", follow_redirects=False)
     assert resp.status_code == 404
-    assert "bring-your-own" in resp.text
+    assert "your own Google Cloud client" in resp.text
 
 
 def test_dashboard_without_publisher_shows_only_byo(tmp_path, no_publisher):
@@ -418,7 +418,7 @@ def test_wizard_names_the_app_google_shows(client, publisher, tmp_path):
     client.get("/setup/welcome")
     client.post("/setup/storage", data={"storage_path": str(tmp_path)})
     page = client.get("/setup/youtube").text
-    asks = page.split("Google asks")[1].split("</p>")[0]
+    asks = page.split("Google will ask")[1].split("</p>")[0]
     assert "Soccer-Cam" in asks and "Team Tech Tools" not in asks
 
 
