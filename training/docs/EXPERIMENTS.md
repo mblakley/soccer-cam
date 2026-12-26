@@ -71,16 +71,18 @@ hare only named tiles for Detector B, and its own finds never reached the choose
 | `b` | all of Detector B's: the comparison | not for an ordinary PC |
 
 The hours are the sum of parts timed one by one on an i7-1270P: per look film 0.80 s, reading the video a second time 0.28, players at every 4th look 0.21, path 0.09, the hare 1.00 or 1.31, a tile 0.16. For 8 hours a look may take 2.13 s. So even the hare alone lacks 0.25 s with the
-built-in chip and 0.56 s without; each tile adds 0.16. What a single reading of the video would save is not measured.
+built-in chip and 0.56 s without; each tile adds 0.16. What a single reading of the video would save is not measured; if the second one fell away whole, the hare alone would need 7.9 hours with the built-in chip.
 
 **Rule, for `mix0` to `mix3`, `crops3` and `crops5`, on marks in play against `b`:** at most 2 points fewer right and the lower end of the interval by passage not below 4 points fewer; neither near nor far alone more than 4 points down; no new stretch off the ball over 5 s. The hours decide nothing here.
 - The cheapest way that passes goes on. Lakefront is the hare's best case, it trained there: a pass only allows the count on a game the hare never saw.
 - If `b-hare-near` fails the near point, small crops are dropped, and so is the hare's far side on its own.
-- If all six fail, a better hare for far balls is the next question, not more tiles.
+- If all six fail, a better hare for the side that fails is the next question, not more tiles. Near and far are given for every way, so that the result says which.
+- "The tile of the last kept find" is `-prev` of the earlier count: the best find that this way itself kept at the look before. It never comes from a chosen path or from tiles this way did not look at.
+- Reported, deciding nothing: every way split by 50 px or more inside, 0 to 50 px inside, and outside by side.
 
 **Also counted, for a PC with a strong card:** `b-hare-near` and `b-hare-both` against `b`, with `beside` and with no charge. One of them wins clearly if it has more marks right in play and the interval by passage lies above zero.
 
-**Limits.** Six ways are judged on one game, so one can pass by luck. The two finders' scores do not mean the same, and the chooser takes them as they are; the graded cost (above) belongs to one finder and is not used here. A crop is counted with what the whole tile gave.
+**Limits.** Both finders trained on this game, and near the camera the hare is better here than on games it never saw, so near results are a ceiling. Six ways are judged on one game, so one can pass by luck. The two finders' scores do not mean the same, and the chooser takes them as they are; the graded cost (above) belongs to one finder and is not used here. A crop is counted with what the whole tile gave.
 
 ## 2026-12-25 — Planned: is the gain of shrunk crops near the camera real? The pass, before seeds 1 and 2
 
