@@ -7,7 +7,8 @@ Signs, fit and pass were written down before any fit: EXPERIMENTS.md, 2026-12-25
 ``fit``      one weight a sign from the signs of one or more games. At a mark the tracker may take a find at its cost or none at the cost of
              a miss, each with the chance exp(-cost) over the sum. A passage of marks counts once. The weights are drawn towards today's
              cost without a charge (score 1, all else 0), with ``STRENGTH`` on signs of unit spread. The file says what it was fitted on,
-             and ``clip_path --find-weights`` refuses a game that is in it.
+             and ``clip_path --find-weights`` refuses a game that is in it. The form ``place`` has the signs of ``small``, but the score
+             keeps its weight of today and only the place signs are fitted (EXPERIMENTS.md, 2026-12-26).
 ``verdict``  the eight conditions on games left out, added up.
 
 Usage: python -m training.experiments.hare.find_cost_fit signs --marks marks.csv --fps N --game NAME --holdout training/holdouts/hare.json --out signs.json -- <arguments of clip_path>
@@ -34,8 +35,10 @@ from video_grouper.inference.find_cost import SIGNS
 SCHEMA = "hare_find_cost/1"
 FORMS = {
     "small": ("score", "outside", "metres_out", "away_inside", "away_outside"),
+    "place": ("score", "outside", "metres_out", "away_inside", "away_outside"),
     "full": SIGNS,
 }
+HELD = {"place": ("score",)}  # signs that keep the weight they start with
 STRENGTH = 1.0
 START = {"score": 1.0}
 # marks right in play that the left-out games need together (zones of mark_finds)
@@ -122,8 +125,10 @@ def fit(docs: list[dict], form: str) -> dict:
     mean = np.average(finds, axis=0, weights=each)
     spread = np.sqrt(np.average((finds - mean) ** 2, axis=0, weights=each))
     start = np.array([START.get(SIGNS[i], 0.0) for i in use])
+    held = HELD.get(form, ())
+    bounds = [(w, w) if SIGNS[i] in held else (None, None) for i, w in zip(use, start, strict=True)]  # fmt: skip
     given = (looks, share, first["miss_cost"], start, spread)
-    got = minimize(loss, start, args=given, jac=True, method="L-BFGS-B", options={"maxiter": 2000, "ftol": 1e-12, "gtol": 1e-7})  # fmt: skip
+    got = minimize(loss, start, args=given, jac=True, method="L-BFGS-B", bounds=bounds, options={"maxiter": 2000, "ftol": 1e-12, "gtol": 1e-7})  # fmt: skip
     if not got.success:
         raise SystemExit(f"refused: the fit did not settle ({got.message})")
     weights = np.zeros(len(SIGNS))

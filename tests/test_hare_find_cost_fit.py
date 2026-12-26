@@ -44,6 +44,13 @@ def test_the_fit_learns_where_a_thing_came_from():
     assert small["came"] == 0 and small["still_outside"] == 0
 
 
+def test_the_place_form_leaves_the_score_as_it_is():
+    doc = game()
+    small, place = (ff.fit([doc], f)["weights"] for f in ("small", "place"))
+    assert small["score"] != 1.0 and place["score"] == 1.0
+    assert place["outside"] != 0 and place["came"] == 0
+
+
 def test_a_passage_counts_once():
     a, b = game(), game()
     for m in list(b["marks"]):

@@ -170,6 +170,42 @@ The marks we have were set at hard moments and cover about 2% of the play. They 
 checksum of the list `4932c413c47d11b1`). Only `game.json` was read: no marks, finds or paths. It was drawn before any path of a final version exists. The halves hold stoppages too, so some moments will have no ball in play.
 With 90% right the 95% interval is about 83 to 95% for one game and 86 to 93% for the three together. Pictures, the question and a test of whoever judges come later.
 
+## 2026-12-26 — Planned: only the place of a find is graded, its score counts as today. The rule, before any fit
+
+**This form was thought of after the small form's result on these three games was seen.** (The entry below.)
+
+**The form** (`find_cost_fit.py --form place`). The score's weight is held at 1 and a miss at 2.1, both as today. Only the four place signs are fitted: `outside`, `metres_out`, `away_inside`, `away_outside`. Same signs, marks and strength; each game is left out of its own fit; the weights are committed before
+a path is chosen. Detector B's finds at every 4th frame.
+
+**Passes** by the same eight conditions as the small form, unchanged, against `beside`.
+
+- If it passes, it does not replace `beside` on the word of these games. It goes to the held-out game Sullivan 06.06 as a second version for a strong PC, and takes the place of `beside` only if there it is inside the closed rule against it (at most 2 points fewer right in play, the interval's end not below 4 fewer,
+  near and far each not more than 4 down, no new stretch over 5 s) and has more marks right in play. Otherwise `beside` stays and the result says so.
+- If it fails, it is ended with one line here. There is no third form.
+
+## 2026-12-26 — Result: the graded cost in its small form does not pass; `beside` stays for a strong PC
+
+Detector B's finds at every 4th frame, 874 marks in play in 291 passages on three games, about 2% of the play; each game's weights come from the other two. Code `7a3113d3`; `beside` was chosen at `2724bcbb`, and without weights the chooser's code is the same in both.
+
+| | needed | `beside` | small form |
+|---|---|---|---|
+| 1. 50 px or more inside, of 443 | 434 | 434 | **429** |
+| 2. 0 to 50 px inside, of 267 | 252 | 252 | **248** |
+| 3. outside, of 164 | 135 | 125 | **104** |
+| 4. behind the two ends, of 69 | 60 | 50 | **53** |
+| 5. beyond the far line, of 83 | 69 | 69 | **46** |
+| 6. right in play, Lakefront 06.07 / Fairport 05.28 / 05.30, of 504 / 90 / 280 | not fewer | 474 / 87 / 250 | **472 / 82 / 227** |
+| 8. stretches over 5 s without a position | not more | 3 / 12 / 3 | 3 / **20** / **11** |
+| 8. time on a wrong object, in play | not more | 1.4% / 0.25% / 4.7% | 0.4% / **0.49%** / **6.7%** |
+| 8. ball in the picture, in play | not fewer | 494 / 89 / 273 | 498 / **87** / **270** |
+
+Together 781 marks right against 811: 52 lost, 22 won. Condition 7 (hard cases, kicks) is filed with the case list and changes nothing.
+
+**Why.** The fitted weight of the score is 1.98 to 2.10, against 1 today. **A fit look by look cannot see that the tracker adds looks up.** With a miss at 2.1 every find under a score of about 0.37 is then dearer than no position, though a row of such finds is good evidence. Of the 52 marks lost, 35 have no position,
+and at 22 of these the ball is among the finds with less than that. The far line loses most, because the ball is faint there. The plan named this limit.
+
+**What the place signs did.** On the field near the camera 205 of 208 marks are right against 201, outside near the camera 18 of 27 against 12, behind the right end 18 of 26 against 15. No further work on this form.
+
 ## 2026-12-26 — Result: a charge for what stays alone does not pass; the graded cost is built in its small form
 
 **The charge for what stays alone fails its own rule on all three games** (rule below; Detector B every 4 frames from saved finds, code `2724bcbb`, 874 marks in play in 291 passages, about 2% of the play):

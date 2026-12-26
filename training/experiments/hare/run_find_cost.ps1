@@ -3,9 +3,9 @@
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File training\experiments\hare\run_find_cost.ps1 -Work <private folder> -Store <store of run_cases.ps1> `
 #       -Rows <folder with rows-<game>\marks.csv> -LinkMs <10 or 30>
-#   ... the same with -Form small|full -Weights <folder with <game>.json, committed> -Finished <Work\chooser of run_alone_rule.ps1> -Cases <cases.csv>
+#   ... the same with -Form small|place|full -Weights <folder with <game>.json, committed> -Finished <Work\chooser of run_alone_rule.ps1> -Cases <cases.csv>
 #
-# Without -Form: the signs of every game at its marks (<Work>\signs), and for both forms the weights for each game from the other two
+# Without -Form: the signs of every game at its marks (<Work>\signs), and for each form the weights for each game from the other two
 # (<Work>\weights-<form>\<game>.json). They are committed before the second part runs.
 # With -Form: the path of each game with its weights, the marks split by where the ball is, the table of all test cases and the verdict
 # (<Work>\<form>\verdict.json). The paths of the other ways are taken from -Finished.
@@ -67,7 +67,7 @@ if (-not $Form) {
           $i.finds + @('--finds') + $i.finds + @('--every', '4', '--crowd', 'beside', '--ball-only', '--framing', 'wide45',
           '--out', "$Work\caught\$n-$(Get-Date -Format HHmmss)", '--require-clean'))
   }
-  foreach ($f in 'small', 'full') {
+  foreach ($f in 'small', 'place', 'full') {
     New-Item -ItemType Directory -Force "$Work\weights-$f" | Out-Null
     foreach ($n in $games.Keys) {
       $to = "$Work\weights-$f\$n.json"
