@@ -28,7 +28,7 @@ So the doubts notice about half, and what is then done with Detector B's answer 
 close to `b` (57 and 55 of 70 against 63), far away they do not (92 and 99 of 210 against 174): one candidate starts from the best find of a single look, and the chooser's strength, all finds over time, is lost. The check itself works: by the marks the longest time to a doubt on a wrong thing is 5.7 s (`f`) and 8.5 s (`g`), with `w1a` it was 394 s.
 Droughts: `f` asks 1,016 times (885 from doubt), none unanswered for longer than 2.4 s, 12% of the asks at looks where Detector B has nothing of 0.2; `g` 772 times, the longest 14.2 s, 15%.
 
-**Lakefront 06.07, the first test of `f` and `g`** (code `2f3e513f`, 504 marks in play, near 98, far 406; time on a wrong object: in play). Both fail here too, far away as on Fairport 05.30, but here `f` has 49 marks more than `g`: the Hare does add something on this game.
+**Lakefront 06.07, the first test of `f` and `g`** (code `2f3e513f`, 504 marks in play, near 98, far 406; time on a wrong object: in play). Both fail here too, far away as on Fairport 05.30, but here `f` has 49 marks more than `g`, where on Fairport 05.30 the two are equal (no interval for it): what the Hare is worth to one checked candidate differs by game.
 
 | way | right | near | far | 3 w | in picture | gaps over 5 s | time on a wrong object | hours | asks | strong path |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -60,6 +60,10 @@ Charged: every tile, every reading again (each look on its own at 0.234 s, or th
 
 **Judged** by the closed rule against `b`. Fairport 05.30 shaped `mix0p`; Lakefront 06.07 and Fairport 05.28 are its test. With the table: at how many marks the ball lies in one of the 1, 2 or 3 tiles, and how many marks would be right if every one `mix0` misses and a finder sees within 60 px were put right
 (`two_stage_finds --ceiling`), so that it can be said how much of the way there was closed. "Found out" for `mix0p`: a look refused of the first path takes the place of the added look over the whole field.
+
+**A place it must win** (written before its path there is counted): the kick on Lakefront 06.07 at 858.3 to 862.0 s. `mix0` is wrong at all six marks, `b` right at all six.
+
+**`crops3`, `crops5`** (as defined 2026-12-25, added before any was counted with this hare): beyond the near line the Hare's finds, nearer Detector B's on small crops around the Hare's best 3 or 5 near finds. They are for the weak side of `mix0`, near the camera: 52 of 98 marks on Lakefront 06.07 and 50 of 70 on Fairport 05.30, `b` 86 and 63.
 
 **What it cannot show.** As for `f`: tiles centred on the path, finds saved from tiles on a fixed grid.
 
