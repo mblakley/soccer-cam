@@ -1,0 +1,49 @@
+"""The training set without the machine-made positions near the camera."""
+
+import argparse
+import json
+
+import pytest
+
+from training.experiments.hare import reference_check as rc
+from training.experiments.hare.common import sha256_bytes
+
+
+@pytest.fixture(autouse=True)
+def mock_ffmpeg():
+    """No video tools are used here."""
+
+
+@pytest.fixture(autouse=True)
+def mock_file_system():
+    """These tests write to a real temporary folder."""
+
+
+def sample(i, label, y, kind="ball"):
+    return {"game": "a", "role": "train", "i": i, "kind": kind, "label": label, "frame_wh": [7680, 2160], "window": [0, y - 384], "ball_store": [384, 384]}  # fmt: skip
+
+
+def data(tmp_path, rows):
+    raw = "".join(json.dumps(r) + "\n" for r in rows).encode()
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "samples.jsonl").write_bytes(raw)
+    man = {"games": {"a": {"role": "train", "samples": len(rows), "samples_jsonl_sha256": sha256_bytes(raw)}}}  # fmt: skip
+    (tmp_path / "manifest.json").write_text(json.dumps(man))
+    return argparse.Namespace(data=tmp_path, out=tmp_path / "none.json")
+
+
+def test_only_the_unchecked_ones_near_the_camera_go(tmp_path):
+    rows = [sample(0, "human", 1500), sample(1, "reference", 1500), sample(2, "reference", 600), sample(3, "interp", 1200)]  # fmt: skip
+    rows.append(sample(4, None, 1500, "empty") | {"ball_store": None})
+    a = data(tmp_path, rows)
+    rc.none(a)
+    doc = json.loads(a.out.read_text())
+    assert doc["keep"] == {"a": [0, 2, 3, 4]} and doc["left_out"] == {"a": 1}
+    assert doc["dataset_manifest_sha256"] == sha256_bytes((tmp_path / "manifest.json").read_bytes())  # fmt: skip
+    with pytest.raises(SystemExit, match="exists"):
+        rc.none(a)
+
+
+def test_a_set_without_them_is_refused(tmp_path):
+    with pytest.raises(SystemExit, match="none of them"):
+        rc.none(data(tmp_path, [sample(0, "human", 1500)]))

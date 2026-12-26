@@ -12,6 +12,8 @@
 # practice games, which must not be in the spec; held-out games are never scored here.
 # -Unpacked keeps the training windows as plain pixels in <Work>\unpacked (about 5 MB a sample): the same
 # training, but they are unpacked only once. Delete that folder after the round.
+# -NoneNear trains one arm on the finished data of <Work>: "none", like "plain" but without the machine-made positions near
+# the camera (reference_check.py none writes the list, <Work>\none-near.json). Compare it with "plain" of the same seeds.
 # Safe to run again: finished models and scores are kept, an unfinished one is set aside.
 param(
   [Parameter(Mandatory)][string]$Spec,
@@ -24,6 +26,7 @@ param(
   [string]$Python,
   [int]$Workers = 8,
   [switch]$Unpacked,
+  [switch]$NoneNear,
   [switch]$BuildOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -34,6 +37,7 @@ if (-not $Python) { $Python = "$repo\.venv\Scripts\python.exe" }
 $Practice = @($Practice | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 $BallPx = @($BallPx | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 $arms = if ($BallPx) { @($BallPx | ForEach-Object { "sized$_" }) + 'plain' } else { 'with', 'without' }
+if ($NoneNear) { $arms = @('none') }
 
 function Say([string]$m) { Write-Output "$(Get-Date -Format 'MM-dd HH:mm:ss') $m" }
 function Run([string[]]$a) {
@@ -74,8 +78,12 @@ try {
   }
 
   $data = Join-Path $Work 'data'
-  Run (@('training.experiments.hare.build_clips', '--spec', $Spec, '--out', $data,
-         '--stage', (Join-Path $Work 'stage'), '--hwaccel') + $held)
+  $without = Join-Path $Work 'none-near.json'
+  if ($NoneNear) {
+    if (-not (Test-Path "$data\manifest.json")) { Say 'refused: -NoneNear needs finished data'; exit 2 }
+    if (-not (Test-Path $without)) { Run @('training.experiments.hare.reference_check', 'none', '--data', $data, '--out', $without) }
+  } else { Run (@('training.experiments.hare.build_clips', '--spec', $Spec, '--out', $data,
+         '--stage', (Join-Path $Work 'stage'), '--hwaccel') + $held) }
   if ($BuildOnly) { Say 'DONE: build only'; exit 0 }
 
   foreach ($seed in $Seeds) {
@@ -87,6 +95,7 @@ try {
                '--holdout', 'training/holdouts/hare.json', '--epochs', '30', '--crop', '256',
                '--workers', "$Workers", '--seed', "$seed", '--require-clean')
         if ($Unpacked) { $a += '--unpacked', (Join-Path $Work 'unpacked') }
+        if ($arm -eq 'none') { $a += '--selection', $without }
         if ($arm -eq 'without') { $a += '--drop-label', $Drop }
         if ($arm -match '^sized(.+)$') { $a += '--ball-px', $Matches[1] }
         Run $a

@@ -10,6 +10,7 @@ A training set (``build_clips``) holds positions from reference models that no p
           only if both say so. It writes the selection for ``train --selection`` that leaves the unseen positions out, unless
           the ball is in more than half of the pictures of those, or in more of them than of the seen ones: then the
           cleaning would take good positions away, and nothing is written.
+``none``  writes the selection that leaves all of them out, the arm ``none`` of a round (``run_round.ps1 -NoneNear``). Nobody looks at anything.
 
 The pictures come from the training set itself and show players: keep them out of the repository.
 Usage: run_reference_check.ps1 runs ``look`` as a job; ``judge`` needs no video and no model.
@@ -237,11 +238,32 @@ def judge(a) -> None:
     print(f"{len(gone)} positions left out: {a.out}")
 
 
+def none(a) -> None:
+    """The training set without a single one of them; everything else stays."""
+    if a.out.exists():
+        raise SystemExit(f"refused: {a.out} exists")
+    _, rows = dataset(a.data)
+    gone = {g: {r["i"] for r in machine_made(m)} for g, m in rows.items()}
+    count = sum(map(len, gone.values()))
+    if not count:
+        raise SystemExit("refused: this training set holds none of them")
+    doc = {
+        "schema": "hare_training_selection/1",
+        "dataset_manifest_sha256": sha256_bytes(
+            (a.data / "manifest.json").read_bytes()
+        ),
+        "left_out": {g: len(i) for g, i in gone.items() if i},
+        "keep": {g: sorted(r["i"] for r in m if r["i"] not in gone[g]) for g, m in rows.items()},
+    }  # fmt: skip
+    a.out.write_text(json.dumps(doc))
+    print(f"{count} machine-made positions near the camera left out: {a.out}")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="what", required=True)
-    k, j = sub.add_parser("look"), sub.add_parser("judge")
-    for p in (k, j):
+    k, j, n = (sub.add_parser(w) for w in ("look", "judge", "none"))
+    for p in (k, j, n):
         p.add_argument("--data", type=Path, required=True, help="a finished set")
         p.add_argument("--out", type=Path, required=True)
     k.add_argument("--b-model", type=Path, required=True)
@@ -253,7 +275,7 @@ def main(argv=None):
     j.add_argument("--looks", type=Path, required=True, help="the folder of look")
     j.add_argument("--answers", type=Path, nargs=2, required=True)
     a = ap.parse_args(argv)
-    {"look": look, "judge": judge}[a.what](a)
+    {"look": look, "judge": judge, "none": none}[a.what](a)
 
 
 if __name__ == "__main__":
