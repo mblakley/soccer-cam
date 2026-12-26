@@ -440,7 +440,7 @@ def test_a_stretch_is_found_out_after_its_first_look_and_right_from_the_first_pa
 
 def test_the_last_step_reads_only_the_chosen_ways(tmp_path, monkeypatch):
     """One candidate's own passes found nothing out; the one asked after the game did, and what it took is charged."""
-    from training.experiments.hare import follow_first, game_table
+    from training.experiments.hare import follow_first, game_table, scoreboard
 
     right, wrong = (1000.0, 900.0), (5000.0, 900.0)
     outline = [[100, 400], [7300, 400], [7400, 1500], [50, 1500]]
@@ -471,6 +471,7 @@ def test_the_last_step_reads_only_the_chosen_ways(tmp_path, monkeypatch):
 
     monkeypatch.setattr(follow_first, "read_game", read)
     monkeypatch.setattr(game_table, "load", lambda folder: {"path": paths[folder.name]})
+    monkeypatch.setattr(scoreboard, "widths_at", lambda at, *_: np.full(len(at), 20.0))
     a = {"called": tmp_path / "watched.json", "paths": tmp_path, "game": "", "rests": None, "marks": tmp_path / "marks.csv"}  # fmt: skip
     a |= {"ways": list(paths), "hare_margin": 100.0, "ball_px": None, "crop_s": 0.004, "out": tmp_path / "o.json"}  # fmt: skip
     two_stage_finds.write_called(argparse.Namespace(**a))
