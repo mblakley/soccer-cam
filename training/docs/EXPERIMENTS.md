@@ -2,6 +2,20 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-25 — Planned: is the gain of shrunk crops near the camera real? The pass, before seeds 1 and 2
+
+**Why now.** The hare is the finder an ordinary PC can run at every look, and near the camera it is weak: on Lakefront 06.07 its best find is the ball at 63% of the near marks, Detector B's at most of them. In the round of 2026-12-24 (`55ca90ef`) only seed 0 was finished. On the two
+practice games, which no arm trained on, crops shrunk until the ball is about 10 px wide (`sized10`) had the ball as best find at 73 of 101 near marks against 61 for `plain`, and at 39 of 80 far marks against 44. One seed proves nothing.
+
+**What runs.** `sized10` and `plain`, seeds 1 and 2, the same code, data, spec and 30 epochs as seed 0. `sized6` is left out. No setting is changed.
+
+**The pass, on the best find at the marks on the field, near (y 1000 or more) and far apart:**
+1. Near: over the three seeds together `sized10` is ahead by at least 3% of the marks (10 of 303), and it is ahead on seeds 1 and 2 taken alone, because seed 0 raised the question.
+2. Far decides the use. It loses at most 3% (7 of 240): `sized10` may take the place of `plain`. It loses more: it is used near the camera only, `plain` beyond.
+3. If 1 fails, shrinking is dropped, and the near side needs other training pictures, not other crops.
+
+No held-out game is read. A pass here says nothing about the path yet.
+
 ## 2026-12-25 — Planned: a charge for what stays alone. Rule closed before anything was counted, after a second session had read it
 
 **What was found.** In the 10 places where the new version is worse than the release (entry "the cameras apart"), it holds something inside the outline in 9. On the pictures no ball is there in those 9: in 7 it is an idle goalkeeper
