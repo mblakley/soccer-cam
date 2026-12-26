@@ -2,7 +2,7 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
-## 2026-12-26 — Result, first game of two: on the retrained Hare's finds (`mined`) every pointer has more marks right on Fairport 05.30 than on `level`'s; none qualifies for the name, and every way fails the closed rule against `b`
+## 2026-12-26 — Result, first game of two: on the retrained Hare's finds (`mined`) six of the seven pointers counted on both, and the Hare alone, have 12 to 22 more marks right on Fairport 05.30 than on `level`'s; none qualifies for the name, and every way fails the closed rule against `b`
 
 Said first: the scorer's weights were fitted on `level`'s finds of the other game and are used unchanged; the chooser's prices and the limits of the ways were set on `level`'s scores. The arms of the Hare's training were compared on marks of these games, and Detector B was trained on both. The naming rule and the pool were settled before any count on these finds. The interval within 3 ball widths was added beside the verdict on 2026-12-26 after an independent review. One game names nothing: Lakefront 06.07 and the rest of the pool (a kept place with one tile, the Hare at every second look) are still to come.
 
