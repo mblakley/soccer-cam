@@ -58,6 +58,18 @@ def test_many_crops_at_once_give_the_peaks_of_one_by_one(model, batch):
     assert set(model.last_seconds) == {"input", "model", "answer"}
 
 
+def test_crops_sized_to_the_ball_give_the_same_peaks_in_batches(model):
+    model.spec["ball_px"] = 10.0
+    sized = [(x, y, side) for (x, y), side in zip(CENTRES, (256, 300, 384, 256, 320) * 2, strict=True)]  # fmt: skip
+    one = []
+    for x, y, side in sized:
+        model(2, (x, y), side)
+        one += model.last_candidate_peaks
+    assert np.allclose(model.many(2, sized, 4), one, atol=1e-3) and len(one) > 100
+    with pytest.raises(ValueError, match="sized to the ball"):
+        model.many(2, CENTRES, 4)
+
+
 def test_no_batches_where_a_frame_is_missing_or_the_input_differs(model):
     assert model.many(4, CENTRES, 4) is None
     model.spec["pos"] = True

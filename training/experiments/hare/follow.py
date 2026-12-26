@@ -2792,14 +2792,17 @@ class HareModel:
         return self._run(self._strip_input, x0, y0, w, h)
 
     def many(self, t, centres, batch: int) -> list[tuple] | None:
-        """The peaks of all crops around ``centres`` at 1x, found ``batch`` crops at a time.
+        """The peaks of all crops around ``centres``, found ``batch`` crops at a time. A centre is ``(x, y)`` or
+        ``(x, y, side)``, with ``side`` as for a single crop.
 
         Every run holds exactly ``batch`` crops, the last one filled up with crops already in it, because
         a new input size makes the graphics runtime choose its methods again. ``last_seconds`` says what
         making the input, the model and reading its answer took."""
         sp = self.spec
-        if sp.get("ball_px") or sp["pos"] or sp.get("pre") or sp.get("extra"):
+        if sp["pos"] or sp.get("pre") or sp.get("extra"):
             raise ValueError("this model's input depends on the crop: no batches")
+        if sp.get("ball_px") and any(len(c) < 3 for c in centres):
+            raise ValueError("this model needs crops sized to the ball")
         if not sp["diff"] or sp["colour_all"]:
             raise ValueError("batches are made for grey neighbours with differences")
         self.last_seconds = dict.fromkeys(("input", "model", "answer"), 0.0)
@@ -2809,25 +2812,24 @@ class HareModel:
         size = (batch, 3 + 2 * (len(sp["offsets"]) - 1), c, c)
         if self._batch is None or self._batch.shape != size:
             self._batch = np.empty(size, np.float32)
-        corners = [
-            (
-                int(np.clip(round(float(x)) - c // 2, 0, w - c)),
-                int(np.clip(round(float(y)) - c // 2, 0, h - c)),
-            )
-            for x, y in centres
-        ]
+        corners = []
+        for x, y, *sized in centres:
+            side = int(sized[0]) if sized else c
+            x0 = int(np.clip(round(float(x)) - side // 2, 0, w - side))
+            y0 = int(np.clip(round(float(y)) - side // 2, 0, h - side))
+            corners.append((x0, y0, side))
         peaks: list[tuple] = []
         for at in range(0, len(corners), batch):
             part, tick = corners[at : at + batch], time.perf_counter()
-            for i, (x0, y0) in enumerate(part):
-                views = {o: self._view(t, o, x0, y0, c, c) for o in sp["offsets"]}
+            for i, (x0, y0, side) in enumerate(part):
+                views = {o: shrink(self._view(t, o, x0, y0, side, side), c) for o in sp["offsets"]}  # fmt: skip
                 build_strip_input(views, sp["offsets"], self._batch[i])
             self._batch[len(part) :] = self._batch[0]
             ready = time.perf_counter()
             heat, off = self.session.run(["heat", "offset"], {"crops": self._batch})
             done = time.perf_counter()
-            for i, (x0, y0) in enumerate(part):
-                self._decode_crop(heat[i, 0], off[i], x0, y0, w, h)
+            for i, (x0, y0, side) in enumerate(part):
+                self._decode_crop(heat[i, 0], off[i], x0, y0, w, h, side / c)
                 peaks += self.last_candidate_peaks
             self.last_seconds["input"] += ready - tick
             self.last_seconds["model"] += done - ready
