@@ -2,6 +2,22 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: a cheaper form beside the candidate, the Hare at every second look (`b-hare1s-prev-2nd-twice`); hours in two columns. Fixed before a way in the scorer's order is counted
+
+Known beforehand: in a throwaway table of this morning on Fairport 05.30 the Hare at every second look handed over 174 balls against 206 at every look (193 with two tiles at the last place), and `b-hare-h` lacked finds with fewer looks of the Hare. This row is a hedge in case the Hare's crops of the whole field do not become cheaper; if they do, the candidate stays the design.
+
+**The form.** Nothing else differs from `b-hare1s-prev` and `-twice`.
+
+- The Hare searches at the first look of each half and at every second look after it, so every 16th frame. A half begins where two looks are farther apart than usual.
+- At the Hare's looks Detector B sees at most 2 tiles: the one at its own best kept find of the look before (0.2 or more, as in `b-hareK-prev`), and the one at the best find of the Hare in the scorer's order. If both are the same tile it is seen once and not replaced by another.
+- At the looks between, Detector B sees the one tile at its own best kept find of the look before. If there was none it sees nothing at that look.
+- The scorer's order, its weights and the limit of 200 px are the candidate's. The scorer still reads the Hare's finds of all looks of the game when it counts how often something is found at a place; a real search at every second look would give it half of them. That flatters this row a little and is not corrected.
+- The path from these finds is chosen a second time with a tile between two looks, as for the candidate. Players at every 4th look.
+
+**Counted** once, on Fairport 05.30 and Lakefront 06.07, in the candidate's folders and on its commit: the closed rule against `b` with all columns, its first path without the second choosing beside it, and the marks gained and lost against the candidate with the interval. K stays 1 whatever K the candidate gets.
+
+**Hours in two columns, for every pointer way from now on.** "As counted" is the reckoned number of all tables so far. "With strips" is the same with the hours of the Hare's crops of the whole field multiplied by the ratio that is measured today on real frames for searching the field in strips in place of single crops. The column stays empty until that number is there. A ratio from a made-up picture is not used. The closed rule is judged on the hours as counted.
+
 ## 2026-12-26 — Planned: the candidate, the pointer in the scorer's order with a second choosing (`b-hareKs-prev-twice`), its third game Fairport 05.28, and its limit of 150 px. Fixed before a way in the scorer's order is counted
 
 Written while `-twice` is being counted on Fairport 05.30 with its table unread, and before a tile or a path of `b-hareKs-prev` is counted.
