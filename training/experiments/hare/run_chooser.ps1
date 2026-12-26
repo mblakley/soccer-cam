@@ -95,7 +95,7 @@ $ways = [ordered]@{
 }
 foreach ($o in $Only) { if (-not $ways.Contains($o)) { Stop-Run "refused: no way is called $o" } }
 $names = @($ways.Keys | Where-Object { -not $Only -or $_ -in $Only })
-if ('hare' -notin $names) { Stop-Run 'refused: every way is compared with hare' }
+if (-not $BallOnly -and 'hare' -notin $names) { Stop-Run 'refused: every way is compared with hare' }
 
 $dirty = & git status --porcelain
 if ($LASTEXITCODE -ne 0 -or $dirty) { Stop-Run 'refused: not a clean Git checkout' }

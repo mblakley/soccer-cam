@@ -95,7 +95,7 @@ if ($Finished) {
   if (-not $first) { Stop-Run 'refused: no saved game has the finds of the hare' }
   $more = @($names | Where-Object { $_ -ne $first })
   $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$PSScriptRoot\run_chooser.ps1", '-Work', "$Store\runs\$commit",
-         '-GameWork', "$inputs\$first", '-Only', ((@('hare') + $Ways | Select-Object -Unique) -join ','), '-BallOnly', '-Python', $Python)
+         '-GameWork', "$inputs\$first", '-Only', ($Ways -join ','), '-BallOnly', '-Python', $Python)
   if ($more) { $a += @('-MoreGames', (@($more | ForEach-Object { "$_;$inputs\$_" }) -join ',')) }
   $began = Get-Date
   Run 'powershell' $a
