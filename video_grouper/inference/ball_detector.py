@@ -47,6 +47,7 @@ from video_grouper.inference.iso_warp import (
 from video_grouper.inference.ort_cuda import create_ort_session
 from video_grouper.inference.ort_privacy import disable_ort_telemetry
 from video_grouper.inference.world_geometry import polygon_sha256
+from video_grouper.utils import intel_video
 from video_grouper.utils.intel_video import IntelContainer
 from video_grouper.utils.video_rotation import RotatedVideoError, refuse_rotated
 
@@ -1556,7 +1557,7 @@ def detect_video_candidates(
         threaded = decode_threads > 0 or runs_on_gpu(sess)
         to_bgr: Callable[[VideoFrame], np.ndarray] = _bgr24
         open_frames: Callable[..., Any] = open_video
-        if hardware_decode and hardware_decode_available():
+        if hardware_decode and intel_video.chip_allowed and hardware_decode_available():
             # Intel's own decoder first: D3D11 spends most of its time copying the
             # pictures back.
             def open_intel() -> IntelContainer:

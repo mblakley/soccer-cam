@@ -18,6 +18,7 @@ import asyncio
 import json
 import logging
 import os
+import shutil
 from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack
@@ -56,7 +57,7 @@ from video_grouper.inference.cylindrical_view import (
     warp_crop_maps,
     yaw_pitch_to_pixel,
 )
-from video_grouper.pipeline import register_step
+from video_grouper.pipeline import register_step, standstill
 from video_grouper.pipeline.base import PipelineStep, StepContext
 from video_grouper.pipeline.frame_consumer import (
     FrameConsumer,
@@ -88,6 +89,7 @@ from video_grouper.pipeline.steps.render_video import (
     warp_yuv,
     yuv_planes,
 )
+from video_grouper.utils import intel_video
 from video_grouper.utils.atomic_json import write_json
 from video_grouper.utils.intel_video import IntelDecoder
 from video_grouper.utils.video_rotation import RotatedVideoError
@@ -570,18 +572,21 @@ def _render_video(
     Hardware decoding and encoding are tried first where the configuration allows
     them. If such a render fails for any reason it starts again on the CPU, so a
     driver fault costs time and never the video."""
-    intel_decode = cfg.render_decoder != "software" and intel_decode_suitable(
-        input_path
-    )
+    try_decoder = cfg.render_decoder != "software" and intel_video.chip_allowed
+    try_encoder = cfg.render_encoder != "software" and intel_video.chip_allowed
+    intel_decode = try_decoder and intel_decode_suitable(input_path)
     hardware_decode = intel_decode or (
-        cfg.render_decoder == "hardware"
+        try_decoder
+        and cfg.render_decoder == "hardware"
         and hardware_decode_available()
         and hardware_decode_suitable(input_path)
     )
-    intel_encode = cfg.render_encoder != "software" and intel_encode_available()
+    standstill.moved()
+    intel_encode = try_encoder and intel_encode_available()
     hardware_encode = intel_encode or (
-        cfg.render_encoder == "hardware" and hardware_encode_available()
+        try_encoder and cfg.render_encoder == "hardware" and hardware_encode_available()
     )
+    standstill.moved()
     if hardware_decode or hardware_encode:
         try:
             return _render_once(
@@ -663,6 +668,7 @@ def _render_once(
         in_video = in_container.streams.video[0]
         decoder = IntelDecoder(in_video) if intel_decode else None
         if decoder is not None:
+            cleanup.callback(decoder.close)
             logger.info("render: decoding on the graphics chip (%s)", decoder.name)
         src_w = in_video.width
         src_h = in_video.height
@@ -847,6 +853,7 @@ def _render_once(
         # Stops and joins the decode thread before the pool and the containers close.
         cleanup.callback(items.close)
         for item in items:
+            standstill.moved()
             if isinstance(item, Future):
                 for v_packet in out_stream.encode(item.result()):
                     out_container.mux(v_packet)
@@ -1125,19 +1132,23 @@ class RenderStep(PipelineStep[RenderStepConfig]):
             if stitch_path
             else None
         )
+        # An unfinished film of a run that was ended.
+        for left in out_path.parent.glob("render-motion-*/"):
+            shutil.rmtree(left, ignore_errors=True)
         # A clock or frame-count mismatch can surface at the end of decode.
         # Publish the staged encode only after the entire track has validated.
         with TemporaryDirectory(prefix="render-motion-", dir=out_path.parent) as tmp:
             staged = Path(tmp) / out_path.name
-            size = _render_video(
-                str(in_path),
-                str(staged),
-                camera_path_file,
-                field_polygon_path,
-                config or self.config,
-                motion,
-                stitch,
-            )
+            with standstill.watched():
+                size = _render_video(
+                    str(in_path),
+                    str(staged),
+                    camera_path_file,
+                    field_polygon_path,
+                    config or self.config,
+                    motion,
+                    stitch,
+                )
             if source_stamp is not None:
                 current = in_path.stat()
                 if not os.path.samestat(source_stamp, current) or (

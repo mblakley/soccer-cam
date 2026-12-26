@@ -43,13 +43,19 @@ from pathlib import Path
 from typing import Any, Self
 
 from video_grouper.inference import detection_progress, runtime_select
+from video_grouper.pipeline import standstill
 from video_grouper.pipeline.base import StepContext, StepSpec
 from video_grouper.pipeline.manifest import PipelineManifest
+from video_grouper.utils import intel_video
 
 logger = logging.getLogger(__name__)
 
 WORKER_ARG = "--processing-worker"
 STRAY_TASK_SECONDS = 30
+# Watched work (pipeline/standstill.py) says something about every second. The slowest
+# computer makes a picture of the film in well under a second.
+STANDSTILL_SECONDS = 300.0
+STANDSTILL_CHECK_SECONDS = 5.0
 
 # Ball detection's "running on the CPU" alerts already sent, so a child started
 # for the next game does not send them again (ball_detect._alerted).
@@ -66,6 +72,10 @@ class StepProcessError(RuntimeError):
 
 class StepProcessDied(RuntimeError):
     """The child ended in the middle of a call."""
+
+
+class StepStoodStill(RuntimeError):
+    """The child stopped getting further with watched work and was ended."""
 
 
 # ---------------------------------------------------------------------------
@@ -178,6 +188,10 @@ class StepProcess:
         self._ports: dict[str, Any] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
         self._answering: set[asyncio.Task] = set()
+        # What the child last said about its watched work, and how often it did.
+        self._watched = 0
+        self._signs = 0
+        self._chip_allowed = True
 
     async def __aenter__(self) -> Self:
         return self
@@ -201,7 +215,26 @@ class StepProcess:
     async def run_step(
         self, spec: StepSpec, manifest: PipelineManifest, ctx: StepContext
     ) -> bool:
-        """Run one step in the child, as ``step.run(manifest, ctx)`` would here."""
+        """Run one step in the child, as ``step.run(manifest, ctx)`` would here. One
+        that stands still runs once more, in a new child that leaves the graphics
+        chip's video codecs alone, as do this game's later steps."""
+        try:
+            return await self._run_step(spec, manifest, ctx)
+        except StepStoodStill as exc:
+            if not self._chip_allowed:
+                raise
+            self._chip_allowed = False
+            logger.warning(
+                "processing: step %s: %s. Starting it again without the graphics "
+                "chip's video decoder and encoder",
+                spec.step_id,
+                exc,
+            )
+            return await self._run_step(spec, manifest, ctx)
+
+    async def _run_step(
+        self, spec: StepSpec, manifest: PipelineManifest, ctx: StepContext
+    ) -> bool:
         self._ports = {
             "entitlements": ctx.entitlements,
             "recordings": ctx.recordings,
@@ -242,12 +275,30 @@ class StepProcess:
         self._calls[call_id] = done
         try:
             await asyncio.to_thread(self._send, ("call", call_id, kind, payload))
-            return await done
+            return await self._result(done)
         finally:
             self._calls.pop(call_id, None)
 
+    async def _result(self, done: asyncio.Future) -> Any:
+        """The call's answer, or StepStoodStill once its watched work stopped."""
+        still, signs = 0.0, self._signs
+        while not (await asyncio.wait({done}, timeout=STANDSTILL_CHECK_SECONDS))[0]:
+            # Counted in checks, not by the clock: a computer that slept is not stuck.
+            still += STANDSTILL_CHECK_SECONDS
+            if signs != self._signs or not self._watched:
+                still, signs = 0.0, self._signs
+            if still >= STANDSTILL_SECONDS:
+                done.cancel()
+                process = self._process
+                self.close()
+                if process is not None:  # until then it holds its files open
+                    await asyncio.to_thread(process.wait, 30)
+                raise StepStoodStill(f"no progress for {still:.0f} seconds")
+        return done.result()
+
     def _start(self) -> None:
         self._loop = asyncio.get_running_loop()
+        self._watched = 0
         process, conn = _start_child()
         self._process, self._conn = process, conn
         threading.Thread(
@@ -278,6 +329,7 @@ class StepProcess:
             "level": logging.getLogger().getEffectiveLevel(),
             "plugins": self._plugins,
             "account": bool(self._ports.get("entitlements")),
+            "chip_allowed": self._chip_allowed,
         }
         self._send(("setup", setup))
         try:
@@ -293,6 +345,10 @@ class StepProcess:
                         process.pid,
                         time.monotonic() - started,
                     )
+                elif kind == "watched":
+                    if self._process is process:
+                        self._watched = message[1]
+                        self._signs += 1
                 elif kind == "progress":
                     _mirror_progress(progress, *message[1:])
                 else:
@@ -489,6 +545,8 @@ class _Child:
         else:
             runtime_select.select_onnx_runtime()
         disable_ort_telemetry()
+        intel_video.chip_allowed = setup["chip_allowed"]
+        standstill.report_to(lambda running: self.send(("watched", running)))
         detection_progress.forward_to(
             lambda event, recording, values: self.send(
                 ("progress", event, recording, values)

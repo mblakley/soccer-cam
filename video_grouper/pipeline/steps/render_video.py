@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, NamedTuple, cast
 
 import numpy as np
 
+from video_grouper.utils import intel_video
 from video_grouper.utils.intel_video import IntelDecoder
 from video_grouper.utils.video_rotation import refuse_rotated
 
@@ -97,6 +98,7 @@ def intel_encode_available() -> bool:
         return False
     import av
 
+    intel_video.keep_d3d12_loaded()
     width, height = 640, 360
     y, x = np.mgrid[0:height, 0:width]
     pattern = 128 + 60 * np.sin(x / 9) * np.cos(y / 7)
@@ -167,9 +169,13 @@ def intel_decode_suitable(path: str) -> bool:
         with av.open(path) as container:
             video = container.streams.video[0]
             decoder = IntelDecoder(video) if intel else None
-            for packet in container.demux(video):
-                for frame in native_frames(packet, path, decoder):
-                    return frame
+            try:
+                for packet in container.demux(video):
+                    for frame in native_frames(packet, path, decoder):
+                        return frame
+            finally:
+                if decoder is not None:
+                    decoder.close()
         return None
 
     try:

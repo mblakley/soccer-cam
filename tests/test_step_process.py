@@ -22,6 +22,7 @@ import uvicorn
 
 from video_grouper.inference import detection_progress
 from video_grouper.integrations.entitlements import EntitlementUnavailable
+from video_grouper.pipeline import step_process
 from video_grouper.pipeline.base import StepContext, StepSpec
 from video_grouper.pipeline.manifest import PipelineManifest
 from video_grouper.pipeline.runner import PipelineRunner
@@ -98,6 +99,23 @@ class Step(PipelineStep):
     async def corrupt(self, manifest, ctx):
         import av
         raise av.error.InvalidDataError(1, "bad picture")
+
+    async def film(self, manifest, ctx):
+        """Pictures one after the other, then a graphics driver that never returns."""
+        from video_grouper.pipeline import standstill
+        from video_grouper.utils import intel_video
+        with open(ctx.group_dir / "runs", "a") as f:
+            f.write(f"{intel_video.chip_allowed} ")
+        with standstill.watched():
+            for _ in range(20):
+                time.sleep(0.3)
+                standstill.moved()
+            if intel_video.chip_allowed or self.config.seconds:
+                hold_interpreter(600)
+        time.sleep(6)  # not watched: may take as long as it likes
+        with open(manifest.get("output_path"), "w") as f:
+            f.write("video")
+        return True
 
     async def crash(self, manifest, ctx):
         os._exit(7)
@@ -295,6 +313,67 @@ async def test_a_damaged_recording_is_still_recognised_for_repair(storage, group
         )
     assert (result.status, result.error_kind) == ("failed", "decode_corruption")
     assert "bad picture" in result.error
+
+
+@pytest.fixture
+def short_limit(monkeypatch):
+    monkeypatch.setattr(step_process, "STANDSTILL_SECONDS", 4.0)
+    monkeypatch.setattr(step_process, "STANDSTILL_CHECK_SECONDS", 1.0)
+
+
+def _film_game(storage, folder, seconds=0.0):
+    """The queue's processor, and a game whose film stands still on the chip."""
+    from video_grouper.task_processors.pipeline_processor import PipelineProcessor
+    from video_grouper.task_processors.tasks.pipeline import PipelineTask
+
+    config = Config(
+        storage=StorageConfig(path=str(storage)), ttt=TTTConfig(enabled=False)
+    )
+    config.pipeline.community_plugins_enabled = True
+    config.pipeline.enabled = True
+    config.pipeline.steps = ["s"]
+    config.pipeline.step_specs = {"s": _spec("film", seconds)}
+    config.youtube.enabled = False
+    return PipelineProcessor(
+        str(storage), config, runtime="service", separate_process=True
+    ), PipelineTask(
+        group_dir=folder,
+        input_path=str(folder / "game-raw.mp4"),
+        output_path=str(folder / "game.mp4"),
+    )
+
+
+def _status(folder):
+    return json.loads((folder / "state.json").read_text())["status"]
+
+
+@pytest.mark.asyncio
+async def test_a_film_that_stands_still_is_made_again_without_the_graphics_chip(
+    storage, group, short_limit, caplog
+):
+    processor, game = _film_game(storage, group)
+    await asyncio.wait_for(processor.process_item(game), 240)
+    assert _status(group) == "pipeline_complete"
+    assert (group / "runs").read_text() == "True False "
+    assert "no progress for 4 seconds" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_film_that_never_moves_fails_and_lets_the_next_game_through(
+    storage, group, short_limit
+):
+    processor, game = _film_game(storage, group, seconds=1)
+    await asyncio.wait_for(processor.process_item(game), 240)
+    assert _status(group) == "pipeline_failed"
+    assert (group / "runs").read_text() == "True False "
+
+    second = storage / "2026.07.12-10.00.00"
+    second.mkdir()
+    (second / "game-raw.mp4").write_bytes(b"source")
+    (second / "state.json").write_text(json.dumps({"status": "trimmed"}))
+    processor, game = _film_game(storage, second)
+    await asyncio.wait_for(processor.process_item(game), 240)
+    assert _status(second) == "pipeline_complete"
 
 
 @pytest.mark.asyncio
