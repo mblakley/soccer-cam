@@ -2,7 +2,14 @@
 
 import numpy as np
 
-from training.experiments.hare.watch import Watch, doubts, replay
+from training.experiments.hare.watch import (
+    Watch,
+    backwards,
+    doubts,
+    follower,
+    parted,
+    replay,
+)
 
 GRID = [(x, y) for y in range(128, 2000, 192) for x in range(128, 7600, 192)]
 
@@ -127,3 +134,45 @@ def test_a_finished_path_is_doubted_where_it_is_empty_jumps_or_rests():
     assert "rest" in doubts(rest, looks[:100], 20.0, lambda *_: True).values()
     calm = {t: xy if not 200 <= t <= 280 else (1200.0, 900.0) for t, xy in seen.items() if t < 2000}  # fmt: skip
     assert "rest" not in doubts(calm, looks[:100], 20.0, lambda *_: True).values()
+
+
+def test_two_followers_part_where_only_one_is_on_the_ball():
+    """The ball rolls past a spare ball; forwards the follower stays with the spare, backwards it is on the ball to the start."""
+    looks = range(0, 400, 8)
+    spare = [2000.0, 900.0, 0.9]
+    ball = {t: [1000.0 + 5 * t, 900.0, 0.5] for t in looks}
+    finds = {t: [spare, ball[t]] if t >= 200 else [ball[t]] for t in looks}
+    seen, did = backwards(finds, GRID, 20.0, 1, {t: [ball[t]] for t in looks})
+    assert list(did["best"]) and did["best"][0] == ball[0][:2]
+    assert did["whole_field_looks"][-1] and not any(did["whole_field_looks"][:-1])
+    assert set(seen) == set(looks)
+    one = {t: ball[t][:2] if t < 200 else spare[:2] for t in looks}
+    two = {t: ball[t][:2] for t in looks}
+
+    def close(p, q):
+        return abs(p[0] - q[0]) <= 60
+
+    runs = parted(one, two, 20.0, close)
+    assert [(r[0], r[-1]) for r in runs] == [(216, 392)]
+    short = {t: xy for t, xy in one.items() if t < 224}
+    assert parted(short, two, 20.0, close) == []
+
+
+def test_a_follower_goes_both_ways_until_it_meets_the_path():
+    looks = [*range(0, 400, 8), *range(2000, 2100, 8)]
+    ball = {t: [1000.0 + 5 * t, 900.0, 0.8] for t in looks}
+    rows = {t: [ball[t], [6000.0, 900.0, 0.9]] for t in looks}
+    path = {t: (6000.0, 900.0) if 80 <= t < 280 else ball[t][:2] for t in looks}
+
+    def close(p, q):
+        return abs(p[0] - q[0]) <= 60
+
+    seen, crops, n = follower(rows, looks, GRID, 20.0, 200, ball[200], path, close)
+    assert min(seen) == 72 and max(seen) == 280 and n == len(seen) and crops >= n
+    assert all(ball[t] in seen[t] for t in seen)
+    # with no path it ends with the half, not in the next one
+    seen, *_ = follower(rows, looks, GRID, 20.0, 200, ball[200], {}, close)
+    assert min(seen) == 0 and max(seen) == 392
+    gone = {t: [] if t > 240 else r for t, r in rows.items()}
+    seen, *_ = follower(gone, looks, GRID, 20.0, 200, ball[200], {}, close)
+    assert 240 < max(seen) < 300

@@ -15,7 +15,8 @@
 # asks (two_stage_finds.py), judges the marks in play, writes the scoreboard (<Work>\board.json) and says whether Detector B's look came
 # when a wrong object was followed (<Work>\called.json); with -Rests <csv> -RestsGame <the game's name there> also where a path rested.
 # The ways named d ask Detector B after the path is chosen, where the path is in doubt, and choose it again (clip_path --ask);
-# those named e ask at three looks side by side for each doubt.
+# those named d3 ask at three looks side by side for each doubt. e and e3 follow one candidate forwards and once more backwards. In all four
+# every find of a look over the whole field that the path does not go through starts a follower both ways (clip_path --repair).
 # -Mixed and -Watch go together: one table of all ways for an ordinary PC. -PlayersEvery is the step at which these ways look for
 # players; Detector B on every tile, b-hare-near and b-hare-both keep players at every look. -Only counts some of the ways, and always b.
 # -Still counts the ways whose standing finds take no place, for the best 3 and 6, and judges the marks in play. -Crowd is
@@ -99,14 +100,14 @@ $tiles = Import-Csv "$Work\finds\tiles.csv"
 $ways = @($tiles.way)
 $base = @{}   # a way that asks where its path is in doubt, and the finds it starts from
 if ($Watch) {
-  foreach ($w in $ways) { if ($w -match '^b-hare-w\d+a$') { foreach ($s in 'd', 'e') { $base[$w -replace 'a$', $s] = $w } } }
-  foreach ($s in 'd', 'e') { $base["b-hare-mix0$s"] = 'b-hare-mix0' }
+  foreach ($w in $ways) { if ($w -match '^b-hare-w\d+a$') { foreach ($s in 'd', 'd3') { $base[$w -replace 'a$', $s] = $w } } }
+  foreach ($s in 'd', 'd3') { $base["b-hare-mix0$s"] = 'b-hare-mix0' }
   $ways += @($base.Keys | Sort-Object)
 }
 if ($Only) {
   foreach ($w in $Only) { if ($w -notin $ways) { Stop-Run "refused: there is no way $w" } }
-  $needed = @($Only) + 'b' + @($Only | Where-Object { $_ -match '^b-hare-w\d+[bcde]$' } | ForEach-Object { $_ -replace '.$', 'a' })
-  if ($Only -match '^b-hare-mix0[de]$') { $needed += 'b-hare-mix0' }   # what the further looks corrected is told against these
+  $needed = @($Only) + 'b' + @($Only | Where-Object { $_ -match '^b-hare-w\d+(b|c|d3?|e3?)$' } | ForEach-Object { $_ -replace '[bcde]3?$', 'a' })
+  if ($Only -match '^b-hare-mix0d3?$') { $needed += 'b-hare-mix0' }   # what the further looks corrected is told against these
   $ways = @($ways | Where-Object { $_ -in $needed })
 }
 if (-not $Still -and -not $Mixed -and -not $Watch) { $ways += 'b-players4' }
@@ -117,8 +118,9 @@ foreach ($w in $ways) {
   if (Test-Path $o) { Rename-Item $o "$w.unfinished-$(Get-Date -Format HHmmss)" }
   $call = @('-m', 'training.experiments.hare.clip_path', '--game-dir', $seg, '--field', $field, '--players') + $players
   $call += if ($w -eq 'b-players4') { @('--finds', "$Work\finds\b.json", '--players-every', '4') }
-    elseif ($base[$w]) { @('--finds', "$Work\finds\$($base[$w]).json", '--ask', "$Work\finds\b.json", '--ask-run', $(if ($w -match 'e$') { '3' } else { '1' })) }
+    elseif ($base[$w]) { @('--finds', "$Work\finds\$($base[$w]).json", '--ask', "$Work\finds\b.json", '--ask-run', $(if ($w -match 'd3$') { '3' } else { '1' })) }
     else { @('--finds', "$Work\finds\$w.json") }
+  if ($w -match '^b-hare-w\d+[de]3?$') { $call += @('--repair') + $HareRows }
   if ($w -match '^b-hare-(mix|crops|w)\d') { $call += '--players-every', "$PlayersEvery" }
   $calls += , ($call + @('--every', '8', '--crowd', $Crowd, '--framing', 'wide45', '--out', $o, '--require-clean'))
 }

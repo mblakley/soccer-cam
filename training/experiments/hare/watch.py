@@ -20,6 +20,8 @@ them covers is seen again only at the next look over the whole field.
 
 ``doubts`` is for a path that was already chosen: the looks at which a second finder should see the whole field before the
 path is chosen again. It uses that the work is done after the game; how many looks it costs is known before they are made.
+``backwards`` replays from the end to the start, ``parted`` says where two followers go different ways, and ``follower``
+starts one at a single find, in both directions, until it meets the path or fades.
 
 ``replay`` applies it to the saved finds of whole-field looks: a find counts only if a watched crop covers
 it. That shows what the path would lose and how many crops it would save, without searching again. With
@@ -43,6 +45,7 @@ REST_PX, REST_S = 24.0, 1.0  # what stays there this long is at rest
 SIGNALS = ("still", "lonely", "jump")
 # a finished path is in doubt where it has no find, or rests, this long
 EMPTY_S, LONG_REST_S = 1.0, 5.0
+PARTED_S = 0.5  # two followers this long at different places
 
 
 def doubts(seen: dict[int, tuple], looks: list[int], fps: float, reachable) -> dict:
@@ -244,3 +247,54 @@ def replay(
         "places": places,
         "apart_share": apart / looks,
     }
+
+
+def backwards(finds: dict, grid, fps: float, k: int, whole_finds: dict) -> tuple[dict, dict]:  # fmt: skip
+    """``replay`` from the last look to the first; what it returns goes by the real looks, first to last."""
+    turned = [{-int(t): rows for t, rows in d.items()} for d in (finds, whole_finds)]
+    seen, did = replay(turned[0], turned[0], grid, fps, k, whole_finds=turned[1])
+    did |= {name: {-t: v for t, v in did[name].items()} for name in ("best", "places")}
+    did["whole_field_looks"] = did["whole_field_looks"][::-1]
+    return {-t: rows for t, rows in seen.items()}, did
+
+
+def parted(one: dict, two: dict, fps: float, close) -> list[list[int]]:
+    """The looks at which two followers are apart, run by run, for ``PARTED_S`` or more. ``close(p, q)``: the same place.
+    Only looks at which both saw something count; a second without one ends a run."""
+    runs: list[list[int]] = []
+    on = False
+    for t in sorted(one.keys() & two.keys()):
+        if close(one[t], two[t]):
+            on = False
+            continue
+        if not on or t - runs[-1][-1] > FORGET_S * fps:
+            runs.append([])
+        runs[-1].append(t)
+        on = True
+    return [r for r in runs if r[-1] - r[0] >= PARTED_S * fps]
+
+
+def follower(rows: dict[int, list], looks: list[int], grid, fps, start: int, find, path: dict, close):  # fmt: skip
+    """What one candidate that begins at ``find`` at look ``start`` sees, forwards and backwards, until it is where ``path``
+    is, fades, or the half ends: ``({look: finds}, crops, looks)``."""
+    at, step = looks.index(start), min(np.diff(looks))
+    seen: dict[int, list] = {}
+    crops = 0
+    for way in (1, -1):
+        watch = Watch(grid, fps, 1)
+        watch.crops(way * start)
+        watch.update(way * start, [find])
+        last = start
+        for t in looks[at + 1 :] if way > 0 else looks[:at][::-1]:
+            chosen = watch.crops(way * t)
+            if watch.whole or abs(t - last) > step:
+                break
+            last = t
+            crops += int(chosen.sum())
+            inside = [f for f in rows[t] if covered(watch.grid[chosen], f[:2])]
+            seen[t] = inside
+            watch.update(way * t, inside)
+            now = watch.candidates[0] if watch.candidates else None
+            if now and now["t"] == way * t and t in path and close(now["at"], path[t]):
+                break
+    return seen, crops, len(seen)

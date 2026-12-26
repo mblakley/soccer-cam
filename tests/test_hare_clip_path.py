@@ -455,6 +455,37 @@ def test_a_second_finder_is_asked_only_where_the_path_is_in_doubt(
     assert len(calls) == 3
 
 
+def test_a_find_the_path_missed_is_followed_both_ways(tmp_path, mock_file_system, monkeypatch):  # fmt: skip
+    """The first finder was given only the spare ball. A look over the whole field shows the ball; from there it is followed back and on."""
+    game = {"game_id": "g", "source_sha256": "g", "size": SIZE, "n": 800, "fps": 20.0}
+    monkeypatch.setattr(clip_path, "read_game", lambda folder: (game, {"samples": []}))
+    spare = [2000.0, 700.0, 0.4]
+    ball = {str(t): [3000.0 + t, 600.0, 0.8] for t in range(0, 800, 8)}
+    given = {t: [spare, f] if t == "400" else [spare] for t, f in ball.items()}
+    rows = write(tmp_path / "first.json", {"frames": given, "people": given, "whole": [400]})  # fmt: skip
+    every = {t: [spare, f] for t, f in ball.items()}
+    hare = write(tmp_path / "hare.json", {"frames": every})
+    field = write(tmp_path / "field.json", {"polygon": FIELD})
+    chosen = []
+
+    def choose(clip, field, finds, *more):
+        # the spare ball until the ball is seen for a second
+        many = sum(len(f) > 1 for f in finds.values()) > 3
+        chosen.append(many)
+        return {t: [*(f[0] if many else spare)[:2], "chosen"] for t, f in finds.items()}
+
+    monkeypatch.setattr(clip_path, "choose", choose)
+    args = ["--game-dir", tmp_path, "--field", field, "--players", rows, "--finds"]
+    args += [rows, "--every", 8, "--repair", hare, "--out", tmp_path / "out"]
+    clip_path.main([str(a) for a in args])
+    receipt = json.loads((tmp_path / "out" / "cpu-receipt.json").read_text())
+    assert receipt["followed"]["followers"] == 1 and receipt["ask_settled"]
+    assert receipt["followed"]["looks"] == 99 and not receipt["asked"]
+    looks = json.loads((tmp_path / "out" / "looks.json").read_text())["frames"]
+    assert all(ball[t] in f for t, f in looks.items())
+    assert chosen == [False, True, True]
+
+
 def test_without_a_camera_the_ball_takes_the_same_path(tmp_path, mock_file_system):
     pytest.importorskip("scipy")
     from tests.test_flight_arc import LENGTH, WIDTH, PanoramaCamera

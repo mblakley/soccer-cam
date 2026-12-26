@@ -363,6 +363,27 @@ def ask_where_in_doubt(finds: dict, path: dict, other: dict, asked, fps, reach, 
     return finds | {t: other[t] for t in new}, new
 
 
+def repair(finds: dict, path: dict, starts, hare: dict, passes, grid, fps, close):
+    """``finds`` with what the first finder sees around every find of the looks ``starts`` that ``path`` does not go through
+    (``watch.follower``), and what that costs. ``hare``: its finds over the whole field; ``passes``: the second finder's looks."""
+    from training.experiments.hare.watch import START, follower  # noqa: PLC0415
+
+    looks = sorted(map(int, finds))
+    rows = {t: finds[str(t)] if t in passes else hare.get(str(t), []) for t in looks}
+    places = {int(t): xy[:2] for t, xy in path.items()}
+    out, cost = dict(finds), {"followers": 0, "crops": 0, "looks": 0}
+    for t in sorted(starts):
+        for f in rows[t]:
+            if f[2] < START or t in places and close(f, places[t]):
+                continue
+            seen, crops, n = follower(rows, looks, grid, fps, t, f, places, close)
+            cost = {"followers": cost["followers"] + 1, "crops": cost["crops"] + crops, "looks": cost["looks"] + n}  # fmt: skip
+            for u, more in seen.items():
+                have = out[str(u)]
+                out[str(u)] = sorted(have + [m for m in more if m not in have], key=lambda r: -r[2])[:TOP]  # fmt: skip
+    return out, cost
+
+
 def together(first: dict, second: dict) -> dict:
     """The finds of two finders. Two within ``SAME`` px are one, at the place of the surer finder, with the
     score 1 - (1 - a)(1 - b). A frame that only one of them searched has that one's finds."""
@@ -567,6 +588,13 @@ def main(argv=None):
         "--ask-run", type=int, choices=(1, 3), default=1, help="looks for each doubt"
     )
     ap.add_argument(
+        "--repair",
+        type=Path,
+        nargs="+",
+        help="the first finder's finds over the whole field: every find of a look over the whole field (those of --ask and the "
+        "ones --finds names as 'whole') that the path does not go through starts a follower, forwards and backwards; then the path is chosen again",
+    )
+    ap.add_argument(
         "--framing", choices=FRAMINGS, help="instead of the product's own framing"
     )
     ap.add_argument(
@@ -613,8 +641,8 @@ def main(argv=None):
         raise SystemExit("refused: --also goes with files of finds, without --watch")
     if a.players_every < 1 or a.players_every > 1 and a.head_weight is not None:
         raise SystemExit("refused: --players-every is 1 or more, without --head-weight")
-    if a.ask and (a.strike_outside or saved):
-        raise SystemExit("refused: --ask goes without --strike-outside, on files")
+    if (a.ask or a.repair) and (a.strike_outside or saved):
+        raise SystemExit("refused: --ask and --repair go without --strike-outside")
     if a.near_far and not a.also:
         raise SystemExit("refused: --near-far needs --also")
     if a.outside_weight is not None and not 0 < a.outside_weight <= 1:
@@ -629,8 +657,8 @@ def main(argv=None):
             raise SystemExit("refused: --find-weights stands in place of --crowd")
         weights = read_weights(a.find_weights, clip["game_id"])
     also = a.also or []
-    ask = a.ask or []
-    for path in a.players if saved else a.finds + also + ask + a.players:
+    ask, mend = a.ask or [], a.repair or []
+    for path in a.players if saved else a.finds + also + ask + mend + a.players:
         head = json.loads(path.read_bytes())
         named = head.get("source_sha256") or head.get("game")
         if named and named not in (clip["source_sha256"], clip["game_id"]):
@@ -679,6 +707,7 @@ def main(argv=None):
             finds, outline, a.outside_weight, a.outside_edge
         )
     other = thin(join(ask)[0], people, a.every, a.start)[0] if ask else {}
+    hare = thin(join(mend)[0], people, a.every, a.start)[0] if mend else {}
     finds, people = thin(finds, people, a.every, a.start)
     people = fewer_players(people, a.players_every)
     a.out.mkdir(parents=True)
@@ -703,7 +732,8 @@ def main(argv=None):
 
     asked: dict[str, dict] = {}
     asks, sure = 0, True
-    if ask:  # the camera is worked out once, from the last path
+    followed: dict[str, int] = {}
+    if ask or mend:  # the camera is worked out once, from the last path
         from training.experiments.hare.path_score import (  # noqa: PLC0415
             ball_diameter,
             reachable,
@@ -715,15 +745,32 @@ def main(argv=None):
         def reach(p, q, s):
             return reachable(p, q, s, size)
 
+        def close(p, q):
+            return np.hypot(p[0] - q[0], p[1] - q[1]) <= 3 * max(size(p), 6.0)
+
+        from training.experiments.hare.field_score import search_grid  # noqa: PLC0415
+        from training.experiments.hare.watch import CROP  # noqa: PLC0415
+
+        crops = search_grid(*clip["size"], CROP, np.asarray(outline, np.float32), 100)
+        whole = [json.loads(p.read_bytes()).get("whole") or [] for p in a.finds]
+        passes = {int(t) for part in whole for t in part}
+        todo = set(passes) if mend else set()
         while True:
-            more, new = ask_where_in_doubt(
-                finds, chosen(ball_only=True), other, asked, clip["fps"], reach, a.ask_run
-            )  # fmt: skip
-            sure = not new
+            first = chosen(ball_only=True)
+            more, new = finds, {}
+            if ask:
+                more, new = ask_where_in_doubt(finds, first, other, asked, clip["fps"], reach, a.ask_run)  # fmt: skip
+            sure = not new and not todo
             if sure or asks == ASK_ROUNDS:
                 break
             finds, asks = more, asks + 1
             asked |= {t: {"why": why, "round": asks} for t, why in new.items()}
+            passes |= {int(t) for t in new}
+            if mend:
+                starts = todo | {int(t) for t in new}
+                finds, cost = repair(finds, first, starts, hare, passes, crops, clip["fps"], close)  # fmt: skip
+                followed = {k: followed.get(k, 0) + v for k, v in cost.items()}
+                todo = set()
     path = chosen()
     struck: list[dict] = []
     rounds, settled = 0, True
@@ -773,6 +820,7 @@ def main(argv=None):
         "strike_settled": settled,
         "watched": watched,
         "asked": asked,
+        "followed": followed,
         "ask_run": a.ask_run,
         "ask_rounds": asks,
         "ask_settled": sure,
