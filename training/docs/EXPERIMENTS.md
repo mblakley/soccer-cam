@@ -34,6 +34,28 @@ counted once with that choice.
 - Marks cover little of a game, so the stretches on a wrong object will be few; their number is given with every share.
 - High balls above the far line are a signal of their own (`above`), so that their price can be seen.
 
+**Result, 2026-12-25 (code `c09a7ca9`): it ends, by rule 1 and by rule 2.** Lakefront 06.07 chose `lonely`, `jump` and `above`.
+
+| game | looks | with a signal | hours | wrong stretches noticed within 2 s | right / wrong at judged looks |
+|---|---|---|---|---|---|
+| Lakefront 06.07 | 10,161 | 39% | 10.5 | 46 of 49 | 77% / 19% of 568 |
+| Fairport 05.28 | 12,423 | 3% | 6.7 | **7 of 29** | 23% / 77% of 77 |
+| Fairport 05.30 | 8,589 | 29% | 9.5 | **34 of 46** | 59% / 38% of 251 |
+
+The curve on Lakefront, signals added one at a time:
+
+| signals | looks with a signal | hours | noticed |
+|---|---|---|---|
+| none (nothing found in the two tiles) | 6% | 7.0 | 18 of 47 |
+| `lonely` | 7% | 7.1 | 20 of 47 |
+| `jump`, `lonely` | 12% | 7.7 | 29 of 48 |
+| `above`, `jump`, `lonely` | 39% | 10.5 | 46 of 49 |
+
+- **Within 8 hours, six in ten wrong stretches are noticed at best on this curve.** Of single signals, only `weak50` (50% of the looks, 11.6 h, 62 of 66) reaches nine in ten.
+- **Fairport 05.28 is not a price problem.** The follower stays on a thing beside the field (92% of all looks; at 68% it stands still), and none of the three signals speaks against that. Two tiles around the held thing show nothing better.
+- **What would have to get cheaper for Lakefront's choice on Lakefront:** a signal look 1.1 s instead of 2.81, or everything else 1.03 s a look instead of 1.70. For the two Fairport games price does not help.
+- The follower here is a simple one, not the release's choice of path; the shares right are not comparable with the case tables.
+
 ## 2026-12-25 — Planned: the finds on Sullivan 06.06, made blind before the version is confirmed
 
 The held-out game Lakefront SC Sullivan 06.06 is measured once, when the comparison below has confirmed the version. Its search takes hours and does not depend on the way of choosing, so it is made now.
