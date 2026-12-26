@@ -2,6 +2,12 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: a second scoreboard on moments drawn at random
+
+The marks we have were set at hard moments and cover about 2% of the play. They overstate how often a path is wrong and cannot be weighted back. `random_moments.json` holds 100 moments each of Lakefront 06.07, Fairport 05.28 and Fairport 05.30, uniform over the two halves, at least 10 s apart (`random_moments.py`, seed 20261226,
+checksum of the list `4932c413c47d11b1`). Only `game.json` was read: no marks, finds or paths. It was drawn before any path of a final version exists. The halves hold stoppages too, so some moments will have no ball in play.
+With 90% right the 95% interval is about 83 to 95% for one game and 86 to 93% for the three together. Pictures, the question and a test of whoever judges come later.
+
 ## 2026-12-26 — Result: a charge for what stays alone does not pass; the graded cost is built in its small form
 
 **The charge for what stays alone fails its own rule on all three games** (rule below; Detector B every 4 frames from saved finds, code `2724bcbb`, 874 marks in play in 291 passages, about 2% of the play):
@@ -29,6 +35,8 @@ it may be worth a sign later.
 | Fairport 05.30 | 2.10 | -0.55 | 0.08 | -1.71 | 1.07 |
 
 A find's score counts twice what it does today against a miss. Being beyond the outline costs nothing by itself, only far from the players; inside, distance from the players speaks slightly for the ball. The three sets agree in sign.
+
+The linking limit does not touch the small form: with both limits the weights are the same.
 
 **The scoreboard of the saved paths** (`scoreboard.py`, 874 marks in play, 291 passages, every 4 frames):
 

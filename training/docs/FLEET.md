@@ -326,7 +326,7 @@ memory guard is off here: killing a stack job's process tree would leave Docker 
   box. This overrides §2 until this line is removed.
   - **Exception until 2026-12-28 (Mark, 2026-12-25): the ball-finding experiments may use it,** through its queue `G:\pipeline_work\test\gpuq`, at below-normal priority.
     Nothing goes on C:, D: keeps 100 GB free and G: 15 GB, nothing on F: is deleted or overwritten, no restart.
-  - Git is not on that queue's PATH: a job begins with `set "PATH=C:\Program Files\Git\cmd;%PATH%" && ...`. An environment on D: starts slowly while another program reads that disk (over 40 minutes for torch on
+  - Git is not on that queue's PATH: a job begins with `set "PATH=C:\Program Files\Git\cmd;%PATH%" && ...`. An environment on D: starts slowly while another program reads that disk (over 35 minutes before the first test ran on
     2026-12-25 with 9 MB/s of other reading); it is not a hang.
 - **`G:\soccer-cam-annotation` runs the labelling server and stays an exact copy of `main`.** Update
   it with `git pull --ff-only`, then restart the `AnnotationServer` task if server code changed
