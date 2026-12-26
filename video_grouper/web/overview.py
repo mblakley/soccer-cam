@@ -173,6 +173,16 @@ def _need(need: Need) -> str:
     )
 
 
+def label(game: dict, labels: dict[str, str]) -> str:
+    """The game's status in words. A joined recording whose details are known waits
+    for nobody: it is being cut to the game."""
+    status = str(game["status"])
+    cutting = status == "combined" and game.get("match_info_populated")
+    if game.get("running") or cutting:
+        return "Working on it"
+    return labels.get(status, status)
+
+
 def games_list(
     games: list[dict], labels: dict[str, str], waiting: dict[str, Need]
 ) -> str:
@@ -189,10 +199,9 @@ def games_list(
             action = f'<a class="btn btn-sm" href="{html.escape(need.href)}">{html.escape(need.label)}</a>'
         elif status in _FAILED or status == "pipeline_cancelled":
             action = '<a class="btn btn-sm btn-secondary" href="#game-controls">Try again</a>'
-        label = "Working on it" if g.get("running") else labels.get(status, status)
         rows += (
             f"<tr><td>{html.escape(when(g['name']))}</td>"
-            f'<td><div class="btn-row">{html.escape(label)}{action}</div></td></tr>'
+            f'<td><div class="btn-row">{html.escape(label(g, labels))}{action}</div></td></tr>'
         )
     return f"<table><tr><th>Game</th><th>Status</th></tr>{rows}</table>"
 
