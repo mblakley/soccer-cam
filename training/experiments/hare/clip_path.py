@@ -20,6 +20,7 @@ Usage: python -m training.experiments.hare.clip_path --case CASE.json --frame-ma
 """
 
 import argparse
+import contextlib
 import json
 import time
 from pathlib import Path
@@ -405,6 +406,28 @@ FRAMINGS["middle22"] = FRAMINGS["tight22"] | {
 }
 
 
+@contextlib.contextmanager
+def without_camera():
+    """The ball's path alone: the camera's lens, pan and tilt stay at one value and are not worked out.
+
+    The planner chooses the ball's path first and plans the camera from it afterwards, so the path is the same. The
+    camera written with it means nothing; the receipt says so and ``game_table`` refuses it."""
+    from video_grouper.inference import experiment_framer  # noqa: PLC0415
+
+    def still(tiers, lo, hi, *_, **__):
+        return np.clip(np.zeros(len(lo)), lo, hi)
+
+    def free(polygon, width, height, pan, lens, lo, hi, *_, **__):
+        return np.full(len(pan), lo), np.full(len(pan), hi)
+
+    was = experiment_framer.l1_path_chunked, experiment_framer.blank_bounds
+    experiment_framer.l1_path_chunked, experiment_framer.blank_bounds = still, free
+    try:
+        yield
+    finally:
+        experiment_framer.l1_path_chunked, experiment_framer.blank_bounds = was
+
+
 def choose(
     clip,
     field,
@@ -514,6 +537,11 @@ def main(argv=None):
         "--framing", choices=FRAMINGS, help="instead of the product's own framing"
     )
     ap.add_argument(
+        "--ball-only",
+        action="store_true",
+        help="do not work out the camera; the ball's path is the same",
+    )
+    ap.add_argument(
         "--crowd", choices=CROWD, default="degrees", help="how far from the players"
     )
     ap.add_argument(
@@ -606,18 +634,19 @@ def main(argv=None):
     restart = restart_costs(a.every) if a.restart_by_time else None
 
     def chosen():
-        return choose(
-            clip,
-            a.field,
-            finds,
-            people,
-            a.out,
-            a.field_format,
-            framing,
-            only,
-            a.crowd,
-            restart,
-        )
+        with without_camera() if a.ball_only else contextlib.nullcontext():
+            return choose(
+                clip,
+                a.field,
+                finds,
+                people,
+                a.out,
+                a.field_format,
+                framing,
+                only,
+                a.crowd,
+                restart,
+            )
 
     path = chosen()
     struck: list[dict] = []
@@ -652,6 +681,7 @@ def main(argv=None):
         "players_every": a.players_every,
         "only": only,
         "framing": a.framing,
+        "ball_only": a.ball_only,
         "crowd": a.crowd,
         "restart_costs": restart or RESTART,
         "spare_finds_left_out": spares,

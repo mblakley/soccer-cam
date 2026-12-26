@@ -208,7 +208,7 @@ def main(argv=None):
         mine = [c for c in listed if c["game"] == name]
         if not mine:
             raise SystemExit(f"refused: the list has no case of {name}")
-        ways = {w: load(Path(dirs) / w) for w in a.ways}
+        ways = {w: load(Path(dirs) / w, ball_only=True) for w in a.ways}
         head = ways[a.base]
         for w, way in ways.items():
             if way["source"] != head["source"] or way["samples"] != head["samples"]:

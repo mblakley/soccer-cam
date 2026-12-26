@@ -5,7 +5,7 @@
 #       -Cases <cases.csv> -Ways release,release-off [-Expect <commit>] [-Add <name=folder,...>] [-Finished <name=folder,...>]
 #
 # -Ways names ways of run_chooser.ps1; release is always among them. The code is that of this checkout, and its commit names
-# the version. -Add takes a game in for good: its finds, players, outline, marks and frame rate are copied to
+# the version. Only the ball's path is chosen, no camera, so nothing here is for a film. -Add takes a game in for good: its finds, players, outline, marks and frame rate are copied to
 # <Store>\inputs\<name> with a checksum each, from the folder of a run_game_test.ps1 or run_game_path.ps1 job.
 # -Expect fails unless the results are those the list has for that commit. -Finished only makes the table, from paths that
 # are there already (<folder>\<way>, a game each); they may come from different commits, and the table names each.
@@ -95,7 +95,7 @@ if ($Finished) {
   if (-not $first) { Stop-Run 'refused: no saved game has the finds of the hare' }
   $more = @($names | Where-Object { $_ -ne $first })
   $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$PSScriptRoot\run_chooser.ps1", '-Work', "$Store\runs\$commit",
-         '-GameWork', "$inputs\$first", '-Only', ((@('hare') + $Ways | Select-Object -Unique) -join ','), '-Python', $Python)
+         '-GameWork', "$inputs\$first", '-Only', ((@('hare') + $Ways | Select-Object -Unique) -join ','), '-BallOnly', '-Python', $Python)
   if ($more) { $a += @('-MoreGames', (@($more | ForEach-Object { "$_;$inputs\$_" }) -join ',')) }
   $began = Get-Date
   Run 'powershell' $a

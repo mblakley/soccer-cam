@@ -14,6 +14,7 @@
 # run_game_path.ps1 (in\rows-h?.json, in\game.json). The third part is the game's own folder; its marks are copied from there.
 # With release and release-off chosen, charge_rule.py says for every whole game whether the path without the charge wins
 # (<Work>\charge-<game>.json), and the same for the charge in metres (charge-metres-<game>.json): -Proof names games where a tie passes, -Corner name;first:last a stretch that needs players.
+# -BallOnly chooses the ball's path alone, which is the same, without working out the camera, and makes no tables (run_cases.ps1).
 # Paths already in <GameWork>\out are scored as they are. Writes <Work>\out\<material>\<way>, one table for each clip
 # and for the game (<Work>\table-<material>.json), and for the hare with a charge on finds beside the field the
 # marks regained and lost against the hare as it is (<Work>\reports, <Work>\outside.json); the same for the release's
@@ -31,6 +32,7 @@ param(
   [string[]]$MoreGames = @(),
   [string[]]$Proof = @(),
   [string]$Corner,
+  [switch]$BallOnly,
   [string]$Python
 )
 $ErrorActionPreference = 'Stop'
@@ -132,7 +134,7 @@ function Measure-Ways([string]$name, [string[]]$video, [string[]]$players, [hash
     $from = if ($finder -eq 'both') { @('--finds') + $finds['b'] + @('--also') + $finds['hare'] } else { @('--finds') + $finds[$finder] }
     $view = if ($w -like 'release*' -and $w -ne 'release-closer') { 'wide45' } else { 'middle22' }
     $calls += , (@('-m', 'training.experiments.hare.clip_path') + $video + @('--players') + $players + $from +
-      @('--every', "$every") + $more + @('--framing', $view, '--out', $o, '--require-clean'))
+      @('--every', "$every") + $more + $(if ($BallOnly) { @('--ball-only') } else { @() }) + @('--framing', $view, '--out', $o, '--require-clean'))
   }
   for ($i = 0; $i -lt $calls.Count; $i += 3) {   # a whole game's path takes over 2 GB
     Run-Together @($calls[$i..([math]::Min($i + 2, $calls.Count - 1))]) "$Work\logs\$name-$i"
@@ -145,6 +147,7 @@ function Measure-Ways([string]$name, [string[]]$video, [string[]]$players, [hash
     Run @('-m', 'training.experiments.hare.path_score', '--work', $o, '--marks', "$o\marks.json", '--play', $play,
           '--out', "$o\path.json", '--sightings', "$o\sightings.json", '--require-clean')
   }
+  if ($BallOnly) { return }   # the tables also say what is in the picture
   if (-not (Test-Path "$Work\table-$name.json")) {
     $base = if ('release' -in $names) { 'release' } else { $names[0] }
     $seen = @(foreach ($f in 'hare', 'b') {   # pictures at a look, where the saved search says it
@@ -183,6 +186,7 @@ function Get-Play($info) {
 
 # the rule for dropping the charge far from the players (charge_rule.py)
 function Test-Charge([string]$name, [string[]]$players) {
+  if ($BallOnly) { return }
   foreach ($w in 'release-off', 'release-metres', 'release-beside') {
     $to = if ($w -eq 'release-off') { "$Work\charge-$name.json" } else { "$Work\charge-$($w.Substring(8))-$name.json" }
     if ('release' -notin $names -or $w -notin $names -or (Test-Path $to)) { continue }

@@ -155,8 +155,11 @@ LAPTOP_FILM_H = 2.9
 LAPTOP_FRAMES = 108_000
 
 
-def load(work: Path) -> dict:
+def load(work: Path, ball_only: bool = False) -> dict:
+    """A finished path with its camera. One chosen without a camera is refused unless ``ball_only`` allows it."""
     receipt = json.loads((work / "cpu-receipt.json").read_bytes())
+    if receipt.get("ball_only") and not ball_only:
+        raise SystemExit(f"refused: {work} was chosen without a camera")
     camera = json.loads((work / "clip-framer-camera-path.json").read_bytes())
     n = receipt["frame_count"]
     if len(camera["frames"]) != n or camera["g_start"]:

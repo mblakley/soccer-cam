@@ -2,7 +2,9 @@
 
 import hashlib
 import json
+from contextlib import nullcontext
 
+import numpy as np
 import pytest
 
 from training.experiments.hare import clip_finds, clip_path
@@ -417,3 +419,51 @@ def test_striking_goes_on_until_the_path_settles_or_five_rounds_are_over(
     receipt = json.loads((tmp_path / "out" / "cpu-receipt.json").read_text())
     assert (receipt["strike_rounds"], receipt["strike_settled"]) == (rounds, settled)
     assert len(receipt["struck"]) == rounds and len(calls) == rounds + 1
+
+
+def test_without_a_camera_the_ball_takes_the_same_path(tmp_path, mock_file_system):
+    pytest.importorskip("scipy")
+    from tests.test_flight_arc import LENGTH, WIDTH, PanoramaCamera
+    from video_grouper.inference.world_geometry import _touchline_world_points
+
+    camera = PanoramaCamera()
+
+    def seen(x, y, z=0.0):
+        return [float(v) for v in camera.pixels(np.array([[x, y, z]]))[0]]
+
+    ground = _touchline_world_points(LENGTH, WIDTH)
+    outline = camera.pixels(np.column_stack([ground, np.zeros(len(ground))]))
+    field = tmp_path / "field.json"
+    field.write_text(json.dumps({"polygon": outline.tolist()}))
+    rng = np.random.default_rng(1)
+    finds, people = {}, {}
+    for t in range(
+        0, 1200, 4
+    ):  # a ball that rolls to and fro, lost now and then, and a spare one
+        x = 47 + 30 * np.sin(t / 150)
+        rows = [[*seen(x, 25), 0.8, 14.0]] if rng.random() < 0.8 else []
+        finds[str(t)] = rows + [[*seen(20, 63), float(rng.uniform(0.1, 0.9)), 14.0]]
+        feet = [seen(x + dx, 25 + dy) for dx in (-9, -3, 3, 9) for dy in (-8, 0, 8)]
+        people[str(t)] = [[u - 20, v - 90, u + 20, v] for u, v in feet]
+    clip = {"size": (7680, 2160), "n": 1200, "fps": 20.0}
+    paths = []
+    for name in ("with", "without"):
+        out = tmp_path / name
+        out.mkdir()
+        off = clip_path.without_camera() if name == "without" else nullcontext()
+        with off:
+            paths.append(clip_path.choose(clip, field, finds, people, out))
+    assert paths[0] == paths[1] and len(paths[0]) > 200
+    tracks = [
+        (tmp_path / n / "clip-framer-track.json").read_text()
+        for n in ("with", "without")
+    ]
+    assert tracks[0] == tracks[1]
+    cameras = [
+        json.loads((tmp_path / n / "clip-framer-camera-path.json").read_text())
+        for n in ("with", "without")
+    ]
+    assert cameras[0]["frames"] != cameras[1]["frames"]
+    from video_grouper.inference import experiment_framer
+
+    assert experiment_framer.blank_bounds.__name__ == "blank_bounds"  # put back
