@@ -2,7 +2,7 @@
 # Nothing is searched: finds, players and marks are the saved inputs of the test cases (run_cases.ps1).
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File training\experiments\hare\run_alone_rule.ps1 -Work <private folder> -Store <store of run_cases.ps1> `
-#       -Paths <out of run_chooser.ps1, with cameras> -Rows <folder with rows-game\judged.csv> -Places <places.csv of apart_answers.py> `
+#       -Paths <out of run_chooser.ps1, with cameras> -Rows <folder with looks-game\judged.csv> -Places <places.csv of apart_answers.py> `
 #       [-Seconds <n> -Cases <cases.csv> -Keepers <id,id,...>]
 #
 # Without -Seconds: the first game chooses the seconds (<Work>\seconds.json), and the judged places are written as test cases (<Work>\judged-cases.csv).
@@ -59,7 +59,7 @@ function Get-Chooser([string]$name, [string]$crowd) {
 if (-not $Seconds) {
   if (-not $Rows -or -not $Places) { Stop-Run 'refused: -Rows and -Places are needed' }
   $first = @($games.Keys)[0]
-  Run $Python (@('-m', 'training.experiments.hare.alone_rule', 'seconds', '--judged', "$Rows\rows-$first\judged.csv", '--work', "$Paths\$first\release-beside",
+  Run $Python (@('-m', 'training.experiments.hare.alone_rule', 'seconds', '--judged', "$Rows\looks-$first\judged.csv", '--work', "$Paths\$first\release-beside",
         '--out', "$Work\seconds.json", '--require-clean') + (Get-Chooser $first 'metres'))
   Run $Python (@('-m', 'training.experiments.hare.cameras_apart', 'cases', '--places', $Places, '--ours', 'release-beside', '--out', "$Work\judged-cases.csv",
         '--paths') + @($games.Keys | ForEach-Object { "$_=$Paths\$_" }))
