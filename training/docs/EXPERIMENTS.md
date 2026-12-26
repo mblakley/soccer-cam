@@ -2,6 +2,74 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Result, both games: the scorer's order beats raw order for one tile (`b-hare1s-prev`), is not shown to for two and three; `b-hare3s-prev` is inside the marks part of the closed rule on Lakefront 06.07 and fails on Fairport 05.30. The mended rule takes marks from every way with a few tiles
+
+Said first: the scorer's three pieces were chosen on the marks of these two games (the weights always come from the other game), Detector B was trained on both, and at the 405 marks the ball was known beforehand to be the best find at 200 in raw order and 272 in the scorer's, among the best 3 at 279 and 319, among the best 6 at 310 and 336. The centred square of `-keepc` is cut from the finds of a fixed grid and is no live look, and that form was found afterwards on these games. The line "within 3 ball widths" beside the verdict was added on 2026-12-26 after an independent review.
+
+MacBook, commit cefc50f6, finds of `level`. `b` has players at every look, all others at every 4th. "With strips" is open.
+
+Fairport 05.30, 280 marks in play (near 70, far 210):
+
+| way | right | near | far | within 3 widths | in the picture | gaps over 5 s | wrong object | with the strong path | tiles a look | hours as counted |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `b` | 237 (85%) | 63 (90%) | 174 (83%) | 198 (71%) | 270 (96%) | 4 | 4.9% | 79.6% | 45 | 32.8 |
+| `b-hare1-prev` | 191 (68%) | 55 (79%) | 136 (65%) | 165 (59%) | 268 (96%) | 39 | 1.9% | 52.8% | 1.2 | 7.4 |
+| `b-hare1s-prev` | 202 (72%) | 60 (86%) | 142 (68%) | 176 (63%) | 261 (93%) | 30 | 8.3% | 56.6% | 1.3 | 7.5 |
+| `b-hare2-prev` | 199 (71%) | 58 (83%) | 141 (67%) | 176 (63%) | 256 (91%) | 22 | 10.6% | 59.0% | 2.1 | 8.0 |
+| `b-hare2s-prev` | 209 (75%) | 62 (89%) | 147 (70%) | 185 (66%) | 263 (94%) | 11 | 8.4% | 62.4% | 2.1 | 8.0 |
+| `b-hare3-prev` | 204 (73%) | 60 (86%) | 144 (69%) | 181 (65%) | 265 (95%) | 13 | 9.5% | 62.2% | 2.9 | 8.5 |
+| `b-hare3s-prev` | 210 (75%) | 62 (89%) | 148 (70%) | 188 (67%) | 265 (95%) | 8 | 6.9% | 65.4% | 2.9 | 8.5 |
+| `b-hare3-prev-keep` | 211 (75%) | 60 (86%) | 151 (72%) | 184 (66%) | 263 (94%) | 8 | 12.7% | 65.5% | 3.1 | 8.6 |
+| `b-hare3-prev-keepc` | 223 (80%) | 61 (87%) | 162 (77%) | 191 (68%) | 263 (94%) | 5 | 8.3% | 67.4% | 3.6 | 8.9 |
+| `b-hare6-prev` | 212 (76%) | 60 (86%) | 152 (72%) | 185 (66%) | 265 (95%) | 3 | 12.8% | 67.6% | 5.1 | 9.8 |
+
+Lakefront 06.07, 504 marks in play (near 98, far 406):
+
+| way | right | near | far | within 3 widths | in the picture | gaps over 5 s | wrong object | with the strong path | tiles a look | hours as counted |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `b` | 460 (91%) | 86 (88%) | 374 (92%) | 379 (75%) | 497 (99%) | 7 | 1.7% | 86.8% | 60 | 42.1 |
+| `b-hare1-prev` | 354 (70%) | 63 (64%) | 291 (72%) | 282 (56%) | 462 (92%) | 56 | 1.9% | 57.3% | 1.4 | 7.7 |
+| `b-hare1s-prev` | 434 (86%) | 83 (85%) | 351 (86%) | 350 (69%) | 475 (94%) | 26 | 3.3% | 68.4% | 1.4 | 7.7 |
+| `b-hare2-prev` | 399 (79%) | 75 (77%) | 324 (80%) | 321 (64%) | 459 (91%) | 29 | 5.2% | 64.8% | 2.2 | 8.3 |
+| `b-hare2s-prev` | 445 (88%) | 86 (88%) | 359 (88%) | 357 (71%) | 486 (96%) | 7 | 2.3% | 73.0% | 2.2 | 8.2 |
+| `b-hare3-prev` | 429 (85%) | 77 (79%) | 352 (87%) | 342 (68%) | 475 (94%) | 14 | 3.0% | 69.2% | 3.1 | 8.8 |
+| `b-hare3s-prev` | 460 (91%) | 90 (92%) | 370 (91%) | 368 (73%) | 496 (98%) | 4 | 0.3% | 76.1% | 3.0 | 8.7 |
+| `b-hare3-prev-keep` | 436 (87%) | 80 (82%) | 356 (88%) | 345 (68%) | 472 (94%) | 8 | 3.7% | 70.8% | 3.2 | 8.8 |
+| `b-hare3-prev-keepc` | 442 (88%) | 84 (86%) | 358 (88%) | 357 (71%) | 476 (94%) | 6 | 3.3% | 72.5% | 3.7 | 9.2 |
+| `b-hare6-prev` | 432 (86%) | 81 (83%) | 351 (86%) | 347 (69%) | 484 (96%) | 6 | 2.2% | 74.3% | 5.3 | 10.1 |
+
+**Against `b`** (points right with the lower end; marks within 3 widths with the interval). No way has a new stretch over 5 s off the ball.
+
+| way | Fairport 05.30 | within 3 widths | Lakefront 06.07 | within 3 widths |
+|---|---|---|---|---|
+| `b-hare1s-prev` | -12.5 (-18.4) | -22 (-38 to -7) | -5.2 (-10.7) | -29 (-55 to -3) |
+| `b-hare2s-prev` | -10.0 (-15.9) | -13 (-28 to +2) | -3.0 (-7.6) | -22 (-42 to 0) |
+| `b-hare3s-prev` | -9.6 (-15.6) | -10 (-24 to +5) | 0.0 (-3.8), near +4.1, far -1.0 | -11 (-31 to +8) |
+| `b-hare3-prev-keepc` | -5.0 (-10.2) | -7 (-21 to +10) | -3.6 (-9.7) | -22 (-54 to 0) |
+| `b-hare6-prev` | -8.9 (-13.9) | -13 (-26 to +1) | -5.6 (-12.0) | -32 (-64 to -10) |
+
+Every way fails the closed rule. `b-hare3s-prev` is the first way with a few tiles inside its marks part on a game; there it fails by the hours alone (8.7).
+
+**Against the raw twin,** marks right:
+
+| way | Fairport 05.30 | Lakefront 06.07 | by the rule |
+|---|---|---|---|
+| `b-hare1s-prev` | +11 (+2 to +20) | +80 (+53 to +117) | better |
+| `b-hare2s-prev` | +10 (-6 to +23) | +46 (+25 to +74) | not shown to be better |
+| `b-hare3s-prev` | +6 (-2 to +15) | +31 (+12 to +59) | not shown to be better |
+| `b-hare3-prev-keep` | +7 (+1 to +12) | +7 (-2 to +17) | not shown to be better |
+| `b-hare3-prev-keepc` | +19 (+8 to +30) | +13 (-1 to +31) | not shown to be better |
+
+Against `b-hare6-prev`, no verdict: `b-hare2s-prev` -3 (-14 to +7) and +13 (-10 to +45); `b-hare3s-prev` -2 (-13 to +8) and +28 (+10 to +56), with 3 tiles a look in place of 5.
+
+**Balls handed over,** near and far, of 280 and 504. Raw: K = 1 184 (57, 127) and 297 (66, 231); K = 2 198 (60, 138) and 328 (75, 253); K = 3 201 (63, 138) and 347 (81, 266); K = 6 214 (65, 149) and 369 (89, 280). Scorer's: K = 1 190 (61, 129) and 360 (85, 275); K = 2 198 (63, 135) and 371 (90, 281); K = 3 204 (64, 140) and 378 (95, 283). `-keep` 206 and 354, `-keepc` 212 and 368. On Fairport 05.30 the scorer finds the ball hardly more often in the far half, and that is where every way loses.
+
+**The kept place can hold a wrong thing.** Longest hold away from the strong path: on Fairport 05.30 5.7 s for both forms and their twin; on Lakefront 06.07 the same 37.7 s for all, and the next one 20.1 s (`-keep`) and 18.5 s (`-keepc`) against 14.0 s. Time in such holds 223 and 221 s against 169 s.
+
+**Changed against the reports before.** `b` is the same at every mark. `b-hare6-prev` went from 221 to 212 right on Fairport 05.30 (1 won, 10 lost) and from 450 to 432 on Lakefront 06.07 (0 won, 18 lost); within 3 widths from 193 to 185 and from 360 to 347. `b-hare3-prev` went from 210 to 204 and from 444 to 429; within 3 widths from 184 to 181 and from 354 to 342. Two things changed at once, the mended rule for a tile not looked at and players at every 4th look in place of every look; this count does not part them. The earlier rows of these two ways flattered them, and so in all likelihood did those of `b-hare6-prev-twice`, which is being counted again.
+
+**K for the candidate.** The two texts of the rule, both written before a row was read, do not say the same. The first takes K "from the table of the three ways", of those under 8 hours: in that table only K = 1 is (7.5 and 7.7 h). The text for `mined` repeats it as under 8 hours "with their second choosing": then none is, and the most marks right decide, K = 3 (670 of 784, against 654 and 636). That was noticed after the rows were read. Both second choosings are counted and both are reported.
+
 ## 2026-12-26 — Planned: two rows that save hours on the retrained Hare's finds, the candidate without a search for players (`-twice-noplayers`) and the Hare at every second look. Written before one of its finds is on the machine that counts
 
 Added to the rule below for the counts on `mined`'s finds. The search of a strip of the field did not pass its own rule for the new model, so the Hare's crops of the whole field stay in the hours, about 4.1 h a game, and the candidate reckons over 8. Two rows each leave out a known part. Both belong to the second round, on both games.
