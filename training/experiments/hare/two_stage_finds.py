@@ -169,14 +169,16 @@ KEEP = ("-keep", "-keepc")
 BASE |= {f"b-hare-mix0{x}": "b-hare-mix0" for x in OTHERS} | {f"{w}m": w for w in MAPPED}  # fmt: skip
 BASE |= {f"b-hare-h{x}": "b-hare-h" for x in OTHERS}
 BASE |= {f"b-hare6-prev{x}": "b-hare6-prev" for x in NARROWER}
-SECOND = "b-hare1s-prev-2nd"  # the Hare at every second look, Detector B alone at the looks between
+# the Hare at every second look, Detector B alone at the looks between; the second one in the order of the Hare's own scores
+SECOND, SECOND_RAW = "b-hare1s-prev-2nd", "b-hare1-prev-2nd"
 POINTERS = tuple(f"b-hare{k}s-prev" for k in (1, 2, 3))
-BASE |= {f"{w}{x}": w for w in (*POINTERS, "b-hare3-prev") for x in KEEP}
+RAW = tuple(w.replace("s-", "-") for w in POINTERS)
+BASE |= {f"{w}{x}": w for w in (*POINTERS, *RAW) for x in KEEP} | {SECOND_RAW: "b-hare1-prev"}  # fmt: skip
 BASE |= {w: w.replace("s-", "-") for w in POINTERS} | {f"{w}-150": w for w in POINTERS} | {SECOND: "b-hare1s-prev"}  # fmt: skip
 LONG, LONGER = 24, {"rs24": "rs", "-24": ""}  # more finds a look, of which form
 BASE |= {f"b-hare-mix0{x}": f"b-hare-mix0{of}" for x, of in LONGER.items()}
 TWICE = "-twice"  # the path of these is chosen again with a tile between two looks
-BASE |= {f"{w}{TWICE}": w for w in ("b-hare6-prev", "b-hare-h", *POINTERS, *(f"{w}{x}" for w in POINTERS for x in ("-150", *KEEP)), SECOND)}  # fmt: skip
+BASE |= {f"{w}{TWICE}": w for w in ("b-hare6-prev", "b-hare-h", *POINTERS, *RAW, *(f"{w}-150" for w in POINTERS), *(f"{w}{x}" for w in (*POINTERS, *RAW) for x in KEEP), SECOND, SECOND_RAW)}  # fmt: skip
 SEEN_PX = 60.0  # as near as the strong path is read (strong_path.APART_PX)
 LISTED_S = 5.0  # a hold this long is listed with its time
 SURE_S = 2.0  # a stretch on a wrong object this long has to be found out
@@ -1633,8 +1635,17 @@ def main(argv=None):
         result |= more
         if a.mixed:
             result |= run_mixed(a.grid, b, hare, looks, a.hold, a.expect_floor)
-        for form in KEEP if 3 in a.pointed else ():
-            result[f"b-hare3-prev{form}"] = run_keep(a.grid, b, hare, looks, 3, a.hold, a.expect_floor, form == "-keepc")  # fmt: skip
+        for k in (k for k in a.pointed if k <= 3):
+            for form in KEEP:
+                result[f"b-hare{k}-prev{form}"] = run_keep(a.grid, b, hare, looks, k, a.hold, a.expect_floor, form == "-keepc")  # fmt: skip
+        if 1 in a.pointed:
+            from training.experiments.hare.field_score import crops_of  # noqa: PLC0415
+
+            there = every_second(looks)
+            fewer = {t: hare[t] for t in there}
+            result[SECOND_RAW] = run(a.grid, b, fewer, looks, [1], a.hold, a.expect_floor)["b-hare1-prev"]  # fmt: skip
+            whole = len(crops_of(a.size, watch.CROP, np.asarray(polygon, np.float32), a.hare_margin, a.ball_px))  # fmt: skip
+            a.watched[SECOND_RAW] = asked_row({"asked": there}, len(looks), whole) | {"asked_by": ""}  # fmt: skip
         others, crops_of_other, did = {}, {}, {}
         for text in a.other:
             x, files = text.split("=", 1)

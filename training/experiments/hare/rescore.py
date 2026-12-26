@@ -207,6 +207,7 @@ def main(argv=None):
     ap.add_argument("--weights", type=Path, required=True)
     ap.add_argument("--form", choices=FORMS, default=FORMS[0])
     ap.add_argument("--scale", choices=("probability", "hare"), default="probability")
+    ap.add_argument("--other-model", action="store_true", help="the weights were fitted on the finds of another Hare and are used as they are; written into the files")  # fmt: skip
     ap.add_argument("--every-second", action="store_true", help="as if the Hare had searched at every second look of each half only; the others come out empty")  # fmt: skip
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
@@ -217,8 +218,11 @@ def main(argv=None):
     made = {d.get("source_sha256") for d in docs.values()}
     if a.game in weights["MUST_NOT_BE_USED_TO_JUDGE"] or made != {a.game}:
         raise SystemExit(f"refused: finds of {made}, weights fitted on {weights['fitted_on']}, asked for {a.game}")  # fmt: skip
-    if {d["onnx_sha256"] for d in docs.values()} != {weights["hare_onnx_sha256"]}:
-        raise SystemExit("refused: the weights were fitted on another model's finds")
+    models = {d["onnx_sha256"] for d in docs.values()}
+    if len(models) != 1:
+        raise SystemExit("refused: finds of two models")
+    if (models != {weights["hare_onnx_sha256"]}) != a.other_model:
+        raise SystemExit("refused: the weights were fitted on another model's finds, or on this one's though --other-model is given")  # fmt: skip
     finds, left_out = join(a.hare), []
     if a.every_second:
         from training.experiments.hare import two_stage_finds  # noqa: PLC0415
@@ -241,7 +245,7 @@ def main(argv=None):
     top = np.maximum.reduceat(feats["p"], feats["start"][:-1])
     print(f"{a.game}: {len(finds)} looks, {len(feats['p'])} finds scored in {took:.0f} s; probability of 0.05 or more at {int((feats['p'] >= 0.05).sum())} finds, at none of {int((top < 0.05).sum())} looks")  # fmt: skip
     a.out.mkdir(parents=True)
-    note = {"weights_sha256": hashlib.sha256(a.weights.read_bytes()).hexdigest(), "fitted_on": weights["fitted_on"], "form": a.form, "scale": a.scale, "every_second": a.every_second, "seconds": round(took, 1)}  # fmt: skip
+    note = {"weights_sha256": hashlib.sha256(a.weights.read_bytes()).hexdigest(), "fitted_on": weights["fitted_on"], "form": a.form, "scale": a.scale, "every_second": a.every_second, "fitted_on_model": weights["hare_onnx_sha256"], "seconds": round(took, 1)}  # fmt: skip
     for f, doc in docs.items():
         frames = {t: new[int(t)] for t in doc["frames"]}
         (a.out / f.name).write_text(json.dumps(doc | {"rescored": note, "frames": frames}, allow_nan=False))  # fmt: skip

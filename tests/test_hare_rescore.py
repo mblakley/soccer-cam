@@ -113,6 +113,15 @@ def test_files_come_out_as_they_went_in_and_a_seen_game_is_refused(tmp_path):
     scores = sorted(f[2] for d in kept.values() for r in d["frames"].values() for f in r)  # fmt: skip
     assert scores == sorted(f[2] for r in made.values() for f in r)
     assert all(r[1][2] >= r[0][2] for d in kept.values() for r in d["frames"].values())
+    # finds of another Hare only if that is said, and it is written down
+    (tmp_path / "other.json").write_text(json.dumps(WEIGHTS | {"hare_onnx_sha256": "older"}))  # fmt: skip
+    with pytest.raises(SystemExit, match="another model's finds"):
+        call("new", "no", "--weights", str(tmp_path / "other.json"))
+    with pytest.raises(SystemExit, match="though --other-model"):
+        call("new", "no", "--other-model")
+    moved = call("new", "o", "--weights", str(tmp_path / "other.json"), "--other-model")
+    assert moved["h1"]["frames"] == got["h1"]["frames"]
+    assert moved["h1"]["rescored"]["fitted_on_model"] == "older"
     for game in ("seen", "third"):
         with pytest.raises(SystemExit, match="refused"):
             call(game, "no")

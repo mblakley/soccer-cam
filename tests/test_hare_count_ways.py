@@ -84,6 +84,11 @@ def test_the_ways_with_a_few_tiles_are_made_only_if_asked_for():
     assert count_ways.needed([limit, "b-hare2s-prev-twice"]) == {
         "b", "b-hare2-prev", "b-hare2s-prev", "b-hare2s-prev-150", limit, "b-hare2s-prev-twice",
     }  # fmt: skip
+    raw = "b-hare1-prev-2nd-twice"
+    assert count_ways.needed([raw, "b-hare2-prev-keep-twice"]) == {
+        "b", "b-hare1-prev", "b-hare1-prev-2nd", raw, "b-hare2-prev", "b-hare2-prev-keep", "b-hare2-prev-keep-twice",
+    }  # fmt: skip
+    assert count_ways.pointed([raw, "b-hare2-prev-keep-twice"]) == ["--pointed", 1, 2]
     fewer = "b-hare1s-prev-2nd-twice"
     assert count_ways.pointed([fewer]) == ["--pointed", 1]
     assert count_ways.needed([fewer]) == {"b", "b-hare1-prev", "b-hare1s-prev", "b-hare1s-prev-2nd", fewer}  # fmt: skip

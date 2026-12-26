@@ -291,7 +291,7 @@ def test_the_hare_around_a_few_candidates_asks_detector_b(tmp_path):
         assert (both / f"{way}.json").read_bytes() == (tmp_path / "out" / f"{way}.json").read_bytes()  # fmt: skip
     with (both / "tiles.csv").open() as f:
         with_them = {r["way"]: r for r in csv.DictReader(f)}
-    assert set(with_them) - set(rows) == {"b-hare1", "b-hare1-prev", "b-prev1"}
+    assert set(with_them) - set(rows) == {"b-hare1", "b-hare1-prev", "b-prev1", "b-hare1-prev-keep", "b-hare1-prev-keepc", "b-hare1-prev-2nd"}  # fmt: skip
     receipt = {"players_every": 1, "choosings": 1}
     (r,) = two_stage_finds.with_passes(list(with_them.values()), {"b-hare1-prev": receipt}, 45, 281)  # fmt: skip
     assert r["crops"] == 281 and r["tiles_mean"] == float(with_them["b-hare1-prev"]["tiles_mean"])  # fmt: skip
@@ -433,7 +433,7 @@ def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
         found = json.loads((tmp_path / "with" / f"b-hare-mix0{name}.json").read_text())
         assert found["frames"] == {t: rows[:n] for t, rows in many.items()}
     # the pointer: with the other form the Hare points at another tile, where Detector B sees nothing
-    pointers = {f"{w}.json" for w in ("b-hare1", "b-hare1-prev", "b-prev1", "b-hare1-prev-100", "b-hare1s-prev", "b-hare1s-prev-150", "b-hare1s-prev-2nd", "b-hare1s-prev-keep", "b-hare1s-prev-keepc")}  # fmt: skip
+    pointers = {f"{w}.json" for w in ("b-hare1", "b-hare1-prev", "b-prev1", "b-hare1-prev-100", "b-hare1s-prev", "b-hare1s-prev-150", "b-hare1s-prev-2nd", "b-hare1s-prev-keep", "b-hare1s-prev-keepc", "b-hare1-prev-keep", "b-hare1-prev-keepc", "b-hare1-prev-2nd")}  # fmt: skip
     assert more == {"b-hare-h.json", "asked.json"} | mapped | others | pointers
     one, two = (json.loads((tmp_path / "with" / f"b-hare1-prev{x}.json").read_text())["frames"] for x in ("", "-100"))  # fmt: skip
     assert len(one["8"]) == 1 and not any(two.values())
@@ -443,6 +443,11 @@ def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
         crops = {r["way"]: r["crops"] for r in csv.DictReader(f)}
     assert crops["b-hare1s-prev"] == "7.0" and crops["b-hare1s-prev-150"] == "5.0"
     assert crops["b-hare1s-prev-2nd"] == "3.5"
+    whole = len(crops_of((7680, 2160), 256, np.array(outline, np.float32), 200.0))
+    assert float(crops["b-hare1-prev-2nd"]) == whole / 2
+    # in raw order the Hare points at the ball at every second look, and its place is looked at between them
+    found = json.loads((tmp_path / "with" / "b-hare1-prev-2nd.json").read_text())
+    assert found["frames"]["8"] == one["8"]
     found = json.loads((tmp_path / "with" / "b-hare1s-prev-150.json").read_text())
     assert found["frames"] == one
     found = json.loads((tmp_path / "with" / "b-hare-mix0-100.json").read_text())
