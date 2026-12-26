@@ -2,6 +2,43 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Result: a charge for what stays alone does not pass; the graded cost is built in its small form
+
+**The charge for what stays alone fails its own rule on all three games** (rule below; Detector B every 4 frames from saved finds, code `2724bcbb`, 874 marks in play in 291 passages, about 2% of the play):
+
+| | `beside` | with the charge |
+|---|---|---|
+| right in play, Lakefront 06.07 / Fairport 05.28 / 05.30 | 474 / 87 / 250 | 475 / 87 / 249 |
+| over 5 s without a position | 3 / 12 / 3 | 2 / 9 / 3 |
+| kicks lost | - | 1 / 1 / 0 |
+| hard cases lost, won | - | 3 lost, 10 won; all 7 listed places right |
+
+- **The balls it loses are the ones that wait for a kick.** On Fairport 05.28 at 1,719.9 s the ball lies still for a restart (also a hard case), on Lakefront 06.07 at 864 s a thing lies 4 s and then goes at 15 m/s. The program counted the latter twice, from 864.0 and from 865.0 s, so its "3 kicks" are 2.
+- The hard cases lost: Fairport 05.28 at 1,718.7 and 3,678.7 s, Fairport 05.30 at 2,914.4 s. The graded cost must not lose them, nor the two kicks.
+- So staying alone says something about a thing, but not enough for a ban.
+
+**Where runs began** (`run_starts.py`): beyond the outline the ball's run began inside at 26% of its 136 finds (106 runs), that of other things at 4% of 7,015 (4,644 runs) with the tight limit; 30% and 9% with the wide one. The limit set beforehand asked for a larger gap, so by the rule the small form is built. The ratio is six to one on a quarter of the finds;
+it may be worth a sign later.
+
+**Weights of the small form,** fitted at the marks of the other two games, committed in `find_cost_weights/small` before any path was chosen with them:
+
+| left out | `score` | `outside` | `metres_out` | `away_inside` | `away_outside` |
+|---|---|---|---|---|---|
+| Lakefront 06.07 | 2.09 | -0.76 | 0.07 | -0.77 | 1.18 |
+| Fairport 05.28 | 1.98 | -0.52 | 0.02 | -1.26 | 0.98 |
+| Fairport 05.30 | 2.10 | -0.55 | 0.08 | -1.71 | 1.07 |
+
+A find's score counts twice what it does today against a miss. Being beyond the outline costs nothing by itself, only far from the players; inside, distance from the players speaks slightly for the ball. The three sets agree in sign.
+
+**The scoreboard of the saved paths** (`scoreboard.py`, 874 marks in play, 291 passages, every 4 frames):
+
+| path | ball in the picture | within 3 ball widths | near, of 235 | far, of 639 | over 5 s without a position |
+|---|---|---|---|---|---|
+| release | 790 (90.4%) | 666 (76.2%) | 128 | 538 | 20 |
+| no charge | 841 (96.2%) | 751 (85.9%) | 208 | 543 | 20 |
+| `metres` | 828 (94.7%) | 709 (81.1%) | 212 | 497 | 18 |
+| `beside` | 856 (97.9%) | 764 (87.4%) | 209 | 555 | 18 |
+
 ## 2026-12-25 — Planned: one graded cost for every find, in place of the charge for being far from the players. Written before any fit
 
 **What is wrong today,** counted with `mark_finds.py` on the three whole games, Detector B every 4 frames, the charge only beside the field (`beside`), 874 marks in play:
@@ -154,6 +191,8 @@ without the unchecked positions in its earlier form.
 - **A fifth arm, added on 2026-12-25 before any had started: `clean`.** Of the positions a reference model placed only those stay that it scored 0.9 or more, and none that was filled in on a line between two marks, near or far. That is a hard cut: 200 of 5,599 stay (57 of 1,247 near), and with the 1,902 from people 2,102 of 8,311 balls.
   The others are not shown at all, so they count neither as ball nor as background. Shown as pictures with a masked place they would be 6,209 pictures without a taught ball, and empty pictures would go from 18% of the training to 79%. The 2,102 are drawn more often, near for near and far for far, so near, far and empty keep the shares they have in `plain`.
   Reason: machine-made labels are reported to help only from about 0.9 on. *What it cannot separate:* cleaner positions from fewer different ones. The rule covers all five arms, and the whole-game searches wait for all five.
+- **The held-out list and this data (2026-12-26).** The data was built before `heat__2026.07.11_vs_West_Seneca_away` and `heat__2026.07.11_vs_Kenmore_Soccer_Club_away` were held out, and the trainer refused it because the two lists differed. Neither game is in the data. The trainer now takes data built under a shorter list if none of the games added since is in it
+  (`check_holdout`, `c8f13aac`). No held-out game was let in.
 - Each is then scored at every human mark of the three games, near (y 1000 or more) and far apart: the ball is the best find, is among the finds, or is not found (30 px, finds of 0.05 or more, as in a whole-game search).
 
 **The rule** (`arms_at_marks.py`), on marks in play, the three games together: the arm with the largest share of near marks where the ball is the best find goes on, provided its far share is at most 2 points below `plain`'s. If none is ahead or none meets that: `plain`.

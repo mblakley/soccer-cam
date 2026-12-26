@@ -1,0 +1,30 @@
+{
+ "schema": "hare_find_cost/1",
+ "form": "small",
+ "weights": {
+  "score": 2.0978,
+  "outside": -0.5509,
+  "metres_out": 0.0793,
+  "away_inside": -1.7149,
+  "away_outside": 1.066,
+  "came": 0.0,
+  "returns": 0.0,
+  "still_inside": 0.0,
+  "still_outside": 0.0,
+  "lasts": 0.0,
+  "moves": 0.0
+ },
+ "link_m_s": 10.0,
+ "fitted_on": [
+  "heat__2026.06.07_vs_Lakefront_SC_home",
+  "heat__2026.05.28_vs_Fairport_away"
+ ],
+ "marks": 594,
+ "passages": 162,
+ "strength": 1.0,
+ "signs_sha256": [
+  "369a726e05ee5acdd6250990dbc142382ee13e262a9ccca0dd1c6aace25646ee",
+  "ab0b3a3c60da17c90e3103e992036451148600dd2cfe61465105ab347833f4a0"
+ ],
+ "fitted_at": "04e45c34c6ab6b828873a735d657df2d625adf43"
+}
