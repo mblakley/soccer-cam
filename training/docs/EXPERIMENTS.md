@@ -2,6 +2,15 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: 24 finds a look for the chooser in place of 12, in the scorer's order (`mix0rs24`). Fixed before `mix0rs` or it is counted
+
+**Why.** At the 414 marks in play of Fairport 05.30 and Lakefront 06.07 with a look of the Hare within 2 frames, the path of `mix0` is not right at 138. At 64 of them the chooser was never given the ball: at 56 it stood below the twelfth place of its look, at 5 `remove_fixed` took it, at 3 it was not listed. In the scorer's order it is among the twelve at 97 of the 138, in the Hare's own order at 79; a list of 24 in the Hare's own order would hold it at 21 more. That was read on these two games, so 24 is shaped on them.
+
+**`mix0rs24`** is `mix0rs` with the cut at 24 everywhere it is made: the finds file, `clip_path.thin` (`--top`) and the shared framer (`select_framer_finds`, 12 unless set). Both games, the closed rule against `b`, beside it `mix0` and `mix0rs`.
+
+- It is counted only if `mix0rs` is right at no fewer marks in play than `mix0` on both games. If it is worse on either, `mix0` with 24 finds in the Hare's own order (`mix0-24`) is counted in its place.
+- Its price is the chooser's time: linking grows with the square of the finds a look. The chooser's seconds for 12 and for 24 stand beside the table, from the same count, two paths at a time.
+
 ## 2026-12-26 — Result: the Hare points, Detector B's finds alone (`b-hare3`, `b-hare3-prev`, `b-hare6-prev`). All three fail on both games; the hours fail too
 
 The ways are as committed and were not shaped on either game. Detector B was trained on both games. Marks in play; right is within 5 degrees; `mix0` and `b` for comparison. "Hours" are for 90 minutes on the laptop, first with players at every look (as these ways were counted), then reckoned with players at every 4th look (these paths were not chosen that way).
