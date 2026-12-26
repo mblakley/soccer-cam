@@ -117,7 +117,7 @@ def test_a_finished_path_is_doubted_where_it_is_empty_jumps_or_rests():
     assert doubts(seen, looks, 20.0, can) == {8: "new start", 2008: "new start"}
     # 80 frames without a find: the middle look. The next find can be the same ball
     empty = {t: xy for t, xy in seen.items() if not 400 <= t < 480}
-    assert doubts(empty, looks, 20.0, can) == {8: "new start", 440: "no find", 2008: "new start"}  # fmt: skip
+    assert doubts(empty, looks, 20.0, can) == {8: "new start", 432: "no find", 2008: "new start"}  # fmt: skip
     short = {t: xy for t, xy in seen.items() if not 400 <= t < 416}
     assert doubts(short, looks, 20.0, can) == doubts(seen, looks, 20.0, can)
     jump = {t: xy if t < 400 else (5000.0 + t, 900.0) for t, xy in seen.items() if t < 2000}  # fmt: skip

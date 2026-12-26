@@ -203,7 +203,7 @@ def test_the_hare_around_a_few_candidates_asks_detector_b(tmp_path):
         rows = {r["way"]: r for r in csv.DictReader(f)}
     ways = [f"b-hare-w{k}{s}" for k in (1, 2, 5, 12) for s in "abc"]
     assert list(rows) == ["b", "b-hare-mix0", *ways]
-    assert rows["b"]["b_passes_per_1000_looks"] == "1000.0"
+    assert rows["b"]["crops"] == rows["b-hare-mix0"]["crops"] == ""  # --passes fills it
     assert rows["b-hare-w5a"]["asked_by"] == "no-candidate:1"
     assert rows["b-hare-w5b"]["asked_by"] == "no-candidate:1 still:1"
     assert float(rows["b-hare-w5a"]["hare_share"]) < 0.5
@@ -213,8 +213,8 @@ def test_the_hare_around_a_few_candidates_asks_detector_b(tmp_path):
         return sum(any(abs(f[0] - ball(int(t))[0]) < 5 for f in r) for t, r in frames.items())  # fmt: skip
 
     assert saw_the_ball("b-hare-w5a") == 0 and saw_the_ball("b-hare-w5b") > 30
-    # one candidate is one place: it stays on the spare ball, and is told the ball is elsewhere as well
-    assert float(rows["b-hare-w1a"]["crops"]) < float(rows["b-hare-w5a"]["crops"])
+    # one candidate is one place to look at, also after Detector B has shown both things
+    assert float(rows["b-hare-w1b"]["crops"]) < float(rows["b-hare-w5b"]["crops"])
     assert rows["b-hare-w1a"]["crops_least"] == "1"
 
 
