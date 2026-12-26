@@ -156,7 +156,7 @@ try {
           @('--run', "$Work\runs\$name", '--stage', "$Work\stage", '--out', $score, '--far', '100000', '--floor', '0.05', '--threads', '5', '--provider', $ScoreProvider, '--require-clean'))
       }
     }
-    for ($i = 0; $i -lt $calls.Count; $i += 3) { Run-Together @($calls[$i..([math]::Min($i + 2, $calls.Count - 1))]) "$Work\logs\$Set-$i" }
+    for ($i = 0; $i -lt $calls.Count; $i += 3) { Run-Together @($calls[$i..([math]::Min($i + 2, $calls.Count - 1))]) "$Work\logs\$Set-$i-$(Get-Date -Format HHmmss)" }
   }
   Say 'DONE: round finished'
 } finally {
