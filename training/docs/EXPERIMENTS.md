@@ -2,6 +2,30 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: what a find costs the path chooser, three other prices for `mix0` (`-8p12`, `-8p24`, `-8c12`). Fixed before a path is counted
+
+The idea came from an analysis of the 74 marks of Fairport 05.30 and Lakefront 06.07 at which `mix0` was offered the ball and did not take it; it is counted on the same two games. The scorer's form was found on them too. Its weights and the curve below are always fitted on the other game.
+
+**Why.** The chooser charges -log(score) for a find and 2.1 for a look without one, as if the Hare's score were a probability. It is not: of the finds of 0.5 to 0.6 offered at those marks 25 of 668 are the ball, and each costs 0.61. So a middling find at every look is cheaper than a good ball with gaps. At 51 of the 58 marks where the ball can be followed the looks without it are the largest extra cost. On fixed rival paths, which cannot adapt, the scorer's probability as the price turned 64 of the 74 and put 10 of 260 right marks at risk; a curve on the raw score 47 and 10.
+
+**What was counted already.** `mix0r` (results above) had this price: -log of the scorer's probability, the best 12 by it, a miss at 2.1. It differs from `-8p12` in one thing, the chooser's drop of finds under 0.05. Its finished paths have 38 of the 74 marks right (no position at 23) and 28 of the 260 not (no position at 25). A find under 0.12 costs more than a miss, so the finds that come back in `-8p12` are taken only where they save a new start. This was read before this rule was written.
+
+**The three forms.** The Hare's finds, looks, players and all other costs as in `mix0`; the code of the chooser is unchanged.
+
+- **`-8p12`:** the score of a find is the scorer's probability, form "whole game". The best 12 by it are given. The drop under 0.05 is off.
+- **`-8p24`:** the same with the best 24.
+- **`-8c12`:** the best 12 by the Hare's score, as today. The score handed on is the share of finds of that score that are the ball, read off one curve: a logistic fit with the logarithm of the odds of the Hare's score as its only input. It rises everywhere, so the order stays, and it goes on below 0.4 without a special case. Fitted on the other game: all marks in play at most 2 frames from a look; at each the best 12 finds of 0.05 or more; the find nearest to the ball and within 3 ball widths of it (30 px at least) is the ball, others that near are left out, all else is not the ball. Each find counts once. Finds the Hare gave less than 0.05 are dropped as today; the drop under 0.05 of the new score is off.
+
+The chooser clips a score at 0.001 (6.9). Two of its steps read the score too and therefore see the new one: a find of 0.3 or more near a place forbids a long jump away from it, and the step that removes fixed things sees the finds that are no longer dropped.
+
+**Judged.** By the closed rule against `b`, with the hours (the scorer's 7 to 10 s a game are added to nothing). Beside it against `mix0` on the same marks: a form is "better than `mix0`" if the interval of the marks right lies above zero on both games and it has no stretch over 5 s off the ball where `mix0` has none; else "not shown to be better".
+
+**Printed for each form:** right, near, far, within 3 ball widths, in the picture, gaps over 5 s, time on a wrong object, with the strong path, marks without a position; of the 74 marks how many are right, of the 260 how many are not. No setting is changed after a count.
+
+**What follows.** The same price was to go into `b-hare6-prev` if `-8p12` or `-8p24` is better. It does not apply there: that chooser reads Detector B's finds, and the Hare only points. So that count falls away.
+
+**The limit of 50 px beside the field is not counted,** neither for `mix0` nor for the pointers, against the plan below: it removes the ball itself at 18 of 280 and 38 of 504 marks. 150 and 100 px stay.
+
 ## 2026-12-26 — Result, first game: the Hare asked by a signal (`b-hare-h`) fails on the marks on Fairport 05.30, at 6.3 hours
 
 0.4 and two places were read from a throwaway count on Fairport 05.30; Detector B was trained on all three games, so on a new game its tile will give a sure find less often and the Hare will look more often than here. MacBook, commit 5c2b4212, 280 marks in play (near 70, far 210). Players at every 4th look for `b-hare-h` and `mix0`. `b-hare6-prev` is from the count at commit 50dbf61b.
