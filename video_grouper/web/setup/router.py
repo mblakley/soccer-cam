@@ -1163,6 +1163,7 @@ def build_router(
             existing = _finished_config()
             if existing is not None:
                 state.storage_path = existing.storage.path
+                state.youtube_was_connected = _youtube_token(state).exists()
         return token, state
 
     def _existing_config() -> Config | None:
@@ -2080,21 +2081,24 @@ def build_router(
         state = get(token)
         if state is None or not state.is_complete:
             return RedirectResponse(url="/setup/welcome", status_code=303)
-        # Reflect filesystem state for YouTube — token.json is the
-        # source of truth for "did OAuth succeed". The /finish handler
-        # uses the same check to decide whether to set
-        # [YOUTUBE].enabled = true in config.ini.
+        # token.json is the source of truth for "did the YouTube sign-in succeed".
         from video_grouper.web.youtube_connect import youtube_connection
 
-        yt_token = Path(state.storage_path) / "youtube" / "token.json"
+        existing = _existing_config()
         conn = youtube_connection(Path(state.storage_path))
+        connected = conn["connected"] or _youtube_token(state).exists()
         uploads = False
         if conn["connected"] and not conn["quota_project"]:
             youtube = (
                 "Connected. Uploads won&rsquo;t start until you set up your "
                 '<a href="/setup/youtube">upload allowance</a>'
             )
-        elif conn["connected"] or yt_token.exists():
+        elif connected and not _uploads_on(state, existing, connected):
+            youtube = (
+                "Connected, but uploads are off &mdash; turn them on in "
+                '<a href="/config#sec-youtube">Settings</a>'
+            )
+        elif connected:
             uploads = True
             youtube = "Connected. Finished games upload automatically"
         else:
@@ -2103,7 +2107,6 @@ def build_router(
                 "the Status page</span>"
             )
         yt_line = f"<dt>YouTube</dt><dd>{youtube}</dd>"
-        existing = _existing_config()
         if state.tracking:
             tracking = _tracking_summary(state.tracking)
         elif _should_seed_pipeline(existing):
@@ -2315,9 +2318,10 @@ def _upsert_camera(cameras: list[dict], state) -> list[dict]:
         password=state.camera_password,
         serial=getattr(state, "camera_serial", ""),
         mac=getattr(state, "camera_mac", ""),
-    ).model_dump()
-    # Not asked in setup: a new camera records sound, a known one keeps its choice.
-    del entry["record_sound"]
+    ).model_dump(exclude_unset=True)
+    # Someone who sets up a camera again wants it on. What setup doesn't ask (its
+    # sound, channel, ports) isn't in the entry: a known camera keeps its own.
+    entry["enabled"] = True
     # An identity this run did not read must not wipe one already on file.
     for key in ("serial", "mac"):
         if not entry[key]:
@@ -2389,6 +2393,19 @@ def _should_seed_pipeline(existing: Config | None) -> bool:
     )
 
 
+def _youtube_token(state) -> Path:
+    return Path(state.storage_path) / "youtube" / "token.json"
+
+
+def _uploads_on(state, existing: Config | None, connected: bool) -> bool:
+    """Whether games upload once setup is saved: when YouTube was connected in this
+    setup, else as it was. So adding a camera leaves the choice in Settings alone."""
+    if existing is not None and existing.setup.onboarding_completed:
+        if existing.youtube.enabled or getattr(state, "youtube_was_connected", True):
+            return existing.youtube.enabled
+    return connected
+
+
 def _build_config(
     state, existing: Config | None = None, *, signed_in: bool = False
 ) -> Config:
@@ -2401,7 +2418,8 @@ def _build_config(
       * ``STORAGE.path``            -- not the section, so min_free_gb survives
       * ``cameras``                 -- upserted by name, not replaced; left
                                        alone when the camera step was skipped
-      * ``YOUTUBE.enabled``         -- not the section, so playlists survive
+      * ``YOUTUBE.enabled``         -- when connected in this setup; not the
+                                       section, so playlists survive
       * ``SETUP.onboarding_completed``
       * ``PIPELINE``                -- the ball-tracking answer; homegrown on
                                        initial setup when the step was not
@@ -2425,8 +2443,9 @@ def _build_config(
         data["TTT"]["enabled"] = True
     team_id = getattr(state, "ttt_team_id", "")
     if team_id:
+        if team_id != data["TTT"]["team_id"]:
+            data["TTT"]["shared_team_ids"] = []
         data["TTT"]["team_id"] = team_id
-        data["TTT"]["shared_team_ids"] = []
         data["TTT"]["enabled"] = True
 
     # Storage: the path only. Replacing the section would reset min_free_gb.
@@ -2434,12 +2453,11 @@ def _build_config(
     storage["path"] = state.storage_path
     data["STORAGE"] = storage
 
-    # YOUTUBE.enabled tracks whether the user completed the OAuth flow
-    # (token.json exists). Skipping the YouTube step leaves it disabled. Only
-    # the flag: privacy_status, the playlists and playlist_map are the user's.
-    yt_token = Path(state.storage_path) / "youtube" / "token.json"
+    # Only the flag: privacy_status, the playlists and playlist_map are the user's.
     youtube = dict(data.get("YOUTUBE") or {})
-    youtube["enabled"] = yt_token.exists()
+    youtube["enabled"] = _uploads_on(
+        state, existing, connected=_youtube_token(state).exists()
+    )
     data["YOUTUBE"] = youtube
 
     if not state.camera_skipped:

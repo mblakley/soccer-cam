@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -925,6 +926,136 @@ def test_add_a_camera_adds_rather_than_replacing_a_configured_one(
         False,
     )
     assert cams["camera2"].device_ip == "10.0.0.9"
+
+
+def _finished_install(tmp_path, config_path, *, connected=True, uploads=False):
+    """A finished setup, as someone left it."""
+    from video_grouper.utils.config import save_config
+    from video_grouper.web.setup.router import _build_config
+
+    class _Finished(_State):
+        storage_path = str(tmp_path)
+
+    config = _build_config(_Finished())
+    config.youtube.enabled = uploads
+    if connected:
+        _connect_youtube(tmp_path)
+    save_config(config, config_path)
+    return config
+
+
+def _connect_youtube(tmp_path):
+    token = tmp_path / "youtube" / "token.json"
+    token.parent.mkdir(exist_ok=True)
+    token.write_text("{}", encoding="utf-8")
+
+
+def _enter_new_camera(client, name):
+    client.post(
+        "/setup/camera",
+        data={
+            "camera_type": "reolink",
+            "camera_name": name,
+            "camera_ip": "10.0.0.9",
+            "camera_username": "admin",
+            "camera_password": "new",
+            "anyway": "true",
+        },
+    )
+
+
+@pytest.fixture
+def youtube_ready(monkeypatch):
+    """A YouTube sign-in, once there is one, has its upload allowance."""
+    monkeypatch.setattr(
+        "video_grouper.web.youtube_connect.youtube_connection",
+        lambda storage: {
+            "available": True,
+            "connected": (Path(storage) / "youtube" / "token.json").exists(),
+            "quota_project": "p",
+        },
+    )
+
+
+def test_adding_a_camera_leaves_uploads_turned_off(
+    client, config_path, tmp_path, youtube_ready
+):
+    _finished_install(tmp_path, config_path)
+    _enter_new_camera(
+        client, _camera_name_field(client.get("/setup/camera?add=1").text)
+    )
+
+    summary = client.get("/setup/summary").text
+    assert "Connected, but uploads are off" in summary
+    assert "uploads your finished games" not in summary
+    assert client.post("/setup/finish", follow_redirects=False).status_code == 303
+
+    after = load_config(config_path)
+    assert len(after.cameras) == 2
+    assert after.youtube.enabled is False
+
+
+@pytest.mark.parametrize("connected", [True, False])
+def test_adding_a_camera_leaves_uploads_turned_on(
+    client, config_path, tmp_path, connected
+):
+    """Also when the YouTube sign-in is gone for now."""
+    _finished_install(tmp_path, config_path, connected=connected, uploads=True)
+    _enter_new_camera(
+        client, _camera_name_field(client.get("/setup/camera?add=1").text)
+    )
+    client.post("/setup/finish")
+    assert load_config(config_path).youtube.enabled is True
+
+
+def test_connecting_youtube_in_setup_later_turns_uploads_on(
+    client, config_path, tmp_path, youtube_ready
+):
+    _finished_install(tmp_path, config_path, connected=False)
+    client.get("/setup/youtube")
+    client.post("/setup/camera/skip")
+    _connect_youtube(tmp_path)  # Google's answer came in
+    assert "Finished games upload automatically" in client.get("/setup/summary").text
+    client.post("/setup/finish")
+    assert load_config(config_path).youtube.enabled is True
+
+
+def test_setting_up_a_known_camera_again_keeps_what_setup_does_not_ask(
+    client, config_path, tmp_path
+):
+    from video_grouper.utils.config import save_config
+
+    config = _finished_install(tmp_path, config_path)
+    camera = config.cameras[0]
+    camera.channel, camera.http_port, camera.baichuan_port = 1, 8080, 9001
+    camera.download_protocol, camera.record_sound = "baichuan", False
+    save_config(config, config_path)
+
+    client.get("/setup/camera")
+    _enter_new_camera(client, "field")
+    client.post("/setup/finish")
+
+    (after,) = load_config(config_path).cameras
+    assert (after.device_ip, after.password) == ("10.0.0.9", "new")
+    assert (after.channel, after.http_port, after.baichuan_port) == (1, 8080, 9001)
+    assert (after.download_protocol, after.record_sound) == ("baichuan", False)
+
+
+@pytest.mark.parametrize(
+    ("picked", "shared"), [("team-1", ["team-1", "team-2"]), ("team-2", [])]
+)
+def test_going_on_with_the_same_team_keeps_the_shared_teams(picked, shared):
+    from video_grouper.web.setup.router import _build_config
+
+    class Picked(_State):
+        ttt_team_id = picked
+
+    existing = _configured()
+    existing.ttt.team_id = "team-1"
+    existing.ttt.shared_team_ids = ["team-1", "team-2"]
+    merged = _build_config(Picked(), existing)
+    assert merged.ttt.team_id == picked
+    assert merged.ttt.shared_team_ids == shared
 
 
 def test_the_dashboard_link_opens_the_camera_step_to_add(tmp_path):
