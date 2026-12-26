@@ -46,6 +46,12 @@ The **small form** has only the first five. It is built if the count of where ru
 **Reported, deciding nothing:** the gain outside with its interval by passage and without the one spot on Lakefront 06.07 where most of the right end's misses lie; the three sets of weights beside each other; kicks (the entry below); the two halves of Lakefront 06.07 with the hare's finds every 8 frames,
 each half with weights from the other.
 
+**Added before any fit, after a second session had read the plan.**
+- Two choices saw all three games before any was left out: which linking limit is used, and full or small form. That is a small leak into every left-out game; the held-out game decides anyway.
+- The most any chooser can reach outside is 146 of 164: at `beside`'s 39 misses there the ball is among the finds at 21 (far line 5, near line 2, left end 5, right end 9). 135 needs about half of them.
+- Finds within 60 px of the ball's own are left out of the fit, because nobody said which of the two is the ball. The fit uses the sum as it is; only the tracker clips it.
+- The fit takes each look by itself, the tracker adds looks up, so a thing that stays long counts many times over. `came` and `returns` are only as good as the linking. The tracker's rows have the fixed responses removed already.
+
 **Limits.** Detector B was trained on all three games, so its scores are surer here than on a new one. The marks were often set at hard places. The three games have been looked at many times. The held-out game decides, once, for one form.
 
 ## 2026-12-25 — Planned: is the gain of shrunk crops near the camera real? The pass, before seeds 1 and 2
@@ -61,6 +67,12 @@ practice games, which no arm trained on, crops shrunk until the ball is about 10
 3. If 1 fails, shrinking is dropped, and the near side needs other training pictures, not other crops.
 
 No held-out game is read. A pass here says nothing about the path yet.
+
+**A third arm, `none`, seeds 0 to 2, written before it runs:** `plain` without the 1,646 machine-made positions near the camera that nobody checked. All of them are in the data of the arms above (7,439 machine-made positions, 5,793 of them far, which stay). Whether a player
+stands at such a position is not stored, so the kind at a player's feet cannot be taken out alone.
+- Near at least 3% of the marks ahead of `plain` over the three seeds: these positions do harm, and they go. If far loses more than 3%, the model without them is used near the camera only.
+- Level, less than 3% either way: 1,646 unchecked positions bring nothing near the camera, and more of the same kind would not either. Then no more are made.
+- Near at least 3% behind: they help, unchecked as they are, and stay.
 
 ## 2026-12-25 — Planned: a charge for what stays alone. Rule closed before anything was counted, after a second session had read it
 

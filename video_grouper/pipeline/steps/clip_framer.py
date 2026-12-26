@@ -53,7 +53,7 @@ class ClipFramerSettings(BaseModel):
     # PathConfig values that replace those of the view, to compare framings. None keeps them.
     select_framer_path: dict[str, float] | None = None
     # TrackConfig values that replace the product's, to compare ways of choosing the path.
-    select_framer_track: dict[str, float] | None = None
+    select_framer_track: dict[str, float | list[float]] | None = None
 
 
 def view_for_recording(view: str, width: int) -> dict:

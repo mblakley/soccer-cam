@@ -32,6 +32,7 @@ param(
   [string[]]$MoreGames = @(),
   [string[]]$Proof = @(),
   [string]$Corner,
+  [string]$Weights,   # <Weights>\<game>.json of find_cost_fit.py, fitted on other games, for release-graded
   [switch]$BallOnly,
   [string]$Python
 )
@@ -78,6 +79,8 @@ $ways = [ordered]@{
   'release-metres' = @('b', 4, @('--crowd', 'metres'))
   'release-beside' = @('b', 4, @('--crowd', 'beside'))
   'release-alone'  = @('b', 4, @('--crowd', 'alone'))
+  # one graded cost for every find in place of the charge
+  'release-graded' = @('b', 4, @('--find-weights', '<game>'))
   'release-off-out1' = @('b', 4, @('--crowd', 'off', '--outside-weight', '0.37'))
   'hare-every4'    = @('hare', 4, $spare)
   # Detector B's finds near the camera, the hare's beyond: the most that B scoring the hare's near finds could give
@@ -98,6 +101,7 @@ foreach ($o in $Only) { if (-not $ways.Contains($o)) { Stop-Run "refused: no way
 $names = @($ways.Keys | Where-Object { -not $Only -or $_ -in $Only })
 if (-not $BallOnly -and 'hare' -notin $names) { Stop-Run 'refused: every way is compared with hare' }
 
+if ('release-graded' -in $names -and -not $Weights) { Stop-Run 'refused: release-graded needs -Weights' }
 $dirty = & git status --porcelain
 if ($LASTEXITCODE -ne 0 -or $dirty) { Stop-Run 'refused: not a clean Git checkout' }
 Say "code $(& git rev-parse HEAD); ways: $($names -join ', ')"
@@ -133,6 +137,7 @@ function Measure-Ways([string]$name, [string[]]$video, [string[]]$players, [hash
     if (Test-Path "$o\marks.json") { continue }   # clip_path writes it last
     if (Test-Path $o) { Rename-Item $o "$w.unfinished-$(Get-Date -Format HHmmss)" }
     $finder, $every, $more = $ways[$w]
+    $more = @($more | ForEach-Object { if ($_ -eq '<game>') { "$Weights\$name.json" } else { $_ } })
     $from = if ($finder -eq 'both') { @('--finds') + $finds['b'] + @('--also') + $finds['hare'] } else { @('--finds') + $finds[$finder] }
     $view = if ($w -like 'release*' -and $w -ne 'release-closer') { 'wide45' } else { 'middle22' }
     $calls += , (@('-m', 'training.experiments.hare.clip_path') + $video + @('--players') + $players + $from +

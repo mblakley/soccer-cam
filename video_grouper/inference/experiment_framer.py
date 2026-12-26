@@ -40,6 +40,7 @@ from video_grouper.inference.cylindrical_view import (
     yaw_pitch_to_pixel,
 )
 from video_grouper.inference.field_size import FieldSize
+from video_grouper.inference.find_cost import BALL_M, find_costs, find_signs
 from video_grouper.inference.fixed_responses import fixed_response_rows
 from video_grouper.inference.flight_arc import arc_offsets_px, flight_supported
 from video_grouper.inference.near_detector import NATIVE, NearCanvas
@@ -92,6 +93,11 @@ class TrackConfig:
     play_alone_px: float = 24.0
     play_alone_m: float = 15.0
     play_alone_center_m: float = 35.0
+    # One weight for each of ``find_cost.SIGNS``. Not empty: every find costs what these say, in place of
+    # ``-log(score)`` and the play zone. They belong to the detector whose finds they were fitted on. ``find_link_m_s``
+    # is how fast a thing may be for its finds to be linked from look to look.
+    find_weights: tuple = ()
+    find_link_m_s: float = 30.0
     restart_deg_cost: float = 0.0
     # Angles the tracker links and zones in (only with angular_link). Empty: the ideal
     # equirectangular panorama (pixel_to_yaw_pitch), which is also the adopted camera model
@@ -476,6 +482,47 @@ def staying_alone(times, rows, alone, cfg):
     return out
 
 
+def signs_of_finds(
+    times,
+    rows,
+    angles,
+    player_angles,
+    geometry,
+    cfg,
+    outline,
+    field_yaw_span_deg=None,
+):
+    """The signs of ``find_cost`` for every find, from the same field, players and limits as the play zone."""
+    import cv2  # noqa: PLC0415
+
+    field_px = np.asarray(outline, dtype=np.float32).reshape(-1, 1, 2)
+    scale = 1.0
+    if cfg.play_zone_scale_by_field and (field_yaw_span_deg or 0.0) > 10.0:
+        scale = float(np.clip(field_yaw_span_deg / 135.0, 0.5, 1.5))
+    metre_px, metres_out, away = [], [], []
+    for k, r in enumerate(rows):
+        px = np.clip(expected_diameter(geometry, r[:, :2]), 3.0, 80.0) / BALL_M
+        beyond = [
+            -cv2.pointPolygonTest(field_px, (float(x), float(y)), True)
+            for x, y in r[:, :2]
+        ]
+        metre_px.append(px)
+        metres_out.append(np.asarray(beyond, dtype=float) / px)
+        players = player_angles[k]
+        if len(players) < 12 or not len(r):
+            away.append(np.zeros(len(r)))
+            continue
+        kth = min(max(1, cfg.play_zone_kth), len(players)) - 1
+        near = np.partition(
+            angle_distance(angles[k], players, bool(cfg.great_circle)), kth, axis=1
+        )[:, kth]
+        middle = np.abs(angles[k][:, 0] - float(np.median(players[:, 0])))
+        away.append(
+            np.minimum(near / cfg.play_lonely_deg, middle / cfg.play_center_deg) / scale
+        )
+    return find_signs(times, rows, metre_px, metres_out, away, cfg.find_link_m_s)
+
+
 def track_ball(
     times,
     rows,
@@ -535,6 +582,23 @@ def track_ball(
             for r in rows
         ]
         gap_support = [np.zeros(len(r), dtype=int) for r in rows]
+    graded = None
+    if cfg.find_weights:
+        if not use_angular or player_angles is None or outline is None:
+            raise ValueError("find_weights needs angles, the players and the outline")
+        graded = find_costs(
+            signs_of_finds(
+                times,
+                rows,
+                pts,
+                player_angles,
+                geometry,
+                cfg,
+                outline,
+                field_yaw_span_deg,
+            ),
+            cfg.find_weights,
+        )
     lasting = None
     if cfg.play_alone_s > 0.0 and cfg.play_zone_cost > 0.0:
         if not (use_angular and cfg.play_only_beside) or player_feet is None:
@@ -554,8 +618,12 @@ def track_ball(
     for k, r in enumerate(rows):
         e = -np.log(np.clip(r[:, 2], 1e-3, 1.0)) if len(r) else np.zeros(0)
         bad = ~np.all(np.isfinite(pts[k]), axis=1)
+        if graded is not None:
+            e = graded[k]
         e = np.where(bad, np.inf, e)
-        if not use_angular and feet_world is not None and len(r):
+        if graded is not None:
+            pass
+        elif not use_angular and feet_world is not None and len(r):
             feet = feet_world[k]
             if len(feet):
                 dist = np.min(
@@ -1322,7 +1390,8 @@ def plan_clip(
     feet = feet_world(span_boxes, width, height, geometry)
     p_angles = (
         infield_player_angles(span_boxes, width, height, polygon, track_cfg)
-        if track_cfg.angular_link and track_cfg.play_zone_cost > 0.0
+        if track_cfg.angular_link
+        and (track_cfg.play_zone_cost > 0.0 or track_cfg.find_weights)
         else None
     )
     p_feet = (

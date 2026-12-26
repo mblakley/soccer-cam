@@ -547,6 +547,11 @@ def main(argv=None):
         "--crowd", choices=CROWD, default="degrees", help="how far from the players"
     )
     ap.add_argument(
+        "--find-weights",
+        type=Path,
+        help="a graded cost for every find in place of the charge (find_cost_fit.py)",
+    )
+    ap.add_argument(
         "--restart-by-time",
         action="store_true",
         help="a new start weighs as much as in a search every 4 frames",
@@ -581,6 +586,15 @@ def main(argv=None):
         raise SystemExit("refused: --near-far needs --also")
     if a.outside_weight is not None and not 0 < a.outside_weight <= 1:
         raise SystemExit("refused: --outside-weight is above 0 and at most 1")
+    weights = None
+    if a.find_weights:
+        from training.experiments.hare.find_cost_fit import (  # noqa: PLC0415
+            read_weights,
+        )
+
+        if a.crowd != "degrees":
+            raise SystemExit("refused: --find-weights stands in place of --crowd")
+        weights = read_weights(a.find_weights, clip["game_id"])
     also = a.also or []
     for path in a.players if saved else a.finds + also + a.players:
         head = json.loads(path.read_bytes())
@@ -647,7 +661,7 @@ def main(argv=None):
                 framing,
                 only,
                 a.crowd,
-                restart,
+                {**(restart or {}), **(weights or {})} or None,
             )
 
     path = chosen()
@@ -685,6 +699,7 @@ def main(argv=None):
         "framing": a.framing,
         "ball_only": a.ball_only,
         "crowd": a.crowd,
+        "find_weights": weights,
         "restart_costs": restart or RESTART,
         "spare_finds_left_out": spares,
         "head_finds_doubted": heads,
