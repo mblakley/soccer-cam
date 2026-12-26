@@ -1,0 +1,359 @@
+"""Can a panel of three Claude models tell the match ball from what a finder takes for it? Material and answers.
+
+The rule is in EXPERIMENTS.md ("the panel test") and was closed before any model saw a picture. A person's marks say where the
+ball is; the reference detector's saved finds say what else looks like it. Two kinds of moment, the same to the panel:
+
+- ``pair``: the mark, and a find of ``SURE`` or more at least ``APART`` px away in the same frame;
+- ``neither``: two such finds, that far from the mark and from each other.
+
+``count``  says how many moments each game offers, all and at most two a passage. It draws nothing.
+``draw``   draws the moments with a fixed seed, evenly over the games and at most two from one passage of marks, and cuts one
+           picture each: rows A and B, five times 0.2 s apart, a ring in the middle one. It writes ``panel/batch01/m001.jpg`` ..,
+           ten to a batch, and beside it ``private/list.csv``, ``private/key.csv`` and ``private/draw.json`` with every
+           picture's digest. Whoever judges gets a batch folder and ``QUESTION`` and nothing of ``private``.
+``gather`` reads the judges' saved answers (``answers/<model>/batch01.txt``) into ``answers.csv``. With ``--third`` it writes
+           batches of the moments where the first two models differ, for the third.
+
+Held-out games are refused. The pictures show players: keep them out of the repository.
+Usage: run_panel_test.ps1 runs ``count`` and ``draw`` as a job; ``gather`` needs no video.
+"""
+
+import argparse
+import csv
+import json
+import math
+import random
+import shutil
+from collections import Counter
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from training.data_prep.game_sidecars import label_verdicts, seg_offsets
+from training.data_prep.holdout_args import add_holdout_args
+from training.experiments.hare import run_version
+from training.experiments.hare.common import (
+    active_ranges,
+    keep_active,
+    load_hare_holdout,
+    refuse_role,
+    sha256_bytes,
+    verdict_tuples,
+    without_doubtful,
+)
+from training.experiments.hare.field_score import staged_frames
+
+SCHEMA = "hare_panel_test/1"
+REFERENCE = "autocam_detections.jsonl"
+NEAR_Y, WIDTH = 1000, 7680
+SURE = 0.4  # as near_feet.LIKELY
+PASSAGE_S, FROM_ONE = 10.0, 2
+TIMES = (-0.4, -0.2, 0.0, 0.2, 0.4)
+WANTED = {("pair", "near"): 100, ("pair", "far"): 100, ("neither", "near"): 50, ("neither", "far"): 50}  # fmt: skip
+# source px: how far apart two spots are at least, the ring's radius (under half of that), the side of a cut
+APART = {"near": 100, "far": 60}
+RING = {"near": 40, "far": 24}
+CUT = {"near": 468, "far": 208}
+SHOWN, STRIP = (
+    312,
+    24,
+)  # px of a cut in the picture, and of the line with the row's name
+BATCH, SEED = 10, 20261225
+ANSWERS = ("A", "B", "neither", "can't tell")
+QUESTION = """Each picture comes from a fixed camera filming a youth soccer game. It has two rows, A and B. Each row shows one small part of the field at five times, left to right, about 0.2 s apart. In the middle picture of each row a thin ring marks one spot.
+
+For each picture, decide: at the time of the middle picture, is the match ball inside the ring of row A, inside the ring of row B, or in neither ring?
+
+The match ball is the one ball being played in the game. A spare ball lying beside the field, a player's head, shoe or sock, a cone, a line on the field or a patch of light is not the match ball. Use the other four pictures of a row to see what moves and how. The ball may be partly hidden by a player; if you can still tell it is inside a ring, say so.
+
+There need not be a ball in either ring. The rows are in random order, and no answer is more likely than another. Use only the pictures.
+
+Answer with one line per picture: the picture's file name, a comma, and exactly one of: A, B, neither, can't tell. Say "can't tell" only if you cannot decide after looking at all five pictures of both rows. Write nothing else."""
+
+
+def side(mark) -> str:
+    return "near" if mark[1] >= NEAR_Y else "far"
+
+
+def finds_at(path, offsets: dict, wanted, sure: float = SURE) -> dict[int, list]:
+    """``{t: finds of ``sure`` or more, best first}`` of exactly these frames."""
+    wanted, out = set(wanted), {}
+    with Path(path).open(encoding="utf-8") as rows:
+        for line in rows:
+            r = json.loads(line)
+            if "x" not in r or r.get("seg") not in offsets or r["conf"] < sure:
+                continue
+            t = offsets[r["seg"]] + int(r["f"])
+            if t in wanted:
+                out.setdefault(t, []).append((r["x"], r["y"], r["conf"]))
+    return {t: sorted(v, key=lambda p: -p[2]) for t, v in out.items()}
+
+
+def others(mark, finds) -> list[tuple]:
+    """The finds that lie elsewhere, best first, and far enough from each other."""
+    far = APART[side(mark)]
+    keep: list[tuple] = []
+    for p in finds:
+        if all(math.dist(p[:2], q[:2]) >= far for q in [mark, *keep]):
+            keep.append(tuple(map(float, p[:2])))
+    return keep
+
+
+def passages(times, fps: float) -> dict[int, int]:
+    """Marks at most ``PASSAGE_S`` apart are one passage."""
+    out, n, last = {}, 0, None
+    for t in sorted(times):
+        n += last is not None and t - last > PASSAGE_S * fps
+        out[t], last = n, t
+    return out
+
+
+def moments(folder: Path, gj: dict, sure: float = SURE) -> list[dict]:
+    """Every moment of a game that offers a question, with the kinds it can serve."""
+    offsets = seg_offsets(gj["segments"])
+    verdicts = verdict_tuples(label_verdicts(folder / "ball_labels.jsonl"))
+    verdicts = without_doubtful(verdicts, gj["game_id"], offsets)
+    verdicts = keep_active(verdicts, offsets, active_ranges(gj))
+    marks = {offsets[s] + f: v[1] for (s, f), v in verdicts.items() if v[0] == "ball"}
+    by_name = {s["seg"]: s for s in gj["segments"]}
+    fps = {offsets[s] + f: float(by_name[s]["fps"]) for s, f in verdicts}
+    length = {offsets[s] + f: (f, int(by_name[s]["frames"])) for s, f in verdicts}
+    part = passages(marks, float(np.median(list(fps.values()))) if fps else 20.0)
+    seen = finds_at(folder / REFERENCE, offsets, marks, sure)
+    out = []
+    for t, mark in sorted(marks.items()):
+        steps = [round(s * fps[t]) for s in TIMES]
+        f, frames = length[t]
+        if f + steps[0] < 0 or f + steps[-1] >= frames:
+            continue  # all five pictures come from one recording
+        rest = others(mark, seen.get(t, []))
+        kinds = ["pair"] * (len(rest) > 0) + ["neither"] * (len(rest) > 1)
+        if kinds:
+            out.append({"game": gj["game_id"], "t": t, "steps": steps, "mark": mark, "rest": rest}
+                       | {"side": side(mark), "kinds": kinds, "passage": f"{gj['game_id']}#{part[t]}"})  # fmt: skip
+    return out
+
+
+def choose(pool: list[dict], wanted: dict, rng) -> list[dict]:
+    """The scarce kind first; the games take turns; at most ``FROM_ONE`` moments from a passage."""
+    used: Counter = Counter()
+    taken, chosen = set(), []
+    for kind, where in sorted(wanted, key=lambda k: k[0] != "neither"):
+        turns: dict[str, list] = {}
+        for m in pool:
+            if kind in m["kinds"] and m["side"] == where:
+                turns.setdefault(m["game"], []).append(m)
+        for rows in turns.values():
+            rng.shuffle(rows)
+        games, got = sorted(turns), 0
+        rng.shuffle(games)
+        while got < wanted[kind, where] and games:
+            for game in list(games):
+                if got == wanted[kind, where]:
+                    break
+                while turns[game]:
+                    m = turns[game].pop()
+                    if (game, m["t"]) not in taken and used[m["passage"]] < FROM_ONE:
+                        break
+                else:
+                    games.remove(game)
+                    continue
+                taken.add((game, m["t"]))
+                used[m["passage"]] += 1
+                got += 1
+                spots = [m["mark"], m["rest"][0]] if kind == "pair" else m["rest"][:2]
+                right = 0 if kind == "pair" else None
+                if rng.random() < 0.5:
+                    spots, right = spots[::-1], None if right is None else 1
+                key = "neither" if right is None else "AB"[right]
+                chosen.append(m | {"kind": kind, "a": spots[0], "b": spots[1], "key": key})  # fmt: skip
+        if got < wanted[kind, where]:
+            raise SystemExit(f"refused: only {got} moments of kind {kind}, {where}")
+    rng.shuffle(chosen)
+    return [m | {"id": f"m{n:03d}"} for n, m in enumerate(chosen, 1)]
+
+
+def cut(img, xy, where: str, ring: bool) -> np.ndarray:
+    big = CUT[where]
+    half = big // 2
+    x, y = round(xy[0]), round(xy[1])
+    img = img[max(0, y - half) : y + half, max(0, x - half) : x + half]
+    top, left = max(0, half - y), max(0, half - x)
+    img = cv2.copyMakeBorder(img, top, big - top - img.shape[0], left, big - left - img.shape[1], cv2.BORDER_CONSTANT)  # fmt: skip
+    way = cv2.INTER_AREA if big > SHOWN else cv2.INTER_CUBIC
+    out = cv2.resize(img, (SHOWN, SHOWN), interpolation=way)
+    if ring:
+        radius = round(RING[where] * SHOWN / big)
+        cv2.circle(out, (SHOWN // 2, SHOWN // 2), radius, (0, 255, 255), 1, cv2.LINE_AA)
+    return out
+
+
+def picture(rows: dict[str, list]) -> np.ndarray:
+    parts = []
+    for name in "AB":
+        strip = np.full((STRIP, SHOWN * len(TIMES), 3), 255, np.uint8)
+        cv2.putText(strip, name, (6, 19), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 0), 2)
+        parts += [strip, np.hstack(rows[name])]
+    return np.vstack(parts)
+
+
+def games_of(a) -> list[tuple[Path, dict]]:
+    held = load_hare_holdout(a).games
+    out = []
+    for folder in a.game_dir:
+        gj = json.loads((folder / "game.json").read_bytes())
+        if gj["game_id"] in held:
+            raise SystemExit(f"refused: {gj['game_id']} is held out")
+        refuse_role(gj["game_id"], "test")
+        if int(gj["segments"][0]["w"]) != WIDTH:
+            raise SystemExit(f"refused: {gj['game_id']} is not {WIDTH} px wide")
+        out.append((folder, gj))
+    return out
+
+
+def count(a) -> None:
+    for folder, gj in games_of(a):
+        for sure in a.sure:
+            got = moments(folder, gj, sure)
+            row = {"game": gj["game_id"], "sure": sure}
+            for kind, where in WANTED:
+                mine = [m for m in got if kind in m["kinds"] and m["side"] == where]
+                most = Counter(m["passage"] for m in mine)
+                row[f"{kind} {where}"] = [len(mine), sum(min(n, FROM_ONE) for n in most.values())]  # fmt: skip
+            print(json.dumps(row), flush=True)
+
+
+def write_csv(path: Path, rows: list[dict]) -> None:
+    with path.open("w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, rows[0].keys())
+        w.writeheader()
+        w.writerows(rows)
+
+
+def draw(a) -> None:
+    if a.out.exists():
+        raise SystemExit(f"refused: {a.out} exists")
+    version, games = run_version.capture(a), games_of(a)
+    if len(games) < 4:
+        raise SystemExit("refused: at least four games")
+    pool = [m for folder, gj in games for m in moments(folder, gj)]
+    chosen = choose(pool, WANTED, random.Random(SEED))
+    a.stage.mkdir(parents=True, exist_ok=True)
+    a.out.mkdir(parents=True)
+    digests = {}
+    place = {m["id"]: n // BATCH + 1 for n, m in enumerate(chosen)}
+    for folder, gj in games:
+        at: dict[int, list] = {}
+        mine = [m for m in chosen if m["game"] == gj["game_id"]]
+        views = {m["id"]: {"A": [None] * 5, "B": [None] * 5} for m in mine}
+        for m in mine:
+            for k, step in enumerate(m["steps"]):
+                at.setdefault(m["t"] + step, []).append((m, k))
+        rotation = int(gj.get("video_rotation") or 0)
+        for t, img in staged_frames(folder, gj["segments"], set(at), rotation, a.stage):
+            for m, k in at[t]:
+                for name, xy in (("A", m["a"]), ("B", m["b"])):
+                    views[m["id"]][name][k] = cut(img, xy, m["side"], k == 2)
+        for name, rows in views.items():
+            if any(v is None for r in rows.values() for v in r):
+                raise SystemExit(f"refused: not every frame of {name} was read")
+            path = a.out / "panel" / f"batch{place[name]:02d}" / f"{name}.jpg"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            cv2.imwrite(str(path), picture(rows), [cv2.IMWRITE_JPEG_QUALITY, 92])
+            digests[name] = sha256_bytes(path.read_bytes())
+        run_version.progress(f"{gj['game_id']}: {len(mine)} moments")
+    if a.require_clean:
+        run_version.check_unchanged(version)
+    private = a.out / "private"
+    private.mkdir()
+    write_csv(private / "list.csv", [
+        {"id": m["id"], "game": m["game"], "frame": m["t"], "side": m["side"], "kind": m["kind"]}
+        | {"a_x": m["a"][0], "a_y": m["a"][1], "b_x": m["b"][0], "b_y": m["b"][1]}
+        | {"passage": m["passage"], "batch": place[m["id"]]}
+        for m in chosen
+    ])  # fmt: skip
+    write_csv(private / "key.csv", [{"id": m["id"], "key": m["key"]} for m in chosen])
+    (a.out / "question.txt").write_text(QUESTION, encoding="utf-8")
+    doc = {
+        "schema": SCHEMA,
+        "version": version,
+        "settings": {
+            "seed": SEED,
+            "sure": SURE,
+            "apart": APART,
+            "ring": RING,
+            "cut": CUT,
+            "shown": SHOWN,
+        },  # fmt: skip
+        "list_sha256": sha256_bytes((private / "list.csv").read_bytes()),
+        "key_sha256": sha256_bytes((private / "key.csv").read_bytes()),
+        "question_sha256": sha256_bytes(QUESTION.encode()),
+        "pictures": dict(sorted(digests.items())),
+        "games": dict(Counter(m["game"] for m in chosen)),
+        "passages": len({m["passage"] for m in chosen}),
+    }
+    (private / "draw.json").write_text(json.dumps(doc, indent=1))
+    print(json.dumps({k: doc[k] for k in ("list_sha256", "key_sha256", "games", "passages")}))  # fmt: skip
+
+
+def read_answers(text: str, names: set[str]) -> dict[str, str]:
+    """``{moment: answer}`` of one judge's batch: every picture once, nothing else."""
+    out = {}
+    for line in text.replace("\u2019", "'").strip().splitlines():
+        name, _, said = line.partition(",")
+        name, said = name.strip().removesuffix(".jpg"), said.strip()
+        if name not in names or name in out or said not in ANSWERS:
+            raise SystemExit(f"refused: not an answer to this batch: {line!r}")
+        out[name] = said
+    if out.keys() != names:
+        raise SystemExit(f"refused: no answer to {sorted(names - out.keys())}")
+    return out
+
+
+def gather(a) -> None:
+    rows, said = [], {}
+    for model in sorted(p for p in a.answers.iterdir() if p.is_dir()):
+        for file in sorted(model.glob("batch*.txt")):
+            folder = a.third if model.name == "opus" else a.panel
+            names = {p.stem for p in (folder / file.stem).glob("*.jpg")}
+            got = read_answers(file.read_text(encoding="utf-8"), names)
+            said.setdefault(model.name, {}).update(got)
+            rows += [{"id": n, "model": model.name, "batch": file.stem, "answer": v} for n, v in got.items()]  # fmt: skip
+    write_csv(a.out, rows)
+    if a.third and not a.third.exists():
+        one, two = said["haiku"], said["sonnet"]
+        if one.keys() != two.keys():
+            raise SystemExit("refused: the first two have not judged the same moments")
+        differ = sorted(n for n in one if one[n] != two[n])
+        random.Random(SEED).shuffle(differ)
+        where = {p.stem: p for p in a.panel.glob("batch*/*.jpg")}
+        for n, name in enumerate(differ):
+            to = a.third / f"batch{n // BATCH + 1:02d}"
+            to.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(where[name], to / f"{name}.jpg")
+        print(f"{len(differ)} of {len(one)} moments go to the third model")
+    print(f"{len(rows)} answers: {a.out}")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    sub = ap.add_subparsers(dest="what", required=True)
+    c, d, g = (sub.add_parser(w) for w in ("count", "draw", "gather"))
+    for p in (c, d):
+        p.add_argument("--game-dir", type=Path, nargs="+", required=True)
+        add_holdout_args(p)
+    c.add_argument("--sure", type=float, nargs="+", default=[SURE])
+    d.add_argument("--stage", type=Path, required=True)
+    d.add_argument("--out", type=Path, required=True)
+    d.add_argument("--require-clean", action="store_true")
+    g.add_argument("--panel", type=Path, required=True)
+    g.add_argument("--answers", type=Path, required=True)
+    g.add_argument("--third", type=Path)
+    g.add_argument("--out", type=Path, required=True)
+    a = ap.parse_args(argv)
+    {"count": count, "draw": draw, "gather": gather}[a.what](a)
+
+
+if __name__ == "__main__":
+    main()
