@@ -445,6 +445,7 @@ def test_many_crops_at_once_give_the_same_score(scored):
     args[args.index("--out") + 1] = str(tmp / "batched")
     fs.main([*args, "--batch", "4"])
     one, many = (json.loads((d / f"{GAME}.json").read_text()) for d in (out.parent, tmp / "batched"))  # fmt: skip
+    assert 0 < one["median_seconds"] < 60
     assert (one["batch"], many["batch"]) == (None, 4) and one["rows"] == many["rows"]
     # the check that is run on real marks
     call = ["--finds", str(out.parent), str(tmp / "batched"), "--score", "0.05", "--change", "0.01"]  # fmt: skip

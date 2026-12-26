@@ -311,10 +311,10 @@ def score_game(a, game_dir: Path, gj: dict, session) -> dict:
     path = game_dir / a.reference
     reference = read_reference(path, offsets, todo) if path.exists() else None
     polygon = np.asarray(gj["field_polygon"], np.float32)
-    rows, busy, start = [], 0.0, time.time()
+    rows, busy, start = [], [], time.time()
     grid, found = search(a, game_dir, gj, segments, session, todo, polygon)
     for t, finds, seconds in found:
-        busy += seconds
+        busy.append(seconds)
         rows.append(
             {
                 "t": t,
@@ -334,7 +334,9 @@ def score_game(a, game_dir: Path, gj: dict, session) -> dict:
         "crops_per_frame": len(grid),
         "strips": a.strips,
         "batch": getattr(a, "batch", None),
-        "seconds_per_frame": busy / len(rows),
+        "seconds_per_frame": sum(busy) / len(rows),
+        # the search alone, without reading the video
+        "median_seconds": float(np.median(busy)),
         "summary": summarize(rows, a.near_y, a.tolerance),
         "rows": rows,
     }

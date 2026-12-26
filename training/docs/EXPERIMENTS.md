@@ -187,6 +187,9 @@ as best find at 36 and 32. The model made on the RTX 4070 has 41 there, and 40 w
 **The scoring runs eight crops at once** (`field_score --batch 8`), as the searches do, no longer one by one. Before a new model is scored that way, `level-no-unchecked-near` is scored both ways at every mark of the three games: the best find must be the same at every mark, and 99% of the finds of 0.05 or more need a partner within 1 px and
 0.01 (`look_speed.py`). Otherwise the round stops. Two best finds that only changed places are a tie and no change, if each has its partner in the other file; ties are counted and printed.
 
+**Planned, after the first model of the loop is scored: do strips hold on real frames?** (rule written 2026-12-26, before any run) `level-no-unchecked-near` at the marks of Fairport 05.30 and Lakefront 06.07, 200 px beyond the outline, once with crops and once with `--strips`, both on the server's processor with the same number of threads.
+Strips hold if on each game the ball is the best find, and among the best three, at no fewer marks than with crops minus 2% of the marks. Reported: both counts near and far, and the median seconds of a search without reading the video. Until now strips were timed on one made-up picture only (0.60 against 1.21 s).
+
 **Fairport 05.28, the search:** the batch check's rule on a changed best find was loosened after this game's check had refused once, on one tie at frame 2520 (0.64769 against 0.64765, both finds present in both files). 133 looks, 81,244 finds of 0.05 or more, 120 without a partner (0.15%). For the scoring and every later check it is the rule before reading.
 
 **Order.** 40 marks for the time, then the mining, on the 1060 after the trial of the live search. Training and scoring on the 4070 after the count of Fairport 05.28.
