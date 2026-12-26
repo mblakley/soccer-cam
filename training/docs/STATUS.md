@@ -24,8 +24,8 @@ again with the right players (running), the fixed minute for the check of inputs
 for being far from the players, this count (`run_two_stage.ps1`), the other choosers, then Sullivan 06.06 once. The
 film itself took about 4.5 hours in one run and has to get quicker too. Rules in EXPERIMENTS.
 
-**2026-12-25, evening.** Next, in this order: the three forms of the charge on Fairport 05.30 by the closed rule (search nearly done), one version of the chooser run
-from the saved inputs of the test cases, the panel test, the still-things test. The two-stage search does not get under 8 hours on a laptop by running its parts side by side
+**2026-12-25, evening.** Done: on Fairport 05.30 only the charge beside the field (`release-beside`) passes, 250 of 280 marks right against 211 (Detector B trained on that game); the test
+cases run from their saved inputs. Now: the panel test, then the plan for the speed on paper, then the still-things test. Sullivan 06.06 once, after the panel's second step. The two-stage search does not get under 8 hours on a laptop by running its parts side by side
 (EXPERIMENTS): the work itself must shrink.
 **Do not delete the saved inputs of the test cases.** They are on the 4070 in `C:\sc-worker\hare-cases\inputs\<game>`, each with `inputs.json` (SHA-256 of every file; `run_cases.ps1` checks
 them before every run): finds and players of each look in `rows` or `in`, outline, frame rate, marks. The settings are in each path's `cpu-receipt.json`. First characters of the sums:

@@ -2,6 +2,29 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-25 — Result: on Fairport 05.30 the charge only beside the field passes every point; the other two forms do not
+
+`run_chooser.ps1`, code `d7a8cf8f`, rule and order closed before the game was read (order: `62768a98`). Saved finds of release 0.6.1, 17,177 looks. **What it stands on:** 317 human marks in 105
+passages, 280 of them in play; the time between close marks covers 71 s, about 2% of the play. Check of the inputs: 150 of 150 looks as before, twelve or more players at 99% of the looks. **Detector B
+trained on this game**, the hare did not; it is a game nobody had read for this question, not one the detector has never seen.
+
+| in play | release, charge in degrees | no charge | in metres | **only beside the field** |
+|---|---|---|---|---|
+| right (280) | 211, 75.4% | 246, 87.9% | 216, 77.1% | **250, 89.3%** |
+| near, right | 29 | 66 | 57 | 66 |
+| far, right | 182 | 180 | 159 | 184 |
+| ball in the picture | 247, 88.2% | 272, 97.1% | 246, 87.9% | 273, 97.5% |
+| time on a wrong object | 12.5% | 12.5% | 14.8% | 4.7% |
+| passages beside the field, the ball elsewhere | 0 | 5 | 2 | 0 |
+| stretches over 5 s without a position | 3 | 4 | 5 | 3 |
+| verdict | - | fails (beside the field) | fails (six points) | **passes** |
+
+- `release-beside` has 39 more marks right in play, 95% interval by passage +17 to +66. The named stretch beside the field (frames 16280 to 17304) is held by all.
+- **It goes on by the closed order:** the only form that passes here, and the only one that also held every point on Lakefront 06.07 and Fairport 05.28.
+- **To say with it:** this was the second change of rule that evening, and the form was thought of after the other two games were seen. One stretch without a position is 10.8 s long, longer
+  than any of the release's (6.1 s). At 89.3% it is still under the aim of 90% for a game.
+- Next: the panel looks at the stretches where the paths differ, then the held-out game Sullivan 06.06, once. Nothing changes in the product before that.
+
 ## 2026-12-25 — Found: in Lakefront 06.10 the reference detector's saved finds have the wrong time, the marks are right
 
 The count for the panel test (`panel_test.py count`, code `e8b97c4f`) now says how far the nearest saved find of the reference
@@ -56,6 +79,8 @@ and B, five cuts 0.2 s apart around one spot, a thin ring in the middle one. The
   - *A game is left out whole when its marks fit the finds far better some frames earlier or later.* That is Lakefront 06.10, see the entry above.
   - *Held-out sets of marks inside open games are left out.* The first version refused held-out games only and would have drawn from one such set (Upper 90 05.10). None of the ten trial pictures did.
   - The trial moments, and everything within 10 s of them, are not drawn.
+- **Drawn,** code `eb7001c3`, before any judge saw a picture: 300 moments from 245 passages of 11 games. Of 2,676 marks 119 were left out because a find lies just beside them (13 of 837 near,
+  106 of 1,839 far). SHA-256: list `e4ad7b773d2c...`, key `75398ddb043b...`, `draw.json` with every picture's digest `c5b53332269f...`. The first tenth is batches 1 to 3; the list is in random order.
 - Not certain: assistants have looked at some frames of these games before. The judges are fresh and know nothing of that.
 
 ## 2026-12-25 — A growing list of test cases for the path chooser
