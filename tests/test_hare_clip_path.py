@@ -416,6 +416,7 @@ def test_players_seen_less_often_stay_where_they_were_seen_last():
     fewer = clip_path.fewer_players(people, 4)
     assert fewer == {"4": [4], "12": [4], "20": [4], "28": [4], "36": [36]}
     assert clip_path.fewer_players(people, 1) == people
+    assert clip_path.fewer_players(people, 0) == {t: [] for t in people}  # never
     # after half-time they are looked for at once
     halves = {str(t): [t] for t in (0, 8, 16, 1000, 1008)}
     fewer = clip_path.fewer_players(halves, 4)
@@ -656,6 +657,14 @@ def test_without_a_camera_the_ball_takes_the_same_path(tmp_path, mock_file_syste
         for n in ("with", "without")
     ]
     assert cameras[0]["frames"] != cameras[1]["frames"]
+    # the camera finds its way without a single player, and so does the ball
+    out = tmp_path / "nobody"
+    out.mkdir()
+    nobody = dict.fromkeys(people, [])
+    path = clip_path.choose(clip, field, finds, nobody, out, crowd="beside")
+    assert len(path) > 200
+    camera = json.loads((out / "clip-framer-camera-path.json").read_text())
+    assert len(camera["frames"]) == 1200
     from video_grouper.inference import experiment_framer
 
     assert experiment_framer.blank_bounds.__name__ == "blank_bounds"  # put back
@@ -735,6 +744,16 @@ def test_the_path_is_chosen_again_with_a_tile_between_two_looks(tmp_path, mock_f
     assert receipt["between"] == {"looks": 48, "without a place": 5, "without a find": 5}  # fmt: skip
     assert (receipt["every"], receipt["players_every"], receipt["choosings"]) == (4, 8, 2)  # fmt: skip
     assert receipt["looks"] == len(looks) + 48
+    # no search for players at all: neither at the looks nor between them
+    args[args.index("--players-every") + 1] = 0
+    clip_path.main([str(a) for a in [*args, "--out", tmp_path / "none"]])
+    assert [f for f, _ in calls[2:]] == [f for f, _ in calls[:2]]
+    assert all(p == [] for _, people in calls[2:] for p in people.values())
+    assert [p.keys() for _, p in calls[2:]] == [p.keys() for _, p in calls[:2]]
+    receipt = json.loads((tmp_path / "none" / "cpu-receipt.json").read_text())
+    assert (receipt["every"], receipt["players_every"]) == (4, 0)
+    with pytest.raises(SystemExit, match="need the players"):
+        clip_path.main([str(a) for a in [*args, "--strike-outside", 5, "--out", tmp_path / "no"]])  # fmt: skip
     with pytest.raises(SystemExit, match="between goes alone"):
         clip_path.main([str(a) for a in [*args, "--ask", tiles, "--out", tmp_path / "no"]])  # fmt: skip
     with pytest.raises(SystemExit, match="looks between"):

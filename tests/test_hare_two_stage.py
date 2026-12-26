@@ -479,6 +479,11 @@ def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
     assert t["hours_of_choosing"] == pytest.approx(3 * r["hours_of_choosing"], abs=0.02)
     more = 13_500 * (39 * 8 * 0.0054 + 30 * (0.018 - 0.0054)) / 40 / 3600
     assert t["hours_of_reading"] - r["hours_of_reading"] == pytest.approx(more, abs=0.011)  # fmt: skip
+    # the same without a search for players: their time is gone and nothing else
+    (n,) = two_stage_finds.with_passes(rows, {"b-hare-h-twice-noplayers": again | {"players_every": 0}}, 45, 300)  # fmt: skip
+    assert n["hours_of_players"] == 0 and n["players_every"] == 0
+    assert t["hours_every_8"] - n["hours_every_8"] == pytest.approx(13_500 * 0.85 / 4 / 3600, abs=0.11)  # fmt: skip
+    assert {k for k in t if t[k] != n[k] and "every" not in k} == {"way", "hours_of_players"}  # fmt: skip
     for way in ("b-hare-mix0", "b-hare-mix0-24", "b-hare-mix0rs24"):
         (r,) = two_stage_finds.with_passes(rows, {way: receipt}, 45, 300)
         assert float(r["crops"]) == 300 and float(r["tiles_mean"]) == 0

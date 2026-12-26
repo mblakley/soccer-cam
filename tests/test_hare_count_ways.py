@@ -95,6 +95,15 @@ def test_the_ways_with_a_few_tiles_are_made_only_if_asked_for():
     for way in ("b-hare2s-prev", "b-hare2-prev", "b-hare3s-prev-twice", limit, fewer):
         assert "--players-every 4 --every 8" in call(way, pointed_players_every=4)
         assert "--players-every" not in call(way)
+    # and without a search for players: the same call, but for their step and the folder
+    none = f"{raw}-noplayers"
+    assert count_ways.pointed([none]) == ["--pointed", 1]
+    assert count_ways.needed([none]) == count_ways.needed([raw]) | {none}
+    for every in (1, 4):
+        with_them = call(raw, pointed_players_every=every)
+        without = call(none, pointed_players_every=every)
+        assert without.count("--players-every") == 1 and f"w/out/{none} " in without
+        assert without.replace("--players-every 0 ", "").replace(none, raw) == with_them.replace("--players-every 4 ", "")  # fmt: skip
     for way in ("b", "b-hare-near"):
         assert "--players-every" not in call(way, pointed_players_every=4)
     # players at every look, as in the script for Windows

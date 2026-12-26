@@ -184,7 +184,10 @@ def thin(finds: dict, people: dict, every: int, start: int = 0, top: int = TOP) 
 
 
 def fewer_players(people: dict, every: int) -> dict:
-    """The players of every ``every``-th look; the looks between keep the ones seen last. It begins anew after a hole between halves."""
+    """The players of every ``every``-th look; the looks between keep the ones seen last. It begins anew after a hole between halves.
+    With 0 nobody looks for players, and every look is without one."""
+    if every == 0:
+        return {t: [] for t in people}
     out, last, n, before = {}, None, 0, None
     step = min(np.diff([int(t) for t in people]), default=0)
     for t in people:
@@ -615,7 +618,7 @@ def main(argv=None):
         type=int,
         default=1,
         metavar="N",
-        help="look for players at every N-th look only",
+        help="look for players at every N-th look only, 0 = never",
     )
     ap.add_argument(
         "--near-far",
@@ -711,8 +714,10 @@ def main(argv=None):
         raise SystemExit("refused: a .jsonl of finds goes alone, with --game-dir")
     if a.also and (saved or a.watch):
         raise SystemExit("refused: --also goes with files of finds, without --watch")
-    if a.players_every < 1 or a.players_every > 1 and a.head_weight is not None:
-        raise SystemExit("refused: --players-every is 1 or more, without --head-weight")
+    if a.players_every < 0 or a.players_every != 1 and a.head_weight is not None:
+        raise SystemExit("refused: --players-every is 0 or more, without --head-weight")
+    if a.players_every == 0 and (a.watch or a.strike_outside):
+        raise SystemExit("refused: --watch and --strike-outside need the players")
     if (a.ask or a.repair) and (a.strike_outside or saved):
         raise SystemExit("refused: --ask and --repair go without --strike-outside")
     if a.check and (a.ask or a.repair or a.strike_outside or saved):

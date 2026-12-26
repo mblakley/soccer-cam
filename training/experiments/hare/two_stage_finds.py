@@ -179,6 +179,9 @@ LONG, LONGER = 24, {"rs24": "rs", "-24": ""}  # more finds a look, of which form
 BASE |= {f"b-hare-mix0{x}": f"b-hare-mix0{of}" for x, of in LONGER.items()}
 TWICE = "-twice"  # the path of these is chosen again with a tile between two looks
 BASE |= {f"{w}{TWICE}": w for w in ("b-hare6-prev", "b-hare-h", *POINTERS, *RAW, *(f"{w}-150" for w in POINTERS), *(f"{w}{x}" for w in (*POINTERS, *RAW) for x in KEEP), SECOND, SECOND_RAW)}  # fmt: skip
+# the same, both choosings without a search for players: nothing is charged for lying far from them, the camera has none to turn to
+NO_PLAYERS = "-noplayers"
+BASE |= {f"{w}{NO_PLAYERS}": w for w in tuple(BASE) if w.endswith(TWICE)}
 SEEN_PX = 60.0  # as near as the strong path is read (strong_path.APART_PX)
 LISTED_S = 5.0  # a hold this long is listed with its time
 SURE_S = 2.0  # a stretch on a wrong object this long has to be found out
@@ -1038,7 +1041,8 @@ def write_called(a) -> None:
             paths[way] = path
             receipt = json.loads((a.paths / way / "cpu-receipt.json").read_bytes())
             asked, more_of_it = receipt.get("asked"), receipt.get("followed") or {}
-            spent[way] = spent.get(way, spent.get(BASE.get(way, ""), 0.0))
+            first = BASE.get(way.removesuffix(NO_PLAYERS), "")  # its finds
+            spent[way] = spent.get(way, spent.get(first, 0.0))
             spent[way] += more_of_it.get("crops", 0) * a.crop_s + more_of_it.get("looks", 0) * AGAIN_S  # fmt: skip
             spent[way] += len(asked or {}) * ASKED_S
             if receipt.get("checked"):
@@ -1046,7 +1050,7 @@ def write_called(a) -> None:
                 spent[way] += receipt["checked"]["tiles"] * TILE_S + read_again_s(receipt)  # fmt: skip
             spent[way] += (receipt.get("between") or {}).get("looks", 0) * TILE_S
             spent[way] += (choosings(way, receipt) - 1) * PATH_S * receipt["looks"]
-            whole[way] = whole.get(way, whole.get(BASE.get(way, ""), set())) | {int(t) for t in asked or {}}  # fmt: skip
+            whole[way] = whole.get(way, whole.get(first, set())) | {int(t) for t in asked or {}}  # fmt: skip
             given = json.loads((a.paths / way / "looks.json").read_bytes())["frames"]
             can = lambda p, q, s: reachable(p, q, s, game["diameter"])  # noqa: E731
             more[way]["reach"] = reach({int(t): r for t, r in given.items()}, marks, widths, game["fps"], can)  # fmt: skip
@@ -1075,7 +1079,7 @@ def write_called(a) -> None:
                 if base != way and base in places:
                     first = {"first": places[base], "added": told.get(way) or whole.get(way, set()) - whole.get(base, set())}  # fmt: skip
                 more[way]["against the strong path"] = against(game, strong, places[way], **first)  # fmt: skip
-                more[way]["holds of the path"] = holds(game, places[way], strong, pointed.get(way.removesuffix(TWICE), {}).get("asked"))  # fmt: skip
+                more[way]["holds of the path"] = holds(game, places[way], strong, pointed.get(way.removesuffix(NO_PLAYERS).removesuffix(TWICE), {}).get("asked"))  # fmt: skip
                 more[way]["not right, the path lies on"] = off_the_ball(game, marks, way)  # fmt: skip
                 if first:
                     more[way]["no position where the base was right"] = gone(game, places[base], places[way], strong)  # fmt: skip
@@ -1132,8 +1136,9 @@ def all_hours(tiles_mean, crops, least, players_every, looks=13_500, again=0.0, 
     the replay's crops (``most``) or a single crop for each candidate (``least``; ``least_alone`` if the chip takes them one by
     one). Detector B looks as often in both. With them the milliseconds a frame of the Hare and its decoding. ``again``: the share
     of the video decoded once more, for a follower that goes backwards; its crops are in ``crops`` and ``least``. ``choosings``: how often
-    the path of the whole game is chosen; ``asked``: the share of looks that Detector B reads and searches after the game; ``read_s``: seconds a look to read the video for the tiles on the path."""
-    rest = 8 * FILM_S + choosings * PATH_S + PLAYERS_S / players_every + tiles_mean * TILE_S + asked * ASKED_S + read_s  # fmt: skip
+    the path of the whole game is chosen; ``asked``: the share of looks that Detector B reads and searches after the game; ``read_s``: seconds a look to read the video for the tiles on the path. ``players_every`` 0: no search for players."""
+    players = PLAYERS_S / players_every if players_every else 0.0
+    rest = 8 * FILM_S + choosings * PATH_S + players + tiles_mean * TILE_S + asked * ASKED_S + read_s  # fmt: skip
     used = PICTURES if crops else 1  # Detector B sees one picture
     every_8 = (
         rest + used * USED_S + (8 - used) * PASSED_S + crops * crop_s + again * AGAIN_S
@@ -1144,7 +1149,7 @@ def all_hours(tiles_mean, crops, least, players_every, looks=13_500, again=0.0, 
         "reading": used * USED_S + (8 - used) * PASSED_S + again * AGAIN_S + asked * ASKED_S + read_s,
         "crops": crops * crop_s,
         "tiles": tiles_mean * TILE_S,
-        "players": PLAYERS_S / players_every,
+        "players": players,
         "choosing": choosings * PATH_S,
     }  # fmt: skip
     out |= {f"hours_of_{k}": round(looks * v / 3600, 2) for k, v in parts.items()}
@@ -1164,7 +1169,7 @@ def with_passes(rows: list[dict], receipts: dict[str, dict], tiles: int, crops: 
         asked = receipt.get("asked") or {}
         if way in by and asked or way not in by and way not in BASE:
             raise SystemExit(f"refused: {way} has no row, or asked although it has")
-        r = dict(by.get(way) or by[BASE[way]])
+        r = dict(by.get(way) or by[BASE[way.removesuffix(NO_PLAYERS)]])
         looks = int(r["looks"])
         mean = float(r["tiles_mean"]) + tiles * len(asked) / looks
         check = receipt.get("checked") or {}

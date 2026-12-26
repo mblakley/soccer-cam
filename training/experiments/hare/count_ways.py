@@ -100,7 +100,11 @@ def pointed(asked: list[str]) -> list:
         {
             int(m[1])
             for w in asked
-            if (m := re.fullmatch(POINTED, w.removesuffix("-twice")))
+            if (
+                m := re.fullmatch(
+                    POINTED, w.removesuffix("-noplayers").removesuffix("-twice")
+                )
+            )
         }
     )
     more = ["--asked"] if any(w.startswith("b-hare-h") for w in asked) else []
@@ -109,6 +113,14 @@ def pointed(asked: list[str]) -> list:
 
 def choosing(way: str, work: Path, a, margin) -> list:
     """The call of ``clip_path`` that chooses the path of ``way``."""
+    if way.endswith("-twice-noplayers"):  # two_stage_finds.NO_PLAYERS
+        call = choosing(way.removesuffix("-noplayers"), work, a, margin)
+        if "--players-every" in call:
+            at = call.index("--players-every")
+            del call[at : at + 2]
+        call[call.index("--out") + 1] = work / "out" / way
+        at = call.index("--every")
+        return [*call[:at], "--players-every", 0, *call[at:]]
     if way.endswith("-twice"):  # two_stage_finds.TWICE
         call = choosing(way.removesuffix("-twice"), work, a, margin)
         at = call.index("--out")
@@ -216,7 +228,7 @@ def count(a) -> None:
         if re.fullmatch(r"b-hare-w\d+a", w):
             every_way += [w[:-1] + "d", w[:-1] + "d3"]
     every_way += ["b-hare-mix0d", "b-hare-mix0d3", "b-hare-mix0p", "b-hare-mix0v"]
-    every_way += [w for w in BASE if w.endswith("-twice")]
+    every_way += [w for w in BASE if w.endswith(("-twice", "-twice-noplayers"))]
     if unknown := [w for w in asked if w not in every_way]:
         raise SystemExit(f"refused: there is no way {unknown}")
     for number in range(1, len(rounds) + 1):
