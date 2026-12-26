@@ -1,10 +1,12 @@
 """Video input, output and colour planes for the render step.
 
-Hardware video goes through interfaces Windows offers for every graphics vendor:
+Hardware video goes through Intel's own decoder and encoder (QSV) where the PC has
+them, and otherwise through interfaces Windows offers for every graphics vendor:
 D3D11 video decoding and Media Foundation encoding. ``av`` and ``cv2`` are imported
 inside the functions so the tray bundle, which has neither, can import the step.
 """
 
+import functools
 import logging
 import os
 import queue
@@ -16,11 +18,13 @@ from typing import TYPE_CHECKING, NamedTuple, cast
 
 import numpy as np
 
+from video_grouper.utils.intel_video import IntelDecoder
 from video_grouper.utils.video_rotation import refuse_rotated
 
 if TYPE_CHECKING:
     from av.container import InputContainer, OutputContainer
     from av.packet import Packet
+    from av.video.codeccontext import VideoCodecContext
     from av.video.frame import VideoFrame
     from av.video.stream import VideoStream
 
@@ -32,6 +36,23 @@ FRAMES_AHEAD = 4
 _POLL_SECONDS = 0.2
 _HARDWARE_DECODER = "d3d11va"
 _HARDWARE_ENCODER = "h264_mf"
+_INTEL_ENCODER = "h264_qsv"
+# Do not add look_ahead: together with mbbrc it wrote an unusable film without an
+# error (Iris Xe, FFmpeg 8).
+_INTEL_ENCODER_OPTIONS = {
+    "preset": "veryslow",
+    "mbbrc": "1",
+    "rdo": "1",
+    "b_strategy": "1",
+    "bf": "3",
+    "refs": "4",
+    "g": "250",
+}
+# Needs about a quarter more data than libx264 for the same PSNR and SSIM.
+_INTEL_BITRATE_PERCENT = 125
+_TRIAL_PICTURES = 60
+_TRIAL_BITRATE = 900_000
+_TRIAL_MAX_ERROR = 8.0  # mean levels
 _LIMITED_RANGE = (0, 1)  # unspecified, or tagged limited
 _UNSPECIFIED_COLORSPACE = 2
 
@@ -50,6 +71,68 @@ def hardware_encode_available() -> bool:
     import av
 
     return _HARDWARE_ENCODER in av.codecs_available
+
+
+def _set_intel_encoder(context: "VideoCodecContext", bitrate: int) -> dict[str, object]:
+    """Set the bitrate and profile; returns the options to open the encoder with."""
+    bitrate = bitrate * _INTEL_BITRATE_PERCENT // 100
+    context.bit_rate = bitrate
+    context.profile = "High"
+    return {
+        "maxrate": str(bitrate),
+        "bufsize": str(bitrate * 2),
+        **_INTEL_ENCODER_OPTIONS,
+    }
+
+
+@functools.cache
+def intel_encode_available() -> bool:
+    """Whether Intel's encoder works on this PC and gives usable pictures.
+
+    A missing chip or an old driver usually fails to open. A bad combination of
+    driver and options can also write black pictures without any error, seen only on
+    detailed pictures with too little data. So a noisy moving pattern is encoded with
+    the film's options and decoded again to compare. It takes about a second."""
+    if sys.platform != "win32":
+        return False
+    import av
+
+    width, height = 640, 360
+    y, x = np.mgrid[0:height, 0:width]
+    pattern = 128 + 60 * np.sin(x / 9) * np.cos(y / 7)
+    pattern += np.random.default_rng(0).integers(-25, 25, pattern.shape)
+    pattern = pattern.astype(np.uint8)
+    chroma = np.full((height // 2, width), 128, np.uint8)
+    try:
+        encoder = cast("VideoCodecContext", av.CodecContext.create(_INTEL_ENCODER, "w"))
+        encoder.width, encoder.height, encoder.pix_fmt = width, height, "nv12"
+        encoder.time_base, encoder.framerate = Fraction(1, 20), Fraction(20)
+        options = _set_intel_encoder(encoder, _TRIAL_BITRATE)
+        encoder.options = cast("dict[str, str]", options)
+        packets: list[Packet] = []
+        for i in range(_TRIAL_PICTURES):
+            shown = np.concatenate([np.roll(pattern, 3 * i, axis=1), chroma])
+            frame = av.VideoFrame.from_ndarray(shown, format="nv12")
+            frame.pts = i
+            packets += encoder.encode(frame)
+        packets += encoder.encode(None)
+        decoder = cast("VideoCodecContext", av.CodecContext.create("h264", "r"))
+        decoded = [f for packet in packets for f in decoder.decode(packet)]
+        decoded += decoder.decode(None)
+        errors = [
+            np.abs(
+                f.to_ndarray(format="yuv420p")[:height].astype(np.int16)
+                - np.roll(pattern, 3 * i, axis=1)
+            ).mean()
+            for i, f in enumerate(decoded)
+        ]
+    except (av.error.FFmpegError, ValueError) as exc:
+        logger.info("render: no Intel encoder on this PC (%s)", exc)
+        return False
+    good = len(errors) == _TRIAL_PICTURES and max(errors) < _TRIAL_MAX_ERROR
+    if not good:
+        logger.warning("render: Intel's encoder gave wrong pictures; not using it")
+    return good
 
 
 def hardware_decode_suitable(path: str) -> bool:
@@ -71,6 +154,37 @@ def hardware_decode_suitable(path: str) -> bool:
                     and frame.colorspace == _UNSPECIFIED_COLORSPACE
                 )
     return False
+
+
+def intel_decode_suitable(path: str) -> bool:
+    """Whether Intel's decoder works here and gives the CPU's first picture exactly."""
+    import av
+
+    if sys.platform != "win32" or not hardware_decode_suitable(path):
+        return False
+
+    def first_picture(intel: bool) -> "VideoFrame | None":
+        with av.open(path) as container:
+            video = container.streams.video[0]
+            decoder = IntelDecoder(video) if intel else None
+            for packet in container.demux(video):
+                for frame in native_frames(packet, path, decoder):
+                    return frame
+        return None
+
+    try:
+        ours, chip = first_picture(False), first_picture(True)
+    except (av.error.FFmpegError, OSError, ValueError) as exc:
+        logger.info("render: no Intel decoder for this video (%s)", exc)
+        return False
+    return (
+        ours is not None
+        and chip is not None
+        and ours.pts == chip.pts
+        and np.array_equal(
+            ours.to_ndarray(format="nv12"), chip.to_ndarray(format="nv12")
+        )
+    )
 
 
 def open_render_source(path: str, hardware: bool) -> "InputContainer":
@@ -103,33 +217,47 @@ def add_render_stream(
     bitrate_text: str,
     bitrate: int,
     hardware: bool,
+    intel: bool = False,
 ) -> "VideoStream":
     """The H.264 output stream, on the source's own time base."""
-    stream = cast(
-        "VideoStream",
-        container.add_stream(_HARDWARE_ENCODER if hardware else "h264", rate=rate),
-    )
+    encoder = _INTEL_ENCODER if intel else _HARDWARE_ENCODER if hardware else "h264"
+    stream = cast("VideoStream", container.add_stream(encoder, rate=rate))
     stream.width, stream.height = size
-    # Media Foundation encoders take NV12; PyAV converts each frame for them.
-    stream.pix_fmt = "nv12" if hardware else "yuv420p"
+    # The chips' encoders take NV12; PyAV converts each frame for them.
+    stream.pix_fmt = "nv12" if hardware or intel else "yuv420p"
     # Match source time_base — PyAV's default mis-budgets the bitrate
     # (output ~13× too large) and corrupts duration metadata.
     stream.codec_context.time_base = time_base
     stream.codec_context.bit_rate = bitrate
-    if hardware:
+    if intel:
+        stream.options = _set_intel_encoder(stream.codec_context, bitrate)
+    elif hardware:
         # Media Foundation defaults to the weakest H.264 profile.
         stream.codec_context.profile = "High"
         stream.options = {"hw_encoding": "1", "compression_level": "100"}
     else:
-        stream.options = {"maxrate": bitrate_text, "bufsize": str(bitrate * 2)}
+        # As good as the default preset ("medium") at this bitrate, and quicker.
+        stream.options = {
+            "maxrate": bitrate_text,
+            "bufsize": str(bitrate * 2),
+            "preset": "fast",
+        }
     return stream
 
 
-def native_frames(packet: "Packet", path: str) -> "Iterator[VideoFrame]":
-    """The packet's pictures. A display-rotation tag is refused, not ignored."""
-    # A mixed-stream demux types decode() as a frame union; the caller passes
-    # only the video stream's packets.
-    for frame in cast("list[VideoFrame]", packet.decode()):
+def native_frames(
+    packet: "Packet", path: str, decoder: IntelDecoder | None = None
+) -> "Iterator[VideoFrame]":
+    """The packet's pictures, from ``decoder`` or else from the stream's own.
+    A display-rotation tag is refused, not ignored."""
+    # A mixed-stream demux types decode() as a frame union; the caller passes only
+    # the video stream's packets.
+    frames = (
+        decoder.decode(packet)
+        if decoder is not None
+        else cast("list[VideoFrame]", packet.decode())
+    )
+    for frame in frames:
         refuse_rotated(frame, path)
         yield frame
 
@@ -167,7 +295,11 @@ def yuv_planes(
 
     luma = view(0, h, w)
     if frame.format.name == "nv12":
-        return YuvPlanes(luma, (view(1, h // 2, w).reshape(h // 2, w // 2, 2),))
+        chroma = view(1, h // 2, w).reshape(h // 2, w // 2, 2)
+        if writable:
+            # The stitch correction works on planar chroma.
+            return YuvPlanes(luma, (chroma[..., 0].copy(), chroma[..., 1].copy()))
+        return YuvPlanes(luma, (chroma,))
     return YuvPlanes(luma, (view(1, h // 2, w // 2), view(2, h // 2, w // 2)))
 
 

@@ -96,6 +96,65 @@ same scripts -> `v_flights.json`, `v_labels.json`, `v_framer.json`.
 
 ---
 
+## EXP-DEV-16: Intel QSV decoding for the ball search and the shake measurement (2026-12-25)
+
+Same PC and 600 frames as EXP-DEV-15, decoding only, no detector. Two runs each, ms a frame.
+
+| | CPU, 8 threads | D3D11 | QSV |
+|---|---:|---:|---:|
+| Decoding | 33, 34 | 26, 28 | 5.4, 5.5 |
+| and every picture as RGB (shake measurement) | 40, 38 | 49, 40 | 19, 17 |
+| and every picture as BGR (detector) | not run | 45, 40 | 20, 16 |
+
+All 600 pictures from QSV equal the CPU's in BGR and RGB, with the same timestamps.
+
+**Not tested.** The search with a detector running, also on the same chip, and a whole game.
+
+## EXP-DEV-15: Intel QSV decoding and encoding for the film, i7-1270P with Iris Xe (2026-12-25)
+
+**Question.** Why does the film take up to 98 ms a frame while the processor looks idle, and
+what helps on a PC without an NVIDIA card?
+
+**Setup.** 7680x2160 Reolink HEVC, 20 Mbit/s. Screening on 600 frames, whole films on 1,760, each in
+its own process at the service's below-normal priority, runs alternated. PyAV 17, FFmpeg 8.
+
+**Why decoding was slow.** Windows keeps a below-normal process on the slow cores (50-64% busy, the
+fast ones 1-2%), and of eight frame threads about two work at once, because each picture waits for
+the one before. Disk (0.1-0.2 ms) and conversion (none) play no part. On D3D11 nearly all the time is
+the copy back to memory.
+
+| Decoding alone, ms a frame | |
+|---|---:|
+| CPU, 8 threads (six runs) | 31-62, mean 41 |
+| CPU, 16 threads and full-speed cores asked for (three runs) | 22-26 |
+| D3D11, copied back / left on the chip | 29-41 / 3.9 |
+| QSV, whole picture in ordinary memory | 5.4-5.6 |
+
+QSV gave exactly the CPU's pixels and timestamps on all 600 frames.
+
+| Encoding alone, 1080p | ms | PSNR | SSIM |
+|---|---:|---:|---:|
+| libx264 medium, 8 Mbit/s (before) | 37, 71 | 37.5 | 0.976 |
+| libx264 fast, 8 | 29-31 | 37.5 | 0.976 |
+| Media Foundation, 8 | 9 | 36.7 | 0.958 |
+| QSV, 8 / 9 / 10 | 8 | 37.2 / 37.8 / 38.3 | 0.971 / 0.974 / 0.977 |
+
+QSV with `look_ahead` and `mbbrc` together wrote a black film without any error. Only noisy
+pictures with too little data show it.
+
+| Whole film, ms a frame after setup (two runs each) | plain | with shake correction |
+|---|---:|---:|
+| main | 72 | 84 |
+| QSV decoding, libx264 fast, shake maps in OpenCV | 52 | 55 |
+| the same with QSV encoding (8 Mbit/s) | 33 | 37 |
+| the defaults: QSV encoding at 10 Mbit/s (one run) | 34 | 41 |
+
+The pictures given to the encoder are identical to main's. With shake correction 0.05% of the pixels
+differ (79 dB), because the maps are now worked out by OpenCV and differ by up to 0.001 pixel.
+
+**Not tested.** AMD and NVIDIA, other Intel chips, the installed service, a run of hours, H.264
+sources from a camera on QSV.
+
 ## EXP-DEV-14: ball-detect decode on the graphics chip (2026-12-17)
 
 **Question.** Does decoding the source video on the graphics chip (Windows

@@ -47,6 +47,7 @@ from video_grouper.inference.iso_warp import (
 from video_grouper.inference.ort_cuda import create_ort_session
 from video_grouper.inference.ort_privacy import disable_ort_telemetry
 from video_grouper.inference.world_geometry import polygon_sha256
+from video_grouper.utils.intel_video import IntelContainer
 from video_grouper.utils.video_rotation import RotatedVideoError, refuse_rotated
 
 if TYPE_CHECKING:
@@ -894,13 +895,17 @@ class HardwareBgr:
         return on_frame
 
 
-def hardware_bgr_for(open_video: Callable[..., Any]) -> HardwareBgr | None:
+def hardware_bgr_for(
+    open_video: Callable[..., Any], open_chip: Callable[[], Any] | None = None
+) -> HardwareBgr | None:
     """A :class:`HardwareBgr` for the video, or None when the chip should not
     decode it: it cannot open the file, or the pictures cannot be reproduced
     from its copy (only 8-bit 4:2:0 at an even size can). The first picture is
     also decoded on the CPU, because the hardware copy drops the rotation tag: a
-    rotated source is refused here, as on the CPU path. A chip that fails later
-    in the run hands the rest of the video to the CPU (:func:`_decode_ahead`)."""
+    rotated source is refused here, as on the CPU path. The chip must give that
+    picture's pixels exactly. ``open_chip`` opens the video on another decoder than
+    :data:`HARDWARE_DECODER`. A chip that fails later in the run hands the rest of
+    the video to the CPU (:func:`_decode_ahead`)."""
     import av  # noqa: PLC0415
     from av.codec.hwaccel import HWAccel  # noqa: PLC0415
 
@@ -915,8 +920,12 @@ def hardware_bgr_for(open_video: Callable[..., Any]) -> HardwareBgr | None:
     if frame.format.name != "yuv420p" or frame.width % 2 or frame.height % 2:
         return None
     try:
-        container = open_video(
-            hwaccel=HWAccel(HARDWARE_DECODER, allow_software_fallback=False)
+        container = (
+            open_chip()
+            if open_chip is not None
+            else open_video(
+                hwaccel=HWAccel(HARDWARE_DECODER, allow_software_fallback=False)
+            )
         )
         try:
             chip = next(iter(container.decode(video=0)), None)
@@ -929,7 +938,15 @@ def hardware_bgr_for(open_video: Callable[..., Any]) -> HardwareBgr | None:
         return None
     if (chip.width, chip.height) != (frame.width, frame.height):
         return None
-    return HardwareBgr(frame.width, frame.height, frame.colorspace, frame.color_range)
+    convert = HardwareBgr(
+        frame.width, frame.height, frame.colorspace, frame.color_range
+    )
+    if chip.pts != frame.pts or not np.array_equal(
+        convert.picture(chip).to_ndarray(), frame.to_ndarray()
+    ):
+        logger.warning("detect: the graphics chip gives other pixels; not using it")
+        return None
+    return convert
 
 
 def _bgr24(frame: VideoFrame) -> np.ndarray:
@@ -1426,6 +1443,7 @@ def detect_video_candidates(
             return SimpleNamespace(
                 streams=container.streams,
                 decode=container.decode,
+                demux=container.demux,
                 close=stack.pop_all().close,
             )
 
@@ -1537,23 +1555,33 @@ def detect_video_candidates(
         # camera manager, and switching decoders mid-stream would not be.
         threaded = decode_threads > 0 or runs_on_gpu(sess)
         to_bgr: Callable[[VideoFrame], np.ndarray] = _bgr24
-        open_frames = open_video
+        open_frames: Callable[..., Any] = open_video
         if hardware_decode and hardware_decode_available():
-            hardware = hardware_bgr_for(open_video)
-            if hardware is not None:
-                from av.codec.hwaccel import HWAccel  # noqa: PLC0415
+            # Intel's own decoder first: D3D11 spends most of its time copying the
+            # pictures back.
+            def open_intel() -> IntelContainer:
+                return IntelContainer(open_video())
 
+            chip_name = "Intel"
+            hardware = hardware_bgr_for(open_video, open_intel)
+            if hardware is not None:
+                open_frames = open_intel
+            else:
+                chip_name = HARDWARE_DECODER
+                hardware = hardware_bgr_for(open_video)
+                if hardware is not None:
+                    from av.codec.hwaccel import HWAccel  # noqa: PLC0415
+
+                    open_frames = functools.partial(
+                        open_video,
+                        hwaccel=HWAccel(HARDWARE_DECODER, allow_software_fallback=True),
+                    )
+            if hardware is not None:
                 to_bgr = hardware
                 if on_native_frame is not None:
                     # Motion analysis reads the same picture as a CPU decode.
                     on_native_frame = hardware.observer(on_native_frame)
-                open_frames = functools.partial(
-                    open_video,
-                    hwaccel=HWAccel(HARDWARE_DECODER, allow_software_fallback=True),
-                )
-                logger.info(
-                    "detect: decoding on the graphics chip (%s)", HARDWARE_DECODER
-                )
+                logger.info("detect: decoding on the graphics chip (%s)", chip_name)
         hardware_frames = to_bgr is not _bgr24
         # The decode thread opens the file itself and owns that container; this
         # function's container then only gives the stream's size and rate. Chip
