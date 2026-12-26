@@ -45,8 +45,8 @@ The marks tell where the ball is for 215 seconds of three games (next entry). So
    2 s or more found out, 8 of 10 corrected. With fewer than 20 such stretches in the three games the word is "too few to judge", never "passed".
 2. **Against the strong PC's path** (`release-beside`: Detector B over the whole field at every 4th frame), at every look of the halves. It is a stand-in and
    not the truth: at the marks in play it is within 3 ball widths of the ball at 87.4%. `strong_path.py` holds the definitions:
-   apart is more than 60 px away or without a position; looks without a strong place count nowhere and are told; seconds apart for every way; for ways
-   with a first path the stretches of 2 s or more, how much of them is mended, found out, corrected, and the harm. A way "comes back to the strong path"
+   apart is more than 60 px away or without a position; looks without a strong place count nowhere and are told; seconds apart for every way
+   (seconds of the halves, stoppages included) and, with a first path, the stretches of 2 s or more, how much of them is mended, found out, corrected, and the harm. A way "comes back to the strong path"
    on a game if 9 of 10 stretches are found out, 8 of 10 corrected, and the harm anywhere in the game is at most a tenth of what is mended in the stretches.
 
 Neither chooses anything: the choice stays on the marks and the hours.

@@ -68,7 +68,7 @@ def against(game: dict, strong: dict, final: dict, first=None, added=()) -> dict
     kinds = Counter(now.values())
     out = {
         "seconds a look": round(float(min(np.diff(looks))) / game["fps"], 4),
-        "looks in play": len(looks),
+        "looks of the halves": len(looks),
         "without a strong place": len(looks) - len(now),
         "far": kinds["far"],
         "no position": kinds["no position"],
@@ -130,7 +130,7 @@ def pool(games: dict[str, dict]) -> dict:
         table = {}
         for g, r in [*each.items(), ("together", both)]:
             table[g] = {
-                "seconds in play": round(r["looks in play"] * step),
+                "seconds of the halves": round(r["looks of the halves"] * step),
                 "without a strong place": round(r["without a strong place"] * step),
                 "seconds apart": round((r["far"] + r["no position"]) * step),
                 "of them far": round(r["far"] * step),

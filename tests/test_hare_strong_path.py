@@ -32,7 +32,7 @@ STRONG = dict.fromkeys(LOOKS, BALL)
 
 def test_sixty_pixels_are_not_apart_and_a_missing_place_is():
     got = sp.against(game(), STRONG, path((80, 120, AWAY), (400, 416, None)))
-    assert (got["looks in play"], got["far"], got["no position"]) == (100, 6, 3)
+    assert (got["looks of the halves"], got["far"], got["no position"]) == (100, 6, 3)
     assert got["seconds a look"] == 0.4 and "stretches" not in got
 
 
@@ -52,7 +52,7 @@ def test_two_seconds_are_a_stretch_and_the_half_ends_one():
     first = path((80, 160, AWAY))
     halves = game([(0, 120), (240, 800)])
     assert sp.against(halves, STRONG, first, first)["stretches"] == 0
-    assert sp.against(halves, STRONG, first)["looks in play"] == 85
+    assert sp.against(halves, STRONG, first)["looks of the halves"] == 85
 
 
 def test_found_out_corrected_mended_and_harm():
@@ -104,7 +104,7 @@ def test_the_games_together(tmp_path, capsys):
     got = run("out-few.json", write("one", 9), write("two", 10))
     assert got["by the marks"]["word"] == "too few to judge (19)"
     both = got["against the strong path"]["together"]
-    assert (both["seconds in play"], both["seconds apart"]) == (80, 2)
+    assert (both["seconds of the halves"], both["seconds apart"]) == (80, 2)
     assert (both["stretches"], both["corrected"], both["mended"]) == (2, 2, 7)
     assert got["against the strong path"]["one"]["comes back"]
     assert "not the truth" in capsys.readouterr().out
