@@ -551,7 +551,7 @@ def tiles_table(result, every, a):
                     hours(c.mean(), every, a, look, every_n), 1
                 )
         if getattr(a, "watched", None):
-            of_b = {"hare_share": 0.0, "b_passes_per_1000_looks": 1000.0, "asked_by": ""}  # fmt: skip
+            of_b = {"hare_share": 0.0, "b_passes_per_1000_looks": 1000.0, "candidates_apart_share": 0.0, "asked_by": ""}  # fmt: skip
             row |= a.watched.get(w) or of_b | all_hours(float(c.mean()), 0.0, 0.0)
         rows.append(row)
     return rows
