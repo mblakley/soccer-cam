@@ -1,0 +1,91 @@
+"""The count on any computer calls the same steps as the script for Windows, and says where two choosings differ."""
+
+import argparse
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from training.experiments.hare import count_ways
+
+
+@pytest.fixture(autouse=True)
+def mock_file_system():
+    """The real file system, in place of the shared stand-in."""
+
+
+def settings(**more):
+    return argparse.Namespace(
+        seg=Path("seg"), field=Path("f.json"), b=[Path("b1"), Path("b2")], hare=[Path("h1")],
+        players_every=4, crowd="beside", **more,
+    )  # fmt: skip
+
+
+def call(way):
+    got = count_ways.choosing(way, Path("w"), settings(), "200")
+    return " ".join(str(c).replace("\\", "/") for c in got)
+
+
+def test_every_way_is_chosen_from_its_own_finds():
+    assert "--finds w/finds/b.json --every 8 --crowd beside" in call("b")
+    assert "--players-every" not in call("b") + call("b-hare-near")
+    for way in ("b-hare-mix2", "b-hare-crops3", "b-hare-f", "b-follow-g", "b-hare-w5a"):
+        assert f"--finds w/finds/{way}.json --players-every 4 --every 8" in call(way)
+    assert "b-hare-mix0.json --check w/finds/b.json --players-every 4" in call("b-hare-mix0p")  # fmt: skip
+    assert "b-hare-mix0.json --ask w/finds/b.json --ask-run 3" in call("b-hare-mix0d3")
+    asks = call("b-hare-w12d")
+    assert "b-hare-w12a.json --ask w/finds/b.json --ask-run 1 --hare-margin 200 --repair h1" in asks  # fmt: skip
+    ends = call("b-hare-w1e3")
+    assert "--ask" not in ends and "b-hare-w1e3.json --hare-margin 200 --repair h1" in ends  # fmt: skip
+
+
+def test_a_way_brings_the_path_it_is_compared_with():
+    assert count_ways.needed(["b-hare-mix2"]) == {"b", "b-hare-mix0", "b-hare-mix2"}
+    assert count_ways.needed(["b-hare-mix0p"]) == {"b", "b-hare-mix0", "b-hare-mix0p"}
+    assert count_ways.needed(["b-follow-g"]) == {"b", "b-hare-w1a", "b-follow-g"}
+    assert count_ways.needed(["b-hare-w5d"]) == {"b", "b-hare-w5a", "b-hare-w5d"}
+
+
+def test_the_script_for_windows_runs_the_same_steps():
+    """Both name the same programs and the same tests, so that one is not changed alone."""
+    folder = Path(count_ways.__file__).parent
+    script = (folder / "run_two_stage.ps1").read_text()
+    program = Path(count_ways.__file__).read_text()
+    for step in ("narrow_finds", "instrument_check", "two_stage_finds", "droughts", "clip_path", "path_score", "loss_causes", "game_table", "scoreboard"):  # fmt: skip
+        assert f"training.experiments.hare.{step}" in script
+        assert f'"{step}"' in program
+    for option in ("--check", "--ceiling", "--passes", "--verdict", "--called", "--strong", "--in-play", "--mixed"):  # fmt: skip
+        assert option in script and option in program
+    assert set(re.findall(r"tests/test_\w+\.py", script)) == {t for t in count_ways.TESTS if "count_ways" not in t}  # fmt: skip
+
+
+def path(folder, places, pan):
+    folder.mkdir()
+    for name, doc in (
+        ("hare-track-evidence.json", {"final": places}),
+        ("clip-framer-track.json", {"ball_xy": list(places.values())}),
+        ("clip-framer-camera-path.json", {"frames": [{"pan": p} for p in pan]}),
+    ):
+        (folder / name).write_text(json.dumps(doc))
+    return folder
+
+
+def test_two_choosings_of_one_path_are_told_apart(tmp_path):
+    here = {"0": [100.0, 50.0, "chosen"], "8": [110.0, 50.0, "interp"]}
+    one = path(tmp_path / "one", here, [1.0, 2.0])
+    same = path(tmp_path / "same", here, [1.0, 2.0])
+    count_ways.main(["same", "--one", str(one), "--two", str(same)])
+    moved = path(tmp_path / "moved", here | {"8": [113.0, 54.0, "interp"]}, [1.0, 2.5])
+    got = count_ways.differences(one, moved)
+    assert got["not the same"] == 1 and got["farthest, px"] == 5
+    assert got["largest difference of the camera"] == 0.5
+    with pytest.raises(SystemExit, match="NOT the same"):
+        count_ways.main(["same", "--one", str(one), "--two", str(moved)])
+
+
+def test_one_failed_step_fails_the_count(tmp_path):
+    good, bad = ["calendar", "2026"], ["calendar", "no"]
+    count_ways.run_together([good, good, good], tmp_path / "good", 2)
+    with pytest.raises(SystemExit, match="1 of 2"):
+        count_ways.run_together([good, bad], tmp_path / "bad", 2)
