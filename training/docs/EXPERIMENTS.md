@@ -63,8 +63,13 @@ and B, five cuts 0.2 s apart around one spot, a thin ring in the middle one. The
 `run_cases.ps1` takes a version of the path chooser and the saved finds and players of whole games, and writes one table: every case, right or wrong, better or worse than the release
 (`case_table.py`). The list, the inputs and the tables stay outside the repository. A case is a stretch of a game: a passage of marks, a stretch over 5 s without a position, or a passage beside
 the field while the ball is elsewhere. It starts with 171 cases of Lakefront 06.07 and Fairport 05.28, both open games, so passing all of them says nothing about a game nobody has looked at.
-First check: from the finished paths of `d7a8cf8f` the table gives the results of the list for all four versions (release, off, metres, beside) in every case. The run from the saved
-inputs is still to come. Choosing a path takes about 20 minutes a game with three side by side; where that time goes is being measured.
+First check: from the finished paths of `d7a8cf8f` the table gives the results of the list for all four versions (release, off, metres, beside) in every case.
+
+**Second check, passed: chosen anew from the saved inputs** (code `e8b97c4f`, job 3134zq). `release` and `release-beside` give the listed result in all 171 cases.
+
+**Why it is quick now.** Of 22 minutes measured for one version on Lakefront 06.07, most went into working out the camera: 11 minutes in the linear programs for lens, pan and tilt, 8 in the
+limits for the black edge. The ball's path is chosen before any of that, so the test cases leave the camera out (`--ball-only`); a test shows the path is the same. Two versions of the whole
+game, side by side, then take two minutes. The camera part stays as slow as it was in the product.
 
 On the pictures of Fairport 05.28: at 5 of 10 places looked at, the path without the charge follows a second ball that substitutes play with beside their bags. That is one look at pictures, not marks.
 
