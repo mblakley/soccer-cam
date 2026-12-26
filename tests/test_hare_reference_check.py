@@ -92,7 +92,7 @@ def test_the_near_ones_that_stay_make_up_for_the_dropped(tmp_path):
     assert "again" not in json.loads(out.read_text())
     out.unlink()
     with pytest.raises(SystemExit, match="none was dropped"):
-        rc.main([*call, "--drop", "filled-in", "--games", "a", "--level"])
+        rc.main([*call, "--games", "a", "--level"])
 
 
 @pytest.mark.parametrize(
