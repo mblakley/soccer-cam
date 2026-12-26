@@ -53,6 +53,16 @@ the Hare's look) / 3600. The film comes on top. 0.165 s a tile and 0.85 s for pl
 six practice games (processor only, 12-23/24, the Hare session's figures); 0.6 s with wide strips on one
 made-up picture; DirectML never timed. So tiles.csv gives the hours for several values.
 
+  With --mixed (2026-12-25, for a PC without a strong graphics chip; rule in EXPERIMENTS.md, "the hare at every look") the Hare's own
+  finds go to the chooser too:
+  b-hare-mixK    the Hare's finds, but in the tiles Detector B looked at only Detector B's. At most K tiles: that of the best kept
+                 find of the look before, then those of the Hare's best finds. mix0 is the Hare alone.
+  b-hare-cropsK  beyond y 1000 the Hare's finds; nearer than that Detector B's, if one of the Hare's best K near finds is within CROP_PX
+                 of them: Detector B on small crops around these. It says what whole tiles gave there, so it is the most crops can give.
+                 Counted as tiles with four crops in one, an estimate.
+  b-hare-near    beyond y 1000 the Hare's finds, nearer Detector B's from every tile: the most any crops can give.
+  b-hare-both    nearer than y 1000 Detector B's finds, beyond it both finders' (clip_path.together). Needs every tile.
+
 Usage:
   python -m training.experiments.hare.two_stage_finds --b B.json --hare HARE.json --field field_polygon.json \
       --size 7680 2160 --every 8 --top 3 6 12 --marks MARKS.csv --out DIR
@@ -76,6 +86,7 @@ from training.experiments.hare.lakefront_table import pair, passages
 TILE, TILE_OVERLAP, BAND_ABOVE, BAND_BELOW, BAND_SIDE = 560, 64, 160, 60, 40
 TOP = 12  # finds a look hands to the chooser, as clip_path.thin
 STAND_S, STAND_SHARE, STAND_PX, STAND_CHANGE, CLOCK_S = 4.0, 0.8, 24.0, 0.15, 10.0
+NEAR_Y, CROP_PX, CROPS_A_TILE = 1000.0, 128.0, 4  # in a picture 2160 px high
 SAVED_FULL = (12, 20)  # lengths at which a saved list was probably cut
 
 
@@ -299,6 +310,49 @@ def run_still(grid, b, hare, looks, k, still, hold, expect_floor, fps, clock):
         at_rest = [f for f in kept if any(at_spot([f], s["x"], s["y"]) for s in here)]
         before = best([f for f in kept if f not in at_rest], 1) + best(at_rest, 1)
     return frames, counts, kept_n, doubt_n, after_a_miss
+
+
+def run_mixed(grid, b, hare, looks, hold, expect_floor):
+    """As ``run``, for the ways that hand the Hare's own finds to the chooser as well."""
+    from training.experiments.hare.clip_path import together  # noqa: PLC0415
+
+    near_tiles = int((grid.origins[:, 1] + TILE > NEAR_Y).sum())
+    out: dict = {f"b-hare-mix{k}": ({}, [], 0, 0) for k in range(4)}
+    out |= {f"b-hare-crops{k}": ({}, [], 0, 0) for k in (3, 5)}
+    out |= {w: ({}, [], 0, 0) for w in ("b-hare-near", "b-hare-both")}
+    before = {w: [] for w in out}
+    both = together({t: b.get(t, []) for t in looks}, {t: hare.get(t, []) for t in looks})  # fmt: skip
+    for t in looks:
+        rows, hrows = b.get(t, []), hare.get(t, [])
+        close = [f for f in rows if f[1] >= NEAR_Y]
+        for w in out:
+            doubtful = 0
+            if w.startswith("b-hare-mix"):
+                last = [f for f in best(before[w], 1) if f[2] >= expect_floor]
+                tiles: set = set()
+                for f in last + best(hrows, None):
+                    if len(tiles) >= int(w[-1]):
+                        break
+                    tiles |= grid.holding(f[0], f[1], hold)
+                kept, doubtful = strike(grid, rows, tiles)
+                kept += [f for f in hrows if not set(np.flatnonzero(grid.inside(f[0], f[1])).tolist()) & tiles]  # fmt: skip
+                count = len(tiles)
+            elif w == "b-hare-both":
+                kept = close + [f for f in both[t] if f[1] < NEAR_Y]
+                count = len(grid)
+            else:
+                mine, count = close, near_tiles
+                if w != "b-hare-near":
+                    at = best([f for f in hrows if f[1] >= NEAR_Y], int(w[-1]))
+                    mine = [f for f in close if any(max(abs(f[0] - c[0]), abs(f[1] - c[1])) <= CROP_PX for c in at)]  # fmt: skip
+                    count = -(-len(at) // CROPS_A_TILE)
+                kept = mine + [f for f in hrows if f[1] < NEAR_Y]
+            frames, counts, n, d = out[w]
+            frames[t] = best(kept, TOP)
+            counts.append(count)
+            out[w] = (frames, counts, n + len(kept), d + doubtful)
+            before[w] = kept
+    return out
 
 
 def hours(tiles_mean, every, a, hare_s, players_every=1):
@@ -581,6 +635,7 @@ def main(argv=None):
     ap.add_argument("--tiles", help="tiles.csv of the run, for --verdict")
     ap.add_argument("--in-play", action="store_true", help="judge the marks in play")
     ap.add_argument("--still", action="store_true", help="standing finds take no place")
+    ap.add_argument("--mixed", action="store_true", help="the Hare's own finds as well")
     ap.add_argument("--fps", type=float, default=20.0, help="of the video, for --still")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args(argv)
@@ -615,6 +670,9 @@ def main(argv=None):
                 result[f"b-hare{k}-still" + "-clock" * clock] = run_still(
                     a.grid, b, hare, looks, k, still, a.hold, a.expect_floor, a.fps, clock
                 )  # fmt: skip
+    elif a.mixed:
+        result = run(a.grid, b, hare, looks, [], a.hold, a.expect_floor)
+        result |= run_mixed(a.grid, b, hare, looks, a.hold, a.expect_floor)
     else:
         result = run(a.grid, b, hare, looks, a.top, a.hold, a.expect_floor)
     table = tiles_table(result, a.every, a)

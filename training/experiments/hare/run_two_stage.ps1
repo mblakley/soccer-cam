@@ -10,6 +10,7 @@
 # <Work>\rows (marks.csv, stretches_off_the_ball.csv and others), <Work>\at-marks and <Work>\verdict.txt. Runs on the
 # processor, from a clean Git checkout, as a job of the worker's queue (training/docs/FLEET.md). Refuses to start while
 # a model is training. Safe to run again: finished parts are kept.
+# -Mixed counts the ways that hand the hare's own finds to the chooser too, for a PC without a strong graphics chip, and judges the marks in play.
 # -Still counts the ways whose standing finds take no place, for the best 3 and 6, and judges the marks in play. -Crowd is
 # how the chooser charges finds far from the players (clip_path.CROWD), for every path. -ReleaseOut is for a game that was
 # only searched (run_game_test.ps1 -SearchOnly) and whose released path run_chooser.ps1 chose.
@@ -18,6 +19,7 @@ param(
   [Parameter(Mandatory)][string]$GameWork,
   [string[]]$HareRows = @(),
   [switch]$Still,
+  [switch]$Mixed,
   [string]$Crowd = 'degrees',
   [string]$ReleaseOut,
   [string]$Python
@@ -77,10 +79,11 @@ if ($Still) {
   $fps = ($info.segments | ForEach-Object { [double]$_.fps } | Measure-Object -Average).Average
   $count += '--still', '--top', '3', '6', '--fps', $fps.ToString([Globalization.CultureInfo]::InvariantCulture)
 }
+if ($Mixed) { $count += '--mixed' }
 if (-not (Test-Path "$Work\finds\tiles.csv")) { Run ($count + @('--out', "$Work\finds")) }
 $tiles = Import-Csv "$Work\finds\tiles.csv"
 $ways = @($tiles.way)
-if (-not $Still) { $ways += 'b-players4' }
+if (-not $Still -and -not $Mixed) { $ways += 'b-players4' }
 $calls = @()
 foreach ($w in $ways) {
   $o = "$Work\out\$w"
@@ -120,6 +123,6 @@ if (-not (Test-Path "$Work\at-marks\at_marks.csv")) { Run ($count + @('--marks',
 # b-players4 stands in no tiles.csv, so of its line only the first three points count
 $judge = @('-m', 'training.experiments.hare.two_stage_finds', '--verdict', "$Work\rows\marks.csv",
            "$Work\rows\stretches_off_the_ball.csv", '--tiles', "$Work\finds\tiles.csv")
-if ($Still) { $judge += '--in-play' }
+if ($Still -or $Mixed) { $judge += '--in-play' }
 Run $judge | Tee-Object "$Work\verdict.txt"
 Say 'DONE: every way chosen, scored and judged'

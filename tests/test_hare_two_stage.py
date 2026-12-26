@@ -148,3 +148,28 @@ def test_the_verdict_can_judge_the_marks_in_play(capsys):
     two_stage_finds.verdict(marks, [], [], argparse.Namespace(**a))
     beside, judged = capsys.readouterr().out.split("MARKS IN PLAY")
     assert "net -25.0" in beside and "net +0.0" in judged
+
+
+def test_the_hares_own_finds_with_a_few_tiles_or_crops():
+    rect = two_stage_finds.field_band_rect([[100, 400], [7300, 400], [7400, 1500], [50, 1500]], 7680, 2160)  # fmt: skip
+    grid = two_stage_finds.Grid(rect)
+    far, near, bag = [3000.0, 600.0], [2000.0, 1300.0], [6000.0, 1200.0]
+    b = {0: [[*far, 0.6, 8.0], [*near, 0.8, 20.0], [*bag, 0.9, 20.0]], 8: [[*near, 0.8, 20.0]]}  # fmt: skip
+    hare = {0: [[*far, 0.9, 8.0], [2005.0, 1290.0, 0.3, 20.0]], 8: [[*far, 0.7, 8.0]]}
+    got = two_stage_finds.run_mixed(grid, b, hare, [0, 8], "nearest", 0.2)
+
+    def finds(way, t=0):
+        return sorted(tuple(f[:3]) for f in got[way][0][t])
+
+    assert finds("b-hare-mix0") == [(2005.0, 1290.0, 0.3), (*far, 0.9)]
+    assert finds("b-hare-mix1") == [(2005.0, 1290.0, 0.3), (*far, 0.6)]
+    assert finds("b-hare-mix2") == [(*near, 0.8), (*far, 0.6)]
+    assert got["b-hare-mix1"][1] == [1, 1]
+    # the tile of the best kept find comes first, and there Detector B sees nothing now
+    assert finds("b-hare-mix1", 8) == []
+    assert finds("b-hare-crops3") == [(*near, 0.8), (*far, 0.9)]
+    assert got["b-hare-crops3"][1] == [1, 0]
+    assert finds("b-hare-near") == [(*near, 0.8), (*far, 0.9), (*bag, 0.9)]
+    both = got["b-hare-both"][0][0]
+    assert len(both) == 3 and max(f[2] for f in both if f[1] < 1000) > 0.9
+    assert got["b-hare-both"][1][0] == len(grid)

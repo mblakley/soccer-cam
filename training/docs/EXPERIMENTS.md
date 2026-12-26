@@ -54,6 +54,34 @@ each half with weights from the other.
 
 **Limits.** Detector B was trained on all three games, so its scores are surer here than on a new one. The marks were often set at hard places. The three games have been looked at many times. The held-out game decides, once, for one form.
 
+## 2026-12-25 — Planned: the hare at every look on an ordinary PC, with a little of Detector B. The rule, before any row was counted
+
+**Question.** A PC without a strong graphics chip cannot run Detector B over the field. The hare can look at every 8th frame there. How close does its path come to Detector B's, and what do a few of Detector B's tiles, or small crops, add? So far the
+hare only named tiles for Detector B, and its own finds never reached the chooser.
+
+**Counted from the saved finds of both on Lakefront 06.07,** a look every 8 frames, the charge only beside the field (`beside`), by `run_two_stage.ps1 -Mixed` (`two_stage_finds.py`):
+
+| way | what the chooser gets | hours a game, graphics chip built in / none |
+|---|---|---|
+| `b-hare-mix0` | the hare's finds alone | 8.9 / 10.1 |
+| `b-hare-mix1`, `2`, `3` | the same, but in 1, 2 or 3 tiles only Detector B's finds | 9.5 / 10.7, 10.1 / 11.3, 10.7 / 11.9 |
+| `b-hare-crops3`, `crops5` | far the hare's; near Detector B's within 128 px of the hare's best 3 or 5 near finds | at most 9.5 / 10.7 and 10.1 / 11.3, **an estimate:** four crops in one tile, never timed |
+| `b-hare-near` | far the hare's, near all of Detector B's: the most any crops can give | not for an ordinary PC |
+| `b-hare-both` | near Detector B's, far both finders' | not for an ordinary PC |
+| `b` | all of Detector B's: the comparison | not for an ordinary PC |
+
+The hours are the sum of parts timed one by one on an i7-1270P: per look film 0.80 s, reading the video a second time 0.28, players at every 4th look 0.21, path 0.09, the hare 1.00 or 1.31, a tile 0.16. For 8 hours a look may take 2.13 s. So even the hare alone lacks 0.25 s with the
+built-in chip and 0.56 s without; each tile adds 0.16. What a single reading of the video would save is not measured.
+
+**Rule, for `mix0` to `mix3`, `crops3` and `crops5`, on marks in play against `b`:** at most 2 points fewer right and the lower end of the interval by passage not below 4 points fewer; neither near nor far alone more than 4 points down; no new stretch off the ball over 5 s. The hours decide nothing here.
+- The cheapest way that passes goes on. Lakefront is the hare's best case, it trained there: a pass only allows the count on a game the hare never saw.
+- If `b-hare-near` fails the near point, small crops are dropped, and so is the hare's far side on its own.
+- If all six fail, a better hare for far balls is the next question, not more tiles.
+
+**Also counted, for a PC with a strong card:** `b-hare-near` and `b-hare-both` against `b`, with `beside` and with no charge. One of them wins clearly if it has more marks right in play and the interval by passage lies above zero.
+
+**Limits.** Six ways are judged on one game, so one can pass by luck. The two finders' scores do not mean the same, and the chooser takes them as they are; the graded cost (above) belongs to one finder and is not used here. A crop is counted with what the whole tile gave.
+
 ## 2026-12-25 — Planned: is the gain of shrunk crops near the camera real? The pass, before seeds 1 and 2
 
 **Why now.** The hare is the finder an ordinary PC can run at every look, and near the camera it is weak: on Lakefront 06.07 its best find is the ball at 63% of the near marks, Detector B's at most of them. In the round of 2026-12-24 (`55ca90ef`) only seed 0 was finished. On the two
