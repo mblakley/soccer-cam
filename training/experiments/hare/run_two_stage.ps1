@@ -21,7 +21,8 @@
 # players; Detector B on every tile, b-hare-near and b-hare-both keep players at every look. -Only counts some of the ways, and always b.
 # -Still counts the ways whose standing finds take no place, for the best 3 and 6, and judges the marks in play. -Crowd is
 # how the chooser charges finds far from the players (clip_path.CROWD), for every path. -ReleaseOut is for a game that was
-# only searched (run_game_test.ps1 -SearchOnly) and whose released path run_chooser.ps1 chose.
+# only searched (run_game_test.ps1 -SearchOnly) and whose released path run_chooser.ps1 chose. With -Watch, a path there that was chosen with the
+# charge beside the field is the strong PC's path: called.json then also says how long each way is apart from it (strong_path.py).
 # -HareMargin: the hare's finds count up to so many px beyond the outline. Finds of a wider search are narrowed first (narrow_finds.py,
 # <Work>\hare); a wider count than the search is refused. -BallPx 10 for a hare whose crops are sized to the ball (sized10). -CropS is the
 # seconds one of its crops takes, for the hours; without it the measured time of the plain hare counts.
@@ -78,7 +79,7 @@ foreach ($f in @("$seg\game.json", "$seg\ball_labels.jsonl", $field, "$ReleaseOu
   if (-not (Test-Path $f)) { Stop-Run "refused: $f is missing" }
 }
 New-Item -ItemType Directory -Force "$Work\out" | Out-Null
-Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest", 'tests/test_hare_two_stage.py', 'tests/test_hare_narrow_finds.py', 'tests/test_hare_watch.py', 'tests/test_hare_scoreboard.py',
+Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest", 'tests/test_hare_two_stage.py', 'tests/test_hare_narrow_finds.py', 'tests/test_hare_watch.py', 'tests/test_hare_scoreboard.py', 'tests/test_hare_strong_path.py',
       'tests/test_hare_clip_path.py', 'tests/test_hare_game_table.py', 'tests/test_hare_path_score.py',
       'tests/test_hare_loss_causes.py', 'tests/test_hare_instrument_check.py', 'tests/test_clip_framer.py')
 
@@ -180,6 +181,7 @@ if ($Watch) {
   $call = @('-m', 'training.experiments.hare.two_stage_finds', '--called', "$Work\finds\watched.json", '--paths', "$Work\out",
             '--game', ($from -join '='), '--marks', "$Work\rows\marks.csv", '--hare-margin', $margin, '--out', "$Work\called.json") + $sized + $perCrop + @('--ways') + @($ways | Where-Object { $_ -ne 'release' })
   if ($Rests) { $call += '--rests', $Rests, '--rests-game', $RestsGame }
+  if ((Get-Content "$Work\out\release\cpu-receipt.json" -Raw | ConvertFrom-Json).crowd -eq 'beside') { $call += '--strong', "$Work\out\release" }
   Run $call
   if (-not (Test-Path "$Work\board.json")) {
     $long = @($tiles | ForEach-Object { "$($_.way)=$($_.hours_every_8)" })

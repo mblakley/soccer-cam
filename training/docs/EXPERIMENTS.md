@@ -2,6 +2,55 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Result: of five trainings that have not seen the three whole games, `level-no-unchecked-near` goes on
+
+The tie-break was added after four of the five arms were scored; by the program's earlier default `sized10` would have been named. The
+searches of the three games started before the fifth arm, `clean`, was scored.
+
+Seed 0 of each, the whole field searched at every mark, 874 marks in play (near 235 in 93 passages, far 639 in 228, about 2% of play).
+"First" is the ball as the best find of the whole field, "one window" as the best find of the single crop around it.
+
+| arm | near first | near one window | far first | far one window | not found near / far |
+|---|---|---|---|---|---|
+| `plain` | 131 (55.7%) | 211 (89.8%) | 360 (56.3%) | 543 (85.0%) | 6 / 29 |
+| `sized10` | 138 (58.7%) | 217 (92.3%) | 352 (55.1%) | 541 (84.7%) | 6 / 28 |
+| `no-unchecked-near` | 121 (51.5%) | 208 (88.5%) | 339 (53.1%) | 542 (84.8%) | 5 / 29 |
+| **`level-no-unchecked-near`** | **138 (58.7%)** | 213 (90.6%) | **366 (57.3%)** | 539 (84.4%) | 6 / 28 |
+| `clean` | 134 (57.0%) | 212 (90.2%) | 344 (53.8%) | 545 (85.3%) | 7 / 41 |
+
+First by game, near and far (Lakefront 06.07: 98 and 406 marks; Fairport 05.28: 67 and 23; Fairport 05.30: 70 and 210):
+
+| arm | Lakefront 06.07 | Fairport 05.28 | Fairport 05.30 |
+|---|---|---|---|
+| `plain` | 56, 229 | 34, 12 | 41, 119 |
+| `sized10` | 62, 222 | 37, 11 | 39, 119 |
+| `no-unchecked-near` | 55, 206 | 31, 13 | 35, 120 |
+| `level-no-unchecked-near` | 58, 226 | 41, 12 | 39, 128 |
+| `clean` | 52, 213 | 40, 9 | 42, 122 |
+
+- **The rule.** `no-unchecked-near` and `clean` are out: far away they are 3.3 and 2.5 points under `plain`, and 2 are allowed. An arm that is out
+  far away takes no part near the camera. `level-no-unchecked-near` and `sized10` are tied near the camera, and the first has 14 more far marks.
+- **It is not shown to be better.** One seed each; it is 6 far and 7 near marks ahead of `plain`. Its crops are plain, so it costs nothing more.
+- **`clean` cannot tell "cleaner" from "fewer different ones":** only 200 of its 5,599 machine-made positions score 0.9 or more (57 of 1,247 near).
+- **The trainings hardly differ in one window** (208 to 217 near, 539 to 545 far). What separates them is what else on the field scores higher than
+  the ball. In the window around the ball it is the best find at nine in ten marks, over the whole field at under six in ten. That speaks for looking
+  close to where the ball was, and for asking for the whole field only when needed. The window here is laid by the mark itself, so it is the most a
+  follower can have.
+
+## 2026-12-26 — Planned: a larger base for "found out" and "corrected", fixed before any count was read
+
+The marks tell where the ball is for 215 seconds of three games (next entry). So:
+
+1. **By the marks, all three games together,** with the counts of each game beside them. The marks for calling a way reliable stay: 9 of 10 stretches of
+   2 s or more found out, 8 of 10 corrected. With fewer than 20 such stretches in the three games the word is "too few to judge", never "passed".
+2. **Against the strong PC's path** (`release-beside`: Detector B over the whole field at every 4th frame), at every look of the halves. It is a stand-in and
+   not the truth: at the marks in play it is within 3 ball widths of the ball at 87.4%. `strong_path.py` holds the definitions:
+   apart is more than 60 px away or without a position; looks without a strong place count nowhere and are told; seconds apart for every way; for ways
+   with a first path the stretches of 2 s or more, how much of them is mended, found out, corrected, and the harm. A way "comes back to the strong path"
+   on a game if 9 of 10 stretches are found out, 8 of 10 corrected, and the harm anywhere in the game is at most a tenth of what is mended in the stretches.
+
+Neither chooses anything: the choice stays on the marks and the hours.
+
 ## 2026-12-26 — Mended before any count was read: what the replay of the ways for an ordinary PC counts and charges
 
 A second session had `8c8f4d38` read independently. No way sees the truth: marks enter only for scoring, and Detector B's finds reach the

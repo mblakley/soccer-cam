@@ -91,6 +91,8 @@ made-up picture; DirectML never timed. So tiles.csv gives the hours for several 
   found out or not (read this first); found out (a look that this way added falls into it, after its first look: one the first path
   already had did not find it out); corrected for the rest (the way's path is on the ball at every look from the first such look to the
   end), and the share of the time before it that ends up on the ball. A way without another path to compare with has none of these.
+  With --strong (the strong PC's chosen path) the same words against that path over the whole of play, and how long each way is apart from
+  it; strong_path.py says what they mean and puts the games together.
 
 Usage:
   python -m training.experiments.hare.two_stage_finds --b B.json --hare HARE.json --field field_polygon.json \
@@ -657,6 +659,7 @@ def found_out(game: dict, runs, final: dict, asked: set, spent_s: float, other=N
     out = {
         f"stretches of {SURE_S:g} s or more": len(long),
         "looks in them": total,
+        "of them right in the end": good,
         "of them right in the end, share": round(good / total, 3) if total else None,
         "found out": found,
         "corrected for the rest": mended,
@@ -718,6 +721,7 @@ def write_called(a) -> None:
     from training.experiments.hare.game_table import load  # noqa: PLC0415
     from training.experiments.hare.path_score import reachable  # noqa: PLC0415
     from training.experiments.hare.scoreboard import widths_at  # noqa: PLC0415
+    from training.experiments.hare.strong_path import against  # noqa: PLC0415
 
     what = json.loads(Path(a.called).read_bytes())
     if a.ways:  # only some of the ways may have a chosen path (run_two_stage.ps1 -Only)
@@ -769,6 +773,14 @@ def write_called(a) -> None:
             added = whole[way] - (whole.get(base, set()) if base != way else set())
             other = {int(t): tuple(xy) for t, xy in (what.get(way, {}).get("backwards") or {}).items()} or None  # fmt: skip
             more[way]["corrected"] = corrected(game, places[base], places[way], added, cost, other, whole[way])  # fmt: skip
+        if a.strong:
+            strong = strong_places(a.strong, load(a.paths / a.ways[0])["source"], looks)
+            for way in a.ways:
+                base = BASE.get(way, way)
+                first = {}
+                if base != way and base in places:
+                    first = {"first": places[base], "added": whole.get(way, set()) - whole.get(base, set())}  # fmt: skip
+                more[way]["against the strong path"] = against(game, strong, places[way], **first)  # fmt: skip
     for way, r in more.items():
         out[way] = out.get(way, {}) | r
         print(f"{way}: {r}")
@@ -783,6 +795,19 @@ def write_called(a) -> None:
         missed = r["of them with the ball in no crop"]
         known = r["looks around candidates with a known ball"]
         print(f"{way}: ball in no crop {missed} of {known}; rests {r['rests']}")
+
+
+def strong_places(folder: Path, source: str, looks) -> dict:
+    """The strong PC's path at ``looks``; another way of choosing, another step or another game is refused."""
+    from training.experiments.hare.game_table import load  # noqa: PLC0415
+
+    receipt = json.loads((folder / "cpu-receipt.json").read_bytes())
+    if (receipt["crowd"], receipt["every"]) != ("beside", 4):
+        raise SystemExit(f"refused: {folder} is not the strong path: Detector B at every 4th frame, charge beside the field")  # fmt: skip
+    way = load(folder)
+    if way["source"] != source:
+        raise SystemExit(f"refused: {folder} is of another recording")
+    return {t: tuple(way["path"][t]) for t in looks if not np.isnan(way["path"][t][0])}
 
 
 def choosings(way: str, receipt: dict) -> int:
@@ -1185,6 +1210,7 @@ def main(argv=None):
     ap.add_argument("--crop-s", type=float, default=CROP_S, help="seconds one of the Hare's crops takes, for the hours; each model has its own")  # fmt: skip
     ap.add_argument("--ball-px", type=float, help="px a model's crops are sized to the ball for (sized10: 10); none for crops of one size")  # fmt: skip
     ap.add_argument("--hare-margin", type=float, default=100, help="px beyond the outline the Hare's crops reach")  # fmt: skip
+    ap.add_argument("--strong", type=Path, help="for --called: folder of the strong PC's chosen path (release-beside)")  # fmt: skip
     ap.add_argument("--rests", help="for --called: csv of places where a path rested")
     ap.add_argument("--rests-game", help="the game's name in --rests")
     ap.add_argument("--selftest", action="store_true")

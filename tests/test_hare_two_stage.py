@@ -470,13 +470,18 @@ def test_the_last_step_reads_only_the_chosen_ways(tmp_path, monkeypatch):
         return game
 
     monkeypatch.setattr(follow_first, "read_game", read)
-    monkeypatch.setattr(game_table, "load", lambda folder: {"path": paths[folder.name]})
+    monkeypatch.setattr(game_table, "load", lambda folder: {"path": paths[folder.name], "source": "g"})  # fmt: skip
+    paths["strong"] = np.full((400, 2), right)
+    (tmp_path / "strong").mkdir()
+    strong = tmp_path / "strong" / "cpu-receipt.json"
+    strong.write_text(json.dumps({"crowd": "beside", "every": 4}))
     monkeypatch.setattr(scoreboard, "widths_at", lambda at, *_: np.full(len(at), 20.0))
     a = {"called": tmp_path / "watched.json", "paths": tmp_path, "game": "", "rests": None, "marks": tmp_path / "marks.csv"}  # fmt: skip
-    a |= {"ways": list(paths), "hare_margin": 100.0, "ball_px": None, "crop_s": 0.004, "out": tmp_path / "o.json"}  # fmt: skip
+    ways = ["b-hare-w1a", "b-hare-w1d"]
+    a |= {"strong": strong.parent, "ways": ways, "hare_margin": 100.0, "ball_px": None, "crop_s": 0.004, "out": tmp_path / "o.json"}  # fmt: skip
     two_stage_finds.write_called(argparse.Namespace(**a))
     got = json.loads((tmp_path / "o.json").read_text())["ways"]
-    assert asked_for == [True] and set(got) == set(paths)
+    assert asked_for == [True] and list(got) == ways
     late = got["b-hare-w1d"]["corrected"]
     assert late["looks over the whole field, all"]["looks"] == 3
     assert late["looks over the whole field, added"]["looks"] == 1
@@ -486,6 +491,14 @@ def test_the_last_step_reads_only_the_chosen_ways(tmp_path, monkeypatch):
     tiles = len(GRID) * 0.165
     assert late["laptop seconds for the extra looks"] == round(tiles + 0.234 + 2 * 0.09 * 50)  # fmt: skip
     assert "found out" not in got["b-hare-w1a"]["corrected"]
+    # the first path is apart from look 104 to 296, the final one until 192; the look added at 200 mends the rest
+    beside = got["b-hare-w1d"]["against the strong path"]
+    assert (beside["far"], beside["looks in them"], beside["mended"]) == (12, 25, 13)
+    assert beside["found out"] == beside["corrected"] == 1 and beside["harm"] == 0
+    assert got["b-hare-w1a"]["against the strong path"]["far"] == 25
+    strong.write_text(json.dumps({"crowd": "degrees", "every": 4}))
+    with pytest.raises(SystemExit, match="not the strong path"):
+        two_stage_finds.write_called(argparse.Namespace(**a))
 
 
 def test_three_looks_together_are_surer_than_one():
