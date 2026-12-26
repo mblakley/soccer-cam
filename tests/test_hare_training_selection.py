@@ -28,7 +28,7 @@ def test_selection_retains_native_indices_and_fails_closed(tmp_path):
     manifest.write_bytes(json.dumps(man).encode())
     path = tmp_path / "subset.json"
 
-    def select(keep, pin=None):
+    def select(keep, pin=None, **more):
         path.write_bytes(
             json.dumps(
                 {
@@ -36,6 +36,7 @@ def test_selection_retains_native_indices_and_fails_closed(tmp_path):
                     "dataset_manifest_sha256": pin
                     or sha256(manifest.read_bytes()).hexdigest(),
                     "keep": keep,
+                    **more,
                 }
             ).encode()
         )
@@ -44,6 +45,11 @@ def test_selection_retains_native_indices_and_fails_closed(tmp_path):
     subset, digest = select({gid: [0, 3]})
     assert subset == [items[0], items[2]]
     assert digest == sha256(path.read_bytes()).hexdigest()
+    more, _ = select({gid: [0, 3]}, again={gid: {"3": 2}})
+    assert more == [items[0], items[2], items[2], items[2]]
+    for wrong in ({"1": 1}, {"3": 0}, {"3": 1.5}):  # not kept, or no number of times
+        with pytest.raises(SystemExit, match="more often"):
+            select({gid: [0, 3]}, again={gid: wrong})
     for bad in ([], [True], [-1], [1, 1], [3, 0], [2], [0, 5]):
         with pytest.raises(SystemExit):
             select({gid: bad})

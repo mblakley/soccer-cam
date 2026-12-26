@@ -77,6 +77,24 @@ def test_games_and_kinds_are_left_out(tmp_path):
         rc.main([*call, "--games", "b"])
 
 
+def test_the_near_ones_that_stay_make_up_for_the_dropped(tmp_path):
+    rows = [sample(i, "reference", 1500) for i in range(5)]
+    rows += [sample(5, "human", 1500), sample(6, "interp", 1500), sample(7, "human", 600)]  # fmt: skip
+    data(tmp_path, rows)
+    out = tmp_path / "set.json"
+    call = ["leave-out", "--data", str(tmp_path), "--out", str(out)]
+    rc.main([*call, "--drop", "unchecked-near", "--level"])
+    doc = json.loads(out.read_text())
+    assert doc["keep"] == {"a": [5, 6, 7]}
+    assert doc["again"] == {"a": {"5": 3, "6": 2}}  # 5 dropped, 5 drawn more
+    out.unlink()
+    rc.main([*call, "--drop", "unchecked-near"])
+    assert "again" not in json.loads(out.read_text())
+    out.unlink()
+    with pytest.raises(SystemExit, match="none was dropped"):
+        rc.main([*call, "--drop", "filled-in", "--games", "a", "--level"])
+
+
 @pytest.mark.parametrize(
     ("say", "why"),
     [

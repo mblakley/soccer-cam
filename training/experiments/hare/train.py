@@ -205,7 +205,7 @@ def load_items(root: Path, role: str):
 def select_training_items(root, man, items, path):
     """Restrict an already holdout-checked dataset to an audited subset.
 
-    The selection can only remove samples. Resolve indices in dataset order
+    The selection can only remove samples, or draw a kept one more often. Resolve indices in dataset order
     and keep the original NPZ indices so the source need not be decoded again.
     """
     data = Path(path).read_bytes()
@@ -249,6 +249,15 @@ def select_training_items(root, man, items, path):
         raise SystemExit("refused: missing or mismatched training samples")
     if selection.get("reviewed_crops"):
         selected = reviewed_crops(selected, selection["reviewed_crops"], man["spec"])
+    if again := selection.get("again"):  # {game: {sample: times more in every epoch}}
+        times = {(g, int(i)): n for g, m in again.items() for i, n in m.items()}
+        if not times.keys() <= chosen or any(
+            type(n) is not int or n < 1 for n in times.values()
+        ):
+            raise SystemExit("refused: only a kept sample can be drawn more often")
+        selected = selected + [
+            r for r in selected for _ in range(times.get((r["game"], r["i"]), 0))
+        ]
     return selected, sha256_bytes(data)
 
 

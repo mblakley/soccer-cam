@@ -14,6 +14,8 @@ A training set (``build_clips``) holds positions from reference models that no p
 ``leave-out`` writes a selection without the named games (``--games``) and without the named kinds of position (``--drop``, see ``KINDS``).
           A named game that the set does not hold is refused; ``--absent`` names games that must not be in it, so that a round
           "without these three" is checked for all three. Same command, same file: safe to run again.
+          With ``--level`` the near positions that stay are drawn more often, as many times more as near ones were dropped,
+          so that near and far keep the shares they had: then the round tests cleaner positions, not fewer near ones.
 
 The pictures come from the training set itself and show players: keep them out of the repository.
 Usage: run_reference_check.ps1 runs ``look`` as a job; ``judge`` needs no video and no model.
@@ -65,16 +67,18 @@ def place(row) -> tuple[float, float]:
     return x0 + x, y0 + y
 
 
-def machine_made(rows: list[dict]) -> list[dict]:
-    """The unchecked positions near the camera."""
+def near_balls(rows: list[dict]) -> list[dict]:
+    """The positions near the camera."""
     return [
         r
         for r in rows
-        if r["kind"] == "ball"
-        and r["label"] == "reference"
-        and r["frame_wh"][0] == WIDTH
-        and place(r)[1] >= NEAR_Y
+        if r["kind"] == "ball" and r["frame_wh"][0] == WIDTH and place(r)[1] >= NEAR_Y
     ]
+
+
+def machine_made(rows: list[dict]) -> list[dict]:
+    """The unchecked positions near the camera."""
+    return [r for r in near_balls(rows) if r["label"] == "reference"]
 
 
 # kinds of position a round can do without: what they are, and which rows they are
@@ -269,6 +273,22 @@ def none(a) -> None:
     print(f"{count} machine-made positions near the camera left out: {a.out}")
 
 
+def level(rows, left, without) -> dict:
+    """``{game: {sample: times more}}``: the near positions that stay make up for the near ones that were dropped."""
+    before = sum(len(near_balls(m)) for g, m in rows.items() if g not in without)
+    stay = [(g, r["i"]) for g, m in sorted(left.items()) for r in near_balls(m)]
+    missing = before - len(stay)
+    if not stay or not missing:
+        raise SystemExit("refused: no near position stays, or none was dropped")
+    each, rest = divmod(missing, len(stay))
+    extra = {k * len(stay) // rest for k in range(rest)}  # spread over all games
+    again = {}
+    for k, (game, i) in enumerate(stay):
+        if times := each + (k in extra):
+            again.setdefault(game, {})[str(i)] = times
+    return again
+
+
 def leave_out(a) -> None:
     """The training set without these games and these kinds of position; everything else stays."""
     man, rows = dataset(a.data)
@@ -294,6 +314,8 @@ def leave_out(a) -> None:
         "dropped": dropped,
         "keep": {g: sorted(r["i"] for r in m) for g, m in left.items()},
     }  # fmt: skip
+    if a.level:
+        doc["again"] = level(rows, left, a.games)
     text = json.dumps(doc)
     if a.out.exists() and a.out.read_text() != text:
         raise SystemExit(f"refused: {a.out} holds another selection")
@@ -320,6 +342,9 @@ def main(argv=None):
     o.add_argument("--games", nargs="*", default=[])
     o.add_argument("--absent", nargs="*", default=[])
     o.add_argument("--drop", nargs="*", default=[], choices=sorted(KINDS))
+    o.add_argument(
+        "--level", action="store_true", help="near and far keep their shares"
+    )
     a = ap.parse_args(argv)
     {"look": look, "judge": judge, "none": none, "leave-out": leave_out}[a.what](a)
 

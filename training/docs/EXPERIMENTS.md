@@ -126,6 +126,8 @@ without the unchecked positions in its earlier form.
 
 **What runs** (`run_round.ps1 -Set unseen3`): the finished data, recipe and 30 epochs of the round of 2026-12-24, without Lakefront 06.07 and Fairport 05.28. Fairport 05.30 was never in that data; the round checks it. Seed 0 of each:
 - `plain`; `sized10`, crops shrunk until the ball is about 10 px wide; `no-unchecked-near`, plain without the near positions that came from a reference model and that nobody checked.
+- **A fourth arm, added on 2026-12-25 before any of them had finished: `level-no-unchecked-near`.** Without the unchecked positions the balls near the camera fall from 2,179 of the 8,311 taught to 932 of 7,064 (26% to 13%), and every example is drawn equally often. `no-unchecked-near` therefore tests fewer
+  near balls as well as cleaner ones. In the fourth arm the 932 that stay, all from people, are drawn 1,247 times more an epoch, spread evenly, so near and far keep the shares they have in `plain`. It stands under the same rule as the others and runs after them.
 - Each is then scored at every human mark of the three games, near (y 1000 or more) and far apart: the ball is the best find, is among the finds, or is not found (30 px, finds of 0.05 or more, as in a whole-game search).
 
 **The rule** (`arms_at_marks.py`), on marks in play, the three games together: the arm with the largest share of near marks where the ball is the best find goes on, provided its far share is at most 2 points below `plain`'s. If none is ahead or none meets that: `plain`.
