@@ -12,6 +12,669 @@ Each experiment has: hypothesis, method, result, conclusion. Failures are as val
 
 **Judged** like every arm: three seeds on the second Mac against the three seeds of `mined`. `mined2` is better than `mined` only if its mean of near marks is higher by more than the wider of the two seed spreads and its mean of far marks is at most 2 points lower. Only then is it trained here (one seed, one job at a time on the card), scored on the server, and it becomes the leader only if its own table is above that of turn 1 on near marks and at most 2 points under on far marks.
 
+## 2026-12-26 — Planned: one candidate, named on the retrained Hare's finds only (`mined`), and the full list of its rows. Written before one of those finds is on the machine that counts
+
+This replaces the choice of K in the three entries below. On `level`'s finds no candidate is counted: `mined` lists the ball better than `level` in three trainings that differ only in their random start, a control with random examples does not, and whatever were named on `level`'s finds would be named again. For the record: by the letter of the older rule it would have been K = 1 in the scorer's order, the only one of the three under 8 hours on both games. Its second choosing was not counted, nor the one for K = 3. This rule was written with idea 9's table on `level`'s finds known.
+
+**The name.** The candidate is the way with a few tiles, in raw or in the scorer's order, with or without the last place kept, that has the fewest tiles a look (both games' means averaged) of those inside the marks part of the closed rule on both Fairport 05.30 and Lakefront 06.07. If none is inside, it is the one with the most marks right, both games added, of those under 8 reckoned hours on both games, hours as counted for that path. If none is under 8 hours either, the one with the most marks right. At equal numbers fewer tiles go first, then raw order.
+
+**Counted on both games,** on one commit, everything on `mined`'s finds with weights, prices and limits unchanged:
+
+1. `b`; the pointer in raw order and in the scorer's order with K = 1, 2, 3 and 6; both keeping forms for K = 1, 2, 3 in the scorer's order and `-keepc` in raw order.
+2. `mix0`, `w1a`, `w1d`.
+3. When the candidate has its name: the candidate without a search for players (`-noplayers`), the candidate with the Hare at every second look (`-2nd`), and its second choosing (`-twice`).
+
+`-keep` in raw order is left out for time: a row takes about 6 minutes a game, and the whole list would be well over 90 minutes. It stays over 90 minutes without them.
+
+**Judged.** All rows by the closed rule with the hours; the scorer's order against raw order for each K, and each keeping form against its twin, by the rules they have. `-noplayers` and `-2nd` are the two rows that save hours: they now stand on the candidate's own path, whatever K and form it has, and are "as good as the candidate" by the words of the entry on the two rows. `-twice` is a reference and names nothing. The second choosing is not counted without players or at every second look. For ways that were counted on `level`'s finds too, "the retrained Hare helps this way" as ruled below.
+
+**Third game,** Fairport 05.28: `b` and the candidate, and if `mix0`, `w1a` or `w1d` is inside the marks part on both games with fewer hours, that way too. Nothing is chosen there.
+
+## 2026-12-26 — Result, both games: the scorer's order beats raw order for one tile (`b-hare1s-prev`), is not shown to for two and three; `b-hare3s-prev` is inside the marks part of the closed rule on Lakefront 06.07 and fails on Fairport 05.30. The mended rule takes marks from every way with a few tiles
+
+Said first: the scorer's three pieces were chosen on the marks of these two games (the weights always come from the other game), Detector B was trained on both, and at the 405 marks the ball was known beforehand to be the best find at 200 in raw order and 272 in the scorer's, among the best 3 at 279 and 319, among the best 6 at 310 and 336. The centred square of `-keepc` is cut from the finds of a fixed grid and is no live look, and that form was found afterwards on these games. The line "within 3 ball widths" beside the verdict was added on 2026-12-26 after an independent review.
+
+MacBook, commit cefc50f6, finds of `level`. `b` has players at every look, all others at every 4th. "With strips" is open.
+
+Fairport 05.30, 280 marks in play (near 70, far 210):
+
+| way | right | near | far | within 3 widths | in the picture | gaps over 5 s | wrong object | with the strong path | tiles a look | hours as counted |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `b` | 237 (85%) | 63 (90%) | 174 (83%) | 198 (71%) | 270 (96%) | 4 | 4.9% | 79.6% | 45 | 32.8 |
+| `b-hare1-prev` | 191 (68%) | 55 (79%) | 136 (65%) | 165 (59%) | 268 (96%) | 39 | 1.9% | 52.8% | 1.2 | 7.4 |
+| `b-hare1s-prev` | 202 (72%) | 60 (86%) | 142 (68%) | 176 (63%) | 261 (93%) | 30 | 8.3% | 56.6% | 1.3 | 7.5 |
+| `b-hare2-prev` | 199 (71%) | 58 (83%) | 141 (67%) | 176 (63%) | 256 (91%) | 22 | 10.6% | 59.0% | 2.1 | 8.0 |
+| `b-hare2s-prev` | 209 (75%) | 62 (89%) | 147 (70%) | 185 (66%) | 263 (94%) | 11 | 8.4% | 62.4% | 2.1 | 8.0 |
+| `b-hare3-prev` | 204 (73%) | 60 (86%) | 144 (69%) | 181 (65%) | 265 (95%) | 13 | 9.5% | 62.2% | 2.9 | 8.5 |
+| `b-hare3s-prev` | 210 (75%) | 62 (89%) | 148 (70%) | 188 (67%) | 265 (95%) | 8 | 6.9% | 65.4% | 2.9 | 8.5 |
+| `b-hare3-prev-keep` | 211 (75%) | 60 (86%) | 151 (72%) | 184 (66%) | 263 (94%) | 8 | 12.7% | 65.5% | 3.1 | 8.6 |
+| `b-hare3-prev-keepc` | 223 (80%) | 61 (87%) | 162 (77%) | 191 (68%) | 263 (94%) | 5 | 8.3% | 67.4% | 3.6 | 8.9 |
+| `b-hare6-prev` | 212 (76%) | 60 (86%) | 152 (72%) | 185 (66%) | 265 (95%) | 3 | 12.8% | 67.6% | 5.1 | 9.8 |
+
+Lakefront 06.07, 504 marks in play (near 98, far 406):
+
+| way | right | near | far | within 3 widths | in the picture | gaps over 5 s | wrong object | with the strong path | tiles a look | hours as counted |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `b` | 460 (91%) | 86 (88%) | 374 (92%) | 379 (75%) | 497 (99%) | 7 | 1.7% | 86.8% | 60 | 42.1 |
+| `b-hare1-prev` | 354 (70%) | 63 (64%) | 291 (72%) | 282 (56%) | 462 (92%) | 56 | 1.9% | 57.3% | 1.4 | 7.7 |
+| `b-hare1s-prev` | 434 (86%) | 83 (85%) | 351 (86%) | 350 (69%) | 475 (94%) | 26 | 3.3% | 68.4% | 1.4 | 7.7 |
+| `b-hare2-prev` | 399 (79%) | 75 (77%) | 324 (80%) | 321 (64%) | 459 (91%) | 29 | 5.2% | 64.8% | 2.2 | 8.3 |
+| `b-hare2s-prev` | 445 (88%) | 86 (88%) | 359 (88%) | 357 (71%) | 486 (96%) | 7 | 2.3% | 73.0% | 2.2 | 8.2 |
+| `b-hare3-prev` | 429 (85%) | 77 (79%) | 352 (87%) | 342 (68%) | 475 (94%) | 14 | 3.0% | 69.2% | 3.1 | 8.8 |
+| `b-hare3s-prev` | 460 (91%) | 90 (92%) | 370 (91%) | 368 (73%) | 496 (98%) | 4 | 0.3% | 76.1% | 3.0 | 8.7 |
+| `b-hare3-prev-keep` | 436 (87%) | 80 (82%) | 356 (88%) | 345 (68%) | 472 (94%) | 8 | 3.7% | 70.8% | 3.2 | 8.8 |
+| `b-hare3-prev-keepc` | 442 (88%) | 84 (86%) | 358 (88%) | 357 (71%) | 476 (94%) | 6 | 3.3% | 72.5% | 3.7 | 9.2 |
+| `b-hare6-prev` | 432 (86%) | 81 (83%) | 351 (86%) | 347 (69%) | 484 (96%) | 6 | 2.2% | 74.3% | 5.3 | 10.1 |
+
+**Against `b`** (points right with the lower end; marks within 3 widths with the interval). No way has a new stretch over 5 s off the ball.
+
+| way | Fairport 05.30 | within 3 widths | Lakefront 06.07 | within 3 widths |
+|---|---|---|---|---|
+| `b-hare1s-prev` | -12.5 (-18.4) | -22 (-38 to -7) | -5.2 (-10.7) | -29 (-55 to -3) |
+| `b-hare2s-prev` | -10.0 (-15.9) | -13 (-28 to +2) | -3.0 (-7.6) | -22 (-42 to 0) |
+| `b-hare3s-prev` | -9.6 (-15.6) | -10 (-24 to +5) | 0.0 (-3.8), near +4.1, far -1.0 | -11 (-31 to +8) |
+| `b-hare3-prev-keepc` | -5.0 (-10.2) | -7 (-21 to +10) | -3.6 (-9.7) | -22 (-54 to 0) |
+| `b-hare6-prev` | -8.9 (-13.9) | -13 (-26 to +1) | -5.6 (-12.0) | -32 (-64 to -10) |
+
+Every way fails the closed rule. `b-hare3s-prev` is the first way with a few tiles inside its marks part on a game; there it fails by the hours alone (8.7).
+
+**Against the raw twin,** marks right:
+
+| way | Fairport 05.30 | Lakefront 06.07 | by the rule |
+|---|---|---|---|
+| `b-hare1s-prev` | +11 (+2 to +20) | +80 (+53 to +117) | better |
+| `b-hare2s-prev` | +10 (-6 to +23) | +46 (+25 to +74) | not shown to be better |
+| `b-hare3s-prev` | +6 (-2 to +15) | +31 (+12 to +59) | not shown to be better |
+| `b-hare3-prev-keep` | +7 (+1 to +12) | +7 (-2 to +17) | not shown to be better |
+| `b-hare3-prev-keepc` | +19 (+8 to +30) | +13 (-1 to +31) | not shown to be better |
+
+Against `b-hare6-prev`, no verdict: `b-hare2s-prev` -3 (-14 to +7) and +13 (-10 to +45); `b-hare3s-prev` -2 (-13 to +8) and +28 (+10 to +56), with 3 tiles a look in place of 5.
+
+**Balls handed over,** near and far, of 280 and 504. Raw: K = 1 184 (57, 127) and 297 (66, 231); K = 2 198 (60, 138) and 328 (75, 253); K = 3 201 (63, 138) and 347 (81, 266); K = 6 214 (65, 149) and 369 (89, 280). Scorer's: K = 1 190 (61, 129) and 360 (85, 275); K = 2 198 (63, 135) and 371 (90, 281); K = 3 204 (64, 140) and 378 (95, 283). `-keep` 206 and 354, `-keepc` 212 and 368. On Fairport 05.30 the scorer finds the ball hardly more often in the far half, and that is where every way loses.
+
+**The kept place can hold a wrong thing.** Longest hold away from the strong path: on Fairport 05.30 5.7 s for both forms and their twin; on Lakefront 06.07 the same 37.7 s for all, and the next one 20.1 s (`-keep`) and 18.5 s (`-keepc`) against 14.0 s. Time in such holds 223 and 221 s against 169 s.
+
+**Changed against the reports before.** `b` is the same at every mark. `b-hare6-prev` went from 221 to 212 right on Fairport 05.30 (1 won, 10 lost) and from 450 to 432 on Lakefront 06.07 (0 won, 18 lost); within 3 widths from 193 to 185 and from 360 to 347. `b-hare3-prev` went from 210 to 204 and from 444 to 429; within 3 widths from 184 to 181 and from 354 to 342. Two things changed at once, the mended rule for a tile not looked at and players at every 4th look in place of every look; this count does not part them. The earlier rows of these two ways flattered them, and so in all likelihood did those of `b-hare6-prev-twice`, which is being counted again.
+
+**K for the candidate.** The two texts of the rule, both written before a row was read, do not say the same. The first takes K "from the table of the three ways", of those under 8 hours: in that table only K = 1 is (7.5 and 7.7 h). The text for `mined` repeats it as under 8 hours "with their second choosing": then none is, and the most marks right decide, K = 3 (670 of 784, against 654 and 636). That was noticed after the rows were read. Both second choosings are counted and both are reported.
+
+## 2026-12-26 — Planned: two rows that save hours on the retrained Hare's finds, the candidate without a search for players (`-twice-noplayers`) and the Hare at every second look. Written before one of its finds is on the machine that counts
+
+Added to the rule below for the counts on `mined`'s finds. The search of a strip of the field did not pass its own rule for the new model, so the Hare's crops of the whole field stay in the hours, about 4.1 h a game, and the candidate reckons over 8. Two rows each leave out a known part. Both belong to the second round, on both games.
+
+- **`-twice-noplayers`:** the candidate, both its choosings, with no player found at any look. The finds and tiles are the candidate's. It saves the players' search, 0.8 h at every 4th look. Without players the chooser charges no find beside the field for lying far from them, and the camera, which turns to the players where the path has no place, turns to the middle of the picture instead. So "in the picture" can fall where "right" does not; it is printed.
+- **`-2nd-twice`:** as ruled before, with the mending: the Hare at every second look with one find, Detector B alone between. Here it is also judged against the candidate.
+
+Known beforehand, from `level`'s finds and for the Hare alone, not for a pointer: without the charge 7 of 74 marks that were not right changed and 2 of 260 right ones were at risk. That was an estimate and not a count of paths. For a pointer nothing is known.
+
+**Judged** by the closed rule against `b` with the hours, as every row, and each against the candidate: "as good as the candidate" only if the paired difference in marks right and the one in marks within 3 ball widths each have an interval that includes zero or lies above it, on both games, and there is no new stretch over 5 s off the ball; otherwise "worse". An interval that includes zero does not show that nothing is lost, so its lower end is given with the word. The two savings are not put together in one row here. "With strips" stays empty for `mined`.
+
+**Order.** Fairport 05.30 may be counted before Lakefront's finds are there. The candidate's K needs both games, so the second round waits for the first round of both.
+
+## 2026-12-26 — Planned: the same ways on the finds of a retrained Hare (`mined`). Written before its finds are on the machine that counts
+
+The Hare trained with its own wrong finds as "not the ball" examples lists the ball as its best find far more often at the marks of these games, and has about a fifth of the wrong finds of 0.3 or more. Every way so far was counted on the finds of the model before it (`level`). The ways are counted again on the finds of `mined`, unchanged, on Fairport 05.30 and Lakefront 06.07. Neither game is in its training; but the arms of that training were compared on marks of these games, and Detector B was trained on both.
+
+**First round.** `b`; `b-hare6-prev`; K = 1, 2, 3 in raw order (`b-hareK-prev`) and in the scorer's order (`b-hareKs-prev`); `b-hare3-prev-keep` and `-keepc`; `b-hare-mix0` (the Hare alone); `b-hare-w1a` and `b-hare-w1d` (one window that follows, without and with Detector B asked). Known beforehand from `level`'s finds on Fairport 05.30, of 280 marks: 195 right for `mix0`, 72 for `w1a`, 177 for `w1d`; on Lakefront 376 of 504 for `mix0`.
+
+**The first path of the candidate** is chosen by the rule already written for `level`'s finds, now among the six ways with K = 1, 2, 3 in both orders: of those inside the closed rule's marks part on both games the one with the fewest tiles a look; if none is, the one with the most marks right on both games together of those under 8 reckoned hours with their second choosing; if none is under 8 hours, the most marks right. At equal numbers raw order goes first, because it needs no scorer.
+
+**Second round.** The candidate (the first path's `-twice`), its `-keep` and `-keepc`, and the Hare at every second look with one find (`-2nd`, with `-twice`) in the order of the candidate. If a keeping form is better than its twin by the rule for these forms, its `-twice` is counted too and is the candidate.
+
+**Judged** by the closed rule against `b` with the hours, as before; beside it the paired interval within 3 ball widths. "The retrained Hare helps this way" only if the paired difference in marks right to the same way on `level`'s finds has its interval above zero on both games and there is no new stretch over 5 s off the ball. For raw against the scorer's order the paired difference is given for each K.
+
+**Said in the first line of the result.** The scorer's weights were fitted on `level`'s finds of the other game and are used unchanged on `mined`'s; they are not fitted again. The chooser's prices and the limits of the ways (0.2, 0.3, 0.4) were set on `level`'s scores and stay too: if `mined` scores lower or higher as a whole, that is part of the result.
+
+**Third game, Fairport 05.28:** `b` and what leads after both rounds: the way inside the marks part on both games with the fewest hours; if none is inside, the one with the most marks right on both games together of those under 8 hours. With it goes `level`'s candidate if that is another way. Nothing is chosen on that game.
+
+The 150 px limit and the ideas of low priority wait behind this.
+
+## 2026-12-26 — Intervals already reported, read again with the marks of each draw: no verdict changes
+
+Commit cefc50f6 mends what the entry below names. The saved rows of the finished counts were judged again. The net counts stay; only the intervals move, by up to 5 points at the lower end. Lower end of the difference in marks right against `b`, marks in play, in points:
+
+| way | Fairport 05.30, was | now | Lakefront 06.07, was | now |
+|---|---|---|---|---|
+| `b-hare6-prev` | -13.6 | -10.6 | -6.0 | -6.2 |
+| `b-hare6-prev-twice` | -10.0 | -8.1 | -5.2 | -5.5 |
+| `b-hare-h` | -19.6 | -15.1 | -19.0 | -16.4 |
+| `b-hare-h-twice` | -19.6 | -15.2 | -17.5 | -15.7 |
+| `b-hare-mix0` | -24.6 | -22.3 | -24.0 | -28.1 |
+| `b-hare-mix0r` | -27.5 | -24.1 | -19.0 | -20.1 |
+| `b-hare-mix0rs` | -27.9 | -25.6 | -19.4 | -23.2 |
+
+Within 3 ball widths, second choosing against the first path: `b-hare6-prev` +18 (+6 to +28) and +75 (+27 to +103); `b-hare-h` +12 (0 to +22) and +69 (+30 to +95).
+
+The ways with a few tiles were counted with finds of tiles not looked at and with the last place carried over half-time. `b-hare6-prev` and its second choosing are counted again; `b-hare-h` is not, it failed by far and the mending can only take finds away from it.
+
+**Detector B's list ends at 12 finds a frame.** Every frame has 12, the last with a score of 0.08 in the middle. Of the tiles the Hare points at in raw order, 29 and 32% (K = 1), 49 and 50% (K = 3), 58 and 58% (K = 6) have no find in the list. At the marks where the ball lies in such a pointed tile this happens at 0 of 153 and 1 of 223, 3 of 196 and 5 of 344, 5 of 217 and 9 of 387: at most 2% of the marks can have been lost to the cut.
+
+## 2026-12-26 — Mended before the count: what a pointer way may see, its intervals and its hours; and two forms that keep the last place (`-keep`, `-keepc`). Written before any row of a way in the scorer's order is read
+
+An independent review read the code of these counts. Four faults touch the rows of every way with a few tiles; they are mended before the ways in the scorer's order, the candidate and the row with the Hare at every second look are counted. A count of the first of these on the unmended code was running when this was written; it is not used.
+
+**Mended.**
+
+1. *A find of a tile that was not looked at.* The tiles overlap by 64 px, and a find in the overlap was given to a way if any tile it lies in was looked at. Now only if the tile whose centre is nearest to it was. The saved finds do not say which tile made them, so this is the strict reading; the truth lies between the two. Measured from the finds alone, balls handed over in raw order fall from 188 to 184 of 280 (K = 1), 200 to 198, 201 to 201 and 216 to 214 (K = 2, 3, 6) on Fairport 05.30, and from 318 to 297 of 504, 343 to 328, 361 to 347 and 375 to 369 on Lakefront 06.07.
+2. *The Hare at every second look:* the scorer now reads only the looks at which the Hare searched. The plan below had left that as a flattering remainder.
+3. *A half begins anew:* Detector B's last place and the players seen last no longer cross the half-time gap. The players belong to every way that has them at every 4th look.
+4. *Intervals.* The passages are drawn again and again; the net count of a draw was divided by the marks of the game and not by the marks of that draw. Now by its own. All intervals from here on are of this kind.
+
+**Hours.** The tile between two looks is charged only where the path has a place. The second choosing needs the frames between the looks, so the film is read once more: 0.21 h, of which 0.05 was charged. The hours reported come from `tiles-all.csv`. The hours in the printed game table charge `-twice` double and are not used.
+
+**A folder is one setting.** `count_ways` writes down the inputs and options a folder was begun with and refuses to go on with others.
+
+**Said beside the rule, no change of it.** The closed rule judges "right", within 5 degrees, which is looser than the goal of 3 ball widths. After the review, on 2026-12-26, the same paired interval for "within 3 widths" was added beside it.
+
+**Limits that stay.** The tile between two looks and the centred square of `-keepc` are cut from the finds of a fixed grid; a live tile centred there would see a ball at its edge worse and a ball at a grid edge better. Detector B's saved list ends at 12 finds a frame, so a ball in a tile looked at can be missing if 12 surer finds lie elsewhere; how often such a tile has no find in the list is counted. "Gaps over 5 s" counts all stretches without a position; the closed rule's stretches count if a mark in play lies in them, whole; two sightings 101 frames apart count as 5.05 s. A look that a finder lacks shifts the count of every second look. Near and far part at 1,000 px in a picture 2,160 high.
+
+**Two forms that keep the last place.** They were found afterwards on these two games, by a replay with a copy of the chooser: K = 3 in raw order went from 212 to 226 right of 280 and from 443 to 447 of 504 with the centred form. That replay had the unmended rule of point 1. Today a pointer way forgets Detector B's last place as soon as one look finds nothing.
+
+- `-keep`: the last place is Detector B's best kept find of 0.2 or more at the latest look that had one, in the same half. The grid tile that holds it is looked at until a new find of 0.2 or more replaces it.
+- `-keepc`: the same with a square of 560 px centred on the last place in place of the grid tile. It counts as a tile of its own at every look. Its finds are all saved finds inside it.
+
+Counted on both games: `b-hare3-prev-keep` and `-keepc` against `b-hare3-prev`, and for the candidate's K `b-hareKs-prev-keep` and `-keepc` against `b-hareKs-prev`. Judged by the closed rule against `b` with the hours. A form is "better than its twin" only if the interval of the marks right lies above zero on both games and it has no stretch over 5 s off the ball where the twin has none; else "not shown to be better". Printed beside it: time on a wrong object and the longest hold away from the strong path, because a kept place can hold a wrong thing. If a form is better than its twin for the candidate's K, the candidate takes it as its first path; if both are, the one with more marks right on both games together. 0.2 is not changed.
+
+**Order in one folder a game:** the ways in the scorer's order and their twins, `b-hare3-prev-keep` and `-keepc`, the Hare at every second look with its second choosing, and `b-hare6-prev-twice` once more under the mended rule; then, with K chosen, the candidate's forms.
+
+## 2026-12-26 — Result, second game: with a second choosing `b-hare6-prev` has 86% of the marks within 3 widths on Lakefront 06.07 and fails the closed rule by the interval only
+
+Detector B was trained on this game too. MacBook, commit 25248a80, 504 marks in play (near 98, far 406). Players at every look for `b` and `b-hare6-prev`, at every 4th for `b-hare-h`. "With strips" waits for the measured ratio.
+
+| way | right | near | far | within 3 widths | in the picture | gaps over 5 s | wrong object | with the strong path | tiles a look | hours as counted | with players every 4th look | with strips |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `b` | 460 (91%) | 86 (88%) | 374 (92%) | 379 (75%) | 497 (99%) | 7 | 1.7% | 86.8% | 60 | 42.1 | 39.7 | - |
+| `b-hare6-prev` | 450 (89%) | 91 (93%) | 359 (88%) | 360 (71%) | 491 (97%) | 3 | 1.4% | 76.0% | 5.3 | 12.5 | 10.1 | |
+| `b-hare6-prev-twice` | 454 (90%) | 91 (93%) | 363 (89%) | 435 (86%) | 491 (97%) | 3 | 1.3% | 77.9% | 6.3 | 13.9 | 11.5 | |
+| `b-hare-h` | 408 (81%) | 80 (82%) | 328 (81%) | 319 (63%) | 457 (91%) | 30 | 5.6% | 65.9% | 1.8 | 5.7 | 5.7 | |
+| `b-hare-h-twice` | 411 (82%) | 80 (82%) | 331 (82%) | 388 (77%) | 459 (91%) | 31 | 6.0% | 67.3% | 2.8 | 7.0 | 7.0 | |
+
+**Within 3 ball widths by the mark's distance from a look, before and after**
+
+| way | at a look (231) | 4 frames away (244) | other (29) | all, net (interval) |
+|---|---|---|---|---|
+| `b-hare6-prev` | 191 (83%) to 194 (84%) | 150 (61%) to 220 (90%) | 19 to 21 | +75 (+17 to +153) |
+| `b-hare-h` | 157 (68%) to 162 (70%) | 137 (56%) to 199 (82%) | 25 to 27 | +69 (+19 to +135) |
+
+- **Closed rule against `b`:** `b-hare6-prev-twice` -1.2 points, lower end -5.2 (may be -4), near +5.1, far -2.7, no new stretch over 5 s: it fails by the lower end alone, and by the hours. `b-hare-h-twice` -9.7 (-17.5), near -6.1, far -10.6: fails on the marks, at 7.0 hours.
+- **Right positions against the first path:** `b-hare6-prev` 5 won, 1 lost, +4 (-1 to +10); `b-hare-h` 4 and 1, +3 (-2 to +9).
+- **Longest hold on a wrong object** against the strong path 12.0 s for both, before 37.7 s; by the marks none and 2.0 s, as before.
+- **Both games.** 646 of 784 marks within 3 widths (82%) for `b-hare6-prev-twice`, 577 (74%) for `b`. The gain is at the marks 4 frames away; at a look it is 83 to 84%, so there the limit is now how close Detector B's find lies to the ball, or whether the path is on it at all. The interval is wide because these marks come in runs.
+- **Neither way is inside the closed rule's marks part on both games,** so the second choosing alone does not name a design. Its first path has to lose fewer balls.
+
+## 2026-12-26 — Result, first game: a second choosing with a tile between two looks (`-twice`) brings 18 more marks within 3 widths to `b-hare6-prev` on Fairport 05.30; both ways still fail the closed rule
+
+Detector B was trained on this game. The tile between two looks was found to help on these marks before (`+tile`, below). MacBook, commit 25248a80, 280 marks in play (near 70, far 210). Hours with players at every look as counted for `b` and `b-hare6-prev`, at every 4th look for `b-hare-h`. The column "with strips" is empty until the ratio is measured on real frames.
+
+| way | right | near | far | within 3 widths | in the picture | gaps over 5 s | wrong object | with the strong path | tiles a look | hours as counted | with players every 4th look | with strips |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `b` | 237 (85%) | 63 (90%) | 174 (83%) | 198 (71%) | 270 (96%) | 4 | 4.9% | 79.6% | 45 | 32.8 | 30.4 | - |
+| `b-hare6-prev` | 221 (79%) | 62 (89%) | 159 (76%) | 193 (69%) | 260 (93%) | 3 | 13.8% | 68.8% | 5.1 | 12.2 | 9.8 | |
+| `b-hare6-prev-twice` | 227 (81%) | 62 (89%) | 165 (79%) | 211 (75%) | 268 (96%) | 5 | 13.5% | 70.6% | 6.1 | 13.6 | 11.2 | |
+| `b-hare-h` | 215 (77%) | 61 (87%) | 154 (73%) | 187 (67%) | 262 (94%) | 11 | 10.7% | 62.8% | 1.9 | 6.3 | 6.3 | |
+| `b-hare-h-twice` | 215 (77%) | 61 (87%) | 154 (73%) | 199 (71%) | 264 (94%) | 14 | 10.7% | 64.5% | 2.9 | 7.6 | 7.6 | |
+
+**Within 3 ball widths by the mark's distance from a look, before and after**
+
+| way | at a look (146) | 4 frames away (104) | other (30) | all, net (interval) |
+|---|---|---|---|---|
+| `b-hare6-prev` | 119 (82%) to 121 (83%) | 56 (54%) to 68 (65%) | 18 to 22 | +18 (+5 to +35) |
+| `b-hare-h` | 114 (78%) to 115 (79%) | 55 (53%) to 63 (61%) | 18 to 21 | +12 (0 to +25) |
+
+- **Closed rule against `b`:** both fail on the marks. `b-hare6-prev-twice` -3.6 points (lower end -10.0), near -1.4, far -4.3; `b-hare-h-twice` -7.9 (-19.6), near -2.9, far -9.5. No new stretch over 5 s. `b-hare-h-twice` is under 8 hours, `b-hare6-prev-twice` is not.
+- **Right positions against the first path:** `b-hare6-prev` 6 marks from wrong to right and none back, +6 (+1 to +12). `b-hare-h` 2 and 2, 0 (-4 to +4).
+- **Holds on a wrong object** against the strong path: longest 7.7 s for both, before 7.7 and 11.0 s; by the marks 3.7 and 3.2 s, before 3.7 and 2.4 s. Time on a wrong object hardly moves.
+- **What it says.** The tile sharpens a path that is already on the ball, and it does so where it was meant to, between the looks. It does not find a lost ball: marks without a position stay 31 and 47 (31 and 46 before). `b-hare6-prev-twice` has more marks within 3 widths than `b`, 211 to 198, +13 (-3 to +30), with 10 fewer right.
+- **Correction of the hours in the plan for the candidate (below).** A second choosing takes 1.01 h for the choosing, not 0.68: it works on twice the looks. So the candidate needs 8.0 hours on Fairport 05.30 and 8.2 on Lakefront 06.07 before its first path's own tiles, not 7.7 and 7.9. What follows from it is unchanged.
+
+## 2026-12-26 — Planned: a cheaper form beside the candidate, the Hare at every second look (`b-hare1s-prev-2nd-twice`); hours in two columns. Fixed before a way in the scorer's order is counted
+
+Known beforehand: in a throwaway table of this morning on Fairport 05.30 the Hare at every second look handed over 174 balls against 206 at every look (193 with two tiles at the last place), and `b-hare-h` lacked finds with fewer looks of the Hare. This row is a hedge in case the Hare's crops of the whole field do not become cheaper; if they do, the candidate stays the design.
+
+**The form.** Nothing else differs from `b-hare1s-prev` and `-twice`.
+
+- The Hare searches at the first look of each half and at every second look after it, so every 16th frame. A half begins where two looks are farther apart than usual.
+- At the Hare's looks Detector B sees at most 2 tiles: the one at its own best kept find of the look before (0.2 or more, as in `b-hareK-prev`), and the one at the best find of the Hare in the scorer's order. If both are the same tile it is seen once and not replaced by another.
+- At the looks between, Detector B sees the one tile at its own best kept find of the look before. If there was none it sees nothing at that look.
+- The scorer's order, its weights and the limit of 200 px are the candidate's. The scorer still reads the Hare's finds of all looks of the game when it counts how often something is found at a place; a real search at every second look would give it half of them. That flatters this row a little and is not corrected.
+- The path from these finds is chosen a second time with a tile between two looks, as for the candidate. Players at every 4th look.
+
+**Counted** once, on Fairport 05.30 and Lakefront 06.07, in the candidate's folders and on its commit: the closed rule against `b` with all columns, its first path without the second choosing beside it, and the marks gained and lost against the candidate with the interval. K stays 1 whatever K the candidate gets.
+
+**Hours in two columns, for every pointer way from now on.** "As counted" is the reckoned number of all tables so far. "With strips" is the same with the hours of the Hare's crops of the whole field multiplied by the ratio that is measured today on real frames for searching the field in strips in place of single crops. The column stays empty until that number is there. A ratio from a made-up picture is not used. The closed rule is judged on the hours as counted.
+
+## 2026-12-26 — Planned: the candidate, the pointer in the scorer's order with a second choosing (`b-hareKs-prev-twice`), its third game Fairport 05.28, and its limit of 150 px. Fixed before a way in the scorer's order is counted
+
+Written while `-twice` is being counted on Fairport 05.30 with its table unread, and before a tile or a path of `b-hareKs-prev` is counted.
+
+**The candidate.** The first path is one of `b-hare1s-prev`, `b-hare2s-prev`, `b-hare3s-prev` (entry below). The second choosing is the one of `-twice`, unchanged: one tile of Detector B at the frame between two looks. K is taken from the table of the three ways:
+
+1. Of the ways inside the marks part of the closed rule on both games (points, near and far, no new stretch over 5 s), the one with the fewest tiles a look, both games' means averaged.
+2. If none is inside, the one with the most marks right, both games added, of those whose reckoned hours are under 8 on both games.
+3. If none is under 8 hours on both games, the one with the most marks right. (This third step was added here; the order given had two.)
+
+**Counted,** in the same folders and on the same commit as the three ways: the candidate on Fairport 05.30 and Lakefront 06.07, players at every 4th look. The closed rule against `b` with all columns; against its first path the marks gained and lost with the interval; and within 3 ball widths, before and after, in three groups of marks: at a look, 4 frames away, other.
+
+**The third game.** Fairport 05.28, whose marks no pointer way has been judged on: `b`, `b-hare6-prev`, the candidate's first path and the candidate, same columns. The scorer's weights are those fitted on the other two games together (`weights_fit_both.json`). K is not chosen again there. Detector B was trained on all three games, so none of the three says how the candidate does on a game new to Detector B. The scorer has not seen Fairport 05.28.
+
+**The limit beside the field.** For the candidate alone the Hare's finds farther than 150 px beyond the outline are dropped before the best K are taken (`b-hareKs-prev-150-twice`), on Fairport 05.30 and Lakefront 06.07, against the candidate. The scorer's probabilities are the same; its count of finds elsewhere is not made again on the narrower finds. 100 px is not counted: 8 of 280 and 22 of 504 marks lie beyond it, more than the closed rule allows to be lost.
+
+**Known beforehand: the hours.** With the Hare's crops of the whole field at every look and a second choosing, the reckoned hours are 7.7 on Fairport 05.30 and 7.9 on Lakefront 06.07 before the first path's own tiles, and each tile a look adds 0.62. The first path needs about one tile or more. So the candidate cannot pass the hours part of the closed rule in this form, whatever its marks. Its marks say whether it is worth making the Hare's part cheaper.
+
+**Order.** The candidate and the third game go before the limit. Finds of the best 24, `-8c12` and the score map are counted only when the computer would stand idle; `mix0v` is not counted, and neither are the limits of 150 and 100 px for `mix0`, `b-hare6-prev` and `b-hare-h`.
+
+## 2026-12-26 — Planned: the pointer's tiles chosen in the scorer's order (`b-hare1s-prev`, `b-hare2s-prev`, `b-hare3s-prev`). Fixed before a tile or a path is counted
+
+Known beforehand: the scorer's three pieces were chosen on the marks of these two games (its weights always come from the other game), and Detector B was trained on both. At 405 marks of the two games the ball is the Hare's best find at 200 in raw order and at 272 in the scorer's; among the best 3 at 279 and 319; among the best 6 at 310 and 336. The results of `b-hare3-prev` and `b-hare6-prev` further below are known too.
+
+**Why.** A pointer needs only the order of the Hare's finds, not their scale, and the scale is what `mix0r` failed on. The scorer's best 3 hold the ball a little more often than the raw best 6. If the paths follow, fewer tiles of Detector B do the same work.
+
+**Counted,** Fairport 05.30 and Lakefront 06.07, MacBook, one commit. `b-hareKs-prev` for K = 1, 2, 3 is `b-hareK-prev` with one change: before the best K are taken, the Hare's finds of the look are put in the order of the scorer's probability (form "whole game", weights fitted on the other game, no threshold; equal ones stay in the Hare's order). The tile at Detector B's own last best find stays, and the chooser reads Detector B's finds alone.
+
+**The twins are counted again.** `b-hare3-prev` and `b-hare6-prev` were counted with players at every look, and Lakefront on another computer. Here all ways have players at every 4th look: the three new ones and, in raw order, K = 1, 2, 3 and 6. `b` stays as it is, players at every look. So every pair is from one count, and the rows of K = 3 and 6 may differ from the tables below.
+
+**Judged.**
+
+1. The closed rule against `b` with the reckoned hours, for each way. The scorer's 7 to 10 s a game are added to nothing.
+2. Against its raw twin of the same K a way is "better" only if the interval of the marks right lies above zero on both games and it has no stretch over 5 s off the ball where the twin has none; else "not shown to be better".
+3. For K = 2 and 3 in the scorer's order the paired difference against `b-hare6-prev` with its interval, without a verdict.
+
+**Printed:** right, near, far, within 3 ball widths, in the picture, gaps over 5 s, time on a wrong object, with the strong path, tiles a look, hours. Before the paths, for each way: balls handed over, near and far. That is, at how many marks in play Detector B has a find within 60 px of the ball in one of the chosen tiles, at the look nearest to the mark.
+
+Nothing is changed after a count. If a way in the scorer's order with K = 2 or 3 is inside the marks part of the closed rule on both games, it is counted once more as the first path of the second choosing (`-twice`). Counted after `-twice` and before `-8c12`.
+
+## 2026-12-26 — Result, second game: the Hare asked by a signal (`b-hare-h`) fails on Lakefront 06.07 too, at 5.7 hours. It ends here
+
+0.4 and two places were read from a throwaway count on Fairport 05.30; Detector B was trained on all three games, so on a new game its tile will give a sure find less often and the Hare will look more often than here. MacBook, commit 5c2b4212, 504 marks in play (near 98, far 406). Players at every 4th look for `b-hare-h` and `mix0`. `b-hare6-prev` is from the count at commit b7f0d819 on the 4070 laptop; its share with the strong path was not made.
+
+| way | right | near | far | within 3 widths | in the picture | gaps over 5 s | wrong object | with the strong path | tiles a look | hours |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `b` | 460 (91%) | 86 (88%) | 374 (92%) | 379 (75%) | 497 (99%) | 7 | 1.7% | 86.8% | 60 | 42.1 |
+| `b-hare-h` | 408 (81%) | 80 (82%) | 328 (81%) | 319 (63%) | 457 (91%) | 30 | 5.6% | 65.9% | 1.8 | 5.7 |
+| `b-hare6-prev` | 450 (89%) | 91 (93%) | 359 (88%) | 360 (71%) | 491 (97%) | 3 | 1.4% | - | 5.3 | 12.5; 10.1 with players at every 4th look |
+| `mix0` | 376 (75%) | 52 (53%) | 324 (80%) | 292 (58%) | 447 (89%) | 0 | 15.6% | 58.4% | 0 | 6.9 |
+
+- **Read first.** Time on a wrong object in play 5.6%. Longest hold on a wrong object against the strong path: 37.7 s for the path and for the last place, and `b` has the same one; by the marks 2.0 s. Of the last place's 148 holds of 2 s or more against the strong path the tile had a find of 0.4 or more throughout at 9 (65.4 s together, the longest 37.7 s); by the marks at 0 of 1. The Hare searched at 46% of the looks.
+- **Closed rule against `b`:** fails on the marks. -10.3 points (lower end -19.0), near -6.1, far -11.3. No new stretch over 5 s without the ball by the marks; 5.7 h is under 8. Hours: film 1.23, reading 0.30, crops 1.93, tiles 1.09, players 0.80, choosing 0.34.
+- **Against `mix0`:** 82 marks gained, 50 lost, net +32 (-20 to +77): not clear.
+- **Where it loses to `b`:** no position at 57 marks and a wrong one at 39; `b` 12 and 32. The path has 30 gaps over 5 s in play, `b` has 7. As on 05.30 it lacks finds more than it is misled.
+
+**The path's stretches of 5 s or more, more than 60 px from the strong path.** By the marks there is none. The strong path is a stand-in and not the truth.
+
+| at second | frame | length, s | looks in it at which the Hare was asked |
+|---|---|---|---|
+| 1041 | 20760 | 12.0 | 20 |
+| 1054 | 21024 | 5.2 | 6 |
+| 1081 | 21560 | 5.6 | 0 |
+| 1975 | 39392 | 5.6 | 0 |
+| 1992 | 39736 | 8.8 | 1 |
+| 2302 | 45904 | 9.2 | 3 |
+| 2919 | 58216 | 37.7 | 0 |
+| 2958 | 58992 | 7.2 | 1 |
+| 3476 | 69320 | 5.2 | 8 |
+| 3786 | 75504 | 8.0 | 4 |
+| 3873 | 77256 | 6.4 | 1 |
+| 4525 | 90248 | 9.2 | 10 |
+
+In three of the twelve the Hare was never asked, in four more at 1 to 3 looks. Two of the twelve, at 2919 and 2958 s, are stretches of `b` too.
+
+**The rule's end.** It said the way ends if it fails on two of the three games. It failed on Fairport 05.30 and here, so it is not counted on Fairport 05.28. `b-hare-h` stays only as the way the second choosing (`-twice`) starts from.
+
+## 2026-12-26 — Planned: what a find costs the path chooser, three other prices for `mix0` (`-8p12`, `-8p24`, `-8c12`). Fixed before a path is counted
+
+**Cut the same day, before a path of any of the three was counted: only `-8c12` is counted.** `mix0r` stands as the count of `-8p12`, for the reason given below. `-8p24` falls away because the finds ranked 13 to 24 by the scorer's probability cost more than a miss. The rule for `-8c12` is unchanged. Added to its table: how many of each game's finds cost less than a miss (2.1) under the curve. The two curves were read before this note, after the rule: a find costs less than a miss from a score of about 0.75 on with the curve of Fairport 05.30, about 0.82 with that of Lakefront 06.07. It is counted after the second choosing (`-twice`).
+
+The idea came from an analysis of the 74 marks of Fairport 05.30 and Lakefront 06.07 at which `mix0` was offered the ball and did not take it; it is counted on the same two games. The scorer's form was found on them too. Its weights and the curve below are always fitted on the other game.
+
+**Why.** The chooser charges -log(score) for a find and 2.1 for a look without one, as if the Hare's score were a probability. It is not: of the finds of 0.5 to 0.6 offered at those marks 25 of 668 are the ball, and each costs 0.61. So a middling find at every look is cheaper than a good ball with gaps. At 51 of the 58 marks where the ball can be followed the looks without it are the largest extra cost. On fixed rival paths, which cannot adapt, the scorer's probability as the price turned 64 of the 74 and put 10 of 260 right marks at risk; a curve on the raw score 47 and 10.
+
+**What was counted already.** `mix0r` (results above) had this price: -log of the scorer's probability, the best 12 by it, a miss at 2.1. It differs from `-8p12` in one thing, the chooser's drop of finds under 0.05. Its finished paths have 38 of the 74 marks right (no position at 23) and 28 of the 260 not (no position at 25). A find under 0.12 costs more than a miss, so the finds that come back in `-8p12` are taken only where they save a new start. This was read before this rule was written.
+
+**The three forms.** The Hare's finds, looks, players and all other costs as in `mix0`; the code of the chooser is unchanged.
+
+- **`-8p12`:** the score of a find is the scorer's probability, form "whole game". The best 12 by it are given. The drop under 0.05 is off.
+- **`-8p24`:** the same with the best 24.
+- **`-8c12`:** the best 12 by the Hare's score, as today. The score handed on is the share of finds of that score that are the ball, read off one curve: a logistic fit with the logarithm of the odds of the Hare's score as its only input. It rises everywhere, so the order stays, and it goes on below 0.4 without a special case. Fitted on the other game: all marks in play at most 2 frames from a look; at each the best 12 finds of 0.05 or more; the find nearest to the ball and within 3 ball widths of it (30 px at least) is the ball, others that near are left out, all else is not the ball. Each find counts once. Finds the Hare gave less than 0.05 are dropped as today; the drop under 0.05 of the new score is off.
+
+The chooser clips a score at 0.001 (6.9). Two of its steps read the score too and therefore see the new one: a find of 0.3 or more near a place forbids a long jump away from it, and the step that removes fixed things sees the finds that are no longer dropped.
+
+**Judged.** By the closed rule against `b`, with the hours (the scorer's 7 to 10 s a game are added to nothing). Beside it against `mix0` on the same marks: a form is "better than `mix0`" if the interval of the marks right lies above zero on both games and it has no stretch over 5 s off the ball where `mix0` has none; else "not shown to be better".
+
+**Printed for each form:** right, near, far, within 3 ball widths, in the picture, gaps over 5 s, time on a wrong object, with the strong path, marks without a position; of the 74 marks how many are right, of the 260 how many are not. No setting is changed after a count.
+
+**What follows.** The same price was to go into `b-hare6-prev` if `-8p12` or `-8p24` is better. It does not apply there: that chooser reads Detector B's finds, and the Hare only points. So that count falls away.
+
+**The limit of 50 px beside the field is not counted,** neither for `mix0` nor for the pointers, against the plan below: it removes the ball itself at 18 of 280 and 38 of 504 marks. 150 and 100 px stay.
+
+## 2026-12-26 — Result, first game: the Hare asked by a signal (`b-hare-h`) fails on the marks on Fairport 05.30, at 6.3 hours
+
+0.4 and two places were read from a throwaway count on Fairport 05.30; Detector B was trained on all three games, so on a new game its tile will give a sure find less often and the Hare will look more often than here. MacBook, commit 5c2b4212, 280 marks in play (near 70, far 210). Players at every 4th look for `b-hare-h` and `mix0`. `b-hare6-prev` is from the count at commit 50dbf61b.
+
+| way | right | near | far | within 3 widths | in the picture | gaps over 5 s | wrong object | with the strong path | tiles a look | hours |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `b` | 237 (85%) | 63 (90%) | 174 (83%) | 198 (71%) | 270 (96%) | 4 | 4.9% | 79.6% | 45 | 32.8 |
+| `b-hare-h` | 215 (77%) | 61 (87%) | 154 (73%) | 187 (67%) | 262 (94%) | 11 | 10.7% | 62.8% | 1.9 | 6.3 |
+| `b-hare6-prev` | 221 (79%) | 62 (89%) | 159 (76%) | 193 (69%) | 260 (93%) | 3 | 13.8% | 68.8% | 5.1 | 12.2; 9.8 with players at every 4th look |
+| `mix0` | 195 (70%) | 50 (71%) | 145 (69%) | 159 (57%) | 244 (87%) | 1 | 24.0% | 51.1% | 0 | 6.7 |
+
+- **Read first.** Time on a wrong object in play 10.7%. Longest hold on a wrong object against the strong path: 11.0 s for the path, 22.7 s for the last place; by the marks 2.4 s and 3.7 s. Of the last place's 144 holds of 2 s or more against the strong path the tile had a find of 0.4 or more throughout at 2 (10.6 s together, the longest 6.9 s); by the marks at 1 of 2. The Hare searched at 61% of the looks.
+- **Closed rule against `b`:** fails on the marks. -7.9 points (lower end -19.6), near -2.9, far -9.5; no new stretch over 5 s without the ball; 6.3 h is under 8. Hours: film 1.23, reading 0.30, crops 2.45, tiles 1.19, players 0.80, choosing 0.34.
+- **Against `mix0`:** 48 marks gained, 28 lost, net +20 (0 to +40), at 0.4 h less.
+- **Where it loses to `b`:** it has no position at 46 marks and a wrong one at 19; `b` 16 and 27. The ball is among the finds given at 207 marks (`b` 231). So it is short of finds more than it is misled.
+
+**The path's stretches of 5 s or more, more than 60 px from the strong path.** By the marks there is none. The strong path is a stand-in and not the truth.
+
+| at second | frame | length, s | looks in it at which the Hare was asked |
+|---|---|---|---|
+| 1082 | 21328 | 5.3 | 8 |
+| 1251 | 24664 | 6.1 | 13 |
+| 1628 | 32088 | 6.5 | 1 |
+| 1638 | 32280 | 11.0 | 1 |
+| 1764 | 34760 | 7.7 | 18 |
+| 1866 | 36784 | 5.3 | 1 |
+| 1985 | 39120 | 7.7 | 18 |
+| 3292 | 64872 | 6.9 | 3 |
+| 3647 | 71880 | 7.3 | 16 |
+
+The Hare was asked at least once in each. In four of the nine it was asked at 1 to 3 looks only: there Detector B's tile was sure of something else than the strong path for nearly the whole time. `b` itself has two such stretches, at 1641 s (7.7 s) and 3714 s (8.9 s); the first falls into the one at 1638 s.
+
+## 2026-12-26 — Planned: the pointer with the Hare's finds beyond 150, 100 and 50 px dropped (`b-hare6-prev-M`, `b-hare-h-M`). Fixed before a path is counted
+
+50 px was chosen after the table of finds and marks by distance beyond the outline on these two games was seen; 150 and 100 px were planned before any count.
+
+**Why here.** Where the chooser reads the Hare's own finds, a narrower limit throws away the ball itself at the marks beyond it (beyond 50 px 18 of 280 on Fairport 05.30, 38 of 504 on Lakefront 06.07). A pointer only says where Detector B looks, and Detector B's own tile at the last place can follow a ball beyond the limit.
+
+**Counted,** both games, M = 150, 100 and 50: `b-hare6-prev-M` and `b-hare-h-M`, each as its way without M (`b-hare6-prev`, `b-hare-h`), with the Hare's finds farther than M beyond the outline dropped before its best places are taken, so that places inside move up. Detector B's finds are not narrowed. `mix0-50` goes beside `mix0-150` and `mix0-100` as a row for completeness.
+
+**Read:** the closed rule against `b` with all its columns, and each way against the same way without M; hours with the crops such a search takes; and for every limit the marks in play whose ball lies beyond it and how many of them the way still has right. Counted last, after `b-hare-h`, the second choosing and `mix0-24`.
+
+## 2026-12-26 — Result, second game: the finds scored again gain on Lakefront 06.07, but not clearly, and stay far behind `b`. The re-scoring ends here
+
+The scorer's form was found on the marks of this game and Fairport 05.30; the weights used here come from Fairport 05.30 alone. MacBook, commit 5c2b4212, 504 marks in play (near 98, far 406). Players at every 4th look for the three `mix0` ways.
+
+| way | right | near | far | within 3 widths | in the picture | gaps over 5 s | wrong object | with the strong path | hours |
+|---|---|---|---|---|---|---|---|---|---|
+| `b` | 460 (91%) | 86 (88%) | 374 (92%) | 379 (75%) | 497 (99%) | 7 | 1.7% | 86.8% | 42.1 |
+| `mix0` | 376 (75%) | 52 (53%) | 324 (80%) | 292 (58%) | 447 (89%) | 0 | 15.6% | 58.4% | 6.9 |
+| `mix0r` | 399 (79%) | 70 (71%) | 329 (81%) | 314 (62%) | 472 (94%) | 8 | 2.6% | 59.9% | 6.9 |
+| `mix0rs` | 397 (79%) | 53 (54%) | 344 (85%) | 303 (60%) | 465 (92%) | 0 | 13.6% | 61.5% | 6.9 |
+
+- **Closed rule against `b`:** both fail. `mix0r` -12.1 points (lower end -19.0), near -16.3, far -11.1; `mix0rs` -12.5 (-19.4), near -33.7, far -7.4. `mix0`: -16.7 (-24.0).
+- **Against `mix0`:** `mix0r` 56 marks gained, 33 lost, net +23 (-5 to +51); `mix0rs` 44 gained, 23 lost, net +21 (-9 to +54). "Clearly better" was fixed as an interval above zero on each of both games. It holds on neither game, for neither way.
+- **At the marks the scorer does what it was made for:** the best find is within 60 px of the ball at 287 marks, not 185; one of the 12 given at 376, not 340.
+- **What the path is lost to changes.** Where the path has a place and is not right, `mix0` lies beside the field at 38 marks, `mix0rs` at 2; on a player `mix0` at 61 and `mix0rs` at 86. The scorer takes the path away from what lies beside the field and leaves it on players, as on 05.30.
+- **The scale:** `mix0r` has no position at 75 marks and a wrong one at 30; `mix0` 6 and 122; `mix0rs` 0 and 107. The longest run in which `mix0` was with the strong path and `mix0r` has no position is 2.0 s.
+- **Not shown to be better than `mix0`:** +23 and +21 marks here with intervals that reach below zero, -7 and -3 on Fairport 05.30. As a mending of `mix0`'s path the re-scoring ends. What stays is the finding that the outline and the furniture change which finds rank high; it goes on as an input for trainings, not as a filter.
+- **By the rules:** `b-hare-h` is not counted on these finds. `mix0-24` is counted in place of `mix0rs24`, because `mix0rs` was right at 3 marks fewer than `mix0` on 05.30.
+
+**Table a of the margins: where the Hare's wrong finds lie, both games.** Bands beyond the outline drawn by hand. Finds of 0.3 or more for each look of the game; wrong ones for each look at a mark; how often the best find is wrong and lies there; the marks in play whose ball lies there.
+
+| band | 05.30: finds a look | wrong a look | best find wrong | marks (280) | 06.07: finds a look | wrong a look | best find wrong | marks (504) |
+|---|---|---|---|---|---|---|---|---|
+| inside | 4.81 | 4.40 | 55 | 221 | 2.86 | 2.72 | 63 | 405 |
+| 0 to 25 px | 1.26 | 1.02 | 13 | 22 | 1.10 | 0.77 | 15 | 42 |
+| 25 to 50 px | 1.36 | 1.46 | 20 | 19 | 0.90 | 0.81 | 31 | 19 |
+| 50 to 100 px | 1.86 | 1.82 | 22 | 10 | 2.97 | 2.78 | 101 | 16 |
+| 100 to 200 px | 2.67 | 2.56 | 28 | 6 | 4.15 | 4.23 | 109 | 20 |
+| over 200 px | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 2 |
+
+Beyond 50 px lie 210 of the 319 wrong best finds on 06.07 and 50 of 138 on 05.30, and 38 of 504 and 18 of 280 marks in play. The Hare's crops end at 200 px.
+
+## 2026-12-26 — Planned: the path is chosen a second time, with one tile of Detector B at the frame between two looks (`-twice`). Fixed before it is counted
+
+The idea came from the split of marks on Fairport 05.30 and Lakefront 06.07; 280 px is half of one tile and was not fitted. Detector B was trained on both games. An independent reviewer warned that a tile centred on an already wrong path cannot bring it back, and that a confident wrong find in the last tile keeps the Hare from being asked; the columns on wrong objects are there to show it.
+
+**Why.** Snapping the finished path to one tile's surest find at the frame between two looks brought it within 3 ball widths at more marks on both games (result above), but one frame at a time and only at marks. Here the finds between the looks go to the chooser.
+
+**`X-twice`,** for X = `b-hare6-prev` and `b-hare-h`, both games:
+
+1. The path of X is chosen as X is, from its looks at every 8th frame.
+2. At the frame 4 after each look, if the next look is 8 after it, Detector B sees one tile of 560 px centred on that path's place there: its saved finds at that frame not more than 280 px away sideways nor up and down. The place is the one the finished path has at that frame today: on the straight line between sightings at most 1 s apart. Where the path has no place, no tile is seen and the look is empty.
+3. The path is chosen once more, from X's own finds at the looks and these between them, at every 4th frame, with the settings the strong path is chosen with. It reads Detector B's finds alone. There is no third choosing.
+
+The saved finds come from the fixed tiles of the whole field and were cut to the best of the whole picture, so weaker finds in a tile may be missing. Players are those X had: at a look between, the ones seen last.
+
+**Charged:** X's own hours; one tile and one frame read in full at every look between, whether there was a place or not; the second choosing, twice as long as the first because it has twice the looks.
+
+**Read:** the closed rule against `b` with all its columns; the three groups of marks (at a look, 4 frames away, other) with within 3 ball widths, right and median distance; time on a wrong object; the longest hold on a wrong object; against X: at how many marks a right position became wrong and a wrong one right.
+
+**What follows.** If `b-hare-h-twice` is inside the marks part of the closed rule on both games and under 8 hours by its own counts, it is the design for a game not used so far.
+
+**What it cannot show.** The marks lie mostly on multiples of 4. In a video 6 of 8 frames are neither a look nor 4 frames from one, and only 59 marks of the two games lie there.
+
+**Added to the reading of `b-hare-h`, before its count was read:** every stretch of 5 s or more in which its path is on a wrong object by the marks, or more than 60 px from the strong path, with its time and whether the Hare was asked during it.
+
+## 2026-12-26 — Result: one tile or one window at the frame between two looks brings the path to the ball there (`+tile`, `+window`)
+
+The idea came from the split of marks on Fairport 05.30 and Lakefront 06.07; 128 px, 0.3, 280 px and 0.2 are the sizes of one crop and one tile and the two standing limits, none was fitted. Detector B was trained on both games. MacBook, commit 84e06f7c, on the finished paths of `b`, `b-hare6-prev` and `mix0`; no path was chosen again. The Hare's finds are those saved at the marks (up to 100 px beyond the outline), Detector B's those of its fixed tiles at every 4th frame.
+
+**All marks in play.**
+
+| game | way | within 3 widths | right (near, far) | median distance, widths | points right against `b` (interval) | within 3 widths, net marks against itself (interval) |
+|---|---|---|---|---|---|---|
+| 05.30 (280) | `b` | 198 (71%) | 237 (63, 174) | 0.37 | | |
+| | `b` `+window` | 217 (78%) | 236 (63, 173) | 0.19 | -0.4 (-1.1 to 0.0) | +19 (2 to 44) |
+| | `b` `+tile` | 214 (76%) | 237 (63, 174) | 0.19 | 0.0 (0.0 to 0.0) | +16 (3 to 37) |
+| | `b-hare6-prev` | 193 (69%) | 221 (62, 159) | 0.29 | -5.7 (-13.6 to 0.4) | |
+| | `b-hare6-prev` `+window` | 206 (74%) | 220 (62, 158) | 0.18 | -6.1 (-13.9 to 0.0) | +13 (1 to 28) |
+| | `b-hare6-prev` `+tile` | 203 (72%) | 221 (62, 159) | 0.18 | -5.7 (-13.6 to 0.4) | +10 (2 to 23) |
+| | `mix0` | 159 (57%) | 195 (50, 145) | 1.52 | -15.0 (-24.6 to -6.1) | |
+| | `mix0` `+window` | 174 (62%) | 195 (50, 145) | 0.30 | -15.0 (-24.6 to -6.1) | +15 (3 to 31) |
+| | `mix0` `+tile` | 178 (64%) | 200 (50, 150) | 0.30 | -13.2 (-21.8 to -5.0) | +19 (6 to 39) |
+| 06.07 (504) | `b` | 379 (75%) | 460 (86, 374) | 0.42 | | |
+| | `b` `+window` | 424 (84%) | 459 (86, 373) | 0.22 | -0.2 (-1.0 to 0.4) | +45 (6 to 98) |
+| | `b` `+tile` | 441 (88%) | 463 (87, 376) | 0.19 | 0.6 (-0.2 to 1.4) | +62 (13 to 129) |
+| | `b-hare6-prev` | 360 (71%) | 450 (91, 359) | 0.42 | -2.0 (-6.0 to 1.6) | |
+| | `b-hare6-prev` `+window` | 412 (82%) | 447 (91, 356) | 0.22 | -2.6 (-6.5 to 1.0) | +52 (11 to 108) |
+| | `b-hare6-prev` `+tile` | 427 (85%) | 450 (91, 359) | 0.18 | -2.0 (-6.0 to 1.8) | +67 (12 to 142) |
+| | `mix0` | 292 (58%) | 376 (52, 324) | 1.46 | -16.7 (-24.0 to -9.9) | |
+| | `mix0` `+window` | 344 (68%) | 376 (52, 324) | 0.28 | -16.7 (-24.0 to -9.7) | +52 (9 to 113) |
+| | `mix0` `+tile` | 362 (72%) | 382 (52, 330) | 0.23 | -15.5 (-22.4 to -9.1) | +70 (10 to 152) |
+
+**By group: within 3 widths, right, median distance.** At a look nothing changes (146 marks on 05.30: `b` 118, 123, 0.17; `b-hare6-prev` 119, 123, 0.16; `mix0` 100, 107, 0.25. 231 marks on 06.07: 197, 208, 0.16; 191, 205, 0.14; 135, 145, 0.29).
+
+| game | way | 4 frames away: as it is | `+window` | `+tile` | other frames: as it is | `+window` |
+|---|---|---|---|---|---|---|
+| 05.30 (104; 30) | `b` | 59 (57%), 85, 1.34 | 75 (72%), 85, 0.21 | 75 (72%), 85, 0.19 | 21, 29, 1.74 | 24, 28, 0.31 |
+| | `b-hare6-prev` | 56 (54%), 71, 1.24 | 65 (62%), 71, 0.22 | 66 (63%), 71, 0.18 | 18, 27, 1.86 | 22, 26, 0.31 |
+| | `mix0` | 43 (41%), 64, 7.22 | 53 (51%), 64, 0.83 | 62 (60%), 69, 0.27 | 16, 24, 2.69 | 21, 24, 0.34 |
+| 06.07 (244; 29) | `b` | 157 (64%), 223, 1.68 | 201 (82%), 222, 0.26 | 219 (90%), 226, 0.20 | 25, 29, 0.29 | 26, 29, 0.23 |
+| | `b-hare6-prev` | 150 (61%), 222, 1.75 | 199 (82%), 219, 0.26 | 217 (89%), 222, 0.19 | 19, 23, 0.42 | 22, 23, 0.25 |
+| | `mix0` | 143 (59%), 216, 2.02 | 194 (80%), 216, 0.27 | 213 (87%), 222, 0.21 | 14, 15, 10.63 | 15, 15, 0.45 |
+
+`+tile` has no saved look at the other frames (30 and 29 marks); they stay as they are.
+
+**How often a find was taken, and what the snap broke.** Order: `b`, `b-hare6-prev`, `mix0`.
+
+| game | form | a find taken | wrong became right | right became wrong | now within 3 widths | no longer within 3 widths |
+|---|---|---|---|---|---|---|
+| 05.30 | `+window` (134 marks between looks) | 117, 107, 110 | 0, 0, 1 | 1, 1, 1 | 26, 19, 17 | 7, 6, 2 |
+| | `+tile` (104 with a saved look) | 84, 77, 68 | 0, 0, 5 | 0, 0, 0 | 17, 11, 20 | 1, 1, 1 |
+| 06.07 | `+window` (273) | 243, 240, 231 | 2, 1, 2 | 3, 4, 2 | 53, 57, 55 | 8, 5, 3 |
+| | `+tile` (244) | 231, 225, 223 | 5, 2, 8 | 2, 2, 2 | 66, 71, 74 | 4, 4, 4 |
+
+- **Every way gains in both forms on both games,** and each interval of the marks within 3 widths lies above zero. `+tile` breaks less than `+window`.
+- **85% within 3 widths:** on 06.07 `b` `+tile` is above it (441 of 504, 87.5%) and `b-hare6-prev` `+tile` just under (427, 84.7%). On 05.30 the best is 78% (`b` `+window`); the strong path itself is at 81% there.
+- **The closed rule does not move:** right within 5 degrees is a matter of the path, not of the place between looks. `b-hare6-prev` still fails by the interval's lower end on both games, and by its far marks on 05.30. In the picture, gaps and time on a wrong object are unchanged by design and were not counted.
+- **What the marks cannot tell:** they lie mostly on multiples of 4. In a video 6 of 8 frames are neither a look nor 4 frames from one, and only 30 and 29 marks lie there. `+window` was tried at them, `+tile` was not. The shares over all marks are therefore not shares of the video.
+- **Hours for 90 minutes, reckoned from the standing constants, not timed:** `+tile` 0.67 more (one tile 0.62, the frame read in full 0.05); `+window` 0.33 more for the ways with the Hare, 0.42 for `b` (one crop at each of the 7 frames between looks, all frames read in full).
+
+## 2026-12-26 — Planned: a position at the frames between two looks, from one window of the Hare or one tile of Detector B (`+window`, `+tile`). Fixed before it is counted
+
+The idea came from the split of marks on Fairport 05.30 and Lakefront 06.07; 128 px, 0.3, 280 px and 0.2 are the sizes of one crop and one tile and the two standing limits, none was fitted. Detector B was trained on both games.
+
+**Why.** At the frames it looked at, `b` is within 3 ball widths of the ball at 81 and 85% of the marks in play; 4 frames away at 57 and 64%, where the strong path, which looks there, holds 76 and 95%.
+
+**What is counted** (`between_looks.py`), on the paths of `b`, `b-hare6-prev` and `mix0` as they are, both games. At a mark whose frame is no multiple of 8 the way's position at that frame, as the path fills it in today, may be replaced:
+
+- **`+window`:** by the Hare's surest find of 0.3 or more at that frame, not more than 128 px away sideways nor up and down: one crop of 256 px centred on the path. The finds are those saved at the marks; they reach only 100 px beyond the outline.
+- **`+tile`:** by Detector B's surest saved find of 0.2 or more at that frame, not more than 280 px away sideways nor up and down: one tile of 560 px centred on the path. It has saved looks at every 4th frame only; a mark at any other frame stays as it is and is counted apart. The saved finds come from the fixed tiles of the whole field, not from a tile centred on the path.
+
+Without such a find the position stays, and a missing position stays missing. No path is chosen again and no camera planned again: in the picture, gaps and time on a wrong object stay as they are.
+
+**Read:** in the groups at a look, 4 frames away and at other frames, before and after: within 3 ball widths, right (within 5 degrees), median distance in ball widths; how often a find was taken; at how many marks a right position became wrong, and one within 3 widths no longer was. Then all marks in play by the closed rule against `b` as it is, and each way against itself. Hours are reckoned from the standing constants: for `+window` one crop at every frame and every frame read in full, for `+tile` one tile at the frame between two looks.
+
+If it helps, the proper form comes after it: the finds between the looks given to the chooser.
+
+## 2026-12-26 — Result, first game: the Hare's finds scored again (`mix0r`, `mix0rs`) do not help the path on Fairport 05.30
+
+The scorer's form was found on the marks of this game and Lakefront 06.07; the weights used here come from Lakefront 06.07 alone. MacBook, commit 5c2b4212, 280 marks in play (near 70, far 210). `b` and `mix0` came out as in the count at commit 50dbf61b. Players at every 4th look for the three `mix0` ways. The scoring took 9 s.
+
+| way | right | near | far | within 3 widths | in the picture | gaps over 5 s | wrong object | with the strong path | hours |
+|---|---|---|---|---|---|---|---|---|---|
+| `b` | 237 (85%) | 63 (90%) | 174 (83%) | 198 (71%) | 270 (96%) | 4 | 4.9% | 79.6% | 32.8 |
+| `mix0` | 195 (70%) | 50 (71%) | 145 (69%) | 159 (57%) | 244 (87%) | 1 | 24.0% | 51.1% | 6.7 |
+| `mix0r` | 188 (67%) | 55 (79%) | 133 (63%) | 158 (56%) | 266 (95%) | 13 | 4.6% | 47.9% | 6.7 |
+| `mix0rs` | 192 (69%) | 51 (73%) | 141 (67%) | 155 (55%) | 239 (85%) | 0 | 30.7% | 52.0% | 6.7 |
+
+- **Closed rule against `b`:** both fail. `mix0r` -17.5 points (lower end -27.5), near -11.4, far -19.5; `mix0rs` -16.1 (-27.9), near -17.1, far -15.7. `mix0`: -15.0 (-24.6).
+- **Against `mix0`:** `mix0r` 26 marks gained, 33 lost, net -7 (-25 to +10); `mix0rs` 15 gained, 18 lost, net -3 (-22 to +13). No difference can be told from chance, and neither is clearly better, so `b-hare-h` is not counted on these finds.
+- **The scale, as expected:** `mix0r` has no position at 75 of the 280 marks and a wrong one at 17; `mix0` none missing and 85 wrong; `mix0rs` 1 missing and 87 wrong.
+- **A resting ball is not eaten:** the longest run in which `mix0` was with the strong path and `mix0r` has no position is 3.7 s, by the marks 1.2 s. For `mix0rs` 0.4 s.
+- **Why better finds bring nothing:** one of the 12 finds given is within 60 px of the ball at 208 marks (203 for `mix0`), the best one at 157 (142). Where `mix0rs` is not right it lies on a player at 60 marks (feet 34, body 13, head 13), on the outline at 14, in the open field at 11, beside the field at 2; `mix0`: player 49, outline 15, open field 19, beside 2. The path is lost to players, and the scorer knows only the place and the furniture.
+- **What follows by the rule for 24 finds:** `mix0rs` is right at fewer marks than `mix0` here, so `mix0` with 24 finds in the Hare's own order (`mix0-24`) is counted in place of `mix0rs24`.
+
+**Where within 3 ball widths is lost: between the looks.** From the rows of the counts above and of the pointer ways; no new path. Marks in play within 3 ball widths of the path, median distance in ball widths in brackets. The first group is on a frame that is a multiple of 8, the second 4 frames from one, the third elsewhere.
+
+| way | 05.30: at a look (146) | 4 frames away (104) | other (30) | 06.07: at a look (231) | 4 frames away (244) | other (29) |
+|---|---|---|---|---|---|---|
+| `b` | 118, 81% (0.17) | 59, 57% (1.34) | 21, 70% (1.74) | 197, 85% (0.16) | 157, 64% (1.68) | 25, 86% (0.29) |
+| `b-hare6-prev` | 119, 82% (0.16) | 56, 54% (1.24) | 18, 60% (1.86) | 191, 83% (0.14) | 150, 61% (1.75) | 19, 66% (0.42) |
+| `mix0` | 100, 68% (0.25) | 43, 41% (7.22) | 16, 53% (2.69) | 135, 58% (0.29) | 143, 59% (2.02) | 14, 48% (10.63) |
+| strong path, looks at every 4th frame | 125, 86% (0.17) | 79, 76% (0.19) | 23, 77% (0.82) | 198, 86% (0.16) | 231, 95% (0.20) | 27, 93% (0.25) |
+
+Right within 5 degrees, `b`: 123, 85, 29 and 208, 223, 29 marks; `b-hare6-prev`: 123, 71, 27 and 205, 222, 23; `mix0`: 107, 64, 24 and 145, 216, 15; strong path: 132, 88, 30 and 208, 237, 29. The strong path against its own looks: 204 of 250 (82%) at them and 23 of 30 between on 05.30; 429 of 475 (90%) and 27 of 29 on 06.07. At its looks `b` is nearly as close as the strong path; between them it is not. With the strong path's share between the looks `b` would be at about 220 of 280 (79%) and 455 of 504 (90%).
+
+## 2026-12-26 — Planned: 24 finds a look for the chooser in place of 12, in the scorer's order (`mix0rs24`). Fixed before `mix0rs` or it is counted
+
+**Why.** At the 414 marks in play of Fairport 05.30 and Lakefront 06.07 with a look of the Hare within 2 frames, the path of `mix0` is not right at 138. At 64 of them the chooser was never given the ball: at 56 it stood below the twelfth place of its look, at 5 `remove_fixed` took it, at 3 it was not listed. In the scorer's order it is among the twelve at 97 of the 138, in the Hare's own order at 79; a list of 24 in the Hare's own order would hold it at 21 more. That was read on these two games, so 24 is shaped on them.
+
+**`mix0rs24`** is `mix0rs` with the cut at 24 everywhere it is made: the finds file, `clip_path.thin` (`--top`) and the shared framer (`select_framer_finds`, 12 unless set). Both games, the closed rule against `b`, beside it `mix0` and `mix0rs`.
+
+- It is counted only if `mix0rs` is right at no fewer marks in play than `mix0` on both games. If it is worse on either, `mix0` with 24 finds in the Hare's own order (`mix0-24`) is counted in its place.
+- Its price is the chooser's time: linking grows with the square of the finds a look. The chooser's seconds for 12 and for 24 stand beside the table, from the same count, two paths at a time.
+
+## 2026-12-26 — Result: the Hare points, Detector B's finds alone (`b-hare3`, `b-hare3-prev`, `b-hare6-prev`). All three fail on both games; the hours fail too
+
+The ways are as committed and were not shaped on either game. Detector B was trained on both games. Marks in play; right is within 5 degrees; `mix0` and `b` for comparison. "Hours" are for 90 minutes on the laptop, first with players at every look (as these ways were counted), then reckoned with players at every 4th look (these paths were not chosen that way).
+
+**Fairport 05.30** (MacBook, commit 50dbf61b, 280 marks: near 70, far 210)
+
+| way | right | near | far | within 3 widths | in the picture | gaps over 5 s | wrong object | with the strong path | tiles a look | hours | hours, players every 4th |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `b` | 237 (85%) | 63 (90%) | 174 (83%) | 198 (71%) | 270 (96%) | 4 | 4.9% | 79.6% | 45.0 | 32.8 | 30.4 |
+| `b-hare3` | 195 (70%) | 58 (83%) | 137 (65%) | 168 (60%) | 266 (95%) | 16 | 1.7% | 58.4% | 2.6 | 10.7 | 8.3 |
+| `b-hare3-prev` | 210 (75%) | 61 (87%) | 149 (71%) | 184 (66%) | 265 (95%) | 12 | 10.9% | 63.9% | 2.9 | 10.9 | 8.5 |
+| `b-hare6-prev` | 221 (79%) | 62 (89%) | 159 (76%) | 193 (69%) | 260 (93%) | 3 | 13.8% | 68.8% | 5.1 | 12.2 | 9.8 |
+| `mix0` | 195 (70%) | 50 (71%) | 145 (69%) | 159 (57%) | 244 (87%) | 1 | 24.0% | 51.1% | 0 | 9.1 | 6.7 |
+
+**Lakefront 06.07** (4070 laptop, commit b7f0d819, 504 marks: near 98, far 406; `mix0` from the earlier count of the same finds, commit 4e664475, where `b` is judged alike at all 504 marks). The share with the strong path was not made in this count.
+
+| way | right | near | far | within 3 widths | in the picture | gaps over 5 s | wrong object | tiles a look | hours | hours, players every 4th |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `b` | 460 (91%) | 86 (88%) | 374 (92%) | 379 (75%) | 497 (99%) | 7 | 1.7% | 60.0 | 42.1 | 39.7 |
+| `b-hare3` | 384 (76%) | 69 (70%) | 315 (78%) | 301 (60%) | 481 (95%) | 24 | 2.0% | 2.7 | 11.0 | 8.6 |
+| `b-hare3-prev` | 444 (88%) | 92 (94%) | 352 (87%) | 354 (70%) | 485 (96%) | 14 | 1.9% | 3.1 | 11.2 | 8.8 |
+| `b-hare6-prev` | 450 (89%) | 91 (93%) | 359 (88%) | 360 (71%) | 491 (97%) | 3 | 1.4% | 5.3 | 12.5 | 10.1 |
+| `mix0` | 376 (75%) | 52 (53%) | 324 (80%) | 292 (58%) | 447 (89%) | 0 | 15.6% | 0 | 9.3 | 6.9 |
+
+**The closed rule** (points against `b`, lower end of the interval by passage; may be at most 2 fewer, not below 4 fewer, near and far each at most 4 down). No way has a new stretch over 5 s without the ball.
+
+| way | 05.30 | near, far | 06.07 | near, far |
+|---|---|---|---|---|
+| `b-hare3` | -15.0 (-24.3) | -7.1, -17.6 | -15.1 (-23.2) | -17.3, -14.5 |
+| `b-hare3-prev` | -9.6 (-17.5) | -2.9, -11.9 | -3.2 (-8.1) | +6.1, -5.4 |
+| `b-hare6-prev` | -5.7 (-13.6) | -1.4, -7.1 | -2.0 (-6.0) | +5.1, -3.7 |
+
+`b-hare6-prev` on Lakefront 06.07 fails on the marks only by the lower end of its interval; on Fairport 05.30 it fails every part but the last.
+
+**What it says.** The tile at the last place brings most of what more places of the Hare do not: with three places it adds 15 right marks on 05.30 and 60 on 06.07. On 05.30 it also holds on to wrong things: the time on a wrong object goes from 1.7% to 10.9%. With Detector B's finds alone the chooser is given the ball at 176, 201 and 216 of 280 marks on 05.30 (within 60 px); `b` gives it at 231, `mix0` at 203. Whole-field crops at every look cost 4.0 to 4.2 hours, so no form that asks the Hare at every look and looks at more than two tiles comes under 8 hours.
+
+## 2026-12-26 — Planned: `mix0` on the Hare's finds scored again with where they lie and how often something is found there (`mix0r`, `mix0rs`). Fixed before any path is chosen
+
+The scorer's form was found on the marks of Fairport 05.30 and Lakefront 06.07 by ranking at the marks; its weights for each game come from the other. Limits: two games, each fit on 190 or 307 finds of the ball; the three pieces were picked after a fuller scorer had been seen on the same marks; the weights fitted on both games have had no honest test.
+
+**Why.** The Hare sees 256 px and no more. Two things it cannot see tell much about a find: how far it lies inside or outside the outline, and "furniture", how often the Hare has a find of 0.3 or more at the same place (15 px) in looks more than 10 s away. At 405 marks in play of the two games the ball is the Hare's best find at 200, scored again at 272, for Detector B at 306. A scorer with motion between two looks, the players' boxes and crowding as well came to 258, so the one used here (`rescore.py`) has only the Hare's score, the place and the furniture. Those 405 are marks with a look of the Hare within 2 frames and say how it ranks; the counts here judge all marks in play by the path, and the two are not to be set side by side.
+
+**`mix0r`.** The Hare's finds of the whole field, each score replaced by the scorer's probability, then exactly as `mix0`: the best 12 of a look by the new score, the same chooser, the charge `beside`, players at every 4th look. Furniture in the form "whole game": looks before and after, more than 10 s away, because the path is chosen after the recording has been looked at. Weights: Fairport 05.30 with those fitted on Lakefront 06.07; Lakefront 06.07 with those fitted on Fairport 05.30; Fairport 05.28 with those fitted on both. No game is judged with weights that saw its marks; `rescore.py` refuses such a pair.
+
+The scorer comes before the cut to 12, so it changes which 12 finds the chooser sees. The chooser's own `remove_fixed` sees only those 12 and removes what recurs at a spot through an unbroken run of 60 s or more. Given for `mix0`, `mix0r` and `mix0rs`: at how many marks in play one of the 12 lies within 60 px of the ball, at the nearest look, at most 4 frames away.
+
+**Written down before counting, read from the scorer's own check and the chooser's code, no path chosen:** the chooser drops every find under 0.05, and one under about 0.12 costs more than a miss. No find of the Hare lies under 0.05. As probabilities the ball stays at 0.05 or more at 128 of the 156 marks that listed it on Fairport 05.30 and at 186 of 244 on Lakefront 06.07, and 809 of 8,589 and 644 of 10,161 looks have no find left. So `mix0r` is expected to lose positions by its scale alone.
+
+**`mix0rs`: the scorer's order on the Hare's own scale.** Over all finds of a game, both halves together, the find with the nth highest probability gets the nth highest score the Hare gave in that game; of equal probabilities the one with the higher score of the Hare comes first. It uses no marks and has no number to choose. The chooser gets as many finds at each score as with `mix0`; only which finds are high changes. All else as `mix0r`. Both are counted, so that the cost of the scale alone can be seen.
+
+**Judged,** each of the two, by the closed rule against `b`, and against `mix0` beside it. "Clearly better than `mix0`" means more marks right in play on both games, with the interval by passage above zero on each. Then `b-hare-h` is counted on the finds of the better one as well (`b-hare-hr` or `b-hare-hrs`), as a way of its own.
+
+**Looked at before the table is trusted:**
+
+- The probabilities are lower than the Hare's scores, and the chooser weighs a score against a fixed price for a miss. If either loses mostly by having no position where `mix0` had one, that is said and nothing is changed on it here.
+- Furniture must not eat a ball that rests for long. Listed: the runs of looks at which `mix0` is on the ball (by the marks) or within 60 px of the strong PC's path, and `mix0r` or `mix0rs` has no position, with their lengths.
+
+Beside the usual columns: what the path lies on at the marks where it is not right (near the ball, a player, the outline, beside the field, open field). Hours: those of `mix0`; the scoring is arithmetic on saved finds, and its seconds for a game are given.
+
+## 2026-12-26 — Planned: what the 200 px beside the field cost and give (`mix0-150`, `mix0-100`). Fixed before a table or a path is counted
+
+**Why.** 70% (260 of 370) of the Hare's wrong best finds lie beside the field or on its outline. Its finds are kept up to 200 px beyond the outline; that was widened from 100 px before any result, so that balls out of play are not lost. The two narrower limits were planned with it, for a way still to be chosen; `mix0` is that way now.
+
+**First a table, no path** (`beyond_outline.py`), for Fairport 05.30 and Lakefront 06.07, by distance beyond the outline (inside, 0 to 25 px, 25 to 50, 50 to 100, 100 to 200): the Hare's finds of 0.3 or more a look among the best 12; at the looks beside a mark in play the wrong ones of them (over 60 px from the ball) and how often the best find is wrong and lies there; the marks in play whose ball lies there, and at how many the Hare lists it within 60 px.
+
+**Then `mix0` with the finds beyond 150 px and beyond 100 px dropped,** before the list is cut to the best 12, so that finds inside move up. All else as `mix0`. Judged by the closed rule against `b`, and beside it against `mix0`; the marks in play beyond the outline are shown apart, because there a narrower limit can cost. Hours with the crops such a search takes.
+
+No game shaped these two limits. A limit of 50 px would be read off the table; it is counted only if the table shows most wrong finds beyond 50 px and few marks, and its first line would then say that it was shaped on these games.
+
+## 2026-12-26 — Planned: the Hare's scores read on Detector B's scale (`mix0m` to `mix3m`). Fixed before a curve or a path is counted
+
+**Why.** The chooser pays minus the logarithm of a find's score, and takes 0.8 from the Hare for as sure as 0.8 from Detector B. It is not: the Hare's ball has a middle score of 0.87 and its best wrong find 0.76, Detector B's ball 0.67. Every way with both finders' finds in one chooser lost to the Hare alone.
+
+**The map.** One rising map from the Hare's score to the score at which Detector B's finds are right as often:
+
+1. For each finder, all its finds at the looks (every 8th frame) at most 4 frames from a mark in play, the best 12 of a look, as the chooser gets them. A find is right if it lies within 3 ball widths of the ball's place at that look, never under 30 px, the place taken from the marks as everywhere (a straight line between marks); a look without a known place stays out. Every other find is wrong, a spare ball too.
+2. The finds in order of score are cut into 20 groups with equally many right finds. Each group gives one point: its mean score and its share of right finds. Neighbours that fall are joined until the shares rise (pool adjacent violators). The curve goes in straight lines from (0, 0) through the points and stays level after the last.
+3. The map takes a Hare score to the Detector B score with the same share. Where the Hare's share is above Detector B's highest, it gives the score of Detector B's last point.
+
+**Leave one out.** The map for a judged game is made from the marks of the OTHER two (Fairport 05.30, Lakefront 06.07, Fairport 05.28); for Sullivan 06.06 later from all three. Nothing else is fitted. Detector B was trained on all three games, so its curve is too good, and the map gives the Hare too low a score rather than too high.
+
+**Shown before any path is chosen:** both curves and the map for each of the three, with the number of right finds behind every point, and how far the three maps lie apart. If they differ by more than 0.1 anywhere between Hare scores of 0.3 and 0.9, that is said in the result's first line: one map would then not do for a new game.
+
+**Ways.** `mix0m`, `mix1m`, `mix2m`, `mix3m`: `mix0` to `mix3` as they are, with the Hare's finds read through the map first. The order of the Hare's finds does not change, so `mix0m` looks at the same finds as `mix0` and pays other prices. In `mix1m` to `mix3m` the tile of the last best kept find can change as well.
+
+**Judged** by the closed rule against `b` on the marks in play, as every way, and beside it against the same way without the map. No game shaped it: the form was written down before a curve was seen, and each game's map comes from the others. If `mix0m` is right at no more marks than `mix0` on two of the three games and none of `mix1m` to `mix3m` passes, it ends.
+
+**`mix0v`,** whose rule is below, is counted once, on Fairport 05.30, after these.
+
+## 2026-12-26 — Planned: the Hare points only when Detector B's one tile has no sure find (`b-hare-h`). Fixed before it is counted
+
+0.4 and two places were read from a throwaway count on Fairport 05.30; Detector B was trained on all three games, so on a new game its tile will give a sure find less often and the Hare will look more often than here.
+
+**Why.** Every way that hands both finders' finds to one chooser lost to the Hare alone, because the two score on different scales. In `b-hareK` the Hare only says where Detector B looks and the chooser reads Detector B's finds alone. But there the Hare searches the whole field at every look, and under 8 laptop hours that leaves 2.1 tiles a look, with players at every 4th look (6.7 h without a tile, 0.62 h for each).
+Here the Hare searches only when it is needed.
+
+**`h`.** At every 8th frame:
+
+1. At the first look of a half Detector B sees every tile. The Hare does not search there.
+2. At every other look Detector B sees one tile, the one that holds the last place (of the fixed grid of 45, the one whose centre is nearest, as in `b-hareK`).
+3. If that tile has no find of 0.4 or more, or there is no last place yet, the Hare searches the whole field with 200 px around it at the same look, and Detector B also sees the tiles of the Hare's two best finds. A tile already seen is not seen or charged twice, and no third find takes its place.
+4. The best of Detector B's finds of 0.2 or more in all tiles seen at the look is the new last place. Without one the last place stays. Detector B is never asked for the whole field again before the next half.
+5. The chooser reads Detector B's finds in the tiles seen, and nothing of the Hare's.
+
+The throwaway count went down the Hare's list until it had two tiles more; here it is the tiles of the two best finds, one or none if they share a tile. So its numbers (206 of 280 marks with the ball seen, 2.2 tiles, 61% of the looks with the Hare, about 6.5 h) are near these and not the same. It counted finds at the marks, not a chosen path.
+
+**Charged.** The Hare's 300 crops at the looks where it searches, every tile seen, players at every 4th look, the film, the reading and one choosing. Reading is charged as if the Hare's three pictures were needed at every look, which is a little too much.
+
+**Judged** by the closed rule against `b` on the marks in play: at most 2 points fewer right, the lower end of the interval not below 4 points fewer, near and far each not more than 4 points down, no new stretch over 5 s without the ball; and under 8 laptop hours for 90 minutes. Shaped on Fairport 05.30; Lakefront 06.07 and Fairport 05.28 are its test. Nothing is changed between the games. If it fails on two of the three it ends.
+
+**Read first,** in this order:
+
+- time on a wrong object in play;
+- the longest hold on a wrong object. A hold is a run of looks, one after the other, 2 s or more from first to last, with the last place more than 60 px from the strong PC's path (a stand-in, not the truth); beside it the same by the marks (10 degrees or more off), which cover about 2% of the play;
+- at how many of these holds the tile had a find of 0.4 or more at every look after the hold's first, so that the Hare was never asked. This is what the signal cannot notice;
+- the share of looks at which the Hare searched, for each game.
+
+Then the table as for the other ways, with the longest stretch of the chosen path away from the strong path for every way.
+
+**What it cannot show.** Detector B's saved list was cut to its best finds over the whole field, so with fewer tiles weaker finds would move up. The tiles are those of the fixed grid.
+
 ## 2026-12-26 — Result, one game: no way for an ordinary PC keeps up with Detector B on Fairport 05.30. Two of three games still to count
 
 `level-no-unchecked-near`, whole-field finds with 200 px around the field, chosen with `beside`, code `287954f9`. 280 marks in play (near 70, far 210) in 129 passages, about 2% of the play. One game alone chooses nothing. "3 w": within 3 ball widths. Hours: sum of the parts for 90 minutes on an i7-1270P. Asks: whole-field passes of

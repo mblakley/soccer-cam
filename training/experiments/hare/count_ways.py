@@ -20,6 +20,7 @@ says at how many looks and camera frames the two differ and by how much, and end
 
 import argparse
 import csv
+import hashlib
 import json
 import math
 import re
@@ -40,7 +41,7 @@ TESTS = [
     ).split()
 ]
 CHECKED = ("b-hare-f", "b-follow-g")
-POINTED = r"b-(?:hare|prev)(\d+)(?:-prev)?"  # Detector B in a few tiles only, and only its finds
+POINTED = r"b-(?:hare|prev)(\d+)s?(?:-prev)?(?:-\d+|-keepc?)?(?:-2nd)?"  # Detector B in a few tiles only, and only its finds
 
 
 def say(text: str) -> None:
@@ -87,18 +88,43 @@ def needed(only: list[str]) -> set[str]:
     """The ways to choose for ``only``: ``b`` always, and the path each is compared with."""
     from training.experiments.hare.two_stage_finds import BASE  # noqa: PLC0415
 
-    ways = {*only, "b"} | {BASE[w] for w in only if w in BASE}
-    return ways | {"b-hare-mix0" for w in only if re.fullmatch(r"b-hare-mix[123]", w)}
+    ways = {*only, "b"}
+    while more := {BASE[w] for w in ways if w in BASE} - ways:
+        ways |= more
+    return ways | {"b-hare-mix0" for w in only if re.fullmatch(r"b-hare-mix[123]m?", w)}
 
 
 def pointed(asked: list[str]) -> list:
-    """The option that makes the finds of the ways in ``asked`` that look at a few tiles only."""
-    several = sorted({int(m[1]) for w in asked if (m := re.fullmatch(POINTED, w))})
-    return ["--pointed", *several] if several else []
+    """The options that make the finds of the ways in ``asked`` that look at a few tiles only."""
+    several = sorted(
+        {
+            int(m[1])
+            for w in asked
+            if (
+                m := re.fullmatch(
+                    POINTED, w.removesuffix("-noplayers").removesuffix("-twice")
+                )
+            )
+        }
+    )
+    more = ["--asked"] if any(w.startswith("b-hare-h") for w in asked) else []
+    return more + (["--pointed", *several] if several else [])
 
 
 def choosing(way: str, work: Path, a, margin) -> list:
     """The call of ``clip_path`` that chooses the path of ``way``."""
+    if way.endswith("-noplayers"):  # two_stage_finds.NO_PLAYERS
+        call = choosing(way.removesuffix("-noplayers"), work, a, margin)
+        if "--players-every" in call:
+            at = call.index("--players-every")
+            del call[at : at + 2]
+        call[call.index("--out") + 1] = work / "out" / way
+        at = call.index("--every")
+        return [*call[:at], "--players-every", 0, *call[at:]]
+    if way.endswith("-twice"):  # two_stage_finds.TWICE
+        call = choosing(way.removesuffix("-twice"), work, a, margin)
+        at = call.index("--out")
+        return [*call[:at], "--between", *a.b, "--out", work / "out" / way, *call[at + 2 :]]  # fmt: skip
     finds = work / "finds"
     call = [HARE + "clip_path", "--game-dir", a.seg, "--field", a.field, "--players", *a.b]  # fmt: skip
     asks = re.fullmatch(r"(b-hare-(?:w\d+|mix0))d(3?)", way)
@@ -113,13 +139,45 @@ def choosing(way: str, work: Path, a, margin) -> list:
         call += ["--finds", finds / f"{way}.json"]
     if re.fullmatch(r"b-hare-w\d+[de]3?", way):
         call += ["--hare-margin", margin, "--repair", *a.hare]
-    if re.match(r"b-hare-(mix|crops|w)\d|b-hare-f$|b-follow-g$", way):
+    if re.match(r"b-hare-(mix|crops|w)\d|b-hare-f$|b-hare-h|b-follow-g$", way):
         call += ["--players-every", a.players_every]
+    if re.fullmatch(POINTED, way) and a.pointed_players_every != 1:
+        call += ["--players-every", a.pointed_players_every]
+    if way.endswith("-8c12"):  # two_stage_finds.PRICED
+        call += ["--no-floor"]
+    if way.endswith("24"):  # two_stage_finds.LONGER
+        call += ["--top", 24]
     out = work / "out" / way
     return [*call, "--every", 8, "--crowd", a.crowd, "--framing", "wide45", "--out", out, "--require-clean"]  # fmt: skip
 
 
+def setting(a, commit: str) -> dict:
+    """What a folder's finds and paths depend on: the code, the options, and every input file by its SHA-256."""
+    files = {"b": a.b, "hare": a.hare, "field": [a.field], "game": [a.seg / "game.json"], "marks": [a.seg / "ball_labels.jsonl"]}  # fmt: skip
+    files |= {"strong": [a.strong / "path.json"], "map": [a.score_map] if a.score_map else []}  # fmt: skip
+    files |= {f"other {x}": part.split(",") for x, part in (text.split("=", 1) for text in a.other)}  # fmt: skip
+    doc = {k: [hashlib.sha256(Path(f).read_bytes()).hexdigest() for f in v] for k, v in files.items()}  # fmt: skip
+    options = ("hare_margin", "players_every", "pointed_players_every", "crowd", "score_map_game")  # fmt: skip
+    return doc | {k: getattr(a, k) for k in options} | {"commit": commit}
+
+
+def keep_setting(work: Path, now: dict) -> None:
+    """Writes down what the folder was begun with, or refuses to go on in it with something else."""
+    file = work / "setting.json"
+    if file.exists():
+        was = json.loads(file.read_bytes())
+        if other := sorted(k for k in was.keys() | now.keys() if was.get(k) != now.get(k)):  # fmt: skip
+            raise SystemExit(f"refused: {work} was begun with another {', '.join(other)}")  # fmt: skip
+    elif (work / "finds").exists() or (work / "out").exists():
+        raise SystemExit(f"refused: {work} does not say what it was begun with")
+    else:
+        work.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps(now, indent=1))
+
+
 def count(a) -> None:
+    from training.experiments.hare.two_stage_finds import BASE  # noqa: PLC0415
+
     work, margin = a.work, f"{a.hare_margin:g}"
     version = run_version.capture(a)
     if version["code"]["dirty"]:
@@ -128,6 +186,7 @@ def count(a) -> None:
     for f in [a.seg / "game.json", a.seg / "ball_labels.jsonl", a.field, a.strong / "path.json", *a.b, *a.hare]:  # fmt: skip
         if not f.exists():
             raise SystemExit(f"refused: {f} is missing")
+    keep_setting(work, setting(a, version["code"]["commit"]))
     (work / "out").mkdir(parents=True, exist_ok=True)
     run("pytest", "-q", "-p", "no:cacheprovider", "--basetemp", work / "pytest", *TESTS)
     if not (work / "hare").exists():
@@ -146,6 +205,14 @@ def count(a) -> None:
     rounds = [[w for w in part.split(",") if w] for part in a.only.split("/")]
     asked = [w for part in rounds for w in part]
     counting = [*finds, "--watch", "--fps", repr(fps), "--mixed", *pointed(asked)]
+    if any(w.endswith("24") for w in asked):
+        counting += ["--longer"]
+    if a.other:
+        counting += [
+            f"--other={text}" for text in a.other
+        ]  # a form may begin with a minus
+    if a.score_map:
+        counting += ["--score-map", a.score_map, "--score-map-game", a.score_map_game]
     if not (work / "finds" / "tiles.csv").exists():
         run(*counting, "--out", work / "finds")
     for way in ("b-hare-w1a", *(w for w in CHECKED if w in asked)):
@@ -161,6 +228,7 @@ def count(a) -> None:
         if re.fullmatch(r"b-hare-w\d+a", w):
             every_way += [w[:-1] + "d", w[:-1] + "d3"]
     every_way += ["b-hare-mix0d", "b-hare-mix0d3", "b-hare-mix0p", "b-hare-mix0v"]
+    every_way += [w for w in BASE if w.endswith(("-twice", "-noplayers"))]
     if unknown := [w for w in asked if w not in every_way]:
         raise SystemExit(f"refused: there is no way {unknown}")
     for number in range(1, len(rounds) + 1):
@@ -278,7 +346,11 @@ def main(argv=None):
     c.add_argument("--only", required=True)
     c.add_argument("--hare-margin", type=float, default=100)
     c.add_argument("--players-every", type=int, default=1)
+    c.add_argument("--pointed-players-every", type=int, default=1, help="the same for b-hareK, b-hareK-prev and b-prevK")  # fmt: skip
     c.add_argument("--crowd", default="beside")
+    c.add_argument("--other", action="append", default=[], metavar="X=FILE,FILE", help="for b-hare-mix0X and b-hare-hX, and with X = s for b-hareKs-prev: another form of the Hare's finds")  # fmt: skip
+    c.add_argument("--score-map", type=Path, help="for b-hare-mix0m to mix3m: the maps of score_map.py")  # fmt: skip
+    c.add_argument("--score-map-game", help="the map made for this game")
     c.add_argument("--rests", type=Path)
     c.add_argument("--rests-game")
     c.add_argument("--at-once", type=int, default=3, help="a whole game's path takes over 2 GB")  # fmt: skip

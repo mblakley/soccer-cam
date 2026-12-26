@@ -18,12 +18,12 @@ def mock_file_system():
 def settings(**more):
     return argparse.Namespace(
         seg=Path("seg"), field=Path("f.json"), b=[Path("b1"), Path("b2")], hare=[Path("h1")],
-        players_every=4, crowd="beside", **more,
+        **{"players_every": 4, "pointed_players_every": 1, "crowd": "beside"} | more,
     )  # fmt: skip
 
 
-def call(way):
-    got = count_ways.choosing(way, Path("w"), settings(), "200")
+def call(way, **more):
+    got = count_ways.choosing(way, Path("w"), settings(**more), "200")
     return " ".join(str(c).replace("\\", "/") for c in got)
 
 
@@ -45,6 +45,72 @@ def test_the_ways_with_a_few_tiles_are_made_only_if_asked_for():
     asked = ["b-hare-mix3", "b-hare6-prev", "b-hare3", "b-hare3-prev", "b-hare-w12a"]
     assert count_ways.pointed(asked) == ["--pointed", 3, 6]
     assert count_ways.pointed(["b", "b-hare-mix0", "b-hare-w1a", "b-hare-crops3"]) == []
+    assert count_ways.pointed(["b-hare-h", "b-hare3"]) == ["--asked", "--pointed", 3]
+    assert "--finds w/finds/b-hare-h.json --players-every 4 --every 8" in call("b-hare-h")  # fmt: skip
+    assert count_ways.needed(["b-hare-h"]) == {"b", "b-hare-h"}
+    # mix0 on other forms of the Hare's finds
+    for x in ("r", "-150"):
+        assert f"--finds w/finds/b-hare-mix0{x}.json --players-every 4 --every 8" in call(f"b-hare-mix0{x}")  # fmt: skip
+        assert count_ways.needed([f"b-hare-mix0{x}"]) == {"b", "b-hare-mix0", f"b-hare-mix0{x}"}  # fmt: skip
+    assert "--finds w/finds/b-hare-hr.json --players-every 4 --every 8" in call("b-hare-hr")  # fmt: skip
+    assert count_ways.needed(["b-hare-hr"]) == {"b", "b-hare-h", "b-hare-hr"}
+    assert count_ways.pointed(["b-hare-hr"]) == ["--asked"]
+    # more finds a look for the chooser
+    assert "--top 24" in call("b-hare-mix0rs24") and "--top" not in call(
+        "b-hare-mix0rs"
+    )
+    assert count_ways.needed(["b-hare-mix0rs24"]) == {"b", "b-hare-mix0", "b-hare-mix0rs", "b-hare-mix0rs24"}  # fmt: skip
+    # a way read through the score map brings the same way without it
+    assert "--finds w/finds/b-hare-mix0m.json --players-every 4 --every 8" in call("b-hare-mix0m")  # fmt: skip
+    assert count_ways.needed(["b-hare-mix2m"]) == {"b", "b-hare-mix0", "b-hare-mix2", "b-hare-mix2m"}  # fmt: skip
+    # another price of a find
+    assert "--players-every 4 --no-floor --every 8" in call("b-hare-mix0-8c12")
+    assert count_ways.needed(["b-hare-mix0-8c12"]) == {"b", "b-hare-mix0", "b-hare-mix0-8c12"}  # fmt: skip
+    assert "--no-floor" not in call("b-hare-mix0-24") + call("b-hare-mix0r")
+    # the pointer with a narrower limit for the Hare: players as the way itself has them
+    assert count_ways.pointed(["b-hare6-prev-50", "b-hare-h-50"]) == ["--asked", "--pointed", 6]  # fmt: skip
+    assert count_ways.needed(["b-hare6-prev-50"]) == {"b", "b-hare6-prev", "b-hare6-prev-50"}  # fmt: skip
+    assert "--finds w/finds/b-hare6-prev-50.json --every 8" in call("b-hare6-prev-50")
+    # the path chosen a second time, with a tile between two looks
+    assert "--finds w/finds/b-hare-h.json --players-every 4 --every 8 --crowd beside --framing wide45 --between b1 b2 --out w/out/b-hare-h-twice --require-clean" in call("b-hare-h-twice")  # fmt: skip
+    assert "b-hare6-prev.json --every 8" in call("b-hare6-prev-twice")
+    assert count_ways.needed(["b-hare6-prev-twice"]) == {"b", "b-hare6-prev", "b-hare6-prev-twice"}  # fmt: skip
+    assert count_ways.pointed(["b-hare6-prev-twice", "b-hare-h-twice"]) == ["--asked", "--pointed", 6]  # fmt: skip
+    # the pointer in another order of the Hare's finds, all pointers with players at every 4th look
+    assert count_ways.pointed(["b-hare1s-prev", "b-hare3s-prev"]) == ["--pointed", 1, 3]
+    assert count_ways.needed(["b-hare2s-prev"]) == {"b", "b-hare2-prev", "b-hare2s-prev"}  # fmt: skip
+    limit = "b-hare2s-prev-150-twice"
+    assert count_ways.pointed([limit]) == ["--pointed", 2]
+    assert count_ways.needed([limit, "b-hare2s-prev-twice"]) == {
+        "b", "b-hare2-prev", "b-hare2s-prev", "b-hare2s-prev-150", limit, "b-hare2s-prev-twice",
+    }  # fmt: skip
+    raw = "b-hare1-prev-2nd-twice"
+    assert count_ways.needed([raw, "b-hare2-prev-keep-twice"]) == {
+        "b", "b-hare1-prev", "b-hare1-prev-2nd", raw, "b-hare2-prev", "b-hare2-prev-keep", "b-hare2-prev-keep-twice",
+    }  # fmt: skip
+    assert count_ways.pointed([raw, "b-hare2-prev-keep-twice"]) == ["--pointed", 1, 2]
+    fewer = "b-hare1s-prev-2nd-twice"
+    assert count_ways.pointed([fewer]) == ["--pointed", 1]
+    assert count_ways.needed([fewer]) == {"b", "b-hare1-prev", "b-hare1s-prev", "b-hare1s-prev-2nd", fewer}  # fmt: skip
+    for way in ("b-hare2s-prev", "b-hare2-prev", "b-hare3s-prev-twice", limit, fewer):
+        assert "--players-every 4 --every 8" in call(way, pointed_players_every=4)
+        assert "--players-every" not in call(way)
+    # and without a search for players: the same call, but for their step and the folder
+    none = f"{raw}-noplayers"
+    assert count_ways.pointed([none]) == ["--pointed", 1]
+    assert count_ways.needed([none]) == count_ways.needed([raw]) | {none}
+    for every in (1, 4):
+        with_them = call(raw, pointed_players_every=every)
+        without = call(none, pointed_players_every=every)
+        assert without.count("--players-every") == 1 and f"w/out/{none} " in without
+        assert without.replace("--players-every 0 ", "").replace(none, raw) == with_them.replace("--players-every 4 ", "")  # fmt: skip
+    first = "b-hare2s-prev-keepc"
+    assert count_ways.pointed([f"{first}-noplayers", f"{first}-2nd", "b-hare6s-prev"]) == ["--pointed", 2, 6]  # fmt: skip
+    assert count_ways.needed([f"{first}-noplayers"]) == {"b", "b-hare2-prev", "b-hare2s-prev", first, f"{first}-noplayers"}  # fmt: skip
+    assert f"--finds w/finds/{first}.json --players-every 0 --every 8" in call(f"{first}-noplayers", pointed_players_every=4)  # fmt: skip
+    assert f"--finds w/finds/{first}-2nd.json --players-every 4" in call(f"{first}-2nd", pointed_players_every=4)  # fmt: skip
+    for way in ("b", "b-hare-near"):
+        assert "--players-every" not in call(way, pointed_players_every=4)
     # players at every look, as in the script for Windows
     assert "--finds w/finds/b-hare3-prev.json --every 8" in call("b-hare3-prev")
     assert count_ways.needed(["b-hare3"]) == {"b", "b-hare3"}
@@ -93,6 +159,28 @@ def test_two_choosings_of_one_path_are_told_apart(tmp_path):
     assert got["largest difference of the camera"] == 0.5
     with pytest.raises(SystemExit, match="NOT the same"):
         count_ways.main(["same", "--one", str(one), "--two", str(moved)])
+
+
+def test_a_folder_goes_on_with_what_it_was_begun_with_only(tmp_path):
+    work = tmp_path / "ways"
+    count_ways.keep_setting(work, {"commit": "a", "other s": ["1"]})
+    count_ways.keep_setting(work, {"commit": "a", "other s": ["1"]})
+    with pytest.raises(SystemExit, match="another other s, players_every"):
+        count_ways.keep_setting(work, {"commit": "a", "other s": ["2"], "players_every": 4})  # fmt: skip
+    old = tmp_path / "old"
+    (old / "finds").mkdir(parents=True)
+    with pytest.raises(SystemExit, match="does not say"):
+        count_ways.keep_setting(old, {"commit": "a"})
+
+
+def test_the_keeping_forms_are_told_from_the_ways_without_them():
+    assert count_ways.pointed(["b-hare3-prev-keep", "b-hare2s-prev-keepc-twice"]) == ["--pointed", 2, 3]  # fmt: skip
+    assert count_ways.needed(["b-hare3-prev-keepc"]) == {"b", "b-hare3-prev", "b-hare3-prev-keepc"}  # fmt: skip
+    assert count_ways.needed(["b-hare2s-prev-keep-twice"]) == {
+        "b", "b-hare2-prev", "b-hare2s-prev", "b-hare2s-prev-keep", "b-hare2s-prev-keep-twice",
+    }  # fmt: skip
+    for way in ("b-hare3-prev-keep", "b-hare2s-prev-keepc"):
+        assert f"--finds w/finds/{way}.json --players-every 4 --every 8" in call(way, pointed_players_every=4)  # fmt: skip
 
 
 def test_one_failed_step_fails_the_count(tmp_path):

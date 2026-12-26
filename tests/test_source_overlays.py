@@ -98,3 +98,19 @@ def test_framer_ignores_timestamp_rows_in_existing_b_and_near_artifact():
     assert len(observations["balls"][0]) == 1
     assert np.isclose(observations["balls"][0][0][1] * 2160, 170)
     assert near["0"] == [[7080, 171, 0.64]]
+
+
+def test_the_path_is_chosen_from_the_best_twelve_finds_unless_more_are_asked_for():
+    rows = [[1000.0 + 50 * k, 900.0, 0.9 - k / 100] for k in range(30)]
+    artifact = {
+        "src_w": 7680,
+        "src_h": 2160,
+        "n_frames": 16,
+        "fps": 20.0,
+        "frames": {"0": rows, "8": rows[:5]},
+        "people": {"0": [], "8": []},
+    }
+    field = {"polygon": [[0, 0], [7680, 0], [7680, 2160]]}
+    for settings, n in (({}, 12), ({"select_framer_finds": 24}, 24)):
+        seen, *_ = _observations(artifact, field, ClipFramerSettings(**settings))
+        assert [len(b) for b in seen["balls"]] == [n, 5]

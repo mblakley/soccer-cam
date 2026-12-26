@@ -67,9 +67,11 @@ def pair(rows, a, b, ids, keep=lambda r: True):
     for k, i in enumerate(use):
         groups[ids[i]].append(k)
     sums = np.array([diff[g].sum() for g in groups.values()])
+    sizes = np.array([len(g) for g in groups.values()])
     rng = np.random.default_rng(SEED)
     draws = rng.integers(0, len(sums), size=(RESAMPLES, len(sums)))
-    nets = sums[draws].sum(axis=1)
+    # a draw has its own number of marks: its net share, given in marks of the game
+    nets = len(use) * sums[draws].sum(axis=1) / sizes[draws].sum(axis=1)
     lo, hi = np.percentile(nets, [2.5, 97.5])
     return {
         "marks": len(use),

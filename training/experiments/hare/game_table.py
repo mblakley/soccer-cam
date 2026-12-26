@@ -494,7 +494,8 @@ def laptop_hours(way: str, column: dict, pictures: dict) -> float | None:
     every = column["settings"].get("every")
     if not each or not every:
         return None
-    look = LAPTOP_PLAYERS_S / (column["settings"].get("players_every") or 1)
+    step = column["settings"].get("players_every")
+    look = 0.0 if step == 0 else LAPTOP_PLAYERS_S / (step or 1)
     look += sum(n * LAPTOP_S[finder] for finder, n in each.items())
     return LAPTOP_FRAMES / every * look / 3600
 
