@@ -19,13 +19,11 @@ a picture (EXPERIMENTS.md, "the cameras apart").
            of one stretch. ``private/list.csv`` says which is which and how much each
            picture is shrunk, ``private/key.csv`` what the mark says; no judge gets a path to ``private``. More than ``MOST`` stretches or
            questions are refused.
-``score``  reads ``<answers>/<judge>/batch01.txt`` .. of exactly two judges: a line a question, ``1a2b3c, A, yes, no, why``. The judges'
-           test counts marked moments for each judge alone, "can't tell" is not right, and both must reach ``RIGHT``; near and far, and answers
-           with the ball itself seen or not, are told apart. Elsewhere, where the two differ or cannot tell, the place is open.
+The answers are counted by ``apart_answers.py``.
 
 The pictures show players: keep them and the lists out of the repository. Held-out games are refused.
 
-Usage: run_cameras_apart.ps1 runs ``count`` and ``draw`` as a job; ``score`` needs no video.
+Usage: run_cameras_apart.ps1 runs ``count`` and ``draw`` as a job.
 """
 
 import argparse
@@ -40,6 +38,7 @@ import numpy as np
 
 from training.data_prep.holdout_args import add_holdout_args
 from training.experiments.hare import run_version
+from training.experiments.hare.apart_answers import RIGHT, SEED, batches, write_csv
 from training.experiments.hare.common import (
     load_hare_holdout,
     refuse_role,
@@ -52,11 +51,6 @@ PAN_DEG, LONG_S, SHORT_S, PART_S, AROUND_S, FREE_S = 25.0, 2.0, 1.0, 3.0, 0.5, 5
 STEP = 4  # frames between two looks at whether the cameras are apart
 MOST = (60, 160)  # stretches, questions
 EDGE = 0.05  # of a picture's width: a mark closer to a frame's edge tests eyesight, not judgement
-RIGHT, FEW = (
-    0.9,
-    15,
-)  # of the marked moments, for each judge; fewer moments than this are reported as few
-BATCH, SEED = 5, 20261225
 WIDE, SHOWN, PIECE = (
     1560,
     1200,
@@ -67,11 +61,6 @@ FRAME = {
     "A": ((0, 255, 255), 3),
     "B": ((255, 128, 0), 3),
 }  # yellow, blue; B is drawn last
-SAID, SEEN, STOPPED = (
-    ("A", "B", "both", "neither", "can't tell"),
-    ("yes", "no"),
-    ("yes", "no", "can't tell"),
-)
 QUESTION = """A fixed camera films a whole youth soccer field. Two views of it, A and B, are compared. For every question there are ten pictures:
 
 - `NAME-0-field.jpg`: the whole field at the moment, very small, only to show where the views lie. The yellow frame is view A, the blue frame is view B.
@@ -163,29 +152,6 @@ def evenly(some: list[dict], wanted: int, rng: random.Random) -> list[dict]:
     return out
 
 
-def batches(some: list[dict], rng: random.Random) -> list[dict]:
-    """The questions with their batch: the test first, mixed with others, and never two of one stretch together."""
-    marked = [q for q in some if q["set"] == "marked"]
-    others = rng.sample(
-        [q for q in some if q["set"] != "marked"], len(some) - len(marked)
-    )
-    n, out = min(len(others), len(marked) // 2), []
-    for group in (marked + others[:n], others[n:]):
-        filled: list[list[dict]] = []
-        # the longest stretches first, so that their questions still find enough batches
-        size = Counter((q["game"], q["first"]) for q in group)
-        for q in sorted(rng.sample(group, len(group)), key=lambda q: -size[q["game"], q["first"]]):  # fmt: skip
-            free = [b for b in filled if len(b) < BATCH and all((o["game"], o["first"]) != (q["game"], q["first"]) for o in b)]  # fmt: skip
-            if len(filled) < -(-len(group) // BATCH) or not free:
-                filled.append([q])
-            else:
-                min(free, key=len).append(q)
-        for b in filled:
-            number = 1 + (out[-1]["batch"] if out else 0)
-            out += [q | {"batch": number} for q in rng.sample(b, len(b))]
-    return out
-
-
 def seen_by(mark: dict, ours: str, theirs: str) -> str:
     """Whose picture has the ball at this mark, by the rows of ``game_table``."""
     a, b = (mark[f"{w}_in_picture"] == "1" for w in (ours, theirs))
@@ -255,13 +221,6 @@ def view(img: np.ndarray, map_x, map_y) -> tuple[np.ndarray, float]:
     if wide / across < HALF:
         raise SystemExit("refused: a view is wider than half size allows")
     return cv2.resize(shown, (wide, height), interpolation=cv2.INTER_AREA), wide / across  # fmt: skip
-
-
-def write_csv(path: Path, rows: list[dict]) -> None:
-    with path.open("w", newline="", encoding="utf-8") as f:
-        out = csv.DictWriter(f, list(rows[0]))
-        out.writeheader()
-        out.writerows(rows)
 
 
 def opened(a, held) -> list[dict]:
@@ -423,86 +382,10 @@ def draw(a) -> None:
     print(json.dumps({"stretches": found, "questions": dict(Counter(q["set"] for q in some))}))  # fmt: skip
 
 
-def read_answers(text: str, names: set[str]) -> dict[str, tuple[str, str, str]]:
-    """``{question: (where, seen, stopped, why)}`` of one judge's batch: every question once, nothing else."""
-    out = {}
-    for line in text.replace("\u2019", "'").strip().splitlines():
-        got = [p.strip() for p in line.split(",", 4)]
-        if len(got) != 5 or got[0] not in names or got[0] in out or any(v not in may for v, may in zip(got[1:4], (SAID, SEEN, STOPPED), strict=True)):  # fmt: skip
-            raise SystemExit(f"refused: not an answer to this batch: {line!r}")
-        out[got[0]] = tuple(got[1:])
-    if out.keys() != names:
-        raise SystemExit(f"refused: no answer to {sorted(names - out.keys())}")
-    return out
-
-
-def agreed(one: str, two: str) -> str:
-    return one if one == two and one != "can't tell" else "open"
-
-
-def score(a) -> None:
-    with (a.panel / "private" / "list.csv").open(newline="", encoding="utf-8") as f:
-        listed = {r["id"]: r for r in csv.DictReader(f)}
-    with (a.panel / "private" / "key.csv").open(newline="", encoding="utf-8") as f:
-        key = {r["id"]: r for r in csv.DictReader(f)}
-    known = []
-    if (a.panel / "private" / "known.csv").exists():
-        with (a.panel / "private" / "known.csv").open(newline="", encoding="utf-8") as f:  # fmt: skip
-            known = list(csv.DictReader(f))
-    judges = sorted(p.name for p in a.answers.iterdir() if p.is_dir())
-    if len(judges) != 2:
-        raise SystemExit("refused: exactly two judges")
-    said: dict[str, dict] = {j: {} for j in judges}
-    for j in judges:
-        for file in sorted((a.answers / j).glob("batch*.txt")):
-            names = {i for i, q in listed.items() if f"batch{int(q['batch']):02d}" == file.stem}  # fmt: skip
-            said[j] |= read_answers(file.read_text(encoding="utf-8"), names)
-    if said[judges[0]].keys() != said[judges[1]].keys():
-        raise SystemExit("refused: the two have not judged the same questions")
-    rows, seconds = [], {}
-    for i in sorted(said[judges[0]]):
-        q, (x, y) = listed[i], (said[j][i] for j in judges)
-        who = {"A": q["A"], "B": q["B"]}
-        both = [who.get(v[0], v[0]) for v in (x, y)]
-        mark = key.get(i, {})
-        rows.append({"id": i, "set": q["set"], "game": q["game"], "at": q["at"], "seconds": q["seconds"]}
-                    | dict(zip(judges, both, strict=True))
-                    | {f"{j} saw the ball": v[1] for j, v in zip(judges, (x, y), strict=True)}
-                    | {"answer": agreed(*both), "stopped": agreed(x[2], y[2]), "truth": mark.get("truth", ""), "side": mark.get("side", "")}
-                    | {f"{j} why": v[3] for j, v in zip(judges, (x, y), strict=True)})  # fmt: skip
-        if q["set"] == "unmarked":
-            saw = "seen by both" if x[1] == y[1] == "yes" else "from the players"
-            line = seconds.setdefault(f"stopped: {agreed(x[2], y[2])}", Counter())
-            line[f"{agreed(*both)}, {saw}"] += float(q["seconds"])
-    write_csv(a.out / "answers.csv", rows)
-    test = [r for r in rows if r["set"] == "marked"]
-
-    def right(judge, some):
-        return [sum(r[judge] == r["truth"] for r in some), len(some)]
-
-    doc = {
-        "marked": {
-            "moments": len(test),
-            "few": len(test) < FEW,
-            "both wrong alike": sum(r["answer"] not in ("open", r["truth"]) for r in test),
-        } | {j: {"right": right(j, test)}
-             | {side: right(j, [r for r in test if r["side"] == side]) for side in ("near", "far")}
-             | {f"ball seen: {v}": right(j, [r for r in test if r[f"{j} saw the ball"] == v]) for v in SEEN}
-             for j in judges},
-        "seconds the marks answer": dict(sum((Counter({("in play, " if r["in_play"] == "1" else "stopped, ") + r["truth"]: float(r["seconds"])}) for r in known), Counter())),
-        "seconds without marks": {p: {k: round(v, 1) for k, v in c.items()} for p, c in seconds.items()},
-    }  # fmt: skip
-    doc["marked"]["passed"] = bool(test) and all(
-        doc["marked"][j]["right"][0] >= RIGHT * len(test) for j in judges
-    )
-    (a.out / "score.json").write_text(json.dumps(doc, indent=1))
-    print(json.dumps(doc, indent=1))
-
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="what", required=True)
-    c, d, s = (sub.add_parser(w) for w in ("count", "draw", "score"))
+    c, d = (sub.add_parser(w) for w in ("count", "draw"))
     for p in (c, d):
         p.add_argument("--game", nargs="+", required=True, metavar="NAME=GAME_DIR=PATHS=TABLE=ROWS")  # fmt: skip
         p.add_argument("--ours", required=True)
@@ -512,11 +395,8 @@ def main(argv=None):
     d.add_argument("--stage", type=Path, required=True)
     d.add_argument("--out", type=Path, required=True)
     d.add_argument("--require-clean", action="store_true")
-    s.add_argument("--panel", type=Path, required=True)
-    s.add_argument("--answers", type=Path, required=True)
-    s.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
-    {"count": count, "draw": draw, "score": score}[a.what](a)
+    {"count": count, "draw": draw}[a.what](a)
 
 
 if __name__ == "__main__":

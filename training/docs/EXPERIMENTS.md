@@ -64,6 +64,7 @@ saved camera paths.
   1. Both pass: one judge does the rest, the one with more marked moments right, Sonnet if they are equal. The second judge looks only where the first says "both", "neither" or "can't tell", or did not see the ball itself.
   2. One passes: that one does it alone, without a second look. None passes: it stops.
   3. First one moment for each stretch, the unmarked one nearest its middle; the other moments only for stretches of 6 s or longer.
+- **What is counted, fixed before the moments of batch 33 and later were judged:** a place is one stretch of the new version. The marked places go by the mark, the others by the judge's answer nearest their middle; together every place counts once, and a mark goes before the judge. Seconds: a part with marks goes by them, the rest of a stretch is shared evenly by its judged moments. A ball the judge saw and an answer from the players only are told apart, and so are play and stoppage.
 - More than 60 stretches or about 150 moments (the program refuses from 160): no pictures before the plan is changed.
 - **Counted before any picture** (code `418636f6`), stretches and seconds of the new version against the release: Lakefront 06.07 13 and 140 s (by 25 degrees between the pans 10 and 113 s), Fairport 05.28 22 and 193 s (18, 169 s), Fairport 05.30 14
   and 112 s (13, 98 s). Of 1 to 2 s: 0, 2 and 1. Marks answer 55 s of the 445 s.

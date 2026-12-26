@@ -46,7 +46,7 @@ New-Item -ItemType Directory -Force "$Work\stage" | Out-Null
 $env:PYTHONPATH = $repo
 $env:PYTHONUNBUFFERED = '1'
 $env:PYTHONDONTWRITEBYTECODE = '1'
-Start-Step @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest", 'tests/test_hare_cameras_apart.py')
+Start-Step @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest", 'tests/test_hare_cameras_apart.py', 'tests/test_hare_apart_answers.py')
 # the game registry names the games as F:\..., the server's own drive letter; the held sets are found through it
 $mapped = $false
 if (-not (Test-Path 'F:\')) {

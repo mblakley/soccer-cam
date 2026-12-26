@@ -1,13 +1,12 @@
 """The questions about places where two cameras differ: which places, and what the judges get to see."""
 
 import argparse
-import csv
-import json
 import random
 
 import numpy as np
 import pytest
 
+from training.experiments.hare import apart_answers as aa
 from training.experiments.hare import cameras_apart as ca
 
 
@@ -115,7 +114,7 @@ def test_the_test_comes_first_and_no_batch_has_two_of_one_stretch():
         held.setdefault(q["batch"], []).append(q)
     assert sorted(held) == list(range(1, len(held) + 1))
     for b in held.values():
-        assert len(b) <= ca.BATCH and len({q["first"] for q in b}) == len(b)
+        assert len(b) <= aa.BATCH and len({q["first"] for q in b}) == len(b)
     first = [n for n, b in held.items() if any(q["set"] == "marked" for q in b)]
     assert first == list(range(1, len(first) + 1))
     inside = [q["set"] for n in first for q in held[n]]
@@ -169,51 +168,3 @@ def test_a_view_is_never_below_half_size():
         ys = np.linspace(200, 1200, 1080, dtype=np.float32)
         image, shrunk = ca.view(img, *np.meshgrid(xs, ys))
         assert shrunk >= 0.5 and image.shape[1] == max(1200, across // 2)
-
-
-def test_answers_are_read_strictly():
-    got = ca.read_answers("a1, A, yes, no, a pass, then a shot\na2, can\u2019t tell, no, yes, dark", {"a1", "a2"})  # fmt: skip
-    assert got["a1"] == ("A", "yes", "no", "a pass, then a shot")
-    assert got["a2"][0] == "can't tell"
-    good = "a2, A, no, no, x"
-    for bad in ("a1, A, no, no, x", f"a1, C, no, no, x\n{good}", f"a1, A, can't tell, no, x\n{good}", f"{good}\n{good}"):  # fmt: skip
-        with pytest.raises(SystemExit):
-            ca.read_answers(bad, {"a1", "a2"})
-
-
-def scored(tmp_path, said):
-    private = tmp_path / "panel" / "private"
-    private.mkdir(parents=True)
-    listed = [
-        {"id": f"q{k}", "set": "marked" if k < 2 else "unmarked", "game": "g", "batch": 1, "at": k, "seconds": 3, "A": "new", "B": "release"}
-        for k in range(4)
-    ]  # fmt: skip
-    ca.write_csv(private / "list.csv", listed)
-    ca.write_csv(private / "key.csv", [{"id": "q0", "truth": "new", "side": "near"}, {"id": "q1", "truth": "release", "side": "far"}])  # fmt: skip
-    for judge, text in said.items():
-        (tmp_path / "answers" / judge).mkdir(parents=True)
-        (tmp_path / "answers" / judge / "batch01.txt").write_text(text)
-    out = tmp_path / "out"
-    out.mkdir()
-    ca.score(argparse.Namespace(panel=tmp_path / "panel", answers=tmp_path / "answers", out=out))  # fmt: skip
-    return json.loads((out / "score.json").read_bytes()), out
-
-
-def test_each_judge_must_reach_the_mark_alone(tmp_path):
-    doc, out = scored(tmp_path, {
-        "opus": "q0, A, yes, no, x\nq1, B, no, no, x\nq2, A, yes, no, x\nq3, A, yes, yes, x",
-        "sonnet": "q0, A, yes, no, x\nq1, can't tell, no, no, x\nq2, A, no, no, x\nq3, B, yes, yes, x",
-    })  # fmt: skip
-    test = doc["marked"]
-    assert test["opus"]["right"] == [2, 2] and test["sonnet"]["right"] == [1, 2]
-    assert test["sonnet"]["near"] == [1, 1] and test["sonnet"]["far"] == [0, 1]
-    assert test["opus"]["ball seen: no"] == [1, 1]
-    assert not test["passed"] and test["few"]
-    assert doc["seconds without marks"] == {"stopped: no": {"new, from the players": 3.0}, "stopped: yes": {"open, seen by both": 3.0}}  # fmt: skip
-    with (out / "answers.csv").open(newline="") as f:
-        assert len(list(csv.DictReader(f))) == 4
-
-
-def test_both_right_everywhere_passes(tmp_path):
-    text = "q0, A, yes, no, x\nq1, B, no, no, x\nq2, A, yes, no, x\nq3, A, yes, yes, x"
-    assert scored(tmp_path, {"opus": text, "sonnet": text})[0]["marked"]["passed"]
