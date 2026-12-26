@@ -7,9 +7,12 @@ Counted by distance beyond the outline (``BANDS``), from saved finds of the whol
   of such a look is wrong and lies there;
 - the marks in play whose ball lies there, and at how many of them the Hare lists a find within ``SEEN_PX``.
 
+With --right the marks in play whose ball lies beyond each limit (``LIMITS``), and how many of them every way of a finished table has right.
+
 No video is decoded, no model runs and no path is chosen.
 
 Usage: python -m training.experiments.hare.beyond_outline --game NAME=SEGMENTS=OUTLINE.json=MARKS.csv=FINDS.json,FINDS.json [...] --out FILE
+       python -m training.experiments.hare.beyond_outline --right ROWS_DIR [...]
 """
 
 import argparse
@@ -22,6 +25,7 @@ import numpy as np
 BANDS = (0.0, 25.0, 50.0, 100.0, 200.0)
 NAMES = ("inside", "0 to 25 px", "25 to 50 px", "50 to 100 px", "100 to 200 px", "over 200 px")  # fmt: skip
 FLOOR, SEEN_PX, TOP = 0.3, 60.0, 12
+LIMITS = (50.0, 100.0, 150.0, 200.0)
 
 
 def band(outline, xy) -> int:
@@ -58,6 +62,20 @@ def count(finds: dict, marks: list[dict], polygon, play, every: int = 8) -> dict
     return {"looks": len(looks), "marks in play with a look": judged, "bands": dict(zip(NAMES, ({k: int(v[i]) for k, v in out.items()} for i in range(len(NAMES))), strict=True))}  # fmt: skip
 
 
+def right_beyond(marks: list[dict], polygon) -> dict:
+    """``{limit: {"marks": n, way: right}}`` for the marks in play of ``marks.csv`` whose ball lies farther beyond the outline."""
+    from training.experiments.hare.field_score import edge_px  # noqa: PLC0415
+
+    outline = np.asarray(polygon, np.float32)
+    ways = [k.removesuffix("_state") for k in marks[0] if k.endswith("_state")]
+    far = [-edge_px(outline, (float(m["ball_x"]), float(m["ball_y"]))) for m in marks]
+    out = {}
+    for limit in LIMITS:
+        some = [m for m, d in zip(marks, far, strict=True) if d > limit]
+        out[limit] = {"marks": len(some)} | {w: sum(m[f"{w}_state"] == "right" for m in some) for w in ways}  # fmt: skip
+    return out
+
+
 def report(name: str, d: dict) -> None:
     looks, marks = d["looks"], d["marks in play with a look"]
     print(f"\n{name}: {looks} looks of the halves, {marks} marks in play")
@@ -70,9 +88,21 @@ def main(argv=None):
     from training.experiments.hare.two_stage_finds import join  # noqa: PLC0415
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)  # fmt: skip
-    ap.add_argument("--game", nargs="+", required=True)
-    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--game", nargs="+")
+    ap.add_argument("--out", type=Path)
+    ap.add_argument("--right", type=Path, nargs="+", help="the rows folder of a finished table")  # fmt: skip
     a = ap.parse_args(argv)
+    for folder in a.right or []:
+        with (folder / "marks.csv").open(newline="") as f:
+            rows = [r for r in csv.DictReader(f) if r["in_play"] == "1"]
+        polygon = json.loads((folder / "outline.json").read_bytes())["polygon"]
+        print(f"\n{folder}: marks in play beyond a limit, and how many each way has right")  # fmt: skip
+        for limit, c in right_beyond(rows, polygon).items():
+            print(f"  beyond {limit:g} px: {c}")
+    if a.right and not a.game:
+        return
+    if not a.game or not a.out:
+        raise SystemExit("refused: give --game and --out, or --right")
     if a.out.exists():
         raise SystemExit(f"refused: {a.out} exists")
     doc = {}

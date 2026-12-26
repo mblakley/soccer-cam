@@ -331,7 +331,7 @@ def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
     many = {str(t): [[100.0 * k, 900.0, 0.9 - k / 100, 8.0] for k in range(30)] for t in looks}  # fmt: skip
     (tmp_path / "many.json").write_text(json.dumps({"frames": many, "crops_per_look": 300}))  # fmt: skip
     args += [f"--other=rs={tmp_path / 'many.json'}", "--longer"]
-    args += ["--asked", "--score-map", tmp_path / "maps.json", "--score-map-game", "g"]
+    args += ["--asked", "--pointed", 1, "--score-map", tmp_path / "maps.json", "--score-map-game", "g"]  # fmt: skip
     two_stage_finds.main([str(v) for v in [*args, "--out", tmp_path / "with"]])
     names = {f.name for f in (tmp_path / "without").iterdir()}
     more = {f.name for f in (tmp_path / "with").iterdir()} - names
@@ -341,7 +341,11 @@ def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
     for name, n in (("rs", 12), ("rs24", 24)):
         found = json.loads((tmp_path / "with" / f"b-hare-mix0{name}.json").read_text())
         assert found["frames"] == {t: rows[:n] for t, rows in many.items()}
-    assert more == {"b-hare-h.json", "asked.json"} | mapped | others
+    # the pointer: with the other form the Hare points at another tile, where Detector B sees nothing
+    pointers = {f"{w}.json" for w in ("b-hare1", "b-hare1-prev", "b-prev1", "b-hare1-prev-100")}  # fmt: skip
+    assert more == {"b-hare-h.json", "asked.json"} | mapped | others | pointers
+    one, two = (json.loads((tmp_path / "with" / f"b-hare1-prev{x}.json").read_text())["frames"] for x in ("", "-100"))  # fmt: skip
+    assert len(one["8"]) == 1 and not any(two.values())
     found = json.loads((tmp_path / "with" / "b-hare-mix0-100.json").read_text())
     assert found["frames"] == other
     found = json.loads((tmp_path / "with" / "b-hare-mix0m.json").read_text())["frames"]

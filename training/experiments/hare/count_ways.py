@@ -40,7 +40,7 @@ TESTS = [
     ).split()
 ]
 CHECKED = ("b-hare-f", "b-follow-g")
-POINTED = r"b-(?:hare|prev)(\d+)(?:-prev)?"  # Detector B in a few tiles only, and only its finds
+POINTED = r"b-(?:hare|prev)(\d+)(?:-prev)?(?:-\d+)?"  # Detector B in a few tiles only, and only its finds
 
 
 def say(text: str) -> None:

@@ -154,9 +154,15 @@ SURE_FIND, ASK_PLACES = (
     0.4,
     2,
 )  # b-hare-h: below this in its tile the Hare is asked, for so many places
-OTHERS = ("r", "rs", "-150", "-100")
+NARROWER = (
+    "-150",
+    "-100",
+    "-50",
+)  # the Hare's finds farther beyond the outline dropped
+OTHERS = ("r", "rs", *NARROWER)
 BASE |= {f"b-hare-mix0{x}": "b-hare-mix0" for x in OTHERS} | {f"{w}m": w for w in MAPPED}  # fmt: skip
 BASE |= {f"b-hare-h{x}": "b-hare-h" for x in OTHERS}
+BASE |= {f"b-hare6-prev{x}": "b-hare6-prev" for x in NARROWER}
 LONG, LONGER = 24, {"rs24": "rs", "-24": ""}  # more finds a look, of which form
 BASE |= {f"b-hare-mix0{x}": f"b-hare-mix0{of}" for x, of in LONGER.items()}
 TWICE = "-twice"  # the path of these is chosen again with a tile between two looks
@@ -1561,6 +1567,11 @@ def main(argv=None):
             rows = {t: best(others[x][t], TOP) for t in looks}
             result[f"b-hare-mix0{x}"] = (rows, [0] * len(looks), sum(len(others[x][t]) for t in looks), 0)  # fmt: skip
             a.watched[f"b-hare-mix0{x}"] = other_row(crops_of_other[x])
+            if x in NARROWER and a.pointed:
+                more = run(a.grid, b, others[x], looks, a.pointed, a.hold, a.expect_floor)  # fmt: skip
+                for w in (f"b-hare{k}-prev" for k in a.pointed):
+                    result[f"{w}{x}"] = more[w]
+                    a.watched[f"{w}{x}"] = other_row(crops_of_other[x])
         for x, of in LONGER.items() if a.longer else ():
             rows = hare if of == "" else others.get(of)
             if rows is not None:
