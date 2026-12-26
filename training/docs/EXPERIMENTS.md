@@ -2,6 +2,42 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Result: the Hare points, Detector B's finds alone (`b-hare3`, `b-hare3-prev`, `b-hare6-prev`). All three fail on both games; the hours fail too
+
+The ways are as committed and were not shaped on either game. Detector B was trained on both games. Marks in play; right is within 5 degrees; `mix0` and `b` for comparison. "Hours" are for 90 minutes on the laptop, first with players at every look (as these ways were counted), then reckoned with players at every 4th look (these paths were not chosen that way).
+
+**Fairport 05.30** (MacBook, commit 50dbf61b, 280 marks: near 70, far 210)
+
+| way | right | near | far | within 3 widths | in the picture | gaps over 5 s | wrong object | with the strong path | tiles a look | hours | hours, players every 4th |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `b` | 237 (85%) | 63 (90%) | 174 (83%) | 198 (71%) | 270 (96%) | 4 | 4.9% | 79.6% | 45.0 | 32.8 | 30.4 |
+| `b-hare3` | 195 (70%) | 58 (83%) | 137 (65%) | 168 (60%) | 266 (95%) | 16 | 1.7% | 58.4% | 2.6 | 10.7 | 8.3 |
+| `b-hare3-prev` | 210 (75%) | 61 (87%) | 149 (71%) | 184 (66%) | 265 (95%) | 12 | 10.9% | 63.9% | 2.9 | 10.9 | 8.5 |
+| `b-hare6-prev` | 221 (79%) | 62 (89%) | 159 (76%) | 193 (69%) | 260 (93%) | 3 | 13.8% | 68.8% | 5.1 | 12.2 | 9.8 |
+| `mix0` | 195 (70%) | 50 (71%) | 145 (69%) | 159 (57%) | 244 (87%) | 1 | 24.0% | 51.1% | 0 | 9.1 | 6.7 |
+
+**Lakefront 06.07** (4070 laptop, commit b7f0d819, 504 marks: near 98, far 406; `mix0` from the earlier count of the same finds, commit 4e664475, where `b` is judged alike at all 504 marks). The share with the strong path was not made in this count.
+
+| way | right | near | far | within 3 widths | in the picture | gaps over 5 s | wrong object | tiles a look | hours | hours, players every 4th |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `b` | 460 (91%) | 86 (88%) | 374 (92%) | 379 (75%) | 497 (99%) | 7 | 1.7% | 60.0 | 42.1 | 39.7 |
+| `b-hare3` | 384 (76%) | 69 (70%) | 315 (78%) | 301 (60%) | 481 (95%) | 24 | 2.0% | 2.7 | 11.0 | 8.6 |
+| `b-hare3-prev` | 444 (88%) | 92 (94%) | 352 (87%) | 354 (70%) | 485 (96%) | 14 | 1.9% | 3.1 | 11.2 | 8.8 |
+| `b-hare6-prev` | 450 (89%) | 91 (93%) | 359 (88%) | 360 (71%) | 491 (97%) | 3 | 1.4% | 5.3 | 12.5 | 10.1 |
+| `mix0` | 376 (75%) | 52 (53%) | 324 (80%) | 292 (58%) | 447 (89%) | 0 | 15.6% | 0 | 9.3 | 6.9 |
+
+**The closed rule** (points against `b`, lower end of the interval by passage; may be at most 2 fewer, not below 4 fewer, near and far each at most 4 down). No way has a new stretch over 5 s without the ball.
+
+| way | 05.30 | near, far | 06.07 | near, far |
+|---|---|---|---|---|
+| `b-hare3` | -15.0 (-24.3) | -7.1, -17.6 | -15.1 (-23.2) | -17.3, -14.5 |
+| `b-hare3-prev` | -9.6 (-17.5) | -2.9, -11.9 | -3.2 (-8.1) | +6.1, -5.4 |
+| `b-hare6-prev` | -5.7 (-13.6) | -1.4, -7.1 | -2.0 (-6.0) | +5.1, -3.7 |
+
+`b-hare6-prev` on Lakefront 06.07 fails on the marks only by the lower end of its interval; on Fairport 05.30 it fails every part but the last.
+
+**What it says.** The tile at the last place brings most of what more places of the Hare do not: with three places it adds 15 right marks on 05.30 and 60 on 06.07. On 05.30 it also holds on to wrong things: the time on a wrong object goes from 1.7% to 10.9%. With Detector B's finds alone the chooser is given the ball at 176, 201 and 216 of 280 marks on 05.30 (within 60 px); `b` gives it at 231, `mix0` at 203. Whole-field crops at every look cost 4.0 to 4.2 hours, so no form that asks the Hare at every look and looks at more than two tiles comes under 8 hours.
+
 ## 2026-12-26 — Planned: `mix0` on the Hare's finds scored again with where they lie and how often something is found there (`mix0r`, `mix0rs`). Fixed before any path is chosen
 
 The scorer's form was found on the marks of Fairport 05.30 and Lakefront 06.07 by ranking at the marks; its weights for each game come from the other. Limits: two games, each fit on 190 or 307 finds of the ball; the three pieces were picked after a fuller scorer had been seen on the same marks; the weights fitted on both games have had no honest test.
