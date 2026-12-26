@@ -9,6 +9,7 @@
 # window: one crop where the ball should be, if it was seen at the frame before, and the crops around that place only after a miss.
 # around: the crops around the place at every frame, as in the count; first half only, to see whether the count holds live.
 # First a trial of -Trial frames of each, with the graphics chip and with the processor alone, for the time of a frame (-TrialOnly stops there).
+# -FindsOnly stops when the search is done, for a game whose counted paths are not finished; run again without it to count.
 # Then the first half, <Work>\finds\<kind>-h1.json, and window's second half if its first took less than -SecondHalfMinutes.
 # From these the paths: b-hare-<kind>8 and 4 chosen at every 8th and 4th frame, b-hare-window8d also with Detector B where the path is in
 # doubt and with followers (clip_path --ask --repair; the followers' finds are those of the saved whole-field search at every 8th frame).
@@ -31,6 +32,7 @@ param(
   [int]$Watch = 1,
   [int]$Trial = 400,
   [switch]$TrialOnly,
+  [switch]$FindsOnly,
   [double]$SecondHalfMinutes = 60,
   [double]$HareMargin = 200,
   [int]$Batch = 16,
@@ -74,7 +76,7 @@ if ($WholeRows.Count -ne 2 -or $players.Count -ne 2) { Stop-Run 'refused: two ha
 foreach ($f in @("$Seg\game.json", "$Seg\ball_labels.jsonl", $field, "$HareDir\hare.onnx", "$HareDir\manifest.json") + $players + $WholeRows) {
   if (-not (Test-Path $f)) { Stop-Run "refused: $f is missing" }
 }
-foreach ($w in $Beside) { if (-not (Test-Path "$Counted\out\$w\marks.json")) { Stop-Run "refused: $Counted\out\$w has no path" } }
+if (-not $TrialOnly -and -not $FindsOnly) { foreach ($w in $Beside) { if (-not (Test-Path "$Counted\out\$w\marks.json")) { Stop-Run "refused: $Counted\out\$w has no path" } } }
 $env:PYTHONPATH = $repo
 $env:PYTHONUNBUFFERED = '1'
 $env:PYTHONDONTWRITEBYTECODE = '1'
@@ -141,6 +143,7 @@ if ('window' -in $Kinds) {
 if ('around' -in $Kinds) { Follow "$Work\finds\around-h1.json" 'around' $Provider 1 0 }
 if ($whole) { Follow "$Work\finds\window-h2.json" 'window' $Provider 2 0 }
 Remove-Copies
+if ($FindsOnly) { Say 'DONE: followed live, nothing chosen or scored; the copied recordings are deleted'; exit 0 }
 
 function Count([string]$set, [string]$play, [string[]]$kinds, [int[]]$parts, [string[]]$only) {
   $into = "$Work\$set"
