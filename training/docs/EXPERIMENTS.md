@@ -2,6 +2,24 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: one candidate, named on the retrained Hare's finds only (`mined`), and the full list of its rows. Written before one of those finds is on the machine that counts
+
+This replaces the choice of K in the three entries below. On `level`'s finds no candidate is counted: `mined` lists the ball better than `level` in three trainings that differ only in their random start, a control with random examples does not, and whatever were named on `level`'s finds would be named again. For the record: by the letter of the older rule it would have been K = 1 in the scorer's order, the only one of the three under 8 hours on both games. Its second choosing was not counted, nor the one for K = 3. This rule was written with idea 9's table on `level`'s finds known.
+
+**The name.** The candidate is the way with a few tiles, in raw or in the scorer's order, with or without the last place kept, that has the fewest tiles a look (both games' means averaged) of those inside the marks part of the closed rule on both Fairport 05.30 and Lakefront 06.07. If none is inside, it is the one with the most marks right, both games added, of those under 8 reckoned hours on both games, hours as counted for that path. If none is under 8 hours either, the one with the most marks right. At equal numbers fewer tiles go first, then raw order.
+
+**Counted on both games,** on one commit, everything on `mined`'s finds with weights, prices and limits unchanged:
+
+1. `b`; the pointer in raw order and in the scorer's order with K = 1, 2, 3 and 6; both keeping forms for K = 1, 2, 3 in the scorer's order and `-keepc` in raw order.
+2. `mix0`, `w1a`, `w1d`.
+3. When the candidate has its name: the candidate without a search for players (`-noplayers`), the candidate with the Hare at every second look (`-2nd`), and its second choosing (`-twice`).
+
+`-keep` in raw order is left out for time: a row takes about 6 minutes a game, and the whole list would be well over 90 minutes. It stays over 90 minutes without them.
+
+**Judged.** All rows by the closed rule with the hours; the scorer's order against raw order for each K, and each keeping form against its twin, by the rules they have. `-noplayers` and `-2nd` are the two rows that save hours: they now stand on the candidate's own path, whatever K and form it has, and are "as good as the candidate" by the words of the entry on the two rows. `-twice` is a reference and names nothing. The second choosing is not counted without players or at every second look. For ways that were counted on `level`'s finds too, "the retrained Hare helps this way" as ruled below.
+
+**Third game,** Fairport 05.28: `b` and the candidate, and if `mix0`, `w1a` or `w1d` is inside the marks part on both games with fewer hours, that way too. Nothing is chosen there.
+
 ## 2026-12-26 — Result, both games: the scorer's order beats raw order for one tile (`b-hare1s-prev`), is not shown to for two and three; `b-hare3s-prev` is inside the marks part of the closed rule on Lakefront 06.07 and fails on Fairport 05.30. The mended rule takes marks from every way with a few tiles
 
 Said first: the scorer's three pieces were chosen on the marks of these two games (the weights always come from the other game), Detector B was trained on both, and at the 405 marks the ball was known beforehand to be the best find at 200 in raw order and 272 in the scorer's, among the best 3 at 279 and 319, among the best 6 at 310 and 336. The centred square of `-keepc` is cut from the finds of a fixed grid and is no live look, and that form was found afterwards on these games. The line "within 3 ball widths" beside the verdict was added on 2026-12-26 after an independent review.
