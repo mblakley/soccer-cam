@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from training.experiments.hare import clip_path, two_stage_finds
+from training.experiments.hare.field_score import crops_of
 from training.experiments.hare.path_score import known_places
 
 
@@ -277,6 +278,93 @@ def test_the_hare_around_a_few_candidates_asks_detector_b(tmp_path):
     receipt = {"players_every": 1, "choosings": 1}
     (r,) = two_stage_finds.with_passes(list(with_them.values()), {"b-hare1-prev": receipt}, 45, 281)  # fmt: skip
     assert r["crops"] == 281 and r["tiles_mean"] == float(with_them["b-hare1-prev"]["tiles_mean"])  # fmt: skip
+
+
+def test_the_hare_is_asked_only_without_a_sure_find_in_the_tile():
+    a, near_a, c, d = [3200.0, 600.0], [3210.0, 610.0], [6000.0, 1200.0], [1000.0, 1800.0]  # fmt: skip
+    second = 2000
+    b = {
+        0: [[*a, 0.5, 8.0], [*c, 0.45, 8.0]],  # every tile: the best is the last place
+        8: [[*near_a, 0.4, 8.0], [*c, 0.9, 8.0]],  # 0.4 is sure: only its tile
+        16: [
+            [*a, 0.39, 8.0],
+            [*c, 0.3, 8.0],
+        ],  # below 0.4: the tiles of the Hare's best two as well
+        24: [],  # nothing: the last place stays
+        32: [[*a, 0.7, 8.0], [*d, 0.9, 8.0]],
+        second: [
+            [*c, 0.19, 8.0]
+        ],  # another half: every tile, and nothing of 0.2 or more
+        second + 8: [[*c, 0.8, 8.0]],
+        second + 16: [[*c, 0.8, 8.0]],
+    }
+    hare = dict.fromkeys(b, [[*c, 0.9, 8.0], [*near_a, 0.8, 8.0], [*d, 0.7, 8.0]])
+    (frames, counts, *_), did = two_stage_finds.run_asked(GRID, b, hare, sorted(b), "nearest", 0.2)  # fmt: skip
+    # at 16 the second place lies in the tile already seen: neither charged twice nor replaced by the third
+    assert counts == [len(GRID), 1, 2, 2, 1, len(GRID), 2, 1]
+    assert did["first"] == [0, second] and did["asked"] == [16, 24, second + 8]
+    assert frames[8] == [b[8][0]] and frames[16] == b[16] and frames[32] == [b[32][0]]
+    assert did["place"][8] == near_a and did["place"][24] == a
+    assert second not in did["place"] and did["place"][second + 8] == c
+    row = two_stage_finds.asked_row(did, 8, 300)
+    assert row["crops"] == 112.5 and row["hare_share"] == 0.375
+
+
+def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
+    ball, looks = [3000.0, 600.0, 0.6, 8.0], range(0, 8 * 40, 8)
+    outline = [[100, 400], [7300, 400], [7400, 1500], [50, 1500]]
+    person = [[0.4, 0.3, 0.41, 0.35]]
+    b = {"width": 7680, "height": 2160, "frames": list(looks), "player_boxes": [person] * 40}  # fmt: skip
+    b["balls"] = [[] if t == 80 else [[3000 / 7680, 600 / 2160, 0.6, 8 / 2160]] for t in looks]  # fmt: skip
+    (tmp_path / "b.json").write_text(json.dumps(b))
+    (tmp_path / "hare.json").write_text(json.dumps({"frames": {str(t): [ball] for t in looks}}))  # fmt: skip
+    (tmp_path / "field.json").write_text(json.dumps({"polygon": outline}))
+    args = ["--b", tmp_path / "b.json", "--hare", tmp_path / "hare.json", "--field", tmp_path / "field.json"]  # fmt: skip
+    args += ["--watch", "--mixed", "--hare-margin", 200]
+    two_stage_finds.main([str(v) for v in [*args, "--out", tmp_path / "without"]])
+    halved = {"g": {"map": {"from": [0.0, 1.0], "to": [0.0, 0.5]}}}
+    (tmp_path / "maps.json").write_text(json.dumps(halved))
+    args += ["--asked", "--score-map", tmp_path / "maps.json", "--score-map-game", "g"]
+    two_stage_finds.main([str(v) for v in [*args, "--out", tmp_path / "with"]])
+    names = {f.name for f in (tmp_path / "without").iterdir()}
+    more = {f.name for f in (tmp_path / "with").iterdir()} - names
+    mapped = {f"b-hare-mix{k}m.json" for k in range(4)}
+    assert more == {"b-hare-h.json", "asked.json"} | mapped
+    found = json.loads((tmp_path / "with" / "b-hare-mix0m.json").read_text())["frames"]
+    assert all(rows == [[3000.0, 600.0, 0.3, 8.0]] for rows in found.values())
+    for name in names - {"tiles.csv"}:
+        assert (tmp_path / "with" / name).read_bytes() == (tmp_path / "without" / name).read_bytes()  # fmt: skip
+    did = json.loads((tmp_path / "with" / "asked.json").read_text())["b-hare-h"]
+    assert did["asked"] == [80] and did["first"] == [0]
+    with (tmp_path / "with" / "tiles.csv").open() as f:
+        rows = list(csv.DictReader(f))
+    receipt = {"players_every": 4, "choosings": 1}
+    (r,) = two_stage_finds.with_passes(rows, {"b-hare-h": receipt}, 45, 300)
+    # the Hare's crops only at the look where it was asked
+    crops = float(r["crops"])
+    whole = len(crops_of((7680, 2160), 256, np.array(outline, np.float32), 200.0))
+    assert crops == round(whole / 40, 1) and r["asked_by"] == "no-sure-find:1"
+    assert r["hours_of_crops"] == round(13_500 * crops / 281 / 3600, 2)
+    assert r["tiles_mean"] == round((45 + 39) / 40, 2)
+
+
+def test_a_hold_is_two_seconds_on_a_wrong_object_and_says_whether_the_hare_was_asked():
+    game = still_game({}) | {"states": Counter()}
+    ball, wrong = (1000.0, 900.0), (5000.0, 900.0)
+    strong = dict.fromkeys(game["looks"], ball)
+    places = dict.fromkeys(game["looks"], ball)
+    places |= {t: wrong for t in game["looks"] if 80 <= t <= 160 or 240 <= t <= 264}
+    for asked, never in (([80], 1), ([88], 0), ([160], 0), ([168], 1)):
+        got = two_stage_finds.holds(game, places, strong, asked)
+        for name in ("against the strong path", "by the marks"):
+            # 24 frames of the second are 1.2 s
+            assert got[name]["holds"] == 1 and got[name]["longest, seconds"] == [4.0]
+            assert got[name]["never asked"] == never
+            assert got[name]["never asked, longest"] == 4.0 * never
+    # a missing place is not a wrong object
+    gone = {t: xy for t, xy in places.items() if xy == ball}
+    got = two_stage_finds.holds(game, gone, strong)["against the strong path"]
+    assert got["holds"] == 0 and "never asked" not in got
 
 
 def test_a_look_counts_only_after_the_rest_began():
@@ -549,6 +637,7 @@ def test_the_last_step_reads_only_the_chosen_ways(tmp_path, monkeypatch):
     assert (beside["far"], beside["looks in them"], beside["mended"]) == (12, 25, 13)
     assert beside["found out"] == beside["corrected"] == 1 and beside["harm"] == 0
     assert got["b-hare-w1a"]["against the strong path"]["far"] == 25
+    assert got["b-hare-w1a"]["holds of the path"]["against the strong path"]["holds"] == 1  # fmt: skip
     strong.write_text(json.dumps({"crowd": "degrees", "every": 4}))
     with pytest.raises(SystemExit, match="not the strong path"):
         two_stage_finds.write_called(argparse.Namespace(**a))

@@ -88,13 +88,17 @@ def needed(only: list[str]) -> set[str]:
     from training.experiments.hare.two_stage_finds import BASE  # noqa: PLC0415
 
     ways = {*only, "b"} | {BASE[w] for w in only if w in BASE}
-    return ways | {"b-hare-mix0" for w in only if re.fullmatch(r"b-hare-mix[123]", w)}
+    ways |= {w[:-1] for w in only if re.fullmatch(r"b-hare-mix\dm", w)}
+    return ways | {
+        "b-hare-mix0" for w in only if re.fullmatch(r"b-hare-mix([123]|[0-3]m)", w)
+    }
 
 
 def pointed(asked: list[str]) -> list:
-    """The option that makes the finds of the ways in ``asked`` that look at a few tiles only."""
+    """The options that make the finds of the ways in ``asked`` that look at a few tiles only."""
     several = sorted({int(m[1]) for w in asked if (m := re.fullmatch(POINTED, w))})
-    return ["--pointed", *several] if several else []
+    more = ["--asked"] if "b-hare-h" in asked else []
+    return more + (["--pointed", *several] if several else [])
 
 
 def choosing(way: str, work: Path, a, margin) -> list:
@@ -113,7 +117,7 @@ def choosing(way: str, work: Path, a, margin) -> list:
         call += ["--finds", finds / f"{way}.json"]
     if re.fullmatch(r"b-hare-w\d+[de]3?", way):
         call += ["--hare-margin", margin, "--repair", *a.hare]
-    if re.match(r"b-hare-(mix|crops|w)\d|b-hare-f$|b-follow-g$", way):
+    if re.match(r"b-hare-(mix|crops|w)\d|b-hare-[fh]$|b-follow-g$", way):
         call += ["--players-every", a.players_every]
     out = work / "out" / way
     return [*call, "--every", 8, "--crowd", a.crowd, "--framing", "wide45", "--out", out, "--require-clean"]  # fmt: skip
@@ -146,6 +150,8 @@ def count(a) -> None:
     rounds = [[w for w in part.split(",") if w] for part in a.only.split("/")]
     asked = [w for part in rounds for w in part]
     counting = [*finds, "--watch", "--fps", repr(fps), "--mixed", *pointed(asked)]
+    if a.score_map:
+        counting += ["--score-map", a.score_map, "--score-map-game", a.score_map_game]
     if not (work / "finds" / "tiles.csv").exists():
         run(*counting, "--out", work / "finds")
     for way in ("b-hare-w1a", *(w for w in CHECKED if w in asked)):
@@ -279,6 +285,8 @@ def main(argv=None):
     c.add_argument("--hare-margin", type=float, default=100)
     c.add_argument("--players-every", type=int, default=1)
     c.add_argument("--crowd", default="beside")
+    c.add_argument("--score-map", type=Path, help="for b-hare-mix0m to mix3m: the maps of score_map.py")  # fmt: skip
+    c.add_argument("--score-map-game", help="the map made for this game")
     c.add_argument("--rests", type=Path)
     c.add_argument("--rests-game")
     c.add_argument("--at-once", type=int, default=3, help="a whole game's path takes over 2 GB")  # fmt: skip

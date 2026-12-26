@@ -2,6 +2,26 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: the Hare's scores read on Detector B's scale (`mix0m` to `mix3m`). Fixed before a curve or a path is counted
+
+**Why.** The chooser pays minus the logarithm of a find's score, and takes 0.8 from the Hare for as sure as 0.8 from Detector B. It is not: the Hare's ball has a middle score of 0.87 and its best wrong find 0.76, Detector B's ball 0.67. Every way with both finders' finds in one chooser lost to the Hare alone.
+
+**The map.** One rising map from the Hare's score to the score at which Detector B's finds are right as often:
+
+1. For each finder, all its finds at the looks (every 8th frame) at most 4 frames from a mark in play, the best 12 of a look, as the chooser gets them. A find is right if it lies within 3 ball widths of the ball's place at that look, never under 30 px, the place taken from the marks as everywhere (a straight line between marks); a look without a known place stays out. Every other find is wrong, a spare ball too.
+2. The finds in order of score are cut into 20 groups with equally many right finds. Each group gives one point: its mean score and its share of right finds. Neighbours that fall are joined until the shares rise (pool adjacent violators). The curve goes in straight lines from (0, 0) through the points and stays level after the last.
+3. The map takes a Hare score to the Detector B score with the same share. Where the Hare's share is above Detector B's highest, it gives the score of Detector B's last point.
+
+**Leave one out.** The map for a judged game is made from the marks of the OTHER two (Fairport 05.30, Lakefront 06.07, Fairport 05.28); for Sullivan 06.06 later from all three. Nothing else is fitted. Detector B was trained on all three games, so its curve is too good, and the map gives the Hare too low a score rather than too high.
+
+**Shown before any path is chosen:** both curves and the map for each of the three, with the number of right finds behind every point, and how far the three maps lie apart. If they differ by more than 0.1 anywhere between Hare scores of 0.3 and 0.9, that is said in the result's first line: one map would then not do for a new game.
+
+**Ways.** `mix0m`, `mix1m`, `mix2m`, `mix3m`: `mix0` to `mix3` as they are, with the Hare's finds read through the map first. The order of the Hare's finds does not change, so `mix0m` looks at the same finds as `mix0` and pays other prices. In `mix1m` to `mix3m` the tile of the last best kept find can change as well.
+
+**Judged** by the closed rule against `b` on the marks in play, as every way, and beside it against the same way without the map. No game shaped it: the form was written down before a curve was seen, and each game's map comes from the others. If `mix0m` is right at no more marks than `mix0` on two of the three games and none of `mix1m` to `mix3m` passes, it ends.
+
+**`mix0v`,** whose rule is below, is counted once, on Fairport 05.30, after these.
+
 ## 2026-12-26 — Planned: the Hare points only when Detector B's one tile has no sure find (`b-hare-h`). Fixed before it is counted
 
 0.4 and two places were read from a throwaway count on Fairport 05.30; Detector B was trained on all three games, so on a new game its tile will give a sure find less often and the Hare will look more often than here.
