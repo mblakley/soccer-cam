@@ -47,6 +47,7 @@ param(
   [string]$Film = 'hare',
   [string[]]$SearchOnly = @(),
   [int]$Batch = 0,
+  [double]$HareMargin = 100,   # px beyond the outline up to which the hare's finds are kept
   [string]$Provider = 'CUDAExecutionProvider',
   [double]$KeepFreeGB = 60,
   [string]$Python
@@ -146,6 +147,7 @@ foreach ($h in $halves) {
               '--run', $HareDir, '--stage', "$Work\stage", '--every', "$Every", '--provider', $Provider,
               '--out', "$Work\rows\hare-h$n.json", '--require-clean')
     if ($Batch) { $call += '--batch', "$Batch" }
+    if ($HareMargin -ne 100) { $call += '--margin', $HareMargin.ToString([Globalization.CultureInfo]::InvariantCulture) }
     Run $call
   }
   if ((-not $SearchOnly -or 'b' -in $SearchOnly) -and -not (Test-Path "$Work\rows\b-h$n.json")) {

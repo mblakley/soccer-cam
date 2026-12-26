@@ -2,6 +2,25 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Result: near the near line it is the search area that misses the ball, behind the ends and the far line it is the detector
+
+164 marks in play lie beyond the outline of the three whole games (`search_area.py`, Detector B every 4 frames; metres by the ball's size there). Detector B's tiles fill a box 160 px above, 60 px below and 40 px beside the outline's bounding box.
+
+| side | marks (passages) | found | no find although a tile looks | no find, no tile looks |
+|---|---|---|---|---|
+| far line | 83 (52) | 67 | 15 | 1 |
+| left end | 43 (26) | 37 | 6 | 0 |
+| right end | 26 (17) | 24 | 2 | 0 |
+| near line | 12 (10) | 7 | 1 | 4 |
+
+By game, no find although a tile looks / no tile looks: Lakefront far 5/0, left 2/0, right 1/0, near 1/1; 05.28 far 1/0, near 0/1; 05.30 far 9/1, left 4/0, right 1/0, near 0/2. Behind the two ends a tile looks at every one of the 69 marks.
+
+- Four of 18 looked-at misses were clear, large balls. Three of them (1.4 to 3.9 m beyond the near line) lie 36 to 222 px beyond the box, the fourth 12 px from its edge, so a 33 px ball is cut there.
+- **The box can be larger for nothing.** The last row and column of tiles are pulled back over the ones before. Spread to the usual overlap of 64 px, the same 60, 60 and 45 tiles reach 397, 264 (143 to the picture's edge) and 156 px further down, and at the sides 454, 319 and 156 px. That
+  would hold all four marks of the near line. Whether the detector then finds the ball is not known, and it is 4 of 874 marks. The overlap lost is where a large near ball could be cut.
+- **The Hare has a narrower limit:** its finds more than 100 px beyond the outline are dropped. 31 of the 164 marks lie further out (far line 17, left end 7, near line 6, right end 1); Detector B has a find at 19 of them. With a limit of 150 px 9 marks lie beyond it, with 200 px 5; the crops of a whole-field look
+  go from 281, 308, 260 to 301, 328, 284 (150 px) or 315, 344, 300 (200 px). `run_game_test.ps1 -HareMargin` sets it.
+
 ## 2026-12-26 — Planned: a second scoreboard on moments drawn at random
 
 The marks we have were set at hard moments and cover about 2% of the play. They overstate how often a path is wrong and cannot be weighted back. `random_moments.json` holds 100 moments each of Lakefront 06.07, Fairport 05.28 and Fairport 05.30, uniform over the two halves, at least 10 s apart (`random_moments.py`, seed 20261226,
