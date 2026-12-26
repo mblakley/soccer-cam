@@ -1,0 +1,30 @@
+{
+ "schema": "hare_find_cost/1",
+ "form": "place",
+ "weights": {
+  "score": 1.0,
+  "outside": 0.5097,
+  "metres_out": 0.1435,
+  "away_inside": -0.18,
+  "away_outside": 0.8989,
+  "came": 0.0,
+  "returns": 0.0,
+  "still_inside": 0.0,
+  "still_outside": 0.0,
+  "lasts": 0.0,
+  "moves": 0.0
+ },
+ "link_m_s": 10.0,
+ "fitted_on": [
+  "heat__2026.05.28_vs_Fairport_away",
+  "heat__2026.05.30_vs_Fairport_away"
+ ],
+ "marks": 370,
+ "passages": 170,
+ "strength": 1.0,
+ "signs_sha256": [
+  "ab0b3a3c60da17c90e3103e992036451148600dd2cfe61465105ab347833f4a0",
+  "388b84bf048a504fb9987cf862819071314ef488f2a847d5c2c9e5c51e189d32"
+ ],
+ "fitted_at": "6abb84349ee736be033187bd056fa8bb585168b5"
+}

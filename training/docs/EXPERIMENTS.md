@@ -183,6 +183,16 @@ a path is chosen. Detector B's finds at every 4th frame.
   near and far each not more than 4 down, no new stretch over 5 s) and has more marks right in play. Otherwise `beside` stays and the result says so.
 - If it fails, it is ended with one line here. There is no third form.
 
+**Its weights,** fitted at the marks of the other two games, committed in `find_cost_weights/place` before any path was chosen with them:
+
+| left out | `score` | `outside` | `metres_out` | `away_inside` | `away_outside` |
+|---|---|---|---|---|---|
+| Lakefront 06.07 | 1 | 0.51 | 0.14 | -0.18 | 0.90 |
+| Fairport 05.28 | 1 | 0.59 | 0.05 | -0.61 | 0.66 |
+| Fairport 05.30 | 1 | 0.51 | 0.12 | -0.91 | 0.74 |
+
+Being beyond the outline now costs something by itself. The best choice within one look is right at fewer marks than with no charge at all (284 against 296 of 370, 615 against 632 of 784, 466 against 496 of 594), though the ball's chances are better on the whole. So the paths have to show it.
+
 ## 2026-12-26 — Result: the graded cost in its small form does not pass; `beside` stays for a strong PC
 
 Detector B's finds at every 4th frame, 874 marks in play in 291 passages on three games, about 2% of the play; each game's weights come from the other two. Code `7a3113d3`; `beside` was chosen at `2724bcbb`, and without weights the chooser's code is the same in both.
