@@ -104,8 +104,9 @@ if (-not (Test-Path "$here\marks")) {
         '--out', "$here\marks", '--game') + @($games.Keys | ForEach-Object {
           "$_=$here\chooser\rows-$_\marks.csv=$((Get-Inputs $_).finds -join ',')=$Rows\looks-$_\outline.json" }))
 }
+# the finished ways were chosen before the graded cost was in the program; summary.json names each commit
 if (-not (Test-Path "$here\cases")) {
-  Run $Python (@('-m', 'training.experiments.hare.case_table', '--cases', $Cases, '--out', "$here\cases", '--require-clean',
+  Run $Python (@('-m', 'training.experiments.hare.case_table', '--cases', $Cases, '--out', "$here\cases", '--require-clean', '--mixed-code',
         '--ways', 'release', 'release-beside', 'release-graded', '--game') + @($games.Keys | ForEach-Object {
           "$($games[$_])=$here\chooser\out\$_=$((Get-Inputs $_).video)\game.json" }))
 }
