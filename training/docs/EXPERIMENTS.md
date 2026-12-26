@@ -24,6 +24,12 @@ Detector B where the path is in doubt and with followers (`window8d`). Its hours
 decoded, its crops charged as single ones, Detector B's looks, the choosings, the followers. Both halves of a game run if the first took
 under an hour. In `window8d` the followers' finds are those of the saved whole-field search at every 8th frame, not of a live search.
 
+**While there is no expected place Detector B is asked again and again, the dearest look there is.** So for one candidate in the count
+(`b-hare-w1a`) and for the live run `droughts.py` says how many asks come at the start of a half, after a give-up and repeated in the same
+drought, how long the droughts are, and at how many repeated asks the hare's saved find over the whole field, followed on, is where Detector B
+sees a ball within 2 s. Whether the hare looks over the whole field first is decided from these; it is then designed after Fairport 05.30's
+numbers were seen, and tested on the other games.
+
 **Read as.** The count holds live if `around` at every 8th frame is right at no more than 2 points fewer of the marks in play than the
 counted `b-hare-w1a`, and has no more stretches over 5 s. `window` is the better design if it is right at no fewer marks than `around`,
 within 2 points, for fewer crops. The half has about 140 marks in play (one game, 1% of its play), so either reading is of this game only and chooses nothing alone.

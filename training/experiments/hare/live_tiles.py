@@ -10,8 +10,12 @@ From these and the laptop's measured seconds (``two_stage_finds.py``) come the h
   scoreboard read. ``hours_every_frame_least`` has them at the speed of a batch. Crops around a place go in batches in both;
 - a follower's crops go in batches, and its frames are decoded once more.
 
+``--watched`` also writes what the live hare did (its looks, best candidate, crops) beside the counted ways' ``watched.json``, for
+``two_stage_finds.py --called``. A window's crops count there ``CROP_ALONE`` times, as in the hours.
+
 Usage: python -m training.experiments.hare.live_tiles --way WAY=FINDS[,FINDS] [--way ...] --paths OUT_DIRS --field FIELD.json
        --hare-margin 200 [--counted tiles-all.csv] --out FILE
+       [--watched FILE [--counted-watched watched.json]]
 """
 
 import argparse
@@ -80,6 +84,17 @@ def row(way: str, docs: list[dict], receipt: dict, tiles: int, crops: int) -> di
     }
 
 
+def did(docs: list[dict]) -> dict:
+    """What the live hare did, in the form of ``two_stage_finds.run_watch``."""
+    out: dict = {"whole": [], "best": {}, "searched": {}, "crops": 0}
+    for d in docs:
+        out["whole"] += d["whole"]
+        out["best"] |= d["best"]
+        out["searched"] |= d["searched"]
+        out["crops"] += d["crops_per_look"] * d["looks"] * (two.CROP_ALONE if d["window_px"] else 1)  # fmt: skip
+    return out
+
+
 def main(argv=None):
     from training.experiments.hare.field_score import crops_of  # noqa: PLC0415
     from training.experiments.hare.watch import CROP  # noqa: PLC0415
@@ -91,6 +106,8 @@ def main(argv=None):
     ap.add_argument("--size", type=int, nargs=2, default=(7680, 2160))
     ap.add_argument("--hare-margin", type=float, default=100)
     ap.add_argument("--counted", type=Path)
+    ap.add_argument("--watched", type=Path)
+    ap.add_argument("--counted-watched", type=Path)
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
     polygon = json.loads(a.field.read_bytes())["polygon"]
@@ -100,16 +117,22 @@ def main(argv=None):
     if a.counted:
         with a.counted.open(newline="") as f:
             rows = [r for r in csv.DictReader(f) if (a.paths / r["way"]).exists()]
+    watched = json.loads(a.counted_watched.read_bytes()) if a.counted_watched else {}
+    watched = {w: d for w, d in watched.items() if (a.paths / w).exists()}
     for text in a.way:
         way, _, files = text.partition("=")
         docs = [json.loads(Path(p).read_bytes()) for p in files.split(",")]
         receipt = json.loads((a.paths / way / "cpu-receipt.json").read_bytes())
         rows.append(row(way, docs, receipt, tiles, crops))
+        if way not in two.BASE:  # what is asked after the game stands in the receipt
+            watched[way] = did(docs)
     names = list(dict.fromkeys(k for r in rows for k in r))
     with a.out.open("w", newline="") as f:
         out = csv.DictWriter(f, fieldnames=names, restval="")
         out.writeheader()
         out.writerows(rows)
+    if a.watched:
+        a.watched.write_text(json.dumps(watched))
     for r in rows:
         if "crops_a_frame" in r:
             print(f"{r['way']}: {r['crops_a_frame']} crops a frame, {r['b_passes_in_90_minutes']} looks of the second finder in 90 minutes ({r['asked_by']}), {r['hours_every_frame_least']} to {r['hours_every_frame_most']} h")  # fmt: skip

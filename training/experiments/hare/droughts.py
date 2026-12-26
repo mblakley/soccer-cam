@@ -1,0 +1,156 @@
+"""When does the watch ask the second finder for the whole field, how long does it go on asking, and would the hare have known?
+
+Without a place where the ball should be, the watch asks at every 8th frame until a find of ``watch.START`` or more comes back
+(2026-12-26). From saved finds only, for the looks a way asked at (``watched.json`` of ``two_stage_finds.py --watch``, or the finds
+files of a live run, ``clip_finds.py --whole-from``):
+
+- a drought: the asks from the first one to the one that was answered by such a find. An ask belongs to the drought before it if that
+  one's last ask was not answered and lies at most ``REPEAT_S`` back; a weaker find may have carried the ball on in between, and then a
+  new drought begins;
+- the first ask of a drought is a ``start of a half`` in its first ``START_S`` seconds, else it comes ``after a give-up``; all further ones are ``repeated``;
+- for every repeated ask, whether the hare's own finds over the whole field at that look would have done: one candidate starts at its best
+  find of ``watch.START`` or more and is followed as the watch does; it is ``confirmed`` if the second finder has a find of that score within
+  3 ball widths of it at that look or in the next ``CONFIRM_S`` seconds. ``any`` tries each of the hare's finds. A best find that is not confirmed
+  would have been followed for nothing, or is a ball the second finder does not see: this count cannot tell.
+
+Marks are not read.
+
+Usage: python -m training.experiments.hare.droughts --asks FILE [FILE ...] [--way b-hare-w1a] --game-dir DIR --field FIELD.json
+       --b FILE FILE --hare FILE FILE --hare-margin 200 --out FILE
+"""
+
+import argparse
+import json
+import math
+import statistics
+from pathlib import Path
+
+import numpy as np
+
+from training.experiments.hare.watch import CROP, START, Watch, covered
+
+REPEAT_S, START_S, CONFIRM_S, LONG_S = 1.0, 2.0, 2.0, 10.0
+EVERY = 8
+
+
+def sure(rows) -> list:
+    return [f for f in rows if f[2] >= START]
+
+
+def split(asks, b: dict, halves, fps: float) -> list[dict]:
+    """The droughts in order: ``{"kind", "asks", "answered"}``."""
+    out: list[dict] = []
+    for lo, hi in halves:
+        now = None
+        for t in sorted(t for t in asks if lo <= t < hi):
+            if now is None or now["answered"] or t - now["asks"][-1] > REPEAT_S * fps:
+                first = now is None and t - lo <= START_S * fps
+                now = {"kind": "start of a half" if first else "after a give-up", "asks": []}  # fmt: skip
+                out.append(now)
+            now["asks"].append(t)
+            now["answered"] = bool(sure(b.get(t, [])))
+    return out
+
+
+def confirmed(t: int, find, hare: dict, b: dict, grid, fps: float, size) -> bool:
+    """Is a candidate that starts at the hare's ``find`` where the second finder sees a ball, within ``CONFIRM_S``?"""
+    watch = Watch(grid, fps, 1)
+    for u in range(t, t + int(CONFIRM_S * fps) + 1, EVERY):
+        chosen = watch.crops(u)
+        if u == t:
+            rows = [find]
+        elif watch.whole:
+            return False
+        else:
+            rows = [f for f in hare.get(u, []) if covered(watch.grid[chosen], f[:2])]
+        watch.update(u, rows)
+        if not watch.candidates:
+            return False
+        at = watch.candidates[0]["at"]
+        if any(math.dist(f[:2], at) <= 3 * max(size(at), 6.0) for f in sure(b.get(u, []))):  # fmt: skip
+            return True
+    return False
+
+
+def count(asks, b: dict, hare: dict, halves, fps: float, grid, size, tile_s: float) -> dict:  # fmt: skip
+    found = split(asks, b, halves, fps)
+    looks = sum(lo <= t < hi and t % EVERY == 0 for t in b for lo, hi in halves)
+    repeated = [t for d in found for t in d["asks"][1:]]
+    total = sum(len(d["asks"]) for d in found)
+    lengths = [(d["asks"][-1] - d["asks"][0]) / fps for d in found]
+    again = [s for s in lengths if s > 0]
+    kinds = {k: sum(d["kind"] == k for d in found) for k in ("start of a half", "after a give-up")}  # fmt: skip
+    kinds |= {"repeated": len(repeated), "all": total}
+    with_find = best = some = 0
+    for t in repeated:
+        starts = sorted(sure(hare.get(t, [])), key=lambda f: -f[2])
+        with_find += bool(starts)
+        told = [confirmed(t, f, hare, b, grid, fps, size) for f in starts[:1]]
+        best += any(told)
+        some += any(told) or any(confirmed(t, f, hare, b, grid, fps, size) for f in starts[1:])  # fmt: skip
+    long = [d for d, s in zip(found, lengths, strict=True) if s > LONG_S]
+    return {
+        "looks in the halves": looks,
+        "asks": kinds,
+        "asks for 1,000 looks": {k: round(1000 * n / looks, 1) for k, n in kinds.items()},  # fmt: skip
+        "laptop hours for 90 minutes": {k: round(13_500 * n / looks * tile_s / 3600, 2) for k, n in kinds.items()},  # fmt: skip
+        "droughts": {
+            "all": len(found),
+            "with more than one ask": len(again),
+            "median seconds, all": round(statistics.median(lengths), 1) if lengths else None,
+            "median seconds, with more than one ask": round(statistics.median(again), 1) if again else None,
+            "longest seconds": round(max(lengths), 1) if lengths else None,
+            f"longer than {LONG_S:g} s": len(long),
+            f"share of all asks in those longer than {LONG_S:g} s": round(sum(len(d["asks"]) for d in long) / total, 3) if total else None,
+            "never answered": sum(not d["answered"] for d in found),
+        },
+        "repeated asks and the hare": {
+            "repeated asks": len(repeated),
+            "the hare has a find of that score": with_find,
+            "its best one is confirmed": best,
+            "any of them is confirmed": some,
+        },
+    }  # fmt: skip
+
+
+def main(argv=None):
+    from training.experiments.hare.clip_path import join, read_game  # noqa: PLC0415
+    from training.experiments.hare.common import active_ranges  # noqa: PLC0415
+    from training.experiments.hare.field_score import crops_of  # noqa: PLC0415
+    from training.experiments.hare.path_score import ball_diameter  # noqa: PLC0415
+    from training.experiments.hare.two_stage_finds import (  # noqa: PLC0415
+        TILE_S,
+        Grid,
+        field_band_rect,
+    )
+
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--asks", type=Path, nargs="+", required=True)
+    ap.add_argument("--way", help="for --asks watched.json")
+    ap.add_argument("--game-dir", type=Path, required=True)
+    ap.add_argument("--field", type=Path, required=True)
+    ap.add_argument("--b", type=Path, nargs="+", required=True)
+    ap.add_argument("--hare", type=Path, nargs="+", required=True)
+    ap.add_argument("--hare-margin", type=float, default=100)
+    ap.add_argument("--only", help="FIRST:LAST, one half")
+    ap.add_argument("--out", type=Path, required=True)
+    a = ap.parse_args(argv)
+    docs = [json.loads(p.read_bytes()) for p in a.asks]
+    asks = {t for d in docs for t in (d[a.way] if a.way else d)["whole"]}
+    if not asks:
+        raise SystemExit("refused: no look over the whole field in these files")
+    clip, _ = read_game(a.game_dir, with_marks=False)
+    halves = active_ranges(json.loads((a.game_dir / "game.json").read_bytes()))
+    if a.only:
+        halves = [tuple(map(int, a.only.split(":")))]
+    polygon = json.loads(a.field.read_bytes())["polygon"]
+    grid = crops_of(clip["size"], CROP, np.asarray(polygon, np.float32), a.hare_margin)
+    size = ball_diameter(polygon, tuple(clip["size"]))
+    tile_s = TILE_S * len(Grid(field_band_rect(polygon, *clip["size"])))
+    got = count(asks, join(a.b)[0], join(a.hare)[0], halves, clip["fps"], grid, size, tile_s)  # fmt: skip
+    a.out.write_text(json.dumps(got, indent=1, allow_nan=False))
+    print(json.dumps(got, indent=1))
+
+
+if __name__ == "__main__":
+    main()

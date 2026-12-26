@@ -142,6 +142,9 @@ def main(argv=None):
         theirs = {t: f for t, f in rows if t % a.whole_every == 0}
     why: dict[str, int] = {}
     taken: list[int] = []  # the looks the other finder answered
+    # the crops and the best candidate, at the other finder's step
+    searched: dict[str, list] = {}
+    best: dict[str, list] = {}
 
     def pick(grid, t):
         nonlocal watch, crops, whole
@@ -156,6 +159,7 @@ def main(argv=None):
                 taken.append(t)
                 for reason in watch.why:
                     why[reason] = why.get(reason, 0) + 1
+            searched[str(t)] = []
             return []
         if a.one_window and not watch.whole:
             just = [c for c in watch.candidates if c["t"] == before]
@@ -163,6 +167,9 @@ def main(argv=None):
             lost = [watch.expected(c, t) for c in watch.candidates if c["t"] != before]
             chosen = around(watch.grid, lost)
         crops, whole = crops + int(chosen.sum()) + len(windows), whole + watch.whole
+        if theirs is not None and t % a.whole_every == 0:
+            rows = [(*xy, CROP) for xy in windows] + watch.grid[chosen].tolist()
+            searched[str(t)] = [list(map(float, r)) for r in rows]
         return windows + [g for g, c in zip(grid, chosen, strict=True) if c]
 
     grid, found = search(
@@ -188,6 +195,14 @@ def main(argv=None):
             tick = time.time()
             weight = 1.0 if a.head_weight is None else a.head_weight
             watch.update(t, doubt_heads({t: finds}, people, weight)[0][t])
+            first = watch.candidates[0] if watch.candidates else None
+            if (
+                theirs is not None
+                and t % a.whole_every == 0
+                and first
+                and first["t"] == t
+            ):
+                best[str(t)] = first["at"].tolist()
             seconds += time.time() - tick
         busy, looked = busy + seconds, looked + 1
         if looked % 50 == 0:
@@ -208,6 +223,8 @@ def main(argv=None):
         "candidates": a.watch,
         "worth_frames": a.worth_frames,
         "window_px": CROP if a.one_window else None,
+        "best": best,  # with these two two_stage_finds.py --called judges it like a counted way
+        "searched": searched,
         "whole": taken,  # clip_path --repair starts from these
         "asked_by": why,
         "looks_waited_for_it": waited,
@@ -224,7 +241,15 @@ def main(argv=None):
     }
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps(doc, allow_nan=False))
-    print(json.dumps({k: v for k, v in doc.items() if k not in ("frames", "version")}))
+    print(
+        json.dumps(
+            {
+                k: v
+                for k, v in doc.items()
+                if k not in ("frames", "version", "searched", "best", "whole")
+            }
+        )
+    )
 
 
 if __name__ == "__main__":

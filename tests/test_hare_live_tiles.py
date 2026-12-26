@@ -18,6 +18,8 @@ def doc(**more):
         "whole_field_share": 0.00125,
         "asked_by": {"no candidate": 4, "weak": 6},
         "window_px": 256,
+        "best": {"8": [1.0, 2.0]},
+        "searched": {"8": [[1.0, 2.0, 256.0]]},
     } | more
 
 
@@ -74,8 +76,15 @@ def test_the_rows_stand_beside_those_of_the_count(tmp_path, mock_file_system):
     args = ["--way", f"b-hare-window8={tmp_path / 'h1.json'},{tmp_path / 'h2.json'}"]
     args += ["--paths", tmp_path / "out", "--field", field, "--hare-margin", 200]
     args += ["--counted", counted, "--out", tmp_path / "tiles.csv"]
+    older = tmp_path / "watched.json"
+    older.write_text(json.dumps({"b-hare-w5a": {}}))
+    args += ["--counted-watched", older, "--watched", tmp_path / "all.json"]
     live_tiles.main([str(v) for v in args])
     with (tmp_path / "tiles.csv").open(newline="") as f:
         rows = list(csv.DictReader(f))
     assert [r["way"] for r in rows] == ["b", "b-hare-window8"]
+    both = json.loads((tmp_path / "all.json").read_text())
+    assert list(both) == ["b-hare-window8"]  # the counted way has no path here
+    assert len(both["b-hare-window8"]["whole"]) == 20
+    assert both["b-hare-window8"]["crops"] == pytest.approx(24_000 * two.CROP_ALONE)
     assert float(rows[0]["tiles_mean"]) == 60 and rows[0]["crops_a_frame"] == ""

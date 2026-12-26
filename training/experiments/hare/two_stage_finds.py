@@ -122,6 +122,7 @@ WATCHED, STEPS = (1, 2, 5, 12), {"a": (), "b": ("still",), "c": ("still", "lonel
 # the way whose path is compared with, to say what the further looks of a way corrected
 BASE = {f"b-hare-w{k}{s}": f"b-hare-w{k}a" for k in WATCHED for s in ("b", "c", "d", "d3")}  # fmt: skip
 BASE |= {f"b-hare-w1{s}": "b-hare-w1a" for s in ("e", "e3")}
+BASE |= {"b-hare-window8d": "b-hare-window8"}  # followed live (run_every_frame.ps1)
 BASE |= {f"b-hare-mix0{s}": "b-hare-mix0" for s in ("d", "d3")}
 SURE_S = 2.0  # a stretch on a wrong object this long has to be found out
 # Seconds on an i7-1270P with its built-in graphics chip, each measured alone, never beside a model on the same chip: a frame of
@@ -537,11 +538,12 @@ def called(what: dict, game: dict, paths: dict, rests: list[dict], margin=100.0,
         whole = set(did["whole"])
         came = {t: t in whole for t in looks}
         best_at = {int(t): tuple(xy) for t, xy in did["best"].items()}
-        places = {int(t): v for t, v in did["places"].items()}
+        if "searched" in did:  # followed live: the crops it searched
+            crops = {int(t): np.array(v, float).reshape(-1, 3) for t, v in did["searched"].items()}  # fmt: skip
+        else:
+            crops = {int(t): grid[around(grid, v)] for t, v in did["places"].items()}
         cropped = [t for t in known if t not in whole]
-        missed = [
-            t for t in cropped if not covered(grid[around(grid, places[t])], known[t])
-        ]
+        missed = [t for t in cropped if not covered(crops.get(t, grid[:0]), known[t])]
         path = paths[way]
         chosen = {t: tuple(path[t]) for t in looks if not np.isnan(path[t][0])}
         followed = {t: best_at[t] for t in looks if t in best_at}

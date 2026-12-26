@@ -85,7 +85,7 @@ foreach ($f in @("$seg\game.json", "$seg\ball_labels.jsonl", $field, "$ReleaseOu
   if (-not (Test-Path $f)) { Stop-Run "refused: $f is missing" }
 }
 New-Item -ItemType Directory -Force "$Work\out" | Out-Null
-Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest", 'tests/test_hare_two_stage.py', 'tests/test_hare_narrow_finds.py', 'tests/test_hare_watch.py', 'tests/test_hare_scoreboard.py', 'tests/test_hare_strong_path.py',
+Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest", 'tests/test_hare_two_stage.py', 'tests/test_hare_narrow_finds.py', 'tests/test_hare_watch.py', 'tests/test_hare_scoreboard.py', 'tests/test_hare_strong_path.py', 'tests/test_hare_droughts.py',
       'tests/test_hare_clip_path.py', 'tests/test_hare_game_table.py', 'tests/test_hare_path_score.py',
       'tests/test_hare_loss_causes.py', 'tests/test_hare_instrument_check.py', 'tests/test_clip_framer.py')
 
@@ -116,6 +116,10 @@ if ($Still -or $Watch) {
 }
 if ($Mixed) { $count += '--mixed' }
 if (-not (Test-Path "$Work\finds\tiles.csv")) { Run ($count + @('--out', "$Work\finds")) }
+if ($Watch -and -not $BallPx -and -not (Test-Path "$Work\droughts-b-hare-w1a.json")) {   # how long it goes on asking for the whole field
+  Run (@('-m', 'training.experiments.hare.droughts', '--asks', "$Work\finds\watched.json", '--way', 'b-hare-w1a', '--game-dir', $seg, '--field', $field,
+         '--b') + $players + @('--hare') + $HareRows + @('--hare-margin', $margin, '--out', "$Work\droughts-b-hare-w1a.json"))
+}
 $tiles = Import-Csv "$Work\finds\tiles.csv"
 $ways = @($tiles.way)
 $base = @{}   # a way that asks where its path is in doubt, and the finds it starts from

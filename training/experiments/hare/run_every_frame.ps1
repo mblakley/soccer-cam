@@ -84,7 +84,7 @@ $env:PATH = "$(Split-Path (Split-Path $Python))\Lib\site-packages\torch\lib;$env
 $here = "$Work\segments"
 New-Item -ItemType Directory -Force $here, "$Work\finds", "$Work\stage" | Out-Null
 Run @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest", 'tests/test_hare_clip_path.py', 'tests/test_hare_watch.py',
-      'tests/test_hare_live_tiles.py', 'tests/test_hare_field_score.py', 'tests/test_hare_path_score.py', 'tests/test_hare_game_table.py',
+      'tests/test_hare_live_tiles.py', 'tests/test_hare_droughts.py', 'tests/test_hare_field_score.py', 'tests/test_hare_path_score.py', 'tests/test_hare_game_table.py',
       'tests/test_hare_two_stage.py', 'tests/test_hare_scoreboard.py')
 
 foreach ($f in 'game.json', 'ball_labels.jsonl') { Copy-Item "$Seg\$f" "$here\$f" -Force }
@@ -191,12 +191,26 @@ function Count([string]$set, [string]$play, [string[]]$kinds, [int[]]$parts, [st
            '--out', "$into\rows", '--require-clean', '--causes') + @($ways | ForEach-Object { "$_=$into\causes-$_.json" }))
   }
   $call = @('-m', 'training.experiments.hare.live_tiles', '--paths', "$into\out", '--field', $field, '--hare-margin', $margin, '--out', "$into\tiles.csv")
-  $told = Get-ChildItem $Counted -Recurse -Depth 1 -Filter 'tiles-all.csv' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
-  if ($Beside -and $told) { $call += '--counted', $told.FullName }
+  $told = if ($Beside) { Get-ChildItem $Counted -Recurse -Depth 1 -Filter 'tiles-all.csv' | Sort-Object LastWriteTime | Select-Object -Last 1 }
+  if ($told) { $call += '--counted', $told.FullName }
+  if ($told) { $call += '--watched', "$into\watched.json", '--counted-watched', "$Counted\finds\watched.json" }
   Run ($call + $live)
+  foreach ($kind in $kinds) {
+    $call = @('-m', 'training.experiments.hare.droughts', '--asks') + @($parts | ForEach-Object { "$Work\finds\$kind-h$_.json" })
+    $call += @('--game-dir', $here, '--field', $field, '--b') + $players + @('--hare') + $WholeRows + @('--hare-margin', $margin, '--out', "$into\droughts-$kind.json")
+    if ($only) { $call += '--only', $play }
+    Run $call
+  }
   if ($Beside) {
     Run @('-m', 'training.experiments.hare.two_stage_finds', '--verdict', "$into\rows\marks.csv", "$into\rows\stretches_off_the_ball.csv",
           '--tiles', "$into\tiles.csv", '--in-play') | Tee-Object "$into\verdict.txt"
+    if ($told -and -not $only) {   # is a wrong object found out and corrected, and how long is each way apart from the strong path
+      $from = @("$($info.game_id)", "$into\out\b", "$into\table.json") + $players
+      $call = @('-m', 'training.experiments.hare.two_stage_finds', '--called', "$into\watched.json", '--paths', "$into\out", '--game', ($from -join '='),
+                '--marks', "$into\rows\marks.csv", '--hare-margin', $margin, '--out', "$into\called.json", '--ways') + @($ways | Where-Object { $_ -ne 'release' })
+      if ('release' -in $Beside -and (Get-Content "$into\out\release\cpu-receipt.json" -Raw | ConvertFrom-Json).crowd -eq 'beside') { $call += '--strong', "$into\out\release" }
+      Run $call
+    }
   }
   $long = @(Import-Csv "$into\tiles.csv" | Where-Object { $_.hours_every_8 } | ForEach-Object { "$($_.way)=$($_.hours_every_8)" })
   Run (@('-m', 'training.experiments.hare.scoreboard', '--rows', "$($info.game_id)=$into\rows", '--out', "$into\board.json", '--hours') + $long + @('--ways') + $ways)

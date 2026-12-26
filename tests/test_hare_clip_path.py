@@ -145,6 +145,9 @@ def test_the_whole_field_is_left_to_another_finder_and_the_ball_to_one_window(
     assert [asked[t] for t in range(5)] == [[]] * 5  # nothing for the hare to search
     assert got["frames"]["4"] == [[1008, 500, 0.9, 20]] and got["frames"]["3"] == []
     assert got["whole"] == [0, 4]
+    # what it did at the second finder's step, for the counts beside the counted ways
+    assert got["best"] == {"4": [1008, 500], "8": [1016, 500]}
+    assert got["searched"] == {"0": [], "4": [], "8": [[*asked[8][0], 256]]}
     assert (got["looks_waited_for_it"], got["asked_by"]) == (3, {"no candidate": 2})
     assert asked[5] == [(1008.0, 500.0)] and len(asked[6]) == 1
     assert len(asked[7]) > 1 and set(asked[7]) <= set(grid)  # it was missed at 6
