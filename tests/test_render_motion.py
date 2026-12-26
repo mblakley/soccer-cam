@@ -286,6 +286,15 @@ def test_each_frame_must_match_the_measured_clock():
         track.sampling_for(2, 2, tb)
 
 
+def test_source_coordinates_of_whole_maps_match_single_points():
+    y, x = np.mgrid[0:90, 0:160].astype(np.float32)
+    affine = ((1.002, -0.003, 4.25), (0.003, 1.002, -7.5))
+    got = source_coordinates(x * 40, y * 20, (12, 8), affine)
+    want = source_coordinates(159.0 * 40, 89.0 * 20, (12, 8), affine)
+    assert [m.dtype for m in got] == [np.float32] * 2
+    assert np.allclose([m[-1, -1] for m in got], want, atol=2e-3)
+
+
 def test_source_coordinates_apply_inset_then_affine():
     x, y = source_coordinates(
         np.asarray([110.0]), np.asarray([57.0]), (10, 7), ((1, 0, 3), (0, 1, -2))

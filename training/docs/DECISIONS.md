@@ -6,6 +6,19 @@ Append-only. Never delete entries — if a decision is reversed, add a new entry
 third-party detector file names use the generic `ball_detector` name. Text-only rename; no entry's
 content or decision changed.*
 
+## 2026-12-25: The film is decoded and encoded on an Intel graphics chip where there is one
+
+Reverses the default of 2026-12-17 for Intel chips, whose own interface (QSV) has no slow copy back
+(EXP-DEV-15). `render_decoder` and `render_encoder` are `auto` by default.
+
+- **Decoding:** used only if the chip gives the CPU's first picture exactly.
+- **Encoding:** used only if a one-second trial with noisy pictures decodes correctly. It gets 25% more
+  than `render_video_bitrate`, which matches libx264's quality. Films are about 25% larger there.
+- **Everything else** decodes on the CPU and uses libx264 `fast`, as good as the default preset here.
+- **A chip that fails in mid-film** costs the time spent: the film starts again on the CPU.
+- `hardware` still tries other chips through D3D11 and Media Foundation.
+- Stitch correction now accepts pictures from a chip. Before, such a film failed.
+
 ## 2026-12-24: The film shows a closer view, chosen by watching
 
 **Context.** The film showed about 45 m of field around the ball. Players on the far side were small, and a black

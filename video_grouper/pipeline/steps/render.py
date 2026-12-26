@@ -81,12 +81,15 @@ from video_grouper.pipeline.steps.render_video import (
     hardware_decode_available,
     hardware_decode_suitable,
     hardware_encode_available,
+    intel_decode_suitable,
+    intel_encode_available,
     native_frames,
     open_render_source,
     warp_yuv,
     yuv_planes,
 )
 from video_grouper.utils.atomic_json import write_json
+from video_grouper.utils.intel_video import IntelDecoder
 from video_grouper.utils.video_rotation import RotatedVideoError
 
 logger = logging.getLogger(__name__)
@@ -156,14 +159,17 @@ class RenderStepConfig(BaseModel):
     # Pan clamp padding beyond the field's lateral extent.
     render_yaw_padding_deg: float = 8.0
     render_video_bitrate: str = "8M"
-    # Where the source is decoded. "hardware" uses the graphics chip through
-    # Windows' D3D11 video interface and falls back to the CPU. It is used only
-    # for untagged limited-range 4:2:0 sources, where both give the same pixels. Copying each decoded picture back from the chip made whole renders
-    # slower on an Iris Xe laptop, so the CPU is the default.
-    render_decoder: Literal["software", "hardware"] = "software"
-    # "software" is libx264. "hardware" uses Windows Media Foundation, which is
-    # faster but looks worse at the same bitrate; it falls back to libx264.
-    render_encoder: Literal["software", "hardware"] = "software"
+    # Where the source is decoded. "auto" uses the decoder of an Intel graphics chip
+    # where there is one that gives the CPU's pixels, and the CPU otherwise.
+    # "hardware" also tries other chips, through Windows' D3D11 video interface.
+    # A chip is used only for untagged limited-range 4:2:0 sources, and a render
+    # that fails on it starts again on the CPU.
+    render_decoder: Literal["auto", "software", "hardware"] = "auto"
+    # "auto" uses Intel's encoder where it works, at a quarter more than the bitrate
+    # above, which gives the quality of libx264. "software" is libx264. "hardware"
+    # also tries other chips through Windows Media Foundation, which looks worse.
+    # A render that fails on a chip starts again on the CPU.
+    render_encoder: Literal["auto", "software", "hardware"] = "auto"
 
 
 # ---------------------------------------------------------------------------
@@ -564,12 +570,18 @@ def _render_video(
     Hardware decoding and encoding are tried first where the configuration allows
     them. If such a render fails for any reason it starts again on the CPU, so a
     driver fault costs time and never the video."""
-    hardware_decode = (
+    intel_decode = cfg.render_decoder != "software" and intel_decode_suitable(
+        input_path
+    )
+    hardware_decode = intel_decode or (
         cfg.render_decoder == "hardware"
         and hardware_decode_available()
         and hardware_decode_suitable(input_path)
     )
-    hardware_encode = cfg.render_encoder == "hardware" and hardware_encode_available()
+    intel_encode = cfg.render_encoder != "software" and intel_encode_available()
+    hardware_encode = intel_encode or (
+        cfg.render_encoder == "hardware" and hardware_encode_available()
+    )
     if hardware_decode or hardware_encode:
         try:
             return _render_once(
@@ -582,6 +594,8 @@ def _render_video(
                 stitch,
                 hardware_decode=hardware_decode,
                 hardware_encode=hardware_encode,
+                intel_decode=intel_decode,
+                intel_encode=intel_encode,
             )
         except RotatedVideoError:
             raise
@@ -625,6 +639,8 @@ def _render_once(
     *,
     hardware_decode: bool = False,
     hardware_encode: bool = False,
+    intel_decode: bool = False,
+    intel_encode: bool = False,
 ) -> tuple[int, int]:
     """One render pass. Decoding, warping and encoding run on their own threads;
     frames reach the encoder, and packets the file, in source order. A hardware
@@ -642,9 +658,12 @@ def _render_once(
 
     with ExitStack() as cleanup:
         in_container = cleanup.enter_context(
-            open_render_source(input_path, hardware_decode)
+            open_render_source(input_path, hardware_decode and not intel_decode)
         )
         in_video = in_container.streams.video[0]
+        decoder = IntelDecoder(in_video) if intel_decode else None
+        if decoder is not None:
+            logger.info("render: decoding on the graphics chip (%s)", decoder.name)
         src_w = in_video.width
         src_h = in_video.height
         if motion is not None and motion.source_size != (src_w, src_h):
@@ -715,7 +734,10 @@ def _render_once(
             cfg.render_video_bitrate,
             _parse_bitrate(cfg.render_video_bitrate),
             hardware_encode,
+            intel_encode,
         )
+        if intel_encode:
+            logger.info("render: encoding on the graphics chip (%s)", out_stream.name)
 
         out_audio: AudioStream | None = None
         audio_passthrough = False
@@ -750,7 +772,7 @@ def _render_once(
                         yield from cast("list[AudioFrame]", packet.decode())
                     continue
                 video_packets += bool(packet.size) and not packet.is_discard
-                for frame in native_frames(packet, input_path):
+                for frame in native_frames(packet, input_path, decoder):
                     sampling = (
                         motion.sampling_for(frame_idx, frame.pts, frame.time_base)
                         if motion is not None
