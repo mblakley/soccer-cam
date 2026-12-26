@@ -87,6 +87,14 @@ processor, a laptop only after that. The aim is a smooth path that is roughly ri
   `run_game_test.ps1` and `run_chooser.ps1` of this commit stop at the check.
 - **Next, in this order:** the chooser job on saved finds by the rules written down before it (EXPERIMENTS, "the next job on saved finds"), first the
   released path without the charge for lying far from the players; then the search alone on Lakefront SC Sullivan 06.06, measured once when the way is fixed.
+- **2026-12-25, evening, what is running, in this order** (plans, rules and passes in EXPERIMENTS, all written before the runs):
+  1. The charge for what stays alone, judged on three whole games (`run_alone_rule.ps1`).
+  2. Where each run of finds began (`run_starts.py`). It decides which form of the next point is built.
+  3. One graded cost for every find in place of the charge for being far from the players (`run_find_cost.ps1`), each game left out in turn, the weights committed before its table is read. In the product's tracker the setting is `find_weights`, off by default.
+  4. The hare at every look on an ordinary PC, with a few tiles or crops of Detector B (`run_two_stage.ps1 -Mixed`). By the parts timed so far the hare alone needs 8.9 hours a game with a built-in graphics chip and 10.1 without; the aim is 8.
+  5. Seven trainings on the code and data of the size round: shrunk crops against plain, seeds 1 and 2, and plain without the unchecked machine-made positions near the camera, seeds 0 to 2.
+  6. Finds of Detector B on two more open games, Chili Vortex 05.27 and BU15 06.07, as games to test the chooser on.
+- **2026-12-25, where the ball is lost** (three whole games, Detector B, charge only beside the field, 874 marks in play): behind the ends the ball is among the finds at 14 of 19 misses, so the chooser loses it; beyond the far line at 5 of 14, so the detector does.
 - **2026-12-25, the whole game:** on Lakefront SC 06.07 the hare is right at 71% of the marks and release 0.6.1 at 93%, though the hare trained on that
   game. It sees the ball (6% of the lost time is "not seen") but follows others, above all a ball kicked about behind the goal line. The
   trainings wait. Now tried from saved finds: other choosers, both finders together, a charge on finds beside the field (`run_chooser.ps1`).
