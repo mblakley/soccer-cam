@@ -19,6 +19,7 @@ param(
   [double]$Seconds = 0,
   [string]$Cases,
   [string[]]$Keepers = @(),
+  [string]$Server = '192.168.86.152',
   [string]$Python
 )
 $ErrorActionPreference = 'Stop'
@@ -45,6 +46,8 @@ New-Item -ItemType Directory -Force $Work | Out-Null
 Run $Python @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest", 'tests/test_hare_alone_rule.py',
       'tests/test_clip_framer.py', 'tests/test_hare_case_table.py', 'tests/test_hare_cameras_apart.py')
 
+$held = @('--holdout', 'training/holdouts/hare.json', '--registry', "\\$Server\video\training_data\game_registry.json",
+          '--holdout-sets-dir', "\\$Server\training\far_label")   # only a job of the queue can read the shares
 # name in the paths = folder of the saved inputs; the first one chooses
 $games = [ordered]@{ game = 'lakefront0607'; fairport0528 = 'fairport0528'; fairport0530 = 'fairport0530' }
 function Get-Chooser([string]$name, [string]$crowd) {
@@ -60,7 +63,7 @@ if (-not $Seconds) {
   if (-not $Rows -or -not $Places) { Stop-Run 'refused: -Rows and -Places are needed' }
   $first = @($games.Keys)[0]
   Run $Python (@('-m', 'training.experiments.hare.alone_rule', 'seconds', '--judged', "$Rows\looks-$first\judged.csv", '--work', "$Paths\$first\release-beside",
-        '--out', "$Work\seconds.json", '--require-clean') + (Get-Chooser $first 'metres'))
+        '--out', "$Work\seconds.json", '--require-clean') + $held + (Get-Chooser $first 'metres'))
   Run $Python (@('-m', 'training.experiments.hare.cameras_apart', 'cases', '--places', $Places, '--ours', 'release-beside', '--out', "$Work\judged-cases.csv",
         '--paths') + @($games.Keys | ForEach-Object { "$_=$Paths\$_" }))
   Say 'DONE: seconds and judged cases'
@@ -75,7 +78,7 @@ Run 'powershell' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$PSScri
 foreach ($n in $games.Keys) {
   if (Test-Path "$Work\kicks-$n.json") { continue }
   Run $Python (@('-m', 'training.experiments.hare.alone_rule', 'kicks', '--before', "$Work\chooser\out\$n\release-beside", '--after', "$Work\chooser\out\$n\release-alone",
-        '--seconds', "$Seconds", '--out', "$Work\kicks-$n.json", '--require-clean') + (Get-Chooser $n 'alone'))
+        '--seconds', "$Seconds", '--out', "$Work\kicks-$n.json", '--require-clean') + $held + (Get-Chooser $n 'alone'))
 }
 if (-not (Test-Path "$Work\cases")) {
   Run $Python (@('-m', 'training.experiments.hare.case_table', '--cases', $Cases, '--out', "$Work\cases", '--require-clean',
