@@ -28,6 +28,19 @@ So the doubts notice about half, and what is then done with Detector B's answer 
 close to `b` (57 and 55 of 70 against 63), far away they do not (92 and 99 of 210 against 174): one candidate starts from the best find of a single look, and the chooser's strength, all finds over time, is lost. The check itself works: by the marks the longest time to a doubt on a wrong thing is 5.7 s (`f`) and 8.5 s (`g`), with `w1a` it was 394 s.
 Droughts: `f` asks 1,016 times (885 from doubt), none unanswered for longer than 2.4 s, 12% of the asks at looks where Detector B has nothing of 0.2; `g` 772 times, the longest 14.2 s, 15%.
 
+**Lakefront 06.07, the first test of `f` and `g`** (code `2f3e513f`, 504 marks in play, near 98, far 406; time on a wrong object: in play). Both fail here too, far away as on Fairport 05.30, but here `f` has 49 marks more than `g`: the Hare does add something on this game.
+
+| way | right | near | far | 3 w | in picture | gaps over 5 s | time on a wrong object | hours | asks | strong path |
+|---|---|---|---|---|---|---|---|---|---|---|
+| strong PC (`release-beside`) | 474 (94%) | 82 | 392 | 456 | 494 | 3 | 1.4% | - | every 4th frame | itself |
+| `b` | 460 (91%) | 86 | 374 | 379 | 497 | 7 | 1.7% | 42.1 | 1,000 | 86.8% |
+| `mix0` | 376 (75%) | 52 | 324 | 292 | 447 | 0 | 15.6% | 6.9 | 0 | 58.3% |
+| `hare-f` | 311 (62%) | 56 | 255 | 251 | 432 | 13 | 11.9% | 6.1 | 73 | 51.2% |
+| `follow-g` | 262 (52%) | 61 | 201 | 226 | 397 | 19 | 18.5% | 4.9 | 45 | 55.9% |
+| `w1a` | 42 (8%) | 20 | 22 | 34 | 300 | 23 | 20.2% | 3.2 | 9 | 9.7% |
+
+Against `b` in play (95%): `mix0` -84 (-123 to -50), `f` -149 (-222 to -93), `g` -198 (-339 to -100), `w1a` -418 (-659 to -236). Droughts: `f` 741 asks, longest 12.4 s, 5 over 10 s with 5% of the asks; `g` 461, longest 5.6 s.
+
 ## 2026-12-26 — Planned: Detector B checks the finished path (`b-hare-mix0p`), and at the Hare's best finds (`mix1` to `mix3`). Fixed before any of these paths is counted
 
 The signal was read on Fairport 05.30's marks; Detector B was trained on all three games.
