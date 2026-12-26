@@ -192,6 +192,11 @@ For later, nothing built: 294 of the 314 asks come from a weak candidate and 225
 
 What the asks cost in the other ways on this game: two candidates 13.9 per 1,000 looks (0.39 h), five 2.8 (0.08 h), twelve 0.1; one candidate followed forwards and backwards (`w1e`) 96.6 (2.69 h), with three looks where they part (`w1e3`) 134.7 (3.75 h).
 
+## 2026-12-26 — Planned: is the product's path the experiment's?
+
+The counts of `beside` come from paths chosen by the code of this branch. The product branch `feat/ball-path-beside-field` has only that one charge, as the setting `select_framer_doubt_far_balls`. `product_path.py` gives the product's own code the finds the experiment's path of Fairport 05.30 was chosen
+from, in a process that sees no other `video_grouper`, and compares every look. It passes only if all are the same. Nothing more is built on that branch before.
+
 ## 2026-12-26 — Planned: only the place of a find is graded, its score counts as today. The rule, before any fit
 
 **This form was thought of after the small form's result on these three games was seen.** (The entry below.)
