@@ -107,7 +107,7 @@ function Follow([string]$out, [string]$kind, [string]$provider, [int]$frames) {
   $call = @('-m', 'training.experiments.hare.clip_finds', '--game-dir', $seg, '--play', $play, '--run', $HareDir, '--stage', "$Work\stage",
             '--every', '1', '--watch', "$Watch", '--margin', $margin, '--provider', $provider, '--out', $out, '--require-clean')
   # a graphics chip works out its methods once for a full batch; the processor takes the few crops one by one
-  if ($provider -ne 'CPUExecutionProvider') { $call += '--batch', "$Batch" }
+  if ($provider -ne 'CPUExecutionProvider') { $call += '--batch', "$(if ($kind -eq 'window') { 4 } else { $Batch })" }
   if ($frames) { $call += '--first', "$frames" }
   # Detector B's looks only where the count has them, so that both could ask at the same frames
   Run ($call + $kinds[$kind] + @('--whole-every', '8', '--whole-from') + $players)
