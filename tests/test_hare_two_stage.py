@@ -170,6 +170,23 @@ def test_the_verdict_leaves_out_stretches_in_stopped_play(capsys):
     assert "new losses over 5 s 3" in beside and "new losses over 5 s 1" in judged
 
 
+def test_the_verdict_sets_a_form_beside_the_way_it_was_made_from(capsys):
+    marks = [
+        {"frame": str(400 * i), "at_s": str(20.0 * i), "side": "far", "in_play": "1", "b_state": "right",
+         "b-hare-mix0_state": "right" if i < 20 else "none", "b-hare-mix0-8c12_state": "right" if i < 30 else "none"} for i in range(40)
+    ]  # fmt: skip
+    lost = [
+        {"path": w, "start_s": str(s), "seconds": "6"}
+        for w, s in (("b-hare-mix0", 100), ("b-hare-mix0-8c12", 104), ("b-hare-mix0-8c12", 300))
+    ]  # fmt: skip
+    a = {"in_play": True, "hare_look_s": 0.6, "players_every": 4, "timed_hare_s": 1.2}
+    a |= {"every": 8, "budget_h": 5.0, "frames": 108000, "tile_s": 0.165, "players_s": 0.85}  # fmt: skip
+    two_stage_finds.verdict(marks, lost, [], argparse.Namespace(**a))
+    judged = capsys.readouterr().out.split("MARKS IN PLAY")[1]
+    (line,) = [x for x in judged.splitlines() if "against b-hare-mix0" in x]
+    assert "against b-hare-mix0: +10 marks" in line and line.endswith("over 5 s 1")
+
+
 def test_the_hares_own_finds_with_a_few_tiles_or_crops():
     rect = two_stage_finds.field_band_rect([[100, 400], [7300, 400], [7400, 1500], [50, 1500]], 7680, 2160)  # fmt: skip
     grid = two_stage_finds.Grid(rect)

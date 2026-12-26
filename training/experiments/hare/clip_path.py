@@ -481,6 +481,18 @@ FRAMINGS["middle22"] = FRAMINGS["tight22"] | {
 
 
 @contextlib.contextmanager
+def without_floor():
+    """The chooser drops finds under 0.05 of a finder's own score. For finds that carry another number as their score it drops none."""
+    from video_grouper.inference import experiment_framer  # noqa: PLC0415
+
+    was, experiment_framer.FLOOR = experiment_framer.FLOOR, 0.0
+    try:
+        yield
+    finally:
+        experiment_framer.FLOOR = was
+
+
+@contextlib.contextmanager
 def without_camera():
     """The ball's path alone: the camera's lens, pan and tilt stay at one value and are not worked out.
 
@@ -568,6 +580,7 @@ def main(argv=None):
     ap.add_argument(
         "--top", type=int, default=TOP, help="finds a look the path is chosen from"
     )
+    ap.add_argument("--no-floor", action="store_true", help="the scores are no finder's own: finds under 0.05 are not dropped")  # fmt: skip
     ap.add_argument("--field-format", default="11v11")
     ap.add_argument(
         "--spare-seconds",
@@ -791,7 +804,10 @@ def main(argv=None):
     def chosen(ball_only=a.ball_only):
         nonlocal choosings
         choosings += 1
-        with without_camera() if ball_only else contextlib.nullcontext():
+        with (
+            without_camera() if ball_only else contextlib.nullcontext(),
+            without_floor() if a.no_floor else contextlib.nullcontext(),
+        ):
             return choose(
                 clip,
                 a.field,
@@ -915,6 +931,7 @@ def main(argv=None):
         "start": a.start,
         "players_every": a.players_every * (2 if between else 1),  # in looks
         "finds_a_look": a.top,
+        "no_floor": a.no_floor,
         "only": only,
         "framing": a.framing,
         "ball_only": a.ball_only,

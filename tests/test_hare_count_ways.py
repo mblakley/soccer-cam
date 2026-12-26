@@ -63,6 +63,10 @@ def test_the_ways_with_a_few_tiles_are_made_only_if_asked_for():
     # a way read through the score map brings the same way without it
     assert "--finds w/finds/b-hare-mix0m.json --players-every 4 --every 8" in call("b-hare-mix0m")  # fmt: skip
     assert count_ways.needed(["b-hare-mix2m"]) == {"b", "b-hare-mix0", "b-hare-mix2", "b-hare-mix2m"}  # fmt: skip
+    # another price of a find
+    assert "--players-every 4 --no-floor --every 8" in call("b-hare-mix0-8c12")
+    assert count_ways.needed(["b-hare-mix0-8c12"]) == {"b", "b-hare-mix0", "b-hare-mix0-8c12"}  # fmt: skip
+    assert "--no-floor" not in call("b-hare-mix0-24") + call("b-hare-mix0r")
     # the pointer with a narrower limit for the Hare: players as the way itself has them
     assert count_ways.pointed(["b-hare6-prev-50", "b-hare-h-50"]) == ["--asked", "--pointed", 6]  # fmt: skip
     assert count_ways.needed(["b-hare6-prev-50"]) == {"b", "b-hare6-prev", "b-hare6-prev-50"}  # fmt: skip

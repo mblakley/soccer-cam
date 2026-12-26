@@ -159,7 +159,8 @@ NARROWER = (
     "-100",
     "-50",
 )  # the Hare's finds farther beyond the outline dropped
-OTHERS = ("r", "rs", *NARROWER)
+PRICED = "-8c12"  # the share of finds of its score that are the ball as a find's score (price_finds.py)
+OTHERS = ("r", "rs", *NARROWER, PRICED)
 BASE |= {f"b-hare-mix0{x}": "b-hare-mix0" for x in OTHERS} | {f"{w}m": w for w in MAPPED}  # fmt: skip
 BASE |= {f"b-hare-h{x}": "b-hare-h" for x in OTHERS}
 BASE |= {f"b-hare6-prev{x}": "b-hare6-prev" for x in NARROWER}
@@ -1361,6 +1362,12 @@ def verdict(marks, stretches, tiles, a):
             "                 "
             + ", ".join(f"{k}: {'yes' if v else 'NO'}" for k, v in checks.items())
         )
+        if (base := BASE.get(w)) in names:
+            s = pair(marks, base, w, ids)
+            theirs = [(float(r["start_s"]), float(r["start_s"]) + float(r["seconds"])) for r in stretches if r["path"] == base and float(r["seconds"]) > 5]  # fmt: skip
+            mine = [(float(r["start_s"]), float(r["start_s"]) + float(r["seconds"])) for r in stretches if r["path"] == w and float(r["seconds"]) > 5]  # fmt: skip
+            new = sum(not any(p < end and start < q for p, q in theirs) for start, end in mine)  # fmt: skip
+            print(f"                 against {base}: {s['net']:+d} marks ({s['interval'][0]:+.0f} to {s['interval'][1]:+.0f}), new losses over 5 s {new}")  # fmt: skip
         if parts:
             print(f"                 all parts of 90 minutes, players at every {parts['players_every']} look(s): {parts['hours_every_8']} h, the Hare on every frame {parts['hours_every_frame_least']} to {parts['hours_every_frame_most']} h")  # fmt: skip
         if "release_state" in marks[0]:

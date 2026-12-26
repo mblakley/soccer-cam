@@ -128,6 +128,8 @@ def choosing(way: str, work: Path, a, margin) -> list:
         call += ["--hare-margin", margin, "--repair", *a.hare]
     if re.match(r"b-hare-(mix|crops|w)\d|b-hare-f$|b-hare-h|b-follow-g$", way):
         call += ["--players-every", a.players_every]
+    if way.endswith("-8c12"):  # two_stage_finds.PRICED
+        call += ["--no-floor"]
     if way.endswith("24"):  # two_stage_finds.LONGER
         call += ["--top", 24]
     out = work / "out" / way

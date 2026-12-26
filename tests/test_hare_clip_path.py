@@ -597,6 +597,18 @@ def test_a_find_the_path_missed_is_followed_both_ways(tmp_path, mock_file_system
     assert chosen == [False, True, True] and receipt["choosings"] == 3
 
 
+def test_finds_with_another_number_as_their_score_are_not_dropped():
+    from video_grouper.inference import experiment_framer as ef
+
+    rows = [[0.5, 0.5, s, 0.0, 0.0] for s in (0.9, 0.04, 0.0)]
+    with clip_path.without_floor():
+        assert ef.candidate_rows(rows, *SIZE)[:, 2].tolist() == [0.9, 0.04, 0.0]
+    assert ef.candidate_rows(rows, *SIZE)[:, 2].tolist() == [0.9]
+    with pytest.raises(ValueError), clip_path.without_floor():
+        raise ValueError
+    assert ef.FLOOR == 0.05
+
+
 def test_without_a_camera_the_ball_takes_the_same_path(tmp_path, mock_file_system):
     pytest.importorskip("scipy")
     from tests.test_flight_arc import LENGTH, WIDTH, PanoramaCamera
