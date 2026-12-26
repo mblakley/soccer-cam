@@ -2,6 +2,35 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Result, first game: the Hare's finds scored again (`mix0r`, `mix0rs`) do not help the path on Fairport 05.30
+
+The scorer's form was found on the marks of this game and Lakefront 06.07; the weights used here come from Lakefront 06.07 alone. MacBook, commit 5c2b4212, 280 marks in play (near 70, far 210). `b` and `mix0` came out as in the count at commit 50dbf61b. Players at every 4th look for the three `mix0` ways. The scoring took 9 s.
+
+| way | right | near | far | within 3 widths | in the picture | gaps over 5 s | wrong object | with the strong path | hours |
+|---|---|---|---|---|---|---|---|---|---|
+| `b` | 237 (85%) | 63 (90%) | 174 (83%) | 198 (71%) | 270 (96%) | 4 | 4.9% | 79.6% | 32.8 |
+| `mix0` | 195 (70%) | 50 (71%) | 145 (69%) | 159 (57%) | 244 (87%) | 1 | 24.0% | 51.1% | 6.7 |
+| `mix0r` | 188 (67%) | 55 (79%) | 133 (63%) | 158 (56%) | 266 (95%) | 13 | 4.6% | 47.9% | 6.7 |
+| `mix0rs` | 192 (69%) | 51 (73%) | 141 (67%) | 155 (55%) | 239 (85%) | 0 | 30.7% | 52.0% | 6.7 |
+
+- **Closed rule against `b`:** both fail. `mix0r` -17.5 points (lower end -27.5), near -11.4, far -19.5; `mix0rs` -16.1 (-27.9), near -17.1, far -15.7. `mix0`: -15.0 (-24.6).
+- **Against `mix0`:** `mix0r` 26 marks gained, 33 lost, net -7 (-25 to +10); `mix0rs` 15 gained, 18 lost, net -3 (-22 to +13). No difference can be told from chance, and neither is clearly better, so `b-hare-h` is not counted on these finds.
+- **The scale, as expected:** `mix0r` has no position at 75 of the 280 marks and a wrong one at 17; `mix0` none missing and 85 wrong; `mix0rs` 1 missing and 87 wrong.
+- **A resting ball is not eaten:** the longest run in which `mix0` was with the strong path and `mix0r` has no position is 3.7 s, by the marks 1.2 s. For `mix0rs` 0.4 s.
+- **Why better finds bring nothing:** one of the 12 finds given is within 60 px of the ball at 208 marks (203 for `mix0`), the best one at 157 (142). Where `mix0rs` is not right it lies on a player at 60 marks (feet 34, body 13, head 13), on the outline at 14, in the open field at 11, beside the field at 2; `mix0`: player 49, outline 15, open field 19, beside 2. The path is lost to players, and the scorer knows only the place and the furniture.
+- **What follows by the rule for 24 finds:** `mix0rs` is right at fewer marks than `mix0` here, so `mix0` with 24 finds in the Hare's own order (`mix0-24`) is counted in place of `mix0rs24`.
+
+**Where within 3 ball widths is lost: between the looks.** From the rows of the counts above and of the pointer ways; no new path. Marks in play within 3 ball widths of the path, median distance in ball widths in brackets. The first group is on a frame that is a multiple of 8, the second 4 frames from one, the third elsewhere.
+
+| way | 05.30: at a look (146) | 4 frames away (104) | other (30) | 06.07: at a look (231) | 4 frames away (244) | other (29) |
+|---|---|---|---|---|---|---|
+| `b` | 118, 81% (0.17) | 59, 57% (1.34) | 21, 70% (1.74) | 197, 85% (0.16) | 157, 64% (1.68) | 25, 86% (0.29) |
+| `b-hare6-prev` | 119, 82% (0.16) | 56, 54% (1.24) | 18, 60% (1.86) | 191, 83% (0.14) | 150, 61% (1.75) | 19, 66% (0.42) |
+| `mix0` | 100, 68% (0.25) | 43, 41% (7.22) | 16, 53% (2.69) | 135, 58% (0.29) | 143, 59% (2.02) | 14, 48% (10.63) |
+| strong path, looks at every 4th frame | 125, 86% (0.17) | 79, 76% (0.19) | 23, 77% (0.82) | 198, 86% (0.16) | 231, 95% (0.20) | 27, 93% (0.25) |
+
+Right within 5 degrees, `b`: 123, 85, 29 and 208, 223, 29 marks; `b-hare6-prev`: 123, 71, 27 and 205, 222, 23; `mix0`: 107, 64, 24 and 145, 216, 15; strong path: 132, 88, 30 and 208, 237, 29. The strong path against its own looks: 204 of 250 (82%) at them and 23 of 30 between on 05.30; 429 of 475 (90%) and 27 of 29 on 06.07. At its looks `b` is nearly as close as the strong path; between them it is not. With the strong path's share between the looks `b` would be at about 220 of 280 (79%) and 455 of 504 (90%).
+
 ## 2026-12-26 — Planned: 24 finds a look for the chooser in place of 12, in the scorer's order (`mix0rs24`). Fixed before `mix0rs` or it is counted
 
 **Why.** At the 414 marks in play of Fairport 05.30 and Lakefront 06.07 with a look of the Hare within 2 frames, the path of `mix0` is not right at 138. At 64 of them the chooser was never given the ball: at 56 it stood below the twelfth place of its look, at 5 `remove_fixed` took it, at 3 it was not listed. In the scorer's order it is among the twelve at 97 of the 138, in the Hare's own order at 79; a list of 24 in the Hare's own order would hold it at 21 more. That was read on these two games, so 24 is shaped on them.
