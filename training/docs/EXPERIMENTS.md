@@ -2,6 +2,53 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-25 — Planned: the finds on Sullivan 06.06, made blind before the version is confirmed
+
+The held-out game Lakefront SC Sullivan 06.06 is measured once, when the comparison below has confirmed the version. Its search takes hours and does not depend on the way of choosing, so it is made now.
+
+- **The same search as on Fairport 05.30, by the same code (`2651427955a9`):** `run_game_test.ps1 -SearchOnly b -Release`, both halves, Detector B (`0207b0c170c6`) every 4 frames, 60 tiles a look; players
+  (`c97bed9ce96c`) every 4 frames in the whole picture and in tiles over the far side; `-SpareSeconds` and everything else at their defaults.
+- **Blind:** the job copies `game.json` and the recordings and nothing else. No marks are copied, no path is chosen, nothing is counted, no picture is opened. The finds are not looked at.
+- A later change of the detectors or of the time between looks makes these finds useless for that version; then they are thrown away, not used as a second look.
+
+## 2026-12-25 — Planned: where the cameras of the new version and the release point to different places. Closed before any picture was made
+
+The marks judge about 2% of a game. This takes every stretch in which the two versions differ enough to matter to a viewer, on Lakefront 06.07, Fairport 05.28 and Fairport 05.30, with `cameras_apart.py` from the
+saved camera paths.
+
+- **A stretch:** the middle of one camera's picture lies outside the other's for 2 s or longer, in play as the table has it; stretches less than 2 s apart are one. The count is reported beside a plain 25 degrees between the pans,
+  and with the stretches of 1 to 2 s, before a picture is made.
+- **Moments:** one for each 3 s of a stretch of the new version. A part that has human marks is known from them and is not asked.
+- **The test of the judges:** one moment at a mark for every stretch that has marks, also from the two versions that failed (no charge, charge in metres), because the new one alone has too few. Both judges
+  together must be right on at least nine in ten; a moment they leave open or answer differently is not right. With fewer than 15 such stretches the result says so.
+- **What a judge sees:** ten pictures a moment, none below half size except one small overview that only shows where the views lie. The cameras are called A and B by a draw for each stretch; colour, thickness and which frame lies on top go by the
+  letter. No mark, find, ring or outline. Random names, moments with and without marks mixed. The question is `QUESTION` in the program.
+- **Two judges, of different models,** each a fresh one for a batch, told nothing of versions. The result is in seconds: the match ball in the new version's picture, in the release's, both, neither, open; stopped play apart.
+- More than 60 stretches or 150 moments: no pictures before the plan is changed.
+
+## 2026-12-25 — Result: the panel does not pass on the near side; the far side is open
+
+177 moments of the panel test (plan below) were judged, by two assistants each and a third where they differed (51 moments).
+
+| moments | right | "neither" | can't tell | a wrong spot named |
+|---|---|---|---|---|
+| near, the mark and another find (58) | 54 | 3 | 0 | 1 |
+| near, two finds that are not the ball (28) | 20 | (right) | 2 | **6** |
+| far, the mark and another find (63) | 56 | 6 | 1 | 0 |
+| far, two finds that are not the ball (28) | 25 | (right) | 1 | 2 |
+
+- **Near: not passed.** The limit was 5 wrong spots in 50 moments without the ball; it is 6 after 28. All six have a real second ball in the ring: the pictures were too narrow to show which one is played with.
+- **Far: no verdict.** Too few moments were judged. The far side is not finished; wider pictures replace this format.
+- The first two differ on 51 of 177 and are wrong in the same way on 14.
+
+## 2026-12-25 — Found: on Fairport 05.30 a stoppage in which the new version is worse
+
+`run_showcase.ps1` (code `e0003941`) filmed six stretches chosen by rule. In the stretch the new version loses (853 to 862 s) its camera follows a second ball that a child kicks along the goal line by the corner flag, while the match
+ball is out on the far side; the release shows the match ball. The second ball lies 1 to 15 px inside the field outline, so `beside` does not charge it, and play was stopped, so the table's marks in play do not count it.
+
+- `beside` passes by the rule fixed before the run; the film shows one stoppage where it is worse. The stretch becomes a test case.
+- The form is only as good as the outline at the lines. Nothing is built for it now.
+
 ## 2026-12-25 — Result: on Fairport 05.30 the charge only beside the field passes every point; the other two forms do not
 
 `run_chooser.ps1`, code `d7a8cf8f`, rule and order closed before the game was read (order: `62768a98`). Saved finds of release 0.6.1, 17,177 looks. **What it stands on:** 317 human marks in 105

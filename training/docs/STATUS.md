@@ -27,6 +27,9 @@ film itself took about 4.5 hours in one run and has to get quicker too. Rules in
 **2026-12-25, evening.** Done: on Fairport 05.30 only the charge beside the field (`release-beside`) passes, 250 of 280 marks right against 211 (Detector B trained on that game); the test
 cases run from their saved inputs. Now: the panel test, then the plan for the speed on paper, then the still-things test. Sullivan 06.06 once, after the panel's second step. The two-stage search does not get under 8 hours on a laptop by running its parts side by side
 (EXPERIMENTS): the work itself must shrink.
+**2026-12-25, night.** The panel test is closed: not passed near, no verdict far. In its place `cameras_apart.py` takes every stretch in which the cameras of `release-beside` and the release point to
+different places, on three games; first the count, then the pictures, then two judges (rules in EXPERIMENTS). The finds of Sullivan 06.06 are searched blind on the 4070 meanwhile: nobody opens them, or the
+game's marks, before the comparison has confirmed the version. `release-beside` passes by the rule fixed before the run; the film of Fairport 05.30 shows one stoppage where it is worse.
 **Do not delete the saved inputs of the test cases.** They are on the 4070 in `C:\sc-worker\hare-cases\inputs\<game>`, each with `inputs.json` (SHA-256 of every file; `run_cases.ps1` checks
 them before every run): finds and players of each look in `rows` or `in`, outline, frame rate, marks. The settings are in each path's `cpu-receipt.json`. First characters of the sums:
 Lakefront 06.07 `b-h1` 112b42d32766, `b-h2` 78da7feeb9c9, `hare-h1` 8ab416aecfcf, `hare-h2` 4d78fb9db6d0, `game.json` 004ef82d3e01, marks abd81f54ab0b, outline 23a1e091dd82; Fairport 05.28
