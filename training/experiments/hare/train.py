@@ -429,7 +429,8 @@ class Crops(torch.utils.data.Dataset):
         k = c / side
         frames = self.frames(it)
         ball = it["ball_store"]
-        ox, oy = crop_origin(rng, ball, sp["store"], side)
+        # a find that is taught as "not the ball" can name its place, so that every crop shows it
+        ox, oy = crop_origin(rng, ball or it.get("around"), sp["store"], side)
         # Keep the ordinary random view on half of the draws. A stored example
         # still contributes just once per epoch. Evaluation never uses this.
         if self.augment and (view := it.get("reviewed_view")) is not None:
