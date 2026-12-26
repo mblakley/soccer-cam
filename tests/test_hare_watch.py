@@ -140,7 +140,7 @@ def test_two_followers_part_where_only_one_is_on_the_ball():
     """The ball rolls past a spare ball; forwards the follower stays with the spare, backwards it is on the ball to the start."""
     looks = range(0, 400, 8)
     spare = [2000.0, 900.0, 0.9]
-    ball = {t: [1000.0 + 5 * t, 900.0, 0.5] for t in looks}
+    ball = {t: [1000.0 + 5 * t, 900.0, 0.8] for t in looks}
     finds = {t: [spare, ball[t]] if t >= 200 else [ball[t]] for t in looks}
     seen, did = backwards(finds, GRID, 20.0, 1, {t: [ball[t]] for t in looks})
     assert list(did["best"]) and did["best"][0] == ball[0][:2]
