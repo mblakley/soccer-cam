@@ -1,9 +1,10 @@
 # Counts and draws the moments of the panel test (panel_test.py): which spot is the ball, the mark or a finder's find.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File training\experiments\hare\run_panel_test.ps1 -Work <private folder> `
-#       -Server <address> -Games "<folder under video>,<folder under video>" [-Draw]
+#       -Server <address> -Games "<folder under video>,<folder under video>" [-Dry | -Draw]
 #
-# Without -Draw it says how many moments each game offers and draws nothing. With it, <Work>\test\panel holds the pictures,
+# -Dry draws ten moments outside the set, to see whether the pictures can be read.
+# Without either it says how many moments each game offers and draws nothing. With it, <Work>\test\panel holds the pictures,
 # ten to a folder, and <Work>\test\private the list and the key: whoever judges never gets a path to the second.
 # From a clean Git checkout, as a job of the worker's queue (training/docs/FLEET.md). Processor only.
 param(
@@ -11,6 +12,7 @@ param(
   [Parameter(Mandatory)][string]$Server,
   [Parameter(Mandatory)][string]$Games,
   [switch]$Draw,
+  [switch]$Dry,
   [string]$Python
 )
 $ErrorActionPreference = 'Stop'
@@ -46,8 +48,10 @@ if (-not (Test-Path 'F:\')) {
 try {
   $given = @('--game-dir') + $folders + @('--holdout', 'training/holdouts/hare.json', '--registry',
     "\\$Server\video\training_data\game_registry.json", '--holdout-sets-dir', "\\$Server\training\far_label")
-  if ($Draw) {
-    Start-Step (@('-m', 'training.experiments.hare.panel_test', 'draw') + $given + @('--stage', "$Work\stage", '--out', "$Work\test", '--require-clean'))
+  if ($Draw -or $Dry) {
+    $more = if ($Dry) { @('--dry') } else { @() }
+    $to = if ($Dry) { "$Work\dry-$(Get-Date -Format HHmmss)" } else { "$Work\test" }
+    Start-Step (@('-m', 'training.experiments.hare.panel_test', 'draw') + $given + @('--stage', "$Work\stage", '--out', $to, '--require-clean') + $more)
   } else {
     Start-Step (@('-m', 'training.experiments.hare.panel_test', 'count') + $given + @('--sure', '0.4', '0.3', '0.2'))
   }

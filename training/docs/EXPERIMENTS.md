@@ -31,6 +31,8 @@ and B, five cuts 0.2 s apart around one spot, a thin ring in the middle one. The
 - A tenth, drawn by chance, runs first, counts, and measures the cost. Nobody shortens the list.
 - **Two changes made before the draw, both because there are too few moments otherwise or the ring does not fit.** A find counts from a score of 0.2, not 0.4: with 0.4 the games offer 50 near pairs and 4 near moments
   of the other kind, with 0.2 they offer 179 and 62. Near spots lie at least 100 px apart, not 60, because a near ball needs a ring of 40 px (far: 60 px apart, ring 24 px).
+- Also fixed before the draw: the hardest first. In a frame the wrong find with the highest score is shown, and each game gives its moments with the highest such scores first (of two finds the weaker one
+  counts). A frame serves one kind only. Answers above and below a score of 0.4 are reported apart. Ten moments of other passages are drawn first (`--dry`) to see whether the pictures can be read; the sizes stay fixed after that.
 - Not certain: assistants have looked at some frames of these games before. The judges are fresh and know nothing of that.
 
 ## 2026-12-25 — A growing list of test cases for the path chooser

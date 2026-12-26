@@ -11,6 +11,7 @@ ball is; the reference detector's saved finds say what else looks like it. Two k
            picture each: rows A and B, five times 0.2 s apart, a ring in the middle one. It writes ``panel/batch01/m001.jpg`` ..,
            ten to a batch, and beside it ``private/list.csv``, ``private/key.csv`` and ``private/draw.json`` with every
            picture's digest. The list has the score of every find; the mark has none. Whoever judges gets a batch folder and ``QUESTION`` and nothing of ``private``.
+           ``--dry`` draws ten moments of other passages instead, to see whether the pictures can be read.
 ``gather`` reads the judges' saved answers (``answers/<first, second or third>/batch01.txt``) into ``answers.csv``. With ``--third`` it writes
            batches of the moments where the first two judges differ, for the third.
 
@@ -51,6 +52,7 @@ SURE = 0.2  # with 0.4 the games offer too few moments (counted before the draw)
 PASSAGE_S, FROM_ONE = 10.0, 2
 TIMES = (-0.4, -0.2, 0.0, 0.2, 0.4)
 WANTED = {("pair", "near"): 100, ("pair", "far"): 100, ("neither", "near"): 50, ("neither", "far"): 50}  # fmt: skip
+DRY = {("pair", "near"): 2, ("pair", "far"): 6, ("neither", "far"): 2}
 # source px: how far apart two spots are at least, the ring's radius (under half of that), the side of a cut
 APART = {"near": 100, "far": 60}
 RING = {"near": 40, "far": 24}
@@ -136,7 +138,8 @@ def moments(folder: Path, gj: dict, sure: float = SURE) -> list[dict]:
 
 
 def choose(pool: list[dict], wanted: dict, rng) -> list[dict]:
-    """The scarce kind first; the games take turns; at most ``FROM_ONE`` moments from a passage."""
+    """The scarce kind first; the games take turns, each with its hardest moment left, the one whose wrong find has the
+    highest score (of two, the weaker one counts); at most ``FROM_ONE`` moments from a passage, a frame only once."""
     used: Counter = Counter()
     taken, chosen = set(), []
     for kind, where in sorted(wanted, key=lambda k: k[0] != "neither"):
@@ -146,6 +149,9 @@ def choose(pool: list[dict], wanted: dict, rng) -> list[dict]:
                 turns.setdefault(m["game"], []).append(m)
         for rows in turns.values():
             rng.shuffle(rows)
+            rows.sort(
+                key=lambda m: m["rest"][kind == "neither"][2]
+            )  # taken from the end
         games, got = sorted(turns), 0
         rng.shuffle(games)
         while got < wanted[kind, where] and games:
@@ -243,6 +249,11 @@ def draw(a) -> None:
         raise SystemExit("refused: at least four games")
     pool = [m for folder, gj in games for m in moments(folder, gj)]
     chosen = choose(pool, WANTED, random.Random(SEED))
+    if a.dry:
+        used = {m["passage"] for m in chosen}
+        pool = [m for m in pool if m["passage"] not in used]
+        chosen = choose(pool, DRY, random.Random(SEED))
+        chosen = [m | {"id": m["id"].replace("m", "dry")} for m in chosen]
     a.stage.mkdir(parents=True, exist_ok=True)
     a.out.mkdir(parents=True)
     digests = {}
@@ -350,6 +361,11 @@ def main(argv=None):
     c.add_argument("--sure", type=float, nargs="+", default=[SURE])
     d.add_argument("--stage", type=Path, required=True)
     d.add_argument("--out", type=Path, required=True)
+    d.add_argument(
+        "--dry",
+        action="store_true",
+        help="ten moments outside the set, to look at the pictures",
+    )
     d.add_argument("--require-clean", action="store_true")
     g.add_argument("--panel", type=Path, required=True)
     g.add_argument("--answers", type=Path, required=True)

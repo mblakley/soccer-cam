@@ -109,3 +109,16 @@ def test_only_the_moments_where_two_differ_go_to_the_third(tmp_path):
     (answers / "third" / "batch01.txt").write_text("m002.jpg, A")
     p.gather(a)
     assert len(a.out.read_text().splitlines()) == 1 + 3 + 3 + 1
+
+
+def test_the_hardest_moment_of_a_game_is_taken_first():
+    pool = [moment(g, t, "near") for g in "ab" for t in range(5)]
+    for m in pool:
+        first, second = m["rest"]
+        m["rest"] = [(*first[:2], 0.9 - m["t"] / 10), (*second[:2], 0.2 + m["t"] / 10)]
+    pairs = p.choose(pool, {("pair", "near"): 4}, random.Random(3))
+    assert {(m["game"], m["t"]) for m in pairs} == {
+        (g, t) for g in "ab" for t in (0, 1)
+    }
+    both = p.choose(pool, {("neither", "near"): 2}, random.Random(3))
+    assert {m["t"] for m in both} == {4}
