@@ -53,6 +53,15 @@ def test_a_mark_beside_a_find_is_left_out():
     assert not p.doubtful((1000, 300), [])
 
 
+def test_a_game_whose_marks_fit_another_time_is_left_out():
+    good = {"set": "a", "+0": [50, 3.0], "+4": [40, 25.0]}
+    late = {"set": "b", "+0": [52, 15.1], "+4": [54, 4.8]}
+    few = {"set": "c", "+0": [6, 40.0], "+4": [5, 9.0]}
+    assert not p.mistimed([good, few])
+    assert p.mistimed([good, late])
+    assert not p.mistimed([{"set": "d", "+0": [36, 46.7], "+4": [40, 33.9]}])
+
+
 def test_a_cut_is_as_wide_as_sixteen_balls_within_limits():
     assert [p.cut_side(d) for d in (8, 20, 90)] == [208, 320, 624]
 

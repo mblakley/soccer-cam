@@ -6,7 +6,8 @@ ball is; the reference detector's saved finds say what else looks like it. Two k
 - ``pair``: the mark, and a find of ``SURE`` or more at least ``APART`` px away in the same frame;
 - ``neither``: two such finds, that far from the mark and from each other.
 
-A mark with a find just outside its ring and none inside is left out: the mark may lie beside the ball.
+A mark with a find just outside its ring and none inside is left out: the mark may lie beside the ball. A game is left out
+whole when one of its sets of marks fits the finds far better some frames earlier or later: marks or finds have the wrong time.
 
 ``count``  says how many moments each game offers, all and at most two a passage, and for every set of marks how far the
            nearest find lies from the mark, also if the marks were some frames early or late. It draws nothing.
@@ -165,6 +166,17 @@ def offs(folder: Path, gj: dict) -> list[dict]:
     return out
 
 
+def mistimed(rows: list[dict]) -> bool:
+    """One set of marks lies less than half as far from the finds at another time, with nearly as many finds."""
+    for row in rows:
+        n, off = row.get("+0", (0, 0.0))
+        for k in SHIFTS:
+            m, there = row.get(f"{k:+d}", (0, 999.0))
+            if k and off > 10 and there < off / 2 and m >= max(10, 0.8 * n):
+                return True
+    return False
+
+
 def moments(folder: Path, gj: dict, sure: float = SURE) -> list[dict]:
     """Every moment of a game that offers a question, with the kinds it can serve."""
     offsets = seg_offsets(gj["segments"])
@@ -280,9 +292,15 @@ def games_of(a) -> list[tuple[Path, dict]]:
 
 
 def count(a) -> None:
+    pool = []
     for folder, gj in games_of(a):
-        for row in offs(folder, gj):
+        rows = offs(folder, gj)
+        for row in rows:
             print(json.dumps(row), flush=True)
+        if mistimed(rows):
+            print(f"{gj['game_id']} is left out: marks or finds are mistimed")
+            continue
+        pool += moments(folder, gj)
         for sure in a.sure:
             got = moments(folder, gj, sure)
             row = {"game": gj["game_id"], "sure": sure}
@@ -291,6 +309,8 @@ def count(a) -> None:
                 most = Counter(m["passage"] for m in mine)
                 row[f"{kind} {where}"] = [len(mine), sum(min(n, FROM_ONE) for n in most.values())]  # fmt: skip
             print(json.dumps(row), flush=True)
+    got = Counter((m["kind"], m["side"]) for m in choose(pool, WANTED, random.Random(SEED)))  # fmt: skip
+    print(f"the draw is full: {dict(got)}")
 
 
 def write_csv(path: Path, rows: list[dict]) -> None:
@@ -306,6 +326,7 @@ def draw(a) -> None:
     version, games = run_version.capture(a), games_of(a)
     if len(games) < 4:
         raise SystemExit("refused: at least four games")
+    games = [(folder, gj) for folder, gj in games if not mistimed(offs(folder, gj))]
     pool = [m for folder, gj in games for m in moments(folder, gj)]
     chosen = choose(pool, WANTED, random.Random(SEED))
     if a.dry:
