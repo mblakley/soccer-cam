@@ -71,7 +71,8 @@ def read_game(folder: Path, ways: list[str], widths: float) -> dict[str, dict]:
 
     def close(i: int, way: str) -> bool:
         x, y = marks[i][f"{way}_x"], marks[i][f"{way}_y"]
-        return x != "" and math.dist(at[i], (float(x), float(y))) <= widths * wide[i]
+        far = math.inf if x == "" else math.dist(at[i], (float(x), float(y)))
+        return bool(far <= widths * wide[i])
 
     out = {}
     for w in ways:
