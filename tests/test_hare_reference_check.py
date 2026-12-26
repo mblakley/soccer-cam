@@ -91,8 +91,31 @@ def test_the_near_ones_that_stay_make_up_for_the_dropped(tmp_path):
     rc.main([*call, "--drop", "unchecked-near"])
     assert "again" not in json.loads(out.read_text())
     out.unlink()
-    with pytest.raises(SystemExit, match="none was dropped"):
+    with pytest.raises(SystemExit, match="no position was dropped"):
         rc.main([*call, "--games", "a", "--level"])
+
+
+def test_only_what_the_reference_model_was_sure_of_stays(tmp_path):
+    rows = [sample(i, "reference", 1500) | {"t": 10 * i} for i in range(3)]
+    rows += [sample(3, "reference", 600) | {"t": 30}, sample(4, "human", 600) | {"t": 40}]  # fmt: skip
+    rows += [sample(5, "interp", 600) | {"t": 50}, sample(6, None, 600, "empty") | {"t": 60, "ball_store": None}]  # fmt: skip
+    data(tmp_path, rows)
+    finds = [[0, 384.2, 1500.3, 0.95], [10, 384, 1500, 0.89], [20, 384, 1500, 0.6], [30, 384, 600, 0.7]]  # fmt: skip
+    (tmp_path / "ref.json").write_text(json.dumps({"finds": finds}))
+    man = json.loads((tmp_path / "manifest.json").read_text())
+    man["spec"] = {"games": [{"game_id": "a", "reference": str(tmp_path / "ref.json")}]}
+    (tmp_path / "manifest.json").write_text(json.dumps(man))
+    out = tmp_path / "set.json"
+    call = ["leave-out", "--data", str(tmp_path), "--out", str(out), "--level"]
+    rc.main([*call, "--drop", "unsure", "filled-in"])
+    doc = json.loads(out.read_text())
+    assert doc["keep"] == {"a": [0, 4, 6]}
+    assert doc["dropped"] == {"unsure": 3, "filled-in": 1}
+    assert doc["again"] == {"a": {"0": 2, "4": 2}}  # near for near, far for far
+    finds.pop()
+    (tmp_path / "ref.json").write_text(json.dumps({"finds": finds}))
+    with pytest.raises(SystemExit, match="have no score"):
+        rc.main([*call, "--drop", "unsure"])
 
 
 @pytest.mark.parametrize(

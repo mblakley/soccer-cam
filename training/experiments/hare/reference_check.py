@@ -14,8 +14,8 @@ A training set (``build_clips``) holds positions from reference models that no p
 ``leave-out`` writes a selection without the named games (``--games``) and without the named kinds of position (``--drop``, see ``KINDS``).
           A named game that the set does not hold is refused; ``--absent`` names games that must not be in it, so that a round
           "without these three" is checked for all three. Same command, same file: safe to run again.
-          With ``--level`` the near positions that stay are drawn more often, as many times more as near ones were dropped,
-          so that near and far keep the shares they had: then the round tests cleaner positions, not fewer near ones.
+          With ``--level`` the positions that stay are drawn more often, near ones for the near ones that were dropped and far
+          for far, so that near, far and empty pictures keep the shares they had: then the round tests cleaner positions, not fewer.
 
 The pictures come from the training set itself and show players: keep them out of the repository.
 Usage: run_reference_check.ps1 runs ``look`` as a job; ``judge`` needs no video and no model.
@@ -42,6 +42,7 @@ SCHEMA = "hare_reference_check/1"
 NEAR_Y, WIDTH = 1000, 7680  # near the camera, in pictures of this width
 SAME_PX, SEEN = 30, 0.3  # Detector B has a find there: this close, this sure
 SHOWN = 20
+SURE = 0.9
 STEPS = (0, 2, 4, 6, 8)  # of the nine stored frames
 CLOSE, BIG = 128, 384  # source px around the place, and the px it is shown in
 ANSWERS = ("ball", "not_ball", "unclear")
@@ -84,8 +85,29 @@ def machine_made(rows: list[dict]) -> list[dict]:
 # kinds of position a round can do without: what they are, and which rows they are
 KINDS = {
     "unchecked-near": machine_made,  # by a reference model, near the camera, nobody looked
+    # by a reference model that was less than SURE of it, near or far; ``with_scores`` says how sure
+    "unsure": lambda rows: [r for r in rows if r["kind"] == "ball" and r["label"] == "reference" and r["score"] < SURE],
     "filled-in": lambda rows: [r for r in rows if r["kind"] == "ball" and r["label"] == "interp"],
 }  # fmt: skip
+
+
+def with_scores(man: dict, rows: dict) -> dict:
+    """The rows with the score the reference model gave each of its positions, from the files the set was built from."""
+    finds = {g["game_id"]: g.get("reference") for g in man["spec"]["games"]}
+    out = {}
+    for game, mine in rows.items():
+        made = [r for r in mine if r["label"] == "reference"]
+        doc = json.loads(Path(finds[game]).read_bytes()) if made else {"finds": []}
+        score = {(t, round(x), round(y)): s for t, x, y, s in doc["finds"]}
+        at = {r["i"]: (r["t"], *map(round, place(r))) for r in made}
+        if lost := [k for k in at.values() if not any((k[0], k[1] + a, k[2] + b) in score for a in (0, -1, 1) for b in (0, -1, 1))]:  # fmt: skip
+            raise SystemExit(f"refused: {len(lost)} positions of {game} have no score")
+        out[game] = [
+            r | {"score": max(score.get((at[r["i"]][0], at[r["i"]][1] + a, at[r["i"]][2] + b), 0.0) for a in (0, -1, 1) for b in (0, -1, 1))}
+            if r["i"] in at else r
+            for r in mine
+        ]  # fmt: skip
+    return out
 
 
 def seen_there(finds, xy) -> float | None:
@@ -273,19 +295,29 @@ def none(a) -> None:
     print(f"{count} machine-made positions near the camera left out: {a.out}")
 
 
+def far_balls(rows: list[dict]) -> list[dict]:
+    near = {r["i"] for r in near_balls(rows)}
+    return [r for r in rows if r["kind"] == "ball" and r["i"] not in near]
+
+
 def level(rows, left, without) -> dict:
-    """``{game: {sample: times more}}``: the near positions that stay make up for the near ones that were dropped."""
-    before = sum(len(near_balls(m)) for g, m in rows.items() if g not in without)
-    stay = [(g, r["i"]) for g, m in sorted(left.items()) for r in near_balls(m)]
-    missing = before - len(stay)
-    if not stay or not missing:
-        raise SystemExit("refused: no near position stays, or none was dropped")
-    each, rest = divmod(missing, len(stay))
-    extra = {k * len(stay) // rest for k in range(rest)}  # spread over all games
-    again = {}
-    for k, (game, i) in enumerate(stay):
-        if times := each + (k in extra):
-            again.setdefault(game, {})[str(i)] = times
+    """``{game: {sample: times more}}``: the positions that stay make up for the dropped ones of their side."""
+    again: dict[str, dict] = {}
+    for side in (near_balls, far_balls):
+        before = sum(len(side(m)) for g, m in rows.items() if g not in without)
+        stay = [(g, r["i"]) for g, m in sorted(left.items()) for r in side(m)]
+        missing = before - len(stay)
+        if not missing:
+            continue
+        if not stay:
+            raise SystemExit("refused: no position of one side stays")
+        each, rest = divmod(missing, len(stay))
+        extra = {k * len(stay) // rest for k in range(rest)}  # spread over all games
+        for k, (game, i) in enumerate(stay):
+            if times := each + (k in extra):
+                again.setdefault(game, {})[str(i)] = times
+    if not again:
+        raise SystemExit("refused: no position was dropped")
     return again
 
 
@@ -299,6 +331,8 @@ def leave_out(a) -> None:
     if wrong := sorted(set(a.absent) & man["games"].keys()):
         raise SystemExit(f"refused: this training set holds {', '.join(wrong)}")
     left = {g: [] if g in a.games else m for g, m in rows.items()}
+    if "unsure" in a.drop:
+        left = with_scores(man, left)
     dropped = {}
     for kind in a.drop:
         gone = {g: {r["i"] for r in KINDS[kind](m)} for g, m in left.items()}

@@ -17,7 +17,8 @@
 # -Set <name> -LeaveOut <game ids> trains on the finished data of <Work> without these games. -Absent names games that must not be in
 # the data at all, so that all unseen games are checked. -Arms says what is trained: "plain", "sized10" (crops shrunk until the ball is
 # 10 px wide) or "no-unchecked-near", "no-filled-in" (plain without a kind of position, reference_check.py leave-out);
-# "level-no-unchecked-near" also draws the near positions that stay more often, so that near and far keep their shares. Runs are
+# "level-no-unchecked-near" also draws the near positions that stay more often, so that near and far keep their shares;
+# "clean" leaves out what a reference model placed with a score under 0.9 and what was filled in between marks, at the same shares. Runs are
 # <Work>\runs\<arm>-<name>_s<seed>. All arms are trained first, then scored side by side at every mark of the practice games, which
 # may be the games left out: <Work>\scores\<arm>-<name>_s<seed>. arms_at_marks.py makes the table.
 # Safe to run again: finished models and scores are kept, an unfinished one is set aside.
@@ -52,7 +53,7 @@ $LeaveOut = @($LeaveOut | ForEach-Object { $_ -split ',' } | Where-Object { $_ }
 $Absent = @($Absent | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 if ($Set) {
   $todo = @($Arms | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
-  if ($NoneNear -or $BuildOnly -or $BallPx -or -not $LeaveOut -or $Set -notmatch '^[a-z0-9]+$' -or ($todo -notmatch '^(plain|sized\d+|(level-)?no-[a-z-]+)$')) {
+  if ($NoneNear -or $BuildOnly -or $BallPx -or -not $LeaveOut -or $Set -notmatch '^[a-z0-9]+$' -or ($todo -notmatch '^(plain|clean|sized\d+|(level-)?no-[a-z-]+)$')) {
     Write-Output 'refused: -Set is one word, needs -LeaveOut and known -Arms, and goes with no -NoneNear, -BuildOnly or -BallPx'; exit 2
   }
 } elseif ($LeaveOut -or $Absent) { Write-Output 'refused: -LeaveOut and -Absent need -Set'; exit 2 }
@@ -108,6 +109,7 @@ try {
       $a = @('training.experiments.hare.reference_check', 'leave-out', '--data', $data, '--out', "$Work\set-$Set-$arm.json", '--games') + $LeaveOut
       if ($Absent) { $a += @('--absent') + $Absent }
       if ($arm -match '^(level-)?no-(.+)$') { $a += '--drop', $Matches[2]; if ($Matches[1]) { $a += '--level' } }
+      if ($arm -eq 'clean') { $a += '--drop', 'unsure', 'filled-in', '--level' }
       Run $a
     }
   } else { Run (@('training.experiments.hare.build_clips', '--spec', $Spec, '--out', $data,
