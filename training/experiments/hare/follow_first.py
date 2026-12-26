@@ -281,8 +281,9 @@ def verdict(results: dict) -> dict:
     return {"over 8 hours": dear, "noticed in fewer than nine of ten": blind, "lives": not dear and not blind}  # fmt: skip
 
 
-def read_game(text: str) -> dict:
-    from training.experiments.hare.game_table import load, marks_in  # noqa: PLC0415
+def read_game(text: str, playing=False) -> dict:
+    """``playing``: only the marks in play count, as in the table of a game; else all marks of the halves."""
+    from training.experiments.hare.game_table import in_play, load, marks_in  # noqa: PLC0415,I001  # fmt: skip
 
     name, work, table, *rows = text.split("=")
     way = load(Path(work))
@@ -290,6 +291,9 @@ def read_game(text: str) -> dict:
     finds, people = join(rows)
     marks = marks_in(way, play)
     polygon = np.asarray(way["polygon"], np.float32)
+    if playing:
+        on, _ = in_play(marks, marks, way["samples"], way["polygon"], way["fps"])
+        marks = {t: xy for t, xy in marks.items() if t in on}
     w, h = way["size"]
     n = len(way["path"])
     return {

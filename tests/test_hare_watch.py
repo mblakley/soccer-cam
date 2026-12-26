@@ -195,3 +195,13 @@ def test_fewer_larger_crops_are_charged():
     large = [(x, y, 512) for y in range(256, 2000, 384) for x in range(256, 7600, 384)]
     counts = [replay(finds, finds, g, 20.0, 1)[1]["crops_share"] * len(g) for g in (GRID, large)]  # fmt: skip
     assert counts[1] < counts[0]
+
+
+def test_a_find_just_outside_every_crop_is_not_seen():
+    grid = [(1000.0, 600.0), (3000.0, 600.0)]
+    # the candidate at (1000, 600) keeps the first crop; the crop is 256 px, so it ends at 1128
+    looks = {0: [[1000.0, 600.0, 0.9]]}
+    looks |= {t: [[1000.0, 600.0, 0.9], [1128.0, 600.0, 0.8], [1129.0, 600.0, 0.99]] for t in (8, 16)}  # fmt: skip
+    seen, did = replay(looks, looks, grid, 20.0, 1)
+    assert did["whole_field_looks"] == [True, False, False]
+    assert [f[0] for f in seen[8]] == [f[0] for f in seen[16]] == [1000.0, 1128.0]

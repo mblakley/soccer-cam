@@ -82,13 +82,15 @@ made-up picture; DirectML never timed. So tiles.csv gives the hours for several 
   them, how often a candidate lay apart from the best one, and the hours of all parts (all_hours).
   --passes writes tiles.csv anew for all chosen paths, with the players at the step their receipts name.
   --called then says, by the marks, in how many of the stretches on a wrong object Detector B's look came within 2 s
-  (follow_first.noticing), for the best candidate, which is what the watch can know, and for the path chosen afterwards; how often
+  (follow_first.noticing), all by the marks in play only, for the best candidate, which is what the watch can know, and for the path chosen afterwards; how often
   the ball lay in no crop the Hare searched; and at how many of the places where a finished path rested (--rests) a look came
   during the rest. For every way, also those of --mixed (--marks): at how many marks in play some find the chooser was given lies
   within WIDTHS ball widths, the most any chooser can reach, and the longest run of marks where none does; and in how many stretches
   on a wrong object of the path without the extra looks (BASE) the way's path is on the ball within 2 s after such a look, with the
-  laptop seconds spent for each. For the stretches of SURE_S or more also: found out (such a look falls into it), corrected for the
-  rest (the way's path is on the ball at every look from it to the end), and the share of the time before it that ends up on the ball.
+  laptop seconds spent for each. For the stretches of SURE_S or more also: the share of all their looks that is right in the way's path,
+  found out or not (read this first); found out (a look that this way added falls into it, after its first look: one the first path
+  already had did not find it out); corrected for the rest (the way's path is on the ball at every look from the first such look to the
+  end), and the share of the time before it that ends up on the ball. A way without another path to compare with has none of these.
 
 Usage:
   python -m training.experiments.hare.two_stage_finds --b B.json --hare HARE.json --field field_polygon.json \
@@ -127,6 +129,8 @@ SURE_S = 2.0  # a stretch on a wrong object this long has to be found out
 FILM_S, USED_S, PASSED_S, PATH_S, PLAYERS_S = 0.041, 0.018, 0.0054, 0.09, 0.85
 TILE_S, CROP_S, CROP_ALONE = 0.165, 1.00 / 281, 2.1
 PICTURES = 3  # the Hare sees the frame and those two before and after it
+# One look read once more, long after its time: the camera writes a whole picture every 2 s at the most, so up to 40 frames are read past.
+ASKED_S = USED_S + 40 * PASSED_S
 AGAIN_S = (
     PICTURES * USED_S + (8 - PICTURES) * PASSED_S
 )  # one look's 8 frames decoded once more
@@ -463,6 +467,7 @@ def run_watch(b, hare, people, looks, polygon, size, fps, margin=100.0, ball_px=
                 "crops": round(w["crops_share"] * len(grid), 1),
                 "crops_least": k,
                 "again": 0,
+                "asked_later": 0,
             }
             whole = [t for t, v in zip(looks, w["whole_field_looks"], strict=True) if v]
             what[way] = {"whole": whole, "best": w["best"], "places": w["places"]}
@@ -482,6 +487,7 @@ def run_watch(b, hare, people, looks, polygon, size, fps, margin=100.0, ball_px=
         way = f"b-hare-w1{name}"
         ask = {r[len(r) // 2] + int(d) for r in runs for d in beside} & set(looks)
         whole = sorted(seen_by[0] | seen_by[1] | ask)
+        later = len(ask - seen_by[0] - seen_by[1])  # asked when both are done
         frames = {}
         for t in looks:
             both = fore[t] + [f for f in back[t] if f not in fore[t]]
@@ -496,10 +502,12 @@ def run_watch(b, hare, people, looks, polygon, size, fps, margin=100.0, ball_px=
             "crops": round(share * len(grid), 1),
             "crops_least": 2,
             "again": 1,
+            "asked_later": round(later / len(looks), 6),
         }
         what[way] = {"whole": whole, "best": w["best"], "backwards": v["best"]}
         what[way]["crops"] = round(share * len(grid) * len(looks))
         what[way]["again"] = len(looks)
+        what[way]["later"] = later
         what[way]["places"] = {
             t: w["places"].get(t, []) + v["places"].get(t, [])
             for t in looks if t not in whole
@@ -624,9 +632,10 @@ def looks_together(game: dict, marks: list[dict], widths) -> dict:
 
 
 def found_out(game: dict, runs, final: dict, asked: set, spent_s: float, other=None) -> dict:  # fmt: skip
-    """Of the stretches ``runs`` on a wrong object, those of ``SURE_S`` or more: was a look over the whole field in it, is the
-    path ``final`` on the ball from that look to the end, and in what share of the time before it? ``other``: where a second
-    follower is; in how many of these stretches is it on the ball for half of the time?"""
+    """Of the stretches ``runs`` on a wrong object, those of ``SURE_S`` or more: at what share of all their looks is the path
+    ``final`` on the ball? Did one of the added looks ``asked`` come after its first look, is ``final`` on the ball at every look from
+    the first of these to the end, and in what share of the time before it? ``other``: where a second follower is; in how many of
+    these stretches is it on the ball for half of the time?"""
     from training.experiments.hare.follow_first import on_ball  # noqa: PLC0415
 
     def right(path, t):
@@ -634,17 +643,21 @@ def found_out(game: dict, runs, final: dict, asked: set, spent_s: float, other=N
 
     long = [r for r in runs if r[-1] - r[0] >= SURE_S * game["fps"]]
     found = mended = before = back = 0
+    good = sum(right(final, t) for run in long for t in run)
+    total = sum(map(len, long))
     for run in long:
-        came = [t for t in asked if run[0] <= t <= run[-1]]
+        came = [t for t in asked if run[0] < t <= run[-1]]
         if not came:
             continue
         found += 1
-        mended += any(all(right(final, t) for t in run if t >= c) for c in came)
+        mended += all(right(final, t) for t in run if t >= min(came))
         earlier = [t for t in run if t < min(came)]
         before += len(earlier)
         back += sum(right(final, t) for t in earlier)
     out = {
         f"stretches of {SURE_S:g} s or more": len(long),
+        "looks in them": total,
+        "of them right in the end, share": round(good / total, 3) if total else None,
         "found out": found,
         "corrected for the rest": mended,
         "repaired backwards, share": round(back / before, 3) if before else None,
@@ -657,9 +670,10 @@ def found_out(game: dict, runs, final: dict, asked: set, spent_s: float, other=N
     return out
 
 
-def corrected(game: dict, first: dict, final: dict, asked: set, spent_s: float, other=None) -> dict:  # fmt: skip
+def corrected(game: dict, first: dict, final: dict, asked: set, spent_s: float, other=None, whole=None) -> dict:  # fmt: skip
     """In how many stretches on a wrong object of the path ``first`` is ``final`` on the ball within 2 s after a look that fell
-    into it, at a look where ``first`` is not? ``first`` and ``final`` may be one path: then the stretch ended after the look."""
+    into it, at a look where ``first`` is not? ``first`` and ``final`` may be one path: then the stretch ended after the look.
+    ``asked``: the looks over the whole field that ``final`` had and ``first`` had not; ``whole``: all that ``final`` had."""
     from training.experiments.hare.follow_first import (  # noqa: PLC0415
         NOTICE_S,
         on_ball,
@@ -668,24 +682,35 @@ def corrected(game: dict, first: dict, final: dict, asked: set, spent_s: float, 
 
     limit, runs, got, looked = NOTICE_S * game["fps"], wrong_stretches(game, first), 0, 0  # fmt: skip
     for run in runs:
-        came = [t for t in asked if run[0] <= t <= run[-1]]
+        came = [t for t in asked if run[0] < t <= run[-1]]
         looked += bool(came)
         got += any(
             t in final and on_ball(game, final, t)
             and (first is final or t not in first or not on_ball(game, first, t))
             for t in game["looks"] if any(p <= t <= p + limit for p in came)
         )  # fmt: skip
-    return {
+
+    def spread(looks):
+        known = [t for t in looks if t in on_known]
+        return {
+            "looks": len(looks),
+            "with a known ball in play": len(known),
+            "of them with the path on the ball already": sum(t in first and on_ball(game, first, t) for t in known),
+        }  # fmt: skip
+
+    on_known = {t for t in game["looks"] if np.isfinite(game["known"][t][0])}
+    out = {
         "stretches on a wrong object without the extra looks": len(runs),
         "of them with an extra look in them": looked,
         "of them corrected within 2 s": got,
         "laptop seconds for the extra looks": round(spent_s),
         "laptop seconds for each corrected": round(spent_s / got) if got else None,
-        "looks over the whole field where the path was on the ball": sum(
-            t in first and on_ball(game, first, t) for t in asked
-        ),
-        "found out": found_out(game, runs, final, asked, spent_s, other),
+        "looks over the whole field, all": spread(asked if whole is None else whole),
+        "looks over the whole field, added": spread(asked),
     }
+    if first is not final:
+        out["found out"] = found_out(game, runs, final, asked, spent_s, other)
+    return out
 
 
 def write_called(a) -> None:
@@ -695,6 +720,8 @@ def write_called(a) -> None:
     from training.experiments.hare.scoreboard import widths_at  # noqa: PLC0415
 
     what = json.loads(Path(a.called).read_bytes())
+    if a.ways:  # only some of the ways may have a chosen path (run_two_stage.ps1 -Only)
+        what = {w: d for w, d in what.items() if w in a.ways}
     rests = []
     if a.rests:
         with open(a.rests, newline="") as f:
@@ -702,7 +729,7 @@ def write_called(a) -> None:
         if not rests:
             raise SystemExit(f"refused: no rests of {a.rests_game} in {a.rests}")
     paths = {way: load(a.paths / way)["path"] for way in what}
-    game = read_game(a.game)
+    game = read_game(a.game, playing=True)
     out = called(what, game, paths, rests, a.hare_margin, a.ball_px)
     more: dict = {w: {} for w in a.ways}
     if a.marks:
@@ -718,7 +745,7 @@ def write_called(a) -> None:
         whole = {w: set(d["whole"]) for w, d in what.items()}
         spent: dict[str, float] = {}  # laptop seconds of the Hare, by way
         for way in what:
-            spent[way] = what[way].get("crops", 0) * a.crop_s + what[way].get("again", 0) * AGAIN_S  # fmt: skip
+            spent[way] = what[way].get("crops", 0) * a.crop_s + what[way].get("again", 0) * AGAIN_S + what[way].get("later", 0) * ASKED_S  # fmt: skip
         for way in a.ways:
             path = paths[way] if way in paths else load(a.paths / way)["path"]
             paths[way] = path
@@ -726,6 +753,8 @@ def write_called(a) -> None:
             asked, more_of_it = receipt.get("asked"), receipt.get("followed") or {}
             spent[way] = spent.get(way, spent.get(BASE.get(way, ""), 0.0))
             spent[way] += more_of_it.get("crops", 0) * a.crop_s + more_of_it.get("looks", 0) * AGAIN_S  # fmt: skip
+            spent[way] += len(asked or {}) * ASKED_S
+            spent[way] += (choosings(way, receipt) - 1) * PATH_S * receipt["looks"]
             whole[way] = whole.get(way, whole.get(BASE.get(way, ""), set())) | {int(t) for t in asked or {}}  # fmt: skip
             given = json.loads((a.paths / way / "looks.json").read_bytes())["frames"]
             can = lambda p, q, s: reachable(p, q, s, game["diameter"])  # noqa: E731
@@ -737,8 +766,9 @@ def write_called(a) -> None:
                 continue
             extra = len(whole[way]) - (len(whole.get(base, ())) if base != way else 0)
             cost = extra * tile_s + spent[way] - (spent[base] if base != way else 0)
+            added = whole[way] - (whole.get(base, set()) if base != way else set())
             other = {int(t): tuple(xy) for t, xy in (what.get(way, {}).get("backwards") or {}).items()} or None  # fmt: skip
-            more[way]["corrected"] = corrected(game, places[base], places[way], whole[way], cost, other)  # fmt: skip
+            more[way]["corrected"] = corrected(game, places[base], places[way], added, cost, other, whole[way])  # fmt: skip
     for way, r in more.items():
         out[way] = out.get(way, {}) | r
         print(f"{way}: {r}")
@@ -755,12 +785,22 @@ def write_called(a) -> None:
         print(f"{way}: ball in no crop {missed} of {known}; rests {r['rests']}")
 
 
-def all_hours(tiles_mean, crops, least, players_every, looks=13_500, again=0.0, crop_s=CROP_S) -> dict:  # fmt: skip
+def choosings(way: str, receipt: dict) -> int:
+    """How often the path was chosen until it stood."""
+    if "choosings" not in receipt:
+        raise SystemExit(
+            f"refused: the receipt of {way} does not say how often its path was chosen; choose it again"
+        )
+    return receipt["choosings"]
+
+
+def all_hours(tiles_mean, crops, least, players_every, looks=13_500, again=0.0, crop_s=CROP_S, choosings=1, asked=0.0) -> dict:  # fmt: skip
     """Hours for 90 minutes with everything in them. The Hare looks every 8 frames as in the replay; or at every frame, with
     the replay's crops (``most``) or a single crop for each candidate (``least``; ``least_alone`` if the chip takes them one by
     one). Detector B looks as often in both. With them the milliseconds a frame of the Hare and its decoding. ``again``: the share
-    of the video decoded once more, for a follower that goes backwards; its crops are in ``crops`` and ``least``."""
-    rest = 8 * FILM_S + PATH_S + PLAYERS_S / players_every + tiles_mean * TILE_S
+    of the video decoded once more, for a follower that goes backwards; its crops are in ``crops`` and ``least``. ``choosings``: how often
+    the path of the whole game is chosen; ``asked``: the share of looks that Detector B reads and searches after the game."""
+    rest = 8 * FILM_S + choosings * PATH_S + PLAYERS_S / players_every + tiles_mean * TILE_S + asked * ASKED_S  # fmt: skip
     used = PICTURES if crops else 1  # Detector B sees one picture
     every_8 = (
         rest + used * USED_S + (8 - used) * PASSED_S + crops * crop_s + again * AGAIN_S
@@ -795,18 +835,21 @@ def with_passes(rows: list[dict], receipts: dict[str, dict], tiles: int, crops: 
         used += mend.get("crops", 0) / looks
         least += mend.get("looks", 0) / looks
         again = float(r.get("again") or 0) + mend.get("looks", 0) / looks
+        later = float(r.get("asked_later") or 0) + len(asked) / looks
         r |= {
             "way": way,
             "tiles_mean": round(mean, 3),
             "b_passes_per_1000_looks": round(1000 * mean / tiles, 1),
             "asked_by": " ".join(s for s in said if s),
             "ask_rounds": receipt.get("ask_rounds", 0),
+            "choosings": choosings(way, receipt),
             "players_every": receipt["players_every"],
             "crops": used,
             "again": round(again, 4),
+            "asked_later": round(later, 6),
             "followers": mend.get("followers", 0),
         }
-        out.append(r | all_hours(mean, used, least, receipt["players_every"], again=again, crop_s=crop_s) | {"seconds_a_crop": round(crop_s, 6)})  # fmt: skip
+        out.append(r | all_hours(mean, used, least, receipt["players_every"], again=again, crop_s=crop_s, choosings=r["choosings"], asked=later) | {"seconds_a_crop": round(crop_s, 6)})  # fmt: skip
     names = list(dict.fromkeys(k for r in out for k in r))
     return [{k: r.get(k, "") for k in names} for r in out]
 
@@ -936,6 +979,15 @@ def verdict(marks, stretches, tiles, a):
         verdict(marks, stretches, tiles, a)
         print("\nMARKS IN PLAY, the verdict; the hours decide nothing here")
         marks = [r for r in marks if r["in_play"] == "1"]
+        at = [float(r["at_s"]) for r in marks]
+        # a stretch without a mark in play lies in stopped play; its times are rounded to a tenth
+        stretches = [
+            r
+            for r in stretches
+            if any(
+                -0.1 <= s - float(r["start_s"]) <= float(r["seconds"]) + 0.1 for s in at
+            )
+        ]
     print(
         f"rule 4 assumes a Hare look of {a.hare_look_s} s and players at every {a.players_every} look(s); 'as timed' is {a.timed_hare_s} s and every look"
     )

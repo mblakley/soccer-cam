@@ -7,6 +7,7 @@ of searching is the same when no first find changed and every such find has its 
 
 ``--least-share 0.99`` is for a check inside a run: ``--score`` and ``--change`` say which finds count and how far a score may
 move, this share of them needs a partner, the reference may hold only some of the other file's looks, and a difference stops the run.
+So does a reference with fewer such finds than ``--least-finds``: a check of nothing must not pass.
 
 Usage: python -m training.experiments.hare.look_speed --finds REFERENCE.json OTHER.json [...] --out FILE
        [--score 0.05 --change 0.01 --least-share 0.99]
@@ -52,6 +53,7 @@ def main(argv=None):
     ap.add_argument("--score", type=float, default=SCORE)
     ap.add_argument("--change", type=float, default=CHANGE)
     ap.add_argument("--least-share", type=float)
+    ap.add_argument("--least-finds", type=int, default=500, help="with --least-share")
     ap.add_argument("--require-clean", action="store_true")
     a = ap.parse_args(argv)
     if a.out.exists():
@@ -65,6 +67,11 @@ def main(argv=None):
         if not looks or any(looks.keys() - d["frames"].keys() for d in docs):
             raise SystemExit(
                 "refused: no looks, or one that another file does not hold"
+            )
+        clear = sum(f[2] >= a.score for rows in looks.values() for f in rows)
+        if clear < a.least_finds:
+            raise SystemExit(
+                f"refused: only {clear} finds of {a.score} or more to compare"
             )
         for d in docs:
             d["frames"] = {t: d["frames"][t] for t in looks}

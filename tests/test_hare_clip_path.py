@@ -452,7 +452,23 @@ def test_a_second_finder_is_asked_only_where_the_path_is_in_doubt(
     assert given["200"] == first["200"]
     assert receipt["ask_settled"] and receipt["ask_rounds"] == 1
     # once to see the doubts, once after asking, and once more with the camera
-    assert len(calls) == 3
+    assert len(calls) == receipt["choosings"] == 3
+
+
+def test_a_look_the_second_finder_saw_already_is_not_asked_again():
+    finds = {str(t): [] if 400 <= t < 440 else [[3000.0 + t, 600.0, 0.5]] for t in range(0, 800, 8)}  # fmt: skip
+    path = {t: [*f[0][:2], "chosen"] for t, f in finds.items() if f}
+    second = {t: [[3000.0 + int(t), 600.0, 0.9]] for t in finds}
+
+    def ask(passes, run=1):
+        return clip_path.ask_where_in_doubt(finds, path, second, passes, 20.0, lambda *_: True, run)  # fmt: skip
+
+    more, new = ask(set())
+    assert "416" in new and more["416"] == second["416"]
+    more, left = ask({416})
+    assert new.keys() - left.keys() == {"416"} and more["416"] == finds["416"]
+    assert ask({int(t) for t in new}) == (finds, {})
+    assert {"408", "424"} <= ask({416}, 3)[1].keys()  # the looks beside it still are
 
 
 def test_a_find_the_path_missed_is_followed_both_ways(tmp_path, mock_file_system, monkeypatch):  # fmt: skip
@@ -483,7 +499,7 @@ def test_a_find_the_path_missed_is_followed_both_ways(tmp_path, mock_file_system
     assert receipt["followed"]["looks"] == 99 and not receipt["asked"]
     looks = json.loads((tmp_path / "out" / "looks.json").read_text())["frames"]
     assert all(ball[t] in f for t, f in looks.items())
-    assert chosen == [False, True, True]
+    assert chosen == [False, True, True] and receipt["choosings"] == 3
 
 
 def test_without_a_camera_the_ball_takes_the_same_path(tmp_path, mock_file_system):

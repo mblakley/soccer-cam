@@ -129,3 +129,20 @@ def test_signals_are_added_until_enough_is_noticed():
     curve = ff.choose(game)
     assert [r.get("added") for r in curve] == [None, "weak50"]
     assert curve[-1]["share noticed"] == 1.0
+
+
+def test_a_game_can_be_read_with_the_marks_in_play_only(monkeypatch):
+    from training.experiments.hare import game_table
+
+    # inside until frame 100, then four seconds and more beyond the line
+    places = {t: (1000.0, 900.0 if t < 100 else 300.0) for t in range(0, 300, 20)}
+    samples = [{"frame": t, "state": "ball", "source_xy": xy} for t, xy in places.items()]  # fmt: skip
+    way = {"samples": samples, "polygon": FIELD, "size": SIZE, "fps": FPS, "path": np.zeros((400, 2))}  # fmt: skip
+    monkeypatch.setattr(game_table, "load", lambda folder: way)
+    monkeypatch.setattr(ff, "join", lambda rows: ({0: [], 8: []}, {}))
+    monkeypatch.setattr(ff.Path, "read_bytes", lambda self: b'{"play": [[0, 400]]}')
+    every = ff.read_game("g=dir=table=rows")
+    played = ff.read_game("g=dir=table=rows", playing=True)
+    assert set(every["ball"]) == set(places)
+    assert set(played["ball"]) == {t for t in places if t < 100}
+    assert np.isfinite(every["known"][200, 0]) and np.isnan(played["known"][200, 0])

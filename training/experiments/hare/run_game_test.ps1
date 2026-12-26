@@ -29,7 +29,8 @@
 # -SearchOnly hare,b searches with these finders and stops: no marks are copied, no path is chosen, nothing is scored.
 # For a held-out game, whose finds can be made before the way of choosing is fixed.
 # -BatchCheck 45 searches every 45th look of the first half again with the hare, crop by crop, and stops the run if the finds in batches
-# differ (look_speed.py: a find of 0.05 or more lacks a partner within 1 px and 0.01 at more than 1 in 100, or a best find changed).
+# differ (look_speed.py: a find of 0.05 or more lacks a partner within 1 px and 0.01 at more than 1 in 100, or a best find changed)
+# or if fewer than 500 such finds were there to compare.
 param(
   [Parameter(Mandatory)][string]$Work,
   [Parameter(Mandatory)][string]$Server,

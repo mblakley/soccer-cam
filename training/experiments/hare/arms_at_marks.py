@@ -130,6 +130,10 @@ def choose(arms: dict[str, dict], far_loss: float, look_s=None, band=NEAR_BAND) 
         if not look_s or any(n not in look_s for n in tied):
             raise SystemExit(f"refused: {', '.join(tied)} are tied near and far; --look-s must name their seconds a look")  # fmt: skip
         tied.sort(key=lambda n: look_s[n])
+        if look_s[tied[0]] == look_s[tied[1]]:
+            raise SystemExit(
+                f"refused: {tied[0]} and {tied[1]} are tied near, far and in seconds a look"
+            )
     return tied[0]
 
 

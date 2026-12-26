@@ -155,6 +155,20 @@ def test_the_verdict_can_judge_the_marks_in_play(capsys):
     assert "net -25.0" in beside and "net +0.0" in judged
 
 
+def test_the_verdict_leaves_out_stretches_in_stopped_play(capsys):
+    marks = [
+        {"frame": str(400 * i), "at_s": str(20.0 * i), "side": "far", "in_play": str(int(i < 30)), "b_state": "right", "b-w_state": "right"}
+        for i in range(40)
+    ]  # fmt: skip
+    # the first holds a mark in play at its very end, the second only marks of stopped play, the third none
+    lost = [{"path": "b-w", "start_s": s, "seconds": "6"} for s in ("94", "699", "105")]
+    a = {"in_play": True, "hare_look_s": 0.6, "players_every": 4, "timed_hare_s": 1.2}
+    a |= {"every": 8, "budget_h": 5.0, "frames": 108000, "tile_s": 0.165, "players_s": 0.85}  # fmt: skip
+    two_stage_finds.verdict(marks, lost, [], argparse.Namespace(**a))
+    beside, judged = capsys.readouterr().out.split("MARKS IN PLAY")
+    assert "new losses over 5 s 3" in beside and "new losses over 5 s 1" in judged
+
+
 def test_the_hares_own_finds_with_a_few_tiles_or_crops():
     rect = two_stage_finds.field_band_rect([[100, 400], [7300, 400], [7400, 1500], [50, 1500]], 7680, 2160)  # fmt: skip
     grid = two_stage_finds.Grid(rect)
@@ -283,6 +297,21 @@ def test_the_hours_hold_every_part():
     assert dear["hare_ms_a_frame_least"] == 28
 
 
+def test_the_hours_of_one_case_worked_by_hand():
+    """One tile, ten crops of 4 ms, players at every 4th look, a path chosen three times, half of the looks asked after the game.
+
+    A look: film 0.328, path 0.27, players 0.2125, tile 0.165, asked later 0.5 x 0.234 = 0.117; decoding 0.054 + 0.027; crops 0.04.
+    That is 1.2135 s; 13,500 looks take 4.55 hours. With the path chosen once 1.0335 s and 3.88 hours, less another 0.117 s 3.44."""
+    case = {"crop_s": 0.004, "asked": 0.5}
+    got = two_stage_finds.all_hours(1, 10, 1, 4, choosings=3, **case)
+    assert got["hours_every_8"] == 4.6
+    assert (
+        got["hours_every_frame_most"] == 5.8
+    )  # 1.0925 + 8 x (0.018 + 0.04) = 1.5565 s
+    assert two_stage_finds.all_hours(1, 10, 1, 4, **case)["hours_every_8"] == 3.9
+    assert two_stage_finds.all_hours(1, 10, 1, 4, crop_s=0.004)["hours_every_8"] == 3.4
+
+
 def test_a_way_that_asked_gets_its_looks_added():
     rows = [
         {"way": "b", "looks": "1000", "tiles_mean": "60", "asked_by": "", "crops": ""},
@@ -290,11 +319,11 @@ def test_a_way_that_asked_gets_its_looks_added():
         {"way": "b-hare-mix0", "looks": "1000", "tiles_mean": "0", "asked_by": "", "crops": ""},
     ]  # fmt: skip
     asked = {str(t): {"why": "no find", "round": 1} for t in range(20)}
-    receipts = {r["way"]: {"players_every": 1 if r["way"] == "b" else 4} for r in rows}
-    receipts["b-hare-w1d"] = {"players_every": 4, "asked": asked, "ask_rounds": 1}
+    receipts = {r["way"]: {"players_every": 1 if r["way"] == "b" else 4, "choosings": 1} for r in rows}  # fmt: skip
+    receipts["b-hare-w1d"] = {"players_every": 4, "asked": asked, "ask_rounds": 1, "choosings": 3}  # fmt: skip
     followed = {"followers": 5, "crops": 2000, "looks": 100}
     receipts["b-hare-w1d3"] = receipts["b-hare-w1d"] | {"followed": followed}
-    receipts["b-hare-mix0d"] = {"players_every": 4, "asked": {}, "ask_rounds": 0}
+    receipts["b-hare-mix0d"] = {"players_every": 4, "asked": {}, "ask_rounds": 0, "choosings": 2}  # fmt: skip
     got = {r["way"]: r for r in two_stage_finds.with_passes(rows, receipts, 60, 281)}
     assert got["b"]["b_passes_per_1000_looks"] == 1000 and got["b"]["crops"] == 0
     assert got["b-hare-w1a"]["b_passes_per_1000_looks"] == 10
@@ -305,6 +334,13 @@ def test_a_way_that_asked_gets_its_looks_added():
     assert got["b-hare-w1d3"]["hours_every_8"] > got["b-hare-w1d"]["hours_every_8"]
     assert got["b-hare-mix0"]["crops"] == got["b-hare-mix0d"]["crops"] == 281
     assert got["b-hare-w1a"]["seconds_a_crop"] == round(1 / 281, 6)
+    assert (
+        got["b-hare-w1d"]["choosings"] == 3 and got["b-hare-w1d"]["asked_later"] == 0.02
+    )
+    # nothing was asked, and choosing once more still costs 0.09 s a look
+    assert got["b-hare-mix0d"]["hours_every_8"] > got["b-hare-mix0"]["hours_every_8"]
+    with pytest.raises(SystemExit, match="how often"):
+        two_stage_finds.with_passes(rows, {"b": {"players_every": 1}}, 60, 281)
     with pytest.raises(SystemExit, match="no row"):
         two_stage_finds.with_passes(rows, {"b-hare-w9x": receipts["b"]}, 60, 281)
 
@@ -343,9 +379,10 @@ def test_a_stretch_is_corrected_only_where_the_first_path_was_wrong():
     assert got(final, {200})["laptop seconds for each corrected"] == 30
     assert got(final, {8})["of them with an extra look in them"] == 0
     assert got(first, {104})["of them corrected within 2 s"] == 0
+    assert "found out" not in got(first, {152})  # one path: nothing was added
 
     late = got(final, {200, 8})
-    assert late["looks over the whole field where the path was on the ball"] == 1
+    assert late["looks over the whole field, added"]["of them with the path on the ball already"] == 1  # fmt: skip
     late = late["found out"]
     assert late["stretches of 2 s or more"] == late["found out"] == 1
     assert (
@@ -358,6 +395,96 @@ def test_a_stretch_is_corrected_only_where_the_first_path_was_wrong():
     assert got(final, {8})["found out"]["found out"] == 0
     both = two_stage_finds.corrected(game, first, final, {200}, 30.0, whole)
     assert both["found out"]["the backward follower is on the ball in"] == 1
+
+
+def test_a_stretch_is_found_out_after_its_first_look_and_right_from_the_first_pass():
+    """The first path is on the wrong thing from look 104 to 296, 192 frames or 25 looks."""
+    game, right, wrong = still_game(), (1000.0, 900.0), (5000.0, 900.0)
+    looks = game["looks"]
+    first = {t: wrong if 104 <= t <= 296 else right for t in looks}
+    final = {t: wrong if 104 <= t < 200 else right for t in looks}
+
+    def got(asked, final=final, first=first, game=game):
+        return two_stage_finds.corrected(game, first, final, asked, 30.0)["found out"]
+
+    assert got({104})["found out"] == 0  # it took the wrong thing there
+    assert got({112})["found out"] == 1
+    assert got({296})["corrected for the rest"] == 1
+    assert got({304})["found out"] == 0
+    # the second look alone would call it corrected; from the first one on the path was still wrong
+    assert got({152, 296})["corrected for the rest"] == 0
+    assert got({200, 296})["corrected for the rest"] == 1
+    # read first: 13 of the 25 looks are right in the end, whether it was found out or not
+    for asked in (set(), {104}, {200}):
+        assert got(asked)["looks in them"] == 25
+        assert got(asked)["of them right in the end, share"] == 0.52
+
+    def lasting(last):
+        return got(set(), first={t: wrong if 104 <= t <= last else right for t in looks})  # fmt: skip
+
+    assert lasting(144)["stretches of 2 s or more"] == 1  # 40 frames are exactly 2 s
+    assert lasting(136)["stretches of 2 s or more"] == 0
+    assert lasting(136)["of them right in the end, share"] is None
+
+    # where no mark is in play nothing is known, so no stretch
+    ball = {t: right for t in looks if t < 96}
+    stopped = game | {"ball": ball, "known": known_places(ball, 400, 20.0)}
+    assert got({200}, game=stopped)["stretches of 2 s or more"] == 0
+    all_of = two_stage_finds.corrected(stopped, first, final, {200}, 30.0, None, {8, 200})  # fmt: skip
+    assert all_of["looks over the whole field, all"] == {
+        "looks": 2,
+        "with a known ball in play": 1,
+        "of them with the path on the ball already": 1,
+    }
+
+
+def test_the_last_step_reads_only_the_chosen_ways(tmp_path, monkeypatch):
+    """One candidate's own passes found nothing out; the one asked after the game did, and what it took is charged."""
+    from training.experiments.hare import follow_first, game_table
+
+    right, wrong = (1000.0, 900.0), (5000.0, 900.0)
+    outline = [[100, 400], [7300, 400], [7400, 1500], [50, 1500]]
+    game = still_game({}) | {"polygon": outline, "grid": GRID, "diameter": lambda p: 20.0}  # fmt: skip
+    looks = game["looks"]
+    way = {"best": {}, "places": {str(t): [right] for t in looks}, "crops": 0}
+    what = {w: way | {"whole": [0, 152]} for w in ("b-hare-w1a", "b-hare-w2a")}
+    (tmp_path / "watched.json").write_text(json.dumps(what))
+    paths = {}
+    for name, back, more in (("w1a", 300, {}), ("w1d", 200, {"200": {"why": "rest"}})):
+        path = np.full((400, 2), right)
+        path[100:back] = wrong
+        folder = tmp_path / f"b-hare-{name}"
+        paths[folder.name] = path
+        folder.mkdir()
+        receipt = {"asked": more, "choosings": 3 if more else 1, "looks": 50}
+        (folder / "cpu-receipt.json").write_text(json.dumps(receipt))
+        (folder / "looks.json").write_text(json.dumps({"frames": {"0": []}}))
+    with (tmp_path / "marks.csv").open("w", newline="") as f:
+        wr = csv.DictWriter(f, ["frame", "at_s", "side", "in_play", "ball_x", "ball_y"])
+        wr.writeheader()
+        wr.writerow({"frame": 80, "at_s": 4, "side": "far", "in_play": 1, "ball_x": 1000, "ball_y": 900})  # fmt: skip
+    asked_for = []
+
+    def read(text, playing=False):
+        asked_for.append(playing)
+        return game
+
+    monkeypatch.setattr(follow_first, "read_game", read)
+    monkeypatch.setattr(game_table, "load", lambda folder: {"path": paths[folder.name]})
+    a = {"called": tmp_path / "watched.json", "paths": tmp_path, "game": "", "rests": None, "marks": tmp_path / "marks.csv"}  # fmt: skip
+    a |= {"ways": list(paths), "hare_margin": 100.0, "ball_px": None, "crop_s": 0.004, "out": tmp_path / "o.json"}  # fmt: skip
+    two_stage_finds.write_called(argparse.Namespace(**a))
+    got = json.loads((tmp_path / "o.json").read_text())["ways"]
+    assert asked_for == [True] and set(got) == set(paths)
+    late = got["b-hare-w1d"]["corrected"]
+    assert late["looks over the whole field, all"]["looks"] == 3
+    assert late["looks over the whole field, added"]["looks"] == 1
+    # the first path's own pass at 152 does not count, or the stretch would not be right from there on
+    assert late["found out"]["found out"] == late["found out"]["corrected for the rest"] == 1  # fmt: skip
+    # one pass of Detector B, one look read once more, two more choosings of 50 looks
+    tiles = len(GRID) * 0.165
+    assert late["laptop seconds for the extra looks"] == round(tiles + 0.234 + 2 * 0.09 * 50)  # fmt: skip
+    assert "found out" not in got["b-hare-w1a"]["corrected"]
 
 
 def test_three_looks_together_are_surer_than_one():

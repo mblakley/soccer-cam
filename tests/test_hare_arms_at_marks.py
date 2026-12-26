@@ -68,6 +68,9 @@ def test_a_full_tie_goes_to_the_faster_and_unknown_marks_are_counted(tmp_path):
     faster = ["--look-s", "plain=0.4", "other=0.5"]
     doc = run(tmp_path, "--marks", f"g={csv}", *faster, plain=b, other=a)
     assert doc["chosen"] == "plain" and doc["not_in_the_marks_table"] == 1
+    same = ["--look-s", "plain=0.4", "other=0.4"]
+    with pytest.raises(SystemExit, match="seconds a look"):
+        run(tmp_path, "--marks", f"g={csv}", *same, plain=b, other=a)
 
 
 def test_other_marks_or_games_are_refused(tmp_path):

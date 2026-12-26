@@ -89,7 +89,7 @@ def test_only_real_changes_are_counted():
 
 
 def test_a_check_inside_a_run_stops_it(tmp_path):
-    def run(name, frames, least="0.99"):
+    def run(name, frames, least="0.99", enough=6):
         docs = [{str(t): [[t, 1, 0.9], [t, 90, 0.06]] for t in range(0, 800, 360)}, frames]  # fmt: skip
         files = []
         for i, f in enumerate(docs):
@@ -97,6 +97,7 @@ def test_a_check_inside_a_run_stops_it(tmp_path):
             doc = {"source_sha256": "a", "onnx_sha256": "b", "seconds_per_look": 1.0, "frames": f}  # fmt: skip
             files[-1].write_text(json.dumps(doc))
         rule = ["--score", "0.05", "--change", "0.01", "--least-share", least]
+        rule += ["--least-finds", str(enough)]
         look_speed.main(["--finds", *map(str, files), "--out", str(tmp_path / f"{name}.json"), *rule])  # fmt: skip
         return json.loads((tmp_path / f"{name}.json").read_text())["rows"][1]
 
@@ -111,6 +112,8 @@ def test_a_check_inside_a_run_stops_it(tmp_path):
         run("best", every | {"0": [[0, 90, 0.06], [0, 1, 0.9]]}, "0")
     with pytest.raises(SystemExit, match="does not hold"):
         run("short", {"0": every["0"]})
+    with pytest.raises(SystemExit, match="only 6 finds"):
+        run("few", every, enough=7)  # equal, but it says too little
 
 
 def test_the_first_file_is_the_reference(tmp_path):

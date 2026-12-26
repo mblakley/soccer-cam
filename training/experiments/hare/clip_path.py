@@ -343,9 +343,10 @@ def strike(finds: dict, path: dict, playing: set[int], polygon, fps, seconds):
     return left, struck
 
 
-def ask_where_in_doubt(finds: dict, path: dict, other: dict, asked, fps, reach, run=1):
+def ask_where_in_doubt(finds: dict, path: dict, other: dict, passes, fps, reach, run=1):
     """``finds`` with the second finder's at the looks where ``path`` is in doubt (``watch.doubts``), and why at each.
-    With ``run`` 3 also at the looks beside each, so that the chooser can link them. Every look is asked once."""
+    With ``run`` 3 also at the looks beside each, so that the chooser can link them.
+    ``passes``: the looks the second finder has seen already, before or after the path was chosen; none is asked again."""
     from training.experiments.hare.watch import doubts  # noqa: PLC0415
 
     seen = {int(t): (x, y) for t, (x, y, how) in path.items() if how == "chosen"}
@@ -357,7 +358,7 @@ def ask_where_in_doubt(finds: dict, path: dict, other: dict, asked, fps, reach, 
             for beside in (t - k * step, t + k * step):
                 if str(beside) in finds:
                     why.setdefault(int(beside), w)
-    new = {str(t): w for t, w in why.items() if str(t) not in asked}
+    new = {str(t): w for t, w in why.items() if t not in passes}
     if missing := new.keys() - other.keys():
         raise SystemExit(f"refused: no finds to ask for at {len(missing)} looks")
     return finds | {t: other[t] for t in new}, new
@@ -717,7 +718,11 @@ def main(argv=None):
     framing = FRAMINGS.get(a.framing)
     restart = restart_costs(a.every) if a.restart_by_time else None
 
+    choosings = 0
+
     def chosen(ball_only=a.ball_only):
+        nonlocal choosings
+        choosings += 1
         with without_camera() if ball_only else contextlib.nullcontext():
             return choose(
                 clip,
@@ -761,7 +766,7 @@ def main(argv=None):
             first = chosen(ball_only=True)
             more, new = finds, {}
             if ask:
-                more, new = ask_where_in_doubt(finds, first, other, asked, clip["fps"], reach, a.ask_run)  # fmt: skip
+                more, new = ask_where_in_doubt(finds, first, other, passes, clip["fps"], reach, a.ask_run)  # fmt: skip
             sure = not new and not todo
             if sure or asks == ASK_ROUNDS:
                 break
@@ -826,6 +831,7 @@ def main(argv=None):
         "ask_run": a.ask_run,
         "ask_rounds": asks,
         "ask_settled": sure,
+        "choosings": choosings,
         "choose_seconds": time.time() - tick,
         "version": version,
     }
