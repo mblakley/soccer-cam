@@ -2,6 +2,16 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: a second round of mining (`mined2`). Fixed before the first frame of the round is mined
+
+**Why.** The second Mac's control is in (three seeds each, 200 px, marks in play): `mined` 165 near and 410 far, `random` 124 and 344, `level-no-unchecked-near` 114 and 320. `random` is not shown to be better than level, so it is the mining of wrong finds that helped. On the server's own table `mined` (one seed) is above level: near 161 against 123 of 235, far 398 against 343 of 639.
+
+**The round.** The mining program and its rule unchanged (code b7f0d819: the same nine games, Hilton 06.08 and GUFC 2025.05.13 held back, the same guard against real balls, at most 5 places a frame, the same zones). Only the model that is searched for wrong finds of 0.3 or more is now `level-no-unchecked-near-mined`. 60 of the new mined squares, drawn at random, go to one reader before any training; more than 3 "yes" ends the turn.
+
+**The set.** Level's set, the mined examples of round 1 and those of round 2, with no more "not the ball" examples than there are examples with a ball (8,311). If that cap bites, each round keeps its share of the 8,311 in proportion to what it has, drawn at random (seed 0), and the counts kept of each are written here.
+
+**Judged** like every arm: three seeds on the second Mac against the three seeds of `mined`. `mined2` is better than `mined` only if its mean of near marks is higher by more than the wider of the two seed spreads and its mean of far marks is at most 2 points lower. Only then is it trained here (one seed, one job at a time on the card), scored on the server, and it becomes the leader only if its own table is above that of turn 1 on near marks and at most 2 points under on far marks.
+
 ## 2026-12-26 — Result, one game: no way for an ordinary PC keeps up with Detector B on Fairport 05.30. Two of three games still to count
 
 `level-no-unchecked-near`, whole-field finds with 200 px around the field, chosen with `beside`, code `287954f9`. 280 marks in play (near 70, far 210) in 129 passages, about 2% of the play. One game alone chooses nothing. "3 w": within 3 ball widths. Hours: sum of the parts for 90 minutes on an i7-1270P. Asks: whole-field passes of
