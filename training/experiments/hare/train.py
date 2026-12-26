@@ -328,16 +328,19 @@ def reviewed_crops(items, reviews, spec):
 
 
 def check_holdout(man: dict, items: list, path) -> dict:
-    """The dataset's recorded hold-out, after checking it is the one asked for and that no
-    training sample shows a held game or lies beside a held frame."""
+    """The dataset's recorded hold-out, after checking it against the one asked for, and that no training sample shows a game
+    held now or lies beside a held frame. Games may have been added to the list since the dataset was built: none of them may
+    be in it. A game taken off the list, or other sets, whose frames the dataset does not record, is refused."""
     sets, games = holdout_lists(path)
     rec = man.get("holdout")
     if not rec:
         raise SystemExit(
             "refused: the dataset records no hold-out; build it again with --holdout"
         )
-    if rec["sets"] != sets or rec["games"] != games:
+    if rec["sets"] != sets or not set(rec["games"]) <= set(games):
         raise SystemExit("refused: the dataset was built under another hold-out list")
+    if late := sorted(man["games"].keys() & (set(games) - set(rec["games"]))):
+        raise SystemExit(f"refused: the dataset has games held since: {late}")
     clear = rec.get("clear")
     if clear is None or clear < HELD_CLEAR:
         raise SystemExit(f"refused: the dataset kept {clear} frames off held ones")

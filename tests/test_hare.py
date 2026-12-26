@@ -284,12 +284,17 @@ def test_held_frames_stay_out_of_every_kind_of_training_sample(tmp_path):
         )
     with pytest.raises(SystemExit, match="records no hold-out"):
         check_holdout(man | {"holdout": None}, free_item, hc.HOLDOUT_FILE)
-    with pytest.raises(SystemExit, match="another hold-out"):
-        check_holdout(
-            man | {"holdout": {"sets": [], "games": games, "clear": 8}},
-            free_item,
-            hc.HOLDOUT_FILE,
-        )
+    for other in ({"sets": []}, {"games": [*games, "one no longer held"]}):
+        with pytest.raises(SystemExit, match="another hold-out"):
+            check_holdout(
+                man | {"holdout": man["holdout"] | other}, free_item, hc.HOLDOUT_FILE
+            )
+    # a game held since the dataset was built: fine unless the dataset has it
+    before = man | {"holdout": man["holdout"] | {"games": games[1:]}}
+    assert check_holdout(before, free_item, hc.HOLDOUT_FILE) == before["holdout"]
+    with_it = before | {"games": man["games"] | {games[0]: {"held_frames": []}}}
+    with pytest.raises(SystemExit, match="held since"):
+        check_holdout(with_it, free_item, hc.HOLDOUT_FILE)
 
 
 def test_score_predictions():
