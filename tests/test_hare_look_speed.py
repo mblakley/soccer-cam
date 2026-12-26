@@ -103,6 +103,17 @@ def test_only_real_changes_are_counted():
         look_speed.compare(before, {"0": []})
 
 
+def test_two_best_finds_turned_by_rounding_are_a_tie_and_no_change():
+    before = {"0": [[10, 10, 0.64769], [90, 90, 0.64765]]}
+    turned = {"0": [[90, 90, 0.64766], [10, 10, 0.64764]]}
+    got = look_speed.compare(before, turned)
+    assert got["same"] and got["first_finds_tied"] == 1 and not got["first_find_changed"]  # fmt: skip
+    # the find that was the best is gone, or the new best was not there before
+    for other in ([[90, 90, 0.64766]], [[50, 50, 0.65], [10, 10, 0.6477]]):
+        got = look_speed.compare(before, {"0": other}, least=0)
+        assert not got["same"] and got["first_find_changed"] == 1
+
+
 def test_a_check_inside_a_run_stops_it(tmp_path):
     def run(name, frames, least="0.99", enough=6):
         docs = [{str(t): [[t, 1, 0.9], [t, 90, 0.06]] for t in range(0, 800, 360)}, frames]  # fmt: skip

@@ -5,6 +5,9 @@ one: the seconds a look, the graphics memory, the looks whose first find changed
 ``SCORE`` or more without a partner (within ``PLACE`` px and ``CHANGE`` of the score) in the other file. A way
 of searching is the same when no first find changed and every such find has its partner.
 
+A first find that only changed places is a tie, counted apart and no change (2026-12-26, after two finds at 0.64769 and 0.64765 had been turned
+by rounding): the first find of each file has its partner in the other one, and the two score within twice ``CHANGE``.
+
 ``--least-share 0.99`` is for a check inside a run: ``--score`` and ``--change`` say which finds count and how far a score may
 move, this share of them needs a partner, the reference may hold only some of the other file's looks, and a difference stops the run.
 So does a reference with fewer such finds than ``--least-finds``: a check of nothing must not pass.
@@ -35,17 +38,29 @@ def alone(rows, others, score=SCORE, change=CHANGE) -> int:
     return sum(p[2] >= score and not any(alike(p, q, change) for q in others) for p in rows)  # fmt: skip
 
 
+def turned(rows, others, change) -> bool:
+    """Do both lists hold the two first finds, and only their order differs?"""
+    return (
+        bool(rows and others)
+        and any(alike(rows[0], q, change) for q in others)
+        and any(alike(others[0], p, change) for p in rows)
+        and abs(rows[0][2] - others[0][2]) <= 2 * change + 1e-9
+    )
+
+
 def compare(before: dict, after: dict, score=SCORE, change=CHANGE, least=1.0) -> dict:
     if before.keys() != after.keys():
         raise SystemExit("refused: the files do not hold the same looks")
-    first = missing = clear = 0
+    first = ties = missing = clear = 0
     for t, rows in before.items():
         others = after[t]
-        first += bool(rows) != bool(others) or bool(rows) and not alike(rows[0], others[0], change)  # fmt: skip
+        if bool(rows) != bool(others) or rows and not alike(rows[0], others[0], change):
+            tie = turned(rows, others, change)
+            ties, first = ties + tie, first + (not tie)
         missing += alone(rows, others, score, change) + alone(others, rows, score, change)  # fmt: skip
         clear += sum(p[2] >= score for p in [*rows, *others])
     share = 1 - missing / clear if clear else 1.0
-    return {"looks": len(before), "first_find_changed": first, "finds": clear, "finds_without_partner": missing, "same": not first and share >= least}  # fmt: skip
+    return {"looks": len(before), "first_find_changed": first, "first_finds_tied": ties, "finds": clear, "finds_without_partner": missing, "same": not first and share >= least}  # fmt: skip
 
 
 def read(path: Path) -> dict:
