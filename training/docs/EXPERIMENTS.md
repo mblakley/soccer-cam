@@ -2,6 +2,61 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Result: one tile or one window at the frame between two looks brings the path to the ball there (`+tile`, `+window`)
+
+The idea came from the split of marks on Fairport 05.30 and Lakefront 06.07; 128 px, 0.3, 280 px and 0.2 are the sizes of one crop and one tile and the two standing limits, none was fitted. Detector B was trained on both games. MacBook, commit 84e06f7c, on the finished paths of `b`, `b-hare6-prev` and `mix0`; no path was chosen again. The Hare's finds are those saved at the marks (up to 100 px beyond the outline), Detector B's those of its fixed tiles at every 4th frame.
+
+**All marks in play.**
+
+| game | way | within 3 widths | right (near, far) | median distance, widths | points right against `b` (interval) | within 3 widths, net marks against itself (interval) |
+|---|---|---|---|---|---|---|
+| 05.30 (280) | `b` | 198 (71%) | 237 (63, 174) | 0.37 | | |
+| | `b` `+window` | 217 (78%) | 236 (63, 173) | 0.19 | -0.4 (-1.1 to 0.0) | +19 (2 to 44) |
+| | `b` `+tile` | 214 (76%) | 237 (63, 174) | 0.19 | 0.0 (0.0 to 0.0) | +16 (3 to 37) |
+| | `b-hare6-prev` | 193 (69%) | 221 (62, 159) | 0.29 | -5.7 (-13.6 to 0.4) | |
+| | `b-hare6-prev` `+window` | 206 (74%) | 220 (62, 158) | 0.18 | -6.1 (-13.9 to 0.0) | +13 (1 to 28) |
+| | `b-hare6-prev` `+tile` | 203 (72%) | 221 (62, 159) | 0.18 | -5.7 (-13.6 to 0.4) | +10 (2 to 23) |
+| | `mix0` | 159 (57%) | 195 (50, 145) | 1.52 | -15.0 (-24.6 to -6.1) | |
+| | `mix0` `+window` | 174 (62%) | 195 (50, 145) | 0.30 | -15.0 (-24.6 to -6.1) | +15 (3 to 31) |
+| | `mix0` `+tile` | 178 (64%) | 200 (50, 150) | 0.30 | -13.2 (-21.8 to -5.0) | +19 (6 to 39) |
+| 06.07 (504) | `b` | 379 (75%) | 460 (86, 374) | 0.42 | | |
+| | `b` `+window` | 424 (84%) | 459 (86, 373) | 0.22 | -0.2 (-1.0 to 0.4) | +45 (6 to 98) |
+| | `b` `+tile` | 441 (88%) | 463 (87, 376) | 0.19 | 0.6 (-0.2 to 1.4) | +62 (13 to 129) |
+| | `b-hare6-prev` | 360 (71%) | 450 (91, 359) | 0.42 | -2.0 (-6.0 to 1.6) | |
+| | `b-hare6-prev` `+window` | 412 (82%) | 447 (91, 356) | 0.22 | -2.6 (-6.5 to 1.0) | +52 (11 to 108) |
+| | `b-hare6-prev` `+tile` | 427 (85%) | 450 (91, 359) | 0.18 | -2.0 (-6.0 to 1.8) | +67 (12 to 142) |
+| | `mix0` | 292 (58%) | 376 (52, 324) | 1.46 | -16.7 (-24.0 to -9.9) | |
+| | `mix0` `+window` | 344 (68%) | 376 (52, 324) | 0.28 | -16.7 (-24.0 to -9.7) | +52 (9 to 113) |
+| | `mix0` `+tile` | 362 (72%) | 382 (52, 330) | 0.23 | -15.5 (-22.4 to -9.1) | +70 (10 to 152) |
+
+**By group: within 3 widths, right, median distance.** At a look nothing changes (146 marks on 05.30: `b` 118, 123, 0.17; `b-hare6-prev` 119, 123, 0.16; `mix0` 100, 107, 0.25. 231 marks on 06.07: 197, 208, 0.16; 191, 205, 0.14; 135, 145, 0.29).
+
+| game | way | 4 frames away: as it is | `+window` | `+tile` | other frames: as it is | `+window` |
+|---|---|---|---|---|---|---|
+| 05.30 (104; 30) | `b` | 59 (57%), 85, 1.34 | 75 (72%), 85, 0.21 | 75 (72%), 85, 0.19 | 21, 29, 1.74 | 24, 28, 0.31 |
+| | `b-hare6-prev` | 56 (54%), 71, 1.24 | 65 (62%), 71, 0.22 | 66 (63%), 71, 0.18 | 18, 27, 1.86 | 22, 26, 0.31 |
+| | `mix0` | 43 (41%), 64, 7.22 | 53 (51%), 64, 0.83 | 62 (60%), 69, 0.27 | 16, 24, 2.69 | 21, 24, 0.34 |
+| 06.07 (244; 29) | `b` | 157 (64%), 223, 1.68 | 201 (82%), 222, 0.26 | 219 (90%), 226, 0.20 | 25, 29, 0.29 | 26, 29, 0.23 |
+| | `b-hare6-prev` | 150 (61%), 222, 1.75 | 199 (82%), 219, 0.26 | 217 (89%), 222, 0.19 | 19, 23, 0.42 | 22, 23, 0.25 |
+| | `mix0` | 143 (59%), 216, 2.02 | 194 (80%), 216, 0.27 | 213 (87%), 222, 0.21 | 14, 15, 10.63 | 15, 15, 0.45 |
+
+`+tile` has no saved look at the other frames (30 and 29 marks); they stay as they are.
+
+**How often a find was taken, and what the snap broke.** Order: `b`, `b-hare6-prev`, `mix0`.
+
+| game | form | a find taken | wrong became right | right became wrong | now within 3 widths | no longer within 3 widths |
+|---|---|---|---|---|---|---|
+| 05.30 | `+window` (134 marks between looks) | 117, 107, 110 | 0, 0, 1 | 1, 1, 1 | 26, 19, 17 | 7, 6, 2 |
+| | `+tile` (104 with a saved look) | 84, 77, 68 | 0, 0, 5 | 0, 0, 0 | 17, 11, 20 | 1, 1, 1 |
+| 06.07 | `+window` (273) | 243, 240, 231 | 2, 1, 2 | 3, 4, 2 | 53, 57, 55 | 8, 5, 3 |
+| | `+tile` (244) | 231, 225, 223 | 5, 2, 8 | 2, 2, 2 | 66, 71, 74 | 4, 4, 4 |
+
+- **Every way gains in both forms on both games,** and each interval of the marks within 3 widths lies above zero. `+tile` breaks less than `+window`.
+- **85% within 3 widths:** on 06.07 `b` `+tile` is above it (441 of 504, 87.5%) and `b-hare6-prev` `+tile` just under (427, 84.7%). On 05.30 the best is 78% (`b` `+window`); the strong path itself is at 81% there.
+- **The closed rule does not move:** right within 5 degrees is a matter of the path, not of the place between looks. `b-hare6-prev` still fails by the interval's lower end on both games, and by its far marks on 05.30. In the picture, gaps and time on a wrong object are unchanged by design and were not counted.
+- **What the marks cannot tell:** they lie mostly on multiples of 4. In a video 6 of 8 frames are neither a look nor 4 frames from one, and only 30 and 29 marks lie there. `+window` was tried at them, `+tile` was not. The shares over all marks are therefore not shares of the video.
+- **Hours for 90 minutes, reckoned from the standing constants, not timed:** `+tile` 0.67 more (one tile 0.62, the frame read in full 0.05); `+window` 0.33 more for the ways with the Hare, 0.42 for `b` (one crop at each of the 7 frames between looks, all frames read in full).
+
 ## 2026-12-26 — Planned: a position at the frames between two looks, from one window of the Hare or one tile of Detector B (`+window`, `+tile`). Fixed before it is counted
 
 The idea came from the split of marks on Fairport 05.30 and Lakefront 06.07; 128 px, 0.3, 280 px and 0.2 are the sizes of one crop and one tile and the two standing limits, none was fitted. Detector B was trained on both games.
