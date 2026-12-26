@@ -114,6 +114,44 @@ def test_the_finder_keeps_every_find_and_its_time(clip, tmp_path, monkeypatch):
         clip_finds.main([str(v) for v in args[:-1]] + [str(tmp_path / "p.json")])
 
 
+def test_the_whole_field_is_left_to_another_finder_and_the_ball_to_one_window(
+    clip, tmp_path, monkeypatch
+):
+    """At every frame: Detector B's saved look starts the watch, then one crop follows until a look misses the ball."""
+    grid = [(x, 500) for x in range(128, 2000, 192)]
+    asked = {}
+
+    def search(a, folder, gj, segments, session, todo, polygon, pick):
+        def run():
+            for t in todo:
+                asked[t] = pick(grid, t)
+                # the ball moves 2 px a frame and is not seen at 6
+                yield t, [(1000.0 + 2 * t, 500.0, 0.8)] if asked[t] and t != 6 else [], 0.5  # fmt: skip
+
+        return grid, run()
+
+    monkeypatch.setattr(clip_finds, "search", search)
+    monkeypatch.setattr(clip_finds, "load_model", lambda a: (None, "model"))
+    monkeypatch.setattr(clip_finds.run_version, "capture", lambda a: {})
+    theirs = write(tmp_path / "b.json", {"frames": {"0": [], "2": [[1, 1, 0.9, 20]], "4": [[1008, 500, 0.9, 20]], "8": []}})  # fmt: skip
+    args = ["--clip", clip[0], "--case", clip[1], "--frame-map", clip[2]]
+    args += ["--run", tmp_path, "--stage", tmp_path / "s", "--every", 1, "--first", 10]
+    args += ["--one-window", "--whole-from", theirs, "--whole-every", 4]
+    args += ["--out", tmp_path / "o.json"]
+    with pytest.raises(SystemExit, match="need --watch"):
+        clip_finds.main([str(v) for v in args])
+    clip_finds.main([str(v) for v in [*args, "--watch", 1]])
+    got = json.loads((tmp_path / "o.json").read_text())
+    assert [asked[t] for t in range(5)] == [[]] * 5  # nothing for the hare to search
+    assert got["frames"]["4"] == [[1008, 500, 0.9, 20]] and got["frames"]["3"] == []
+    assert got["whole"] == [0, 4]
+    assert (got["looks_waited_for_it"], got["asked_by"]) == (3, {"no candidate": 2})
+    assert asked[5] == [(1008.0, 500.0)] and len(asked[6]) == 1
+    assert len(asked[7]) > 1 and set(asked[7]) <= set(grid)  # it was missed at 6
+    assert len(asked[8]) == 1 and got["looks"] == 10
+    assert got["crops_per_look"] == sum(map(len, asked.values())) / 10
+
+
 def test_a_whole_game_is_searched_in_its_halves_only(
     tmp_path, monkeypatch, mock_file_system
 ):

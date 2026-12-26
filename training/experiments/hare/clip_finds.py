@@ -6,6 +6,10 @@ too: they are the price of looking everywhere. Decoding is timed apart.
 
 ``--watch K`` searches only around the K best candidates (``watch.py``), and the whole field when they
 fade. ``--players`` with ``--head-weight`` then lets finds on a player's head count for less as candidates.
+``--whole-from`` takes another finder's saved finds in place of a whole-field look, as the replay's ways do
+(``two_stage_finds.py --watch``): the hare searches nothing there, and where that finder has no look the watch waits
+for the next one it has (``--whole-every 8``: only those at every 8th frame). ``--one-window`` searches a candidate seen at the look before in one crop, laid
+where it should be now, and in the crops around it only when that look missed it.
 
 ``--game-dir`` searches a recorded game instead: a folder with its ``game.json`` and segments. Frames are
 counted over all of them, and only the two halves are searched, or the part ``--play FIRST:LAST`` names.
@@ -17,7 +21,7 @@ The clip is copied to ``--stage`` before it is decoded, then deleted. Marks are 
 
 Usage: python -m training.experiments.hare.clip_finds --clip CLIP.mp4 --case CASE.json --frame-map MAP.json
        --run RUN_DIR --stage DIR --out FILE [--every 4]
-       [--watch K [--players FILE --head-weight W]] --require-clean
+       [--watch K [--players FILE --head-weight W] [--whole-from FILE ...] [--one-window]] --require-clean
    or: ... clip_finds --game-dir DIR [--play FIRST:LAST] --run RUN_DIR --stage DIR --out FILE ...
 """
 
@@ -33,13 +37,14 @@ import numpy as np
 from training.experiments.hare import run_version
 from training.experiments.hare.clip_path import (
     doubt_heads,
+    join,
     read_case,
     read_game,
     read_rows,
 )
 from training.experiments.hare.common import active_ranges, refuse_role
 from training.experiments.hare.field_score import load_model, search
-from training.experiments.hare.watch import Watch
+from training.experiments.hare.watch import CROP, Watch, around
 
 SCHEMA = "hare_clip_finds/1"
 
@@ -73,6 +78,9 @@ def main(argv=None):
     ap.add_argument("--watch", type=int, help="search only around this many candidates")
     ap.add_argument("--players", type=Path)
     ap.add_argument("--head-weight", type=float)
+    ap.add_argument("--whole-from", type=Path, nargs="+", default=[])
+    ap.add_argument("--whole-every", type=int, default=1, help="take only its looks at every so many frames")  # fmt: skip
+    ap.add_argument("--one-window", action="store_true")
     ap.add_argument("--provider", default="CPUExecutionProvider")
     ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--require-clean", action="store_true")
@@ -83,6 +91,8 @@ def main(argv=None):
         raise SystemExit(
             "refused: --watch needs crops; --players and --head-weight go together"
         )
+    if (a.whole_from or a.one_window) and not a.watch:
+        raise SystemExit("refused: --whole-from and --one-window need --watch")
     if bool(a.game_dir) == bool(a.clip and a.case and a.frame_map) or (
         a.play and not a.game_dir
     ):
@@ -124,15 +134,35 @@ def main(argv=None):
     polygon = np.asarray(outline, np.float32)
     start, busy, frames = time.time(), 0.0, {str(t): [] for t in todo}
     people = read_rows(a.players)[1] if a.players else {}
-    watch, crops, whole = None, 0, 0
+    watch, crops, whole, waited, before = None, 0, 0, 0, None
+    theirs = None
+    if a.whole_from:
+        rows = join(a.whole_from)[0].items()
+        theirs = {t: f for t, f in rows if t % a.whole_every == 0}
+    why: dict[str, int] = {}
+    taken: list[int] = []  # the looks the other finder answered
 
     def pick(grid, t):
         nonlocal watch, crops, whole
         if watch is None:
+            if a.one_window and any(len(g) > 2 for g in grid):
+                raise SystemExit("refused: --one-window is for crops of one size")
             watch = Watch(grid, clip["fps"], a.watch)
-        chosen = watch.crops(t)
-        crops, whole = crops + int(chosen.sum()), whole + watch.whole
-        return [g for g, c in zip(grid, chosen, strict=True) if c]
+        chosen, windows = watch.crops(t), []
+        if watch.whole and theirs is not None:
+            if t in theirs:
+                whole += 1
+                taken.append(t)
+                for reason in watch.why:
+                    why[reason] = why.get(reason, 0) + 1
+            return []
+        if a.one_window and not watch.whole:
+            just = [c for c in watch.candidates if c["t"] == before]
+            windows = [tuple(map(float, watch.expected(c, t))) for c in just]
+            lost = [watch.expected(c, t) for c in watch.candidates if c["t"] != before]
+            chosen = around(watch.grid, lost)
+        crops, whole = crops + int(chosen.sum()) + len(windows), whole + watch.whole
+        return windows + [g for g, c in zip(grid, chosen, strict=True) if c]
 
     grid, found = search(
         a,
@@ -146,8 +176,14 @@ def main(argv=None):
     )
     looked = 0
     for t, finds, seconds in found:
+        if watch and watch.whole and theirs is not None:
+            finds = theirs.get(t)
+            if finds is None:  # the watch still wants the whole field at the next look
+                waited, finds, looked = waited + 1, [], looked + 1
+                continue
         frames[str(t)] = finds
         if watch:  # before the next look is searched
+            before = t
             tick = time.time()
             weight = 1.0 if a.head_weight is None else a.head_weight
             watch.update(t, doubt_heads({t: finds}, people, weight)[0][t])
@@ -169,6 +205,10 @@ def main(argv=None):
         "crops_whole_field": len(grid),
         "whole_field_share": whole / looked if watch else 1.0,
         "candidates": a.watch,
+        "window_px": CROP if a.one_window else None,
+        "whole": taken,  # clip_path --repair starts from these
+        "asked_by": why,
+        "looks_waited_for_it": waited,
         "margin": a.margin,  # px beyond the outline up to which finds are kept
         "looks": looked,
         "batch": a.batch,

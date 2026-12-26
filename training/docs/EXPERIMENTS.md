@@ -2,6 +2,31 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Plan: the hare follows live at every frame, in one window where the ball should be
+
+**Why.** The ways of `two_stage_finds.py --watch` are counted from whole-field finds at every 8th frame: a find counts as seen if a
+searched crop covers it, also at the crop's very edge, where the model itself may see less. Nothing has shown yet that a live search
+finds the same. And at every 8th frame the ball can have moved far, so the count searches all crops within 350 px of its expected
+place (about 15 to 20). At every frame it has moved a few ball widths at most, and one crop laid on the expected place should do: the
+hare's design from the start.
+
+**Method** (`run_every_frame.ps1`, `clip_finds.py --watch 1 --whole-from`). The first half of Fairport 05.30 (a practice game),
+`level-no-unchecked-near`, one candidate, Detector B's saved looks at every 8th frame where the watch asks for the whole field.
+- `around`: the crops the count searches, at every frame.
+- `window`: one crop of 256 px on the expected place if the ball was seen at the frame before, otherwise the crops around it.
+First 400 frames of each for the time of a frame, on the graphics chip and on the processor alone; then the whole half. From each the
+path is chosen at every 8th and every 4th frame, with `beside`, and at every 8th also with looks where the path is in doubt.
+The same half of the counted ways stands beside them.
+
+**Read as.** The count holds live if `around` at every 8th frame is right at no more than 2 points fewer of the marks in play than the
+counted `b-hare-w1a`, and has no more stretches over 5 s. `window` is the better design if it is right at no fewer marks than `around`,
+within 2 points, for fewer crops. The half has about 140 marks in play (one game, 1% of its play), so either reading is of this game only and chooses nothing alone.
+Known difference: the watch weighs its candidate look by look, so at every frame it forgets a weak spell eight times sooner than in the count.
+
+**Batch checks of `level-no-unchecked-near`, 200 px beyond the outline, first halves** (crops one by one and 16 at once, rule of 2026-12-25):
+Lakefront 06.07 on an RTX 4070: 117 looks, no best find changed, 50 of 48,768 finds without a partner, 3.9 times faster. Fairport 05.30 on
+a GTX 1060: 99 looks, none changed, 0 of 69,732 without a partner, 2.1 times faster. Both pass.
+
 ## 2026-12-26 — Result: of five trainings that have not seen the three whole games, `level-no-unchecked-near` goes on
 
 The tie-break was added after four of the five arms were scored; by the program's earlier default `sized10` would have been named. The
