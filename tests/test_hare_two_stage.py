@@ -339,6 +339,64 @@ def test_at_every_second_look_the_hare_points_and_between_them_only_the_last_pla
     assert counts == [1, 1, 1, 0, 1, 1, 1] and frames[1016] == [ball]
 
 
+def test_a_find_belongs_to_the_tile_that_was_looked_at():
+    """In the overlap of two tiles a find is the one's whose centre is nearer; the other tile alone does not bring it."""
+    xs = sorted({int(x) for x in GRID.origins[:, 0]})
+    edge = (xs[5] + two_stage_finds.TILE + xs[6]) / 2  # the middle of the overlap
+    mine, theirs = [edge - 10, 600.0, 0.6, 8.0], [edge + 10, 600.0, 0.6, 8.0]
+    tile = GRID.holding(edge - 100, 600)
+    assert GRID.holding(*theirs[:2], "all") & tile and not GRID.holding(*theirs[:2]) & tile  # fmt: skip
+    assert two_stage_finds.strike(GRID, [mine, theirs], tile) == ([mine], 1)
+
+
+def test_the_last_place_does_not_cross_the_half_time_gap():
+    ball = [3000.0, 600.0, 0.6, 8.0]
+    looks = [0, 8, 16, 1000, 1008]
+    hare = {0: [[*ball[:2], 0.9, 8.0]]}
+    b = dict.fromkeys(looks, [ball])
+    _, counts, *_ = two_stage_finds.run(GRID, b, hare, looks, [1], "nearest", 0.2)["b-hare1-prev"]  # fmt: skip
+    assert counts == [1, 1, 1, 0, 0]
+    for centred in (False, True):
+        frames, counts, *_ = two_stage_finds.run_keep(GRID, b, hare, looks, 1, "nearest", 0.2, centred)  # fmt: skip
+        assert counts[1:] == [1, 1, 0, 0] and frames[1000] == []
+
+
+def test_the_last_place_is_kept_until_a_new_find_replaces_it():
+    ball, bag = [3000.0, 600.0, 0.6, 8.0], [6000.0, 1200.0, 0.9, 8.0]
+    looks = list(range(0, 56, 8))
+    b = {0: [bag, ball], 8: [bag], 16: [bag], 24: [bag, ball], 32: [[*ball[:2], 0.19, 8.0]], 40: [bag, ball], 48: [bag, ball]}  # fmt: skip
+    hare = {0: [[*ball[:2], 0.9, 8.0]], 40: [[*bag[:2], 0.9, 8.0]]}
+    forgets, *_ = two_stage_finds.run(GRID, b, hare, looks, [1], "nearest", 0.2)["b-hare1-prev"]  # fmt: skip
+    assert forgets[24] == []
+    keeps, counts, *_ = two_stage_finds.run_keep(GRID, b, hare, looks, 1, "nearest", 0.2, False)  # fmt: skip
+    assert keeps[8] == [] and keeps[24] == [ball] and keeps[32] == b[32]
+    # at 40 the bag is the surer of two finds and becomes the last place
+    assert keeps[40] == [bag, ball] and keeps[48] == [bag]
+    assert counts == [1, 1, 1, 1, 1, 2, 1]
+
+
+def test_a_centred_tile_is_one_more_and_reaches_over_the_edge_of_the_grid():
+    xs = sorted({int(x) for x in GRID.origins[:, 0]})
+    edge = (xs[5] + two_stage_finds.TILE + xs[6]) / 2
+    ball, moved = [edge - 10, 600.0, 0.6, 8.0], [edge + 200, 600.0, 0.6, 8.0]
+    b, hare = {0: [ball], 8: [moved]}, {0: [[*ball[:2], 0.9, 8.0]], 8: [[*ball[:2], 0.9, 8.0]]}  # fmt: skip
+    grid_tile, one, *_ = two_stage_finds.run_keep(GRID, b, hare, [0, 8], 1, "nearest", 0.2, False)  # fmt: skip
+    centred, two, *_ = two_stage_finds.run_keep(GRID, b, hare, [0, 8], 1, "nearest", 0.2, True)  # fmt: skip
+    assert grid_tile[8] == [] and centred[8] == [moved]
+    assert one == [1, 1] and two == [1, 2]
+
+
+def test_within_three_widths_is_judged_apart_from_right_and_needs_a_position(
+    monkeypatch,
+):
+    monkeypatch.setattr("training.experiments.hare.scoreboard.widths_at", lambda balls, *_: [10.0] * len(balls))  # fmt: skip
+    marks = [{"ball_x": "1000", "ball_y": "600", "b_state": "right", "w_state": "right", "b_x": "1200", "b_y": "600", "w_x": "1001", "w_y": "600"}]  # fmt: skip
+    marks += [marks[0] | {"w_state": "none", "w_x": "", "w_y": ""}]
+    outline = {"polygon": [[100, 400], [7300, 400], [7400, 1500], [50, 1500]], "picture": [7680, 2160]}  # fmt: skip
+    two_stage_finds.within_widths(marks, outline)
+    assert [r["close"] for r in marks] == [{"b": False, "w": True}, {"b": False, "w": False}]  # fmt: skip
+
+
 def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
     ball, looks = [3000.0, 600.0, 0.6, 8.0], range(0, 8 * 40, 8)
     outline = [[100, 400], [7300, 400], [7400, 1500], [50, 1500]]
@@ -361,6 +419,9 @@ def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
     many = {str(t): [[100.0 * k, 900.0, 0.9 - k / 100, 8.0] for k in range(30)] for t in looks}  # fmt: skip
     (tmp_path / "many.json").write_text(json.dumps({"frames": many, "crops_per_look": 300}))  # fmt: skip
     args += [f"--other=rs={tmp_path / 'many.json'}", f"--other=s={tmp_path / 'other.json'}", f"--other=s-150={tmp_path / 'hare150.json'}", "--longer"]  # fmt: skip
+    second = {str(t): other[str(t)] if n % 2 == 0 else [] for n, t in enumerate(looks)}
+    (tmp_path / "second.json").write_text(json.dumps({"frames": second, "crops_per_look": 7}))  # fmt: skip
+    args += [f"--other=s-2nd={tmp_path / 'second.json'}"]
     args += ["--asked", "--pointed", 1, "--score-map", tmp_path / "maps.json", "--score-map-game", "g"]  # fmt: skip
     two_stage_finds.main([str(v) for v in [*args, "--out", tmp_path / "with"]])
     names = {f.name for f in (tmp_path / "without").iterdir()}
@@ -372,7 +433,7 @@ def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
         found = json.loads((tmp_path / "with" / f"b-hare-mix0{name}.json").read_text())
         assert found["frames"] == {t: rows[:n] for t, rows in many.items()}
     # the pointer: with the other form the Hare points at another tile, where Detector B sees nothing
-    pointers = {f"{w}.json" for w in ("b-hare1", "b-hare1-prev", "b-prev1", "b-hare1-prev-100", "b-hare1s-prev", "b-hare1s-prev-150", "b-hare1s-prev-2nd")}  # fmt: skip
+    pointers = {f"{w}.json" for w in ("b-hare1", "b-hare1-prev", "b-prev1", "b-hare1-prev-100", "b-hare1s-prev", "b-hare1s-prev-150", "b-hare1s-prev-2nd", "b-hare1s-prev-keep", "b-hare1s-prev-keepc")}  # fmt: skip
     assert more == {"b-hare-h.json", "asked.json"} | mapped | others | pointers
     one, two = (json.loads((tmp_path / "with" / f"b-hare1-prev{x}.json").read_text())["frames"] for x in ("", "-100"))  # fmt: skip
     assert len(one["8"]) == 1 and not any(two.values())
@@ -404,14 +465,14 @@ def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
     assert crops == round(whole / 40, 1) and r["asked_by"] == "no-sure-find:1"
     assert r["hours_of_crops"] == round(13_500 * crops / 281 / 3600, 2)
     assert r["tiles_mean"] == round((45 + 39) / 40, 2)
-    # chosen twice: a tile and a frame read in full between two looks, and three times the first choosing
-    again = {"players_every": 8, "choosings": 2, "between": {"looks": 39}}
+    # chosen twice: the film once more, a tile and a frame used where the path has a place, and three times the first choosing
+    again = {"players_every": 8, "choosings": 2, "between": {"looks": 39, "without a place": 9}}  # fmt: skip
     (t,) = two_stage_finds.with_passes(rows, {"b-hare-h-twice": again}, 45, 300)
     assert t["crops"] == crops and t["players_every"] == 4 and t["choosings"] == 2
-    assert t["tiles_mean"] == round((45 + 39 + 39) / 40, 3)
+    assert t["tiles_mean"] == round((45 + 39 + 30) / 40, 3)
     assert t["hours_of_players"] == r["hours_of_players"]
     assert t["hours_of_choosing"] == pytest.approx(3 * r["hours_of_choosing"], abs=0.02)
-    more = 13_500 * 39 / 40 * (0.018 - 0.0054) / 3600
+    more = 13_500 * (39 * 8 * 0.0054 + 30 * (0.018 - 0.0054)) / 40 / 3600
     assert t["hours_of_reading"] - r["hours_of_reading"] == pytest.approx(more, abs=0.011)  # fmt: skip
     for way in ("b-hare-mix0", "b-hare-mix0-24", "b-hare-mix0rs24"):
         (r,) = two_stage_finds.with_passes(rows, {way: receipt}, 45, 300)

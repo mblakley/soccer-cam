@@ -416,6 +416,10 @@ def test_players_seen_less_often_stay_where_they_were_seen_last():
     fewer = clip_path.fewer_players(people, 4)
     assert fewer == {"4": [4], "12": [4], "20": [4], "28": [4], "36": [36]}
     assert clip_path.fewer_players(people, 1) == people
+    # after half-time they are looked for at once
+    halves = {str(t): [t] for t in (0, 8, 16, 1000, 1008)}
+    fewer = clip_path.fewer_players(halves, 4)
+    assert fewer == {"0": [0], "8": [0], "16": [0], "1000": [1000], "1008": [1000]}
 
 
 def test_one_finder_near_the_camera_and_the_other_beyond():

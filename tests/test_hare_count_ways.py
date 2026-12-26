@@ -142,6 +142,28 @@ def test_two_choosings_of_one_path_are_told_apart(tmp_path):
         count_ways.main(["same", "--one", str(one), "--two", str(moved)])
 
 
+def test_a_folder_goes_on_with_what_it_was_begun_with_only(tmp_path):
+    work = tmp_path / "ways"
+    count_ways.keep_setting(work, {"commit": "a", "other s": ["1"]})
+    count_ways.keep_setting(work, {"commit": "a", "other s": ["1"]})
+    with pytest.raises(SystemExit, match="another other s, players_every"):
+        count_ways.keep_setting(work, {"commit": "a", "other s": ["2"], "players_every": 4})  # fmt: skip
+    old = tmp_path / "old"
+    (old / "finds").mkdir(parents=True)
+    with pytest.raises(SystemExit, match="does not say"):
+        count_ways.keep_setting(old, {"commit": "a"})
+
+
+def test_the_keeping_forms_are_told_from_the_ways_without_them():
+    assert count_ways.pointed(["b-hare3-prev-keep", "b-hare2s-prev-keepc-twice"]) == ["--pointed", 2, 3]  # fmt: skip
+    assert count_ways.needed(["b-hare3-prev-keepc"]) == {"b", "b-hare3-prev", "b-hare3-prev-keepc"}  # fmt: skip
+    assert count_ways.needed(["b-hare2s-prev-keep-twice"]) == {
+        "b", "b-hare2-prev", "b-hare2s-prev", "b-hare2s-prev-keep", "b-hare2s-prev-keep-twice",
+    }  # fmt: skip
+    for way in ("b-hare3-prev-keep", "b-hare2s-prev-keepc"):
+        assert f"--finds w/finds/{way}.json --players-every 4 --every 8" in call(way, pointed_players_every=4)  # fmt: skip
+
+
 def test_one_failed_step_fails_the_count(tmp_path):
     good, bad = ["calendar", "2026"], ["calendar", "no"]
     count_ways.run_together([good, good, good], tmp_path / "good", 2)

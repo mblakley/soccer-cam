@@ -207,6 +207,7 @@ def main(argv=None):
     ap.add_argument("--weights", type=Path, required=True)
     ap.add_argument("--form", choices=FORMS, default=FORMS[0])
     ap.add_argument("--scale", choices=("probability", "hare"), default="probability")
+    ap.add_argument("--every-second", action="store_true", help="as if the Hare had searched at every second look of each half only; the others come out empty")  # fmt: skip
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
     if len({f.name for f in a.hare}) != len(a.hare):
@@ -218,7 +219,13 @@ def main(argv=None):
         raise SystemExit(f"refused: finds of {made}, weights fitted on {weights['fitted_on']}, asked for {a.game}")  # fmt: skip
     if {d["onnx_sha256"] for d in docs.values()} != {weights["hare_onnx_sha256"]}:
         raise SystemExit("refused: the weights were fitted on another model's finds")
-    finds = join(a.hare)
+    finds, left_out = join(a.hare), []
+    if a.every_second:
+        from training.experiments.hare import two_stage_finds  # noqa: PLC0415
+
+        there = set(two_stage_finds.every_second(sorted(finds)))
+        left_out = [t for t in finds if t not in there]
+        finds = {t: finds[t] for t in finds if t in there}
     parts = json.loads((a.segments / "game.json").read_bytes())["segments"]
     fps = sum(s["frames"] for s in parts) / sum(s["frames"] / s["fps"] for s in parts)
     outline = json.loads(a.field.read_bytes())["polygon"]
@@ -230,10 +237,11 @@ def main(argv=None):
             for k, f in enumerate(new[t], start=feats["start"][i]):
                 f[2] = scores[k]
     took = time.monotonic() - begun
+    new |= {t: [] for t in left_out}
     top = np.maximum.reduceat(feats["p"], feats["start"][:-1])
     print(f"{a.game}: {len(finds)} looks, {len(feats['p'])} finds scored in {took:.0f} s; probability of 0.05 or more at {int((feats['p'] >= 0.05).sum())} finds, at none of {int((top < 0.05).sum())} looks")  # fmt: skip
     a.out.mkdir(parents=True)
-    note = {"weights_sha256": hashlib.sha256(a.weights.read_bytes()).hexdigest(), "fitted_on": weights["fitted_on"], "form": a.form, "scale": a.scale, "seconds": round(took, 1)}  # fmt: skip
+    note = {"weights_sha256": hashlib.sha256(a.weights.read_bytes()).hexdigest(), "fitted_on": weights["fitted_on"], "form": a.form, "scale": a.scale, "every_second": a.every_second, "seconds": round(took, 1)}  # fmt: skip
     for f, doc in docs.items():
         frames = {t: new[int(t)] for t in doc["frames"]}
         (a.out / f.name).write_text(json.dumps(doc | {"rescored": note, "frames": frames}, allow_nan=False))  # fmt: skip

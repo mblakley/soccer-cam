@@ -20,6 +20,7 @@ says at how many looks and camera frames the two differ and by how much, and end
 
 import argparse
 import csv
+import hashlib
 import json
 import math
 import re
@@ -40,7 +41,7 @@ TESTS = [
     ).split()
 ]
 CHECKED = ("b-hare-f", "b-follow-g")
-POINTED = r"b-(?:hare|prev)(\d+)s?(?:-prev)?(?:-\d+|-2nd)?"  # Detector B in a few tiles only, and only its finds
+POINTED = r"b-(?:hare|prev)(\d+)s?(?:-prev)?(?:-\d+|-2nd|-keepc?)?"  # Detector B in a few tiles only, and only its finds
 
 
 def say(text: str) -> None:
@@ -138,6 +139,30 @@ def choosing(way: str, work: Path, a, margin) -> list:
     return [*call, "--every", 8, "--crowd", a.crowd, "--framing", "wide45", "--out", out, "--require-clean"]  # fmt: skip
 
 
+def setting(a, commit: str) -> dict:
+    """What a folder's finds and paths depend on: the code, the options, and every input file by its SHA-256."""
+    files = {"b": a.b, "hare": a.hare, "field": [a.field], "game": [a.seg / "game.json"], "marks": [a.seg / "ball_labels.jsonl"]}  # fmt: skip
+    files |= {"strong": [a.strong / "path.json"], "map": [a.score_map] if a.score_map else []}  # fmt: skip
+    files |= {f"other {x}": part.split(",") for x, part in (text.split("=", 1) for text in a.other)}  # fmt: skip
+    doc = {k: [hashlib.sha256(Path(f).read_bytes()).hexdigest() for f in v] for k, v in files.items()}  # fmt: skip
+    options = ("hare_margin", "players_every", "pointed_players_every", "crowd", "score_map_game")  # fmt: skip
+    return doc | {k: getattr(a, k) for k in options} | {"commit": commit}
+
+
+def keep_setting(work: Path, now: dict) -> None:
+    """Writes down what the folder was begun with, or refuses to go on in it with something else."""
+    file = work / "setting.json"
+    if file.exists():
+        was = json.loads(file.read_bytes())
+        if other := sorted(k for k in was.keys() | now.keys() if was.get(k) != now.get(k)):  # fmt: skip
+            raise SystemExit(f"refused: {work} was begun with another {', '.join(other)}")  # fmt: skip
+    elif (work / "finds").exists() or (work / "out").exists():
+        raise SystemExit(f"refused: {work} does not say what it was begun with")
+    else:
+        work.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps(now, indent=1))
+
+
 def count(a) -> None:
     from training.experiments.hare.two_stage_finds import BASE  # noqa: PLC0415
 
@@ -149,6 +174,7 @@ def count(a) -> None:
     for f in [a.seg / "game.json", a.seg / "ball_labels.jsonl", a.field, a.strong / "path.json", *a.b, *a.hare]:  # fmt: skip
         if not f.exists():
             raise SystemExit(f"refused: {f} is missing")
+    keep_setting(work, setting(a, version["code"]["commit"]))
     (work / "out").mkdir(parents=True, exist_ok=True)
     run("pytest", "-q", "-p", "no:cacheprovider", "--basetemp", work / "pytest", *TESTS)
     if not (work / "hare").exists():

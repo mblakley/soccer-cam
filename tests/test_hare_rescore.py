@@ -62,6 +62,31 @@ def test_the_hares_scale_keeps_the_new_order_and_the_old_scores():
     assert rescore.on_scale_of(new, old).tolist() == [0.2, 0.9, 0.5, 0.5]
 
 
+def test_looks_left_out_do_not_reach_the_scores_of_the_others(tmp_path):
+    """With the Hare at every second look, what it would have seen between them changes nothing."""
+    made = finds()
+    changed = {t: r if t % 16 == 0 else [[1000.0 + t, 800.0, 0.9, 7.0]] for t, r in made.items()}  # fmt: skip
+    (tmp_path / "game.json").write_text(json.dumps({"segments": [{"frames": 800, "fps": 20.0}]}))  # fmt: skip
+    (tmp_path / "field.json").write_text(json.dumps({"polygon": OUTLINE}))
+    (tmp_path / "w.json").write_text(json.dumps(WEIGHTS))
+
+    def call(name, rows, *more):
+        doc = {"source_sha256": "new", "onnx_sha256": "m", "frames": rows}
+        (tmp_path / f"{name}.json").write_text(json.dumps(doc))
+        rescore.main(["--game", "new", "--hare", str(tmp_path / f"{name}.json"), "--segments", str(tmp_path), "--field", str(tmp_path / "field.json"),
+                      "--weights", str(tmp_path / "w.json"), "--out", str(tmp_path / f"out-{name}"), *more])  # fmt: skip
+        return json.loads((tmp_path / f"out-{name}" / f"{name}.json").read_text())[
+            "frames"
+        ]
+
+    one, two = (call(n, r, "--every-second") for n, r in (("one", made), ("two", changed)))  # fmt: skip
+    assert one == two and list(one) == [str(t) for t in made]
+    assert all(bool(rows) == (int(t) % 16 == 0) for t, rows in one.items())
+    # with every look the scores do depend on them
+    every = call("three", made), call("four", changed)
+    assert any(every[0][str(t)] != every[1][str(t)] for t in range(0, 800, 16))
+
+
 def test_files_come_out_as_they_went_in_and_a_seen_game_is_refused(tmp_path):
     made = finds()
     base = {"source_sha256": "new", "onnx_sha256": "m", "crops_per_look": 300}

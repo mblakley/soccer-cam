@@ -184,10 +184,12 @@ def thin(finds: dict, people: dict, every: int, start: int = 0, top: int = TOP) 
 
 
 def fewer_players(people: dict, every: int) -> dict:
-    """The players of every ``every``-th look; the looks between keep the ones seen last."""
-    out, last = {}, None
-    for n, t in enumerate(people):
-        last = people[t] if n % every == 0 else last
+    """The players of every ``every``-th look; the looks between keep the ones seen last. It begins anew after a hole between halves."""
+    out, last, n, before = {}, None, 0, None
+    step = min(np.diff([int(t) for t in people]), default=0)
+    for t in people:
+        n = 0 if before is not None and int(t) - before > step else n
+        last, n, before = people[t] if n % every == 0 else last, n + 1, int(t)
         out[t] = last
     return out
 
