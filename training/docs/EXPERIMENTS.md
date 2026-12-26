@@ -170,6 +170,28 @@ The marks we have were set at hard moments and cover about 2% of the play. They 
 checksum of the list `4932c413c47d11b1`). Only `game.json` was read: no marks, finds or paths. It was drawn before any path of a final version exists. The halves hold stoppages too, so some moments will have no ball in play.
 With 90% right the 95% interval is about 83 to 95% for one game and 86 to 93% for the three together. Pictures, the question and a test of whoever judges come later.
 
+## 2026-12-26 — Result on one game: no hare look over the whole field before Detector B, and no wait
+
+Fairport 05.30, one candidate (`b-hare-w1a`), finds of `level-no-unchecked-near`, 8,589 looks in the two halves, code `287954f9` (`droughts.py`). Hours are for 90 minutes on a laptop's processor.
+
+| asks for Detector B's whole field | number | hours a game |
+|---|---|---|
+| start of a half | 2 | 0.01 |
+| first after a give-up | 87 | 0.28 |
+| repeated in the same drought | 225 | 0.73 |
+| all | 314 (36.6 per 1,000 looks) | 1.02 |
+
+- 89 droughts, 52 with more than one ask (median 1.6 s), the longest 21.9 s. Three are longer than 10 s and hold 24% of all asks, 0.25 h a game. 18 were never answered.
+- As the rule was first written: 133 droughts, one longer than 10 s with 8% of the asks.
+- Would the hare have known, followed to the look that ends the drought? At the first ask its best find is right at 29 of 71, any of its finds at 44 of 71 (18 not judged). At the repeated asks 34 and 50 of 146 (79 not judged). Right means where Detector B's answer is, not a mark.
+
+**So** a hare look first would save about 7 minutes a game and start the watch on something else at 6 of 10 first asks, with nothing in its score to tell. A wait would save little. Both are closed. **The question is opened again only if** on Lakefront 06.07 or Fairport 05.28 the same way
+asks for more than 2 hours a game, or droughts longer than 10 s hold more than half of all asks (set before either was counted).
+
+For later, nothing built: 294 of the 314 asks come from a weak candidate and 225 are repeats. If the hours of the chosen way matter, the place to look is the repeat while Detector B has just answered at the candidate's own place, not the droughts.
+
+What the asks cost in the other ways on this game: two candidates 13.9 per 1,000 looks (0.39 h), five 2.8 (0.08 h), twelve 0.1; one candidate followed forwards and backwards (`w1e`) 96.6 (2.69 h), with three looks where they part (`w1e3`) 134.7 (3.75 h).
+
 ## 2026-12-26 — Planned: only the place of a find is graded, its score counts as today. The rule, before any fit
 
 **This form was thought of after the small form's result on these three games was seen.** (The entry below.)
