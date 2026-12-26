@@ -31,6 +31,8 @@ saved camera paths.
 - More than 60 stretches or about 150 moments (the program refuses from 160): no pictures before the plan is changed.
 - **Counted before any picture** (code `418636f6`), stretches and seconds of the new version against the release: Lakefront 06.07 13 and 140 s (by 25 degrees between the pans 10 and 113 s), Fairport 05.28 22 and 193 s (18, 169 s), Fairport 05.30 14
   and 112 s (13, 98 s). Of 1 to 2 s: 0, 2 and 1. Marks answer 55 s of the 445 s.
+- **The list** (code `a0148f85`): 60 stretches, 156 moments, 23 of them at marks (12 of the new version, 11 of the two that failed): the ball in the new version's picture 8 near and 2 far, in the release's 1 far; the other 11 one of each kind. A stretch in which only
+  one path has a position is on it whenever the pictures are apart: the camera always points somewhere.
 
 ## 2026-12-25 — Result: the panel does not pass on the near side; the far side is open
 
@@ -46,6 +48,12 @@ saved camera paths.
 - **Near: not passed.** The limit was 5 wrong spots in 50 moments without the ball; it is 6 after 28. All six have a real second ball in the ring: the pictures were too narrow to show which one is played with.
 - **Far: no verdict.** Too few moments were judged. The far side is not finished; wider pictures replace this format.
 - The first two differ on 51 of 177 and are wrong in the same way on 14.
+
+## 2026-12-25 — The test cases take in Fairport 05.30: 291 cases, all as before
+
+Chosen anew from the saved inputs (paths at `c3a6e720`, table at `a0148f85`), the four versions give the results of `d7a8cf8f` in all 291 cases of three games. Passages of Fairport 05.30 with every mark right: release 75, no
+charge 83, metres 77, beside 84 of 104. In play the new version gains 41 marks and loses 2; the gain is near the camera (29 to 66 of 70), on the far side it is 192 of 247 with both, and 28 of the 30 marks it still has wrong in play are
+wrong in the same way with the release. The corner below is a case of a new kind, `marks-stopped`: marks counted although play is stopped, because the other kinds leave them out.
 
 ## 2026-12-25 — Found: on Fairport 05.30 a stoppage in which the new version is worse
 
