@@ -2,6 +2,10 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Result: the second round of mining ends at its check; turn 1's model stands
+
+The round made 3,067 pairs from the nine games (1,244 beside the field, 1,262 inside, 561 on the outline). Left out as a ball by the second finder: 292 beside, 192 inside, 272 on the outline; as the marked ball: 37, 61 and 58. A reader who saw only 60 squares drawn at random answered "yes, a ball" for 4, "cannot tell" for 2 and "no" for 54. The limit fixed before the round was 3 "yes", so the turn ends here: nothing is trained on the round and `level-no-unchecked-near-mined` stays the model. The four were not looked at again to change the count.
+
 ## 2026-12-26 — Planned: a second round of mining (`mined2`). Fixed before the first frame of the round is mined
 
 **Why.** The second Mac's control is in (three seeds each, 200 px, marks in play): `mined` 165 near and 410 far, `random` 124 and 344, `level-no-unchecked-near` 114 and 320. `random` is not shown to be better than level, so it is the mining of wrong finds that helped. On the server's own table `mined` (one seed) is above level: near 161 against 123 of 235, far 398 against 343 of 639.
