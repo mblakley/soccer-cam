@@ -2,6 +2,30 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: one timing run on the laptop (i7-1270P, Iris Xe). Fixed before the run
+
+One run of at most 30 minutes, tonight, by `laptop_run.py`; a hard stop in the script ends it at 30 minutes. It is applied once, to every way alike.
+
+**The stretch.** Fairport 05.30, frames 14400 to 19200 of the game (600 looks, 4 minutes of play), from the clips that begin at frames 11800 and 17720. It holds the longest stretch in which the replay of `b-hare1s-prev` on turn 1's finds has no find of Detector B of 0.2 or more (frames 18056 to 18280, 11.6 s), and the fourth longest (16536 to 16712).
+
+**The way** is named by the review session before the run: the candidate, or one way picked for the live check.
+
+**The parts**, each timed on its own, one after another:
+
+| part | the unit |
+|---|---|
+| decoding (the chip's decoder, pictures made for the frames used) | seconds a frame of the stretch, read past or used |
+| the Hare's whole field, crops in batches of 8, DirectML | seconds a look |
+| Detector B on the tiles asked for, one tile a time (batch 1) | seconds a tile |
+| players | seconds a search (every 4th look) |
+| the window between two looks, one 256 px crop of the Hare | seconds a window |
+| choosing the path (`clip_path.py` on the stretch) | seconds a look and pass |
+| loading the models | once, apart from the parts above |
+
+**Hours for 90 minutes at 20 frames a second:** (decoding x 108,000 + film x 108,000 + Hare x 13,500 x its share of looks + tile x 13,500 x tiles a look + players x 3,375 + choosing x 13,500 x passes + window x its windows + loading) / 3600, with each way's own counts from its counted tables. The film with shake correction is not timed: it keeps its 41 ms a frame. A part with fewer than 30 units keeps the figure used so far, and the result says so. The hours reckoned so far and the timed hours are both shown.
+
+If the stretch cannot cover all parts in the time, the players' search is dropped first and that is said before the run. The run stops its looks after 25 minutes; what it did by then is what it reports.
+
 ## 2026-12-26 — Result: the second round of mining ends at its check; turn 1's model stands
 
 The round made 3,067 pairs from the nine games (1,244 beside the field, 1,262 inside, 561 on the outline). Left out as a ball by the second finder: 292 beside, 192 inside, 272 on the outline; as the marked ball: 37, 61 and 58. A reader who saw only 60 squares drawn at random answered "yes, a ball" for 4, "cannot tell" for 2 and "no" for 54. The limit fixed before the round was 3 "yes", so the turn ends here: nothing is trained on the round and `level-no-unchecked-near-mined` stays the model. The four were not looked at again to change the count.
