@@ -22,7 +22,7 @@ By game, no find although a tile looks / no tile looks: Lakefront far 5/0, left 
   go from 281, 308, 260 to 301, 328, 284 (150 px) or 315, 344, 300 (200 px). `run_game_test.ps1 -HareMargin` sets it.
 
 **Fixed before any arm of the round is chosen:** the chosen model searches all three games with a limit of 200 px, because a search can be narrowed afterwards and never widened, and the back of the net lies about 2 m behind the line. The choice between the ways for an ordinary PC is made on the finds at 200 px.
-Beside every way stands the same way with the finds beyond 150 px and beyond 100 px dropped (`run_two_stage.ps1 -HareMargin`, `narrow_finds.py`): marks right beyond the outline by side, time on a wrong object, passages beside the field, crops a look. Lakefront's older finds of the kept Hare and the first count on
+All ways are counted there first. Then two of them, the chosen one and the best of the other design, are counted again with the finds beyond 150 px and beyond 100 px dropped (`run_two_stage.ps1 -HareMargin`, `narrow_finds.py`): marks right beyond the outline by side, time on a wrong object, passages beside the field, crops a look. Lakefront's older finds of the kept Hare and the first count on
 Fairport 05.30 were made at 100 px and are not like for like.
 
 ## 2026-12-26 — Planned: a second scoreboard on moments drawn at random
