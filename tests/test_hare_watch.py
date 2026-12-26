@@ -4,11 +4,14 @@ import numpy as np
 
 from training.experiments.hare.watch import (
     Watch,
+    around,
     backwards,
+    covered,
     doubts,
     follower,
     parted,
     replay,
+    with_sides,
 )
 
 GRID = [(x, y) for y in range(128, 2000, 192) for x in range(128, 7600, 192)]
@@ -176,3 +179,19 @@ def test_a_follower_goes_both_ways_until_it_meets_the_path():
     gone = {t: [] if t > 240 else r for t, r in rows.items()}
     seen, *_ = follower(gone, looks, GRID, 20.0, 200, ball[200], {}, close)
     assert 240 < max(seen) < 300
+
+
+def test_a_crop_sized_to_the_ball_covers_its_own_side():
+    crops = with_sides([(128, 128), (1000, 1500, 512)])
+    assert crops[:, 2].tolist() == [256, 512]
+    assert covered(crops, (1250, 1500)) and not covered(crops, (300, 128))
+    # 350 px around a place, to the edge of a crop: 478 px from a small centre, 606 from a large one
+    assert around(crops, [(1000, 900)]).tolist() == [False, True]
+    assert around(with_sides([(1000, 1500)]), [(1000, 900)]).tolist() == [False]
+
+
+def test_fewer_larger_crops_are_charged():
+    finds = game(lambda t: True)
+    large = [(x, y, 512) for y in range(256, 2000, 384) for x in range(256, 7600, 384)]
+    counts = [replay(finds, finds, g, 20.0, 1)[1]["crops_share"] * len(g) for g in (GRID, large)]  # fmt: skip
+    assert counts[1] < counts[0]

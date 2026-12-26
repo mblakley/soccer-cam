@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from training.experiments.hare import narrow_finds as nf
-from training.experiments.hare.field_score import search_grid
+from training.experiments.hare.field_score import crops_of, search_grid
 from training.experiments.hare.watch import CROP
 
 SIZE = (7680, 2160)
@@ -53,3 +53,12 @@ def test_the_same_margin_changes_nothing_and_a_wider_one_is_refused():
 def test_a_search_around_candidates_is_refused():
     with pytest.raises(SystemExit, match="whole field"):
         nf.narrow(wide() | {"candidates": 5}, OUTLINE, SIZE, 100)
+
+
+def test_the_crops_must_be_those_of_the_named_model():
+    with pytest.raises(SystemExit, match="this model's take"):
+        nf.narrow(wide(), OUTLINE, SIZE, 100, ball_px=10.0)
+    outline = np.asarray(OUTLINE, np.float32)
+    n = {m: len(crops_of(SIZE, CROP, outline, m, 10.0)) for m in (100.0, 200.0)}
+    sized = wide() | {"crops_per_look": n[200.0], "crops_whole_field": n[200.0]}
+    assert nf.narrow(sized, OUTLINE, SIZE, 100, ball_px=10.0)["crops_per_look"] == n[100.0] < n[200.0]  # fmt: skip

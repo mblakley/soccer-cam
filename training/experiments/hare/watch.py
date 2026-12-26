@@ -84,16 +84,21 @@ def doubts(seen: dict[int, tuple], looks: list[int], fps: float, reachable) -> d
     return out
 
 
+def with_sides(grid) -> np.ndarray:
+    """Crops as rows of centre x, centre y and side in source px; ``CROP`` where a crop names no side."""
+    return np.array([(*g[:2], g[2] if len(g) > 2 else CROP) for g in grid], float).reshape(-1, 3)  # fmt: skip
+
+
 def around(grid: np.ndarray, places) -> np.ndarray:
-    """Which crops of the grid are searched for candidates at ``places``."""
+    """Which crops of the grid (``with_sides``) are searched for candidates at ``places``."""
     chosen = np.zeros(len(grid), bool)
     for at in places:
-        chosen |= np.linalg.norm(grid - at, axis=1) < REACH_PX + CROP / 2
+        chosen |= np.linalg.norm(grid[:, :2] - at, axis=1) < REACH_PX + grid[:, 2] / 2
     return chosen
 
 
 def covered(crops: np.ndarray, at) -> bool:
-    return bool((np.abs(crops - at).max(axis=1) <= CROP / 2).any())
+    return bool((np.abs(crops[:, :2] - at).max(axis=1) <= crops[:, 2] / 2).any())
 
 
 class Watch:
@@ -107,7 +112,7 @@ class Watch:
         self.best: dict | None = None
         self.why: list[str] = []  # the reasons of this look for the whole field
         self.number = 0
-        self.grid = np.array([g[:2] for g in grid], float)
+        self.grid = with_sides(grid)
         self.fps, self.k = fps, k
         self.candidates: list[dict] = []
         self.weak_since = None

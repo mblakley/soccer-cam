@@ -169,6 +169,9 @@ def main(argv=None):
         "crops_whole_field": len(grid),
         "whole_field_share": whole / looked if watch else 1.0,
         "candidates": a.watch,
+        "ball_px": json.loads((a.run / "manifest.json").read_bytes())["input"].get(
+            "ball_px"
+        ),  # fmt: skip
         "margin": a.margin,  # px beyond the outline up to which finds are kept
         "looks": looked,
         "batch": a.batch,

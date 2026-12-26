@@ -8,6 +8,10 @@ The rule (2026-12-25, fixed before any of these models was trained), on marks in
 with the largest share of near marks where the ball is the best find, provided its far share is at most ``--far-loss``
 points below the first arm's (``plain``). No arm meets that, or none is ahead near: the first arm.
 
+``first in one window`` does not enter the rule: is the ball the best of the finds within ``WINDOW_PX`` of its mark, sideways and up and
+down? It is the most a hare can reach that looks at one crop centred on the ball, and only roughly that, since the finds come from
+the crops of a whole-field look.
+
 Usage: python -m training.experiments.hare.arms_at_marks --scores plain=DIR sized10=DIR
        --marks GAME_ID=marks.csv ... --out table.json
 """
@@ -17,6 +21,8 @@ import csv
 import json
 import math
 from pathlib import Path
+
+WINDOW_PX = 128.0  # half a crop
 
 
 def named(text: str) -> tuple[str, Path]:
@@ -40,6 +46,7 @@ def count(marks: list[dict]) -> dict:
     out: dict = {"marks": len(marks)}
     for how in ("first", "among", "none"):
         out[how] = sum(m["how"] == how for m in marks)
+    out["first in one window"] = sum(m["window"] == "first" for m in marks)
     return out
 
 
@@ -50,13 +57,16 @@ def read_arm(folder: Path, play: dict, near_y: float, tolerance: float) -> list[
     out = []
     for game in total["games"]:
         for r in json.loads((folder / f"{game}.json").read_bytes())["rows"]:
+            (x, y), finds = r["xy"], r["hare"]
+            near = [f for f in finds if max(abs(f[0] - x), abs(f[1] - y)) <= WINDOW_PX]
             out.append(
                 {
                     "game": game,
                     "t": r["t"],
                     "side": "near" if r["xy"][1] >= near_y else "far",
                     "in_play": play[game].get(r["t"]),
-                    "how": judged(r["hare"], r["xy"], tolerance),
+                    "how": judged(finds, (x, y), tolerance),
+                    "window": judged(near, (x, y), tolerance),
                 }
             )
     return out
@@ -123,7 +133,7 @@ def main(argv=None):
     for name, games in doc["arms"].items():
         for game, parts in games.items():
             for part, c in parts.items():
-                print(f"{name:20} {game:45} {part:16} {c['marks']:5} marks: first {c['first']}, among {c['among']}, none {c['none']}")  # fmt: skip
+                print(f"{name:20} {game:45} {part:16} {c['marks']:5} marks: first {c['first']}, among {c['among']}, none {c['none']}; first in one window {c['first in one window']}")  # fmt: skip
     print(f"{doc['not_in_the_marks_table']} marks are not in the marks table; chosen by the rule: {doc['chosen']}")  # fmt: skip
 
 

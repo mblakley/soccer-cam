@@ -105,6 +105,13 @@ def sized_grid(width, height, crop, polygon, margin, ball_px) -> list[tuple]:
     return sorted(grid, key=lambda g: (g[1], g[0]))
 
 
+def crops_of(size, crop, polygon, margin, ball_px=None) -> list[tuple]:
+    """The crops of a whole-field look of a model, sized to the ball if it was trained that way."""
+    if ball_px:
+        return sized_grid(*size, crop, polygon, margin, ball_px)
+    return search_grid(*size, crop, polygon, margin)
+
+
 def field_strips(width, height, polygon, margin, high=384, overlap=64) -> list[tuple]:
     """``(x0, y0, width, height)`` of wide strips that cover the field and ``margin`` px around it.
     Every point of it lies ``overlap / 2`` px or more inside a strip, except at the picture's edge."""
@@ -262,7 +269,7 @@ def search(a, game_dir, gj, segments, session, todo, polygon, pick=None):
     if a.strips:
         grid = field_strips(where[0], where[1], polygon, a.margin)
     else:
-        grid = sized_grid(*where, ball_px) if ball_px else search_grid(*where)
+        grid = crops_of(where[:2], *where[2:], ball_px)
 
     def run():
         chosen = set(todo)

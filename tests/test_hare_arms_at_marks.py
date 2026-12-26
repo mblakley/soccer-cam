@@ -54,8 +54,9 @@ def test_the_best_near_the_camera_wins_if_it_holds_the_far_side(tmp_path):
     doc = run(tmp_path, *m, plain=plain, good=good, lossy=lossy)
     assert doc["chosen"] == "good"
     near = doc["arms"]["good"]["g"]
-    assert near["in play, near"] == {"marks": 2, "first": 2, "among": 0, "none": 0}
-    assert near["all marks, near"] == {"marks": 3, "first": 2, "among": 0, "none": 1}
+    window = {"first in one window": 2}
+    assert near["in play, near"] == {"marks": 2, "first": 2, "among": 0, "none": 0} | window  # fmt: skip
+    assert near["all marks, near"] == {"marks": 3, "first": 2, "among": 0, "none": 1} | window  # fmt: skip
     assert run(tmp_path, *m, plain=plain, lossy=lossy)["chosen"] == "plain"
 
 
@@ -75,3 +76,14 @@ def test_other_marks_or_games_are_refused(tmp_path):
         run(tmp_path, "--marks", f"g={csv}", plain=a, other=b)
     with pytest.raises(SystemExit, match="other games"):
         run(tmp_path, "--marks", f"h={csv}", plain=a)
+
+
+def test_one_window_on_the_ball_leaves_only_the_rivals_beside_it(tmp_path):
+    csv = marks(tmp_path / "m.csv", [0, 1, 2, 100])
+    folder = scores(tmp_path / "p", ["among", "among", "none"], ["first"])
+    doc = json.loads((folder / "g.json").read_text())
+    doc["rows"][1]["hare"] = [[200.0, 1500.0, 0.9], BALL]  # a surer find 100 px away
+    (folder / "g.json").write_text(json.dumps(doc))
+    near = run(tmp_path, "--marks", f"g={csv}", plain=folder)["arms"]["plain"]["g"]
+    assert near["in play, near"]["first"] == 0
+    assert near["in play, near"]["first in one window"] == 1
