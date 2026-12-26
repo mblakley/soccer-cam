@@ -81,6 +81,10 @@ made-up picture; DirectML never timed. So tiles.csv gives the hours for several 
   b-hare-f       (2026-12-26) one candidate, and at every look Detector B sees one tile around it; when it finds nothing at the candidate at
                  more than 3 of 5 looks, it is asked for the whole field and its best find is the new candidate (watch.checked)
   b-follow-g     the same without the Hare: Detector B's one tile follows its own last find. It shows what the Hare adds.
+  b-hare-mix0p   (2026-12-26) the Hare alone over the whole field, then Detector B sees one tile on the chosen path at every look, only its finds
+                 count there, and the path is chosen again; three rounds at most. Where it still does not see the path for a second it
+                 is asked for the whole field, once (clip_path --check; rule in EXPERIMENTS.md, "Detector B checks the finished path").
+                 For its found-out stretches the looks it refused of the first path take the place of the added looks.
   In d, d3, e and e3 every find of a look over the whole field that the path does not go through starts a follower, backwards and
   forwards, and the path is chosen again (clip_path --repair). The Hare alone (mix0) saw everything already and needs none.
   tiles.csv then also has the share of a whole-field look the Hare searched, Detector B's passes for 1,000 looks, what asked for
@@ -96,6 +100,8 @@ made-up picture; DirectML never timed. So tiles.csv gives the hours for several 
   found out or not (read this first); found out (a look that this way added falls into it, after its first look and a second or more before its
   end: one the first path already had did not find it out, and a later one is too late); corrected for the rest (the way's path is on the ball at every look from the first such look to the
   end), and the share of the time before it that ends up on the ball. A way without another path to compare with has none of these.
+  --ceiling (with --b, --hare and --field) says at how many marks in play the ball lies in one of the tiles of mix1 to mix3, and how many
+  would be right if every mark that is not in the path of mix0 were put right where a finder has the ball within SEEN_PX.
   With --strong (the strong PC's chosen path) the same words against that path over the whole of play, and how long each way is apart from
   it; strong_path.py says what they mean and puts the games together.
 
@@ -129,7 +135,8 @@ BASE = {f"b-hare-w{k}{s}": f"b-hare-w{k}a" for k in WATCHED for s in ("b", "c", 
 BASE |= {f"b-hare-w1{s}": "b-hare-w1a" for s in ("e", "e3")}
 BASE |= {"b-hare-f": "b-hare-w1a", "b-follow-g": "b-hare-w1a"}
 BASE |= {"b-hare-window8d": "b-hare-window8"}  # followed live (run_every_frame.ps1)
-BASE |= {f"b-hare-mix0{s}": "b-hare-mix0" for s in ("d", "d3")}
+BASE |= {f"b-hare-mix0{s}": "b-hare-mix0" for s in ("d", "d3", "p")}
+SEEN_PX = 60.0  # as near as the strong path is read (strong_path.APART_PX)
 SURE_S = 2.0  # a stretch on a wrong object this long has to be found out
 # Seconds on an i7-1270P with its built-in graphics chip, each measured alone, never beside a model on the same chip: a frame of
 # film with shake correction; decoding a frame that is used (with conversion) and one that is only read past; the path for 8 frames;
@@ -369,8 +376,8 @@ def run_still(grid, b, hare, looks, k, still, hold, expect_floor, fps, clock):
     return frames, counts, kept_n, doubt_n, after_a_miss
 
 
-def run_mixed(grid, b, hare, looks, hold, expect_floor):
-    """As ``run``, for the ways that hand the Hare's own finds to the chooser as well."""
+def run_mixed(grid, b, hare, looks, hold, expect_floor, used=None):
+    """As ``run``, for the ways that hand the Hare's own finds to the chooser as well. ``used`` takes in the tiles: {way: {look: tiles}}."""
     from training.experiments.hare.clip_path import together  # noqa: PLC0415
 
     near_tiles = int((grid.origins[:, 1] + TILE > NEAR_Y).sum())
@@ -391,6 +398,8 @@ def run_mixed(grid, b, hare, looks, hold, expect_floor):
                     if len(tiles) >= int(w[-1]):
                         break
                     tiles |= grid.holding(f[0], f[1], hold)
+                if used is not None:
+                    used.setdefault(w, {})[t] = tiles
                 kept, doubtful = strike(grid, rows, tiles)
                 kept += [f for f in hrows if not set(np.flatnonzero(grid.inside(f[0], f[1])).tolist()) & tiles]  # fmt: skip
                 count = len(tiles)
@@ -410,6 +419,33 @@ def run_mixed(grid, b, hare, looks, hold, expect_floor):
             out[w] = (frames, counts, n + len(kept), d + doubtful)
             before[w] = kept
     return out
+
+
+def ceiling(grid, b, hare, looks, marks, every, hold, expect_floor) -> dict:
+    """At how many marks in play the ball lies in one of the tiles of mix1 to mix3, and how many the finders leave to be put right."""
+    used: dict = {}
+    run_mixed(grid, b, hare, looks, hold, expect_floor, used)
+    when = np.array(looks)
+    out = {s: collections.Counter() for s in ("near", "far")}
+    for m in marks:
+        near = int(when[np.abs(when - int(m["frame"])).argmin()])
+        if abs(near - int(m["frame"])) > every:
+            continue
+        c, at = out[m["side"]], (float(m["ball_x"]), float(m["ball_y"]))
+        c["marks"] += 1
+        inside = set(np.flatnonzero(grid.inside(*at)).tolist())
+        there = {}
+        for name, rows in (("hare", hare.get(near, [])), ("b", b.get(near, []))):
+            there[name] = any(np.hypot(f[0] - at[0], f[1] - at[1]) <= SEEN_PX for f in best(rows, TOP) if name == "hare" or f[2] >= expect_floor)  # fmt: skip
+        for k in (1, 2, 3):
+            held = bool(inside & used[f"b-hare-mix{k}"][near])
+            c[f"in a tile of mix{k}"] += held
+            c[f"in a tile of mix{k}, and Detector B sees it"] += held and there["b"]
+        right = m["b-hare-mix0_state"] == "right"
+        c["mix0 is right"] += right
+        c["right, or Detector B sees it"] += right or there["b"]
+        c["right, or either finder sees it"] += right or there["b"] or there["hare"]
+    return {s: dict(c) for s, c in out.items()}
 
 
 def run_watch(b, hare, people, looks, polygon, size, fps, margin=100.0, ball_px=None):  # fmt: skip
@@ -768,6 +804,9 @@ def write_called(a) -> None:
     game = read_game(a.game, playing=True)
     out = called(what, game, paths, rests, a.hare_margin, a.ball_px)
     more: dict = {w: {} for w in a.ways}
+    told: dict[
+        str, set
+    ] = {}  # the looks at which a way that checks its path refused the first one
     if a.marks:
         looks = [t for t in game["looks"] if any(p <= t < q for p, q in game["play"])]
         tile_s = len(game["grid"]) * TILE_S
@@ -790,6 +829,9 @@ def write_called(a) -> None:
             spent[way] = spent.get(way, spent.get(BASE.get(way, ""), 0.0))
             spent[way] += more_of_it.get("crops", 0) * a.crop_s + more_of_it.get("looks", 0) * AGAIN_S  # fmt: skip
             spent[way] += len(asked or {}) * ASKED_S
+            if receipt.get("checked"):
+                told[way] = set(receipt["checked"]["refused_first"])
+                spent[way] += receipt["checked"]["tiles"] * TILE_S + read_again_s(receipt)  # fmt: skip
             spent[way] += (choosings(way, receipt) - 1) * PATH_S * receipt["looks"]
             whole[way] = whole.get(way, whole.get(BASE.get(way, ""), set())) | {int(t) for t in asked or {}}  # fmt: skip
             given = json.loads((a.paths / way / "looks.json").read_bytes())["frames"]
@@ -798,11 +840,16 @@ def write_called(a) -> None:
         places = {w: {t: tuple(p[t]) for t in looks if not np.isnan(p[t][0])} for w, p in paths.items()}  # fmt: skip
         for way in a.ways:
             base = BASE.get(way, way)
-            if way not in whole or base not in places or not whole[way]:
+            if (
+                way not in whole
+                or base not in places
+                or not whole[way]
+                and way not in told
+            ):
                 continue
             extra = len(whole[way]) - (len(whole.get(base, ())) if base != way else 0)
             cost = extra * tile_s + spent[way] - (spent[base] if base != way else 0)
-            added = whole[way] - (whole.get(base, set()) if base != way else set())
+            added = told.get(way) or whole[way] - (whole.get(base, set()) if base != way else set())  # fmt: skip
             other = {int(t): tuple(xy) for t, xy in (what.get(way, {}).get("backwards") or {}).items()} or None  # fmt: skip
             more[way]["corrected"] = corrected(game, places[base], places[way], added, cost, other, whole[way])  # fmt: skip
         if a.strong:
@@ -811,7 +858,7 @@ def write_called(a) -> None:
                 base = BASE.get(way, way)
                 first = {}
                 if base != way and base in places:
-                    first = {"first": places[base], "added": whole.get(way, set()) - whole.get(base, set())}  # fmt: skip
+                    first = {"first": places[base], "added": told.get(way) or whole.get(way, set()) - whole.get(base, set())}  # fmt: skip
                 more[way]["against the strong path"] = against(game, strong, places[way], **first)  # fmt: skip
     for way, r in more.items():
         out[way] = out.get(way, {}) | r
@@ -851,18 +898,33 @@ def choosings(way: str, receipt: dict) -> int:
     return receipt["choosings"]
 
 
-def all_hours(tiles_mean, crops, least, players_every, looks=13_500, again=0.0, crop_s=CROP_S, choosings=1, asked=0.0) -> dict:  # fmt: skip
+def read_again_s(receipt: dict) -> float:
+    """Laptop seconds to read the looks of the rounds of --check: each on its own, or the whole video once more if that is less."""
+    once = receipt["looks"] * (USED_S + 7 * PASSED_S)
+    return sum(min(n * ASKED_S, once) for n in receipt["checked"]["tiles_by_round"])
+
+
+def all_hours(tiles_mean, crops, least, players_every, looks=13_500, again=0.0, crop_s=CROP_S, choosings=1, asked=0.0, read_s=0.0) -> dict:  # fmt: skip
     """Hours for 90 minutes with everything in them. The Hare looks every 8 frames as in the replay; or at every frame, with
     the replay's crops (``most``) or a single crop for each candidate (``least``; ``least_alone`` if the chip takes them one by
     one). Detector B looks as often in both. With them the milliseconds a frame of the Hare and its decoding. ``again``: the share
     of the video decoded once more, for a follower that goes backwards; its crops are in ``crops`` and ``least``. ``choosings``: how often
-    the path of the whole game is chosen; ``asked``: the share of looks that Detector B reads and searches after the game."""
-    rest = 8 * FILM_S + choosings * PATH_S + PLAYERS_S / players_every + tiles_mean * TILE_S + asked * ASKED_S  # fmt: skip
+    the path of the whole game is chosen; ``asked``: the share of looks that Detector B reads and searches after the game; ``read_s``: seconds a look to read the video for the tiles on the path."""
+    rest = 8 * FILM_S + choosings * PATH_S + PLAYERS_S / players_every + tiles_mean * TILE_S + asked * ASKED_S + read_s  # fmt: skip
     used = PICTURES if crops else 1  # Detector B sees one picture
     every_8 = (
         rest + used * USED_S + (8 - used) * PASSED_S + crops * crop_s + again * AGAIN_S
     )
     out = {"hours_every_8": round(looks * every_8 / 3600, 1)}
+    parts = {
+        "film": 8 * FILM_S,
+        "reading": used * USED_S + (8 - used) * PASSED_S + again * AGAIN_S + asked * ASKED_S + read_s,
+        "crops": crops * crop_s,
+        "tiles": tiles_mean * TILE_S,
+        "players": PLAYERS_S / players_every,
+        "choosing": choosings * PATH_S,
+    }  # fmt: skip
+    out |= {f"hours_of_{k}": round(looks * v / 3600, 2) for k, v in parts.items()}
     for name, hare_s in (("most", crops * crop_s), ("least", least * crop_s), ("least_alone", least * crop_s * CROP_ALONE)):  # fmt: skip
         frame = USED_S * (1 + again) + hare_s
         out[f"hours_every_frame_{name}"] = round(looks * (rest + 8 * frame) / 3600, 1) if crops else ""  # fmt: skip
@@ -882,6 +944,9 @@ def with_passes(rows: list[dict], receipts: dict[str, dict], tiles: int, crops: 
         r = dict(by.get(way) or by[BASE[way]])
         looks = int(r["looks"])
         mean = float(r["tiles_mean"]) + tiles * len(asked) / looks
+        check = receipt.get("checked") or {}
+        mean += check.get("tiles", 0) / looks
+        read_s = read_again_s(receipt) / looks if check else 0.0
         why = collections.Counter(v["why"].replace(" ", "-") for v in asked.values())
         said = [r.get("asked_by") or "", *(f"{k}:{n}" for k, n in sorted(why.items()))]
         whole = "hare" in way and not r.get("crops")
@@ -905,8 +970,9 @@ def with_passes(rows: list[dict], receipts: dict[str, dict], tiles: int, crops: 
             "again": round(again, 4),
             "asked_later": round(later, 6),
             "followers": mend.get("followers", 0),
+            "tiles_on_the_path": check.get("tiles", 0),
         }
-        out.append(r | all_hours(mean, used, least, receipt["players_every"], again=again, crop_s=crop_s, choosings=r["choosings"], asked=later) | {"seconds_a_crop": round(crop_s, 6)})  # fmt: skip
+        out.append(r | all_hours(mean, used, least, receipt["players_every"], again=again, crop_s=crop_s, choosings=r["choosings"], asked=later, read_s=read_s) | {"seconds_a_crop": round(crop_s, 6)})  # fmt: skip
     names = list(dict.fromkeys(k for r in out for k in r))
     return [{k: r.get(k, "") for k in names} for r in out]
 
@@ -1234,6 +1300,7 @@ def main(argv=None):
     ap.add_argument("--mixed", action="store_true", help="the Hare's own finds as well")
     ap.add_argument("--watch", action="store_true", help="the Hare around a few candidates, Detector B when asked")  # fmt: skip
     ap.add_argument("--fps", type=float, default=20.0, help="of the video, for --still and --watch")  # fmt: skip
+    ap.add_argument("--ceiling", help="marks.csv with the path of mix0: how many marks mix1 to mix3 and a repair can reach at most")  # fmt: skip
     ap.add_argument("--called", help="watched.json of a run with --watch")
     ap.add_argument("--paths", type=Path, help="for --called: folder of chosen paths")
     ap.add_argument("--game", help="for --called: NAME=PATH_DIR=table.json=ROWS[=ROWS]")
@@ -1270,6 +1337,13 @@ def main(argv=None):
         raise SystemExit(
             f"refused: {len(looks)} looks that both finders have on every {a.every}th frame"
         )
+    if a.ceiling:
+        with open(a.ceiling, newline="") as f:
+            marks = [r for r in csv.DictReader(f) if r["in_play"] == "1"]
+        got = ceiling(a.grid, b, hare, looks, marks, a.every, a.hold, a.expect_floor)
+        a.out.write_text(json.dumps(got, indent=1))
+        print(json.dumps(got, indent=1))
+        return None
     full = sum(len(b[t]) in SAVED_FULL for t in looks)
     print(
         f"band {rect}, {len(a.grid)} tiles; looks {len(looks)}; Detector B's saved list full at {full} of them"

@@ -35,6 +35,7 @@ SAME = 12  # px between two finders' finds of one thing
 NEAR_Y = 1000  # px from the top of a 2160 px picture: near the camera from here down, as the marks are split
 OUTSIDE_GAP_S = 10.0  # sightings beside the field this close in time are one passage
 STRIKE_PX, STRIKE_ROUNDS, PLAYING = 60, 5, 12
+CHECK_ROUNDS = 3  # how often a second finder looks at one tile on the chosen path
 ASK_ROUNDS = 3  # how often a second finder is asked where the chosen path is in doubt
 # The path chooser charges a find that lies far from the players (against spare balls). "off" charges nothing. "metres"
 # has the limits the degrees have in the middle of an 11v11 field, but the same everywhere on it. "beside" is the charge
@@ -589,6 +590,14 @@ def main(argv=None):
         "--ask-run", type=int, choices=(1, 3), default=1, help="looks for each doubt"
     )
     ap.add_argument(
+        "--check",
+        type=Path,
+        nargs="+",
+        help="a second finder's finds over the whole field: it sees one tile on the chosen path at every look, only its finds count "
+        f"there, and the path is chosen again, {CHECK_ROUNDS} rounds at most; where it still does not see the path for a second it is "
+        "asked for the whole field once (watch.check_path, watch.refused)",
+    )
+    ap.add_argument(
         "--repair",
         type=Path,
         nargs="+",
@@ -646,6 +655,8 @@ def main(argv=None):
         raise SystemExit("refused: --players-every is 1 or more, without --head-weight")
     if (a.ask or a.repair) and (a.strike_outside or saved):
         raise SystemExit("refused: --ask and --repair go without --strike-outside")
+    if a.check and (a.ask or a.repair or a.strike_outside or saved):
+        raise SystemExit("refused: --check goes alone")
     if a.near_far and not a.also:
         raise SystemExit("refused: --near-far needs --also")
     if a.outside_weight is not None and not 0 < a.outside_weight <= 1:
@@ -660,8 +671,8 @@ def main(argv=None):
             raise SystemExit("refused: --find-weights stands in place of --crowd")
         weights = read_weights(a.find_weights, clip["game_id"])
     also = a.also or []
-    ask, mend = a.ask or [], a.repair or []
-    for path in a.players if saved else a.finds + also + ask + mend + a.players:
+    ask, mend, check = a.ask or [], a.repair or [], a.check or []
+    for path in a.players if saved else a.finds + also + ask + mend + check + a.players:
         head = json.loads(path.read_bytes())
         named = head.get("source_sha256") or head.get("game")
         if named and named not in (clip["source_sha256"], clip["game_id"]):
@@ -711,6 +722,7 @@ def main(argv=None):
         )
     other = thin(join(ask)[0], people, a.every, a.start)[0] if ask else {}
     hare = thin(join(mend)[0], people, a.every, a.start)[0] if mend else {}
+    sure_finds = thin(join(check)[0], people, a.every, a.start)[0] if check else {}
     finds, people = thin(finds, people, a.every, a.start)
     people = fewer_players(people, a.players_every)
     a.out.mkdir(parents=True)
@@ -778,7 +790,39 @@ def main(argv=None):
                 finds, cost = repair(finds, first, starts, hare, passes, crops, clip["fps"], close)  # fmt: skip
                 followed = {k: followed.get(k, 0) + v for k, v in cost.items()}
                 todo = set()
+    checked: dict = {}
+    if check:
+        from training.experiments.hare.path_score import ball_diameter  # noqa: PLC0415
+        from training.experiments.hare.watch import check_path, refused  # noqa: PLC0415
+
+        size = ball_diameter(json.loads(a.field.read_bytes())["polygon"], tuple(clip["size"]))  # fmt: skip
+        rows = {int(t): f for t, f in finds.items()}
+        theirs = {int(t): f for t, f in sure_finds.items()}
+        if missing := rows.keys() - theirs.keys():
+            raise SystemExit(f"refused: no finds to check with at {len(missing)} looks")
+        tiles: dict[int, list] = {}
+        by_round: list[int] = []
+        while True:
+            places = {int(t): tuple(p[:2]) for t, p in chosen(ball_only=True).items() if int(t) in rows}  # fmt: skip
+            runs = refused(places, theirs, list(rows), clip["fps"], size)
+            if not by_round:
+                checked["refused_first"] = [t for r in runs for t in r]
+            rows, new = check_path(rows, theirs, places, tiles, size)
+            by_round.append(len(new))
+            finds = {str(t): f[:TOP] for t, f in rows.items()}
+            if not new or len(by_round) == CHECK_ROUNDS:
+                break
+        for run in runs:
+            t = run[len(run) // 2]
+            finds[str(t)] = theirs[t]
+            asked[str(t)] = {"why": "refused", "round": len(by_round)}
+        checked |= {"tiles": sum(by_round), "tiles_by_round": by_round}
+        checked["refused_last"] = [t for r in runs for t in r]
     path = chosen()
+    if check:
+        # places the last choosing took that no tile was put on
+        last = {int(t): tuple(p[:2]) for t, p in path.items() if int(t) in rows}
+        checked["never_checked"] = len(check_path(rows, theirs, last, tiles, size)[1].keys() - set(map(int, asked)))  # fmt: skip
     struck: list[dict] = []
     rounds, settled = 0, True
     if a.strike_outside:
@@ -828,6 +872,7 @@ def main(argv=None):
         "watched": watched,
         "asked": asked,
         "followed": followed,
+        "checked": checked,
         "ask_run": a.ask_run,
         "ask_rounds": asks,
         "ask_settled": sure,

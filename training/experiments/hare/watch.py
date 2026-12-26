@@ -30,6 +30,9 @@ much in 8 frames as it does in one look otherwise, so that a watch at every fram
 ``checked`` is for a finder whose score cannot say that it holds a wrong thing (2026-12-26): a second finder looks at one tile around
 the candidate and says it; only that finder's look over the whole field starts a candidate.
 
+``check_path`` and ``refused`` ask that second finder about a path that was already chosen (2026-12-26): one tile on the path at every
+look, and which stretches of the path it does not see.
+
 ``replay`` applies it to the saved finds of whole-field looks: a find counts only if a watched crop covers
 it. That shows what the path would lose and how many crops it would save, without searching again. With
 ``whole_finds`` another finder answers where the whole field is asked for, and the hare searches nothing at that look.
@@ -54,6 +57,7 @@ SIGNALS = ("still", "lonely", "jump")
 EMPTY_S, LONG_REST_S = 1.0, 5.0
 # a second finder is on the candidate with a find this good, so near; under MOST of the last OF looks: in doubt
 SURE, SURE_WIDTHS, MOST, OF, TILE = 0.2, 3.0, 2, 5, 560
+REFUSED_S = 1.0  # a path that finder does not see for this long is asked about
 PARTED_S = 0.5  # two followers this long at different places
 
 
@@ -330,6 +334,62 @@ def checked(
         "best": best,
         "places": places,
     }
+
+
+def sees(finds, at, diameter) -> bool:
+    """Has the second finder a find of ``SURE`` or more within ``SURE_WIDTHS`` ball widths of ``at``?"""
+    near = SURE_WIDTHS * max(diameter(at), 6.0)
+    return any(f[2] >= SURE and math.dist(f[:2], at) <= near for f in finds)
+
+
+def check_path(finds: dict, sure: dict, path: dict, tiles: dict, diameter) -> tuple[dict, dict]:  # fmt: skip
+    """``finds`` once the second finder ``sure`` saw a tile on every place of ``path``, and the new tiles ``{look: centre}``.
+
+    ``tiles`` ({look: centres}) holds those of earlier rounds and takes the new ones in. A place with ``SURE_WIDTHS`` ball widths around it
+    inside an earlier tile of its look needs none. In a tile only the finds of ``sure`` count."""
+    out, new = dict(finds), {}
+    for t, at in path.items():
+        near = SURE_WIDTHS * max(diameter(at), 6.0)
+        if any(max(abs(at[0] - c[0]), abs(at[1] - c[1])) <= TILE / 2 - near for c in tiles.get(t, ())):  # fmt: skip
+            continue
+        new[t] = tuple(at)
+        tiles.setdefault(t, []).append(tuple(at))
+
+        def inside(f, at=at):
+            return max(abs(f[0] - at[0]), abs(f[1] - at[1])) <= TILE / 2
+
+        rows = [f for f in out[t] if not inside(f)]
+        rows += [f for f in sure[t] if inside(f) and f not in rows]
+        out[t] = sorted(rows, key=lambda f: -f[2])
+    return out, new
+
+
+def refused(path: dict, sure: dict, looks: list[int], fps, diameter) -> list[list[int]]:
+    """The stretches of ``REFUSED_S`` or more of a finished path that the second finder does not see.
+
+    A look is refused if ``sure`` is on the path (``sees``) at fewer than ``MOST`` of the ``OF`` looks around it, those nearest of its half;
+    where the path has no place it is not on it."""
+    looks = sorted(looks)
+    step = min(b - a for a, b in zip(looks, looks[1:], strict=False))
+    halves: list[list[int]] = []
+    for t in looks:
+        if not halves or t - halves[-1][-1] > step:
+            halves.append([])
+        halves[-1].append(t)
+    runs: list[list[int]] = []
+    for half in halves:
+        said = [t in path and sees(sure[t], path[t], diameter) for t in half]
+        on = False
+        for i, t in enumerate(half):
+            first = max(0, min(i - OF // 2, len(half) - OF))
+            if sum(said[first : first + OF]) >= MOST:
+                on = False
+                continue
+            if not on:
+                runs.append([])
+            runs[-1].append(t)
+            on = True
+    return [r for r in runs if r[-1] - r[0] >= REFUSED_S * fps]
 
 
 def backwards(finds: dict, grid, fps: float, k: int, whole_finds: dict) -> tuple[dict, dict]:  # fmt: skip

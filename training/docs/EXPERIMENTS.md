@@ -15,12 +15,40 @@ Detector B for 1,000 looks. Strong path: share of 8,123 looks within 60 px of th
 | `mix0` | 195 (70%) | 50 | 145 | 159 | 244 | 1 | 24.0% | 6.7 | 0 | 50.7% |
 | `w1d` | 177 (63%) | 49 | 128 | 135 | 217 | 13 | 20.1% | 8.2 | 119 | 40.6% |
 | `w5d` | 165 (59%) | 50 | 115 | 137 | 210 | 7 | 33.4% | 8.1 | 105 | 49.7% |
+| `follow-g` | 154 (55%) | 55 | 99 | 135 | 225 | 18 | 10.5% | 5.6 | 90 | 49.6% |
+| `hare-f` | 149 (53%) | 57 | 92 | 129 | 238 | 15 | 10.7% | 6.7 | 118 | 43.0% |
 | `w5a` | 123 (44%) | 38 | 85 | 101 | 199 | 4 | 32.3% | 3.4 | 3 | 41.2% |
 | `w1e` | 120 (43%) | 27 | 93 | 92 | 196 | 8 | 16.1% | 6.9 | 97 | 39.0% |
 | `w1a` | 72 (26%) | 21 | 51 | 46 | 152 | 7 | 34.8% | 3.9 | 37 | 21.5% |
 
 All fail the closed rule against `b`; the nearest, `mix0d`, by 36 marks (95%: 13 to 62). **Reliable,** against the stand-in: `w1d` finds out 113 of 220 stretches on another place and corrects 9 for the rest of their length; `w1e` 113 and 4 of 220, `mix0d` 101 and 3 of 197, `w5d` 80 and 3 of 216. The marks have 0 to 3 such stretches, too few to judge.
 So the doubts notice about half, and what is then done with Detector B's answer puts almost nothing right. Five candidates held at once almost never ask: their longest hold on a wrong thing is 45 minutes.
+
+**`f` and `g`** (code `2f3e513f`). The limits 0.2 and 2 of 5 were read off Fairport 05.30's marks; Detector B was trained on all three games. Both fail against `b`: `f` by 88 marks (95%: 49 to 144), `g` by 83 (40 to 142). `g` is as good as `f`: with one checked candidate the Hare adds only the frames between the looks. Near the camera both keep
+close to `b` (57 and 55 of 70 against 63), far away they do not (92 and 99 of 210 against 174): one candidate starts from the best find of a single look, and the chooser's strength, all finds over time, is lost. The check itself works: by the marks the longest time to a doubt on a wrong thing is 5.7 s (`f`) and 8.5 s (`g`), with `w1a` it was 394 s.
+Droughts: `f` asks 1,016 times (885 from doubt), none unanswered for longer than 2.4 s, 12% of the asks at looks where Detector B has nothing of 0.2; `g` 772 times, the longest 14.2 s, 15%.
+
+## 2026-12-26 — Planned: Detector B checks the finished path (`b-hare-mix0p`), and at the Hare's best finds (`mix1` to `mix3`). Fixed before any of these paths is counted
+
+The signal was read on Fairport 05.30's marks; Detector B was trained on all three games.
+
+**Why.** The chooser is strong because it has all finds over time; `f` and `g` took them away. Here it keeps them, and Detector B looks at a few tiles behind it or in front of it. Behind it, on Fairport 05.30: at the finished path of `mix0` Detector B has a find of 0.2 or more within 3 ball widths at 2 or more of the 5 looks nearest the mark at
+180 of the 195 marks where the path is right and at 13 of the 65 where it is wrong (at 12 of the 20 where it is near the ball).
+
+**`mix0p`.** The Hare over the whole field, and the path chosen from its finds (`mix0`). Then, no number new (0.2, 3 ball widths and never under 6 px a width, 2 of 5, tile 560 px, all as in `f`):
+
+1. A round: at every look where the path has a place, bridged ones too, Detector B sees one tile centred on it, unless an earlier tile of that look holds the place with 3 ball widths around it. In a tile only Detector B's finds count from then on. If there was a new tile, the path is chosen again from what is left. Three rounds at most.
+2. A look is refused if Detector B is on the path at fewer than 2 of 5 looks, the five around it, because the game is over; at the end of a half the five nearest. Where the path has no place it is not on it. A refused stretch is a run of refused looks of 1 s or more from the first to the last.
+3. After the last round the whole field is asked for once for each stretch still refused, at its middle look, and there only Detector B's finds count. Then the path is chosen the last time. It is not checked again; the places it took without a tile are counted (`never_checked`).
+
+Charged: every tile, every reading again (each look on its own at 0.234 s, or the whole video at 0.056 s a look if that is less), every choosing, every ask.
+
+**`mix1`, `mix2`, `mix3`** are as defined on 2026-12-25: Detector B at the tile of its last best kept find and at those of the Hare's best finds, 1, 2 or 3 tiles a look; nothing is new.
+
+**Judged** by the closed rule against `b`. Fairport 05.30 shaped `mix0p`; Lakefront 06.07 and Fairport 05.28 are its test. With the table: at how many marks the ball lies in one of the 1, 2 or 3 tiles, and how many marks would be right if every one `mix0` misses and a finder sees within 60 px were put right
+(`two_stage_finds --ceiling`), so that it can be said how much of the way there was closed. "Found out" for `mix0p`: a look refused of the first path takes the place of the added look over the whole field.
+
+**What it cannot show.** As for `f`: tiles centred on the path, finds saved from tiles on a fixed grid.
 
 ## 2026-12-26 — Planned: the model's own wrong finds as "not the ball" examples, and as many random places as control. Fixed before the first frame is mined
 

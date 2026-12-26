@@ -18,6 +18,7 @@
 # The ways named d ask Detector B after the path is chosen, where the path is in doubt, and choose it again (clip_path --ask);
 # those named d3 ask at three looks side by side for each doubt. e and e3 follow one candidate forwards and once more backwards. In all four
 # every find of a look over the whole field that the path does not go through starts a follower both ways (clip_path --repair).
+# b-hare-mix0p has Detector B see one tile on the finished path and chooses it again (clip_path --check).
 # -Mixed and -Watch go together: one table of all ways for an ordinary PC. -PlayersEvery is the step at which these ways look for
 # players; Detector B on every tile, b-hare-near and b-hare-both keep players at every look. -Only counts some of the ways, and always b.
 # With slashes, -Only a,b/c,d counts them in rounds: after each one all tables of the ways chosen so far are in <Work>\round-<n>.
@@ -140,6 +141,7 @@ $base = @{}   # a way that asks where its path is in doubt, and the finds it sta
 if ($Watch) {
   foreach ($w in $ways) { if ($w -match '^b-hare-w\d+a$') { foreach ($s in 'd', 'd3') { $base[$w -replace 'a$', $s] = $w } } }
   foreach ($s in 'd', 'd3') { $base["b-hare-mix0$s"] = 'b-hare-mix0' }
+  $base['b-hare-mix0p'] = 'b-hare-mix0'
   $ways += @($base.Keys | Sort-Object)
 }
 foreach ($w in $Only) { if ($w -notin $ways) { Stop-Run "refused: there is no way $w" } }
@@ -153,18 +155,19 @@ for ($round = 1; $round -le $rounds.Count; $round++) {
   if ($Only) {
     $needed = @($Only) + 'b' + @($Only | Where-Object { $_ -match '^b-hare-w\d+(b|c|d3?|e3?)$' } | ForEach-Object { $_ -replace '[bcde]3?$', 'a' })
     if ($Only -match '^b-(hare-f|follow-g)$') { $needed += 'b-hare-w1a' }
-    if ($Only -match '^b-hare-mix0d3?$') { $needed += 'b-hare-mix0' }   # what the further looks corrected is told against these
+    if ($Only -match '^b-hare-mix(0d3?|0p|[123])$') { $needed += 'b-hare-mix0' }   # what the further looks corrected is told against these
     $ways = @($ways | Where-Object { $_ -in $needed })
   }
   if (-not $Still -and -not $Mixed -and -not $Watch) { $ways += 'b-players4' }
   $calls = @()
   # those that ask after the game choose their path several times: they start first
-  foreach ($w in @($ways | Where-Object { $_ -match '[de]3?$' }) + @($ways | Where-Object { $_ -notmatch '[de]3?$' })) {
+  foreach ($w in @($ways | Where-Object { $_ -match '([de]3?|0p)$' }) + @($ways | Where-Object { $_ -notmatch '([de]3?|0p)$' })) {
     $o = "$Work\out\$w"
     if (Test-Path "$o\marks.json") { continue }   # clip_path writes it last
     if (Test-Path $o) { Rename-Item $o "$w.unfinished-$(Get-Date -Format HHmmss)" }
     $call = @('-m', 'training.experiments.hare.clip_path', '--game-dir', $seg, '--field', $field, '--players') + $players
     $call += if ($w -eq 'b-players4') { @('--finds', "$Work\finds\b.json", '--players-every', '4') }
+      elseif ($w -eq 'b-hare-mix0p') { @('--finds', "$Work\finds\b-hare-mix0.json", '--check', "$Work\finds\b.json") }
       elseif ($base[$w]) { @('--finds', "$Work\finds\$($base[$w]).json", '--ask', "$Work\finds\b.json", '--ask-run', $(if ($w -match 'd3$') { '3' } else { '1' })) }
       else { @('--finds', "$Work\finds\$w.json") }
     if ($w -match '^b-hare-w\d+[de]3?$') { $call += @('--hare-margin', $margin) + $sized + @('--repair') + $HareRows }
@@ -202,6 +205,10 @@ for ($round = 1; $round -le $rounds.Count; $round++) {
            '--out', "$into\rows", '--require-clean', '--causes') + @($ways | ForEach-Object { "$_=$Work\causes-$_.json" }))
   }
   if (-not (Test-Path "$Work\at-marks\at_marks.csv")) { Run ($count + @('--marks', "$into\rows\marks.csv", '--out', "$Work\at-marks")) }
+  if ($Watch -and 'b-hare-mix0' -in $ways -and -not (Test-Path "$into\ceiling.json")) {   # the most mix1 to mix3 and a repair of mix0 can reach
+    Run (@('-m', 'training.experiments.hare.two_stage_finds', '--b') + $players + @('--hare') + $HareRows + @('--field', $field, '--every', '8',
+           '--ceiling', "$into\rows\marks.csv", '--out', "$into\ceiling.json"))
+  }
   # b-players4 stands in no tiles.csv, so of its line only the first three points count
   $judge = @('-m', 'training.experiments.hare.two_stage_finds', '--verdict', "$into\rows\marks.csv",
              "$into\rows\stretches_off_the_ball.csv", '--tiles', $tileFile)

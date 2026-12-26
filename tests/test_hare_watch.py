@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from training.experiments.hare import watch
 from training.experiments.hare.watch import (
     Watch,
     around,
@@ -265,3 +266,40 @@ def test_a_find_just_outside_every_crop_is_not_seen():
     seen, did = replay(looks, looks, grid, 20.0, 1)
     assert did["whole_field_looks"] == [True, False, False]
     assert [f[0] for f in seen[8]] == [f[0] for f in seen[16]] == [1000.0, 1128.0]
+
+
+def test_a_tile_on_the_path_lets_only_the_second_finder_speak_there():
+    wide = lambda at: 10.0  # noqa: E731
+    path = {0: (1000.0, 500.0), 8: (1010.0, 500.0)}
+    wrong, far = [1000.0, 500.0, 0.9], [3000.0, 500.0, 0.6]
+    finds = {0: [wrong, far], 8: [[1010.0, 500.0, 0.8]]}
+    sure = {0: [[1100.0, 500.0, 0.7], [3000.0, 500.0, 0.8]], 8: [[1012.0, 500.0, 0.5]]}
+    tiles: dict = {}
+    out, new = watch.check_path(finds, sure, path, tiles, wide)
+    assert new == path
+    # the first finder's own thing is gone, its other find stays, and what lies outside the tile is not given away
+    assert out[0] == [[1100.0, 500.0, 0.7], far]
+    assert out[8] == [[1012.0, 500.0, 0.5]]
+    # a place well inside a tile needs no other; one at its edge does
+    again = {0: (1100.0, 500.0), 8: (1010.0 + 260.0, 500.0)}
+    _, new = watch.check_path(out, sure, again, tiles, wide)
+    assert set(new) == {8} and len(tiles[8]) == 2
+
+
+def test_a_path_the_second_finder_does_not_see_for_a_second_is_refused():
+    wide = lambda at: 10.0  # noqa: E731
+    looks = [*range(0, 400, 8), *range(1000, 1400, 8)]
+    path = dict.fromkeys(looks, (1000.0, 500.0))
+    seen = {t: [[1005.0, 500.0, 0.3]] for t in looks}
+    assert watch.refused(path, seen, looks, 20.0, wide) == []
+    # nothing there at ten looks: the two at each end still have two of five
+    gone = seen | {t: [[1500.0, 500.0, 0.9]] for t in range(160, 240, 8)}
+    assert watch.refused(path, gone, looks, 20.0, wide) == [list(range(168, 232, 8))]
+    # a weak find is none, a path without a place is not seen, and a half's end is not borrowed from the other
+    weak = seen | {t: [[1000.0, 500.0, 0.19]] for t in range(360, 400, 8)}
+    assert watch.refused(path, weak, looks, 20.0, wide) == [list(range(368, 400, 8))]
+    empty = {t: p for t, p in path.items() if not 160 <= t < 240}
+    assert watch.refused(empty, seen, looks, 20.0, wide) == [list(range(168, 232, 8))]
+    # one short of a second is nothing
+    short = seen | {t: [] for t in range(160, 192, 8)}
+    assert watch.refused(path, short, looks, 20.0, wide) == []

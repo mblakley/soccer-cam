@@ -194,6 +194,26 @@ def test_the_hares_own_finds_with_a_few_tiles_or_crops():
     assert got["b-hare-both"][1][0] == len(grid)
 
 
+def test_the_ceiling_counts_tiles_and_what_a_repair_can_reach():
+    rect = two_stage_finds.field_band_rect([[100, 400], [7300, 400], [7400, 1500], [50, 1500]], 7680, 2160)  # fmt: skip
+    grid = two_stage_finds.Grid(rect)
+    bag, ball = [6000.0, 1200.0], [2000.0, 1300.0]
+    b = {0: [[*ball, 0.8, 20.0]], 8: [], 16: [[*ball, 0.1, 20.0]]}
+    hare = {0: [[*bag, 0.9, 8.0], [*ball, 0.3, 20.0]], 8: [[*bag, 0.9, 8.0]], 16: [[*ball, 0.3, 20.0]]}  # fmt: skip
+    mark = {"side": "near", "ball_x": ball[0], "ball_y": ball[1], "b-hare-mix0_state": "wrong"}  # fmt: skip
+    marks = [mark | {"frame": t} for t in (1, 8, 17)]
+    marks.append(mark | {"frame": 0, "side": "far", "b-hare-mix0_state": "right"})
+    got = two_stage_finds.ceiling(grid, b, hare, [0, 8, 16], marks, 8, "nearest", 0.2)
+    near = got["near"]
+    assert near["marks"] == 3 and near["mix0 is right"] == 0
+    # one tile goes to the bag at 0 and 8; two hold the ball at 0, and what was found there keeps its tile at 8
+    assert near["in a tile of mix1"] == 1 and near["in a tile of mix2"] == 3
+    assert near["in a tile of mix2, and Detector B sees it"] == 1  # 0.1 is no find
+    assert near["right, or Detector B sees it"] == 1
+    assert near["right, or either finder sees it"] == 2
+    assert got["far"]["right, or either finder sees it"] == 1
+
+
 def test_the_hare_around_a_few_candidates_asks_detector_b(tmp_path):
     """A spare ball at rest far from the players holds the hare; Detector B, asked once, finds the ball."""
     outline = [[100, 400], [7300, 400], [7400, 1500], [50, 1500]]
@@ -344,6 +364,18 @@ def test_a_way_that_asked_gets_its_looks_added():
     )
     # nothing was asked, and choosing once more still costs 0.09 s a look
     assert got["b-hare-mix0d"]["hours_every_8"] > got["b-hare-mix0"]["hours_every_8"]
+    # 1,500 tiles on the path in three rounds: the first reads the video once more, the others look for their own
+    path = {"looks": 1000, "checked": {"tiles": 1500, "tiles_by_round": [1000, 400, 100]}}  # fmt: skip
+    again = 1000 * 0.0558 + 1000 * 0.0558 + 100 * 0.234
+    assert two_stage_finds.read_again_s(path) == pytest.approx(again)
+    receipts["b-hare-mix0p"] = receipts["b-hare-mix0"] | path | {"asked": asked, "choosings": 4}  # fmt: skip
+    got = {r["way"]: r for r in two_stage_finds.with_passes(rows, receipts, 60, 281)}
+    mine, plain = got["b-hare-mix0p"], got["b-hare-mix0"]
+    assert mine["tiles_mean"] == 1.5 + 20 * 60 / 1000 and mine["tiles_on_the_path"] == 1500  # fmt: skip
+    more = 13.5 * (again + 2700 * 0.165 + 3 * 90 + 20 * 0.234) / 3600
+    assert mine["hours_every_8"] - plain["hours_every_8"] == pytest.approx(more, abs=0.1)  # fmt: skip
+    parts = sum(v for k, v in mine.items() if k.startswith("hours_of_"))
+    assert parts == pytest.approx(mine["hours_every_8"], abs=0.08)
     with pytest.raises(SystemExit, match="how often"):
         two_stage_finds.with_passes(rows, {"b": {"players_every": 1}}, 60, 281)
     with pytest.raises(SystemExit, match="no row"):

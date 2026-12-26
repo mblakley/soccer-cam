@@ -642,3 +642,43 @@ def test_without_a_camera_the_ball_takes_the_same_path(tmp_path, mock_file_syste
     from video_grouper.inference import experiment_framer
 
     assert experiment_framer.blank_bounds.__name__ == "blank_bounds"  # put back
+
+
+def test_the_finished_path_is_checked_at_a_tile_and_chosen_again(tmp_path, mock_file_system, monkeypatch):  # fmt: skip
+    """For four seconds a bag looks better to the first finder than the ball. The second finder sees nothing there, and for four other seconds
+    only it sees the ball."""
+    game = {"game_id": "g", "source_sha256": "g", "size": SIZE, "n": 800, "fps": 20.0}
+    monkeypatch.setattr(clip_path, "read_game", lambda folder: (game, {"samples": []}))
+    looks = range(0, 800, 8)
+    ball = {t: [3000.0 + t, 600.0, 0.5] for t in looks}
+    bag, spot = [5500.0, 900.0, 0.9], [1000.0, 700.0, 0.4]
+    first = {str(t): [bag, ball[t]] if 200 <= t < 280 else [spot] if 400 <= t < 480 else [ball[t]] for t in looks}  # fmt: skip
+    second = {str(t): [[*ball[t][:2], 0.8]] for t in looks}
+    rows = write(tmp_path / "first.json", {"frames": first, "people": first})
+    other = write(tmp_path / "second.json", {"frames": second})
+    field = write(tmp_path / "field.json", {"polygon": FIELD})
+    calls = []
+
+    def choose(clip, field, finds, *more):
+        calls.append(finds)
+        return {t: [*max(f, key=lambda r: r[2])[:2], "chosen"] for t, f in finds.items() if f}  # fmt: skip
+
+    monkeypatch.setattr(clip_path, "choose", choose)
+    args = ["--game-dir", tmp_path, "--field", field, "--players", rows, "--finds"]
+    args += [rows, "--every", 8, "--check", other, "--out", tmp_path / "out"]
+    clip_path.main([str(a) for a in args])
+    receipt = json.loads((tmp_path / "out" / "cpu-receipt.json").read_text())
+    did = receipt["checked"]
+    # a tile at every look, then at the ten where the path went to the ball, which was in no tile there
+    assert did["tiles_by_round"] == [100, 10, 0] and did["tiles"] == 110
+    assert {208, 240, 264, 440} <= set(did["refused_first"])
+    assert 216 not in did["refused_last"] and 440 in did["refused_last"]
+    # the first finder never saw the ball around 440: the whole field is asked for once there
+    assert list(receipt["asked"].values()) == [{"why": "refused", "round": 3}]
+    (t,) = receipt["asked"]
+    assert 400 <= int(t) < 480 and did["never_checked"] == 0
+    given = json.loads((tmp_path / "out" / "looks.json").read_text())["frames"]
+    assert given[t] == second[t] and given["216"] == second["216"]
+    assert len(calls) == receipt["choosings"] == 4
+    with pytest.raises(SystemExit, match="alone"):
+        clip_path.main([str(a) for a in [*args[:-1], tmp_path / "no", "--ask", other]])
