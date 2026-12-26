@@ -2,6 +2,7 @@
 
 import json
 import logging
+import sys
 import threading
 
 import av
@@ -299,6 +300,36 @@ def test_an_intel_decoder_is_used_and_gives_every_picture(
     assert "encoding on the graphics chip" in caplog.text
     assert "starting again" not in caplog.text
     assert _pts(out) == _pts(tmp_path / "in.mp4")
+
+
+def test_after_a_standstill_the_film_is_made_without_the_chip(
+    tmp_path, monkeypatch, caplog
+):
+    caplog.set_level(logging.INFO)
+    _stand_in_chip(monkeypatch)
+    monkeypatch.setattr(intel_video, "chip_allowed", False)
+    _render(tmp_path, "cpu.mp4", render_decoder="hardware", render_encoder="hardware")
+    assert "on the graphics chip" not in caplog.text
+    assert "starting again" not in caplog.text
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a Windows library")
+def test_d3d12_stays_loaded_once_the_chip_is_used():
+    """Unloading it when Intel's decoder closed could wait forever."""
+    import ctypes
+    import subprocess
+
+    code = (
+        "import ctypes; from video_grouper.utils import intel_video as v; "
+        "v.keep_d3d12_loaded(); f = ctypes.WinDLL('kernel32').GetModuleHandleW; "
+        "f.restype = ctypes.c_void_p; print(bool(f('d3d12.dll')))"
+    )
+    try:
+        ctypes.WinDLL("d3d12.dll")
+    except OSError:
+        pytest.skip("no d3d12.dll here")
+    shown = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert shown.stdout.strip() == "True"
 
 
 def test_an_intel_decoder_keeps_the_source_clock_to_the_last_picture(

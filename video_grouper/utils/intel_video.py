@@ -5,10 +5,14 @@ decoder copies pictures back afterwards, which takes several times as long as th
 decoding. ``av`` is imported inside the functions: the tray bundle does not have it.
 """
 
+import functools
 import heapq
+import logging
 import sys
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any, cast
+
+from video_grouper.pipeline import standstill
 
 if TYPE_CHECKING:
     from av.packet import Packet
@@ -16,7 +20,28 @@ if TYPE_CHECKING:
     from av.video.frame import VideoFrame
     from av.video.stream import VideoStream
 
+logger = logging.getLogger(__name__)
+
 DECODERS = {"hevc": "hevc_qsv", "h264": "h264_qsv"}
+
+# False in a child process started after the graphics chip stood still: video is then
+# decoded and encoded on the CPU.
+chip_allowed = True
+
+
+@functools.cache
+def keep_d3d12_loaded() -> None:
+    """Closing Intel's decoder or encoder unloads d3d12.dll when nothing else uses it.
+    That unloading sometimes waits forever for one of its own threads. Held once, the
+    library stays until the process ends. Call it before using Intel's codecs."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+
+    try:
+        ctypes.WinDLL("d3d12.dll")  # ctypes never unloads a library
+    except (AttributeError, OSError) as exc:
+        logger.info("no d3d12.dll on this PC (%s)", exc)
 
 
 class IntelDecodeError(OSError):
@@ -35,17 +60,26 @@ class IntelDecoder:
         import av
 
         name = DECODERS.get(stream.codec_context.name)
-        if sys.platform != "win32" or name is None:
+        if sys.platform != "win32" or name is None or not chip_allowed:
             raise ValueError("no Intel decoder for this video")
+        keep_d3d12_loaded()
         self.name = name
-        self._context = cast("VideoCodecContext", av.CodecContext.create(name, "r"))
+        self._context: VideoCodecContext | None = cast(
+            "VideoCodecContext", av.CodecContext.create(name, "r")
+        )
         self._context.extradata = stream.codec_context.extradata
         self._time_base = stream.time_base
         self._waiting: list[int] = []
 
+    def close(self) -> None:
+        with standstill.watched():
+            self._context = None  # its last reference: this closes the chip's decoder
+
     def decode(self, packet: "Packet") -> "Iterator[VideoFrame]":
         """The pictures ready after this packet. The demuxer's last packet is empty
         and asks for those still held."""
+        if self._context is None:
+            raise ValueError("the decoder is closed")
         last = not packet.size
         if not last:
             if packet.pts is None:
@@ -80,6 +114,7 @@ class IntelContainer:
             yield from self._decoder.decode(packet)
 
     def close(self) -> None:
+        self._decoder.close()
         self._container.close()
 
     def __enter__(self) -> "IntelContainer":
