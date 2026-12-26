@@ -23,7 +23,8 @@ in one place for `T` seconds and was alone in this sense all that time. A find s
 ball; not more time on a wrong object; not more passages beside the field; the ball in the picture in play at not fewer marks; no hard case lost that `beside` has right; and together at least 3 of the 7 places with the goalkeeper right.
 
 **Kicks,** from the saved finds, without marks: of the stays the charge strikes, those that end with the thing moving off within 1 s, a ball that waited for a goal kick, a corner or a free kick. At the first two looks after it moves, `alone` must have the path on it
-wherever `beside` has. Their number is given for each game. For information: the share of struck looks at all marks, stoppages included, for the chosen `T`.
+wherever `beside` has. Set before any of it was read: it is a kick only if the thing covers the way to the second look at more than 8 m/s, faster than a person starts from standing; without that a goalkeeper walking off would count. A short tap is missed,
+and the stays that end slower, or just are not found any more, are counted beside it. Their number is given for each game. For information: the share of struck looks at all marks, stoppages included, for the chosen `T`.
 
 **What the held-out game Sullivan 06.06 compares, written now:** the one form that goes there against the release, by the points of the charge rule as they stand, with `T` and everything else frozen before the game is opened. Nothing is compared with `beside` there.
 

@@ -6,8 +6,9 @@ The rule is in EXPERIMENTS.md, "a charge for what stays alone", and was closed b
              ``MOST`` in play is chosen. Zero seconds stand for the charge in metres at every look on the field.
 ``kicks``    the stays that the charge strikes and that end with the thing moving off: a ball that waited for a goal kick, a corner or a
              free kick. It moves off if, within ``OFF_S`` of the last look in its place, two looks one after another have no find there but
-             one that it can have reached, and the second lies further away. At those two looks the path with the charge
-             must be on it wherever the path without it is.
+             one that it can have reached, and the second lies further away. It is a kick if it covers the way to the second look at
+             more than ``KICK_M_S``; slower is a person walking off, or a short tap, which this check leaves out and counts.
+             At those two looks of a kick the path with the charge must be on it wherever the path without it is.
 ``verdict``  every point, from the tables of both paths, the table of test cases and the kicks.
 
 ``seconds`` and ``kicks`` take the finds and players just as the path chooser gets them: they start it with the arguments
@@ -28,11 +29,10 @@ from pathlib import Path
 
 import numpy as np
 
-from training.data_prep.holdout_args import add_holdout_args
 from training.experiments.hare import clip_path, run_version
-from training.experiments.hare.common import load_hare_holdout, refuse_role
+from training.experiments.hare.common import holdout_lists, refuse_role
 from training.experiments.hare.game_table import load
-from training.experiments.hare.path_score import ball_diameter, reachable
+from training.experiments.hare.path_score import BALL_M, ball_diameter, reachable
 from video_grouper.inference import experiment_framer as framer
 
 SCHEMA = "hare_alone_rule/1"
@@ -41,6 +41,7 @@ MOST = 0.01  # of the looks with the right ball in play
 SAME_PX = 24.0  # a find this close to the ball's place is the ball
 ON_PX = 30.0  # the path is on a find; the chooser moves it a little when it smooths
 OFF_S = 1.0
+KICK_M_S = 8.0  # faster than a person starts from standing
 NEAR_Y = clip_path.NEAR_Y
 PLACES = 3  # of those with the goalkeeper
 
@@ -132,7 +133,7 @@ def seconds(a) -> dict:
     way = load(a.work)
     with a.judged.open(newline="", encoding="utf-8") as f:
         judged = {int(r["frame"]): (float(r["known_x"]), float(r["known_y"]), r["in_play"] == "1") for r in csv.DictReader(f)}  # fmt: skip
-    given = chooser_input(a.chooser, load_hare_holdout(a).games)
+    given = chooser_input(a.chooser, holdout_lists(a.holdout)[1])
     times, rows, alone = given["times"], given["rows"], alone_in(given)
     frames = [int(t) for t in np.rint(np.asarray(times) * way["fps"])]
     found = {0.0: shares(struck_at_the_ball(frames, rows, alone, judged))}
@@ -182,6 +183,14 @@ def moves_off(times, rows, stay: dict, px: float, diameter) -> list[tuple] | Non
     return None
 
 
+def speed(times, stay: dict, moved, diameter) -> float:
+    """Metres a second from the thing's place to where it is at the second look, by the ball's size there."""
+    k, xy = moved[1]
+    size = (diameter(stay["xy"]) + diameter(xy)) / 2
+    metres = float(np.hypot(*(np.asarray(xy) - stay["xy"]))) / size * BALL_M
+    return metres / float(times[k] - times[stay["last"]])
+
+
 def on(path, t: int, xy) -> bool:
     return bool(np.hypot(*(path[t] - xy)) <= ON_PX)  # False without a position
 
@@ -190,28 +199,35 @@ def kicks(a) -> dict:
     before, after = load(a.before), load(a.after)
     if before["source"] != after["source"]:
         raise SystemExit("refused: the two paths are of different games")
-    given = chooser_input(a.chooser, load_hare_holdout(a).games)
+    given = chooser_input(a.chooser, holdout_lists(a.holdout)[1])
     times, rows = given["times"], given["rows"]
     cfg = replace(given["cfg"], play_alone_s=a.seconds)
     diameter = ball_diameter(before["polygon"], before["size"])
     found = stays(times, rows, alone_in(given), cfg)
-    out = []
+    out, gone, walked = [], 0, 0
     for s in found:
         moved = moves_off(times, rows, s, cfg.play_alone_px, diameter)
         if moved is None:
+            gone += 1
+            continue
+        fast = speed(times, s, moved, diameter)
+        if fast <= KICK_M_S:
+            walked += 1
             continue
         looks = [(round(float(times[j] * before["fps"])), xy) for j, xy in moved]
         was, now = ([on(p["path"], t, xy) for t, xy in looks] for p in (before, after))
         out.append(
             {"from_s": round(float(times[s["first"]]), 1), "to_s": round(float(times[s["last"]]), 1)}
-            | {"xy": [round(float(v)) for v in s["xy"]], "without_the_charge": was, "with_it": now}
+            | {"xy": [round(float(v)) for v in s["xy"]], "m_s": round(fast, 1), "without_the_charge": was, "with_it": now}
             | {"lost": any(x and not y for x, y in zip(was, now, strict=True))}
         )  # fmt: skip
     return {
         "seconds": a.seconds,
         "stays_struck": len(found),
         "they_last_s": round(float(sum(times[s["last"]] - times[s["first"]] for s in found)), 1),
-        "moved_off": len(out),
+        "kicked": len(out),
+        "moved_off_slower": walked,
+        "not_found_any_more": gone,
         "followed_without_the_charge": sum(any(k["without_the_charge"]) for k in out),
         "lost": sum(k["lost"] for k in out),
         "kicks": out,
@@ -279,7 +295,7 @@ def main(argv=None):
     k.add_argument("--after", type=Path, required=True)
     k.add_argument("--seconds", type=float, required=True)
     for p in (s, k):
-        add_holdout_args(p)
+        p.add_argument("--holdout", type=Path, required=True)
         p.add_argument("chooser", nargs="+", help="after --: the arguments of clip_path")  # fmt: skip
     v.add_argument("--game", nargs="+", required=True, metavar="NAME=TABLE=KICKS")
     v.add_argument("--cases", type=Path, required=True)

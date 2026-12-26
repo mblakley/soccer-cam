@@ -19,7 +19,6 @@ param(
   [double]$Seconds = 0,
   [string]$Cases,
   [string[]]$Keepers = @(),
-  [string]$Server = '192.168.86.152',
   [string]$Python
 )
 $ErrorActionPreference = 'Stop'
@@ -46,8 +45,7 @@ New-Item -ItemType Directory -Force $Work | Out-Null
 Run $Python @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--basetemp', "$Work\pytest", 'tests/test_hare_alone_rule.py',
       'tests/test_clip_framer.py', 'tests/test_hare_case_table.py', 'tests/test_hare_cameras_apart.py')
 
-$held = @('--holdout', 'training/holdouts/hare.json', '--registry', "\\$Server\video\training_data\game_registry.json",
-          '--holdout-sets-dir', "\\$Server\training\far_label")   # only a job of the queue can read the shares
+$held = @('--holdout', 'training/holdouts/hare.json')
 # name in the paths = folder of the saved inputs; the first one chooses
 $games = [ordered]@{ game = 'lakefront0607'; fairport0528 = 'fairport0528'; fairport0530 = 'fairport0530' }
 function Get-Chooser([string]$name, [string]$crowd) {

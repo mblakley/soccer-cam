@@ -56,9 +56,33 @@ def test_a_ball_that_waited_for_its_kick_moves_off():
     stay = {"xy": np.array([1000.0, 700.0]), "first": 0, "last": 19}
     moved = ar.moves_off(TIMES, rows, stay, 24.0, lambda xy: 10.0)
     assert [(j, xy.tolist()) for j, xy in moved] == [(20, [1060.0, 700.0]), (21, [1120.0, 700.0])]  # fmt: skip
+    assert (
+        round(ar.speed(TIMES, stay, moved, lambda xy: 10.0), 1) == 6.6
+    )  # 120 px, 2.64 m in 0.4 s
     # a thing that is only not found any more has not moved
     gone = [r[:1] if k <= 19 else r[1:] for k, r in enumerate(rows)]
     assert ar.moves_off(TIMES, gone, stay, 24.0, lambda xy: 10.0) is None
+
+
+def test_only_a_kick_asks_for_the_path_and_the_rest_is_counted(monkeypatch, tmp_path):
+    """The ball's size makes the same steps a kick (13 m/s) or somebody walking off (6.6 m/s)."""
+    rows = kicked()
+    still = np.array([[1000.0, 700.0]] * 160)
+    follows = still.copy()
+    follows[80:, 0] = [1000 + (t // 4 - 19) * 60 for t in range(80, 160)]
+    ways = {"before": follows, "after": still}
+    monkeypatch.setattr(ar, "load", lambda p: {"source": "s", "fps": 20.0, "polygon": [], "size": (1, 1), "path": ways[p.name]})  # fmt: skip
+    monkeypatch.setattr(ar, "holdout_lists", lambda p: ([], []))
+    given = {"times": TIMES, "rows": rows, "cfg": CFG}
+    monkeypatch.setattr(ar, "chooser_input", lambda *_: given)
+    monkeypatch.setattr(ar, "alone_in", lambda _: [np.array([k <= 19, False]) for k in range(40)])  # fmt: skip
+    args = argparse.Namespace(before=tmp_path / "before", after=tmp_path / "after", seconds=2.0, holdout=None, chooser=[])  # fmt: skip
+    monkeypatch.setattr(ar, "ball_diameter", lambda *_: lambda xy: 5.0)
+    got = ar.kicks(args)
+    assert (got["kicked"], got["moved_off_slower"], got["lost"]) == (1, 0, 1)
+    monkeypatch.setattr(ar, "ball_diameter", lambda *_: lambda xy: 10.0)
+    got = ar.kicks(args)
+    assert (got["kicked"], got["moved_off_slower"], got["lost"]) == (0, 1, 0)
 
 
 def test_the_shortest_time_that_spares_the_right_ball_is_chosen():
