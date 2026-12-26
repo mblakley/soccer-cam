@@ -2,6 +2,34 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Mended before the count: what a pointer way may see, its intervals and its hours; and two forms that keep the last place (`-keep`, `-keepc`). Written before any row of a way in the scorer's order is read
+
+An independent review read the code of these counts. Four faults touch the rows of every way with a few tiles; they are mended before the ways in the scorer's order, the candidate and the row with the Hare at every second look are counted. A count of the first of these on the unmended code was running when this was written; it is not used.
+
+**Mended.**
+
+1. *A find of a tile that was not looked at.* The tiles overlap by 64 px, and a find in the overlap was given to a way if any tile it lies in was looked at. Now only if the tile whose centre is nearest to it was. The saved finds do not say which tile made them, so this is the strict reading; the truth lies between the two. Measured from the finds alone, balls handed over in raw order fall from 188 to 184 of 280 (K = 1), 200 to 198, 201 to 201 and 216 to 214 (K = 2, 3, 6) on Fairport 05.30, and from 318 to 297 of 504, 343 to 328, 361 to 347 and 375 to 369 on Lakefront 06.07.
+2. *The Hare at every second look:* the scorer now reads only the looks at which the Hare searched. The plan below had left that as a flattering remainder.
+3. *A half begins anew:* Detector B's last place and the players seen last no longer cross the half-time gap. The players belong to every way that has them at every 4th look.
+4. *Intervals.* The passages are drawn again and again; the net count of a draw was divided by the marks of the game and not by the marks of that draw. Now by its own. All intervals from here on are of this kind.
+
+**Hours.** The tile between two looks is charged only where the path has a place. The second choosing needs the frames between the looks, so the film is read once more: 0.21 h, of which 0.05 was charged. The hours reported come from `tiles-all.csv`. The hours in the printed game table charge `-twice` double and are not used.
+
+**A folder is one setting.** `count_ways` writes down the inputs and options a folder was begun with and refuses to go on with others.
+
+**Said beside the rule, no change of it.** The closed rule judges "right", within 5 degrees, which is looser than the goal of 3 ball widths. After the review, on 2026-12-26, the same paired interval for "within 3 widths" was added beside it.
+
+**Limits that stay.** The tile between two looks and the centred square of `-keepc` are cut from the finds of a fixed grid; a live tile centred there would see a ball at its edge worse and a ball at a grid edge better. Detector B's saved list ends at 12 finds a frame, so a ball in a tile looked at can be missing if 12 surer finds lie elsewhere; how often such a tile has no find in the list is counted. "Gaps over 5 s" counts all stretches without a position; the closed rule's stretches count if a mark in play lies in them, whole; two sightings 101 frames apart count as 5.05 s. A look that a finder lacks shifts the count of every second look. Near and far part at 1,000 px in a picture 2,160 high.
+
+**Two forms that keep the last place.** They were found afterwards on these two games, by a replay with a copy of the chooser: K = 3 in raw order went from 212 to 226 right of 280 and from 443 to 447 of 504 with the centred form. That replay had the unmended rule of point 1. Today a pointer way forgets Detector B's last place as soon as one look finds nothing.
+
+- `-keep`: the last place is Detector B's best kept find of 0.2 or more at the latest look that had one, in the same half. The grid tile that holds it is looked at until a new find of 0.2 or more replaces it.
+- `-keepc`: the same with a square of 560 px centred on the last place in place of the grid tile. It counts as a tile of its own at every look. Its finds are all saved finds inside it.
+
+Counted on both games: `b-hare3-prev-keep` and `-keepc` against `b-hare3-prev`, and for the candidate's K `b-hareKs-prev-keep` and `-keepc` against `b-hareKs-prev`. Judged by the closed rule against `b` with the hours. A form is "better than its twin" only if the interval of the marks right lies above zero on both games and it has no stretch over 5 s off the ball where the twin has none; else "not shown to be better". Printed beside it: time on a wrong object and the longest hold away from the strong path, because a kept place can hold a wrong thing. If a form is better than its twin for the candidate's K, the candidate takes it as its first path; if both are, the one with more marks right on both games together. 0.2 is not changed.
+
+**Order in one folder a game:** the ways in the scorer's order and their twins, `b-hare3-prev-keep` and `-keepc`, the Hare at every second look with its second choosing, and `b-hare6-prev-twice` once more under the mended rule; then, with K chosen, the candidate's forms.
+
 ## 2026-12-26 — Result, second game: with a second choosing `b-hare6-prev` has 86% of the marks within 3 widths on Lakefront 06.07 and fails the closed rule by the interval only
 
 Detector B was trained on this game too. MacBook, commit 25248a80, 504 marks in play (near 98, far 406). Players at every look for `b` and `b-hare6-prev`, at every 4th for `b-hare-h`. "With strips" waits for the measured ratio.
