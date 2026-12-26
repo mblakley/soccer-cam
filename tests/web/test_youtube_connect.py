@@ -9,6 +9,7 @@ import subprocess
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+import requests
 from fastapi.testclient import TestClient
 
 from video_grouper.api_integrations.ttt_api import saved_session_path
@@ -502,42 +503,124 @@ def test_no_channel_is_surfaced_not_hidden(tmp_path, publisher):
     assert "create_channel" not in _render_youtube_section(tmp_path)
 
 
-def test_quota_callback_requires_both_cloud_permissions(
-    client, publisher, tmp_path, monkeypatch
+def _google_grants(monkeypatch, *scopes, email="a@x.com"):
+    """Google's answer to the code, through the real sign-in library: it objects
+    by itself when fewer permissions come back than were asked for."""
+    granted = [
+        "openid",
+        "https://www.googleapis.com/auth/userinfo.email",
+        *(f"https://www.googleapis.com/auth/{scope}" for scope in scopes),
+    ]
+    answer = requests.Response()
+    answer.status_code = 200
+    answer.headers["content-type"] = "application/json"
+    answer.request = requests.Request("POST", "https://google.example").prepare()
+    answer._content = json.dumps(
+        {
+            "access_token": "at",
+            "refresh_token": "rt",
+            "token_type": "Bearer",
+            "expires_in": 3599,
+            "id_token": _jwt({"email": email}),
+            "scope": " ".join(granted),
+        }
+    ).encode()
+    monkeypatch.setattr(requests.Session, "request", lambda *a, **k: answer)
+
+
+def _state(client, start):
+    resp = client.get(f"{start}?return_to=/setup/youtube", follow_redirects=False)
+    return parse_qs(urlparse(resp.headers["location"]).query)["state"][0]
+
+
+_PROJECTS_BOX = "Manage your Cloud Platform projects"
+_SERVICES_BOX = "Manage your Google API service configuration"
+
+
+@pytest.mark.parametrize(
+    ("checked", "named"),
+    [
+        ((), {_PROJECTS_BOX, _SERVICES_BOX}),
+        (("cloudplatformprojects",), {_SERVICES_BOX}),
+        (("service.management",), {_PROJECTS_BOX}),
+    ],
+)
+def test_an_unchecked_cloud_permission_is_named_with_a_way_back(
+    client, publisher, tmp_path, monkeypatch, checked, named
 ):
-    """Granular consent: a parent can untick one box (seen live 2026-11-27)."""
     _write_publisher_token(tmp_path)
     monkeypatch.setattr(youtube_connect, "_account_email", lambda creds: "a@x.com")
-    resp = client.get("/auth/youtube/quota/start", follow_redirects=False)
-    state = parse_qs(urlparse(resp.headers["location"]).query)["state"][0]
-    only_projects = "openid https://www.googleapis.com/auth/cloudplatformprojects"
-    monkeypatch.setattr(
-        youtube_upload,
-        "make_publisher_flow",
-        lambda *a, **k: _FakeFlow("a@x.com", scope=only_projects),
-    )
+    state = _state(client, "/auth/youtube/quota/start")
+    _google_grants(monkeypatch, *checked)
     resp = client.get(f"/auth/youtube/quota/callback?code=the-code&state={state}")
     assert resp.status_code == 400
-    assert "tick" in resp.text and "both" in resp.text
+    assert {box for box in (_PROJECTS_BOX, _SERVICES_BOX) if box in resp.text} == named
+    assert 'href="/auth/youtube/quota/start?return_to=/setup/youtube"' in resp.text
+    assert "Scope has changed" not in resp.text
     assert youtube_connect._job["provisioner"] is None
 
 
-def test_connect_requires_the_youtube_upload_permission(
+def test_an_unchecked_youtube_permission_is_named_with_a_way_back(
     client, publisher, tmp_path, monkeypatch
 ):
-    """Granular consent on the YouTube screen too: without upload, every
-    upload would 403 later while the dashboard said 'connected'."""
-    resp = client.get("/auth/youtube/connect", follow_redirects=False)
-    state = parse_qs(urlparse(resp.headers["location"]).query)["state"][0]
-    readonly_only = "openid https://www.googleapis.com/auth/youtube.readonly"
-    monkeypatch.setattr(
-        youtube_upload,
-        "make_publisher_flow",
-        lambda *a, **k: _FakeFlow("a@x.com", scope=readonly_only),
-    )
+    """Without it every upload would fail later while the page said connected."""
+    state = _state(client, "/auth/youtube/connect")
+    _google_grants(monkeypatch)
     resp = client.get(f"/auth/youtube/connect/callback?code=the-code&state={state}")
-    assert resp.status_code == 400 and "every" in resp.text
+    assert resp.status_code == 400
+    assert "check <strong>Manage your YouTube account</strong>" in resp.text
+    assert 'href="/auth/youtube/connect?return_to=/setup/youtube"' in resp.text
+    assert "Scope has changed" not in resp.text
     assert not (tmp_path / "youtube" / "token.json").exists()
+
+
+@pytest.mark.parametrize("scopes", [("youtube",), ("youtube", "youtube.upload")])
+def test_a_checked_youtube_permission_connects(
+    client, publisher, tmp_path, monkeypatch, scopes
+):
+    """Also when Google adds one that was given earlier."""
+    state = _state(client, "/auth/youtube/connect")
+    _google_grants(monkeypatch, *scopes)
+    resp = client.get(
+        f"/auth/youtube/connect/callback?code=the-code&state={state}",
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303
+    saved = json.loads((tmp_path / "youtube" / "token.json").read_text())
+    assert saved["refresh_token"] == "rt" and saved["client_id"] == PUBLISHER_ID
+
+
+@pytest.mark.parametrize("page", ["/auth/youtube/connect", "/auth/youtube/quota/start"])
+def test_cancel_on_googles_page_offers_another_try(
+    client, publisher, tmp_path, monkeypatch, page
+):
+    _write_publisher_token(tmp_path)
+    monkeypatch.setattr(youtube_connect, "_account_email", lambda creds: "a@x.com")
+    state = _state(client, page)
+    callback = page.replace("/start", "") + "/callback"
+    resp = client.get(f"{callback}?error=access_denied&state={state}")
+    assert resp.status_code == 400
+    assert f'href="{page}?return_to=/setup/youtube"' in resp.text
+    assert "access_denied" not in resp.text
+
+
+def test_the_boxes_are_mentioned_before_each_google_page(client, publisher, tmp_path):
+    client.get("/setup/welcome")
+    client.post("/setup/storage", data={"storage_path": str(tmp_path)})
+    before_youtube = [
+        client.get("/setup/youtube").text,
+        client.get("/auth/youtube/quota").text,
+        _render_youtube_section(tmp_path),
+    ]
+    _write_publisher_token(tmp_path)
+    for page in before_youtube:
+        assert page.index("check every permission box") < page.index(
+            'href="/auth/youtube/connect'
+        )
+    page = client.get("/auth/youtube/quota").text
+    assert page.index("check every permission box") < page.index(
+        'href="/auth/youtube/quota/start'
+    )
 
 
 def test_the_youtube_permission_alone_is_enough(

@@ -881,6 +881,7 @@ def _render_youtube_section(storage: Path, config_path: Path | None = None) -> s
     """
     from video_grouper.web.youtube_connect import (
         AGREE_HTML,
+        CHECK_BOXES_HTML,
         FREE_PROJECT_HTML,
         LAST_STEP_HTML,
         youtube_connection,
@@ -936,7 +937,7 @@ def _render_youtube_section(storage: Path, config_path: Path | None = None) -> s
         return byo
     return (
         '<p><span class="status-dot off"></span>YouTube not connected.</p>'
-        f"{AGREE_HTML}"
+        f"{AGREE_HTML}{CHECK_BOXES_HTML}"
         '<p><a class="btn" href="/auth/youtube/connect">Connect YouTube</a></p>'
         '<details class="auth-details"><summary>Use my own Google Cloud client '
         f"instead</summary>{byo}</details>"
