@@ -4,14 +4,14 @@ Every phone plays its own tune: five different notes out of six, 0.2 s each. A t
 is searched for only when somebody is known to have played it, and roughly when. The
 answer is where in the sound each one starts, or None when that isn't certain.
 
-Works on sound at ``RATE``; nothing here reads files or the network.
+Works on sound at ``RATE``; nothing here reads files or the network. ``scipy`` is
+imported where it is used: the tray loads this module and its bundle has no scipy.
 """
 
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 
 import numpy as np
-from scipy.ndimage import maximum_filter1d
 
 RATE = 16000
 
@@ -167,6 +167,8 @@ def _peaks(score: np.ndarray) -> list[int]:
     """The hops where the score is highest; of equally high ones close by, the middle."""
     if not len(score) or score.max() < THRESHOLD_DB:
         return []
+    from scipy.ndimage import maximum_filter1d
+
     top = maximum_filter1d(score, 2 * _APART + 1, mode="nearest")
     highest = np.flatnonzero((score >= THRESHOLD_DB) & (score == top))
     groups = np.split(highest, np.flatnonzero(np.diff(highest) > _APART) + 1)

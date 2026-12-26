@@ -531,6 +531,31 @@ jobs:
           if ($config -match "BUILTIN\\Users|Everyone|Authenticated Users") { throw "config.ini is open to all`n$config" }
           Expect $config "SoccerCamService" "the service may read config.ini"
 
+          # The installed icon program, started as its shortcut starts it. A program
+          # that fails at start stays open behind an error window, so its log and its
+          # window tell, not whether it is still running.
+          $trayLog = Join-Path $videos "logs\video_grouper_tray.log"
+          Stop-Process -Name SoccerCamTray -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          Remove-Item $trayLog -ErrorAction SilentlyContinue
+          $tray = Start-Process -FilePath "C:\Program Files\SoccerCam\SoccerCamTray.exe" -PassThru
+          $null = $tray.Handle
+          try {
+            $null = Wait-For "the start of the icon program" 90 {
+              (Get-Content $trayLog -Raw) -match "SystemTrayIcon initialization complete"
+            }
+            Start-Sleep -Seconds 10
+          } finally {
+            $tray.Refresh()
+            $window = if ($tray.HasExited) { "ended with exit code $($tray.ExitCode)" } else { "window: '$($tray.MainWindowTitle)'" }
+            Write-Host "icon program: $window"
+          }
+          if ($tray.HasExited -or $tray.MainWindowTitle -match "exception|error") { throw "the icon program does not run ($window)" }
+          $faults = Select-String -Path $trayLog -Pattern "\| (ERROR|CRITICAL) +\|" | ForEach-Object Line
+          if ($faults) { throw "the icon program logged errors`n$($faults -join "`n")" }
+          Write-Host "ok: the icon program runs"
+          Stop-Process -Id $tray.Id -Force
+
           # A video folder the service can't write: it says so and waits, and goes
           # on by itself once an administrator lets it in. What it remembers about
           # the camera comes along, and an update gives the access again.
