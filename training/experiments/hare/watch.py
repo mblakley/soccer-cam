@@ -18,6 +18,9 @@ The candidates are the ``k`` best of everything seen, wherever it lies: a look o
 anywhere, later ones start in the crops around any of them. They need not lie near the best one. A ball that none of
 them covers is seen again only at the next look over the whole field.
 
+``doubts`` is for a path that was already chosen: the looks at which a second finder should see the whole field before the
+path is chosen again. It uses that the work is done after the game; how many looks it costs is known before they are made.
+
 ``replay`` applies it to the saved finds of whole-field looks: a find counts only if a watched crop covers
 it. That shows what the path would lose and how many crops it would save, without searching again. With
 ``whole_finds`` another finder answers where the whole field is asked for, and the hare searches nothing at that look.
@@ -38,6 +41,44 @@ WEAK, WEAK_S = (
 )  # the best candidate below this for this long: search the whole field
 REST_PX, REST_S = 24.0, 1.0  # what stays there this long is at rest
 SIGNALS = ("still", "lonely", "jump")
+# a finished path is in doubt where it has no find, or rests, this long
+EMPTY_S, LONG_REST_S = 1.0, 5.0
+
+
+def doubts(seen: dict[int, tuple], looks: list[int], fps: float, reachable) -> dict:
+    """``{look: reason}``, one look for each doubt about a chosen path. ``seen``: where it is on a find, by look.
+
+    - ``no find``: none for ``EMPTY_S`` or more; the look in the middle;
+    - ``new start``: the first find, or one the ball cannot have come to; the looks before and after it;
+    - ``rest``: within ``REST_PX`` for ``LONG_REST_S`` or more; the look in the middle.
+    """
+    out: dict[int, str] = {}
+    looks = sorted(looks)
+    step = min(b - a for a, b in zip(looks, looks[1:], strict=False))
+    halves: list[list[int]] = []
+    for t in looks:
+        if not halves or t - halves[-1][-1] > step:
+            halves.append([])
+        halves[-1].append(t)
+    for half in halves:
+        on = [i for i, t in enumerate(half) if t in seen]
+        for a, b in zip([-1, *on], [*on, len(half)], strict=True):
+            if (b - a - 1) * step >= EMPTY_S * fps:
+                out.setdefault(half[(a + b) // 2], "no find")
+        for a, b in zip([None, *on], on, strict=False):
+            if a is None or not reachable(seen[half[a]], seen[half[b]], (half[b] - half[a]) / fps):  # fmt: skip
+                for i in (b - 1, b + 1):
+                    if 0 <= i < len(half):
+                        out.setdefault(half[i], "new start")
+        k = 0
+        while k < len(on):
+            j = k
+            while j + 1 < len(on) and math.dist(seen[half[on[k]]], seen[half[on[j + 1]]]) <= REST_PX:  # fmt: skip
+                j += 1
+            if half[on[j]] - half[on[k]] >= LONG_REST_S * fps:
+                out.setdefault(half[on[(k + j) // 2]], "rest")
+            k = j + 1
+    return out
 
 
 def around(grid: np.ndarray, places) -> np.ndarray:

@@ -62,13 +62,22 @@ plan in advance. Both are counted by the same rule on the same finds, and the nu
 **What is known.** On three clips (2026-12-24, "searching only around a few candidates") 5 candidates were on the right ball at 83.1% against 86.8% for the whole field, with 18% of the crops; 12 at 84.8% with 34%. The whole field was asked for at 0.6% of the looks, because a wrong find scores as high as
 the ball. So the open part is "when needed", and the score cannot be the signal. Follow first (below) failed on it: on Fairport 05.28 a signal came in time at 7 of 29 wrong stretches.
 
-**The ways** (`run_two_stage.ps1 -Watch`, `watch.py`), each with 5 and with 12 candidates, `beside` in the path chooser, a look every 8 frames, from saved finds. Where the watch asks for the whole frame, Detector B's finds of that look are given and the hare searches nothing. No step has a clock.
+**The ways** (`run_two_stage.ps1 -Mixed -Watch -PlayersEvery 4`, `watch.py`), each with 1, 2, 5 and 12 candidates, `beside` in the path chooser, a look every 8 frames, from saved finds. One candidate is the design in its pure form: one small window a frame. The others show what further windows buy and cost.
+Where the watch asks for the whole frame, Detector B's finds of that look are given and the hare searches nothing. No step has a clock. *(1 and 2 candidates, steps `d` and `e`, the players and the new times were added on 2026-12-25, before any row was counted.)*
 
 | step | Detector B is asked |
 |---|---|
 | `a` | at the start, when no candidate is left, when the best one has been weak for half a second |
 | `b` | also when the best candidate has stayed within 24 px for 1 s and no player is within 15 m |
 | `c` | also when no player is within 15 m of it, moving or not; and when another candidate becomes the best and the ball cannot have come that far |
+| `d` | as `a`; and after the game: the path is chosen from the finds of `a`, Detector B looks once at each place where that path is in doubt, and the path is chosen again; at most three rounds |
+| `e` | as `d`, with three looks side by side for each doubt |
+
+- **In doubt** (`watch.doubts`) means: no find on the path for 1 s or more (the look in the middle); a new start, which is the first find of a half or one the ball cannot have come to from the last (the look before and the look after); a rest within 24 px for 5 s or more (the look in the middle). How many looks this costs is known before they are made. The same is counted
+  after the hare alone over the whole field (`b-hare-mix0d`, `mix0e`).
+- *Left out:* places where the second-best path costs nearly as much as the best. The chooser keeps only the cost up to each look; the second-best through a place needs a pass backwards it does not have.
+- **Why `e`:** Detector B is sure over several looks and not in one. Far from the camera the ball is its best find at about 59% of the marks and among its finds at about 80%. If one look corrects as many stretches as three, one it is.
+- **Players at every 4th look** in every way for an ordinary PC, in the finished path too. The way that is chosen is counted again with players at every look, and stands beside it with its hours. `b`, `b-hare-near` and `b-hare-both` keep players at every look.
 
 - **How candidates are kept.** They are the 5 or 12 best of everything seen, wherever it lies, and need not lie near the followed one. A look over the whole frame can start one anywhere; between those, new ones start only in the crops around existing ones. A ball that no candidate covers is seen again only
   at the next look over the whole frame. How often a candidate lies more than 350 px from the best one is reported.
@@ -83,9 +92,15 @@ among those under 8 hours, and it is reported that the rule was not met. Lakefro
 1. The scoreboard, and Detector B's passes for 1,000 looks with what asked for them.
 2. **In how many of the stretches on a wrong object a look over the whole frame comes within 2 s,** counted as in follow first; for the best candidate, which is what the watch can know, and for the path chosen afterwards.
 3. How often the known ball lies in no crop that was searched. Only a look over the whole frame can mend that.
+   In `b` to `e` also: in how many of the wrong stretches of the same way's path in step `a` (`mix0` for `mix0d` and `mix0e`) the new path is on the ball within 2 s after such a look (**corrected**), and the laptop seconds spent for each. And, before any choosing, at how many marks some find given to the chooser lies within 3 ball widths,
+   the most any chooser can reach, with the longest run of marks where none does.
+   From Detector B's saved finds alone, near and far apart: at how many marks the ball is its best find in one look, and in at least two of three side by side.
 4. At how many of the 96 places where a finished path rested such a look comes during the rest: where the marks have the ball there it is wasted, where they have it elsewhere it is needed.
-5. Hours for 90 minutes, from parts on an i7-1270P: Detector B over the whole frame 9.9 s (60 tiles of 0.165 s), the hare over the whole field 1.00 s on the built-in chip, its crops as a share of that; film, second decoding, players and path as below. Given for a look every 8 frames and for the hare on
-   every frame, there with the replay's crops at most and one crop a candidate at least. A second row has the film and the decoding on the graphics chip, one measurement of a clip, never together with a model on the same chip.
+5. Hours for 90 minutes with all parts, on an i7-1270P with its built-in graphics chip (`two_stage_finds.all_hours`): film with shake correction 41 ms a frame; decoding 18 ms for a frame that is used, with conversion, and 5.4 ms for one read past; Detector B over the whole frame 9.9 s; players 0.85 s a search; path 0.09 s for 8 frames.
+   A crop of the hare counts 3.6 ms, from 281 crops in 1.00 s in batches of 8. **A single crop was never timed there;** on an RTX 4070 one by one takes 2.1 times as long, so a third figure has 7.5 ms. Given for a look every 8 frames and for the hare on every frame, there with the replay's crops at most and one crop a candidate at least, also as
+   milliseconds a frame. Each part was measured alone, never beside a model on the same chip.
+
+**Order.** Lakefront with the kept hare; then the three games with the new one; then one real run on every frame with 1, 5 and 12 candidates, which measures the milliseconds a frame on the RTX 4070 and the crops searched.
 
 **Limits.** A replay of saved looks 8 frames apart: on every frame a candidate moves less between looks, so fewer crops may do, and the true number comes only from a real run with `clip_finds.py --watch`. The two finders' scores do not mean the same, and the watch takes them as they are.
 

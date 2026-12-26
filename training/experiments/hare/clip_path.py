@@ -35,6 +35,7 @@ SAME = 12  # px between two finders' finds of one thing
 NEAR_Y = 1000  # px from the top of a 2160 px picture: near the camera from here down, as the marks are split
 OUTSIDE_GAP_S = 10.0  # sightings beside the field this close in time are one passage
 STRIKE_PX, STRIKE_ROUNDS, PLAYING = 60, 5, 12
+ASK_ROUNDS = 3  # how often a second finder is asked where the chosen path is in doubt
 # The path chooser charges a find that lies far from the players (against spare balls). "off" charges nothing. "metres"
 # has the limits the degrees have in the middle of an 11v11 field, but the same everywhere on it. "beside" is the charge
 # of the product, but only for finds outside the field outline (beyond the line, no margin).
@@ -342,6 +343,26 @@ def strike(finds: dict, path: dict, playing: set[int], polygon, fps, seconds):
     return left, struck
 
 
+def ask_where_in_doubt(finds: dict, path: dict, other: dict, asked, fps, reach, run=1):
+    """``finds`` with the second finder's at the looks where ``path`` is in doubt (``watch.doubts``), and why at each.
+    With ``run`` 3 also at the looks beside each, so that the chooser can link them. Every look is asked once."""
+    from training.experiments.hare.watch import doubts  # noqa: PLC0415
+
+    seen = {int(t): (x, y) for t, (x, y, how) in path.items() if how == "chosen"}
+    looks = [int(t) for t in finds]
+    why = doubts(seen, looks, fps, reach)
+    step = min(np.diff(sorted(looks)))
+    for t, w in list(why.items()):
+        for k in range(1, run // 2 + 1):
+            for beside in (t - k * step, t + k * step):
+                if str(beside) in finds:
+                    why.setdefault(int(beside), w)
+    new = {str(t): w for t, w in why.items() if str(t) not in asked}
+    if missing := new.keys() - other.keys():
+        raise SystemExit(f"refused: no finds to ask for at {len(missing)} looks")
+    return finds | {t: other[t] for t in new}, new
+
+
 def together(first: dict, second: dict) -> dict:
     """The finds of two finders. Two within ``SAME`` px are one, at the place of the surer finder, with the
     score 1 - (1 - a)(1 - b). A frame that only one of them searched has that one's finds."""
@@ -536,6 +557,16 @@ def main(argv=None):
         help="keep only finds a search around this many candidates would see",
     )
     ap.add_argument(
+        "--ask",
+        type=Path,
+        nargs="+",
+        help="a second finder's finds over the whole field, taken only at the looks where the chosen path is in doubt; "
+        f"then the path is chosen again, at most {ASK_ROUNDS} times",
+    )
+    ap.add_argument(
+        "--ask-run", type=int, choices=(1, 3), default=1, help="looks for each doubt"
+    )
+    ap.add_argument(
         "--framing", choices=FRAMINGS, help="instead of the product's own framing"
     )
     ap.add_argument(
@@ -582,6 +613,8 @@ def main(argv=None):
         raise SystemExit("refused: --also goes with files of finds, without --watch")
     if a.players_every < 1 or a.players_every > 1 and a.head_weight is not None:
         raise SystemExit("refused: --players-every is 1 or more, without --head-weight")
+    if a.ask and (a.strike_outside or saved):
+        raise SystemExit("refused: --ask goes without --strike-outside, on files")
     if a.near_far and not a.also:
         raise SystemExit("refused: --near-far needs --also")
     if a.outside_weight is not None and not 0 < a.outside_weight <= 1:
@@ -596,7 +629,8 @@ def main(argv=None):
             raise SystemExit("refused: --find-weights stands in place of --crowd")
         weights = read_weights(a.find_weights, clip["game_id"])
     also = a.also or []
-    for path in a.players if saved else a.finds + also + a.players:
+    ask = a.ask or []
+    for path in a.players if saved else a.finds + also + ask + a.players:
         head = json.loads(path.read_bytes())
         named = head.get("source_sha256") or head.get("game")
         if named and named not in (clip["source_sha256"], clip["game_id"]):
@@ -644,6 +678,7 @@ def main(argv=None):
         finds, outside = charge_outside(
             finds, outline, a.outside_weight, a.outside_edge
         )
+    other = thin(join(ask)[0], people, a.every, a.start)[0] if ask else {}
     finds, people = thin(finds, people, a.every, a.start)
     people = fewer_players(people, a.players_every)
     a.out.mkdir(parents=True)
@@ -651,8 +686,8 @@ def main(argv=None):
     framing = FRAMINGS.get(a.framing)
     restart = restart_costs(a.every) if a.restart_by_time else None
 
-    def chosen():
-        with without_camera() if a.ball_only else contextlib.nullcontext():
+    def chosen(ball_only=a.ball_only):
+        with without_camera() if ball_only else contextlib.nullcontext():
             return choose(
                 clip,
                 a.field,
@@ -666,6 +701,29 @@ def main(argv=None):
                 {**(restart or {}), **(weights or {})} or None,
             )
 
+    asked: dict[str, dict] = {}
+    asks, sure = 0, True
+    if ask:  # the camera is worked out once, from the last path
+        from training.experiments.hare.path_score import (  # noqa: PLC0415
+            ball_diameter,
+            reachable,
+        )
+
+        outline = json.loads(a.field.read_bytes())["polygon"]
+        size = ball_diameter(outline, tuple(clip["size"]))
+
+        def reach(p, q, s):
+            return reachable(p, q, s, size)
+
+        while True:
+            more, new = ask_where_in_doubt(
+                finds, chosen(ball_only=True), other, asked, clip["fps"], reach, a.ask_run
+            )  # fmt: skip
+            sure = not new
+            if sure or asks == ASK_ROUNDS:
+                break
+            finds, asks = more, asks + 1
+            asked |= {t: {"why": why, "round": asks} for t, why in new.items()}
     path = chosen()
     struck: list[dict] = []
     rounds, settled = 0, True
@@ -714,6 +772,10 @@ def main(argv=None):
         "strike_rounds": rounds,
         "strike_settled": settled,
         "watched": watched,
+        "asked": asked,
+        "ask_run": a.ask_run,
+        "ask_rounds": asks,
+        "ask_settled": sure,
         "choose_seconds": time.time() - tick,
         "version": version,
     }

@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from training.experiments.hare.watch import Watch, replay
+from training.experiments.hare.watch import Watch, doubts, replay
 
 GRID = [(x, y) for y in range(128, 2000, 192) for x in range(128, 7600, 192)]
 
@@ -100,3 +100,30 @@ def test_another_finder_answers_where_the_whole_field_is_asked_for():
     # the hare searches nothing while the other finder looks
     without, _ = replay(finds, finds, GRID, 20.0, 5)
     assert without == finds and 0 < cost["crops_share"] < 0.2
+
+
+def test_a_finished_path_is_doubted_where_it_is_empty_jumps_or_rests():
+    looks = [
+        *range(0, 800, 8),
+        *range(2000, 2400, 8),
+    ]  # 20 looks for 8 s; a hole between the halves
+
+    def moving(t):
+        return (1000.0 + t, 900.0)
+
+    seen = {t: moving(t) for t in looks}
+    can = lambda p, q, s: abs(p[0] - q[0]) <= 400 * s  # noqa: E731
+    # each half begins with a new start: only the look after it is there
+    assert doubts(seen, looks, 20.0, can) == {8: "new start", 2008: "new start"}
+    # 80 frames without a find: the middle look. The next find can be the same ball
+    empty = {t: xy for t, xy in seen.items() if not 400 <= t < 480}
+    assert doubts(empty, looks, 20.0, can) == {8: "new start", 440: "no find", 2008: "new start"}  # fmt: skip
+    short = {t: xy for t, xy in seen.items() if not 400 <= t < 416}
+    assert doubts(short, looks, 20.0, can) == doubts(seen, looks, 20.0, can)
+    jump = {t: xy if t < 400 else (5000.0 + t, 900.0) for t, xy in seen.items() if t < 2000}  # fmt: skip
+    got = doubts(jump, looks[:100], 20.0, can)
+    assert got == {8: "new start", 392: "new start", 408: "new start"}
+    rest = {t: xy if not 200 <= t <= 304 else (1200.0, 900.0) for t, xy in seen.items() if t < 2000}  # fmt: skip
+    assert "rest" in doubts(rest, looks[:100], 20.0, lambda *_: True).values()
+    calm = {t: xy if not 200 <= t <= 280 else (1200.0, 900.0) for t, xy in seen.items() if t < 2000}  # fmt: skip
+    assert "rest" not in doubts(calm, looks[:100], 20.0, lambda *_: True).values()

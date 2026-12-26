@@ -421,6 +421,40 @@ def test_striking_goes_on_until_the_path_settles_or_five_rounds_are_over(
     assert len(receipt["struck"]) == rounds and len(calls) == rounds + 1
 
 
+@pytest.mark.parametrize(("run", "looks"), [(1, 1), (3, 3)])
+def test_a_second_finder_is_asked_only_where_the_path_is_in_doubt(
+    tmp_path, mock_file_system, monkeypatch, run, looks
+):
+    """The first finder sees nothing for two seconds; the second is asked there, once, and the path is chosen again."""
+    game = {"game_id": "g", "source_sha256": "g", "size": SIZE, "n": 800, "fps": 20.0}
+    monkeypatch.setattr(clip_path, "read_game", lambda folder: (game, {"samples": []}))
+    ball = {str(t): [3000.0 + t, 600.0, 0.5] for t in range(0, 800, 8)}
+    first = {t: [] if 400 <= int(t) < 440 else [f] for t, f in ball.items()}
+    second = {t: [[*f[:2], 0.9]] for t, f in ball.items()}
+    rows = write(tmp_path / "first.json", {"frames": first, "people": first})
+    other = write(tmp_path / "second.json", {"frames": second})
+    field = write(tmp_path / "field.json", {"polygon": FIELD})
+    calls = []
+
+    def choose(clip, field, finds, *more):
+        calls.append(finds)
+        return {t: [*f[0][:2], "chosen"] for t, f in finds.items() if f}
+
+    monkeypatch.setattr(clip_path, "choose", choose)
+    args = ["--game-dir", tmp_path, "--field", field, "--players", rows, "--finds"]
+    args += [rows, "--every", 8, "--ask", other, "--ask-run", run]
+    clip_path.main([str(a) for a in [*args, "--out", tmp_path / "out"]])
+    receipt = json.loads((tmp_path / "out" / "cpu-receipt.json").read_text())
+    empty = {t: v for t, v in receipt["asked"].items() if v["why"] == "no find"}
+    assert len(empty) == looks and "416" in empty and calls[0]["416"] == []
+    given = json.loads((tmp_path / "out" / "looks.json").read_text())["frames"]
+    assert all(given[t] == second[t] for t in receipt["asked"])
+    assert given["200"] == first["200"]
+    assert receipt["ask_settled"] and receipt["ask_rounds"] == 1
+    # once to see the doubts, once after asking, and once more with the camera
+    assert len(calls) == 3
+
+
 def test_without_a_camera_the_ball_takes_the_same_path(tmp_path, mock_file_system):
     pytest.importorskip("scipy")
     from tests.test_flight_arc import LENGTH, WIDTH, PanoramaCamera

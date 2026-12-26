@@ -6,6 +6,7 @@ import json
 from collections import Counter
 
 import numpy as np
+import pytest
 
 from training.experiments.hare import clip_path, two_stage_finds
 from training.experiments.hare.path_score import known_places
@@ -200,7 +201,8 @@ def test_the_hare_around_a_few_candidates_asks_detector_b(tmp_path):
     two_stage_finds.main([str(v) for v in args])
     with (tmp_path / "out" / "tiles.csv").open() as f:
         rows = {r["way"]: r for r in csv.DictReader(f)}
-    assert list(rows) == ["b", *(f"b-hare-w{k}{s}" for k in (5, 12) for s in "abc")]
+    ways = [f"b-hare-w{k}{s}" for k in (1, 2, 5, 12) for s in "abc"]
+    assert list(rows) == ["b", "b-hare-mix0", *ways]
     assert rows["b"]["b_passes_per_1000_looks"] == "1000.0"
     assert rows["b-hare-w5a"]["asked_by"] == "no-candidate:1"
     assert rows["b-hare-w5b"]["asked_by"] == "no-candidate:1 still:1"
@@ -211,8 +213,9 @@ def test_the_hare_around_a_few_candidates_asks_detector_b(tmp_path):
         return sum(any(abs(f[0] - ball(int(t))[0]) < 5 for f in r) for t, r in frames.items())  # fmt: skip
 
     assert saw_the_ball("b-hare-w5a") == 0 and saw_the_ball("b-hare-w5b") > 30
-    most, least = (float(rows["b-hare-w5a"][f"hours_today_every_frame_{n}"]) for n in ("most", "least"))  # fmt: skip
-    assert float(rows["b-hare-w5a"]["hours_today_every_8"]) < most and least < most
+    # one candidate is one place: it stays on the spare ball, and is told the ball is elsewhere as well
+    assert float(rows["b-hare-w1a"]["crops"]) < float(rows["b-hare-w5a"]["crops"])
+    assert rows["b-hare-w1a"]["crops_least"] == "1"
 
 
 def test_a_look_counts_only_after_the_rest_began():
@@ -251,3 +254,86 @@ def test_a_look_soon_after_the_wrong_thing_is_taken_is_noticed():
         # from frame 200 on the crops lie around the wrong thing
         late = sum(t >= 200 for t in looks) - sum(t >= 200 for t in whole)
         assert got["of them with the ball in no crop"] == late
+
+
+def test_the_hours_hold_every_part():
+    got = two_stage_finds.all_hours(0.6, 10.0, 1, 4)
+    parts = 8 * 0.041 + 0.09 + 0.85 / 4 + 0.6 * 0.165
+    every_8 = parts + 3 * 0.018 + 5 * 0.0054 + 10 / 281
+    assert got["hours_every_8"] == round(13_500 * every_8 / 3600, 1)
+    assert got["hare_ms_a_frame_least"] == round(18 + 1000 / 281, 1)
+    assert got["hours_every_frame_least"] < got["hours_every_frame_most"]
+    more = two_stage_finds.all_hours(0.6, 10.0, 1, 1)
+    assert more["hours_every_8"] - got["hours_every_8"] > 2  # players at every look
+    assert two_stage_finds.all_hours(60, 0, 0, 1)["hare_ms_a_frame_least"] == ""
+
+
+def test_a_way_that_asked_gets_its_looks_added():
+    rows = [
+        {"way": "b", "looks": "1000", "tiles_mean": "60", "asked_by": "", "crops": ""},
+        {"way": "b-hare-w1a", "looks": "1000", "tiles_mean": "0.6", "asked_by": "weak:10", "crops": "9", "crops_least": "1"},
+        {"way": "b-hare-mix0", "looks": "1000", "tiles_mean": "0", "asked_by": "", "crops": ""},
+    ]  # fmt: skip
+    asked = {str(t): {"why": "no find", "round": 1} for t in range(20)}
+    receipts = {r["way"]: {"players_every": 1 if r["way"] == "b" else 4} for r in rows}
+    receipts["b-hare-w1d"] = {"players_every": 4, "asked": asked, "ask_rounds": 1}
+    receipts["b-hare-mix0d"] = {"players_every": 4, "asked": {}, "ask_rounds": 0}
+    got = {r["way"]: r for r in two_stage_finds.with_passes(rows, receipts, 60, 281)}
+    assert got["b"]["b_passes_per_1000_looks"] == 1000 and got["b"]["crops"] == 0
+    assert got["b-hare-w1a"]["b_passes_per_1000_looks"] == 10
+    assert got["b-hare-w1d"]["b_passes_per_1000_looks"] == 30
+    assert got["b-hare-w1d"]["asked_by"] == "weak:10 no-find:20"
+    assert got["b-hare-w1d"]["hours_every_8"] > got["b-hare-w1a"]["hours_every_8"]
+    assert got["b-hare-mix0"]["crops"] == got["b-hare-mix0d"]["crops"] == 281
+    with pytest.raises(SystemExit, match="no row"):
+        two_stage_finds.with_passes(rows, {"b-hare-w9x": receipts["b"]}, 60, 281)
+
+
+def test_a_mark_is_in_reach_of_a_find_or_of_the_line_between_two():
+    near, far, gone = [1000.0, 900.0, 0.5], [1100.0, 900.0, 0.5], [5000.0, 500.0, 0.9]
+    frames = {0: [near, gone], 8: [far], 16: [gone], 24: [gone]}
+    marks = [
+        {"frame": str(t), "at_s": str(t / 20), "side": "near", "ball_x": str(x), "ball_y": "900"}
+        for t, x in ((0, 1000), (4, 1050), (16, 1200), (24, 1300))
+    ]  # fmt: skip
+    got = two_stage_finds.reach(frames, marks, [10.0] * 4, 20.0, lambda *_: True)
+    assert got["near"] == {"marks": 4, "within reach": 2}
+    assert got["longest run out of reach"] == {"marks": 2, "seconds": 0.4}
+    got = two_stage_finds.reach(frames, marks, [10.0] * 4, 20.0, lambda *_: False)
+    assert got["near"]["within reach"] == 1  # the ball cannot have come that far
+
+
+def still_game(finds=None):
+    looks = list(range(0, 400, 8))
+    ball = dict.fromkeys(looks, (1000.0, 900.0))
+    game = {"looks": looks, "play": [(0, 400)], "n": 400, "fps": 20.0, "ball": ball}
+    game |= {"size": (7680, 2160), "known": known_places(ball, 400, 20.0)}
+    return game | {"states": Counter(), "finds": finds or {}}
+
+
+def test_a_stretch_is_corrected_only_where_the_first_path_was_wrong():
+    game, right, wrong = still_game(), (1000.0, 900.0), (5000.0, 900.0)
+    first = {t: wrong if 100 <= t < 300 else right for t in game["looks"]}
+    final = {t: wrong if 100 <= t < 200 else right for t in game["looks"]}
+
+    def got(last, asked):
+        return two_stage_finds.corrected(game, first, last, asked, 30.0)
+
+    assert got(final, {200})["of them corrected within 2 s"] == 1
+    assert got(final, {200})["laptop seconds for each corrected"] == 30
+    assert got(final, {8})["of them with an extra look in them"] == 0
+    assert got(first, {104})["of them corrected within 2 s"] == 0
+
+
+def test_three_looks_together_are_surer_than_one():
+    ball, bag = [1000.0, 900.0, 0.5], [5000.0, 900.0, 0.9]
+    finds = {t: [ball, bag] if t == 80 else [bag, [*ball[:2], 0.95]] for t in range(0, 400, 8)}  # fmt: skip
+    marks = [{"frame": "80", "side": "far"}, {"frame": "160", "side": "near"}]
+    got = two_stage_finds.looks_together(still_game(finds), marks, np.array([10, 10]))
+    assert got["far"] == {
+        "marks": 1,
+        "the best find in one look": 0,
+        "among the finds in one look": 1,
+        "the best find in at least two of three": 1,
+    }
+    assert got["near"]["the best find in one look"] == 1
