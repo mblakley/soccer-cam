@@ -116,7 +116,11 @@ def fit(docs: list[dict], form: str) -> dict:
             looks.append((x, m["ball"] if m["ball"] >= 0 else len(x)))
             passages.append((g, m["passage"]))
     share = [1 / passages.count(p) for p in passages]
-    spread = np.concatenate([x for x, _ in looks]).std(axis=0)
+    finds = np.concatenate([x for x, _ in looks])
+    # a passage counts once here too, however many marks and finds it has
+    each = np.concatenate([np.full(len(x), part / max(len(x), 1)) for (x, _), part in zip(looks, share, strict=True)])  # fmt: skip
+    mean = np.average(finds, axis=0, weights=each)
+    spread = np.sqrt(np.average((finds - mean) ** 2, axis=0, weights=each))
     start = np.array([START.get(SIGNS[i], 0.0) for i in use])
     given = (looks, share, first["miss_cost"], start, spread)
     got = minimize(loss, start, args=given, jac=True, method="L-BFGS-B", options={"maxiter": 2000, "ftol": 1e-12, "gtol": 1e-7})  # fmt: skip

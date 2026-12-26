@@ -50,8 +50,7 @@ def test_a_passage_counts_once():
         if m["passage"] == 0:
             b["marks"] += [m] * 50
     one_w, two_w = ff.fit([a], "full")["weights"], ff.fit([b], "full")["weights"]
-    # the spread of the signs moves a little with the finds counted; the pull of one passage does not
-    assert all(abs(one_w[s] - two_w[s]) < 0.15 for s in SIGNS)
+    assert all(abs(one_w[s] - two_w[s]) < 0.005 for s in SIGNS)
 
 
 def test_the_slope_is_right():
