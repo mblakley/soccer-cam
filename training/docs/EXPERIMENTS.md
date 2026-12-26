@@ -2,6 +2,26 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-26 — Planned: the naming rule amended, and a pointer's empty looks filled from the Hare's own path (`-fill`). Written after Fairport 05.30's table on `mined`'s finds was read and before a count of Lakefront 06.07 on them had begun
+
+Everything here was decided with the table below in view. The first two points came from reading it, the others from an independent check of those two. What is not named here stays as in the naming rule.
+
+**The naming rule, amended.**
+
+1. *Hours are compared unrounded.* "8.0 or more" is 8.00 or more on the number as reckoned. `b-hare2s-prev`, reckoned at 7.96 on Fairport 05.30, is therefore in the pool; an hour earlier it had been ruled out by its rounded 8.0. Tables may print one decimal, and two for any way between 7.5 and 8.5.
+2. *Timed hours.* A run of 30 minutes on the laptop times the parts. Before it, the formula that turns the timed seconds of each part into hours for 90 minutes from each way's own counts is written down. It is applied once, to every way alike. If its constants differ from those the hours are reckoned from, the naming rule is applied once more on the timed hours, and that second name is the candidate to be frozen. Both hours and both names are shown. No count is redone for it.
+3. *Losses* keep their definition and their limit. The column is headed "stretches of 5 s or more away from the reference". Beside it stand, for every way: the seconds in such stretches, parted into seconds without a position and seconds with a position over 60 px off, and the longest. The seconds are the looks of the stretches that count, times the 8 frames between two looks; the longest is, as before, the time from its first to its last look. The number alone would reward one long failure over several short ones.
+4. *`w1a` and `w1d` are closed* as ways of their own after 44% and 54% right on Fairport 05.30, with stretches of 318 s and 137 s. They are not counted on Lakefront 06.07 and cannot be named.
+5. *`-fill` rows cannot be named.* The name is the winner among the ways without filling. If a `-fill` row would have won by the same rule, the result says so and calls it "second, with filling"; both are then frozen, and both are run on the confirming game and on the unseen game, the first as the candidate.
+
+**The new row, `-fill`,** for `b-hare1s-prev`, `b-hare2s-prev` and `b-hare3s-prev` on both games. At a look where the pointer has no position it takes the position `mix0`'s path has there, the Hare alone on the same finds, if that has one. "Has a position" is read for both as in all tables here: the finds the path goes through, and the straight line over holes of up to 1 s. Where the pointer has a position nothing changes. There is no new search and no new choosing; the camera is planned from the filled path. Hours: the pointer's and one more choosing, 0.34. The paths are those already chosen, and the program refuses if the pointer's own places come out otherwise.
+
+Grounds: on Fairport 05.30 the pointers' stretches away from the reference are mostly without a position, and `mix0` has no gap over 5 s and is right at 78% of the marks. The risk is `mix0`'s time on a wrong object, 17.6%.
+
+**Printed:** all columns; the paired difference against the pointer without filling, with its interval, for right, within 3 widths and in the picture; the change in the stretches away from the reference; and beside them the time on a wrong object and the longest hold off the strong path.
+
+**What the measures cannot show.** Filling only puts a place where there was none. A mark without a position cannot get worse, and a look without a position already counts as away from the reference. So right and within 3 widths cannot fall, and a stretch away can only end, shrink or be parted in two. A gain there is no proof that filling helps. What can get worse is the time on a wrong object, the longest hold off the strong path, and the marks in the picture, because the camera now follows the filled places. These decide whether filling is worth recommending. The confirming game and the unseen game are its test.
+
 ## 2026-12-26 — Result, first game of two: on the retrained Hare's finds (`mined`) six of the seven pointers counted on both, and the Hare alone, have 12 to 22 more marks right on Fairport 05.30 than on `level`'s; none qualifies for the name, and every way fails the closed rule against `b`
 
 Said first: the scorer's weights were fitted on `level`'s finds of the other game and are used unchanged; the chooser's prices and the limits of the ways were set on `level`'s scores. The arms of the Hare's training were compared on marks of these games, and Detector B was trained on both. The naming rule and the pool were settled before any count on these finds. The interval within 3 ball widths was added beside the verdict on 2026-12-26 after an independent review. One game names nothing: Lakefront 06.07 and the rest of the pool (a kept place with one tile, the Hare at every second look) are still to come.
