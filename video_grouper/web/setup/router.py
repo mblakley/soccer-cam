@@ -756,6 +756,7 @@ def _render_publisher_youtube_body(
     """YouTube step when the build carries the publisher (TTT) client."""
     from video_grouper.web.youtube_connect import (
         AGREE_HTML,
+        CHECK_BOXES_HTML,
         FREE_PROJECT_HTML,
         LAST_STEP_HTML,
         NO_CHANNEL_HTML,
@@ -799,7 +800,7 @@ def _render_publisher_youtube_body(
         f"{note}"
         "<p>Google will ask which account and channel <strong>Soccer-Cam</strong> "
         "can use.</p>"
-        f"{AGREE_HTML}"
+        f"{AGREE_HTML}{CHECK_BOXES_HTML}"
         f'<p><a class="btn" href="/auth/youtube/connect?return_to={back}">'
         "Connect YouTube</a></p>"
         '<details class="auth-details"><summary>Use my own Google Cloud client '
