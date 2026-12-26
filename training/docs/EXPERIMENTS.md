@@ -52,9 +52,10 @@ and B, five cuts 0.2 s apart around one spot, a thin ring in the middle one. The
   counts). A frame serves one kind only. Answers above and below a score of 0.4 are reported apart. Ten moments of other passages are drawn first (`--dry`) to see whether the pictures can be read; the sizes stay fixed after that.
 - **Four more changes after the ten trial pictures, before the draw.** The question, the kinds, the numbers and what counts as passed stay.
   - *A mark is left out when a find lies just outside its ring and none inside.* In one trial picture the mark lay 48 px beside the ball, twice the ring's radius: a careful judge says "neither" and would be counted wrong.
-  - *A cut is 16 balls wide, between 208 and 624 px.* Where the camera is low, one player filled a cut of 208 px.
+  - *A cut is 16 balls wide, between 208 and 624 px.* Where the camera is low, one player filled a cut of 208 px. The ball's size is the one expected at each spot's own place, for a mark and a find alike, and both rows have one ring, from the two places alone: the picture must not tell which spot is the mark.
   - *A game is left out whole when its marks fit the finds far better some frames earlier or later.* That is Lakefront 06.10, see the entry above.
   - *Held-out sets of marks inside open games are left out.* The first version refused held-out games only and would have drawn from one such set (Upper 90 05.10). None of the ten trial pictures did.
+  - The trial moments, and everything within 10 s of them, are not drawn.
 - Not certain: assistants have looked at some frames of these games before. The judges are fresh and know nothing of that.
 
 ## 2026-12-25 — A growing list of test cases for the path chooser

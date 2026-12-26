@@ -48,6 +48,8 @@ if (-not (Test-Path 'F:\')) {
 try {
   $given = @('--game-dir') + $folders + @('--holdout', 'training/holdouts/hare.json', '--registry',
     "\\$Server\video\training_data\game_registry.json", '--holdout-sets-dir', "\\$Server\training\far_label")
+  $trials = @(Get-ChildItem "$Work\dry-*\private\list.csv" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+  if ($trials) { $given += @('--seen') + $trials }   # trial pictures were looked at: they are never drawn
   if ($Draw -or $Dry) {
     $more = if ($Dry) { @('--dry') } else { @() }
     $to = if ($Dry) { "$Work\dry-$(Get-Date -Format HHmmss)" } else { "$Work\test" }

@@ -61,7 +61,8 @@ DRY = {("pair", "near"): 2, ("pair", "far"): 6, ("neither", "far"): 2}
 # source px: how far apart two spots are at least, the ring's radius (under half of that), the side of a cut
 APART = {"near": 100, "far": 60}
 RING = {"near": 40, "far": 24}
-# a cut is this many balls wide, within these limits: a low camera has large balls beyond y 1000 too
+# a cut is this many balls wide, within these limits: a low camera has large balls beyond y 1000 too. The ball's size is the
+# one expected at the spot's own place, for a mark and a find alike: the cut must not tell which is which
 CUT_BALLS, CUT_PX = 16, (208, 624)
 SHIFTS = range(-8, 9, 2)
 SHOWN, STRIP = (
@@ -119,6 +120,22 @@ def doubtful(mark, finds) -> bool:
 def cut_side(ball_px: float) -> int:
     low, high = CUT_PX
     return 2 * round(min(max(CUT_BALLS * ball_px, low), high) / 2)
+
+
+def ring_of(a, b) -> int:
+    """One ring for both rows, from the two places alone: the small one if either lies far away."""
+    return min(RING[side(a)], RING[side(b)])
+
+
+def clear_of(pool: list[dict], seen: list[tuple[str, int]]) -> list[dict]:
+    """The pool without moments within ``PASSAGE_S`` of one that was looked at before."""
+    return [
+        m
+        for m in pool
+        if all(
+            m["game"] != g or abs(m["t"] - t) > PASSAGE_S * m["fps"] for g, t in seen
+        )
+    ]
 
 
 def passages(times, fps: float) -> dict[int, int]:
@@ -200,11 +217,13 @@ def moments(folder: Path, gj: dict, held, sure: float = SURE) -> list[dict]:
         if doubtful(mark, seen.get(t, [])):
             continue
         rest = others(mark, seen.get(t, []))
-        ball = float(field.expected_ball_diameter_px(np.array([mark], float))[0])
+        spots = np.array([mark, *(p[:2] for p in rest[:2])], float)
+        cuts = {tuple(map(float, xy)): cut_side(d)
+                for xy, d in zip(spots, field.expected_ball_diameter_px(spots).tolist(), strict=True)}  # fmt: skip
         kinds = ["pair"] * (len(rest) > 0) + ["neither"] * (len(rest) > 1)
         if kinds:
             out.append({"game": gj["game_id"], "t": t, "steps": steps, "mark": mark, "rest": rest}
-                       | {"side": side(mark), "kinds": kinds, "cut": cut_side(ball), "passage": f"{gj['game_id']}#{part[t]}"})  # fmt: skip
+                       | {"side": side(mark), "kinds": kinds, "cuts": cuts, "fps": fps[t], "passage": f"{gj['game_id']}#{part[t]}"})  # fmt: skip
     return out
 
 
@@ -255,7 +274,8 @@ def choose(pool: list[dict], wanted: dict, rng) -> list[dict]:
     return [m | {"id": f"m{n:03d}"} for n, m in enumerate(chosen, 1)]
 
 
-def cut(img, xy, where: str, ring: bool, big: int = CUT_PX[0]) -> np.ndarray:
+def cut(img, xy, ring: int = 0, big: int = CUT_PX[0]) -> np.ndarray:
+    """``big`` px of the frame around a spot; ``ring``: its radius in source px, 0 for none."""
     half = big // 2
     x, y = round(xy[0]), round(xy[1])
     img = img[max(0, y - half) : y + half, max(0, x - half) : x + half]
@@ -264,7 +284,7 @@ def cut(img, xy, where: str, ring: bool, big: int = CUT_PX[0]) -> np.ndarray:
     way = cv2.INTER_AREA if big > SHOWN else cv2.INTER_CUBIC
     out = cv2.resize(img, (SHOWN, SHOWN), interpolation=way)
     if ring:
-        radius = round(RING[where] * SHOWN / big)
+        radius = round(ring * SHOWN / big)
         cv2.circle(out, (SHOWN // 2, SHOWN // 2), radius, (0, 255, 255), 1, cv2.LINE_AA)
     return out
 
@@ -301,6 +321,13 @@ def count(a) -> None:
             print(f"{gj['game_id']} is left out: marks or finds are mistimed")
             continue
         pool += moments(folder, gj, held)
+        _, marks, _ = marks_of(folder, gj, held)
+        seen = finds_at(folder / REFERENCE, seg_offsets(gj["segments"]), marks)
+        beside = Counter(
+            side(m) for t, m in marks.items() if doubtful(m, seen.get(t, []))
+        )
+        total = Counter(map(side, marks.values()))
+        print(json.dumps({"game": gj["game_id"], "marks": total, "left out, a find beside": beside}))  # fmt: skip
         for sure in a.sure:
             got = moments(folder, gj, held, sure)
             row = {"game": gj["game_id"], "sure": sure}
@@ -309,6 +336,7 @@ def count(a) -> None:
                 most = Counter(m["passage"] for m in mine)
                 row[f"{kind} {where}"] = [len(mine), sum(min(n, FROM_ONE) for n in most.values())]  # fmt: skip
             print(json.dumps(row), flush=True)
+    pool = clear_of(pool, looked_at(a.seen))
     got = Counter((m["kind"], m["side"]) for m in choose(pool, WANTED, random.Random(SEED)))  # fmt: skip
     print(f"the draw is full: {dict(got)}")
 
@@ -318,6 +346,14 @@ def write_csv(path: Path, rows: list[dict]) -> None:
         w = csv.DictWriter(f, rows[0].keys())
         w.writeheader()
         w.writerows(rows)
+
+
+def looked_at(lists: list[Path]) -> list[tuple[str, int]]:
+    out = []
+    for path in lists:
+        with path.open(newline="", encoding="utf-8") as f:
+            out += [(r["game"], int(r["frame"])) for r in csv.DictReader(f)]
+    return out
 
 
 def draw(a) -> None:
@@ -331,6 +367,7 @@ def draw(a) -> None:
         (folder, gj) for folder, gj in games if not mistimed(offs(folder, gj, held))
     ]
     pool = [m for folder, gj in games for m in moments(folder, gj, held)]
+    pool = clear_of(pool, looked_at(a.seen))
     chosen = choose(pool, WANTED, random.Random(SEED))
     if a.dry:
         used = {m["passage"] for m in chosen}
@@ -352,7 +389,12 @@ def draw(a) -> None:
         for t, img in staged_frames(folder, gj["segments"], set(at), rotation, a.stage):
             for m, k in at[t]:
                 for name, xy in (("A", m["a"]), ("B", m["b"])):
-                    views[m["id"]][name][k] = cut(img, xy, m["side"], k == 2, m["cut"])
+                    views[m["id"]][name][k] = cut(
+                        img,
+                        xy,
+                        ring_of(m["a"], m["b"]) if k == 2 else 0,
+                        m["cuts"][tuple(xy[:2])],
+                    )
         for name, rows in views.items():
             if any(v is None for r in rows.values() for v in r):
                 raise SystemExit(f"refused: not every frame of {name} was read")
@@ -368,7 +410,8 @@ def draw(a) -> None:
     write_csv(private / "list.csv", [
         {"id": m["id"], "game": m["game"], "frame": m["t"], "side": m["side"], "kind": m["kind"]}
         | {"a_score": m["a"][2], "b_score": m["b"][2], "a_x": m["a"][0], "a_y": m["a"][1], "b_x": m["b"][0], "b_y": m["b"][1]}
-        | {"cut": m["cut"], "passage": m["passage"], "batch": place[m["id"]]}
+        | {"a_cut": m["cuts"][m["a"][:2]], "b_cut": m["cuts"][m["b"][:2]], "ring": ring_of(m["a"], m["b"])}
+        | {"passage": m["passage"], "batch": place[m["id"]]}
         for m in chosen
     ])  # fmt: skip
     write_csv(private / "key.csv", [{"id": m["id"], "key": m["key"]} for m in chosen])
@@ -440,6 +483,7 @@ def main(argv=None):
     c, d, g = (sub.add_parser(w) for w in ("count", "draw", "gather"))
     for p in (c, d):
         p.add_argument("--game-dir", type=Path, nargs="+", required=True)
+        p.add_argument("--seen", type=Path, nargs="*", default=[], help="lists of trial pictures, not to be drawn")  # fmt: skip
         add_holdout_args(p)
     c.add_argument("--sure", type=float, nargs="+", default=[SURE])
     d.add_argument("--stage", type=Path, required=True)

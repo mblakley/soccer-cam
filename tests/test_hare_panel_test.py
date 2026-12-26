@@ -64,6 +64,20 @@ def test_a_game_whose_marks_fit_another_time_is_left_out():
     assert not p.mistimed([{"set": "d", "+0": [36, 46.7], "+4": [40, 33.9]}])
 
 
+def test_the_ring_comes_from_the_two_places_whichever_is_the_mark():
+    near, far = (5000.0, 1500.0), (5000.0, 900.0)
+    assert p.ring_of(near, near) == 40 and p.ring_of(far, far) == 24
+    assert p.ring_of(near, far) == p.ring_of(far, near) == 24
+
+
+def test_trial_moments_and_their_ten_seconds_are_not_drawn(tmp_path):
+    pool = [{"game": g, "t": t, "fps": 20.0} for g in "ab" for t in (0, 150, 400)]
+    (tmp_path / "list.csv").write_text("id,game,frame\ndry001,a,0\n")
+    seen = p.looked_at([tmp_path / "list.csv"])
+    left = [(m["game"], m["t"]) for m in p.clear_of(pool, seen)]
+    assert left == [("a", 400), ("b", 0), ("b", 150), ("b", 400)]
+
+
 def test_a_cut_is_as_wide_as_sixteen_balls_within_limits():
     assert [p.cut_side(d) for d in (8, 20, 90)] == [208, 320, 624]
 
@@ -98,7 +112,7 @@ def test_the_draw_keeps_to_the_kinds_the_games_and_the_passages():
 
 def test_a_picture_has_two_rows_of_five_and_a_ring_in_the_middle_one():
     frame = np.zeros((2160, 7680, 3), np.uint8)
-    row = [p.cut(frame, (5, 2150), "far", k == 2) for k in range(5)]  # over the edge
+    row = [p.cut(frame, (5, 2150), 24 * (k == 2)) for k in range(5)]  # over the edge
     img = p.picture({"A": row, "B": row})
     assert img.shape == (2 * (p.SHOWN + p.STRIP), 5 * p.SHOWN, 3)
     ringed = [bool(v.any()) for v in row]
@@ -165,5 +179,7 @@ def test_a_held_out_set_of_an_open_game_is_never_drawn(tmp_path, monkeypatch):
     assert [m["t"] for m in p.moments(tmp_path, gj, HoldOut())] == [100, 200]
     got = p.moments(tmp_path, gj, held)
     assert [(m["t"], m["side"], m["kinds"]) for m in got] == [(100, "far", ["pair"])]
-    assert p.CUT_PX[0] <= got[0]["cut"] <= p.CUT_PX[1]
+    at = got[0]["cuts"]  # by the place alone, for the mark and the find
+    assert set(at) == {(4000.0, 600.0), (4300.0, 600.0)}
+    assert all(p.CUT_PX[0] <= c <= p.CUT_PX[1] for c in at.values())
     assert [r["set"] for r in p.offs(tmp_path, gj, held)] == ["open"]
