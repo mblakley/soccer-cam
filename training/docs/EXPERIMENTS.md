@@ -179,7 +179,7 @@ as best find at 36 and 32. The model made on the RTX 4070 has 41 there, and 40 w
 - An arm is better than the base only if its mean of near marks with the ball as best find is higher by more than the wider of the two arms' spreads between seeds, and its far mean is at most 2 points lower. Otherwise it is "not shown to be better". This takes the place of the one-seed rule and its tie-break.
 - The second Mac makes these comparisons; it trains in ten minutes. It gets the mined and the random examples as soon as the 60 crops are read.
 - The rounds on the RTX 4070 and the server go on as planned, as a second reading: one seed, and read as that. Tables are compared only within one machine.
-- The control `random` is trained on the second Mac only (10:41), three seeds beside three of `mined`. Here follow `mined` and `mined-xy`; without the control beside them, their tables say nothing about mining.
+- The control `random` is trained on the second Mac only (10:41), three seeds beside three of `mined`. `mined-xy` goes there too (10:42). Here `mined` is trained once, then the arm with labels from a reference model follows; without the control beside it, the table of `mined` made here says nothing about mining.
 - The two machines decode the video alike (raw pictures of three frames equal, by checksum); only the conversion from YUV to BGR differs, by up to 0.8 in the mean of a channel.
 
 **The 60 squares are read** (one fresh reader, before any training): 2 yes, 6 cannot tell, 52 no; more than 3 yes would have ended the arm. The mining gave 6,868 pairs on nine games; 6,338 of them are on the seven games that may be trained on.
