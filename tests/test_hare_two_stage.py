@@ -347,7 +347,7 @@ def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
     args += [f"--other=-100={tmp_path / 'other.json'}"]
     many = {str(t): [[100.0 * k, 900.0, 0.9 - k / 100, 8.0] for k in range(30)] for t in looks}  # fmt: skip
     (tmp_path / "many.json").write_text(json.dumps({"frames": many, "crops_per_look": 300}))  # fmt: skip
-    args += [f"--other=rs={tmp_path / 'many.json'}", "--longer"]
+    args += [f"--other=rs={tmp_path / 'many.json'}", f"--other=s={tmp_path / 'other.json'}", "--longer"]  # fmt: skip
     args += ["--asked", "--pointed", 1, "--score-map", tmp_path / "maps.json", "--score-map-game", "g"]  # fmt: skip
     two_stage_finds.main([str(v) for v in [*args, "--out", tmp_path / "with"]])
     names = {f.name for f in (tmp_path / "without").iterdir()}
@@ -359,10 +359,14 @@ def test_the_way_that_asks_comes_with_its_files_and_changes_no_other(tmp_path):
         found = json.loads((tmp_path / "with" / f"b-hare-mix0{name}.json").read_text())
         assert found["frames"] == {t: rows[:n] for t, rows in many.items()}
     # the pointer: with the other form the Hare points at another tile, where Detector B sees nothing
-    pointers = {f"{w}.json" for w in ("b-hare1", "b-hare1-prev", "b-prev1", "b-hare1-prev-100")}  # fmt: skip
+    pointers = {f"{w}.json" for w in ("b-hare1", "b-hare1-prev", "b-prev1", "b-hare1-prev-100", "b-hare1s-prev")}  # fmt: skip
     assert more == {"b-hare-h.json", "asked.json"} | mapped | others | pointers
     one, two = (json.loads((tmp_path / "with" / f"b-hare1-prev{x}.json").read_text())["frames"] for x in ("", "-100"))  # fmt: skip
     assert len(one["8"]) == 1 and not any(two.values())
+    found = json.loads((tmp_path / "with" / "b-hare1s-prev.json").read_text())
+    assert found["way"] == "b-hare1s-prev" and found["frames"] == two
+    with (tmp_path / "with" / "tiles.csv").open(newline="") as f:
+        assert {r["way"]: r["crops"] for r in csv.DictReader(f)}["b-hare1s-prev"] == "7.0"  # fmt: skip
     found = json.loads((tmp_path / "with" / "b-hare-mix0-100.json").read_text())
     assert found["frames"] == other
     found = json.loads((tmp_path / "with" / "b-hare-mix0m.json").read_text())["frames"]

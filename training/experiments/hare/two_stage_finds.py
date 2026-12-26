@@ -161,13 +161,15 @@ NARROWER = (
 )  # the Hare's finds farther beyond the outline dropped
 PRICED = "-8c12"  # the share of finds of its score that are the ball as a find's score (price_finds.py)
 OTHERS = ("r", "rs", *NARROWER, PRICED)
+ORDERED = "s"  # finds in another order: b-hareKs-prev points at the best K of it
 BASE |= {f"b-hare-mix0{x}": "b-hare-mix0" for x in OTHERS} | {f"{w}m": w for w in MAPPED}  # fmt: skip
 BASE |= {f"b-hare-h{x}": "b-hare-h" for x in OTHERS}
 BASE |= {f"b-hare6-prev{x}": "b-hare6-prev" for x in NARROWER}
+BASE |= {f"b-hare{k}{ORDERED}-prev": f"b-hare{k}-prev" for k in (1, 2, 3, 6)}
 LONG, LONGER = 24, {"rs24": "rs", "-24": ""}  # more finds a look, of which form
 BASE |= {f"b-hare-mix0{x}": f"b-hare-mix0{of}" for x, of in LONGER.items()}
 TWICE = "-twice"  # the path of these is chosen again with a tile between two looks
-BASE |= {f"{w}{TWICE}": w for w in ("b-hare6-prev", "b-hare-h")}
+BASE |= {f"{w}{TWICE}": w for w in ("b-hare6-prev", "b-hare-h", "b-hare2s-prev", "b-hare3s-prev")}  # fmt: skip
 SEEN_PX = 60.0  # as near as the strong path is read (strong_path.APART_PX)
 LISTED_S = 5.0  # a hold this long is listed with its time
 SURE_S = 2.0  # a stretch on a wrong object this long has to be found out
@@ -1564,21 +1566,24 @@ def main(argv=None):
         others, crops_of_other, did = {}, {}, {}
         for text in a.other:
             x, files = text.split("=", 1)
-            if x not in OTHERS:
-                raise SystemExit(f"refused: {x} is none of {OTHERS}")
+            if x not in (*OTHERS, ORDERED):
+                raise SystemExit(f"refused: {x} is none of {(*OTHERS, ORDERED)}")
             others[x] = join(files.split(","))
             if missing := set(looks) - others[x].keys():
                 raise SystemExit(f"refused: {x} has no finds at {len(missing)} looks")
             n = {json.loads(Path(f).read_bytes())["crops_per_look"] for f in files.split(",")}  # fmt: skip
             (crops_of_other[x],) = n
+            if a.pointed and x in (*NARROWER, ORDERED):
+                more = run(a.grid, b, others[x], looks, a.pointed, a.hold, a.expect_floor)  # fmt: skip
+                for k in a.pointed:
+                    w = f"b-hare{k}{x}-prev" if x == ORDERED else f"b-hare{k}-prev{x}"
+                    result[w] = more[f"b-hare{k}-prev"]
+                    a.watched[w] = other_row(crops_of_other[x])
+            if x == ORDERED:
+                continue
             rows = {t: best(others[x][t], TOP) for t in looks}
             result[f"b-hare-mix0{x}"] = (rows, [0] * len(looks), sum(len(others[x][t]) for t in looks), 0)  # fmt: skip
             a.watched[f"b-hare-mix0{x}"] = other_row(crops_of_other[x])
-            if x in NARROWER and a.pointed:
-                more = run(a.grid, b, others[x], looks, a.pointed, a.hold, a.expect_floor)  # fmt: skip
-                for w in (f"b-hare{k}-prev" for k in a.pointed):
-                    result[f"{w}{x}"] = more[w]
-                    a.watched[f"{w}{x}"] = other_row(crops_of_other[x])
         for x, of in LONGER.items() if a.longer else ():
             rows = hare if of == "" else others.get(of)
             if rows is not None:
@@ -1597,6 +1602,8 @@ def main(argv=None):
 
             crops = len(crops_of(a.size, watch.CROP, np.asarray(polygon, np.float32), a.hare_margin, a.ball_px))  # fmt: skip
             for x, rows in ({"": hare} | others).items():
+                if x == ORDERED:
+                    continue
                 w = f"b-hare-h{x}"
                 result[w], did[w] = run_asked(a.grid, b, rows, looks, a.hold, a.expect_floor)  # fmt: skip
                 a.watched[w] = asked_row(did[w], len(looks), crops_of_other.get(x, crops))  # fmt: skip

@@ -18,12 +18,12 @@ def mock_file_system():
 def settings(**more):
     return argparse.Namespace(
         seg=Path("seg"), field=Path("f.json"), b=[Path("b1"), Path("b2")], hare=[Path("h1")],
-        players_every=4, crowd="beside", **more,
+        **{"players_every": 4, "pointed_players_every": 1, "crowd": "beside"} | more,
     )  # fmt: skip
 
 
-def call(way):
-    got = count_ways.choosing(way, Path("w"), settings(), "200")
+def call(way, **more):
+    got = count_ways.choosing(way, Path("w"), settings(**more), "200")
     return " ".join(str(c).replace("\\", "/") for c in got)
 
 
@@ -76,6 +76,14 @@ def test_the_ways_with_a_few_tiles_are_made_only_if_asked_for():
     assert "b-hare6-prev.json --every 8" in call("b-hare6-prev-twice")
     assert count_ways.needed(["b-hare6-prev-twice"]) == {"b", "b-hare6-prev", "b-hare6-prev-twice"}  # fmt: skip
     assert count_ways.pointed(["b-hare6-prev-twice", "b-hare-h-twice"]) == ["--asked", "--pointed", 6]  # fmt: skip
+    # the pointer in another order of the Hare's finds, all pointers with players at every 4th look
+    assert count_ways.pointed(["b-hare1s-prev", "b-hare3s-prev"]) == ["--pointed", 1, 3]
+    assert count_ways.needed(["b-hare2s-prev"]) == {"b", "b-hare2-prev", "b-hare2s-prev"}  # fmt: skip
+    for way in ("b-hare2s-prev", "b-hare2-prev", "b-hare3s-prev-twice"):
+        assert "--players-every 4 --every 8" in call(way, pointed_players_every=4)
+        assert "--players-every" not in call(way)
+    for way in ("b", "b-hare-near"):
+        assert "--players-every" not in call(way, pointed_players_every=4)
     # players at every look, as in the script for Windows
     assert "--finds w/finds/b-hare3-prev.json --every 8" in call("b-hare3-prev")
     assert count_ways.needed(["b-hare3"]) == {"b", "b-hare3"}

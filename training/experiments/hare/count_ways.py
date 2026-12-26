@@ -40,7 +40,7 @@ TESTS = [
     ).split()
 ]
 CHECKED = ("b-hare-f", "b-follow-g")
-POINTED = r"b-(?:hare|prev)(\d+)(?:-prev)?(?:-\d+)?"  # Detector B in a few tiles only, and only its finds
+POINTED = r"b-(?:hare|prev)(\d+)s?(?:-prev)?(?:-\d+)?"  # Detector B in a few tiles only, and only its finds
 
 
 def say(text: str) -> None:
@@ -128,6 +128,8 @@ def choosing(way: str, work: Path, a, margin) -> list:
         call += ["--hare-margin", margin, "--repair", *a.hare]
     if re.match(r"b-hare-(mix|crops|w)\d|b-hare-f$|b-hare-h|b-follow-g$", way):
         call += ["--players-every", a.players_every]
+    if re.fullmatch(POINTED, way) and a.pointed_players_every != 1:
+        call += ["--players-every", a.pointed_players_every]
     if way.endswith("-8c12"):  # two_stage_finds.PRICED
         call += ["--no-floor"]
     if way.endswith("24"):  # two_stage_finds.LONGER
@@ -306,8 +308,9 @@ def main(argv=None):
     c.add_argument("--only", required=True)
     c.add_argument("--hare-margin", type=float, default=100)
     c.add_argument("--players-every", type=int, default=1)
+    c.add_argument("--pointed-players-every", type=int, default=1, help="the same for b-hareK, b-hareK-prev and b-prevK")  # fmt: skip
     c.add_argument("--crowd", default="beside")
-    c.add_argument("--other", action="append", default=[], metavar="X=FILE,FILE", help="for b-hare-mix0X and b-hare-hX: another form of the Hare's finds")  # fmt: skip
+    c.add_argument("--other", action="append", default=[], metavar="X=FILE,FILE", help="for b-hare-mix0X and b-hare-hX, and with X = s for b-hareKs-prev: another form of the Hare's finds")  # fmt: skip
     c.add_argument("--score-map", type=Path, help="for b-hare-mix0m to mix3m: the maps of score_map.py")  # fmt: skip
     c.add_argument("--score-map-game", help="the map made for this game")
     c.add_argument("--rests", type=Path)
