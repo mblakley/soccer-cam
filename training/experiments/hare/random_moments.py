@@ -45,7 +45,7 @@ def draw(ranges, fps: float, count: int, seed: str) -> list[int]:
 
 def moments(game: dict, count: int = COUNT) -> dict:
     offsets, segments = seg_offsets(game["segments"]), game["segments"]
-    ranges = active_play_ranges(game)
+    ranges = active_play_ranges(segments, game.get("game_state"))
     if not ranges or len(ranges) != 2:
         raise SystemExit(f"refused: {game['game_id']} has no two halves")
     frames = sum(int(s["frames"]) for s in segments)
