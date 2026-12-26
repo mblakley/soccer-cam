@@ -7,12 +7,13 @@ ball's place. Rank 1 is the surest find of the look; the path chooser gets the b
 - ``briefly outside``  in play and outside it: a high ball over the far line, or a ball just over a line
 - ``stopped``          out of play
 
-each also near and far. Passages are runs of marks at most five seconds apart. No video is decoded, no model runs, and nothing is
+each also near and far. With an outline the marks in play are split once more by ``zone``: 50 px or more inside, less than that, and
+outside beyond the line that is nearest, one of the two long lines or the two ends. Passages are runs of marks at most five seconds apart. No video is decoded, no model runs, and nothing is
 chosen: it reads ``marks.csv`` of ``game_table rows`` and the saved finds.
 
 Writes ``marks.csv`` (one line a mark) and ``counts.json``, and prints the tables.
 
-Usage: python -m training.experiments.hare.mark_finds --game NAME=MARKS.csv=FINDS.json,FINDS.json [...] --every 4 --ways release
+Usage: python -m training.experiments.hare.mark_finds --game NAME=MARKS.csv=FINDS.json,FINDS.json[=OUTLINE.json] [...] --every 4 --ways release
        release-beside --of release-beside --out FOLDER
 """
 
@@ -25,6 +26,8 @@ from pathlib import Path
 NEAR_PX = 60.0
 TOP = 12  # clip_path.TOP
 GAP_S = 5.0
+DEEP_PX = 50.0
+ZONES = ("50 px or more inside", "0 to 50 px inside", "outside, far line", "outside, near line", "outside, left end", "outside, right end")  # fmt: skip
 WHERE = ("on the field", "briefly outside", "stopped")
 RANKS = ("surest", "2nd or 3rd", "4th to 12th", "beyond the 12th", "no find")
 
@@ -46,6 +49,30 @@ def where(mark: dict) -> str:
     if mark["in_play"] != "1":
         return "stopped"
     return "briefly outside" if mark["outside_brief"] == "1" else "on the field"
+
+
+def zone(mark: dict, polygon) -> str:
+    """Where the ball of a mark in play lies against the outline, whose ten points run from the left near corner along the near line,
+    up the right end, back along the far line and down the left end."""
+    import cv2  # noqa: PLC0415
+    import numpy as np  # noqa: PLC0415
+
+    if mark["in_play"] != "1":
+        return "stopped"
+    if len(polygon) != 10:
+        raise SystemExit("refused: the outline does not have ten points")
+    xy = float(mark["ball_x"]), float(mark["ball_y"])
+    inside = cv2.pointPolygonTest(np.asarray(polygon, np.float32), xy, True)
+    if inside >= 0:
+        return ZONES[0] if inside >= DEEP_PX else ZONES[1]
+
+    def away(i: int) -> float:
+        a, b = np.asarray(polygon[i], float), np.asarray(polygon[(i + 1) % 10], float)
+        part = np.clip(np.dot(xy - a, b - a) / np.dot(b - a, b - a), 0, 1)
+        return float(np.hypot(*(xy - a - part * (b - a))))
+
+    i = min(range(10), key=away)
+    return "outside, " + ("near line" if i < 4 else "right end" if i == 4 else "far line" if i < 9 else "left end")  # fmt: skip
 
 
 def seen(mark: dict, finds: dict, every: int) -> dict | None:
@@ -91,7 +118,10 @@ def cells(rows: list[dict]):
 
 def counts(rows: list[dict], ways: list[str], of: str) -> dict:
     out = {}
-    for place, side, some in cells(rows):
+    split = list(cells(rows))
+    if "zone" in rows[0]:
+        split += [(z, "all", [r for r in rows if r["zone"] == z]) for z in ZONES]
+    for place, side, some in split:
         part: dict = {"marks": len(some), "passages": passages(some)}
         part["right"] = {w: sum(r[f"{w}_state"] == "right" for r in some) for w in ways}
         for name, mine in (("right", True), ("not right", False)):
@@ -107,7 +137,9 @@ def counts(rows: list[dict], ways: list[str], of: str) -> dict:
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--game", nargs="+", required=True, metavar="NAME=MARKS=FINDS,...")
+    ap.add_argument(
+        "--game", nargs="+", required=True, metavar="NAME=MARKS=FINDS,...[=OUTLINE]"
+    )
     ap.add_argument("--every", type=int, required=True)
     ap.add_argument("--ways", nargs="+", required=True)
     ap.add_argument("--of", required=True, help="the path whose marks are split")
@@ -117,7 +149,8 @@ def main(argv=None):
         raise SystemExit("refused: --of is one of --ways")
     rows = []
     for text in a.game:
-        name, marks, files = text.split("=")
+        name, marks, files, *outline = text.split("=")
+        polygon = json.loads(Path(outline[0]).read_bytes())["polygon"] if outline else None  # fmt: skip
         finds: dict[int, list] = {}
         for f in files.split(","):
             more = read_finds(f)
@@ -130,6 +163,8 @@ def main(argv=None):
                 if had is None:
                     raise SystemExit(f"refused: {name} has no look at the mark in frame {m['frame']}")  # fmt: skip
                 row = {"game": name, "where": where(m)}
+                if polygon:
+                    row["zone"] = zone(m, polygon)
                 row |= {k: m[k] for k in ("frame", "at_s", "ball_x", "ball_y", "side")}
                 rows.append(row | had | {f"{w}_state": m[f"{w}_state"] for w in a.ways})
     a.out.mkdir(parents=True)

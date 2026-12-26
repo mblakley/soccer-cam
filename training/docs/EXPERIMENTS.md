@@ -2,6 +2,52 @@
 
 Each experiment has: hypothesis, method, result, conclusion. Failures are as valuable as successes.
 
+## 2026-12-25 — Planned: one graded cost for every find, in place of the charge for being far from the players. Written before any fit
+
+**What is wrong today,** counted with `mark_finds.py` on the three whole games, Detector B every 4 frames, the charge only beside the field (`beside`), 874 marks in play:
+
+| where the ball is | marks (passages) | release | no charge | beside | at beside's misses the ball is among the finds |
+|---|---|---|---|---|---|
+| 50 px or more inside | 443 (156) | 388 | 417 | 434 | 8 of 9 |
+| 0 to 50 px inside | 267 (105) | 206 | 246 | 252 | 13 of 15 |
+| beyond the far line | 83 (52) | 70 | 63 | 69 | 5 of 14 |
+| beyond the near line | 12 (10) | 6 | 7 | 6 | 2 of 6 |
+| behind the left end | 43 (26) | 32 | 37 | 35 | 5 of 8 |
+| behind the right end | 26 (17) | 12 | 23 | 15 | 9 of 11 |
+
+At the ends the chooser loses balls the detector has; beyond the far line the detector does not have them. **The charge is in effect a ban:** 2.5 a look is more than a missed look costs (2.1), so a sure find that is charged is worth less than none.
+
+**The step.** In the tracker each find gets one cost `e`, a weighted sum of signs, clipped to 0 to 9, in place of `-log(score)` plus the charge. The score itself stays as it is for everything else that reads it. A missed look, a new start and speed cost what they do today. It
+takes finds of any finder; the weights belong to one finder.
+
+**The signs,** none added later:
+- `score`: -log(score).
+- `outside` (0 or 1) and `metres_out`: metres beyond the outline by the ball's size there, up to 10.
+- `away_inside`, `away_outside`: how far from the players, in units of today's limits (the smaller of the two ratios, fourth nearest player and middle of the players), up to 2; 0 with fewer than 12 players.
+- `came` and `returns`: outside, and the find's run was on the field before, or is on it afterwards. The path is chosen after the game, so a run may look ahead.
+- `still_inside`, `still_outside`: seconds the thing stays within 24 px around this look, up to 10, on a log scale.
+- `lasts` and `moves`: seconds of the whole run, up to 10, and metres it gets away from its first place, up to 20, both on a log scale.
+
+The **small form** has only the first five. It is built if the count of where runs began (`run_starts.py`, its limit is in the program) does not speak for the runs; otherwise the full form is built and the small one is reported beside it.
+
+**Runs** are linked as in `run_starts.py`, with the one of its two limits that sets the ball further apart from other things there.
+
+**The fit.** At a mark in play the tracker's own choice within one look: the ball's find, another find, or none at the cost of a miss, each with the chance `exp(-cost)` over the sum. So a miss stays at 2.1 and the weights find their scale against it. The ball is the find within 60 px of the mark; if there is none,
+"none" is right. Each passage of marks counts once, however many marks it has, so that no single spot decides. The weights are drawn towards today's cost without a charge (`score` 1, all else 0), with strength 1 on signs of unit spread. Nothing in this is tuned.
+
+**The test.** Each game is left out in turn: weights from the other two, committed, then its path is chosen and its table read. The three are added.
+
+**Passes against `beside`, marks in play, on games left out:**
+1. 50 px or more inside: at least 434 of 443. 2. 0 to 50 px inside: at least 252 of 267. 3. Outside: at least 135 of 164 (125 today).
+4. Behind the two ends: at least 60 of 69, as with no charge. 5. Beyond the far line: at least 69 of 83.
+6. On each game alone not fewer marks right in play. 7. No hard case lost that `beside` has right, the judged places with the ball seen among them.
+8. On each game: not more stretches over 5 s without a position, not more time on a wrong object, the ball in the picture at not fewer marks.
+
+**Reported, deciding nothing:** the gain outside with its interval by passage and without the one spot on Lakefront 06.07 where most of the right end's misses lie; the three sets of weights beside each other; kicks (the entry below); the two halves of Lakefront 06.07 with the hare's finds every 8 frames,
+each half with weights from the other.
+
+**Limits.** Detector B was trained on all three games, so its scores are surer here than on a new one. The marks were often set at hard places. The three games have been looked at many times. The held-out game decides, once, for one form.
+
 ## 2026-12-25 — Planned: is the gain of shrunk crops near the camera real? The pass, before seeds 1 and 2
 
 **Why now.** The hare is the finder an ordinary PC can run at every look, and near the camera it is weak: on Lakefront 06.07 its best find is the ball at 63% of the near marks, Detector B's at most of them. In the round of 2026-12-24 (`55ca90ef`) only seed 0 was finished. On the two

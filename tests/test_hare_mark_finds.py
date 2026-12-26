@@ -53,3 +53,16 @@ def test_a_mark_without_a_look_is_refused(tmp_path):
 def test_passages_are_counted_by_game():
     rows = [{"game": g, "at_s": s} for g, s in (("a", 1), ("a", 5), ("a", 11), ("b", 11))]  # fmt: skip
     assert mf.passages(rows) == 3
+
+
+def test_a_ball_outside_belongs_to_the_nearest_line():
+    near = [[0, 1000], [250, 1100], [500, 1150], [750, 1100], [1000, 1000]]
+    far = [[900, 200], [700, 150], [500, 140], [300, 150], [100, 200]]
+
+    def at(x, y, play="1"):
+        return mf.zone({"in_play": play, "ball_x": x, "ball_y": y}, near + far)
+
+    assert at(500, 600) == "50 px or more inside" and at(500, 160) == "0 to 50 px inside"  # fmt: skip
+    assert at(500, 100) == "outside, far line" and at(500, 1200) == "outside, near line"
+    assert at(20, 500) == "outside, left end" and at(990, 500) == "outside, right end"
+    assert at(20, 500, "0") == "stopped"
