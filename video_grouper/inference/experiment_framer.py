@@ -77,6 +77,9 @@ class TrackConfig:
     play_center_deg: float = 30.0
     play_zone_kth: int = 1
     play_zone_scale_by_field: bool = False
+    # Charge ``play_zone_cost`` only to finds beside the field: one within the outline or on its line is never too far
+    # from the players. A long ball or a cleared one is often far from them; a spare ball mostly lies beside the field.
+    play_only_beside: bool = False
     # Waive the player prior on strong near rows independently confirmed by detector B.
     play_zone_detector_agreement: bool = False
     restart_deg_cost: float = 0.0
@@ -325,6 +328,17 @@ def remove_fixed(
     return kept, int(sum(m.sum() for m in marks))
 
 
+def outside(xy, outline) -> np.ndarray:
+    """Which source pixels lie beyond the field outline; one on its line does not."""
+    import cv2  # noqa: PLC0415
+
+    field = np.asarray(outline, dtype=np.float32).reshape(-1, 1, 2)
+    return np.array(
+        [cv2.pointPolygonTest(field, (float(x), float(y)), False) < 0 for x, y in xy],
+        dtype=bool,
+    )
+
+
 def track_ball(
     times,
     rows,
@@ -336,11 +350,15 @@ def track_ball(
     field_yaw_span_deg=None,
     play_zone_support=None,
     gap_diameter_px=NEAR_PX,
+    outline=None,
 ):
     """Shortest path over rows. Return the index (or -1) and link flag per frame.
 
     ``play_zone_support`` marks candidates whose detector agreement waives the player prior.
+    ``outline`` is the field in source pixels, which ``cfg.play_only_beside`` needs.
     """
+    if cfg.play_only_beside and outline is None:
+        raise ValueError("play_only_beside needs the field outline")
     n = len(times)
     step = float(np.median(np.diff(times))) if n > 1 else 0.2
     K = max(1, int(round(cfg.max_link_s / step)))
@@ -418,6 +436,8 @@ def track_ball(
                     cfg.play_center_deg * scale
                 )
                 out_of_play = (dist_deg > (cfg.play_lonely_deg * scale)) & far_center
+                if cfg.play_only_beside:
+                    out_of_play &= outside(r[:, :2], outline)
                 if play_zone_support is not None:
                     out_of_play &= ~play_zone_support[k]
                 e = e + cfg.play_zone_cost * out_of_play
@@ -1152,6 +1172,7 @@ def plan_clip(
         field_yaw_span_deg=f_yaw_span,
         play_zone_support=play_zone_support,
         gap_diameter_px=NEAR_PX * width / NATIVE[0] if near_canvas else NEAR_PX,
+        outline=polygon,
     )
     ball_xy, conf = ball_series(times[span], rows, choice, is_link, geometry, track_cfg)
     straight = ball_xy.copy()

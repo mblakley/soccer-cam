@@ -180,3 +180,38 @@ def test_the_view_reaches_the_camera_planner(
     )
     assert asked["path"].lens_min_deg == narrowest
     assert asked["path"].view_width_m == across_m
+
+
+@pytest.mark.parametrize(
+    ("profile", "settings", "only_beside"),
+    [
+        ("production", {}, False),
+        ("production", {"select_framer_doubt_far_balls": "beside_the_field"}, True),
+        (
+            "legacy_reference",  # repeats an older result exactly
+            {"select_framer_doubt_far_balls": "beside_the_field"},
+            False,
+        ),
+    ],
+)
+def test_which_far_balls_are_doubted_reaches_the_ball_path(
+    tmp_path, monkeypatch, profile, settings, only_beside
+):
+    art = {"src_w": 7680, "src_h": 2160, "fps": 20.0, "n_frames": 9}
+    art["observation_profile"] = profile
+    art["frames"] = {str(i): [[1822, 438, 0.329, 8]] for i in (0, 4, 8)}
+    art["people"] = {str(i): [[90, 110, 110, 220]] for i in (0, 4, 8)}
+    field = tmp_path / "field_polygon.json"
+    field.write_text(json.dumps({"polygon": [[100, 150]] * 10}), encoding="utf-8")
+    asked = {}
+
+    def plan(obs, near, start, end, **kwargs):
+        asked["track"] = kwargs["track_cfg"]
+        track = {"frames": [0, 4], "ball_xy": [[1822, 438], [1780, 451]]}
+        return [[2769.0, 754.0, 40.0]] * (end - start), {"fps": 20}, track
+
+    monkeypatch.setattr(experiment_framer, "plan_clip", plan)
+    solve_clip_framer(
+        art, str(field), tmp_path / "trajectory.json", ClipFramerSettings(**settings)
+    )
+    assert asked["track"].play_only_beside is only_beside
